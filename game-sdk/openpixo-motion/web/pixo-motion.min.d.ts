@@ -29,6 +29,17 @@ export interface PixoMotion {
   lookAway(): void;
   /** Places it in the canvas again after the canvas changed size. */
   fit(): void;
+  /**
+   * Shows it at `scale` canvas pixels per unit of the character, with its point (`centerX`, `centerY`) at the middle of
+   * the canvas. The character is about 1030 units wide and 1230 tall, from the top of its head (y 0) down; x 513 is its middle.
+   */
+  frame(scale: number, centerY: number, centerX?: number): void;
+  /** Each setting `set` takes, with its lowest and highest value. */
+  readonly params: Readonly<Record<string, readonly [number, number]>>;
+  /** Holds these settings (head turn, eyes, mouth and so on, named in `params`) at these values until they are let go. */
+  set(values: Record<string, number>): void;
+  /** Lets these settings go, or all of them when none is named. */
+  release(...names: string[]): void;
 }
 
 /** Reads a .pxmo file and makes the character. */

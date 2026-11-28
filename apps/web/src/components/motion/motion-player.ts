@@ -4,11 +4,21 @@ import { MOTION_PLAYER_URL } from '../../providers/motion';
 export interface MotionActor {
   canvas: HTMLCanvasElement;
   moods?: string[];
+  /** Each setting `set` takes, with its lowest and highest value. */
+  params?: Record<string, readonly [number, number]>;
   update(seconds: number): void;
   mood(name: string): string;
   talk(seconds?: number): void;
   lookAt(x: number, y: number): void;
   lookAway?(): void;
+  /** Places it in the canvas again after the canvas changed size. */
+  fit?(): void;
+  /** Draws it at `scale` with the point (`centerX`, `centerY`) of it, in its own units, at the middle of the canvas. */
+  frame?(scale: number, centerY: number, centerX?: number): void;
+  /** Holds settings at these values until they are let go. */
+  set?(values: Record<string, number>): void;
+  /** Lets these settings go, or all of them when none is named. */
+  release?(...names: string[]): void;
 }
 interface MotionPlayer { createPixoMotion(file: ArrayBuffer, options: { width: number; height: number }): Promise<MotionActor> }
 

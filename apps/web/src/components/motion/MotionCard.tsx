@@ -4,6 +4,7 @@ import type { MotionCharacter } from '@openpixo/contracts';
 import { useI18n } from '../../i18n';
 import { deleteMotion, motionPoster } from '../../providers/motion';
 import { codeText } from './motion-text';
+import { megabytes } from './MotionDetail';
 import { MotionProgress } from './MotionProgress';
 import styles from './Motion.module.css';
 
@@ -13,12 +14,13 @@ export function MotionCard({ character: c, onOpen, onDeleted, onChange }: { char
   const [removing, setRemoving] = useState(false);
   if (c.state === 'ready') {
     return <button type="button" className={styles.card} onClick={onOpen} data-testid="motion-card" data-state="ready">
-      <span className={styles.cardStage}><img src={motionPoster(c.id)} alt="" loading="lazy" draggable={false} /></span>
+      <span className={styles.cardStage}><img className={styles.poster} src={motionPoster(c.id)} alt="" loading="lazy" draggable={false} /></span>
       <h3>{c.name}</h3>
+      {c.file && <span className={styles.cardMeta}>{megabytes(c.file.bytes)}</span>}
     </button>;
   }
   return <article className={styles.card} data-testid="motion-card" data-state={c.state}>
-    <div className={`${styles.cardStage} ${c.state === 'making' ? styles.cardMaking : ''}`}>
+    <div className={`${styles.cardStage} ${c.state === 'making' ? styles.cardMaking : styles.cardDown}`}>
       {c.state === 'making' && c.job ? <button type="button" className={styles.cardOpen} onClick={onOpen}><MotionProgress job={c.job} compact /></button>
         : <div className={styles.cardFailed}>
           <strong>{t('motion.state.failed')}</strong>
@@ -28,5 +30,6 @@ export function MotionCard({ character: c, onOpen, onDeleted, onChange }: { char
         </div>}
     </div>
     <h3>{c.name}</h3>
+    {c.state === 'making' && <span className={styles.cardMeta}>{t('motion.state.making')}</span>}
   </article>;
 }

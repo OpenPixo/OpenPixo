@@ -12,10 +12,13 @@ import theme from '../generate/studio-theme.module.css';
 import { errorText, isOpen } from './motion-text';
 import { MotionCard } from './MotionCard';
 import { MotionDetail } from './MotionDetail';
-import { MotionMaker, useMotionMaker } from './MotionMaker';
+import { MotionCreate, useMotionMaker } from './MotionMaker';
 import styles from './Motion.module.css';
 
 export interface MotionPageGame { id: string; name: string; updatedAt?: number | string | undefined; createdAt?: number | string | undefined }
+
+/** `/motion/new`: making one. No character has this id: theirs are eight characters or longer. */
+export const MOTION_NEW = 'new';
 
 /** Work goes on in the cloud whether the page is open or not; this is only how often it is looked at. */
 const LOOK_MS = 3_000;
@@ -72,18 +75,28 @@ export function MotionPage({ characterId, games, onOpenAccount, onOpenProject }:
   }, [working, read]);
 
   const sortedGames = useMemo(() => [...games].sort((a, b) => time(b) - time(a)), [games]);
-  const open = characterId ? characters?.find(c => c.id === characterId) : undefined;
+  const creating = characterId === MOTION_NEW;
+  const open = characterId && !creating ? characters?.find(c => c.id === characterId) : undefined;
   usePageNavigationReady({ page: 'motion', visible: status !== null, ready: characters !== null || !signedIn, failure: failed !== null });
 
   const balance = credits ? <button type="button" className={styles.credits} onClick={onOpenAccount} data-testid="motion-credits">
     <span className={styles.creditsDot} aria-hidden="true" /><span>{t('generate.balance', { count: formatCredits(credits.available, locale) })}</span><span className={styles.topUp}>{t('generate.topUp')}</span>
   </button> : null;
 
+  const toList = (): void => navigate({ kind: 'home', view: 'motion' });
+  const toNew = (): void => navigate({ kind: 'home', view: 'motion', motionId: MOTION_NEW });
   if (open && status?.available && signedIn) {
     return <main className={`${theme.studio} ${styles.page}`} data-theme="dark" data-testid="motion-detail">
-      <MotionDetail key={open.id} character={open} games={sortedGames} balance={balance} onBack={() => navigate({ kind: 'home', view: 'motion' })} onOpenProject={onOpenProject}
+      <MotionDetail key={open.id} character={open} games={sortedGames} balance={balance} onBack={toList} onOpenProject={onOpenProject}
         onChange={next => setCharacters(all => all?.map(c => c.id === next.id ? next : c) ?? null)}
         onDeleted={id => { setCharacters(all => all?.filter(c => c.id !== id) ?? null); navigate({ kind: 'home', view: 'motion' }, { replace: true }); }} />
+    </main>;
+  }
+  if (creating && status?.available && signedIn) {
+    const sample = characters?.find(c => c.state === 'ready')?.id ?? null;
+    return <main className={`${theme.studio} ${styles.page}`} data-theme="dark" data-testid="motion-create">
+      <MotionCreate maker={maker} service={status.service} available={credits?.available ?? null} sampleId={sample} balance={balance} onBack={toList} onOpenAccount={onOpenAccount}
+        onOrdered={job => { void read().then(() => { if (alive.current) navigate({ kind: 'home', view: 'motion', motionId: job.characterId }, { replace: true }); }); }} />
     </main>;
   }
 
@@ -93,22 +106,30 @@ export function MotionPage({ characterId, games, onOpenAccount, onOpenProject }:
   else if (!status.signedIn) body = <div className={styles.empty}><p>{t('motion.signedOut')}</p><Button variant="primary" onClick={onOpenAccount}>{t('motion.signIn')}</Button></div>;
   else if (!characters) body = failed ? <div className={styles.empty} role="alert"><p>{failed}</p><Button onClick={() => void read()}>{t('motion.retry')}</Button></div> : <div className={styles.empty} aria-busy="true">{t('common.loading')}</div>;
   else {
-    const failedOnes = characters.filter(c => c.state === 'failed'), others = characters.filter(c => c.state !== 'failed');
+    // being made first, then finished ones, then what did not work out
+    const order = { making: 0, ready: 1, failed: 2 } as const;
+    const sorted = [...characters].sort((a, b) => order[a.state] - order[b.state]);
     const card = (c: MotionCharacter) => <MotionCard key={c.id} character={c} onOpen={() => navigate({ kind: 'home', view: 'motion', motionId: c.id })}
       onDeleted={() => setCharacters(all => all?.filter(x => x.id !== c.id) ?? null)} onChange={() => void read()} />;
+    const going = maker.step.kind !== 'describe';
     body = <>
       {status.service?.paused && <p className={styles.notice} role="status">{t('motion.paused')}</p>}
       {failed && <p className={styles.notice} role="alert">{failed}</p>}
-      <MotionMaker maker={maker} service={status.service} available={credits?.available ?? null} onOpenAccount={onOpenAccount}
-        onOrdered={job => { void read().then(() => { if (alive.current) navigate({ kind: 'home', view: 'motion', motionId: job.characterId }); }); }} />
       {suggestions.map(s => <div key={s.id} className={styles.suggestion}>
         <div><strong>{t('motion.suggested', { game: s.projectName })}</strong><p>{s.text}</p></div>
-        <Button size="sm" variant="primary" onClick={() => { maker.setText(s.text); maker.setStep({ kind: 'describe' }); setSuggestions(all => all.filter(x => x.id !== s.id)); void dropMotionSuggestion(s.id).catch(() => {}); }}>{t('motion.useSuggestion')}</Button>
+        <Button size="sm" variant="primary" onClick={() => { maker.setText(s.text); maker.setStep({ kind: 'describe' }); setSuggestions(all => all.filter(x => x.id !== s.id)); void dropMotionSuggestion(s.id).catch(() => {}); toNew(); }}>{t('motion.useSuggestion')}</Button>
         <Button size="sm" variant="ghost" onClick={() => { setSuggestions(all => all.filter(x => x.id !== s.id)); void dropMotionSuggestion(s.id).catch(() => {}); }}>{t('motion.dismiss')}</Button>
       </div>)}
-      <h2 className={styles.heading}>{t('motion.mine')} <span>{others.length || ''}</span></h2>
-      {others.length ? <div className={styles.cards}>{others.map(card)}</div> : <p className={styles.none}>{t('motion.none')}</p>}
-      {failedOnes.length > 0 && <><h2 className={styles.heading}>{t('motion.failedHeading')}</h2><div className={styles.cards}>{failedOnes.map(card)}</div></>}
+      <div className={styles.cards}>
+        <button type="button" className={`${styles.card} ${styles.newCard}`} onClick={toNew} data-testid="motion-new">
+          <span className={styles.cardStage}>
+            <span className={styles.newPlus} aria-hidden="true"><Icon name="plus" size={24} /></span>
+            <strong>{going ? t('motion.continue') : t('motion.new')}</strong>
+            <small>{going ? t('motion.continueHint') : status.service ? t('motion.newHint', { credits: status.service.price }) : t('motion.portraitFree')}</small>
+          </span>
+        </button>
+        {sorted.map(card)}
+      </div>
     </>;
   }
 

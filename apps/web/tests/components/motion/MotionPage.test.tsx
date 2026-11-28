@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MotionCharacter, MotionCharactersResponse, MotionJob, MotionPortrait, MotionStatus } from '@openpixo/contracts';
 
-import { MotionPage } from '../../../src/components/motion/MotionPage';
+import { MOTION_NEW, MotionPage } from '../../../src/components/motion/MotionPage';
 import { I18nProvider } from '../../../src/i18n';
 import type { Locale } from '../../../src/i18n/types';
 import { refreshMotionStatus } from '../../../src/providers/motion';
@@ -15,7 +15,10 @@ vi.mock('../../../src/hooks/useOpenPixoAccount', () => ({
   useOpenPixoCredits: () => ({ credits: { available: 100, reserved: 0, subscription: null } }),
   isCloudAccountAvailable: () => true,
 }));
-const actor = { canvas: null as unknown as HTMLCanvasElement, moods: ['calm', 'happy'], update: vi.fn(), mood: vi.fn((name: string) => name), talk: vi.fn(), lookAt: vi.fn(), lookAway: vi.fn() };
+const actor = {
+  canvas: null as unknown as HTMLCanvasElement, moods: ['calm', 'happy'], params: { angleX: [-30, 30] as const, mouthOpen: [0, 1] as const },
+  update: vi.fn(), mood: vi.fn((name: string) => name), talk: vi.fn(), lookAt: vi.fn(), lookAway: vi.fn(), fit: vi.fn(), frame: vi.fn(), set: vi.fn(), release: vi.fn(),
+};
 const player = { createPixoMotion: vi.fn(async () => actor) };
 vi.mock('../../../src/components/motion/motion-player', () => ({ loadMotionPlayer: async () => player, canShowMotion: () => true }));
 
@@ -61,6 +64,7 @@ describe('the page', () => {
   it('has an address of its own', () => {
     expect(parseRoute('/motion')).toEqual({ kind: 'home', view: 'motion' });
     expect(parseRoute(`/motion/${ID}`)).toEqual({ kind: 'home', view: 'motion', motionId: ID });
+    expect(parseRoute(`/motion/${MOTION_NEW}`)).toEqual({ kind: 'home', view: 'motion', motionId: MOTION_NEW });
     expect(buildPath({ kind: 'home', view: 'motion', motionId: ID })).toBe(`/motion/${ID}`);
   });
 
@@ -78,14 +82,19 @@ describe('the page', () => {
     expect(onOpenAccount).toHaveBeenCalled();
   });
 
-  it('lists what there is, what is being made with its steps, and what did not work out', async () => {
-    answer.characters = [fox(), fox({ id: OTHER, name: 'Owl', state: 'making', file: null, job: job() }), fox({ id: '44444444-2222-4333-8444-555555555555', name: 'Lost', state: 'failed', file: null, job: job({ state: 'failed', errorCode: 'MOTION_BUILD_FAILED' }) })];
+  it('starts with a card to make one, then what is being made, what is finished and what did not work out', async () => {
+    answer.characters = [fox({ id: '44444444-2222-4333-8444-555555555555', name: 'Lost', state: 'failed', file: null, job: job({ state: 'failed', errorCode: 'MOTION_BUILD_FAILED' }) }), fox(), fox({ id: OTHER, name: 'Owl', state: 'making', file: null, job: job() })];
     await show();
+    const start = screen.getByTestId('motion-new');
+    expect(start.textContent).toContain('New moving character');
+    expect(start.textContent).toContain('a finished character is 60 credits');
     const cards = screen.getAllByTestId('motion-card');
-    expect(cards.map(c => c.dataset.state)).toEqual(['ready', 'making', 'failed']);
-    expect(cards[0]!.querySelector('img')!.getAttribute('src')).toBe(`/api/motion/characters/${ID}/poster`);
-    expect(within(cards[1]!).getByRole('progressbar').getAttribute('aria-valuenow')).toBe('50');
-    expect(cards[1]!.textContent).toContain('Putting it together');
+    expect(cards.map(c => c.dataset.state)).toEqual(['making', 'ready', 'failed']);
+    expect(cards[1]!.querySelector('img')!.getAttribute('src')).toBe(`/api/motion/characters/${ID}/poster`);
+    expect(within(cards[0]!).getByRole('progressbar').getAttribute('aria-valuenow')).toBe('50');
+    expect(cards[0]!.textContent).toContain('Putting it together');
+    fireEvent.click(start);
+    expect(window.location.pathname).toBe(`/motion/${MOTION_NEW}`);
     expect(cards[2]!.textContent).toContain('could not be put together');
     expect(cards[2]!.textContent).toContain('Your credits were returned.');
   });
@@ -94,8 +103,9 @@ describe('the page', () => {
 describe('making one', () => {
   it('paints a portrait, takes it, shows the price and orders with one request id', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-    await show();
-    expect(screen.getByText('7 portraits left today')).toBeTruthy();
+    await show({ characterId: MOTION_NEW });
+    expect(screen.getByText('First you get a portrait to look at, for free. 7 left today.')).toBeTruthy();
+    expect(screen.getByRole('list', { name: 'Steps' }).querySelector('[aria-current="step"]')!.textContent).toContain('Describe');
     fireEvent.change(screen.getByTestId('motion-text'), { target: { value: 'a fox knight' } });
     await act(async () => { fireEvent.click(screen.getByTestId('motion-paint')); });
     await flush();
@@ -106,11 +116,13 @@ describe('making one', () => {
     await act(async () => { vi.advanceTimersByTime(2_000); });
     await flush();
     const shown = screen.getByTestId('motion-portrait');
-    expect(within(shown).getByRole('img').getAttribute('src')).toBe(`/api/motion/portraits/${PORTRAIT}/picture`);
+    expect(screen.getByRole('img', { name: 'Portrait of your character' }).getAttribute('src')).toBe(`/api/motion/portraits/${PORTRAIT}/picture`);
+    expect(within(shown).getByRole('button', { name: 'Portrait 1' }).getAttribute('aria-pressed')).toBe('true');
     expect(within(shown).getByTestId('motion-again').textContent).toContain('7 left today');
 
     fireEvent.click(screen.getByTestId('motion-use'));
-    expect(screen.getByText('Price: 60 credits')).toBeTruthy();
+    expect(screen.getByTestId('motion-price').textContent).toBe('60');
+    expect(screen.getByText('You have 100 credits; 40 are left after this.')).toBeTruthy();
     const make = screen.getByTestId('motion-make') as HTMLButtonElement;
     expect(make.textContent).toBe('Make it (60 credits)');
     expect(make.disabled).toBe(true);
@@ -125,7 +137,7 @@ describe('making one', () => {
   it('says why a portrait did not work out, and starts over', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     painted = portrait({ state: 'failed', errorCode: 'MOTION_CONTENT_BLOCKED' });
-    await show();
+    await show({ characterId: MOTION_NEW });
     fireEvent.change(screen.getByTestId('motion-text'), { target: { value: 'a fox knight' } });
     await act(async () => { fireEvent.click(screen.getByTestId('motion-paint')); });
     await flush();
@@ -143,7 +155,7 @@ describe('waiting for a portrait', () => {
   it('can be left, keeping the words, and stops looking', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     painted = portrait();
-    await show();
+    await show({ characterId: MOTION_NEW });
     fireEvent.change(screen.getByTestId('motion-text'), { target: { value: 'a fox knight' } });
     await act(async () => { fireEvent.click(screen.getByTestId('motion-paint')); });
     await flush();
@@ -161,7 +173,7 @@ describe('waiting for a portrait', () => {
   it('can be left after the page was reloaded, with the words it was painted from', async () => {
     localStorage.setItem('openpixo.motion.portrait', PORTRAIT);
     painted = portrait({ text: 'a fox knight' });
-    await show();
+    await show({ characterId: MOTION_NEW });
     fireEvent.click(within(screen.getByTestId('motion-painting')).getByRole('button', { name: 'Back' }));
     expect((screen.getByTestId('motion-text') as HTMLTextAreaElement).value).toBe('a fox knight');
   });
@@ -169,7 +181,7 @@ describe('waiting for a portrait', () => {
   it('is never painted again without the picture it was painted from', async () => {
     localStorage.setItem('openpixo.motion.portrait', PORTRAIT);
     painted = portrait({ state: 'ready', text: '', fromPicture: true, expiresAt: '2999-01-01T00:00:00.000Z' });
-    await show();
+    await show({ characterId: MOTION_NEW });
     await act(async () => { fireEvent.click(screen.getByTestId('motion-again')); });
     await flush();
     expect(sent('/api/motion/portraits', 'POST')).toEqual([]);
@@ -204,6 +216,7 @@ describe('one moving character', () => {
     expect(actor.mood).toHaveBeenCalledWith('happy');
     fireEvent.click(screen.getByTestId('motion-talk'));
     expect(actor.talk).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('tab', { name: 'Use' }));
     expect(screen.getByTestId('motion-download').getAttribute('href')).toBe(`/api/motion/characters/${ID}/file?download=1`);
     await act(async () => { fireEvent.click(screen.getByTestId('motion-install')); });
     await flush();
@@ -220,5 +233,37 @@ describe('one moving character', () => {
     expect([...progress.querySelectorAll('li')].map(li => li.textContent)).toEqual(['Portrait', 'Painting', 'Checking', 'Putting it together', 'Finishing']);
     expect(within(progress).getByRole('progressbar').getAttribute('aria-valuenow')).toBe('30');
     expect(player.createPixoMotion).not.toHaveBeenCalled();
+  });
+});
+
+describe('looking at one closely', () => {
+  it('frames, zooms, pauses, changes the backdrop and where it looks', async () => {
+    await show({ characterId: ID });
+    await flush();
+    fireEvent.click(screen.getByTestId('motion-frame-face'));
+    expect(actor.frame).toHaveBeenLastCalledWith(expect.any(Number), 410, 513);
+    expect(screen.getByTestId('motion-frame-face').getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+    expect(screen.getByTestId('motion-frame-face').getAttribute('aria-pressed')).toBe('false');
+    fireEvent.doubleClick(screen.getByTestId('motion-stage'));
+    expect(screen.getByTestId('motion-zoom').textContent).toBe('100%');
+    fireEvent.click(screen.getByTestId('motion-pause'));
+    expect(screen.getByTestId('motion-pause').textContent).toContain('Play');
+    fireEvent.click(screen.getByTestId('motion-bg-light'));
+    expect(screen.getByTestId('motion-stage').parentElement!.dataset.backdrop).toBe('light');
+    expect(JSON.parse(localStorage.getItem('openpixo.motion.backdrop')!)).toMatchObject({ kind: 'light' });
+    fireEvent.click(screen.getByTestId('motion-gaze-camera'));
+    expect(actor.lookAt).toHaveBeenLastCalledWith(0, 0);
+  });
+
+  it('holds a pose the user sets and lets it go again', async () => {
+    await show({ characterId: ID });
+    await flush();
+    fireEvent.click(screen.getByRole('tab', { name: 'Pose' }));
+    expect(screen.queryByLabelText('Blush')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Turn head'), { target: { value: '12' } });
+    expect(actor.set).toHaveBeenLastCalledWith({ angleX: 12 });
+    fireEvent.click(screen.getByRole('button', { name: 'Let it move on its own' }));
+    expect(actor.release).toHaveBeenCalledWith();
   });
 });

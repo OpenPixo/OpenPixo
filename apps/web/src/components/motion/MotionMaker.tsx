@@ -1,13 +1,20 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { Button, Input, Textarea } from '@openpixo/components';
 import { MOTION_NAME_MAX, MOTION_PICTURE_MAX_BYTES, MOTION_PICTURE_TYPES, MOTION_TEXT_MAX, type MotionJob, type MotionPortrait, type MotionService } from '@openpixo/contracts';
 import { useI18n } from '../../i18n';
+import type { Dict } from '../../i18n/types';
 import { fetchPortrait, motionErrorCode, orderMotion, paintPortrait, portraitPicture, refreshMotionStatus } from '../../providers/motion';
+import { Icon } from '../Icon';
+import { showCamera, WHOLE } from './motion-camera';
 import { codeText, errorText } from './motion-text';
+import { MOOD_NAMES } from './MotionViewer';
+import { useMotionActor, type MotionPlayback } from './use-motion-actor';
 import styles from './Motion.module.css';
 
 /** A portrait is looked at this often while it is painted. */
 const PORTRAIT_MS = 2_000;
+/** Portraits of this visit kept side by side to choose from. */
+const KEEP_PAINTED = 4;
 
 type Step = { kind: 'describe' } | { kind: 'painting'; portraitId: string } | { kind: 'portrait'; portrait: MotionPortrait } | { kind: 'confirm'; portrait: MotionPortrait; requestId: string };
 
@@ -18,8 +25,12 @@ const kept = (): string | null => { try { return localStorage.getItem(KEPT); } c
 
 /** What is being made. The page holds it, so a look at a character loses nothing. */
 export function useMotionMaker() {
-  const [text, setText] = useState(''), [picture, setPicture] = useState<File | null>(null), [step, setStep] = useState<Step>({ kind: 'describe' });
-  const [name, setName] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null);
+  const [text, setText] = useState(''), [picture, setPicture] = useState<File | null>(null), [step, setStepRaw] = useState<Step>({ kind: 'describe' });
+  const [name, setName] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null), [painted, setPainted] = useState<MotionPortrait[]>([]);
+  const setStep = useCallback((next: Step) => {
+    setStepRaw(next);
+    if (next.kind === 'portrait') setPainted(all => [...all.filter(p => p.id !== next.portrait.id), next.portrait].slice(-KEEP_PAINTED));
+  }, []);
   const id = step.kind === 'painting' ? step.portraitId : step.kind === 'describe' ? null : step.portrait.id;
   const restored = useRef(false);
   useEffect(() => {
@@ -37,24 +48,33 @@ export function useMotionMaker() {
       }
     }
     keep(id);
-  }, [id, step.kind]);
-  return { text, setText, picture, setPicture, step, setStep, name, setName, busy, setBusy, error, setError };
+  }, [id, step.kind, setStep]);
+  const reset = useCallback(() => { setStepRaw({ kind: 'describe' }); setText(''); setPicture(null); setName(''); setPainted([]); }, []);
+  return { text, setText, picture, setPicture, step, setStep, name, setName, busy, setBusy, error, setError, painted, reset };
 }
+export type MotionMakerState = ReturnType<typeof useMotionMaker>;
 
 const unsure = (error: unknown): boolean => { const code = motionErrorCode(error); return code === null || code === 'CLOUD_UNAVAILABLE'; };
+const EXAMPLES: (keyof Dict)[] = ['motion.example.1', 'motion.example.2', 'motion.example.3', 'motion.example.4'];
+const STEP_NAMES: (keyof Dict)[] = ['motion.stepper.describe', 'motion.stepper.portrait', 'motion.stepper.make'];
+const stepNumber = (step: Step): number => step.kind === 'describe' ? 1 : step.kind === 'confirm' ? 3 : 2;
 
-/** Describe or show it → look at the portrait → take it or ask again → see the price → make it. */
-export function MotionMaker({ maker, service, available, onOrdered, onOpenAccount }: {
-  maker: ReturnType<typeof useMotionMaker>;
+/** 1 describe or show it → 2 pick a portrait (free, again if wanted) → 3 name it, see the price and make it. */
+export function MotionCreate({ maker, service, available, sampleId, balance, onBack, onOrdered, onOpenAccount }: {
+  maker: MotionMakerState;
   service: MotionService | null;
   /** The user's credits; null while unknown. */
   available: number | null;
+  /** A finished character of the user's to show what one does; null shows the words alone. */
+  sampleId: string | null;
+  balance: ReactNode;
+  onBack: () => void;
   onOrdered: (job: MotionJob) => void;
   onOpenAccount: () => void;
 }) {
   const { t } = useI18n();
-  const { text, setText, picture, setPicture, step, setStep, name, setName, busy, setBusy, error, setError } = maker;
-  const [preview, setPreview] = useState<string | null>(null), [credits, setCredits] = useState(false);
+  const { text, setText, picture, setPicture, step, setStep, name, setName, busy, setBusy, error, setError, painted, reset } = maker;
+  const [preview, setPreview] = useState<string | null>(null), [credits, setCredits] = useState(false), [dropping, setDropping] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null), alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   useEffect(() => {
@@ -98,10 +118,7 @@ export function MotionMaker({ maker, service, available, onOrdered, onOpenAccoun
     try {
       const job = await orderMotion(portrait.id, name.trim(), requestId);
       if (!alive.current) return;
-      setStep({ kind: 'describe' });
-      setText('');
-      setPicture(null);
-      setName('');
+      reset();
       onOrdered(job);
     } catch (e) {
       if (!alive.current) return;
@@ -118,85 +135,147 @@ export function MotionMaker({ maker, service, available, onOrdered, onOpenAccoun
     setError(null);
     setPicture(file);
   }
+  const drop = (event: DragEvent<HTMLDivElement>): void => { event.preventDefault(); setDropping(false); if (!busy) choose(event.dataTransfer.files[0]); };
 
   const paused = !service || service.paused, left = service?.portraitsLeft ?? 0, price = service?.price ?? null;
   const problem = error && <p className={styles.problem} role="alert">{error}{credits && <> <Button size="sm" onClick={onOpenAccount}>{t('generate.topUp')}</Button></>}</p>;
+  const now = stepNumber(step);
 
+  let body: ReactNode;
   if (step.kind === 'describe') {
     const enough = text.trim().length >= 2 || Boolean(picture);
-    return <section className={styles.box} aria-label={t('motion.describe')} data-testid="motion-describe">
-      <h2>{t('motion.describe')}</h2>
-      <Textarea className={styles.words} rows={2} maxLength={MOTION_TEXT_MAX} value={text} disabled={busy} placeholder={t('motion.placeholder')} aria-label={t('motion.describe')} onChange={e => setText(e.target.value)} data-testid="motion-text" />
-      <div className={styles.options}>
-        <input ref={fileInput} type="file" hidden accept={MOTION_PICTURE_TYPES.join(',')} onChange={e => { choose(e.target.files?.[0]); e.target.value = ''; }} data-testid="motion-picture-input" />
-        {preview ? <span className={styles.pictureChip}><img src={preview} alt="" /><span>{picture?.name}</span>
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => setPicture(null)}>{t('motion.pictureRemove')}</Button></span>
-          : <Button size="sm" variant="secondary" disabled={busy} onClick={() => fileInput.current?.click()}>{t('motion.picture')}</Button>}
-        <span className={styles.hint}>{t('motion.pictureHint')}</span>
-        <span className={styles.spacer} />
-        {service && <span className={styles.hint}>{t('motion.portraitsLeft', { count: left })}</span>}
-        <Button variant="primary" disabled={busy || !enough || paused || left < 1} onClick={() => void paint()} data-testid="motion-paint">{busy ? t('motion.painting') : t('motion.paint')}</Button>
-      </div>
-      <p className={styles.hint}>{t('motion.portraitFree')}</p>
-      {problem}
-    </section>;
-  }
-
-  if (step.kind === 'painting') {
-    return <section className={styles.box} aria-label={t('motion.painting')} data-testid="motion-painting">
-      <div className={styles.portraitRow}>
-        <div className={`${styles.portrait} ${styles.portraitPainting}`}>{preview && <img src={preview} alt="" />}</div>
-        <div className={styles.portraitSide}>
-          <h2 role="status">{t('motion.painting')}</h2>
-          <p className={styles.hint}>{t('motion.paintingHint')}</p>
-          <p className={styles.hint}>{t('motion.paintingBackHint')}</p>
-          <div className={styles.actions}><Button variant="ghost" onClick={() => setStep({ kind: 'describe' })} data-testid="motion-painting-back">{t('motion.back')}</Button></div>
-        </div>
-      </div>
-      {problem}
-    </section>;
-  }
-
-  const { portrait } = step;
-  if (step.kind === 'portrait') {
-    // after a reload the picture is not here any more: painting again without it would paint someone else
-    const lost = portrait.fromPicture && !picture;
-    const again = (): void => { if (lost) { setStep({ kind: 'describe' }); setError(t('motion.pictureAgain')); } else void paint(); };
-    return <section className={styles.box} aria-label={t('motion.portraitAlt')} data-testid="motion-portrait">
-      <div className={styles.portraitRow}>
-        <div className={styles.portrait}><img src={portraitPicture(portrait.id)} alt={t('motion.portraitAlt')} /></div>
-        <div className={styles.portraitSide}>
-          <h2>{t('motion.portraitQuestion')}</h2>
-          <p className={styles.hint}>{t('motion.portraitFree')}</p>
-          <div className={styles.actions}>
-            <Button variant="primary" onClick={() => setStep({ kind: 'confirm', portrait, requestId: crypto.randomUUID() })} data-testid="motion-use">{t('motion.usePortrait')}</Button>
-            <Button variant="secondary" disabled={busy || paused || left < 1} onClick={again} data-testid="motion-again">{t('motion.tryAgainLeft', { count: left })}</Button>
-            <Button variant="ghost" disabled={busy} onClick={() => setStep({ kind: 'describe' })}>{t('motion.back')}</Button>
+    body = <>
+      <div className={styles.createGrid}>
+        <section className={styles.box} aria-label={t('motion.describe')} data-testid="motion-describe">
+          <h2>{t('motion.who')}</h2>
+          <p className={styles.hint}>{t('motion.whoHint')}</p>
+          <Textarea className={styles.words} rows={4} maxLength={MOTION_TEXT_MAX} value={text} disabled={busy} placeholder={t('motion.placeholder')} aria-label={t('motion.describe')} onChange={e => setText(e.target.value)} data-testid="motion-text" />
+          <div className={styles.examples}>
+            {EXAMPLES.map(key => <button key={key} type="button" className={styles.example} disabled={busy} onClick={() => setText(t(key))}>{t(key)}</button>)}
           </div>
-        </div>
+          <div className={styles.or}>{t('motion.or')}</div>
+          <div className={styles.drop} data-over={dropping ? 'true' : undefined} onDragOver={e => { e.preventDefault(); setDropping(true); }} onDragLeave={() => setDropping(false)} onDrop={drop}>
+            <input ref={fileInput} type="file" hidden accept={MOTION_PICTURE_TYPES.join(',')} onChange={e => { choose(e.target.files?.[0]); e.target.value = ''; }} data-testid="motion-picture-input" />
+            {preview ? <>
+              <img className={styles.dropPicture} src={preview} alt="" />
+              <div className={styles.dropWords}><strong>{picture?.name}</strong><span>{t('motion.pictureUsed')}</span></div>
+              <Button size="sm" variant="ghost" disabled={busy} onClick={() => setPicture(null)}>{t('motion.pictureRemove')}</Button>
+            </> : <>
+              <span className={styles.dropIcon}><Icon name="image" size={18} /></span>
+              <div className={styles.dropWords}><strong>{t('motion.pictureTitle')}</strong><span>{t('motion.pictureHint')}</span></div>
+              <Button size="sm" variant="secondary" disabled={busy} onClick={() => fileInput.current?.click()}>{t('motion.picture')}</Button>
+            </>}
+          </div>
+          {problem}
+        </section>
+        <aside className={`${styles.box} ${styles.get}`}>
+          {sampleId && <MotionSample characterId={sampleId} />}
+          <dl className={styles.facts}>
+            <div><dt>{t('motion.get.what')}</dt><dd>{t('motion.get.whatText')}</dd></div>
+            <div><dt>{t('motion.get.does')}</dt><dd>{t('motion.get.doesText')}</dd></div>
+            <div><dt>{t('motion.get.where')}</dt><dd>{t('motion.get.whereText')}</dd></div>
+          </dl>
+        </aside>
       </div>
-      {problem}
-    </section>;
-  }
-
-  const named = name.trim().length > 0 && [...name.trim()].length <= MOTION_NAME_MAX, short = price !== null && available !== null && available < price;
-  return <section className={styles.box} aria-label={t('motion.confirm')} data-testid="motion-confirm">
-    <div className={styles.portraitRow}>
-      <div className={styles.portrait}><img src={portraitPicture(portrait.id)} alt={t('motion.portraitAlt')} /></div>
-      <div className={styles.portraitSide}>
+      <footer className={styles.createFoot}>
+        <span className={styles.hint}>{service ? t('motion.paintNote', { count: left }) : t('motion.portraitFree')}</span>
+        <Button variant="primary" size="lg" disabled={busy || !enough || paused || left < 1} onClick={() => void paint()} data-testid="motion-paint">
+          {busy ? t('motion.painting') : t('motion.paint')} <Icon name="arrow-right" size={16} />
+        </Button>
+      </footer>
+    </>;
+  } else if (step.kind === 'painting' || step.kind === 'portrait') {
+    const portrait = step.kind === 'portrait' ? step.portrait : null;
+    // after a reload the picture is not here any more: painting again without it would paint someone else
+    const lost = Boolean(portrait?.fromPicture) && !picture;
+    const again = (): void => { if (lost) { setStep({ kind: 'describe' }); setError(t('motion.pictureAgain')); } else void paint(); };
+    body = <div className={styles.pick}>
+      <div className={styles.bigStage}>
+        {portrait ? <img key={portrait.id} src={portraitPicture(portrait.id)} alt={t('motion.portraitAlt')} />
+          : <div className={styles.paintingNote} role="status"><span className={styles.shimmer} aria-hidden="true" />{t('motion.painting')}</div>}
+      </div>
+      <aside className={`${styles.box} ${styles.side}`} data-testid={portrait ? 'motion-portrait' : 'motion-painting'}>
+        <h2>{portrait ? t('motion.portraitQuestion') : t('motion.painting')}</h2>
+        <p className={styles.hint}>{portrait ? t('motion.portraitQuestionHint') : t('motion.paintingHint')}</p>
+        {!portrait && <p className={styles.hint}>{t('motion.paintingBackHint')}</p>}
+        {painted.length > 0 && <div className={styles.thumbs} role="group" aria-label={t('motion.painted')}>
+          {painted.map((p, i) => <button key={p.id} type="button" className={styles.thumb} aria-pressed={portrait?.id === p.id} aria-label={t('motion.paintedOne', { n: i + 1 })} onClick={() => setStep({ kind: 'portrait', portrait: p })}>
+            <img src={portraitPicture(p.id)} alt="" />
+          </button>)}
+        </div>}
+        {portrait && <>
+          <Button variant="primary" size="lg" onClick={() => setStep({ kind: 'confirm', portrait, requestId: crypto.randomUUID() })} data-testid="motion-use">{t('motion.usePortrait')} <Icon name="arrow-right" size={16} /></Button>
+          <Button variant="secondary" disabled={busy || paused || left < 1} onClick={again} data-testid="motion-again">{t('motion.tryAgainLeft', { count: left })}</Button>
+        </>}
+        <Button variant="ghost" disabled={busy} onClick={() => setStep({ kind: 'describe' })} data-testid="motion-edit">{portrait ? t('motion.editWords') : t('motion.back')}</Button>
+        {problem}
+      </aside>
+    </div>;
+  } else {
+    const { portrait } = step;
+    const named = name.trim().length > 0 && [...name.trim()].length <= MOTION_NAME_MAX, short = price !== null && available !== null && available < price;
+    body = <div className={styles.pick} data-testid="motion-confirm">
+      <div className={styles.bigStage}><img src={portraitPicture(portrait.id)} alt={t('motion.portraitAlt')} /></div>
+      <aside className={`${styles.box} ${styles.side}`}>
         <h2>{t('motion.confirm')}</h2>
         <label className={styles.field}><span>{t('motion.nameLabel')}</span>
-          <Input value={name} maxLength={MOTION_NAME_MAX} disabled={busy} placeholder={t('motion.namePlaceholder')} onChange={e => setName(e.target.value)} data-testid="motion-name" /></label>
-        {price !== null && <p className={styles.price}>{t('motion.price', { credits: price })}{available !== null && <span> · {t('motion.available', { count: available })}</span>}</p>}
-        <p className={styles.hint}>{t('motion.priceNote')}</p>
-        <p className={styles.hint}>{t('motion.makingHint')}</p>
-        <div className={styles.actions}>
-          {short ? <Button variant="primary" onClick={onOpenAccount}>{t('generate.topUp')}</Button>
-            : <Button variant="primary" disabled={busy || !named || paused || price === null} onClick={() => void order(portrait, step.requestId)} data-testid="motion-make">{busy ? t('motion.ordering') : t('motion.make', { credits: price ?? 0 })}</Button>}
-          <Button variant="ghost" disabled={busy} onClick={() => setStep({ kind: 'portrait', portrait })}>{t('motion.back')}</Button>
-        </div>
+          <Input value={name} maxLength={MOTION_NAME_MAX} disabled={busy} placeholder={t('motion.namePlaceholder')} autoFocus onChange={e => setName(e.target.value)} data-testid="motion-name" /></label>
+        {price !== null && <div className={styles.price}><strong data-testid="motion-price">{price}</strong><span>{t('motion.credits')}</span></div>}
+        {price !== null && available !== null && <p className={styles.hint}>{short ? t('motion.short', { count: available }) : t('motion.after', { count: available, after: available - price })}</p>}
+        <ul className={styles.points}>
+          <li>{t('motion.priceNote')}</li>
+          <li>{t('motion.makingHint')}</li>
+        </ul>
+        {short ? <Button variant="primary" size="lg" onClick={onOpenAccount}>{t('generate.topUp')}</Button>
+          : <Button variant="primary" size="lg" disabled={busy || !named || paused || price === null} onClick={() => void order(portrait, step.requestId)} data-testid="motion-make">{busy ? t('motion.ordering') : t('motion.make', { credits: price ?? 0 })}</Button>}
+        {!named && !short && <p className={styles.hint}>{t('motion.nameFirst')}</p>}
+        <Button variant="ghost" disabled={busy} onClick={() => setStep({ kind: 'portrait', portrait })}>{t('motion.otherPortrait')}</Button>
+        {problem}
+      </aside>
+    </div>;
+  }
+
+  return <>
+    <header className={styles.detailHeader}>
+      <Button size="icon" variant="ghost" aria-label={t('motion.back')} onClick={onBack}><Icon name="arrow-left" size={16} /></Button>
+      <h1>{t('motion.new')}</h1>
+      <ol className={styles.stepper} aria-label={t('motion.stepper.label')}>
+        {STEP_NAMES.map((key, i) => <li key={key} data-state={i + 1 < now ? 'done' : i + 1 === now ? 'now' : undefined} aria-current={i + 1 === now ? 'step' : undefined}>
+          <span>{i + 1 < now ? <Icon name="check" size={12} /> : i + 1}</span>{t(key)}
+        </li>)}
+      </ol>
+      <div className={styles.right}>{balance}</div>
+    </header>
+    <div className={styles.scroll}>
+      <div className={styles.create}>
+        {service?.paused && <p className={styles.notice} role="status">{t('motion.paused')}</p>}
+        {body}
       </div>
     </div>
-    {problem}
-  </section>;
+  </>;
+}
+
+/** One of the user's own characters going through what it can do, to show what a new one will be. */
+function MotionSample({ characterId }: { characterId: string }) {
+  const { t } = useI18n();
+  const host = useRef<HTMLDivElement>(null), playback = useRef<MotionPlayback>({ paused: false, speed: 1 });
+  const { state, actor } = useMotionActor(characterId, host, playback, a => showCamera(a, WHOLE));
+  const [mood, setMood] = useState('calm');
+  useEffect(() => {
+    if (!actor) return;
+    const moods = ['happy', 'smile', 'surprised', 'shy', 'calm'].filter(m => actor.moods?.includes(m) ?? true);
+    let i = 0;
+    const timer = setInterval(() => {
+      const next = moods[i % moods.length]!;
+      i += 1;
+      setMood(actor.mood(next));
+      if (next === 'smile') actor.talk(2);
+      actor.lookAt(Math.sin(i) * 0.6, Math.cos(i * 1.3) * 0.35);
+    }, 2200);
+    return () => clearInterval(timer);
+  }, [actor]);
+  if (state === 'failed') return null;
+  return <div ref={host} className={styles.sample} aria-hidden="true">
+    {state === 'shown' && MOOD_NAMES[mood] && <span className={styles.sampleMood}>{t(MOOD_NAMES[mood])}</span>}
+  </div>;
 }
