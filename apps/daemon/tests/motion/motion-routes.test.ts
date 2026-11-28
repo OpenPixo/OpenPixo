@@ -31,7 +31,7 @@ let facts: MotionFacts, root: string, sdk: string, db: ReturnType<typeof openDat
 let asked: { route: string; method: string; body: any }[], downloads: string[], painted: boolean, jobState: MotionJob['state'], files: Map<string, Buffer>, baseUrl: string, cloud: (route: string, method: string, body: unknown) => unknown;
 
 function answer(route: string, method: string): unknown {
-  if (route === 'motion/service') return { ...SECRET, paused: false, priceVersion: 2, price: 60, portraitsPerDay: 10, portraitsLeft: 7 };
+  if (route === 'motion/service') return { ...SECRET, paused: false, priceVersion: 2, price: 60, portraitPrice: 4, portraitPicturePrice: 7, portraitsPerDay: 10, portraitsLeft: 7 };
   if (route === 'motion/portraits' && method === 'POST') return { ...portrait(), ...SECRET };
   if (route === `motion/portraits/${PORTRAIT}`) return { ...portrait({ state: painted ? 'ready' : 'painting' }), ...SECRET };
   if (route === `motion/portraits/${PORTRAIT}/download`) return { id: PORTRAIT, baseUrl: `${ORIGIN}/files/p`, token: 'file-token', expiresAt: at, files: [{ name: 'portrait.png', bytes: PAINTED.length, sha256: sha(PAINTED) }, { name: 'making.png', bytes: 1, sha256: sha(Buffer.from('x')) }] };
@@ -121,7 +121,7 @@ const pictureForm = (data: Buffer, text = 'a fox knight'): FormData => {
 
 describe('the service', () => {
   it('says whether there is one before anything else', async () => {
-    expect((await call('/motion/service')).json).toEqual({ available: true, signedIn: true, service: { paused: false, priceVersion: 2, price: 60, portraitsPerDay: 10, portraitsLeft: 7 } });
+    expect((await call('/motion/service')).json).toEqual({ available: true, signedIn: true, service: { paused: false, priceVersion: 2, price: 60, portraitPrice: 4, portraitPicturePrice: 7, portraitsPerDay: 10, portraitsLeft: 7 } });
     signedIn = false;
     expect((await call('/motion/service')).json).toEqual({ available: true, signedIn: false, service: null });
     available = false;
@@ -141,7 +141,10 @@ describe('from a portrait to a moving character', () => {
   it('paints, waits, orders, waits and downloads the file once', async () => {
     expect((await call('/motion/portraits', 'POST', { text: ' a fox knight ', requestId: 'request-portrait-1', evil: 1 })).json).toEqual(portrait());
     expect(asked.at(-1)).toEqual({ route: 'motion/portraits', method: 'POST', body: { text: 'a fox knight', requestId: 'request-portrait-1' } });
+    // a portrait is paid for when it is asked for
+    expect(balanceReads).toBe(1);
     expect((await call(`/motion/portraits/${PORTRAIT}`)).json.state).toBe('painting');
+    expect(balanceReads).toBe(1);
     expect(await call(`/motion/portraits/${PORTRAIT}/picture`)).toMatchObject({ status: 409, json: { error: { code: 'MOTION_PORTRAIT_NOT_READY' } } });
     painted = true;
     const picture = await call(`/motion/portraits/${PORTRAIT}/picture`);
@@ -150,14 +153,18 @@ describe('from a portrait to a moving character', () => {
     await call(`/motion/portraits/${PORTRAIT}/picture`);
     // only the portrait, once, and nothing the app does not know
     expect(downloads).toEqual([`${ORIGIN}/files/p/portrait.png`]);
+    // and settled once when it is seen painted
+    expect((await call(`/motion/portraits/${PORTRAIT}`)).json.state).toBe('ready');
+    const settled = balanceReads;
+    expect(settled).toBe(2);
 
     expect((await call('/motion/jobs', 'POST', { portraitId: PORTRAIT, name: ' Fox Knight ', requestId: 'request-order-1', credits: 1 })).json).toEqual(job());
     expect(asked.at(-1)!.body).toEqual({ portraitId: PORTRAIT, name: 'Fox Knight', requestId: 'request-order-1' });
-    expect(balanceReads).toBe(1);
+    expect(balanceReads).toBe(settled + 1);
     expect((await call(`/motion/jobs/${JOB}`)).json).toMatchObject({ state: 'building', progress: 0.4 });
     jobState = 'succeeded';
     expect((await call(`/motion/jobs/${JOB}`)).json).toMatchObject({ state: 'succeeded', creditsCharged: 60 });
-    expect(balanceReads).toBe(2);
+    expect(balanceReads).toBe(settled + 2);
 
     expect((await call('/motion/characters')).json).toEqual({ characters: [character()], suggestions: [] });
     const file = await call(`/motion/characters/${CHARACTER}/file`);

@@ -8,7 +8,7 @@ export type MotionAccount = Pick<CharacterAccount, 'characterOrigin' | 'hasSessi
 
 /** Pixo Motion, spoken to as the signed-in user. */
 export class MotionCloud {
-  /** Jobs that were seen running, to notice when one ends and its credits settle. */
+  /** Jobs and portraits that were seen running, to notice when one ends and its credits settle. */
   private readonly running = new Set<string>();
   constructor(private readonly account: MotionAccount) {}
 
@@ -42,8 +42,17 @@ export class MotionCloud {
   }
 
   async service(): Promise<MotionService> { return wire.service(await this.json('service')); }
-  async paint(request: MotionPortraitRequest): Promise<MotionPortrait> { return wire.portrait(await this.json('portraits', 'POST', request)); }
-  async portrait(id: string): Promise<MotionPortrait> { return wire.portrait(await this.json(`portraits/${id}`)); }
+  /** A portrait is paid for when it is asked for, and settled or given back when it ends. */
+  private painted(portrait: MotionPortrait): MotionPortrait {
+    if (portrait.state === 'painting') this.running.add(portrait.id);
+    else if (this.running.delete(portrait.id)) this.account.creditsChanged();
+    return portrait;
+  }
+  /** Spends the portrait's price. The same request id answers the same portrait and charges once. */
+  async paint(request: MotionPortraitRequest): Promise<MotionPortrait> {
+    try { return this.painted(wire.portrait(await this.json('portraits', 'POST', request))); } finally { this.account.creditsChanged(); }
+  }
+  async portrait(id: string): Promise<MotionPortrait> { return this.painted(wire.portrait(await this.json(`portraits/${id}`))); }
   async portraitFiles(id: string): Promise<wire.RemoteFiles> { return wire.download(await this.json(`portraits/${id}/download`, 'POST'), this.origin(), ['portrait.png']); }
 
   /** Spends credits. The same request id answers the same job, so a lost answer can be asked for again. */
