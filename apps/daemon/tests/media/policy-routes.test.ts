@@ -481,7 +481,8 @@ describe('run-scoped media policy routes', () => {
     });
   });
 
-  it('preserves token-bearing legacy project overrides outside sandbox mode', () => {
+  // Review 2.5.3: an agent's token named another project and generated there when sandbox mode was off.
+  it('rejects token-bearing legacy project overrides outside sandbox mode too', () => {
     const decision = resolveLegacyMediaRouteGrant({
       grant: {
         allowedEndpoints: ['/api/tools/media/generate'],
@@ -492,12 +493,25 @@ describe('run-scoped media policy routes', () => {
         runId: 'run-1',
         token: 'token',
       },
+      agentToken: true,
       projectId: 'other-project',
       requestProjectOverride: (projectId, tokenProjectId) => projectId !== tokenProjectId,
       sandboxMode: false,
     });
 
-    expect(decision).toMatchObject({ ok: true });
+    expect(decision).toMatchObject({ code: 'FORBIDDEN', ok: false, status: 403 });
+  });
+
+  it('never reads an agent token that does not validate as the user', () => {
+    const decision = resolveLegacyMediaRouteGrant({
+      grant: null,
+      agentToken: true,
+      projectId: 'project-1',
+      requestProjectOverride: (projectId, tokenProjectId) => projectId !== tokenProjectId,
+      sandboxMode: false,
+    });
+
+    expect(decision).toMatchObject({ code: 'TOOL_TOKEN_INVALID', ok: false, status: 401 });
   });
 
   async function startProjectServer(name: string): Promise<{

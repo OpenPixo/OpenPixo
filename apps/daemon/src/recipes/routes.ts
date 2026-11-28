@@ -4,7 +4,7 @@ import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { skillFitsEngine } from '../game/default-skills.js';
 import type { Express, NextFunction, Request, Response } from 'express';
-import { PRODUCT_CLI_NAME, recipeActsOnResultOf, RecipeAdoptRequestSchema, RecipeQuoteRequestSchema, RecipeRunRequestSchema, resolveLocalizedText, type CharacterUpdateRequest, type EngineProfile, type RecipeCodeRunResponse, type RecipeDetail, type RecipeQuoteRequest, type RecipeRun, type RecipeRunListResponse, type RecipeRunQuote, type RecipeRunRequest } from '@openpixo/contracts';
+import { gamePlanIsPending, PRODUCT_CLI_NAME, recipeActsOnResultOf, RecipeAdoptRequestSchema, RecipeQuoteRequestSchema, RecipeRunRequestSchema, resolveLocalizedText, type CharacterUpdateRequest, type EngineProfile, type RecipeCodeRunResponse, type RecipeDetail, type RecipeQuoteRequest, type RecipeRun, type RecipeRunListResponse, type RecipeRunQuote, type RecipeRunRequest } from '@openpixo/contracts';
 import { getProject } from '../db.js';
 import { ensureProject, resolveProjectDir } from '../projects.js';
 import { readMaskedConfig } from '../media/config.js';
@@ -29,6 +29,7 @@ import { renderRecipeTemplate } from './template.js';
 import { resolveArtStyleForGeneration } from '../styles/service.js';
 import { gameLookFromMetadata, type RecipeLook } from './game-look.js';
 import { registerGenerateRoutes } from './generate-routes.js';
+import { GAME_PLAN_NOT_APPROVED } from '../routes/game-plan.js';
 import { GENERATE_AREA_DIR, assertNoGameRequest, pictureType, saveGenerateReference } from './generate-area.js';
 import { recipePath } from './paths.js';
 import { NOOP_GAME_FUNNEL, recipeCandidatesAdoptedProperties, recipeRunSettledProperties, type GameFunnelRecorder } from '../game/game-funnel.js';
@@ -292,6 +293,11 @@ export function registerRecipeRoutes(app: Express, ctx: RecipeRoutesDeps): Recip
   }
 
   async function run(target: RunTarget, request: RecipeRunRequest, req: Request, res: Response, next: NextFunction): Promise<void> {
+    // Every route that starts a run comes through here (the per-game route and the 生成 page's,
+    // which `pixo recipe run` uses), so the planning hold lives here and not on a path.
+    if (target.grant && gamePlanIsPending(target.value?.metadata)) {
+      sendApiError(res, 409, GAME_PLAN_NOT_APPROVED, 'Asset recipes wait until the user approves the plan'); return;
+    }
     request = await withSource(target, request);
     const detail = recipeFor(target, request);
     const recipe = detail.manifest.pixo!.recipe!;

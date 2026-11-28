@@ -553,8 +553,10 @@ import {
   configuredAllowedOrigins,
   isAllowedBrowserOrigin,
   isLocalSameOrigin,
+  isRebindingSafeHost,
   parseHostHeader,
 } from './origin-validation.js';
+import { registerAgentTokenBoundary } from './http/agent-token-boundary.js';
 import { projectPoweredPreviewOriginDecision } from './http/powered-preview-origin.js';
 import { API_TOKEN_BASIC_CHALLENGE, apiTokenAuthorizationMatches, apiTokenFromEnv, isApiAuthDisabled } from './api-token-auth.js';
 import { createWhatsNewService } from './services/whats-new.js';
@@ -2127,8 +2129,12 @@ export async function startServer({
     }
 
     const origin = req.headers.origin;
-    // Non-browser client → allow.
-    if (origin == null || origin === '') return next();
+    // No Origin: a non-browser client, or a page's same-origin read. Only the second can
+    // carry a rebound name as Host, which an operator's API token still lets through.
+    if (origin == null || origin === '') {
+      if (isRebindingSafeHost(req.headers.host, host, extraAllowedOrigins) || isApiTokenAuthorization(req.get('authorization'))) return next();
+      return res.status(403).json({ error: { code: 'FORBIDDEN', message: 'This host name does not belong to this machine' } });
+    }
 
     // Origin: null (sandboxed iframes).  Only allowed for safe, read-only
     // routes that set their own CORS headers for canvas drawing.
@@ -2154,6 +2160,7 @@ export async function startServer({
     }
     next();
   });
+  registerAgentTokenBoundary(app);
   // Heap/SQLite health: begun before the first SQLite open so a daemon that
   // dies seconds into startup still leaves a checkpoint for the next boot.
   const daemonHealth = beginDaemonHealthSession({

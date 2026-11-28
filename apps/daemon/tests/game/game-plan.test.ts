@@ -253,6 +253,13 @@ describe('the plan state at the daemon HTTP boundary', () => {
       await held(await post(`/api/projects/${id}/recipe-runs`, { recipeId: 'openpixo/none', inputs: {} }, { Authorization: `Bearer ${grant.token}` }));
     });
 
+    // `pixo recipe run` posts to the 生成 page's route, not the per-game one.
+    it('refuses an agent\'s recipe run through /api/generate/runs while planning', async () => {
+      const id = await create();
+      const grant = toolTokenRegistry.mint({ runId: `run_${randomUUID()}`, projectId: id });
+      await held(await post('/api/generate/runs', { projectId: id, recipeId: 'openpixo/none', inputs: {} }, { Authorization: `Bearer ${grant.token}` }));
+    });
+
     it('stops holding after approval and never holds the user', async () => {
       const id = await create();
       const grant = toolTokenRegistry.mint({ runId: `run_${randomUUID()}`, projectId: id });

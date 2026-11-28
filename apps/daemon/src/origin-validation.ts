@@ -173,6 +173,29 @@ export function isAllowedBrowserHost(
   return isLoopbackOrPrivateLanHost(requestHost.hostname);
 }
 
+/**
+ * True when a Host header could only come from a client that named this machine. DNS
+ * rebinding points an attacker's name at 127.0.0.1, so the page's requests reach the daemon
+ * carrying that name as Host and, being same-origin to the page, often no Origin at all.
+ * An IP address, `localhost` (and `*.localhost`, which browsers keep on loopback), the bind
+ * host and the operator's allowed origins cannot be rebound. No Host at all is not a browser.
+ */
+export function isRebindingSafeHost(
+  hostHeader: unknown,
+  bindHost: string,
+  extraAllowedOrigins: string[],
+): boolean {
+  const raw = headerValue(hostHeader);
+  if (raw == null || raw.trim() === '') return true;
+  const parsed = parseHostHeader(raw);
+  if (!parsed) return false;
+  const name = parsed.hostname.toLowerCase().replace(/\.$/, '');
+  if (name === 'localhost' || name.endsWith('.localhost')) return true;
+  if (isIpLiteralHostname(name)) return true;
+  if (name === bindHost.toLowerCase().replace(/\.$/, '')) return true;
+  return extraAllowedOrigins.some((origin) => new URL(origin).hostname.toLowerCase() === name);
+}
+
 export function isAllowedBrowserOrigin(
   origin: unknown,
   hostHeader: unknown,

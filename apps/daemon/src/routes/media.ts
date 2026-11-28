@@ -213,17 +213,30 @@ export type LegacyMediaRouteGrantDecision =
       status: number;
     };
 
+/**
+ * Who `POST /api/projects/:id/media/generate` acts for. An agent's token is held to its own
+ * project in every mode, and a `pixott_` token that does not validate is refused rather than
+ * read as the user: a caller holding the agent lane is never the user. Sandbox mode
+ * additionally requires a token.
+ */
 export function resolveLegacyMediaRouteGrant(input: {
   grant: ToolTokenGrant | null;
+  /** The request carried an agent's token, valid or not. */
+  agentToken?: boolean;
   projectId: string;
   requestProjectOverride: (projectId: string, tokenProjectId: string) => boolean;
   sandboxMode: boolean;
 }): LegacyMediaRouteGrantDecision {
-  if (
-    input.sandboxMode &&
-    input.grant &&
-    input.requestProjectOverride(input.projectId, input.grant.projectId)
-  ) {
+  if (!input.grant && input.agentToken) {
+    return {
+      ok: false,
+      code: 'TOOL_TOKEN_INVALID',
+      message: 'tool token is invalid, expired, or not allowed to generate media',
+      status: 401,
+    };
+  }
+
+  if (input.grant && input.requestProjectOverride(input.projectId, input.grant.projectId)) {
     return {
       ok: false,
       code: 'FORBIDDEN',
@@ -1234,6 +1247,7 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
       const grant = optionalToolGrantFromRequest(req, { operation: 'media:generate' });
       const grantDecision = resolveLegacyMediaRouteGrant({
         grant,
+        agentToken: isAgentToken(req),
         projectId: req.params.id,
         requestProjectOverride,
         sandboxMode: isSandboxModeEnabled(process.env),
