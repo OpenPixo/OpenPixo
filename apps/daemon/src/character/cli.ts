@@ -6,7 +6,6 @@ import {
 } from '@openpixo/contracts';
 import { accountCliApi } from '../account/cli-common.js';
 import { resolveDaemonUrl } from '../daemon-url.js';
-import { withSpendWaitNote } from '../spending/spend-cli.js';
 import { recipeCliText } from '../recipes/cli-common.js';
 
 /** Commands of `pixo character` that are about animated characters; the rest are character cards. */
@@ -43,10 +42,10 @@ async function daemonApi(flagUrl: string | undefined): Promise<Api> {
   return async <T>(route: string, method = 'GET', body?: unknown): Promise<T> => {
     let response: Response;
     try {
-      response = await withSpendWaitNote(base, method, `/api${route}`, body, () => fetch(`${base}/api${route}`, {
+      response = await fetch(`${base}/api${route}`, {
         method, headers: { 'Content-Type': 'application/json', Origin: new URL(base).origin, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      }));
+      });
     } catch { throw new Error('OpenPixo could not be reached. Open the app and try again.'); }
     const data = await response.json().catch(() => null) as (T & { error?: { code?: string; message?: string } }) | null;
     if (!response.ok) throw Object.assign(new Error(data?.error?.message ?? 'Something went wrong. Try again.'), { payload: data });

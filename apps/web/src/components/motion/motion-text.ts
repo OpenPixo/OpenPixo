@@ -10,7 +10,6 @@ const ERRORS: Partial<Record<MotionApiErrorCode, keyof Dict>> = {
   MOTION_NOT_FOUND: 'motion.gone', MOTION_PORTRAIT_LIMIT: 'motion.error.limit', MOTION_PORTRAIT_NOT_READY: 'motion.error.notReady', MOTION_PORTRAIT_USED: 'motion.error.used', MOTION_PORTRAIT_EXPIRED: 'motion.error.expired',
   MOTION_BUSY: 'motion.error.busy', MOTION_RATE_LIMITED: 'motion.error.limited', MOTION_CONTENT_BLOCKED: 'motion.error.blocked', MOTION_PAINTING_FAILED: 'motion.error.painting', MOTION_BUILD_FAILED: 'motion.error.build',
   MOTION_TIMED_OUT: 'motion.error.timedOut', MOTION_DOWNLOAD_FAILED: 'motion.error.download', CLOUD_UNAVAILABLE: 'motion.error.cloud', MOTION_NOT_CONFIGURED: 'motion.unavailable',
-  SPEND_REFUSED: 'spending.error.refused', SPEND_NEEDS_APP: 'spending.error.needsApp',
 };
 
 /** What went wrong, in the user's language. The daemon's own words say what to do about a game. */

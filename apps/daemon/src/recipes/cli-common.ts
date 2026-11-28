@@ -1,6 +1,5 @@
 import { readFile } from 'node:fs/promises';
 import { resolveDaemonUrl } from '../daemon-url.js';
-import { withSpendWaitNote } from '../spending/spend-cli.js';
 
 export async function recipeCliText(file: string): Promise<string> {
   if (file !== '-') return readFile(file, 'utf8');
@@ -27,8 +26,7 @@ export async function recipeCliApi(flagUrl?: string): Promise<(route: string, me
   const headers: Record<string, string> = { 'Content-Type': 'application/json', Origin: new URL(base).origin };
   if (process.env.PIXO_TOOL_TOKEN) headers.authorization = `Bearer ${process.env.PIXO_TOOL_TOKEN}`;
   return async (route, method = 'GET', body) => {
-    const response = await withSpendWaitNote(base, method, route, body,
-      () => fetch(`${base}${route}`, { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }));
+    const response = await fetch(`${base}${route}`, { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
     const data = await response.json() as { error?: { message?: string }; missingSkills?: string[] };
     if (!response.ok) throw new Error(data.error?.message ?? (data.missingSkills?.length ? `Enable required project skills: ${data.missingSkills.join(', ')}` : `Request failed (${response.status})`));
     return data;

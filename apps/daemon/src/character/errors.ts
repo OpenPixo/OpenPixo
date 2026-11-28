@@ -1,5 +1,5 @@
 import { CHARACTER_ERROR_CODES, type CharacterErrorCode, type CharacterErrorResponse } from '@openpixo/contracts';
-import { AccountError, accountErrorEntry } from '../account/errors.js';
+import { AccountError } from '../account/errors.js';
 
 const ERRORS: Record<CharacterErrorCode, [status: number, message: string]> = {
   ACCOUNT_SIGNED_OUT: [401, 'Sign in to your OpenPixo account first.'],
@@ -25,8 +25,6 @@ const ERRORS: Record<CharacterErrorCode, [status: number, message: string]> = {
   CHARACTER_USER_ONLY: [403, 'Only the user can do this, on the Characters page or in their own terminal.'],
   CHARACTER_DOWNLOAD_FAILED: [502, 'The character could not be downloaded. Check your connection and try again.'],
   CHARACTER_INSTALL_FAILED: [409, 'The character could not be put into this game.'],
-  SPEND_REFUSED: accountErrorEntry('SPEND_REFUSED'),
-  SPEND_NEEDS_APP: accountErrorEntry('SPEND_NEEDS_APP'),
   CHARACTER_PLAYER_EDITED: [409, 'The player script was changed by hand, so it was left alone.'],
 };
 

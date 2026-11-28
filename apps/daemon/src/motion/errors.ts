@@ -1,5 +1,5 @@
 import { MOTION_API_ERROR_CODES, type MotionApiErrorCode, type MotionErrorResponse } from '@openpixo/contracts';
-import { AccountError, accountErrorEntry } from '../account/errors.js';
+import { AccountError } from '../account/errors.js';
 
 const ERRORS: Record<MotionApiErrorCode, [status: number, message: string]> = {
   ACCOUNT_SIGNED_OUT: [401, 'Sign in to your OpenPixo account first.'],
@@ -24,8 +24,6 @@ const ERRORS: Record<MotionApiErrorCode, [status: number, message: string]> = {
   MOTION_USER_ONLY: [403, 'Only the user can do this, on the Moving character page or in their own terminal.'],
   MOTION_DOWNLOAD_FAILED: [502, 'The file could not be downloaded. Check your connection and try again.'],
   MOTION_INSTALL_FAILED: [409, 'The character could not be put into this game.'],
-  SPEND_REFUSED: accountErrorEntry('SPEND_REFUSED'),
-  SPEND_NEEDS_APP: accountErrorEntry('SPEND_NEEDS_APP'),
 };
 
 const KNOWN: ReadonlySet<string> = new Set(MOTION_API_ERROR_CODES);

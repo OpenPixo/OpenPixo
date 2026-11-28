@@ -127,8 +127,6 @@ export const CHARACTER_ERROR_CODES = [
   'CHARACTER_DRAWING_FAILED', 'CHARACTER_CONTENT_BLOCKED', 'CHARACTER_MOTION_FAILED', 'CHARACTER_TIMED_OUT', 'CHARACTER_PACKING_FAILED',
   // the daemon's own
   'CHARACTER_NOT_CONFIGURED', 'CHARACTER_USER_ONLY', 'CHARACTER_DOWNLOAD_FAILED', 'CHARACTER_INSTALL_FAILED', 'CHARACTER_PLAYER_EDITED',
-  // a spend held while an agent was working, refused or with no app to ask
-  'SPEND_REFUSED', 'SPEND_NEEDS_APP',
 ] as const;
 export type CharacterErrorCode = (typeof CHARACTER_ERROR_CODES)[number];
 export interface CharacterErrorResponse { error: { code: CharacterErrorCode; message: string } }

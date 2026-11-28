@@ -5,8 +5,6 @@ import {
   SIDECAR_MESSAGES,
   normalizeDaemonSidecarMessage,
   type DaemonStatusSnapshot,
-  type DesktopConfirmSpendInput,
-  type DesktopConfirmSpendResult,
   type DesktopExportArtifactInput,
   type DesktopExportArtifactResult,
   type DesktopExportPdfInput,
@@ -158,22 +156,6 @@ export async function startDaemonSidecar(
     },
     desktopArtifactExporter: async (input: DesktopExportArtifactInput): Promise<DesktopExportArtifactResult> => {
       return await invokeDesktop<DesktopExportArtifactResult>(SIDECAR_MESSAGES.EXPORT_ARTIFACT, input, 600_000);
-    },
-    // The answer comes back on this daemon's own connection to the desktop, from a dialog
-    // of its main process: a shell that can reach this IPC still cannot answer for it.
-    spendConfirmer: async (input: DesktopConfirmSpendInput) => {
-      try {
-        const status = await statusDesktop(3_000);
-        if (status.state !== "running" || status.capabilities?.spendConfirm !== true) return "unavailable";
-      } catch {
-        return "unavailable";
-      }
-      try {
-        const result = await invokeDesktop<DesktopConfirmSpendResult>(SIDECAR_MESSAGES.CONFIRM_SPEND, input, input.timeoutMs + 5_000);
-        return result?.decision === "approved" ? "approved" : "refused";
-      } catch {
-        return "refused";
-      }
     },
     ...(options.inheritedEnvironment == null ? {} : { inheritedEnvironment: options.inheritedEnvironment }),
     port: options.port ?? parsePort(process.env[DAEMON_PORT_ENV]),

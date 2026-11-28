@@ -557,9 +557,6 @@ import {
   parseHostHeader,
 } from './origin-validation.js';
 import { registerAgentTokenBoundary } from './http/agent-token-boundary.js';
-import { createSpendGate, type SpendConfirmer } from './spending/spend-confirmation.js';
-import { registerSpendHolds } from './spending/spend-holds.js';
-import { storeEntries } from './store/catalog.js';
 import { projectPoweredPreviewOriginDecision } from './http/powered-preview-origin.js';
 import { API_TOKEN_BASIC_CHALLENGE, apiTokenAuthorizationMatches, apiTokenFromEnv, isApiAuthDisabled } from './api-token-auth.js';
 import { createWhatsNewService } from './services/whats-new.js';
@@ -1865,11 +1862,6 @@ export interface StartServerOptions {
   desktopFrameRenderer?: DesktopFrameRenderer | null;
   desktopPdfExporter?: DesktopPdfExporter | null;
   desktopSlideRenderer?: DesktopSlideRenderer | null;
-  /**
-   * Asks the desktop app to confirm a spend that arrived while an agent run was active
-   * (`spending/spend-confirmation.ts`). Null with no desktop: such a spend is refused.
-   */
-  spendConfirmer?: SpendConfirmer | null;
   host?: string;
   port?: number;
   returnServer?: boolean;
@@ -1898,7 +1890,6 @@ export async function startServer({
   desktopFrameRenderer = null,
   desktopSlideRenderer = null,
   desktopArtifactExporter = null,
-  spendConfirmer = null,
   captureGameWeb = null,
   runtime = null,
   staticDir = STATIC_DIR,
@@ -2405,16 +2396,6 @@ export async function startServer({
     getAppVersion: currentAppVersion,
     readAnalyticsContext,
   };
-  // Spending with no token while an agent is working waits for the user's yes in the app.
-  registerSpendHolds(app, {
-    gate: createSpendGate({
-      agentRunActive: () => design.runs.list({ status: 'active' }).length > 0,
-      confirm: spendConfirmer,
-      operatorRequest: req => isApiTokenAuthorization(req.get('authorization')),
-      projectName: id => getProject(db, id)?.name ?? null,
-    }),
-    storeCredits: name => storeEntries(db).find(({ entry }) => entry.name.toLowerCase() === name.toLowerCase())?.entry.pricing?.credits ?? null,
-  });
   // Interactive Terminal sessions (node-pty). In-memory, process-local, and
   // killed on daemon shutdown — see shutdownDaemonRuns below.
   const terminalService = createTerminalService();

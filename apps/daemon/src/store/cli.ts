@@ -1,7 +1,6 @@
 import { PRODUCT_CLI_NAME } from '@openpixo/contracts';
 import { parseArgs } from 'node:util';
 import { resolveDaemonUrl } from '../daemon-url.js';
-import { withSpendWaitNote } from '../spending/spend-cli.js';
 import type { ApiErrorResponse, StoreCatalogResponse, StoreInstallRequest, StoreInstallResponse, StoreItemDetail, StorePurchaseRequest, StorePurchaseResponse } from '@openpixo/contracts';
 
 const USAGE = `${PRODUCT_CLI_NAME} store list [--kind <kind>] [--engine <engine>] [--free|--paid] [--json]
@@ -43,8 +42,8 @@ export async function runStoreCli(args: string[]): Promise<void> {
     }
     const headers: Record<string, string> = { 'Content-Type': 'application/json', Origin: new URL(base).origin };
     if (process.env.PIXO_TOOL_TOKEN) headers.authorization = `Bearer ${process.env.PIXO_TOOL_TOKEN}`;
-    const response = await withSpendWaitNote(base, body ? 'POST' : 'GET', route, body, () => fetch(`${base}${route}`, { method: body ? 'POST' : 'GET', headers,
-      ...(body ? { body: JSON.stringify(body) } : {}) }));
+    const response = await fetch(`${base}${route}`, { method: body ? 'POST' : 'GET', headers,
+      ...(body ? { body: JSON.stringify(body) } : {}) });
     const result = await response.json();
     if (!response.ok) {
       if (json) console.log(JSON.stringify(result)); else console.error((result as ApiErrorResponse).error?.message ?? `Request failed (${response.status})`);

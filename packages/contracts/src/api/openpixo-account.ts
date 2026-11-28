@@ -98,10 +98,6 @@ export const OPENPIXO_ACCOUNT_ERROR_CODES = [
   'AGENT_REQUEST_INVALID',
   'AGENT_UPSTREAM_FAILED',
   'STORE_ITEM_NOT_OWNED',
-  // A spend that arrived while an agent run was working, which the user refused in the app.
-  'SPEND_REFUSED',
-  // The same, with no desktop app to ask (a browser alone, or a headless daemon).
-  'SPEND_NEEDS_APP',
 ] as const;
 
 export type OpenPixoAccountErrorCode = (typeof OPENPIXO_ACCOUNT_ERROR_CODES)[number];

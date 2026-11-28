@@ -21,8 +21,6 @@ const ERRORS: Record<OpenPixoAccountErrorCode, { status: number; message: string
   INSUFFICIENT_CREDITS: { status: 402, message: 'Not enough credits for this item.' },
   STORE_PURCHASE_UNAVAILABLE: { status: 503, message: 'Buying Workshop items with credits opens soon.' },
   STORE_ITEM_NOT_OWNED: { status: 402, message: 'Buy this pack before downloading it.' },
-  SPEND_REFUSED: { status: 403, message: 'Nothing was spent: you said no in the OpenPixo window. It asked because the AI was working.' },
-  SPEND_NEEDS_APP: { status: 409, message: 'While the AI is working, spending needs your OK in the OpenPixo app. Open the app, or wait until the AI has finished.' },
   GENERATION_PAUSED: { status: 503, message: 'Hosted generation is temporarily paused. Local and own-key providers still work.' },
   GENERATION_SERVICE_UNKNOWN: { status: 404, message: 'This hosted generation service is unavailable.' },
   GENERATION_PARAMS_INVALID: { status: 400, message: 'The prompt or options are not supported by this hosted service.' },
@@ -52,11 +50,6 @@ export interface CloudFailure {
 }
 
 /** Provider messages and exception causes must never cross the local API boundary. */
-/** One account error as a [status, message] pair, for code tables that reuse it. */
-export function accountErrorEntry(code: OpenPixoAccountErrorCode): [status: number, message: string] {
-  return [ERRORS[code].status, ERRORS[code].message];
-}
-
 export class AccountError extends Error {
   readonly status: number;
   /** Set by the cloud client; logged, never sent to the UI, the CLI or an agent. */

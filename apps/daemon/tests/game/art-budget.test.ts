@@ -29,8 +29,6 @@ import { registerGamePlanRoutes } from '../../src/routes/game-plan.js';
 import { registerMediaRoutes } from '../../src/routes/media.js';
 import { resolveProjectDir } from '../../src/projects.js';
 import { toolTokenRegistry } from '../../src/tool-tokens.js';
-import { createSpendGate, type SpendDecision } from '../../src/spending/spend-confirmation.js';
-import { registerSpendHolds } from '../../src/spending/spend-holds.js';
 
 const styleForTest = vi.hoisted(() => ({ current: null as Record<string, unknown> | null }));
 vi.mock('../../src/styles/service.js', () => ({ resolveArtStyleForGeneration: async () => styleForTest.current, projectUsesPixelGrid: () => false }));
@@ -149,8 +147,6 @@ describe('the art budget', () => {
   let db: ReturnType<typeof openDatabase>;
   let busy: Set<string>;
   let signedIn = true;
-  /** The user's answer in the desktop app to a spend held during a run; null: no app to ask. */
-  let spendAnswer: SpendDecision | null = null;
   let ownImageTool = false;
   let harness: Harness;
   let tasks: ReturnType<typeof createMediaTaskStore>;
@@ -180,9 +176,6 @@ describe('the art budget', () => {
     const artBudget = { ledger, account, isProjectBusy: (id: string) => busy.has(id) };
     const app = express();
     app.use(express.json());
-    // As in server.ts: any busy project means an agent run is active.
-    registerSpendHolds(app, { gate: createSpendGate({ agentRunActive: () => busy.size > 0,
-      confirm: async () => spendAnswer ?? 'unavailable' }) });
     registerGamePlanRoutes(app, { db, http, paths, artBudget, templatesRoot: '', isProjectBusy: (id: string) => busy.has(id),
       authorizeProjectRequest: async () => true, authorizeProjectToolRequest: async () => true } as never);
     registerArtBudgetRoutes(app, { db, http, ...artBudget, readImageTools: async () => ownImageTool ? ['openai'] : [],
@@ -224,7 +217,6 @@ describe('the art budget', () => {
     tasks = createMediaTaskStore(db, { isRunActive: () => true });
     cloud = fakeCloud();
     busy = new Set();
-    spendAnswer = null;
     signedIn = true;
     ownImageTool = false;
     styleForTest.current = null;
@@ -1213,43 +1205,20 @@ describe('the art budget', () => {
       expect(task.status).toBe('done');
     });
 
-    // This path cannot tell the user from an agent's shell: no token, no Origin and a
-    // loopback peer is all it asks. It used to spend unasked during a run (the known gap,
-    // review 2.5.2). Now a run being active is what makes it wait for the user's yes in a
-    // dialog of the desktop app, which the shell cannot answer (`spending/`).
-    describe('a token-less local call during a run, which may be the agent\'s shell', () => {
-      const shellCall = (id: string) => fetch(`${harness.base}/api/projects/${id}/media/generate`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(confirmed()),
+    // The known gap, pinned so it stays visible: this path cannot tell the user from a
+    // shell. No token, no Origin and a loopback peer is all it asks, and an agent's
+    // shell can send that during a run. Reported to the owner, not changed here.
+    it('known gap: a token-less local call spends outside the budget, even during a run', async () => {
+      const id = project();
+      expect((await setBudget(id, 4)).status).toBe(200);
+      busy.add(id);
+      const body = confirmed();
+      const shell = await fetch(`${harness.base}/api/projects/${id}/media/generate`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
       });
-      const during = () => { const id = project(); busy.add(id); return id; };
-
-      it('spends nothing when the user says no in the app', async () => {
-        spendAnswer = 'refused';
-        const response = await shellCall(during());
-        expect(response.status).toBe(403);
-        expect((await errorOf(response)).code).toBe('SPEND_REFUSED');
-        expect(cloud.submits).toHaveLength(0);
-        expect(cloud.charged).toBe(0);
-      });
-
-      it('spends nothing when there is no app to ask', async () => {
-        const response = await shellCall(during());
-        expect(response.status).toBe(409);
-        expect((await errorOf(response)).code).toBe('SPEND_NEEDS_APP');
-        expect(cloud.charged).toBe(0);
-      });
-
-      it('spends, outside the budget as the user\'s own run, once the user says yes', async () => {
-        spendAnswer = 'approved';
-        const id = during();
-        expect((await finished(await shellCall(id))).status).toBe('done');
-        expect(cloud.charged).toBe(4);
-      });
-
-      it('changes nothing when no run is active', async () => {
-        expect((await finished(await shellCall(project()))).status).toBe('done');
-        expect(cloud.charged).toBe(4);
-      });
+      expect((await finished(shell)).status).toBe('done');
+      expect(cloud.charged).toBe(4);
+      expect((await budget(id))?.usedCredits).toBe(0);
     });
 
     it('still needs a quote from the user', async () => {
