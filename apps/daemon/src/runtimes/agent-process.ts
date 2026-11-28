@@ -19,6 +19,10 @@
  * - `reapLeftoverAgentProcesses` — every running agent is on record, and the
  *   next daemon start terminates the ones a dead daemon left behind.
  *
+ * Windows has no process group, so each Windows agent's tree is also put in a
+ * kill-on-close Job Object (`windows-job.ts`): it dies with its direct child,
+ * with the run's teardown, and with the daemon.
+ *
  * `spawnAgentProcess` is the one spawn path that composes them; the daemon's
  * chat-run launcher calls it instead of `child_process.spawn`.
  *
@@ -40,6 +44,7 @@ import {
   terminateProcessGroup,
   type ProcessIdentity,
 } from '@openpixo/platform';
+import { containAgentProcessTree, type AgentProcessJob } from './windows-job.js';
 
 const STAGED_PROMPT_PREFIX = 'agent-stdin-';
 const STAGED_PROMPT_SUFFIX = '.prompt';
@@ -161,6 +166,8 @@ type AgentProcessContext = {
   launchPath: string;
   spawnedAtMs: number;
   spawnReturnedAtMs: number;
+  /** Windows: the job holding the agent's tree, when one could be made. */
+  job: AgentProcessJob | null;
 };
 
 /**
@@ -174,7 +181,9 @@ type AgentProcessContext = {
  * The record is removed only when the whole group is gone, not when the direct
  * child exits: descendants that outlive the CLI are exactly what a group kill
  * exists for, and a PID number cannot be recycled while its group still has
- * members.
+ * members. On Windows, where there is no group, a contained tree's record is
+ * removed once its job has closed (which kills every member); an uncontained
+ * tree's record goes when the direct child exits, as before.
  *
  * Only a real OS child is ever recorded. Signalling a PID this daemon did not
  * create is the hazard the reaper's identity checks guard against, so an
@@ -218,9 +227,10 @@ function recordAgentProcessUntilGroupExits(child: ChildProcess, context: AgentPr
   }
 
   let released = false;
+  let waitingForJob = false;
   let timer: NodeJS.Timeout | null = null;
   const removeRecordWhenGroupIsGone = () => {
-    if (released) return;
+    if (released || waitingForJob) return;
     if (context.processGroupId != null && isProcessGroupAlive(context.processGroupId)) {
       if (timer) return; // `exit` and `close` both land here; poll once.
       timer = setTimeout(() => {
@@ -228,6 +238,14 @@ function recordAgentProcessUntilGroupExits(child: ChildProcess, context: AgentPr
         removeRecordWhenGroupIsGone();
       }, GROUP_RELEASE_POLL_MS);
       timer.unref?.();
+      return;
+    }
+    if (context.job) {
+      waitingForJob = true;
+      void context.job.settled.then(() => {
+        released = true;
+        try { fs.unlinkSync(recordPath); } catch { /* best-effort */ }
+      });
       return;
     }
     released = true;
@@ -271,7 +289,7 @@ export type SpawnedAgentProcess = {
  * file-backed stdin from the first instruction, and the agent is on record
  * for the next daemon's startup reaper for as long as its group runs. POSIX
  * agents lead their own process group so cancellation can signal the whole
- * tree.
+ * tree; Windows agents' trees are put in a kill-on-close job instead.
  */
 export function spawnAgentProcess(request: SpawnAgentProcessRequest): SpawnedAgentProcess {
   const detached = process.platform !== 'win32';
@@ -306,7 +324,11 @@ export function spawnAgentProcess(request: SpawnAgentProcessRequest): SpawnedAge
     child.once('error', staged.remove);
   }
   const processGroupId = detached && typeof child.pid === 'number' ? child.pid : null;
+  // Windows: no group to signal, so the tree goes in a kill-on-close job. The
+  // run does not wait for it; see windows-job.ts.
+  const job = detached ? null : containAgentProcessTree(child, { spawnedAtMs, spawnReturnedAtMs });
   recordAgentProcessUntilGroupExits(child, {
+    job,
     processGroupId,
     runDir: request.runDir,
     runId: request.runId,
