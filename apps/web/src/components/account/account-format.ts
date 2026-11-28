@@ -79,6 +79,8 @@ const ERROR_KEYS: Record<OpenPixoAccountErrorCode, keyof Dict> = {
   INSUFFICIENT_CREDITS: 'workshop.buy.insufficientTitle',
   STORE_PURCHASE_UNAVAILABLE: 'workshop.buy.soonTitle',
   STORE_ITEM_NOT_OWNED: 'workshop.pack.failed',
+  SPEND_REFUSED: 'spending.error.refused',
+  SPEND_NEEDS_APP: 'spending.error.needsApp',
   GENERATION_PAUSED: 'cloudMedia.error.paused',
   GENERATION_SERVICE_UNKNOWN: 'cloudMedia.error.serviceUnknown',
   GENERATION_PARAMS_INVALID: 'cloudMedia.error.paramsInvalid',

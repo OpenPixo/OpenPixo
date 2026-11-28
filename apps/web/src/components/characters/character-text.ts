@@ -10,6 +10,7 @@ const ERRORS: Partial<Record<CharacterErrorCode, keyof Dict>> = {
   CHARACTER_TEXT_REFUSED: 'characters.error.refused', CHARACTER_NOT_FOUND: 'characters.error.gone', CHARACTER_BUSY: 'characters.error.busy', CHARACTER_FULL: 'characters.error.full',
   CHARACTER_RATE_LIMITED: 'characters.error.limited', CHARACTER_DRAWING_FAILED: 'characters.error.drawing', CHARACTER_CONTENT_BLOCKED: 'characters.error.blocked', CHARACTER_MOTION_FAILED: 'characters.error.motion', CHARACTER_TIMED_OUT: 'characters.error.timedOut',
   CHARACTER_PACKING_FAILED: 'characters.error.packing', CHARACTER_DOWNLOAD_FAILED: 'characters.error.download', CLOUD_UNAVAILABLE: 'characters.error.cloud', CHARACTER_PLAYER_EDITED: 'characters.playerEdited',
+  SPEND_REFUSED: 'spending.error.refused', SPEND_NEEDS_APP: 'spending.error.needsApp',
 };
 
 /** What went wrong, in the user's language. The daemon's own words say what to do about a game. */

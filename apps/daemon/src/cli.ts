@@ -10,6 +10,7 @@ import { runArtifactsCli } from './artifacts-cli.js';
 
 import { runProjectExtensionsCli } from './services/project-extensions-cli.js';
 import { runStoreCli } from './store/cli.js';
+import { withSpendWaitNote } from './spending/spend-cli.js';
 import { runPublishCli } from './publish/cli.js';
 import { runRoomsCli } from './rooms/cli.js';
 import { runOnlineCli } from './online/cli.js';
@@ -1214,8 +1215,9 @@ async function runMediaGenerate(rawArgs) {
     ? `${daemonUrl.replace(/\/$/, '')}/api/tools/media/generate`
     : `${daemonUrl.replace(/\/$/, '')}/api/projects/${encodeURIComponent(projectId)}/media/generate`;
   let resp;
+  // A hosted run the user priced waits for their yes in the app while an agent is working.
   try {
-    resp = await fetch(url, {
+    resp = await withSpendWaitNote(daemonUrl, 'POST', new URL(url).pathname, body, () => fetch(url, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -1223,7 +1225,7 @@ async function runMediaGenerate(rawArgs) {
         ...requestHeaders,
       },
       body: JSON.stringify(body),
-    });
+    }));
   } catch {
     await exitWithMediaError({
       code: 'MEDIA_DISPATCHER_UNREACHABLE',

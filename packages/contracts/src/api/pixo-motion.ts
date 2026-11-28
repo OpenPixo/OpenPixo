@@ -106,8 +106,8 @@ export type MotionErrorCode = (typeof MOTION_ERROR_CODES)[number];
 
 // --- What the daemon adds: /api/motion/* --------------------------------------
 
-/** The daemon's own codes, beside the cloud's. */
-export const MOTION_LOCAL_ERROR_CODES = ['MOTION_NOT_CONFIGURED', 'MOTION_USER_ONLY', 'MOTION_DOWNLOAD_FAILED', 'MOTION_INSTALL_FAILED'] as const;
+/** The daemon's own codes, beside the cloud's. The SPEND_ ones answer a spend held while an agent was working. */
+export const MOTION_LOCAL_ERROR_CODES = ['MOTION_NOT_CONFIGURED', 'MOTION_USER_ONLY', 'MOTION_DOWNLOAD_FAILED', 'MOTION_INSTALL_FAILED', 'SPEND_REFUSED', 'SPEND_NEEDS_APP'] as const;
 export const MOTION_API_ERROR_CODES = [...MOTION_ERROR_CODES, ...MOTION_LOCAL_ERROR_CODES] as const;
 export type MotionApiErrorCode = (typeof MOTION_API_ERROR_CODES)[number];
 export interface MotionErrorResponse { error: { code: MotionApiErrorCode; message: string } }

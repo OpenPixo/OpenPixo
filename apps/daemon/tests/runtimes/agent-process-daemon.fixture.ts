@@ -5,6 +5,7 @@
 // waits to be killed by the spec (SIGKILL / SIGABRT — no JavaScript runs) or
 // aborts itself, which is how the 2026-09-14 daemon died (V8 OOM -> abort).
 import { spawnAgentProcess } from '../../src/runtimes/agent-process.js';
+import { agentProcessJobFor } from '../../src/runtimes/windows-job.js';
 import { fixturePrompt } from './agent-process-fixtures.js';
 
 export type AgentProcessFixtureConfig = {
@@ -38,6 +39,10 @@ if (rawConfig) {
   child.stderr?.resume();
   // Printed once spawnAgentProcess has returned, i.e. once the agent is on record.
   process.stdout.write(`${JSON.stringify({ daemonPid: process.pid, agentPid: child.pid })}\n`);
+  // Windows: reported once the agent's tree is in its job (windows-job.ts).
+  void agentProcessJobFor(child)?.contained.then((contained) => {
+    process.stdout.write(`${JSON.stringify({ contained })}\n`);
+  });
   if (typeof config.abortAfterMs === 'number') {
     setTimeout(() => process.abort(), config.abortAfterMs);
   }

@@ -30,6 +30,7 @@ import {
   RESTART_ERROR_MESSAGE,
 } from './run-restart-recovery.js';
 import { classifyRunSteering } from './run-steering.js';
+import { closeAgentProcessJob } from './windows-job.js';
 import {
   beginPosthogTerminalDelivery,
   finalizePosthogTerminalDelivery,
@@ -2177,7 +2178,9 @@ export function createChatRunService({
     // pgid so cancel/shutdown don't leave orphans (the same class the retry
     // teardown reaps). Safe here: every killChild caller is a terminating path
     // (cancel / shutdownActive) that never re-spawns into this pgid, so there is
-    // no next-generation group to mis-target (cf. #5202).
+    // no next-generation group to mis-target (cf. #5202). Windows has no group;
+    // the agent's job, if it has one, holds the same survivors.
+    if (process.platform === 'win32' && closeAgentProcessJob(run.child)) return true;
     return signalProcessGroup(run.processGroupId, signal);
   };
 
@@ -2337,6 +2340,9 @@ export function createChatRunService({
       const childStillOwned = !childExitedDuringGrace && !childHasExited(child);
       const onSignal = (pid) => { if (childStillOwned && pid === child.pid) reportChildSignal(); };
       const result = await stopProcesses(terminationPids, { termGraceMs, killGraceMs, onSignal });
+      // The snapshot walk misses descendants whose parent already exited; the
+      // agent's job (if it has one) holds them all.
+      await closeAgentProcessJob(child);
 
       const verificationSnapshots = await listProcessSnapshots();
       enumerationVerified &&= verificationSnapshots.length > 0;

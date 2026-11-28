@@ -103,6 +103,41 @@ describe('Claude Code on a read-only turn', () => {
     }
   });
 
+  // Review 2.5.4, and what a closer look found: each of these runs a second command.
+  it('denies substitutions inside double quotes and quoting the shell reads differently', () => {
+    for (const [tool, command] of [
+      ['Bash', 'pixo media generate --prompt "$(rm -rf .)"'],
+      ['Bash', 'pixo media generate --prompt "`rm -rf .`"'],
+      ['Bash', '"$PIXO_NODE_BIN" "$PIXO_BIN" style list --tag "x$(touch hacked)"'],
+      ['Bash', 'pixo style list \\"; rm -rf .; echo "'],
+      ['Bash', 'pixo style list "unterminated $(rm -rf .)'],
+      ['Bash', 'pixo style list\nrm -rf .'],
+      ['Bash', 'pixo style list\rrm -rf .'],
+      ['PowerShell', 'pixo media generate --prompt fox (Remove-Item -Recurse src)'],
+      ['PowerShell', 'pixo media generate --prompt "$(Remove-Item -Recurse src)"'],
+      ['PowerShell', 'pixo style list "a\\" ; Remove-Item x ; \\"b"'],
+      // PowerShell closes a string at a curly quote too.
+      ['PowerShell', 'pixo style list "a“; Remove-Item x; “b"'],
+      ['PowerShell', "pixo style list 'a’; Remove-Item x; ’b'"],
+      ['PowerShell', '& $env:PIXO_NODE_BIN $env:PIXO_BIN style list; Remove-Item x'],
+    ] as const) {
+      expect(decide(tool, { command })?.behavior, `${tool}: ${command}`).toBe('deny');
+    }
+  });
+
+  it('still allows ordinary quoting in each shell', () => {
+    for (const [tool, command] of [
+      ['Bash', 'pixo media generate --prompt "a \\"brave\\" fox, side view"'],
+      ['Bash', "pixo media generate --prompt 'fox; side view'"],
+      ['Bash', '"${PIXO_NODE_BIN}" "${PIXO_BIN}" media wait task_1 --since 0'],
+      ['PowerShell', "pixo media generate --prompt 'it''s a fox'"],
+      ['PowerShell', 'pixo media generate --prompt "a ""brave"" fox"'],
+      ['PowerShell', '& $env:PIXO_NODE_BIN $env:PIXO_BIN style list --json'],
+    ] as const) {
+      expect(decide(tool, { command })?.behavior, `${tool}: ${command}`).toBe('allow');
+    }
+  });
+
   it('leaves other tools to the normal approval the user sees', () => {
     expect(decide('WebSearch', { query: 'x' })).toBeNull();
     expect(decide('mcp__server__tool', {})).toBeNull();
@@ -126,7 +161,48 @@ describe('OpenCode on a read-only turn', () => {
     expect(permission.edit).toBe('deny');
     const bash = permission.bash as Record<string, string>;
     expect(Object.entries(bash)[0]).toEqual(['*', 'deny']);
-    expect(bash['*PIXO_BIN*']).toBe('allow');
+  });
+
+  /**
+   * OpenCode's table: `*` matches any text and the last matching rule wins. Judged against
+   * the whole command, the strictest reading, so a rule that is safe here is safe however
+   * OpenCode splits a command line.
+   */
+  function openCodeDecision(command: string): string {
+    const bash = (readOnlyTurnOpenCodeConfig().permission as Record<string, unknown>).bash as Record<string, string>;
+    let decision = 'ask';
+    for (const [pattern, action] of Object.entries(bash)) {
+      const source = pattern.split('*').map(part => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('[\\s\\S]*');
+      if (new RegExp(`^${source}$`).test(command)) decision = action;
+    }
+    return decision;
+  }
+
+  it('allows only the host CLI and read-only probes, with nothing chained or redirected', () => {
+    for (const command of [
+      '"$PIXO_NODE_BIN" "$PIXO_BIN" media generate --surface image --prompt fox',
+      '"$PIXO_NODE_BIN" "$PIXO_BIN" style list',
+      'pixo recipe list --json',
+      'ls',
+      'ls -la assets',
+      'git status',
+      'cat README.md',
+    ]) expect(openCodeDecision(command), command).toBe('allow');
+    for (const command of [
+      'rm -rf src # $PIXO_BIN',
+      '"$PIXO_NODE_BIN" -e "require(\'fs\').rmSync(\'src\', { recursive: true })" "$PIXO_BIN"',
+      'cp evil.js "$PIXO_BIN"',
+      '"$PIXO_NODE_BIN" "$PIXO_BIN" game scaffold --template phaser3-vite',
+      'lsof',
+      'ls; rm -rf src',
+      'ls && rm -rf src',
+      'ls $(rm -rf src)',
+      'ls `rm -rf src`',
+      'cat README.md > index.html',
+      'ls | tee out.txt',
+      'git log\nrm -rf src',
+      'pixo style list & rm -rf src',
+    ]) expect(openCodeDecision(command), command).toBe('deny');
   });
 
   it('merges with provider config and keeps the run\'s directory grants', () => {

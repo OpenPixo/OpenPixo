@@ -30,11 +30,13 @@ import {
   type DesktopUpdateStatusSnapshot,
   type DaemonStatusSnapshot,
   type DesktopUpdateInput,
+  type DesktopConfirmSpendInput,
   type RegisterDesktopAuthResult,
   type LegacySidecarRuntimeLayout,
   type WebStatusSnapshot,
 } from "@openpixo/sidecar-proto";
 import { dirname, join } from "node:path";
+import { confirmSpendInDialog } from "./spend-confirm.js";
 
 import {
   resolveLogFilePath,
@@ -755,7 +757,7 @@ async function runDesktopMainWithTiming(
     if (activeDesktop == null) {
       return {
         executablePath: process.execPath,
-        capabilities: { frameRenderer: true, gameCapture: true },
+        capabilities: { frameRenderer: true, gameCapture: true, spendConfirm: true },
         pid: process.pid,
         state: "idle",
         updatedAt: new Date().toISOString(),
@@ -767,7 +769,7 @@ async function runDesktopMainWithTiming(
     return {
       executablePath: process.execPath,
       ...activeDesktop.status(),
-      capabilities: { frameRenderer: true, gameCapture: true },
+      capabilities: { frameRenderer: true, gameCapture: true, spendConfirm: true },
       ...update,
     };
   }
@@ -877,6 +879,8 @@ async function runDesktopMainWithTiming(
             return await activeDesktop.exportArtifact(request.input as DesktopExportArtifactInput);
           case SIDECAR_MESSAGES.UPDATE:
             return await updater.handle((request.input as DesktopUpdateInput).action);
+          case SIDECAR_MESSAGES.CONFIRM_SPEND:
+            return await confirmSpendInDialog(request.input as DesktopConfirmSpendInput, app.getLocale());
         }
       } catch (error) {
         console.error("[openpixo desktop] sidecar action failed", {
@@ -1072,6 +1076,7 @@ if (isDirectEntry()) {
       SIDECAR_MESSAGES.SCREENSHOT,
       SIDECAR_MESSAGES.SHOW,
       SIDECAR_MESSAGES.UPDATE,
+      SIDECAR_MESSAGES.CONFIRM_SPEND,
     ].map((action) => [action, (input: unknown) => invoke(action, input)])),
     lifecycle: {
       async start(resources) {

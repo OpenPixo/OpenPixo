@@ -245,8 +245,5 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
   // `use`, because each of these paths has one owner route that does the work.
   app.use('/api/tools/media/generate', conceptImageGuard);
   app.use('/api/projects/:id/media/generate', conceptImageGuard);
-  app.use('/api/projects/:id/recipe-runs', (req, res, next) => {
-    if (req.method === 'POST' && plannedProjectOfAgent(req)) { hold(res, 'Asset recipes wait until the user approves the plan'); return; }
-    next();
-  });
+  // Asset recipes are held inside the recipe run handler (`recipes/routes.ts`), which every run route shares.
 }

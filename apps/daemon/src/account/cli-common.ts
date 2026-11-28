@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline/promises';
 import { Writable } from 'node:stream';
 import { resolveDaemonUrl } from '../daemon-url.js';
+import { isSpendRequest, SPEND_REQUEST_TIMEOUT_MS, withSpendWaitNote } from '../spending/spend-cli.js';
 
 export class AccountCliError extends Error {
   constructor(readonly code: string, message: string) { super(message); }
@@ -12,12 +13,14 @@ export async function accountCliApi(flagUrl?: string) {
   const token = process.env.PIXO_API_TOKEN ?? process.env.PIXO_TOOL_TOKEN;
   return async <T>(route: string, method = 'GET', body?: unknown): Promise<T> => {
     try {
-      const response = await fetch(`${base}/api/openpixo${route}`, {
-        method, redirect: 'error', signal: AbortSignal.timeout(30_000),
+      // A spend made while an agent is working waits for the user's yes in the app.
+      const spending = isSpendRequest(method, `/api/openpixo${route}`, body);
+      const response = await withSpendWaitNote(base, method, `/api/openpixo${route}`, body, () => fetch(`${base}/api/openpixo${route}`, {
+        method, redirect: 'error', signal: AbortSignal.timeout(spending ? SPEND_REQUEST_TIMEOUT_MS : 30_000),
         headers: { 'Content-Type': 'application/json', Origin: new URL(base).origin,
           ...(token ? { Authorization: `Bearer ${token}` } : {}) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      });
+      }));
       const data = await response.json() as T & { error?: { code?: string; message?: string } };
       if (!response.ok) throw new AccountCliError(data.error?.code ?? 'CLOUD_UNAVAILABLE', data.error?.message ?? 'The request failed.');
       return data;
