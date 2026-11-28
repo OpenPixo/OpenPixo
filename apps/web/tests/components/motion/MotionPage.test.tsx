@@ -33,7 +33,7 @@ const flush = async (): Promise<void> => { await act(async () => { await new Pro
 
 beforeEach(async () => {
   actor.canvas = document.createElement('canvas');
-  status = { available: true, signedIn: true, service: { paused: false, priceVersion: 1, price: 60, portraitsPerDay: 10, portraitsLeft: 7 } };
+  status = { available: true, signedIn: true, service: { paused: false, priceVersion: 1, price: 60, portraitPrice: 4, portraitPicturePrice: 7, portraitsPerDay: 10, portraitsLeft: 7 } };
   answer = { characters: [fox()], suggestions: [] };
   painted = portrait({ state: 'ready' });
   fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -87,7 +87,7 @@ describe('the page', () => {
     await show();
     const start = screen.getByTestId('motion-new');
     expect(start.textContent).toContain('New moving character');
-    expect(start.textContent).toContain('a finished character is 60 credits');
+    expect(start.textContent).toContain('Portraits from 4 credits; a finished character is 60.');
     const cards = screen.getAllByTestId('motion-card');
     expect(cards.map(c => c.dataset.state)).toEqual(['making', 'ready', 'failed']);
     expect(cards[1]!.querySelector('img')!.getAttribute('src')).toBe(`/api/motion/characters/${ID}/poster`);
@@ -101,12 +101,27 @@ describe('the page', () => {
 });
 
 describe('making one', () => {
+  it('prices a portrait from a picture as an image edit, and offers a top-up when credits are short', async () => {
+    await show({ characterId: MOTION_NEW });
+    fireEvent.change(screen.getByTestId('motion-picture-input'), { target: { files: [new File(['png'], 'fox.png', { type: 'image/png' })] } });
+    expect(screen.getByTestId('motion-paint').textContent).toContain('Paint portrait · 7 credits');
+    cleanup();
+    status = { ...status, service: { ...status.service!, portraitPrice: 500 } };
+    await refreshMotionStatus();
+    const { onOpenAccount } = await show({ characterId: MOTION_NEW });
+    expect(screen.queryByTestId('motion-paint')).toBeNull();
+    expect(screen.getByTestId('motion-paint-note').textContent).toBe('You have 100 credits: not enough for this.');
+    fireEvent.click(screen.getByRole('button', { name: 'Top up' }));
+    expect(onOpenAccount).toHaveBeenCalled();
+  });
+
   it('paints a portrait, takes it, shows the price and orders with one request id', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     await show({ characterId: MOTION_NEW });
-    expect(screen.getByText('First you get a portrait to look at, for free. 7 left today.')).toBeTruthy();
+    expect(screen.getByText('A portrait to look at first. 7 left today.')).toBeTruthy();
     expect(screen.getByRole('list', { name: 'Steps' }).querySelector('[aria-current="step"]')!.textContent).toContain('Describe');
     fireEvent.change(screen.getByTestId('motion-text'), { target: { value: 'a fox knight' } });
+    expect(screen.getByTestId('motion-paint').textContent).toContain('Paint portrait · 4 credits');
     await act(async () => { fireEvent.click(screen.getByTestId('motion-paint')); });
     await flush();
     const form = sent('/api/motion/portraits', 'POST')[0] as FormData;
@@ -160,7 +175,7 @@ describe('waiting for a portrait', () => {
     await act(async () => { fireEvent.click(screen.getByTestId('motion-paint')); });
     await flush();
     const painting = screen.getByTestId('motion-painting');
-    expect(painting.textContent).toContain('still counts against today');
+    expect(painting.textContent).toContain('already paid for');
     fireEvent.click(within(painting).getByRole('button', { name: 'Back' }));
     expect((screen.getByTestId('motion-text') as HTMLTextAreaElement).value).toBe('a fox knight');
     const before = polls();

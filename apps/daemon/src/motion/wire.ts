@@ -25,7 +25,13 @@ const reason = (value: unknown, otherwise: MotionErrorCode): MotionErrorCode | n
 
 export function service(value: unknown): MotionService {
   const s = row(value);
-  return { paused: s.paused === true, priceVersion: count(s.priceVersion), price: count(s.price), portraitsPerDay: count(s.portraitsPerDay), portraitsLeft: count(s.portraitsLeft) };
+  return {
+    paused: s.paused === true, priceVersion: count(s.priceVersion), price: count(s.price),
+    // a cloud from before portraits were paid sends none: they were free there
+    portraitPrice: s.portraitPrice == null ? 0 : count(s.portraitPrice),
+    portraitPicturePrice: s.portraitPicturePrice == null ? 0 : count(s.portraitPicturePrice),
+    portraitsPerDay: count(s.portraitsPerDay), portraitsLeft: count(s.portraitsLeft),
+  };
 }
 
 export function portrait(value: unknown): MotionPortrait {

@@ -138,12 +138,16 @@ export function MotionCreate({ maker, service, available, sampleId, balance, onB
   const drop = (event: DragEvent<HTMLDivElement>): void => { event.preventDefault(); setDropping(false); if (!busy) choose(event.dataTransfer.files[0]); };
 
   const paused = !service || service.paused, left = service?.portraitsLeft ?? 0, price = service?.price ?? null;
+  /** A portrait costs what the same picture does through image generation: more when it is painted from a picture. */
+  const portraitCost = (fromPicture: boolean): number => (fromPicture ? service?.portraitPicturePrice : service?.portraitPrice) ?? 0;
+  const paintLabel = (cost: number): string => cost > 0 ? t('motion.paintFor', { credits: cost }) : t('motion.paint');
+  const cannotPay = (cost: number): boolean => available !== null && available < cost;
   const problem = error && <p className={styles.problem} role="alert">{error}{credits && <> <Button size="sm" onClick={onOpenAccount}>{t('generate.topUp')}</Button></>}</p>;
   const now = stepNumber(step);
 
   let body: ReactNode;
   if (step.kind === 'describe') {
-    const enough = text.trim().length >= 2 || Boolean(picture);
+    const enough = text.trim().length >= 2 || Boolean(picture), cost = portraitCost(Boolean(picture));
     body = <>
       <div className={styles.createGrid}>
         <section className={styles.box} aria-label={t('motion.describe')} data-testid="motion-describe">
@@ -178,10 +182,13 @@ export function MotionCreate({ maker, service, available, sampleId, balance, onB
         </aside>
       </div>
       <footer className={styles.createFoot}>
-        <span className={styles.hint}>{service ? t('motion.paintNote', { count: left }) : t('motion.portraitFree')}</span>
-        <Button variant="primary" size="lg" disabled={busy || !enough || paused || left < 1} onClick={() => void paint()} data-testid="motion-paint">
-          {busy ? t('motion.painting') : t('motion.paint')} <Icon name="arrow-right" size={16} />
-        </Button>
+        <span className={styles.hint} data-testid="motion-paint-note">
+          {!service ? t('motion.pricesLater') : cannotPay(cost) ? t('motion.short', { count: available ?? 0 }) : t('motion.paintNote', { count: left })}
+        </span>
+        {service && cannotPay(cost) ? <Button variant="primary" size="lg" onClick={onOpenAccount}>{t('generate.topUp')}</Button>
+          : <Button variant="primary" size="lg" disabled={busy || !enough || paused || left < 1} onClick={() => void paint()} data-testid="motion-paint">
+            {busy ? t('motion.painting') : paintLabel(cost)} <Icon name="arrow-right" size={16} />
+          </Button>}
       </footer>
     </>;
   } else if (step.kind === 'painting' || step.kind === 'portrait') {
@@ -189,6 +196,7 @@ export function MotionCreate({ maker, service, available, sampleId, balance, onB
     // after a reload the picture is not here any more: painting again without it would paint someone else
     const lost = Boolean(portrait?.fromPicture) && !picture;
     const again = (): void => { if (lost) { setStep({ kind: 'describe' }); setError(t('motion.pictureAgain')); } else void paint(); };
+    const againCost = portraitCost(Boolean(picture));
     body = <div className={styles.pick}>
       <div className={styles.bigStage}>
         {portrait ? <img key={portrait.id} src={portraitPicture(portrait.id)} alt={t('motion.portraitAlt')} />
@@ -205,7 +213,9 @@ export function MotionCreate({ maker, service, available, sampleId, balance, onB
         </div>}
         {portrait && <>
           <Button variant="primary" size="lg" onClick={() => setStep({ kind: 'confirm', portrait, requestId: crypto.randomUUID() })} data-testid="motion-use">{t('motion.usePortrait')} <Icon name="arrow-right" size={16} /></Button>
-          <Button variant="secondary" disabled={busy || paused || left < 1} onClick={again} data-testid="motion-again">{t('motion.tryAgainLeft', { count: left })}</Button>
+          <Button variant="secondary" disabled={busy || paused || left < 1 || (!lost && cannotPay(againCost))} onClick={again} data-testid="motion-again">
+            {againCost > 0 && !lost ? t('motion.againFor', { credits: againCost, count: left }) : t('motion.tryAgainLeft', { count: left })}
+          </Button>
         </>}
         <Button variant="ghost" disabled={busy} onClick={() => setStep({ kind: 'describe' })} data-testid="motion-edit">{portrait ? t('motion.editWords') : t('motion.back')}</Button>
         {problem}

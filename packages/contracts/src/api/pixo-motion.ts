@@ -7,7 +7,7 @@
  */
 
 export const MOTION_PORTRAIT_STATES = ['painting', 'ready', 'failed'] as const;
-/** The portrait is painted first and shown; the user takes it, or asks for another. Free while choosing, within a daily limit. */
+/** The portrait is painted first and shown; the user takes it, or asks for another. Each is paid for (`portraitPrice`), within a daily limit. */
 export type MotionPortraitState = (typeof MOTION_PORTRAIT_STATES)[number];
 export const MOTION_JOB_STATES = ['waiting', 'painting', 'checking', 'building', 'baking', 'succeeded', 'failed'] as const;
 /** An order, after the user took a portrait and confirmed the price. */
@@ -30,6 +30,12 @@ export interface MotionService {
   priceVersion: number;
   /** Credits for one finished character. Charged only when the file is delivered. */
   price: number;
+  /**
+   * Credits for one portrait painted from words, and from a picture: what the same picture costs through hosted image
+   * generation. Apart from the character's price; charged when it is painted, returned when it fails.
+   */
+  portraitPrice: number;
+  portraitPicturePrice: number;
   /** Portraits a day for each account, and how many are left today. */
   portraitsPerDay: number;
   portraitsLeft: number;

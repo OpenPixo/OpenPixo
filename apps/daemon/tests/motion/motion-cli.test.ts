@@ -10,7 +10,7 @@ const PORTRAIT = '11111111-2222-4333-8444-555555555555', CHARACTER = '22222222-2
 const portrait = (state: string) => ({ id: PORTRAIT, state, text: 'a fox knight', fromPicture: false, used: false, errorCode: null, createdAt: '', expiresAt: '' });
 const job = (state: string, more = {}) => ({ id: JOB, characterId: CHARACTER, state, progress: state === 'succeeded' ? 1 : 0.5, creditsReserved: 60, creditsCharged: state === 'succeeded' ? 60 : null, errorCode: null, createdAt: '', updatedAt: '', ...more });
 const fox = { id: CHARACTER, name: 'Fox Knight', state: 'ready', portraitId: PORTRAIT, file: { bytes: 4, sha256: 'a'.repeat(64) }, job: null, createdAt: '', updatedAt: '' };
-const service = { available: true, signedIn: true, service: { paused: false, priceVersion: 1, price: 60, portraitsPerDay: 10, portraitsLeft: 9 } };
+const service = { available: true, signedIn: true, service: { paused: false, priceVersion: 1, price: 60, portraitPrice: 4, portraitPicturePrice: 7, portraitsPerDay: 10, portraitsLeft: 9 } };
 
 let server: Server, url: string, dir: string, asked: { route: string; method: string; body: string; type: string }[], answers: (route: string, method: string) => [number, unknown] | 'drop' | Buffer, out: string[], err: string[];
 beforeEach(async () => {
@@ -39,13 +39,28 @@ const AWAY: [number, unknown] = [503, { error: { code: 'CLOUD_UNAVAILABLE', mess
 const json = (): any => JSON.parse(out.join('\n'));
 
 describe('pixo motion portrait', () => {
+  it('shows the price of a portrait and paints nothing without --yes', async () => {
+    answers = () => [200, service];
+    await run('portrait', '--text', 'a fox knight');
+    expect(asked.map(a => a.route)).toEqual(['/motion/service']);
+    expect(out.join('\n')).toContain('This portrait costs 4 credits');
+    // from a picture it costs what an image edit does
+    const image = path.join(dir, 'fox.png');
+    await writeFile(image, 'PICTURE-BYTES');
+    out.length = 0;
+    await run('portrait', '--image', image, '--json');
+    expect(json()).toEqual({ price: 7 });
+    expect(asked.filter(a => a.route === '/motion/portraits')).toEqual([]);
+  });
+
   it('reads the description from stdin and answers in JSON', async () => {
     vi.spyOn(process, 'stdin', 'get').mockReturnValue(Readable.from(['a fox knight\n']) as never);
-    answers = () => [200, portrait('painting')];
-    await run('portrait', '--prompt-file', '-', '--json');
-    expect(asked).toHaveLength(1);
-    expect(asked[0]).toMatchObject({ route: '/motion/portraits', method: 'POST', type: expect.stringMatching(/^multipart\/form-data/u) });
-    expect(asked[0]!.body).toContain('a fox knight');
+    answers = route => route === '/motion/service' ? [200, service] : [200, portrait('painting')];
+    await run('portrait', '--prompt-file', '-', '--yes', '--json');
+    const painted = asked.filter(a => a.route === '/motion/portraits');
+    expect(painted).toHaveLength(1);
+    expect(painted[0]).toMatchObject({ route: '/motion/portraits', method: 'POST', type: expect.stringMatching(/^multipart\/form-data/u) });
+    expect(painted[0]!.body).toContain('a fox knight');
     expect(json()).toEqual(portrait('painting'));
     expect(process.exitCode).toBe(0);
   });
@@ -54,8 +69,9 @@ describe('pixo motion portrait', () => {
     const image = path.join(dir, 'fox.png');
     await writeFile(image, 'PICTURE-BYTES');
     let posts = 0, looks = 0;
-    answers = (route) => route === '/motion/portraits' ? (posts++ === 0 ? 'drop' : [200, portrait('painting')]) : [200, portrait(looks++ < 2 ? 'painting' : 'ready')];
-    await run('portrait', '--text', 'a fox knight', '--image', image, '--wait', '--json');
+    answers = (route) => route === '/motion/service' ? [200, service]
+      : route === '/motion/portraits' ? (posts++ === 0 ? 'drop' : [200, portrait('painting')]) : [200, portrait(looks++ < 2 ? 'painting' : 'ready')];
+    await run('portrait', '--text', 'a fox knight', '--image', image, '--yes', '--wait', '--json');
     const sent = asked.filter(a => a.route === '/motion/portraits');
     expect(sent).toHaveLength(2);
     expect(sent[0]!.body).toContain('PICTURE-BYTES');

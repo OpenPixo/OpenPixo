@@ -10,9 +10,9 @@ import { recipeCliText } from '../recipes/cli-common.js';
 import { motionSlug } from './install.js';
 
 export const MOTION_USAGE = `Moving characters, made by OpenPixo Cloud for credits: describe or show one, take the portrait, then order it.
-${PRODUCT_CLI_NAME} motion service [--json]                       The price, portraits left today, and whether it is available.
-${PRODUCT_CLI_NAME} motion portrait [--text <words> | --prompt-file <path|->] [--image <png|jpeg|webp>] [--wait] [--json]
-    Paints a portrait to look at first, from words, a picture or both. Free, a few a day. Not good? Ask again.
+${PRODUCT_CLI_NAME} motion service [--json]                       The prices, portraits left today, and whether it is available.
+${PRODUCT_CLI_NAME} motion portrait [--text <words> | --prompt-file <path|->] [--image <png|jpeg|webp>] [--yes] [--wait] [--json]
+    Shows the portrait's price; --yes paints one to look at first, from words, a picture or both. A few a day; a failed one is charged nothing.
 ${PRODUCT_CLI_NAME} motion status <job id|portrait id> [--wait] [--json]
 ${PRODUCT_CLI_NAME} motion order <portrait id> --name <name> [--yes] [--wait] [--json]
     Shows the price; --yes orders it (about five minutes). A failed job is charged nothing.
@@ -132,11 +132,18 @@ export async function runMotionCli(args: string[]): Promise<void> {
         takes(0);
         const s = await api.json<MotionStatus>('/motion/service');
         print(s, !s.available ? 'Moving characters are not available in this build.' : !s.signedIn ? 'Sign in to make moving characters.' : !s.service ? 'OpenPixo cloud is unavailable.'
-          : `${s.service.paused ? 'Paused. ' : ''}${s.service.price} credits a character. Portraits left today: ${s.service.portraitsLeft} of ${s.service.portraitsPerDay}.`);
+          : `${s.service.paused ? 'Paused. ' : ''}${s.service.price} credits a character; a portrait ${s.service.portraitPrice} from words, ${s.service.portraitPicturePrice} from a picture. Portraits left today: ${s.service.portraitsLeft} of ${s.service.portraitsPerDay}.`);
         return;
       }
       case 'portrait': {
         takes(0);
+        const status = await api.json<MotionStatus>('/motion/service');
+        if (!status.service) throw new Error(!status.available ? 'Moving characters are not available in this build.' : !status.signedIn ? 'Sign in to make moving characters.' : 'OpenPixo cloud is unavailable.');
+        const cost = values.image ? status.service.portraitPicturePrice : status.service.portraitPrice;
+        if (!values.yes && cost > 0) {
+          print({ price: cost }, `This portrait costs ${cost} credits${values.image ? ' (from a picture)' : ''}; a failed one is charged nothing. Add --yes to paint it.`);
+          return;
+        }
         const text = await words(), requestId = randomUUID(), image = values.image ? await readFile(values.image) : null;
         const ask = (): Promise<MotionPortrait> => {
           const form = new FormData();

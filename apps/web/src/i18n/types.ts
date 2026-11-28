@@ -2649,7 +2649,9 @@ export interface Dict {
   'motion.pictureHint': string;
   'motion.pictureInvalid': string;
   'motion.paint': string;
-  'motion.portraitFree': string;
+  'motion.paintFor': string;
+  'motion.againFor': string;
+  'motion.pricesLater': string;
   'motion.painting': string;
   'motion.paintingHint': string;
   'motion.paintingBackHint': string;

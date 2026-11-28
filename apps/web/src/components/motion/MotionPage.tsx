@@ -125,7 +125,7 @@ export function MotionPage({ characterId, games, onOpenAccount, onOpenProject }:
           <span className={styles.cardStage}>
             <span className={styles.newPlus} aria-hidden="true"><Icon name="plus" size={24} /></span>
             <strong>{going ? t('motion.continue') : t('motion.new')}</strong>
-            <small>{going ? t('motion.continueHint') : status.service ? t('motion.newHint', { credits: status.service.price }) : t('motion.portraitFree')}</small>
+            <small>{going ? t('motion.continueHint') : status.service ? t('motion.newHint', { credits: status.service.price, portrait: status.service.portraitPrice }) : t('motion.pricesLater')}</small>
           </span>
         </button>
         {sorted.map(card)}
