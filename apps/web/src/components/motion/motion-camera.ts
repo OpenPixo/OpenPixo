@@ -45,6 +45,22 @@ export function panBy(camera: MotionCamera, dx: number, dy: number, width: numbe
   return { ...camera, x: camera.x - dx / scale, y: camera.y - dy / scale };
 }
 
+/** Where the eyes are, in the character's own units. */
+export const EYES = { x: 513, y: 400 } as const;
+/** How far from the eyes, in the character's units, it turns all the way (as the Godot player's `look_at_point`). */
+const REACH = { x: 430, y: 520 } as const;
+
+/**
+ * What `lookAt` takes for the canvas pixel (`px`, `py`): measured from the character's eyes wherever the camera put them,
+ * so it looks at the pointer at any zoom. x is positive to the right and y positive downwards, as the player reads them.
+ */
+export function gazeAt(camera: MotionCamera, px: number, py: number, width: number, height: number): [number, number] {
+  const scale = wholeScale(width, height) * camera.zoom;
+  const ux = camera.x + (px - width / 2) / scale, uy = camera.y + (py - height / 2) / scale;
+  const clamp = (v: number): number => Math.min(1, Math.max(-1, v));
+  return [clamp((ux - EYES.x) / REACH.x), clamp((uy - EYES.y) / REACH.y)];
+}
+
 /** Draws the character as the camera sees it. A player without `frame` keeps its own framing. */
 export function showCamera(actor: MotionActor, camera: MotionCamera): void {
   const { width, height } = actor.canvas;

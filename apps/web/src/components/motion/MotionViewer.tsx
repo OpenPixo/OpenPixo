@@ -3,7 +3,7 @@ import { Button, SegmentedTabs } from '@openpixo/components';
 import { useI18n } from '../../i18n';
 import type { Dict } from '../../i18n/types';
 import { Icon } from '../Icon';
-import { framed, MOTION_FRAMINGS, panBy, showCamera, WHOLE, zoomAt, type MotionCamera, type MotionFraming } from './motion-camera';
+import { framed, gazeAt, MOTION_FRAMINGS, panBy, showCamera, WHOLE, zoomAt, type MotionCamera, type MotionFraming } from './motion-camera';
 import type { MotionActor } from './motion-player';
 import { useMotionActor, type MotionPlayback } from './use-motion-actor';
 import styles from './Motion.module.css';
@@ -112,7 +112,7 @@ export function MotionViewer({ characterId, name, use }: { characterId: string; 
     if (drag.current) {
       setFraming(null);
       place(actor, panBy(drag.current.camera, at.x - drag.current.x, at.y - drag.current.y, actor.canvas.width, actor.canvas.height));
-    } else if (gaze === 'follow') actor.lookAt(at.nx * 2 - 1, 1 - at.ny * 2);
+    } else if (gaze === 'follow') actor.lookAt(...gazeAt(camera.current, at.x, at.y, actor.canvas.width, actor.canvas.height));
   };
   const up = (): void => { drag.current = null; };
 
@@ -128,7 +128,8 @@ export function MotionViewer({ characterId, name, use }: { characterId: string; 
     const x = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width)), y = Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.height));
     setDot({ x, y });
     setGaze('pad');
-    actor?.lookAt(x * 2 - 1, 1 - y * 2);
+    // the pad is the character's view: its top is up, as the player's y grows downwards
+    actor?.lookAt(x * 2 - 1, y * 2 - 1);
   };
 
   const hold = (key: string, value: number): void => {

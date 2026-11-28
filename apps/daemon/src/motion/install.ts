@@ -121,14 +121,14 @@ async function usage(place: Place, slug: string, sdkDir: string): Promise<string
       `import { addPixoMotion } from '${from}/pixo-motion-phaser.js';`,
       `// preload(): this.load.binary('${slug}', '${file}');`,
       `// create() (async): const hero = await addPixoMotion(this, x, y, '${slug}', { width: 512, height: 640 });`,
-      `// hero is a Phaser Image; hero.motion.mood(name), hero.motion.talk(seconds), hero.motion.lookAt(x, y) with x and y from -1 to 1`,
+      `// hero is a Phaser Image; hero.motion.mood(name), hero.motion.talk(seconds), hero.motion.lookAt(x, y) with x and y from -1 to 1, x to the right and y downwards`,
     ].join('\n');
   }
   return [
     `import { createPixoMotion } from '${from}/pixo-motion.min.js';`,
     `const hero = await createPixoMotion(await (await fetch('${file}')).arrayBuffer(), { width: 512, height: 640 });`,
     'document.body.append(hero.canvas);',
-    '// every frame: hero.update(seconds); hero.mood(name), hero.talk(seconds), hero.lookAt(x, y) with x and y from -1 to 1; hero.moods lists the moods',
+    '// every frame: hero.update(seconds); hero.mood(name), hero.talk(seconds), hero.lookAt(x, y) with x and y from -1 to 1, x to the right and y downwards; hero.moods lists the moods',
   ].join('\n');
 }
 

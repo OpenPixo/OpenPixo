@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FRAMINGS, framed, MAX_ZOOM, panBy, WHOLE, wholeScale, zoomAt, type MotionCamera } from '../../../src/components/motion/motion-camera';
+import { EYES, FRAMINGS, framed, gazeAt, MAX_ZOOM, panBy, WHOLE, wholeScale, zoomAt, type MotionCamera } from '../../../src/components/motion/motion-camera';
 
 describe('the viewer camera', () => {
   it('fits the whole character, and frames a part of it by how much of it shows', () => {
@@ -23,6 +23,25 @@ describe('the viewer camera', () => {
     expect(under(next, 200, 300)[0]).toBeCloseTo(under(start, 200, 300)[0]);
     expect(under(next, 200, 300)[1]).toBeCloseTo(under(start, 200, 300)[1]);
     expect(zoomAt(start, 100, 0, 0, width, height).zoom).toBe(MAX_ZOOM);
+  });
+
+  it('aims the eyes at the pointer: right is positive x, below is positive y, at any zoom', () => {
+    const { width, height } = FRAMINGS.full;
+    // canvas pixel of a point of the character, for a camera
+    const at = (c: MotionCamera, ux: number, uy: number): [number, number] => {
+      const scale = wholeScale(width, height) * c.zoom;
+      return [width / 2 + (ux - c.x) * scale, height / 2 + (uy - c.y) * scale];
+    };
+    for (const camera of [WHOLE, framed('face', width, height), { zoom: 3, x: 300, y: 900 }]) {
+      const [ex, ey] = at(camera, EYES.x, EYES.y);
+      expect(gazeAt(camera, ex, ey, width, height).map(v => Math.abs(v))).toEqual([0, 0]);
+      const [rx, ry] = at(camera, EYES.x + 200, EYES.y);
+      expect(gazeAt(camera, rx, ry, width, height)[0]).toBeGreaterThan(0);
+      const [ax, ay] = at(camera, EYES.x, EYES.y - 200);
+      expect(gazeAt(camera, ax, ay, width, height)[1]).toBeLessThan(0);
+    }
+    expect(gazeAt(WHOLE, width / 2, height, width, height)[1]).toBe(1);
+    expect(gazeAt(WHOLE, 0, height / 2, width, height)[0]).toBe(-1);
   });
 
   it('moves with the pointer', () => {

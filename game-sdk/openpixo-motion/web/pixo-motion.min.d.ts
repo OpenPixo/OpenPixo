@@ -23,7 +23,7 @@ export interface PixoMotion {
   mood(name: string): string;
   /** Moves its mouth as if talking, for this many seconds (2.5 when left out). */
   talk(seconds?: number): void;
-  /** Turns it to look at a point, x and y from -1 to 1. */
+  /** Turns it to look at a point, x and y from -1 to 1: x grows to the right of the screen, y downwards (0, 0 is straight at you). */
   lookAt(x: number, y: number): void;
   /** Lets it look where it likes again. */
   lookAway(): void;
