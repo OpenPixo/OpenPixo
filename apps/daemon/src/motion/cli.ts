@@ -6,6 +6,7 @@ import {
   PRODUCT_CLI_NAME, type InstalledMotionCharacter, type MotionCharacter, type MotionCharactersResponse, type MotionJob, type MotionPortrait, type MotionStatus, type MotionSuggestion,
 } from '@openpixo/contracts';
 import { resolveDaemonUrl } from '../daemon-url.js';
+import { withSpendWaitNote } from '../spending/spend-cli.js';
 import { recipeCliText } from '../recipes/cli-common.js';
 import { motionSlug } from './install.js';
 
@@ -42,10 +43,10 @@ async function daemonApi(flagUrl: string | undefined): Promise<Api> {
     let response: Response;
     const form = body instanceof FormData;
     try {
-      response = await fetch(`${base}/api${route}`, {
+      response = await withSpendWaitNote(base, method, `/api${route}`, form ? {} : body, () => fetch(`${base}/api${route}`, {
         method, headers: { ...headers, ...(body === undefined || form ? {} : { 'Content-Type': 'application/json' }) },
         ...(body === undefined ? {} : { body: form ? body : JSON.stringify(body) }),
-      });
+      }));
     } catch { throw new Error('OpenPixo could not be reached. Open the app and try again.'); }
     if (response.ok) return response;
     const data = await response.json().catch(() => null) as { error?: { code?: string; message?: string } } | null;

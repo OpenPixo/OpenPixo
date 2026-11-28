@@ -4677,6 +4677,8 @@ export const en: Dict = {
   'cloudMedia.error.rateLimited': "Too many cloud images at once. Wait for the running ones to finish.",
   'cloudMedia.error.jobNotFound': "This cloud job was not found for the signed-in account.",
   'cloudMedia.error.confirmationRequired': "Cloud generation spends credits and must be confirmed by you in OpenPixo.",
+  'spending.error.refused': "Nothing was spent: you said no in the OpenPixo window. It asked because the AI was working.",
+  'spending.error.needsApp': "While the AI is working, spending needs your OK in the OpenPixo app. Open the app, or wait until the AI has finished.",
   'hostedAgent.error.paused': 'The OpenPixo agent is temporarily paused. Your own API key or a local agent still works.',
   'hostedAgent.error.rateLimited': 'Too many OpenPixo agent requests at once. Wait a moment and retry.',
   'hostedAgent.error.requestInvalid': 'The OpenPixo agent model rejected this request.',

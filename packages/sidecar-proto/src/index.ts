@@ -101,6 +101,7 @@ export function resolveWindowsUninstallRegistryKey(namespace: string): string {
 export const SIDECAR_MESSAGES = Object.freeze({
   CAPTURE_GAME: "capture-game",
   CLICK: "click",
+  CONFIRM_SPEND: "confirm-spend",
   CONSOLE: "console",
   EVAL: "eval",
   EXPORT_ARTIFACT: "export-artifact",
@@ -210,6 +211,8 @@ export type DesktopStatusSnapshot = {
     gameCapture?: boolean;
     /** Hidden Electron Chromium can deterministically capture authored frame timelines. */
     frameRenderer?: boolean;
+    /** Answers CONFIRM_SPEND with a dialog of its own main process. */
+    spendConfirm?: boolean;
   };
   pid?: number | null;
   /**
@@ -648,6 +651,43 @@ export type DesktopGameCaptureMessage = {
 export type DesktopExportArtifactMessage = { input: DesktopExportArtifactInput; type: typeof SIDECAR_MESSAGES.EXPORT_ARTIFACT };
 export type DesktopUpdateMessage = { input: DesktopUpdateInput; type: typeof SIDECAR_MESSAGES.UPDATE };
 
+/**
+ * What can be spent while an agent run is active. A spending request with no agent token
+ * that arrives then may come from the agent's own shell, so the daemon asks the desktop
+ * app, and the user answers in a dialog of the desktop's main process: nothing a web
+ * page, the renderer or a shell can click. The answer travels back on the daemon's own
+ * IPC connection to the desktop.
+ */
+export const DESKTOP_SPEND_KINDS = [
+  "store-purchase",
+  "character-brief",
+  "character-order",
+  "motion-portrait",
+  "motion-job",
+  "media-generate",
+  "recipe-run",
+  "plan-change",
+] as const;
+export type DesktopSpendKind = (typeof DESKTOP_SPEND_KINDS)[number];
+
+export type DesktopConfirmSpendInput = {
+  kind: DesktopSpendKind;
+  /** What it costs in credits, when the daemon knows; null says "the price you were shown". */
+  credits: number | null;
+  /** What is bought (an item, a plan, a character), shown as a quoted value; at most 80 characters. */
+  item: string | null;
+  /** The game it is for, by name. */
+  project: string | null;
+  /** The app's language, when the user chose one; the desktop falls back to the system's. */
+  locale: string | null;
+  /** The dialog closes by itself after this long, as a refusal. */
+  timeoutMs: number;
+};
+
+export type DesktopConfirmSpendResult = { decision: "approved" | "refused" };
+
+export type DesktopConfirmSpendMessage = { input: DesktopConfirmSpendInput; type: typeof SIDECAR_MESSAGES.CONFIRM_SPEND };
+
 // Sent by the desktop main process to the daemon over its sidecar IPC at
 // startup, before the BrowserWindow is created. The base64 string is a
 // freshly generated 32-byte secret that both processes will share for the
@@ -722,7 +762,8 @@ export type DesktopSidecarMessage =
   | DesktopRenderSlidesMessage
   | DesktopGameCaptureMessage
   | DesktopExportArtifactMessage
-  | DesktopUpdateMessage;
+  | DesktopUpdateMessage
+  | DesktopConfirmSpendMessage;
 
 export type ShutdownResult = {
   accepted: true;
@@ -1096,6 +1137,39 @@ function normalizeDesktopUpdateInput(input: unknown): DesktopUpdateInput {
   return { action: value.action };
 }
 
+const SPEND_TEXT_MAX = 80;
+const SPEND_TIMEOUT_MAX_MS = 15 * 60_000;
+
+function normalizeSpendText(value: unknown, label: string): string | null {
+  if (value == null) return null;
+  if (typeof value !== "string") throw new Error(`${label} must be a string or null`);
+  // One line, so the text cannot dress itself up as part of the dialog.
+  const line = value.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/gu, " ").trim();
+  if (!line) return null;
+  return line.length > SPEND_TEXT_MAX ? `${line.slice(0, SPEND_TEXT_MAX - 1)}\u2026` : line;
+}
+
+export function normalizeDesktopConfirmSpendInput(input: unknown): DesktopConfirmSpendInput {
+  const value = assertObject(input, "desktop confirm spend input");
+  assertKnownKeys(value, ["credits", "item", "kind", "locale", "project", "timeoutMs"], "desktop confirm spend input");
+  if (!(DESKTOP_SPEND_KINDS as readonly unknown[]).includes(value.kind)) {
+    throw new Error(`unsupported spend kind: ${String(value.kind)}`);
+  }
+  const credits = value.credits == null ? null : Number(value.credits);
+  if (credits !== null && (!Number.isFinite(credits) || credits < 0)) throw new Error("credits must be a non-negative number or null");
+  const timeoutMs = Number(value.timeoutMs);
+  if (!Number.isInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > SPEND_TIMEOUT_MAX_MS) throw new Error("timeoutMs is out of range");
+  const locale = value.locale == null ? null : String(value.locale).slice(0, 35);
+  return {
+    kind: value.kind as DesktopSpendKind,
+    credits,
+    item: normalizeSpendText(value.item, "item"),
+    project: normalizeSpendText(value.project, "project"),
+    locale,
+    timeoutMs,
+  };
+}
+
 function normalizeDesktopShowInput(input: unknown): DesktopShowInput {
   const value = assertObject(input, "desktop show input");
   assertKnownKeys(value, ["deeplinkUrl"], "desktop show input");
@@ -1188,6 +1262,9 @@ export function normalizeDesktopSidecarMessage(input: unknown): DesktopSidecarMe
     case SIDECAR_MESSAGES.UPDATE:
       assertKnownKeys(value, ["input", "type"], "desktop sidecar message");
       return { input: normalizeDesktopUpdateInput(value.input), type };
+    case SIDECAR_MESSAGES.CONFIRM_SPEND:
+      assertKnownKeys(value, ["input", "type"], "desktop sidecar message");
+      return { input: normalizeDesktopConfirmSpendInput(value.input), type };
     default:
       throw new SidecarContractError(SIDECAR_ERROR_CODES.UNKNOWN_MESSAGE, `unknown desktop sidecar message: ${type}`);
   }

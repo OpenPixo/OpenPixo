@@ -4814,6 +4814,8 @@ export const zhCN: Dict = {
   'cloudMedia.error.rateLimited': "同时生成的云端图片过多。请等待正在生成的任务完成。",
   'cloudMedia.error.jobNotFound': "当前登录账号下找不到此云端任务。",
   'cloudMedia.error.confirmationRequired': "云端生成会消耗积分，必须由你在 OpenPixo 中确认。",
+  'spending.error.refused': "没有扣费：你在 OpenPixo 窗口里选择了拒绝。因为当时 AI 正在工作，所以先问了你。",
+  'spending.error.needsApp': "AI 正在工作时，花费需要你在 OpenPixo 应用里确认。请打开应用，或等 AI 完成后再试。",
   'hostedAgent.error.paused': 'OpenPixo 托管模型暂时停用。你自己的 API key 或本机 AI 仍可使用。',
   'hostedAgent.error.rateLimited': 'OpenPixo 托管模型请求过于频繁，请稍候重试。',
   'hostedAgent.error.requestInvalid': 'OpenPixo 托管模型拒绝了这次请求。',

@@ -4910,6 +4910,8 @@ export interface Dict {
   'cloudMedia.error.rateLimited': string;
   'cloudMedia.error.jobNotFound': string;
   'cloudMedia.error.confirmationRequired': string;
+  'spending.error.refused': string;
+  'spending.error.needsApp': string;
   'hostedAgent.error.paused': string;
   'hostedAgent.error.rateLimited': string;
   'hostedAgent.error.requestInvalid': string;
