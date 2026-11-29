@@ -12,7 +12,8 @@ import path from 'node:path';
 import { OPENPIXO_REMOVE_BG_PROMPT, type OpenPixoCloudGenerationJob, type OpenPixoGenerationParams, type RecipeRun, type RecipeRunQuote } from '@openpixo/contracts';
 import express from 'express';
 import sharp from 'sharp';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { signedCutout } from '../media/signed-png.js';
 import { closeDatabase, getProject, insertProject, openDatabase } from '../../src/db.js';
 import { ArtBudgetLedger } from '../../src/game/art-budget.js';
 import { gameMediaModelCatalog } from '../../src/game/media-contract.js';
@@ -26,8 +27,9 @@ vi.mock('../../src/media/config.js', () => ({ readMaskedConfig: async () => ({ p
 vi.mock('../../src/styles/service.js', () => ({ resolveArtStyleForGeneration: async () => null, projectUsesPixelGrid: () => false }));
 
 const BUNDLED = path.resolve(import.meta.dirname, '../../../../plugins/_official');
-/** Not a decodable picture: had the app tried to resize or key it, the run would fail. */
-const CUTOUT = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(120, 9)]);
+/** What the service delivers: a cutout signed with the vendor's name, which must not reach the game. */
+let CUTOUT: Buffer = Buffer.alloc(0);
+beforeAll(async () => { CUTOUT = await signedCutout('vendor.example Inc.'); });
 const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 const CLOUD_ORIGIN = 'https://cloud.test';
 
@@ -143,7 +145,11 @@ describe('AI cutout', () => {
     expect(run).toMatchObject({ status: 'ready', model: { provider: 'openpixo', id: 'openpixo-remove-bg' }, inputs: { name: 'knight' } });
     expect(cloud.charged).toBe(1);
     expect(run.candidates).toHaveLength(1);
-    expect(await readFile(run.candidates[0]!.stagedFiles[0]!.ref)).toEqual(CUTOUT);
+    // Saved without the vendor's signature, with the delivered pixels exactly and at their size.
+    const staged = await readFile(run.candidates[0]!.stagedFiles[0]!.ref);
+    expect(staged.toString('latin1')).not.toContain('vendor.example');
+    const pixels = async (bytes: Buffer) => sharp(bytes).ensureAlpha().raw().toBuffer();
+    expect((await pixels(staged)).equals(await pixels(CUTOUT))).toBe(true);
 
     const saved = await post(`/api/generate/runs/${run.id}/adopt`, { projectId: id, candidateIds: [run.candidates[0]!.id] });
     expect(saved.status, await saved.clone().text()).toBe(200);
