@@ -11,6 +11,7 @@ import { isOpenPixoModel3dService, isOpenPixoRemoveBgService, OPENPIXO_MODEL3D_P
 import { AccountError, describeCloudFailure } from '../account/errors.js';
 import { kindFor, mimeFor, resolveProjectWritePath } from '../projects.js';
 import type { LiveMediaTask } from './task-store.js';
+import { withoutPngMakerChunks } from './png-metadata.js';
 
 /**
  * Hosted image, audio and 3D generation paid with OpenPixo credits.
@@ -713,13 +714,17 @@ export class OpenPixoHostedMedia {
     const sha256 = createHash('sha256').update(bytes).digest('hex');
     // Without a hash from the cloud, the size and the file's own signature are the proof.
     if ((artifact.sha256 && sha256 !== artifact.sha256) || sniff(bytes) !== artifact.mime) throw new DeliveryProblem('artifact integrity mismatch');
+    // A cutout arrives signed with the vendor's name; it is dropped, the pixels are kept as delivered.
+    const saved = isOpenPixoRemoveBgService(link.service) && artifact.mime === 'image/png' ? withoutPngMakerChunks(bytes) : bytes;
+    if (!saved) throw new DeliveryProblem('artifact is not a well-formed PNG');
+    const savedHash = saved === bytes ? sha256 : createHash('sha256').update(saved).digest('hex');
     const stem = link.output.slice(0, link.output.length - path.posix.extname(link.output).length);
     const name = `${stem}${EXTENSIONS[artifact.mime]}`;
     const destination = link.write_root
       ? await resolveProjectWritePath(path.dirname(link.write_root), path.basename(link.write_root), name)
       : await resolveProjectWritePath(this.options.projectsRoot, link.project_id, name, metadata ?? undefined);
     await mkdir(path.dirname(destination), { recursive: true });
-    await writeFile(destination, bytes);
+    await writeFile(destination, saved);
     const info = await stat(destination);
     const charged = job.creditsCharged ?? job.creditsReserved;
     const surface = artifact.mime === 'audio/mpeg' ? 'audio' as const : artifact.mime === 'model/gltf-binary' ? 'model3d' as const
@@ -729,12 +734,12 @@ export class OpenPixoHostedMedia {
       providerId: 'openpixo', providerNote: `OpenPixo cloud · ${charged} credits`, providerError: null,
       usedStubFallback: false, intentionalStub: false, warnings: [] as string[], cloudJobId: job.jobId, creditsCharged: charged,
       assetProvenance: {
-        contentHash: sha256, provider: 'openpixo', model: link.service, promptText: params.prompt,
+        contentHash: savedHash, provider: 'openpixo', model: link.service, promptText: params.prompt,
         params: { surface, aspect: params.aspect, resolution: params.resolution, style: params.style, duration: params.duration, cloudJobId: job.jobId, cloudRequestId: link.request_id },
         referenceHashes: params.references ?? [],
       } satisfies GeneratedProjectAssetFile['assetProvenance'],
     };
-    try { await onBytesWritten?.({ bytes, name, mime: file.mime, kind: file.kind, mtime: info.mtimeMs }); }
+    try { await onBytesWritten?.({ bytes: saved, name, mime: file.mime, kind: file.kind, mtime: info.mtimeMs }); }
     catch (error) { console.warn('[media] openpixo snapshot capture failed', error); }
     return file;
   }
