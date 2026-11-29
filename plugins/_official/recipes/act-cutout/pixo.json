@@ -1,0 +1,83 @@
+{
+  "$schema": "urn:openpixo:plugin:v1",
+  "specVersion": "1.0.0",
+  "name": "openpixo/act-cutout",
+  "title": "AI cutout",
+  "title_i18n": {
+    "en": "AI cutout",
+    "zh-CN": "智能抠图"
+  },
+  "version": "0.1.0",
+  "publishedAt": "2026-11-29T12:00:00+09:00",
+  "description": "Cuts the subject out of any picture, busy backgrounds included, on a transparent background at the picture's own size.",
+  "description_i18n": {
+    "en": "Cuts the subject out of any picture, busy backgrounds included, on a transparent background at the picture's own size.",
+    "zh-CN": "把主体从任何图片里抠出来，复杂背景也可以，透明背景，保持原图大小。"
+  },
+  "license": "Apache-2.0",
+  "author": {
+    "name": "OpenPixo"
+  },
+  "tags": [
+    "recipe",
+    "first-party",
+    "openpixo",
+    "image",
+    "action"
+  ],
+  "pixo": {
+    "kind": "recipe",
+    "recipe": {
+      "surface": "image",
+      "category": "action",
+      "engines": [
+        "any"
+      ],
+      "whenToUse": "Cut a character, prop or creature out of a picture with any background; one credit on OpenPixo's hosted service.",
+      "acts": {
+        "on": [
+          "image"
+        ]
+      },
+      "inputs": [
+        {
+          "name": "source",
+          "label": "Picture",
+          "label_i18n": {
+            "zh-CN": "图片"
+          },
+          "type": "image-ref",
+          "required": true
+        },
+        {
+          "name": "name",
+          "label": "File name",
+          "label_i18n": {
+            "zh-CN": "文件名"
+          },
+          "type": "string",
+          "required": true,
+          "placeholder": "treasure_chest"
+        }
+      ],
+      "prompt": "Remove the background and keep the main subject on a transparent background.",
+      "models": {
+        "requires": [
+          "remove-bg"
+        ],
+        "recommended": [],
+        "fallback": []
+      },
+      "generation": {
+        "count": {
+          "default": 1,
+          "max": 1
+        }
+      },
+      "output": {
+        "dir": "{{engine.assetRoot}}/images",
+        "name": "{{name}}_cutout"
+      }
+    }
+  }
+}

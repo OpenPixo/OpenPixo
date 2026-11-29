@@ -1,0 +1,103 @@
+{
+  "$schema": "urn:openpixo:plugin:v1",
+  "specVersion": "1.0.0",
+  "name": "openpixo/act-trim",
+  "title": "Trim empty edges",
+  "title_i18n": {
+    "en": "Trim empty edges",
+    "zh-CN": "裁掉透明边"
+  },
+  "version": "0.1.0",
+  "publishedAt": "2026-11-29T12:00:00+09:00",
+  "description": "Crops the transparent space around the subject, with an optional margin.",
+  "description_i18n": {
+    "en": "Crops the transparent space around the subject, with an optional margin.",
+    "zh-CN": "裁掉主体周围的透明空白，可留一点边。"
+  },
+  "license": "Apache-2.0",
+  "author": {
+    "name": "OpenPixo"
+  },
+  "tags": [
+    "recipe",
+    "first-party",
+    "openpixo",
+    "image",
+    "tool"
+  ],
+  "pixo": {
+    "kind": "recipe",
+    "recipe": {
+      "surface": "image",
+      "category": "tool",
+      "engines": [
+        "any"
+      ],
+      "whenToUse": "Crop the transparent border off a cutout, free and on this computer.",
+      "acts": {
+        "on": [
+          "image"
+        ]
+      },
+      "inputs": [
+        {
+          "name": "source",
+          "label": "Picture",
+          "label_i18n": {
+            "zh-CN": "图片"
+          },
+          "type": "image-ref",
+          "required": true
+        },
+        {
+          "name": "padding",
+          "label": "Margin",
+          "label_i18n": {
+            "zh-CN": "留边"
+          },
+          "type": "select",
+          "options": [
+            "0",
+            "2",
+            "8"
+          ],
+          "default": "0",
+          "optionLabels_i18n": {
+            "en": {
+              "0": "No margin",
+              "2": "2 px margin",
+              "8": "8 px margin"
+            },
+            "zh-CN": {
+              "0": "不留边",
+              "2": "留 2 像素",
+              "8": "留 8 像素"
+            }
+          }
+        },
+        {
+          "name": "name",
+          "label": "File name",
+          "label_i18n": {
+            "zh-CN": "文件名"
+          },
+          "type": "string",
+          "required": true,
+          "placeholder": "treasure_chest"
+        }
+      ],
+      "postprocess": [
+        {
+          "op": "trim",
+          "params": {
+            "padding": "{{padding}}"
+          }
+        }
+      ],
+      "output": {
+        "dir": "{{engine.assetRoot}}/images",
+        "name": "{{name}}_trimmed"
+      }
+    }
+  }
+}

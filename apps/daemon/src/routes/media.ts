@@ -15,7 +15,7 @@ import type { AnalyticsContext } from '../analytics.js';
 import { defaultMediaExecutionPolicy, mediaPolicyDenial } from '../media/policy.js';
 import { formatMediaTaskDiagnostic, mediaFailureLogDetail } from '../media/diagnostics.js';
 import { findMediaModel, hostedAudioKind, hostedAudioParams, hostedModelSurface, type MediaModel } from '../media/models.js';
-import { ImageOutputSizeError, OPENPIXO_MEDIA_PROVIDER_ID, hostedResolution, isOpenPixoVideoService, resolveImageOutputSize } from '@openpixo/contracts';
+import { ImageOutputSizeError, OPENPIXO_MEDIA_PROVIDER_ID, PRODUCT_CLI_NAME, hostedResolution, isOpenPixoRemoveBgService, isOpenPixoVideoService, resolveImageOutputSize } from '@openpixo/contracts';
 import type { ArtBudgetLedger } from '../game/art-budget.js';
 import { isAgentToken } from '../http/tool-request-auth.js';
 import { AccountError } from '../account/errors.js';
@@ -435,6 +435,10 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
     const hostedModel = findMediaModel(model)?.provider === OPENPIXO_MEDIA_PROVIDER_ID;
     let hosted: { quoteId: string; cloudRequestId: string; style?: string } | AgentHostedRequest | undefined;
     let budgetRequestId: string | null = null;
+    if (hostedModel && isOpenPixoRemoveBgService(findMediaModel(model)?.id)) {
+      return sendApiError(res, 400, 'GENERATION_PARAMS_INVALID',
+        `${model} runs through the cutout recipe: ${PRODUCT_CLI_NAME} recipe run act-cutout --input source=<project-relative picture>.`);
+    }
     if (hostedModel) {
       // Checked before any pricing, so a wrong surface or a nonsense length never reaches a quote.
       if (surface !== hostedModelSurface(findMediaModel(model)?.id)) {
@@ -950,8 +954,8 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
         const status = capabilities[capability] ??= { configured: false, providers: [] };
         const entry = status.hosted ??= { paidWith: 'credits', services: [] };
         if (!entry.services.includes(model.id)) entry.services.push(model.id);
-        // The looping clip runs only inside the animation recipes.
-        if (isOpenPixoVideoService(model.id)) entry.recipesOnly = true;
+        // The looping clip runs only inside the animation recipes, background removal only in the cutout recipe.
+        if (isOpenPixoVideoService(model.id) || isOpenPixoRemoveBgService(model.id)) entry.recipesOnly = true;
       }
     }
     // An agent's token names its own project; any other caller may name one.

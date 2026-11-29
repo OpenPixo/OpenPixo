@@ -65,10 +65,10 @@ All processing commands accept input paths plus `--out <rel-dir>`, `--dry-run` a
 | `export-spritesheet` | Equal-sized animation frames: `--format godot` or `--format phaser`, `--columns`, `--animations`, `--fps`; inspect `--help` for other formats |
 | `frames check` / `frames align` | Frames in play order; `check` measures feet, drift and empty frames, `align` puts them on one canvas (see sprite-animation-pipeline) |
 | `video-frames` | One video in; `--count N` or `--fps N`, `--drop-repeated-end` for a clip that loops back to its first image |
-| `pixelate` | Exactly one of `--size` (low-resolution longest side) or `--pixel-size` (block size); optional `--palette`; optional dithering with `--dither none` or `ordered` |
+| `pixelate` | Exactly one of `--size` (low-resolution longest side) or `--pixel-size` (block size); optional `--palette`; optional dithering with `--dither none` or `ordered`; `--sample average` for painted or generated art (blends blocks, hard alpha), `--small` to keep the small sprite instead of enlarging it back |
 | `palette` | `--colors N` writes GPL and HEX; `--apply` also writes a quantized image copy |
 | `seamless-check` | Writes edge score and tiled preview; does not repair seams |
-| `remove-bg` | `--mode chroma --color RRGGBB --tolerance N`; `--softness N --despill` for green- or blue-screen video frames. Model-based removal is deferred |
+| `remove-bg` | `--mode chroma --color RRGGBB --tolerance N`; `--softness N --despill` for green- or blue-screen video frames; `--from-edges` clears only background the edge reaches (keeps same-coloured details inside), `--color auto` keys the edge's own colour. Model-based removal is deferred |
 | `audio normalize` | `--lufs <target>`; inspect the result for the intended loudness and clipping |
 | `audio trim` | `--silence-threshold <dB>` |
 | `audio loop` | `--crossfade-ms <ms>`; crossfade changes duration, so audition the loop seam |

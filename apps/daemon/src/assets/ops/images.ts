@@ -108,6 +108,51 @@ export function screenKey(key: RGB, tolerance: number, softness: number, despill
   };
 }
 
+/** The most common visible colour on the picture's edge: the flat background a tool keys out. Null when the edge is clear. */
+export function edgeColor(rgba: Uint8Array, width: number, height: number): RGB | null {
+  const counts = new Map<number, number>();
+  const visit = (x: number, y: number) => {
+    const i = (y * width + x) * 4;
+    if (rgba[i + 3]! < 128) return;
+    const key = (rgba[i]! << 16) | (rgba[i + 1]! << 8) | rgba[i + 2]!;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  };
+  for (let x = 0; x < width; x++) { visit(x, 0); if (height > 1) visit(x, height - 1); }
+  for (let y = 1; y < height - 1; y++) { visit(0, y); if (width > 1) visit(width - 1, y); }
+  let best = -1, most = 0;
+  for (const [key, count] of counts) if (count > most || (count === most && key < best)) { best = key; most = count; }
+  return best < 0 ? null : [(best >> 16) & 255, (best >> 8) & 255, best & 255];
+}
+
+/**
+ * Clears the background that touches the picture's edge: every pixel within `tolerance` of the
+ * key colour that the edge reaches through such pixels. A shape of the same colour inside the
+ * subject (white eyes on a white background) is kept. Pixels on the cleared area's rim that are
+ * within `tolerance + softness` keep part of their alpha, so the outline is not jagged.
+ */
+export function clearEdgeBackground(rgba: Buffer, width: number, height: number, key: RGB, tolerance: number, softness: number): void {
+  const distance = (i: number) => Math.max(Math.abs(rgba[i]! - key[0]), Math.abs(rgba[i + 1]! - key[1]), Math.abs(rgba[i + 2]! - key[2]));
+  const cleared = new Uint8Array(width * height);
+  const stack: number[] = [];
+  const seed = (pixel: number) => { if (!cleared[pixel] && rgba[pixel * 4 + 3]! > 0 && distance(pixel * 4) <= tolerance) { cleared[pixel] = 1; stack.push(pixel); } };
+  for (let x = 0; x < width; x++) { seed(x); seed((height - 1) * width + x); }
+  for (let y = 0; y < height; y++) { seed(y * width); seed(y * width + width - 1); }
+  while (stack.length) {
+    const pixel = stack.pop()!, x = pixel % width, y = (pixel - x) / width;
+    if (x > 0) seed(pixel - 1); if (x < width - 1) seed(pixel + 1);
+    if (y > 0) seed(pixel - width); if (y < height - 1) seed(pixel + width);
+  }
+  for (let pixel = 0; pixel < width * height; pixel++) {
+    const i = pixel * 4;
+    if (cleared[pixel]) { rgba[i] = 0; rgba[i + 1] = 0; rgba[i + 2] = 0; rgba[i + 3] = 0; continue; }
+    if (!softness) continue;
+    const x = pixel % width, y = (pixel - x) / width;
+    const rim = (x > 0 && cleared[pixel - 1]) || (x < width - 1 && cleared[pixel + 1]) || (y > 0 && cleared[pixel - width]) || (y < height - 1 && cleared[pixel + width]);
+    const d = distance(i);
+    if (rim && d < tolerance + softness) rgba[i + 3] = Math.round(rgba[i + 3]! * (d - tolerance) / softness);
+  }
+}
+
 function pair(value: unknown, key: string): [number, number] {
   const match = typeof value === 'string' ? /^(\d+)[xX](\d+)$/.exec(value) : null;
   if (!match) throw new Error(`${key} must have the form WxH`);
@@ -178,6 +223,13 @@ export async function planImageOp(root: string, source: string, file: string, op
       const palette = await readPalette(root, params.palette);
       const dither = choiceParam(params, 'dither', ['none', 'ordered'] as const, 'none');
       if (dither === 'ordered' && !palette) throw new Error('Ordered dithering requires a palette');
+      // `enlarge: false` keeps the small picture: one pixel per block, the size a game draws it at.
+      if (params.enlarge !== undefined && typeof params.enlarge !== 'boolean') throw new Error('enlarge must be boolean');
+      const enlarge = params.enlarge !== false;
+      // `average` blends each block instead of taking one pixel, which suits painted or generated art,
+      // and makes every pixel fully clear or fully solid, as pixel art is.
+      const sample = choiceParam(params, 'sample', ['nearest', 'average'] as const, 'nearest');
+      if (sample === 'average' && unit) throw new Error('sample average works with size, not pixelSize');
       const ratio = size === undefined ? 1 : Math.min(1, size / Math.max(width, height));
       const lowWidth = unit ? Math.ceil(width / unit) : Math.max(1, Math.round(width * ratio));
       const lowHeight = unit ? Math.ceil(height / unit) : Math.max(1, Math.round(height * ratio));
@@ -190,6 +242,9 @@ export async function planImageOp(root: string, source: string, file: string, op
             const offset = (Math.min(height - 1, y * unit + Math.floor(unit / 2)) * width + Math.min(width - 1, x * unit + Math.floor(unit / 2))) * 4;
             original.copy(data, (y * lowWidth + x) * 4, offset, offset + 4);
           }
+        } else if (sample === 'average') {
+          data = await image(file).ensureAlpha().resize(lowWidth, lowHeight, { kernel: 'mitchell', fit: 'fill' }).raw().toBuffer();
+          for (let i = 3; i < data.length; i += 4) data[i] = data[i]! >= 128 ? 255 : 0;
         } else data = await image(file).resize(lowWidth, lowHeight, { kernel: 'nearest', fit: 'fill' }).ensureAlpha().raw().toBuffer();
         if (palette) {
           const bayer = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
@@ -203,7 +258,8 @@ export async function planImageOp(root: string, source: string, file: string, op
             data[i] = color[0]; data[i + 1] = color[1]; data[i + 2] = color[2];
           }
         }
-        if (unit) {
+        if (!enlarge) await writeNew(target!, await sharp(data, { raw: { width: lowWidth, height: lowHeight, channels: 4 } }).png().toBuffer());
+        else if (unit) {
           // Fixed-size blocks keep the grid uniform even when the right/bottom block is clipped.
           const full = Buffer.alloc(width * height * 4);
           for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
@@ -263,6 +319,21 @@ export async function planImageOp(root: string, source: string, file: string, op
     }
     case 'remove-bg': {
       choiceParam(params, 'mode', ['chroma', 'model'] as const, 'chroma');
+      if (params.fromEdges !== undefined && typeof params.fromEdges !== 'boolean') throw new Error('fromEdges must be boolean');
+      // `auto` keys the edge's own colour; `fromEdges` clears only the background the edge reaches.
+      if (params.color === 'auto' || params.fromEdges === true) {
+        const tolerance = numberParam(params, 'tolerance', 0, 0, 255), softness = numberParam(params, 'softness', 0, 0, 255);
+        return { outputs: [primary], produce: async ([target]) => {
+          const data = await image(file).ensureAlpha().raw().toBuffer();
+          const key = params.color === 'auto' ? edgeColor(data, width, height) : typeof params.color === 'string' ? rgb(params.color) : null;
+          if (params.color !== 'auto' && !key) throw new Error('chroma requires color');
+          if (key) {
+            if (params.fromEdges === true) clearEdgeBackground(data, width, height, key, tolerance, softness);
+            else for (let i = 0; i < data.length; i += 4) if (key.every((channel, c) => Math.abs(data[i + c]! - channel) <= tolerance)) { data[i + 3] = 0; }
+          }
+          await writeNew(target!, await sharp(data, { raw: { width, height, channels: 4 } }).png().toBuffer());
+        } };
+      }
       if (typeof params.color !== 'string') throw new Error('chroma requires color');
       const color = rgb(params.color), tolerance = numberParam(params, 'tolerance', 0, 0, 255);
       if (params.despill !== undefined && typeof params.despill !== 'boolean') throw new Error('despill must be boolean');

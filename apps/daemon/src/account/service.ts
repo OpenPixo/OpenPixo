@@ -535,11 +535,11 @@ export class OpenPixoAccountService {
   /** Public catalogue; works signed out so the UI can show prices first. */
   async generationServices() {
     this.assertConfigured();
-    // `v=5` asks for every surface, every 3D tier, every image shape and resolution, and the walk
-    // video. Without a version the cloud lists only what app 1.0.0 can read; `v=2` is what 1.0.1
-    // asks for, which has the medium 3D tier alone, `v=3` (apps 1.0.2–1.0.4) gets no 21:9 and no
-    // resolutions, and `v=4` everything but video.
-    return generationServices(await this.cloud().edge('generation-services', 'GET', undefined, undefined, '?v=5'));
+    // `v=6` asks for every surface, every 3D tier, every image shape and resolution, the walk
+    // video and background removal. Without a version the cloud lists only what app 1.0.0 can read;
+    // `v=2` is what 1.0.1 asks for, which has the medium 3D tier alone, `v=3` (apps 1.0.2–1.0.4)
+    // gets no 21:9 and no resolutions, `v=4` everything but video, and `v=5` no background removal.
+    return generationServices(await this.cloud().edge('generation-services', 'GET', undefined, undefined, '?v=6'));
   }
 
   async generationQuote(service: unknown, params: unknown) {

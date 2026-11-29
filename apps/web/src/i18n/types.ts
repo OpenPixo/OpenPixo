@@ -3081,6 +3081,9 @@ export interface Dict {
   'generate.madeBy': string;
   'generate.savedTo': string;
   'generate.paidWithCredits': string;
+  'generate.madeLocally': string;
+  'generate.tools': string;
+  'generate.toolsHint': string;
   'panel.changesBadge': string;
   'panel.more': string;
   'panel.menu.extensions': string;

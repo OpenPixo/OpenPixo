@@ -7,7 +7,7 @@ import type {
   GeneratedProjectAssetFile, OpenPixoCloudGenerationJob, OpenPixoGenerationParams, OpenPixoGenerationQuote,
   OpenPixoGenerationReferenceResponse, OpenPixoGenerationServicesResponse, ProjectMetadata,
 } from '@openpixo/contracts';
-import { isOpenPixoModel3dService, OPENPIXO_MODEL3D_PROMPT } from '@openpixo/contracts';
+import { isOpenPixoModel3dService, isOpenPixoRemoveBgService, OPENPIXO_MODEL3D_PROMPT, OPENPIXO_REMOVE_BG_PROMPT } from '@openpixo/contracts';
 import { AccountError, describeCloudFailure } from '../account/errors.js';
 import { kindFor, mimeFor, resolveProjectWritePath } from '../projects.js';
 import type { LiveMediaTask } from './task-store.js';
@@ -117,8 +117,12 @@ const REFERENCE_NOTE_TTL_MS = 2 * 24 * 60 * 60 * 1000;
 const EXTENSIONS = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp', 'audio/mpeg': '.mp3', 'model/gltf-binary': '.glb', 'video/mp4': '.mp4' } as const;
 const PENDING = ['submitting', 'pending'] as const;
 
-/** Every hosted 3D tier works from its reference alone, so its prompt is fixed and a quote cannot drift. */
+/**
+ * Every hosted 3D tier and background removal work from their reference alone, so their prompt is
+ * fixed and a quote cannot drift. Background removal takes nothing but that picture.
+ */
 function pricedParams(service: string, params: OpenPixoGenerationParams): OpenPixoGenerationParams {
+  if (isOpenPixoRemoveBgService(service)) return { prompt: OPENPIXO_REMOVE_BG_PROMPT };
   return isOpenPixoModel3dService(service) ? { ...params, prompt: OPENPIXO_MODEL3D_PROMPT } : params;
 }
 

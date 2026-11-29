@@ -30,8 +30,29 @@ export function downloadName(run: Pick<RecipeRun, 'inputs'>, candidate: RecipeCa
  */
 export function resultActions(recipes: readonly RecipeSummary[], run: Pick<RecipeRun, 'recipeId'>, candidate: Pick<RecipeCandidate, 'stagedFiles'>): RecipeSummary[] {
   const kinds = new Set(candidate.stagedFiles.map(file => file.mime.split('/')[0]));
+  // A free tool changes one picture; a result of many (a sheet and its frames) has no one picture to change.
+  const pictures = candidate.stagedFiles.filter(file => file.mime.startsWith('image/')).length;
   return recipes.filter(recipe => recipe.acts && recipe.acts.on.some(kind => kinds.has(kind === 'model3d' ? 'model' : kind))
-    && recipeActsOnResultOf(recipe.acts, run.recipeId));
+    && recipeActsOnResultOf(recipe.acts, run.recipeId) && (!recipe.local || pictures === 1));
+}
+
+/** One free tool, with its choices as buttons; a click runs it on this result. */
+function ToolRow({ recipe, busy, disabled, onRun }: { recipe: RecipeSummary; busy: string | null; disabled: boolean; onRun: (inputs: Record<string, string>) => void }) {
+  const { locale } = useI18n();
+  const name = localizedRecipeCopy(recipe, locale).title;
+  const choice = recipe.choice;
+  const label = (option: string) => choice?.optionLabels_i18n?.[locale]?.[option] ?? choice?.optionLabels_i18n?.en?.[option] ?? option;
+  const key = (option?: string) => `${recipe.id}:${option ?? ''}`;
+  return <li className={styles.toolRow} data-testid="generate-tool" data-recipe-id={recipe.id}>
+    <span className={styles.toolName}>{name}</span>
+    <span className={styles.toolChoices}>
+      {choice ? choice.options.map(option => <button key={option} type="button" className={styles.toolChoice} disabled={disabled}
+        data-default={option === choice.default ? '' : undefined} aria-busy={busy === key(option)} aria-label={`${name} · ${label(option)}`}
+        onClick={() => onRun({ [choice.name]: option })} data-testid="generate-tool-choice">{label(option)}</button>)
+        : <button type="button" className={styles.toolChoice} disabled={disabled} aria-busy={busy === key()} aria-label={name}
+          onClick={() => onRun({})} data-testid="generate-tool-choice"><Icon name="play" size={13} /></button>}
+    </span>
+  </li>;
 }
 
 /** A game a result can be saved into. */
@@ -80,7 +101,23 @@ export function ResultDetail({ run, candidate, title, readOnly, games, defaultGa
   const gameName = (id: string | null) => games.find(entry => entry.id === id)?.name ?? id ?? '';
   const usable = run.status === 'ready' && !candidate.error && candidate.stagedFiles.length > 0;
   const label = title;
-  const model = run.model.provider === 'openpixo' ? t('generate.paidWithCredits') : run.model.id;
+  const model = run.model.provider === 'openpixo' ? t('generate.paidWithCredits') : run.model.provider === 'local' ? t('generate.madeLocally') : run.model.id;
+  const tools = actions.filter(recipe => recipe.local);
+  const nextSteps = actions.filter(recipe => !recipe.local);
+  // Which tool and choice is starting (`recipeId:option`), so only that button shows it is busy.
+  const [toolBusy, setToolBusy] = useState<string | null>(null);
+  useEffect(() => { setToolBusy(null); }, [candidate.id]);
+  /** A free tool needs no price: it starts at once and its result joins history. */
+  async function runTool(recipe: RecipeSummary, inputs: Record<string, string>) {
+    if (readOnly || toolBusy || action.kind === 'working' || !usable) return;
+    setToolBusy(`${recipe.id}:${Object.values(inputs)[0] ?? ''}`); setError('');
+    try {
+      const started = await startStudioRun(run.projectId, { recipeId: recipe.id, inputs, sourceCandidate: { runId: run.id, candidateId: candidate.id } });
+      if (!('candidates' in started)) throw new Error(t('generate.failed'));
+      onActionStarted?.(started);
+    } catch (cause) { setError(cause instanceof Error && cause.message ? cause.message : t('generate.failed')); }
+    finally { setToolBusy(null); }
+  }
 
   // An action runs on this result before it is saved; a price is confirmed here first, like the box's.
   const [action, setAction] = useState<{ kind: 'idle' } | { kind: 'working'; id: string }
@@ -189,8 +226,8 @@ export function ResultDetail({ run, candidate, title, readOnly, games, defaultGa
           data-testid="generate-save"><Icon name={saved.length ? 'check' : 'folder-2'} size={15} />
           {saved.length ? t('generate.saved') : savedGame && run.projectId === null ? t('generate.saveAnother') : t('generate.save')}</Button>
       </div>
-      {usable && !readOnly && actions.length > 0 && <div className={styles.detailActions} role="group" aria-label={t('generate.nextStep')}>
-        {actions.map(recipe => {
+      {usable && !readOnly && nextSteps.length > 0 && <div className={styles.detailActions} role="group" aria-label={t('generate.nextStep')}>
+        {nextSteps.map(recipe => {
           const name = localizedRecipeCopy(recipe, locale).title;
           const confirming = action.kind === 'confirm' && action.id === recipe.id ? action : null;
           return confirming
@@ -207,6 +244,16 @@ export function ResultDetail({ run, candidate, title, readOnly, games, defaultGa
         {form && !readOnly && <button type="button" className={styles.secondaryAction} onClick={() => onAgain(form)} data-testid="generate-again">{t('generate.again')}</button>}
         {form && !readOnly && <button type="button" className={styles.secondaryAction} onClick={() => onEdit(form)} data-testid="generate-edit">{t('generate.edit')}</button>}
       </div>
+      {usable && !readOnly && tools.length > 0 && <section className={styles.tools} aria-labelledby="generate-tools-title">
+        <header className={styles.toolsHeader}>
+          <h4 id="generate-tools-title" className={styles.toolsTitle}>{t('generate.tools')}</h4>
+          <span className={styles.toolsHint}>{t('generate.toolsHint')}</span>
+        </header>
+        <ul className={styles.toolList}>
+          {tools.map(recipe => <ToolRow key={recipe.id} recipe={recipe} busy={toolBusy} disabled={toolBusy !== null || action.kind === 'working'}
+            onRun={inputs => void runTool(recipe, inputs)} />)}
+        </ul>
+      </section>}
     </aside>
   </section>;
 }

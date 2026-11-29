@@ -3,7 +3,7 @@ import { copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
-import { isRecipeRelativePath, OPENPIXO_IMAGE_SIZES, parseOpenPixoResolution, type OpenPixoGenerationAspect, type ArtStyle, type AssetOpRequest, type EngineProfile, type Recipe, type RecipeDetail, type RecipeRun, type RecipeRunOrigin, type RecipeRunRequest } from '@openpixo/contracts';
+import { isLocalRecipe, isRecipeRelativePath, OPENPIXO_IMAGE_SIZES, parseOpenPixoResolution, type OpenPixoGenerationAspect, type ArtStyle, type AssetOpRequest, type EngineProfile, type Recipe, type RecipeDetail, type RecipeRun, type RecipeRunOrigin, type RecipeRunRequest } from '@openpixo/contracts';
 import { recordAssetProvenance } from '../assets/provenance-store.js';
 import { runAssetOp } from '../assets/ops/index.js';
 import { finishResumedHostedImage, generateMedia } from '../media/index.js';
@@ -13,6 +13,7 @@ import type { MediaModel } from '../media/models.js';
 import { HOSTED_CANCELLED, HOSTED_DAEMON_STOPPING, hostedJobState, type OpenPixoHostedMedia } from '../media/openpixo-hosted.js';
 import type { AgentHostedDecision, AgentHostedRequest } from '../game/art-budget-spend.js';
 import { getCharacter } from './characters.js';
+import { LOCAL_RECIPE_MODEL } from './models.js';
 import { checkRecipeFile } from './checks.js';
 import { recipeFileName, recipePath } from './paths.js';
 import { recipeVariables, renderRecipeParams, renderRecipeTemplate, validateRecipeInputs } from './template.js';
@@ -272,9 +273,13 @@ export class RecipeExecutor {
     if (recipe.inputs.some(input => input.name === 'style') && !String(prepared.inputs.style ?? '').trim()) {
       prepared.variables.style = recipeStyleSlot(look, prepared.references.length > 0);
     }
-    const basePrompt = renderRecipeTemplate(recipe.prompt!, prepared.variables);
+    // A local tool draws nothing: no prompt, no art style, and its steps run exactly as written.
+    const local = isLocalRecipe(recipe);
+    // Background removal draws nothing either: the picture comes back as it was, less its background.
+    const keepsPicture = local || (recipe.models?.requires ?? []).includes('remove-bg');
+    const basePrompt = local ? '' : renderRecipeTemplate(recipe.prompt!, prepared.variables);
     const negativePrompt = recipe.negative ? renderRecipeTemplate(recipe.negative, prepared.variables) : undefined;
-    const imageRequest = recipe.surface === 'image' ? mergeImageArtStyle({ prompt: basePrompt, negativePrompt }, artStyle) : null;
+    const imageRequest = recipe.surface === 'image' && !keepsPicture ? mergeImageArtStyle({ prompt: basePrompt, negativePrompt }, artStyle) : null;
     const prompt = imageRequest?.prompt ?? basePrompt + (negativePrompt ? `\nAvoid: ${negativePrompt}` : '');
     const output = { dir: renderRecipeTemplate(recipe.output!.dir, prepared.variables), name: recipeFileName(renderRecipeTemplate(recipe.output!.name, prepared.variables)) };
     if (!isRecipeRelativePath(output.dir)) throw new Error('Rendered output.dir must be relative and contain no ..');
@@ -284,9 +289,12 @@ export class RecipeExecutor {
     const askedCount = countInput && request.inputs?.[countInput.name] !== undefined ? Number(prepared.inputs[countInput.name]) || undefined : undefined;
     const count = paid ? request.count ?? askedCount ?? 1
       : request.count ?? (countInput ? Number(prepared.inputs[countInput.name]) || undefined : undefined) ?? recipe.generation?.count.default ?? 1;
-    if (!Number.isInteger(count) || count < 1 || count > (recipe.generation?.count.max ?? 4)) throw new Error('Count exceeds recipe limit');
+    // The same steps on the same picture make the same file, so a local tool makes one.
+    if (!Number.isInteger(count) || count < 1 || count > (local ? 1 : recipe.generation?.count.max ?? 4)) throw new Error('Count exceeds recipe limit');
+    if (local && !prepared.inputs.source) throw new Error('A local tool needs a source picture');
     // Render the entire pipeline before submitting paid tasks.
-    const steps = applyRecipePostprocessStyle((recipe.postprocess ?? []).map(step => ({ ...step, params: renderRecipeParams(step.params, prepared.variables) })),
+    const rendered = (recipe.postprocess ?? []).map(step => ({ ...step, params: renderRecipeParams(step.params, prepared.variables) }));
+    const steps = keepsPicture ? rendered : applyRecipePostprocessStyle(rendered,
       recipe.surface === 'image' ? artStyle : null, recipe.surface === 'image' ? prepared.inputs : {}, recipe.surface === 'image' && look.pixelGrid === true);
     for (const step of steps) {
       if (step.op === 'export-spritesheet' && (step.params.format === undefined || step.params.format === 'auto')) {
@@ -388,6 +396,10 @@ export class RecipeExecutor {
         const file = await recipePath(candidateRoot, name); await mkdir(path.dirname(file), { recursive: true }); await writeFile(file, ref.bytes); images.push(name);
       }
       if (cancelled()) return;
+      if (model.provider === LOCAL_RECIPE_MODEL.provider) {
+        await this.finishLocalTool(record, candidate, candidateRoot, refs, { steps, checks, variables }, cancelled);
+        return;
+      }
       // A media task belongs to a game; a run with no game keeps its state in this record only.
       const gameId = run.projectId;
       const task = gameId === null ? detachedTask() : this.deps.mediaTasks.createMediaTask(randomUUID(), gameId, { surface, model: model.id });
@@ -442,6 +454,31 @@ export class RecipeExecutor {
     // Left as it is, so the next start follows the paid job back into this run.
     if (interrupted) return;
     await this.settle(record, cancelled());
+  }
+  /**
+   * A local tool's candidate: its source picture goes straight into the steps. The source is not
+   * staged (the result is what the steps made), so the first picture they keep is the primary file.
+   * No media task is opened: nothing was generated and nothing was paid for.
+   */
+  private async finishLocalTool(record: StoredRun, candidate: RecipeRun['candidates'][number], candidateRoot: string,
+    refs: Array<{ bytes: Buffer; ext: string }>, finish: Pick<RecipeFinish, 'steps' | 'checks' | 'variables'>, cancelled: () => boolean): Promise<void> {
+    try {
+      const source = refs[0];
+      if (!source) throw new Error('A local tool needs a source picture');
+      const name = `source${source.ext || '.png'}`;
+      await writeFile(await recipePath(candidateRoot, name), source.bytes);
+      record.run.status = 'postprocessing'; await this.save(record);
+      await this.finishCandidate(candidate, candidateRoot, name, finish, cancelled);
+      const first = candidate.stagedFiles.findIndex(file => file.mime.startsWith('image/'));
+      if (first < 0) throw new Error('The tool made no picture');
+      const [primary] = candidate.stagedFiles.splice(first, 1);
+      candidate.stagedFiles.unshift({ ...primary!, role: 'primary' });
+    } catch (error) {
+      if (!cancelled()) Object.assign(candidate, recipeFailure(error));
+    } finally {
+      if (cancelled()) { candidate.stagedFiles = []; candidate.checks = []; }
+      await this.save(record);
+    }
   }
   /**
    * Post-processes and checks a candidate's primary file. `stop` says the run was cancelled

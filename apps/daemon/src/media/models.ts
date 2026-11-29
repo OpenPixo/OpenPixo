@@ -172,6 +172,9 @@ export const IMAGE_MODELS: MediaModel[] = [
   { id: 'codex-image', label: 'codex-image', hint: 'Codex · ChatGPT sign-in', provider: 'codex-cli', caps: ['t2i', 'i2i'] },
   { id: 'openpixo-image', label: 'OpenPixo image', hint: 'OpenPixo cloud · credits · GPT Image 2.5 Flare', provider: 'openpixo', caps: ['t2i'] },
   { id: 'openpixo-image-edit', label: 'OpenPixo image edit', hint: 'OpenPixo cloud · credits · GPT Image 2.5 Flare edit', provider: 'openpixo', caps: ['i2i'] },
+  // Hosted, paid with credits: a cutout of one picture. It draws nothing, so it carries no t2i or i2i cap
+  // and runs only through the cutout recipe.
+  { id: 'openpixo-remove-bg', label: 'OpenPixo background removal', hint: 'OpenPixo cloud · credits · a cutout of one picture', provider: 'openpixo', caps: ['remove-bg'] },
 ];
 
 export const VIDEO_MODELS: MediaModel[] = [

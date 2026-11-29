@@ -55,7 +55,9 @@ export function gameMediaModelCatalog(usableProviders?: readonly string[], budge
     && (!usableProviders || usableProviders.includes(provider));
   const ids = (models: readonly MediaModel[]) => models.filter((model) => usable(model.provider)).map((model) => model.id);
   const own = ids(IMAGE_MODELS);
-  const paid = budgetImages ? IMAGE_MODELS.filter((model) => model.provider === OPENPIXO_MEDIA_PROVIDER_ID).map((model) => model.id) : [];
+  // Hosted models that draw: background removal runs only through its recipe, so it is not one to dispatch.
+  const paid = budgetImages ? IMAGE_MODELS.filter((model) => model.provider === OPENPIXO_MEDIA_PROVIDER_ID
+    && (model.caps.includes('t2i') || model.caps.includes('i2i'))).map((model) => model.id) : [];
   const textToImage = (models: readonly string[]) => IMAGE_MODELS.find((model) => models.includes(model.id) && model.caps.includes('t2i'))?.id;
   // Hosted audio and 3D come with the art budget too, after every own tool.
   const paidOf = (models: readonly MediaModel[]) => budgetImages ? models.filter((model) => model.provider === OPENPIXO_MEDIA_PROVIDER_ID).map((model) => model.id) : [];

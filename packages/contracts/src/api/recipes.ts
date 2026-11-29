@@ -21,6 +21,17 @@ export interface RecipeSummary {
   acts?: Recipe['acts'];
   /** It needs a character card, which only a game has: 生成 offers it only with a game picked. */
   needsGame?: boolean;
+  /** A local tool (`isLocalRecipe`): free, made on this computer, offered on a result with one picture. */
+  local?: boolean;
+  /** A local tool's one choice, offered as buttons on the result (`colors`: 8 · 16 · 32). */
+  choice?: RecipeToolChoice;
+}
+/** The one select input of a local tool, as the result's tool buttons offer it. */
+export interface RecipeToolChoice {
+  name: string;
+  options: string[];
+  default?: string;
+  optionLabels_i18n?: Record<string, Record<string, string>>;
 }
 export interface RecipeDetail extends RecipeSummary { manifest: PluginManifest }
 export interface RecipeQuote { credits: number }

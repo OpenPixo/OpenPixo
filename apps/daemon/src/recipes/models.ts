@@ -2,6 +2,12 @@ import type { Recipe } from '@openpixo/contracts';
 import { AUDIO_MODELS_BY_KIND, IMAGE_MODELS, MODEL3D_MODELS, VIDEO_MODELS, MEDIA_PROVIDERS, canonicalMediaModelId, type MediaModel } from '../media/models.js';
 
 export class RecipeNoModelError extends Error { readonly code = 'RECIPE_NO_MODEL'; }
+
+/**
+ * What a local tool (`isLocalRecipe`) runs on: this computer's own image steps. It is no media
+ * provider, so it is in no catalogue or picker; a run records it so history can say so.
+ */
+export const LOCAL_RECIPE_MODEL: MediaModel = { id: 'local', label: 'This computer', hint: 'Image steps on this computer', provider: 'local', caps: [] };
 export function modelsForRecipe(recipe: Recipe): MediaModel[] {
   if (recipe.surface === 'image') return IMAGE_MODELS;
   if (recipe.surface === 'video') return VIDEO_MODELS;
@@ -19,7 +25,8 @@ export function modelsForRecipe(recipe: Recipe): MediaModel[] {
  * arrives as mp3, which every audio post-processing step reads.
  */
 export function hostedRecipeModelIds(recipe: Recipe, hasReferences: boolean): string[] {
-  if (recipe.surface === 'image') return hasReferences ? ['openpixo-image-edit'] : ['openpixo-image', 'openpixo-image-edit'];
+  // Background removal is last: only a recipe that requires `remove-bg` can pick it, and nothing else can.
+  if (recipe.surface === 'image') return hasReferences ? ['openpixo-image-edit', 'openpixo-remove-bg'] : ['openpixo-image', 'openpixo-image-edit'];
   if (recipe.surface === 'audio') return ['openpixo-sfx', 'openpixo-voice', 'openpixo-music'];
   if (recipe.surface === 'model3d') return hasReferences ? ['openpixo-model3d', 'openpixo-model3d-draft', 'openpixo-model3d-high'] : [];
   // Hosted video is the walk clip alone: it animates one picture, so a recipe without one has none.
@@ -48,6 +55,8 @@ export function selectRecipeModel(recipe: Recipe, models: MediaModel[], availabl
     const model = find(id);
     if (fits(model) && hosted.includes(model.id)) return model;
   }
+  // Only OpenPixo's hosted service removes backgrounds, so no own tool can stand in for it.
+  if (recipe.models?.requires.includes('remove-bg')) throw new RecipeNoModelError('Background removal runs on OpenPixo credits: sign in to use it, or use the free flat-background tool.');
   throw new RecipeNoModelError('No usable model: configure a provider with the required capabilities in Settings → Media providers.');
 }
 export function configuredRecipeProviders(config: { providers: Record<string, { configured: boolean; baseUrl?: string; available?: boolean; keyless?: boolean }> }, testMode: boolean): Set<string> {

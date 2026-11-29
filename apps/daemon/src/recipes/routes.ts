@@ -4,7 +4,7 @@ import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { skillFitsEngine } from '../game/default-skills.js';
 import type { Express, NextFunction, Request, Response } from 'express';
-import { gamePlanIsPending, PRODUCT_CLI_NAME, recipeActsOnResultOf, RecipeAdoptRequestSchema, RecipeQuoteRequestSchema, RecipeRunRequestSchema, resolveLocalizedText, type CharacterUpdateRequest, type EngineProfile, type RecipeCodeRunResponse, type RecipeDetail, type RecipeQuoteRequest, type RecipeRun, type RecipeRunListResponse, type RecipeRunQuote, type RecipeRunRequest } from '@openpixo/contracts';
+import { gamePlanIsPending, isLocalRecipe, PRODUCT_CLI_NAME, recipeActsOnResultOf, RecipeAdoptRequestSchema, RecipeQuoteRequestSchema, RecipeRunRequestSchema, resolveLocalizedText, type CharacterUpdateRequest, type EngineProfile, type RecipeCodeRunResponse, type RecipeDetail, type RecipeQuoteRequest, type RecipeRun, type RecipeRunListResponse, type RecipeRunQuote, type RecipeRunRequest } from '@openpixo/contracts';
 import { getProject } from '../db.js';
 import { ensureProject, resolveProjectDir } from '../projects.js';
 import { readMaskedConfig } from '../media/config.js';
@@ -23,7 +23,7 @@ import type { OpenPixoHostedMedia } from '../media/openpixo-hosted.js';
 import { resolveProjectExtensions } from '../services/project-extensions.js';
 import { discoverRecipes, findRecipe, recipeSummaries, resolveRecipeExamplePicture } from './catalog.js';
 import { ALL_GAMES, RecipeExecutor, RecipeSpendRefused, prepareRecipe, type RecipeHostedSpending, type RecipePricingInput, type RunScope } from './executor.js';
-import { configuredRecipeProviders, hostedRecipeModelIds, modelsForRecipe, RecipeNoModelError, selectRecipeModel } from './models.js';
+import { configuredRecipeProviders, hostedRecipeModelIds, LOCAL_RECIPE_MODEL, modelsForRecipe, RecipeNoModelError, selectRecipeModel } from './models.js';
 import { createCharacter, deleteCharacter, getCharacter, listCharacters, updateCharacter } from './characters.js';
 import { renderRecipeTemplate } from './template.js';
 import { resolveArtStyleForGeneration } from '../styles/service.js';
@@ -172,7 +172,7 @@ export function registerRecipeRoutes(app: Express, ctx: RecipeRoutesDeps): Recip
    */
   async function withSource<T extends RecipeQuoteRequest>(target: RunTarget, request: T): Promise<T> {
     const source = request.sourceCandidate;
-    if (!source) return request;
+    if (!source) return withToolName(request);
     const recipe = findRecipe(catalog(), request.recipeId).manifest.pixo!.recipe!;
     if (!recipe.acts || !recipe.inputs.some(input => input.name === 'source' && input.type === 'image-ref')) throw new Error('Only an action recipe that takes a picture can act on a result');
     const scope: RunScope = target.grant ? target.id : ALL_GAMES;
@@ -192,7 +192,18 @@ export function registerRecipeRoutes(app: Express, ctx: RecipeRoutesDeps): Recip
       await mkdir(path.dirname(file), { recursive: true });
       if (!await stat(file).then(() => true, () => false)) await writeFile(file, bytes);
     }
-    return { ...request, inputs: { ...request.inputs, source: ref } };
+    // A tool's result keeps the name of what it was made from, so its file sits beside that one.
+    const madeName = [made.inputs.name, made.inputs.setName].find((value): value is string => typeof value === 'string' && value.length > 0)
+      ?? made.recipeId.slice(made.recipeId.lastIndexOf('/') + 1);
+    const named = recipe.inputs.some(input => input.name === 'name') && request.inputs?.name === undefined ? { name: madeName } : {};
+    return { ...request, inputs: { ...request.inputs, ...named, source: ref } };
+  }
+  /** An action run on a saved picture is named after that picture's file, unless the request names it. */
+  function withToolName<T extends RecipeQuoteRequest>(request: T): T {
+    const recipe = findRecipe(catalog(), request.recipeId).manifest.pixo?.recipe;
+    const source = request.inputs?.source;
+    if (!recipe?.acts || !recipe.inputs.some(input => input.name === 'name') || request.inputs?.name !== undefined || typeof source !== 'string') return request;
+    return { ...request, inputs: { ...request.inputs, name: path.posix.basename(source.replaceAll('\\', '/'), path.posix.extname(source)) } };
   }
   /** The recipe a request names, refused where it cannot run: the wrong engine, or no game for code or a character. */
   function recipeFor(target: RunTarget, request: RecipeQuoteRequest): RecipeDetail {
@@ -236,6 +247,11 @@ export function registerRecipeRoutes(app: Express, ctx: RecipeRoutesDeps): Recip
   /** The model a media recipe run would use, by the same rule the run itself applies. */
   async function chooseModel(detail: RecipeDetail, target: RunTarget, request: RecipeRunRequest, engine: EngineProfile | null | undefined) {
     const recipe = detail.manifest.pixo!.recipe!;
+    // A local tool runs on this computer whatever is configured, and is never paid.
+    if (isLocalRecipe(recipe)) {
+      if (request.model && request.model !== LOCAL_RECIPE_MODEL.id) throw new Error('A local tool runs on this computer; it takes no model');
+      return { model: LOCAL_RECIPE_MODEL, hosted: [] as string[] };
+    }
     const config = await readMaskedConfig(ctx.paths.PROJECT_ROOT);
     const hosted = await hostedFallback(detail, target, request, engine);
     return { model: selectRecipeModel(recipe, modelsForRecipe(recipe), configuredRecipeProviders(config, process.env.NODE_ENV === 'test'), request.model, hosted), hosted };
