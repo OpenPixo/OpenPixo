@@ -29,7 +29,7 @@ const gear = { designs: [{ id: 'armor0', kind: 'armor', style: 'ink', madeFor: I
 /** What the cloud would never send, in every answer. */
 const SECRET = { form: 'SECRET', spec: 'SECRET', prompt: 'SECRET', bucketKey: 'SECRET' };
 
-let facts: CharacterFacts, root: string, db: ReturnType<typeof openDatabase>, server: Server, base: string, sameOrigin: boolean, signedIn: boolean, available: boolean, balanceReads: number;
+let facts: CharacterFacts, root: string, db: ReturnType<typeof openDatabase>, server: Server, base: string, sameOrigin: boolean, signedIn: boolean, available: boolean, charactersOpen: boolean, balanceReads: number;
 let asked: { route: string; method: string; body: unknown }[], open: string[], sample: boolean, downloads: string[], revision: number, files: Map<string, Buffer>, cloud: (route: string, method: string, body: unknown) => unknown;
 
 const PACKED = { items: { head: ['set0'], body: ['set0'], arm: ['set0'], leg: ['set0'], weapon: ['weapon0', 'weapon3'], cape: [], start: {} }, motions: { idle: {}, attack: {} }, outfits: [{ name: 'Patrol', wear: {} }] };
@@ -55,7 +55,7 @@ beforeEach(async () => {
   root = await mkdtemp(path.join(os.tmpdir(), 'openpixo-characters-'));
   db = openDatabase(root, { dataDir: root });
   for (const [id, name] of [['game', 'Frostline'], ['other', 'Other']]) db.prepare('INSERT INTO projects (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)').run(id, name, 1, 1);
-  sameOrigin = signedIn = available = true;
+  sameOrigin = signedIn = available = charactersOpen = true;
   balanceReads = 0;
   asked = []; open = []; sample = true; downloads = []; revision = 1; files = packageFiles(1); cloud = answer;
   const app = express();
@@ -65,7 +65,7 @@ beforeEach(async () => {
     http: { requireLocalDaemonRequest: (_q: unknown, _s: unknown, next: () => void) => next(), isLocalSameOrigin: () => sameOrigin, resolvedPortRef: { current: 0 }, sendApiError: (res: express.Response, status: number, code: string, message: string) => res.status(status).json({ error: { code, message } }) } as never,
     authorizeProjectRequest: async () => true, authorizeProjectToolRequest: async () => ({}) as never,
     account: {
-      characterOrigin: () => available ? ORIGIN : null, hasSession: async () => signedIn, creditsChanged: () => { balanceReads++; },
+      characterOrigin: () => available ? ORIGIN : null, charactersOpen: () => charactersOpen, hasSession: async () => signedIn, creditsChanged: () => { balanceReads++; },
       character: async (route, method = 'GET', body) => {
         asked.push({ route, method, body });
         if (!signedIn) throw new AccountError('ACCOUNT_SIGNED_OUT');
@@ -123,6 +123,16 @@ describe('characters of the account', () => {
     expect((await call('/characters/service')).json).toEqual({ available: false, signedIn: false, service: null });
     expect((await call('/characters')).json).toMatchObject({ error: { code: 'CHARACTER_NOT_CONFIGURED' } });
     expect(asked).toHaveLength(1);
+  });
+
+  it('stays closed where the service is open for moving characters alone, sample and prompt included', async () => {
+    charactersOpen = false;
+    expect((await call('/characters/service')).json).toEqual({ available: false, signedIn: false, service: null });
+    expect((await call('/characters')).json).toMatchObject({ error: { code: 'CHARACTER_NOT_CONFIGURED' } });
+    await call('/characters/sample?language=en');
+    expect(await facts.promptFacts('game')).toBeNull();
+    expect(asked).toEqual([]);
+    expect(open).toEqual([]);
   });
 
   it('lists them with the games they are in, and only fields it knows', async () => {
