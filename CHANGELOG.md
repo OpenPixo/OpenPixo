@@ -1,5 +1,33 @@
 # Changelog
 
+## OpenPixo 1.0.12
+
+- **Moving characters.** A new **Moving character** page: describe a character or give a picture, see its portrait first, and order a 2D character that turns its head, blinks, talks and changes mood. It comes as one Pixo Motion file with players for Godot, Phaser and web games, and the AI can put it into your game for you. A character costs 150 credits and a portrait 4 or 7, with the price shown before you confirm.
+- **A first game that plays right away.** After you sign in, OpenPixo asks one question and opens a finished sample game with a four-step walkthrough: play it, tune it, ask the AI for a change, then make your own. The first two steps need no AI and no credits, and the sample starts before its packages are installed. Paying comes later, when you ask the AI for something.
+- **Spending waits for you.** While the AI is working, anything that would spend credits outside its approved art budget asks you first in a window of the app.
+- **Paid art is kept.** A recipe you cancel or that is interrupted by a restart after it was paid for now finishes and keeps its file instead of losing it.
+- **Updates that keep working.** The Windows updater no longer gets stuck on files Explorer or an antivirus leaves behind, or on a stalled download.
+- Tuning a setting works on a computer without Git.
+- Games install, start, verify and playtest without pnpm, and the asset list follows a game to a new folder.
+- An AI run's helper programs end with the run on Windows.
+- Closing Settings goes back to where you opened it, and the Enter that picks a Chinese or Japanese input candidate no longer saves or renames things.
+- A faster start on Windows.
+
+This build is not code signed yet. Windows may show "Unknown publisher" the first time you run the installer; choose **More info**, then **Run anyway**. Windows with Smart App Control turned on will block it.
+
+- **动态角色。** 新的「动态角色」页：写一句话描述角色或给一张图，先看肖像，再下单做一个会转头、眨眼、说话、换表情的 2D 角色。交付为一个 Pixo Motion 文件，附带 Godot、Phaser 和网页游戏用的播放器，AI 也能直接帮你放进游戏。一个角色 150 积分，一张肖像 4 或 7 积分，确认前会显示价格。
+- **第一个游戏打开就能玩。** 登录后，OpenPixo 只问一个问题，然后打开一个做好的示例游戏，带四步引导：先玩，再调参数，再让 AI 改一处，最后做你自己的。前两步不需要 AI，也不花积分；示例游戏在安装依赖之前就能开始玩。付费放到你让 AI 做事的时候。
+- **花积分先问你。** AI 干活时，任何超出已批准美术预算的花费，都会先在应用窗口里问你。
+- **付过的素材不会丢。** 已经付费的配方，即使你取消或应用重启，也会做完并保留文件。
+- **更新不再卡住。** Windows 更新不会再因为资源管理器或杀毒软件留下的文件、或下载停滞而卡住。
+- 没有装 Git 的电脑也能调参数。
+- 没有 pnpm 也能安装、启动、检查和试玩游戏；游戏换了文件夹，素材列表会跟着走。
+- Windows 上，AI 运行时启动的辅助程序会随运行一起结束。
+- 关闭设置会回到你打开它的页面；用中文或日文输入法选词时按的回车，不会再误保存或误改名。
+- Windows 上启动更快。
+
+这个版本还没有代码签名。第一次运行安装包时，Windows 可能提示“未知发布者”，请点“更多信息”，再点“仍要运行”。开启了智能应用控制（Smart App Control）的 Windows 会直接拦截。
+
 ## OpenPixo 1.0.11
 
 - **Steady chat while the AI works.** The chat no longer jumps when a finished step folds while you are reading further up, and you can drag the scrollbar while a reply is being written.
