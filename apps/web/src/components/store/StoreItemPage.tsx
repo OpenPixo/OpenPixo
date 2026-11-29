@@ -6,7 +6,7 @@ import { useI18n } from '../../i18n';
 import { navigate } from '../../router';
 import { usePageNavigationReady } from '../../observability/navigation-timing';
 import { isCloudAccountAvailable, useOpenPixoAccount, useOpenPixoCredits } from '../../hooks/useOpenPixoAccount';
-import { fetchStoreItem, installStoreItem, isGenerateKind, mostRecentStoreProject, type WorkshopKind } from '../../state/store';
+import { fetchStoreItem, installStoreItem, isGenerateKind, mostRecentStoreProject, StoreRequestError, storeErrorCode, type WorkshopKind } from '../../state/store';
 import { formatCredits } from '../account/account-format';
 import type { StoreProject } from './StoreView';
 import { BuyDialog } from './BuyDialog';
@@ -37,6 +37,7 @@ export function StoreItemPage({ name, projects, onTryExample, onOpenAccount }: {
   const [loading, setLoading] = useState(true);
   const [installing, setInstalling] = useState(false);
   const [error, setError] = useState('');
+  const [errorReason, setErrorReason] = useState('');
   const [message, setMessage] = useState('');
   const [retry, setRetry] = useState(0);
   const [buyOpen, setBuyOpen] = useState(false);
@@ -47,7 +48,7 @@ export function StoreItemPage({ name, projects, onTryExample, onOpenAccount }: {
   usePageNavigationReady({ page: 'store', visible: !loading, ready: !loading && Boolean(item), failure: !loading && !item && Boolean(error) });
   useEffect(() => {
     let cancelled = false;
-    setLoading(true); setItem(null); setError(''); setMessage('');
+    setLoading(true); setItem(null); setError(''); setErrorReason(''); setMessage('');
     void fetchStoreItem(name, locale).then(result => { if (!cancelled) setItem(result); })
       .catch(cause => { console.warn('[Store] item load failed:', cause); if (!cancelled) setError(t('store.itemLoadFailed')); })
       .finally(() => { if (!cancelled) setLoading(false); });
@@ -63,7 +64,7 @@ export function StoreItemPage({ name, projects, onTryExample, onOpenAccount }: {
 
   async function install() {
     if (!item || needsPurchase(item) || installing || (isPack && !projectId)) return;
-    setInstalling(true); setError(''); setMessage(''); setPackFolder('');
+    setInstalling(true); setError(''); setErrorReason(''); setMessage(''); setPackFolder('');
     try {
       const result = await installStoreItem({ name: item.name, version: item.version, ...(projectId ? { projectId } : {}) });
       if (isPack) {
@@ -73,7 +74,16 @@ export function StoreItemPage({ name, projects, onTryExample, onOpenAccount }: {
         setItem({ ...item, installedVersion: result.version });
         setMessage([t('store.installed'), ...result.warnings].join(' · '));
       }
-    } catch (cause) { console.warn('[Store] install failed:', cause); setError(t(isPack ? 'workshop.pack.failed' : 'store.installFailed')); }
+    } catch (cause) {
+      console.warn('[Store] install failed:', cause);
+      if (!isPack) { setError(t('store.installFailed')); return; }
+      const code = storeErrorCode(cause);
+      if (code === 'UNAUTHORIZED' || code === 'ACCOUNT_SIGNED_OUT' || code === 'ACCOUNT_LOGIN_EXPIRED') { setError(t('workshop.buy.signInAgain')); return; }
+      if (code === 'STORE_PURCHASE_REQUIRED') { setError(t('workshop.pack.notOwned')); return; }
+      // Anything else keeps the daemon's own words, so a user who reports it says what actually failed.
+      setError(t('workshop.pack.failed'));
+      if (cause instanceof StoreRequestError && cause.message) setErrorReason(cause.message);
+    }
     finally { setInstalling(false); }
   }
 
@@ -173,9 +183,9 @@ export function StoreItemPage({ name, projects, onTryExample, onOpenAccount }: {
           </div>
           <BuyDialog item={item} open={buyOpen} onClose={() => setBuyOpen(false)}
             onPurchased={(_bought, _result: StorePurchaseResponse) => setItem(current => current ? { ...current, owned: true } : current)}
-            onInstall={() => { void install(); }} onGetCredits={onOpenAccount} />
+            onGetCredits={onOpenAccount} />
         </> : null}
-        {error ? <div className={styles.error} role="alert"><p>{error}</p>{!item ? <Button onClick={() => setRetry(value => value + 1)}>{t('store.retry')}</Button> : null}</div> : null}
+        {error ? <div className={styles.error} role="alert"><p>{error}</p>{errorReason ? <p className={styles.errorReason}>{t('workshop.pack.reason', { reason: errorReason })}</p> : null}{!item ? <Button onClick={() => setRetry(value => value + 1)}>{t('store.retry')}</Button> : null}</div> : null}
       </div>
     </section>
   );

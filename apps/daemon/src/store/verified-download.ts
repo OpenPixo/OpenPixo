@@ -48,6 +48,26 @@ export interface VerifiedDownloadOptions<M extends { files: readonly VerifiedFil
   fail: (message: string) => Error;
   fetch?: DownloadFetch;
   timeoutMs?: number;
+  /** For tests: the directory rename and the waits between retries of a held folder. */
+  renameDir?: (from: string, to: string) => Promise<void>;
+  heldRetryDelaysMs?: readonly number[];
+}
+
+// A virus scanner reading the files just written, or a game editor importing them, holds a handle for a
+// moment, and Windows then refuses to rename the folder (EPERM, EBUSY, EACCES). Same waits as project folders.
+const HELD_RETRY_DELAYS_MS = [100, 250, 500, 1000, 1500];
+const HELD_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
+
+async function renameHeld(rename: (from: string, to: string) => Promise<void>, from: string, to: string,
+  delays: readonly number[], held: (code: string) => Error): Promise<void> {
+  for (let attempt = 0; ; attempt += 1) {
+    try { await rename(from, to); return; } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? '';
+      if (!HELD_CODES.has(code)) throw error;
+      if (attempt >= delays.length) throw held(code);
+      await new Promise(resolve => setTimeout(resolve, delays[attempt]));
+    }
+  }
 }
 
 export async function downloadVerifiedFolder<M extends { files: readonly VerifiedFile[] }>(
@@ -71,6 +91,9 @@ export async function downloadVerifiedFolder<M extends { files: readonly Verifie
   try { parsed = JSON.parse(manifestBytes.toString('utf8')); } catch { throw fail(`${label}'s file list is not valid JSON.`); }
   const manifest = options.parseManifest(parsed);
 
+  const renameDir = options.renameDir ?? rename;
+  const delays = options.heldRetryDelaysMs ?? HELD_RETRY_DELAYS_MS;
+  const held = (code: string) => fail(`${label} could not be put in place because another program is using the folder (${code}). Close the game or editor using it and try again.`);
   const parent = path.dirname(target);
   await mkdir(parent, { recursive: true });
   const stage = path.join(parent, `.${path.basename(target)}.partial-${randomBytes(4).toString('hex')}`);
@@ -92,11 +115,11 @@ export async function downloadVerifiedFolder<M extends { files: readonly Verifie
     await Promise.all(Array.from({ length: Math.min(CONCURRENCY, queue.length) }, worker));
     await writeFile(path.join(stage, ...options.manifestPath.split('/')), manifestBytes);
     let hadPrevious = false;
-    try { await rename(target, previous); hadPrevious = true; } catch (error) {
+    try { await renameHeld(renameDir, target, previous, delays, held); hadPrevious = true; } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
-    try { await rename(stage, target); } catch (error) {
-      if (hadPrevious) await rename(previous, target).catch(() => {});
+    try { await renameHeld(renameDir, stage, target, delays, held); } catch (error) {
+      if (hadPrevious) await renameHeld(renameDir, previous, target, delays, held).catch(() => {});
       throw error;
     }
     if (hadPrevious) await rm(previous, { recursive: true, force: true });

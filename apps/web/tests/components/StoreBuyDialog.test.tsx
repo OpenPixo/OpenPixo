@@ -116,6 +116,39 @@ describe('Workshop buy dialog', () => {
     expect(screen.queryByRole('button', { name: 'Install Forest platformer kit' })).toBeNull();
     expect(screen.getAllByRole('button', { name: 'Add to game' }).length).toBeGreaterThan(0);
   });
+
+  it('only buys: the success state offers to choose a game, never to install', async () => {
+    const request = mockApi({ purchase: () => Response.json({ name: pack.name, version: '1.2.0', creditsSpent: 600, balance: 640, entitlementId: 'ent_1' }) });
+    render(<StoreView />);
+    const dialog = await openBuyDialog();
+    fireEvent.click(await dialog.findByRole('button', { name: 'Buy for 600 credits' }));
+    expect(await dialog.findByText(/Nothing has been added yet/)).toBeTruthy();
+    expect(dialog.queryByRole('button', { name: 'Install now' })).toBeNull();
+    expect(dialog.getByRole('button', { name: 'Choose a game' })).toBeTruthy();
+    expect(request.mock.calls.some(([url]) => url === '/api/store/install')).toBe(false);
+  });
+});
+
+describe('Buying a pack on its own page', () => {
+  it('adds nothing until the user picks a game and chooses Add to game', async () => {
+    const install = vi.fn((_body: unknown) => Response.json({ name: pack.name, pluginId: pack.name, version: '1.2.0', projectId: 'old-game',
+      folder: 'assets/packs/forest-platformer-kit', files: 40, warnings: [] }));
+    mockApi({ install, purchase: () => Response.json({ name: pack.name, version: '1.2.0', creditsSpent: 600, balance: 640, entitlementId: 'ent_1' }) });
+    render(<StoreView itemName={pack.name} projects={[{ id: 'old-game', name: 'Old game', updatedAt: 1 }, { id: 'new-game', name: 'Slime quest', updatedAt: 5 }]} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Buy' }));
+    const dialog = within(await screen.findByTestId('workshop-buy-dialog'));
+    fireEvent.click(await dialog.findByRole('button', { name: 'Buy for 600 credits' }));
+    expect(await dialog.findByRole('heading', { name: 'It’s yours' })).toBeTruthy();
+    expect(dialog.queryByRole('button', { name: 'Choose a game' })).toBeNull();
+    expect(dialog.queryByRole('button', { name: 'Install now' })).toBeNull();
+    fireEvent.click(dialog.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const game = screen.getByTestId('store-pack-game') as HTMLSelectElement;
+    fireEvent.change(game, { target: { value: 'old-game' } });
+    expect(install).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Add to game' }));
+    await waitFor(() => expect(install).toHaveBeenCalledWith({ name: pack.name, version: '1.2.0', projectId: 'old-game' }));
+  });
 });
 
 describe('Workshop item page for a paid pack', () => {
@@ -153,6 +186,23 @@ describe('Workshop item page for an owned pack', () => {
     fireEvent.click(add);
     expect(await screen.findByText('Added to Slime quest in assets/packs/forest-platformer-kit. PACK.md there tells your agent what each image is for.')).toBeTruthy();
     expect(install).toHaveBeenCalledWith({ name: pack.name, version: '1.2.0', projectId: 'new-game' });
+  });
+
+  it('says why adding failed instead of only asking to retry', async () => {
+    mockApi({ detail: { owned: true }, install: () => Response.json({ error: { code: 'UPSTREAM_UNAVAILABLE',
+      message: 'The pack could not be downloaded. Check your connection and try again.' } }, { status: 502 }) });
+    render(<StoreView itemName={pack.name} projects={games} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add to game' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('The pack could not be added. Try again.');
+    expect(alert.textContent).toContain('Reason: The pack could not be downloaded. Check your connection and try again.');
+  });
+
+  it('tells a user signed in with another account that this one has not bought the pack', async () => {
+    mockApi({ detail: { owned: true }, install: () => Response.json({ error: { code: 'STORE_PURCHASE_REQUIRED', message: 'Buy this pack first.' } }, { status: 402 }) });
+    render(<StoreView itemName={pack.name} projects={games} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add to game' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('The account you are signed in with has not bought this pack. Sign in with the account that bought it.');
   });
 
   it('asks for a game first when there is none', async () => {

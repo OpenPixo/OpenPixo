@@ -198,7 +198,7 @@ function StoreCatalog({ initialTab, projects, onOpenAccount, ...actions }: Store
       </>}
     </section>}
     <BuyDialog item={buyItem} open={buyOpen} onClose={() => setBuyOpen(false)} onPurchased={purchased}
-      onInstall={installFromCard} onGetCredits={onOpenAccount} />
+      onChooseGame={item => navigate({ kind: 'home', view: 'store', storeItemName: item.name })} onGetCredits={onOpenAccount} />
   </section>;
 }
 
