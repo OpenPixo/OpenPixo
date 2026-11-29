@@ -59,7 +59,7 @@ const EXAMPLES: (keyof Dict)[] = ['motion.example.1', 'motion.example.2', 'motio
 const STEP_NAMES: (keyof Dict)[] = ['motion.stepper.describe', 'motion.stepper.portrait', 'motion.stepper.make'];
 const stepNumber = (step: Step): number => step.kind === 'describe' ? 1 : step.kind === 'confirm' ? 3 : 2;
 
-/** 1 describe or show it → 2 pick a portrait (free, again if wanted) → 3 name it, see the price and make it. */
+/** 1 describe or show it → 2 pick a portrait (paid each, another if wanted) → 3 name it, see the price and make it. */
 export function MotionCreate({ maker, service, available, sampleId, balance, onBack, onOrdered, onOpenAccount }: {
   maker: MotionMakerState;
   service: MotionService | null;

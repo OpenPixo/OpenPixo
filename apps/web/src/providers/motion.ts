@@ -34,7 +34,7 @@ const of = (id: string): string => `/api/motion/characters/${encodeURIComponent(
 export const fetchMotionStatus = (): Promise<MotionStatus> => json('/api/motion/service');
 export const fetchMotionCharacters = (): Promise<MotionCharactersResponse> => json('/api/motion/characters');
 export const fetchMotionCharacter = (id: string): Promise<MotionCharacter> => json(of(id));
-/** Free within the daily limit. The same request id again answers the same portrait. */
+/** Paid per portrait, within the daily limit. The same request id again answers the same portrait. */
 export function paintPortrait(text: string, picture: File | null, requestId: string): Promise<MotionPortrait> {
   const form = new FormData();
   form.append('text', text);

@@ -152,7 +152,7 @@ export function registerMotionRoutes(app: Express, ctx: RegisterMotionRoutesDeps
     return sendFile(res, path.join(ctx.sdkDir, MOTION_SDK, 'web', 'pixo-motion.min.js'), 'text/javascript; charset=utf-8');
   });
 
-  // Free within a daily limit; only the user asks for one.
+  // Paid per portrait, within a daily limit; only the user asks for one.
   on('post', '/api/motion/portraits', 'user', async (req, res) => {
     if (req.is('multipart/form-data')) {
       await new Promise<void>((resolve, reject) => pictureUpload(req, res, error => error ? reject(error) : resolve())).catch((error: unknown) => {
