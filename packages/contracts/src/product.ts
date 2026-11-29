@@ -31,8 +31,12 @@ export const PRODUCT_CLOUD_ANON_KEY: string =
 // can move again without an app update.
 export const PRODUCT_AGENT_URL: string = 'https://api.openpixo.com';
 
-// The character service of the production cloud. Empty: not open yet, and the app does not show the page.
-export const PRODUCT_CHARACTER_URL: string = '';
+// The character service of the production cloud. Empty: not open yet, and the app shows neither page.
+export const PRODUCT_CHARACTER_URL: string = 'https://character.openpixo.com';
+
+// Whether the production service is open for animated characters (the Characters page) too, or for moving
+// characters alone. Other clouds open both wherever they name a service.
+export const PRODUCT_CHARACTERS_OPEN: boolean = false;
 
 export interface OpenPixoCloudConfig {
   url: string;
@@ -41,6 +45,8 @@ export interface OpenPixoCloudConfig {
   agentUrl: string;
   /** Base of the character service: `<characterUrl>/v1/...`. Absent where the cloud has none. */
   characterUrl?: string;
+  /** Present where the service is open for moving characters alone: no Characters page, sample or prompt. */
+  charactersClosed?: true;
 }
 
 function cloudAddress(raw: string): URL | null {
@@ -81,7 +87,8 @@ export function parseOpenPixoCloudConfig(
   const characterText = rawCharacterUrl?.trim() || (url === PRODUCT_CLOUD_URL ? PRODUCT_CHARACTER_URL : '');
   const characterUrl = characterText ? base(characterText) : undefined;
   if (agentUrl == null || characterUrl === null) return null;
-  return { url, anonKey, agentUrl, ...(characterUrl ? { characterUrl } : {}) };
+  const charactersClosed = characterUrl && url === PRODUCT_CLOUD_URL && !PRODUCT_CHARACTERS_OPEN;
+  return { url, anonKey, agentUrl, ...(characterUrl ? { characterUrl } : {}), ...(charactersClosed ? { charactersClosed: true as const } : {}) };
 }
 
 export const OPENPIXO_REGISTRY = {

@@ -647,6 +647,9 @@ export class OpenPixoAccountService {
     return url ? new URL(url).origin : null;
   }
 
+  /** False where the service is open for moving characters alone. */
+  charactersOpen(): boolean { return this.client?.config.charactersClosed !== true; }
+
   async character(route: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<Response> {
     return await this.withSession(async token => {
       const response = await this.cloud().character(route, method, body, token, signal);

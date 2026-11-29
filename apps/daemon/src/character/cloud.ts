@@ -5,6 +5,8 @@ import * as wire from './wire.js';
 /** What this module needs of the account: one signed request, and nobody else holds the session. */
 export interface CharacterAccount {
   characterOrigin(): string | null;
+  /** False where the service is open for moving characters alone; absent means open. */
+  charactersOpen?(): boolean;
   hasSession(): Promise<boolean>;
   character(route: string, method?: string, body?: unknown, signal?: AbortSignal): Promise<Response>;
   /** The same without a session, for the free sample alone. */
@@ -29,10 +31,10 @@ export class CharacterCloud {
 
   private seen(character: AnimatedCharacter): AnimatedCharacter { this.notice(character.job); return character; }
 
-  available(): boolean { return this.account.characterOrigin() !== null; }
+  available(): boolean { return this.account.characterOrigin() !== null && this.account.charactersOpen?.() !== false; }
   signedIn(): Promise<boolean> { return this.account.hasSession(); }
   private origin(): string {
-    const origin = this.account.characterOrigin();
+    const origin = this.available() ? this.account.characterOrigin() : null;
     if (!origin) throw new CharacterError('CHARACTER_NOT_CONFIGURED');
     return origin;
   }
