@@ -90,6 +90,29 @@ func _pic(name: String) -> Texture2D:
 	var img = Image.new(); img.load_webp_from_buffer(_sec(header.textures[name].s))
 	pics[name] = ImageTexture.create_from_image(img); return pics[name]
 
+func _lid_to_lash() -> void:
+	for k in ["L", "R"]:
+		var Q: Dictionary = EYES[k]; Q["gap"] = 0.0
+		if not LY.has("lash" + k) or not header.textures.has("lash" + k): continue
+		var A: Dictionary = LY["lash" + k]
+		var img = Image.new(); img.load_webp_from_buffer(_sec(header.textures["lash" + k].s))
+		var sx = img.get_width() / float(A.w); var sy = img.get_height() / float(A.h); var old: Array = Q.up; var up: Array = []
+		for q in old:
+			var y: float = q[1]; var col = int(round((float(q[0]) - float(A.x)) * sx))
+			if col >= 0 and col < img.get_width():
+				for r in range(img.get_height() - 1, -1, -1):
+					if img.get_pixel(col, r).a > 100.0 / 255.0:
+						y = maxf(float(q[1]) - 12.0, minf(float(q[1]), float(A.y) + (r + 1) / sy)); break
+			up.append([q[0], y])
+		for r in 8:
+			var b = up.duplicate(true)
+			for i in range(1, up.size() - 1): b[i] = [up[i][0], (up[i - 1][1] + 2 * up[i][1] + up[i + 1][1]) / 4.0]
+			up = b
+		var gap = 0.0
+		for i in up.size():
+			up[i] = [up[i][0], minf(float(up[i][1]), float(old[i][1]))]; gap = maxf(gap, float(old[i][1]) - float(up[i][1]))
+		Q["up"] = up; Q["gap"] = gap
+
 func load_pxmo(path: String) -> void:
 	var f = FileAccess.get_file_as_bytes(path)
 	assert(f.slice(0, 4).get_string_from_ascii() == "PXMO", "not a Pixo Motion file")
@@ -107,6 +130,7 @@ func load_pxmo(path: String) -> void:
 				for i in range(1, a.size() - 1): b[i] = [a[i][0], (a[i - 1][1] + 2 * a[i][1] + a[i + 1][1]) / 4.0]
 				a = b
 			EYES[k][s] = a
+	_lid_to_lash()
 	for k in ["ax", "ay", "az", "bx", "bz", "gx", "gy"]: S[k] = Vector2.ZERO  # x = place, y = speed
 	_build_chains()
 	_build_face()
@@ -292,6 +316,7 @@ func draw_layer(node: Node2D, part: String) -> void:  # called from FaceLayer._d
 	elif part.begins_with("white"):
 		var k = part.substr(5); var s: Dictionary = face_nodes.get("eye" + k, {})
 		if s.is_empty(): return
+		if float(EYES[k].get("gap", 0.0)) > 0.5: node.draw_texture_rect(_pic("white" + k), lay_rect("white" + k, 0.0, -float(EYES[k].gap)), false)
 		node.draw_texture_rect(_pic("white" + k), lay_rect("white" + k), false)
 		if s.c0 < 0.0: node.draw_texture_rect(_pic("white" + k), lay_rect("white" + k, 0.0, -s.c0 * 12.0), false)
 	elif part.begins_with("inner"):
