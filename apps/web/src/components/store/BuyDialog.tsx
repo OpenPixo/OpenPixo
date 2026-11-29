@@ -18,13 +18,16 @@ type Phase = 'confirm' | 'buying' | 'success' | 'soon';
  * its own state (checking, unavailable, signed out, short on credits, ready),
  * and the "purchases open soon" answer is a friendly end state, not an error.
  */
-export function BuyDialog({ item, open, onClose, onPurchased, onInstall, onGetCredits }: {
+export function BuyDialog({ item, open, onClose, onPurchased, onChooseGame, onGetCredits }: {
   item: StoreCatalogItem | null;
   open: boolean;
   onClose: () => void;
   onPurchased: (item: StoreCatalogItem, result: StorePurchaseResponse) => void;
-  /** Offered after a successful purchase. */
-  onInstall?: (item: StoreCatalogItem) => void;
+  /**
+   * Offered after a purchase made away from the item's page, to open the page where a game is picked.
+   * Buying never adds anything to a game: the user chooses the game, then adds.
+   */
+  onChooseGame?: (item: StoreCatalogItem) => void;
   onGetCredits: () => void;
 }) {
   const { t, locale } = useI18n();
@@ -76,8 +79,9 @@ export function BuyDialog({ item, open, onClose, onPurchased, onInstall, onGetCr
       <span className={styles.outcomeMark} aria-hidden="true" />
       <h3>{t('workshop.buy.successTitle')}</h3>
       <p>{t('workshop.buy.successBody', { name: title, count: fmt(result?.creditsSpent ?? price), balance: fmt(result?.balance ?? 0) })}</p>
+      {item.kind === 'asset-pack' ? <p className={styles.muted}>{t('workshop.buy.packNext')}</p> : null}
     </div>;
-    footer = <>{close}{onInstall && !item.installedVersion ? <Button variant="primary" onClick={() => { onClose(); onInstall(item); }}>{t('workshop.buy.installNow')}</Button> : null}</>;
+    footer = <>{close}{onChooseGame ? <Button variant="primary" onClick={() => { onClose(); onChooseGame(item); }}>{t('workshop.buy.chooseGame')}</Button> : null}</>;
   } else if (phase === 'soon') {
     body = <div className={styles.outcome} data-state="soon">
       <span className={styles.outcomeMark} aria-hidden="true" />

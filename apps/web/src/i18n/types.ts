@@ -292,6 +292,8 @@ export interface Dict {
   'workshop.pack.added': string;
   'workshop.pack.needGame': string;
   'workshop.pack.failed': string;
+  'workshop.pack.notOwned': string;
+  'workshop.pack.reason': string;
   'workshop.buy.eyebrow': string;
   'workshop.buy.price': string;
   'workshop.buy.balance': string;
@@ -309,7 +311,8 @@ export interface Dict {
   'workshop.buy.shortfall': string;
   'workshop.buy.successTitle': string;
   'workshop.buy.successBody': string;
-  'workshop.buy.installNow': string;
+  'workshop.buy.packNext': string;
+  'workshop.buy.chooseGame': string;
   'workshop.buy.soonTitle': string;
   'workshop.buy.soonBody': string;
   'workshop.buy.failed': string;
