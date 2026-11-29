@@ -130,6 +130,27 @@ describe('the art card in a reply', () => {
     expect(approve().disabled).toBe(false);
   });
 
+  /*
+   * Reported 2026-11-30: the reply that ended with the card also said the task was
+   * unfinished and offered to continue it. Continuing sends a message, which turns
+   * the card into "not approved, the conversation moved on" before anyone saw it as
+   * the thing to click. A turn that ends with a card is waiting for the user.
+   */
+  it('is the only next step: no "continue remaining tasks" under a waiting card', async () => {
+    stubDaemon(budgetState());
+    const todos = { kind: 'tool_use', id: 'todo-1', name: 'TodoWrite', input: { todos: [
+      { content: 'Make the hero art', status: 'pending' },
+      { content: 'Wire the hero into the level', status: 'pending' },
+    ] } } as const;
+    const message = { ...reply(REPLY), events: [todos, { kind: 'text', text: REPLY }] } as ChatMessage;
+    const onContinueRemainingTasks = vi.fn();
+    renderReply({ message, isLastTurn: true, onContinueRemainingTasks });
+    await waitFor(() => expect(approve().disabled).toBe(false));
+    expect(screen.queryByTestId('assistant-continue-remaining')).toBeNull();
+    expect(document.body.textContent).not.toContain(en['assistant.continueRemaining']);
+    expect(document.body.textContent).not.toContain(en['assistant.unfinishedLabel']);
+  });
+
   it('shows the answered card once the approval is in the conversation', async () => {
     stubDaemon(budgetState());
     renderReply({ nextUserContent: MESSAGE_SENT });

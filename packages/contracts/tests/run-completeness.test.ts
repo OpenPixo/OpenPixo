@@ -283,6 +283,25 @@ describe('eventsEndedWithUnfinishedWork vs a turn that ended by asking', () => {
     expect(eventsEndedWithUnfinishedWork(notAsked)).toBe(true);
   });
 
+  /*
+   * An art card hands the turn to the user the same way a form does: in "ask first"
+   * the agent must stop and wait for the click. Reported 2026-11-30: the turn was
+   * called unfinished, the chat offered 继续剩余任务 under the card, and going on
+   * turned the card into 没有批准，对话已经往下走了 before anyone approved it.
+   */
+  it('does not call a turn that ended with an art card unfinished', () => {
+    const card = '下一轮你点了卡片批准，我就出这 12 张图。\n\n<art-request credits="40">\n- 地块：6 张\n- 装饰：6 张\n</art-request>';
+    expect(turnEndedByAskingUser(card)).toBe(true);
+    expect(eventsEndedWithUnfinishedWork([askedEvents[0], { kind: 'text', text: card }])).toBe(false);
+  });
+
+  it('still calls it unfinished when the art card is only quoted or cannot be drawn', () => {
+    const quoted = '卡片长这样:\n\n```\n<art-request credits="40">\n- 地块：6 张\n</art-request>\n```';
+    const broken = '<art-request credits="lots">\n- 地块：6 张\n</art-request>';
+    expect(eventsEndedWithUnfinishedWork([askedEvents[0], { kind: 'text', text: quoted }])).toBe(true);
+    expect(eventsEndedWithUnfinishedWork([askedEvents[0], { kind: 'text', text: broken }])).toBe(true);
+  });
+
   // 被 max_tokens 砍断的一轮,即使正文里已经有个完整表单,也仍然是被砍断的。
   it('keeps a max_tokens truncation unfinished even under a rendered form', () => {
     expect(

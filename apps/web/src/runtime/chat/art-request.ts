@@ -7,7 +7,8 @@
 import {
   ART_REQUEST_TAG,
   computeSkipRanges,
-  findArtRequestBlocks,
+  findLiveArtRequestBlocks,
+  lastLiveArtRequest,
   rangeContains,
   type ArtBudgetResponse,
   type ArtRequestCard,
@@ -18,18 +19,9 @@ export type ArtRequestSegment =
   /** `card` is null for a block that is not a valid card: it is hidden, never drawn as text. */
   | { kind: 'art-request'; card: ArtRequestCard | null };
 
-/** Blocks quoted in code are examples, not cards. */
-function liveBlocks(text: string) {
-  if (!text.includes(`<${ART_REQUEST_TAG}`)) return [];
-  const blocks = findArtRequestBlocks(text);
-  if (blocks.length === 0) return blocks;
-  const { ranges } = computeSkipRanges(text);
-  return blocks.filter((block) => !rangeContains(ranges, block.start));
-}
-
 /** The prose around each complete art card, and the cards in their places. */
 export function splitOnArtRequests(text: string): ArtRequestSegment[] {
-  const blocks = liveBlocks(text);
+  const blocks = findLiveArtRequestBlocks(text);
   if (blocks.length === 0) return [{ kind: 'text', text }];
   const out: ArtRequestSegment[] = [];
   let cursor = 0;
@@ -44,15 +36,11 @@ export function splitOnArtRequests(text: string): ArtRequestSegment[] {
 
 /**
  * The last valid card in the reply, the only one that can be approved. Same rule as
- * `parseArtRequest`, but a card quoted in code does not count.
+ * `parseArtRequest`, but a card quoted in code does not count; the daemon reads a
+ * turn that ends with one as waiting for the user by the same rule.
  */
 export function lastArtRequest(text: string): ArtRequestCard | null {
-  const blocks = liveBlocks(text);
-  for (let index = blocks.length - 1; index >= 0; index--) {
-    const card = blocks[index]!.card;
-    if (card) return card;
-  }
-  return null;
+  return lastLiveArtRequest(text);
 }
 
 const OPEN_TAIL = new RegExp(`<${ART_REQUEST_TAG}\\b(?![\\s\\S]*</${ART_REQUEST_TAG}>)[\\s\\S]*$`, 'iu');
