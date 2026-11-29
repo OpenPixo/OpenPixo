@@ -181,13 +181,20 @@ button.card:hover .cardStage, button.card:focus-visible .cardStage { box-shadow:
   .stageHint { animation: none; opacity: 0.8; }
   .shimmer { animation: none; }
 }
-@media (max-width: 900px) {
+/* By the page's own width, not the window's: the app's sidebar takes part of the window. */
+.page { container-type: inline-size; }
+@container (max-width: 900px) {
   .createGrid, .pick { grid-template-columns: minmax(0, 1fr); }
   .stepper li { padding-right: 4px; font-size: 0; }
   .stepper li span { font-size: 12px; }
-}
-@media (max-width: 760px) {
-  .detail { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(420px, 1fr) auto; }
+  /* the stage takes the page's width; the panel goes under it and the page scrolls */
+  .detail { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(480px, 72cqh) auto; overflow-y: auto; }
   .panel { border-left: 0; border-top: 1px solid var(--studio-edge); }
+  .tabBody { overflow: visible; }
+}
+@container (max-width: 640px) {
   .toolbarEnd { top: 56px; }
+  .stageHint, .toolbarBottom .toolLabel, .toolbarBottom .toolSep { display: none; }
+  .toolbarBottom { flex-wrap: nowrap; gap: 3px; }
+  .toggle, .tool { padding: 0 7px; }
 }
