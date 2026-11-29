@@ -1,4 +1,5 @@
 import { renderDoneMarker } from './done-marker.js';
+import { lastLiveArtRequest } from './art-request.js';
 import { emittedRenderableQuestionForm } from './question-form-markup.js';
 
 /**
@@ -208,7 +209,9 @@ function markdownCodeRanges(text: string): CodeRange[] {
  * or one that failed, is stopped whatever it asked on the way out.
  */
 export function turnEndedByAskingUser(text: unknown): boolean {
-  return emittedRenderableQuestionForm(text);
+  // An art card asks too: in "ask first" the agent must stop and wait for the click
+  // (`api/art-request.ts`). Only a card the chat draws counts, by the same rule.
+  return emittedRenderableQuestionForm(text) || lastLiveArtRequest(text) !== null;
 }
 
 /**

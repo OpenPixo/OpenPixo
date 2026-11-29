@@ -4,6 +4,7 @@
 // `POST /api/projects/:id/art-budget/approve`. One source for the syntax, shared by
 // the prompt that teaches it and the chat that draws it.
 
+import { computeSkipRanges, rangeContains } from '../artifacts/artifact-markdown-context.js';
 import { parseArtApprovalCredits } from './art-budget.js';
 
 export const ART_REQUEST_TAG = 'art-request';
@@ -43,6 +44,31 @@ export function findArtRequestBlocks(text: string): Array<{ start: number; end: 
  */
 export function parseArtRequest(text: string): ArtRequestCard | null {
   const blocks = findArtRequestBlocks(text);
+  for (let index = blocks.length - 1; index >= 0; index--) {
+    const card = blocks[index]!.card;
+    if (card) return card;
+  }
+  return null;
+}
+
+/**
+ * The cards the chat actually draws: blocks quoted in code are examples, not cards.
+ * The chat cuts these out of the prose, and only they can end a turn by asking.
+ */
+export function findLiveArtRequestBlocks(text: string): Array<{ start: number; end: number; card: ArtRequestCard | null }> {
+  if (!text.toLowerCase().includes(`<${ART_REQUEST_TAG}`)) return [];
+  const blocks = findArtRequestBlocks(text);
+  if (blocks.length === 0) return blocks;
+  // A fence still open at the end (its closing line has no newline yet) is code too.
+  const { ranges, unclosedFenceStart } = computeSkipRanges(text);
+  return blocks.filter(block => !rangeContains(ranges, block.start)
+    && (unclosedFenceStart === null || block.start < unclosedFenceStart));
+}
+
+/** The last card the chat draws with an Approve button, the only one that can be approved. */
+export function lastLiveArtRequest(text: unknown): ArtRequestCard | null {
+  if (typeof text !== 'string') return null;
+  const blocks = findLiveArtRequestBlocks(text);
   for (let index = blocks.length - 1; index >= 0; index--) {
     const card = blocks[index]!.card;
     if (card) return card;
