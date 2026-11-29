@@ -264,7 +264,9 @@ func eye_state(k: String) -> Dictionary:
 	var mid = (float(Q.x0) + float(Q.x1)) / 2.0; var hw = (float(Q.x1) - float(Q.x0)) / 2.0
 	var c = func(x: float) -> float: return clamp(c0 + (E.tilt * inner * (x - mid) / hw * (1.0 - c0) if c0 < 0.9 else 0.0), -0.25, 1.0)
 	var m = func(x: float) -> float: return at(Q.shut, x) - 1.0
-	var uy = func(x: float) -> float: return lerp(at(Q.up, x), m.call(x), c.call(x))
+	var down: float = maxf(0.0, P.gazeY * 9.0 + P.angleY * 0.05); var icx: float = float(Q.iris[0])
+	var fol = func(x: float) -> float: return maxf(0.35, 1.0 - 0.65 * pow((x - icx) / hw, 2.0))
+	var uy = func(x: float) -> float: return minf(m.call(x), lerp(at(Q.up, x), m.call(x), c.call(x)) + down * fol.call(x) * (1.0 - clampf(c.call(x), 0.0, 1.0)))
 	var dy = func(x: float) -> float: return lerp(at(Q.low, x) + 1.5, m.call(x) + 1.0, smoothstep(0.0, 1.0, clamp((c0 - 0.62) / 0.38, 0.0, 1.0)))
 	return {"Q": Q, "c0": c0, "c": c, "uy": uy, "dy": dy, "arc": E.arc > 0.5 and LY.has("arcL")}
 
