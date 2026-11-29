@@ -9,7 +9,7 @@ uniform sampler2D ch_tex : filter_nearest;   // chains this frame, RGBAF 33 x ch
 uniform float hk_k = 1.0;
 uniform float bk_k = 1.0;
 uniform int n = 1;
-uniform int kind = 0;                        // 0 head, 1 body, 2 ribbon, 3 front hair, 4 back hair
+uniform int kind = 0;                        // 0 head, 1 body, 2 ribbon, 3 front hair, 4 back hair, 5 a pin hanging below the head
 uniform bool swing = false;
 uniform int back_row = 0;                    // first of the 5 back hair chains; ribbons follow
 uniform ivec4 hkey;
@@ -25,6 +25,10 @@ uniform float body_z;
 uniform float sleeve;
 uniform float cx = 513.0;
 uniform float chin = 560.0;
+uniform float b_hw = 350.0;                  // half the width of the body
+uniform bool ear_warp = false;               // animal ears: the face and an ear pin sway
+uniform float ear_l = 0.0;
+uniform float ear_r = 0.0;
 uniform float push = 0.0;
 uniform mat3 R = mat3(1.0);
 uniform int mode = 0;                        // 0 normal, 2 mask (alpha only), 3 face outline
@@ -75,18 +79,26 @@ vec2 bodied(int i, vec2 rest, vec2 o) {
 	int b0 = (bkey.x * n + i) * 2, b1 = (bkey.y * n + i) * 2;
 	vec2 d = vec2(s16(bk_tex, b0), s16(bk_tex, b0 + 1)) * (1.0 - bw) + vec2(s16(bk_tex, b1), s16(bk_tex, b1 + 1)) * bw;
 	vec2 p = rest + o + d * bk_k;
-	float x0 = rest.x, y0 = rest.y, w = ease(clamp((1480.0 - y0) / 780.0, 0.0, 1.0)), dx = x0 - cx, nn_ = clamp((640.0 - y0) / 170.0, 0.0, 1.0);
-	p.x += angle_x * 0.3 * nn_;
-	p.y += -5.5 * breath * w - 2.5 * breath * clamp((abs(dx) - 120.0) / 160.0, 0.0, 1.0) * clamp((960.0 - y0) / 120.0, 0.0, 1.0) * clamp((y0 - 640.0) / 60.0, 0.0, 1.0);
-	p.x += dx * 0.008 * breath * bump(y0, 960.0, 170.0);
-	float sl = clamp((abs(dx) - 210.0) / 130.0, 0.0, 1.0) * clamp((y0 - 930.0) / 420.0, 0.0, 1.0);
-	p.x += sleeve * 9.0 * pow(sl, 1.3);
-	float a = radians(body_z * 0.5) * w; vec2 e = p - vec2(cx, 1536.0);
+	float x0 = rest.x, y0 = rest.y, w = 0.30 + 0.70 * ease(clamp((1536.0 - y0) / 900.0, 0.0, 1.0)), dx = x0 - cx, nn_ = clamp((chin + 95.0 - y0) / 160.0, 0.0, 1.0);
+	p.x += angle_x * 0.35 * nn_;
+	p.y += -5.0 * breath * w - 2.2 * breath * clamp((abs(dx) - 120.0) / 160.0, 0.0, 1.0) * clamp((960.0 - y0) / 120.0, 0.0, 1.0) * clamp((y0 - (chin + 55.0)) / 60.0, 0.0, 1.0);
+	p.x += dx * 0.006 * breath * bump(y0, 960.0, 170.0);
+	float sl = clamp((abs(dx) - b_hw * 0.68) / 130.0, 0.0, 1.0) * clamp((y0 - 960.0) / 420.0, 0.0, 1.0);
+	p.x += sleeve * 7.0 * pow(sl, 1.3);
+	float a = radians(body_z * 0.45) * w; vec2 e = p - vec2(cx, 1536.0);
 	return vec2(cx, 1536.0) + vec2(e.x * cos(a) - e.y * sin(a), e.x * sin(a) + e.y * cos(a));
 }
 vec2 headed(vec3 t, vec2 o) {
 	float dx = t.x + o.x - cx, dy = t.y + o.y - (chin + 13.0);
 	return neck + vec2(dx * cos(rz) - dy * sin(rz) + angle_x * 0.3, -15.0 + dx * sin(rz) + dy * cos(rz) - angle_y * 0.1);
+}
+vec2 ear_sway(vec2 q) {  // how far an animal ear moves this point, as the web player's earWarp
+	float dx = q.x - cx, adx = abs(dx), side = dx < 0.0 ? -1.0 : 1.0;
+	float w = max(ease(clamp((235.0 - q.y) / 110.0, 0.0, 1.0)) * ease(clamp((adx - 65.0) / 80.0, 0.0, 1.0)), ease(clamp((adx - 185.0) / 100.0, 0.0, 1.0)) * ease(clamp((315.0 - q.y) / 95.0, 0.0, 1.0)));
+	if (w <= 0.001) return vec2(0.0);
+	float a = -side * (side < 0.0 ? ear_l : ear_r) * w;
+	vec2 r = vec2(cx + side * 130.0, 235.0), e = q - r;
+	return r + vec2(e.x * cos(a) - e.y * sin(a), e.x * sin(a) + e.y * cos(a)) - q;
 }
 vec2 strands(int i) {  // the hair swing at one point: each chain it hangs from, weighted
 	vec2 o = vec2(0.0);
@@ -126,8 +138,11 @@ void vertex() {
 		float m = ease(clamp((rest.x - KX[j]) / (KX[j + 1] - KX[j]), 0.0, 1.0)), t = (rest.y - 480.0) / 950.0;
 		vec2 o = mix(chain(back_row + j, t).xy, chain(back_row + j + 1, t).xy, m);
 		p = mix(bd, hd, k) + o;
+	} else if (kind == 5) {
+		vec2 hd = headed(turned(i, rest), vec2(0.0)), bd = bodied(i, rest, vec2(0.0));
+		p = mix(bd, hd, 1.0 - 0.9 * clamp((rest.y - 450.0) / 450.0, 0.0, 1.0));
 	} else {
-		p = headed(turned(i, rest), vec2(0.0));
+		p = headed(turned(i, rest), ear_warp ? ear_sway(rest) : vec2(0.0));
 	}
 	VERTEX = p + vec2(push, 0.0);
 }
