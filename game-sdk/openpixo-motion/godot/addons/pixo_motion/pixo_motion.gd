@@ -11,7 +11,7 @@ signal line_ended
 
 const SHADER := preload("res://addons/pixo_motion/pixo_motion.gdshader")
 const BROW_SHADER := preload("res://addons/pixo_motion/pixo_motion_brow.gdshader")
-const KIND := {"face": 0, "ear": 0, "brow": 0, "pin": 0, "hairMid": 0, "body": 1, "ribbon": 2, "hairFront": 3, "hairBack": 4}
+const KIND := {"face": 0, "ear": 0, "brow": 0, "pin": 0, "hairMid": 0, "body": 1, "ribbon": 2, "hairFront": 3, "hairBack": 4, "pinLow": 5}
 const MOODS := {
 	"calm": {"eye": 0.96, "tilt": 0.0, "iris": 1.0, "by": 0.0, "bi": 0.0, "bb": 0.0, "mouth": "wavy0", "blush": 0.15, "arc": 0.0},
 	"smile": {"eye": 1.0, "tilt": 0.0, "iris": 1.0, "by": -1.0, "bi": 0.0, "bb": 0.0, "mouth": "smile", "blush": 0.5, "arc": 0.0},
@@ -32,6 +32,11 @@ var HI: Dictionary
 var GX: Array; var GY: Array; var BX: Array
 var cx = 513.0
 var chin = 560.0
+var has_ears := false
+var b_hw := 350.0
+var ear_l := 0.0
+var ear_r := 0.0
+var ear_tw := 2.6
 var tint = null
 var all_mats: Array[ShaderMaterial] = []
 var looks = {}   # main material per mesh
@@ -131,7 +136,10 @@ func load_pxmo(path: String) -> void:
 				a = b
 			EYES[k][s] = a
 	_lid_to_lash()
-	for k in ["ax", "ay", "az", "bx", "bz", "gx", "gy"]: S[k] = Vector2.ZERO  # x = place, y = speed
+	for k in ["ax", "ay", "az", "bx", "bz", "gx", "gy", "glx", "gly", "eb", "el", "er"]: S[k] = Vector2.ZERO  # x = place, y = speed
+	# animal ears sway on their own; a halo pin above the head does not (as in the web player)
+	has_ears = LY.has("face") and (float(LY.face.y) < 115.0 or float(LY.face.w) > 460.0)
+	b_hw = maxf(330.0, float(LY.body1.w) * 0.54 if LY.has("body1") else 350.0)
 	_build_chains()
 	_build_face()
 	_build_canvas()
@@ -199,12 +207,13 @@ func _instance(mesh: ArrayMesh, tex: Texture2D, mat: ShaderMaterial) -> MeshInst
 func _mesh_picture(k: String) -> Texture2D:
 	if k == "face": return face_vp.get_texture()
 	if k == "brow": return brow_vp.get_texture()
-	var names = {"hairBack": "h3back", "hairMid": "h3mid", "ears": "ears"}
+	var names = {"hairBack": "h3back", "hairMid": "h3mid", "ears": "ears", "pinLow": "pin"}
 	return _pic(names.get(k, "h3_" + k.substr(1) if k.begins_with("H") else k))
 
 func _material(d: Dictionary, k: String) -> ShaderMaterial:
 	var m = ShaderMaterial.new(); m.shader = SHADER
-	m.set_shader_parameter("n", int(d.n)); m.set_shader_parameter("kind", KIND[d.kind]); m.set_shader_parameter("cx", cx); m.set_shader_parameter("chin", chin)
+	m.set_shader_parameter("n", int(d.n)); m.set_shader_parameter("kind", KIND[d.kind]); m.set_shader_parameter("cx", cx); m.set_shader_parameter("chin", chin); m.set_shader_parameter("b_hw", b_hw)
+	m.set_shader_parameter("ear_warp", has_ears and (d.kind == "face" or (d.kind == "pin" and not (LY.has("pin") and float(LY.pin.y) < 60.0))))
 	m.set_shader_parameter("back_row", back_row); m.set_shader_parameter("ch_tex", ch_tex)
 	if d.has("hk"): m.set_shader_parameter("hk_tex", _i16_texture(d.hk.s)); m.set_shader_parameter("hk_k", float(d.hk.k))
 	if d.has("bk"): m.set_shader_parameter("bk_tex", _i16_texture(d.bk.s)); m.set_shader_parameter("bk_k", float(d.bk.k))
@@ -228,8 +237,9 @@ func _set_looks() -> void:  # what each layer looks like, as the web player draw
 		"ribbon": {"mask": "head", "kc": 0.3, "ks": 0.4, "th": 0.12, "so": 0.05, "sc": Vector3(0.8, 0.7, 0.78)},
 		"ears": {"mask": "hair", "kc": 0.85, "sc": Vector3(0.935, 0.775, 0.755)},
 		"face": {"mask": "hair", "kc": 0.85, "ks": 0.82, "sc": Vector3(0.935, 0.775, 0.755), "sdf": true},
-		"hairMid": {"mask": "hair", "kc": 0.8, "ks": 0.6, "th": 0.10, "so": 0.035, "sc": Vector3(0.62, 0.56, 0.68)},
+		"hairMid": {"mask": "hair", "kc": 0.8, "ks": 0.6, "th": 0.10, "so": 0.08, "sc": Vector3(0.62, 0.56, 0.68)},
 		"pin": {"ks": 0.5, "th": 0.1, "so": 0.1, "sc": Vector3(0.7, 0.7, 0.8)},
+		"pinLow": {"mask": "head", "kc": 0.45, "ks": 0.5, "th": 0.1, "so": 0.1, "sc": Vector3(0.7, 0.7, 0.8)},
 		"brow": {},
 	}
 	for k in looks:
@@ -238,7 +248,7 @@ func _set_looks() -> void:  # what each layer looks like, as the web player draw
 		if k.begins_with("H"):
 			var lay: Dictionary = header.data.HAIR3.layers.get(k.substr(1), {})
 			var r: Array = lay.get("rect", [0, 0, 1, 1])
-			q = {"ks": 0.70, "th": 0.10, "so": 0.035, "sc": Vector3(0.70, 0.64, 0.76), "kr": 0.30 if lay.get("front", false) else 0.0, "shine": true}
+			q = {"ks": 0.70, "th": 0.10, "so": 0.08, "sc": Vector3(0.70, 0.64, 0.76), "kr": 0.30 if lay.get("front", false) else 0.0, "shine": true}
 			m.set_shader_parameter("cr", Vector4(r[0], r[1], r[2], r[3]))
 			if not lay.get("front", false): q.merge({"mask": "fringe", "kc": 0.62})
 		if q.has("mask"): m.set_shader_parameter("mask_tex", masks[q.mask].get_texture())
@@ -291,7 +301,7 @@ func eye_state(k: String) -> Dictionary:
 	var down: float = maxf(0.0, P.gazeY * 9.0 + P.angleY * 0.05); var icx: float = float(Q.iris[0])
 	var fol = func(x: float) -> float: return maxf(0.35, 1.0 - 0.65 * pow((x - icx) / hw, 2.0))
 	var uy = func(x: float) -> float: return minf(m.call(x), lerp(at(Q.up, x), m.call(x), c.call(x)) + down * fol.call(x) * (1.0 - clampf(c.call(x), 0.0, 1.0)))
-	var dy = func(x: float) -> float: return lerp(at(Q.low, x) + 1.5, m.call(x) + 1.0, smoothstep(0.0, 1.0, clamp((c0 - 0.62) / 0.38, 0.0, 1.0)))
+	var dy = func(x: float) -> float: return lerp(at(Q.low, x), m.call(x) + 1.0, smoothstep(0.0, 1.0, clamp((c0 - 0.62) / 0.38, 0.0, 1.0)))
 	return {"Q": Q, "c0": c0, "c": c, "uy": uy, "dy": dy, "arc": E.arc > 0.5 and LY.has("arcL")}
 
 func _face_frame() -> void:
@@ -333,7 +343,7 @@ func draw_layer(node: Node2D, part: String) -> void:  # called from FaceLayer._d
 		if Geometry2D.triangulate_polygon(band).size() > 0: node.draw_colored_polygon(band, Color(70 / 255.0, 40 / 255.0, 60 / 255.0, 0.20))
 		if LY.has("glint" + k):
 			var G: Dictionary = LY["glint" + k]
-			node.draw_texture_rect(_pic("glint" + k), Rect2(fx(float(G.x) + px * 0.42 - P.angleX * 0.05), fy(float(G.y) + py * 0.42 + P.angleY * 0.04), float(G.w) * KF, float(G.h) * KF), false)
+			node.draw_texture_rect(_pic("glint" + k), Rect2(fx(float(G.x) + px * 0.42 + (S.glx.x - S.gx.x) * 6.0 - P.angleX * 0.05), fy(float(G.y) + py * 0.42 + (S.gly.x - S.gy.x) * 5.0 + S.eb.x * 1.6 + P.angleY * 0.04), float(G.w) * KF, float(G.h) * KF), false)
 	elif part == "over":
 		for k in ["L", "R"]:
 			var s: Dictionary = face_nodes.get("eye" + k, {})
@@ -466,9 +476,11 @@ func _probe_body(i: int, hb: Vector2) -> Vector2:
 		var key = int(hb.x) + s; var w = hb.y if s == 1 else 1.0 - hb.y; var o = ((key * n + i) * 2) * 2
 		d += Vector2(b.decode_s16(o), b.decode_s16(o + 2)) * w * k
 	var p = Vector2(x0, y0) + d
-	var w = smoothstep(0.0, 1.0, clamp((1480.0 - y0) / 780.0, 0.0, 1.0)); var nn = clamp((640.0 - y0) / 170.0, 0.0, 1.0); var dx = x0 - cx
-	p.x += P.angleX * 0.3 * nn; p.y += -5.5 * P.breath * w - 2.5 * P.breath * clamp((abs(dx) - 120.0) / 160.0, 0.0, 1.0) * clamp((960.0 - y0) / 120.0, 0.0, 1.0) * clamp((y0 - 640.0) / 60.0, 0.0, 1.0)
-	var a = deg_to_rad(P.bodyZ * 0.5) * w; var e = p - Vector2(cx, 1536.0)
+	var w = 0.30 + 0.70 * smoothstep(0.0, 1.0, clamp((1536.0 - y0) / 900.0, 0.0, 1.0)); var nn = clamp((chin + 95.0 - y0) / 160.0, 0.0, 1.0); var dx = x0 - cx
+	p.x += P.angleX * 0.35 * nn; p.y += -5.0 * P.breath * w - 2.2 * P.breath * clamp((abs(dx) - 120.0) / 160.0, 0.0, 1.0) * clamp((960.0 - y0) / 120.0, 0.0, 1.0) * clamp((y0 - (chin + 55.0)) / 60.0, 0.0, 1.0)
+	p.x += dx * 0.006 * P.breath * exp(-pow(y0 - 960.0, 2.0) / (2.0 * 170.0 * 170.0))
+	var sl = clamp((abs(dx) - b_hw * 0.68) / 130.0, 0.0, 1.0) * clamp((y0 - 960.0) / 420.0, 0.0, 1.0); p.x += P.sleeve * 7.0 * pow(sl, 1.3)
+	var a = deg_to_rad(P.bodyZ * 0.45) * w; var e = p - Vector2(cx, 1536.0)
 	return Vector2(cx, 1536.0) + Vector2(e.x * cos(a) - e.y * sin(a), e.x * sin(a) + e.y * cos(a))
 
 func _probe_head(i: int, keys: Vector4i, ws: Vector4, nk: Vector2, rz: float) -> Vector2:
@@ -544,6 +556,18 @@ func _step(dt: float) -> void:
 		for n in groups.ahoge: _chain_step(chains[chain_row[n]], d, V.t, A.t, 0.0, gust.call(1.4) * 2.4)
 		sleeve.y += (-50 * sleeve.x - 6 * sleeve.y - V.c * 0.04 + gust.call(0.3) * 2) * d; sleeve.x += sleeve.y * d
 	P.sleeve = clamp(sleeve.x, -1, 1)
+	# the glints lag a little behind the eyes, and bounce once when a blink opens
+	_go("glx", S.gx.x, 15, 0.48, dt); _go("gly", S.gy.x, 15, 0.48, dt)
+	var b_age = t - blink_at
+	if b_age > 0.115 and b_age < 0.145: S.eb = S.eb + Vector2(0.0, 18.0 * dt)
+	_go("eb", 0.0, 18, 0.42, dt)
+	if has_ears:
+		var ear_mood = {"surprised": 0.11, "happy": 0.08, "sad": -0.14, "shy": -0.11, "angry": -0.07}.get(mood, 0.0)
+		if t > ear_tw:
+			ear_tw = t + 3.5 + _rnd() * 4.0; var side = "el" if _rnd() < 0.5 else "er"; S[side] = S[side] + Vector2(0.0, 0.65 + _rnd() * 0.4)
+		var dy_i = -clampf(S.ay.y * 0.0022, -0.09, 0.09); var dx_i = clampf(S.ax.y * 0.0014, -0.07, 0.07)
+		_go("el", ear_mood + dy_i - dx_i, 13, 0.42, dt); _go("er", ear_mood + dy_i + dx_i, 13, 0.42, dt)
+		ear_l = clampf(S.el.x, -0.22, 0.22); ear_r = clampf(S.er.x, -0.22, 0.22)
 
 func _keys() -> Dictionary:
 	var hx = _gw(GX, P.angleX); var hy = _gw(GY, P.angleY); var hb = _gw(BX, P.bodyX); var nx = GX.size(); var a = int(hy.x) * nx + int(hx.x)
@@ -561,7 +585,7 @@ func _render() -> void:
 	var lx: float = P.lightX; var ll = Vector3(lx, -0.5, 0.74).normalized(); var lo = -sign(lx) * min(1.0, abs(lx) / 0.55)
 	var ph = rad_to_deg(atan2(-lx, 0.74)) + P.angleX * gx * 0.92
 	var hw: float = float(header.data.HAIR3.W) / float(header.data.HAIR3.Z); var hh: float = float(header.data.HAIR3.H) / float(header.data.HAIR3.Z)
-	var shx = Vector2(sin(deg_to_rad(P.angleX * gx)) * 40.0 / hw, -sin(deg_to_rad(P.angleY * gy)) * 84.0 / hh)
+	var shx = Vector2(sin(deg_to_rad(P.angleX * gx)) * 58.0 / hw, -sin(deg_to_rad(P.angleY * gy)) * 96.0 / hh)
 	_chain_table()
 	for m in all_mats:
 		m.set_shader_parameter("hkey", W_.keys); m.set_shader_parameter("hw", W_.ws)
@@ -570,11 +594,12 @@ func _render() -> void:
 		m.set_shader_parameter("angle_x", P.angleX); m.set_shader_parameter("angle_y", P.angleY)
 		m.set_shader_parameter("breath", P.breath); m.set_shader_parameter("body_z", P.bodyZ); m.set_shader_parameter("sleeve", P.sleeve)
 		m.set_shader_parameter("R", RH); m.set_shader_parameter("L", ll); m.set_shader_parameter("ph", ph); m.set_shader_parameter("sh_off", shx)
+		m.set_shader_parameter("ear_l", ear_l); m.set_shader_parameter("ear_r", ear_r)
 	for k in ["body1", "body2", "ribbon"]:
 		if looks.has(k): looks[k].set_shader_parameter("R", RB)
 	var W = float(canvas_size.x); var H = float(canvas_size.y); var u = Vector2(view_s / W, view_s / H)
 	var offs = {"hairBack": Vector2(15 * lo, 22), "body1": Vector2(13 * lo, 24 - P.angleY * 0.3), "body2": Vector2(13 * lo, 24 - P.angleY * 0.3), "ribbon": Vector2(13 * lo, 24),
-		"ears": Vector2(5.5 * lo + P.angleX * 0.06, 11 - P.angleY * 0.28), "face": Vector2(5.5 * lo + P.angleX * 0.06, 11 - P.angleY * 0.28), "hairMid": Vector2(6 * lo, 10)}
+		"ears": Vector2(5.5 * lo + P.angleX * 0.06, 11 - P.angleY * 0.28), "face": Vector2(5.5 * lo + P.angleX * 0.06, 11 - P.angleY * 0.28), "hairMid": Vector2(6 * lo, 10), "pinLow": Vector2(8 * lo, 14)}
 	for k in looks:
 		var f: Vector2 = offs.get(k, Vector2(6 * lo, 9 - P.angleY * 0.15) if k.begins_with("H") else Vector2.ZERO)
 		looks[k].set_shader_parameter("off", Vector2(-f.x * u.x, -f.y * u.y))
