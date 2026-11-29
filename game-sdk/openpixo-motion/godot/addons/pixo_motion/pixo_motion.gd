@@ -260,7 +260,7 @@ func lay_rect(n: String, dx := 0.0, dy := 0.0) -> Rect2:
 
 func eye_state(k: String) -> Dictionary:
 	var open: float = P["eyeOpen" + k] * E.eye * ((1.0 - clamp(E.arc * 2.0, 0.0, 1.0)) if LY.has("arcL") else (1.0 - 0.65 * clamp(E.arc * 2.0, 0.0, 1.0)))
-	var Q: Dictionary = EYES[k]; var c0 = 1.0 - open; var inner = 1.0 if k == "L" else -1.0
+	var Q: Dictionary = EYES[k]; var c0 = 1.0 - minf(open, 1.0); var inner = 1.0 if k == "L" else -1.0
 	var mid = (float(Q.x0) + float(Q.x1)) / 2.0; var hw = (float(Q.x1) - float(Q.x0)) / 2.0
 	var c = func(x: float) -> float: return clamp(c0 + (E.tilt * inner * (x - mid) / hw * (1.0 - c0) if c0 < 0.9 else 0.0), -0.25, 1.0)
 	var m = func(x: float) -> float: return at(Q.shut, x) - 1.0
