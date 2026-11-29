@@ -1,11 +1,11 @@
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { cac } from "cac";
 import { describe, expect, it } from "vitest";
 
-import { exportSiteData, registerSiteCommand, writeSiteData } from "../src/site/cli.ts";
+import { exportSiteData, registerSiteCommand, writeSiteData, writeStoreArtwork } from "../src/site/cli.ts";
 
 const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
 
@@ -31,7 +31,8 @@ describe("site export", () => {
       mkdirSync(join(root, "plugins/_official/recipes/empty-folder"), { recursive: true });
       write("plugins/registry/official/openpixo-marketplace.json", JSON.stringify({ plugins: [
         { name: "openpixo/free", title: "Free kit", license: "MIT", source: "./x", kind: "skill", version: "1.0.0" },
-        { name: "openpixo/paid", title: "Pack", pricing: { type: "paid", credits: 300 } },
+        { name: "openpixo/paid", title: "Pack", pricing: { type: "paid", credits: 300, sku: "workshop.paid" }, kind: "asset-pack",
+          version: "1.2.0", tags: ["pixel"], assetLicense: { commercialUse: true, attributionRequired: false }, source: "openpixo-cloud:paid" },
       ] }));
       const data = exportSiteData(root);
       expect(data).toEqual({
@@ -39,14 +40,36 @@ describe("site export", () => {
         changelog: "# Changelog\n\n## 1.0.0\n",
         recipes: [{ name: "openpixo/walk", title: "Walk cycle", description: "Sheet.", title_i18n: { "zh-CN": "行走" }, surface: "image", category: "sprites" }],
         marketplace: { plugins: [
-          { name: "openpixo/free", title: "Free kit", license: "MIT", kind: "skill" },
-          { name: "openpixo/paid", title: "Pack", pricing: { type: "paid", credits: 300 } },
+          { name: "openpixo/free", title: "Free kit", license: "MIT", kind: "skill", version: "1.0.0" },
+          { name: "openpixo/paid", title: "Pack", pricing: { type: "paid", credits: 300, sku: "workshop.paid" }, kind: "asset-pack",
+            version: "1.2.0", tags: ["pixel"], assetLicense: { commercialUse: true, attributionRequired: false } },
         ] },
       });
       const out = join(root, "site/data/app.json");
       writeSiteData(root, out);
       expect(JSON.parse(readFileSync(out, "utf8"))).toEqual(data);
       expect(readFileSync(out, "utf8").endsWith("}\n")).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("copies covers for every entry and contiguous previews for asset packs only", () => {
+    const { root, write } = fixtureRepo();
+    try {
+      write("plugins/registry/official/openpixo-marketplace.json", JSON.stringify({ plugins: [
+        { name: "openpixo/kit", kind: "asset-pack" }, { name: "openpixo/skill", kind: "skill" }, { name: "openpixo/bare", kind: "asset-pack" },
+      ] }));
+      for (const file of ["covers/kit.webp", "covers/skill.webp", "previews/kit/1.webp", "previews/kit/2.webp", "previews/kit/4.webp", "previews/skill/1.webp"]) {
+        write(`plugins/registry/official/${file}`, file);
+      }
+      const out = join(root, "site/public/assets/store");
+      write("site/public/assets/store/covers/gone.webp", "old");
+      expect(writeStoreArtwork(root, out)).toEqual({ covers: 2, previews: 2 });
+      expect(readFileSync(join(out, "previews/kit/2.webp"), "utf8")).toBe("previews/kit/2.webp");
+      expect(existsSync(join(out, "previews/kit/4.webp"))).toBe(false);
+      expect(existsSync(join(out, "previews/skill"))).toBe(false);
+      expect(existsSync(join(out, "covers/gone.webp"))).toBe(false);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
