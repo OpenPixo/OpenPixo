@@ -1,0 +1,107 @@
+{
+  "$schema": "urn:openpixo:plugin:v1",
+  "specVersion": "1.0.0",
+  "name": "openpixo/act-reduce-colors",
+  "title": "Reduce colours",
+  "title_i18n": {
+    "en": "Reduce colours",
+    "zh-CN": "减少颜色"
+  },
+  "version": "0.1.0",
+  "publishedAt": "2026-11-29T12:00:00+09:00",
+  "description": "Redraws the picture with only its most used colours, and saves that palette as .gpl and .hex files.",
+  "description_i18n": {
+    "en": "Redraws the picture with only its most used colours, and saves that palette as .gpl and .hex files.",
+    "zh-CN": "只用图片里最常用的几种颜色重画，并把这组颜色存成 .gpl 和 .hex 调色板文件。"
+  },
+  "license": "Apache-2.0",
+  "author": {
+    "name": "OpenPixo"
+  },
+  "tags": [
+    "recipe",
+    "first-party",
+    "openpixo",
+    "image",
+    "tool"
+  ],
+  "pixo": {
+    "kind": "recipe",
+    "recipe": {
+      "surface": "image",
+      "category": "tool",
+      "engines": [
+        "any"
+      ],
+      "whenToUse": "Cut a picture down to a few colours and get its palette, free and on this computer.",
+      "acts": {
+        "on": [
+          "image"
+        ]
+      },
+      "inputs": [
+        {
+          "name": "source",
+          "label": "Picture",
+          "label_i18n": {
+            "zh-CN": "图片"
+          },
+          "type": "image-ref",
+          "required": true
+        },
+        {
+          "name": "colors",
+          "label": "Colours",
+          "label_i18n": {
+            "zh-CN": "颜色数"
+          },
+          "type": "select",
+          "options": [
+            "4",
+            "8",
+            "16",
+            "32"
+          ],
+          "default": "16",
+          "optionLabels_i18n": {
+            "en": {
+              "4": "4 colours",
+              "8": "8 colours",
+              "16": "16 colours",
+              "32": "32 colours"
+            },
+            "zh-CN": {
+              "4": "4 色",
+              "8": "8 色",
+              "16": "16 色",
+              "32": "32 色"
+            }
+          }
+        },
+        {
+          "name": "name",
+          "label": "File name",
+          "label_i18n": {
+            "zh-CN": "文件名"
+          },
+          "type": "string",
+          "required": true,
+          "placeholder": "treasure_chest"
+        }
+      ],
+      "postprocess": [
+        {
+          "op": "palette",
+          "params": {
+            "apply": true,
+            "colors": "{{colors}}"
+          }
+        }
+      ],
+      "output": {
+        "dir": "{{engine.assetRoot}}/images",
+        "name": "{{name}}_{{colors}}colors"
+      }
+    }
+  }
+}

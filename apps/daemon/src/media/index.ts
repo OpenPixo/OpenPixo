@@ -68,7 +68,7 @@ import { promisify } from 'node:util';
 import { Agent as UndiciAgent } from 'undici';
 import ffmpegInstaller from '@ffmpeg-installer/ffmpeg';
 import { load as loadHtml } from 'cheerio';
-import { ImageOutputSizeError, SETTINGS_MEDIA_PROVIDERS_PATH, type GeneratedProjectAssetFile, type MediaSheetPiece, type MediaSheetResult, type OpenPixoGenerationAspect, type OpenPixoGenerationResolution, type ProjectMetadata, hostedResolution } from '@openpixo/contracts';
+import { ImageOutputSizeError, isOpenPixoRemoveBgService, OPENPIXO_REMOVE_BG_PROMPT, SETTINGS_MEDIA_PROVIDERS_PATH, type GeneratedProjectAssetFile, type MediaSheetPiece, type MediaSheetResult, type OpenPixoGenerationAspect, type OpenPixoGenerationResolution, type ProjectMetadata, hostedResolution } from '@openpixo/contracts';
 import {
   findRealTagOffset,
   HTML_TAG_PATTERNS,
@@ -651,6 +651,17 @@ async function generateMediaFile(args: {
         : hostedAudioParams(resolvedAudioKind!, { style: args.hosted.style, voice, duration });
       const generated = await args.openpixoHosted.generate({ taskId: args.hosted.taskId, ...jobProject, metadata: args.metadata, service: def.id,
         params: { prompt: args.hosted.prompt ?? prompt ?? '', ...audioParams },
+        quoteId: args.hosted.quoteId, cloudRequestId: args.hosted.cloudRequestId, output: safeOut, signal: args.signal,
+        onProgress: args.onProgress, onBytesWritten: args.onBytesWritten });
+      return { ...generated, warnings: [...generated.warnings, ...(args.hosted.warnings ?? [])] };
+    }
+    if (isOpenPixoRemoveBgService(def.id)) {
+      // Background removal takes its one picture and nothing else, and its cutout keeps the
+      // picture's own size and shape, so nothing is reshaped afterwards.
+      if (imageRefs.length !== 1) throw new AccountError('GENERATION_PARAMS_INVALID');
+      const generated = await args.openpixoHosted.generate({ taskId: args.hosted.taskId, ...jobProject, metadata: args.metadata, service: def.id,
+        params: { prompt: OPENPIXO_REMOVE_BG_PROMPT },
+        references: imageRefs.map(ref => ({ bytes: Buffer.from(ref.dataUrl.slice(ref.dataUrl.indexOf(',') + 1), 'base64'), mime: ref.mime })),
         quoteId: args.hosted.quoteId, cloudRequestId: args.hosted.cloudRequestId, output: safeOut, signal: args.signal,
         onProgress: args.onProgress, onBytesWritten: args.onBytesWritten });
       return { ...generated, warnings: [...generated.warnings, ...(args.hosted.warnings ?? [])] };

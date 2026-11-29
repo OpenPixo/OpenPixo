@@ -440,6 +440,23 @@ change**; 3 can follow in parallel with 2; 4–6 after 2.
 4. **Actions.** Action recipes for §7 image and audio rows on existing services
    and local ops; result cards list them; next-step actions. Owns
    `plugins/_official/recipes/act-*`, result card components.
+   Local image tools built 2026-11-29: an action recipe with no `prompt` and no
+   `models` is a local tool (`isLocalRecipe`): its `source` goes straight into
+   its post-processing on model `local`, one result, no quote, no media task.
+   Five ship: `act-remove-bg` (edge colour, `fromEdges`), `act-trim`,
+   `act-reduce-colors` (with .gpl/.hex), `act-pixel-art` (`pixelate` with
+   `sample: average`, `enlarge: false`, then 24 colours) and `act-resize`
+   (nearest, 2–4×). `ResultDetail` lists them under 免费工具, one row each with
+   the tool's one select input as buttons, only on a result with one picture.
+   A tool's result takes the source result's `name`. They rank after the plain
+   recipes in the agent's list. Still to do here: the model-backed actions
+   (variations, restyle, angle, extend) and the audio rows.
+   Hosted background removal (slice 6's first half) built 2026-11-29, not deployed:
+   cloud `openpixo-remove-bg` (fal BiRefNet v2, 1 credit, `?v=6`, branch
+   `feat/hosted-remove-bg` in openpixo-cloud) and the action recipe `act-cutout`
+   (智能抠图), which requires `remove-bg` and so reaches only that service. It keeps
+   the picture as it was: no art style in its prompt, no style post-processing,
+   no reshape. No own-key path yet; upscale still to do.
 5. **Agent and chat.** Prompt block (§8.1), `AssetGallery` link, 让 AI 接入
    draft. Owns `renderGameRecipesBlock`, `catalog.ts:gameRecipePromptEntries`,
    `AssetGallery.tsx`.

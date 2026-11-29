@@ -46,6 +46,21 @@ export function isOpenPixoVideoService(id: unknown): boolean {
 /** What is quoted and sent as a 3D service's prompt, whatever a caller typed, so a quote never drifts. */
 export const OPENPIXO_MODEL3D_PROMPT = 'A textured 3D model of the object in the reference image.';
 
+/**
+ * The hosted background-removal service: one picture in, the same picture with a transparent
+ * background out, at a flat price. It takes no aspect, size or style, and runs only through the
+ * cutout recipe (`act-cutout`). Listed only to apps that ask for `generation-services?v=6`.
+ */
+export const OPENPIXO_REMOVE_BG_SERVICE = 'openpixo-remove-bg';
+
+/** Whether a hosted service id removes a picture's background. */
+export function isOpenPixoRemoveBgService(id: unknown): boolean {
+  return id === OPENPIXO_REMOVE_BG_SERVICE;
+}
+
+/** What is quoted and sent as the background-removal prompt, whatever a caller typed; the service reads only the picture. */
+export const OPENPIXO_REMOVE_BG_PROMPT = 'Remove the background.';
+
 export type OpenPixoGenerationAspect = '1:1' | '2:3' | '3:2' | '4:3' | '3:4' | '16:9' | '9:16' | '21:9';
 /** Every shape, in the order a picker shows them. `21:9` is listed only to apps that ask for `generation-services?v=4`. */
 export const OPENPIXO_GENERATION_ASPECTS: readonly OpenPixoGenerationAspect[] = ['1:1', '4:3', '3:4', '16:9', '9:16', '3:2', '2:3', '21:9'];

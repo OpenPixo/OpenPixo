@@ -180,11 +180,13 @@ it('leaves room in front of a side-view attack and names the strike in both step
 const ACCEPTED_RECIPES: Record<string, RegExp> = {
   'sprite-walk-sheet-8dir': /`codex-image`/,
   'sprite-walk-8dir': /`h3-max-turbo-gateway`/,
+  // Local tools run no model; their test runs the real manifest on real pictures.
+  ...Object.fromEntries(['act-pixel-art', 'act-reduce-colors', 'act-remove-bg', 'act-resize', 'act-trim'].map(id => [id, /local-tools\.test\.ts/])),
 };
 
 it('publishes honest acceptance status for the bundled catalogue and meaningful code categories', async () => {
   const recipes = discoverRecipes(bundled);
-  expect(recipes).toHaveLength(42);
+  expect(recipes).toHaveLength(48);
   for (const recipe of recipes) {
     const evaluation = await readFile(path.join(bundled, 'recipes', recipe.id, 'evals/README.md'), 'utf8');
     if (ACCEPTED_RECIPES[recipe.id]) {

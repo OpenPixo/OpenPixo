@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { GAME_RECIPES_PROMPT_LIMIT, PluginManifestSchema, resolveLocalizedText, type GameRecipePromptEntry, type RecipeDetail, type RecipeSummary } from '@openpixo/contracts';
+import { GAME_RECIPES_PROMPT_LIMIT, isLocalRecipe, PluginManifestSchema, resolveLocalizedText, type GameRecipePromptEntry, type Recipe, type RecipeDetail, type RecipeSummary } from '@openpixo/contracts';
 
 export interface RecipeFilter { surface?: string; category?: string; engine?: string }
 
@@ -17,6 +17,15 @@ function readVerification(folder: string): boolean {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.warn(`[recipes] Cannot read evaluation for ${path.basename(folder)}`);
     return false;
   }
+}
+
+/** A local tool's summary fields: free and local, with its one select input as the result's choice. */
+function localToolFields(recipe: Recipe): Pick<RecipeSummary, 'local' | 'choice'> {
+  const select = recipe.inputs.filter(input => input.name !== 'source' && input.type === 'select' && input.options?.length);
+  const field = select.length === 1 ? select[0]! : undefined;
+  return { local: true, ...(field ? { choice: { name: field.name, options: field.options!,
+    ...(typeof field.default === 'string' ? { default: field.default } : {}),
+    ...(field.optionLabels_i18n ? { optionLabels_i18n: field.optionLabels_i18n } : {}) } } : {}) };
 }
 
 /** BUNDLED_PLUGINS_DIR is already resolved for both source and packaged runtimes. */
@@ -37,6 +46,7 @@ export function discoverRecipes(bundledPluginsDir: string): RecipeDetail[] {
         requires: recipe.models?.requires ?? [], verified: readVerification(path.join(root, entry.name)),
         ...(recipe.whenToUse ? { whenToUse: recipe.whenToUse } : {}), ...(recipe.dimension ? { dimension: recipe.dimension } : {}),
         ...(recipe.acts ? { acts: recipe.acts } : {}),
+        ...(isLocalRecipe(recipe) ? localToolFields(recipe) : {}),
         ...(recipe.inputs.some(input => input.type === 'character-ref' && input.required) ? { needsGame: true } : {}),
         ...(manifest.pixo.preview?.poster ? { preview: manifest.pixo.preview.poster } : {}), manifest });
     } catch (error) { console.warn(`[recipes] Skipping invalid manifest ${entry.name}: ${error instanceof Error ? error.message : String(error)}`); }
@@ -79,7 +89,9 @@ export function findRecipe(recipes: RecipeDetail[], id: string): RecipeDetail {
   return recipe;
 }
 
-const promptRank = (recipe: RecipeDetail) => recipe.surface === 'code' ? 2 : recipe.category === 'plain' ? 1 : 0;
+// Local tools and general result actions (a cutout) come after the plain recipes: the agent has
+// `pixo asset` for the same steps, and an action needs a result before it is any use.
+const promptRank = (recipe: RecipeDetail) => recipe.surface === 'code' ? 3 : recipe.local || recipe.category === 'action' ? 2 : recipe.category === 'plain' ? 1 : 0;
 
 export function gameRecipePromptEntries(bundledPluginsDir: string, engine?: string, locale?: string): GameRecipePromptEntry[] {
   return discoverRecipes(bundledPluginsDir)

@@ -1,0 +1,104 @@
+{
+  "$schema": "urn:openpixo:plugin:v1",
+  "specVersion": "1.0.0",
+  "name": "openpixo/act-resize",
+  "title": "Enlarge with sharp pixels",
+  "title_i18n": {
+    "en": "Enlarge with sharp pixels",
+    "zh-CN": "放大（像素保持清晰）"
+  },
+  "version": "0.1.0",
+  "publishedAt": "2026-11-29T12:00:00+09:00",
+  "description": "Makes the picture 2, 3 or 4 times bigger without blurring, so pixel art stays crisp.",
+  "description_i18n": {
+    "en": "Makes the picture 2, 3 or 4 times bigger without blurring, so pixel art stays crisp.",
+    "zh-CN": "把图片放大 2、3 或 4 倍且不模糊，像素画保持清晰。"
+  },
+  "license": "Apache-2.0",
+  "author": {
+    "name": "OpenPixo"
+  },
+  "tags": [
+    "recipe",
+    "first-party",
+    "openpixo",
+    "image",
+    "tool"
+  ],
+  "pixo": {
+    "kind": "recipe",
+    "recipe": {
+      "surface": "image",
+      "category": "tool",
+      "engines": [
+        "any"
+      ],
+      "whenToUse": "Scale pixel art up by a whole number without blurring, free and on this computer.",
+      "acts": {
+        "on": [
+          "image"
+        ]
+      },
+      "inputs": [
+        {
+          "name": "source",
+          "label": "Picture",
+          "label_i18n": {
+            "zh-CN": "图片"
+          },
+          "type": "image-ref",
+          "required": true
+        },
+        {
+          "name": "scale",
+          "label": "Scale",
+          "label_i18n": {
+            "zh-CN": "倍数"
+          },
+          "type": "select",
+          "options": [
+            "2",
+            "3",
+            "4"
+          ],
+          "default": "2",
+          "optionLabels_i18n": {
+            "en": {
+              "2": "2×",
+              "3": "3×",
+              "4": "4×"
+            },
+            "zh-CN": {
+              "2": "2 倍",
+              "3": "3 倍",
+              "4": "4 倍"
+            }
+          }
+        },
+        {
+          "name": "name",
+          "label": "File name",
+          "label_i18n": {
+            "zh-CN": "文件名"
+          },
+          "type": "string",
+          "required": true,
+          "placeholder": "treasure_chest"
+        }
+      ],
+      "postprocess": [
+        {
+          "op": "resize",
+          "params": {
+            "scale": "{{scale}}",
+            "filter": "nearest"
+          }
+        }
+      ],
+      "output": {
+        "dir": "{{engine.assetRoot}}/images",
+        "name": "{{name}}_x{{scale}}"
+      }
+    }
+  }
+}

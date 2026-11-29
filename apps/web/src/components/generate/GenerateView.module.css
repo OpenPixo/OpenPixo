@@ -170,6 +170,23 @@
   transition: background-color 200ms cubic-bezier(0.23, 1, 0.32, 1); }
 .secondaryAction:hover { color: var(--ink); background: rgba(255, 255, 255, 0.11); }
 .secondaryAction:focus-visible { outline: none; box-shadow: 0 0 0 1px var(--violet), 0 0 0 4px var(--violet-soft); }
+/* Free tools on a result: one row each, its choices as small pills; a click runs it on this computer. */
+.tools { display: flex; flex-direction: column; gap: 10px; padding-top: 16px; border-top: 1px solid rgba(255, 255, 255, 0.07); }
+.toolsHeader { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.toolsTitle { margin: 0; color: var(--ink); font-size: 13px; font-weight: 700; }
+.toolsHint { color: var(--muted); font-size: 11.5px; }
+.toolList { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.toolRow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
+.toolName { color: var(--ink-2); font-size: 13px; }
+.toolChoices { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+.toolChoice { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 28px; min-height: 0; padding: 0 10px; border: 0; border-radius: 999px;
+  color: var(--ink); font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer; background: rgba(255, 255, 255, 0.06); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+  transition: background-color 200ms cubic-bezier(0.23, 1, 0.32, 1), box-shadow 200ms cubic-bezier(0.23, 1, 0.32, 1); }
+.toolChoice[data-default] { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.24); }
+.toolChoice:hover:not(:disabled) { background: rgba(255, 255, 255, 0.12); }
+.toolChoice:focus-visible { outline: none; box-shadow: 0 0 0 1px var(--violet), 0 0 0 4px var(--violet-soft); }
+.toolChoice:disabled { color: var(--muted); cursor: default; }
+.toolChoice[aria-busy='true'] { color: var(--studio-on-lime, #141128); background: var(--lime); }
 
 @media (max-width: 860px) {
   .detail { grid-template-columns: minmax(0, 1fr); }

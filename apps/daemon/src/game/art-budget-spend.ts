@@ -3,8 +3,10 @@ import {
   ART_APPROVAL_REQUIRED,
   ART_BUDGET_EXHAUSTED,
   gamePlanIsPending,
+  isOpenPixoRemoveBgService,
   type ArtBudgetApproval,
   OPENPIXO_MODEL3D_PROMPT,
+  OPENPIXO_REMOVE_BG_PROMPT,
   type OpenPixoGenerationAspect,
   type OpenPixoGenerationResolution,
   type OpenPixoGenerationService,
@@ -179,7 +181,8 @@ export async function planHostedRequest(input: HostedRequestPlanInput):
   const audio = input.surface === 'audio';
   const model3d = input.surface === 'model3d';
   const video = input.surface === 'video';
-  if (!model3d && (typeof input.prompt !== 'string' || !input.prompt.trim())) return refuse(400, 'GENERATION_PARAMS_INVALID', 'A prompt is required.');
+  const cutout = isOpenPixoRemoveBgService(service);
+  if (!model3d && !cutout && (typeof input.prompt !== 'string' || !input.prompt.trim())) return refuse(400, 'GENERATION_PARAMS_INVALID', 'A prompt is required.');
   let references: HostedReferenceImage[] = [];
   let aspect: string | undefined;
   let resolution: OpenPixoGenerationResolution | undefined;
@@ -198,6 +201,13 @@ export async function planHostedRequest(input: HostedRequestPlanInput):
       style = plan.style;
       duration = plan.duration;
       warnings.push(...plan.warnings);
+    } else if (cutout) {
+      // Background removal reads only its one picture: a fixed prompt, no shape, no size, no style.
+      if (input.surface !== 'image') return refuse(400, 'GENERATION_PARAMS_INVALID', `${service} makes images.`);
+      const refs = await resolveProjectImageRefs(body.image, body.images, input.projectDir);
+      if (refs.length !== 1) return refuse(400, 'GENERATION_PARAMS_INVALID', 'Background removal takes exactly one picture.');
+      references = refs.map(ref => ({ bytes: Buffer.from(ref.dataUrl.slice(ref.dataUrl.indexOf(',') + 1), 'base64'), mime: ref.mime }));
+      prompt = OPENPIXO_REMOVE_BG_PROMPT;
     } else if (video) {
       // A walk clip animates one picture with the prompt as written; its length, size and loop
       // belong to the service, so nothing else is sent or priced.

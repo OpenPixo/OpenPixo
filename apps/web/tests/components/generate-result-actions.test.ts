@@ -26,6 +26,20 @@ describe('walk actions on a result', () => {
 
   it('keeps action recipes out of the presets', () => {
     expect(generatePresets([walk, variations, recipe('item-icon-set')], null).map(entry => entry.id)).toEqual(['item-icon-set']);
+    expect(generatePresets([recipe('act-trim', { category: 'tool', local: true, acts: { on: ['image'] } })], null)).toEqual([]);
+  });
+
+  it('offers a free tool on a result with one picture, never on a sheet of many', () => {
+    const trim = recipe('act-trim', { category: 'tool', local: true, acts: { on: ['image'] } });
+    expect(resultActions([trim, variations], { recipeId: 'image' }, picture).map(entry => entry.id)).toEqual(['act-trim', 'image-variations']);
+    // A palette tool's result has one picture beside its palette files: still one picture.
+    const withPalette: Pick<RecipeCandidate, 'stagedFiles'> = { stagedFiles: [...picture.stagedFiles,
+      { role: 'derived', ref: '/runs/a/derived/0-palette/source.gpl', mime: 'application/octet-stream' }] };
+    expect(resultActions([trim], { recipeId: 'act-reduce-colors' }, withPalette).map(entry => entry.id)).toEqual(['act-trim']);
+    // An icon set (the sheet and its icons) or a walk (frames) has no one picture to change.
+    const sheet: Pick<RecipeCandidate, 'stagedFiles'> = { stagedFiles: [...picture.stagedFiles,
+      { role: 'derived', ref: '/runs/a/derived/1-slice/frame-0000.png', mime: 'image/png' }] };
+    expect(resultActions([trim, variations], { recipeId: 'item-icon-set' }, sheet).map(entry => entry.id)).toEqual(['image-variations']);
   });
 
   it('finds a result\'s sheet and reads only a well-formed layout', () => {

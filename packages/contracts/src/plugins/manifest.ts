@@ -144,6 +144,9 @@ export const RecipeSchema = z.object({
 }).superRefine((recipe, ctx) => {
   if (recipe.surface === 'code') {
     if (recipe.prompt || recipe.models || recipe.postprocess) ctx.addIssue({ code: 'custom', message: 'Code recipes use pixo.useCase.query and pixo.context.skills' });
+  } else if (isLocalRecipe(recipe)) {
+    if (!recipe.postprocess?.length || !recipe.output) ctx.addIssue({ code: 'custom', message: 'A local tool needs postprocess steps and an output' });
+    if (recipe.surface !== 'image' || recipe.generation) ctx.addIssue({ code: 'custom', message: 'A local tool is an image recipe with no generation settings' });
   } else if (!recipe.prompt || !recipe.models || !recipe.output) {
     ctx.addIssue({ code: 'custom', message: 'Media recipes require prompt, models, and output' });
   }
@@ -161,6 +164,15 @@ export const RecipeSchema = z.object({
   validateRecipeTemplateVariables(recipe, recipe, message => ctx.addIssue({ code: 'custom', message }));
 });
 export type Recipe = z.infer<typeof RecipeSchema>;
+
+/**
+ * A local tool: an action recipe with no prompt and no models. Its `source` picture goes
+ * straight into its post-processing on this computer, so it makes one result, costs nothing
+ * and never needs a quote (specs/current/asset-generator.md §7, "Local actions").
+ */
+export function isLocalRecipe(recipe: Pick<Recipe, 'acts' | 'prompt' | 'models'>): boolean {
+  return Boolean(recipe.acts) && !recipe.prompt && !recipe.models;
+}
 
 /**
  * Whether an action recipe's `acts.recipes` lets it act on a result of this recipe. Results carry

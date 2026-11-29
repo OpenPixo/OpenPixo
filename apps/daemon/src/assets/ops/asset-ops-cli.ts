@@ -15,11 +15,15 @@ const USAGE = `${PRODUCT_CLI_NAME} asset <op> <inputs...> [--project <id>] [--ou
                   [--order by-cell]: inputs are whole-grid pictures sliced in turn (every cell of picture 1, then picture 2...);
                   cell N of every picture becomes animation N. Also writes <stem>.sheet.json (cell size, columns, animations, fps).
   pixelate        --size <longest-side-px> | --pixel-size <grid-unit-px> [--palette gameboy|pico8|grayscale|<file.gpl|file.hex>] [--dither none|ordered]
+                  [--sample nearest|average] [--small]: --sample average blends each block (painted or generated art)
+                  and makes every pixel fully solid or clear; --small keeps the small picture instead of enlarging it back.
   palette         --colors <1-256> [--apply] [--palette gameboy|pico8|grayscale|<file>]
   seamless-check
-  remove-bg       --mode chroma --color <RRGGBB> [--tolerance <0-255>] (model deferred)
+  remove-bg       --mode chroma --color <RRGGBB|auto> [--tolerance <0-255>] (model deferred)
                   [--softness <0-255>] [--despill]: soft green/blue-screen key for video frames; the edge fades
                   over --softness and --despill takes the screen tint off it.
+                  [--from-edges]: clears only the background the picture's edge reaches, so the same colour inside
+                  the subject stays; --color auto keys the edge's most common colour.
   frames check    <frame files in order...>   Measures each frame (drawn box, feet line and centre, empty,
                   touching the edge) and reports the set in "summary": feet moving, sliding, size drift,
                   empty frames, plus one plain sentence per problem in summary.issues. Writes no images.
@@ -38,7 +42,7 @@ Outputs default to derived/<op>/<original-relative-path> (PNG/WAV unless specifi
 Dry runs plan outputs without writing. Existing outputs are skipped.`;
 
 const NUMERIC_FLAGS = new Set(['width', 'height', 'scale', 'padding', 'margin', 'spacing', 'max-size', 'size', 'pixel-size', 'frame-columns', 'colors', 'tolerance', 'lufs', 'crossfade-ms', 'sample-rate', 'columns', 'fps', 'count', 'softness', 'loop-seconds']);
-const STRING_FLAGS = ['filter', 'grid', 'cell', 'format', 'palette', 'dither', 'mode', 'color', 'model', 'silence-threshold', 'name', 'animations', 'canvas', 'order'];
+const STRING_FLAGS = ['filter', 'grid', 'cell', 'format', 'palette', 'dither', 'mode', 'color', 'model', 'silence-threshold', 'name', 'animations', 'canvas', 'order', 'sample'];
 
 export async function runAssetOpCli(args: string[]): Promise<void> {
   let json = args.includes('--json');
@@ -58,7 +62,7 @@ export async function runAssetOpCli(args: string[]): Promise<void> {
     const { values, positionals } = parseArgs({ args: normalized, allowPositionals: true, options: {
       ...Object.fromEntries([...NUMERIC_FLAGS, ...STRING_FLAGS].map(flag => [flag, { type: 'string' as const }])),
       project: { type: 'string' }, out: { type: 'string' }, json: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, apply: { type: 'boolean' }, 'no-loop': { type: 'boolean' }, 'match-height': { type: 'boolean' },
-      despill: { type: 'boolean' }, 'drop-repeated-end': { type: 'boolean' },
+      despill: { type: 'boolean' }, 'drop-repeated-end': { type: 'boolean' }, small: { type: 'boolean' }, 'from-edges': { type: 'boolean' },
       'daemon-url': { type: 'string' }, workspace: { type: 'string' }, 'workspace-member': { type: 'string' },
     } });
     json = values.json === true;
@@ -71,6 +75,8 @@ export async function runAssetOpCli(args: string[]): Promise<void> {
     if (values['match-height']) params.matchHeight = true;
     if (values.despill) params.despill = true;
     if (values['drop-repeated-end']) params.dropRepeatedEnd = true;
+    if (values.small) params.enlarge = false;
+    if (values['from-edges']) params.fromEdges = true;
     for (const flag of [...NUMERIC_FLAGS, ...STRING_FLAGS]) {
       const value = (values as Record<string, string | boolean | undefined>)[flag];
       if (value === undefined) continue;

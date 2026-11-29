@@ -1,0 +1,113 @@
+{
+  "$schema": "urn:openpixo:plugin:v1",
+  "specVersion": "1.0.0",
+  "name": "openpixo/act-pixel-art",
+  "title": "Turn into pixel art",
+  "title_i18n": {
+    "en": "Turn into pixel art",
+    "zh-CN": "转成像素画"
+  },
+  "version": "0.1.0",
+  "publishedAt": "2026-11-29T12:00:00+09:00",
+  "description": "Shrinks the picture to a pixel-art size with clean, fully solid or fully clear pixels, and limits it to 24 colours.",
+  "description_i18n": {
+    "en": "Shrinks the picture to a pixel-art size with clean, fully solid or fully clear pixels, and limits it to 24 colours.",
+    "zh-CN": "把图片缩成像素画大小，每个像素要么完全不透明要么完全透明，并限制在 24 色以内。"
+  },
+  "license": "Apache-2.0",
+  "author": {
+    "name": "OpenPixo"
+  },
+  "tags": [
+    "recipe",
+    "first-party",
+    "openpixo",
+    "image",
+    "tool"
+  ],
+  "pixo": {
+    "kind": "recipe",
+    "recipe": {
+      "surface": "image",
+      "category": "tool",
+      "engines": [
+        "any"
+      ],
+      "whenToUse": "Turn a painted or generated picture into a small pixel-art sprite, free and on this computer.",
+      "acts": {
+        "on": [
+          "image"
+        ]
+      },
+      "inputs": [
+        {
+          "name": "source",
+          "label": "Picture",
+          "label_i18n": {
+            "zh-CN": "图片"
+          },
+          "type": "image-ref",
+          "required": true
+        },
+        {
+          "name": "size",
+          "label": "Longest side",
+          "label_i18n": {
+            "zh-CN": "最长边"
+          },
+          "type": "select",
+          "options": [
+            "32",
+            "64",
+            "128"
+          ],
+          "default": "64",
+          "optionLabels_i18n": {
+            "en": {
+              "32": "32 px",
+              "64": "64 px",
+              "128": "128 px"
+            },
+            "zh-CN": {
+              "32": "32 像素",
+              "64": "64 像素",
+              "128": "128 像素"
+            }
+          }
+        },
+        {
+          "name": "name",
+          "label": "File name",
+          "label_i18n": {
+            "zh-CN": "文件名"
+          },
+          "type": "string",
+          "required": true,
+          "placeholder": "treasure_chest"
+        }
+      ],
+      "postprocess": [
+        {
+          "op": "pixelate",
+          "params": {
+            "size": "{{size}}",
+            "sample": "average",
+            "enlarge": false
+          },
+          "keep": false
+        },
+        {
+          "op": "palette",
+          "params": {
+            "apply": true,
+            "colors": 24
+          }
+        }
+      ],
+      "output": {
+        "dir": "{{engine.assetRoot}}/images",
+        "name": "{{name}}_pixel"
+      }
+    }
+  }
+}

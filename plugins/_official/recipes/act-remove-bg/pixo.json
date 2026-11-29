@@ -1,0 +1,107 @@
+{
+  "$schema": "urn:openpixo:plugin:v1",
+  "specVersion": "1.0.0",
+  "name": "openpixo/act-remove-bg",
+  "title": "Remove flat background",
+  "title_i18n": {
+    "en": "Remove flat background",
+    "zh-CN": "去掉纯色背景"
+  },
+  "version": "0.1.0",
+  "publishedAt": "2026-11-29T12:00:00+09:00",
+  "description": "Clears a flat background colour around the subject, starting from the picture's edge, so the same colour inside the subject stays.",
+  "description_i18n": {
+    "en": "Clears a flat background colour around the subject, starting from the picture's edge, so the same colour inside the subject stays.",
+    "zh-CN": "从图片边缘开始去掉主体周围的纯色背景，主体内部同样的颜色会保留。"
+  },
+  "license": "Apache-2.0",
+  "author": {
+    "name": "OpenPixo"
+  },
+  "tags": [
+    "recipe",
+    "first-party",
+    "openpixo",
+    "image",
+    "tool"
+  ],
+  "pixo": {
+    "kind": "recipe",
+    "recipe": {
+      "surface": "image",
+      "category": "tool",
+      "engines": [
+        "any"
+      ],
+      "whenToUse": "Make a picture on a flat background transparent, free and on this computer.",
+      "acts": {
+        "on": [
+          "image"
+        ]
+      },
+      "inputs": [
+        {
+          "name": "source",
+          "label": "Picture",
+          "label_i18n": {
+            "zh-CN": "图片"
+          },
+          "type": "image-ref",
+          "required": true
+        },
+        {
+          "name": "tolerance",
+          "label": "How close a colour counts as background",
+          "label_i18n": {
+            "zh-CN": "多接近的颜色算背景"
+          },
+          "type": "select",
+          "options": [
+            "16",
+            "32",
+            "64"
+          ],
+          "default": "32",
+          "optionLabels_i18n": {
+            "en": {
+              "16": "Exact",
+              "32": "Normal",
+              "64": "Loose"
+            },
+            "zh-CN": {
+              "16": "精确",
+              "32": "一般",
+              "64": "宽松"
+            }
+          }
+        },
+        {
+          "name": "name",
+          "label": "File name",
+          "label_i18n": {
+            "zh-CN": "文件名"
+          },
+          "type": "string",
+          "required": true,
+          "placeholder": "treasure_chest"
+        }
+      ],
+      "postprocess": [
+        {
+          "op": "remove-bg",
+          "params": {
+            "mode": "chroma",
+            "color": "auto",
+            "fromEdges": true,
+            "tolerance": "{{tolerance}}",
+            "softness": 24
+          }
+        }
+      ],
+      "output": {
+        "dir": "{{engine.assetRoot}}/images",
+        "name": "{{name}}_cutout"
+      }
+    }
+  }
+}
