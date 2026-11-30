@@ -2259,9 +2259,9 @@
         "credits": 380,
         "sku": "workshop.tiny-kingdoms"
       },
-      "description": "Complete 64x64 Oriental Wuxia strategy kit: 219 separate PNG files, with 6 heroes across 5 factions (90 stabilized 12-frame strips), 7 high-angle buildings x 5 factions, 5 animated monsters, 7 monster spawn lairs and warship, 12 2D avatars, 3-season 0-seam tilemaps, 16-frame water foam, projectiles, VFX and UI kit. PACK.md names every piece for your agent. Godot, Unity and Phaser ready.",
+      "description": "Complete 64x64 Oriental Wuxia strategy kit: 219 separate PNG files, with 6 heroes across 5 factions (90 stabilized 12-frame strips), 7 high-angle buildings x 5 factions, 5 animated monsters, 7 monster spawn lairs and warship, 12 2D avatars, 3-season 0-seam tilemaps, 16-frame water foam, projectiles, VFX and UI kit. PACK.md names every piece for your agent. Unity, Godot and Phaser ready.",
       "description_i18n": {
-        "en": "Complete 64x64 Oriental Wuxia strategy kit: 219 separate PNG files, with 6 heroes across 5 factions (90 stabilized 12-frame strips), 7 high-angle buildings x 5 factions, 5 animated monsters, 7 monster spawn lairs and warship, 12 2D avatars, 3-season 0-seam tilemaps, 16-frame water foam, projectiles, VFX and UI kit. PACK.md names every piece for your agent. Godot, Unity and Phaser ready.",
+        "en": "Complete 64x64 Oriental Wuxia strategy kit: 219 separate PNG files, with 6 heroes across 5 factions (90 stabilized 12-frame strips), 7 high-angle buildings x 5 factions, 5 animated monsters, 7 monster spawn lairs and warship, 12 2D avatars, 3-season 0-seam tilemaps, 16-frame water foam, projectiles, VFX and UI kit. PACK.md names every piece for your agent. Unity, Godot and Phaser ready.",
         "zh-CN": "完整 64x64 东方武侠三国像素大包：219 个单独的 PNG 素材，含 6 大兵种×5 阵营（90 条 12 帧防抖动画）、7 座 55° 高俯角主城建筑×5 阵营、5 种 12 帧怪物、7 座怪物刷怪巢穴与艨艟战船、12 枚 2D 徽章头像、三季 0 接缝地形、16 帧动态水沫、投射物、粒子特效与古风 UI 套件。PACK.md 写明每个素材，Godot、Unity 和 Phaser 直接可用。"
       },
       "tags": [

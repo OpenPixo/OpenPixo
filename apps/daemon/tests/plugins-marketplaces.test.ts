@@ -436,9 +436,11 @@ it('parses every Workshop pack and keeps existing skill, MCP and template tags',
   const manifest = MarketplaceManifestSchema.parse(JSON.parse(await readFile(
     new URL('../../../plugins/registry/official/openpixo-marketplace.json', import.meta.url), 'utf8',
   )));
-  // Mirrors the cloud's workshop_items prices; change both together. Every pack with files is free; the
-  // audio packs have no files yet and the cloud does not sell them.
-  const expectedCredits: Record<string, number> = { 'chiptune-sfx-pack': 15, 'retro-music-loops': 20, 'ui-sound-pack': 15 };
+  // Mirrors the cloud's workshop_items prices; change both together. Premium packs keep their credit price;
+  // other packs with files are free; the audio packs have no files yet and the cloud does not sell them.
+  const expectedCredits: Record<string, number> = {
+    'chiptune-sfx-pack': 15, 'retro-music-loops': 20, 'tiny-kingdoms': 380, 'ui-sound-pack': 15,
+  };
   const packs = manifest.plugins.filter(entry => entry.kind === 'asset-pack');
   const paid = manifest.plugins.filter(entry => entry.pricing?.type === 'paid');
   expect(paid.map(entry => entry.name).sort()).toEqual(Object.keys(expectedCredits).map(slug => 'openpixo/' + slug).sort());
@@ -467,5 +469,5 @@ it('parses every Workshop pack and keeps existing skill, MCP and template tags',
     manifestText: JSON.stringify(manifest) });
   expect(seeded.ok).toBe(true);
   if (!seeded.ok) throw new Error(seeded.message);
-  expect(seeded.row.manifest.plugins.filter(entry => entry.kind === 'asset-pack')).toHaveLength(54);
+  expect(seeded.row.manifest.plugins.filter(entry => entry.kind === 'asset-pack')).toHaveLength(55);
 });
