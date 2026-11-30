@@ -306,6 +306,26 @@ describe('normalizeDaemonProxyOriginHeader', () => {
     ).toBe('http://127.0.0.1:7456');
   });
 
+  it("normalizes the packaged app's own openpixo://app origin to the daemon origin", () => {
+    // A module import() or CORS-mode request from the packaged window sends this Origin even for its own /api.
+    expect(
+      normalizeDaemonProxyOriginHeader({
+        daemonOrigin: 'http://127.0.0.1:7456',
+        origin: 'openpixo://app',
+        requestHost: '127.0.0.1:3000',
+        webPort: 3000,
+      }),
+    ).toBe('http://127.0.0.1:7456');
+  });
+
+  it('does not normalize other custom-scheme origins', () => {
+    for (const origin of ['openpixo://other', 'other://app', 'openpixo://app.evil']) {
+      expect(
+        normalizeDaemonProxyOriginHeader({ daemonOrigin: 'http://127.0.0.1:7456', origin, requestHost: '127.0.0.1:3000', webPort: 3000 }),
+      ).toBe(origin);
+    }
+  });
+
   it('accepts localhost as an equivalent loopback web origin', () => {
     expect(
       normalizeDaemonProxyOriginHeader({
