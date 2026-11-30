@@ -18,6 +18,9 @@ and repository maintenance workflows have been removed.
 - `catalog-validate.yml` remains independent of the merge gate; its long-term
   OpenPixo role is undecided. The inherited critique conformance workflow was
   removed with the scoring UI.
+- `openpixo-release.yml` is a release workflow that has not been used so far;
+  releases are made from a maintainer's machine following the maintainers'
+  release runbook. Channel identity rules are in `tools/pack/AGENTS.md`.
 
 The PR template and generic bug/feature issue forms remain. There is no
 upstream CODEOWNERS or automatic approval of fork PR workflows.

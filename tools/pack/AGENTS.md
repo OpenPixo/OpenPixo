@@ -7,13 +7,10 @@ Read `tools/pack/CACHE.md` before changing any build-cache node key, adding a ca
 ## Owns
 
 - Local packaging orchestration for packaged OpenPixo artifacts.
-- mac build/install/start/stop/logs/uninstall/cleanup smoke commands.
 - Windows NSIS build/install/start/stop/logs/uninstall/cleanup/list/reset smoke commands.
 - Windows registry observation/cleanup must go through `reg.exe` and stay scoped to entries matching the namespace install/uninstaller paths.
 - Windows lifecycle logs must expose NSIS automation logs/markers/timings in addition to app runtime logs.
-- Linux AppImage build/install/start/stop/logs/uninstall/cleanup smoke commands.
-- Linux headless (no-Electron) install/start/stop via `--headless` flag on `install`, `start`, and `stop`.
-- Linux containerized builds via `electronuserland/builder` Docker image for distro-agnostic glibc compat.
+- The inherited mac and Linux lanes (mac smoke commands; Linux AppImage, `--headless` and containerized builds). They exist but are not OpenPixo release targets.
 - Consuming sidecar/process/path primitives from `@openpixo/sidecar-proto`, `@openpixo/sidecar`, and `@openpixo/platform`.
 
 ## Does not own
@@ -29,7 +26,7 @@ Read `tools/pack/CACHE.md` before changing any build-cache node key, adding a ca
 - Tests import source modules through the test-only `@/*` alias. Tests that intentionally inspect source text use the same alias with Vitest's `?raw` suffix; do not reintroduce directory-depth-dependent `../src/` imports or file URLs.
 - Do not hand-build stamp argv, IPC paths, or process matching; use `@openpixo/sidecar` launch/discovery/invoke/stop atomics.
 - Do not use port numbers in data/log/runtime/cache path decisions. Namespace decides paths; ports are only transient transports.
-- Public release artifacts must use channel-specific app identity: stable uses `OpenPixo`, beta uses `OpenPixo Beta`, prerelease uses `OpenPixo Prerelease`, and preview uses `OpenPixo Preview`. Local tools-pack installs may still use namespace-scoped install paths only as a developer multi-instance validation convention.
+- Public release artifacts must use channel-specific app identity: stable uses `OpenPixo`, beta uses `OpenPixo Beta`, and prerelease uses `OpenPixo Prerelease` (`RELEASE_CHANNELS` in `packages/release`). Local tools-pack installs may still use namespace-scoped install paths only as a developer multi-instance validation convention.
 - Do not let namespace-named `.app` installs change data/log/runtime/cache path conventions.
 - `--dir` controls tools-pack output/runtime/install validation roots only. It must not be treated as the cache root. The default workspace tools-pack cache is the hot path. `--cache-dir` is a special-case escape hatch for cache isolation or cold-cache validation, not a routine QA/build parameter.
 - Use `--portable` for public/release artifacts so packaged config does not bake local tools-pack runtime roots from the build machine.

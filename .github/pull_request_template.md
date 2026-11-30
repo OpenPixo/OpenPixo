@@ -34,7 +34,7 @@ Fixes #
 - [ ] **CLI / env var** — new `pixo` subcommand or flag, new `tools-dev` / `tools-pack` flag, or new `PIXO_*` env var
 - [ ] **API / contract** — new `/api/*` endpoint, new SSE event, or changed shape in `packages/contracts`
 - [ ] **Extension point** — new entry under `skills/`, `design-systems/`, `design-templates/`, or change to the skills protocol
-- [ ] **i18n keys** — added new translation keys (both `en` and `zh-CN`; see "i18n keys" in `AGENTS.md`)
+- [ ] **i18n keys** — added new translation keys (both `en` and `zh-CN`; see "i18n keys" in `apps/web/AGENTS.md`)
 - [ ] **New top-level dependency** — adding any new entry to the **root** `package.json` (`dependencies` or `devDependencies`); workspace-package `package.json` files are out of scope. Include a paragraph on what we get vs. what bytes we ship (see `CONTRIBUTING.md` → Code style)
 - [ ] **Default behavior change** — changes what existing users experience without opting in (default model, default setting, file/SQLite schema, auto-network on startup, auto-install)
 - [ ] **None** — internal refactor, docs, tests, or translation update only
@@ -51,7 +51,7 @@ Fixes #
 
 <!-- Skip if this PR isn't a bug fix.
 
-     Per AGENTS.md → "Bug follow-up workflow", bugs should be encoded as a
+     Per docs/testing/bug-follow-up.md, bugs should be encoded as a
      falsifiable test that goes red before the source change. Confirm:
        - Test path that reproduces the bug:
        - Did the test go red on `main` and green on this branch? (yes / no)

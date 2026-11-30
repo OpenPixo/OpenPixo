@@ -47,7 +47,7 @@ flags.
 `runtimes/claude-stream.ts` translates text, thinking, tool calls, results,
 usage and terminal state. Real CLI recordings in
 `apps/daemon/tests/fixtures/claude-cli-recordings/` are the protocol evidence.
-The root [agent runtime conventions](../AGENTS.md#agent-runtime-conventions)
+The daemon guide's [agent runtime conventions](../apps/daemon/AGENTS.md#agent-runtime-conventions)
 describe partial-message boundaries and sub-agent exclusions.
 
 Run-scoped MCP configuration supplies project and global extensions without
