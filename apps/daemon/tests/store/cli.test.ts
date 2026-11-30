@@ -56,6 +56,18 @@ it('keeps store list text output readable for free and paid items', async () => 
   expect(output).toHaveBeenCalledWith('openpixo/free@1.0.0\tskill\tfree\nopenpixo/paid@1.0.0\tasset-pack\t600 credits');
 });
 
+it.each([false, true])('says a free item with a list price is free for a limited time (json=%s)', async json => {
+  const result = { items: [
+    { name: 'openpixo/otome', version: '1.0.0', kind: 'asset-pack', pricing: { type: 'free', sku: 'workshop.otome', listCredits: 200 } },
+    { name: 'openpixo/free', version: '1.0.0', kind: 'asset-pack', pricing: { type: 'free', sku: 'workshop.free' } },
+  ] };
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json(result)));
+  const output = vi.spyOn(console, 'log').mockImplementation(() => {});
+  await runStoreCli(['list', ...(json ? ['--json'] : [])]);
+  if (json) expect(JSON.parse(output.mock.calls[0]?.[0] as string).items[0].pricing).toEqual({ type: 'free', sku: 'workshop.otome', listCredits: 200 });
+  else expect(output).toHaveBeenCalledWith('openpixo/otome@1.0.0\tasset-pack\tfree for a limited time (200 credits)\nopenpixo/free@1.0.0\tasset-pack\tfree');
+});
+
 it.each([false, true])('reports a failed store buy and exits non-zero (json=%s)', async json => {
   const error = { error: { code: 'STORE_PURCHASE_UNAVAILABLE', message: 'Buying Workshop items with credits opens soon.' } };
   const request = vi.fn(async (_url: string, _init?: RequestInit) => Response.json(error, { status: 503 }));

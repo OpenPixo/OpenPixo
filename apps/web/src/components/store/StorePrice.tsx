@@ -1,3 +1,4 @@
+import { VisuallyHidden } from '@openpixo/components';
 import type { StoreCatalogItem } from '@openpixo/contracts';
 import { useI18n } from '../../i18n';
 import { formatCredits } from '../account/account-format';
@@ -20,6 +21,21 @@ export function CreditAmount({ credits, className }: { credits: number; classNam
   </span>;
 }
 
+/**
+ * A free item's usual price struck through, then "Free for a limited time". The visible parts are
+ * hidden from screen readers, which hear one phrase instead: "200 credits, free for a limited time".
+ */
+export function LimitedFree({ listCredits, listClassName }: { listCredits: number; listClassName?: string }) {
+  const { t, locale } = useI18n();
+  return <>
+    <VisuallyHidden>{t('store.limitedFreeLabel', { count: formatCredits(listCredits, locale) })}</VisuallyHidden>
+    <s className={[styles.listPrice, listClassName ?? ''].filter(Boolean).join(' ')} aria-hidden="true" data-testid="store-list-price">
+      <CreditAmount credits={listCredits} />
+    </s>
+    <span aria-hidden="true">{t('store.limitedFree')}</span>
+  </>;
+}
+
 /** Price, Free, Owned, Installed or Built in for one item, as a compact pill. */
 export function StorePrice({ item, size = 'md' }: { item: Pick<StoreCatalogItem, 'pricing' | 'owned' | 'installedVersion' | 'builtIn'>; size?: 'md' | 'lg' }) {
   const { t } = useI18n();
@@ -29,7 +45,9 @@ export function StorePrice({ item, size = 'md' }: { item: Pick<StoreCatalogItem,
   </span>;
   if (item.installedVersion) return <span className={className} data-state="installed"><i aria-hidden="true" />{t('store.installed')}</span>;
   if (item.pricing.type === 'paid' && item.owned) return <span className={className} data-state="owned"><i aria-hidden="true" />{t('workshop.owned')}</span>;
-  if (item.pricing.type === 'free') return <span className={className} data-state="free">{t('store.free')}</span>;
+  if (item.pricing.type === 'free') return <span className={className} data-state="free">
+    {item.pricing.listCredits ? <LimitedFree listCredits={item.pricing.listCredits} /> : t('store.free')}
+  </span>;
   return <span className={className} data-state="paid">
     {item.pricing.credits === undefined ? t('store.paid') : <CreditAmount credits={item.pricing.credits} />}
   </span>;

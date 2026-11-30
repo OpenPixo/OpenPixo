@@ -51,7 +51,7 @@ export async function runStoreCli(args: string[]): Promise<void> {
     }
     if (json) console.log(JSON.stringify(result, null, 2));
     else if (command === 'list') console.log((result as StoreCatalogResponse).items.map(item =>
-      `${item.name}@${item.version}\t${item.kind}\t${item.owned ? 'owned' : item.pricing.type === 'paid' ? `${item.pricing.credits} credits` : 'free'}${builtInNote(item)}`).join('\n'));
+      `${item.name}@${item.version}\t${item.kind}\t${priceText(item)}${builtInNote(item)}`).join('\n'));
     else if (command === 'info') {
       const item = result as StoreItemDetail;
       console.log(`${item.title ?? item.name} (${item.name}@${item.version})\n${item.description ?? ''}\nLicense: ${item.license}\n${JSON.stringify(item.requires)}${builtInNote(item)}`);
@@ -70,6 +70,13 @@ export async function runStoreCli(args: string[]): Promise<void> {
     if (json) console.log(JSON.stringify({ error: { message } })); else console.error(message);
     process.exitCode = 1;
   }
+}
+
+/** A free item with a list price is free for a limited time; `--json` carries `pricing.listCredits` as the catalogue sends it. */
+function priceText(item: StoreCatalogResponse['items'][number]): string {
+  if (item.owned) return 'owned';
+  if (item.pricing.type === 'paid') return `${item.pricing.credits} credits`;
+  return item.pricing.listCredits ? `free for a limited time (${item.pricing.listCredits} credits)` : 'free';
 }
 
 /** Built-in skills need no install; say so, and whether the user switched one off (`pixo config`'s `disabledSkills`). */

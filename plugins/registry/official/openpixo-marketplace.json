@@ -2276,6 +2276,82 @@
       ]
     },
     {
+      "name": "openpixo/otome-city-night-ui",
+      "title": "City Night: Modern Otome UI Kit",
+      "title_i18n": {
+        "en": "City Night: Modern Otome UI Kit",
+        "zh-CN": "夜城心事 · 都市乙游 UI 全套"
+      },
+      "version": "1.0.0",
+      "kind": "asset-pack",
+      "source": "openpixo-cloud:otome-city-night-ui",
+      "engines": [
+        "any"
+      ],
+      "license": "LicenseRef-OpenPixo-Asset",
+      "assetLicense": {
+        "commercialUse": true,
+        "attributionRequired": false
+      },
+      "pricing": {
+        "type": "free",
+        "sku": "workshop.otome-city-night-ui",
+        "listCredits": 200
+      },
+      "description": "Build the whole interface of a modern-city otome game: 174 separate PNG pieces, with a smoked-glass dialogue window and name tags in 5 character colours; choices in 3 states and buttons in 4; menus, save slots, settings controls and 25 icons; an in-game phone (chats, calls, feed); card frames in 4 rarities with gacha effects; and home, sign-in and affection pieces. 9-slice margins are in pack.json and PACK.md names every piece for your agent. Godot and Phaser ready.",
+      "description_i18n": {
+        "en": "Build the whole interface of a modern-city otome game: 174 separate PNG pieces, with a smoked-glass dialogue window and name tags in 5 character colours; choices in 3 states and buttons in 4; menus, save slots, settings controls and 25 icons; an in-game phone (chats, calls, feed); card frames in 4 rarities with gacha effects; and home, sign-in and affection pieces. 9-slice margins are in pack.json and PACK.md names every piece for your agent. Godot and Phaser ready.",
+        "zh-CN": "一套做现代都市乙游的完整界面：174 个单独的 PNG 素材，包括烟灰玻璃对话框和 5 种角色色名牌；三态选项、四态按钮；菜单、存档格、设置控件和 25 个图标；游戏内手机（聊天、来电、动态）；R / SR / SSR / UR 四档卡框与抽卡光效；主界面、签到和好感度部件。pack.json 带九宫格切线，PACK.md 写明每个素材，agent 直接就能用。可直接用于 Godot 和 Phaser。"
+      },
+      "tags": [
+        "premium",
+        "ui",
+        "otome",
+        "romance",
+        "visual-novel",
+        "mobile",
+        "hud"
+      ]
+    },
+    {
+      "name": "openpixo/otome-court-fantasy-ui",
+      "title": "Moonlit Court: Court Fantasy Otome UI Kit",
+      "title_i18n": {
+        "en": "Moonlit Court: Court Fantasy Otome UI Kit",
+        "zh-CN": "月庭夜读 · 宫廷幻想乙游 UI 全套"
+      },
+      "version": "1.0.0",
+      "kind": "asset-pack",
+      "source": "openpixo-cloud:otome-court-fantasy-ui",
+      "engines": [
+        "any"
+      ],
+      "license": "LicenseRef-OpenPixo-Asset",
+      "assetLicense": {
+        "commercialUse": true,
+        "attributionRequired": false
+      },
+      "pricing": {
+        "type": "free",
+        "sku": "workshop.otome-court-fantasy-ui",
+        "listCredits": 200
+      },
+      "description": "Build the whole interface of a court-fantasy otome visual novel: 166 separate PNG pieces, with a navy dialogue window with a gold crest and name plates in 5 character colours; choices in 3 states and buttons in 4; menus, save slots, settings controls and 25 icons; a route flowchart, CG and music gallery, letters with wax seals, a codex, route select cards, 12 gift items and brand-neutral keyboard and gamepad prompts. 9-slice margins are in pack.json and PACK.md names every piece for your agent. Godot and Phaser ready.",
+      "description_i18n": {
+        "en": "Build the whole interface of a court-fantasy otome visual novel: 166 separate PNG pieces, with a navy dialogue window with a gold crest and name plates in 5 character colours; choices in 3 states and buttons in 4; menus, save slots, settings controls and 25 icons; a route flowchart, CG and music gallery, letters with wax seals, a codex, route select cards, 12 gift items and brand-neutral keyboard and gamepad prompts. 9-slice margins are in pack.json and PACK.md names every piece for your agent. Godot and Phaser ready.",
+        "zh-CN": "一套做宫廷幻想乙女视觉小说的完整界面：166 个单独的 PNG 素材，包括带金色纹章的深蓝对话框和 5 种角色色名牌；三态选项、四态按钮；菜单、存档格、设置控件和 25 个图标；剧情流程图、CG 与音乐画廊、书信与火漆、名词图鉴、线路选择卡、12 个赠礼道具，以及通用的键盘和手柄提示。pack.json 带九宫格切线，PACK.md 写明每个素材，agent 直接就能用。可直接用于 Godot 和 Phaser。"
+      },
+      "tags": [
+        "premium",
+        "ui",
+        "otome",
+        "romance",
+        "visual-novel",
+        "fantasy",
+        "hud"
+      ]
+    },
+    {
       "name": "openpixo/pixel-dungeon-kit",
       "title": "Pixel Dungeon Kit",
       "title_i18n": {

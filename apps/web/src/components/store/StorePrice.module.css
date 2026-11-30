@@ -18,9 +18,17 @@
 .pill[data-state='paid'] { color: var(--amber-ink); background: var(--amber-bg); box-shadow: inset 0 0 0 1px var(--amber-border); }
 .pill[data-state='free'] { color: var(--green); background: var(--green-bg); box-shadow: inset 0 0 0 1px var(--green-border); }
 .pill[data-state='owned'], .pill[data-state='installed'] { color: var(--green); background: transparent; box-shadow: none; padding-inline: 0; font-weight: 500; }
+/* A limited-time free item's usual price, struck through before the free label. */
+/* The amount is inline-flex, which a plain line-through does not cross, so one line is drawn over coin and number. */
+.listPrice { position: relative; display: inline-flex; color: var(--muted); font-weight: 500; text-decoration: none; }
+.listPrice::after { content: ''; position: absolute; inset-inline: -1px; top: 50%; border-top: 1.5px solid currentColor; }
+.listPrice .coin { opacity: .6; }
 .pill i { width: 6px; height: 6px; border-radius: 50%; background: var(--mint); box-shadow: 0 0 0 3px rgb(27 195 141 / 18%); }
 .lg { height: auto; padding: 0; background: transparent; box-shadow: none; font: 600 30px/1.1 var(--sans); letter-spacing: -.03em; }
 .lg[data-state='paid'], .lg[data-state='free'] { background: transparent; box-shadow: none; }
 .lg[data-state='paid'] { color: var(--ink); }
 .lg[data-state='owned'], .lg[data-state='installed'] { font-size: 18px; }
 .lg .coin { width: .8em; height: .8em; }
+.lg .listPrice { font-size: .6em; letter-spacing: 0; }
+/* The item page's price column is narrow: let a limited-time label wrap under its struck price. */
+.lg[data-state='free'] { flex-wrap: wrap; row-gap: 4px; white-space: normal; }

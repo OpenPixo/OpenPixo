@@ -329,6 +329,8 @@ export const zhCN: Dict = {
   'store.allEngines': '所有引擎',
   'store.pricing': '价格',
   'store.free': '免费',
+  'store.limitedFree': '限时免费',
+  'store.limitedFreeLabel': '{count} 积分，限时免费',
   'store.paid': '付费',
   'store.credits': '{count} 积分',
   'store.empty': '没有符合筛选条件的条目。',

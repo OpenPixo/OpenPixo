@@ -13,6 +13,7 @@ export interface StoreCatalogItem extends Pick<MarketplacePluginEntry,
   'name' | 'version' | 'title' | 'title_i18n' | 'description' | 'description_i18n' | 'assetLicense'> {
   kind: StoreItemKind;
   engines: string[];
+  /** `listCredits` on a free item is its usual price, shown struck through beside "free for a limited time". */
   pricing: NonNullable<MarketplacePluginEntry['pricing']>;
   license: string;
   installedVersion?: string;

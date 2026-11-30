@@ -60,6 +60,8 @@ export const MarketplacePluginEntrySchema = z.object({
     type: z.enum(['free', 'paid']),
     credits: z.number().int().nonnegative().optional(),
     sku: z.string().min(1).optional(),
+    /** A free item's usual price, shown struck through beside "free for a limited time". Never charged. */
+    listCredits: z.number().int().positive().optional(),
   }).passthrough().optional(),
   assetLicense: z.object({
     commercialUse: z.boolean(),

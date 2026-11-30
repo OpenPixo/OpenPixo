@@ -337,6 +337,8 @@ export interface Dict {
   'store.allEngines': string;
   'store.pricing': string;
   'store.free': string;
+  'store.limitedFree': string;
+  'store.limitedFreeLabel': string;
   'store.paid': string;
   'store.credits': string;
   'store.empty': string;

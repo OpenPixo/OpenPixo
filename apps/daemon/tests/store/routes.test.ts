@@ -279,7 +279,7 @@ const purchase = (body: unknown) => httpFetch(base + '/api/store/purchase', {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
 });
 
-async function bundledArtworkFixtures({ cover = true, previews = [1, 2], free = false }: { cover?: boolean; previews?: number[]; free?: boolean } = {}) {
+async function bundledArtworkFixtures({ cover = true, previews = [1, 2], free = false, listCredits }: { cover?: boolean; previews?: number[]; free?: boolean; listCredits?: number } = {}) {
   const official = path.join(deps.paths.PLUGIN_REGISTRY_DIR, 'official');
   await mkdir(path.join(official, 'covers'), { recursive: true });
   await mkdir(path.join(official, 'previews', 'local-art'), { recursive: true });
@@ -290,7 +290,7 @@ async function bundledArtworkFixtures({ cover = true, previews = [1, 2], free = 
       { name: 'openpixo/local-art', title: 'Local art', kind: 'asset-pack', version: '1.0.0',
         source: 'openpixo-cloud:local-art', engines: ['any'], license: 'LicenseRef-OpenPixo-Asset',
         assetLicense: { commercialUse: true, attributionRequired: false },
-        pricing: free ? { type: 'free', sku: 'workshop.local-art' } : { type: 'paid', credits: 600, sku: 'workshop.local-art' }, tags: ['pixel', 'dungeon'],
+        pricing: free ? { type: 'free', sku: 'workshop.local-art', ...(listCredits ? { listCredits } : {}) } : { type: 'paid', credits: 600, sku: 'workshop.local-art' }, tags: ['pixel', 'dungeon'],
         icon: 'https://example.com/ignored-for-bundled.webp', previews: ['https://example.com/ignored.webp'] },
     ] }) });
   if (!seeded.ok) throw new Error(seeded.message);
@@ -540,6 +540,16 @@ it('downloads a free asset pack from the cloud into the game without a purchase'
   expect(await response.json()).toMatchObject({ folder: 'assets/packs/local-art', files: 2 });
   expect(account.storeDownload).toHaveBeenCalledExactlyOnceWith('openpixo/local-art', '1.0.0');
   expect(account.storePurchase).not.toHaveBeenCalled();
+});
+
+it('passes a free pack list price through the catalogue and item detail', async () => {
+  await bundledArtworkFixtures({ free: true, listCredits: 200 });
+  const pricing = { type: 'free', sku: 'workshop.local-art', listCredits: 200 };
+  const catalog = await httpFetch(`${base}/api/store/catalog?pricing=free`).then(res => res.json()) as StoreCatalogResponse;
+  expect(catalog.items.find(item => item.name === 'openpixo/local-art')?.pricing).toEqual(pricing);
+  const detail = await httpFetch(`${base}/api/store/items/${encodeURIComponent('openpixo/local-art')}`).then(res => res.json()) as StoreItemDetail;
+  expect(detail.pricing).toEqual(pricing);
+  expect(detail).not.toHaveProperty('owned');
 });
 
 it('leaves the installed copy as it was when a downloaded file does not match the pack', async () => {

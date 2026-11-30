@@ -441,9 +441,13 @@ it('parses every Workshop pack and keeps existing skill, MCP and template tags',
   const expectedCredits: Record<string, number> = {
     'chiptune-sfx-pack': 15, 'retro-music-loops': 20, 'tiny-kingdoms': 380, 'ui-sound-pack': 15,
   };
+  // Free for a limited time: the store shows this list price struck through. Nothing charges it.
+  const limitedFreeListCredits: Record<string, number> = { 'otome-city-night-ui': 200, 'otome-court-fantasy-ui': 200 };
   const packs = manifest.plugins.filter(entry => entry.kind === 'asset-pack');
   const paid = manifest.plugins.filter(entry => entry.pricing?.type === 'paid');
   expect(paid.map(entry => entry.name).sort()).toEqual(Object.keys(expectedCredits).map(slug => 'openpixo/' + slug).sort());
+  expect(manifest.plugins.filter(entry => entry.pricing && 'listCredits' in entry.pricing).map(entry => entry.name).sort())
+    .toEqual(Object.keys(limitedFreeListCredits).map(slug => 'openpixo/' + slug).sort());
   for (const entry of packs) {
     const slug = entry.name.split('/').at(-1)!;
     expect(entry).toMatchObject({
@@ -451,7 +455,10 @@ it('parses every Workshop pack and keeps existing skill, MCP and template tags',
       source: 'openpixo-cloud:' + slug, assetLicense: { commercialUse: true, attributionRequired: false },
     });
     expect(entry.pricing).toEqual(slug in expectedCredits
-      ? { type: 'paid', credits: expectedCredits[slug], sku: 'workshop.' + slug } : { type: 'free', sku: 'workshop.' + slug });
+      ? { type: 'paid', credits: expectedCredits[slug], sku: 'workshop.' + slug }
+      : slug in limitedFreeListCredits
+        ? { type: 'free', sku: 'workshop.' + slug, listCredits: limitedFreeListCredits[slug] }
+        : { type: 'free', sku: 'workshop.' + slug });
     expect(entry.title_i18n?.['zh-CN']).toBeTruthy();
     expect(entry.description_i18n?.['zh-CN']).toBeTruthy();
     expect(entry.description).toContain('Godot and Phaser ready');
@@ -469,5 +476,5 @@ it('parses every Workshop pack and keeps existing skill, MCP and template tags',
     manifestText: JSON.stringify(manifest) });
   expect(seeded.ok).toBe(true);
   if (!seeded.ok) throw new Error(seeded.message);
-  expect(seeded.row.manifest.plugins.filter(entry => entry.kind === 'asset-pack')).toHaveLength(55);
+  expect(seeded.row.manifest.plugins.filter(entry => entry.kind === 'asset-pack')).toHaveLength(57);
 });

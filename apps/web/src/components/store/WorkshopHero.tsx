@@ -6,7 +6,7 @@ import { useI18n } from '../../i18n';
 import { navigate } from '../../router';
 import { FeaturedSkillsPack } from './FeaturedSkillsPack';
 import { StoreCover } from './StoreCover';
-import { CreditAmount } from './StorePrice';
+import { CreditAmount, LimitedFree } from './StorePrice';
 import { itemDescription, itemTitle, needsPurchase, type HeroSlide } from './workshop-catalog';
 import styles from './WorkshopHero.module.css';
 
@@ -128,7 +128,9 @@ function ItemSlideCopy({ item, eyebrow, installing, disabled, onInstall, onBuy, 
       {item.installedVersion ? <span className={styles.badge} data-state="owned">{t('store.installed')}</span>
         : item.pricing.type === 'paid' && item.owned ? <span className={styles.badge} data-state="owned">{t('workshop.owned')}</span>
           : item.pricing.type === 'paid' ? <span className={styles.badge} data-state="paid">{item.pricing.credits === undefined ? t('store.paid') : <CreditAmount credits={item.pricing.credits} />}</span>
-            : <span className={styles.badge} data-state="free">{t('store.free')}</span>}
+            : <span className={styles.badge} data-state="free">
+              {item.pricing.listCredits ? <LimitedFree listCredits={item.pricing.listCredits} listClassName={styles.listPrice} /> : t('store.free')}
+            </span>}
       {item.installedVersion ? null : paid
         ? <Button variant="primary" size="lg" aria-label={t('workshop.buyItem', { name: title })} onClick={() => onBuy(item)}>{t('workshop.buy')}</Button>
         : <Button variant="primary" size="lg" disabled={disabled} aria-label={t('workshop.installItem', { name: title })} onClick={() => {

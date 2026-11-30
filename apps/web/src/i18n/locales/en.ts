@@ -329,6 +329,8 @@ export const en: Dict = {
   'store.allEngines': 'All engines',
   'store.pricing': 'Price',
   'store.free': 'Free',
+  'store.limitedFree': 'Free for a limited time',
+  'store.limitedFreeLabel': '{count} credits, free for a limited time',
   'store.paid': 'Paid',
   'store.credits': '{count} credits',
   'store.empty': 'No items match these filters.',
