@@ -55,7 +55,7 @@ export function StoreCard({ item, installing = false, disabled = false, onInstal
           {engines.length ? <div className={styles.engines}>{engines.map(engine => <Tag key={engine}>{engineName(engine)}</Tag>)}</div> : null}
           {item.installedVersion || item.builtIn ? null : paid ? <Button variant="primary" size="sm" className={styles.action} disabled={disabled || !onBuy}
             aria-label={t('workshop.buyItem', { name: title })} onClick={() => onBuy?.(item)}>{t('workshop.buy')}</Button>
-            : item.kind === 'asset-pack' && item.pricing.type === 'paid'
+            : item.kind === 'asset-pack'
               ? <Button variant="secondary" size="sm" className={styles.action}
                 onClick={() => navigate({ kind: 'home', view: 'store', storeItemName: item.name })}>{t('workshop.pack.addToGame')}</Button>
               : <Button variant="secondary" size="sm" className={styles.action} disabled={disabled || installing || !onInstall}

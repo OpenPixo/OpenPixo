@@ -9,7 +9,7 @@ import { installWorkshopPack, PackInstallError } from '../store/pack-install.js'
 import { sendApiError } from '../http/api-errors.js';
 import { sendValidatedFile } from '../http/send-file.js';
 import { registryRootsForDataDir } from '../plugins/registry.js';
-import { findInstalledStorePlugin, resolveStoreCover, resolveStorePreview, storeCatalog, storeEntries, storeItemDetail } from '../store/catalog.js';
+import { findInstalledStorePlugin, isCloudPack, resolveStoreCover, resolveStorePreview, storeCatalog, storeEntries, storeItemDetail } from '../store/catalog.js';
 import { resolveMarketplaceEntryVersion } from '../registry/versioning.js';
 import { installStoreItem } from '../store/install.js';
 import { withBuiltInSkills, type BuiltInSkill } from '../store/built-in-skills.js';
@@ -29,14 +29,15 @@ export function registerStoreRoutes(app: Express, ctx: RegisterStoreRoutesDeps):
   const { db, http, paths } = ctx;
 
   /**
-   * A bought asset pack is downloaded into one project's `assets/packs/<pack>/`, with `pack.json` and
-   * `PACK.md` saying what every image is for. The cloud decides ownership; installing never charges.
+   * An asset pack is downloaded from the cloud into one project's `assets/packs/<pack>/`, with `pack.json`
+   * and `PACK.md` saying what every image is for. The cloud decides who may download it (any signed-in
+   * account for a free pack, the owner for a paid one); installing never charges.
    */
-  async function installPaidPack(res: Response, entry: MarketplacePluginEntry, projectId: string | undefined, version: string | undefined) {
-    if (entry.kind !== 'asset-pack') return sendApiError(res, 422, 'VALIDATION_FAILED', 'Only asset packs can be bought and installed.');
+  async function installCloudPack(res: Response, entry: MarketplacePluginEntry, projectId: string | undefined, version: string | undefined) {
+    if (!isCloudPack(entry)) return sendApiError(res, 422, 'VALIDATION_FAILED', 'Only asset packs are downloaded into a game.');
     if (!projectId) return sendApiError(res, 400, 'BAD_REQUEST', 'Choose a game to add this pack to (projectId).');
     if (version && version !== entry.version) return sendApiError(res, 404, 'NOT_FOUND', 'Store item version not found');
-    if (!ctx.account) return sendApiError(res, 503, 'STORE_PURCHASE_UNAVAILABLE', 'Sign in to download packs you own.');
+    if (!ctx.account) return sendApiError(res, 503, 'STORE_PURCHASE_UNAVAILABLE', 'Sign in to add asset packs to your games.');
     const project = getProject(db, projectId)!;
     let grant;
     try { grant = await ctx.account.storeDownload(entry.name, entry.version); } catch (error) {
@@ -138,7 +139,8 @@ export function registerStoreRoutes(app: Express, ctx: RegisterStoreRoutesDeps):
         if (!getProject(db, body.projectId)) return sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'project not found');
         if (!await ctx.authorizeProjectRequest(req, res, body.projectId, { mode: 'write', capability: 'writeFiles' })) return;
       }
-      if (entry.pricing?.type === 'paid') return await installPaidPack(res, entry, body.projectId, body.version);
+      // A paid item is only ever a cloud pack; anything else paid is refused there, never installed from its source.
+      if (isCloudPack(entry) || entry.pricing?.type === 'paid') return await installCloudPack(res, entry, body.projectId, body.version);
       const resolved = resolveMarketplaceEntryVersion(entry, body.version);
       if (!resolved || (resolved.version !== entry.version && !entry.versions?.some(version => version.version === resolved.version && !version.yanked))) {
         return sendApiError(res, 404, 'NOT_FOUND', 'Store item version not found');

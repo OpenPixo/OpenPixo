@@ -283,6 +283,7 @@ export const en: Dict = {
   'workshop.pack.game': 'Game',
   'workshop.pack.added': 'Added to {name} in {folder}. PACK.md there tells your agent what each image is for.',
   'workshop.pack.needGame': 'Create a game first, then add this pack to it.',
+  'workshop.pack.signInHint': 'Sign in to add it to your game.',
   'workshop.pack.failed': 'The pack could not be added. Try again.',
   'workshop.pack.notOwned': 'The account you are signed in with has not bought this pack. Sign in with the account that bought it.',
   'workshop.pack.reason': 'Reason: {reason}',

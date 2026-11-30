@@ -292,6 +292,7 @@ export interface Dict {
   'workshop.pack.game': string;
   'workshop.pack.added': string;
   'workshop.pack.needGame': string;
+  'workshop.pack.signInHint': string;
   'workshop.pack.failed': string;
   'workshop.pack.notOwned': string;
   'workshop.pack.reason': string;
