@@ -275,6 +275,9 @@ function resolveHttpProxyTarget(
   return new URL(`${parsedRequestUrl.pathname}${parsedRequestUrl.search}`, origin);
 }
 
+/** The origin of the packaged desktop window (`apps/packaged/src/protocol.ts`, `openpixo://app/`). */
+const PACKAGED_APP_ORIGIN = "openpixo://app";
+
 export function normalizeDaemonProxyOriginHeader(options: {
   daemonOrigin: string;
   origin: string | undefined;
@@ -290,6 +293,9 @@ export function normalizeDaemonProxyOriginHeader(options: {
   );
 
   if (allowedWebOrigins.has(options.origin)) return options.daemonOrigin;
+  // The packaged window's own origin. A module import() or other CORS-mode request sends it even for this app's
+  // own /api; no web page can send it, because browsers set Origin themselves.
+  if (options.origin === PACKAGED_APP_ORIGIN) return options.daemonOrigin;
 
   const parsedOrigin = parseHttpOrigin(options.origin);
   if (
