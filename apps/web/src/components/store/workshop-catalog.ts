@@ -49,7 +49,7 @@ export function humanizeTag(tag: string): string {
 }
 
 /** Packs the spotlight leads with when present; anything else paid follows in catalogue order. */
-const FLAGSHIP_PACKS = ['openpixo/pixel-dungeon-kit', 'openpixo/topdown-hero-creator', 'openpixo/forest-platformer-kit'];
+const FLAGSHIP_PACKS = ['openpixo/tiny-kingdoms', 'openpixo/otome-city-night-ui', 'openpixo/otome-court-fantasy-ui'];
 
 export type HeroSlide =
   | { kind: 'pack'; item: WorkshopItem }

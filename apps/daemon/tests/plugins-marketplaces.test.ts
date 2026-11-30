@@ -367,10 +367,14 @@ describe('marketplaces', () => {
     const text = await helpers.marketplaceSeedManifestText('official', [{ name: 'openpixo/unwanted' }]);
     const seed = MarketplaceManifestSchema.parse(JSON.parse(text!));
     expect(seed.plugins.every(entry => entry.name.startsWith('openpixo/'))).toBe(true);
-    expect(seed.plugins.find(entry => entry.name === 'openpixo/pixel-dungeon-kit')).toMatchObject({
-      source: 'openpixo-cloud:pixel-dungeon-kit', pricing: { type: 'free', sku: 'workshop.pixel-dungeon-kit' },
-      assetLicense: { commercialUse: true, attributionRequired: false }, tags: ['pixel', 'tileset', 'dungeon', 'roguelike'],
+    expect(seed.plugins.find(entry => entry.name === 'openpixo/fantasy-item-icons')).toMatchObject({
+      source: 'openpixo-cloud:fantasy-item-icons', pricing: { type: 'free', sku: 'workshop.fantasy-item-icons' },
+      assetLicense: { commercialUse: true, attributionRequired: false }, tags: ['icons', 'rpg', 'inventory'],
     });
+    // Taken off sale on 2026-12-01 (cloud migration 202612120001); change both together.
+    for (const slug of ['pixel-dungeon-kit', 'fantasy-hero-party', 'parallax-sky-backgrounds', 'cozy-ui-kit']) {
+      expect(seed.plugins.find(entry => entry.name === 'openpixo/' + slug), slug).toBeUndefined();
+    }
     expect(seed.plugins.find(entry => entry.name === 'openpixo/godot-gdscript')?.source)
       .toBe(path.join(projectRoot, 'skills/godot-gdscript'));
     expect(helpers.bundledPluginRegistrySource(path.join(projectRoot, 'plugins/_official/recipes/sprite-walk-8dir')))
@@ -476,5 +480,5 @@ it('parses every Workshop pack and keeps existing skill, MCP and template tags',
     manifestText: JSON.stringify(manifest) });
   expect(seeded.ok).toBe(true);
   if (!seeded.ok) throw new Error(seeded.message);
-  expect(seeded.row.manifest.plugins.filter(entry => entry.kind === 'asset-pack')).toHaveLength(57);
+  expect(seeded.row.manifest.plugins.filter(entry => entry.kind === 'asset-pack')).toHaveLength(28);
 });

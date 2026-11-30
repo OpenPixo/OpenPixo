@@ -22,11 +22,11 @@ describe('Workshop catalogue helpers', () => {
   it('builds the spotlight as flagship pack, toolkit, template, then a second pack', () => {
     const slides = heroSlides([
       entry('openpixo/retro-bestiary', 'asset-pack', { pricing: { type: 'paid', credits: 900 } }),
-      entry('openpixo/pixel-dungeon-kit', 'asset-pack', { pricing: { type: 'paid', credits: 600 } }),
+      entry('openpixo/tiny-kingdoms', 'asset-pack', { pricing: { type: 'paid', credits: 380 } }),
       entry('skill-a', 'skill'), entry('godot', 'project-template'), entry('mcp', 'mcp'),
     ]);
     expect(slides.map(slide => slide.kind === 'toolkit' ? 'toolkit' : slide.item.name))
-      .toEqual(['openpixo/pixel-dungeon-kit', 'toolkit', 'godot', 'openpixo/retro-bestiary']);
+      .toEqual(['openpixo/tiny-kingdoms', 'toolkit', 'godot', 'openpixo/retro-bestiary']);
     expect(heroSlides([entry('mcp', 'mcp')])).toEqual([]);
   });
 
