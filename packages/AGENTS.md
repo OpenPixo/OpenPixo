@@ -27,11 +27,13 @@ Follow the root `AGENTS.md` first. This file only records module-level boundarie
 
 ## Boundary checklist
 
-- Package tests live in each package's `tests/` directory, sibling to `src/`; keep `src/` source-only and do not add new `*.test.ts` or `*.test.tsx` files under `src/`.
+- Package tests follow the root test-location rule (`tests/` sibling to `src/`; root `AGENTS.md` "Boundary constraints").
 - Keep cross-runtime DTO and plugin wire-shape validation schemas in `contracts` when callers need the same runtime parser, while keeping app-specific parsing, I/O, and enforcement in the owning app or package.
 - Do not let app packages depend directly on sidecar control-plane details.
 - Do not hard-code OpenPixo app/source/mode constants in `sidecar` or `platform`.
 - Keep stamp fields limited to five: `channel`, `namespace`, `source`, `mode`, and `app`. IPC is private implementation detail and is never a stamp field.
+- Sidecar identity is argv-only. Do not create identity/state files derived from a stamp.
+- Default runtime files live under `<project-root>/.tmp/<source>/<namespace>/...`. Private IPC endpoints are derived by `@openpixo/sidecar` from the five-field stamp and the current OS principal; POSIX endpoints use a principal-scoped, hashed directory under the OS temporary directory. Callers must treat the concrete path as opaque.
 
 ## Common package commands
 

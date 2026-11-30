@@ -13,7 +13,7 @@ pnpm install --config.confirmModulesPurge=false
 pnpm tools-dev --help
 ```
 
-开发生命周期只使用 tools-dev。测试使用独立 namespace；namespace 本身并不隔离 daemon 数据。[数据目录约定](../../AGENTS.md#daemon-data-directory-contract)是存储规则的唯一来源。不要停止或复用已安装的体验实例。
+开发生命周期只使用 tools-dev。测试使用独立 namespace；namespace 本身并不隔离 daemon 数据。[数据目录约定](../daemon-data-directory.md)是存储规则的唯一来源。不要停止或复用已安装的体验实例。
 
 ## 实现与验证
 

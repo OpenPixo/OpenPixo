@@ -281,8 +281,8 @@ sent the stable prompt again, and these are the rules the user notices when they
 
 A project with no `gamePlan` (an imported game, a project from before the rule, a
 caller that opted out with `skipDiscoveryBrief`) gets no block and proceeds on
-reasonable assumptions. See the root `AGENTS.md`, "Planning a new game", for the state,
-approval and enforcement rules.
+reasonable assumptions. See [game-planning.md](game-planning.md#plan-state-and-the-gate) for the
+state, approval and enforcement rules.
 
 ## Art budget
 

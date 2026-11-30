@@ -110,11 +110,12 @@ within the file as well as across files.
   re-render the home surface and a remount silently resets transient UI
   state: the projects list can remount the templates reveal container. Arm a
   best-effort response waiter before the navigation or reload that triggers the
-  fetch (entry-chrome-flows's `gotoEntryHome` waits on `/api/projects`, but
-  swallows its own timeout, so it only narrows the race — and the many other
-  same-named helpers do not arm it at all). The load-bearing half is requiring
-  the observed state to survive a settle window rather than trusting the first
-  observation, as `revealHomeTemplates` does by retrying on reveal regression.
+  fetch; the shared `gotoEntryHome` (`lib/playwright/local-project.ts`) only
+  waits for the loading state to clear, and the many same-named local helpers
+  in `ui/` do not arm a waiter either. A waiter only narrows the race. The
+  load-bearing half is requiring the observed state to survive a settle window
+  rather than trusting the first observation: re-check it after the settle
+  window and retry when it regressed.
 - **An enabled control is not a ready control.** A precondition that arrives
   over a stream is a distinct gate from a remount reset. Agents load through an
   incremental `/api/agents` SSE stream, and a BYOK-OpenCode run checks that
@@ -203,3 +204,5 @@ Use a specific file path when validating a single case. Do not add root e2e alia
 Case-level priority tags use test-name prefixes: `[P0]`, `[P1]`, `[P2]`.
 
 Playwright UI runs use one tools-dev daemon/web/data root per Playwright worker. The single-worker fallback is `--workers=1` (or `PIXO_PLAYWRIGHT_WORKERS=1`); do not reintroduce a shared daemon/web runtime mode.
+
+Suites that need a tools-dev daemon/web runtime go through the shared harness in `lib/tools-dev/` and the suite adapters (`lib/playwright/suite.ts`, `lib/vitest/suite.ts`); do not hand-spawn `tools-dev` from test cases or duplicate lifecycle helpers under framework-specific folders. Playwright suite code must not own workspace prebuild policy: CI and callers keep the existing prebuild steps, and `tools-dev` daemon freshness checks are only a fallback guard.

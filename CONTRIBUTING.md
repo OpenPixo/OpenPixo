@@ -13,7 +13,7 @@ pnpm install --config.confirmModulesPurge=false
 pnpm tools-dev --help
 ```
 
-Use `pnpm tools-dev` for local lifecycle and an isolated namespace for tests. Namespace selection alone does not isolate daemon data. Follow [the data directory contract](AGENTS.md#daemon-data-directory-contract), which is the sole authority for daemon storage. Never stop or reuse an installed hands-on instance for validation.
+Use `pnpm tools-dev` for local lifecycle and an isolated namespace for tests. Namespace selection alone does not isolate daemon data. Follow [the data directory contract](docs/daemon-data-directory.md), which is the sole authority for daemon storage. Never stop or reuse an installed hands-on instance for validation.
 
 ## Changes and validation
 
@@ -26,6 +26,14 @@ Use `pnpm tools-dev` for local lifecycle and an isolated namespace for tests. Na
 
 ## Review
 
-Use Conventional Commit titles and the complete [PR template](.github/pull_request_template.md). Explain the user problem, observable result, affected UI/CLI/API/content surfaces and verification. Attach screenshots of changed UI entry points. Follow [the review guide](docs/code-review-guidelines.md). Do not add co-author metadata to commits.
+Use Conventional Commit titles (`fix(web): …`, `feat(daemon): …`; the upstream Plane identifier gate does not apply to OpenPixo) and fill every section of the [PR template](.github/pull_request_template.md), not just the title:
+
+- **Why** answers both your use case and the pain being addressed (user problem, technical debt, prod issue, or unblocker), not a one-line restatement of the title.
+- **What users will see** describes the change from a user's perspective (what they click, what new thing appears, what default behavior changed), not from a code perspective.
+- **Surface area** reflects the surfaces actually touched, including extension points (`skills/`, `plugins/`, `prompt-templates/`, `design-templates/`), CLI flags, env vars, i18n keys, and new root `package.json` dependencies.
+- **Screenshots:** if any UI surface is touched, show the entry point where users discover the change, not just the feature in isolation; before/after is best for behavior changes.
+- **Bug fixes** link the red-spec test that reproduces the bug and confirm it went red before the fix and green after, per the [bug follow-up workflow](docs/testing/bug-follow-up.md).
+
+Explain verification. Follow [the review guide](docs/code-review-guidelines.md). Do not add co-author metadata to commits.
 
 Contributions to the app are accepted under its [FSL-1.1-ALv2 license](LICENSE); contributions to `skills/`, `plugins/`, `prompt-templates/`, `design-templates/`, `game-templates/` and `game-sdk/` under [Apache-2.0](LICENSE-APACHE) (see [NOTICE](NOTICE)). Bundled skills, templates and plugins must preserve third-party licenses and author attribution. For functional skills read [skills/AGENTS.md](skills/AGENTS.md); for rendering content read [design-templates/AGENTS.md](design-templates/AGENTS.md); for plugins read [plugins/AGENTS.md](plugins/AGENTS.md). There is no automated upstream contribution or community-submission flow. Own-repository publishing is documented in [the plugin guide](docs/publishing-a-plugin.md).

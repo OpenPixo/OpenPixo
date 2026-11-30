@@ -145,11 +145,11 @@ The recipe executor uses the same two authorities as `routes/media.ts`:
   request carries the returned `quoteId`; the daemon holds one cloud quote and
   request id per candidate behind it. A retry reuses them, so it cannot pay
   twice. This works for image, audio and 3D.
-- **Agent grant: the art budget.** Unchanged rules from AGENTS.md "Art budget":
+- **Agent grant: the art budget.** Unchanged rules from `docs/hosted-media-and-art-budget.md`:
   the daemon prices and reserves each candidate in `ArtBudgetLedger.reserve`,
   `ask` mode needs an approved art card, and one candidate is made unless
   `--count` is passed. What changes is that audio and 3D recipes may now spend the
-  budget too, so update that AGENTS.md section when this lands.
+  budget too, so update that doc when this lands.
 
 `executor.ts:161` changes from "agent and image only" to "one of the two
 authorities, any media surface". The CLI follows `pixo media`'s confirmation
@@ -410,7 +410,7 @@ change**; 3 can follow in parallel with 2; 4–6 after 2.
    …/recipe-runs/quote`, `quoteId` on runs. CLI `pixo recipe runs`, `quote`,
    `run --quote`. Plain recipes `image`, `sound-effect`, `music`. Tests in
    `apps/daemon/tests/game/art-budget-recipes.test.ts` and
-   `recipes-cli-style.test.ts`. AGENTS.md "Art budget" updated.
+   `recipes-cli-style.test.ts`. AGENTS.md "Art budget" (now `docs/hosted-media-and-art-budget.md`) updated.
 2. **Generator view.** Built 2026-11-14, not yet committed; ships together
    with slice 1. `components/generate/*`: `GenerateView` (fourth panel view),
    `GenerateBox` (kind tabs, description, references, options, estimate, quote

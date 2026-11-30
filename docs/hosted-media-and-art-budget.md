@@ -1,0 +1,61 @@
+# Hosted media and the art budget
+
+Read this before changing hosted (credits) generation, provider naming, recipe or
+media spending, the art budget, spending modes or art cards. Studio and recipe-run
+design is in [`specs/current/asset-generator.md`](../specs/current/asset-generator.md);
+the prompt side of the budget is in [prompt-composition.md](prompt-composition.md#art-budget).
+Daemon paths below are under `apps/daemon/src/`.
+
+## Hosted media provider names
+
+- The hosted (credits) generation path is provider-neutral. Without a user's own provider key, nothing names the upstream media provider: UI, CLI, prompts, task state, errors and result URLs.
+- That covers the daemon catalogue, because every CLI and agent reads it: the provider is `media-gateway` with neutral model ids and labels. Old model and provider ids resolve in the daemon only (`RENAMED_GATEWAY_MODELS`, `RENAMED_MEDIA_PROVIDERS` in `media/models.ts`).
+- A provider is named only where a user sets their own key for it: its entry in Settings and onboarding, and that route's output once the key exists. Entry copy presents it as one choice among many and never implies OpenPixo uses it.
+- Hosted files move straight between the app and the provider; the cloud only hands out links. `media/openpixo-hosted.ts` is the only place that holds such a link; it must not reach the UI, the CLI, task state, a project file or a log.
+- In the media adapter (`media/index.ts`) the missing-key error stays neutral. Regression tests scan the served catalogue, both locales and the rendered media contract.
+
+## The ledger and who sets a budget
+
+- A user with credits and no own image tool gets art from the agent by approving an art budget with the plan. The ledger is two SQLite tables in `game/art-budget.ts`, never project metadata, because metadata is read-modify-written in many places.
+- Only the user sets a budget: the approve bar, the line above the composer (`apps/web/src/components/chat/ArtBudgetLine.tsx`), or `pixo game plan budget`. `routes/art-budget.ts` refuses an agent's token and waits while the project has an active run.
+- A budget the user saves on the approve bar before approval pays for planning's style samples; audio and 3D still wait for approval.
+
+## Pricing and settlement
+
+- The daemon prices every agent request itself (`game/art-budget-spend.ts`): an agent supplies no quote, price or request id. The check and the reservation are synchronous in `ArtBudgetLedger.reserve`; do not put an await between them.
+- A charge counts as used until the cloud proves it kept nothing. `OpenPixoHostedMedia.follow` reports that proof through `HostedSettlement`; do not release on a timeout, a crash or an unknown failure.
+- A retry of an open request reuses its request id and quote, so the cloud answers with the job it already has.
+- A cancel stops a hosted request only before its job is recorded (`OpenPixoHostedMedia.generate` checks the signal right before). After that the job is paid, so a recipe run follows it to its file and ends ready with it, and a restart follows an open job back into its recipe run (`RecipeExecutor` with `hosted`) instead of calling the run failed.
+
+## Hosted services
+
+- Hosted audio (`openpixo-sfx`, `openpixo-voice`, `openpixo-music`) and hosted 3D spend the same budget under the same rules.
+- Hosted 3D has three quality tiers (`OPENPIXO_MODEL3D_SERVICES` in `packages/contracts/src/api/openpixo-cloud-media.ts`): `openpixo-model3d-draft`, `openpixo-model3d` (medium, the default) and `openpixo-model3d-high`. Check for a 3D service with `isOpenPixoModel3dService`, never by comparing against the medium id.
+- Hosted video is one service, the looping clip `openpixo-walk-video` that the walk and idle recipes share (`isOpenPixoVideoService`): one picture becomes the clip's first and last frame, and the cloud fixes its length and size. The catalogue lists it only to apps that ask for `generation-services?v=5`.
+- Hosted background removal is one service, `openpixo-remove-bg` (`isOpenPixoRemoveBgService`, catalogue `?v=6`): one picture in, its cutout out, a fixed prompt (`OPENPIXO_REMOVE_BG_PROMPT`) and nothing else sent or priced. It runs only through the `act-cutout` recipe, never `pixo media generate` or the agent's image models. Its PNG arrives signed with the vendor's name (C2PA), so `openpixo-hosted.ts` drops the maker chunks (`media/png-metadata.ts`) before saving, pixels unchanged.
+- A local tool (`isLocalRecipe`: an action recipe with no prompt and no models, `act-*`) runs on this computer and is never paid.
+
+## Recipe spending: the two authorities
+
+Image, audio, 3D and looping-video recipes (not code) reach a hosted model only after every own tool, and pay on one of the two authorities media uses:
+
+- **Run with an agent's token:** from the budget, one candidate by default, every candidate priced and reserved by the daemon before the run starts (`recipes/routes.ts`).
+- **Run by the user:** at a price they confirmed with `POST /api/generate/quote` (or the per-game `POST /api/projects/:id/recipe-runs/quote`; `pixo recipe quote`, then `run --quote`), which the daemon holds per run and per game (or no game) and refuses for a different request, another game or an agent's token.
+
+Both price through `planHostedRequest` (`game/art-budget-spend.ts`). `configuredRecipeProviders` still leaves `openpixo` out.
+
+- The 生成 page's `/api/generate/*` serves the same runs with the game in the body. A user's run may have no game (`projectId: null`, references uploaded to `RUNTIME_DATA_DIR/generate`), and an agent's token reaches only its own game.
+- An action recipe (`acts`) may take a staged result as its `source` with `sourceCandidate` (`pixo recipe run … --source-run <runId> --candidate <id>`): the daemon copies that result's picture to the game's `.openpixo/sources/` (or a 生成 upload with no game) before pricing, so the quote and the run name the same file.
+
+## Spending modes and art cards
+
+- Each project has a spending mode, `ask` (default) or `auto` (`ArtSpendingMode`), set on the art budget line or `pixo game plan budget --mode`. In `auto` the budget alone limits spending.
+- In `ask` the agent spends only what the user approved on an art card: the agent ends its reply with `<art-request credits="N">` (`packages/contracts/src/api/art-request.ts`), the chat draws Approve, and the click calls `POST /api/projects/:id/art-budget/approve` (`pixo game plan approve-art`), which refuses an agent's token and waits while a run is active.
+- One approval pays one run at a time, the first that spends from it; `ArtBudgetLedger.reserve` checks and claims it in the same transaction as the budget.
+- When that run fails, the daemon shuts down under it, or it finishes after one of its paid requests did not deliver (refused by the cloud while pricing, released, or still open), what it left carries over to the next run, which finishes the list without a new card (`approvalCarriesOver`, decided at the run's end). A clean finish or the user's stop keeps it with the run.
+- Every run that held an approval counts against it, so it never pays more than approved, and a new approval replaces it rather than adding to it.
+- Planning's style samples need no card.
+
+## Known gap
+
+Token-less local generation with a user-confirmed quote does not count against the budget, and an agent's shell can reach it: `apps/daemon/tests/game/art-budget.test.ts` pins that known gap, and a user-priced recipe run (`apps/daemon/tests/game/art-budget-recipes.test.ts`) inherits it unchanged. The budget bounds what a well-behaved agent spends through its token.

@@ -25,6 +25,7 @@ The daemon is not a shared library for the web app. Do not import daemon private
 - `src/runtimes/` owns agent runtime definitions, spawning, parser integration, executable discovery, and runtime environment shaping. Agent argument definitions belong in `src/runtimes/defs/`.
 - `src/game/prompt.ts` supplies daemon facts to the sole shared composer in `packages/contracts/src/prompts/openpixo-game.ts`. Media wording is shared through the game media contract; runtime plan notes and stable-prefix hashes live under `src/runtimes/`.
 - `src/plugins/`, `src/registry/`, `src/research/`, `src/media-adapters/`, and `src/storage/` own their named domains. Prefer adding code inside the existing domain folder before creating a new top-level folder.
+- Local skill discovery lives in `src/services/skill-catalog.ts`; local single-user project access lives in `src/projects/project-access.ts`.
 - `tests/` contains daemon tests. Keep test paths roughly parallel to `src/` when useful.
 
 Do not edit generated `dist/` output.
@@ -92,23 +93,53 @@ Guidelines:
 - Prefer explicit domain service interfaces in route files over `any` or `unknown`.
 - Use types from the implementation module or `packages/contracts` instead of restating response shapes by hand.
 - Keep `packages/contracts` pure. Do not move daemon-only Node, SQLite, Express, filesystem, or process types into contracts.
-- Daemon data paths must follow the root **Daemon data directory contract**. Route all daemon-owned data through `RUNTIME_DATA_DIR` or constants derived from it.
+- Daemon data paths must follow the **Daemon data directory contract** (`docs/daemon-data-directory.md`). Route all daemon-owned data through `RUNTIME_DATA_DIR` or constants derived from it.
 
 ## CLI and Surface Parity
 
-User-facing capabilities must be reachable through both:
+Every user-facing capability needs a daemon route, a web surface and a `pixo` subcommand in the same change; the rule and its `--json` / `--prompt-file` requirements are in the root `AGENTS.md` "Capability exposure (UI/CLI dual-track)". New endpoints go in `src/routes/` (see Source Layout).
 
-- Web/API routes in the daemon.
-- `pixo` CLI subcommands in `src/cli.ts`.
-
-When adding a user-facing capability, close the loop in one change: contract type, daemon route, web surface if applicable, and CLI command with `--json` plus `--prompt-file <path|->` for long prompts where relevant.
-
-## Runtime and Agent Changes
+## Agent runtime conventions
 
 - Parser changes belong beside the matching runtime stream helper and should include focused parser tests.
 - Runtime definition changes belong in `src/runtimes/defs/`.
-- For agent-stream/parser changes, replay a mock CLI trace from `mocks/` when practical instead of burning provider budget.
-- Preserve Claude stream-json bookkeeping in `src/runtimes/claude-stream.ts` and `src/server.ts`; do not close stdin on `tool_use` stop reasons.
+- For agent-stream/parser changes (`src/runtimes/claude-stream.ts`, `json-event-stream.ts` and Codex app-server helpers), replay a recorded session through the mock CLIs in `mocks/` to verify event shapes round-trip without burning provider budget. PATH-overlay activation: `export PATH="$PWD/mocks/bin:$PATH" PIXO_MOCKS_TRACE=<8-char-id> PIXO_MOCKS_NO_DELAY=1`. See `mocks/README.md` for the trace catalog and selection knobs.
+- Runtime-by-runtime behavior is described in `docs/agent-adapters.md`.
+- The hosted agent's OpenCode `build` agent gets an OpenPixo system prompt in place of OpenCode's terminal default (which tells a model to stay silent) and a per-turn step limit, both in `src/runtimes/opencode-build-agent.ts`; see "OpenCode system prompt and step limit" in `docs/prompt-composition.md` before changing either.
+
+### Prompt input and stdin
+
+- `RuntimeAgentDef.promptInputFormat` selects how the daemon writes the prompt to a child's stdin. The default `'text'` writes the composed prompt and ends stdin immediately. `'stream-json'` wraps the prompt as one JSONL `user` message and keeps stdin open so the daemon can stream further user messages back in mid-turn.
+- Claude (`src/runtimes/defs/claude.ts`) ships `'stream-json'` together with `--input-format stream-json` as generic mid-turn input infrastructure; the daemon closes stdin once the turn terminates cleanly. Every other agent stays on `'text'`.
+- The run object tracks `run.stdinOpen`. `applyClaudeStreamJsonRunBookkeeping` (`src/runtimes/chat-run-lifecycle.ts`) closes stdin (and records `turnCompletedCleanly`) when a `turn_end` (or `usage`) event arrives with a non-`tool_use` `stop_reason`. The `tool_use` stop reason means the model paused mid-tool (waiting on Claude Code's internal runner); closing stdin there would truncate the follow-up response.
+
+### Claude turn boundaries
+
+- `claude-stream.ts` reads the turn's `stop_reason` from **three** frames, because Claude Code moved the field and the daemon does not control which build a user has installed. In order of precedence per message:
+  1. `stream_event` → `message_delta` → `delta.stop_reason`, the only place Claude Code 2.1.259 carries it, available only when `--include-partial-messages` is negotiated;
+  2. `assistant` → `message.stop_reason`, the legacy shape, which 2.1.259 leaves `null` on every frame but which older CLIs and argv-compatible forks still populate;
+  3. the terminal `result` frame, surfaced as `usage`, present on every build and flag combination.
+- `emitTurnEndOnce` dedupes them by assistant message id so a build that fills both (1) and (2) announces one turn once. There is deliberately no version gate: nothing tells us which release stopped filling the legacy field, and forks version themselves independently.
+- Whichever source fires, `turn_end` is emitted after every `tool_use` of the message has been emitted, so the daemon never closes stdin before it has seen the turn's tool calls. Only a main-turn frame may fire it: a forwarded Task sub-agent frame carries a non-null top-level `parent_tool_use_id` and is refused.
+- A `result` frame ends one **user turn**, not the CLI process: a stream-json session whose stdin stays open emits one `result` per turn and keeps reading. That makes it a valid per-turn reset point for `claude-stream.ts`'s artifact-echo dedup, and on a build with no in-stream boundary at all it is the only one.
+
+### CLI recordings
+
+- With no upstream to absorb CLI protocol changes (ADR 0006), every productized runtime (Codex, Claude Code, OpenCode) keeps real CLI recordings; a new CLI version is replayed against them before support for it is claimed.
+- Verbatim Claude recordings backing the turn-boundary rules live in `tests/fixtures/claude-cli-recordings/` (see its `README.md`). Assert new turn-boundary behavior against those, **not** against the older hand-built Claude fixtures elsewhere in `tests/`: those put `stop_reason` on the `assistant` wrapper and describe a stream the current CLI no longer produces.
+
+### Questions and steering
+
+- The host asks the user clarifying questions through the `<question-form>` artifact (`docs/game-planning.md`), NOT through a stdin-injected `tool_result`. There is no `AskUserQuestion` tool wiring, no `/api/runs/:id/tool-result` endpoint, and no host-answer return path.
+- The stream-json input skeleton is generic infrastructure with no steering consumer: Claude Code does not act on a user frame written mid-turn.
+- `POST /api/runs/:id/steer` (「引导对话」) is the USER pushing a further message into a turn that is still running, which is the opposite direction from `<question-form>`. Today only Codex over app-server can take it (`turn/steer`), and the web shows 「停止并发送」 everywhere else, chosen from the daemon's `AgentInfo.midTurnSteering`.
+- Admissibility lives in `src/runtimes/run-steering.ts` (`classifyRunSteering`). Do not re-derive it at a call site, and do not extend it into a host-question path.
+
+## Starting a physical Run
+
+- Every physical Run is started through `internalRunCreation.start(run, analytics, starter)` (`src/services/internal-run-service.ts`). Calling the run registry's `start` directly bypasses the Run analytics lifecycle, so the Run reports no `run_created` and no `run_finished` and nothing says so. `pnpm guard`'s "run start choke point" check enforces this; the only allowed caller of `.runs.start(` is the service itself.
+- The `analytics` argument is required on purpose. A caller with no identity to attribute the Run to (an internal run without an attributed request) passes `requestAnalyticsContext: null` explicitly; the lifecycle then stays silent instead of inventing one. Stating "no identity" is a decision the code has to record, not a step a caller can skip.
+- A daemon-created Run that continues an existing task inherits its analytics identity and lineage from the Run that caused it, via `inheritedRunLineageHints` (`src/services/run-analytics-lifecycle.ts`). Resolve lineage through that helper rather than from the source Run's `analyticsRecovery`: the lifecycle re-reads host facts before it captures, so a short Run can hand off before its own recovery record exists.
 
 ## Tests
 

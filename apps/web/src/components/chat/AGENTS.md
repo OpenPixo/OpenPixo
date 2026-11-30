@@ -3,6 +3,8 @@
 本目录是 chat 面板的组件所有者。技术设计与决策依据见 `specs/current/chat-panel-next.md`;
 本文只讲**怎么写、怎么改、怎么验**。改本目录任何文件前先读完。
 
+当前界面元素(Plan 胶囊、运行状态行、上下文指示器、素材与改动列表)的规则在 `apps/web/AGENTS.md` 的「Chat UI conventions」一节,改之前一并读。
+
 ## 0. 界面上的字一律走 i18n
 
 执行记录的动词与状态词(读取 / 新建 / 改写 / 搜索 / 执行 / 失败 / 进行中 / 思考中 /
@@ -56,12 +58,12 @@ apps/web/src/runtime/chat/     纯函数领域逻辑(无 JSX、无 DOM)
 ```
 
 理由:`--chat-*` 是唯一的主题接缝。产品当前**强制亮色**(`FORCED_APP_THEME`),
-暗色方案到位时只改 chat 根 Module 里那一段映射,23 个组件零改动。
+暗色方案到位时只改 chat 根 Module 里那一段映射,各组件零改动。
 组件里写死主题分支 = 把接缝散布到全域,等于没有接缝。
 
 新增 `--chat-*` 变量必须在 chat 根 Module 的**亮暗两个作用域都定义**,即使暂时同值。
 
-其他硬约束(继承自根 `AGENTS.md`):
+其他硬约束(继承自 `apps/web/AGENTS.md`):
 
 - 不新增裸 primitive 类(`primary` / `ghost` / `subtle` / `icon-btn` / `sr-only`)
 - 按钮用 `@openpixo/components` 的 `Button`,隐藏文本用 `VisuallyHidden`
