@@ -134,7 +134,7 @@ function ItemSlideCopy({ item, eyebrow, installing, disabled, onInstall, onBuy, 
         : <Button variant="primary" size="lg" disabled={disabled} aria-label={t('workshop.installItem', { name: title })} onClick={() => {
           setError('');
           void onInstall(item).catch(cause => setError(cause instanceof Error ? cause.message : String(cause)));
-        }}>{t(installing ? 'store.installing' : 'store.install')}</Button>}
+        }}>{item.kind === 'asset-pack' ? t('workshop.pack.addToGame') : t(installing ? 'store.installing' : 'store.install')}</Button>}
       <Button variant="secondary" size="lg" className={styles.secondary} onClick={open}>{t('workshop.hero.view')}</Button>
     </div>
     {error ? <p className={styles.error} role="alert">{error}</p> : null}

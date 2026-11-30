@@ -207,7 +207,7 @@ it('rejects corrupt free archives and paid installs before installation', async 
   fetchArchive.mockClear();
   const paid = await post({ name: 'openpixo/paid' });
   expect(paid.status).toBe(422);
-  expect(await paid.json()).toMatchObject({ error: { code: 'VALIDATION_FAILED', message: 'Only asset packs can be bought and installed.' } });
+  expect(await paid.json()).toMatchObject({ error: { code: 'VALIDATION_FAILED', message: 'Only asset packs are downloaded into a game.' } });
   expect(fetchArchive).not.toHaveBeenCalled();
 });
 
@@ -279,7 +279,7 @@ const purchase = (body: unknown) => httpFetch(base + '/api/store/purchase', {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
 });
 
-async function bundledArtworkFixtures({ cover = true, previews = [1, 2] }: { cover?: boolean; previews?: number[] } = {}) {
+async function bundledArtworkFixtures({ cover = true, previews = [1, 2], free = false }: { cover?: boolean; previews?: number[]; free?: boolean } = {}) {
   const official = path.join(deps.paths.PLUGIN_REGISTRY_DIR, 'official');
   await mkdir(path.join(official, 'covers'), { recursive: true });
   await mkdir(path.join(official, 'previews', 'local-art'), { recursive: true });
@@ -290,7 +290,7 @@ async function bundledArtworkFixtures({ cover = true, previews = [1, 2] }: { cov
       { name: 'openpixo/local-art', title: 'Local art', kind: 'asset-pack', version: '1.0.0',
         source: 'openpixo-cloud:local-art', engines: ['any'], license: 'LicenseRef-OpenPixo-Asset',
         assetLicense: { commercialUse: true, attributionRequired: false },
-        pricing: { type: 'paid', credits: 600, sku: 'workshop.local-art' }, tags: ['pixel', 'dungeon'],
+        pricing: free ? { type: 'free', sku: 'workshop.local-art' } : { type: 'paid', credits: 600, sku: 'workshop.local-art' }, tags: ['pixel', 'dungeon'],
         icon: 'https://example.com/ignored-for-bundled.webp', previews: ['https://example.com/ignored.webp'] },
     ] }) });
   if (!seeded.ok) throw new Error(seeded.message);
@@ -525,6 +525,21 @@ it('downloads an owned asset pack into the game, with what every file is for', a
   expect(await readFile(path.join(folder, 'pieces', 'icons', '01-sword.png'), 'utf8')).toBe('sword-bytes');
   expect(await readFile(path.join(folder, 'PACK.md'), 'utf8')).toBe('# Local art');
   expect(JSON.parse(await readFile(path.join(folder, 'pack.json'), 'utf8')).files[1]).toMatchObject({ title: 'Title of pieces/icons/01-sword.png' });
+});
+
+it('downloads a free asset pack from the cloud into the game without a purchase', async () => {
+  await bundledArtworkFixtures({ free: true });
+  const account = fakeAccount();
+  deps.account = account;
+  servePack({ 'PACK.md': '# Local art' });
+  const catalog = await httpFetch(`${base}/api/store/catalog?kind=asset-pack`).then(res => res.json()) as StoreCatalogResponse;
+  expect(catalog.items.find(item => item.name === 'openpixo/local-art')).toMatchObject({ pricing: { type: 'free' } });
+  expect(catalog.items.find(item => item.name === 'openpixo/local-art')).not.toHaveProperty('owned');
+  const response = await post({ name: 'openpixo/local-art', projectId: 'game' });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ folder: 'assets/packs/local-art', files: 2 });
+  expect(account.storeDownload).toHaveBeenCalledExactlyOnceWith('openpixo/local-art', '1.0.0');
+  expect(account.storePurchase).not.toHaveBeenCalled();
 });
 
 it('leaves the installed copy as it was when a downloaded file does not match the pack', async () => {

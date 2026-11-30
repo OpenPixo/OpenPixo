@@ -56,8 +56,8 @@ export function StoreItemPage({ name, projects, onTryExample, onOpenAccount }: {
   }, [name, retry, locale]);
   useEffect(() => { if (item) heading.current?.focus(); }, [item?.name]);
 
-  // A bought asset pack goes into one game, so the picker starts on the game worked on most recently.
-  const isPack = item?.kind === 'asset-pack' && item.pricing.type === 'paid';
+  // An asset pack is downloaded into one game, so the picker starts on the game worked on most recently.
+  const isPack = item?.kind === 'asset-pack';
   useEffect(() => {
     if (isPack && !projectId) setProjectId(mostRecentStoreProject(projects)?.id ?? '');
   }, [isPack, projects]);
@@ -177,6 +177,7 @@ export function StoreItemPage({ name, projects, onTryExample, onOpenAccount }: {
                   : <Button variant="primary" size="lg" disabled={installing} onClick={() => { void install(); }}>{installing ? t('store.installing') : t('store.install')}</Button>}
               {paid && signedIn && credits ? <p className={styles.balance}>{t('workshop.credits.aria', { n: formatCredits(credits.available, locale) })}</p> : null}
               {paid && !signedIn ? <p className={styles.balance}>{t('workshop.detail.signInHint')}</p> : null}
+              {isPack && !paid && !signedIn ? <p className={styles.balance} data-testid="store-pack-sign-in">{t('workshop.pack.signInHint')}</p> : null}
               {item.installedVersion ? <span className={styles.installed}><i aria-hidden="true" />{t('store.installed')} · {item.installedVersion}</span> : null}
               {message ? <p className={styles.message} role="status" data-folder={packFolder || undefined}>{message}</p> : null}
             </Card>

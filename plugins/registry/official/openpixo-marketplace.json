@@ -2255,8 +2255,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 20,
+        "type": "free",
         "sku": "workshop.pixel-dungeon-kit"
       },
       "description": "Build readable roguelike rooms: 44 separate PNG pieces, with 16 floor, wall, stair and trap tiles; 12 doors, chests, torches and switches; and 16 furniture and dungeon props. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -2290,8 +2289,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 25,
+        "type": "free",
         "sku": "workshop.forest-platformer-kit"
       },
       "description": "Make a bright woodland platformer: 40 separate PNG pieces, with 12 ground, slope and platform tiles; a fox hero with idle, run, jump, fall, land, hurt and climb frames; and 16 trees, pickups and hazards. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -2325,8 +2323,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 25,
+        "type": "free",
         "sku": "workshop.retro-bestiary"
       },
       "description": "Populate encounters with classic monsters: 48 separate PNG pieces, with 4 beasts with idle, two walk frames and an attack; 4 humanoid foes with idle, two walk frames and an attack; and 4 magical creatures with idle, two move frames and an attack. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -2359,8 +2356,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 20,
+        "type": "free",
         "sku": "workshop.cozy-farm-village"
       },
       "description": "Grow a welcoming top-down village: 44 separate PNG pieces, with 4 crops in 4 growth stages; 12 buildings and farm props; and 16 tool and produce icons. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -2394,8 +2390,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 15,
+        "type": "free",
         "sku": "workshop.sci-fi-hud-kit"
       },
       "description": "Assemble a consistent sci-fi HUD: 38 separate PNG pieces, with 6 panels for 9-slice; 8 button states, 4 bars and 4 HUD pieces; and 16 interface icons. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -2428,8 +2423,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 20,
+        "type": "free",
         "sku": "workshop.fantasy-item-icons"
       },
       "description": "Fill an RPG inventory with 48 painted icons as separate transparent PNGs up to 256 px: 16 weapons, 16 potions, scrolls and food, and 16 armor pieces, jewels and treasure. PACK.md names every icon for your agent. Godot and Phaser ready.",
@@ -2497,8 +2491,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 30,
+        "type": "free",
         "sku": "workshop.topdown-hero-creator"
       },
       "description": "Build a top-down RPG cast: 48 separate PNG pieces, with 4 heroes facing down, up, left and right; 4 more heroes in the same 4 directions; and 16 weapon and gear icons. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -2532,8 +2525,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 20,
+        "type": "free",
         "sku": "workshop.space-shooter-kit"
       },
       "description": "Launch a vertical or side-scrolling shooter: 40 separate PNG pieces, with 16 ships, enemies and space objects; 4 bosses, 4 power-ups and 4 shots; and 3 explosion and hit animations of 4 frames. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -2567,8 +2559,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 15,
+        "type": "free",
         "sku": "workshop.match3-gem-pack"
       },
       "description": "Build a bright puzzle board: 40 separate PNG pieces, with 16 regular and special gems; 12 board cells and blockers; and 3 clear and blast animations of 4 frames. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -2602,8 +2593,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 20,
+        "type": "free",
         "sku": "workshop.fantasy-ui-kit"
       },
       "description": "Dress an RPG menu: 34 separate PNG pieces, with 6 panels for 9-slice; 12 buttons in 4 styles and 3 states; and 16 bars, slots, frames and controls. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -2637,8 +2627,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 15,
+        "type": "free",
         "sku": "workshop.card-game-frames"
       },
       "description": "Lay out a deckbuilder: 32 separate PNG pieces, with 8 empty card frames; 4 card backs and 4 piles; and 16 cost, type and status badges. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -2672,8 +2661,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 25,
+        "type": "free",
         "sku": "workshop.tower-defense-kit"
       },
       "description": "Defend a winding path: 48 separate PNG pieces, with 4 towers in 3 levels plus a firing pose; 4 enemies with 3 walk frames and a hit; and 12 terrain pieces and 4 projectiles. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -2707,8 +2695,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 20,
+        "type": "free",
         "sku": "workshop.magic-vfx-pack"
       },
       "description": "Make every hit land: 48 separate PNG pieces, with fire, ice, lightning and poison bursts of 4 frames; holy, shadow, heal and portal effects of 4 frames; and slash, impact, buff and shield effects of 4 frames. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -2742,8 +2729,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 20,
+        "type": "free",
         "sku": "workshop.pixel-rpg-ui-kit"
       },
       "description": "Build a retro RPG menu from 34 separate pixel pieces: 6 window panels for 9-slice, 12 buttons in green, blue, red and gold with normal, hover and pressed states, health, mana and XP bars, inventory slots, 4 icons and 2 cursors. PACK.md says how to use each one. Godot and Phaser ready.",
@@ -2777,8 +2763,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 15,
+        "type": "free",
         "sku": "workshop.cozy-ui-kit"
       },
       "description": "Give a life-sim a soft, friendly interface: 34 separate PNG pieces, with 6 rounded panels for 9-slice; 12 bubbly buttons in 4 colors and 3 states; and 16 widgets, icons and small buttons. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -2812,8 +2797,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 20,
+        "type": "free",
         "sku": "workshop.horror-ui-kit"
       },
       "description": "Set a dread-soaked mood: 34 separate PNG pieces, with 6 panels for 9-slice; 12 buttons, meters and frames; and 16 item and symbol icons. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -2847,8 +2831,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 20,
+        "type": "free",
         "sku": "workshop.mobile-casual-ui"
       },
       "description": "Ship a polished casual game: 34 separate PNG pieces, with 6 popups and banners for 9-slice; 12 chunky buttons in 4 colors and 3 states; and 16 reward, map node and counter pieces. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -2882,8 +2865,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 20,
+        "type": "free",
         "sku": "workshop.cyberpunk-ui-kit"
       },
       "description": "Wire up a neon HUD: 34 separate PNG pieces, with 6 holographic panels for 9-slice; 12 buttons, rings and aim pieces; and 16 neon icons. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -2917,8 +2899,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 25,
+        "type": "free",
         "sku": "workshop.strategy-ui-kit"
       },
       "description": "Run an empire: 34 separate PNG pieces, with 6 panels and bars for 9-slice; 12 commands, tech nodes and bars; and 16 resource, unit and command icons. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -2952,8 +2933,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 20,
+        "type": "free",
         "sku": "workshop.visual-novel-ui"
       },
       "description": "Tell your story: 34 separate PNG pieces, with 6 textboxes and panels for 9-slice; 12 choices, menu buttons, save slots and tabs in 3 states; and 16 icons, sliders and ornaments. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -2987,8 +2967,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 15,
+        "type": "free",
         "sku": "workshop.arcade-hud-pack"
       },
       "description": "Add coin-op energy: 40 separate PNG pieces, with 12 chunky pixel digits and signs; 12 score, life and banner pieces; and 16 power-up and bonus badges. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -3022,8 +3001,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 15,
+        "type": "free",
         "sku": "workshop.dialogue-portrait-frames"
       },
       "description": "Frame every conversation: 38 separate PNG pieces, with 6 dialogue boxes for 9-slice; 8 portrait frames and 8 dialogue parts; and 16 emotion bubbles. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -3057,8 +3035,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 15,
+        "type": "free",
         "sku": "workshop.game-cursor-pack"
       },
       "description": "Point the way: 44 separate PNG pieces, with 16 pixel cursors; 16 painted cursors; and 3 click and marker animations of 4 frames. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -3092,8 +3069,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 20,
+        "type": "free",
         "sku": "workshop.desert-ruins-tileset"
       },
       "description": "Explore sun-baked ruins: 44 separate PNG pieces, with 16 ground, water and wall tiles; 12 ruins and desert plants; and 16 props and desert creatures. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -3127,8 +3103,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 20,
+        "type": "free",
         "sku": "workshop.snow-mountain-tileset"
       },
       "description": "Climb icy cliffs: 44 separate PNG pieces, with 12 ground, ice and slope tiles; 16 trees, props and snow creatures; and 16 pickups and hazards. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -3162,8 +3137,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 20,
+        "type": "free",
         "sku": "workshop.haunted-graveyard-tileset"
       },
       "description": "Haunt the night: 40 separate PNG pieces, with 16 ground, crypt and fence tiles; 12 graves, statues and lights; and a ghost, a wisp and a bat with 4 frames each. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -3197,8 +3171,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 25,
+        "type": "free",
         "sku": "workshop.pirate-island-kit"
       },
       "description": "Set sail: 44 separate PNG pieces, with 16 beach, water, dock and jungle tiles; 4 ship directions, boats and ship props; and 16 loot and pirate icons. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -3232,8 +3205,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 25,
+        "type": "free",
         "sku": "workshop.cyber-city-tileset"
       },
       "description": "Run across neon rooftops: 29 separate PNG pieces, with 12 rooftop, wall and walkway tiles; 16 symbol-only neon signs and rooftop props; and a night skyline background. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -3267,8 +3239,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 30,
+        "type": "free",
         "sku": "workshop.isometric-town-kit"
       },
       "description": "Build a charming town: 44 separate PNG pieces, with 16 isometric ground and road tiles; 12 isometric buildings; and 12 props and 4 villagers. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -3302,8 +3273,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 20,
+        "type": "free",
         "sku": "workshop.underwater-reef-tileset"
       },
       "description": "Dive into a reef: 40 separate PNG pieces, with 12 seabed, rock and wreck tiles; 16 coral, plants and seabed props; and a fish, a jellyfish and a turtle with 4 swim frames. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -3337,8 +3307,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 20,
+        "type": "free",
         "sku": "workshop.lava-cavern-tileset"
       },
       "description": "Survive the heat: 40 separate PNG pieces, with 12 rock, lava and platform tiles; 16 hazards and props; and 3 fire and lava animations of 4 frames. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -3372,8 +3341,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 25,
+        "type": "free",
         "sku": "workshop.sci-fi-station-tileset"
       },
       "description": "Crew a space station: 40 separate PNG pieces, with 16 floor, wall, door and pipe tiles; 12 consoles and station equipment; and 3 crew members facing 4 directions. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -3407,8 +3375,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 25,
+        "type": "free",
         "sku": "workshop.japanese-village-kit"
       },
       "description": "Wander a lantern-lit village: 40 separate PNG pieces, with 16 ground, water, wall and fence tiles; 12 buildings, lanterns and trees; and 3 villagers facing 4 directions. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -3442,8 +3409,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 25,
+        "type": "free",
         "sku": "workshop.fantasy-hero-party"
       },
       "description": "Assemble a party of heroes: 40 separate PNG pieces, with 4 melee heroes with idle, walk, attack and hurt; 4 ranged and magic heroes with idle, walk, cast and hurt; and 8 painted portraits. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -3477,8 +3443,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 20,
+        "type": "free",
         "sku": "workshop.platformer-hero-pack"
       },
       "description": "Give your platformer a hero: 36 separate PNG pieces, with a fox hero with 12 frames; a little knight with 12 frames; and 3 movement effects of 4 frames. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -3512,8 +3477,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 15,
+        "type": "free",
         "sku": "workshop.slime-monster-pack"
       },
       "description": "Fill early levels with 7 animated pixel enemies as separate frames: 4 slimes with idle, squash, jump and hit, plus a bat, a mushroom and a beetle with 3 moves and a hit, all bottom-aligned per creature. Adds 4 extra critters, defeat smoke, a hit spark and a coin. Godot and Phaser ready.",
@@ -3547,8 +3511,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 20,
+        "type": "free",
         "sku": "workshop.undead-army-pack"
       },
       "description": "Raise an undead army: 48 separate PNG pieces, with 4 skeletons with idle, walk, attack and collapse; 4 more undead with idle, move, attack and defeat; and 16 undead props. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -3582,8 +3545,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 25,
+        "type": "free",
         "sku": "workshop.robot-mech-pack"
       },
       "description": "Deploy robots and mechs: 36 separate PNG pieces, with 4 robots with idle, move, fire and destroyed; 2 large mechs with idle, step, fire and destroyed; and 3 weapon effects of 4 frames. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -3617,8 +3579,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 20,
+        "type": "free",
         "sku": "workshop.animal-companions"
       },
       "description": "Bring pets and mounts to life: 48 separate PNG pieces, with 4 pets with idle, two walk frames and happy; 4 more animals with idle, two move frames and happy; and 16 pet care icons. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -3652,8 +3613,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 30,
+        "type": "free",
         "sku": "workshop.boss-monster-pack"
       },
       "description": "Give every world a boss: 20 separate PNG pieces, with 4 large bosses; 4 more large bosses; and 3 boss attack effects of 4 frames. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -3687,8 +3647,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 20,
+        "type": "free",
         "sku": "workshop.townsfolk-npc-pack"
       },
       "description": "Populate a town: 48 separate PNG pieces, with 4 townsfolk facing 4 directions; 4 more townsfolk facing 4 directions; and 16 emote bubbles. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -3722,8 +3681,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 20,
+        "type": "free",
         "sku": "workshop.skill-ability-icons"
       },
       "description": "Fill a skill tree: 48 separate PNG pieces, with 16 fire and frost skills; 16 nature and shadow skills; and 16 warrior and holy skills. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -3757,8 +3715,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 15,
+        "type": "free",
         "sku": "workshop.food-cooking-icons"
       },
       "description": "Stock a kitchen: 48 separate PNG pieces, with 16 raw ingredients; 16 cooked dishes; and 16 drinks and kitchen tools. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -3792,8 +3749,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 15,
+        "type": "free",
         "sku": "workshop.sci-fi-loot-icons"
       },
       "description": "Reward players with sci-fi loot: 48 separate PNG pieces, with 16 weapons and ammo; 16 armor, gear and tools; and 16 artifacts, currencies and crates. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -3827,8 +3783,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 15,
+        "type": "free",
         "sku": "workshop.crafting-resource-icons"
       },
       "description": "Power a crafting system: 48 separate PNG pieces, with 16 raw materials; 16 refined materials and gems; and 16 herbs and monster parts. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -3862,8 +3817,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 15,
+        "type": "free",
         "sku": "workshop.gem-currency-icons"
       },
       "description": "Make rewards feel good: 44 separate PNG pieces, with 16 coins, gems and treasure; 16 energy, chest and reward icons; and 3 reward animations of 4 frames. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -3897,8 +3851,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 20,
+        "type": "free",
         "sku": "workshop.parallax-sky-backgrounds"
       },
       "description": "Set the scene behind your level: 3 separate PNG pieces, with a sunset landscape background; a starry night background; and a daytime hills background. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -3932,8 +3885,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 15,
+        "type": "free",
         "sku": "workshop.weather-effects-pack"
       },
       "description": "Change the mood with weather: 36 separate PNG pieces, with rain, lightning and splash effects of 4 frames; snow, wind and fog effects of 4 frames; and leaves, petals and fireflies of 4 frames. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -3967,8 +3919,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 15,
+        "type": "free",
         "sku": "workshop.explosion-impact-vfx"
       },
       "description": "Make every hit count: 40 separate PNG pieces, with explosion and smoke effects of 4 frames; hit, shockwave and muzzle flash effects of 4 frames; and 16 debris and scorch pieces. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -4002,8 +3953,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 25,
+        "type": "free",
         "sku": "workshop.vehicle-racing-pack"
       },
       "description": "Race on a top-down track: 44 separate PNG pieces, with 16 vehicles seen from above; 16 track tiles and trackside props; and 3 driving effects of 4 frames. PACK.md names every piece for your agent. Godot and Phaser ready.",
@@ -4037,8 +3987,7 @@
         "attributionRequired": false
       },
       "pricing": {
-        "type": "paid",
-        "credits": 20,
+        "type": "free",
         "sku": "workshop.interior-furniture-kit"
       },
       "description": "Furnish any room: 48 separate PNG pieces, with 16 floor, wall, window and door tiles; 16 pieces of furniture; and 16 decorations. PACK.md names every piece for your agent. Godot and Phaser ready.",
