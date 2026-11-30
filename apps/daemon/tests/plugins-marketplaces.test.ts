@@ -367,12 +367,12 @@ describe('marketplaces', () => {
     const text = await helpers.marketplaceSeedManifestText('official', [{ name: 'openpixo/unwanted' }]);
     const seed = MarketplaceManifestSchema.parse(JSON.parse(text!));
     expect(seed.plugins.every(entry => entry.name.startsWith('openpixo/'))).toBe(true);
-    expect(seed.plugins.find(entry => entry.name === 'openpixo/fantasy-item-icons')).toMatchObject({
-      source: 'openpixo-cloud:fantasy-item-icons', pricing: { type: 'free', sku: 'workshop.fantasy-item-icons' },
-      assetLicense: { commercialUse: true, attributionRequired: false }, tags: ['icons', 'rpg', 'inventory'],
+    expect(seed.plugins.find(entry => entry.name === 'openpixo/otome-city-night-ui')).toMatchObject({
+      source: 'openpixo-cloud:otome-city-night-ui', pricing: { type: 'free', sku: 'workshop.otome-city-night-ui', listCredits: 200 },
+      assetLicense: { commercialUse: true, attributionRequired: false },
     });
-    // Taken off sale on 2026-12-01 (cloud migration 202612120001); change both together.
-    for (const slug of ['pixel-dungeon-kit', 'fantasy-hero-party', 'parallax-sky-backgrounds', 'cozy-ui-kit']) {
+    // Taken off sale on 2026-12-01 (cloud migrations 202612120001 and 202612120002): only premium packs remain.
+    for (const slug of ['pixel-dungeon-kit', 'fantasy-hero-party', 'parallax-sky-backgrounds', 'cozy-ui-kit', 'fantasy-item-icons', 'magic-vfx-pack']) {
       expect(seed.plugins.find(entry => entry.name === 'openpixo/' + slug), slug).toBeUndefined();
     }
     expect(seed.plugins.find(entry => entry.name === 'openpixo/godot-gdscript')?.source)
@@ -440,11 +440,9 @@ it('parses every Workshop pack and keeps existing skill, MCP and template tags',
   const manifest = MarketplaceManifestSchema.parse(JSON.parse(await readFile(
     new URL('../../../plugins/registry/official/openpixo-marketplace.json', import.meta.url), 'utf8',
   )));
-  // Mirrors the cloud's workshop_items prices; change both together. Premium packs keep their credit price;
-  // other packs with files are free; the audio packs have no files yet and the cloud does not sell them.
-  const expectedCredits: Record<string, number> = {
-    'chiptune-sfx-pack': 15, 'retro-music-loops': 20, 'tiny-kingdoms': 380, 'ui-sound-pack': 15,
-  };
+  // Mirrors the cloud's workshop_items prices; change both together. Only premium packs are on sale (owner's
+  // decision, 2026-12-01): every other pack was retired from the catalogue.
+  const expectedCredits: Record<string, number> = { 'tiny-kingdoms': 380 };
   // Free for a limited time: the store shows this list price struck through. Nothing charges it.
   const limitedFreeListCredits: Record<string, number> = { 'otome-city-night-ui': 200, 'otome-court-fantasy-ui': 200 };
   const packs = manifest.plugins.filter(entry => entry.kind === 'asset-pack');
@@ -452,6 +450,7 @@ it('parses every Workshop pack and keeps existing skill, MCP and template tags',
   expect(paid.map(entry => entry.name).sort()).toEqual(Object.keys(expectedCredits).map(slug => 'openpixo/' + slug).sort());
   expect(manifest.plugins.filter(entry => entry.pricing && 'listCredits' in entry.pricing).map(entry => entry.name).sort())
     .toEqual(Object.keys(limitedFreeListCredits).map(slug => 'openpixo/' + slug).sort());
+  expect(packs.every(entry => entry.tags?.includes('premium'))).toBe(true);
   for (const entry of packs) {
     const slug = entry.name.split('/').at(-1)!;
     expect(entry).toMatchObject({
@@ -480,5 +479,5 @@ it('parses every Workshop pack and keeps existing skill, MCP and template tags',
     manifestText: JSON.stringify(manifest) });
   expect(seeded.ok).toBe(true);
   if (!seeded.ok) throw new Error(seeded.message);
-  expect(seeded.row.manifest.plugins.filter(entry => entry.kind === 'asset-pack')).toHaveLength(28);
+  expect(seeded.row.manifest.plugins.filter(entry => entry.kind === 'asset-pack')).toHaveLength(3);
 });
