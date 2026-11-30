@@ -1,5 +1,27 @@
 # Changelog
 
+## OpenPixo 1.0.13
+
+- **Fix up generated art in place.** Results in **Generate** now have free tools: remove a flat background, trim, cut colours, turn art into pixel art, or scale it up 2-4x, with no AI and no credits. **AI cutout** lifts a character off a busy background for 1 credit, with the price shown before you confirm.
+- **Free asset packs.** The asset packs in the Workshop are free. Their covers and previews now show the real pieces in each pack, and **Add to game** puts a pack into the game you pick.
+- **Tiny Kingdoms**, the first Premium pack, is in the Workshop.
+- **Antigravity** joins Codex, Claude Code and OpenCode as an AI you can use with your own account.
+- **Godot is found where Windows users keep it**: an unpacked download, Steam, Scoop or winget, even when it is not on PATH. Picking Godot's own program folder no longer imports it as a game.
+- Buying a pack only buys it; you then choose which game to add it to, and when adding fails the page says why.
+- A reply that ends with an art card waits for your answer instead of offering to continue without it.
+
+This build is not code signed yet. Windows may show "Unknown publisher" the first time you run the installer; choose **More info**, then **Run anyway**. Windows with Smart App Control turned on will block it.
+
+- **生成的图可以直接修。** 「生成」里的结果多了免费工具：去掉纯色背景、裁掉空白、减少颜色、转成像素画、放大 2–4 倍，不用 AI，也不花积分。「智能抠图」能把角色从复杂背景里抠出来，1 积分，确认前会显示价格。
+- **素材包免费。** 工坊里的素材包现在免费。封面和预览换成了包里真实的素材，「添加到游戏」会把素材包放进你选的游戏。
+- 工坊上架了第一个精品素材包 **Tiny Kingdoms**。
+- **新增 Antigravity**，和 Codex、Claude Code、OpenCode 一样，可以用你自己的账号来用。
+- **能找到 Windows 用户常放 Godot 的位置**：解压的下载包、Steam、Scoop、winget，没加到 PATH 也行。选到 Godot 自己的程序文件夹时，不会再被当成游戏导入。
+- 买素材包只是买下，之后再选放进哪个游戏；添加失败时，页面会说明原因。
+- AI 的回复以美术卡结尾时，会等你回答，不会再提示「继续剩下的任务」。
+
+这个版本还没有代码签名。第一次运行安装包时，Windows 可能提示“未知发布者”，请点“更多信息”，再点“仍要运行”。开启了智能应用控制（Smart App Control）的 Windows 会直接拦截。
+
 ## OpenPixo 1.0.12
 
 - **Moving characters.** A new **Moving character** page: describe a character or give a picture, see its portrait first, and order a 2D character that turns its head, blinks, talks and changes mood. It comes as one Pixo Motion file with players for Godot, Phaser and web games, and the AI can put it into your game for you. A character costs 150 credits and a portrait 4 or 7, with the price shown before you confirm.
