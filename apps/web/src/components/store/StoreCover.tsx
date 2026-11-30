@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties, type ReactElement } from 'react';
+import { useMemo, useState, type CSSProperties, type ReactElement } from 'react';
 import type { StoreCatalogItem } from '@openpixo/contracts';
 import { nameSeed } from './workshop-catalog';
 import styles from './StoreCover.module.css';
@@ -21,11 +21,13 @@ export function StoreCover({ item, className, eager = false, zoom = false }: {
   const [failed, setFailed] = useState<string>();
   const [loaded, setLoaded] = useState<string>();
   const src = item.coverUrl && failed !== item.coverUrl ? item.coverUrl : undefined;
-  useEffect(() => { setLoaded(undefined); }, [src]);
+  // `loaded` names the picture that finished, so a new cover starts hidden without a reset. A cached picture
+  // can finish before React attaches onLoad; the ref catches that one.
   const state = !src ? 'fallback' : loaded === src ? 'loaded' : 'loading';
   return <div className={[styles.cover, zoom ? styles.zoom : '', className ?? ''].filter(Boolean).join(' ')} data-kind={item.kind} data-cover-state={state}>
     <CoverArt name={item.name} kind={item.kind} />
     {src ? <img className={styles.image} src={src} alt="" loading={eager ? 'eager' : 'lazy'} decoding="async" draggable={false}
+      ref={image => { if (image?.complete && image.naturalWidth > 0 && loaded !== src) setLoaded(src); }}
       onLoad={() => setLoaded(src)} onError={() => setFailed(src)} /> : null}
   </div>;
 }

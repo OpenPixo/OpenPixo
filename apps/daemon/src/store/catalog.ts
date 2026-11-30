@@ -57,6 +57,11 @@ export function resolveStorePreview(db: Database.Database, name: string, index: 
   return null;
 }
 
+/** Asset packs live in OpenPixo Cloud, free or paid, and are downloaded into one game at a time. */
+export function isCloudPack(entry: Pick<MarketplacePluginEntry, 'kind' | 'source'>): boolean {
+  return entry.kind === 'asset-pack' && entry.source.startsWith('openpixo-cloud:');
+}
+
 export function storeEntries(db: Database.Database): Array<{ entry: MarketplacePluginEntry; marketplace: MarketplaceRow }> {
   const seen = new Set<string>();
   return listMarketplaces(db).flatMap(marketplace => marketplace.manifest.plugins.flatMap(entry => {

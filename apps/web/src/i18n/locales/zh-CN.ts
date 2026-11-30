@@ -282,6 +282,7 @@ export const zhCN: Dict = {
   'workshop.pack.game': '游戏',
   'workshop.pack.added': '已添加到「{name}」的 {folder}。里面的 PACK.md 会告诉 agent 每张图的用途。',
   'workshop.pack.needGame': '先新建一个游戏，再把这个素材包添加进去。',
+  'workshop.pack.signInHint': '登录后即可添加到你的游戏。',
   'workshop.pack.failed': '素材包没能添加，请重试。',
   'workshop.pack.notOwned': '当前登录的账号没有买过这个素材包。请用购买时的账号登录。',
   'workshop.pack.reason': '原因：{reason}',
