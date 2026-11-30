@@ -36,6 +36,9 @@ type ParserState = {
   // unseen suffix may be re-emitted.
   codexReasoningEmittedByItem: Map<string, number>;
   codexReasoningEmittedAny: boolean;
+  /** Antigravity tool steps already announced, keyed `<conversation>:<step index>`. */
+  antigravityToolUses: Set<string>;
+  antigravityTextEmitted: boolean;
 };
 
 type Usage = {
@@ -1050,6 +1053,125 @@ function handleCodexEvent(obj: unknown, onEvent: StreamEventHandler, state: Pars
   return false;
 }
 
+// Antigravity `agy --output-format stream-json` (recorded on agy 1.5.20 in
+// tests/fixtures/antigravity-cli-recordings). Every frame carries `event`:
+// `init` once (with agy's own `conversation_id`), one `step_update` per step
+// state change, then one terminal `result`. A step is `user_input`,
+// `agent_response` (text arrives as `text_delta`), `tool`, `system_message`,
+// `error_message` and the like; only responses and tools carry anything shown.
+// Tool names are mapped onto the canonical cards the chat already renders.
+const ANTIGRAVITY_FILE_TOOLS: Record<string, string> = {
+  write_file: 'Write',
+  write_to_file: 'Write',
+  edit_file: 'Edit',
+  replace_file_content: 'Edit',
+  multi_replace_file_content: 'Edit',
+  sed_file: 'Edit',
+  read_file: 'Read',
+  view_file: 'Read',
+};
+
+function antigravityToolUse(name: string, parameters: unknown): { name: string; input: unknown } {
+  const params = isRecord(parameters) ? parameters : {};
+  const filePath = typeof params.Path === 'string'
+    ? params.Path
+    : typeof params.TargetFile === 'string'
+      ? params.TargetFile
+      : typeof params.AbsolutePath === 'string'
+        ? params.AbsolutePath
+        : null;
+  const fileTool = ANTIGRAVITY_FILE_TOOLS[name];
+  if (fileTool && filePath) return { name: fileTool, input: { ...params, file_path: filePath } };
+  if (name === 'run_command' && typeof params.CommandLine === 'string') {
+    return { name: 'Bash', input: { command: params.CommandLine } };
+  }
+  if (name === 'update_steps' && Array.isArray(params.steps)) {
+    const todos = todoWriteInputFromItems(params.steps.map((step) => (
+      isRecord(step) && typeof step.title === 'string' ? { ...step, content: step.title } : step
+    )));
+    if (todos) return { name: 'TodoWrite', input: todos };
+  }
+  return { name, input: parameters ?? null };
+}
+
+function handleAntigravityEvent(obj: unknown, onEvent: StreamEventHandler, state: ParserState): boolean {
+  if (!isRecord(obj) || typeof obj.event !== 'string') return false;
+
+  if (obj.event === 'init') {
+    const conversationId = typeof obj.conversation_id === 'string' && obj.conversation_id
+      ? obj.conversation_id
+      : null;
+    onEvent({ type: 'status', label: 'initializing', sessionId: conversationId });
+    return true;
+  }
+
+  if (obj.event === 'step_update') {
+    const step = isRecord(obj.step_update) ? obj.step_update : null;
+    if (!step) return false;
+    if (step.step_type === 'agent_response') {
+      if (typeof step.text_delta === 'string' && step.text_delta.length > 0) {
+        state.antigravityTextEmitted = true;
+        onEvent({ type: 'text_delta', delta: step.text_delta });
+      }
+      return true;
+    }
+    if (step.step_type === 'tool') {
+      const toolInfo = isRecord(step.tool_info) ? step.tool_info : {};
+      const rawName = typeof toolInfo.name === 'string'
+        ? toolInfo.name
+        : typeof step.tool_name === 'string' ? step.tool_name : 'tool';
+      const id = `${String(step.conversation_id ?? '')}:${String(step.step_index ?? '')}`;
+      if (!state.antigravityToolUses.has(id)) {
+        state.antigravityToolUses.add(id);
+        const { name, input } = antigravityToolUse(rawName, toolInfo.parameters);
+        onEvent({ type: 'tool_use', id, name, input });
+      }
+      if (step.state === 'DONE' || step.state === 'ERROR') {
+        const error = isRecord(toolInfo.error) ? toolInfo.error : null;
+        const content = step.state === 'ERROR'
+          ? extractErrorMessage(error?.message ?? toolInfo.error, `${rawName} failed`)
+          : typeof toolInfo.output === 'string'
+            ? toolInfo.output
+            : stringifyContent(toolInfo.output ?? '');
+        onEvent({ type: 'tool_result', toolUseId: id, content, isError: step.state === 'ERROR' });
+      }
+      return true;
+    }
+    // user_input echoes the prompt; system_message, checkpoint and
+    // error_message carry nothing to show (a failure's text is on `result`).
+    return true;
+  }
+
+  if (obj.event === 'result') {
+    const result = isRecord(obj.result) ? obj.result : null;
+    if (!result) return false;
+    if (result.status !== 'SUCCESS') {
+      onEvent({
+        type: 'error',
+        message: typeof result.error === 'string' && result.error
+          ? result.error
+          : `Antigravity run ended with status ${String(result.status ?? 'unknown')}`,
+        raw: stringifyContent(obj),
+      });
+      return true;
+    }
+    if (!state.antigravityTextEmitted && typeof result.response === 'string' && result.response.length > 0) {
+      state.antigravityTextEmitted = true;
+      onEvent({ type: 'text_delta', delta: result.response });
+    }
+    const rawUsage = isRecord(result.usage) ? result.usage : {};
+    const usage: Usage = {};
+    if (typeof rawUsage.input_tokens === 'number') usage.input_tokens = rawUsage.input_tokens;
+    if (typeof rawUsage.output_tokens === 'number') usage.output_tokens = rawUsage.output_tokens;
+    if (typeof rawUsage.thinking_tokens === 'number') usage.thought_tokens = rawUsage.thinking_tokens;
+    if (typeof rawUsage.cache_read_tokens === 'number') usage.cached_read_tokens = rawUsage.cache_read_tokens;
+    if (Object.keys(usage).length > 0) onEvent({ type: 'usage', usage });
+    return true;
+  }
+
+  return false;
+}
+
 function createParserState(): ParserState {
   return {
     openCodeHeldText: [],
@@ -1066,6 +1188,8 @@ function createParserState(): ParserState {
     codexLastAgentMessageEndedWithNewline: false,
     codexReasoningEmittedByItem: new Map<string, number>(),
     codexReasoningEmittedAny: false,
+    antigravityToolUses: new Set<string>(),
+    antigravityTextEmitted: false,
   };
 }
 
@@ -1127,6 +1251,7 @@ export function createJsonEventStreamHandler(
 
     if (kind === 'opencode' && handleOpenCodeEvent(obj, onEvent, state)) return;
     if (kind === 'codex' && handleCodexEvent(obj, onEvent, state)) return;
+    if (kind === 'antigravity' && handleAntigravityEvent(obj, onEvent, state)) return;
 
     onEvent(boundedRawAgentEvent(line, obj));
   }

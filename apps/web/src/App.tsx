@@ -406,6 +406,7 @@ const CANONICAL_AGENT_ORDER = [
   'claude',
   'codex',
   'opencode',
+  'antigravity',
 ] as const;
 
 const CANONICAL_AGENT_ORDER_INDEX = new Map<string, number>(

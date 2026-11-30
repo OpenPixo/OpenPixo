@@ -114,6 +114,7 @@ const SEVERITY_LABELS = new Set([
 // command prefix denotes a tool's credentials rather than the agent's login.
 export const OWN_AGENT_COMMAND_NAMES: ReadonlySet<string> = new Set([
   'byok-opencode', 'openpixo-agent', 'claude', 'openclaude', 'codex', 'opencode', 'opencode-cli',
+  'antigravity', 'agy',
 ]);
 
 

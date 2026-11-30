@@ -5006,6 +5006,7 @@ export interface Dict {
   'settings.agentShort.claude': string;
   'settings.agentShort.codex': string;
   'settings.agentShort.opencode': string;
+  'settings.agentShort.antigravity': string;
   'chat.support.emailAction': string;
   'modelOptions.noMatch': string;
   'workspace.sideChatNeedsAgent': string;

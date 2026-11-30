@@ -203,20 +203,6 @@ test('opencode omits --dir for a run with no project directory', () => {
   assert.equal(args.includes('--dir'), false);
 });
 
-const AGY_STREAM_JSON_ARGS = [
-  '--input-format',
-  'stream-json',
-  '--output-format',
-  'stream-json',
-];
-
-function decodeAgyStdinFrame(stdin: string): unknown {
-  assert.ok(stdin.endsWith('\n'), 'agy stream-json input must be newline-terminated');
-  const lines = stdin.slice(0, -1).split('\n');
-  assert.equal(lines.length, 1, 'the prompt must be exactly one NDJSON message');
-  return JSON.parse(lines[0]!);
-}
-
 // ---- reasoning-effort clamp ------------------------------------------------
 // Drives clampCodexReasoning through the public buildArgs surface so the
 // helper stays non-exported. The wire-level `-c model_reasoning_effort="..."`

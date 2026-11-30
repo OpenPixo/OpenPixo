@@ -4909,6 +4909,7 @@ export const zhCN: Dict = {
   'settings.agentShort.claude': 'Anthropic 官方 CLI',
   'settings.agentShort.codex': 'OpenAI 官方 CLI',
   'settings.agentShort.opencode': '开源 AI 编程 CLI',
+  'settings.agentShort.antigravity': 'Google 官方 CLI（agy）',
   'project.conversationsLoadFailed': "无法加载此游戏的对话，请重启 OpenPixo 后重试。",
   'chat.support.emailAction': "发邮件",
   'modelOptions.noMatch': "没有匹配的模型",

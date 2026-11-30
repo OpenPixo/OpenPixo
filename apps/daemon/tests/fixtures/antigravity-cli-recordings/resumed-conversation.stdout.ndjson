@@ -1,0 +1,6 @@
+{"event":"init","conversation_id":"6bc88e68-f649-4758-bd64-b97cae6db76d","init":{"model":"gemini-3.8-flash-low","cwd":"C:\\work\\game","tools":["read_file","write_to_file","run_command"],"permission_mode":"request-review"}}
+{"event":"step_update","step_update":{"conversation_id":"6bc88e68-f649-4758-bd64-b97cae6db76d","step_index":5,"state":"DONE","step_type":"user_input"}}
+{"event":"step_update","step_update":{"conversation_id":"6bc88e68-f649-4758-bd64-b97cae6db76d","step_index":6,"state":"DONE","step_type":"system_message","duration_seconds":0.0010039}}
+{"event":"step_update","step_update":{"conversation_id":"6bc88e68-f649-4758-bd64-b97cae6db76d","step_index":7,"state":"ACTIVE","step_type":"agent_response","text_delta":"hello."}}
+{"event":"step_update","step_update":{"conversation_id":"6bc88e68-f649-4758-bd64-b97cae6db76d","step_index":7,"state":"DONE","step_type":"agent_response","text_delta":"txt\n","duration_seconds":3.4113979,"usage":{"input_tokens":15427,"output_tokens":3,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":15430}}}
+{"event":"result","result":{"conversation_id":"6bc88e68-f649-4758-bd64-b97cae6db76d","status":"SUCCESS","response":"hello.txt\n","duration_seconds":68.6212726,"num_turns":2,"usage":{"input_tokens":31513,"output_tokens":139,"thinking_tokens":0,"cache_read_tokens":11811,"total_tokens":31652}}}
