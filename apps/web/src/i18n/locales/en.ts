@@ -277,6 +277,7 @@ export const en: Dict = {
   'workshop.buy': 'Buy',
   'workshop.buyItem': 'Buy {name}',
   'workshop.owned': 'Owned',
+  'workshop.premium': 'Premium',
   'workshop.pack.addToGame': 'Add to game',
   'workshop.pack.adding': 'Adding…',
   'workshop.pack.game': 'Game',

@@ -286,6 +286,7 @@ export interface Dict {
   'workshop.buy': string;
   'workshop.buyItem': string;
   'workshop.owned': string;
+  'workshop.premium': string;
   'workshop.pack.addToGame': string;
   'workshop.pack.adding': string;
   'workshop.pack.game': string;

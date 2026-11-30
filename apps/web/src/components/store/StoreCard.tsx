@@ -34,12 +34,16 @@ export function StoreCard({ item, installing = false, disabled = false, onInstal
   const description = itemDescription(item, locale);
   const engines = item.engines.filter(engine => engine !== 'any');
   const paid = needsPurchase(item);
+  const premium = Boolean(item.tags?.includes('premium'));
   return <Wrapper className={styles.slot}>
-    <article className={styles.card} data-size={size} data-kind={item.kind} onClick={event => {
+    <article className={styles.card} data-size={size} data-kind={item.kind} data-premium={premium ? 'true' : undefined} onClick={event => {
       if (!opensItem(event.target, event.currentTarget)) return;
       navigate({ kind: 'home', view: 'store', storeItemName: item.name });
     }}>
-      <StoreCover item={item} zoom className={styles.cover} />
+      <div className={styles.coverWrap}>
+        <StoreCover item={item} zoom className={styles.cover} />
+        {premium ? <span className={styles.premiumBadge}>{t('workshop.premium')}</span> : null}
+      </div>
       <div className={styles.body}>
         <span className={styles.kind}>{t(`workshop.kind.${item.kind as WorkshopKind}`)}</span>
         <h3 className={styles.titleRow}>

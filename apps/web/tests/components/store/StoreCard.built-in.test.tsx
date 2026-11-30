@@ -44,4 +44,19 @@ describe('Workshop skill card', () => {
     card(skill);
     expect(screen.getByRole('button', { name: /install/i })).toBeTruthy();
   });
+
+  it('shows a Premium label badge only for items tagged premium', () => {
+    card(skill);
+    expect(screen.queryByText('Premium')).toBeNull();
+    cleanup();
+    card({
+      ...skill,
+      name: 'openpixo/tiny-kingdoms',
+      kind: 'asset-pack',
+      title: 'Tiny Kingdoms',
+      tags: ['premium', 'pixel'],
+      pricing: { type: 'paid', credits: 380, sku: 'workshop.tiny-kingdoms' },
+    });
+    expect(screen.getByText('Premium')).toBeTruthy();
+  });
 });

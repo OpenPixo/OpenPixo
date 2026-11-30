@@ -19,8 +19,24 @@
 }
 .card:hover .cover > *, .card:focus-within .cover > * { transform: scale(1.05); transition-duration: 200ms; }
 
+.coverWrap { position: relative; flex: none; overflow: hidden; }
 .cover { flex: none; }
 .card[data-size='default'] .cover { aspect-ratio: 16 / 9; }
+.card[data-premium='true'] { box-shadow: 0 0 0 1px rgba(232, 184, 72, 0.55), var(--sh-1); }
+.premiumBadge {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 2;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #f6d365, #d4942a);
+  color: #1a1204;
+  font: 700 11px/1.3 var(--mono);
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
 
 .body { display: flex; flex: 1; flex-direction: column; gap: 6px; padding: 14px 16px 16px; min-width: 0; }
 .card[data-size='feature'] .body { padding: 16px 18px 18px; }

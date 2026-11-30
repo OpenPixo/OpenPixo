@@ -277,6 +277,7 @@ export const zhCN: Dict = {
   'workshop.buy': '购买',
   'workshop.buyItem': '购买 {name}',
   'workshop.owned': '已拥有',
+  'workshop.premium': 'Premium',
   'workshop.pack.addToGame': '添加到游戏',
   'workshop.pack.adding': '正在添加…',
   'workshop.pack.game': '游戏',

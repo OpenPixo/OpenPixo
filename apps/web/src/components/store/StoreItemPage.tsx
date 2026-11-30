@@ -92,6 +92,7 @@ export function StoreItemPage({ name, projects, onTryExample, onOpenAccount }: {
   // Missing commercial terms stay explicit instead of guessing from an unfamiliar license.
   const commercial = item?.assetLicense?.commercialUse ?? (item && OPEN_LICENSES.includes(item.license) ? true : undefined);
   const title = item ? itemTitle(item, locale) : '';
+  const premium = Boolean(item?.tags?.includes('premium'));
   const tags = (item?.tags ?? []).filter(tag => !HIDDEN_TAGS.has(tag));
   const engines = (item?.engines ?? []).filter(engine => engine !== 'any');
   const paid = item ? needsPurchase(item) : false;
@@ -107,7 +108,7 @@ export function StoreItemPage({ name, projects, onTryExample, onOpenAccount }: {
         {loading ? <div className={styles.loading} role="status" aria-busy="true">{t('common.loading')}</div> : item ? <>
           <header className={styles.hero}>
             <div className={styles.heroCopy}>
-              <Eyebrow>{t('store.title')} · {t(`workshop.kind.${item.kind as WorkshopKind}`)}</Eyebrow>
+              <Eyebrow>{t('store.title')} · {t(`workshop.kind.${item.kind as WorkshopKind}`)}{premium ? ` · ${t('workshop.premium')}` : ''}</Eyebrow>
               <h1 ref={heading} tabIndex={-1}>{title}</h1>
               <p className={styles.description}>{itemDescription(item, locale)}</p>
               <div className={styles.meta}>
