@@ -1,5 +1,15 @@
 # Changelog
 
+## OpenPixo 1.0.14
+
+- **Moving characters show in the app.** The installed app said "This character cannot be shown here" for every moving character; the viewer now plays them, with moods, talking, pose and the pictures you take of them. Characters you already made are unchanged and need nothing redone.
+
+This build is not code signed yet. Windows may show "Unknown publisher" the first time you run the installer; choose **More info**, then **Run anyway**. Windows with Smart App Control turned on will block it.
+
+- **动态角色能在应用里显示了。** 之前安装版对每个动态角色都显示「这里无法显示这个角色」；现在查看器能正常播放，表情、说话、姿势和截图都能用。已经做好的角色不受影响，不用重做。
+
+这个版本还没有代码签名。第一次运行安装包时，Windows 可能提示“未知发布者”，请点“更多信息”，再点“仍要运行”。开启了智能应用控制（Smart App Control）的 Windows 会直接拦截。
+
 ## OpenPixo 1.0.13
 
 - **Fix up generated art in place.** Results in **Generate** now have free tools: remove a flat background, trim, cut colours, turn art into pixel art, or scale it up 2-4x, with no AI and no credits. **AI cutout** lifts a character off a busy background for 1 credit, with the price shown before you confirm.
