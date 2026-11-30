@@ -11,14 +11,24 @@ import { executeGameProcess, GameCommandTimeout, VERIFY_LOG_LIMIT } from './veri
 import { saveGameFrame } from './frame-store.js';
 import { godotMovieArgs } from './playtest-godot.js';
 import { godotHomeEnv } from './godot-home.js';
+import { findInstalledGodot, godotInConfiguredFolder } from './godot-locate.js';
 import { createGodotErrorCollector, godotProjectUsesCSharp } from './playtest-diagnostics.js';
 export { gameLocalUrl, VERIFY_LOG_LIMIT } from './verify-process.js';
 export type GameWebCapture = (input: GameWebCaptureRequest) => Promise<GameWebCaptureResult>;
 
+/**
+ * Where a game tool's executable is: the path set in Settings, else PATH, and
+ * for Godot also where Windows users unpack or install it (`godot-locate.ts`).
+ * A Godot path in Settings may name the folder Godot was unpacked into.
+ */
 export function gameToolResolver(overrides: Partial<Record<string, string>> = {}): (id: string) => string | null {
   return id => {
     const configured = overrides[id]?.trim();
-    if (!configured) return resolveOnPath(id === 'cocosCreator' ? 'CocosCreator' : id);
+    if (!configured) return resolveOnPath(id === 'cocosCreator' ? 'CocosCreator' : id) ?? (id === 'godot' ? findInstalledGodot() : null);
+    if (id === 'godot') {
+      const inFolder = godotInConfiguredFolder(configured);
+      if (inFolder) return inFolder;
+    }
     try {
       if (!path.isAbsolute(configured) || !statSync(configured).isFile()) return null;
       if (process.platform === 'win32' && !/\.(exe|cmd|bat|com)$/i.test(configured)) return null;

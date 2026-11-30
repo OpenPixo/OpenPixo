@@ -454,6 +454,18 @@ describe('NewGameDialog', () => {
       expect(JSON.parse(localStorage.getItem('pixo:new-game-draft.v3')!)).toMatchObject({ templateId: 'godot4-2d', title: 'Hollow Fox' });
     });
 
+    it('does not offer to open a project folder beside the missing-engine panel', async () => {
+      // Read as "open Godot's folder", it imported the engine itself as a game and skipped setup.
+      vi.mocked(fetchGameTemplates).mockResolvedValue(machine(false));
+      render(<NewGameDialog onOpenFolder={vi.fn()} onClose={vi.fn()} onCreated={vi.fn()} />);
+      await answerToEngine();
+      fireEvent.click(await screen.findByRole('radio', { name: /Godot/ }));
+      expect(screen.getByTestId('engine-missing')).toBeTruthy();
+      expect(screen.queryByRole('button', { name: en['game.wizard.existingProjectOpen'] })).toBeNull();
+      fireEvent.click(screen.getByRole('radio', { name: /Phaser/ }));
+      expect(screen.getByRole('button', { name: en['game.wizard.existingProjectOpen'] })).toBeTruthy();
+    });
+
     it('keeps Create disabled on a restored review whose engine is missing', async () => {
       vi.mocked(fetchGameTemplates).mockResolvedValue(machine(false));
       seedReview('godot4-2d');

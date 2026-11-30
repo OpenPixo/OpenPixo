@@ -106,6 +106,30 @@ describe('POST /api/import/folder', () => {
     expect(typeof tabs.updatedAt).toBe('number');
   });
 
+  it("refuses Godot's own program folder as a game, on import and as a working folder", async () => {
+    // People told Godot is missing picked this folder; imported, it skipped setup and became the agent's workspace.
+    const godotFolder = makeFolder();
+    await writeFile(path.join(godotFolder, 'Godot_v4.3-stable_win64.exe'), 'MZ');
+    await writeFile(path.join(godotFolder, 'Godot_v4.3-stable_win64_console.exe'), 'MZ');
+    const resp = await importFolder({ baseDir: godotFolder });
+    expect(resp.status).toBe(400);
+    const body = (await resp.json()) as { error: { code: string; details?: { executable?: string } } };
+    expect(body.error.code).toBe('ENGINE_INSTALL_FOLDER');
+    expect(path.basename(body.error.details?.executable ?? '')).toBe('Godot_v4.3-stable_win64.exe');
+
+    const game = makeFolder();
+    const imported = (await (await importFolder({ baseDir: game })).json()) as { project: { id: string } };
+    const replaceResp = await fetch(`${baseUrl}/api/projects/${imported.project.id}/working-dir`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ baseDir: godotFolder }),
+    });
+    expect(replaceResp.status).toBe(400);
+    expect(((await replaceResp.json()) as { error: { code: string } }).error.code).toBe('ENGINE_INSTALL_FOLDER');
+
+    // A game made with Godot keeps importing, even with an exported Godot build beside it.
+    await writeFile(path.join(godotFolder, 'project.godot'), 'config_version=5');
+    expect((await importFolder({ baseDir: godotFolder })).status).toBe(200);
+  });
+
   it.each([undefined, '我的 Godot 游戏'])('uses the project name as a locale-neutral first conversation title (%s)', async (name) => {
     const folder = makeFolder();
     const projectName = name ?? path.basename(folder);

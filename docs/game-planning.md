@@ -14,6 +14,7 @@ covered by [prompt-composition.md](prompt-composition.md#new-game-plan).
 - A plain idea typed on Home opens `NewGameDialog` before a project exists, and the text becomes its first message word for word.
 - A start that binds to a project the dialog cannot make (a plugin, a skill, a folder, other attached context) is created as before, and `ProjectView` opens `GameSetupDialog` and holds the first message when `newGameNeedsSetup` says so. Closing it continues in chat.
 - The finished sample stays one click, and an imported game with work in it is never interrupted.
+- An engine counts as installed when Settings names it, it is on PATH, or, for Godot on Windows, it sits where the zip, Steam, Scoop or winget put it (`apps/daemon/src/game/godot-locate.ts`). A Godot path in Settings may be the folder Godot was unpacked into. The "open the project folder" link is hidden beside the missing-engine panel, and importing Godot's own program folder is refused with `ENGINE_INSTALL_FOLDER`, because it would skip setup and make the engine's folder the game.
 - The required answers in `wizard-state.ts` ask more of a new game than `gameSetupStepComplete` asks of a stored setup, so older projects and scripted setups are not called unfinished. A stored setup counts as started with a genre plus a size or (older setups) platforms.
 - Older setups' release answers are kept and still become build requirements in `renderReleaseRequirements`; Steam is otherwise mentioned only when `steamLater` is set.
 

@@ -98,6 +98,10 @@ export const API_ERROR_CODES = [
   // client should retry shortly; the desktop runtime will re-register
   // on its existing retry schedule.
   'DESKTOP_AUTH_PENDING',
+  // A folder import or working-folder change picked the Godot program's own
+  // folder (an editor .exe and no project.godot), not a game. `details.executable`
+  // names the Godot program found there, for Settings -> Game engines.
+  'ENGINE_INSTALL_FOLDER',
   // Agent-facing tool endpoint authorization failures.
   'TOOL_TOKEN_MISSING',
   'TOOL_TOKEN_INVALID',

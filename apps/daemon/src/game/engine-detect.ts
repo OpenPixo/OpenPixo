@@ -4,6 +4,7 @@ import { GAME_PACKAGE_LOCKS, gamePackageManager } from './package-manager.js';
 import type { EngineCommand, EngineProfile, EngineToolStatus, GameEnginePaths } from '@openpixo/contracts';
 import { resolveOnPath } from '../runtimes/executables.js';
 import { discoverUnityBuild } from './verify-unity-build.js';
+import { findInstalledGodot, godotInConfiguredFolder } from './godot-locate.js';
 
 export const ENGINE_DETECTOR_VERSION = 4;
 const MAX_ENGINE_SUBDIRECTORIES = 50;
@@ -29,8 +30,11 @@ function executableFile(file: string): boolean {
 
 function toolStatus(id: string, opts: EngineDetectOptions): EngineToolStatus {
   const configured = (id === 'godot' || id === 'unity' || id === 'cocosCreator') ? opts.enginePaths?.[id]?.trim() : undefined;
-  if (configured) return { id, resolved: executableFile(configured), source: 'settings' };
-  const resolved = Boolean((opts.resolveOnPath ?? resolveOnPath)(id === 'cocosCreator' ? 'CocosCreator' : id));
+  if (configured) return { id, resolved: executableFile(configured) || (id === 'godot' && Boolean(godotInConfiguredFolder(configured))), source: 'settings' };
+  // An injected lookup is the whole answer (tests); the real one also finds Godot off PATH on Windows.
+  const resolved = opts.resolveOnPath
+    ? Boolean(opts.resolveOnPath(id === 'cocosCreator' ? 'CocosCreator' : id))
+    : Boolean(resolveOnPath(id === 'cocosCreator' ? 'CocosCreator' : id) ?? (id === 'godot' ? findInstalledGodot() : null));
   return { id, resolved, ...(resolved ? { source: 'path' as const } : {}) };
 }
 

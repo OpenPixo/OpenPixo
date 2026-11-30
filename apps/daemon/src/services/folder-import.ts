@@ -2,6 +2,7 @@ import { GAME_SAMPLE_TEMPLATE_ID, type ImportFolderRequest, type OrchestratorWor
 import type { Request, Response } from 'express';
 import type { RouteDeps } from '../server-context.js';
 import { folderHoldsExistingWork, newGamePlan } from '../game/plan.js';
+import { godotInstallFolderExecutable } from '../game/godot-locate.js';
 
 import { sandboxImportedProjectRootUnavailableReason } from '../sandbox-mode.js';
 import { parseOrchestratorWorkspace } from '../workspace-contract.js';
@@ -183,6 +184,12 @@ export function createFolderImporter(
       }
       const rejection = await rootRejectionReason(normalizedPath, trustedPickerImport, normalizedOrchestratorWorkspace);
       if (rejection) return sendApiError(res, 400, 'BAD_REQUEST', rejection);
+      // People told Godot is missing pick Godot's own folder here; as a game it
+      // would skip setup and let the agent write into the engine's folder.
+      const engineExecutable = godotInstallFolderExecutable(normalizedPath);
+      if (engineExecutable) {
+        return sendApiError(res, 400, 'ENGINE_INSTALL_FOLDER', 'this is the Godot program folder, not a game; set it in Settings -> Game engines instead', { details: { executable: engineExecutable } });
+      }
 
       const id = randomId();
       const now = Date.now();
