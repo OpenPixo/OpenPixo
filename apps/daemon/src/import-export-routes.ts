@@ -2,6 +2,7 @@ import type { ProjectMutations } from './projects/mutations.js';
 import { pendingFileRetirements } from './projects/file-retirements.js';
 import { createFolderImporter } from './services/folder-import.js';
 import { folderHoldsExistingWork } from './game/plan.js';
+import { godotInstallFolderExecutable } from './game/godot-locate.js';
 
 
 import type { Express, Response } from 'express';
@@ -215,6 +216,10 @@ export function registerImportRoutes(app: Express, ctx: RegisterImportRoutesDeps
         : sandboxImportedProjectRootUnavailableReason(normalizedPath);
       if (sandboxReason) {
         return sendApiError(res, 400, 'BAD_REQUEST', sandboxReason);
+      }
+      const engineExecutable = godotInstallFolderExecutable(normalizedPath);
+      if (engineExecutable) {
+        return sendApiError(res, 400, 'ENGINE_INSTALL_FOLDER', 'this is the Godot program folder, not a game; set it in Settings -> Game engines instead', { details: { executable: engineExecutable } });
       }
 
       const entryFile = await detectEntryFile(normalizedPath);

@@ -5021,6 +5021,7 @@ export interface Dict {
   'home.error.missingInputs': string;
   'home.error.missingInputsGeneric': string;
   'home.openFolderFailed': string;
+  'home.openFolderEngineInstall': string;
   'game.wizard.stylesFailed': string;
   'game.wizard.stylesRetry': string;
   'game.wizard.startOverTitle': string;

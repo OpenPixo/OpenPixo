@@ -671,7 +671,8 @@ export function NewGameDialog({ onClose, onCreated, onMade, initialTemplateId = 
         <p className={styles.empty} role="status">{t('game.noTemplates')}</p>
       ) : null}
       {missingEngine ? engineMissingPanel(missingEngine) : null}
-      {onOpenFolder ? (
+      {/* Not beside "Godot is missing": people read it as "open Godot's folder" and imported the engine as a game. */}
+      {onOpenFolder && !missingEngine ? (
         <p className={styles.existing}>
           {t('game.wizard.existingProject')}
           <Button size="sm" variant="ghost" onClick={() => { requestClose(); onOpenFolder(); }}>{t('game.wizard.existingProjectOpen')}</Button>

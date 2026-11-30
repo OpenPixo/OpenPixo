@@ -30,6 +30,15 @@ export function formatPickAndImportErrorDetails(details: unknown): string | unde
   return undefined;
 }
 
+/** The daemon's error code inside a pickAndImport failure's `details`, when it sent one. */
+export function pickAndImportErrorCode(result: OpenPixoHostProjectImportResult): string | undefined {
+  const details = 'details' in result ? result.details : undefined;
+  if (details == null || typeof details !== 'object') return undefined;
+  const error = (details as Record<string, unknown>).error;
+  const code = error != null && typeof error === 'object' ? (error as Record<string, unknown>).code : undefined;
+  return typeof code === 'string' ? code : undefined;
+}
+
 /** The headline is the caller's translated sentence; the raw reason only ever reaches `details`. */
 export function formatPickAndImportFailure(
   result: OpenPixoHostProjectImportResult,

@@ -8,7 +8,7 @@ import { useT } from '../i18n';
 import { pickLocalFolderPath } from '../state/projects';
 
 
-import { formatPickAndImportFailure } from '../utils/pickAndImportError';
+import { formatPickAndImportFailure, pickAndImportErrorCode } from '../utils/pickAndImportError';
 
 interface UseOpenFolderImportArgs {
   skillId?: string | null;
@@ -44,7 +44,9 @@ export function useOpenFolderImport({
           return;
         }
         if ('canceled' in result && result.canceled === true) return;
-        setError(formatPickAndImportFailure(result, t('home.openFolderFailed')));
+        // Godot's own folder, picked by someone told Godot is missing: say what it is and where it goes.
+        setError(formatPickAndImportFailure(result, t(pickAndImportErrorCode(result) === 'ENGINE_INSTALL_FOLDER'
+          ? 'home.openFolderEngineInstall' : 'home.openFolderFailed')));
       } catch (err) {
         setError({
           message: t('home.openFolderFailed'),
