@@ -115,7 +115,7 @@ A bug fix leads with a red spec: a falsifiable test that goes red before the sou
 
 Every user-facing capability must be reachable through both the web UI **and** the `pixo` CLI (`apps/daemon/src/cli.ts`). Shipping a feature with only one of the two surfaces is a regression.
 
-- The CLI is the embeddability contract. Agents running inside OpenPixo (Codex, Claude Code, OpenCode) and external agents drive capabilities such as media generation, asset processing, and recipes through `pixo` subcommands — they do not render the web UI. A UI-only capability cannot be used mid-task by an agent.
+- The CLI is the embeddability contract. Agents running inside OpenPixo (Codex, Claude Code, OpenCode, Antigravity) and external agents drive capabilities such as media generation, asset processing, and recipes through `pixo` subcommands — they do not render the web UI. A UI-only capability cannot be used mid-task by an agent.
 - Both surfaces must call the same `/api/*` endpoints; the daemon HTTP layer is the single source of truth, with `packages/contracts` carrying the shared DTOs.
 - The CLI form must support `--json` for machine-readable output and accept long-form prompts via `--prompt-file <path|->`, so jobs that pipe through `xargs`, `jq`, and `<heredoc` stay clean.
 - Adding a new capability is a three-step closure landed in the same change: HTTP endpoint in `apps/daemon/src/routes/` (legacy `src/*-routes.ts` files stay until touched; see `apps/daemon/AGENTS.md`) with a contract type in `packages/contracts/src/api/`, UI surface in `apps/web/src/`, and `pixo <capability>` subcommand registered through `SUBCOMMAND_MAP`. Do not stage them across PRs.
@@ -130,7 +130,7 @@ Every user-facing capability must be reachable through both the web UI **and** t
 
 ## Agent runtime conventions
 
-- Every productized runtime (Codex, Claude Code, OpenCode) keeps real CLI recordings; a new CLI version is replayed against them before support for it is claimed.
+- Every productized runtime (Codex, Claude Code, OpenCode, Antigravity) keeps real CLI recordings; a new CLI version is replayed against them before support for it is claimed.
 - Claude runs keep stdin open (`stream-json`) as generic mid-turn input infrastructure. The user's mid-turn message (`POST /api/runs/:id/steer`) is admitted only through `classifyRunSteering`; clarifying questions never travel through stdin (see "Product invariants").
 - Prompt input formats, stdin bookkeeping, Claude `stop_reason` precedence, recordings and steering: `apps/daemon/AGENTS.md` "Agent runtime conventions". Per-runtime behavior: `docs/agent-adapters.md`.
 

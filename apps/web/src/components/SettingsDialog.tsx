@@ -684,6 +684,7 @@ const AGENT_SHORT_DESCRIPTION_KEYS: Partial<Record<string, keyof Dict>> = {
   claude: 'settings.agentShort.claude',
   codex: 'settings.agentShort.codex',
   opencode: 'settings.agentShort.opencode',
+  antigravity: 'settings.agentShort.antigravity',
 };
 
 function agentShortDescription(agentId: string, t: (key: keyof Dict) => string): string | undefined {

@@ -4772,6 +4772,7 @@ export const en: Dict = {
   'settings.agentShort.claude': "Anthropic's official CLI",
   'settings.agentShort.codex': "OpenAI's official CLI",
   'settings.agentShort.opencode': 'Open-source agent CLI',
+  'settings.agentShort.antigravity': "Google's agent CLI (agy)",
   'project.conversationsLoadFailed': "Couldn't load this game's conversations. Restart OpenPixo and try again.",
   'chat.support.emailAction': "Send email",
   'modelOptions.noMatch': "No matching models",

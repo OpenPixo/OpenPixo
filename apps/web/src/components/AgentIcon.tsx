@@ -11,6 +11,7 @@ const ICON_EXT: Record<string, 'svg'> = {
   claude: 'svg',
   codex: 'svg',
   opencode: 'svg',
+  antigravity: 'svg',
 };
 
 // SVG marks that are single-color silhouettes (no baked brand colors).

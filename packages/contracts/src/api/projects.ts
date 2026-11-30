@@ -353,7 +353,7 @@ export interface Conversation {
 }
 
 /** Runtime identities retained by the local workbench. */
-export const RETAINED_AGENT_IDS = ['codex', 'claude', 'opencode', 'byok-opencode', 'openpixo-agent', 'mock'] as const;
+export const RETAINED_AGENT_IDS = ['codex', 'claude', 'opencode', 'antigravity', 'byok-opencode', 'openpixo-agent', 'mock'] as const;
 
 /** Explicit choices win; conversations keep their latest retained runtime. */
 export function resolveConversationAgentId(

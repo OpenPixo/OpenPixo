@@ -131,6 +131,8 @@ function userToolchainSearchPlan(options: WellKnownUserToolchainOptions): {
   // conventional dirs below, which are also added without an existence check.
   if (process.platform === "win32") {
     dirs.push(join(home, "AppData", "Roaming", "npm"));
+    // Google Antigravity's CLI installer puts `agy.exe` here and may not add it to PATH.
+    dirs.push(join(home, "AppData", "Local", "agy", "bin"));
   }
   dirs.push(
     join(home, ".local", "bin"),

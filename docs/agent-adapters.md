@@ -1,6 +1,7 @@
 # Agent adapters
 
-OpenPixo delegates the model and tool loop to Codex, Claude Code or OpenCode.
+OpenPixo delegates the model and tool loop to Codex, Claude Code, OpenCode or
+Antigravity.
 The daemon resolves the executable, supplies the game prompt and project working
 directory, and streams normalized events to the web UI and `pixo` CLI. BYOK uses
 OpenCode for the same loop, including filesystem tools.
@@ -21,6 +22,7 @@ of truth for the shipped registry:
 | `defs/claude.ts` | Claude Code | Claude stream-json |
 | `defs/opencode.ts` | OpenCode | OpenCode JSON events |
 | `defs/byok-opencode.ts` | BYOK OpenCode | OpenCode JSON events |
+| `defs/antigravity.ts` | Antigravity (`agy`) | agy stream-json events |
 
 `agents.ts` is a public re-export barrel. `detection.ts`, `executables.ts`,
 `resolution.ts`, `launch.ts`, `invocation.ts`, `models.ts` and `capabilities.ts`
@@ -96,6 +98,29 @@ The project cwd is the execution root, and explicitly allowed external
 directories can widen access. Codex sandbox choices and CLI/provider policy
 remain effective as implemented by their runtime helpers.
 
+## Antigravity
+
+`agy` (measured on 1.5.20) runs with `--output-format stream-json` and the
+prompt as plain text on stdin, so it takes the same file-backed stdin as
+OpenCode. agy reports its own `conversation_id` on `init`; the daemon captures
+it and continues later turns with `--conversation <id>`. Models come from
+`agy models` (they depend on the signed-in Google account) and go out with
+`--model`; reasoning goes out with `--effort`. Windows installs `agy.exe` under
+`%LOCALAPPDATA%gyin`, which detection searches; `AGY_BIN` overrides it.
+
+Headless agy cannot ask for a permission, so it refuses shell commands and MCP
+calls that nothing allows. A normal turn passes `--dangerously-skip-permissions`
+(gated on `--help`). A read-only turn passes instead
+`--settings '{"permissions":{"deny":["write_file(*)"]}}'`: agy checks that
+permission for every file write and edit tool, and with no skip flag every
+command is refused too, so a planning turn cannot change the project or make
+concept art through the host CLI. A build without `--settings` refuses the
+read-only turn rather than run it unguarded. Not `--mode plan`: that runs agy's
+own plan document flow, while the plan here is written in chat. agy is not a
+steering runtime. Tool steps map onto the canonical cards (`Write`, `Edit`,
+`Read`, `Bash`, and `update_steps` as `TodoWrite`). Recordings:
+`apps/daemon/tests/fixtures/antigravity-cli-recordings/`.
+
 ## Shared prompt, files and run lifecycle
 
 Every runtime receives `composeOpenPixoGamePrompt`, the resolved project cwd,
@@ -104,7 +129,7 @@ context. Selected skills are staged as project-private copies where possible;
 their bodies and read-only side-file guidance enter the same prompt. See
 [prompt composition](prompt-composition.md) for the host protocols.
 
-`claude-stream.ts`, `json-event-stream.ts` and the Codex app-server helpers
+`claude-stream.ts`, `json-event-stream.ts` (OpenCode and Antigravity) and the Codex app-server helpers
 normalize the retained transports into run events. Runtime tools write project
 files; the watcher, asset index and file workspace deliver the results. Missing
 thinking, tool or usage data stays absent rather than becoming invented values.

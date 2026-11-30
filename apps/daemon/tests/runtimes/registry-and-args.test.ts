@@ -16,7 +16,7 @@ test('AGENT_DEFS ids are unique', () => {
 
 test('retired saved runtime ids resolve to the normal no-agent state', () => {
   for (const id of [
-    'aider', 'amp', 'antigravity', 'atomcode', 'codebuddy', 'copilot',
+    'aider', 'amp', 'atomcode', 'codebuddy', 'copilot',
     'cursor-agent', 'deepseek', 'deepseek-harness', 'devin', 'gemini',
     'grok-build', 'hermes', 'kilo', 'kimi', 'kiro', 'mimo', 'pi',
     'qoder', 'qwen', 'reasonix', 'trae-cli', 'vibe',

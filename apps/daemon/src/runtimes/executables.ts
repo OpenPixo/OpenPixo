@@ -21,6 +21,7 @@ const AGENT_BIN_ENV_KEYS = new Map<string, string>([
   ['opencode', 'OPENCODE_BIN'],
   ['byok-opencode', 'OPENCODE_BIN'],
   ['openpixo-agent', 'OPENCODE_BIN'],
+  ['antigravity', 'AGY_BIN'],
 ]);
 
 const TOOLCHAIN_DIR_CACHE_TTL_MS = 5000;

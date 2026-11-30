@@ -6,6 +6,8 @@ const CODEX_PLAN_TOOL_NOTE = `Your plan tool is \`update_plan\` — use it for t
 
 const OPENCODE_PLAN_TOOL_NOTE = `Your plan tool is \`todowrite\` — use it for the plan step above; the host renders it as a live Todos card. Mark each item \`in_progress\` when started and \`completed\` as it lands.`;
 
+const ANTIGRAVITY_PLAN_TOOL_NOTE = `Your plan tool is \`update_steps\` — use it for the plan step above; the host renders it as a live Todos card. Mark each step \`in_progress\` when started and \`done\` as it lands.`;
+
 export function planToolNoteForRuntime(
   agentId: string | null | undefined,
   streamFormat: string | undefined,
@@ -13,6 +15,7 @@ export function planToolNoteForRuntime(
   // Claude Code exposes the stream-json plan tools.
   if (streamFormat === 'claude-stream-json') return CLAUDE_PLAN_TOOL_NOTE;
   if (agentId === 'codex') return CODEX_PLAN_TOOL_NOTE;
+  if (agentId === 'antigravity') return ANTIGRAVITY_PLAN_TOOL_NOTE;
   if (agentId === 'opencode' || usesBundledOpenCode(agentId)) {
     return OPENCODE_PLAN_TOOL_NOTE;
   }

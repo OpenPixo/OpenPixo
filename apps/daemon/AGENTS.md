@@ -125,7 +125,7 @@ Every user-facing capability needs a daemon route, a web surface and a `pixo` su
 
 ### CLI recordings
 
-- With no upstream to absorb CLI protocol changes (ADR 0006), every productized runtime (Codex, Claude Code, OpenCode) keeps real CLI recordings; a new CLI version is replayed against them before support for it is claimed.
+- With no upstream to absorb CLI protocol changes (ADR 0006), every productized runtime (Codex, Claude Code, OpenCode, Antigravity) keeps real CLI recordings; a new CLI version is replayed against them before support for it is claimed.
 - Verbatim Claude recordings backing the turn-boundary rules live in `tests/fixtures/claude-cli-recordings/` (see its `README.md`). Assert new turn-boundary behavior against those, **not** against the older hand-built Claude fixtures elsewhere in `tests/`: those put `stop_reason` on the `assistant` wrapper and describe a stream the current CLI no longer produces.
 
 ### Questions and steering

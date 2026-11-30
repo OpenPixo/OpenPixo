@@ -62,7 +62,7 @@ interface Props {
   openSignal?: number;
 }
 
-const LOCAL_CLIS = [{ id: 'codex' }, { id: 'claude' }, { id: 'opencode' }] as const;
+const LOCAL_CLIS = [{ id: 'codex' }, { id: 'claude' }, { id: 'opencode' }, { id: 'antigravity' }] as const;
 const EMPTY_MODELS: ProviderModelOption[] = [];
 
 /** One model menu for composer surfaces; persistence stays with the caller. */

@@ -1,3 +1,4 @@
+import { antigravityAgentDef } from './defs/antigravity.js';
 import { claudeAgentDef } from './defs/claude.js';
 import { codexAgentDef } from './defs/codex.js';
 import { opencodeAgentDef } from './defs/opencode.js';
@@ -12,6 +13,7 @@ export const SHIPPED_AGENT_DEFS: RuntimeAgentDef[] = [
   opencodeAgentDef,
   byokOpenCodeAgentDef,
   openpixoAgentDef,
+  antigravityAgentDef,
 ];
 
 export const AGENT_DEFS: RuntimeAgentDef[] = [...SHIPPED_AGENT_DEFS];
