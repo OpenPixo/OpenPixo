@@ -450,6 +450,9 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
       }
     }
     if (hostedModel && !options.grant) {
+      if (typeof design?.runs?.list === 'function' && design.runs.list({ projectId, status: 'active' }).length > 0) {
+        return sendApiError(res, 409, 'RUN_ACTIVE', 'User-confirmed credit spending waits until the current run on this game has ended.');
+      }
       const confirm = new AccountError('GENERATION_CONFIRMATION_REQUIRED');
       const { quoteId, cloudRequestId } = body;
       // A voice is the service's style, and it has to reach the cloud the way it was quoted.
@@ -1290,6 +1293,9 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
       if (optionalToolGrantFromRequest(req, { operation: 'media:generate' })) {
         const confirm = new AccountError('GENERATION_CONFIRMATION_REQUIRED');
         return res.status(confirm.status).json(confirm.response());
+      }
+      if (typeof design?.runs?.list === 'function' && design.runs.list({ projectId: project.id, status: 'active' }).length > 0) {
+        return sendApiError(res, 409, 'RUN_ACTIVE', 'User-confirmed credit spending waits until the current run on this game has ended.');
       }
       const body = req.body ?? {};
       const hosted: OpenPixoHostedMedia = ctx.media.openpixoHosted;

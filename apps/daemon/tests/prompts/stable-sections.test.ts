@@ -108,6 +108,14 @@ describe('describeChangedStableSections', () => {
     const hashes = computeStableSectionHashes(BASE);
     expect(describeChangedStableSections(hashes, hashes)).toEqual(['unattributed']);
   });
+
+  it('attributes characters and motion prompt inputs to media instead of unattributed', () => {
+    const before = computeStableSectionHashes(BASE);
+    const withCharacters = computeStableSectionHashes({ ...BASE, characters: { installed: [{ id: 'hero' }] } });
+    const withMotion = computeStableSectionHashes({ ...BASE, motion: { installed: [{ id: 'guide' }] } });
+    expect(describeChangedStableSections(before, withCharacters)).toEqual(['media']);
+    expect(describeChangedStableSections(before, withMotion)).toEqual(['media']);
+  });
 });
 
 describe('serializeStableSections / parseStableSections', () => {

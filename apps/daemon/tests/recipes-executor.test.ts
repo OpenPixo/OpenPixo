@@ -299,6 +299,26 @@ it('adopts the bundled VFX recipe as one continuous non-looping engine animation
   expect(tres).toContain('"loop": false');
   expect(tres).toContain('"name": &"effect"');
   expect(tres.match(/\[sub_resource type="AtlasTexture"/g)).toHaveLength(9);
+  expect(paths).toHaveLength(4);
+});
+
+it('adopts only the final converted track for bundled audio postprocess recipes', async () => {
+  const bgm = discoverRecipes(path.resolve(import.meta.dirname, '../../../plugins/_official')).find(recipe => recipe.id === 'bgm-loop')!;
+  const generate: typeof generateMedia = async args => {
+    const target = path.join(args.projectsRoot, args.projectId, args.output!);
+    await runFfmpeg(['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=2', '-c:a', 'pcm_s16le', target]);
+    return { name: args.output!, mime: 'audio/wav', providerId: 'media-gateway', providerError: null, warnings: [] } as unknown as Awaited<ReturnType<typeof generateMedia>>;
+  };
+  const audioModel: MediaModel = { id: 'suno-v5', provider: 'media-gateway', caps: ['music'], label: 'Suno', hint: '' };
+  const executor = new RecipeExecutor({ runtimeDataDir: data, projectRoot: root, db, mediaTasks: createMediaTaskStore(db), generate });
+  const started = await executor.start(bgm, 'p', project, { recipeId: bgm.id, count: 1, inputs: { mood: 'sunny village', name: 'village_theme', format: 'ogg', lengthSec: '30' } }, audioModel);
+  const ready = await executor.wait('p', started.id);
+  expect(ready.status, JSON.stringify(ready)).toBe('ready');
+  const candidate = ready.candidates[0]!;
+  expect(candidate.stagedFiles).toHaveLength(1);
+  expect(candidate.stagedFiles[0]).toMatchObject({ role: 'primary', mime: 'audio/ogg' });
+  const adopted = await executor.adopt('p', started.id, [candidate.id], { projectId: 'p', root: project });
+  expect(adopted.candidates[0]!.adoptedPaths).toEqual(['assets/audio/music/village_theme.ogg']);
 });
 
 it('starts the pixel grid at each frame origin when a pixel unit does not divide the frame size', async () => {

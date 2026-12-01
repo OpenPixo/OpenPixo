@@ -210,4 +210,22 @@ describe('pixo look', () => {
     expect(JSON.parse(written[1]!)).toMatchObject({ answer: ANSWER, model: OPENPIXO_AGENT_IMAGE_VIEWER_MODEL });
     expect(sent.map((entry) => entry.body.messages[1].content[0].text)).toEqual(['Is the sprite visible?', 'Is the sprite visible?']);
   });
+
+  it('falls back to a secondary vision model when the primary viewer returns a 5xx upstream failure', async () => {
+    await writeFile(path.join(projectDir, 'art', 'shot.png'), await png(32, 32));
+    let calls = 0;
+    reply = () => {
+      calls += 1;
+      if (calls === 1) {
+        return new Response(JSON.stringify({ error: { code: 'AGENT_UPSTREAM_FAILED', message: 'Viewer temporarily unavailable.' } }), { status: 503 });
+      }
+      return new Response(JSON.stringify({ choices: [{ index: 0, message: { role: 'assistant', content: ANSWER }, finish_reason: 'stop' }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json', 'x-openpixo-usage': JSON.stringify({ ...USAGE, model: 'openpixo-agent-claude-haiku-5-5' }) } });
+    };
+    const token = hostedRunToken();
+    const response = await look(token, { path: 'art/shot.png', question: 'Is the sprite visible?' });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ answer: ANSWER, model: 'openpixo-agent-claude-haiku-5-5' });
+    expect(sent.map((entry) => entry.body.model)).toEqual([OPENPIXO_AGENT_IMAGE_VIEWER_MODEL, 'openpixo-agent-claude-haiku-5-5']);
+  });
 });

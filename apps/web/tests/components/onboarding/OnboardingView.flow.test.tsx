@@ -414,6 +414,35 @@ describe('OnboardingView · subscription path', () => {
     expect(flow.last()).toMatchObject({ account: { mode: 'cloud' }, mode: 'daemon', agentId: 'codex' });
   });
 
+  it('offers 1-month Alipay plan pass or redeem code on the plan step', async () => {
+    const fetchMock = routes({
+      'GET /api/openpixo/credits/catalog': {
+        ...CATALOG,
+        plans: CATALOG.plans.map((plan) => ({ ...plan, paymentMethods: ['card', 'alipay'] })),
+      },
+      'POST /api/openpixo/credits/redeem': {
+        creditsGranted: 200,
+        credits: { available: 200, reserved: 0, subscription: null },
+      },
+    });
+    renderOnboarding({ agents: [CODEX] });
+    await signInWithEmail();
+
+    expect(await screen.findByRole('heading', { name: 'Choose a plan' })).toBeTruthy();
+    expect(await screen.findByTestId('onboarding-plan-pay-alipay')).toBeTruthy();
+    expect(screen.getByTestId('onboarding-plan-alipay-note').textContent).toContain('1 month only');
+    expect(screen.queryByTestId('onboarding-plan-alipay-hint')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('onboarding-redeem-toggle'));
+    fireEvent.change(screen.getByTestId('onboarding-redeem-input'), { target: { value: 'DOUYIN-200' } });
+    fireEvent.click(screen.getByTestId('onboarding-redeem-submit'));
+
+    expect(await screen.findByRole('heading', { name: "You're all set" })).toBeTruthy();
+    expect(screen.getByTestId('onboarding-credits').textContent).toBe('200');
+    const redeems = callsTo(fetchMock, 'POST', '/api/openpixo/credits/redeem');
+    expect(JSON.parse(String(redeems[0]?.[1]?.body))).toEqual({ code: 'DOUYIN-200' });
+  });
+
   it('skips the plan step for someone who already has a plan', async () => {
     routes({ 'GET /api/openpixo/account': SIGNED_IN, 'GET /api/openpixo/credits': PLAN_CREDITS });
     renderOnboarding({ agents: [CODEX] });

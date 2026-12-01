@@ -957,4 +957,43 @@ describe('what a hosted failure leaves in the log', () => {
     expect(logged).toContain(JOB_ID);
     expect(logged).toContain('studio-request-0001');
   });
+
+  it('downscales oversized (>1536px) reference images deterministically across quote and generate', async () => {
+    const sharpMod = (await import('sharp')).default;
+    const hugePng = await sharpMod({ create: { width: 2400, height: 1800, channels: 3, background: '#336699' } }).png().toBuffer();
+    const uploaded: Uint8Array[] = [];
+    const { h, hosted } = await setup({
+      states: ['succeeded'],
+      vendor: (_url, init) => {
+        if (init?.method === 'PUT' && init.body instanceof Uint8Array) uploaded.push(init.body);
+        return new Response(null, { status: 200 });
+      },
+    });
+    const seenShas: string[] = [];
+    h.cloud.handlers.set('POST /functions/v1/generation-reference', (request) => {
+      const sha = String(request.body.sha256);
+      const already = seenShas.includes(sha);
+      seenShas.push(sha);
+      return { body: { sha256: sha, uploadUrl: already ? null : 'https://upload.example/put?sig=1' } };
+    });
+    let quotedRefs: string[] = [];
+    h.cloud.handlers.set('POST /functions/v1/generation-quote', (request) => {
+      quotedRefs = (request.body.params as { references: string[] }).references;
+      return {
+        body: {
+          quoteId: QUOTE_ID, service: 'openpixo-image-edit', credits: 7, priceVersion: 1,
+          paramsDigest: 'a'.repeat(64), expiresAt: '2026-11-05T01:00:00.000Z', available: 500,
+          breakdown: { base: 7, longPrompt: 0, extraReferences: 0 },
+        },
+      };
+    });
+    const quote = await hosted.quote('openpixo-image-edit', PARAMS, [{ bytes: hugePng, mime: 'image/png' }]);
+    expect(quote.quoteId).toBe(QUOTE_ID);
+    expect(uploaded).toHaveLength(1);
+    const meta = await sharpMod(Buffer.from(uploaded[0]!)).metadata();
+    expect(Math.max(meta.width ?? 0, meta.height ?? 0)).toBe(1536);
+
+    await hosted.generate({ ...args('task-huge'), service: 'openpixo-image-edit', references: [{ bytes: hugePng, mime: 'image/png' }] });
+    expect(seenShas).toEqual([quotedRefs[0], quotedRefs[0]]);
+  });
 });

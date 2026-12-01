@@ -3,6 +3,7 @@ import { mkdir, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { crc32 } from 'node:zlib';
 import type Database from 'better-sqlite3';
+import sharp from 'sharp';
 import type {
   GeneratedProjectAssetFile, OpenPixoCloudGenerationJob, OpenPixoGenerationParams, OpenPixoGenerationQuote,
   OpenPixoGenerationReferenceResponse, OpenPixoGenerationServicesResponse, ProjectMetadata,
@@ -101,7 +102,31 @@ export interface HostedGenerateArgs {
 /** The most this app takes for one file; it is held in memory while saving. */
 const MAX_ARTIFACT_BYTES = 200 * 1024 * 1024;
 const MAX_REFERENCE_BYTES = 10 * 1024 * 1024;
+const MAX_RAW_REFERENCE_BYTES = 25 * 1024 * 1024;
+const MAX_HOSTED_REFERENCE_DIMENSION = 1536;
 const MAX_REFERENCES = 4;
+
+async function fitHostedReference(bytes: Buffer, mime: ReferenceMime): Promise<Buffer> {
+  try {
+    const meta = await sharp(bytes, { failOn: 'none' }).metadata();
+    const width = meta.width ?? 0;
+    const height = meta.height ?? 0;
+    if (width <= 0 || height <= 0 || Math.max(width, height) <= MAX_HOSTED_REFERENCE_DIMENSION) {
+      return bytes;
+    }
+    const pipeline = sharp(bytes, { failOn: 'none' }).resize({
+      width: MAX_HOSTED_REFERENCE_DIMENSION,
+      height: MAX_HOSTED_REFERENCE_DIMENSION,
+      fit: 'inside',
+      withoutEnlargement: true,
+    });
+    if (mime === 'image/png') return await pipeline.png({ compressionLevel: 9 }).toBuffer();
+    if (mime === 'image/jpeg') return await pipeline.jpeg({ quality: 90 }).toBuffer();
+    return await pipeline.webp({ quality: 90 }).toBuffer();
+  } catch {
+    return bytes;
+  }
+}
 /** Tries for one reference upload; a dropped one otherwise poisons that picture until the link expires. */
 const REFERENCE_UPLOAD_ATTEMPTS = 3;
 const REFERENCE_UPLOAD_RETRY_MS = 1_000;
@@ -467,19 +492,23 @@ export class OpenPixoHostedMedia {
     const trusted: TrustedReference[] = [];
     for (const image of images) {
       const mime = sniff(image.bytes);
-      if (!mime || !isReferenceMime(mime) || mime !== image.mime || image.bytes.length > MAX_REFERENCE_BYTES) throw new AccountError('GENERATION_PARAMS_INVALID');
-      const original = createHash('sha256').update(image.bytes).digest('hex');
+      if (!mime || !isReferenceMime(mime) || mime !== image.mime || image.bytes.length > MAX_RAW_REFERENCE_BYTES) {
+        throw new AccountError('GENERATION_PARAMS_INVALID');
+      }
+      const fittedBytes = await fitHostedReference(image.bytes, mime);
+      if (fittedBytes.length > MAX_REFERENCE_BYTES) throw new AccountError('GENERATION_PARAMS_INVALID');
+      const original = createHash('sha256').update(fittedBytes).digest('hex');
       const note = this.referenceNote(original);
       const variant = note?.variant ?? 0;
-      const bytes = variant ? referenceCopy(image.bytes, mime, variant) ?? image.bytes : image.bytes;
+      const bytes = variant ? referenceCopy(fittedBytes, mime, variant) ?? fittedBytes : fittedBytes;
       if (bytes.length > MAX_REFERENCE_BYTES) throw new AccountError('GENERATION_PARAMS_INVALID');
-      const sent = bytes === image.bytes ? original : createHash('sha256').update(bytes).digest('hex');
+      const sent = bytes === fittedBytes ? original : createHash('sha256').update(bytes).digest('hex');
       const fresh = note?.unconfirmed === true;
       let registered: OpenPixoGenerationReferenceResponse;
       try { registered = await this.options.cloud.generationReference(sent, mime, bytes.length, fresh ? { fresh: true } : undefined); }
       catch (error) {
         console.warn(`[media] hosted reference registration failed${fresh ? ' (fresh link asked)' : ''}: ${describeCloudFailure(error)}`);
-        if (cloudAnsweredFailure(error)) this.distrustReference(original, image.bytes, mime, mayReplace);
+        if (cloudAnsweredFailure(error)) this.distrustReference(original, fittedBytes, mime, mayReplace);
         throw error;
       }
       if (registered.uploadUrl) {
@@ -491,7 +520,7 @@ export class OpenPixoHostedMedia {
       } else {
         // Still unconfirmed if a fresh link was asked for and an older cloud said "there" anyway:
         // only the quote or the job that uses it proves it.
-        trusted.push({ sha256: original, bytes: image.bytes, mime });
+        trusted.push({ sha256: original, bytes: fittedBytes, mime });
       }
       hashes.push(sent);
     }

@@ -82,6 +82,10 @@ export const OPENPIXO_ACCOUNT_ERROR_CODES = [
   'BILLING_PLAN_PAST_DUE',
   'BILLING_PLAN_CHANGE_PENDING',
   'BILLING_PLAN_QUOTE_CHANGED',
+  'REDEEM_CODE_INVALID',
+  'REDEEM_CODE_ALREADY_USED',
+  'REDEEM_CODE_EXPIRED',
+  'REDEEM_RATE_LIMITED',
   'INSUFFICIENT_CREDITS',
   'STORE_PURCHASE_UNAVAILABLE',
   'GENERATION_PAUSED',
@@ -164,6 +168,8 @@ export interface OpenPixoCreditsSummary {
 export type OpenPixoLedgerKind =
   | 'topup'
   | 'subscription_grant'
+  | 'promo_grant'
+  | 'credit_return'
   | 'reserve'
   | 'settle'
   | 'release'
@@ -216,14 +222,27 @@ export interface OpenPixoCatalogResponse {
   purchasesPaused: boolean;
 }
 
+export type OpenPixoCheckoutPaymentMethod = 'card' | 'alipay';
+
 export interface CreateOpenPixoCheckoutRequest {
   sku: string;
+  /** Optional checkout mode; `'alipay'` on a plan buys a 1-month non-renewing pass. */
+  paymentMethod?: OpenPixoCheckoutPaymentMethod;
 }
 
 /** Open `checkoutUrl` in the system browser; credits arrive only via the verified Stripe webhook. */
 export interface CreateOpenPixoCheckoutResponse {
   checkoutUrl: string;
   checkoutId: string;
+}
+
+export interface RedeemOpenPixoCodeRequest {
+  code: string;
+}
+
+export interface RedeemOpenPixoCodeResponse {
+  creditsGranted: number;
+  credits: OpenPixoCreditsSummary;
 }
 
 /** Stripe customer portal for managing or cancelling a subscription. */

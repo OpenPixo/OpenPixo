@@ -4,12 +4,12 @@
 // slow timer) until the plan or a pack shows up; then the flow moves on.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Button } from '@openpixo/components';
-import type { OpenPixoCatalogResponse, OpenPixoCreditsSummary } from '@openpixo/contracts';
+import { Button, Input } from '@openpixo/components';
+import type { OpenPixoCatalogResponse, OpenPixoCheckoutPaymentMethod, OpenPixoCreditsSummary } from '@openpixo/contracts';
 import { useI18n } from '../../i18n';
 import type { Dict } from '../../i18n/types';
-import { markExternalBillingVisit, refreshOpenPixoCredits } from '../../hooks/useOpenPixoAccount';
-import { createOpenPixoCheckout, fetchOpenPixoCatalog } from '../../providers/openpixo-account';
+import { markExternalBillingVisit, refreshOpenPixoCredits, setOpenPixoCredits } from '../../hooks/useOpenPixoAccount';
+import { createOpenPixoCheckout, fetchOpenPixoCatalog, redeemOpenPixoCode } from '../../providers/openpixo-account';
 import { openExternalUrl } from '../../providers/registry';
 import { accountErrorMessage, formatCredits, formatMinorAmount, paymentMethodsLabel } from '../account/account-format';
 import { Icon } from '../Icon';
@@ -32,7 +32,7 @@ export const POPULAR_TIER: PlanTier = 'pro';
 
 type Phase =
   | { kind: 'choose' }
-  | { kind: 'opening'; sku: string }
+  | { kind: 'opening'; sku: string; paymentMethod?: OpenPixoCheckoutPaymentMethod }
   | { kind: 'waiting'; sku: string; url: string; startedAt: number };
 
 export interface PlanStepProps {
@@ -50,6 +50,9 @@ export function PlanStep({ credits, initialSku = null }: PlanStepProps) {
   const [phase, setPhase] = useState<Phase>({ kind: 'choose' });
   const [error, setError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
+  const [redeemOpen, setRedeemOpen] = useState(false);
+  const [redeemCode, setRedeemCode] = useState('');
+  const [redeeming, setRedeeming] = useState(false);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
@@ -84,12 +87,12 @@ export function PlanStep({ credits, initialSku = null }: PlanStepProps) {
     return () => window.clearInterval(timer);
   }, [waitingSince]);
 
-  async function pay(sku: string) {
+  async function pay(sku: string, paymentMethod?: OpenPixoCheckoutPaymentMethod) {
     if (phase.kind === 'opening') return;
     setError(null);
-    setPhase({ kind: 'opening', sku });
+    setPhase({ kind: 'opening', sku, ...(paymentMethod ? { paymentMethod } : {}) });
     try {
-      const { checkoutUrl } = await createOpenPixoCheckout(sku);
+      const { checkoutUrl } = await createOpenPixoCheckout(sku, paymentMethod);
       if (!mounted.current) return;
       markExternalBillingVisit();
       await openExternalUrl(checkoutUrl);
@@ -98,6 +101,23 @@ export function PlanStep({ credits, initialSku = null }: PlanStepProps) {
       if (!mounted.current) return;
       setError(accountErrorMessage(err, t));
       setPhase({ kind: 'choose' });
+    }
+  }
+
+  async function submitRedeem(event: React.FormEvent) {
+    event.preventDefault();
+    const trimmed = redeemCode.trim();
+    if (!trimmed || redeeming) return;
+    setRedeeming(true);
+    setError(null);
+    try {
+      const result = await redeemOpenPixoCode(trimmed);
+      setOpenPixoCredits(result.credits);
+      if (mounted.current) setRedeemCode('');
+    } catch (err) {
+      if (mounted.current) setError(accountErrorMessage(err, t));
+    } finally {
+      if (mounted.current) setRedeeming(false);
     }
   }
 
@@ -172,6 +192,8 @@ export function PlanStep({ credits, initialSku = null }: PlanStepProps) {
       popular: false,
     }));
   const current = options.find((option) => option.sku === selected) ?? null;
+  const currentPlan = view === 'plans' ? catalog.plans.find((plan) => plan.sku === selected) ?? null : null;
+  const planSupportsAlipay = Boolean(currentPlan?.paymentMethods.some((method) => method.toLowerCase() === 'alipay'));
 
   function showView(next: 'plans' | 'packs') {
     if (!catalog || next === view) return;
@@ -240,11 +262,45 @@ export function PlanStep({ credits, initialSku = null }: PlanStepProps) {
       ) : null}
       {error ? <p role="alert" className={setup.error}>{error}</p> : null}
       <Button size="lg" variant="primary" className={styles.wide} data-testid="onboarding-plan-pay"
-        disabled={!current || paused || busy} aria-busy={busy || undefined}
+        disabled={!current || paused || busy} aria-busy={(busy && !phase.paymentMethod) || undefined}
         onClick={() => { if (current) void pay(current.sku); }}>
-        {busy ? <Icon name="spinner" size={15} className="icon-spin" /> : null}
-        {busy ? t('account.opening') : view === 'plans' ? t('onboarding.planSubscribe') : t('onboarding.packBuy')}
+        {busy && !phase.paymentMethod ? <Icon name="spinner" size={15} className="icon-spin" /> : null}
+        {busy && !phase.paymentMethod ? t('account.opening') : view === 'plans' ? t('onboarding.planSubscribe') : t('onboarding.packBuy')}
       </Button>
+      {planSupportsAlipay && current ? (
+        <>
+          <Button size="lg" variant="secondary" className={styles.wide} data-testid="onboarding-plan-pay-alipay"
+            disabled={paused || busy} aria-busy={(busy && phase.paymentMethod === 'alipay') || undefined}
+            onClick={() => void pay(current.sku, 'alipay')}>
+            {busy && phase.paymentMethod === 'alipay' ? <Icon name="spinner" size={15} className="icon-spin" /> : null}
+            {busy && phase.paymentMethod === 'alipay' ? t('account.opening') : t('account.alipayOneMonth')}
+          </Button>
+          <p className={setup.fineprint} data-testid="onboarding-plan-alipay-note">{t('account.alipayOneMonthNote')}</p>
+        </>
+      ) : null}
+      <div className={setup.redeemArea}>
+        {!redeemOpen ? (
+          <Button variant="ghost" size="sm" className={setup.redeemToggle} data-testid="onboarding-redeem-toggle"
+            onClick={() => setRedeemOpen(true)}>
+            {t('onboarding.redeemToggle')}
+          </Button>
+        ) : (
+          <form className={setup.redeemForm} onSubmit={(event) => void submitRedeem(event)}>
+            <Input
+              value={redeemCode}
+              onChange={(event) => { setRedeemCode(event.target.value); if (error) setError(null); }}
+              placeholder={t('account.redeem.placeholder')}
+              aria-label={t('account.redeem.placeholder')}
+              autoComplete="off"
+              disabled={redeeming}
+              data-testid="onboarding-redeem-input"
+            />
+            <Button type="submit" variant="secondary" size="sm" disabled={redeeming || !redeemCode.trim()} data-testid="onboarding-redeem-submit">
+              {redeeming ? t('account.redeem.submitting') : t('account.redeem.submit')}
+            </Button>
+          </form>
+        )}
+      </div>
       <p className={setup.fineprint}>{t('onboarding.planFineprint')}</p>
     </div>
   );

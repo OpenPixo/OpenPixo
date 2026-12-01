@@ -149,5 +149,5 @@ public sealed class PixelArtImport : AssetPostprocessor
 - [ ] Selected derivatives match the agreed canvas, alpha and baseline rules (and the user's palette, if set) without unrequested art changes.
 - [ ] Native-size, integer-zoom and in-game reviews include animation transitions and actual backgrounds.
 - [ ] Output paths and preservation results are checked; unresolved visual defects are named.
-- [ ] Use `pixo game run <projectId> --json`, or the Editor on Unity, if motion or alignment needs interaction; a build alone cannot establish art consistency.
+- [ ] Use `pixo game playtest` (or ask the user to play in the Game tab, or the Editor on Unity) if motion or alignment needs interaction; a build alone cannot establish art consistency.
 - [ ] After integration, inspect `pixo game verify --steps check,build,run --screenshot --json`; identify skipped checks and visually review the screenshot.

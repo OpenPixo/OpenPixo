@@ -180,7 +180,13 @@ describe('the art budget', () => {
       authorizeProjectRequest: async () => true, authorizeProjectToolRequest: async () => true } as never);
     registerArtBudgetRoutes(app, { db, http, ...artBudget, readImageTools: async () => ownImageTool ? ['openai'] : [],
       authorizeProjectRequest: async () => true } as never);
-    const design = { runs: { get: (id: string) => ({ id, mediaExecution: undefined }), noteMediaTaskFailure: () => {} },
+    const design = {
+      runs: {
+        list: ({ projectId, status }: { projectId?: string; status?: string }) =>
+          status === 'active' ? (projectId ? (busy.has(projectId) ? [{}] : []) : [...busy].map(() => ({}))) : [],
+        get: (id: string) => ({ id, mediaExecution: undefined }),
+        noteMediaTaskFailure: () => {},
+      },
       readAnalyticsContext: () => null, analytics: { capture: () => {} }, getAppVersion: () => 'test' };
     registerMediaRoutes(app, {
       db, design, http, paths, ids: { randomUUID }, auth,
@@ -1205,10 +1211,9 @@ describe('the art budget', () => {
       expect(task.status).toBe('done');
     });
 
-    // The known gap, pinned so it stays visible: this path cannot tell the user from a
-    // shell. No token, no Origin and a loopback peer is all it asks, and an agent's
-    // shell can send that during a run. Reported to the owner, not changed here.
-    it('known gap: a token-less local call spends outside the budget, even during a run', async () => {
+    // An agent's shell only exists while a run is active, so token-less local quote/generate
+    // waits for the active run to end just like `/art-budget` and `/art-budget/approve`.
+    it('refuses a token-less local quote or confirmed generate while a run is active on the game', async () => {
       const id = project();
       expect((await setBudget(id, 4)).status).toBe(200);
       busy.add(id);
@@ -1216,8 +1221,9 @@ describe('the art budget', () => {
       const shell = await fetch(`${harness.base}/api/projects/${id}/media/generate`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
       });
-      expect((await finished(shell)).status).toBe('done');
-      expect(cloud.charged).toBe(4);
+      expect(shell.status).toBe(409);
+      expect((await errorOf(shell)).code).toBe('RUN_ACTIVE');
+      expect(cloud.charged).toBe(0);
       expect((await budget(id))?.usedCredits).toBe(0);
     });
 
@@ -1232,6 +1238,21 @@ describe('the art budget', () => {
       const id = project();
       const response = await post(`/api/projects/${id}/media/openpixo-quote`, { service: 'openpixo-image', prompt: 'x' }, { Authorization: `Bearer ${token(id)}` });
       expect(response.status).toBe(403);
+    });
+
+    it('refuses token-less confirmed-quote spending while an agent run is active on the game', async () => {
+      const id = project();
+      const quoted = await (await post(`/api/projects/${id}/media/openpixo-quote`, { service: 'openpixo-image', prompt: 'sneaky' })).json() as { quoteId: string };
+      busy.add(id);
+      const whileBusyQuote = await post(`/api/projects/${id}/media/openpixo-quote`, { service: 'openpixo-image', prompt: 'sneaky' });
+      expect(whileBusyQuote.status).toBe(409);
+      expect((await errorOf(whileBusyQuote)).code).toBe('RUN_ACTIVE');
+      const whileBusyGen = await post(`/api/projects/${id}/media/generate`, {
+        surface: 'image', model: 'openpixo-image', prompt: 'sneaky', quoteId: quoted.quoteId, cloudRequestId: 'sneaky-request-01', output: 'art/sneaky.png',
+      });
+      expect(whileBusyGen.status).toBe(409);
+      expect((await errorOf(whileBusyGen)).code).toBe('RUN_ACTIVE');
+      expect(cloud.charged).toBe(0);
     });
   });
 

@@ -137,7 +137,8 @@
           }
         },
         {
-          "op": "seamless-check"
+          "op": "seamless-check",
+          "keep": false
         }
       ],
       "checks": [

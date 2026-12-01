@@ -38,7 +38,7 @@ Reuse the current generator and traversal rules; a seed bug does not require rep
 3. Validate clearance at spawn and goal. Check reachability against actual traversal.
 4. Bound retries and record seed, generator version and parameters for failures.
 5. Replay known seeds plus a bounded sweep using the project's existing check runner.
-6. Run `pixo game verify --steps check,build --json`, inspect logs and skipped steps, then play representative accepted maps with `pixo game run <projectId> --json`, or in the Editor on Unity.
+6. Run `pixo game verify --steps check,build,run --screenshot --json` and `pixo game playtest` on representative accepted maps (`pixo game run` is user-only), or ask the user to test in the Editor on Unity.
 
 Commands assume `PIXO_PROJECT_ID`; otherwise add `--project <id>`.
 

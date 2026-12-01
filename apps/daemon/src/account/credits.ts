@@ -3,6 +3,7 @@ import type {
   OpenPixoCreditsSummary, OpenPixoEntitlement, OpenPixoLedgerEntry, OpenPixoLedgerResponse,
   OpenPixoPendingDowngrade, OpenPixoPendingUpgrade, OpenPixoPlanChangeOutcome, OpenPixoPlanChangeQuote,
   OpenPixoPlanChangeResponse, OpenPixoStoreDownloadResponse, OpenPixoStorePurchaseResponse, OpenPixoSubscription,
+  RedeemOpenPixoCodeResponse,
 } from '@openpixo/contracts';
 import { cloudServiceError } from './errors.js';
 import { record } from './supabase.js';
@@ -73,7 +74,8 @@ export function creditsLedger(value: unknown): OpenPixoLedgerResponse {
   const entries: OpenPixoLedgerEntry[] = list(item.entries).map((entry) => {
     const row = record(entry);
     const kind = row.kind;
-    if (kind !== 'topup' && kind !== 'subscription_grant' && kind !== 'reserve' && kind !== 'settle'
+    if (kind !== 'topup' && kind !== 'subscription_grant' && kind !== 'promo_grant' && kind !== 'credit_return'
+      && kind !== 'reserve' && kind !== 'settle'
       && kind !== 'release' && kind !== 'refund' && kind !== 'adjustment' && kind !== 'purchase'
       && kind !== 'multiplayer' && kind !== 'plan_expiry' && kind !== 'usage') invalid();
     return { id: text(row.id), kind, amount: integer(row.amount, true), balanceAfter: integer(row.balanceAfter, true),
@@ -115,6 +117,11 @@ function stripeUrl(value: unknown, hostname: string): string {
 export function checkoutResponse(value: unknown): CreateOpenPixoCheckoutResponse {
   const item = record(value);
   return { checkoutUrl: stripeUrl(item.checkoutUrl, 'checkout.stripe.com'), checkoutId: text(item.checkoutId) };
+}
+
+export function redeemCodeResponse(value: unknown): RedeemOpenPixoCodeResponse {
+  const item = record(value);
+  return { creditsGranted: integer(item.creditsGranted), credits: creditsSummary(item.credits) };
 }
 
 export function portalResponse(value: unknown): OpenPixoBillingPortalResponse {

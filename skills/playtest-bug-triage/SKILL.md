@@ -40,7 +40,7 @@ If reproduction remains uncertain, report attempts and add bounded diagnostics i
 
 Commands assume `PIXO_PROJECT_ID`; otherwise add `--project <id>`.
 Keep credentials and personal data out of copied diagnostics.
-On Unity, `verify` runs `check` and `build` only; `pixo game run` and `playtest` return unsupported, so reproduce with the Editor, a player build or the test below.
+On Unity, `verify` runs `check` and `build` only; `playtest` returns unsupported (`pixo game run` is user-only), so reproduce with the test below or ask the user to run in the Editor or a player build.
 
 ## Choose priority and evidence
 
@@ -191,5 +191,5 @@ Regression: duplicate delivery awards once; another coin still works; restart re
 - [ ] A normal route and relevant boundary pass; original saves and useful evidence remain intact.
 - [ ] Repeat the applicable `pixo game playtest --script repro.json --duration 3 --json`, Unity test or interactive route; inspect state as well as frames.
 - [ ] Report cause, changed owner, evidence and remaining uncertainty; remove noisy temporary diagnostics.
-- [ ] Stop only a runtime you started: `pixo game stop <projectId> --json`.
+- [ ] Do not leave background servers running (`pixo game verify` and `pixo game playtest` clean up their own sessions; `pixo game run` / `stop` are user-only).
 - [ ] Inspect `pixo game verify --steps check,build,run --screenshot --json`; read logs and identify steps that were skipped or unavailable.

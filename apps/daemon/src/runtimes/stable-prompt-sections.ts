@@ -45,6 +45,8 @@ const SECTION_INPUTS = {
     'agentImageModel',
     'recipes',
     'artStyle',
+    'characters',
+    'motion',
   ],
   runtime: [
     'agentId',

@@ -176,7 +176,25 @@ export async function installMotionCharacter(input: MotionInstallInput): Promise
     await rm(await recipePath(projectDir, `${place.folder}/${known.slug}${CARD}`), { force: true });
   }
   const player = await installPlayer(projectDir, input.sdkDir, place);
+  if (place.engine === 'godot') await ensureGodotExportFilter(projectDir, profile);
   return { characterId: character.id, slug, name: character.name, file, engine: place.engine, player: player.files, playerState: player.state, usage: await usage(place, slug, input.sdkDir) };
+}
+
+/** Ensures Godot's `export_presets.cfg` includes `*.pxmo` when the project already has export presets configured. */
+async function ensureGodotExportFilter(projectDir: string, profile: EngineProfile): Promise<void> {
+  const marker = profile.evidence.find(f => f === 'project.godot' || f.endsWith('/project.godot')) ?? 'project.godot';
+  const presetsRel = under(path.posix.dirname(marker), 'export_presets.cfg');
+  const presetsFile = await recipePath(projectDir, presetsRel).catch(() => null);
+  if (!presetsFile) return;
+  const source = await readFile(presetsFile, 'utf8').catch(() => null);
+  if (source === null) return;
+  const updated = source.replace(/^include_filter="([^"]*)"/gmu, (line, raw: string) => {
+    const entries = raw.split(',').map(part => part.trim()).filter(Boolean);
+    if (entries.includes('*.pxmo')) return line;
+    entries.push('*.pxmo');
+    return `include_filter="${entries.join(', ')}"`;
+  });
+  if (updated !== source) await writeWhole(presetsFile, updated);
 }
 
 /** The moving characters in a game. What is in its folder counts, so a copied or restored game is right too. */

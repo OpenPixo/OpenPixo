@@ -9,7 +9,7 @@ import {
   assertJobId, assertQuoteId, assertServiceId, CLOUD_REQUEST_ID, generationJob, generationParams, generationQuote, generationReference, generationServices,
 } from './cloud-media.js';
 import { AGENT_CONTEXT, CLOUD_ITEM_NAME, cloudSkillCatalog, cloudToolList } from '../cloud-skills/wire.js';
-import { checkoutResponse, creditsCatalog, creditsLedger, creditsSummary, entitlementsResponse, planChangeQuote, planChangeResponse, portalResponse, storeDownloadResponse, storePurchaseResponse } from './credits.js';
+import { checkoutResponse, creditsCatalog, creditsLedger, creditsSummary, entitlementsResponse, planChangeQuote, planChangeResponse, portalResponse, redeemCodeResponse, storeDownloadResponse, storePurchaseResponse } from './credits.js';
 import { AccountError, accountError } from './errors.js';
 import { onlineResetResponse, onlineStatusResponse } from './online-cloud.js';
 import { publishBeginResponse, publishFinishResponse, shareLimitResponse, shareListResponse, shareStatusResponse, type PublishBeginInput } from './publish-cloud.js';
@@ -407,11 +407,24 @@ export class OpenPixoAccountService {
     if (cursor !== undefined) query.set('cursor', cursor);
     return creditsLedger(await this.edge('credits-ledger', 'GET', undefined, `?${query}`));
   }
-  async catalog() { return creditsCatalog(await this.cloud().edge('catalog', 'GET')); }
-  async checkout(value: unknown) {
+  async catalog() { return creditsCatalog(await this.cloud().edge('catalog', 'GET', undefined, undefined, '?v=2')); }
+  async checkout(value: unknown, paymentMethod?: unknown) {
     this.assertConfigured();
     if (typeof value !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/u.test(value)) throw new AccountError('BILLING_SKU_UNKNOWN');
-    return checkoutResponse(await this.edge('create-checkout', 'POST', { sku: value }));
+    if (paymentMethod !== undefined && paymentMethod !== 'card' && paymentMethod !== 'alipay') throw new AccountError('BILLING_SKU_UNKNOWN');
+    return checkoutResponse(await this.edge('create-checkout', 'POST', { sku: value, ...(paymentMethod ? { paymentMethod } : {}) }));
+  }
+  async redeemCode(value: unknown) {
+    this.assertConfigured();
+    if (typeof value !== 'string') throw new AccountError('REDEEM_CODE_INVALID');
+    const trimmed = value.trim();
+    const normalized = trimmed.replace(/[\s-]+/gu, '');
+    if (normalized.length < 4 || normalized.length > 64 || !/^[A-Za-z0-9]+$/u.test(normalized)) {
+      throw new AccountError('REDEEM_CODE_INVALID');
+    }
+    const result = redeemCodeResponse(await this.edge('redeem-code', 'POST', { code: trimmed }));
+    this.creditsChanged();
+    return result;
   }
   async portal() { return portalResponse(await this.edge('billing-portal', 'POST')); }
 

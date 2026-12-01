@@ -135,6 +135,16 @@ describe('pixo credits', () => {
     expect(ledger.url.searchParams.get('limit')).toBe('7'); expect(ledger.url.searchParams.get('cursor')).toBe('page+two');
     expect(await invoke(['buy', 'credits_1000', '--no-browser'])).toEqual(CHECKOUT);
     expect(vi.mocked(console.error).mock.calls.some((call) => String(call[0]).includes('after payment is confirmed'))).toBe(true);
+    expect(await invoke(['buy', 'monthly_2000', '--payment-method', 'alipay', '--no-browser'])).toEqual(CHECKOUT);
+    expect(h.cloud.requests.filter((request) => request.url.pathname.endsWith('/create-checkout')).at(-1)?.body)
+      .toEqual({ sku: 'monthly_2000', paymentMethod: 'alipay' });
+    h.cloud.handlers.set('POST /functions/v1/redeem-code', () => ({
+      body: { creditsGranted: 200, credits: { available: 1100, reserved: 100, subscription: null } },
+    }));
+    expect(await invoke(['redeem', 'PIXO-2026'])).toEqual({
+      creditsGranted: 200,
+      credits: { available: 1100, reserved: 100, subscription: null },
+    });
     expect(await invoke(['portal', '--no-browser'])).toEqual(PORTAL);
   });
 

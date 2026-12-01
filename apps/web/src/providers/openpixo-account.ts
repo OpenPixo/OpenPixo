@@ -7,10 +7,12 @@ import type {
   OpenPixoAccountStatus,
   OpenPixoBillingPortalResponse,
   OpenPixoCatalogResponse,
+  OpenPixoCheckoutPaymentMethod,
   OpenPixoCreditsSummary,
   OpenPixoLedgerResponse,
   OpenPixoPlanChangeQuote,
   OpenPixoPlanChangeResponse,
+  RedeemOpenPixoCodeResponse,
   StartEmailSignInResponse,
   StartGoogleSignInResponse,
 } from '@openpixo/contracts';
@@ -138,8 +140,15 @@ export function fetchExchangeRates(signal?: AbortSignal) {
   return request<ExchangeRatesResponse>('/api/exchange-rates', { signal });
 }
 
-export function createOpenPixoCheckout(sku: string) {
-  return request<CreateOpenPixoCheckoutResponse>('/api/openpixo/credits/checkout', post({ sku }));
+export function createOpenPixoCheckout(sku: string, paymentMethod?: OpenPixoCheckoutPaymentMethod) {
+  return request<CreateOpenPixoCheckoutResponse>('/api/openpixo/credits/checkout', post({
+    sku,
+    ...(paymentMethod ? { paymentMethod } : {}),
+  }));
+}
+
+export function redeemOpenPixoCode(code: string) {
+  return request<RedeemOpenPixoCodeResponse>('/api/openpixo/credits/redeem', post({ code }));
 }
 
 export function createOpenPixoBillingPortal() {

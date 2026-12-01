@@ -126,7 +126,8 @@
           "params": {
             "width": 960,
             "height": 960
-          }
+          },
+          "keep": false
         },
         {
           "op": "remove-bg",
@@ -134,13 +135,15 @@
             "mode": "chroma",
             "color": "#000000",
             "tolerance": 0
-          }
+          },
+          "keep": false
         },
         {
           "op": "slice",
           "params": {
             "grid": "{{grid}}"
-          }
+          },
+          "keep": false
         },
         {
           "op": "export-spritesheet",

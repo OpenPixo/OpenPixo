@@ -92,12 +92,17 @@ export function findRecipe(recipes: RecipeDetail[], id: string): RecipeDetail {
 // Local tools and general result actions (a cutout) come after the plain recipes: the agent has
 // `pixo asset` for the same steps, and an action needs a result before it is any use.
 const promptRank = (recipe: RecipeDetail) => recipe.surface === 'code' ? 3 : recipe.local || recipe.category === 'action' ? 2 : recipe.category === 'plain' ? 1 : 0;
+const is3dOnlyPreset = (recipe: RecipeDetail) => recipe.category === '3d' || recipe.id === 'pbr-texture' || recipe.id === 'skybox';
 
 export function gameRecipePromptEntries(bundledPluginsDir: string, engine?: string, locale?: string): GameRecipePromptEntry[] {
+  const twoDimensionalEngine = engine === 'phaser';
   return discoverRecipes(bundledPluginsDir)
     .filter(recipe => recipe.engines.includes('any') || recipe.engines.includes(engine ?? 'unknown'))
-    // Presets first, then the plain recipes (which do what a raw media call does), then code.
-    .sort((a, b) => promptRank(a) - promptRank(b) || a.id.localeCompare(b.id))
+    // Presets first (verified ahead of unverified, 2D ahead of 3D on 2D engines), then plain recipes, then actions/tools, then code.
+    .sort((a, b) => promptRank(a) - promptRank(b)
+      || Number(Boolean(b.verified)) - Number(Boolean(a.verified))
+      || (twoDimensionalEngine ? Number(is3dOnlyPreset(a)) - Number(is3dOnlyPreset(b)) : 0)
+      || a.id.localeCompare(b.id))
     .slice(0, GAME_RECIPES_PROMPT_LIMIT)
     .map(recipe => ({ id: recipe.manifest.name, title: resolveLocalizedText(recipe.manifest.title_i18n, locale) || recipe.title, surface: recipe.surface, category: recipe.category,
       verified: recipe.verified ?? false }));

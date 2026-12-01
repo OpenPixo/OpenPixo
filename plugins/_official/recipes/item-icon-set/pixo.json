@@ -129,13 +129,15 @@
           "params": {
             "width": 960,
             "height": 960
-          }
+          },
+          "keep": false
         },
         {
           "op": "slice",
           "params": {
             "grid": "{{grid}}"
-          }
+          },
+          "keep": false
         },
         {
           "op": "resize",

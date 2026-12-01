@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Card, SegmentedTabs, Tag } from '@openpixo/components';
+import { Button, Card, Input, SegmentedTabs, Tag } from '@openpixo/components';
 import type {
   OpenPixoCatalogResponse,
+  OpenPixoCheckoutPaymentMethod,
   OpenPixoCreditsSummary,
   OpenPixoLedgerEntry,
   OpenPixoLedgerKind,
@@ -24,6 +25,7 @@ import {
   createOpenPixoCheckout,
   fetchOpenPixoCatalog,
   fetchOpenPixoLedger,
+  redeemOpenPixoCode,
   signOutOpenPixo,
 } from '../../providers/openpixo-account';
 import { openExternalUrl } from '../../providers/registry';
@@ -68,6 +70,8 @@ const LEDGER_MAX_READS = 3;
 const LEDGER_KIND_KEYS = {
   topup: 'account.ledger.topup',
   subscription_grant: 'account.ledger.subscriptionGrant',
+  promo_grant: 'account.ledger.promoGrant',
+  credit_return: 'account.ledger.creditReturn',
   reserve: 'account.ledger.reserve',
   settle: 'account.ledger.settle',
   release: 'account.ledger.release',
@@ -139,9 +143,63 @@ function SignedInPanel({ user }: { user: OpenPixoUser }) {
     <section className={styles.section} data-testid="account-signed-in">
       <OverviewCard credits={credits} failed={failed} loading={loading} refresh={refresh} notice={notice} setNotice={setNotice} />
       <CatalogCards credits={credits} setNotice={setNotice} />
+      <RedeemCard setNotice={setNotice} />
       <ActivityCard credits={credits} />
       <IdentityCard user={user} />
     </section>
+  );
+}
+
+function RedeemCard({ setNotice }: { setNotice: (notice: string | null) => void }) {
+  const { t, locale } = useI18n();
+  const [code, setCode] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    const trimmed = code.trim();
+    if (!trimmed || submitting) return;
+    setSubmitting(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const result = await redeemOpenPixoCode(trimmed);
+      setOpenPixoCredits(result.credits);
+      const message = t('account.redeem.success', { n: formatCredits(result.creditsGranted, locale) });
+      setSuccess(message);
+      setNotice(message);
+      setCode('');
+    } catch (err) {
+      setError(accountErrorMessage(err, t));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <Card className={styles.card} data-testid="account-redeem-card" aria-labelledby="account-redeem-title">
+      <div className={styles.cardHead}>
+        <h3 id="account-redeem-title" className={styles.cardTitle}>{t('account.redeem.title')}</h3>
+      </div>
+      <form className={styles.redeemForm} onSubmit={(event) => void submit(event)}>
+        <Input
+          value={code}
+          onChange={(event) => { setCode(event.target.value); if (error) setError(null); }}
+          placeholder={t('account.redeem.placeholder')}
+          aria-label={t('account.redeem.placeholder')}
+          autoComplete="off"
+          disabled={submitting}
+          data-testid="account-redeem-input"
+        />
+        <Button type="submit" variant="secondary" size="sm" disabled={submitting || !code.trim()} data-testid="account-redeem-submit">
+          {submitting ? t('account.redeem.submitting') : t('account.redeem.submit')}
+        </Button>
+      </form>
+      {success && <p role="status" className={styles.notice}>{success}</p>}
+      {error && <p role="alert" className={styles.error}>{error}</p>}
+    </Card>
   );
 }
 
@@ -388,7 +446,11 @@ function CatalogCards({ credits, setNotice }: { credits: OpenPixoCreditsSummary 
   const current = subscription ? catalog.plans.find((plan) => plan.sku === subscription.sku) ?? null : null;
   // An ending or unpaid plan is sorted out in the portal first; the overview says so.
   const locked = subscription !== null && (subscription.cancelAtPeriodEnd || subscription.status !== 'active' || Boolean(subscription.pendingUpgrade));
-  const buy = (sku: string) => void checkout.run(sku, async () => (await createOpenPixoCheckout(sku)).checkoutUrl);
+  const buy = (sku: string, paymentMethod?: OpenPixoCheckoutPaymentMethod) => {
+    const key = paymentMethod ? `${sku}:${paymentMethod}` : sku;
+    void checkout.run(key, async () => (await createOpenPixoCheckout(sku, paymentMethod)).checkoutUrl);
+  };
+  const plansHaveAlipay = !subscription && catalog.plans.some((plan) => plan.paymentMethods.some((m) => m.toLowerCase() === 'alipay'));
   // One filled button in the list: the next plan up from the current one.
   const nextUpgradeSku = current
     ? catalog.plans.filter((plan) => plan.amountMinor > current.amountMinor).sort((a, b) => a.amountMinor - b.amountMinor)[0]?.sku ?? null
@@ -411,6 +473,8 @@ function CatalogCards({ credits, setNotice }: { credits: OpenPixoCreditsSummary 
               const price = t('account.perMonth', { price: formatMinorAmount(plan.amountMinor, plan.currency, locale) });
               const action = !subscription ? t('account.subscribeTo', { plan: name })
                 : isUpgrade ? t('account.upgradeTo', { plan: name }) : t('account.downgradeTo', { plan: name });
+              const supportsAlipay = !subscription && plan.paymentMethods.some((method) => method.toLowerCase() === 'alipay');
+              const alipayKey = `${plan.sku}:alipay`;
               return (
                 <li key={plan.sku} className={`${styles.plan} ${isCurrent ? styles.planCurrent : ''}`} data-testid={`account-plan-${plan.sku}`}>
                   <strong className={styles.planTitle}>{name}</strong>
@@ -421,18 +485,30 @@ function CatalogCards({ credits, setNotice }: { credits: OpenPixoCreditsSummary 
                     {isCurrent ? <Tag className={styles.okTag}>{t('account.currentPlan')}</Tag>
                       : isPending ? <Tag className={styles.mutedTag}>{t('account.pendingTag', { date: formatAccountDate(subscription!.pendingDowngrade!.effectiveAt, locale) })}</Tag>
                       : (
-                        <Button variant={plan.sku === nextUpgradeSku ? 'primary' : 'secondary'} size="sm"
-                          disabled={locked || checkout.pending !== null || (paused && isUpgrade)}
-                          aria-label={`${action} · ${price}`}
-                          onClick={() => { setNotice(null); if (subscription) setChanging(plan.sku); else buy(plan.sku); }}>
-                          {checkout.pending === plan.sku ? t('account.opening') : action}
-                        </Button>
+                        <>
+                          <Button variant={plan.sku === nextUpgradeSku ? 'primary' : 'secondary'} size="sm"
+                            disabled={locked || checkout.pending !== null || (paused && isUpgrade)}
+                            aria-label={`${action} · ${price}`}
+                            onClick={() => { setNotice(null); if (subscription) setChanging(plan.sku); else buy(plan.sku); }}>
+                            {checkout.pending === plan.sku ? t('account.opening') : action}
+                          </Button>
+                          {supportsAlipay && (
+                            <Button variant="secondary" size="sm"
+                              disabled={locked || checkout.pending !== null || paused}
+                              aria-label={`${t('account.alipayOneMonth')} · ${name}`}
+                              data-testid={`account-plan-alipay-${plan.sku}`}
+                              onClick={() => { setNotice(null); buy(plan.sku, 'alipay'); }}>
+                              {checkout.pending === alipayKey ? t('account.opening') : t('account.alipayOneMonth')}
+                            </Button>
+                          )}
+                        </>
                       )}
                   </div>
                 </li>
               );
             })}
           </ul>
+          {plansHaveAlipay && <p className={styles.muted}>{t('account.alipayOneMonthNote')}</p>}
           <p className={styles.muted}>{t(subscription ? 'account.plansNoteChange' : 'account.plansNoteNew')}</p>
           {checkout.error && <p role="alert" className={styles.error}>{checkout.error}</p>}
         </Card>

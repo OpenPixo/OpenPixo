@@ -1,13 +1,14 @@
 import { formatAgentCredits, formatCostMultiplier, hostedModelCostMultipliers, OPENPIXO_AGENT_DEFAULT_MODEL, PRODUCT_CLI_NAME, type CreateOpenPixoCheckoutResponse, type OpenPixoAgentCatalogResponse,
   type OpenPixoAgentRunUsageResponse, type OpenPixoBillingPortalResponse, type OpenPixoCatalogResponse, type OpenPixoCreditsSummary,
-  type OpenPixoLedgerResponse, type OpenPixoPlanChangeQuote, type OpenPixoPlanChangeResponse } from '@openpixo/contracts';
+  type OpenPixoLedgerResponse, type OpenPixoPlanChangeQuote, type OpenPixoPlanChangeResponse, type RedeemOpenPixoCodeResponse } from '@openpixo/contracts';
 import { parseArgs } from 'node:util';
 import { accountCliApi, AccountCliError, openAccountBrowser, printAccountCliError } from './cli-common.js';
 
 const USAGE = `${PRODUCT_CLI_NAME} credits balance [--json]
 ${PRODUCT_CLI_NAME} credits history [--limit 1..100] [--cursor <cursor>] [--json]
 ${PRODUCT_CLI_NAME} credits catalog [--json]
-${PRODUCT_CLI_NAME} credits buy <sku> [--no-browser] [--json]
+${PRODUCT_CLI_NAME} credits buy <sku> [--payment-method card|alipay] [--no-browser] [--json]
+${PRODUCT_CLI_NAME} credits redeem <code> [--json]
 ${PRODUCT_CLI_NAME} credits portal [--no-browser] [--json]
 ${PRODUCT_CLI_NAME} credits plan [--json]
 ${PRODUCT_CLI_NAME} credits change-plan <sku> [--yes] [--no-browser] [--json]
@@ -26,7 +27,10 @@ function price(amountMinor: number, currency: string): string {
 }
 
 export function ledgerKindLabel(kind: string): string {
-  return kind === 'multiplayer' ? 'Live rooms / 联机房间' : kind;
+  if (kind === 'multiplayer') return 'Live rooms / 联机房间';
+  if (kind === 'promo_grant') return 'Redeem code / 兑换码';
+  if (kind === 'credit_return') return 'Credit return / 积分退回';
+  return kind;
 }
 
 export async function runCreditsCli(args: string[]): Promise<void> {
@@ -36,11 +40,13 @@ export async function runCreditsCli(args: string[]): Promise<void> {
     const command = args[0];
     const { values, positionals } = parseArgs({ args: args.slice(1), allowPositionals: true, options: {
       json: { type: 'boolean' }, 'daemon-url': { type: 'string' }, 'no-browser': { type: 'boolean' },
-      limit: { type: 'string' }, cursor: { type: 'string' }, yes: { type: 'boolean' },
+      'payment-method': { type: 'string' }, limit: { type: 'string' }, cursor: { type: 'string' }, yes: { type: 'boolean' },
     } });
-    if (!['balance', 'history', 'catalog', 'buy', 'portal', 'plan', 'change-plan', 'undo-plan-change', 'agent-models', 'agent-usage'].includes(command!)
-      || positionals.length !== (command === 'buy' || command === 'agent-usage' || command === 'change-plan' ? 1 : 0)
+    const paymentMethod = values['payment-method'];
+    if (!['balance', 'history', 'catalog', 'buy', 'redeem', 'portal', 'plan', 'change-plan', 'undo-plan-change', 'agent-models', 'agent-usage'].includes(command!)
+      || positionals.length !== (command === 'buy' || command === 'redeem' || command === 'agent-usage' || command === 'change-plan' ? 1 : 0)
       || (command !== 'history' && (values.limit !== undefined || values.cursor !== undefined))
+      || (paymentMethod !== undefined && (command !== 'buy' || (paymentMethod !== 'card' && paymentMethod !== 'alipay')))
       || (values.yes && command !== 'change-plan')
       || (values['no-browser'] && command !== 'buy' && command !== 'portal' && command !== 'change-plan')) throw new AccountCliError('BAD_REQUEST', USAGE);
     const api = await accountCliApi(values['daemon-url']);
@@ -109,10 +115,17 @@ export async function runCreditsCli(args: string[]): Promise<void> {
         if (!result.cloud) console.log('Cloud totals unavailable; showing what this daemon relayed / 云端总计不可用，显示本机转发的用量。');
       }
     } else if (command === 'buy') {
-      const result = await api<CreateOpenPixoCheckoutResponse>('/credits/checkout', 'POST', { sku: positionals[0] });
+      const result = await api<CreateOpenPixoCheckoutResponse>('/credits/checkout', 'POST', {
+        sku: positionals[0],
+        ...(paymentMethod ? { paymentMethod } : {}),
+      });
       console.log(json ? JSON.stringify(result, null, 2) : result.checkoutUrl);
       console.error('Credits arrive after payment is confirmed / 支付确认后积分到账。');
       await openAccountBrowser(result.checkoutUrl, values['no-browser']);
+    } else if (command === 'redeem') {
+      const result = await api<RedeemOpenPixoCodeResponse>('/credits/redeem', 'POST', { code: positionals[0] });
+      if (json) console.log(JSON.stringify(result, null, 2));
+      else console.log(`Added +${result.creditsGranted} credits / 已兑换 +${result.creditsGranted} 积分\nAvailable / 可用: ${result.credits.available}`);
     } else if (command === 'plan') {
       const result = await api<OpenPixoCreditsSummary>('/credits');
       if (json) console.log(JSON.stringify({ subscription: result.subscription, available: result.available }, null, 2));

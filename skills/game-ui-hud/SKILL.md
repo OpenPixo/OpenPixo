@@ -58,7 +58,7 @@ Preserve the user's requested UI, project visual and input conventions, engine a
 4. Persist changed settings through the existing settings owner; keep navigation usable while values change.
 5. Run `pixo game verify --steps check --json` for Godot, `--steps check,build` for Unity, `--steps build` for Phaser, or `pixo game verify --json` for Three.js and plain web games. Then test relevant devices, resize and restart.
 
-Add `--project <id>` when `PIXO_PROJECT_ID` is absent. `pixo game run <projectId> --json` starts supported gameplay for interaction checks; on Unity, test in the Editor or a player build.
+Add `--project <id>` when `PIXO_PROJECT_ID` is absent. Use `pixo game playtest` for scripted UI interaction checks (`pixo game run` is user-only); on Unity, ask the user to test in the Editor or a player build.
 
 ## Focused design jobs
 

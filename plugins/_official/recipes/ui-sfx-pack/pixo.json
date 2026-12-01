@@ -145,13 +145,15 @@
           "op": "audio-trim",
           "params": {
             "silenceThreshold": -50
-          }
+          },
+          "keep": false
         },
         {
           "op": "audio-normalize",
           "params": {
             "lufs": "{{lufs}}"
-          }
+          },
+          "keep": false
         },
         {
           "op": "audio-convert",

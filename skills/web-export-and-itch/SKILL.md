@@ -148,5 +148,5 @@ Verify current page and host settings when performing an authorized upload; loca
 - [ ] Requested build or path fix works in the built output at the target URL prefix and viewport.
 - [ ] If requested, ZIP root, index and runtime inventory are inspected. An extracted copy is tested over HTTP.
 - [ ] Applicable input, audio, focus, save cases and host requirements have evidence.
-- [ ] Use `pixo game run <projectId> --json` for harness interaction where useful; separately report the exported-artifact test and untested remote behavior.
+- [ ] Use `pixo game playtest` for harness interaction where useful (`pixo game run` is user-only); separately report the exported-artifact test and untested remote behavior.
 - [ ] Inspect `pixo game verify --steps check,build,run --screenshot --json`; report skipped checks and whether it ran dev or export output.

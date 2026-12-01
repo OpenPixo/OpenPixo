@@ -43,7 +43,12 @@ export interface RecipeRoutesDeps {
   mediaTasks: RecipeExecutorDeps['mediaTasks'];
   resources: Pick<ResourceDeps, 'listAllSkills'>;
   /** What lets a recipe pay a hosted model, from the art budget or at a price the user confirmed; without it recipes never spend. */
-  artBudget?: { ledger: ArtBudgetLedger; openpixoHosted: OpenPixoHostedMedia; hasSession: () => Promise<boolean> } | undefined;
+  artBudget?: {
+    ledger: ArtBudgetLedger;
+    openpixoHosted: OpenPixoHostedMedia;
+    hasSession: () => Promise<boolean>;
+    isAgentRunActive?: (projectId: string | null) => boolean;
+  } | undefined;
   /** Counts finished runs and kept candidates, with the user's consent; absent in tests. */
   gameFunnel?: GameFunnelRecorder;
 }
@@ -280,6 +285,10 @@ export function registerRecipeRoutes(app: Express, ctx: RecipeRoutesDeps): Recip
     const { model } = await chooseModel(detail, target, request, engine);
     const plan = await executor.plan(detail, target.root, request, model, engine, await lookFor(detail, target, request));
     if (model.provider !== 'openpixo') { const body: RecipeRunQuote = { paid: false, model: { provider: model.provider, id: model.id }, count: plan.count }; res.json(body); return; }
+    if (ctx.artBudget?.isAgentRunActive?.(target.id)) {
+      sendApiError(res, 409, 'RUN_ACTIVE', 'User-confirmed credit spending waits until the current agent run has ended.');
+      return;
+    }
     const { openpixoHosted } = ctx.artBudget!;
     const requests: AgentHostedRequest[] = [];
     const candidates: Array<{ credits: number }> = [];
@@ -348,6 +357,10 @@ export function registerRecipeRoutes(app: Express, ctx: RecipeRoutesDeps): Recip
     if (request.quoteId) {
       // The user confirmed this price; it pays for exactly the run it was given for, once.
       if (target.grant) { sendApiError(res, 403, 'GENERATION_CONFIRMATION_REQUIRED', 'A price the user confirmed cannot pay for an agent\'s run.'); return; }
+      if (ctx.artBudget?.isAgentRunActive?.(target.id)) {
+        sendApiError(res, 409, 'RUN_ACTIVE', 'User-confirmed credit spending waits until the current agent run has ended.');
+        return;
+      }
       const held = heldQuote(request.quoteId);
       if (!held || held.projectId !== target.id) { sendApiError(res, 409, 'RECIPE_QUOTE_UNKNOWN', 'This price has expired or was never given. Ask for a new one.'); return; }
       if (held.key !== quotedRequest(request)) { sendApiError(res, 409, 'RECIPE_QUOTE_MISMATCH', 'This run asks for something other than what was priced. Ask for a new price.'); return; }

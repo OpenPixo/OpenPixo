@@ -488,6 +488,11 @@ describe('what counts as an empty folder', () => {
       await mkdir(path.join(dir, 'concept'));
       await writeFile(path.join(dir, 'concept', 'hero.png'), 'png');
       await writeFile(path.join(dir, 'sample.webp'), 'webp');
+      // Studio character cards and Workshop asset packs installed before scaffolding do not block a starter.
+      await mkdir(path.join(dir, '.openpixo', 'characters'), { recursive: true });
+      await writeFile(path.join(dir, '.openpixo', 'characters', 'hero.json'), '{"slug":"hero"}');
+      await mkdir(path.join(dir, 'assets', 'packs', 'magic-vfx'), { recursive: true });
+      await writeFile(path.join(dir, 'assets', 'packs', 'magic-vfx', 'pack.json'), '{"schema":1}');
       await expect(folderHoldsExistingWork(dir)).resolves.toBe(false);
       await mkdir(path.join(dir, 'scripts'));
       await writeFile(path.join(dir, 'scripts', 'main.gd'), 'extends Node');

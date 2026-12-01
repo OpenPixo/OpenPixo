@@ -149,7 +149,8 @@
           "op": "audio-loop",
           "params": {
             "crossfadeMs": 500
-          }
+          },
+          "keep": false
         },
         {
           "op": "audio-convert",

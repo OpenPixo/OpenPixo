@@ -18,7 +18,8 @@ function canvasSize(box: HTMLElement | null): { width: number; height: number } 
 /** Takes a character out of the page and gives its drawing back to the browser, which keeps only a few at a time. */
 function release(actor: MotionActor): void {
   actor.canvas.remove();
-  actor.canvas.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext();
+  if (actor.destroy) actor.destroy();
+  else actor.canvas.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext();
 }
 
 /**

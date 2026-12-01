@@ -40,8 +40,8 @@ export function gamePlanAppliesToKind(kind: unknown): boolean {
 }
 
 // A folder with only these is still a new game: version control, editor state,
-// the host's staged skills, and the notes people write before they start.
-const NOT_WORK = /^(\.git|\.gitignore|\.gitattributes|\.pixo-skills|\.claude|\.codex|\.vscode|\.idea|\.DS_Store|Thumbs\.db|desktop\.ini|README(\..*)?|LICENSE(\..*)?)$/i;
+// the host's staged skills, Studio character/source records, and notes people write before they start.
+const NOT_WORK = /^(\.git|\.gitignore|\.gitattributes|\.openpixo|\.pixo-skills|\.claude|\.codex|\.vscode|\.idea|\.DS_Store|Thumbs\.db|desktop\.ini|README(\..*)?|LICENSE(\..*)?)$/i;
 
 // Art and sound alone are not a game yet: concept samples from planning, or the
 // references someone gathered before starting, must not block a starter.
@@ -50,11 +50,12 @@ const MAX_ENTRIES_CHECKED = 5000;
 
 /**
  * True when the folder holds anything beyond what a new game folder may
- * contain: any file other than notes, tool state and media, at any depth. A
- * folder too large to walk cheaply is not a new one.
+ * contain: any file other than notes, tool state, Workshop packs and media, at
+ * any depth. A folder too large to walk cheaply is not a new one.
  */
 export async function folderHoldsExistingWork(dir: string): Promise<boolean> {
-  const pending = [dir];
+  const root = path.resolve(dir);
+  const pending = [root];
   let checked = 0;
   while (pending.length > 0) {
     const current = pending.pop()!;
@@ -65,8 +66,11 @@ export async function folderHoldsExistingWork(dir: string): Promise<boolean> {
     for (const entry of entries) {
       if (NOT_WORK.test(entry.name)) continue;
       if ((checked += 1) > MAX_ENTRIES_CHECKED) return true;
-      if (entry.isDirectory()) pending.push(path.join(current, entry.name));
-      else if (!MEDIA_FILE.test(entry.name)) return true;
+      if (entry.isDirectory()) {
+        const next = path.join(current, entry.name);
+        if (path.relative(root, next).replaceAll('\\', '/').toLowerCase() === 'assets/packs') continue;
+        pending.push(next);
+      } else if (!MEDIA_FILE.test(entry.name)) return true;
     }
   }
   return false;

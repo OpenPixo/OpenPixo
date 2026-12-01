@@ -61,11 +61,18 @@ describe('the free tools in the catalogue', () => {
     expect(summaries.find(entry => entry.id === 'sprite-walk-8dir')?.local).toBeUndefined();
   });
 
-  it('keeps the tools after the presets in the agent\'s short recipe list', () => {
+  it('keeps the tools after the presets in the agent\'s short recipe list, with verified presets first', () => {
     const listed = gameRecipePromptEntries(BUNDLED, 'phaser').map(entry => entry.id);
     // The paid cutout is an action on a result too, so it waits behind the presets as well.
     expect(listed.some(id => /\/act-/.test(id))).toBe(false);
-    expect(listed).toContain('openpixo/item-icon-set');
+    expect(listed.slice(0, 2)).toEqual(['openpixo/sprite-walk-8dir', 'openpixo/sprite-walk-sheet-8dir']);
+    expect(listed).toEqual(expect.arrayContaining([
+      'openpixo/item-icon-set',
+      'openpixo/tileset-seamless',
+      'openpixo/ui-nine-slice',
+      'openpixo/ui-sfx-pack',
+      'openpixo/vfx-sequence',
+    ]));
   });
 
   it('refuses a local tool that would do nothing, or one on another kind of file', () => {

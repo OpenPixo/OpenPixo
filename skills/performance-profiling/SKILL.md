@@ -209,6 +209,6 @@ In Godot, the same loop uses `Time.get_ticks_usec()` inside `_process`. In Unity
 - [ ] The original workload and units are reproducible; unmeasured metrics are labeled unavailable.
 - [ ] Measurements before and after use the same conditions. The change exceeds normal variance, or the result is stated as uncertain.
 - [ ] Collision, timing and visual behavior still match the requested game.
-- [ ] `pixo game run <projectId> --json` was used when interactive comparison was needed; stop your own session with `pixo game stop <projectId> --json`. Unity comparisons use a Development Build with the Profiler attached.
+- [ ] `pixo game playtest` or `pixo game verify --steps check,build,run --json` was used when runtime comparison was needed (`pixo game run` / `stop` are user-only). Unity comparisons use a Development Build with the Profiler attached.
 - [ ] Report actual measurements and functional checks; temporary diagnostics and stress fixtures stay out of normal startup.
 - [ ] Inspect logs and identify skipped checks from `pixo game verify --steps check,build --json`.

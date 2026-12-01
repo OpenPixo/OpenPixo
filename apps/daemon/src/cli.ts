@@ -1,47 +1,15 @@
 #!/usr/bin/env node
 // @ts-nocheck
-import { runGameTemplateProjectCli } from './game/templates-cli.js';
-import { compactConversation, CONVERSATION_COMPACT_USAGE } from './conversation-compaction-cli.js';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { basename } from 'node:path';
-import { runDaemonCliStartup, startDaemonRuntime } from './daemon-startup.js';
-import { runApprovalsMcpServer } from './runtimes/approvals-mcp-server.js';
-import { runArtifactsCli } from './artifacts-cli.js';
-
-import { runProjectExtensionsCli } from './services/project-extensions-cli.js';
-import { runStoreCli } from './store/cli.js';
-import { runPublishCli } from './publish/cli.js';
-import { runRoomsCli } from './rooms/cli.js';
-import { runOnlineCli } from './online/cli.js';
-import { runStyleCli } from './styles/cli.js';
-import { runAgentCapabilitiesCli } from './runtimes/capabilities-cli.js';
-import { printProjectEngine } from './game/engine-cli.js';
-import { runGameCli } from './game/install-deps-cli.js';
-import { runGameTuningDispatch } from './game/tuning-cli.js';
-import { runRecipeCli } from './recipes/recipe-cli.js';
-import { runAccountCli } from './account/account-cli.js';
-import { runCreditsCli } from './account/credits-cli.js';
 import { CODEX_IMAGE_CLI_STRING_FLAGS, CODEX_IMAGE_CLI_HELP, codexImageCliModel, codexImageCliRequestOptions } from './media/codex-image-cli.js';
 import { IMAGE_SHEET_CLI_BOOLEAN_FLAGS, IMAGE_SHEET_CLI_HELP, IMAGE_SHEET_CLI_STRING_FLAGS, IMAGE_SIZE_CLI_BOOLEAN_FLAGS, IMAGE_SIZE_CLI_HELP, IMAGE_SIZE_CLI_STRING_FLAGS, imageSheetCliRequestOptions, imageSizeCliRequestOptions } from './media/image-size-cli.js';
 import { resolveSheetRequest } from './media/sheet-request.js';
 import { confirmOpenPixoHosted, describeQuote, isOpenPixoHostedModel, OPENPIXO_CLI_HELP, OPENPIXO_CLI_STRING_FLAGS, requestOpenPixoQuote } from './media/openpixo-hosted-cli.js';
-import { runCharacterCli } from './recipes/character-cli.js';
-import { runMotionCli } from './motion/cli.js';
-import { runAssetCli } from './assets/asset-cli.js';
-import { runLookCli } from './openpixo-agent/look-cli.js';
-import { runToolCli } from './openpixo-agent/cloud-tool-cli.js';
-import { runCloudSkillsCli } from './cloud-skills/cli.js';
-import { runDoctorCli } from './cli-doctor.js';
-import { runProjectNextStepsCli } from './projects/next-steps-cli.js';
 import { GAME_SETUP_CLI_FLAGS, runProjectGameSetupCli } from './game/setup-cli.js';
-import { runProjectCheckpointCli } from './projects/checkpoints-cli.js';
-import { runDeliverableSyntaxToolCli } from './tools-deliverable-syntax-cli.js';
 import { splitResearchSubcommand } from './research/cli-args.js';
 import { resolveDaemonUrl } from './daemon-url.js';
 import { byokProviderFromCliOptions } from './runtimes/byok-cli.js';
-
-import { redactSecrets } from './connectionTest.js';
-import { SidecarFactory } from '@openpixo/sidecar';
 import { APP_KEYS, SIDECAR_MESSAGES } from '@openpixo/sidecar-proto';
 import { AGENT_IMAGE_MODEL_AUTOMATIC, PRODUCT_CLI_NAME, EXPORT_FORMATS, EXPORT_IMAGE_FORMATS, mediaFailureNextStep, filterProjectAssets, PROJECT_ASSET_KINDS, nativeCodexProviderForConfig } from '@openpixo/contracts';
 import type { AgentImageModelsResponse, ArtifactLintFinding, GetMediaCapabilitiesResponse, LintArtifactCliResultEnvelope, LintArtifactResponse, LintFailOn } from '@openpixo/contracts';
@@ -54,6 +22,19 @@ import {
   applyJsonInstall,
   removeJsonInstall,
 } from './mcp-agent-install.js';
+
+function redactSecrets(text, exactSecrets = []) {
+  if (typeof text !== 'string' || text.length === 0) return '';
+  let redacted = text
+    .replace(/Bearer\s+[A-Za-z0-9_\-.+/=]+/gi, 'Bearer [REDACTED]')
+    .replace(/(x-api-key|api-key|x-goog-api-key)\s*[:=]\s*[^\s,;"']+/gi, '$1: [REDACTED]')
+    .replace(/([?&]key=)[^&\s]+/gi, '$1[REDACTED]');
+  for (const secret of exactSecrets) {
+    if (typeof secret !== 'string' || secret.length === 0) continue;
+    redacted = redacted.split(secret).join('[REDACTED]');
+  }
+  return redacted;
+}
 
 const argv = process.argv.slice(2);
 
@@ -327,23 +308,30 @@ const PLUGIN_LIST_BOOLEAN_FLAGS = new Set([
 ]);
 
 const SUBCOMMAND_MAP = {
-  account: runAccountCli,
-  credits: runCreditsCli,
-  store: runStoreCli,
-  publish: runPublishCli,
-  rooms: runRoomsCli,
-  online: runOnlineCli,
-  style: runStyleCli,
-  recipe: runRecipeCli,
-  character: runCharacterCli,
-  motion: runMotionCli,
-  asset: runAssetCli,
-  look: runLookCli,
-  tool: runToolCli,
-  'cloud-skills': runCloudSkillsCli,
-  game: (args) => runGameTuningDispatch(args, runGameCli),
-  extensions: runProjectExtensionsCli,
-  agent: (args) => {
+  account: async (args) => (await import('./account/account-cli.js')).runAccountCli(args),
+  credits: async (args) => (await import('./account/credits-cli.js')).runCreditsCli(args),
+  store: async (args) => (await import('./store/cli.js')).runStoreCli(args),
+  publish: async (args) => (await import('./publish/cli.js')).runPublishCli(args),
+  rooms: async (args) => (await import('./rooms/cli.js')).runRoomsCli(args),
+  online: async (args) => (await import('./online/cli.js')).runOnlineCli(args),
+  style: async (args) => (await import('./styles/cli.js')).runStyleCli(args),
+  recipe: async (args) => (await import('./recipes/recipe-cli.js')).runRecipeCli(args),
+  character: async (args) => (await import('./recipes/character-cli.js')).runCharacterCli(args),
+  motion: async (args) => (await import('./motion/cli.js')).runMotionCli(args),
+  asset: async (args) => (await import('./assets/asset-cli.js')).runAssetCli(args),
+  look: async (args) => (await import('./openpixo-agent/look-cli.js')).runLookCli(args),
+  tool: async (args) => (await import('./openpixo-agent/cloud-tool-cli.js')).runToolCli(args),
+  'cloud-skills': async (args) => (await import('./cloud-skills/cli.js')).runCloudSkillsCli(args),
+  game: async (args) => {
+    const [{ runGameTuningDispatch }, { runGameCli }] = await Promise.all([
+      import('./game/tuning-cli.js'),
+      import('./game/install-deps-cli.js'),
+    ]);
+    return runGameTuningDispatch(args, runGameCli);
+  },
+  extensions: async (args) => (await import('./services/project-extensions-cli.js')).runProjectExtensionsCli(args),
+  agent: async (args) => {
+    const { runAgentCapabilitiesCli } = await import('./runtimes/capabilities-cli.js');
     if (args[0] === 'capabilities') return runAgentCapabilitiesCli(args.slice(1));
     if (!['help', '--help', '-h'].includes(args[0])) process.exitCode = 2;
     return runAgentCapabilitiesCli(['--help']);
@@ -370,7 +358,7 @@ const SUBCOMMAND_MAP = {
   status: runStatus,
   version: runVersion,
   'whats-new': runWhatsNew,
-  doctor: runDoctorCli,
+  doctor: async (args) => (await import('./cli-doctor.js')).runDoctorCli(args),
   config: runConfig,
 };
 
@@ -656,6 +644,7 @@ async function runLint(args) {
 
 if (argv[0] === 'mcp' && argv[1] === 'approvals') {
   try {
+    const { runApprovalsMcpServer } = await import('./runtimes/approvals-mcp-server.js');
     const { exitCode } = await runApprovalsMcpServer();
     process.exit(exitCode);
   } catch (error) {
@@ -679,6 +668,7 @@ if (argv[0] === 'tools' && (argv.includes('--help') || argv.includes('-h')) && a
   printRootHelp();
   process.exit(0);
 } else if (argv[0] === 'tools' && argv[1] === 'deliverable-syntax') {
+  const { runDeliverableSyntaxToolCli } = await import('./tools-deliverable-syntax-cli.js');
   runDeliverableSyntaxToolCli(argv.slice(2))
     .then(({ exitCode }) => {
       process.exitCode = exitCode;
@@ -689,6 +679,7 @@ if (argv[0] === 'tools' && (argv.includes('--help') || argv.includes('-h')) && a
       process.exitCode = 1;
     });
 } else {
+  const { runDaemonCliStartup } = await import('./daemon-startup.js');
   await runDaemonCliStartup(argv, { printHelp: printRootHelp });
 }
 
@@ -749,8 +740,8 @@ function printRootHelp() {
   ${PRODUCT_CLI_NAME} account status|login|logout [--json]
       Sign in with an email code or Google. Local features work without an account.
 
-  ${PRODUCT_CLI_NAME} credits balance|history|catalog|buy|portal|plan|change-plan|undo-plan-change|agent-models|agent-usage [--json]
-      Check platform credits, buy a credit pack or plan, change plan, manage billing, and see agent prices and per-run usage.
+  ${PRODUCT_CLI_NAME} credits balance|history|catalog|buy|redeem|portal|plan|change-plan|undo-plan-change|agent-models|agent-usage [--json]
+      Check platform credits, buy a credit pack or plan, redeem a code, change plan, manage billing, and see agent prices and per-run usage.
 
   ${PRODUCT_CLI_NAME} character list|show|create|update|delete [opts]
       Manage project character cards and their reference images.
@@ -890,6 +881,7 @@ async function runResearchSearch(rawArgs) {
 }
 
 async function runArtifacts(args) {
+  const { runArtifactsCli } = await import('./artifacts-cli.js');
   const { exitCode } = await runArtifactsCli(args);
   process.exit(exitCode);
 }
@@ -5306,8 +5298,8 @@ async function postImportFolderToDaemon(base, body, baseDir, requestHeaders = {}
 
 
 async function runProject(args) {
-  if (args[0] === 'checkpoint') return runProjectCheckpointCli(args.slice(1));
-  if (args[0] === 'next-steps') return runProjectNextStepsCli(args.slice(1));
+  if (args[0] === 'checkpoint') return (await import('./projects/checkpoints-cli.js')).runProjectCheckpointCli(args.slice(1));
+  if (args[0] === 'next-steps') return (await import('./projects/next-steps-cli.js')).runProjectNextStepsCli(args.slice(1));
   if (args[0] === 'game-setup') return runProjectGameSetupCli(args.slice(1));
 
   if (args.length === 0 || args[0] === 'help' || args.includes('--help') || args.includes('-h')) {
@@ -5399,11 +5391,14 @@ Common options:
   switch (sub) {
     case 'game-templates':
     case 'create-game':
-    case 'check-game':
+    case 'check-game': {
+      const { runGameTemplateProjectCli } = await import('./game/templates-cli.js');
       return runGameTemplateProjectCli(sub, flags, { base, requestHeaders, mintImportToken: mintCliImportToken });
+    }
     case 'engine': {
       const id = positionalArgs(rest, PROJECT_RESOURCE_STRING_FLAGS)[0] ?? process.env.PIXO_PROJECT_ID;
       if (!id) { console.error(`Usage: ${PRODUCT_CLI_NAME} project engine <id> [--refresh] [--json]`); process.exit(2); }
+      const { printProjectEngine } = await import('./game/engine-cli.js');
       return printProjectEngine(base, id, { refresh: flags.refresh, json: flags.json, headers: requestHeaders });
     }
     case 'assets': {
@@ -6633,6 +6628,7 @@ async function readStdinUtf8() {
 }
 
 async function mintCliImportToken(baseDir) {
+  const { SidecarFactory } = await import('@openpixo/sidecar');
   const client = SidecarFactory.connectInherited();
   if (client == null) return null;
   let result;
@@ -7046,6 +7042,7 @@ Common options:
       return;
     }
     case 'compact': {
+      const { compactConversation, CONVERSATION_COMPACT_USAGE } = await import('./conversation-compaction-cli.js');
       const [cid] = positionalArgs(rest, conversationStringFlags);
       const projectId = typeof flags.project === 'string' ? flags.project : '';
       if (!cid || !projectId) {
@@ -7324,6 +7321,7 @@ async function runDaemonStart(flags) {
   const port = Number(flags.port ?? process.env.PIXO_PORT ?? 7456);
   const host = String(flags.host ?? process.env.PIXO_BIND_HOST ?? '127.0.0.1').trim() || '127.0.0.1';
   const headless = Boolean(flags.headless || flags['no-open'] || flags['serve-web']);
+  const { startDaemonRuntime } = await import('./daemon-startup.js');
   const runtime = await startDaemonRuntime({
     host,
     logListening: false,

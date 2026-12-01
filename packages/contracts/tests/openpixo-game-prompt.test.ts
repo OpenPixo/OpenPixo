@@ -246,14 +246,14 @@ describe('OpenPixo imported game project prompt', () => {
   });
 
   it('lists recipes between game media and verification, truncated with a pointer to the catalogue', () => {
-    const recipes = Array.from({ length: 14 }, (_, i) => ({ id: `openpixo/r${i}`, title: `Recipe ${i}`, surface: 'image', category: 'character', verified: i === 0 }));
+    const recipes = Array.from({ length: 24 }, (_, i) => ({ id: `openpixo/r${i}`, title: `Recipe ${i}`, surface: 'image', category: 'character', verified: i === 0 }));
     const block = renderGameRecipesBlock(recipes);
     expect(block).toContain('- `openpixo/r0` (image/character): Recipe 0');
     expect(block.split('\n').find(line => line.startsWith('- `openpixo/r0`'))).not.toContain('unverified');
     expect(block).toContain('Recipe 1 (unverified: not yet accepted against a real provider; inspect output before adopting)');
     expect(block).not.toContain('Recipes are tested pipelines');
-    expect(block).toContain('openpixo/r11');
-    expect(block).not.toContain('openpixo/r12');
+    expect(block).toContain('openpixo/r21');
+    expect(block).not.toContain('openpixo/r22');
     expect(block).toContain(`+2 more, see \`${PRODUCT_CLI_NAME} recipe list --json\``);
     expect(block).toContain('recipe adopt <runId> --candidate <candidateId>');
     expect(block).toContain('Never adopt blindly');

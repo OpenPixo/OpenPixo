@@ -17,6 +17,7 @@ import { fitImageDataUrl, MAX_ONE_IMAGE_BYTES, type FittedImageCache } from './i
 
 /** Short answers: the agent asks again for more. */
 const LOOK_MAX_TOKENS = 800;
+const LOOK_FALLBACK_MODELS = ['openpixo-agent-claude-haiku-5-5', 'openpixo-agent-flash'] as const;
 const LOOK_SYSTEM_PROMPT = [
   'You are the eyes of an agent that is building a video game and cannot see images itself.',
   'Answer its question about this one image, and only that question.',
@@ -71,9 +72,9 @@ export async function imageLookDataUrl(bytes: Buffer, cache?: FittedImageCache):
 }
 
 /** The chat-completions body one look sends: the viewer model, the question, the one image. */
-export function imageLookBody(question: string, dataUrl: string): Record<string, unknown> {
+export function imageLookBody(question: string, dataUrl: string, model: string = OPENPIXO_AGENT_IMAGE_VIEWER_MODEL): Record<string, unknown> {
   return {
-    model: OPENPIXO_AGENT_IMAGE_VIEWER_MODEL,
+    model,
     stream: false,
     max_tokens: LOOK_MAX_TOKENS,
     reasoning_effort: 'low',
@@ -106,16 +107,32 @@ function lookErrorCode(code: string, status: number): string {
 /** Sends one look for a running hosted run and returns its answer and what it cost. */
 export async function lookThroughGateway(gateway: OpenPixoAgentGateway, runId: string, question: string, dataUrl: string,
   signal: AbortSignal): Promise<ImageLookResponse> {
-  const result = await gateway.sideRequest(runId, Buffer.from(JSON.stringify(imageLookBody(question, dataUrl))), signal);
-  if (!result.ok) throw new ImageLookError(result.status, lookErrorCode(result.code, result.status), result.message);
-  const answer = imageLookAnswer(result.body);
-  if (!answer) throw new ImageLookError(502, 'UPSTREAM_UNAVAILABLE', 'The image viewer gave no answer. Look again with a more specific question.');
-  return {
-    answer,
-    model: result.usage?.model || OPENPIXO_AGENT_IMAGE_VIEWER_MODEL,
-    creditsCharged: result.usage?.creditsCharged ?? 0,
-    costMicrocredits: result.usage?.costMicrocredits ?? 0,
-  };
+  const candidates = [OPENPIXO_AGENT_IMAGE_VIEWER_MODEL, ...LOOK_FALLBACK_MODELS];
+  let lastFailure: ImageLookError | null = null;
+  for (let i = 0; i < candidates.length; i++) {
+    const candidate = candidates[i]!;
+    const result = await gateway.sideRequest(runId, Buffer.from(JSON.stringify(imageLookBody(question, dataUrl, candidate))), signal);
+    if (!result.ok) {
+      const err = new ImageLookError(result.status, lookErrorCode(result.code, result.status), result.message);
+      if (result.status < 500 || i === candidates.length - 1 || signal.aborted) throw err;
+      lastFailure = err;
+      continue;
+    }
+    const answer = imageLookAnswer(result.body);
+    if (!answer) {
+      const err = new ImageLookError(502, 'UPSTREAM_UNAVAILABLE', 'The image viewer gave no answer. Look again with a more specific question.');
+      if (i === candidates.length - 1 || signal.aborted) throw err;
+      lastFailure = err;
+      continue;
+    }
+    return {
+      answer,
+      model: result.usage?.model || candidate,
+      creditsCharged: result.usage?.creditsCharged ?? 0,
+      costMicrocredits: result.usage?.costMicrocredits ?? 0,
+    };
+  }
+  throw lastFailure ?? new ImageLookError(502, 'UPSTREAM_UNAVAILABLE', 'The image viewer is unavailable.');
 }
 
 /** The cloud's tool answer: `{ answer }`, nothing else. */

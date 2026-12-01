@@ -7570,7 +7570,12 @@ export async function startServer({
 
 
   const recipeExecutor = registerRecipeRoutes(app, { db, http: httpDeps, paths: { ...pathDeps, BUNDLED_PLUGINS_DIR }, authorizeProjectRequest, authorizeProjectToolRequest, mediaTasks: mediaTaskStore, resources: { listAllSkills },
-    artBudget: { ledger: artBudgetLedger, openpixoHosted: openPixoHosted, hasSession: () => openPixoAccount.hasSession() }, gameFunnel });
+    artBudget: {
+      ledger: artBudgetLedger,
+      openpixoHosted: openPixoHosted,
+      hasSession: () => openPixoAccount.hasSession(),
+      isAgentRunActive: (projectId) => (projectId ? design.runs.list({ projectId, status: 'active' }) : design.runs.list({ status: 'active' })).length > 0,
+    }, gameFunnel });
   registerImageLookRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectToolRequest, gateway: openPixoAgentGateway,
     cloudTools: () => cloudSkills.toolsForHostedRun(),
     recipeCandidateFile: (projectId, file) => recipeExecutor.stagedFileAt(projectId, file) });

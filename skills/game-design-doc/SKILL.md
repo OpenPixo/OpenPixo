@@ -37,7 +37,7 @@ A new game is planned in chat, step by step with the user (gameplay, art, engine
 4. Fit a first playable slice of at most seven items to the requested scope, riskiest first. Name the cut systems and observable acceptance cases.
 5. Save to the project's existing design path, or `docs/GDD.md` if none exists; reread the saved text against one success and one failure path.
 
-If baseline behavior needs inspection, `pixo game run <projectId> --json` starts supported gameplay. A document-only task does not require a build or asset generation.
+If baseline behavior needs inspection, use `pixo game verify --steps check,build,run --screenshot --json` or `pixo game playtest` (`pixo game run` is user-only). A document-only task does not require a build or asset generation.
 
 ## Focused design jobs
 

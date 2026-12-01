@@ -356,9 +356,47 @@ describe('OpenPixo credits proxy', () => {
       expect((await h.json(`/credits/ledger?${query}`)).body.error.code).toBe('BAD_REQUEST');
     }
     expect((await h.json('/credits/checkout', 'POST', { sku: '../not-a-sku' })).body.error.code).toBe('BILLING_SKU_UNKNOWN');
+    expect((await h.json('/credits/checkout', 'POST', { sku: 'credits_1000', paymentMethod: 'bitcoin' })).body.error.code).toBe('BILLING_SKU_UNKNOWN');
+    expect((await h.json('/credits/redeem', 'POST', { code: 'x' })).body.error.code).toBe('REDEEM_CODE_INVALID');
     expect(h.cloud.requests).toHaveLength(count);
     h.cloud.handlers.set('POST /functions/v1/create-checkout', () => ({ body: { ...CHECKOUT, checkoutUrl: 'javascript:alert(1)' } }));
     expect((await h.json('/credits/checkout', 'POST', { sku: 'credits_1000' })).body.error.code).toBe('CLOUD_UNAVAILABLE');
+  });
+
+  it('requests catalog?v=2, forwards Alipay plan-pass paymentMethod, and redeems codes for the user only', async () => {
+    const h = await harness(); await h.signIn();
+    let changed = 0;
+    const stop = h.account.onCreditsChanged(() => { changed++; });
+    cleanup.push(stop);
+
+    expect((await h.json('/credits/catalog')).status).toBe(200);
+    const catalogReq = h.cloud.requests.find((req) => req.url.pathname === '/functions/v1/catalog')!;
+    expect(catalogReq.url.search).toBe('?v=2');
+
+    expect((await h.json('/credits/checkout', 'POST', { sku: 'monthly_2000', paymentMethod: 'alipay' })).status).toBe(200);
+    const checkoutReq = h.cloud.requests.find((req) => req.url.pathname === '/functions/v1/create-checkout')!;
+    expect(checkoutReq.body).toEqual({ sku: 'monthly_2000', paymentMethod: 'alipay' });
+
+    h.cloud.handlers.set('POST /functions/v1/redeem-code', (req) => {
+      expect(req.body).toEqual({ code: 'pixo-course-200' });
+      return { body: { creditsGranted: 200, credits: { available: 1100, reserved: 100, subscription: null } } };
+    });
+    const redeemed = await h.json('/credits/redeem', 'POST', { code: '  pixo-course-200  ' });
+    expect(redeemed).toEqual({ status: 200, body: { creditsGranted: 200, credits: { available: 1100, reserved: 100, subscription: null } } });
+    expect(changed).toBe(1);
+
+    h.cloud.handlers.set('GET /functions/v1/credits-ledger', () => ({
+      body: {
+        entries: [
+          { id: 'e-promo', kind: 'promo_grant', amount: 200, balanceAfter: 1100, createdAt: '2026-12-01T00:00:00.000Z', reference: 'code:c1' },
+          { id: 'e-return', kind: 'credit_return', amount: 20, balanceAfter: 1120, createdAt: '2026-12-01T00:01:00.000Z', reference: 'return:r1' },
+        ],
+        nextCursor: null,
+      },
+    }));
+    const ledger = await h.json('/credits/ledger');
+    expect(ledger.status).toBe(200);
+    expect(ledger.body.entries.map((entry: { kind: string }) => entry.kind)).toEqual(['promo_grant', 'credit_return']);
   });
 
   it('maps cloud error codes, unknown/non-JSON failures and network failures', async () => {

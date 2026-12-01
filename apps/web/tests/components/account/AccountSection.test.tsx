@@ -537,6 +537,47 @@ describe('Settings › Account & credits', () => {
     expect(await screen.findByTestId('account-signed-out')).toBeTruthy();
     expect(callsTo(fetchMock, 'POST', '/api/openpixo/account/sign-out')).toHaveLength(1);
   });
+
+  it('offers 1-month Alipay plan passes without auto-renewal and redeems voucher codes', async () => {
+    const fetchMock = installAccountFetch(signedInRoutes({
+      'GET /api/openpixo/credits': { available: 0, reserved: 0, subscription: null },
+      'GET /api/openpixo/credits/catalog': {
+        purchasesPaused: false,
+        plans: [
+          { sku: 'plan_starter_monthly_v3', monthlyCredits: 600, amountMinor: 490, currency: 'usd', interval: 'month', paymentMethods: ['card', 'alipay'] },
+          { sku: 'plan_pro_monthly', monthlyCredits: 2500, amountMinor: 1900, currency: 'usd', interval: 'month', paymentMethods: ['card', 'alipay'] },
+        ],
+        topups: CATALOG.topups,
+      },
+      'POST /api/openpixo/credits/redeem': {
+        creditsGranted: 200,
+        credits: { available: 200, reserved: 0, subscription: null },
+      },
+      'GET /api/openpixo/credits/ledger': {
+        entries: [
+          { id: 'e-promo', kind: 'promo_grant', amount: 200, balanceAfter: 200, createdAt: '2026-12-01T10:00:00Z', reference: 'code:1' },
+          { id: 'e-ret', kind: 'credit_return', amount: 20, balanceAfter: 220, createdAt: '2026-12-01T10:01:00Z', reference: 'return:1' },
+        ],
+        nextCursor: null,
+      },
+    }));
+    renderSection();
+
+    expect(await screen.findByText(/Alipay plans are for 1 month only/)).toBeTruthy();
+    fireEvent.click(screen.getByTestId('account-plan-alipay-plan_pro_monthly'));
+    await waitFor(() => expect(openExternalUrl).toHaveBeenCalledWith('https://checkout.example.test/c1'));
+    const checkouts = callsTo(fetchMock, 'POST', '/api/openpixo/credits/checkout');
+    expect(JSON.parse(String(checkouts[0]?.[1]?.body))).toEqual({ sku: 'plan_pro_monthly', paymentMethod: 'alipay' });
+
+    fireEvent.change(screen.getByTestId('account-redeem-input'), { target: { value: 'PIXO-200' } });
+    fireEvent.click(screen.getByTestId('account-redeem-submit'));
+    await waitFor(() => expect(screen.getByTestId('account-credits-available').textContent).toBe('200'));
+    const redeems = callsTo(fetchMock, 'POST', '/api/openpixo/credits/redeem');
+    expect(JSON.parse(String(redeems[0]?.[1]?.body))).toEqual({ code: 'PIXO-200' });
+    const list = await screen.findByRole('list', { name: 'Recent activity' });
+    expect(within(list).getByText('Redeem code')).toBeTruthy();
+    expect(within(list).getByText('Credit return')).toBeTruthy();
+  });
 });
 
 describe('formatMinorAmount', () => {

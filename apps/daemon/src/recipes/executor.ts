@@ -437,6 +437,7 @@ export class RecipeExecutor {
         candidate.stagedFiles.push({ role: 'primary', ref: primary, mime: meta.mime });
         run.status = 'postprocessing'; await this.save(record);
         await this.finishCandidate(candidate, candidateRoot, meta.name, { steps, checks, variables }, stop);
+        this.promotePostprocessedAudio(surface, candidate, task, run.id);
       } catch (error) {
         if (daemonStopping(error)) { interrupted = true; return; }
         const failure = recipeFailure(error);
@@ -611,6 +612,7 @@ export class RecipeExecutor {
           }
           run.status = 'postprocessing'; await this.save(record);
           await this.finishCandidate(candidate, candidateRoot, file.name, finish, () => false);
+          this.promotePostprocessedAudio(run.surface, candidate, task, run.id);
         } catch (error) {
           if (daemonStopping(error)) { interrupted = true; return; }
           Object.assign(candidate, recipeFailure(error));
@@ -623,8 +625,25 @@ export class RecipeExecutor {
     })().catch(async error => {
       console.warn(`[recipes] Cannot finish ${run.id} after a restart: ${message(error)}`);
       if (!interrupted) { run.status = 'failed'; Object.assign(run, recipeFailure(error)); await this.save(record).catch(() => {}); }
-    }).finally(() => { this.jobs.delete(run.id); });
+    }).finally(() => {
+      this.jobs.delete(run.id);
+      if (!interrupted && terminal(run)) { try { this.deps.onRunSettled?.(structuredClone(run)); } catch { /* observers never affect a run */ } }
+    });
     this.jobs.set(run.id, job);
+  }
+  /** For an audio recipe whose postprocess produced the final track, replace the raw unlooped/untrimmed primary with it. */
+  private promotePostprocessedAudio(
+    surface: RecipeRun['surface'],
+    candidate: RecipeRun['candidates'][number],
+    task: Pick<LiveTask, 'file'> | null,
+    runId: string,
+  ): void {
+    if (surface !== 'audio') return;
+    const derivedIndex = candidate.stagedFiles.findIndex((staged, index) => index > 0 && staged.mime.startsWith('audio/'));
+    if (derivedIndex < 0) return;
+    const [finalAudio] = candidate.stagedFiles.splice(derivedIndex, 1);
+    candidate.stagedFiles[0] = { ...finalAudio!, role: 'primary' };
+    if (task) task.file = { ref: finalAudio!.ref, mime: finalAudio!.mime, recipeRunId: runId, candidateId: candidate.id };
   }
   /**
    * Saves candidates into a game. A game's run goes only into its own game, at the paths

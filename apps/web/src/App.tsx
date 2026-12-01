@@ -2960,6 +2960,7 @@ function AppInner() {
 
   const openSettings = useCallback((
     section: SettingsSection = 'execution',
+    options?: { modal?: boolean },
   ) => {
     if (section === 'mcpClient' || section === 'integrations') {
       settingsReturnTargetRef.current = null;
@@ -2972,7 +2973,7 @@ function AppInner() {
       return;
     }
     const currentRoute = routeRef.current;
-    if (currentRoute.kind === 'home' && currentRoute.view === 'onboarding') {
+    if (options?.modal || (currentRoute.kind === 'home' && currentRoute.view === 'onboarding')) {
       setSettingsWelcome(false);
       setSettingsInitialSection(section);
       setSettingsOpen(true);

@@ -41,7 +41,7 @@ A small schema fix needs the affected fixtures, not a new persistence framework.
 3. Define the needed load outcomes below and make migrations pure, ordered data transformations.
 4. Validate before touching live state; preserve old bytes before replacing a migrated save.
 5. Run focused codec and storage fixtures, then `pixo game verify --steps check,build --json`; inspect logs and skipped steps.
-6. Use `pixo game run <projectId> --json` for save → quit or reload → Continue and settings-retention checks. `pixo game run` does not support Unity: rely on the EditMode codec fixtures and list the round trip for the user to try in a player build.
+6. Use `pixo game playtest` (with a reload/continue script on web games) for save → reload → Continue and settings-retention checks (`pixo game run` is user-only). On Unity, rely on the EditMode codec fixtures and list the round trip for the user to try in a player build.
 
 Commands assume `PIXO_PROJECT_ID`; otherwise add `--project <id>`.
 These are game save paths; follow the project's storage convention rather than OpenPixo daemon data paths.
@@ -227,5 +227,5 @@ Queue one write at a time and snapshot immutable data so an older completion can
 - [ ] Applicable fixtures for old, current, missing, corrupt, future and unavailable saves behave as specified.
 - [ ] Original bytes survive failed loads; migrated data is validated before live-state changes.
 - [ ] Saving, reloading, Continue, New Game and settings retention work with honest failure feedback.
-- [ ] Use `pixo game run <projectId> --json` for the persistence round trip (on Unity, say it is for the user to try in a player build); report actual results and unresolved storage limitations.
+- [ ] Use `pixo game playtest` (or list the manual round trip in the Game tab / Unity player build for the user) for the persistence round trip; report actual results and unresolved storage limitations.
 - [ ] Inspect `pixo game verify --steps check,build --json`; name skipped checks separately from fixture coverage.

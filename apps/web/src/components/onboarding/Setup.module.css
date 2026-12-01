@@ -63,6 +63,11 @@ button.choice:focus-visible { outline: 2px solid var(--violet); outline-offset: 
 /* Alipay buyers are sent to packs while monthly plans take cards only. */
 .alipayHint { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; margin: 0; padding: 8px 12px; border-radius: var(--radius-md); background: color-mix(in srgb, #1677ff 8%, var(--bg)); font-size: 13px; line-height: 1.45; color: var(--text); }
 .alipayLink { height: auto; min-height: 0; padding: 2px 4px; gap: 2px; color: #1677ff; font-size: 13px; font-weight: 600; }
+.redeemArea { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
+.redeemToggle { align-self: center; font-size: 13px; color: var(--text-muted); }
+.redeemForm { display: flex; align-items: center; gap: 8px; }
+.redeemForm > :first-child { flex: 1 1 auto; min-width: 0; }
+.redeemForm > button { flex: none; }
 .error { margin: 0; font-size: 14px; line-height: 1.5; color: var(--red); }
 .waiting { display: flex; flex-direction: column; gap: 12px; }
 .rowActions { display: flex; flex-wrap: wrap; gap: 8px; }

@@ -29,6 +29,7 @@ export async function show(): Promise<void> {
   const mood: string = hero.motion.mood('happy');
   hero.motion.talk(2.5);
   hero.motion.lookAt(mood ? 0.5 : 0, -1);
+  hero.motion.destroy();
   // @ts-expect-error the player has no such call
   hero.motion.fly();
 }
@@ -43,6 +44,7 @@ export async function show(): Promise<void> {
   hero.talk();
   hero.lookAt(0, 0);
   hero.lookAway();
+  hero.destroy();
 }
 `;
 
@@ -95,6 +97,21 @@ describe('a moving character in a TypeScript game', () => {
     await writeFile(path.join(dir, 'index.html'), '<!doctype html>');
     expect((await install(dir)).player).toEqual(['src/pixo-motion/pixo-motion.min.js', 'src/pixo-motion/pixo-motion-phaser.js']);
     expect((await readdir(path.join(dir, 'src', 'pixo-motion'))).filter(f => f.endsWith('.d.ts'))).toEqual([]);
+  });
+
+  it('adds *.pxmo to Godot export_presets.cfg include_filter when present', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'openpixo-motion-types-')), dir = path.join(root, 'game');
+    made.push(root);
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, 'project.godot'), 'config_version=5\n[application]\nconfig/name="Test"\n');
+    await writeFile(path.join(dir, 'export_presets.cfg'), '[preset.0]\nname="Web"\ninclude_filter=""\n\n[preset.1]\nname="Windows Desktop"\ninclude_filter="*.json, *.txt"\n');
+    await install(dir);
+    const presets = await readFile(path.join(dir, 'export_presets.cfg'), 'utf8');
+    expect(presets).toContain('include_filter="*.pxmo"');
+    expect(presets).toContain('include_filter="*.json, *.txt, *.pxmo"');
+    // Reinstalling does not duplicate *.pxmo.
+    await install(dir);
+    expect(await readFile(path.join(dir, 'export_presets.cfg'), 'utf8')).toBe(presets);
   });
 
   it('declares what the players export', async () => {

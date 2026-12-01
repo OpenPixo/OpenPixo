@@ -267,7 +267,7 @@ function missingEngineTools(profile: EngineProfile | null | undefined): string[]
 const ENGINE_MISSING_RULE = 'Before writing code, scenes or assets that need a missing tool, say plainly at the start of your reply that it is not installed or not found on this computer, so nothing built with it can be run or checked here. Ask the user to install it (and to set its path in Settings → Game engines if it is installed but not found) or to switch to an engine that runs here, and wait for their answer. If they already said in this conversation to go ahead without it, do not ask again: go ahead and say which checks will not run.';
 
 export const GAME_RECIPES_BLOCK_HEADING = '## Asset recipes';
-export const GAME_RECIPES_PROMPT_LIMIT = 12;
+export const GAME_RECIPES_PROMPT_LIMIT = 22;
 
 /**
  * Block 3b: installed recipes, listed so the agent reaches for a tested

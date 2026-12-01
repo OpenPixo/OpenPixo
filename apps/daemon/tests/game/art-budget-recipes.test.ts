@@ -117,11 +117,13 @@ describe('recipes that spend credits', () => {
   let server: Server;
   let base = '';
   let signedIn = true;
+  let busy = new Set<string>();
   const projectsDir = () => path.join(root, 'projects');
 
   beforeEach(async () => {
     vi.stubEnv('FAL_KEY', '');
     vi.stubEnv('PIXO_FAL_KEY', '');
+    busy = new Set();
     root = await mkdtemp(path.join(tmpdir(), 'pixo-art-budget-recipes-'));
     const bundled = path.join(root, 'plugins');
     await mkdir(path.join(bundled, 'recipes', 'test-hosted'), { recursive: true });
@@ -147,7 +149,8 @@ describe('recipes that spend credits', () => {
       http: { requireLocalDaemonRequest: (_req: express.Request, _res: express.Response, next: express.NextFunction) => next(), isLocalSameOrigin: () => true, resolvedPortRef: { current: 0 },
         sendApiError: (res: express.Response, status: number, code: string, message: string) => res.status(status).json({ error: { code, message } }) } as never,
       authorizeProjectRequest: async () => true, authorizeProjectToolRequest: async () => true as never, resources: { listAllSkills: async () => [] },
-      artBudget: { ledger, openpixoHosted: hosted, hasSession: async () => signedIn },
+      artBudget: { ledger, openpixoHosted: hosted, hasSession: async () => signedIn,
+        isAgentRunActive: (projectId: string | null) => projectId ? busy.has(projectId) : busy.size > 0 },
     });
     server = app.listen(0, '127.0.0.1');
     await new Promise(resolve => server.once('listening', resolve));
@@ -425,5 +428,18 @@ describe('recipes that spend credits', () => {
     expect(await list('?origin=agent')).toEqual([agentRun.id]);
     expect(await list('?surface=audio')).toEqual([]);
     expect(await list('?limit=1')).toEqual([userRun.id]);
+  });
+
+  it('refuses token-less confirmed-quote recipe runs while an agent run is active', async () => {
+    const id = project();
+    const quote = await (await quoteRecipe(id, { count: 1 })).json() as Extract<RecipeRunQuote, { paid: true }>;
+    busy.add(id);
+    const refusedQuote = await quoteRecipe(id, { count: 1 });
+    expect(refusedQuote.status).toBe(409);
+    expect(((await refusedQuote.json()) as { error: { code: string } }).error.code).toBe('RUN_ACTIVE');
+    const refusedRun = await runRecipe(id, { count: 1, quoteId: quote.quoteId });
+    expect(refusedRun.status).toBe(409);
+    expect(((await refusedRun.json()) as { error: { code: string } }).error.code).toBe('RUN_ACTIVE');
+    expect(cloud.charged).toBe(0);
   });
 });

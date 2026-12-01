@@ -81,14 +81,18 @@ export function registerOpenPixoAccountRoutes(app: Express, { account }: Registe
     return account.ledger(limit, cursor);
   }));
   app.get('/api/openpixo/credits/catalog', endpoint(() => account.catalog()));
-  app.post('/api/openpixo/credits/checkout', endpoint((req) => account.checkout(record(req.body).sku)));
+  app.post('/api/openpixo/credits/checkout', endpoint((req) => {
+    const input = record(req.body);
+    return account.checkout(input.sku, input.paymentMethod);
+  }));
   app.post('/api/openpixo/credits/portal', endpoint(() => account.portal()));
   app.post('/api/openpixo/credits/plan-change/preview', endpoint((req) => account.planChangePreview(record(req.body).sku)));
-  // These charge the saved card with no page in between, so only the user may call them, never a run's agent.
+  // These charge the saved card or claim a user voucher with no page in between, so only the user may call them, never a run's agent.
   const userOnly = (req: Request, res: Response, next: NextFunction) => {
-    if (isAgentToken(req)) return sendApiError(res, 403, 'FORBIDDEN', 'Only the user can change plan.');
+    if (isAgentToken(req)) return sendApiError(res, 403, 'FORBIDDEN', 'Only the user can change plan or redeem a code.');
     next();
   };
+  app.post('/api/openpixo/credits/redeem', userOnly, endpoint((req) => account.redeemCode(record(req.body).code)));
   app.post('/api/openpixo/credits/plan-change', userOnly, endpoint((req) => {
     const input = record(req.body);
     return account.planChangeApply(input.sku, input.expectedChargeMinor);

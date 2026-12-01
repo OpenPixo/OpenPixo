@@ -40,6 +40,8 @@ export interface PixoMotion {
   set(values: Record<string, number>): void;
   /** Lets these settings go, or all of them when none is named. */
   release(...names: string[]): void;
+  /** Releases GPU textures, buffers, framebuffers and the WebGL context. */
+  destroy(): void;
 }
 
 /** Reads a .pxmo file and makes the character. */

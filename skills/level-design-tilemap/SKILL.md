@@ -38,7 +38,7 @@ The user's route and difficulty goals, project conventions, engine version and c
 4. Play the section from its real spawn and retry; inspect camera edges and both travel directions.
 5. Run `pixo game verify --steps check --json` for Godot, `--steps check,build` for Unity or `--steps build` for Phaser, then verify required routes in gameplay.
 
-Add `--project <id>` when `PIXO_PROJECT_ID` is absent. `pixo game run <projectId> --json` starts supported interactive gameplay; on Unity, play the route in the Editor or a player build.
+Add `--project <id>` when `PIXO_PROJECT_ID` is absent. Use `pixo game playtest` (and `--screenshot` on `pixo game verify`) for supported gameplay checks (`pixo game run` is user-only); on Unity, ask the user to play the route in the Editor or a player build.
 
 ## Focused design jobs
 

@@ -554,7 +554,7 @@ interface Props {
   ) => void;
   onApiModelChange?: (model: string) => void;
   onRefreshAgents: () => void;
-  onOpenSettings: (section?: SettingsSection) => void;
+  onOpenSettings: (section?: SettingsSection, options?: { modal?: boolean }) => void;
 
   onOpenMcpSettings?: () => void;
   onBrowsePlugins?: () => void;
@@ -8947,8 +8947,8 @@ export function ProjectView({
     running: currentConversationStreaming || currentConversationHasActiveRun,
     agents,
     config,
-    onOpenPlans: () => onOpenSettings('account'),
-    onSetUpAgent: () => onOpenSettings('execution'),
+    onOpenPlans: () => onOpenSettings('account', { modal: true }),
+    onSetUpAgent: () => onOpenSettings('execution', { modal: true }),
     onNewGame: () => {
       requestEntryNewGame();
       navigate({ kind: 'home', view: 'home' });
@@ -9362,8 +9362,8 @@ export function ProjectView({
             ...(guide.game ? { guide: guide.game } : {}),
           }}
           gameViewRequest={gameRequest?.projectId === project.id ? gameRequest.nonce : 0}
-          onOpenEngineSettings={() => onOpenSettings('gameEngines')}
-          onOpenAccount={() => onOpenSettings('account')}
+          onOpenEngineSettings={() => onOpenSettings('gameEngines', { modal: true })}
+          onOpenAccount={() => onOpenSettings('account', { modal: true })}
           projectId={project.id}
           projectName={currentProject.name}
           viewerOnly={projectReadsHeld}

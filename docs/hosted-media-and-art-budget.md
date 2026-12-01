@@ -56,6 +56,6 @@ Both price through `planHostedRequest` (`game/art-budget-spend.ts`). `configured
 - Every run that held an approval counts against it, so it never pays more than approved, and a new approval replaces it rather than adding to it.
 - Planning's style samples need no card.
 
-## Known gap
+## Token-less local calls during an active run
 
-Token-less local generation with a user-confirmed quote does not count against the budget, and an agent's shell can reach it: `apps/daemon/tests/game/art-budget.test.ts` pins that known gap, and a user-priced recipe run (`apps/daemon/tests/game/art-budget-recipes.test.ts`) inherits it unchanged. The budget bounds what a well-behaved agent spends through its token.
+An agent's shell exists only while a run is active. Just as `/art-budget` and `/art-budget/approve` refuse changes with `409 RUN_ACTIVE` during a run, token-less local hosted quotes and user-confirmed generation (`POST /api/projects/:id/media/openpixo-quote`, `POST /api/projects/:id/media/generate` with `quoteId`, `POST /api/projects/:id/recipe-runs/quote`, `POST /api/generate/quote`, and confirmed-quote recipe runs) also wait with `409 RUN_ACTIVE` while an agent run is active (`apps/daemon/tests/game/art-budget.test.ts`, `apps/daemon/tests/game/art-budget-recipes.test.ts`).

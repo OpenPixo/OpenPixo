@@ -34,7 +34,7 @@ Run a spike only when the user asks for one. A new game's planning steps and bui
 4. Point the game's entry at the prototype, record the old entry, and run `pixo game verify --steps check,build,run --screenshot --json`.
 5. Hand it to the user to play; record their verdict and findings in the README, then restore the entry.
 
-Add `--project <id>` when `PIXO_PROJECT_ID` is absent. `pixo game run <projectId> --json` starts supported gameplay for the user.
+Add `--project <id>` when `PIXO_PROJECT_ID` is absent. Tell the user to click Run in the Game tab to try it interactively (`pixo game run` is user-only).
 
 ## Frame one question
 
