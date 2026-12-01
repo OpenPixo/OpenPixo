@@ -277,7 +277,8 @@ export class GameRunManager {
     const invocation = createCommandInvocation({ command: executable, args: argv });
     entry.spawnedAtMs = Date.now();
     const child = spawn(invocation.command, invocation.args, {
-      cwd, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32', windowsHide: true,
+      // Only hide console windows for web dev servers; on Windows `windowsHide: true` passes SW_HIDE and hides Godot's GUI window.
+      cwd, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32', windowsHide: web,
       windowsVerbatimArguments: invocation.windowsVerbatimArguments,
       env: { ...withoutDaemonMode(process.env), PIXO_DATA_DIR: this.dataDir },
     });
