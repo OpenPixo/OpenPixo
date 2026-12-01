@@ -1,5 +1,21 @@
 # Changelog
 
+## OpenPixo 1.0.16
+
+- **Moving characters in Story templates and published web games.** Both **Story** starter templates (Phaser 3 and Godot 4) now play Pixo Motion (`.pxmo`) characters out of the box — with mood changes, lip-sync while dialogue types out, and adjustable typing speeds in Godot — and web games that include `.pxmo` characters or installed Workshop packs publish cleanly to `superpixo.com`.
+- **Three.js 3D skill and upgraded starter templates.** A new built-in **Three.js Game Development** skill guides the AI on lighting, tone mapping, 3D model loading, delta-time movement and memory cleanup, alongside upgraded **Three.js**, **Phaser 3** and **Godot 4** starter templates with live parameter tuning (`tuning.json`) and scene setup defaults.
+- **Sharper built-in skills and lighter planning.** All 33 built-in game skills have been refined so the AI discovers installed Workshop packs, chooses style references cleanly on the first retry, wires online leaderboards and cloud saves accurately, and loads only planning skills while planning a new game.
+- **Workshop.** The **City Night** visual-novel UI kit now includes 176 pieces (adding a clean menu window and title divider), and `pixo store install` automatically uses the current game during AI runs.
+
+This build is not code signed yet. Windows may show "Unknown publisher" the first time you run the installer; choose **More info**, then **Run anyway**. Windows with Smart App Control turned on will block it.
+
+- **剧情模板原生支持动态角色，网页发布直接可用。** Phaser 3 与 Godot 4 两套「剧情」模板现已原生支持播放 Pixo Motion（`.pxmo`）动态角色——支持随台词切换表情、打字口型同步以及在 Godot 检查器里调节打字速度；包含 `.pxmo` 动态角色或已安装工坊素材包的网页游戏也能直接发布到 `superpixo.com`。
+- **新增 Three.js 3D 游戏技能并升级起始模板。** 新增内置 **Three.js 游戏开发**技能，指导 AI 处理灯光、色调映射、3D 模型加载、帧率无关移动与显存释放；同时升级 **Three.js**、**Phaser 3** 与 **Godot 4** 起始模板，补齐实时调参（`tuning.json`）与默认场景配置。
+- **全面打磨内置技能，规划阶段更轻快。** 全部 33 个内置游戏技能已更新：AI 能自动发现已安装的工坊素材包、顺畅处理风格参考图选择、准确接入在线排行榜与云存档，并在新游戏规划阶段只加载规划所需技能。
+- **工坊。** **夜城心事**视觉小说界面包更新至 176 件（新增无边框菜单底板与标题分割线），且 AI 运行期间调用 `pixo store install` 会自动定位当前游戏。
+
+这个版本还没有代码签名。第一次运行安装包时，Windows 可能提示“未知发布者”，请点“更多信息”，再点“仍要运行”。开启了智能应用控制（Smart App Control）的 Windows 会直接拦截。
+
 ## OpenPixo 1.0.15
 
 - **One-month plans with Alipay.** Starter, Pro and Max can now be bought with Alipay as a single-month pass — clearly marked as 1 month only, with no month-to-month auto-renewal — giving the month's plan credits plus that plan's game publishing and online limits.
