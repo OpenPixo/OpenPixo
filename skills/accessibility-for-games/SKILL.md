@@ -3,6 +3,7 @@ name: accessibility-for-games
 en_name: Game accessibility
 zh_name: 游戏无障碍
 description: "Fix input, reading, color, motion or difficulty barriers in an existing game. Use for remapping, captions, assists or scalable UI; not a general website accessibility audit."
+en_description: "Fix input, reading, color, motion or difficulty barriers in an existing game. Use for remapping, captions, assists or scalable UI; not a general website accessibility audit."
 zh_description: "修复既有游戏中的操作、阅读、辨色、动态效果或难度障碍，适用于重映射、字幕、辅助选项和可缩放 UI；不用于通用网站无障碍审计。"
 triggers:
   - game accessibility
@@ -18,6 +19,9 @@ license: Apache-2.0
 pixo:
   mode: utility
   category: game-development
+  example_prompt: Add keyboard/gamepad control remapping, a reduced-motion slider for camera shake, and shape+color cues for enemy types.
+  example_prompt_i18n:
+    zh-CN: 加入键鼠与手柄按键重映射、震屏减弱滑块，以及结合形状与配色的敌人类型辨识提示。
 ---
 
 # Game accessibility
@@ -50,7 +54,7 @@ Expose new options before the affected gameplay and from pause where useful. An 
 
 ## Error-prone engine boundaries
 
-**Godot 4.3 example:** inside a rebinding capture handler, after checking cancellation and conflicts, replace the selected event only. Here `action` is the existing action name and both events are `InputEvent` values:
+**Godot 4.3 example:** on OpenPixo's Godot starters, extend `Settings.rebind(action, event)` in `autoload/settings.gd` (which stores `physical_keycode` / joypad button in `user://settings.cfg` and swaps conflicting actions cleanly) and add new action names to `Settings.REBINDABLE` + `i18n/strings.csv`. In a custom project, replace only the selected device's `InputEvent`:
 
 ```gdscript
 InputMap.action_erase_event(action, previous_event)
@@ -58,7 +62,9 @@ InputMap.action_add_event(action, replacement_event)
 get_viewport().set_input_as_handled()
 ```
 
-Persist a portable binding representation through the settings owner; InputMap changes alone are session-only. Consume the capture event so it cannot also fire gameplay. Replacing all events would remove the other devices' bindings. See [Godot 4.3 InputMap](https://docs.godotengine.org/en/4.3/classes/class_inputmap.html); use the installed minor version's reference if different.
+Persist bindings through `Settings` (`user://settings.cfg`), consume the capture event so it cannot fire gameplay, and expose assist/timing knobs as `@export` / `src/tuning.json` entries as well so creators can tune them in OpenPixo's **Tune** tab.
+
+- **Web / Phaser / Three.js anchors:** map logical actions to `KeyboardEvent.code` (`'KeyW'`, `'Space'`, `'ArrowUp'`) persisted under `<game>:settings` so QWERTY/AZERTY physical positions work consistently; multiply camera shake, flash alpha and hit-stop by `settings.motionScale` (`1`, `0.5`, or `0`); and pair team/hazard colors with distinct silhouettes using Okabe-Ito colorblind-safe accents (`#0072B2` blue circle, `#E69F00` orange triangle, `#56B4E9` sky diamond, `#CC79A7` magenta square).
 
 - Godot 4 UI: `Control` focus neighbors, containers and Theme font sizes provide navigation and reflow; test the project's stretch policy.
 

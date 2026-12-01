@@ -16,7 +16,7 @@ Part of the game-ui-hud skill; read its SKILL.md first. The game's style referen
 | Extra layers? | Only what the game has: shield or armour over health, a pending-damage trail, a heal preview |
 | Does the bar grow with max health? | Fixed length by default. If upgrades raise the maximum, grow the bar up to about 1.5× and then add segment ticks instead |
 
-You decide layout, timing and representation. Ask first when the change adds a stat (shield, armour, regeneration), changes a maximum or a damage rule, or replaces hearts with a bar the plan described differently.
+You decide layout, timing and representation. Ask first with `<question-form>` when the change adds a stat (shield, armour, regeneration), changes a maximum or a damage rule, or replaces hearts with a bar the plan described differently.
 
 ## Readable at a glance
 
@@ -35,9 +35,9 @@ You decide layout, timing and representation. Ask first when the change adds a s
 The bar observes the health owner's change event (`current`, `max`, `delta`) and keeps only presentation state: displayed fill, trail value and its timer. It never changes health.
 
 - **Godot 4:** a `TextureProgressBar` from the art (or a nine-patch) for the fill, a second one under it for the trail. On change: set the fill's `value`, kill the trail's previous tween, then `create_tween().tween_interval(0.4)` and `tween_property(trail, "value", new_value, 0.25)`. Pixel art: `texture_filter = TEXTURE_FILTER_NEAREST`.
-- **Phaser 3:** in the HUD scene, an image cropped with `fill.setCrop(0, 0, Math.round(w * ratio), h)`, the trail drawn the same way underneath. Tween a plain `{ ratio }` object with `delay: 400, duration: 250` and redraw in `onUpdate`; stop the old tween first. World bars follow the enemy in `update` and are destroyed with it.
+- **Phaser 3:** in the HUD scene, left-anchor bars with `setOrigin(0, 0.5)` and crop textured bars with `fill.setCrop(0, 0, Math.round(w * ratio), h)` (or resize plain rectangles with `fill.width = Math.round(w * ratio)`), drawing the trail bar underneath. Tween a plain `{ ratio }` object with `delay: 400, duration: 250` and redraw in `onUpdate`; stop the old tween first. World bars follow the enemy in `update` and are destroyed with it.
 - **Unity 6:** two `Image`s with Image Type Filled, Fill Method Horizontal; set `fillAmount` on the fill, ease the trail in a coroutine. Use gameplay time so hit-stop holds the trail with everything else.
-- **Web and Three.js:** two elements in the HUD layer with `transform: scaleX(ratio)` and `transform-origin: left`. The fill has no transition; the trail has `transition: transform 250ms 400ms`. World bars use `CSS2DRenderer` or a camera-facing sprite.
+- **Web and Three.js:** draw the track, trail (`trailRatio`) and instant fill (`Math.round(w * ratio)`) directly in the in-canvas 2D HUD layer (`CanvasTexture` on Three.js or 2D screen-space pass); project enemy world positions with `vec.project(camera)` (hiding when `vec.z > 1`) instead of attaching DOM overlays.
 
 ## Verify in a playtest
 

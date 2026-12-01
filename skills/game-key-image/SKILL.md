@@ -3,6 +3,7 @@ name: game-key-image
 en_name: Game key image
 zh_name: 游戏效果图
 description: Make the game's key image first, one believable gameplay screen that becomes the style master, then grow the style bible, UI kit and UI components from it. Use for planning's style samples, for a new area or a changed look before its art is made, for the game's UI art, and when the user names a game whose look they want.
+en_description: Make the game's key image first, one believable gameplay screen that becomes the style master, then grow the style bible, UI kit and UI components from it. Use for planning's style samples, for a new area or a changed look before its art is made, for the game's UI art, and when the user names a game whose look they want.
 zh_description: 先做游戏的效果图：一张像真实游戏画面的图，作为风格母版；再从它延展出风格圣经、UI 规范板和界面组件。用于规划时的画风样图、新区域或新画风开始做美术之前、游戏的界面美术，以及用户说想要某个游戏那样的画面时。
 triggers:
   - key image
@@ -20,8 +21,6 @@ license: Apache-2.0
 pixo:
   mode: utility
   category: game-assets
-  design_system:
-    requires: false
   example_prompt: Make 3 key images of the confirmed game, each in a different look with the same screen layout, and ask me to pick one as the style master.
   example_prompt_i18n:
     zh-CN: 为已确认的玩法做 3 张效果图：画面布局相同、画风不同，让我挑一张作为风格母版。
@@ -42,7 +41,7 @@ The user's words, the confirmed one minute of play and Game setup come first. Th
 | [references/prompt-templates.md](references/prompt-templates.md) | Before every prompt: the Style DNA, the templates, the Avoid block, text rules |
 | [references/ui-kit.md](references/ui-kit.md) | At step 6: UI component groups, states, sheets and 9-slice |
 
-**When each part runs.** Planning (read-only) runs steps 1–5, within the planning image cap. The first stage that makes art runs step 6 before anything else. A new area or a changed look runs steps 3–5 with the master as image 1, saved as `concept/key-<area>.png`, and `game-art-set` makes its parts.
+**When each part runs.** Planning (read-only) runs steps 1–5 (sending prompts via `--prompt-file -`, never writing `art/` files during read-only planning). Once the plan is approved, Stage 1 writes `art/style-bible.md` and builds the stage's core gameplay art (`game-art-set`); UI kit and component sheets (step 6 / `references/ui-kit.md`, `ui-nine-slice`, or installed Workshop UI packs) are built in the stage that adds styled HUD/menu chrome rather than front-loading 10 UI sheets before gameplay exists. A new area runs steps 3–5 with the master as image 1 (`concept/key-<area>.png`); replacing the project's look passes `--no-reference` so the old style reference does not bleed in.
 
 ## Steps
 
@@ -73,15 +72,15 @@ The user's words, the confirmed one minute of play and Game setup come first. Th
 4. **Write one Style DNA per candidate** ([prompt-templates.md](references/prompt-templates.md)): 60–120 English words, built from the candidate's installed style. The signature a fan names first goes in at full strength, never as "restrained" or "subtle", on the play layer, while the background steps back. A DNA is never reworded once written.
 
 5. **Make the key screens.**
-   - **Generate:** fill template 1 with the shared layout and each DNA, at full size (`--size 1536x864` for 16:9) with `--background scene` and `--style none`. Send each prompt on stdin with `--prompt-file -`, and save it as `concept/style-<n>.png`.
+   - **Generate:** fill template 1 with the shared layout and each DNA, matching Game setup's aspect (`--size 1536x864` for 16:9 landscape, `--size 864x1536` for 9:16 portrait, `--size 1024x1024` for square) with `--background scene` and `--style none` (plus `--no-reference` when replacing an already-saved style reference). Send each prompt on stdin with `--prompt-file -`, and save it as `concept/style-<n>.png`.
    - **Use only the user's pictures as `--image`:** never another candidate, or the user compares one look twice.
-   - **Test and retry:** run the screenshot test. A failure gets one change and one retry; after a second failure, show the image and say what is off.
-   - **Show the candidates:** list them by path, one line each: the look, the released game it would pass for, and its weakest point. Recommend the one closest to what the user's words picture, never the one cheapest to build.
+   - **Test and retry:** inspect every candidate with `pixo look <path> --question "Does this read as an authentic in-game screenshot with consistent camera projection, gameplay-scale characters, walkable ground and zero garbled text, rather than a poster?"` against the screenshot test below. A defect gets one targeted prompt edit and one retry.
+   - **Show the candidates:** list them by path, one line each: the look, the released game it would pass for, and its weakest point; ask the user to pick via `<question-form>`. Recommend the one closest to what the user's words picture, never the one cheapest to build.
    - **Changes and the pick:** a requested change is an edit with the picked image as `--image`, saved as the next version. Record the pick as the planning section says.
 
-6. **Grow the set from the master** (after approval):
+6. **Grow the set from the master** (after plan approval, proportional to each stage):
    - Write `art/style-bible.md` first, with the picked DNA word for word.
-   - Then make the UI kit and component sheets ([ui-kit.md](references/ui-kit.md)) and the other screens the stage needs. Each prompt passes the master as `--image`, is saved in `art/prompts/<id>.txt`, and is checked before the next one.
+   - When a stage adds styled menus, panels or HUD frames (and no Workshop UI pack in `assets/packs/` already covers it), generate only the UI groups that stage actually uses ([ui-kit.md](references/ui-kit.md) or `ui-nine-slice`). Each prompt passes the master as `--image`, is saved in `art/prompts/<id>.txt`, and is checked with `pixo look` before the next one.
    - These follow the art list and the art card; this skill adds no approval of its own.
 
 7. **Report** what was made, by path, what failed or is missing, and what it cost.

@@ -3,7 +3,7 @@ name: procedural-generation
 en_name: Seeded procedural game generation
 zh_name: 带种子的游戏程序生成
 description: Build or debug seeded rooms, dungeons or noise terrain with bounded generation and traversal validation; not for hand-authored level art.
-en_description: Build reproducible game maps and validate seeds, connectivity and traversal; not a workflow for hand-authored level art.
+en_description: Build or debug seeded rooms, dungeons or noise terrain with bounded generation and traversal validation; not for hand-authored level art.
 zh_description: 构建或修复带种子的房间、地牢与噪声地形，验证有界生成、连通性和通行规则；不用于手工关卡美术。
 triggers:
   - procedural dungeon
@@ -23,6 +23,9 @@ pixo:
     - threejs
     - web-generic
   category: game-development
+  example_prompt: Generate a seeded 6-room dungeon with 2-tile corridors, guaranteed spawn-to-exit distance, and reachability validation.
+  example_prompt_i18n:
+    zh-CN: 生成带种子的 6 房间地牢，包含双格宽走廊、起终点最短路径间距保证与连通性校验。
 ---
 
 # Seeded procedural game generation
@@ -38,7 +41,7 @@ Reuse the current generator and traversal rules; a seed bug does not require rep
 3. Validate clearance at spawn and goal. Check reachability against actual traversal.
 4. Bound retries and record seed, generator version and parameters for failures.
 5. Replay known seeds plus a bounded sweep using the project's existing check runner.
-6. Run `pixo game verify --steps check,build,run --screenshot --json` and `pixo game playtest` on representative accepted maps (`pixo game run` is user-only), or ask the user to test in the Editor on Unity.
+6. Run `pixo game verify --steps check --json` on Godot/Unity or `--steps check,build,run --screenshot --json` on web, then run `pixo game playtest` on representative accepted maps (inspecting `playtest.overview.path` with `pixo look`).
 
 Commands assume `PIXO_PROJECT_ID`; otherwise add `--project <id>`.
 
@@ -56,39 +59,43 @@ Keep generation → validation → rendering separate so rejected maps do not le
 
 ## Godot 4: a bounded connected starting point
 
-This data-only `extends RefCounted` example carves six rooms in a 48 × 32 grid.
-Overlaps are allowed; an L corridor connects successive centers without placement retries.
+This data-only `extends RefCounted` example carves six rooms inside a `48 × 32` grid (preserving a 2-tile outer wall margin), connects them with **2-cell-wide** corridors so actors never snag on corners, keeps Room 0 threat-free (`spawn`), and picks the **furthest room center** as `exit` so room overlap never places the exit on top of spawn:
 
 ```gdscript
 func make_floor(seed_value: int) -> Dictionary:
-    var rng := RandomNumberGenerator.new()
-    rng.seed = seed_value
-    var floor_cells: Dictionary = {}
-    var centers: Array[Vector2i] = []
-    for room_index in range(6):
-        var w := rng.randi_range(5, 9)
-        var h := rng.randi_range(4, 7)
-        var left := rng.randi_range(1, 48 - w - 1)
-        var top := rng.randi_range(1, 32 - h - 1)
-        for y in range(top, top + h):
-            for x in range(left, left + w):
-                floor_cells[Vector2i(x, y)] = true
-        var center := Vector2i(left + floori(w / 2.0), top + floori(h / 2.0))
-        if not centers.is_empty():
-            var cursor: Vector2i = centers[-1]
-            while cursor.x != center.x:
-                floor_cells[cursor] = true
-                cursor.x += 1 if center.x > cursor.x else -1
-            while cursor.y != center.y:
-                floor_cells[cursor] = true
-                cursor.y += 1 if center.y > cursor.y else -1
-            floor_cells[center] = true
-        centers.append(center)
-    return {"floor": floor_cells, "spawn": centers[0], "exit": centers[-1]}
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value
+	var floor_cells: Dictionary = {}
+	var centers: Array[Vector2i] = []
+	for room_index in range(6):
+		var w := rng.randi_range(6, 10)
+		var h := rng.randi_range(5, 8)
+		var left := rng.randi_range(2, 48 - w - 2)
+		var top := rng.randi_range(2, 32 - h - 2)
+		for y in range(top, top + h):
+			for x in range(left, left + w):
+				floor_cells[Vector2i(x, y)] = true
+		var center := Vector2i(left + floori(w / 2.0), top + floori(h / 2.0))
+		if not centers.is_empty():
+			var cursor: Vector2i = centers[-1]
+			while cursor.x != center.x:
+				floor_cells[cursor] = true
+				floor_cells[cursor + Vector2i(0, 1)] = true
+				cursor.x += 1 if center.x > cursor.x else -1
+			while cursor.y != center.y:
+				floor_cells[cursor] = true
+				floor_cells[cursor + Vector2i(1, 0)] = true
+				cursor.y += 1 if center.y > cursor.y else -1
+		centers.append(center)
+	var spawn := centers[0]
+	var exit_cell := centers[-1]
+	for candidate in centers:
+		if spawn.distance_squared_to(candidate) > spawn.distance_squared_to(exit_cell):
+			exit_cell = candidate
+	return {"floor": floor_cells, "rooms": centers, "spawn": spawn, "exit": exit_cell}
 ```
 
-Room overlap can place exit near or on the spawn. Require a minimum shortest-path distance or choose a farthest reachable exit.
-Plain Dictionary works in Godot 4.3; typed Dictionary syntax needs a supporting newer minor.
+Assign room roles in progression order (`Room 0` safe `3×3` spawn with zero enemies → `combat` rooms → `reward/shop` room → `exit/boss` room at `exit_cell`). Plain `Dictionary` works in Godot 4.3.
 
 Four-neighbor top-down reachability:
 
@@ -137,6 +144,8 @@ function mulberry32(seed: number): () => number { // [0, 1); reproducible, not s
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
+const randInt = (rng: () => number, min: number, max: number): number =>
+  min + Math.floor(rng() * (max - min + 1)); // inclusive [min, max]
 ```
 Phaser does not imply a built-in terrain-noise library; reuse the installed, pinned implementation.
 Godot's `FastNoiseLite` uses explicit `seed`, `frequency` and noise type; sample world coordinates across chunks.

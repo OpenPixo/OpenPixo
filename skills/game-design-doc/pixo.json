@@ -24,12 +24,15 @@
     "godot",
     "unity",
     "phaser",
+    "threejs",
     "game-design"
   ],
   "engines": [
     "godot",
     "unity",
-    "phaser"
+    "phaser",
+    "threejs",
+    "web-generic"
   ],
   "compat": {
     "agentSkills": [
@@ -59,9 +62,9 @@
       "title_i18n": {
         "zh-CN": "把想法整理成首个可试玩版本"
       },
-      "prompt": "Use this Godot 2D project as the starting point for a tiny game about carrying a lantern through dark rooms. Save docs/GDD.md with the loop, four player verbs at most, win/lose/retry rules and one-room acceptance cases. Keep the first slice achievable with placeholder art and do not implement it yet.",
+      "prompt": "Use this Godot 2D project as the starting point for a tiny game about carrying a lantern through dark rooms. Save docs/GDD.md with the loop, four player verbs at most, win/lose/retry rules and one-room acceptance cases. Do not implement code yet.",
       "prompt_i18n": {
-        "zh-CN": "以这个 Godot 2D 项目为起点，设计一个提灯穿过黑暗房间的小游戏。将核心循环、最多四个玩家动作、胜负与重试规则、单房间验收用例保存到 docs/GDD.md。首个版本只用占位素材，暂不实现代码。"
+        "zh-CN": "以这个 Godot 2D 项目为起点，设计一个提灯穿过黑暗房间的小游戏。将核心循环、最多四个玩家动作、胜负与重试规则、单房间验收用例保存到 docs/GDD.md，暂不实现代码。"
       }
     },
     {

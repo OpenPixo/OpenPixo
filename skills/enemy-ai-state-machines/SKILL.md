@@ -2,8 +2,9 @@
 name: enemy-ai-state-machines
 en_name: Enemy AI state machines
 zh_name: 敌人 AI 状态机
-description: "Implement or debug enemy behavior in Godot 4, Unity 6 or Phaser 3. Cover transitions between patrol, chase, attack and flee, and attack timing. Not a general application state-machine or mandatory AI architecture replacement."
-zh_description: "在 Godot 4、Unity 6 或 Phaser 3 中实现或调试敌人的巡逻、追击、攻击、逃跑转换与攻击时序；不用于通用应用状态机，也不强制替换既有 AI 架构。"
+description: "Implement or debug enemy behavior in Godot 4, Unity 6, Phaser 3 or Three.js. Cover transitions between patrol, chase, attack and flee, and attack timing. Not a general application state-machine or mandatory AI architecture replacement."
+en_description: "Implement or debug enemy behavior in Godot 4, Unity 6, Phaser 3 or Three.js. Cover transitions between patrol, chase, attack and flee, and attack timing. Not a general application state-machine or mandatory AI architecture replacement."
+zh_description: "在 Godot 4、Unity 6、Phaser 3 或 Three.js 中实现或调试敌人的巡逻、追击、攻击、逃跑转换与攻击时序；不用于通用应用状态机，也不强制替换既有 AI 架构。"
 triggers:
   - enemy AI state machine
   - patrol and chase
@@ -26,7 +27,12 @@ pixo:
     - godot
     - unity
     - phaser
+    - threejs
+    - web-generic
   category: game-development
+  example_prompt: Give melee enemies a patrol-chase-windup-strike-recovery state machine with clear attack telegraphs and player i-frames.
+  example_prompt_i18n:
+    zh-CN: 为近战敌人实现巡逻、追击、前摇预警、单次命中与收招硬直状态机，并带玩家无敌帧。
 ---
 
 # Enemy AI state machines
@@ -148,18 +154,47 @@ func steer_toward(goal: Vector2, neighbors: Array[Node2D], delta: float) -> void
 
 Platform enemies steer only on X; gravity and ledge probes stay as above. For large crowds, see the performance-profiling skill before scanning every enemy for neighbors.
 
-## Phaser 3 adapter
+## Phaser 3 & Web adapter
 
-| Concern | Phaser 3 anchor |
-| --- | --- |
-| Time | `update(time, delta)` receives milliseconds; use `delta / 1000` for seconds-based windup |
-| Movement | Arcade `setVelocityX(speed)` uses pixels per second; do not multiply speed by delta |
-| Attack | Stop X velocity, advance one timer, consume one strike; overlap callbacks only identify potential contact |
-| Top-down | Disable Arcade gravity with `body.setAllowGravity(false)` and cap movement-vector length |
-| Restart | Reset state and timers in `init` or `create`; remove shared listeners on `Phaser.Scenes.Events.SHUTDOWN` |
-| Steering | Same vector math with `Phaser.Math.Vector2`; apply the result with `setVelocity`, in pixels per second |
+Spawn enemies at least `240 px` (or `6 m` in 3D) away from the player's spawn, and enforce `invulnUntil` (`0.6–1.0 s` i-frames) on the player so overlapping enemies never drain full HP in 4 frames:
 
-Check whether the target is still active and alive before a strike. Prefer the installed Phaser 3 types over current-major documentation. Avoid independent delayed callbacks that can hit after destruction or after the attack is canceled.
+```ts
+type EnemyState = 'patrol' | 'chase' | 'windup' | 'recover';
+interface EnemyAgent {
+  sprite: Phaser.Physics.Arcade.Sprite;
+  state: EnemyState;
+  timer: number;
+  struck: boolean;
+  patrolDir: 1 | -1;
+}
+
+function tickEnemy(e: EnemyAgent, player: Phaser.Physics.Arcade.Sprite, dt: number, onStrike: () => void): void {
+  if (!e.sprite.active) return;
+  const dist = Phaser.Math.Distance.Between(e.sprite.x, e.sprite.y, player.x, player.y);
+  e.timer += dt;
+  if (e.state === 'patrol') {
+    e.sprite.setVelocityX(e.patrolDir * 70);
+    if (e.sprite.body?.blocked.left || e.sprite.body?.blocked.right) e.patrolDir = (e.patrolDir * -1) as 1 | -1;
+    if (dist < 180) { e.state = 'chase'; e.timer = 0; }
+  } else if (e.state === 'chase') {
+    e.sprite.setVelocityX(Math.sign(player.x - e.sprite.x) * 115);
+    if (dist > 260) { e.state = 'patrol'; e.timer = 0; }
+    else if (dist <= 38) { e.state = 'windup'; e.timer = 0; e.struck = false; e.sprite.setVelocityX(0); e.sprite.setTintFill(0xffd166); }
+  } else if (e.state === 'windup') {
+    e.sprite.setVelocityX(0);
+    if (e.timer >= 0.35 && !e.struck) {
+      e.struck = true;
+      e.sprite.clearTint();
+      if (dist <= 48 && player.active) onStrike();
+      e.state = 'recover'; e.timer = 0;
+    }
+  } else if (e.state === 'recover' && e.timer >= 0.45) {
+    e.state = 'chase'; e.timer = 0;
+  }
+}
+```
+
+When interrupting an enemy (stun, phase change, death), call `e.sprite.clearTint()`, zero velocity and cancel any owned timers so a dead or stunned enemy never lands a queued strike. In Three.js, run the exact same state timer in meters (`chase < 9 m`, `attack <= 1.6 m`).
 
 ## Unity 6 adapter
 
@@ -190,7 +225,7 @@ public sealed class EnemyAttack : MonoBehaviour
     public void TickAttack()
     {
         elapsed += Time.fixedDeltaTime;
-        body.linearVelocityX = 0f;
+        body.linearVelocityX = 0f; // On 3D Rigidbody, use: body.linearVelocity = new Vector3(0f, body.linearVelocity.y, 0f);
         if (target == null) { Transition(State.Patrol); return; }
         if (elapsed >= 0.20f && !struck)
         {

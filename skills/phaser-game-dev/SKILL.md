@@ -3,6 +3,7 @@ name: phaser-game-dev
 en_name: Phaser 3 game development craft
 zh_name: Phaser 3 游戏开发规范
 description: Implement or debug gameplay, scenes, input, assets and saves in an existing Phaser 3 + TypeScript project; not for other engines or art-only work.
+en_description: Implement or debug gameplay, scenes, input, assets and saves in an existing Phaser 3 + TypeScript project; not for other engines or art-only work.
 zh_description: 在已有 Phaser 3 与 TypeScript 项目中实现或修复玩法、场景、输入、资源和存档；不用于其他引擎或纯美术任务。
 triggers:
   - phaser 3
@@ -18,8 +19,6 @@ pixo:
   engines:
     - phaser
   category: game-development
-  design_system:
-    requires: false
   example_prompt: Split the game into Boot, Menu, Game and HUD scenes, keep the score in the registry, and save the best score to localStorage.
   example_prompt_i18n:
     zh-CN: 把游戏拆成 Boot、Menu、Game 和 HUD 场景，分数放进 registry，并把最高分存到 localStorage。
@@ -34,14 +33,13 @@ Apply the relevant section; a local fix does not require new scenes, an input se
 
 ## Quick path
 
-1. Locate the owning Scene, its transitions and existing loader and input keys.
-2. Identify the affected lifecycle stage using the table; keep the current project structure.
-3. Patch that owner using installed Phaser types and correct asset URLs and the correct coordinate space for the body.
-4. Run `pixo game verify --steps build --json`; inspect compiler and loader errors.
-5. For browser behavior, discover `pixo game playtest --list-presets --json`, choose a matching preset or script, then inspect frames and logs.
+1. Locate the owning Scene, its transitions (`Boot` → `Title` → `Game` + parallel zoom-1 `Hud` / `Pause`, keeping each file `<= 300` lines), and existing loader, input and `src/tuning.json` keys.
+2. Confirm `physics: { default: 'arcade', arcade: { gravity: { x: 0, y: 900 } } }` is enabled in `Phaser.Types.Core.GameConfig` before calling `this.physics.add.*`.
+3. Patch that owner using installed Phaser types, portable asset URLs, and **unscaled texture pixels** for `setSize`/`setOffset`.
+4. Run `"$PIXO_NODE_BIN" "$PIXO_BIN" game verify --steps check,build --json` (PowerShell: `& $env:PIXO_NODE_BIN $env:PIXO_BIN`); inspect compiler and bundler output.
+5. Run `game playtest --preset <name> --json` (or `--script - --json`) and inspect the returned `playtest.overview.path` contact sheet with `pixo look` (`--question "Are sprites aligned to ground, HUD text crisp >= 18px, and framing clear?"`).
 
 Commands assume `PIXO_PROJECT_ID`; otherwise add `--project <id>`.
-If `pixo` is absent from PATH in a host run, PowerShell invokes it as `& $env:PIXO_NODE_BIN $env:PIXO_BIN`.
 
 ## Choose the owner
 
@@ -68,16 +66,17 @@ this.load.spritesheet('fox', 'sprites/fox_walk.png', {
   frameWidth: 64, frameHeight: 64,
 });
 this.load.atlas('fox-atlas', 'sprites/fox.atlas.png', 'sprites/fox.atlas.json');
-this.load.audio('jump', ['audio/jump.ogg', 'audio/jump.mp3']);
-// Register loader diagnostics once with the chosen loader lifecycle:
-this.load.on('loaderror', (file: Phaser.Loader.File) =>
-  console.error(file.key, file.src));
+this.load.audio('jump', ['audio/jump.ogg']);
+// Detach Scene loader listeners on shutdown so restarts never stack callbacks:
+const onLoadIssue = (file: Phaser.Loader.File) => console.warn(file.key, file.src);
+this.load.on(Phaser.Loader.Events.FILE_LOAD_ERROR, onLoadIssue);
+this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+  this.load.off(Phaser.Loader.Events.FILE_LOAD_ERROR, onLoadIssue);
+});
 ```
 
 Use `pixo asset info <path> --json` to confirm dimensions; `margin` and `spacing` must match the actual sheet.
-A sheet uses row-major numeric frames; an atlas uses its JSON frame keys.
-`pixo asset pack <frames...> --format texturepacker-json --out public/atlases --json` emits a PNG and JSON pair.
-Read returned paths and descriptor keys: packed frame names are input project-relative paths, not assumed basenames.
+Prefer `pixo asset export-spritesheet <frames...> --out public/sprites/fox.png --format phaser --fps 10 --json` for character clips; use `pixo asset pack --format texturepacker-json` only for mixed prop atlases (its frame keys include input relative paths).
 
 ## Animation and Scene cleanup
 
@@ -104,8 +103,8 @@ Fields assigned in `create()` can use definite assignment with an accurate type 
 
 - Register colliders and overlaps in the existing setup path, once per Scene start.
 - Static geometry: `this.physics.add.staticGroup()`; call `refreshBody()` after changing a static sprite's scale or position.
-- Dynamic body: `player.body.setSize(w, h).setOffset(x, y)`; check the collider at the intended scale and origin.
-- Ground contacts: `body.blocked.down || body.touching.down`; gate jump edges and consume any grace or buffer once.
+- Dynamic body: `player.setSize(w, h).setOffset(x, y)` takes **unscaled source-texture pixels** (`player.frame.realWidth/realHeight`), not scaled display pixels! For bottom-aligned feet (`setOrigin(0.5, 1)`), `offsetX = (frameW - w) / 2` and `offsetY = frameH - h`.
+- Ground contacts: use `body.blocked.down` against world bounds and static/tile geometry (`body.touching.down` is for dynamic-platform overlaps only; side contacts on dynamic crates must not re-arm jumps). Gate jump edges and consume grace/buffer once.
 - Tilemaps: `this.make.tilemap`, `addTilesetImage`, `createLayer`, `setCollisionByProperty({ collides: true })`, then a collider.
 - World and camera bounds are separate: `this.physics.world.setBounds` and `this.cameras.main.setBounds`.
 - Follow with `startFollow`; a HUD can use its own Scene or `setScrollFactor(0)`.
@@ -134,26 +133,33 @@ this.scene.launch('hud');
 - Parse saves as `unknown`, validate version and every field (finite numbers, bounds, known IDs), then apply live state.
 - A shallow `{ ...defaults, ...parsed }` merge does not validate data. Preserve bytes from corrupt saves or future versions; catch storage reads and writes.
 - Keep a stable namespaced slot key and a payload version; settings can live at a separate key.
-- Load audio before `this.sound.add/play`; let Phaser unlock it after a user gesture. Scene-owned music and listeners need shutdown cleanup.
+- Load `.ogg` or `.wav` audio (never `.mp3` for loops, which adds encoder silence gaps) before `this.sound.add/play`, and start looping BGM safely across browser autoplay locks:
+
+```ts
+const bgm = this.sound.add('bgm', { loop: true, volume: 0.4 });
+if (this.sound.locked) this.sound.once(Phaser.Sound.Events.UNLOCKED, () => bgm.play());
+else bgm.play();
+this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => bgm.stop());
+```
+
+- When `.ogg` SFX are not generated yet, synthesize crisp zero-asset feedback through Phaser's `WebAudioSoundManager` (`context.createOscillator()` + `createGain()` exponential ramp over `0.08s`) guarded by `if ('context' in this.sound && this.sound.context.state === 'running')`.
 
 ## Pitfalls: wrong → right
 
 | Wrong | Right, and why |
 | --- | --- |
 | Copy Phaser 2 `game.state` or Phaser 4 APIs | Use installed Phaser 3 Scene APIs and types |
-| Move an Arcade sprite with `x += speed` | Use body velocity so physics can resolve collisions |
-| Multiply a body velocity by delta | Velocity already has units per second; delta applies to acceleration and manual displacement |
-| Guess atlas names or recreate global animations on restart | Read JSON keys; guard animation creation |
+| Call `this.physics.add.*` without `physics: { default: 'arcade' }` | Enable Arcade physics in `GameConfig` first |
+| Pass scaled world pixels to `player.setSize(w, h)` | Pass unscaled texture pixels (`frame.realWidth/realHeight` space) |
+| Move an Arcade sprite with `x += speed` or multiply velocity by `delta` | Velocity is already pixels/sec; Arcade integrates it and resolves collisions |
 | Restart a clip every `update()` | `play(key, true)` retains the active animation |
-| `pixelArt: true` on a small canvas scaled up by the browser | Large canvas, world camera zoom, nearest filtering per art texture; text stays readable |
-| Treat a skipped `check` as typecheck success | Inspect build scripts; Vite templates often typecheck in `build` |
+| `pixelArt: true` on a small canvas scaled up by the browser | `1280x720` canvas, world camera zoom, `NEAREST` per art texture, zoom-1 HUD |
 
 ## Done when
 
-- [ ] The affected Scene starts and restarts without duplicate handlers, assets or animations.
-- [ ] Asset URLs, frame names and body placement match the real project; saves reject malformed fields.
-- [ ] Supported input and first-gesture audio work in the browser.
-- [ ] `pixo game verify --steps build --json` passes; for visible work inspect `pixo game verify --steps check,build,run --screenshot --json` results.
-- [ ] Replay the relevant browser path, for example `pixo game playtest --preset runJump --json` only when ArrowRight and Space match the game; report unavailable checks.
+- [ ] The affected Scene starts and restarts without duplicate handlers, BGM tracks, assets or animations.
+- [ ] Asset URLs, frame names and unscaled `setSize`/`setOffset` hitboxes match the real textures; saves validate every field.
+- [ ] Keyboard (WASD + Arrows) and first-gesture audio work in the browser.
+- [ ] `pixo game verify --steps check,build,run --screenshot --json` and `pixo game playtest` pass, with screenshots/contact sheets verified via `pixo look`.
 
 API reference: [Phaser 3.90](https://docs.phaser.io/api-documentation/3.90.0/namespace/phaser); the installed package's types remain authoritative.

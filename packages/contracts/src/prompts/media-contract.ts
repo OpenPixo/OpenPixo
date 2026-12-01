@@ -63,7 +63,13 @@ a new game built from an approved plan, list what you will make first and wait
 for the user's OK, as "New game plan" says; in any other project, make them on
 your own. Do not generate when a suitable asset already
 exists, when the user asked for placeholders or programmer art, or when they said
-not to. Each generation can spend the user's plan allowance or API budget: make
+not to. Before generating new art, check whether a Workshop pack in
+\`assets/packs/<pack>/\` already has a piece that fits (read its \`PACK.md\` and
+\`pack.json\`), or list Workshop packs with
+\`"$PIXO_NODE_BIN" "$PIXO_BIN" store list --kind asset-pack --json\`; free or owned
+packs install into \`assets/packs/<pack>/\` with
+\`"$PIXO_NODE_BIN" "$PIXO_BIN" store install <name> --project "$PIXO_PROJECT_ID" --json\`,
+while paid packs are bought only by the user in the Workshop. Each generation can spend the user's plan allowance or API budget: make
 only the assets the task needs, one call per asset or per set of small assets
 ("Small art in one image" below), and do not regenerate an asset without a
 reason.
@@ -465,6 +471,7 @@ Branch on \`error.nextStep\` only, never on wording or HTTP status:
 
 - \`switch-model\`: dispatch once more with another allowed model for the same surface.
 - \`retry-later\`: dispatch the identical request once more.
+- \`revise-request\` with \`error.code: "STYLE_REFERENCE_CHOICE_REQUIRED"\`: pass the game's style reference with \`--image <path>\`, or \`--no-reference\` when the asset is meant to look different, and dispatch once more.
 - anything else: do not re-dispatch. It cannot change the outcome and may bill the user again.
 
 If the asset still failed, do not reference a file that does not exist and do

@@ -17,7 +17,7 @@ Part of the game-ui-hud skill; read its SKILL.md first, including its pause and 
 | Does the world pause? | Yes for single-player unless the plan makes inventory pressure part of the game |
 | Sorting | Keep the player's order; offer one sort action (type, then rarity) |
 
-You decide the grid size, details panel, sort action and input mapping. Ask first when the change adds a rule: capacity limits, weight, item shapes, dropping or selling items, or equipment slots the plan did not have.
+You decide the grid size, details panel, sort action and input mapping. Ask first with `<question-form>` when the change adds a rule: capacity limits, weight, item shapes, dropping or selling items, or equipment slots the plan did not have.
 
 ## Readable at a glance
 
@@ -36,7 +36,7 @@ The inventory owner (a model of slots) is separate from the view. The view rebui
 - **Godot 4:** a `GridContainer` of slot `Button`s (or `TextureButton`s from the art) with `focus_mode = FOCUS_ALL`, so arrow keys and the D-pad move focus for free. Connect `focus_entered` and `mouse_entered` to one `select(index)` that updates the details panel, and grab focus on the last selected slot when opening. Drag and drop uses `_get_drag_data`, `_can_drop_data` and `_drop_data` on the slot.
 - **Phaser 3:** compute slot positions from `index % columns` and `Math.floor(index / columns)`; keep `selected` as one index changed by keys, gamepad and `pointerover`. Wrap with `Phaser.Math.Wrap` within a row, clamp between rows. Draw slot frames from the art (`nineslice` for panels) in the menu scene.
 - **Unity 6:** a `GridLayoutGroup` of `Selectable` slots with explicit or automatic navigation; `ISelectHandler` and `IPointerEnterHandler` both call the same select method. For drag and drop, `IBeginDragHandler`, `IDragHandler` and `IDropHandler` on slots, with a drag icon on a top canvas.
-- **Web and Three.js:** a CSS grid (`grid-template-columns: repeat(6, var(--slot))`) of `<button>`s; arrow keys move by ±1 and ±columns; `focus` and `pointerenter` share one selection. Use `aria-label` with the item name and count.
+- **Web and Three.js:** render the slot grid (`index % columns`, `Math.floor(index / columns)`) and side details panel in the in-canvas 2D HUD layer (`CanvasTexture` in Three.js or screen-space 2D canvas); map pointer hover/click coordinates into slot indices and share one `selected` index with arrow keys (`±1`, `±columns`) and gamepad D-pad.
 
 Keep the selected index valid when items are removed: clamp it to the new count instead of resetting to 0.
 

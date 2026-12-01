@@ -4,7 +4,7 @@ A game whose HUD is plain rectangles and system text reads as a debug overlay, w
 
 ## Groups
 
-One group is one sheet (one image call), 4–12 pieces. Make the groups the game's screens use; a small game needs `core` only.
+One group is one sheet (one image call), 4–12 pieces. Generate only the groups the current stage's screens actually render (Stage 1 gameplay prototypes rarely need more than `hud-icons` or `bars`, and `ui-nine-slice` or an installed Workshop UI pack can cover panels/buttons cleanly):
 
 | Group | Pieces | Tier | Grid |
 | --- | --- | --- | --- |
@@ -24,7 +24,7 @@ Large single pieces that the player looks at most (the primary button, the dialo
 ## Naming and paths
 
 - Names are `<group>-<use>-<state>`, lowercase with hyphens: `buttons-primary-pressed`, `slots-rare`, `bars-health-fill`.
-- A sheet is `assets/ui/<group>-sheet.png`; its pieces land next to it under their names (a piece cannot share the sheet's name).
+- Place sheets in the engine's served asset root (`public/assets/ui/<group>-sheet.png` on Vite web games, `art/ui/<group>-sheet.png` or `assets/ui/<group>-sheet.png` on Godot, `Assets/UI/<group>-sheet.png` on Unity); sliced pieces land beside the sheet under their names.
 - Prompts go in `art/prompts/ui-<group>.txt`.
 
 ## States

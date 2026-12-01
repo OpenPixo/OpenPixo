@@ -17,7 +17,7 @@ Part of the game-ui-hud skill; read its SKILL.md first. The game's style referen
 | Choices? | Only where the script branches; two to four options |
 | Where does the text live? | In data (JSON, a resource, Ink or Yarn if the project uses one), never inline in scene code, so it can be translated |
 
-You decide layout, pacing, the advance and skip rules, and the data format when none exists. Ask first before branching dialogue, a relationship or affinity system, or voice lines are added: those change the game, not its presentation.
+You decide layout, pacing, the advance and skip rules, and the data format when none exists. Ask first with `<question-form>` before branching dialogue, a relationship or affinity system, or voice lines are added: those change the game, not its presentation.
 
 ## Readable at a glance
 
@@ -37,7 +37,7 @@ One dialogue runner owns the current line, page, typing progress and input. It p
 - **Godot 4:** a `PanelContainer` in the UI `CanvasLayer` with a `RichTextLabel`. Typewriter by increasing `visible_characters` (or `visible_ratio`) from a timer; `get_total_character_count()` gives the end. Use `autowrap_mode = TextServer.AUTOWRAP_WORD_SMART`. Read lines from a JSON or `Resource`; use `tr()` keys if the project is localised.
 - **Phaser 3:** a `Text` (or `BitmapText` for pixel fonts) with `wordWrap: { width, useAdvancedWrap: true }`; compute pages by measuring with the final string, then reveal with `text.setText(full.slice(0, n))` from a timed event. Lock input on the gameplay scene while the dialogue scene is active.
 - **Unity 6:** `TextMeshProUGUI` with `maxVisibleCharacters` stepped in a coroutine; `textInfo.characterCount` after `ForceMeshUpdate()` gives the end, and `pageToDisplay` with Overflow Mode Page handles pages.
-- **Web and Three.js:** a `<div>` in the HUD layer; build the page's full text once, wrap by width, then reveal with a `<span>` per character or by slicing. Use `aria-live="polite"` on the full page, not on each character.
+- **Web and Three.js:** draw the panel, speaker tag, wrapped lines and choice cursor into the in-canvas 2D HUD layer (`CanvasTexture` in Three.js or screen-space 2D canvas pass), pre-wrapping lines with `ctx.measureText` on the full page string before revealing characters so words never jump to the next line mid-word.
 
 Reveal by character count measured on the final page layout, so words do not jump to the next line mid-word as they appear.
 

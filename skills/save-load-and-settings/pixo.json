@@ -8,10 +8,10 @@
     "en": "Save evolution and persistent settings",
     "zh-CN": "存档演进与持久化设置"
   },
-  "description": "Extend an existing save system with migration fixtures, future-version protection, corruption recovery and settings independent of progression in Godot 4 and Phaser 3.",
+  "description": "Implement or extend game save slots, version migrations, backup recovery and settings independent of progression in Godot 4, Unity 6, Phaser 3 and Three.js.",
   "description_i18n": {
-    "en": "Extend an existing save system with migration fixtures, future-version protection, corruption recovery and settings independent of progression in Godot 4 and Phaser 3.",
-    "zh-CN": "为 Godot 4 与 Phaser 3 的现有存档系统补充迁移样例、新版本保护、损坏恢复，以及独立于游戏进度的设置。"
+    "en": "Implement or extend game save slots, version migrations, backup recovery and settings independent of progression in Godot 4, Unity 6, Phaser 3 and Three.js.",
+    "zh-CN": "在 Godot 4、Unity 6、Phaser 3 与 Three.js 中实现或扩展游戏存档槽、版本迁移、损坏恢复及独立于进度的设置。"
   },
   "license": "Apache-2.0",
   "author": { "name": "OpenPixo" },

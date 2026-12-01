@@ -22,6 +22,9 @@ pixo:
     - threejs
     - web-generic
   category: game-development
+  example_prompt: Verify our web build passes sandbox checks and publish it to a public link with pixo publish.
+  example_prompt_i18n:
+    zh-CN: 检查网页游戏构建是否符合沙箱要求，并用 pixo publish 发布公开试玩链接。
 ---
 
 # Publish a web game
@@ -36,16 +39,16 @@ pixo:
 2. Run `pixo publish --json`. It builds the game, uploads the output and waits. Publishing again updates the same link and keeps its URL.
 3. Report the link from `game.url`, plus the title if you set one. Tell the creator that anyone with the link can play it.
 
-Add `--project <id>` when `PIXO_PROJECT_ID` is absent, `--title <text>` to name the game, and `--no-build` to upload the existing build output as it is. Never pass `--accept-terms` or `--pay-extra-game` yourself: they are the creator's agreement and the creator's credits.
+Add `--project <id>` when `PIXO_PROJECT_ID` is absent, `--title <text>` (up to 80 characters) to name the game, and `--no-build` to upload the existing build output as it is. Never pass `--accept-terms` or `--pay-extra-game` yourself: they are the creator's agreement and the creator's credits.
 
-To send a file instead of a link, `pixo game export --json` writes the web game as one HTML file that plays offline.
+To send a single offline file instead of a link, `pixo game export --out releases/game.html --json` bundles a single-page web build into one standalone HTML file.
 
 Other commands:
 
 | Command | Use |
 | --- | --- |
 | `pixo publish status --json` | The link, version, state and plays this month |
-| `pixo publish remove --json` | Take the link down. Only when the creator asks; a later publish gets a new URL |
+| `pixo publish remove --json` | Take this project's link down (only when the creator asks; a later publish gets a new URL). Creators can also manage all live games in the **游戏管理** page or with `pixo publish list` / `remove --share <id>` in their own terminal |
 
 ## The first publish on an account
 
@@ -74,13 +77,14 @@ A refusal saying only web games can be published means the project is Godot, Uni
 
 ## What gets refused
 
-- A build with no root `index.html`.
-- Any file type outside the allowed game formats: web files, images, audio, video, fonts, data and 3D formats. Source maps are allowed. Dotfiles are left out without an error.
-- A page containing a password box. Remove the login form; players do not sign in.
-- Over the limits, which the cloud may change: 100 to 500 MB in total by plan, 50 MB per file, 2,000 files, 10 to 50 live games by plan, 30 publishes per account per day.
-- Links that point outside the build folder.
-
-Games run in a strict sandbox. They can only talk to their own origin, so calls to outside servers, forms, popups and top-level navigation fail. Load assets from the game's own files, and test for this when a game uses outside services. A template's Vite build with base `/` works as it is, because every game has its own subdomain. Do not change `base` for publishing.
+- A build with no root `index.html`, or any file type outside the allowed game formats (web scripts/styles/maps, images, audio, video, fonts, JSON/binary data, 3D `.glb`/`.gltf` models, and Pixo Motion `.pxmo` characters). Keep stray `.md` notes and shell scripts out of `public/` and `dist/`.
+- **Strict same-origin CSP & iframe sandbox (`superpixo.com`):**
+  1. **No external CDNs or Google Fonts** (`https://fonts.googleapis.com`, `unpkg`, `jsdelivr` fail under same-origin CSP—bundle `.woff2`/`.ttf` fonts locally under `public/fonts/`!).
+  2. **No `<input type="password">`** or login forms; players never sign in.
+  3. **Guard `localStorage`** reads and writes with `try/catch`.
+  4. **Keep Vite's default `base: '/'`**—each published game runs at the root of its own subdomain.
+  5. **Wrap `pixo online` / `pixo rooms` calls in `try/catch`** (`OnlineError` / `RoomError`).
+- Over the plan caps (100–500 MB total, 50 MB per file, 2,000 files, 10–50 live games, 30 publishes/day) or symlinks pointing outside the build folder.
 
 ## Live rooms and online features
 

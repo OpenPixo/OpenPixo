@@ -14,10 +14,10 @@ Part of the game-ui-hud skill; read its SKILL.md first, especially "Title and st
 | Press-start screen? | Only on consoles or when there is a save to load and an intro to play. A web or desktop game goes straight to the menu |
 | Menu items | Continue (only when a save exists), New Game, Settings, Quit (desktop only; never in a browser) |
 | Intro | A logo reveal of 1–2 s that any input skips. No studio splash unless the user asks |
-| Music | The title theme starts with the first visible frame, at the game's music volume setting |
-| Key art and logo | Existing project art. If there is none, list what is missing with its cost and ask before generating |
+| Music | Start the title theme on frame 0 when unlocked; on web browsers where WebAudio starts locked, hook `sound.once('unlocked', ...)` / first gesture so autoplay locks never throw |
+| Key art and logo | Existing project art. When missing, include it on the stage's Art Card or ask first with `<question-form>` before generating |
 
-You decide the layer stack, timings, menu order and transitions. Ask first before adding a save-slot screen, an attract-mode demo, a credits roll or new art.
+You decide the layer stack, timings, menu order and transitions. Ask first with `<question-form>` before adding a save-slot screen, an attract-mode demo, a credits roll or new art.
 
 ## Compose the screen
 
@@ -47,7 +47,7 @@ Selecting an item plays the confirm sound, gives a short flash or scale on that 
 - **Godot 4:** a `Control` scene with `TextureRect`s set to `STRETCH_KEEP_ASPECT_COVERED` for the background, `Parallax2D` or animated nodes for layers, and a `VBoxContainer` of flat `Button`s with a theme that removes the box and styles focus. Animate the entrance with one `Tween` chain; `grab_focus()` on the first item when it appears. Hide Quit on the web export (`OS.has_feature("web")`).
 - **Phaser 3:** a `Title` scene that loads its assets in the `Boot` or `Preload` scene so `create` draws the full frame at once. Size the background with `Math.max(width / img.width, height / img.height)` for cover. Text items with one shared selection index; keyboard, gamepad and `pointerover` all set it. `this.cameras.main.fadeOut(300)` then start the next scene on `camerafadeoutcomplete`.
 - **Unity 6:** a Canvas with the background `Image` and an Aspect Ratio Fitter set to Envelope Parent, TextMeshPro buttons with transparent target graphics and a colour or scale transition, `EventSystem.firstSelectedGameObject` set to the top item. Hide Quit under `#if UNITY_WEBGL`.
-- **Web and Three.js:** the 3D scene itself can be the background (a slow orbit). The logo is an image or a web font loaded with `document.fonts.load` before the overlay shows. Menu items are `<button>`s styled as text; focus the first on show.
+- **Web and Three.js:** let the live 3D scene or animated 2D canvas be the background (e.g. a slow camera orbit), await `document.fonts.ready` before drawing the logo/menu into the in-canvas 2D HUD layer (`CanvasTexture` in Three.js or 2D screen-space pass), hit-test pointer hover/clicks in canvas coordinates, and share one `selectedIndex` across pointer, keyboard and gamepad (no HTML `<button>` overlays).
 
 Continue is shown only when the save owner reports a save; it loads that save, not a new game. New Game over an existing save asks once.
 

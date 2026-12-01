@@ -2,8 +2,9 @@
 name: sprite-animation-pipeline
 en_name: Sprite animation pipeline
 zh_name: 精灵动画流水线
-description: Import existing sprite sheets or ordered frames and fix slicing, atlas references, pivots or timing in Godot 4, Unity 6 or Phaser 3; not for generating new frames (game-art-set and the media section) or skeletal rigs.
-zh_description: 在 Godot 4、Unity 6 或 Phaser 3 中导入已有精灵表或有序帧，修复切图、图集引用、轴心与时长；不用于生成新帧（见 game-art-set 与提示词的媒体部分）或骨骼绑定。
+description: Import existing sprite sheets or ordered frames and fix slicing, atlas references, pivots or timing in Godot 4, Unity 6 or Phaser 3; not for skeletal rigs.
+en_description: Import existing sprite sheets or ordered frames and fix slicing, atlas references, pivots or timing in Godot 4, Unity 6 or Phaser 3; not for skeletal rigs.
+zh_description: 在 Godot 4、Unity 6 或 Phaser 3 中导入已有精灵表或有序帧，修复切图、图集引用、轴心与时长；不用于骨骼绑定。
 triggers:
   - sprite animation pipeline
   - spriteframes
@@ -20,6 +21,9 @@ pixo:
     - unity
     - phaser
   category: game-assets
+  example_prompt: Align the hero idle, run and attack frames onto a shared baseline, export a spritesheet, and wire directional animations without hitbox drift.
+  example_prompt_i18n:
+    zh-CN: 将主角待机、奔跑和攻击序列帧对齐到同一脚底基线，导出精灵表并接入方向动画且不带动碰撞框偏移。
 ---
 
 # Sprite animation pipeline
@@ -27,19 +31,22 @@ pixo:
 Import ordered frames or sheets into Godot 4, Unity 6 or Phaser 3. Fix animation timing, atlas references and pivots.
 Project conventions, installed versions, architecture, art style and explicit user choices take precedence.
 Keep a working sheet and format when the task only changes timing; slicing and repacking are optional.
-This workflow uses existing art rather than generating new animation; new frames come from `pixo media generate --sheet <C>x<R> --frames` (the media section of the prompt), which writes them already on one canvas.
+This workflow wires ordered frames, sprite sheets, recipe outputs (`sprite-walk/idle/attack/cast/hit/death-8dir` and `sprite-walk/idle/jump/attack-side`), Workshop sprite packs (`assets/packs/`), or `media generate --sheet <C>x<R> --frames` outputs into Godot 4, Unity 6 or Phaser 3. (For pre-rigged OpenPixo Animated Characters use `pixo character sample|mine|install`; for talking visual-novel portraits use `pixo motion list|install`.)
 
 ## Quick path
 
-1. Inspect the selected sheet or frames with `pixo asset info <path> --json`; read current clip definitions.
-2. Confirm cell size and order, clip ranges, baseline, pivot and timing for loops or one-shots. `pixo asset frames check <frames...> --json` measures the baseline and drift for you.
-3. Choose the direct-sheet or pack branch below; read the operation's actual output paths.
-4. Integrate through the engine's existing animation owner without moving gameplay collision.
-5. Run `pixo game verify --steps check,build,run --screenshot --json`, inspect logs and frames, then watch a full loop and one-shot interactively.
+1. Inspect the sheet or frames with `pixo asset info <path> --json` and `pixo asset frames check <frames...> --json` (plus `pixo look` on the sheet).
+2. Prefer `pixo asset export-spritesheet` (`--format godot`, `--format phaser`, or `--format aseprite`) over `asset pack` when building character clips: `export-spritesheet` preserves uniform cells, named animations, FPS, and `--no-loop` one-shots without nested-path frame keys.
+3. Integrate on a bottom-centered visual anchor (`setOrigin(0.5, 1)` / `offset`) while keeping gameplay collision hitboxes fixed in size and grounded.
+4. Run `pixo game verify --steps check,build,run --screenshot --json` (or `--steps check` on Godot/Unity) and `pixo game playtest`, checking `playtest.overview.path` with `pixo look`.
 
 Commands assume `PIXO_PROJECT_ID`; otherwise add `--project <id>`.
-Paths and frame counts below are examples; metadata-free sheets do not identify their own clips.
-Unity has no `run` step or screenshot here: use `--steps check,build` and watch clips in the Editor.
+
+## Recipe & multi-direction rules (critical)
+
+- **8-direction recipes (`sprite-*-8dir`):** rows already contain distinct drawn directions (`south`, `south-east`, `east`, `north-east`, `north`, `north-west`, `west`, `south-west` — check the adopted `.json`/`.tres` clip names!). **Never set `flipX = true` when playing a `west` / `walk-left` clip** that already faces left—mirroring a left-facing row makes the character moonwalk backward! Map velocity `(vx, vy)` to 8 octants (`Math.round(Math.atan2(vy, vx) / (Math.PI / 4))`) only while speed `> 10` so stopping keeps the last `idle-<dir>`.
+- **Side-attack wide frames (`sprite-attack-side`):** wide weapon swings place the body a quarter-cell back from the weapon tip; anchor the body's feet (or apply facing-dependent X offset on a visual child) so swinging never teleports the physics collider!
+- **Phaser `setOrigin(0.5, 1)` hitbox alignment:** `player.setSize(bodyW, bodyH).setOffset((frameW - bodyW) / 2, frameH - bodyH)` in **unscaled frame pixels** keeps feet planted on tiles across idle, run and jump.
 
 ## Choose the smallest format change
 

@@ -26,6 +26,16 @@ it('splits an install version from a namespaced name and forwards the project', 
   expect(JSON.parse(init.body as string)).toEqual({ name: 'openpixo/free', version: '1.2.0', projectId: 'game' });
 });
 
+it('falls back to PIXO_PROJECT_ID when --project is omitted on store install', async () => {
+  vi.stubEnv('PIXO_PROJECT_ID', 'env-game');
+  const request = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({ name: 'openpixo/free', version: '1.0.0' }));
+  vi.stubGlobal('fetch', request);
+  vi.spyOn(console, 'log').mockImplementation(() => {});
+  await runStoreCli(['install', 'openpixo/free', '--json']);
+  expect(JSON.parse(request.mock.calls[0]?.[1]?.body as string)).toEqual({ name: 'openpixo/free', projectId: 'env-game' });
+  vi.unstubAllEnvs();
+});
+
 it('says where an asset pack went and where its descriptions are', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ name: 'openpixo/slime-monster-pack', pluginId: 'openpixo/slime-monster-pack',
     version: '1.0.0', projectId: 'game', folder: 'assets/packs/slime-monster-pack', files: 41, warnings: [] })));

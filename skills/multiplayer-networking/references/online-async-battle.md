@@ -1,3 +1,8 @@
+---
+en_name: Async auto-battles
+zh_name: 异步自动对战
+---
+
 # Async battles with online features
 
 A player saves a team. Other players fight that saved team later, while its owner is away. The owner sees what happened next time they play and can watch the replay. Nobody is online at the same time, so there is no lag, no host and no room.
@@ -126,13 +131,13 @@ export async function replay(message: { from: string; data: { replay: string } }
 }
 ```
 
-"Brave Fox 42 attacked your team and lost. Watch?" reads better than a list of ids. Store the highest `id` seen in `localStorage` so the same notice is not shown twice. The inbox keeps 50 messages, so older ones disappear on their own.
+`{ id, from, fromName, fromNameZh, data }` carries the attacker's display name (`fromNameZh` in Chinese, `fromName` otherwise), so `"Brave Fox 42 attacked your team and lost. Watch?"` needs no extra lookup. Store the highest `id` seen in `localStorage` so the same notice is not shown twice. The inbox keeps 50 messages, so older ones disappear on their own.
 
 ## Testing locally
 
-1. `pixo online add --json`, then save your own team once in the game.
-2. `pixo online seed --json` adds 20 opponents with your team's shape and ratings around 1000. Use `--from team.json --collection teams` to give them a different team.
-3. `pixo online test --json` and open the URL. Attack several times: the opponent changes, your rating moves after each fight, and a second `recordMatch` on the same match is refused.
+1. `pixo online add --json`, then save your own team once in the game (or seed directly from stdin with `--from - --collection teams --key main`).
+2. `pixo online seed --json` adds 20 opponents with your team's shape and ratings around 1000. Use `--from team.json --collection teams --key main` to give them a specific team.
+3. Start Vite (`pnpm dev`) and run `pixo online test --url http://127.0.0.1:5173 --json`. Attack several times: the opponent changes, your rating moves after each fight, and a second `recordMatch` on the same match is refused.
 4. For the defender's view, run `pixo online reset --json`, open the test URL in two browsers (or one private window), save a team in each, attack from one, then reopen the other: the notice appears and the replay ends the same way as the attack.
 5. `pixo game verify --steps build --json`.
 

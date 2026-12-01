@@ -20,7 +20,7 @@ Write a beat sheet before placing tiles: one line per section, with its purpose 
 | Rest | No threat; a pickup, checkpoint or view ahead | ½ screen |
 | Finale | The hardest use of the element, then the goal | 1–2 screens |
 
-One new element per level (or per section in a long level). You decide the beat sheet, placement, checkpoints and secrets. Ask first when a level needs a mechanic, enemy or hazard the plan does not have, or the plan's level count or length would change.
+One new element per level (or per section in a long level). You decide the beat sheet, placement, checkpoints and secrets. Ask first with `<question-form>` when a level needs a mechanic, enemy or hazard the plan does not have, or the plan's level count or length would change.
 
 ## Readable at a glance
 
@@ -36,7 +36,7 @@ One new element per level (or per section in a long level). You decide the beat 
 
 ## Build it
 
-Keep the beat sheet as a comment or a short `levels/<name>.md` beside the level, and mark sections in the map so the route can be checked against it.
+Keep the beat sheet as a short comment block at the top of the level builder or scene script (avoid creating extra `.md` files), and mark sections in the map so the route can be checked against it.
 
 - **Godot 4:** paint terrain on a `TileMapLayer` with collision; put decoration on a separate layer with no collision; place spawn, checkpoints, the goal and section markers as nodes (or a `Marker2D` per beat) so tests can find them by name. Use the terrain system for auto-tiling so platform edges read.
 - **Phaser 3 with Tiled:** a terrain layer with collision (`setCollisionByProperty({ collides: true })`), a decoration layer, and an object layer for spawn, checkpoints, goal, secrets and beat markers with a `type` property. Read objects with `map.getObjectLayer('objects').objects` rather than hard-coding positions.

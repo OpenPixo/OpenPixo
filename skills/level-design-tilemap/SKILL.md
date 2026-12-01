@@ -24,6 +24,9 @@ pixo:
     - unity
     - phaser
   category: game-development
+  example_prompt: Build a two-section 2D platformer level with measured jump gaps, a mid-level checkpoint, collectibles, and solid tile collisions.
+  example_prompt_i18n:
+    zh-CN: 构建包含两个节奏段落的 2D 平台跳跃关卡，配置合理的跳跃间距、中途存档点、收集物与地面碰撞。
 ---
 
 # 2D level and tilemap design
@@ -104,20 +107,21 @@ this.load.image('terrain-image', 'maps/terrain.png');
 this.load.tilemapTiledJSON('level-one', 'maps/level-one.json');
 ```
 
-In the scene's `create`, after its existing player has been created:
+In the scene's `create`, after its existing player has been created (note `collides: true` matches `phaser-game-dev`, and `TILE_BIAS = 24` prevents fast falls from tunneling through `16–32 px` tiles):
 
 ```ts
+this.physics.world.TILE_BIAS = 24;
 const map = this.make.tilemap({ key: 'level-one' });
 const tiles = map.addTilesetImage('terrain', 'terrain-image');
 if (!tiles) throw new Error('Missing Tiled tileset: terrain');
 const ground = map.createLayer('Ground', tiles, 0, 0);
 if (!ground) throw new Error('Missing Tiled layer: Ground');
-ground.setCollisionByProperty({ solid: true });
+ground.setCollisionByProperty({ collides: true });
 this.physics.add.collider(this.player, ground);
 this.cameras.main.setBounds(0, 0, map.widthInPixels, map.heightInPixels);
 ```
 
-The example assumes a finite orthogonal map with embedded tileset metadata. Tiled tileset name `terrain` differs from Phaser texture key `terrain-image`. Set a boolean `solid` tile property in Tiled. Read installed Phaser 3 types or [tagged 3.90 Tilemap source](https://github.com/phaserjs/phaser/blob/v3.90.0/src/tilemaps/Tilemap.js).
+When a game has no external `.tmx`/Tiled file yet, author readable levels directly as an ASCII string grid (`#` solid ground, `P` spawn, `C` coin, `E` enemy, `G` goal) and instantiate static tiles/entities in a 15-line loop—far cleaner and less error-prone than hand-writing raw Tiled JSON or giant `.tscn` cell arrays! In Godot 4, build a `TileSetAtlasSource` (`create_tile(Vector2i.ZERO)` + `add_physics_layer()` + `set_collision_polygon_points`) in code when no `.tres` TileSet exists yet.
 - Use object layers for spawn, goal and checkpoints. Tile objects and point objects have different anchors; test one known marker.
 - Set physics world bounds and out-of-bounds loss according to the level, rather than automatically turning every map edge into a wall.
 - Preserve the build's asset base path; an arbitrary leading slash can break a subfolder export.

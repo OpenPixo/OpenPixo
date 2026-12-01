@@ -67,7 +67,12 @@ describe('the shipped catalogue', () => {
     expect(phaser).not.toContain('character-controller-3d');
     // Steam work is for desktop builds; a web game is shared as a link (publish-game).
     expect(phaser).not.toContain('steam-release');
-    expect(ids(selectDefaultProjectSkills({ catalog, engine: 'threejs' }))).not.toContain('steam-release');
+    const threejs = ids(selectDefaultProjectSkills({ catalog, engine: 'threejs' }));
+    expect(threejs).toContain('threejs-game-dev');
+    expect(threejs).not.toContain('phaser-game-dev');
+    expect(threejs).not.toContain('godot-gdscript');
+    expect(threejs).not.toContain('unity-csharp');
+    expect(threejs).not.toContain('steam-release');
 
     const godot = ids(selectDefaultProjectSkills({ catalog, engine: 'godot' }));
     expect(godot).toContain('godot-gdscript');
@@ -90,5 +95,14 @@ describe('the shipped catalogue', () => {
   it('never offers the skill that depends on an external browser CLI', async () => {
     const catalog = await listSkills(['', SKILLS_ROOT]);
     expect(ids(selectDefaultProjectSkills({ catalog }))).not.toContain('agent-browser');
+  });
+
+  it('keeps only planning skills from the built-in catalogue while a game plan is unapproved', async () => {
+    const catalog = [...await listSkills(['', SKILLS_ROOT]), skill('my-custom-skill', { source: 'user' })];
+    expect(ids(selectDefaultProjectSkills({ catalog, engine: 'phaser', planning: true })).sort()).toEqual([
+      'game-design-doc',
+      'game-key-image',
+      'my-custom-skill',
+    ]);
   });
 });

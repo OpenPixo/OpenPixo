@@ -1,3 +1,8 @@
+---
+en_name: Racing ghosts
+zh_name: 赛车幽灵回放
+---
+
 # Racing ghosts with online features
 
 While the player drives, the game records where the car was about 10 times a second. Their best lap on each track is saved online. Next time anyone races that track, they can race a see-through "ghost" of the leader's lap, or of another player's, and the leaderboard shows the times. Nobody is online at the same time.

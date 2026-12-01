@@ -3,6 +3,7 @@ name: steam-release
 en_name: Steam release preparation
 zh_name: Steam 发售准备
 description: Prepare or validate the requested Steamworks integration, store assets, demo, Next Fest event or depot and branch build, only when the user asks for Steam work; never suggest Steam unprompted. Not an automatic full-release or publishing workflow, and not for a web link (publish-game).
+en_description: Prepare or validate the requested Steamworks integration, store assets, demo, Next Fest event or depot and branch build, only when the user asks for Steam work; never suggest Steam unprompted. Not an automatic full-release or publishing workflow, and not for a web link (publish-game).
 zh_description: 仅在用户要求做 Steam 相关工作时，按请求准备或验证 Steamworks 接入、商店素材、试玩版与新品节、depot 和分支构建；不主动建议上 Steam，不自动扩展为完整发售或发布流程，也不用于网页链接（publish-game）。
 triggers:
   - release game on Steam
@@ -24,6 +25,9 @@ pixo:
     - bevy
     - rpg-maker
   category: game-development
+  example_prompt: Set up Steam Auto-Cloud save paths, achievement triggers with offline fallback, and a Preview depot build VDF for our Godot 4 game.
+  example_prompt_i18n:
+    zh-CN: 为 Godot 4 游戏配置 Steam Auto-Cloud 存档路径、支持离线回退的成就触发，以及 Preview 模式的 depot 构建 VDF。
 ---
 
 # Steam release preparation
@@ -78,6 +82,15 @@ Use account-scoped roots and mappings appropriate to the current Cloud settings;
 Two local windows sharing a file do not establish cloud sync.
 Keep schema versions and backups. Give accurate error feedback when Cloud is disabled or fails.
 
+### Godot 4 integration
+
+| Concern | Testable rule |
+| --- | --- |
+| GodotSteam wrapper | Check whether `GodotSteam` GDExtension (`addons/godotsteam/`) or a custom build is installed; guard calls with `Engine.has_singleton("Steam")` so the game still boots offline without Steam running! |
+| Lifetime & callbacks | Initialize once (`Steam.steamInitEx(app_id, false)`) in a dedicated autoload and call `Steam.run_callbacks()` inside `_process` (`PROCESS_MODE_ALWAYS` so overlay and achievement callbacks fire while paused) |
+| Auto-Cloud root | Godot 4 `user://` maps to `%APPDATA%/Godot/app_userdata/<config/name>` on Windows (`WinAppDataRoaming`), `~/.local/share/godot/app_userdata/<config/name>` on Linux, and `~/Library/Application Support/Godot/app_userdata/<config/name>` on macOS (unless `use_custom_user_dir=true` sets a custom directory). Sync `save.json` / `endings.json`, not shader caches or logs |
+| Export filter & fonts | Include `*.pxmo` in `export_presets.cfg` `include_filter` when Pixo Motion portraits are used, keep `addons/story_files` enabled on Story Kits, bundle CJK `.ttf` fonts in `ui/theme.tres`, and exclude `steam_appid.txt` and `.godot/` from the shipping depot |
+
 ### Unity 6 integration
 
 Keep the installed wrapper. Steamworks.NET mirrors the SDK (`SteamAPI.Init`, `SteamUserStats`), and Facepunch.Steamworks has its own C# API, so calls do not transfer between them.
@@ -109,9 +122,8 @@ Keep editable masters; recompose crops rather than stretch.
 Preview localized titles and smallest placements in the portal. Feature claims and content-survey answers must match the game.
 Inspect dimensions and origin using `pixo asset info <path> --json` and `pixo asset provenance <path> --json`.
 
-If new art is requested, show the list as the media section says (the art card when it spends credits), then discover `pixo recipe list --surface image --json` and read `pixo recipe show <id> --json`.
-Stage with `pixo recipe run <id> --input key=value --wait --json`; inspect candidates before `pixo recipe adopt <runId> --candidate <candidateId> --json`.
-Use the recipe's real input keys and returned paths. Generated art still needs composition, text and current-spec review.
+If new capsule base artwork is requested on an approved Art Card, generate clean master art within `pixo media generate`'s `1536 px` long-edge cap (passing `--image <style-anchor>`), then compose exact slot dimensions (`Header 920×430`, `Small 462×174`, `Main 1232×706`, `Vertical 748×896`, `Library Capsule 600×900`, `Library Hero 3840×1240`—always confirming current pixel specs in the Steamworks partner portal!) using `pixo asset resize` and `pixo asset edit --crop` / `--pad`, and inspect every output with `pixo look`.
+For Steam's **AI-Generated Content Disclosure** in the partner survey, run `pixo asset list --origin generated --json` (`pixo asset provenance <path> --json`) to produce an exact inventory of generated vs hand-authored files in the build.
 
 ## Demo and event checks, when requested
 
@@ -128,10 +140,30 @@ Read existing AppBuild and depot VDFs before editing. Map App ID → depot → p
 Stage runtime files only; exclude credentials, development saves and unwanted source.
 Use a permitted build account and interactive or approved credential handling. Keep passwords and Steam Guard codes out of generated files and history.
 
-Authorized upload command shape:
+Authorized upload command shape and safe dry-run (`"Preview" "1"`, omitting `"SetLive"` until branch promotion is requested):
 
 ```text
 steamcmd +login <buildAccount> +run_app_build "<absolute-path-to-app-build.vdf>" +quit
+```
+
+```vdf
+"AppBuild"
+{
+	"AppID" "<appId>"
+	"Desc" "Build candidate"
+	"Preview" "1"
+	"ContentRoot" "..\\build\\windows"
+	"BuildOutput" "..\\build\\steampipe_out"
+	"Depots"
+	{
+		"<depotId>"
+		{
+			"FileMapping" { "LocalPath" "*" "DepotPath" "." "Recursive" "1" }
+			"FileExclusion" "*.pdb"
+			"FileExclusion" "steam_appid.txt"
+		}
+	}
+}
 ```
 
 Inspect `ContentRoot`, file mappings, exclusions and `SetLive` first.

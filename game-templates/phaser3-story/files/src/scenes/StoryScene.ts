@@ -76,6 +76,7 @@ export class StoryScene extends Phaser.Scene {
     this.events.once('shutdown', () => {
       this.save();
       this.music?.stop();
+      this.stage.destroy();
       window.removeEventListener('pagehide', save);
       this.game.events.off('settings-changed', settingsChanged);
       withdraw('story');
@@ -176,12 +177,15 @@ export class StoryScene extends Phaser.Scene {
     this.typing = true;
     this.body.setText('');
     this.textBox.setVisible(true);
+    const seconds = speaker ? Math.max(0.6, this.full.length / Math.max(10, tuning.charactersPerSecond)) : 0;
+    this.stage.talk(speaker, seconds);
   }
 
   private finishTyping(): void {
     this.typing = false;
     this.body.setText(this.full.join(''));
     this.autoLeft = tuning.autoDelay + tuning.autoDelayPerCharacter * this.full.length;
+    this.stage.talk('', 0);
   }
 
   private showChoices(): void {

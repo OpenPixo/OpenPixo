@@ -19,7 +19,7 @@ For each attack, write one row:
 - **Recovery** is the punish window. An attack that is hard to avoid should leave a long recovery.
 - **Counter**: if no row has an answer the player can perform, the attack is unfair.
 
-You decide wind-up lengths, tells and the danger-zone display. Ask first if a change alters damage, attack range, enemy health or adds an attack.
+You decide wind-up lengths, tells and the danger-zone display. Ask first with `<question-form>` if a change alters damage, attack range, enemy health or adds an attack.
 
 ## Readable at a glance
 
@@ -37,7 +37,7 @@ You decide wind-up lengths, tells and the danger-zone display. Ask first if a ch
 Put wind-up, active and recovery durations in the enemy's data or exported fields, read by the state machine; the tell is a presentation reaction to entering the wind-up state.
 
 - **Godot 4:** a `WindUp` state that starts the tell (an `AnimationPlayer` track for the pose and a `modulate` flash, plus an `AudioStreamPlayer2D`) and a timer; on timeout, enter `Active`, enable the hitbox `Area2D` (`monitoring = true`, or set its `CollisionShape2D.disabled = false` with `set_deferred`) and disable it on exit. For area attacks, a child `Polygon2D` or sprite with the hitbox's exact shape whose `scale` or alpha tweens over the wind-up.
-- **Phaser 3:** the state machine sets `enemy.setTintFill(warningColour)` on a short flash timer and plays the wind-up animation; the hitbox body is enabled in a `delayedCall(windUpMs)` and disabled after the active time. Cancel both timers if the enemy is stunned or dies. Area markers are a `Graphics` or image at depth below characters.
+- **Phaser 3:** the state machine sets `enemy.setTintFill(warningColour)` on entering wind-up, calls `enemy.clearTint()` when entering active, and enables the hitbox body only during the active window. If using `delayedCall`, store the `TimerEvent` references and call `.remove(false)` plus `enemy.clearTint()` whenever the enemy is stunned, interrupted or dies. Area markers are a `Graphics` or image at depth below characters.
 - **Unity 6:** an Animator with wind-up, active and recovery clips, and animation events (`EnableHitbox`, `DisableHitbox`) on the active clip, or state-machine timers if the project avoids animation events. Area markers are a sprite or decal with the hitbox's shape; scale it with the remaining wind-up.
 
 Interrupting a wind-up (stun, death, phase change) must also cancel the tell, the queued hitbox and the sound.

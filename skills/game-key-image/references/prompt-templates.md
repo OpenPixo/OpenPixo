@@ -36,7 +36,7 @@ Exceptions:
 ```text
 Asset type: final in-game screenshot of a <genre> video game, captured during play, used as the style master for all of the game's art
 Game: "<title>", <the game in one sentence>, <platform and era, e.g. "a 2024 indie PC game">
-Format: horizontal 16:9 desktop game screen, full-bleed, no device frame, no window chrome
+Format: <horizontal 16:9 desktop | vertical 9:16 portrait | square 1:1, matching Game setup> game screen, full-bleed, no device frame, no window chrome
 Camera: <camera words from the camera table>
 <Style DNA>
 Moment: <the main verb under way, some way into a good session>

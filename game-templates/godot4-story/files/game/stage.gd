@@ -5,11 +5,13 @@ extends Control
 ## before any art is made. Debug builds label each placeholder with its name.
 
 const Library := preload("res://game/story/library.gd")
+const MOTION_SCRIPT := "res://addons/pixo_motion/pixo_motion.gd"
 
 ## Horizontal centre of each stage position, as a share of the width.
 const POSITIONS := {"left": 0.24, "center": 0.5, "right": 0.76}
 ## A character picture's height as a share of the screen height.
 const PORTRAIT_HEIGHT := 0.92
+const MOTION_BASE_HEIGHT := 640.0
 ## How a character who is not speaking is tinted.
 const DIMMED := Color(0.55, 0.57, 0.65)
 
@@ -17,6 +19,8 @@ var _background_name := ""
 var _background: Texture2D
 var _cast: Dictionary = {}
 var _portraits: Dictionary = {}
+var _motions: Dictionary = {}
+var _missing_motions: Dictionary = {}
 var _characters: Dictionary = {}
 var _language := ""
 var _speaker := ""
@@ -31,15 +35,33 @@ func show_stage(background: String, cast: Dictionary, characters: Dictionary, la
 	_characters = characters
 	_language = language
 	_speaker = speaker if cast.has(speaker) else ""
+	for id: String in _motions:
+		if not _cast.has(id):
+			(_motions[id] as Node2D).visible = false
 	for id: String in _cast:
+		var actor := _ensure_motion(id)
+		if actor != null:
+			var expr: String = _cast[id].expression
+			actor.call("set_mood", "calm" if expr.is_empty() or expr == "neutral" else expr)
+			actor.visible = true
+			continue
 		var key := "%s_%s" % [id, _cast[id].expression]
 		if not _portraits.has(key):
 			var path := Library.portrait_path(id, _cast[id].expression)
 			_portraits[key] = load(path) if path else null
+	_layout_motions()
 	queue_redraw()
 
 
+## Drives lip-sync on a moving `.pxmo` portrait while their line is typing.
+func talk(speaker: String, seconds: float) -> void:
+	for id: String in _motions:
+		var actor: Node2D = _motions[id]
+		actor.call("talk", seconds if id == speaker and seconds > 0.0 else 0.0)
+
+
 func _draw() -> void:
+	_layout_motions()
 	var area := Rect2(Vector2.ZERO, size)
 	if _background is GradientTexture2D:
 		draw_texture_rect(_background, area, false)
@@ -48,7 +70,45 @@ func _draw() -> void:
 	if _background is GradientTexture2D and OS.is_debug_build() and _background_name:
 		_label(Vector2(24, 40), "bg: %s" % _background_name, Color(1, 1, 1, 0.4))
 	for id: String in _cast:
+		if _motions.has(id):
+			continue
 		_draw_character(id, _cast[id])
+
+
+func _ensure_motion(id: String) -> Node2D:
+	if _motions.has(id):
+		return _motions[id]
+	if _missing_motions.has(id) or not ResourceLoader.exists(MOTION_SCRIPT):
+		_missing_motions[id] = true
+		return null
+	var pxmo := Library.motion_path(id)
+	if pxmo.is_empty():
+		_missing_motions[id] = true
+		return null
+	var script: GDScript = load(MOTION_SCRIPT)
+	if script == null:
+		_missing_motions[id] = true
+		return null
+	var actor: Node2D = script.new()
+	actor.set("file", pxmo)
+	add_child(actor)
+	_motions[id] = actor
+	return actor
+
+
+func _layout_motions() -> void:
+	for id: String in _cast:
+		if not _motions.has(id):
+			continue
+		var actor: Node2D = _motions[id]
+		var on_stage: Dictionary = _cast[id]
+		var centre_x: float = size.x * POSITIONS.get(on_stage.position, 0.5)
+		var target_h := size.y * PORTRAIT_HEIGHT
+		var s := target_h / MOTION_BASE_HEIGHT
+		var lit := _speaker.is_empty() or _speaker == id
+		actor.scale = Vector2(s, s)
+		actor.position = Vector2(centre_x, size.y - target_h * 0.5)
+		actor.modulate = Color.WHITE if lit else DIMMED
 
 
 func _draw_character(id: String, on_stage: Dictionary) -> void:

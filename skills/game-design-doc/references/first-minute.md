@@ -21,7 +21,7 @@ Six to ten lines, each with a time, what the player does and what the game shows
 1:00  The player has run, jumped, stomped and dodged once, and knows where to go.
 ```
 
-You write and revise the timeline. Changes to it that alter the core loop, verbs or win and loss rules go back to the user, as the parent skill says.
+You write and revise the timeline. Changes to it that alter the core loop, verbs or win and loss rules go back to the user via `<question-form>`, as the parent skill says.
 
 ## Rules for a good first minute
 
@@ -49,7 +49,7 @@ You write and revise the timeline. Changes to it that alter the core loop, verbs
 
 After building the opening, play the first minute from New Game with a timer and compare it line by line with the timeline:
 
-- On web, `pixo game playtest --duration 30 --json` with a script that follows the timeline's inputs, with a `capture` at each timeline line, gives frames to compare. Godot capture injects no input and Unity has no capture; play those by hand and note times.
+- On web, `pixo game playtest --duration 30 --json` with a script that follows the timeline's inputs, with a `capture` at each timeline line, gives frames to compare with `pixo look`. On Godot, drive automated checks under `if OS.has_feature("movie"):` or ask the user to play it; on Unity, ask the user to play in the Editor and note times.
 - Mark each line as matched, late, missing or confusing. A line that is late by more than a few seconds or needs text the timeline did not have is a fix for the opening, not for the timeline.
 - Report the comparison to the user in the same plain words as the timeline.
 

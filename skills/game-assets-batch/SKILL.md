@@ -2,8 +2,9 @@
 name: game-assets-batch
 en_name: Game asset batch processing
 zh_name: 游戏素材批处理
-description: "Batch-process selected game images or audio with deterministic OpenPixo asset tools, preserving originals and reporting actual outputs. Use for resize, slice, atlas or audio transforms; not media generation."
-zh_description: "使用 OpenPixo 确定性素材工具批量处理选定的游戏图片或音频，保留原文件并报告实际输出；适用于缩放、切图、图集或音频变换，不用于媒体生成。"
+description: "Batch-process selected game images or audio with deterministic OpenPixo asset tools, preserving originals and reporting actual outputs. Use for resize, edit, slice, atlas or audio transforms; not media generation."
+en_description: "Batch-process selected game images or audio with deterministic OpenPixo asset tools, preserving originals and reporting actual outputs. Use for resize, edit, slice, atlas or audio transforms; not media generation."
+zh_description: "使用 OpenPixo 确定性素材工具批量处理选定的游戏图片或音频，保留原文件并报告实际输出；适用于缩放、裁剪翻转、切图、图集或音频变换，不用于媒体生成。"
 triggers:
   - game asset batch
   - batch image resize
@@ -19,8 +20,6 @@ license: Apache-2.0
 pixo:
   mode: utility
   category: game-development
-  design_system:
-    requires: false
   example_prompt: Normalize the selected sound effects to -16 LUFS as OGG copies, preserve the originals, and report each result.
   example_prompt_i18n:
     zh-CN: 把选中的音效统一到 -16 LUFS 并输出 OGG 副本，保留原文件，并逐项报告结果。
@@ -35,7 +34,7 @@ The user's selected files, requested transform and the project's asset conventio
 1. Resolve selected project-relative inputs with `pixo asset info <rel-path> --json`; `pixo asset list --kind image --json` helps locate named assets.
 2. Confirm the few parameters that affect the result: size or grid, transparency, loudness, format and destination. Infer only from explicit task or project evidence.
 3. Run one operation over those inputs. Use `--dry-run --json` first for large or uncertain batches.
-4. Read the real JSON report, including all output paths and each input that failed or was skipped; inspect images or listen to audio.
+4. Read the real JSON report (`results[]`, `output`, `extraOutputs`); inspect processed images with `pixo look` and verify audio duration/loudness with `pixo asset info` (and ask the user to audition subtle loop seams in-game).
 5. Chain only successful relevant outputs into the next operation; report counts, preservation result and produced paths.
 
 Commands inherit `PIXO_PROJECT_ID`; otherwise add `--project <id>`. Inputs and `--out` are project-relative. Resolve attachments to actual project files; report inputs that are external or have not been imported rather than guessing their index paths.
@@ -59,19 +58,20 @@ All processing commands accept input paths plus `--out <rel-dir>`, `--dry-run` a
 | Operation after `pixo asset` | Supported parameters and decisions |
 | --- | --- |
 | `resize` | `--width`, `--height` or `--scale`; `--filter nearest` for pixel art, `lanczos` for smooth resampling. Supplying both dimensions can distort aspect ratio |
-| `trim` | `--padding <px>`; crops transparent borders, so check sprite pivots afterward |
-| `slice` | Exactly one of `--grid CxR` or `--cell WxH`; optional `--margin` and `--spacing` |
+| `edit` | Deterministic canvas edits: `--crop X,Y,W,H`, `--pad WxH\|pot` (power-of-two textures), `--flip h\|v`, `--rotate 90\|180\|270` |
+| `trim` | `--padding <px>`; crops transparent borders on single props/icons—**never run `trim` on animation frames** (use `frames align` so pivots and shared canvas stay fixed!) |
+| `slice` | `--grid CxR`, `--cell WxH`, or `--frame-columns C` (slices multi-animation sheets row by row); optional `--margin` and `--spacing` |
 | `pack` | `--max-size`, `--padding`, `--format texturepacker-json` or `--format godot-tres` |
-| `export-spritesheet` | Equal-sized animation frames: `--format godot` or `--format phaser`, `--columns`, `--animations`, `--fps`; inspect `--help` for other formats |
-| `frames check` / `frames align` | Frames in play order; `check` measures feet, drift and empty frames, `align` puts them on one canvas (see sprite-animation-pipeline) |
+| `export-spritesheet` | Equal-sized animation frames: `--format auto\|aseprite\|phaser\|godot`, `--columns`, `--animations`, `--fps`, `--no-loop` (one-shots), `--order by-cell` |
+| `frames check` / `frames align` | Frames in play order; `check` measures feet, drift and empty frames, `align` puts them on one canvas (`--filter nearest` for pixel art) |
 | `video-frames` | One video in; `--count N` or `--fps N`, `--drop-repeated-end` for a clip that loops back to its first image |
-| `pixelate` | Exactly one of `--size` (low-resolution longest side) or `--pixel-size` (block size); optional `--palette`; optional dithering with `--dither none` or `ordered`; `--sample average` for painted or generated art (blends blocks, hard alpha), `--small` to keep the small sprite instead of enlarging it back |
+| `pixelate` | `--size` or `--pixel-size`; `--palette`; `--dither none\|ordered`; `--sample average --small` for clean native-grid sprites with hard alpha |
 | `palette` | `--colors N` writes GPL and HEX; `--apply` also writes a quantized image copy |
 | `seamless-check` | Writes edge score and tiled preview; does not repair seams |
-| `remove-bg` | `--mode chroma --color RRGGBB --tolerance N`; `--softness N --despill` for green- or blue-screen video frames; `--from-edges` clears only background the edge reaches (keeps same-coloured details inside), `--color auto` keys the edge's own colour. Model-based removal is deferred |
-| `audio normalize` | `--lufs <target>`; inspect the result for the intended loudness and clipping |
-| `audio trim` | `--silence-threshold <dB>` |
-| `audio loop` | `--crossfade-ms <ms>`; crossfade changes duration, so audition the loop seam |
+| `remove-bg` | `--mode chroma --color RRGGBB\|auto --tolerance N --from-edges` (flood-fills from borders so interior whites/highlights survive); `--softness N --despill` for green/blue-screen. For complex hair, smoke or painted edges, run the 1-credit neural recipe `pixo recipe run act-cutout --input image=<path> --wait --json` |
+| `audio normalize` | `--lufs <target>` (`-16` for SFX, `-14` for BGM); outputs `.wav` |
+| `audio trim` | `--silence-threshold <dB>` (`-40` strips leading dead air from generated SFX) |
+| `audio loop` | `--crossfade-ms <ms>`; outputs `.wav`—convert looped music to `.ogg` (never `.mp3`, which inserts encoder silence gaps!) |
 | `audio convert` | `--format wav`, `ogg` or `mp3`; optional `--sample-rate <Hz>` |
 
 Inspect the declared grid, loop and engine metadata with `info` before choosing parameters. `pixo asset provenance <rel-path> --json` can explain whether an asset was generated or processed. Preserve engine `.meta` and `.import` metadata and references unless the task includes updating them.
@@ -82,7 +82,8 @@ Inspect the declared grid, loop and engine metadata with `info` before choosing 
 
 - The report contains `results[]`, `counts`, `originalsPreserved` and, for real runs, `reportPath`. Inspect each result's `status`, `error`, `output` and `extraOutputs`; hashes record preservation and produced files.
 - A dry run may mark a planned result `succeeded` while `dryRun` is true. It creates neither transformed files nor a saved report.
-- **Slice's primary `output` is its JSON manifest.** Frame PNGs are additional outputs; pass the reported frames, in intended order, to pack or spritesheet export rather than passing the manifest as an image.
+- **Path nesting & Vite `public/`:** `pixo asset` preserves the input's project-relative directory structure underneath `--out` (`--out derived` on `public/assets/hero.png` writes `derived/public/assets/hero.png`). Always read `results[].output` from the JSON report instead of guessing paths, and remember `derived/` is outside Vite's `public/` web root—place or copy final runtime files under `public/` on Vite projects.
+- **Slice's primary `output` is its JSON manifest.** Frame PNGs are in `extraOutputs`; pass those reported PNGs, in intended order, to `export-spritesheet` or `pack`.
 - Atlas PNG and descriptor are a pair. Godot `godot-tres` creates a `SpriteFrames` resource, not a TileSet or generic atlas importer; the default animation is `default` at 5 FPS.
 - Existing outputs are skipped. Choose a new explicit destination for a requested retry; removing a prior output to force a rerun risks losing work.
 - A failed batch can still contain successful independent files. Report partial success accurately; a nonzero exit is not permission to claim nothing happened or silently switch tools.

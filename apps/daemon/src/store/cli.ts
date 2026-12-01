@@ -35,9 +35,10 @@ export async function runStoreCli(args: string[]): Promise<void> {
     } else {
       const specifier = positionals[0]!;
       const at = specifier.lastIndexOf('@');
+      const projectId = values.project ?? process.env.PIXO_PROJECT_ID;
       body = { name: at > 0 ? specifier.slice(0, at) : specifier,
         ...(at > 0 ? { version: specifier.slice(at + 1) } : {}),
-        ...(values.project ? { projectId: values.project } : {}) };
+        ...(projectId ? { projectId } : {}) };
       route = '/api/store/install';
     }
     const headers: Record<string, string> = { 'Content-Type': 'application/json', Origin: new URL(base).origin };

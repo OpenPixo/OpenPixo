@@ -2,8 +2,9 @@
 name: sfx-and-music-integration
 en_name: SFX and music integration
 zh_name: 音效与音乐接入
-description: Integrate existing game audio and fix voices, ducking, loops, saved mix preferences or browser unlock in Godot 4, Unity 6 or Phaser 3; not for generating new audio (the media section of the system prompt).
-zh_description: 在 Godot 4、Unity 6 或 Phaser 3 中接入已有音频，修复声部、闪避、循环、混音偏好与浏览器解锁；不用于生成新音频（见系统提示的媒体部分）。
+description: Integrate existing or recipe-generated game audio and fix voices, ducking, loops, saved mix preferences or browser unlock in Godot 4, Unity 6, Phaser 3 or Three.js.
+en_description: Integrate existing or recipe-generated game audio and fix voices, ducking, loops, saved mix preferences or browser unlock in Godot 4, Unity 6, Phaser 3 or Three.js.
+zh_description: 在 Godot 4、Unity 6、Phaser 3 或 Three.js 中接入游戏音频，修复声部、闪避、无缝循环、混音偏好与浏览器解锁。
 triggers:
   - game audio integration
   - audio buses
@@ -19,7 +20,12 @@ pixo:
     - godot
     - unity
     - phaser
+    - threejs
+    - web-generic
   category: game-development
+  example_prompt: Wire looping OGG background music with browser gesture unlock, pooled pitch-varied SFX with a 60 ms cooldown, and saved volume sliders.
+  example_prompt_i18n:
+    zh-CN: 接入带浏览器手势解锁的无缝循环 OGG 背景音乐、带 60 毫秒冷却和音高微调的音效池，以及持久化音量滑块。
 ---
 
 # SFX and music integration
@@ -54,20 +60,20 @@ On Unity the `run` step is skipped, so `check,build` is the useful set and liste
 Effective gain combines saved user preference, per-clip gain and temporary ducking.
 Reserve mix headroom; several individually clean sounds can clip when summed.
 
-## Optional deterministic preparation
+## Format, mix & preparation rules
+
+- **Never use `.mp3` for looping music or ambience** in any engine (Phaser, Godot, Unity, Web): MP3 encoders pad frame boundaries with silence, causing an audible click/gap every loop! Convert loops to `.ogg` (Vorbis) or `.wav`.
+- **Healthy starting mix & cooldowns:** default BGM `0.35–0.45`, combat/jump SFX `0.70–0.80` with `±4%` pitch jitter and a `60 ms` per-cue cooldown (`performance.now() - lastPlayedMs >= 60`) so simultaneous hits never clip, UI hover/click `0.45`.
+- **Audio recipes & Workshop packs:** check installed Workshop packs (`assets/packs/`) first; when generating new audio on an approved Art Card, OpenPixo ships `bgm-loop`, `sound-effect`, `ui-sfx-pack` and `npc-voice-lines`.
 
 ```sh
-pixo asset audio normalize public/assets/jump.wav public/assets/coin.wav --lufs -18 --out public/audio/normalized --dry-run --json
-pixo asset audio normalize public/assets/jump.wav public/assets/coin.wav --lufs -18 --out public/audio/normalized --json
+pixo asset audio trim audio/raw_hit.wav --silence-threshold -40 --out derived/audio --json
+pixo asset audio normalize public/assets/jump.wav public/assets/coin.wav --lufs -16 --out derived/audio --json
 pixo asset audio loop audio/ambience.wav --crossfade-ms 60 --out derived/ambience-loop --json
+pixo asset audio convert derived/ambience-loop/audio/ambience.wav --format ogg --out public/audio --json
 ```
 
-Paths and levels are examples; use the game's agreed targets and real inputs.
-Short transients may not have useful integrated LUFS. Crossfading rhythmic music can smear the downbeat.
-`audio loop` prepares a file; engine loop playback still needs enabling.
-Read real output paths, failures and `originalsPreserved`; existing destinations are skipped.
-Listen before replacing references: normalization does not certify the summed mix.
-On Unity, `--out` must be under `Assets/`, such as `Assets/Audio/normalized`, or the Editor will not import the file.
+`audio normalize`, `audio trim` and `audio loop` emit `.wav` under `<out>/<input-rel-dir>/`—always read `results[].output` from the JSON report and run `audio convert --format ogg` for web/Godot loops. On Godot 4, set `(stream as AudioStreamOggVorbis).loop = true` when loading an OGG loop in code; on Phaser 3, guard `if (this.cache.audio.exists(key))` before `this.sound.play(key)` so an absent optional clip never crashes gameplay!
 
 ## Godot 4: buses and owned voices
 

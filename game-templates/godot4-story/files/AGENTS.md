@@ -11,12 +11,14 @@ adding art; change code only for what the story needs. README.md has the full fo
 - Cast: `story/characters.json` (`name` per language, `color`).
 - Art and sound, by name, no code change: `art/backgrounds/<name>.png`,
   `art/characters/<id>_<expression>.png` (or `<id>.png`), `audio/music/<name>.ogg`,
-  `audio/sfx/<name>.ogg`. Until a file exists the game draws a placeholder.
+  `audio/sfx/<name>.ogg`. Moving `.pxmo` portraits (`pixo motion install --slug <id>`)
+  in `assets/characters/<id>.pxmo` animate automatically (`calm|smile|happy|angry|sad|surprised|shy`).
+  Until a file exists the game draws a placeholder.
 - Menu and button text: `i18n/strings.csv`. Game name: `config/name` in `project.godot`.
-- Text speeds: constants at the top of `game/game.gd`. Look: `game/game.tscn`, `ui/theme.tres`.
+- Text speeds: `@export` properties at the top of `game/game.gd` (OpenPixo's Tune tab edits them). Look: `game/game.tscn`, `ui/theme.tres`.
 - Story engine (names no autoload, so the check can use it): `game/story/parser.gd`,
   `runner.gd`, `library.gd`. Stage drawing: `game/stage.gd`.
-- `addons/story_files` packs `.story` files into exports; keep it enabled.
+- `addons/story_files` packs `.story` and `.pxmo` files into exports; keep it enabled.
 
 ## Story lines
 

@@ -621,6 +621,7 @@ async function dirHasAttachments(dir: string): Promise<boolean> {
     return entries.some(
       (e) =>
         e.name !== "SKILL.md" &&
+        e.name !== "pixo.json" &&
         (e.isDirectory() || /\.(md|html|css|js|json|txt)$/i.test(e.name))
     );
   } catch {

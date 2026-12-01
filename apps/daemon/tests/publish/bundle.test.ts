@@ -67,16 +67,20 @@ describe('finding the build output', () => {
 });
 
 describe('collecting a bundle', () => {
-  it('lists nested files with sizes and SHA-256, skips dotfiles and keeps source maps', async () => {
+  it('lists nested files with sizes and SHA-256, skips dotfiles and bundled pack/character docs, and keeps .pxmo and source maps', async () => {
     await write('dist/index.html', '<canvas></canvas>');
     await write('dist/assets/game.js', 'run()');
     await write('dist/assets/game.js.map', '{}');
+    await write('dist/assets/characters/ren.pxmo', 'PXMO');
+    await write('dist/characters/hero/README.md', '# hero');
+    await write('dist/assets/packs/tiny-kingdoms/PACK.md', '# pack');
+    await write('dist/assets/packs/tiny-kingdoms/LICENSE.md', 'Apache-2.0');
     await write('dist/.DS_Store', 'junk');
     await write('dist/.git/config', 'secret');
     const bundle = await collectBundle(dist());
-    expect(bundle.files.map(file => file.path)).toEqual(['assets/game.js', 'assets/game.js.map', 'index.html']);
-    expect(bundle.files[0]).toEqual({ path: 'assets/game.js', size: 5, sha256: createHash('sha256').update('run()').digest('hex') });
-    expect(bundle.totalBytes).toBe(5 + 2 + 17);
+    expect(bundle.files.map(file => file.path)).toEqual(['assets/characters/ren.pxmo', 'assets/game.js', 'assets/game.js.map', 'index.html']);
+    expect(bundle.files[1]).toEqual({ path: 'assets/game.js', size: 5, sha256: createHash('sha256').update('run()').digest('hex') });
+    expect(bundle.totalBytes).toBe(4 + 5 + 2 + 17);
   });
 
   it('refuses a bundle with no root index.html', async () => {

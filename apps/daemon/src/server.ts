@@ -4006,6 +4006,7 @@ export async function startServer({
           // Cloud skills are for OpenPixo's hosted models only.
           ...(hostedRun ? { cloud: await cloudSkills.skillsForHostedRun() } : {}),
           engine: planEngineProfile?.engine,
+          planning: projectRecord?.metadata?.gamePlan?.status === 'planning',
           disabledSkills: appConfigForPrompt?.disabledSkills,
           excludeIds: [
             ...projectExtensions.skills.map((skill) => skill.id),

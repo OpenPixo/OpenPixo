@@ -80,7 +80,8 @@ not get them, and one that could not be copied is left out because the agent cou
 read it. They stay out of
 `activeSkillDirs`, which also becomes each runtime's extra read access.
 
-The index is about 3,500 tokens for all 29 skills, and less once the engine is known.
+The index is about 3,500 tokens for all built-in utility skills, less once the engine is known,
+and trimmed to only the planning skills (`game-key-image`, `game-design-doc`) while a new game's plan is still unapproved.
 That is a cost on every model request, mostly cached, accepted by the owner on 2026-11-07.
 
 A skill whose full text is in the prompt never gets read, so the daemon reports it:

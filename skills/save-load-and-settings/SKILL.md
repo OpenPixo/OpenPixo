@@ -2,13 +2,17 @@
 name: save-load-and-settings
 en_name: Save evolution and persistent settings
 zh_name: 存档演进与持久化设置
-description: Extend an existing Godot 4, Unity 6 or web-game (Phaser 3, Three.js) save system with migrations, recovery and independent settings; not for initial save-slot setup or cloud integration.
-zh_description: 为 Godot 4、Unity 6 或网页游戏（Phaser 3、Three.js）的现有存档系统加入迁移、恢复和独立设置；不用于初始存档槽搭建或云存档接入。
+description: Implement or extend Godot 4, Unity 6 or web-game (Phaser 3, Three.js) save slots, version migrations, backup recovery and independent persistent settings.
+en_description: Implement or extend Godot 4, Unity 6 or web-game (Phaser 3, Three.js) save slots, version migrations, backup recovery and independent persistent settings.
+zh_description: 在 Godot 4、Unity 6 或网页游戏（Phaser 3、Three.js）中实现或扩展存档槽、版本迁移、备份恢复与独立于进度的持久化设置。
 triggers:
+  - save and load
+  - game save slot
   - migrate game save
   - corrupt save recovery
   - persistent game settings
   - save version compatibility
+  - 游戏存档
   - 存档迁移
   - 存档损坏恢复
   - 持久化游戏设置
@@ -40,8 +44,8 @@ A small schema fix needs the affected fixtures, not a new persistence framework.
 2. Copy representative old saves into test fixtures with invented data; keep the player's originals intact.
 3. Define the needed load outcomes below and make migrations pure, ordered data transformations.
 4. Validate before touching live state; preserve old bytes before replacing a migrated save.
-5. Run focused codec and storage fixtures, then `pixo game verify --steps check,build --json`; inspect logs and skipped steps.
-6. Use `pixo game playtest` (with a reload/continue script on web games) for save → reload → Continue and settings-retention checks (`pixo game run` is user-only). On Unity, rely on the EditMode codec fixtures and list the round trip for the user to try in a player build.
+5. Run focused pure-codec checks (for example `node --test` on TypeScript codec fixtures), then `pixo game verify --steps check,build,run --screenshot --json` (or `--steps check` on Godot/Unity).
+6. In `pixo game playtest`, test the round trip within one session (play → trigger save → quit to Title → choose **Continue** → verify progress and settings survived; `playtest` does not reload the browser tab). For web cloud saves across devices, pair this local codec with `pixo online` (`multiplayer-networking`).
 
 Commands assume `PIXO_PROJECT_ID`; otherwise add `--project <id>`.
 These are game save paths; follow the project's storage convention rather than OpenPixo daemon data paths.
@@ -92,20 +96,14 @@ export function decode(raw: unknown): Decoded {
 }
 ```
 
-- Catch `localStorage.getItem` failures separately from JSON and codec errors; “unavailable” and “corrupt” are different outcomes.
-- A null storage result means missing; malformed nested data cannot be repaired by a shallow defaults merge.
-- Catch `setItem` too. Use a separate settings key, for example `<game-id>:settings`; do not clear all localStorage for New Game.
-- Browser storage is origin-scoped and may be temporary or blocked in private or embedded contexts.
-- Save at meaningful checkpoints with bounded debounce. Page exit and visibility events are not a reliable sole save trigger.
+- Wrap every `localStorage.getItem` / `setItem` in `try/catch` (sandboxed iframes or private windows can throw `SecurityError`), keep a validated `.bak` slot (`<game-id>:save.bak`) written before overwriting the main slot, and store settings at `<game-id>:settings` so **New Game** clears only `<game-id>:save` while preserving volume, language and keybinds!
+- Save at meaningful checkpoints and scene transitions rather than relying solely on `pagehide`.
 
 ## Godot 4 storage anchors
 
-Use `user://` for exported-game saves; `res://` is normally read-only there.
-Decode JSON as Variant, require a Dictionary, validate the numeric version and all nested fields before applying it.
-JSON numbers may parse as floats: require finite, integral values and bounds before casting counts or version to int.
-Resolve checkpoint IDs through the real level registry; implement explicit mappings for removed IDs.
+On OpenPixo's Godot starters (`godot4-2d`, `godot4-3d`, `godot4-story`), extend the existing `SaveGame` (`autoload/save_game.gd`, `user://save.json`, group `"saved"` + `save_state()`) and `Settings` (`autoload/settings.gd`, `user://settings.cfg`) autoloads instead of creating duplicate singletons! Write saves atomically to `user://save.json.tmp` and rename with `DirAccess.rename_absolute` so a crash mid-write never truncates `user://save.json`.
 
-Example read adapter for an existing strict `decode_save(Variant)` codec implementing the outcomes above:
+When adding versioned schema validation (`decode_save(Variant)`), decode JSON as `Variant`, require finite integral bounds (`is_finite`), and distinguish missing vs corrupt files:
 
 ```gdscript
 func read_slot(path: String) -> Dictionary:

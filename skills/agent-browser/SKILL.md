@@ -1,6 +1,10 @@
 ---
 name: agent-browser
+en_name: External browser tab inspector
+zh_name: 外部浏览器标签页检查
 description: "Inspect or automate the selected browser tab or a local OpenPixo game or web preview with the external agent-browser CLI. Navigate, interact, extract DOM evidence and capture screenshots. Not the first tool for playtesting the project's own game (pixo game verify and pixo game playtest do that), not for native-engine playtests or generic game accessibility design."
+en_description: "Inspect or automate the selected browser tab or a local OpenPixo game or web preview with the external agent-browser CLI. Navigate, interact, extract DOM evidence and capture screenshots. Not the first tool for playtesting the project's own game (pixo game verify and pixo game playtest do that), not for native-engine playtests or generic game accessibility design."
+zh_description: "使用外部 agent-browser CLI 检查或自动化当前浏览器标签页或本地预览，执行导航、交互、DOM 提取与截图；测试项目自身游戏时优先用 pixo game verify 与 pixo game playtest。"
 triggers:
   - selected browser tab
   - test this web app
@@ -8,6 +12,7 @@ triggers:
   - browser DOM inspection
   - browser game QA
   - 当前浏览器标签页
+license: Apache-2.0
 pixo:
   mode: prototype
   surface: web
@@ -15,8 +20,6 @@ pixo:
   scenario: validation
   preview:
     type: markdown
-  design_system:
-    requires: false
   upstream: "https://github.com/vercel-labs/agent-browser/blob/main/skills/agent-browser/SKILL.md"
   capabilities_required:
     - file_write
@@ -55,7 +58,7 @@ When an unfamiliar operation needs documentation, retrieve the guide matching th
 ```powershell
 $pixoBrowserGuide = Join-Path $env:TEMP ("pixo-browser-guide-" + [guid]::NewGuid().ToString('N') + '.md')
 agent-browser skills get core | Set-Content -Encoding UTF8 -LiteralPath $pixoBrowserGuide
-rg -n 'connect|snapshot|screenshot|click|fill|wait' $pixoBrowserGuide
+Select-String -Pattern 'connect|snapshot|screenshot|click|fill|wait' -LiteralPath $pixoBrowserGuide
 ```
 
 Check installed help if the skills command is unavailable; [upstream skills documentation](https://agent-browser.dev/skills) describes this version-matching mechanism.
@@ -84,10 +87,18 @@ For OpenPixo's CLI validation path, `agent-browser` must attach to an existing C
 | No endpoint, local startup is needed | Start an installed Chromium browser with a fresh task-owned profile and debugging port |
 | CLI unavailable or startup stops | Reuse an available attached browser tool; otherwise use the dependency guidance below |
 
-Optional Windows startup, when `chrome.exe` is on PATH; otherwise resolve the installed executable first. Choose an unused port rather than taking over another process:
+Optional Windows startup, resolving installed Chrome or Edge across standard Windows install paths with an isolated temporary profile (for two-player `pixo rooms test` / `pixo online test` checks, open two sessions `--session pixo-p1` and `--session pixo-p2` against two isolated ports/profiles):
 
 ```powershell
-$pixoChrome = (Get-Command chrome.exe -ErrorAction Stop).Source
+$candidates = @(
+  (Get-Command chrome.exe -ErrorAction SilentlyContinue)?.Source,
+  "$env:ProgramFiles\Google\Chrome\Application\chrome.exe",
+  "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe",
+  "$env:LOCALAPPDATA\Google\Chrome\Application\chrome.exe",
+  "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe",
+  "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
+) | Where-Object { $_ -and (Test-Path $_) }
+$pixoChrome = $candidates[0]
 $pixoProfile = Join-Path $env:TEMP ("pixo-browser-" + [guid]::NewGuid().ToString('N'))
 $pixoChromeProcess = Start-Process -FilePath $pixoChrome -WindowStyle Hidden -PassThru -ArgumentList @(
   '--remote-debugging-port=9223',

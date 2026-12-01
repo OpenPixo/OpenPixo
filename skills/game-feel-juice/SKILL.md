@@ -2,8 +2,9 @@
 name: game-feel-juice
 en_name: Game feel and impact feedback
 zh_name: 游戏手感与打击反馈
-description: "Tune feedback on existing Godot 4, Unity 6 or Phaser 3 gameplay events: shake, hit-stop, squash, particles or camera smoothing. Use for timing and readability; not changing combat or movement rules without a request."
-zh_description: "为 Godot 4、Unity 6 或 Phaser 3 既有玩法事件调节震屏、顿帧、挤压拉伸、粒子或镜头平滑，改善时序与可读性；未经需求不改变战斗或移动规则。"
+description: "Tune feedback on existing Godot 4, Unity 6, Phaser 3 or Three.js gameplay events: shake, hit-stop, squash, particles or camera smoothing. Use for timing and readability; not changing combat or movement rules without a request."
+en_description: "Tune feedback on existing Godot 4, Unity 6, Phaser 3 or Three.js gameplay events: shake, hit-stop, squash, particles or camera smoothing. Use for timing and readability; not changing combat or movement rules without a request."
+zh_description: "为 Godot 4、Unity 6、Phaser 3 或 Three.js 既有玩法事件调节震屏、顿帧、挤压拉伸、粒子或镜头平滑，改善时序与可读性；未经需求不改变战斗或移动规则。"
 triggers:
   - game feel
   - game juice
@@ -23,7 +24,12 @@ pixo:
     - godot
     - unity
     - phaser
+    - threejs
+    - web-generic
   category: game-development
+  example_prompt: Add 45 ms hit-stop, subtle camera shake, landing squash-and-stretch, and particle bursts on enemy hits.
+  example_prompt_i18n:
+    zh-CN: 为命中敌人与落地加入 45 毫秒顿帧、轻微震屏、挤压拉伸与粒子爆发反馈。
 ---
 
 # Game feel and impact feedback
@@ -112,24 +118,44 @@ func _exit_tree() -> void:
 
 Merge overlapping requests and bound cumulative stop time for repeated hits. Bullet time and replays need reason-based coordination instead of this independent owner. [Engine.time_scale 4.3](https://docs.godotengine.org/en/4.3/classes/class_engine.html) does not change audio playback speed; choose audio and menu timing deliberately. Global time scaling is unsuitable for freezing only one online peer's simulation.
 
-## Phaser 3 anchors
+## Phaser 3 & Three.js anchors
 
-- `this.cameras.main.shake(90, 0.002 * intensity)` uses milliseconds and viewport-relative intensity, unlike Godot's pixel offset. Bypass new shake requests at zero, and cancel or reset an active effect if the setting changes mid-shake.
-- Keep physics on the unscaled body; tween a separate visual. Scaling an Arcade sprite can alter its derived body dimensions.
-- Phaser **3.60+** creates an emitter directly. Create once, reuse with `explode` and clean up with the scene:
+- `this.cameras.main.shake(90, 0.0025 * intensity)` uses milliseconds and viewport-relative intensity (`<= 0.004` for light hits). Keep HUD in its own zoom-1 Scene so `cameras.main.shake` never shakes HUD text.
+- Keep Arcade physics on an unscaled body or container; tween scale on a visual child (or restore unscaled `setSize` immediately) so squash-and-stretch never alters collision dimensions.
+- Ensure a fallback `'fx-pixel'` texture exists before creating `particles`, then create one reusable emitter in `create()` and trigger `explode`:
 
 ```ts
-const emitter = this.add.particles(0, 0, 'coin', {
-  emitting: false, lifespan: 180, speed: { min: 25, max: 60 },
-  scale: { start: 0.18, end: 0 }, alpha: { start: 0.8, end: 0 },
+if (!this.textures.exists('fx-pixel')) {
+  const g = this.make.graphics({ x: 0, y: 0 }, false);
+  g.fillStyle(0xffffff, 1).fillRect(0, 0, 4, 4).generateTexture('fx-pixel', 4, 4);
+  g.destroy();
+}
+this.hitEmitter = this.add.particles(0, 0, 'fx-pixel', {
+  emitting: false, lifespan: 180, speed: { min: 40, max: 110 },
+  scale: { start: 1.2, end: 0 }, alpha: { start: 0.9, end: 0 },
 });
-emitter.explode(4, x, y); // On an accepted event, when intensity > 0.
 ```
 
-Check the installed Phaser types; [tagged Phaser 3.90 emitter source](https://github.com/phaserjs/phaser/blob/v3.90.0/src/gameobjects/particles/ParticleEmitterFactory.js) documents the 3.60 signature change.
-- Arcade hit-stop can pause physics and gate gameplay updates while an active scene clock expires one merged deadline. Pausing that clock too deadlocks recovery.
-- Win, pause, shutdown and restart must cancel owned stop work without accidentally resuming an intentionally paused world.
-- A separate HUD scene or camera avoids shaking the HUD; `setScrollFactor(0)` fixes scroll but does not isolate camera shake.
+- **Pause-safe Phaser hit-stop (never call `this.scene.pause()` + `this.time.delayedCall`, which freezes the scene clock and deadlocks forever!):** pause only Arcade physics against `performance.now()`:
+
+```ts
+private hitStopUntil = 0;
+
+requestHitStop(ms = 45): void {
+  if (this.userPaused || ms <= 0) return;
+  this.hitStopUntil = Math.max(this.hitStopUntil, performance.now() + Math.min(ms, 100));
+  this.physics.world.pause();
+}
+
+// At the top of update():
+if (this.hitStopUntil > 0) {
+  if (performance.now() < this.hitStopUntil) return;
+  this.hitStopUntil = 0;
+  if (!this.userPaused) this.physics.world.resume();
+}
+```
+
+- In Godot 4, if using a one-shot timer instead of the deadline node above, pass `ignore_time_scale = true`: `await get_tree().create_timer(0.045, false, false, true).timeout`. In Three.js, gate the simulation step with `hitStopLeft > 0` while still rendering the camera shake offset.
 
 ## Unity 6: one owner for time, a child for the pose
 

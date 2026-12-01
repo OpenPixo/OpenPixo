@@ -17,7 +17,7 @@ Part of the game-ui-hud skill; read its SKILL.md first. The game's style referen
 | Repeat? | Once per save. Show again only if the player fails the same thing two or three times |
 | Skip | Experienced players can turn tutorial prompts off in settings |
 
-You decide wording, placement, timing and dismissal. Ask first before adding a separate tutorial level, a forced practice step, or rules the plan does not have.
+You decide wording, placement, timing and dismissal. Ask first with `<question-form>` before adding a separate tutorial level, a forced practice step, or rules the plan does not have.
 
 ## Readable at a glance
 
@@ -37,7 +37,7 @@ A tutorial owner tracks which prompts were shown and completed, saved with progr
 - **Godot 4:** an `Area2D` (or `Area3D`) with `body_entered` and `body_exited`. Read the current binding from `InputMap.action_get_events(&"jump")` and pick the glyph for the last device: track it in `_input` with `event is InputEventJoypadButton` versus `InputEventKey`. The prompt is a small `Control` in a `CanvasLayer` placed at the target's screen position, or a `Node2D` child of the target in world space.
 - **Phaser 3:** a zone with `this.physics.add.overlap(player, zone, show)` and a distance check to hide. Track the last device from `this.input.keyboard.on('keydown')` and `this.input.gamepad.on('down')`. The prompt is a container of a glyph image and text, following the target in world space, depth above sprites.
 - **Unity 6:** a trigger collider calling the tutorial owner; read the binding display string with `InputAction.GetBindingDisplayString()` for the current control scheme (`PlayerInput.currentControlScheme`, `onControlsChanged`) so remapping and device swaps update the glyph.
-- **Web and Three.js:** check distance in the loop; the prompt is an element in the HUD layer at the projected position. Last device from `keydown` versus a Gamepad API press edge versus `pointerdown` with `pointerType === 'touch'`.
+- **Web and Three.js:** check distance in the loop and draw the keycap glyph + verb into the in-canvas 2D HUD layer at `vec.project(camera)` (hiding when `vec.z > 1`). Track last device from `keydown` versus a Gamepad API press edge versus `pointerdown` (`pointerType === 'touch'`).
 
 ## Verify in a playtest
 

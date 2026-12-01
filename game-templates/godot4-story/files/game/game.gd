@@ -13,11 +13,11 @@ const Runner := preload("res://game/story/runner.gd")
 const TITLE_SCENE := "res://ui/title_screen.tscn"
 ## Endings the player has reached in any playthrough, kept apart from the save.
 const ENDINGS_PATH := "user://endings.json"
-const CHARACTERS_PER_SECOND := 45.0
+@export var characters_per_second := 45.0
 ## How long auto play waits after a line has finished: a base plus a little per character.
-const AUTO_DELAY := 0.9
-const AUTO_DELAY_PER_CHARACTER := 0.045
-const SKIP_INTERVAL := 0.06
+@export var auto_delay := 0.9
+@export var auto_delay_per_character := 0.045
+@export var skip_interval := 0.06
 
 var runner: Runner
 ## The folder under res://story being read, such as "en".
@@ -125,7 +125,7 @@ func _process(delta: float) -> void:
 		return
 	var skipping: bool = %SkipButton.button_pressed or Input.is_action_pressed("story_skip")
 	if _typing:
-		_shown += delta * CHARACTERS_PER_SECOND * (20.0 if skipping else 1.0)
+		_shown += delta * characters_per_second * (20.0 if skipping else 1.0)
 		%Body.visible_characters = int(_shown)
 		if _shown >= %Body.get_total_character_count():
 			_finish_typing()
@@ -139,7 +139,7 @@ func _process(delta: float) -> void:
 			if skipping:
 				_skip_left -= delta
 				if _skip_left <= 0.0:
-					_skip_left = SKIP_INTERVAL
+					_skip_left = skip_interval
 					advance()
 			elif _auto:
 				_auto_left -= delta
@@ -193,12 +193,15 @@ func _show_text(speaker: String, text: String) -> void:
 	_shown = 0.0
 	_typing = true
 	%TextBox.show()
+	var seconds := maxf(0.6, float(text.length()) / maxf(10.0, characters_per_second)) if not speaker.is_empty() else 0.0
+	%Stage.talk(speaker, seconds)
 
 
 func _finish_typing() -> void:
 	_typing = false
 	%Body.visible_characters = -1
-	_auto_left = AUTO_DELAY + AUTO_DELAY_PER_CHARACTER * %Body.get_total_character_count()
+	_auto_left = auto_delay + auto_delay_per_character * %Body.get_total_character_count()
+	%Stage.talk("", 0.0)
 
 
 func _show_choices() -> void:

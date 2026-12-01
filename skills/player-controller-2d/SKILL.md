@@ -3,6 +3,7 @@ name: player-controller-2d
 en_name: Responsive 2D player controllers
 zh_name: 灵敏的 2D 玩家控制器
 description: Implement or tune platformer or top-down movement and jump timing in Godot 4, Unity 6 or Phaser 3; not for animation or camera-only changes.
+en_description: Implement or tune platformer or top-down movement and jump timing in Godot 4, Unity 6 or Phaser 3; not for animation or camera-only changes.
 zh_description: 在 Godot 4、Unity 6 或 Phaser 3 中实现或调整平台跳跃、俯视角移动与跳跃时序；不用于仅动画或镜头的改动。
 triggers:
   - 2D player controller
@@ -24,6 +25,9 @@ pixo:
     - unity
     - phaser
   category: game-development
+  example_prompt: Add coyote time, jump buffering, variable jump height, and crisp fall gravity to our 2D platformer player.
+  example_prompt_i18n:
+    zh-CN: 为 2D 平台跳跃玩家加入土狼时间、跳跃缓冲、可变跳跃高度与利落的下落重力。
 ---
 
 # Responsive 2D player controllers
@@ -53,39 +57,49 @@ Commands assume `PIXO_PROJECT_ID`; otherwise add `--project <id>`.
 
 ## Godot 4 platformer anchor
 
-Adapt this to the existing CharacterBody2D and actual Input Map actions.
-`is_on_floor()` reflects the last `move_and_slide()`; velocities are pixels per second.
+Adapt this to the existing `CharacterBody2D` and Input Map actions (on `godot4-2d`, add `jump` to `project.godot` `[input]` first). Never gate `grounded` on `velocity.y >= 0.0`—walking up a slope produces negative `velocity.y` and locks out jumping! Track a `jumping` flag instead, and use asymmetric fall/apex gravity plus a terminal fall cap for crisp feel:
 
 ```gdscript
 extends CharacterBody2D
 @export var speed: float = 220.0
-@export var acceleration: float = 1400.0
-@export var braking: float = 2000.0
+@export var acceleration: float = 1600.0
+@export var braking: float = 2200.0
 @export var jump_speed: float = 420.0
-@export var gravity: float = 1100.0
+@export var gravity: float = 1050.0
+@export var fall_gravity_scale: float = 1.75
+@export var apex_threshold: float = 45.0
+@export var max_fall_speed: float = 650.0
 @export var coyote_seconds: float = 0.10
 @export var buffer_seconds: float = 0.12
 var coyote_left: float = 0.0
 var buffer_left: float = 0.0
+var dash_left: float = 0.0
+var jumping: bool = false
 
 func _physics_process(delta: float) -> void:
-    var grounded: bool = is_on_floor() and velocity.y >= 0.0
-    coyote_left = coyote_seconds if grounded else maxf(0.0, coyote_left - delta)
-    buffer_left = maxf(0.0, buffer_left - delta)
-    if Input.is_action_just_pressed(&"jump"):
-        buffer_left = buffer_seconds
-    var axis := Input.get_axis(&"move_left", &"move_right")
-    var rate := braking if is_zero_approx(axis) else acceleration
-    velocity.x = move_toward(velocity.x, axis * speed, rate * delta)
-    if not grounded:
-        velocity.y += gravity * delta
-    if buffer_left > 0.0 and coyote_left > 0.0:
-        velocity.y = -jump_speed
-        buffer_left = 0.0
-        coyote_left = 0.0
-    if not Input.is_action_pressed(&"jump") and velocity.y < -jump_speed * 0.45:
-        velocity.y = -jump_speed * 0.45
-    move_and_slide()
+	var grounded: bool = is_on_floor()
+	if grounded:
+		jumping = false
+	coyote_left = coyote_seconds if (grounded and not jumping) else maxf(0.0, coyote_left - delta)
+	buffer_left = maxf(0.0, buffer_left - delta)
+	dash_left = maxf(0.0, dash_left - delta)
+	if Input.is_action_just_pressed(&"jump"):
+		buffer_left = buffer_seconds
+	if dash_left <= 0.0:
+		var axis := Input.get_axis(&"move_left", &"move_right")
+		var rate := braking if is_zero_approx(axis) else acceleration
+		velocity.x = move_toward(velocity.x, axis * speed, rate * delta)
+		if not grounded:
+			var g_scale := 0.5 if (jumping and absf(velocity.y) < apex_threshold) else (fall_gravity_scale if velocity.y > 0.0 else 1.0)
+			velocity.y = minf(velocity.y + gravity * g_scale * delta, max_fall_speed)
+	if buffer_left > 0.0 and coyote_left > 0.0:
+		velocity.y = -jump_speed
+		jumping = true
+		buffer_left = 0.0
+		coyote_left = 0.0
+	if jumping and not Input.is_action_pressed(&"jump") and velocity.y < -jump_speed * 0.45:
+		velocity.y = -jump_speed * 0.45
+	move_and_slide()
 ```
 
 This consumes a landing buffer on the next physics tick. If same-tick launch matters, add a post-move landing check through a shared jump function, without a second `move_and_slide()`.
@@ -104,29 +118,36 @@ A nonlinear stick curve belongs on vector magnitude, not independently squared X
 
 ## Phaser 3 timing anchor
 
-The Scene fragment assumes dynamic `player` and mapped keyboard fields `left/right/jump`.
-Keep Arcade gravity and colliders in their existing owner; Phaser delta is milliseconds.
+The Scene fragment assumes dynamic `player` (`body.setMaxVelocity(400, 650)`) and mapped keyboard fields (`Arrows` + `WASD` / `Space`). Use `body.blocked.down` for tile/static floors so side contacts on dynamic crates do not re-arm jumps, and skip horizontal `move_toward` while a dash or knockback timer is active:
 
 ```ts
 private coyoteLeft = 0;
 private bufferLeft = 0;
+private dashLeft = 0;
+private jumping = false;
 
 update(_time: number, delta: number): void {
-  const dt = delta / 1000;
+  const dt = Math.min(delta / 1000, 0.05);
   const body = this.player.body as Phaser.Physics.Arcade.Body;
-  const grounded = (body.blocked.down || body.touching.down) && body.velocity.y >= 0;
-  this.coyoteLeft = grounded ? 0.10 : Math.max(0, this.coyoteLeft - dt);
+  const grounded = body.blocked.down;
+  if (grounded) this.jumping = false;
+  this.coyoteLeft = grounded && !this.jumping ? 0.10 : Math.max(0, this.coyoteLeft - dt);
   this.bufferLeft = Math.max(0, this.bufferLeft - dt);
+  this.dashLeft = Math.max(0, this.dashLeft - dt);
   if (Phaser.Input.Keyboard.JustDown(this.jump)) this.bufferLeft = 0.12;
-  const axis = Number(this.right.isDown) - Number(this.left.isDown);
-  const step = (axis === 0 ? 2000 : 1400) * dt;
-  this.player.setVelocityX(body.velocity.x +
-    Phaser.Math.Clamp(axis * 220 - body.velocity.x, -step, step));
+  if (this.dashLeft <= 0) {
+    const axis = Number(this.right.isDown) - Number(this.left.isDown);
+    const step = (axis === 0 ? 2200 : 1600) * dt;
+    this.player.setVelocityX(body.velocity.x +
+      Phaser.Math.Clamp(axis * 220 - body.velocity.x, -step, step));
+    body.setGravityY(body.velocity.y > 0 ? 750 : (this.jumping && Math.abs(body.velocity.y) < 45 ? -450 : 0));
+  }
   if (this.bufferLeft > 0 && this.coyoteLeft > 0) {
     this.player.setVelocityY(-420);
+    this.jumping = true;
     this.bufferLeft = this.coyoteLeft = 0;
   }
-  if (!this.jump.isDown && body.velocity.y < -189) this.player.setVelocityY(-189);
+  if (this.jumping && !this.jump.isDown && body.velocity.y < -189) this.player.setVelocityY(-189);
 }
 ```
 
@@ -158,8 +179,8 @@ public sealed class PlatformerMotor : MonoBehaviour
     {
         body = GetComponent<Rigidbody2D>();
         var actions = GetComponent<PlayerInput>().actions;
-        move = actions.FindAction("Gameplay/Move", true);
-        jump = actions.FindAction("Gameplay/Jump", true);
+        move = actions.FindAction("Player/Move", false) ?? actions.FindAction("Gameplay/Move", true);
+        jump = actions.FindAction("Player/Jump", false) ?? actions.FindAction("Gameplay/Jump", true);
         floor.useTriggers = false;
         floor.SetLayerMask(ground);
         floor.SetNormalAngle(45f, 135f); // Upward-facing contacts only, not walls or ceilings.
@@ -173,21 +194,25 @@ public sealed class PlatformerMotor : MonoBehaviour
         if (jump.WasPressedThisFrame()) bufferLeft = bufferSeconds;
     }
 
+    private bool jumping;
+
     private void FixedUpdate()
     {
         var dt = Time.fixedDeltaTime;
         var velocity = body.linearVelocity;
-        var grounded = body.IsTouching(floor) && velocity.y <= 0.01f;
-        coyoteLeft = grounded ? coyoteSeconds : Mathf.Max(0f, coyoteLeft - dt);
+        var grounded = body.IsTouching(floor);
+        if (grounded && velocity.y <= 0.05f) jumping = false;
+        coyoteLeft = (grounded && !jumping) ? coyoteSeconds : Mathf.Max(0f, coyoteLeft - dt);
         bufferLeft = Mathf.Max(0f, bufferLeft - dt);
         var rate = Mathf.Approximately(axis, 0f) ? braking : acceleration;
         velocity.x = Mathf.MoveTowards(velocity.x, axis * speed, rate * dt);
         if (bufferLeft > 0f && coyoteLeft > 0f)
         {
             velocity.y = jumpSpeed;
+            jumping = true;
             bufferLeft = coyoteLeft = 0f;
         }
-        if (!jumpHeld && velocity.y > jumpSpeed * 0.45f) velocity.y = jumpSpeed * 0.45f;
+        if (jumping && !jumpHeld && velocity.y > jumpSpeed * 0.45f) velocity.y = jumpSpeed * 0.45f;
         body.linearVelocity = velocity;
     }
 }

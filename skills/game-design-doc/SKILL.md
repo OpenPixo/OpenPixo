@@ -21,6 +21,9 @@ license: Apache-2.0
 pixo:
   mode: utility
   category: game-development
+  example_prompt: Audit our current prototype and write a concise one-page docs/GDD.md with the core loop, win/loss rules, and scope cuts.
+  example_prompt_i18n:
+    zh-CN: 检查当前原型并编写一页简明 docs/GDD.md，明确核心循环、胜负规则与范围取舍。
 ---
 
 # One-page game design document
@@ -94,11 +97,10 @@ touch the delivery flag → retry for a better coin total.
 - Preserve only the progress explicitly owned by the existing save system.
 
 ## Slice (build in this order)
-1. Jump arc and landing readability across two rooftop gaps (least proven).
+1. Jump arc and landing readability across two rooftop gaps (least proven), exposing speed and jump values in `src/tuning.json` / `@export`.
 2. Coins on a risky detour, counted once with feedback.
 3. Delivery flag ends the round with a coin total.
-4. Fall and retry restore the round.
-Reuse placeholder art.
+4. Fall and retry restore the round, using the project's existing or approved stage art.
 
 ## Cut
 Shops, combat, extra levels, online scores.

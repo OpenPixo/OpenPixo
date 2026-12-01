@@ -375,6 +375,9 @@ describe('game art decisions in the media contract', () => {
     expect(block).toContain('[--size <W>x<H> | --width <px> [--height <px>]] [--transparent | --background scene]');
     expect(block).toContain('| UI icon, item, pickup | 64-128, square | `--transparent` |');
     expect(block).toContain('do not describe a checkerboard');
+    expect(block).toContain('assets/packs/<pack>/');
+    expect(block).toContain('PACK.md');
+    expect(block).toContain('STYLE_REFERENCE_CHOICE_REQUIRED');
     expect(block).not.toContain('Put exact needs in the prompt: pixel size');
     // The prompt carries the decision rules only on tool-capable runs.
     expect(composeOpenPixoGamePrompt({ baseDir: '/g' })).toContain(GAME_ART_DECISION_HEADING);

@@ -183,7 +183,7 @@ func _note_missing_files(book: Dictionary) -> void:
 					if command.name != "none" and not Library.background_path(command.name):
 						note = "no picture for the background \"%s\": add %s/%s.png" % [command.name, Library.BACKGROUNDS, command.name]
 				"show":
-					if not Library.portrait_path(command.character, command.expression):
+					if not Library.portrait_path(command.character, command.expression) and Library.motion_path(command.character).is_empty():
 						note = "no picture for \"%s\": add %s/%s.png%s" % [command.character, Library.PORTRAITS, command.character,
 							" or %s_%s.png" % [command.character, command.expression] if command.expression else ""]
 				"music":

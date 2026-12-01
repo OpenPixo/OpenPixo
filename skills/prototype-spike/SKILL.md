@@ -7,17 +7,18 @@ en_description: "When the user asks to try one mechanic or technical question be
 zh_description: "在用户要求先试一个玩法或技术问题时，在项目自身引擎中用一次性原型回答，并记录 PROCEED、PIVOT、KILL 或 NOT ASSESSED 结论；不用于新游戏的规划或制作阶段，不用于正式实现、打磨，也不把原型代码重构进正式游戏。"
 triggers:
   - prototype a mechanic
-  - spike
-  - is this fun
+  - prototype spike
   - test a mechanic first
   - throwaway prototype
-  - 玩法原型
-  - 验证玩法
-  - 原型验证
+  - 玩法原型验证
+  - 一次性原型
 license: Apache-2.0
 pixo:
   mode: utility
   category: game-development
+  example_prompt: Build a throwaway prototype spike to test whether a grapple-hook swing feels controllable across three gaps before adding it to our game.
+  example_prompt_i18n:
+    zh-CN: 做一个一次性原型验证钩爪摆荡穿过三个跳台的手感是否可控，再决定是否正式加入游戏。
 ---
 
 # Prototype spike
@@ -26,13 +27,13 @@ A prototype answers one question as cheaply as possible, then gets thrown away. 
 
 Run a spike only when the user asks for one. A new game's planning steps and build stages already settle gameplay with the user, so a spike does not replace them, add a stage or start while the plan is unapproved; offer it in the stage's closing `<question-form>` when a stage raises a question only play can answer.
 
-## Quick path
+## Quick path (two-turn spike loop)
 
-1. Write the question as one falsifiable sentence and what result would answer it.
-2. Create `prototypes/<name>/` (or the project's existing prototype folder) with a `README.md` holding the question.
-3. Build only what the question needs, with placeholder shapes and hardcoded values.
-4. Point the game's entry at the prototype, record the old entry, and run `pixo game verify --steps check,build,run --screenshot --json`.
-5. Hand it to the user to play; record their verdict and findings in the README, then restore the entry.
+1. **Turn 1 — Build & expose for play:** write the falsifiable question and success criterion in `prototypes/<name>/README.md` alongside the original entry scene/config.
+2. Build only what answers the question inside `prototypes/<name>/`, include a concise on-screen control legend + `R` instant reset, and expose key feel numbers in `src/tuning.json` / `@export` so the user can tweak them in OpenPixo's **Tune** tab.
+3. Point the game's entry at the spike (or add a one-key shortcut from Title), run `pixo game verify --steps check,build,run --screenshot --json` (or `--steps check` on Godot/Unity) and `pixo game playtest`, checking the frame with `pixo look`.
+4. **Keep the spike active so the user can click Run and play it!** End Turn 1 with a `<question-form>` asking for their verdict (`PROCEED`, `PIVOT`, or `KILL`).
+5. **Turn 2 — Conclude & restore:** once the user replies, record their verdict and findings in `prototypes/<name>/README.md`, and **restore the original entry** so the main game boots normally again.
 
 Add `--project <id>` when `PIXO_PROJECT_ID` is absent. Tell the user to click Run in the Game tab to try it interactively (`pixo game run` is user-only).
 
@@ -91,7 +92,6 @@ Next question: does a dash that refunds on a perfect dodge keep players engaged?
 
 ## Done when
 
-- [ ] The README holds the question, success result, entry switch, verdict and findings.
-- [ ] The verify JSON was read and its screenshots inspected, or the report says they were not.
-- [ ] The original entry is restored and nothing outside the prototype folder changed.
-- [ ] The report names the verdict and ends with a `<question-form>` on the next step: add it to the plan, a next question or a new idea.
+- [ ] `prototypes/<name>/README.md` records the question, success criterion, original entry, and (`NOT ASSESSED` on Turn 1 → user's verdict on Turn 2).
+- [ ] `pixo game verify` and `pixo game playtest` pass and screenshots are checked with `pixo look`.
+- [ ] Turn 1 leaves the spike runnable with a `<question-form>` for the user's verdict; Turn 2 restores the original entry with nothing outside `prototypes/<name>/` altered.

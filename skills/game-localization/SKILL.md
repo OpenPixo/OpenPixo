@@ -2,8 +2,9 @@
 name: game-localization
 en_name: Game localization
 zh_name: 游戏本地化
-description: "Localize existing Godot 4, Unity 6 or Phaser 3 game text, runtime language switching, fonts and layout. Use for game string tables or CJK font issues; not a general document translation or a requirement to add unrequested locales."
-zh_description: "为既有 Godot 4、Unity 6 或 Phaser 3 游戏处理文本本地化、运行时语言切换、字体与布局；适用于游戏字符串表和中文字形问题，不用于通用文档翻译，也不强加未要求的语言。"
+description: "Localize Godot 4, Unity 6, Phaser 3 or Three.js game text, runtime language switching, fonts and layout. Use for game string tables or CJK font issues; not a general document translation or a requirement to add unrequested locales."
+en_description: "Localize Godot 4, Unity 6, Phaser 3 or Three.js game text, runtime language switching, fonts and layout. Use for game string tables or CJK font issues; not a general document translation or a requirement to add unrequested locales."
+zh_description: "为 Godot 4、Unity 6、Phaser 3 或 Three.js 游戏处理文本本地化、运行时语言切换、字体与布局；适用于游戏字符串表和中文字形问题，不用于通用文档翻译，也不强加未要求的语言。"
 triggers:
   - game localization
   - translate game UI
@@ -18,6 +19,8 @@ pixo:
     - godot
     - unity
     - phaser
+    - threejs
+    - web-generic
   category: game-development
   example_prompt: Add English and Simplified Chinese to the sample platformer's score HUD and restart message, with a saved language preference and verified font coverage.
   example_prompt_i18n:
@@ -48,9 +51,9 @@ Add `--project <id>` when `PIXO_PROJECT_ID` is absent. Include only screens in s
 | Small Phaser 3 game | Typed tables or existing i18n library; refresh `Text` values | Browser locale example `zh-CN`; Phaser does not translate UI automatically |
 | Languages with complex plurals or right-to-left text | Existing plural, context and shaping facilities | English examples of singular and plural forms do not model every language |
 
-## Godot 4.3: dynamic text refresh
+## Godot 4.3: OpenPixo starter `Strings` & dynamic refresh
 
-Create a UTF-8 CSV using the project's translation import convention, then register its generated translation resources in Project Settings → Localization → Translations. Set the project's fallback locale there.
+OpenPixo's Godot starters (`godot4-2d`, `godot4-3d`, `godot4-story`) ship `i18n/strings.csv` (`importer="keep"`, with a `LANGUAGE_NAME` row) loaded directly at startup by `autoload/strings.gd`, plus `Settings.set_language(locale)` and a bundled CJK fallback font in `ui/theme.tres`. Simply add rows to `i18n/strings.csv` in every column (`en`, `zh_CN`, …)—do **not** switch `strings.csv` to Godot's `.translation` binary importer when `autoload/strings.gd` is present! (For Story Kits, story dialogue lives in `story/<locale>/*.story` and is verified for label/command parity by `checks/story_check.gd` or `pnpm run check:story`.)
 
 ```csv
 keys,en,zh_CN
@@ -87,15 +90,16 @@ These two count keys demonstrate English and Chinese only. Reuse the project's p
 - With `ConfigFile`, load and preserve other sections before saving the preference. If loading fails for a reason other than a missing file, keep the session usable rather than overwriting possibly recoverable settings.
 - Use the existing Theme font, fallback fonts and containers; bundle the font resource so editor system fonts cannot hide missing export glyphs.
 
-## Phaser 3: lookup and refresh boundaries
+## Phaser 3, Three.js & Web: safe lookup and refresh
 
-Reuse a library if present. For tiny tables, a formatter can catch missing named arguments without silently rendering tokens:
+Reuse the game's existing `strings.ts` / `text.ts` helper when present. Never throw inside gameplay when a placeholder is missing—warn and keep the token readable, and show `doc.nameZh` / `msg.fromNameZh` when displaying `pixo online` player names in Chinese:
 
 ```ts
-function formatMessage(message: string, args: Record<string, string | number>): string {
+export function formatMessage(message: string, args: Record<string, string | number>): string {
   return message.replace(/\{(\w+)\}/g, (token, name: string) => {
     if (!Object.prototype.hasOwnProperty.call(args, name)) {
-      throw new Error('Missing translation argument: ' + name);
+      console.warn('Missing translation argument:', name);
+      return token;
     }
     return String(args[name]);
   });

@@ -3,7 +3,7 @@ name: performance-profiling
 en_name: Game performance profiling
 zh_name: 游戏性能分析
 description: Investigate measured slowdown, stutter, memory growth or build weight in Godot 4, Unity 6 or a web game (Phaser 3, Three.js); use for performance evidence, not general refactoring.
-en_description: Measure Godot 4, Unity 6 or web-game (Phaser 3, Three.js) performance problems and compare a targeted optimization; not a general refactoring workflow.
+en_description: Investigate measured slowdown, stutter, memory growth or build weight in Godot 4, Unity 6 or a web game (Phaser 3, Three.js); use for performance evidence, not general refactoring.
 zh_description: 针对 Godot 4、Unity 6 或网页游戏（Phaser 3、Three.js）的实测卡顿、内存增长或构建体积问题定位瓶颈并对比优化结果；不用于一般重构。
 triggers:
   - game performance
@@ -26,6 +26,9 @@ pixo:
     - threejs
     - web-generic
   category: game-development
+  example_prompt: Profile frame-time spikes with 150 active enemies and bullets, pool projectiles, and verify p95 frame times improve.
+  example_prompt_i18n:
+    zh-CN: 分析 150 个敌人和弹幕同屏时的掉帧尖峰，对子弹做对象池复用，并验证 p95 帧耗时改善。
 ---
 
 # Game performance profiling
@@ -54,7 +57,7 @@ Commands use the task's `PIXO_PROJECT_ID`; otherwise add `--project <id>`.
 | Periodic spike from batched work | Frame intervals around the spike and the call that owns it | Time-slice the batch under a per-frame allowance (see below) |
 | Cost rises with screen coverage | GPU and rendering time, overdraw, material switches | Reduce redundant passes and transparent layers; preserve visual intent |
 | Memory grows across restarts | Retained nodes and scenes, listeners, resources | Release the owner that retains them |
-| Slow cold start or large build | Largest files, transfer bytes, decode and import time | Resize or compress reviewed derivatives at their actual display size |
+| Slow cold start or large build | `pixo asset list --json` & `pixo asset info <path> --json` for oversized PNG/WAV/GLB files | Downsize oversized textures with `pixo asset resize` and convert WAV music to `.ogg` (`pixo asset audio convert --format ogg`) |
 
 A 60 FPS budget is about 16.7 ms for the whole frame; use the project's target.
 Before optimizing, note what rendering, physics and script already spend, and give deferrable work an explicit allowance (for example 2 ms) instead of whatever is left.
@@ -170,6 +173,7 @@ Repeat the same restart count; retained scenes and listeners should plateau and 
 
 Apply these only after attribution shows the loop or batch is the cost.
 
+- **Projectile & VFX pooling:** in Phaser 3, preallocate bullets/gems with `this.physics.add.group({ maxSize: 250 })` using `group.get(x, y, key)` + `sprite.enableBody(true, x, y, true, true)` on spawn and `sprite.disableBody(true, true)` on hit/off-screen instead of `destroy()` per shot. In Three.js, batch repeated static props/projectiles with `THREE.InstancedMesh`, and traverse-dispose every `BufferGeometry`, `Material` and `Texture` when unloading a level.
 - **Neighbor queries.** Prefer the engine's broadphase first: Godot `Area2D` overlaps or `PhysicsDirectSpaceState2D.intersect_shape`, Unity `Physics2D.OverlapCircle` with a `ContactFilter2D` and a preallocated results array, Phaser `physics.overlap` against a group. For script-only checks among similar-sized actors, bucket positions in a uniform grid with cells near the query radius; rebuild or update the buckets once per tick and search only the 3×3 cells around each actor. A quadtree earns its complexity only when actor sizes or densities differ widely.
 - **Time slicing.** Path requests, AI refresh, chunk generation and save serialization can run across frames when the result may arrive a few frames late. Queue small items and stop when the frame's allowance is spent; one long item still overruns, so split it first.
 

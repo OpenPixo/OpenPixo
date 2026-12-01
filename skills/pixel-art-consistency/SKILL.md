@@ -3,6 +3,7 @@ name: pixel-art-consistency
 en_name: Pixel art consistency
 zh_name: 像素美术一致性
 description: Align selected existing sprites in a game whose chosen look is pixel art to its native grid, canvas, outline and, only if the user set one, its palette. Not for games with another look, generating new art (game-art-set) or choosing a new art style.
+en_description: Align selected existing sprites in a game whose chosen look is pixel art to its native grid, canvas, outline and, only if the user set one, its palette. Not for games with another look, generating new art (game-art-set) or choosing a new art style.
 zh_description: 在选定像素画风的游戏中，按原生网格、画布、描边以及用户设定的调色板（仅当用户设了）统一选定的已有精灵；不用于其他画风的游戏、生成新美术（game-art-set）或选择新画风。
 triggers:
   - consistent pixel art
@@ -15,7 +16,14 @@ triggers:
 license: Apache-2.0
 pixo:
   mode: utility
+  engines:
+    - godot
+    - unity
+    - phaser
   category: game-assets
+  example_prompt: Snap our generated hero and enemy sprites onto a clean 32x32 native pixel grid with aligned feet and integer camera zoom.
+  example_prompt_i18n:
+    zh-CN: 将生成的角色与敌人精灵对齐到干净的 32x32 原生像素网格，统一脚底基线与整数镜头缩放。
 ---
 
 # Pixel art consistency
@@ -42,12 +50,24 @@ On Unity, `run` and `--screenshot` are skipped: use `--steps check,build` and re
 
 | Defect or request | Choose | Limits to check |
 | --- | --- | --- |
+| High-res generated sprite needs clean native pixel grid + crisp alpha | `pixelate --size <native-size> --sample average --small --dither none` | Produces true low-res pixel sprite (`32×32`, `48×48`) with hard alpha edges |
 | Off the user's palette, grid already correct | `pixelate --size <input-longest-side> --palette <file> --dither none` | Remaps RGB; alpha values remain |
 | User asks for a palette proposal | `palette --colors 16` | A proposal only; it becomes a requirement when the user adopts it |
 | Enlarge native pixels | `resize --scale 2 --filter nearest` | Integer scale preserves clusters; display scaling is separate |
 | Sheet needs per-cell editing | `slice --cell 32x32` | Confirm margin, spacing and expected count |
-| Ragged outline or partial-alpha fringe | Existing pixel editor or focused local processing | No built-in outline-repair or alpha-threshold flag |
-| Feet or pivots jump between frames | Restore shared canvas and baseline or retained offsets | Independent trim does not establish an anchor |
+| Feet or pivots jump between frames | `frames check <frames...>`, then `frames align --canvas 32x32 --filter nearest` | Keeps one shared scale and plants feet on one baseline; never `trim` frames individually |
+
+### World-pixel budget (preventing giant unscaled sprites)
+
+Match native sprite dimensions to the logical pixel world (`1280×720` divided by integer world camera zoom):
+
+| World zoom (`1280×720`) | Logical world view | Terrain tile | Player canvas | Common enemy | Pickup / icon |
+| --- | --- | --- | --- | --- | --- |
+| `4×` (`320×180`) | Classic 16-bit tight view | `16×16` | `24×32` or `32×32` | `16×16`–`24×24` | `12×12`–`16×16` |
+| `3×` (`426×240`) | Action platformer / survivor | `16×16` or `24×24` | `32×32` or `48×48` | `24×24`–`32×32` | `16×16` |
+| `2×` (`640×360`) | Detailed HD pixel | `32×32` | `48×64` or `64×64` | `32×32`–`48×48` | `24×24` |
+
+Never drop an unscaled `512×512` generated PNG directly into a zoomed pixel world without downsizing (`pixelate --sample average --small` or `setDisplaySize`), and always inspect the final in-game screenshot with `pixo look`.
 
 Useful contract fields, only where needed:
 
@@ -83,7 +103,7 @@ pixo asset slice public/assets/player.png --cell 32x32 --out derived/player-fram
 
 **Godot 4**
 
-- Sprite2D and AnimatedSprite2D inherit CanvasItem's `texture_filter`; use `CanvasItem.TEXTURE_FILTER_NEAREST` or the established project default.
+- Keep `viewport_width=1280`, `viewport_height=720`, `stretch/mode="canvas_items"` in `project.godot` so UI/CJK text stays sharp, set `texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST` on the gameplay world root, and apply integer world zoom on `Camera2D` (`zoom = Vector2(3, 3)` or `Vector2(4, 4)`), keeping HUD Control nodes in a zoom-1 `CanvasLayer`.
 - Inspect import mipmaps and compression on the selected textures. Reimport through the editor or `pixo game verify --steps check --json`.
 - Preserve source files and project-owned `.import` sidecars; regenerate caches in `.godot/` through Godot.
 - For an editor or source audit, `Image.load_from_file(path)` reads source pixels; handle load failure.

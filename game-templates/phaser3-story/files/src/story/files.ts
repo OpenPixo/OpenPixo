@@ -11,6 +11,22 @@ const STORY = import.meta.glob<string>('/story/*/*.story', { query: '?raw', impo
 const CAST = import.meta.glob<Record<string, Character>>('/story/characters.json', { import: 'default', eager: true });
 const PICTURES = import.meta.glob<string>('/assets/**/*.{png,webp,jpg}', { query: '?url', import: 'default', eager: true });
 const SOUNDS = import.meta.glob<string>('/assets/**/*.{ogg,mp3,wav}', { query: '?url', import: 'default', eager: true });
+const MOTIONS = import.meta.glob<string>('/assets/**/*.pxmo', { query: '?url', import: 'default', eager: true });
+
+export interface MotionInstance {
+  readonly canvas: HTMLCanvasElement;
+  update(seconds: number): void;
+  mood(name: string): string;
+  talk(seconds?: number): void;
+  destroy(): void;
+}
+
+export interface MotionPlayerModule {
+  createPixoMotion(file: ArrayBuffer, options?: { width?: number; height?: number }): Promise<MotionInstance>;
+}
+
+/** Present once `pixo motion install` writes `src/pixo-motion/pixo-motion.min.js`. */
+export const motionPlayers = import.meta.glob<MotionPlayerModule>('/src/pixo-motion/pixo-motion.min.js');
 
 export interface Character {
   /** Per language, or one name for every language. */
@@ -74,6 +90,10 @@ export const asset = {
   portrait: (character: string, expression: string) =>
     (expression && first(PICTURES, `${ASSET_FOLDERS.portrait}/${character}_${expression}`, IMAGE_TYPES))
     || first(PICTURES, `${ASSET_FOLDERS.portrait}/${character}`, IMAGE_TYPES),
+  /** A Pixo Motion `.pxmo` URL when one is bundled or the motion player is installed. */
+  motion: (character: string) =>
+    MOTIONS[`/${ASSET_FOLDERS.portrait}/${character}.pxmo`]
+    || (Object.keys(motionPlayers).length ? `${ASSET_FOLDERS.portrait}/${character}.pxmo` : ''),
   music: (name: string) => first(SOUNDS, `${ASSET_FOLDERS.music}/${name}`, AUDIO_TYPES),
   sound: (name: string) => first(SOUNDS, `${ASSET_FOLDERS.sound}/${name}`, AUDIO_TYPES),
 };

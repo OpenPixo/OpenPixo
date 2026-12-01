@@ -3,6 +3,7 @@ name: character-controller-3d
 en_name: 3D character controller and camera
 zh_name: 3D 角色控制器与镜头
 description: "Build or tune 3D first-person or third-person movement, jump grace, slopes, camera collision or lock-on in Godot 4, Unity or Three.js. Not a 2D controller or animation-only workflow."
+en_description: "Build or tune 3D first-person or third-person movement, jump grace, slopes, camera collision or lock-on in Godot 4, Unity or Three.js. Not a 2D controller or animation-only workflow."
 zh_description: "在 Godot 4、Unity 或 Three.js 中实现或调节 3D 第一或第三人称移动、跳跃宽限、坡面、镜头碰撞或锁定；不用于 2D 控制器或纯动画任务。"
 triggers:
   - third-person controller
@@ -20,6 +21,9 @@ pixo:
     - unity
     - threejs
   category: game-development
+  example_prompt: Build a third-person 3D character controller with camera-relative WASD movement, coyote time, and slope-safe collision.
+  example_prompt_i18n:
+    zh-CN: 实现第三人称 3D 角色控制器，支持相对镜头的 WASD 移动、土狼时间与坡面防滑碰撞。
 ---
 
 # 3D character controller and camera
@@ -50,11 +54,12 @@ Mouse motion is already a delta; gamepad angular velocity needs delta time. Reus
 
 ## Godot 4.3: jump buffer and coyote time
 
-A focused controller example for Y-up meters. Assign `yaw` to a unit-scale pivot rotating only about Y; pitch belongs to its child. Define the named input actions in the existing InputMap.
+A focused controller example for Y-up meters. Assign `yaw` to a unit-scale pivot rotating only about Y (falling back to `global_basis` if unassigned); pitch belongs to its child. On `godot4-3d`, `move_left`, `move_right`, `move_up` (forward) and `move_down` (back) are predefined in `project.godot`; add `jump` to `project.godot` `[input]` before reading it:
 
 ```gdscript
 extends CharacterBody3D
 @export var yaw: Node3D
+@export var visual: Node3D
 @export var speed: float = 5.0
 @export var acceleration: float = 28.0
 @export var gravity: float = 20.0
@@ -68,13 +73,17 @@ func _physics_process(delta: float) -> void:
 	var grounded: bool = is_on_floor() # Previous move_and_slide result.
 	coyote_left = coyote_seconds if grounded else maxf(0.0, coyote_left - delta)
 	buffer_left = maxf(0.0, buffer_left - delta)
-	if Input.is_action_just_pressed(&"jump"):
+	if InputMap.has_action(&"jump") and Input.is_action_just_pressed(&"jump"):
 		buffer_left = buffer_seconds
-	var axes: Vector2 = Input.get_vector(&"move_left", &"move_right", &"move_forward", &"move_back")
-	var direction: Vector3 = (yaw.global_basis * Vector3(axes.x, 0.0, axes.y)).limit_length()
+	var axes: Vector2 = Input.get_vector(&"move_left", &"move_right", &"move_up", &"move_down")
+	var basis_y: Basis = yaw.global_basis if yaw != null else global_basis
+	var direction: Vector3 = (basis_y * Vector3(axes.x, 0.0, axes.y)).limit_length()
 	var rate: float = acceleration if grounded else 10.0
 	velocity.x = move_toward(velocity.x, direction.x * speed, rate * delta)
 	velocity.z = move_toward(velocity.z, direction.z * speed, rate * delta)
+	if visual != null and direction.length_squared() > 0.001:
+		var target_yaw := atan2(-direction.x, -direction.z)
+		visual.rotation.y += wrapf(target_yaw - visual.rotation.y, -PI, PI) * minf(1.0, 14.0 * delta)
 	if buffer_left > 0.0 and coyote_left > 0.0:
 		velocity.y = jump_speed
 		buffer_left = 0.0
@@ -173,6 +182,8 @@ const world = new Octree();
 world.fromGraphNode(level); // static collision meshes only; rebuild after they change
 const body = new Capsule(new THREE.Vector3(0, 0.35, 0), new THREE.Vector3(0, 1.45, 0), 0.35);
 const velocity = new THREE.Vector3();
+const stepDelta = new THREE.Vector3();
+const pushVec = new THREE.Vector3();
 let grounded = false, coyoteLeft = 0, bufferLeft = 0;
 
 // wish: yaw-only direction, length at most 1. jumpPressed: a press edge since the last step.
@@ -182,22 +193,29 @@ function step(dt: number, wish: THREE.Vector3, jumpPressed: boolean): void {
   const rate = (grounded ? 28 : 10) * dt;
   velocity.x += THREE.MathUtils.clamp(wish.x * 5 - velocity.x, -rate, rate);
   velocity.z += THREE.MathUtils.clamp(wish.z * 5 - velocity.z, -rate, rate);
-  if (bufferLeft > 0 && coyoteLeft > 0) { velocity.y = 7; bufferLeft = coyoteLeft = 0; }
-  else velocity.y = grounded ? -2 : velocity.y - 20 * dt; // -2 keeps floor contact
-  body.translate(velocity.clone().multiplyScalar(dt));
-  const hit = world.capsuleIntersect(body);
-  grounded = hit !== false && hit.normal.y > 0.7; // floor, not wall or ceiling
-  if (hit) {
-    if (!grounded) velocity.addScaledVector(hit.normal, -hit.normal.dot(velocity));
-    body.translate(hit.normal.multiplyScalar(hit.depth));
+  if (bufferLeft > 0 && coyoteLeft > 0) { velocity.y = 7; grounded = false; bufferLeft = coyoteLeft = 0; }
+  else if (!grounded) velocity.y = Math.max(velocity.y - 20 * dt, -35);
+  else velocity.y = -0.5; // gentle floor probe without sliding down walkable slopes
+  body.translate(stepDelta.copy(velocity).multiplyScalar(dt));
+  grounded = false;
+  for (let i = 0; i < 3; i++) {
+    const hit = world.capsuleIntersect(body);
+    if (!hit) break;
+    body.translate(pushVec.copy(hit.normal).multiplyScalar(hit.depth));
+    if (hit.normal.y > 0.7) {
+      grounded = true;
+      if (velocity.y < 0) velocity.y = 0;
+    } else {
+      velocity.addScaledVector(hit.normal, -hit.normal.dot(velocity));
+    }
   }
 }
 ```
 
-- Build `wish` from the camera's yaw only: `new THREE.Vector3(x, 0, -y).applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw)`, then cap its length at 1.
-- One push per step: a fast body needs substeps, or it tunnels through thin walls.
-- First person: `PointerLockControls` from `three/addons/controls/PointerLockControls.js` owns the look and needs a click to lock; put the camera at `body.end`. Third person: cast a `THREE.Raycaster` from the head to the wanted camera position against the level and stop the camera short of the first hit.
-- Moving platforms and dynamic props are outside this Octree; use a physics backend when the game needs them.
+- Reuse module-level `stepDelta` / `pushVec` scratch vectors instead of allocating `new THREE.Vector3()` per frame, and iterate `capsuleIntersect` up to 3 times so touching a wall while standing on a floor still resolves both normals and keeps `grounded = true`.
+- Rotate visual 3D characters using shortest-angle wrap (`let diff = Math.atan2(wish.x, wish.z) - mesh.rotation.y; diff = Math.atan2(Math.sin(diff), Math.cos(diff)); mesh.rotation.y += diff * Math.min(1, 14 * dt)`), and place a `GridHelper`/patterned ground plus a dark circular blob shadow (`y = groundY + 0.02`) beneath the player so jumps and depth read clearly.
+- Pair `PointerLockControls` mouse look with `ArrowLeft` / `ArrowRight` keyboard yaw (`yaw += (Number(left) - Number(right)) * 2.2 * dt`) so laptop trackpads and automated `pixo game playtest` scripts can turn the camera without pointer lock.
+- Third person: cast a `THREE.Raycaster` from the head pivot to the desired boom position against static level meshes and pull the camera forward of the closest hit.
 
 ## Camera collision or lock-on, when requested
 

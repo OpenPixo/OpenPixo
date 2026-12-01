@@ -17,7 +17,7 @@ Sort the game's rewards into three tiers and give each tier a fixed budget of cu
 | Medium | Heart, key, power-up | Above, plus a burst of a few particles and the counter pop | 300–600 ms |
 | Big | Level-up, chest, boss reward, new ability | Brief slow-down or hit-stop, a flash, a sound sting, a panel or name | 0.8–2 s, then control returns |
 
-You decide the tiers, timings and cue choices. Ask first if a change affects what a reward gives, adds magnet or auto-collect behaviour the plan did not have, or adds a reward screen that pauses play.
+You decide the tiers, timings and cue choices. Ask first with `<question-form>` if a change affects what a reward gives, adds magnet or auto-collect behaviour the plan did not have, or adds a reward screen that pauses play.
 
 ## Readable at a glance
 
@@ -34,7 +34,7 @@ You decide the tiers, timings and cue choices. Ask first if a change affects wha
 Fire the feedback from the event that grants the reward (pickup consumed, level reached), after the gameplay value is applied. Visual pieces live on presentation children or pooled effects, per the parent skill.
 
 - **Godot 4:** on the pickup's `body_entered`, apply the value, disable its collision with `set_deferred`, then tween a pooled sprite from `get_global_transform_with_canvas().origin` to the HUD counter's screen position in the UI `CanvasLayer`; on finish, emit the counter's pop. Rising pitch with `AudioStreamPlayer.pitch_scale = pow(2.0, streak / 12.0)`. Particles with a one-shot `GPUParticles2D` or `CPUParticles2D` (`one_shot = true`, `emitting = true`).
-- **Phaser 3:** in the overlap callback, apply the value and `disableBody(true, true)`; convert the item's world position to screen with `(x - cam.worldView.x) * cam.zoom` (and the same for y), spawn a pooled image in the HUD scene and tween it to the counter; `onComplete` pops the counter. Rising pitch with `this.sound.play('coin', { detune: streak * 100 })`. Particles with `this.add.particles(x, y, key, { emitting: false })` and `emitter.explode(8)`.
+- **Phaser 3:** create one reusable `this.pickupEmitter = this.add.particles(0, 0, key, { emitting: false })` once in `create()` (never inside the overlap callback!). On overlap, apply the value and `disableBody(true, true)`, call `this.pickupEmitter.explode(8, x, y)`, convert world coordinates to HUD screen coordinates with `cam.x + (x - cam.worldView.x) * cam.zoom` and `cam.y + (y - cam.worldView.y) * cam.zoom`, tween a pooled HUD icon to the counter, and play rising pitch with `this.sound.play('coin', { detune: Math.min(streak, 12) * 100 })`.
 - **Unity 6:** on trigger, apply the value, disable the collider, convert with `Camera.WorldToScreenPoint` into the HUD canvas and tween a pooled UI image; `AudioSource.pitch = Mathf.Pow(2f, streak / 12f)`. A `ParticleSystem.Emit(count)` on a pooled system for bursts. Hit-stop for big rewards through the project's single time owner (see the parent skill).
 
 ## Verify in a playtest

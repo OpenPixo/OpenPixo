@@ -1,4 +1,5 @@
 {
+  "$schema": "urn:openpixo:plugin:v1",
   "specVersion": "1.0.0",
   "name": "openpixo/playtest-bug-triage",
   "version": "0.1.0",
@@ -30,6 +31,7 @@
     "godot",
     "unity",
     "phaser",
+    "threejs",
     "testing"
   ],
   "compat": {

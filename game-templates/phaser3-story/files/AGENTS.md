@@ -11,7 +11,9 @@ art; change code only for what the story needs. README.md has the full format.
 - Cast: `story/characters.json` (`name` per language, `color`).
 - Art and sound, by name, no code change: `assets/backgrounds/<name>.png`,
   `assets/characters/<id>_<expression>.png` (or `<id>.png`), `assets/music/<name>.ogg`,
-  `assets/sfx/<name>.ogg`. Until a file exists the game draws a placeholder.
+  `assets/sfx/<name>.ogg`. Moving `.pxmo` portraits (`pixo motion install --slug <id>`)
+  in `public/assets/characters/<id>.pxmo` animate automatically (`calm|smile|happy|angry|sad|surprised|shy`).
+  Until a file exists the game draws a placeholder.
 - Menu and button text: `src/strings.ts`. Game name and storage key: `src/config.ts`.
 - Text speeds: `src/tuning.json` (OpenPixo's Tune tab edits it). Colours and fonts: `src/ui.ts`.
 - Story engine (pure, shared with the check): `src/story/parser.ts`, `runner.ts`, `check.ts`.

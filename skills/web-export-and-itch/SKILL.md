@@ -20,6 +20,9 @@ pixo:
     - threejs
     - web-generic
   category: game-development
+  example_prompt: Package our Phaser game with relative asset URLs into a clean itch.io HTML5 ZIP with index.html at the archive root.
+  example_prompt_i18n:
+    zh-CN: 将 Phaser 游戏使用相对资源路径构建，并打包为根目录含 index.html 的 itch.io HTML5 ZIP。
 ---
 
 # Web export and itch.io packaging
@@ -71,17 +74,19 @@ New-Item -ItemType Directory -Force -Path .\build\web | Out-Null
 Keep all generated side files together. Renaming only HTML, WASM or PCK files can break loader references.
 Inspect the actual `pixo game verify` build command and output: detection may choose another preset or a debug export.
 
+- **Non-resource files & CJK fonts in Godot Web exports:**
+  - If the project uses Pixo Motion `.pxmo` characters, include `include_filter="*.pxmo"` on the Web preset in `export_presets.cfg`. On `godot4-story`, keep `addons/story_files` enabled so `.story` and `.pxmo` files enter the `.pck`.
+  - Browser WASM builds have **no access to OS system CJK fonts**: bundle a `.ttf`/`.otf` CJK font inside the project (`ui/theme.tres`) so Chinese/Japanese text never renders as tofu boxes (`□□□`).
+  - Prefer single-threaded Web export (`variant/thread_support=false` in Godot 4.3 `export_presets.cfg`) unless the host explicitly configures Cross-Origin Isolation (`COOP`/`COEP`) headers.
 - Start music through an explicit player gesture and the current audio owner; test a fresh browser session.
-- Do not free a scene-owned music player while expecting it to continue; persistent music needs persistent ownership.
-- Use the game's `user://` storage adapter and test embedded-browser persistence and failure feedback.
-- On blur, pause and resume, clear stale held input so movement does not stick.
-- Verify current limitations and options in the installed version's [Godot Web export docs](https://docs.godotengine.org/en/4.3/tutorials/export/exporting_for_web.html).
+- Use the game's `user://` storage adapter (IndexedDB in browser) and clear held inputs on blur/pause.
+- Verify current options in [Godot 4.3 Web export docs](https://docs.godotengine.org/en/4.3/tutorials/export/exporting_for_web.html).
 
-## Phaser 3 with Vite
+## Phaser 3, Three.js and Vite
 
-Read the existing Vite config and build script.
-`base: './'` in Vite config or the existing `vite build --base ./` makes bundled references portable.
-Keep bundler-imported asset URLs as returned; public files omit `public/` in their served URL.
+Read the existing Vite config and build script. Always keep `--configLoader native` on Vite commands (`npx vite build --configLoader native --base=./`) so Windows sandboxes never fail with esbuild parent-directory traversal (`Cannot read directory "../../../../../.."`). Write any custom Vite config as `vite.config.mjs`.
+For a single self-contained offline HTML file instead of a multi-file ZIP, run `pixo game export --out releases/game.html --json`.
+Keep bundler-imported asset URLs as returned; files under `public/` omit `public/` in their served URL (`assets/...`, never leading `/assets/...` on subpath hosts like itch.io—including `GLTFLoader.load('assets/hero.glb')` in Three.js!).
 
 ```ts
 // preload(), for public/assets/coin.png:

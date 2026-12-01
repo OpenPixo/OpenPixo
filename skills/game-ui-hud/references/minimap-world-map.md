@@ -17,7 +17,7 @@ Part of the game-ui-hud skill; read its SKILL.md first. The game's style referen
 | Fog of war? | Only if exploring is part of the game. Otherwise show the whole level |
 | What goes on it? | Player, current objective, exits or doors, and at most two or three more icon types |
 
-You decide size, placement, scale and icon set. Ask first when the map adds a rule (fog that hides enemies, map pickups, fast travel) or the plan has no map and the level design would have to change for it.
+You decide size, placement, scale and icon set. Ask first with `<question-form>` when the map adds a rule (fog that hides enemies, map pickups, fast travel) or the plan has no map and the level design would have to change for it.
 
 ## Readable at a glance
 
@@ -48,20 +48,22 @@ Draw the map from level data (tile layers, collision shapes, room bounds), never
 - **Godot 4:** for a tile game, build a small `Image` once from the `TileMapLayer` (one pixel per cell: floor, wall), wrap it in an `ImageTexture` and show it in a `TextureRect` inside the HUD `CanvasLayer`. Icons are child `Control`s placed from world positions by `(world - origin) / cell_size * map_scale`. A `SubViewport` with a second `Camera2D` and a cull mask that renders only a map layer is the alternative when the map must show moving shapes.
 - **Phaser 3:** a second camera with `setZoom`, `setBounds` and `ignore()` for decoration layers is the simplest live minimap; give the minimap camera a viewport rect in the corner. For a drawn map, render the walkable grid once to a `RenderTexture` and place icon images over it in the HUD scene.
 - **Unity 6:** a second orthographic camera rendering only a Minimap layer into a `RenderTexture` shown by a `RawImage`. Put simple icon sprites on that layer above each tracked object so the world art stays off the map.
-- **Web and Three.js:** draw a grid or room list to a small `<canvas>` in the HUD layer once, then redraw only icons each frame. For 3D, project positions onto the ground plane (x, z) and ignore height unless floors matter.
+- **Web and Three.js:** bake the walkable grid or room silhouettes once to a small offscreen `<canvas>` and composite it plus live player/objective markers into the in-canvas 2D HUD layer each frame (never appending separate DOM overlays). For 3D, project `(x, z)` onto the map rect and ignore `y` unless multi-floor height matters.
 
 Clamp objectives to the border: take the vector from the player to the target in map space; if it falls outside the map rect, scale it to the rect edge and rotate an arrow to its angle.
 
 ## Verify in a playtest
 
-After the parent's `pixo game verify` step, capture the map in three places: at spawn, far from spawn and with the objective off map. On web:
+After the parent's `pixo game verify` step, capture the map in three places: at spawn, after travelling, and further out with an objective clamped to the border. On web:
 
 ```json
 [
   {"wait": 500},
   {"capture": "spawn"},
-  {"key": "ArrowRight", "press": true, "holdMs": 3000},
-  {"capture": "travelled"}
+  {"key": "ArrowRight", "press": true, "holdMs": 2000},
+  {"capture": "travelled"},
+  {"key": "ArrowRight", "press": true, "holdMs": 2500},
+  {"capture": "off-map"}
 ]
 ```
 

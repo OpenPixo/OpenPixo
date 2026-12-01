@@ -2,8 +2,9 @@
 name: mobile-export
 en_name: Mobile game export
 zh_name: 移动端游戏导出
-description: "Prepare an existing Godot or Unity game, or a Phaser game using Capacitor, for Android or iOS, including touch, safe areas, lifecycle and device checks. Not app-store publication or an instruction to add every mobile platform."
-zh_description: "为既有 Godot 或 Unity 游戏，或使用 Capacitor 的 Phaser 游戏准备 Android 或 iOS 构建，处理触控、安全区域、生命周期与真机验证；不默认包含商店发布，也不要求加入所有移动平台。"
+description: "Prepare an existing Godot, Unity, Phaser or Three.js game for Android or iOS, including multitouch controls, safe areas, lifecycle and device checks. Not app-store publication or an instruction to add every mobile platform."
+en_description: "Prepare an existing Godot, Unity, Phaser or Three.js game for Android or iOS, including multitouch controls, safe areas, lifecycle and device checks. Not app-store publication or an instruction to add every mobile platform."
+zh_description: "为既有 Godot、Unity、Phaser 或 Three.js 游戏准备 Android 或 iOS 构建，处理多点触控、安全区域、生命周期与真机验证；不默认包含商店发布，也不要求加入所有移动平台。"
 triggers:
   - Godot Android export
   - Godot iOS export
@@ -22,7 +23,12 @@ pixo:
     - godot
     - unity
     - phaser
+    - threejs
+    - web-generic
   category: game-development
+  example_prompt: Add responsive in-canvas multitouch thumbstick and jump/attack buttons with safe-area insets for mobile play.
+  example_prompt_i18n:
+    zh-CN: 为移动端添加画布内多点触控虚拟摇杆与跳跃攻击按键，并适配屏幕安全区域。
 ---
 
 # Mobile game export
@@ -55,11 +61,11 @@ Preserve package or bundle ID, versioning, permissions and signing identity. Kee
 
 ## Godot Android example: 4.3 CLI
 
-Use the configured executable and real preset name. With an existing preset named `Android`:
+Read the configured Godot executable from `pixo game status --json` (`detectedTools`), ensure `include_filter="*.pxmo"` is set when Pixo Motion characters are used and a CJK `.ttf` is bundled in `ui/theme.tres`, then export with an existing `Android` preset:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path 'build/mobile' | Out-Null
-godot --headless --path . --export-debug "Android" "build/mobile/game-debug.apk"
+& "<configured-godot-editor>" --headless --path . --export-debug "Android" "build/mobile/game-debug.apk"
 ```
 
 Matching export templates and configured SDK paths must already be available. For release, use `--export-release` only after the existing preset's signing settings and package format match the requested extension.
@@ -109,7 +115,7 @@ adb logcat -s Unity
 - For release, set `buildAppBundle = true` with the existing keystore, and raise `PlayerSettings.Android.bundleVersionCode`. Unity does not keep keystore passwords in the project, so a batch build must supply them from the machine's secret store. Never commit them.
 - iOS builds with `BuildTarget.iOS` and writes an Xcode project; `locationPathName` is a folder. Follow the Mac handoff below for team and signing.
 - Mobile defaults to 30 FPS unless `Application.targetFrameRate` is set. Decide this on purpose and measure the thermal cost.
-- Lifecycle: save and clear held input on `OnApplicationPause(true)`. `OnApplicationQuit` does not fire when the OS kills the process.
+- Lifecycle & Android `StreamingAssets`: save and clear held input on `OnApplicationPause(true)` (`OnApplicationQuit` does not fire when the OS kills the app). On Android, `Application.streamingAssetsPath` sits inside a compressed APK JAR—load binary/character files there via `UnityWebRequest.Get(...)` rather than `System.IO.File.ReadAllBytes`.
 
 ## Windows → Mac iOS handoff
 
@@ -149,15 +155,26 @@ On the Mac, the analogous installed commands are `pnpm exec cap sync ios` and `p
 | Canvas safe area | Convert display or CSS insets through Phaser Scale Manager | Drawing and hit targets agree after orientation changes and resizing |
 | Native lifecycle | Existing owners of saves, pause and audio plus installed platform callbacks | Backgrounding, locking, interruptions and resume preserve progress and clear input |
 
-Draw new touch controls inside the game canvas: a web game is the whole window, with no HTML around it. Only when the project already has a DOM overlay, enable `viewport-fit=cover` in the page viewport and confirm the WebView exposes safe-area values:
+Draw new touch controls **inside the game canvas** (`>= 44 pt` hit targets, plus an always-visible top-right Pause icon since phones have no `Escape` key), tracking each finger by `pointer.id` (`input.addPointer(2)` in Phaser) so releasing Jump never cancels the left-hand thumbstick:
 
-```css
-.game-controls {
-  padding-top: max(12px, env(safe-area-inset-top, 0px));
-  padding-right: max(12px, env(safe-area-inset-right, 0px));
-  padding-bottom: max(12px, env(safe-area-inset-bottom, 0px));
-  padding-left: max(12px, env(safe-area-inset-left, 0px));
-}
+```ts
+// Phaser 3 multitouch thumbstick + action button (call this.input.addPointer(2) in create()):
+let stickId: number | null = null, stickOrigin = { x: 150, y: 570 }, moveVec = { x: 0, y: 0 }, jumpHeld = false;
+scene.input.on('pointerdown', (p: Phaser.Input.Pointer) => {
+  if (p.x < 640 && stickId === null) { stickId = p.id; stickOrigin = { x: p.x, y: p.y }; }
+  else if (Phaser.Math.Distance.Between(p.x, p.y, 1130, 580) <= 56) jumpHeld = true;
+});
+scene.input.on('pointermove', (p: Phaser.Input.Pointer) => {
+  if (p.id !== stickId) return;
+  const dx = p.x - stickOrigin.x, dy = p.y - stickOrigin.y, len = Math.hypot(dx, dy);
+  const clamped = len > 60 ? 60 / len : 1;
+  moveVec = { x: (dx * clamped) / 60, y: (dy * clamped) / 60 };
+});
+const release = (p: Phaser.Input.Pointer) => {
+  if (p.id === stickId) { stickId = null; moveVec = { x: 0, y: 0 }; } else jumpHeld = false;
+};
+scene.input.on('pointerup', release);
+scene.input.on('pointerupoutside', release);
 ```
 
 CSS on a wrapper does not relocate controls drawn inside a canvas. Recheck notches, browser bars, touch targets and the intended OS Back action. [Godot 4.3 DisplayServer](https://docs.godotengine.org/en/4.3/classes/class_displayserver.html) is the API reference; verify behavior on the actual mobile target.

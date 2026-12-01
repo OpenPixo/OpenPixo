@@ -3,7 +3,7 @@ name: playtest-bug-triage
 en_name: Playtest bug triage
 zh_name: 试玩问题定位与修复
 description: Reproduce and fix a specific Godot 4, Unity 6 or browser-game (Phaser 3, Three.js, canvas) playtest defect using logs, state and input replay; not for feature design or general performance tuning.
-en_description: Triage a specific game defect, reproduce its inputs and state, and verify a focused fix; not a general feature or performance workflow.
+en_description: Reproduce and fix a specific Godot 4, Unity 6 or browser-game (Phaser 3, Three.js, canvas) playtest defect using logs, state and input replay; not for feature design or general performance tuning.
 zh_description: 利用日志、状态与输入回放定位并修复 Godot 4、Unity 6 或网页游戏（Phaser 3、Three.js、canvas）的具体试玩缺陷；不用于功能设计或一般性能调优。
 triggers:
   - playtest bug
@@ -21,6 +21,9 @@ pixo:
     - threejs
     - web-generic
   category: game-development
+  example_prompt: Reproduce why jumping after restarting fires twice, fix the scene listener leak, and verify with a scripted playtest.
+  example_prompt_i18n:
+    zh-CN: 复现重开后按跳跃触发两次的问题，修复场景事件监听泄漏，并用脚本化试玩验证。
 ---
 
 # Playtest bug triage
@@ -32,11 +35,10 @@ If reproduction remains uncertain, report attempts and add bounded diagnostics i
 
 ## Quick path
 
-1. Preserve the report's logs, screenshots and starting save; note expected and actual behavior and reproduction rate.
-2. Match engine, build, level, seed, input device, viewport and save state. Use a disposable save copy for destructive cases.
-3. Run the failing sequence before editing. For supported browser games, use a preset or the script path below.
-4. Isolate one boundary involving state, resources or lifecycle and patch its owner; add a focused regression check when the existing harness can expose it.
-5. Repeat the exact failure, a normal path and the nearest boundary; inspect `pixo game verify --steps check,build,run --screenshot --json`.
+1. Read the reported symptom, logs, screenshots and relevant source files first. When the root cause is clear in code, patch it directly without wasting a browser launch to re-screenshot an already-known bug; run a pre-fix `playtest` only when runtime logs or state traces are needed to pinpoint the cause.
+2. Isolate one boundary involving state, physics, coordinates or lifecycle and patch its owner cleanly.
+3. Run `pixo game verify --steps check,build,run --screenshot --json` (or `--steps check` on Godot/Unity).
+4. Replay the exact input sequence and nearby boundary via `pixo game playtest --script - --duration 5 --json` on stdin (avoid leaving temporary `repro.json` files in the repo!), and inspect `playtest.overview.path` with `pixo look`.
 
 Commands assume `PIXO_PROJECT_ID`; otherwise add `--project <id>`.
 Keep credentials and personal data out of copied diagnostics.
@@ -61,14 +63,13 @@ A still image establishes visible state, not the cause. A passed build does not 
 pixo game playtest --list-presets --json
 pixo game playtest --preset runJump --json
 pixo game playtest --preset monkey --seed 42 --json
-pixo game playtest --script repro.json --duration 3 --json
+pixo game playtest --script - --duration 4 --json
 ```
 
-- Choose by bindings: `runJump` uses ArrowRight and Space, `wasd` uses WASD; grid and drag presets assume particular screen locations.
-- `--seed` applies only to `random` or `monkey`, in 0..4294967295. It reproduces the input sequence, not the game's RNG or world.
-- `--script` and `--preset` are alternatives. Scripts are JSON arrays; waits and gesture durations are milliseconds, CLI `--duration` is seconds (0.1..30).
-- Mouse points are capture-viewport CSS coordinates (1280 × 720), not world or canvas coordinates; map the actual game's scaled canvas before choosing points.
-- Browser input capture needs the host. Godot supports observation and capture, not scripted input; use `pixo game playtest --preset observe --json` or interactive reproduction there.
+- **Start past the Title screen:** if the game boots into a `Title` menu, put `{"wait": 400}, {"key": "Enter", "press": true}, {"wait": 400}` at the start of the stdin `--script -` JSON so gameplay inputs actually reach the `Game` scene!
+- Choose presets by bindings: `runJump` uses `ArrowRight` and `Space`, `wasd` uses `WASD`. `--seed` applies only to `random` or `monkey` (`0..4294967295`).
+- Mouse coordinates are in the `1280 × 720` capture viewport: for a `Phaser.Scale.FIT` game of logical size `(gw, gh)`, compute `scale = Math.min(1280 / gw, 720 / gh)` and map logical `(lx, ly)` to `[Math.round((1280 - gw * scale) / 2 + lx * scale), Math.round((720 - gh * scale) / 2 + ly * scale)]`.
+- On Godot 4, `pixo game playtest --duration 8 --json` runs `--write-movie` without host key injection: drive automated repro steps inside `if OS.has_feature("movie"):`, then inspect `playtest.overview.path` with `pixo look`.
 
 Example `repro.json` for hover, hold, release and drag; replace points to match the defect:
 

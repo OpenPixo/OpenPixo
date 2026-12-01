@@ -3,6 +3,7 @@ name: godot-gdscript
 en_name: Godot 4 GDScript craft
 zh_name: Godot 4 GDScript 开发规范
 description: "Write or fix Godot 4 GDScript, scenes, input, resources, animation or saves, using version-correct APIs and OpenPixo verification. Not engine installation or an automatic architecture rewrite."
+en_description: "Write or fix Godot 4 GDScript, scenes, input, resources, animation or saves, using version-correct APIs and OpenPixo verification. Not engine installation or an automatic architecture rewrite."
 zh_description: "使用版本匹配的 API 编写或修复 Godot 4 GDScript、场景、输入、资源、动画与存档，并用 OpenPixo 验证；不用于引擎安装，也不自动重写架构。"
 triggers:
   - godot
@@ -20,8 +21,6 @@ pixo:
   engines:
     - godot
   category: game-development
-  design_system:
-    requires: false
   example_prompt: Add a dash ability to the player with a cooldown, wired to an input action that also works on a gamepad.
   example_prompt_i18n:
     zh-CN: 给玩家加一个带冷却的冲刺技能，绑定到同时支持手柄的输入动作上。
@@ -69,7 +68,9 @@ Commands inherit `PIXO_PROJECT_ID`; otherwise add `--project <id>`. In a host th
 - `queue_free()` schedules deletion safely; reserve immediate `free()` for contexts where no active callback needs the object.
 - Follow the project's pause owner. A menu that handles Resume needs `Node.PROCESS_MODE_ALWAYS` or the appropriate existing processing policy.
 - The editor owns generated `.godot/` content. Prefer editor-aware moves and renames; preserve tracked `.import` and version-specific UID companions and update affected `res://` references. Invented `uid://` values break resource identity.
-- Handwritten Godot 4 scenes and resources use `format=3` and string resource IDs such as `ExtResource("1")`. Small code-built trees can be clearer than a large manual scene rewrite.
+- Handwritten Godot 4 scenes and resources use `format=3` and string resource IDs (`ExtResource("1")`), never invented `uid://` hashes. Keep handwritten `.tscn` and `.tres` files minimal (`<= 30` lines) and construct complex UI layouts, tile setups, `SpriteFrames` or `Polygon2D` rigs in GDScript `_ready()` so a typo never corrupts scene loading.
+- Inside physics signal callbacks (`body_entered`, `area_entered`), never toggle `monitoring`, `disabled` or `add_child` directly while physics is flushing queries: use `set_deferred("monitoring", false)` or `call_deferred(...)`.
+- OpenPixo's Godot starters (`godot4-2d`, `godot4-3d`) predefine `ui_accept`, `ui_cancel`, `move_up`, `move_down`, `move_left`, `move_right`, and `pause` in `project.godot`. Add any new action (`jump`, `attack`, `dash`) to `project.godot` `[input]` (and `Settings.REBINDABLE` + `i18n/strings.csv` if rebindable) before calling `Input.is_action_*`.
 
 ## Movement: velocity versus displacement
 
@@ -109,9 +110,9 @@ Use explicit types at interfaces and where inference is ambiguous; retain readab
 
 ## Saves under user://
 
-Use the existing save and schema owner. `res://` is not a writable runtime save location in exports. Settings can use `ConfigFile`; preserve other sections and check load and save errors.
+On OpenPixo's Godot starters, use the `SaveGame` autoload (`autoload/save_game.gd`, `user://save.json`): add persistent nodes to `add_to_group("saved")`, implement `func save_state() -> void: SaveGame.data["player"] = ...`, and call `SaveGame.save()`. `res://` is read-only in exported builds; settings belong in `Settings` (`user://settings.cfg`).
 
-A focused defensive JSON loader; adapt the path and schema to the game:
+When building a custom JSON loader, validate every field defensively and write atomically via `.tmp`:
 
 ```gdscript
 func load_game() -> Dictionary:
@@ -126,36 +127,33 @@ func load_game() -> Dictionary:
 	return {}
 ```
 
-When writing, check `FileAccess.open` for null and report `FileAccess.get_open_error()`. Use a version field, defaults, deliberate migration and recovery; a malformed save is not permission to overwrite progress. JSON numbers may require validated integer conversion, and Vector2 and other engine values need explicit component encoding. See [FileAccess 4.3](https://docs.godotengine.org/en/4.3/classes/class_fileaccess.html).
+## Animation, recipes and movie-mode playtest
 
-## Packed animation and optional generated assets
+- Prefer `pixo asset export-spritesheet <frames...> --out art/sprites/fox.png --format godot --fps 10 --json` (add `--no-loop` for one-shot attacks/deaths) to produce an atlas PNG and ready-to-use `SpriteFrames` `.tres`.
+- When generating art via `pixo recipe run <id>`, follow the project's Art Card budget and pass the style anchor (`ref_image=<anchor>` or `--image <anchor>`) before adopting candidates and re-running `pixo game verify --steps check --json` so Godot imports the new files.
+- Because `pixo game playtest --duration 8 --json` runs Godot's `--write-movie` recorder without host keyboard injection, drive automated gameplay checks from a movie-only hook and inspect `playtest.overview.path` with `pixo look`:
 
-- `pixo asset pack <frames...> --format godot-tres --json` produces an atlas PNG and SpriteFrames TRES with looping `default` at 5 FPS, preserving input frame order. Read actual paths from the report and keep the pair together.
-- Assign the resource to `AnimatedSprite2D.sprite_frames`, then `sprite.play(&"default")`. Name and retime animations explicitly when needed; one-shots need looping disabled for `animation_finished`.
-- Pack one animation's ordered frames per resource, or build named animations with `SpriteFrames.add_animation` and `add_frame`. Verify frame counts before splitting rows.
-- When new generated art is requested: `pixo recipe list --surface image --json`, `pixo recipe show <id> --json`, then `pixo recipe run <id> --input key=value --wait --json` using its actual inputs. Candidates are staged.
-- Inspect candidate art and checks before `pixo recipe adopt <runId> --candidate <candidateId> --json`. Use adopted paths, then run the verify check to import newly added assets.
+```gdscript
+# Inside game/game.gd _ready() or a movie-only autoload:
+if OS.has_feature("movie"):
+	# Bypass title screen or simulate Input.action_press(&"move_right") over a short sequence
+	Input.action_press(&"move_right")
+```
 
 ## Pixel art display and readable text
 
-For pixel art, keep the window large and let Godot scale the world, so UI text stays sharp. In `project.godot`:
+Keep `window/size/viewport_width=1280` and `viewport_height=720` with `window/stretch/mode="canvas_items"` in `project.godot` so the starter's `TitleScreen`, `SettingsMenu`, `PauseMenu`, and CJK fonts render sharply at full resolution. Never shrink `viewport_width` to `480x270` on the starter! Instead, zoom the 2D gameplay world with `Camera2D`:
 
-```ini
-[display]
-window/size/viewport_width=480       ; the pixel resolution from Game setup: how much world fits on screen
-window/size/viewport_height=270
-window/stretch/mode="canvas_items"    ; not "viewport", which renders text at 480x270 and blows it up
-window/stretch/scale_mode="integer"   ; Godot 4.2+
-[rendering]
-textures/canvas_textures/default_texture_filter=0   ; Nearest
-2d/snap/snap_2d_transforms_to_pixel=true
+```gdscript
+# On the gameplay root Node2D and Camera2D:
+texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+$Camera2D.zoom = Vector2(3, 3) # 426x240 pixel world inside a crisp 1280x720 window
 ```
 
-The Godot starters lay out their title, settings and pause screens at 1280x720; a smaller viewport size changes their layout and font scale, so recheck them. Put HUD and menus in a `CanvasLayer` of Control nodes. If text looks jagged, set that layer's `texture_filter` to Linear. As the player sees it in a 1280x720 window, text is at least 16 px tall (18 px for Chinese, Japanese and Korean); check a screenshot.
+Put HUD and menus in a `CanvasLayer` of Control nodes (`texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR`) at 1x scale, with body text `>= 18px` (`>= 20px` for CJK).
 
 ## Done when
 
-- [ ] Relevant parsing, resource loading and changed gameplay behavior pass; new actions have the requested devices' bindings.
-- [ ] Signals connect once, tracked paths resolve, and saves and settings preserve existing data.
-- [ ] Inspected any returned screenshot and logs; report interactive checks separately from capture. Use the installed version's docs for APIs beyond these 4.3 examples.
-- [ ] For configured exports, run `pixo game verify --steps check,build,run --screenshot --json` to check the broader path. Missing presets or tools are skipped or failed capabilities, not passes.
+- [ ] `pixo game verify --steps check --json` passes with zero GDScript/resource parse warnings, and every `Input.is_action_*` key exists in `project.godot`.
+- [ ] Signals connect once, physics callbacks use `set_deferred`/`call_deferred`, and saves use `SaveGame` / `user://`.
+- [ ] `pixo game playtest --duration 8 --json` runs cleanly and `playtest.overview.path` is verified via `pixo look`.

@@ -9,8 +9,8 @@
   "description_i18n": { "en": "Localize Godot and Phaser UI with string tables, runtime language switching, CJK fonts and layout checks.", "zh-CN": "通过字符串表、运行时语言切换、中文字体与布局检查，为 Godot 和 Phaser 游戏界面加入本地化。" },
   "license": "Apache-2.0",
   "author": { "name": "OpenPixo" },
-  "engines": ["godot", "unity", "phaser"],
-  "tags": ["skill", "first-party", "openpixo", "game-development", "godot", "unity", "phaser", "localization"],
+  "engines": ["godot", "unity", "phaser", "threejs", "web-generic"],
+  "tags": ["skill", "first-party", "openpixo", "game-development", "godot", "unity", "phaser", "threejs", "localization"],
   "compat": { "agentSkills": [{ "path": "./SKILL.md" }] },
   "pixo": { "kind": "skill", "mode": "utility", "category": "game-development" },
   "examples": [

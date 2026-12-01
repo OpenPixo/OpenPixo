@@ -3,6 +3,7 @@ name: game-art-set
 en_name: Matching game art set
 zh_name: 风格统一的游戏美术
 description: Generate new sprites, animation frames, props, icons, tiles, backgrounds or 3D-model concept images that match the game's style reference, with one style sheet and a fixed prompt template per asset family. Use when a stage needs new art; not for key images or planning's style samples (game-key-image), processing existing files or fixing pixel grids.
+en_description: Generate new sprites, animation frames, props, icons, tiles, backgrounds or 3D-model concept images that match the game's style reference, with one style sheet and a fixed prompt template per asset family. Use when a stage needs new art; not for key images or planning's style samples (game-key-image), processing existing files or fixing pixel grids.
 zh_description: 按游戏的风格参考图生成新的角色、动画帧、道具、图标、瓦片、背景或 3D 模型概念图：一份风格说明，每类素材一个固定的提示词模板。适用于某个阶段需要新美术时；不用于效果图和规划时的画风样图（game-key-image）、处理已有文件或修像素网格。
 triggers:
   - game art
@@ -19,8 +20,6 @@ license: Apache-2.0
 pixo:
   mode: utility
   category: game-assets
-  design_system:
-    requires: false
   example_prompt: Make the stage 2 art from the style reference — the slime enemy with idle and hop frames, coin, key and heart pickups, and a grass tile — list it with the credits first, then generate and wire it in.
   example_prompt_i18n:
     zh-CN: 按风格参考图做第 2 阶段的美术——史莱姆敌人（待机和跳动帧）、金币、钥匙和爱心拾取物、一块草地瓦片——先列出清单和积分，再生成并接进游戏。
@@ -81,40 +80,38 @@ Fill `<…>`, keep the rest as written. `<style line>` and `<avoid>` come from t
 
 | Family | Prompt | Usual flags |
 | --- | --- | --- |
-| Character design | `<subject>, <features>. Single character, full body, centered, <view>, facing right, idle pose. <style line> Plain flat background, no ground, no shadow, no text. Avoid: <avoid>` | `--image <anchor> --transparent --size <sheet size>` |
+| Character design | `<subject>, <features>. Single character, full body, centered, <view>, facing right, idle pose. Use Image 1 ONLY for rendering style, lighting and outline weight; do not include scenery or characters from Image 1. <style line> Plain flat background, no ground, no shadow, no text. Avoid: <avoid>` | `--image <anchor> --transparent --size <sheet size>` |
 | Character state | `The same character as image 2, <state>: frame 1 <pose>, frame 2 <pose>, … Same proportions, colours and outline in every frame. <style line>` | `--sheet 3x2 --frames --image <anchor> --image <design> --transparent --size <sheet size>` |
-| Small set (pickups, icons, small props) | `<what the set is>: <piece 1 + features>, <piece 2 + features>, … Each one whole, centered, <view>, bold readable silhouette. <style line> No text.` | `--sheet <grid> --names <a,b,…> --image <anchor> --transparent --size <piece size>` |
-| Single prop | `<subject>, <features>. Single object, whole object visible, centered, <view>. <style line> Plain flat background, no shadow, no text.` | `--image <anchor> --transparent` |
-| Tile / texture | `<surface>, <features>. Seamless tileable texture, top-down, flat even lighting, no perspective, no objects cut off at the edges. <style line>` | `--size <tile size>`, then `pixo asset seamless-check` |
-| Background layer | `<place>, <features>. <far / middle> layer only, wide view, no characters, nothing in the foreground. <style line>` | `--background scene`; nearer layers `--transparent` |
-| 3D concept | `<subject>, <features>. Front view, A-pose with arms 40 degrees from the body, legs slightly apart, whole body visible, plain light-grey background, even lighting, no shadow. <style line>` | Then `--surface model3d --image <concept>`; try `openpixo-model3d-draft` before a higher quality |
+| Small set (pickups, icons, small props) | `<what the set is>: <piece 1 + features>, <piece 2 + features>, … Each one whole, centered, <view>, bold readable silhouette. Use Image 1 ONLY for rendering style. <style line> No text.` | `--sheet <grid> --names <a,b,…> --image <anchor> --transparent --size <piece size>` |
+| Single prop | `<subject>, <features>. Single object, whole object visible, centered, <view>. Use Image 1 ONLY for rendering style. <style line> Plain flat background, no shadow, no text.` | `--image <anchor> --transparent` |
+| Tile / texture | `<surface>, <features>. Seamless tileable texture, top-down, flat even lighting, no perspective, no objects cut off at the edges. Use Image 1 ONLY for rendering style. <style line>` | `--image <anchor> --size <tile size>`, then `pixo asset seamless-check` |
+| Background layer | `<place>, <features>. <far / middle> layer only, wide view, no characters, nothing in the foreground. <style line>` | `--image <anchor> --background scene`; nearer layers `--transparent` |
+| 3D concept | `<subject>, <features>. Front view, A-pose with arms 40 degrees from the body, legs slightly apart, whole body visible, plain light-grey background, even lighting, no shadow. <style line>` | `--image <anchor>`, then `--surface model3d --model openpixo-model3d --image <concept>` (`openpixo-model3d-draft` only if user asks for a fast draft) |
 
-A new variant of an approved asset passes that asset as image 2 and describes only the change ("the same slime, but blue and twice as wide").
+Keep on-screen proportions coherent across families: typically `player ≈ 1.5× tile`, `common enemy ≈ 0.75–1.0× tile`, `boss ≈ 2.2–3.0× tile`, `pickup ≈ 0.45× tile`. A new variant of an approved asset passes that asset as image 2 and describes only the change ("the same slime, but blue and twice as wide").
 
-## Generating
+## Generating, Workshop packs, and character tools
 
-Commands inherit `PIXO_PROJECT_ID`; otherwise add `--project <id>`. Paths are project-relative.
+Commands inherit `PIXO_PROJECT_ID`; otherwise add `--project <id>`. Before spending credits on generic tiles, icons or VFX, check installed **Workshop packs** (`assets/packs/<pack>/PACK.md`), or search free/owned packs with `pixo store list --kind asset-pack --json` and `pixo store install <name> --json`. Also check **Animated Characters** (`pixo character sample|mine --json`) and **Pixo Motion** (`pixo motion list --json`) when rigged characters or talking portraits fit the stage.
 
 ```text
-pixo media image-models --json
-pixo media generate --surface image --model <id> --prompt-file art/prompts/slime.txt --image concept/style-2.png --transparent --size 96x96 --output assets/enemies/slime.png --json
+pixo media generate --surface image --model <id-from-system-prompt-Models> --prompt-file art/prompts/slime.txt --image concept/style-2.png --transparent --size 96x96 --output public/assets/enemies/slime.png --json
 ```
 
-- Use the image model the user selected (`image-models`) and always pass the anchor with `--image`. Once the game has a style reference, a request with no `--image` is refused unless it says `--no-reference`; use that only for art meant to look different. On the art budget the host sends a request with `--image` to `openpixo-image-edit`, which takes up to 4 references (the anchor plus 3 approved images), whichever hosted model you named. If the model takes no `--image`, say consistency will be weaker, keep the style line and the design's description word for word, and review harder.
-- Put each prompt in `art/prompts/<id>.txt`, so a retry or a later variant starts from the exact text.
-- Until the user sets the look, the host adds the project's installed style to image requests; never pass `--style none` to get around it. Once the game has a style reference the host adds nothing, so the style line carries the look: do not pass `--style` unless the user asks for that style's look.
-- A slow model returns a `taskId` after about 25 s: wait with `pixo media wait <taskId> --since <nextSince>` instead of generating the same image again.
-- Once a family's first image passed review, keep up to 2 image jobs in flight: start the next `media generate` while one is pending, then `media wait` on each. Never more than 2 on Codex. After `CODEX_IMAGE_RATE_LIMITED` or any rate-limit error, finish what is running and go one at a time.
+- Pick `--model` from the system prompt's `### Models` list (or `pixo media capabilities --surface image --json`) and **always pass `--image <anchor>`** once the project has a style reference (or `--no-reference` only when deliberately creating an unreferenced asset). If a tool call returns `STYLE_REFERENCE_CHOICE_REQUIRED`, add `--image <anchor>` (or `--no-reference`) and dispatch once more.
+- Put each prompt in `art/prompts/<id>.txt`, so a retry or variant starts from the exact text.
+- Once the game has a style reference, the style line + `--image` carry the look: omit `--style` unless the user asks for one.
+- A slow model returns a `taskId` after ~25 s: wait with `pixo media wait <taskId> --since <nextSince>`. Keep at most 2 image jobs in flight after a family's first image passes review.
 
 ## Recipes and character cards
 
-Some families have a recipe that already handles seams or layers: `tileset-seamless`, `parallax-layers`, `character-turnaround`, `model-from-image`, `pbr-texture`, `skybox`. Read `pixo recipe show <id> --json` for its inputs, then `pixo recipe run <id> --input <name>=<value> --wait --json`. Pass the style line word for word as the recipe's `style` input (`--input "style=<style line>"`) and put the features in the subject input. Left empty, `style` takes the game's look from Game setup, which is vaguer than the style line; never pass a look the game does not have. A recipe only stages candidates: review them below, then `pixo recipe adopt <runId> --candidate <id>`. Without a reference-image input a recipe cannot see the anchor, so compare harder.
-
-Once a character is approved, save it as a card so later turns describe it the same way: `pixo character create <slug> --name "<name>" --description "<features>" --reference <approved image>`.
+- **Environment & 3D recipes:** `tileset-seamless`, `parallax-layers`, `ui-nine-slice`, `vfx-sequence`, `character-turnaround`, `model-from-image`, `pbr-texture`, `skybox`. Read `pixo recipe show <id> --json` first, pass `"style=<style line>"` (and `ref_image=<anchor>` where supported), inspect staged candidates with `pixo look`, then `pixo recipe adopt <runId> --candidate <id> --json`.
+- **Two-step animated sprite recipes:** save an approved character design first with `pixo character create <slug> --name "<name>" --description "<features>" --reference <approved-design.png>`, then run `sprite-walk-8dir`, `sprite-idle-8dir`, `sprite-attack-8dir`, `sprite-cast-8dir`, `sprite-hit-8dir`, `sprite-death-8dir` (top-down/iso) or `sprite-walk-side`, `sprite-idle-side`, `sprite-jump-side`, `sprite-attack-side` (side-view).
+- **Neural cutout (`act-cutout`, 1 credit):** when an approved sprite or prop has intricate hair, smoke or semi-transparent edges that `--transparent` chroma keying clips, run `pixo recipe run act-cutout --input image=<path> --wait --json` and adopt the clean cutout.
 
 ## Review every result
 
-Open the image when you can see images. Otherwise judge from the reply's facts below and ask the user to look at the first image of each family.
+Inspect every generated sheet or candidate with `pixo look <path> --question "Does this match the style anchor's outline/lighting, is the whole subject centered without cropped edges, and is alpha clean with no background halo or text?"`:
 
 - [ ] Next to the anchor and the other approved images, it looks like the same game: light direction, outline, texture and detail level.
 - [ ] The whole subject is visible and centred in the sheet's view; no piece is marked `touchesEdge` or `empty` in `file.pieces`.

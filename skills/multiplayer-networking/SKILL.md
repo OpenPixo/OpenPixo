@@ -3,6 +3,7 @@ name: multiplayer-networking
 en_name: Multiplayer networking
 zh_name: 多人联机网络
 description: "Add online features (leaderboards, saves, async battles, racing ghosts) to a web game with pixo online, live rooms with pixo rooms, or implement and debug networking authority, transport, replicated actions and two-peer tests in Godot, Unity or web games, including Steam lobby integration. Not a general chat or socket service or mandatory netcode migration."
+en_description: "Add online features (leaderboards, saves, async battles, racing ghosts) to a web game with pixo online, live rooms with pixo rooms, or implement and debug networking authority, transport, replicated actions and two-peer tests in Godot, Unity or web games, including Steam lobby integration. Not a general chat or socket service or mandatory netcode migration."
 zh_description: "用 pixo online 为网页游戏加入在线功能（排行榜、存档、异步对战、赛车幽灵），用 pixo rooms 加入在线房间，或在 Godot、Unity、Web 游戏中实现和调试联机权威、传输、动作同步与双端测试，包括 Steam 大厅集成；不用于通用聊天或套接字服务，也不强制迁移网络架构。"
 triggers:
   - multiplayer networking
@@ -39,6 +40,9 @@ pixo:
     - threejs
     - web-generic
   category: game-development
+  example_prompt: Add an online top-10 leaderboard and personal rank to our Phaser game with pixo online, seeded with 20 test scores.
+  example_prompt_i18n:
+    zh-CN: 用 pixo online 为 Phaser 游戏加入前 10 名在线排行榜与个人排名，并灌入 20 条测试分数。
 ---
 
 # Multiplayer networking
@@ -56,16 +60,27 @@ Two OpenPixo tools cover web games (Phaser, Three.js, other Vite or static build
 
 Choose online features unless players truly must play together live. A game can use both.
 
+## Focused design jobs
+
+When implementing one of these web patterns, read its companion file first:
+
+| Job | Read |
+| --- | --- |
+| Online leaderboards, personal rank, cloud saves, offline fallback | [references/online-leaderboard-and-saves.md](references/online-leaderboard-and-saves.md) |
+| Async PvP auto-battles, matchmaking, Elo ratings and defender replays | [references/online-async-battle.md](references/online-async-battle.md) |
+| Racing lap recording, delta compression and ghost playback | [references/online-racing-ghosts.md](references/online-racing-ghosts.md) |
+| Host-authoritative live multiplayer rooms and in-canvas lobby in Phaser/Three.js | [references/rooms-phaser-example.md](references/rooms-phaser-example.md) |
+
 ## Online features
 
 `pixo online` gives every published web game its own small backend. Players are anonymous: the SDK registers each one on first use with a generated name such as `Brave Fox 42` / `勇敢的狐狸 42` and keeps a token in the game's `localStorage`. **Never ask players for a name, an email or a password, and add no free-text chat.** Scores come from the player's own browser and can be faked: ghosts make fakes visible, and ratings only change through matches the server handed out. Fine for fun, not for prizes. Online features are included in the creator's subscription with monthly caps; they are never charged per use. **Godot, Unity, Unreal and native builds are not covered.**
 
 1. `pixo online add --json` puts the SDK in the game, normally at `src/openpixo-online.ts`, and prints where. Import from that file and do not edit it: an edited copy stops getting updates.
-2. Write the feature with the API below. Read [async battles](references/online-async-battle.md) or [racing ghosts](references/online-racing-ghosts.md) first when the game needs one; a leaderboard or save needs only the API.
-3. Save one real entry by playing, then `pixo online seed --json` adds 20 fake players shaped like it. `--collection <name>` and `--from <json file>` seed a collection the game has not written yet; `--players <n>` changes the count.
-4. `pixo online test --json` prints the running game's URL wired to the local test backend (and to the local rooms relay when the game has rooms). Open it and play. An agent's token may not start project commands from the daemon: if the game is not running, start its dev server yourself and run `pixo online test --url <its local URL> --json`. A second browser, or a private window, is a second player.
+2. Write the feature with the API below (reading the matching companion file above). Always wrap `online.*` calls in `try/catch` for `OnlineError`: during ordinary `pixo game verify` and `pixo game playtest`, `code === 'emulator-missing'` is thrown, and the game must keep running offline using `localStorage`!
+3. Seed fake test entries with `pixo online seed --collection <name> --key <key> --from <json-file-or--> --players 20 --json` (or save one real entry first and run `pixo online seed --json`).
+4. Start the Vite dev server (`pnpm dev`), then run `pixo online test --url <its local URL> --json` to get the local emulator URL (agent tokens always pass `--url`). A second browser or private window acts as a second player.
 5. `pixo online data --collection <name> --json` lists what the game saved; `pixo online reset --json` clears the local test data.
-6. Run `pixo game verify --steps build --json`.
+6. Run `pixo game verify --steps check,build,run --screenshot --json`.
 7. When the creator asks to put it online, run `pixo publish` (see the `publish-game` skill). The same code then uses the hosted backend, chosen automatically.
 
 The local test backend is free, needs no account, only works on this computer and keeps the same per-game limits as the hosted one.
@@ -95,7 +110,7 @@ await online.forgetMe();                                        // this player a
 - `put` replaces that player's `data` and `score` under `collection` and `key`. For a best-score board, `get` your own entry first and `put` only when the new score is better.
 - `top` and `rank` take `key`, `by` (`'score'` or `'rating'`), `order` (`'desc'` by default; `'asc'` for lap times) and, for `top`, `limit` (10 by default, at most 100). Entries without a score are left out.
 - `rating` starts at 1000 and changes only through `recordMatch` (Elo, K 32). `pick` hands out another player's entry near the caller's own rating (or `by: 'score'`), preferring players it has not handed out recently. `recordMatch` takes that match within 30 minutes, once, and needs the caller's own entry in the same collection and key.
-- `send` puts a message of at most 2 KB in another player's inbox; each inbox keeps its newest 50.
+- `send` puts a message of at most 2 KB in another player's inbox; each inbox keeps its newest 50 (`{ id, from, fromName, fromNameZh, data, createdAt }`).
 - Offer a "Delete my online data" button that calls `forgetMe()`.
 
 Limits per game: 64 KB per document, 20 collections, 50 keys per player per collection, 100 results per query, 60 requests a minute per player. Collection and key names are 1 to 40 of `a-z`, `0-9`, `_` and `-`. **Do not poll.** Read when a screen opens, cache the result, and write when something changes.
@@ -160,7 +175,7 @@ Every refusal throws a `RoomError` with a `code` and a `message` written for pla
 
 ### Game loop: host-authoritative
 
-Only the host simulates. Everyone, including the host, sends input through `sendToHost`; the host's own input arrives as an ordinary `message`, so there is one code path. The host checks each input, runs the game, and sends state 10 to 30 times a second with `send`. Other players draw the latest state. Read [the worked Phaser example](references/rooms-phaser-example.md) before writing this; the same shape applies to Three.js.
+Only the host simulates. Everyone, including the host, sends input through `sendToHost`; the host's own input arrives as an ordinary `message`, so there is one code path. The host checks each input, runs the game, and sends state 10 to 20 times a second with `send` (staying safely below the 40 messages/sec per-player cap). Other players interpolate and draw the latest state. Read [the worked Phaser example](references/rooms-phaser-example.md) before writing this; the same shape applies to Three.js.
 
 ### Two-window evidence
 
@@ -170,7 +185,7 @@ Only the host simulates. Everyone, including the host, sends input through `send
 | Each window's input moves its own player | The host's result is visible in both windows |
 | Non-host leaves | The host sees `playerLeft` and the player's sprite goes |
 | Host leaves | The other window returns to the menu with the `closed` message, or a new host takes over if the room uses `hostMigration` |
-| A wrong code and a ninth player | The `RoomError` message is shown and the game keeps running |
+| A wrong code and a twenty-first player | The `RoomError` message is shown and the game keeps running |
 
 Local success shows the game logic works. It does not show the hosted rooms work, so report what you tested and say so if the game has not been tried on its public link with a second device.
 

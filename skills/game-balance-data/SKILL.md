@@ -3,6 +3,7 @@ name: game-balance-data
 en_name: Game balance data and simulation
 zh_name: 游戏平衡数据与模拟
 description: "Tune game stats, economy and progression curves, or compare seeded combat and economy simulations. Add a pipeline for CSV, JSON or spreadsheets when needed. Not business financial modeling or a mandatory data-system rewrite."
+en_description: "Tune game stats, economy and progression curves, or compare seeded combat and economy simulations. Add a pipeline for CSV, JSON or spreadsheets when needed. Not business financial modeling or a mandatory data-system rewrite."
 zh_description: "调节游戏属性、经济与成长曲线，或编写带固定种子的战斗或经济模拟；按需增加表格、CSV、JSON 数据管线，不用于商业财务建模，也不强制重写数据系统。"
 triggers:
   - game balance data
@@ -17,6 +18,9 @@ license: Apache-2.0
 pixo:
   mode: utility
   category: game-development
+  example_prompt: Tune enemy HP, weapon damage, XP curve, and upgrade costs so the first 5 minutes feel rewarding and balanced.
+  example_prompt_i18n:
+    zh-CN: 调节敌人血量、武器伤害、经验曲线与升级价格，让前 5 分钟的战斗节奏既爽快又平衡。
 ---
 
 # Game balance data and simulation
@@ -60,43 +64,34 @@ Compare each owned value with its stated target first: a design range, a cap or 
 
 Report each finding with the values, the formula and a scenario that shows it. Propose the smallest owned change, then rerun the same scenario and seeds after it.
 
-## Data pipeline, when required
+## Starting genre balance anchors
 
-Keep one authoring source and one generated game snapshot. Example CSV:
+When building a new game without authored numbers yet, start from proven playable anchors and wire key knobs into `src/tuning.json` (`src/tuning.ts` on web) or `@export` fields (Godot) so the user can fine-tune them in OpenPixo's **Tune** tab with zero tokens:
 
-```csv
-id,damage,cooldown_seconds,price
-starter_sword,10,0.4,100
-heavy_sword,24,0.9,250
-```
+| Metric | Healthy starting target | Why |
+| --- | --- | --- |
+| Fodder enemy TTK | `0.8–1.5 s` (`2–3` starter hits) | Snappy feedback; avoids spongy trash mobs |
+| Elite / bruiser TTK | `4–7 s` (`6–10` hits) |Forces dodging at least one telegraphed attack |
+| Boss TTK | `35–60 s` across `2–3` phases | Long enough to learn patterns without exhaustion |
+| Player survivability | Survives `4–6` common hits + `0.6–1.0 s` i-frames | Prevents unfair instant overlap deaths |
+| First upgrade / level-up | Within `25–40 s` of active play | Hooks the player in the opening minute |
+| Upgrade cost / XP curve | `Math.round(base * Math.pow(1.22, level))` | Steady progression without exponential walls |
+| Perceptible upgrade gain | `+20%–35%` per pick (never `+2%` micro-buffs) | Every choice noticeably changes play |
+| Wave / stage pacing | Sawtooth: ramp 3 waves → brief breather/reward → boss | Constant linear escalation causes fatigue |
 
-- Preserve stable string IDs (`001` stays a string), explicit units, types, defaults and foreign-key relationships. Blank and zero are different inputs.
-- Use a real CSV parser for quoted commas and newlines, BOM and CRLF. Define policies for locale, decimal notation and exporting spreadsheet formula values.
-- Reject duplicate IDs, unknown references, nonfinite numbers, invalid enum values or probabilities and nonpositive cooldowns, with diagnostics that identify the row and column.
-- Define integer currency, rounding and stable row order. Validate all rows before replacing generated output; include a schema version and source digest when the pipeline needs provenance.
-- Reuse or create converter and simulator scripts owned by the project. Use its normal runner. Their filenames and commands must be discovered or implemented, not presented as built-in OpenPixo commands.
-- Raw CSV or JSON in Godot must enter the export or become Resources. Unity data generation uses its existing editor pipeline. Web data follows the build's actual asset base path.
-- With no Unity pipeline yet, a `ScriptedImporter` for a project-owned extension (say `weapons.stats`) can parse the source and add a ScriptableObject in `OnImportAsset`. It reimports on every edit, and `ctx.LogImportError` reports the bad row. A menu command writing `.asset` files also works; call `EditorUtility.SetDirty` and `AssetDatabase.SaveAssets`, or nothing reaches disk.
-- Parse numbers with `CultureInfo.InvariantCulture`. On a machine whose locale writes `0,4`, plain `float.Parse` misreads or rejects `0.4`.
-- A ScriptableObject edited in Play Mode stays changed on disk in the Editor. A player build reverts to what was saved, so tune in Edit Mode or log the values.
-- A source-tuning edit to generated output will be lost on conversion; update its authoring source instead.
-
-## Curve and timing anchors
+## Curve and timing formulas
 
 | Question | Starting calculation | Check before trusting it |
 | --- | --- | --- |
-| Linear stat | `base + step * level` | Check whether levels start at zero or one, and where values are capped |
-| Exponential cost or HP | `base * growth ** level` | End-range magnitude, rounding plateaus and overflow |
-| Diminishing return | `cap * value / (value + halfPoint)` | Positive halfPoint and marginal gain |
-| Authored progression | Table knots plus chosen interpolation | Repeated knots, discontinuities and extrapolation |
-| Stationary damage | `hits = ceil(HP / damage)` | Armor, misses, invulnerability and discrete thresholds |
-| Time to defeat | `windup + (hits - 1) * cooldown` for a first hit after windup | Projectile travel, startup delay, death resolution and action scheduling |
+| Linear stat | `base + step * level` | Whether levels start at 0 or 1, and stat caps |
+| Exponential cost or HP | `base * growth ** level` | End-range magnitude and integer rounding plateaus |
+| Diminishing return (armor/CDR) | `cap * value / (value + halfPoint)` | Positive `halfPoint`; net incoming damage never hits 0 |
+| Discrete hits to kill | `hits = Math.ceil(HP / Math.max(1, damage - armor))` | `HP / DPS` hides discrete hit thresholds |
+| Time to defeat | `windup + (hits - 1) * cooldown` | Startup delay, projectile travel and i-frames |
 
-Plot the entire intended range. A smooth damage curve can still create abrupt hits-to-kill changes. Track currency sources, sinks, caps and loss conditions separately so “more income” does not conceal a broken purchase rule.
+## Seeded comparisons & data tables
 
-## Seeded comparisons
-
-Reuse the game's pure rules and RNG where possible. If a prototype lacks an RNG, this bounded 32-bit generator is reproducible for toy simulations, not secure randomness or a guarantee of statistical quality:
+Keep pure combat/economy formulas in plain TS/GDScript/C# functions so a 100-seed script (`seededRandom`) can verify win rates, upgrade timing (`p50`) and non-unkillable bounds in `< 1 s`:
 
 ```ts
 function seededRandom(seed: number): () => number {
@@ -108,14 +103,8 @@ function seededRandom(seed: number): () => number {
 }
 ```
 
-- In Unity, seed an owned `System.Random` or a nonzero `Unity.Mathematics.Random`, not global `UnityEngine.Random`, which anything can advance. Keep rules in plain C# classes so an EditMode test can run thousands of trials without a scene.
-- Record the versions of data and rules, seed set, strategy, units for ticks and time, and iteration limit. Validate finite inputs and bound each trial.
-- Test exact cases before large samples: probability zero or one, one-hit enemy, unaffordable upgrade, repeated identical seed and data.
-- Model novice, typical and optimized choices using actual purchase and action rules; an omniscient strategy alone cannot predict ordinary players.
-- Compare rates of reaching the target, failure and bankruptcy. Include resources remaining, p10, p50 and p90 timings, and traces from extreme seeds.
-- Record never-reached upgrades as censored outcomes. Label timing percentiles as conditional on successful runs when applicable; dropping failures biases results.
-- Change one variable or a bounded grid to attribute differences. Shared seeds improve comparison but do not prove real-player outcomes.
-- When rules consume different RNG branches, retain seed provenance but avoid assuming every corresponding random event remains paired.
+- When CSV/JSON tables are requested, keep one authoring source, preserve string IDs, parse floats with `CultureInfo.InvariantCulture` in Unity, and reject duplicate IDs or nonpositive cooldowns with row/column diagnostics.
+- Reuse the same seed set (`[0, 1, 42, 999]`) before and after tuning so random variance is never mistaken for balance improvement.
 
 ## Pitfalls: wrong → right
 

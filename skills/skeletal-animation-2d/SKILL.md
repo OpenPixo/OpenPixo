@@ -2,8 +2,9 @@
 name: skeletal-animation-2d
 en_name: 2D skeletal and cutout animation
 zh_name: 2D 骨骼与分件动画
-description: Prepare existing layered character art or integrate Spine, DragonBones, Godot 4 Skeleton2D or Unity 2D Animation rigs with preserved pivots and runtime metadata; not for frame animation or character generation.
-zh_description: 整理已有分层角色美术或接入 Spine、DragonBones、Godot 4 Skeleton2D 或 Unity 2D Animation 骨架，保留轴心与运行时元数据；不用于逐帧动画或角色生成。
+description: Prepare existing layered character art or integrate OpenPixo Animated Characters, Pixo Motion portraits, Spine, DragonBones, Godot 4 Skeleton2D or Unity 2D Animation rigs; not for frame-by-frame sprite sheets.
+en_description: Prepare existing layered character art or integrate OpenPixo Animated Characters, Pixo Motion portraits, Spine, DragonBones, Godot 4 Skeleton2D or Unity 2D Animation rigs; not for frame-by-frame sprite sheets.
+zh_description: 接入 OpenPixo 动态角色、Pixo Motion 动态立绘，或整理已有分层角色与 Spine、DragonBones、Godot 4 Skeleton2D、Unity 2D Animation 骨架；不用于逐帧精灵表。
 triggers:
   - 2D skeletal animation
   - cutout animation
@@ -22,23 +23,25 @@ pixo:
     - unity
     - phaser
   category: game-assets
+  example_prompt: Install the user's animated character into our Phaser game and trigger idle, walk and attack animations from player state.
+  example_prompt_i18n:
+    zh-CN: 将用户的动态角色安装进 Phaser 游戏，并根据玩家移动与攻击状态切换待机、行走与攻击动画。
 ---
 
 # 2D skeletal and cutout animation
 
-Prepare or integrate articulated characters from existing parts or rigs.
-Project conventions, installed versions, architecture, art style and explicit user choices take precedence.
-Use the relevant path below; an attachment or pivot fix does not require a new rig, manifest or complete animation set.
-Frame animation remains suitable for drawn turns or deformations the available parts cannot represent.
+Check OpenPixo's built-in character systems **before** building custom rigs:
+- **Full-body gameplay rigs — Animated Characters (`pixo character`):** inspect free/owned rigs with `pixo character sample --json` and `pixo character mine --json`, install into the game with `pixo character install <characterId> --json` (reads the returned `usage` snippet and writes the engine player), or queue an idea for the user's **动态角色** page with `pixo character suggest --name "..." --prompt "..." --json`. Never call `character make` or `character add` (user-only), and never edit the installed player files.
+- **Talking visual-novel / dialogue portraits — Pixo Motion (`pixo motion`):** list owned `.pxmo` characters with `pixo motion list --json`, install with `pixo motion install <characterId> --slug <id> --json` (7 moods: `calm`, `smile`, `happy`, `angry`, `sad`, `surprised`, `shy`, plus `talk(seconds)` and `lookAt(x, y)`), or suggest one with `pixo motion suggest`. Never call `motion portrait` or `motion order` (user-only).
+
+Use the external Spine, DragonBones, Godot `Skeleton2D` or Unity `2D Animation` paths below **only** when the project already supplies exported `.skel`/`.json`/`.psb` rig files or layered part PNGs. **Never hand-author raw `.tscn` `Polygon2D` bone-weight arrays or `.prefab` skinning matrices in text**—rigid `Node2D`/`Sprite2D` part hierarchies are safe in code, while mesh weights belong in an editor export.
 
 ## Quick path
 
-1. Inspect the actual source layers or export, engine version, rig editor, runtime and requested motion.
-2. Choose a proven compatible runtime before authoring or re-exporting; test its smallest existing sample.
-3. Fix the relevant pivots, hidden-joint coverage, rest pose or weights; test extreme bends before more clips.
-4. Export all required skeleton files and atlas pages with metadata intact, then integrate with existing gameplay ownership.
-5. Run `pixo game verify --steps check --json` for Godot, `--steps check,build` for Unity or `--steps build` for web; inspect logs.
-6. Inspect `pixo game playtest --preset observe --duration 10 --json` where supported, then test movement, attacks and restart interactively.
+1. Check `pixo character sample|mine --json` and `pixo motion list --json` first; otherwise inspect the project's existing Spine, DragonBones or `.psb` source files.
+2. Verify runtime compatibility before wiring clips; keep physics shapes on the unscaled root and rig visuals on a child node.
+3. Run `pixo game verify --steps check --json` (Godot), `--steps check,build` (Unity) or `--steps check,build,run --screenshot --json` (web).
+4. Run `pixo game playtest --duration 8 --json` where supported (using `if OS.has_feature("movie"):` in Godot to exercise clips) and inspect `playtest.overview.path` with `pixo look`.
 
 Commands assume `PIXO_PROJECT_ID`; otherwise add `--project <id>`.
 Godot capture observes only; browser automation does not imply native-runtime support; Unity has no capture, so test in the Editor or a player.
@@ -152,8 +155,6 @@ Unsubscribe owned events and dispose runtime objects on shutdown; multiple actor
 
 ## Done when
 
-- [ ] Requested joints and clips survive extreme poses, transitions, mirroring and target-scale inspection.
-- [ ] Foot contact, draw order, atlas pages and alpha look correct; actors and events remain independent.
-- [ ] Relevant editable sources, pivots, clip and event names, and export and runtime versions are handed off.
-- [ ] Check actions and restart in a `pixo game playtest --script <file> --json` that triggers them where supported (the Editor on Unity); report missing editors, licenses or runtimes, and identify untested export targets.
-- [ ] Inspect `pixo game verify --steps check --json` (Godot), `--steps check,build` (Unity) or `--steps build` (web).
+- [ ] Requested joints, moods or clips survive poses, transitions, mirroring and target-scale inspection via `pixo look`.
+- [ ] Foot contact, draw order, atlas pages and premultiplied alpha look clean; multiple actors maintain independent state.
+- [ ] `pixo game verify` and `pixo game playtest --duration 8 --json` pass cleanly (or Editor test steps are listed for Unity).

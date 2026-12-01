@@ -9,6 +9,7 @@ const ROOT := "res://story"
 const CHARACTERS := "res://story/characters.json"
 const BACKGROUNDS := "res://art/backgrounds"
 const PORTRAITS := "res://art/characters"
+const MOTION_PORTRAITS := "res://assets/characters"
 const MUSIC := "res://audio/music"
 const SOUNDS := "res://audio/sfx"
 const IMAGE_TYPES: PackedStringArray = ["png", "webp", "jpg"]
@@ -90,6 +91,15 @@ static func background_path(name: String) -> String:
 static func portrait_path(character: String, expression: String) -> String:
 	var exact := _first(PORTRAITS.path_join("%s_%s" % [character, expression]), IMAGE_TYPES) if expression else ""
 	return exact if exact else _first(PORTRAITS.path_join(character), IMAGE_TYPES)
+
+
+## A moving `.pxmo` character file installed by `pixo motion install`, or "" when absent.
+static func motion_path(character: String) -> String:
+	for folder in [MOTION_PORTRAITS, PORTRAITS]:
+		var candidate := "%s/%s.pxmo" % [folder, character]
+		if FileAccess.file_exists(candidate):
+			return candidate
+	return ""
 
 
 static func music_path(name: String) -> String:

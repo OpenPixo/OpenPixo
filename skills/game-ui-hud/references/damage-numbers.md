@@ -16,7 +16,7 @@ Part of the game-ui-hud skill; read its SKILL.md first. The game's style referen
 | Variants | Normal, critical, heal; add blocked or immune only if the game has them |
 | Merge rule | Hits on the same target within about 150 ms add into one number |
 
-You decide size, motion, merging and caps. Ask first if numbers would expose values the design hides, or a variant needs a rule the game does not have (crits, resistances).
+You decide size, motion, merging and caps. Ask first with `<question-form>` if numbers would expose values the design hides, or a variant needs a rule the game does not have (crits, resistances).
 
 ## Readable at a glance
 
@@ -37,7 +37,7 @@ Spawn numbers from the event where damage was accepted (after armour and immunit
 - **Godot 4:** a pooled `Label` (or `RichTextLabel` only if you need inline icons) with a `LabelSettings` holding font, outline size and outline colour. Place it in world space under a node that is not affected by the target's flip or scale, or in a `CanvasLayer` at `get_viewport().get_canvas_transform() * world_pos`. Tween `position:y`, `scale` and `modulate:a` in one parallel tween; return to the pool on finish.
 - **Phaser 3:** a pool from `this.add.group({ classType: Phaser.GameObjects.Text, maxSize: 40 })` or `BitmapText` for pixel fonts (crisper and cheaper). `group.get(x, y)`, set text and style, then one tween on `y`, `scale` and `alpha` whose `onComplete` calls `group.killAndHide(text)`. In world space so they move with the camera; set `depth` above enemies.
 - **Unity 6:** pooled `TextMeshPro` (world) objects from `ObjectPool<T>`; a material preset with outline. Animate in `Update` with gameplay time, or with the project's tween library.
-- **Web and Three.js:** pooled absolutely positioned elements in the HUD layer, positioned each frame from `vector.project(camera)`, animated with the Web Animations API (`el.animate(keyframes, { duration: 700, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' })`); hide when the projected `z` exceeds 1. For hundreds a second, draw them on a canvas or use instanced sprites instead.
+- **Web and Three.js:** keep a fixed-size array (`<= 30`) of active number structs `{ value, x, y, z, age, variant }` and draw them into the in-canvas 2D HUD layer (`ctx.strokeText` + `ctx.fillText` at projected screen coordinates from `vec.project(camera)`, skipping when `vec.z > 1`), never spawning DOM nodes per hit.
 
 ## Verify in a playtest
 

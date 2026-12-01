@@ -39,7 +39,8 @@ const result = checkStory({
   asset: (kind, name, expression) => {
     if (kind === 'portrait') {
       const folder = ASSET_FOLDERS.portrait;
-      const found = (expression && exists(folder, `${name}_${expression}`, IMAGE_TYPES)) || exists(folder, name, IMAGE_TYPES);
+      const hasMotion = existsSync(path.join(root, 'public', folder, `${name}.pxmo`)) || existsSync(path.join(root, folder, `${name}.pxmo`));
+      const found = hasMotion || (expression && exists(folder, `${name}_${expression}`, IMAGE_TYPES)) || exists(folder, name, IMAGE_TYPES);
       return { found, hint: `${folder}/${name}.png${expression ? ` or ${name}_${expression}.png` : ''}` };
     }
     const folder = ASSET_FOLDERS[kind];

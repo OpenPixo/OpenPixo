@@ -17,7 +17,7 @@ Part of the enemy-ai-state-machines skill; read its SKILL.md first, and `referen
 | Arena | Closed during the fight; the entrance locks when the intro starts and opens on defeat |
 | On death | Respawn at a checkpoint just outside the arena, with the intro shortened or skipped |
 
-You decide intro staging, timing, thresholds and transitions. Ask first before adding phases, attacks, arena hazards or changing boss health: those change the game the plan describes.
+You decide intro staging, timing, thresholds and transitions. Ask first with `<question-form>` before adding phases, attacks, arena hazards or changing boss health: those change the game the plan describes.
 
 ## The intro
 
@@ -45,7 +45,7 @@ Hit-stop and a longer reaction on the final blow, all boss hitboxes off at once,
 ## Build it
 
 - **Godot 4:** an intro state on the boss plus an arena node that owns the doors and the camera handoff; drive the camera with a `Tween` on a `Camera2D` (or switch to a boss `Camera2D` with `make_current()`). The name card is a `CanvasLayer` scene with an `AnimationPlayer`. Emit `phase_changed(phase)` from the boss's health handler; the arena and music listen.
-- **Phaser 3:** `this.cameras.main.pan(x, y, 500, 'Sine.easeInOut')` with input locked, then `startFollow(player)` again; the name card is a container in the HUD scene tweened in and out. Phases change in the boss's damage handler; cancel pending `delayedCall`s for the current attack.
+- **Phaser 3:** call `this.cameras.main.stopFollow()` first, then `this.cameras.main.pan(x, y, 500, 'Sine.easeInOut')` with input locked, and call `startFollow(player)` when control returns (`pan` is overridden immediately if `startFollow` stays active!). The name card is a container in the HUD scene tweened in and out. Phases change in the boss's damage handler; cancel pending `delayedCall`s for the current attack.
 - **Unity 6:** a Cinemachine camera with higher priority for the intro, or a Timeline for the staged part with a signal to return control; the boss raises a C# event on phase change. Turn the boss's hurtbox off during intro and transitions.
 
 Record "intro seen" with the checkpoint state so the shortened version plays after a death.

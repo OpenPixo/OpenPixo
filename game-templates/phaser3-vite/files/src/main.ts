@@ -2,29 +2,35 @@ import Phaser from 'phaser';
 import { tuning } from './tuning';
 
 class MainScene extends Phaser.Scene {
-  private player!: Phaser.GameObjects.Sprite;
+  private player!: Phaser.Physics.Arcade.Sprite;
   private cursors!: Phaser.Types.Input.Keyboard.CursorKeys;
+  private keys!: Record<'left' | 'right' | 'up' | 'down', Phaser.Input.Keyboard.Key>;
 
   create(): void {
-    const graphics = this.make.graphics({ x: 0, y: 0 });
-    graphics.fillStyle(0x6ee7b7).fillRoundedRect(0, 0, 32, 32, 6);
-    graphics.generateTexture('player', 32, 32);
-    graphics.destroy();
+    if (!this.textures.exists('player')) {
+      const graphics = this.make.graphics({ x: 0, y: 0 });
+      graphics.fillStyle(0x6ee7b7).fillRoundedRect(0, 0, 32, 32, 6);
+      graphics.generateTexture('player', 32, 32);
+      graphics.destroy();
+    }
     const { width, height } = this.scale;
-    this.player = this.add.sprite(width / 2, height / 2, 'player');
+    this.player = this.physics.add.sprite(width / 2, height / 2, 'player').setCollideWorldBounds(true);
     this.cursors = this.input.keyboard!.createCursorKeys();
-    this.add.text(24, 24, 'Move with the arrow keys', { fontSize: '20px', color: '#ffffff' });
+    this.keys = this.input.keyboard!.addKeys({ left: 'A', right: 'D', up: 'W', down: 'S' }) as typeof this.keys;
+    this.add.text(24, 24, 'Move with WASD or the arrow keys', {
+      fontSize: '20px',
+      color: '#ffffff',
+      stroke: '#0b1020',
+      strokeThickness: 4,
+    }).setResolution(2);
   }
 
-  update(_time: number, delta: number): void {
+  update(): void {
     const direction = new Phaser.Math.Vector2(
-      Number(this.cursors.right.isDown) - Number(this.cursors.left.isDown),
-      Number(this.cursors.down.isDown) - Number(this.cursors.up.isDown),
+      Number(this.cursors.right.isDown || this.keys.right.isDown) - Number(this.cursors.left.isDown || this.keys.left.isDown),
+      Number(this.cursors.down.isDown || this.keys.down.isDown) - Number(this.cursors.up.isDown || this.keys.up.isDown),
     ).normalize();
-    const distance = tuning.playerSpeed * Math.min(delta, 50) / 1000;
-    const { width, height } = this.scale;
-    this.player.x = Phaser.Math.Clamp(this.player.x + direction.x * distance, 16, width - 16);
-    this.player.y = Phaser.Math.Clamp(this.player.y + direction.y * distance, 16, height - 16);
+    this.player.setVelocity(direction.x * tuning.playerSpeed, direction.y * tuning.playerSpeed);
   }
 }
 
@@ -34,7 +40,9 @@ new Phaser.Game({
   // 1280x720 or more, scaled to the window, so art and text stay sharp at any size.
   width: 1280,
   height: 720,
+  roundPixels: true,
   backgroundColor: '#182230',
+  physics: { default: 'arcade', arcade: { gravity: { x: 0, y: 0 }, debug: false } },
   scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
   scene: MainScene,
 });

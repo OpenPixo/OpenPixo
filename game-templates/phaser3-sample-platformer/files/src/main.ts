@@ -2,8 +2,11 @@ import Phaser from 'phaser';
 import { words } from './text';
 import { tuning } from './tuning';
 
-const WIDTH = 800;
-const HEIGHT = 450;
+const WORLD_WIDTH = 800;
+const WORLD_HEIGHT = 450;
+const ZOOM = 1.6;
+const WIDTH = 1280;
+const HEIGHT = 720;
 const COIN_POSITIONS = [[112, 388], [224, 308], [416, 244], [608, 180]];
 const COINS = COIN_POSITIONS.slice(0, Math.max(0, Math.min(COIN_POSITIONS.length, Math.round(tuning.coinCount))));
 
@@ -12,6 +15,7 @@ class PlatformerScene extends Phaser.Scene {
   private cursors!: Phaser.Types.Input.Keyboard.CursorKeys;
   private keys!: Record<'left' | 'right' | 'jump' | 'restart' | 'enter', Phaser.Input.Keyboard.Key>;
   private scoreText!: Phaser.GameObjects.Text;
+  private uiLayer!: Phaser.GameObjects.Container;
   private score = 0;
   private won = false;
   private wonAt = 0;
@@ -28,19 +32,26 @@ class PlatformerScene extends Phaser.Scene {
   create(): void {
     // Scene restarts keep the scene instance, so reset the round's state here.
     this.physics.resume();
+    this.physics.world.setBounds(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
     this.score = 0;
     this.won = false;
-    this.add.image(0, 0, 'background').setOrigin(0).setScale(2);
+    for (const key of ['player', 'ground', 'coin', 'background']) {
+      this.textures.get(key).setFilter(Phaser.Textures.FilterMode.NEAREST);
+    }
+    const worldLayer = this.add.container(0, 0);
+    worldLayer.add(this.add.image(0, 0, 'background').setOrigin(0).setScale(2));
 
     // One ground strip and three steps. The tile image repeats at its native size.
     const platforms = this.physics.add.staticGroup();
-    for (const [x, y, width] of [[0, 418, WIDTH], [160, 338, 128], [352, 274, 128], [544, 210, 128]]) {
+    for (const [x, y, width] of [[0, 418, WORLD_WIDTH], [160, 338, 128], [352, 274, 128], [544, 210, 128]]) {
       const platform = this.add.tileSprite(x, y, width, 32, 'ground').setOrigin(0);
       platforms.add(platform);
+      worldLayer.add(platform);
     }
 
     this.player = this.physics.add.sprite(60, 380, 'player').setScale(1.5);
     this.player.setCollideWorldBounds(true).setSize(16, 26).setOffset(8, 6);
+    worldLayer.add(this.player);
     this.physics.add.collider(this.player, platforms);
     if (!this.anims.exists('idle')) {
       this.anims.create({ key: 'idle', frames: this.anims.generateFrameNumbers('player', { start: 0, end: 1 }), frameRate: 3, repeat: -1 });
@@ -50,12 +61,12 @@ class PlatformerScene extends Phaser.Scene {
 
     this.cursors = this.input.keyboard!.createCursorKeys();
     this.keys = this.input.keyboard!.addKeys({ left: 'A', right: 'D', jump: 'W', restart: 'R', enter: 'ENTER' }) as typeof this.keys;
-    this.scoreText = this.label(20, 18, '', { fontSize: '22px', color: '#172b45' });
-    this.updateScore();
-    this.label(20, 48, words.controls, { fontSize: '15px', color: '#172b45' });
 
     const coins = this.physics.add.staticGroup();
-    for (const [x, y] of COINS) coins.create(x, y, 'coin').setScale(1.5).refreshBody();
+    for (const [x, y] of COINS) {
+      const coin = coins.create(x, y, 'coin').setScale(1.5).refreshBody();
+      worldLayer.add(coin);
+    }
     this.physics.add.overlap(this.player, coins, (_player, coin) => {
       if (this.won) return;
       (coin as Phaser.Physics.Arcade.Sprite).destroy();
@@ -65,11 +76,23 @@ class PlatformerScene extends Phaser.Scene {
     });
 
     // The flag is intentionally simple geometry: try replacing it with your own art.
-    this.add.rectangle(644, 184, 4, 52, 0x172b45);
-    this.add.triangle(646, 158, 0, 0, 28, 10, 0, 20, 0xff785a).setOrigin(0);
+    worldLayer.add(this.add.rectangle(644, 184, 4, 52, 0x172b45));
+    worldLayer.add(this.add.triangle(646, 158, 0, 0, 28, 10, 0, 20, 0xff785a).setOrigin(0));
     const goal = this.add.zone(646, 184, 36, 52);
     this.physics.add.existing(goal, true);
+    worldLayer.add(goal);
     this.physics.add.overlap(this.player, goal, () => this.win());
+
+    // World camera zooms pixel art cleanly; UI camera stays at zoom 1 so text is sharp at 1280x720.
+    this.uiLayer = this.add.container(0, 0);
+    this.scoreText = this.label(24, 24, '', { fontSize: '26px', color: '#172b45' });
+    this.uiLayer.add(this.scoreText);
+    this.updateScore();
+    this.uiLayer.add(this.label(24, 62, words.controls, { fontSize: '18px', color: '#172b45' }));
+
+    this.cameras.main.setZoom(ZOOM).centerOn(WORLD_WIDTH / 2, WORLD_HEIGHT / 2).ignore(this.uiLayer);
+    const uiCam = this.cameras.add(0, 0, WIDTH, HEIGHT);
+    uiCam.ignore(worldLayer);
 
     this.input.on('pointerdown', () => {
       if (this.won && this.time.now - this.wonAt > 250) this.scene.restart();
@@ -118,10 +141,10 @@ class PlatformerScene extends Phaser.Scene {
     this.wonAt = this.time.now;
     this.player.setVelocity(0).play('idle');
     this.physics.pause();
-    this.add.rectangle(WIDTH / 2, HEIGHT / 2, 470, 150, 0x172b45, 0.94);
-    this.label(WIDTH / 2, HEIGHT / 2, words.won(this.score, COINS.length), {
-      fontSize: '23px', color: '#ffffff', align: 'center', lineSpacing: 10,
-    }).setOrigin(0.5);
+    this.uiLayer.add(this.add.rectangle(WIDTH / 2, HEIGHT / 2, 640, 200, 0x172b45, 0.94));
+    this.uiLayer.add(this.label(WIDTH / 2, HEIGHT / 2, words.won(this.score, COINS.length), {
+      fontSize: '28px', color: '#ffffff', align: 'center', lineSpacing: 12,
+    }).setOrigin(0.5));
   }
 }
 
@@ -132,7 +155,7 @@ new Phaser.Game({
   parent: 'game',
   width: WIDTH,
   height: HEIGHT,
-  pixelArt: true,
+  roundPixels: true,
   physics: { default: 'arcade', arcade: { gravity: { x: 0, y: tuning.gravity } } },
   scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
   scene: PlatformerScene,

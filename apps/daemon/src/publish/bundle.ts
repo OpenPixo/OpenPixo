@@ -10,7 +10,7 @@ import path from 'node:path';
  */
 export const PUBLISH_ALLOWED_EXTENSIONS = new Set(['html', 'js', 'mjs', 'css', 'json', 'map', 'wasm', 'png', 'jpg', 'jpeg', 'gif', 'webp',
   'svg', 'avif', 'ico', 'mp3', 'ogg', 'wav', 'm4a', 'opus', 'webm', 'mp4', 'ttf', 'otf', 'woff', 'woff2', 'txt', 'xml', 'csv', 'atlas', 'fnt',
-  'tmx', 'tsx', 'tmj', 'tsj', 'ldtk', 'bin', 'glb', 'gltf', 'ktx2', 'hdr']);
+  'tmx', 'tsx', 'tmj', 'tsj', 'ldtk', 'bin', 'glb', 'gltf', 'ktx2', 'hdr', 'pxmo']);
 export const PUBLISH_PRECHECK_CAPS = { totalBytes: 200 * 1024 * 1024, fileBytes: 50 * 1024 * 1024, files: 2000, pathLength: 512 };
 
 /** The game host answers these paths itself on every game's subdomain. */
@@ -103,6 +103,7 @@ async function walk(rootDir: string, staticRoot: boolean, refusals: Refusal[]): 
       if (entry.name.startsWith('.')) continue;
       const relative = directory ? `${directory}/${entry.name}` : entry.name;
       if (staticRoot && !directory && (entry.name === 'node_modules' || STATIC_ROOT_SKIPPED.test(entry.name))) continue;
+      if (!entry.isDirectory() && !entry.isSymbolicLink() && /^(README|PACK|LICENSE|NOTICE)\.md$/iu.test(entry.name)) continue;
       const absolute = path.join(rootDir, relative);
       if (entry.isSymbolicLink()) {
         const real = await realpath(absolute).catch(() => null);

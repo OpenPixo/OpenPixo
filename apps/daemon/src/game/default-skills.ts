@@ -5,6 +5,8 @@ export interface DefaultProjectSkillInput {
   catalog: readonly SkillInfo[];
   /** The project's engine. Absent or `unknown` means nothing can be ruled out yet. */
   engine?: string | null | undefined;
+  /** True while a new game's plan is still unapproved (read-only Plan mode): keeps only planning skills. */
+  planning?: boolean | undefined;
   /** Skills the user switched off in Settings. */
   disabledSkills?: readonly string[] | null | undefined;
   /** Skills this project already handles itself: added, switched off, or selected for the turn. */
@@ -16,6 +18,9 @@ export interface DefaultProjectSkillInput {
   cloud?: readonly SkillInfo[];
 }
 
+/** Built-in skills relevant during read-only new-game planning (gameplay + style samples). */
+export const PLANNING_DEFAULT_SKILL_IDS: ReadonlySet<string> = new Set(['game-key-image', 'game-design-doc']);
+
 /**
  * The skills a project's agent is told about without anyone enabling them.
  *
@@ -25,13 +30,14 @@ export interface DefaultProjectSkillInput {
  * engines (`pixo.engines`) is left out of a project on any other engine.
  */
 export function selectDefaultProjectSkills({
-  catalog, engine, disabledSkills, excludeIds = [], cloud = [],
+  catalog, engine, planning = false, disabledSkills, excludeIds = [], cloud = [],
 }: DefaultProjectSkillInput): SkillInfo[] {
   const off = new Set([...(disabledSkills ?? []), ...excludeIds]);
   const knownEngine = engine && engine !== 'unknown' ? engine : null;
   const local = catalog.filter((skill) => {
     if (skill.id.includes(':') || off.has(skill.id)) return false;
     if (skill.source !== 'user' && skill.mode !== 'utility') return false;
+    if (planning && skill.source !== 'user' && !PLANNING_DEFAULT_SKILL_IDS.has(skill.id)) return false;
     return skillFitsEngine(skill, knownEngine);
   });
   const localIds = new Set(catalog.map((skill) => skill.id));

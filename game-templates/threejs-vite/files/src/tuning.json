@@ -1,0 +1,12 @@
+{
+  "rotationSpeed": {
+    "value": 0.6,
+    "min": 0,
+    "max": 4,
+    "step": 0.1,
+    "label": "Spin speed",
+    "group": "Cube",
+    "label_i18n": { "zh-CN": "旋转速度" },
+    "group_i18n": { "zh-CN": "方块" }
+  }
+}

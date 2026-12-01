@@ -135,6 +135,9 @@ export function registerStoreRoutes(app: Express, ctx: RegisterStoreRoutesDeps):
       const found = storeEntries(db).find(({ entry }) => entry.name.toLowerCase() === body.name!.trim().toLowerCase());
       if (!found) return sendApiError(res, 404, 'NOT_FOUND', 'Store item not found');
       const { entry, marketplace } = found;
+      if (isAgentToken(req) && !body.projectId) {
+        return sendApiError(res, 403, 'FORBIDDEN', 'Agent store installs require a projectId');
+      }
       if (body.projectId) {
         if (!getProject(db, body.projectId)) return sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'project not found');
         if (!await ctx.authorizeProjectRequest(req, res, body.projectId, { mode: 'write', capability: 'writeFiles' })) return;

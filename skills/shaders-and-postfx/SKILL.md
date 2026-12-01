@@ -3,6 +3,7 @@ name: shaders-and-postfx
 en_name: Game shaders and post-processing
 zh_name: 游戏着色器与后处理
 description: Integrate and profile shader effects in an existing Godot 4, Unity 6, Phaser 3 or Three.js game while preserving its renderer and art style; not for standalone graphics demos.
+en_description: Integrate and profile shader effects in an existing Godot 4, Unity 6, Phaser 3 or Three.js game while preserving its renderer and art style; not for standalone graphics demos.
 zh_description: 在已有 Godot 4、Unity 6、Phaser 3 或 Three.js 游戏中接入并测量着色器效果，保留既定渲染器与画风；不用于独立图形演示。
 triggers:
   - game shader
@@ -24,6 +25,9 @@ pixo:
     - phaser
     - threejs
   category: game-development
+  example_prompt: Add a per-sprite white hit-flash shader and subtle world-camera bloom while keeping the HUD crisp and undistorted.
+  example_prompt_i18n:
+    zh-CN: 为受击角色添加独立的白光受击闪烁着色器与轻微的世界镜头泛光，同时保持 HUD 清晰不受后处理扭曲。
 ---
 
 # Game shaders and post-processing
@@ -39,8 +43,8 @@ Keep damage and collision authority in gameplay; visual effects subscribe to tho
 2. Choose the smallest scope below; reuse the current material or effect stack where practical.
 3. Expose useful controls for intensity, duration and disabling the effect. Preserve alpha, instance ownership and UI readability.
 4. Compare the same scene and resolution with the effect off and on; measure cost when the effect adds meaningful work.
-5. Run `pixo game verify --steps check --json` for Godot, `--steps check,build` for Unity or `--steps build` for web; inspect logs.
-6. Inspect `pixo game playtest --preset observe --duration 10 --json` frames, then a `pixo game playtest --script <file> --json` that triggers the event and a restart.
+5. Run `pixo game verify --steps check --json` for Godot, `--steps check,build` for Unity, or `--steps check,build,run --screenshot --json` for web (`build` alone never compiles GLSL in WebGL—`run` catches runtime shader compile errors!).
+6. Trigger the effect in `pixo game playtest` (using `if OS.has_feature("movie"):` in Godot or `--script -` on web) and inspect screenshots / `playtest.overview.path` with `pixo look` (`--question "Does the shader render cleanly without magenta/black artifacts, and is HUD text completely sharp and undistorted?"`). For one-shot explosions, slash arcs or elemental impacts, check whether the `vfx-sequence` sprite recipe fits better than a custom shader.
 
 Commands assume `PIXO_PROJECT_ID`; otherwise add `--project <id>`.
 Godot observation does not inject input; headless import does not prove target GPU behavior. Unity capture is unsupported, so look at the effect in the Game view or a player.
@@ -203,8 +207,7 @@ private void SetFlash(float amount)
 | Three.js WebGLRenderer | Existing EffectComposer → RenderPass → ShaderPass → OutputPass |
 | Three.js WebGPURenderer | Installed node and post-processing path; WebGL addon shaders are not interchangeable |
 
-For Phaser post shaders, use `uMainSampler` and `outTexCoord` from the installed pipeline contract; update resolution-dependent uniforms on resize.
-Keep per-actor uniforms on the correct pipeline instance. Use a separate UI camera or Scene if world effects would distort controls.
+For Phaser post shaders, guard registration and attachment with `if (this.game.renderer.type === Phaser.WEBGL)` so Canvas fallback never crashes, use `uMainSampler` and `outTexCoord` from the installed pipeline contract, and update resolution-dependent uniforms on resize. Keep post-FX parameters subtle (`vignette <= 0.20`, `scanline alpha <= 0.12`, `chromatic aberration <= 2 px`) and attach world post-FX only to `this.cameras.main` while keeping HUD in its own clean Scene/CanvasLayer so text never blurs.
 `clearTint()` restores an untinted sprite, not an actor's custom base tint.
 Reference: [Phaser 3.90 PostPipeline](https://docs.phaser.io/api-documentation/3.90.0/namespace/gameobjects-components-postpipeline).
 

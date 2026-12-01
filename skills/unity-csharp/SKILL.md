@@ -3,6 +3,7 @@ name: unity-csharp
 en_name: Unity 6 C# development
 zh_name: Unity 6 C# 开发
 description: Implement or debug Unity 6 C# gameplay with the installed Input System, data and assembly conventions and real batch verification; not for other engines or art-only tasks.
+en_description: Implement or debug Unity 6 C# gameplay with the installed Input System, data and assembly conventions and real batch verification; not for other engines or art-only tasks.
 zh_description: 按已安装的 Input System、数据与程序集约定实现或修复 Unity 6 C# 玩法，并执行真实批处理验证；不用于其他引擎或纯美术任务。
 triggers:
   - Unity 6
@@ -19,6 +20,9 @@ pixo:
   engines:
     - unity
   category: game-development
+  example_prompt: Add a Rigidbody top-down movement script using the Unity 6 Input System and verify C# compilation in batchmode.
+  example_prompt_i18n:
+    zh-CN: 使用 Unity 6 Input System 添加 Rigidbody 俯视角移动脚本，并在批处理模式下验证 C# 编译。
 ---
 
 # Unity 6 C# development
@@ -30,11 +34,11 @@ A component fix does not require new assemblies, data assets, tests or build ent
 
 ## Quick path
 
-1. Identify the owning component or prefab, editor and package versions, and existing input and physics path.
-2. Choose the relevant owner below; preserve serialized references and asset GUIDs.
-3. Patch the smallest affected behavior using installed types, with symmetric event cleanup.
-4. Run `pixo game verify --steps check,build --json`; inspect actual commands, licensing logs, compile logs and unavailable steps.
-5. Run existing focused tests when they expose the changed rule. Unity games are not run or playtested from OpenPixo: verify with the project's focused tests, and end with what to try in the Editor or player.
+1. Identify the owning component or prefab, editor and package versions (`ProjectSettings/ProjectVersion.txt`, `Packages/manifest.json`), and actual `.inputactions` map/action names (`Player/Move` in Unity's default starter vs `Gameplay/Move`).
+2. Preserve serialized references and `.meta` GUIDs. Never hand-edit `.unity` or `.prefab` YAML to wire complex hierarchies; bootstrap runtime prototypes from C# (`[RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]`) or an `Assets/Editor` `EditorSceneManager` script.
+3. Patch the smallest affected C# owner using Unity 6 APIs (`FindFirstObjectByType<T>()`, `linearVelocity`, `linearDamping`, URP `Universal Render Pipeline/Lit` `_BaseMap`/`_BaseColor`).
+4. Run `"$PIXO_NODE_BIN" "$PIXO_BIN" game verify --steps check --json` (add `,build` only when an `Assets/Editor` builder already exists or a player build is requested). Note that an open interactive Unity Editor locks the project against `-batchmode`.
+5. Run existing EditMode/PlayMode tests when present, and list concrete Editor play-mode steps for the user to try.
 
 Commands assume `PIXO_PROJECT_ID`; otherwise add `--project <id>`.
 Configure the installed editor through OpenPixo engine settings; `unity` in a detected command is a tool identifier, not a guessed executable path.
@@ -71,11 +75,16 @@ public sealed class TopDownMotor : MonoBehaviour
     private void Start()
     {
         body = GetComponent<Rigidbody>();
-        move = GetComponent<PlayerInput>().actions.FindAction("Gameplay/Move", true);
+        var actions = GetComponent<PlayerInput>().actions;
+        move = actions.FindAction("Player/Move", false) ?? actions.FindAction("Gameplay/Move", true);
     }
     private void Update() =>
         desired = move.enabled ? move.ReadValue<Vector2>() : Vector2.zero;
-    private void OnDisable() => desired = Vector2.zero;
+    private void OnDisable()
+    {
+        desired = Vector2.zero;
+        if (body != null) body.linearVelocity = new Vector3(0f, body.linearVelocity.y, 0f);
+    }
     private void FixedUpdate()
     {
         var current = body.linearVelocity;
@@ -126,7 +135,7 @@ public static class GameBuild
         var scenes = EditorBuildSettings.scenes.Where(s => s.enabled).Select(s => s.path).ToArray();
         if (scenes.Length == 0) throw new BuildFailedException("No enabled build scenes.");
         var output = Path.GetFullPath(Path.Combine(Application.dataPath, "../Builds/Windows/Game.exe"));
-        Directory.CreateDirectory(Path.GetDirectoryName(output));
+        Directory.CreateDirectory(Path.GetDirectoryName(output)!);
         var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions {
             scenes = scenes, locationPathName = output,
             target = BuildTarget.StandaloneWindows64, options = BuildOptions.None
@@ -141,32 +150,28 @@ Use the actual target, name, scenes and options. If Build Profiles own scenes an
 Keep one discoverable entry; a failed BuildReport must produce a failing batch result.
 ## Focused tests and player acceptance
 
-From the game root, with `$unityEditor` set to the configured absolute executable path:
+Read the configured Unity Editor path from `pixo game status --json` (`detectedTools`), then run Test Framework from the game root (sequentially, omitting `-quit` so Test Framework finishes):
 
 ```powershell
 New-Item -ItemType Directory -Force -Path .\TestResults | Out-Null
-& $unityEditor -batchmode -projectPath . -runTests -testPlatform EditMode -testResults TestResults/EditMode.xml -logFile TestResults/EditMode.log
-& $unityEditor -batchmode -projectPath . -runTests -testPlatform PlayMode -testResults TestResults/PlayMode.xml -logFile TestResults/PlayMode.log
+& "<configured-unity-editor-exe>" -batchmode -projectPath . -runTests -testPlatform EditMode -testResults TestResults/EditMode.xml -logFile TestResults/EditMode.log
+& "<configured-unity-editor-exe>" -batchmode -projectPath . -runTests -testPlatform PlayMode -testResults TestResults/PlayMode.xml -logFile TestResults/PlayMode.log
 ```
 
-Run sequentially; omit `-quit` so Test Framework can finish and exit. Add the project's focused test filter when appropriate.
-Check exit status, XML totals and failures; empty or missing results are unavailable evidence.
-Verify switches against the installed [Test Framework CLI](https://docs.unity3d.com/Packages/com.unity.test-framework@1.4/manual/reference-command-line.html).
+Add `-testFilter` for the changed test class when appropriate and inspect the XML summary. Verify switches against the installed [Test Framework CLI](https://docs.unity3d.com/Packages/com.unity.test-framework@1.4/manual/reference-command-line.html).
 
 ## Pitfalls: wrong → right
 
 | Wrong | Right, and why |
 | --- | --- |
-| Copy old Input.GetAxis into an Input System project | Use the existing actions; preserve the requested input architecture |
-| Shared asset or singleton actions for every local player | Read that PlayerInput's actions and paired devices |
-| Multiply assigned velocity by delta | Velocity is units per second; delta belongs to displacement and integration |
-| Store actor health or ammo in a shared definition asset | Keep actor and session state independent |
-| Lose .meta during move or edit Library to fix source | Preserve GUIDs, source settings and import settings |
-| Claim OpenPixo playtest captures Unity | Use separate tests in the Editor or player; Unity run and input capture are unsupported |
+| Legacy `FindObjectOfType`, `rb.velocity`, `rb.drag`, Built-in `"Standard"` shader | Unity 6 `FindFirstObjectByType<T>()`, `linearVelocity`, `linearDamping`, URP `"Universal Render Pipeline/Lit"` |
+| Hand-write `.unity` or `.prefab` YAML references | Build via C# (`[RuntimeInitializeOnLoadMethod]` or `EditorSceneManager`) so GUIDs stay valid |
+| Copy old `Input.GetAxis` into an Input System project | Read `PlayerInput.actions` using the project's actual map/action names |
+| Multiply assigned velocity by delta | Velocity is units per second; delta belongs to acceleration and displacement |
+| Store actor health or ammo in a shared `ScriptableObject` | Keep per-actor runtime state on the component or session instance |
 
 ## Done when
 
-- [ ] Affected prefabs and scenes compile with valid references and preserved GUIDs.
-- [ ] Relevant input, physics, pause, focus and restart behavior is covered by tests, or listed for the user to try in the Editor or player; never call it playable untested.
-- [ ] Applicable focused tests have real XML results; missing modules, missing licenses or Editor locks are stated.
-- [ ] Inspect `pixo game verify --steps check,build --json`; report unavailable build or capture separately from tests.
+- [ ] Affected scripts, prefabs and scenes compile cleanly under `pixo game verify --steps check --json` with preserved `.meta` GUIDs.
+- [ ] `OnEnable`/`OnDisable` event subscriptions and `linearVelocity` resets are symmetric.
+- [ ] Focused EditMode/PlayMode XML results (when tests exist) pass, and manual Editor verification steps are listed clearly.
