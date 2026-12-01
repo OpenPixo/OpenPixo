@@ -1,5 +1,25 @@
 # Changelog
 
+## OpenPixo 1.0.15
+
+- **One-month plans with Alipay.** Starter, Pro and Max can now be bought with Alipay as a single-month pass — clearly marked as 1 month only, with no month-to-month auto-renewal — giving the month's plan credits plus that plan's game publishing and online limits.
+- **Redeem codes.** Enter a promo or course code in **Account & credits** (or `pixo credits redeem`) to add credits to your balance.
+- **Workshop: two visual-novel UI kits, premium packs only.** Two full visual-novel UI kits — **City Night** (174 pieces) and **Moonlit Court** (166 pieces) — join **Tiny Kingdoms** in the Workshop, free for a limited time. Smaller filler packs have been retired so the Workshop lists only the premium packs.
+- **Moving characters.** You can now make a portrait from a picture alone without writing a description, characters release graphics memory cleanly when closed and pack automatically into Godot exports (`*.pxmo`), and a new moving character is now 250 credits (portraits remain 4 or 7 credits).
+- **Plans open on top of your game.** Choosing a plan or setting up an AI during the walkthrough or from **Share** opens **Settings** over your game instead of leaving it.
+- **Faster runs and cleaner recipes.** `pixo` commands start faster during AI runs, audio and spritesheet recipes save only finished game-ready files (with `.ogg` and `.flac` playback in the app), Phaser games list 2D and verified recipes first, and built-in game skills use `pixo game verify` and `playtest`.
+
+This build is not code signed yet. Windows may show "Unknown publisher" the first time you run the installer; choose **More info**, then **Run anyway**. Windows with Smart App Control turned on will block it.
+
+- **支付宝单月套餐通行证。** Starter、Pro、Max 现在支持用支付宝单次购买 1 个月（明确标注只管 1 个月、不自动按月续费），到账当月套餐积分并开通同档游戏发布与在线额度。
+- **积分兑换码。** 在「账户与积分」（或命令行 `pixo credits redeem`）输入活动或课程兑换码即可到账积分。
+- **工坊：上架两套乙女视觉小说界面包，只留精品包。** 两套完整视觉小说界面包——**夜城心事**（174 件）与 **月庭夜读**（166 件）加入工坊，限时免费，与 **Tiny Kingdoms** 一起在售；旧的普通小包已下架，工坊只保留精品素材包。
+- **动态角色。** 现在只给一张图片、不写文字描述也能生成肖像；角色关闭时会干净释放显存，Godot 导出会自动打进 `*.pxmo` 文件；新做一个动态角色调整为 250 积分（肖像仍为 4 或 7 积分）。
+- **选套餐不再离开当前游戏。** 在新手引导或「分享」里点选套餐、配置 AI 时，设置窗口会直接开在游戏上方，不会关掉正在看的游戏。
+- **AI 运行更快、配方产物更干净。** AI 调用 `pixo` 命令启动更快；音频和序列帧配方只保留最终能直接进游戏的文件（应用内支持播放 `.ogg` 和 `.flac`）；Phaser 游戏优先排 2D 和已验证配方；内置技能统一改用 `pixo game verify` 和 `playtest`。
+
+这个版本还没有代码签名。第一次运行安装包时，Windows 可能提示“未知发布者”，请点“更多信息”，再点“仍要运行”。开启了智能应用控制（Smart App Control）的 Windows 会直接拦截。
+
 ## OpenPixo 1.0.14
 
 - **Moving characters show in the app.** The installed app said "This character cannot be shown here" for every moving character; the viewer now plays them, with moods, talking, pose and the pictures you take of them. Characters you already made are unchanged and need nothing redone.
