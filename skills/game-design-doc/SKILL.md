@@ -17,6 +17,8 @@ triggers:
   - 范围蔓延
   - first minute of play
   - 开局第一分钟
+  - game feels boring
+  - 游戏不好玩
 license: Apache-2.0
 pixo:
   mode: utility
@@ -49,6 +51,7 @@ When the task is one of these, also read the file named here. It adds the method
 | Job | Read |
 | --- | --- |
 | Writing or checking the "one minute of play", onboarding, the opening of a game | [references/first-minute.md](references/first-minute.md) |
+| Offering optional twists that make the chosen game more distinctive, or finding why a game feels flat or boring | [references/design-lenses.md](references/design-lenses.md) |
 
 ## Decide how much design is needed
 

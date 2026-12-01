@@ -94,6 +94,23 @@ describe('a new game is planned before it is built', () => {
   });
 
   /*
+   * 2026-12-02 Flash test: with design-lenses.md only linked from the skill, 8 of 8 gameplay
+   * turns answered from the prompt and never opened it; the gameplay step has to name it.
+   */
+  it('points the gameplay step at the design lenses when tools can read them', () => {
+    const gameplay = block.slice(block.indexOf('1. **Gameplay**'), block.indexOf('2. **'));
+    expect(gameplay).toContain('`game-design-doc` skill is listed');
+    expect(gameplay).toContain('`references/design-lenses.md`');
+    expect(gameplay).toMatch(/keeping the game as it is/);
+    // Same test: two platformer runs searched for the file (the staged skill folder is hidden from
+    // file search) at 4-5 credits a turn, and 5 of 8 replies printed the step label twice.
+    expect(gameplay).toMatch(/folder of the `SKILL\.md` path the skill list gives/);
+    expect(gameplay).toMatch(/do not repeat the label after it/);
+    const plain = blockOf(composeOpenPixoGamePrompt({ gamePlan: planning, streamFormat: 'plain' }), GAME_PLAN_BLOCK_HEADING);
+    expect(plain).not.toContain('design-lenses.md');
+  });
+
+  /*
    * 2026-11-10 beginner audit: the plan turn put all six stages in `todowrite`, so the plan
    * message and every build turn after it said 「任务尚未完成 · 本次任务仍有 N 项内容未完成」
    * and offered 「继续剩余任务」, pushing against one stage per turn.

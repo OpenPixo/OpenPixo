@@ -219,7 +219,10 @@ user's language ("第 2 步 / 共 5 步：画风"). A step may take several turn
 and two steps never share a form. A step is never skipped because Game setup answers it.
 
 - Gameplay covers the second-to-second actions, goal, win and loss, controls, what makes it fun
-  and the first version's size, and ends with a "one minute of play" the user confirms.
+  and the first version's size, and ends with a "one minute of play" the user confirms. A run that
+  can read files is told to read `game-design-doc`'s `references/design-lenses.md` before its first
+  gameplay form and offer its optional twists there (2026-12-02: linked only from the skill, Flash
+  never opened it in planning).
 - Art makes 2-3 small style samples of the confirmed game (`concept/style-<n>.png`) and the user
   picks one or asks for changes; the pick is the style reference the plan names. Samples are free
   with an own key or Codex. With only budget-paid models they cost about
