@@ -322,6 +322,10 @@ export interface Dict {
   'game.launcher.packClear': string;
   'game.launcher.motionLabel': string;
   'game.launcher.motionCount': string;
+  'game.launcher.pickPack': string;
+  'game.launcher.pickMotion': string;
+  'game.launcher.searchAssets': string;
+  'game.launcher.noAssetMatch': string;
   'game.launcher.addReference': string;
   'game.launcher.removeReference': string;
   'game.launcher.moreSettings': string;

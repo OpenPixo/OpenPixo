@@ -704,43 +704,211 @@
   line-height: 1.35;
 }
 
-/* ---------- starter assets (Workshop pack + Pixo Motion) ---------- */
+/* ---------- starter assets (compact 1-row bar + on-demand searchable drawer) ---------- */
 
-.assetsBox {
+.assetsBar {
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-12, 12px);
-  padding: var(--spacing-14, 14px) var(--spacing-16, 16px);
+  gap: 10px;
+  padding: 10px 14px;
   border: var(--stroke-thin, 1px) solid var(--border-soft);
   border-radius: var(--radius-md);
   background: var(--bg-fill-tertiary);
 }
 
-.assetsHead {
+.assetsBarRow {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
 }
 
-.assetsHint {
-  margin: 0;
+.assetsBarLabel {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.assetsBarActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.assetTrigger {
+  height: auto;
+  min-height: 32px;
+  max-width: 240px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: var(--stroke-thin, 1px) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-app);
+  color: var(--text);
   font-size: 12.5px;
-  color: var(--text-muted);
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 140ms var(--ng-ease), background-color 140ms var(--ng-ease), color 140ms var(--ng-ease);
 }
 
-.assetSubgroup {
+.assetTrigger > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.assetTrigger:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--bg-panel);
+}
+
+.assetTrigger[data-active='true'] {
+  border-color: var(--selected);
+  background: var(--selected-soft);
+  color: var(--text-strong);
+}
+
+.assetChevron {
+  flex: none;
+  color: var(--text-soft);
+  transition: transform 140ms var(--ng-ease);
+}
+
+.assetChevron[data-open='true'] {
+  transform: rotate(180deg);
+}
+
+.selectedSummaryRow {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
   gap: 6px;
 }
 
-.assetSubLabel {
+.selectedPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px 3px 4px;
+  border: var(--stroke-thin, 1px) solid var(--selected);
+  border-radius: var(--radius-pill);
+  background: var(--selected-soft);
   font-size: 12px;
-  font-weight: 600;
-  color: var(--text-soft);
+  font-weight: 500;
+  color: var(--text-strong);
+}
+
+.selectedPill img {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  object-fit: cover;
+  display: block;
+}
+
+.selectedPillRemove {
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.selectedPillRemove:hover {
+  background: var(--bg-fill-secondary);
+  color: var(--text-strong);
+}
+
+.assetDrawer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: var(--stroke-thin, 1px) solid var(--border-soft);
+}
+
+.assetDrawerTools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.assetSearch {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex: 1 1 180px;
+  min-width: 0;
+  padding: 0 10px;
+  height: 32px;
+  border: var(--stroke-thin, 1px) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-app);
+  color: var(--text-soft);
+}
+
+.assetSearch input {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font-size: 13px;
+  box-shadow: none;
+}
+
+.assetSearch input:focus {
+  outline: 0;
+  box-shadow: none;
+}
+
+.motionFilterRow {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.miniFilterBtn {
+  height: 28px;
+  min-height: 0;
+  padding: 0 9px;
+  border: var(--stroke-thin, 1px) solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--bg-app);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.miniFilterBtn[aria-pressed='true'] {
+  border-color: var(--selected);
+  background: var(--selected-soft);
+  color: var(--text-strong);
+}
+
+.assetScrollStrip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-height: 184px;
+  overflow-y: auto;
+  padding: 2px 0;
+}
+
+.assetEmpty {
+  margin: 4px 0;
+  font-size: 12.5px;
+  color: var(--text-muted);
 }
 
 .packBanner {

@@ -34,7 +34,7 @@ import {
   type MotionCharacter,
   type StoreCatalogItem,
 } from '@openpixo/contracts';
-import { Check, ImagePlus, Package, Sparkles, X } from 'lucide-react';
+import { Check, ChevronDown, ImagePlus, Package, Search, Sparkles, X } from 'lucide-react';
 import {
   isOpenPixoHostAvailable,
   pickHostWorkingDir,
@@ -218,6 +218,9 @@ export function NewGameDialog({
   const [availablePacks, setAvailablePacks] = useState<StoreCatalogItem[]>(() => (initialPack ? [initialPack] : []));
   const [motionItems, setMotionItems] = useState<MotionCharacter[]>([]);
   const [selectedMotionIds, setSelectedMotionIds] = useState<string[]>([]);
+  const [openAssetTab, setOpenAssetTab] = useState<'pack' | 'motion' | null>(null);
+  const [assetQuery, setAssetQuery] = useState('');
+  const [motionFilter, setMotionFilter] = useState<'all' | 'standing' | 'living-cg'>('all');
 
   const [templates, setTemplates] = useState<GameTemplateSummary[]>([]);
   const [engines, setEngines] = useState<GameEngineOption[] | undefined>(undefined);
@@ -710,7 +713,33 @@ export function NewGameDialog({
   const locationMessageId = `${id}-location-message`;
   const targetId = `${id}-target`;
   const startsPlanning = Boolean(firstMessage) || draft.kickoff;
-  const hasAssetsSection = !isSampleFallback && (availablePacks.length > 0 || motionItems.length > 0 || Boolean(selectedPack));
+  const hasAssetsSection = !isSampleFallback && (availablePacks.length > 0 || motionItems.length > 0);
+  const normalizedAssetQuery = assetQuery.trim().toLocaleLowerCase(locale);
+  const filteredPacks = useMemo(() => {
+    if (!normalizedAssetQuery) return availablePacks;
+    return availablePacks.filter(pack =>
+      `${itemTitle(pack, locale)} ${pack.name} ${(pack.tags ?? []).join(' ')}`.toLocaleLowerCase(locale).includes(normalizedAssetQuery),
+    );
+  }, [availablePacks, locale, normalizedAssetQuery]);
+  const hasBothMotionModes = useMemo(() => {
+    const hasCg = motionItems.some(c => c.mode === 'living-cg');
+    const hasStanding = motionItems.some(c => c.mode !== 'living-cg');
+    return hasCg && hasStanding;
+  }, [motionItems]);
+  const filteredMotions = useMemo(() => motionItems.filter(character => {
+    if (motionFilter === 'living-cg' && character.mode !== 'living-cg') return false;
+    if (motionFilter === 'standing' && character.mode === 'living-cg') return false;
+    if (!normalizedAssetQuery) return true;
+    return character.name.toLocaleLowerCase(locale).includes(normalizedAssetQuery);
+  }), [motionItems, motionFilter, normalizedAssetQuery, locale]);
+  const selectedMotions = useMemo(
+    () => motionItems.filter(character => selectedMotionIds.includes(character.id)),
+    [motionItems, selectedMotionIds],
+  );
+  const toggleAssetTab = (next: 'pack' | 'motion') => {
+    setAssetQuery('');
+    setOpenAssetTab(current => (current === next ? null : next));
+  };
   const targetPath = preview && preview.name ? `${preview.parent}${preview.name}` : '';
   const hasInstallingAssets = Boolean(selectedPack || selectedMotionIds.length > 0 || references.length > 0);
 
@@ -916,78 +945,173 @@ export function NewGameDialog({
               {missingEngine ? engineMissingPanel(missingEngine) : null}
             </fieldset>
 
-            {/* 4. Starter Assets (Owned/Free Workshop Packs + Ready Pixo Motion Characters) */}
+            {/* 4. Starter Assets (Collapsed 1-row bar by default; expands on demand with search & scroll) */}
             {hasAssetsSection ? (
-              <section className={styles.assetsBox} data-testid="new-game-assets" aria-label={t('game.launcher.assetsLabel')}>
-                <div className={styles.assetsHead}>
-                  <span className={styles.label}>{t('game.launcher.assetsLabel')}</span>
-                  <p className={styles.assetsHint}>{t('game.launcher.assetsHint')}</p>
+              <section className={styles.assetsBar} data-testid="new-game-assets" aria-label={t('game.launcher.assetsLabel')}>
+                <div className={styles.assetsBarRow}>
+                  <span className={styles.assetsBarLabel}>{t('game.launcher.assetsLabel')}</span>
+                  <div className={styles.assetsBarActions}>
+                    {availablePacks.length > 0 ? (
+                      <button
+                        type="button"
+                        className={styles.assetTrigger}
+                        data-testid="new-game-pick-pack"
+                        aria-expanded={openAssetTab === 'pack'}
+                        data-active={Boolean(selectedPack) || openAssetTab === 'pack' || undefined}
+                        disabled={busy}
+                        onClick={() => toggleAssetTab('pack')}
+                      >
+                        <Package size={14} aria-hidden="true" />
+                        <span>{selectedPack ? packTitle : t('game.launcher.pickPack')}</span>
+                        <ChevronDown size={13} aria-hidden="true" className={styles.assetChevron} data-open={openAssetTab === 'pack' || undefined} />
+                      </button>
+                    ) : null}
+                    {motionItems.length > 0 ? (
+                      <button
+                        type="button"
+                        className={styles.assetTrigger}
+                        data-testid="new-game-pick-motion"
+                        aria-expanded={openAssetTab === 'motion'}
+                        data-active={selectedMotionIds.length > 0 || openAssetTab === 'motion' || undefined}
+                        disabled={busy}
+                        onClick={() => toggleAssetTab('motion')}
+                      >
+                        <Sparkles size={14} aria-hidden="true" />
+                        <span>
+                          {selectedMotionIds.length > 0
+                            ? `${t('game.launcher.pickMotion')} (${selectedMotionIds.length})`
+                            : t('game.launcher.pickMotion')}
+                        </span>
+                        <ChevronDown size={13} aria-hidden="true" className={styles.assetChevron} data-open={openAssetTab === 'motion' || undefined} />
+                      </button>
+                    ) : null}
+                  </div>
                 </div>
 
-                {availablePacks.length > 0 ? (
-                  <div className={styles.assetSubgroup}>
-                    <span className={styles.assetSubLabel}>
-                      <Package size={13} aria-hidden="true" />
-                      {t('game.launcher.packLabel')}
-                    </span>
-                    <div className={styles.assetStrip} role="group" aria-label={t('game.launcher.packLabel')}>
-                      {availablePacks.map(pack => {
-                        const active = selectedPack?.name === pack.name;
-                        const label = itemTitle(pack, locale);
-                        return (
-                          <button
-                            key={pack.name}
-                            type="button"
-                            className={styles.assetChip}
-                            aria-pressed={active}
-                            disabled={busy}
-                            onClick={() => setSelectedPack(current => (current?.name === pack.name ? null : pack))}
-                          >
-                            <span className={styles.assetChipThumb}><StoreCover item={pack} /></span>
-                            <span>{label}</span>
-                            {active ? <Check size={13} aria-hidden="true" /> : null}
-                          </button>
-                        );
-                      })}
-                    </div>
+                {/* Selected Motion summary pills when drawer is collapsed */}
+                {openAssetTab !== 'motion' && selectedMotions.length > 0 ? (
+                  <div className={styles.selectedSummaryRow}>
+                    {selectedMotions.map(character => (
+                      <span key={character.id} className={styles.selectedPill}>
+                        <img src={motionPoster(character.id)} alt="" />
+                        <span>{character.name}</span>
+                        <button
+                          type="button"
+                          className={styles.selectedPillRemove}
+                          aria-label={character.name}
+                          onClick={() => toggleMotion(character.id)}
+                        >
+                          <X size={11} aria-hidden="true" />
+                        </button>
+                      </span>
+                    ))}
                   </div>
                 ) : null}
 
-                {motionItems.length > 0 ? (
-                  <div className={styles.assetSubgroup}>
-                    <span className={styles.assetSubLabel}>
-                      <Sparkles size={13} aria-hidden="true" />
-                      {t('game.launcher.motionLabel')}
-                      {selectedMotionIds.length > 0 ? (
-                        <span className={styles.assetChipMeta}>
-                          {t('game.launcher.motionCount', { count: String(selectedMotionIds.length) })}
-                        </span>
-                      ) : null}
-                    </span>
-                    <div className={styles.assetStrip} role="group" aria-label={t('game.launcher.motionLabel')}>
-                      {motionItems.map(character => {
-                        const active = selectedMotionIds.includes(character.id);
-                        return (
-                          <button
-                            key={character.id}
-                            type="button"
-                            className={styles.assetChip}
-                            aria-pressed={active}
-                            disabled={busy}
-                            onClick={() => toggleMotion(character.id)}
-                          >
-                            <span className={styles.assetChipThumb}>
-                              <img src={motionPoster(character.id)} alt="" loading="lazy" />
-                            </span>
-                            <span>{character.name}</span>
-                            <span className={styles.assetChipMeta}>
-                              {character.mode === 'living-cg' ? t('motion.filter.livingCg') : t('motion.filter.standing')}
-                            </span>
-                            {active ? <Check size={13} aria-hidden="true" /> : null}
-                          </button>
-                        );
-                      })}
-                    </div>
+                {/* Expandable drawer for Workshop packs */}
+                {openAssetTab === 'pack' ? (
+                  <div className={styles.assetDrawer} data-testid="new-game-pack-drawer">
+                    {availablePacks.length > 4 ? (
+                      <div className={styles.assetSearch}>
+                        <Search size={14} aria-hidden="true" />
+                        <Input
+                          type="search"
+                          value={assetQuery}
+                          placeholder={t('game.launcher.searchAssets')}
+                          aria-label={t('game.launcher.searchAssets')}
+                          onChange={event => setAssetQuery(event.target.value)}
+                        />
+                      </div>
+                    ) : null}
+                    {filteredPacks.length > 0 ? (
+                      <div className={styles.assetScrollStrip} role="group" aria-label={t('game.launcher.packLabel')}>
+                        {filteredPacks.map(pack => {
+                          const active = selectedPack?.name === pack.name;
+                          const label = itemTitle(pack, locale);
+                          return (
+                            <button
+                              key={pack.name}
+                              type="button"
+                              className={styles.assetChip}
+                              aria-pressed={active}
+                              disabled={busy}
+                              onClick={() => setSelectedPack(current => (current?.name === pack.name ? null : pack))}
+                            >
+                              <span className={styles.assetChipThumb}><StoreCover item={pack} /></span>
+                              <span>{label}</span>
+                              {active ? <Check size={13} aria-hidden="true" /> : null}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <p className={styles.assetEmpty}>{t('game.launcher.noAssetMatch')}</p>
+                    )}
+                  </div>
+                ) : null}
+
+                {/* Expandable drawer for Pixo Motion characters / Living CGs */}
+                {openAssetTab === 'motion' ? (
+                  <div className={styles.assetDrawer} data-testid="new-game-motion-drawer">
+                    {(motionItems.length > 4 || hasBothMotionModes) ? (
+                      <div className={styles.assetDrawerTools}>
+                        {motionItems.length > 4 ? (
+                          <div className={styles.assetSearch}>
+                            <Search size={14} aria-hidden="true" />
+                            <Input
+                              type="search"
+                              value={assetQuery}
+                              placeholder={t('game.launcher.searchAssets')}
+                              aria-label={t('game.launcher.searchAssets')}
+                              onChange={event => setAssetQuery(event.target.value)}
+                            />
+                          </div>
+                        ) : null}
+                        {hasBothMotionModes ? (
+                          <div className={styles.motionFilterRow} role="group" aria-label={t('game.launcher.motionLabel')}>
+                            {([['all', 'motion.filter.all'], ['standing', 'motion.filter.standing'], ['living-cg', 'motion.filter.livingCg']] as const).map(([key, labelKey]) => (
+                              <button
+                                key={key}
+                                type="button"
+                                className={styles.miniFilterBtn}
+                                aria-pressed={motionFilter === key}
+                                onClick={() => setMotionFilter(key)}
+                              >
+                                {t(labelKey)}
+                              </button>
+                            ))}
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
+                    {filteredMotions.length > 0 ? (
+                      <div className={styles.assetScrollStrip} role="group" aria-label={t('game.launcher.motionLabel')}>
+                        {filteredMotions.map(character => {
+                          const active = selectedMotionIds.includes(character.id);
+                          return (
+                            <button
+                              key={character.id}
+                              type="button"
+                              className={styles.assetChip}
+                              aria-pressed={active}
+                              disabled={busy}
+                              onClick={() => toggleMotion(character.id)}
+                            >
+                              <span className={styles.assetChipThumb}>
+                                <img src={motionPoster(character.id)} alt="" loading="lazy" />
+                              </span>
+                              <span>{character.name}</span>
+                              <span className={styles.assetChipMeta}>
+                                {character.mode === 'living-cg' ? t('motion.filter.livingCg') : t('motion.filter.standing')}
+                              </span>
+                              {active ? <Check size={13} aria-hidden="true" /> : null}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <p className={styles.assetEmpty}>{t('game.launcher.noAssetMatch')}</p>
+                    )}
                   </div>
                 ) : null}
               </section>

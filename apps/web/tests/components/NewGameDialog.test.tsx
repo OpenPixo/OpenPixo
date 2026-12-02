@@ -199,6 +199,9 @@ describe('NewGameDialog (1-screen launcher)', () => {
     render(<NewGameDialog initialPack={cityNightPack} onClose={vi.fn()} onCreated={onCreated} />);
 
     expect(await screen.findByTestId('new-game-pack-banner')).toBeTruthy();
+    // Collapsed by default; expand the Motion drawer on demand.
+    expect(screen.queryByTestId('new-game-motion-drawer')).toBeNull();
+    fireEvent.click(await screen.findByTestId('new-game-pick-motion'));
     const motionBtn = await screen.findByRole('button', { name: /Sora/ });
     fireEvent.click(motionBtn);
     expect(motionBtn.getAttribute('aria-pressed')).toBe('true');
