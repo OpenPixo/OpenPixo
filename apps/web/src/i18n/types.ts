@@ -310,6 +310,10 @@ export interface Dict {
   'game.launcher.ideaPlaceholder': string;
   'game.launcher.scopeLabel': string;
   'game.launcher.engineLabel': string;
+  'game.launcher.engine.phaser3-vite': string;
+  'game.launcher.engine.threejs-vite': string;
+  'game.launcher.engine.godot4-2d': string;
+  'game.launcher.engine.godot4-3d': string;
   'game.launcher.assetsLabel': string;
   'game.launcher.assetsHint': string;
   'game.launcher.packLabel': string;

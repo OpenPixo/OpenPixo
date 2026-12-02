@@ -61,7 +61,7 @@
   min-width: 0;
   /* The global `button` rule pins a 36px control height; a card grows with its copy. */
   height: auto;
-  padding: var(--spacing-16, 16px);
+  padding: var(--spacing-12, 12px) var(--spacing-14, 14px);
   padding-right: var(--spacing-36, 36px);
   border: var(--stroke-thin, 1px) solid var(--border);
   border-radius: var(--radius-md);

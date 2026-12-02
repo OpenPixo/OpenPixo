@@ -78,7 +78,6 @@ import {
   emptyDraft,
   engineInstallHelp,
   folderNameFromTitle,
-  hasDesktopStore,
   recommendedStarter,
   referencesFromFiles,
   rememberScope,
@@ -117,12 +116,12 @@ export interface NewGameDialogProps {
   onOpenEngineSettings?: () => void;
 }
 
-const DESCRIPTIONS: Record<string, keyof Dict> = {
+const FRIENDLY_ENGINE_DESC: Partial<Record<string, keyof Dict>> = {
+  'phaser3-vite': 'game.launcher.engine.phaser3-vite',
+  'threejs-vite': 'game.launcher.engine.threejs-vite',
+  'godot4-2d': 'game.launcher.engine.godot4-2d',
+  'godot4-3d': 'game.launcher.engine.godot4-3d',
   'phaser3-sample-platformer': 'game.template.phaser3-sample-platformer',
-  'phaser3-vite': 'game.template.phaser3-vite',
-  'threejs-vite': 'game.template.threejs-vite',
-  'godot4-2d': 'game.template.godot4-2d',
-  'godot4-3d': 'game.template.godot4-3d',
 };
 
 const NAME_PROBLEMS: Record<GameFolderNameProblem, keyof Dict> = {
@@ -662,18 +661,10 @@ export function NewGameDialog({
     selectTemplate(starters[next]!.id, true);
   }
 
-  function engineMeans(template: GameTemplateSummary): string | null {
-    if (template.id === SAMPLE_TEMPLATE_ID) return null;
-    const native = template.engine === 'godot';
-    if (hasDesktopStore(draft) || (draft.scope === 'long' && draft.steamLater)) {
-      return t(native ? 'game.wizard.engineDesktop.native' : 'game.wizard.engineDesktop.web');
-    }
-    return t(native ? 'game.wizard.engineMeans.godot' : 'game.wizard.engineMeans.web');
-  }
-
   function engineDescription(template: GameTemplateSummary): string {
-    return (locale === 'zh-CN' ? template.descriptionZhCN : undefined)
-      || (DESCRIPTIONS[template.id] ? t(DESCRIPTIONS[template.id]!) : template.description);
+    const friendlyKey = FRIENDLY_ENGINE_DESC[template.id];
+    if (friendlyKey) return t(friendlyKey);
+    return (locale === 'zh-CN' ? template.descriptionZhCN : undefined) || template.description;
   }
 
   function engineMissingPanel(machine: GameEngineOption) {
@@ -878,7 +869,6 @@ export function NewGameDialog({
                     const { engine } = splitTemplateName(label);
                     const dimensionTag = templateDimension(template).toUpperCase();
                     const description = engineDescription(template);
-                    const means = engineMeans(template);
                     const machine = engines?.find(item => item.engine === template.engine);
                     return (
                       <button
@@ -906,12 +896,9 @@ export function NewGameDialog({
                             {template.id === recommended ? <span className={styles.recommended}>{t('game.wizard.suggested')}</span> : null}
                           </span>
                           <span id={`${id}-${template.id}-desc`} className={styles.cardDescription}>{description}</span>
-                          {means ? <span className={styles.cardMeans}>{means}</span> : null}
-                          {machine ? (
-                            <span className={machine.available ? styles.machineReady : styles.machineMissing}>
-                              {machine.available
-                                ? t('game.wizard.engineReady')
-                                : t('game.wizard.engineMissing', { tool: machine.name })}
+                          {machine && !machine.available ? (
+                            <span className={styles.machineMissing}>
+                              {t('game.wizard.engineMissing', { tool: machine.name })}
                             </span>
                           ) : null}
                         </span>
