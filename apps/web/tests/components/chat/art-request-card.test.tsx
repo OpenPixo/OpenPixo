@@ -39,7 +39,11 @@ function stubDaemon(state: ArtBudgetResponse, refuse?: { path: string; status: n
       const { credits } = JSON.parse(String(init.body)) as { credits: number };
       current = { ...current, approval: { approvedCredits: credits, usedCredits: 0, remainingCredits: credits, runId: null, approvedAt: 3 } };
     } else if (init?.method === 'POST') {
-      const { mode } = JSON.parse(String(init.body)) as { mode?: 'ask' | 'auto' };
+      const { credits, mode } = JSON.parse(String(init.body)) as { credits?: number; mode?: 'ask' | 'auto' };
+      if (credits !== undefined) {
+        const used = current.budget?.usedCredits ?? 0;
+        current = { ...current, budget: { limitCredits: credits, spentCredits: used, reservedCredits: 0, usedCredits: used, remainingCredits: credits - used } };
+      }
       if (mode) current = { ...current, mode };
     }
     return new Response(JSON.stringify(current), { status: 200 });
@@ -186,11 +190,41 @@ describe('when the art card cannot be approved', () => {
     expect(approve().disabled).toBe(true);
   });
 
-  it('says what it needs and where to raise the budget when it asks for more than is left', async () => {
+  it('offers one-click set budget & approve when the project has no budget yet and balance covers it', async () => {
+    const { posts } = stubDaemon(budgetState({ budget: null }));
+    const { onSubmitQuestionForm } = renderReply();
+    await waitFor(() => expect(approve().disabled).toBe(false));
+    expect(approve().textContent).toBe('Set 32-credit budget & approve');
+    expect(screen.getByTestId('art-request-status').textContent).toContain('32 credits');
+    fireEvent.click(approve());
+    await waitFor(() => expect(onSubmitQuestionForm).toHaveBeenCalledWith(MESSAGE_SENT, undefined, undefined, undefined, 'art-request'));
+    expect(posts()).toEqual([
+      ['/api/projects/p1/art-budget', { credits: 32 }],
+      ['/api/projects/p1/art-budget/approve', { credits: 32 }],
+    ]);
+  });
+
+  it('offers one-click raise budget & approve when budget is short but balance covers raising it', async () => {
     const { posts } = stubDaemon(budgetState({ budget: { ...budget, usedCredits: 80, remainingCredits: 20 } }));
+    const { onSubmitQuestionForm } = renderReply();
+    await waitFor(() => expect(approve().disabled).toBe(false));
+    expect(approve().textContent).toBe('Raise budget to 112 & approve');
+    fireEvent.click(approve());
+    await waitFor(() => expect(onSubmitQuestionForm).toHaveBeenCalledWith(MESSAGE_SENT, undefined, undefined, undefined, 'art-request'));
+    expect(posts()).toEqual([
+      ['/api/projects/p1/art-budget', { credits: 112 }],
+      ['/api/projects/p1/art-budget/approve', { credits: 32 }],
+    ]);
+  });
+
+  it('stays disabled when even the account balance cannot cover the batch', async () => {
+    const { posts } = stubDaemon(budgetState({
+      account: { ...account, availableCredits: 5, maxCredits: 85 },
+      budget: { ...budget, usedCredits: 80, remainingCredits: 5 },
+    }));
     renderReply();
     await waitFor(() => expect(screen.getByTestId('art-request-status').textContent)
-      .toBe('This needs 32 credits and the budget has 20 left. Raise the budget above the message box, then approve.'));
+      .toBe('This needs 32 credits and the budget has 5 left. Raise the budget above the message box, then approve.'));
     expect(approve().disabled).toBe(true);
     expect(approveAlways().disabled).toBe(true);
     fireEvent.click(approve());

@@ -148,11 +148,12 @@ describe('a new game is planned before it is built', () => {
     expect(styled).not.toContain('Palette: #112233');
   });
 
-  it('pays for samples without letting the agent set a budget', () => {
+  it('pays for samples via an art card without letting the agent set a budget', () => {
     expect(block).toMatch(/costs the user nothing extra/);
     expect(block).toContain(`about ${ART_BUDGET_ESTIMATE_CREDITS.image} credits a sample`);
-    expect(block).toContain(`for about ${3 * ART_BUDGET_ESTIMATE_CREDITS.image} credits`);
-    expect(block).toMatch(/enter an art budget on the bar above the message box, press "Save" \(保存\) and then answer; you cannot set it/);
+    expect(block).toContain(`(about ${3 * ART_BUDGET_ESTIMATE_CREDITS.image} credits)`);
+    expect(block).toContain(`<art-request credits="${3 * ART_BUDGET_ESTIMATE_CREDITS.image}">`);
+    expect(block).toMatch(/without touching the game plan bar/);
     expect(block).toMatch(/describe 2 or 3 candidate styles in words, each with one or two well-known games/);
     expect(block).toMatch(/replaces the media section's sentence about no image model/);
   });
@@ -187,11 +188,11 @@ describe('a new game is planned before it is built', () => {
     expect(block).toMatch(/cannot approve/i);
   });
 
-  it('has the written plan estimate the art, and says the budget is the user\'s', () => {
+  it('has the written plan estimate the art, and keeps plan approval separate from the budget', () => {
     expect(block).toMatch(/List the art to be made/);
     expect(block).toMatch(/how many images that is and what it costs/);
     expect(block).toContain(`about ${ART_BUDGET_ESTIMATE_CREDITS.image} credits a new image`);
-    expect(block).toMatch(/The user sets that budget on the approve bar; you cannot set it/);
+    expect(block).toMatch(/art budget line above the message box.*approving the game plan itself does not spend credits and you cannot set the budget/);
   });
 
   it('limits autonomous art to after approval', () => {

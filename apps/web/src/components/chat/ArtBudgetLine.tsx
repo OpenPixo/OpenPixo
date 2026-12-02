@@ -14,7 +14,7 @@
  */
 import { useState, type FormEvent } from 'react';
 import { Button, Input } from '@openpixo/components';
-import { gamePlanIsPending, type ArtSpendingMode, type GamePlanState, type SetArtBudgetRequest } from '@openpixo/contracts';
+import type { ArtSpendingMode, GamePlanState, SetArtBudgetRequest } from '@openpixo/contracts';
 import { useT } from '../../i18n';
 import { artBudgetLine, artSpendingMode, budgetDraft, unclaimedApprovalCredits } from '../../runtime/chat/art-budget';
 import { setArtBudget } from '../../state/art-budget';
@@ -24,17 +24,17 @@ import styles from './ArtBudgetLine.module.css';
 
 export function ArtBudgetLine({
   projectId,
-  plan,
   streaming,
   viewerOnly,
 }: {
   projectId: string | null | undefined;
-  plan: GamePlanState | null | undefined;
+  plan?: GamePlanState | null | undefined;
   streaming: boolean;
   viewerOnly?: boolean | undefined;
 }) {
   const t = useT();
-  const enabled = Boolean(projectId) && !gamePlanIsPending({ gamePlan: plan ?? undefined }) && !viewerOnly;
+  // Independent from planning: art credits and spending mode stay in one calm line throughout the project.
+  const enabled = Boolean(projectId) && !viewerOnly;
   const { state, setState } = useArtBudget(projectId, { enabled, streaming });
   const [draft, setDraft] = useState<string | null>(null);
   const [modeDraft, setModeDraft] = useState<ArtSpendingMode | null>(null);

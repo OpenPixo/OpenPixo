@@ -4372,6 +4372,10 @@ export interface Dict {
   'chat.artRequest.leftAfter': string;
   'chat.artRequest.details': string;
   'chat.artRequest.hideDetails': string;
+  'chat.artRequest.approveSetBudget': string;
+  'chat.artRequest.approveRaiseBudget': string;
+  'chat.artRequest.needsBudgetUnset': string;
+  'chat.artRequest.needsBudgetRaise': string;
   'chat.status.idle': string;
   'chat.status.starting': string;
   'chat.status.thinking': string;

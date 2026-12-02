@@ -15,7 +15,7 @@ import type { Dict } from '../../i18n/types';
 import { useT } from '../../i18n';
 import { artSpendingMode } from '../../runtime/chat/art-budget';
 import { artRequestStatus } from '../../runtime/chat/art-request';
-import { ArtBudgetRequestError, approveArt, setArtSpendingMode } from '../../state/art-budget';
+import { ArtBudgetRequestError, approveArt, setArtBudget, setArtSpendingMode } from '../../state/art-budget';
 import { StatusMark } from './primitives/StatusMark';
 import { useArtBudget } from './useArtBudget';
 import styles from './ArtRequestCard.module.css';
@@ -66,7 +66,8 @@ export function ArtRequestCard({
   const approvalMessage = t('chat.artRequest.message', { credits: card.credits });
   const status = artRequestStatus({ card, latest, nextUserContent, approvalMessage, busy: streaming, budget: state });
   const asks = artSpendingMode(state) === 'ask';
-  const disabled = status.kind !== 'ready' || working || sendDisabled || !onSend || !projectId;
+  const canApprove = status.kind === 'ready' || status.kind === 'needs-budget';
+  const disabled = !canApprove || working || sendDisabled || !onSend || !projectId;
   const answered = status.kind === 'approved';
 
   async function approve(always: boolean) {
@@ -74,7 +75,11 @@ export function ArtRequestCard({
     setWorking(true);
     setError(null);
     try {
-      if (always) setState(await setArtSpendingMode(projectId, 'auto'));
+      if (status.kind === 'needs-budget') {
+        setState(await setArtBudget(projectId, { credits: status.newLimit, ...(always ? { mode: 'auto' } : {}) }));
+      } else if (always) {
+        setState(await setArtSpendingMode(projectId, 'auto'));
+      }
       setState(await approveArt(projectId, card.credits));
     } catch (failure) {
       console.warn('Failed to approve the art', failure);
@@ -94,7 +99,7 @@ export function ArtRequestCard({
   }
 
   const remaining = state?.budget?.remainingCredits ?? null;
-  const leftAfter = remaining !== null && open && status.kind !== 'over-budget' ? remaining - card.credits : null;
+  const leftAfter = remaining !== null && open && status.kind === 'ready' ? remaining - card.credits : null;
   const count = card.items.length + card.hiddenItems;
   const detailsId = useId();
 
@@ -175,13 +180,15 @@ export function ArtRequestCard({
       <div className={styles.foot}>
         <p className={styles.quiet}>{t('chat.artRequest.orReply')}</p>
         <div className={styles.actions}>
-          {asks ? (
+          {asks && status.kind !== 'needs-budget' ? (
             <Button size="sm" variant="secondary" disabled={disabled} data-testid="art-request-approve-always" onClick={() => { void approve(true); }}>
               {t('chat.artRequest.approveAlways')}
             </Button>
           ) : null}
           <Button size="sm" variant="primary" disabled={disabled} data-testid="art-request-approve" onClick={() => { void approve(false); }}>
-            {t('chat.artRequest.approve', { credits: card.credits })}
+            {status.kind === 'needs-budget'
+              ? t(status.hasExistingBudget ? 'chat.artRequest.approveRaiseBudget' : 'chat.artRequest.approveSetBudget', { limit: status.newLimit })
+              : t('chat.artRequest.approve', { credits: card.credits })}
           </Button>
         </div>
       </div>
@@ -195,11 +202,15 @@ function heading(t: ReturnType<typeof useT>, count: number): string {
 }
 
 function StatusLine({ status, t }: { status: ReturnType<typeof artRequestStatus>; t: ReturnType<typeof useT> }) {
-  const text = status.kind === 'over-budget' ? t('chat.artRequest.overBudget', { needed: status.needed, left: status.left })
-    : status.kind === 'busy' ? t('chat.artRequest.busy')
-      : status.kind === 'loading' ? t('chat.artRequest.loading')
-        : status.kind === 'stale' ? t('chat.artRequest.stale')
-          : null;
+  const text = status.kind === 'needs-budget'
+    ? status.hasExistingBudget
+      ? t('chat.artRequest.needsBudgetRaise', { needed: status.needed, left: status.left, limit: status.newLimit })
+      : t('chat.artRequest.needsBudgetUnset', { limit: status.newLimit })
+    : status.kind === 'over-budget' ? t('chat.artRequest.overBudget', { needed: status.needed, left: status.left })
+      : status.kind === 'busy' ? t('chat.artRequest.busy')
+        : status.kind === 'loading' ? t('chat.artRequest.loading')
+          : status.kind === 'stale' ? t('chat.artRequest.stale')
+            : null;
   if (!text) return null;
   return <p className={styles.note} data-testid="art-request-status">{text}</p>;
 }

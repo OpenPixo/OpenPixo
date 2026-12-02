@@ -93,8 +93,14 @@ describe('the art budget line', () => {
     expect(isOpen()).toBe(true);
   });
 
+  it('stays available during planning independently of the plan approval bar', async () => {
+    stubDaemon(state({ budget: null }));
+    renderLine({ plan: { status: 'planning' as const, startedAt: 1 } });
+    await waitFor(() => expect(isOpen()).toBe(true));
+    expect(screen.getByTestId('art-budget-summary').textContent).toBe(en['chat.artBudget.unset']);
+  });
+
   it.each([
-    ['while planning', { plan: { status: 'planning' as const, startedAt: 1 } }],
     ['for someone who can only view', { viewerOnly: true }],
     ['with no project', { projectId: null }],
   ])('asks nothing and stays closed %s', async (_name, props) => {

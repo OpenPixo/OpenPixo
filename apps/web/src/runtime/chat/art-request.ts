@@ -67,6 +67,8 @@ export function stripTrailingOpenArtRequest(text: string): { text: string; hadOp
 export type ArtRequestStatus =
   /** The user can approve it now. */
   | { kind: 'ready' }
+  /** The project budget is unset or too low, but the account balance covers raising it in one click. */
+  | { kind: 'needs-budget'; needed: number; left: number; newLimit: number; hasExistingBudget: boolean }
   /** The answer is already in the conversation. */
   | { kind: 'approved' }
   /** The conversation moved on without approving this card. */
@@ -79,7 +81,8 @@ export type ArtRequestStatus =
 
 /**
  * What an art card lets the user do, in order of what matters: an answered or passed
- * card is history; a running turn makes approval wait; then the budget must cover it.
+ * card is history; a running turn makes approval wait; then if the budget is short
+ * but the signed-in account balance can cover raising it, offer a one-click raise + approve.
  */
 export function artRequestStatus(input: {
   card: ArtRequestCard;
@@ -100,6 +103,20 @@ export function artRequestStatus(input: {
   if (busy || budget?.runActive) return { kind: 'busy' };
   if (!budget) return { kind: 'loading' };
   const left = budget.budget?.remainingCredits ?? 0;
-  if (card.credits > left) return { kind: 'over-budget', needed: card.credits, left };
+  if (card.credits > left) {
+    const used = budget.budget?.usedCredits ?? 0;
+    const newLimit = used + card.credits;
+    const maxCredits = budget.account?.maxCredits ?? null;
+    if (budget.account?.signedIn && maxCredits !== null && newLimit <= maxCredits) {
+      return {
+        kind: 'needs-budget',
+        needed: card.credits,
+        left,
+        newLimit,
+        hasExistingBudget: (budget.budget?.limitCredits ?? 0) > 0,
+      };
+    }
+    return { kind: 'over-budget', needed: card.credits, left };
+  }
   return { kind: 'ready' };
 }

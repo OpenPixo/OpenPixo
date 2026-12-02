@@ -16,9 +16,9 @@ Daemon paths below are under `apps/daemon/src/`.
 
 ## The ledger and who sets a budget
 
-- A user with credits and no own image tool gets art from the agent by approving an art budget with the plan. The ledger is two SQLite tables in `game/art-budget.ts`, never project metadata, because metadata is read-modify-written in many places.
-- Only the user sets a budget: the approve bar, the line above the composer (`apps/web/src/components/chat/ArtBudgetLine.tsx`), or `pixo game plan budget`. `routes/art-budget.ts` refuses an agent's token and waits while the project has an active run.
-- A budget the user saves on the approve bar before approval pays for planning's style samples; audio and 3D still wait for approval.
+- A user with credits and no own image tool gets art from the agent through the project's art budget and per-batch art cards — kept strictly separate from game plan approval (`GamePlanBar` approves the plan only, never modifies credits). The ledger is two SQLite tables in `game/art-budget.ts`, never project metadata, because metadata is read-modify-written in many places.
+- Only the user sets a budget or approves spending: the independent art budget line above the composer (`apps/web/src/components/chat/ArtBudgetLine.tsx`, shown during both planning and build), one-click budget raise + approve on an `<art-request>` card (`ArtRequestCard.tsx`), or `pixo game plan budget`. `routes/art-budget.ts` refuses an agent's token and waits while the project has an active run.
+- A budget the user approves during planning (via an art card or the art budget line) pays for planning's style samples; audio and 3D still wait for plan approval.
 
 ## Pricing and settlement
 
