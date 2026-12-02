@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { Button, SegmentedTabs } from '@openpixo/components';
+import type { MotionMode } from '@openpixo/contracts';
 import { useI18n } from '../../i18n';
 import type { Dict } from '../../i18n/types';
 import { Icon } from '../Icon';
@@ -10,12 +11,20 @@ import styles from './Motion.module.css';
 
 export const MOOD_NAMES: Record<string, keyof Dict> = {
   calm: 'motion.mood.calm', smile: 'motion.mood.smile', happy: 'motion.mood.happy', angry: 'motion.mood.angry', sad: 'motion.mood.sad', surprised: 'motion.mood.surprised', shy: 'motion.mood.shy',
+  tongue: 'motion.mood.tongue', fang: 'motion.mood.fang', puff: 'motion.mood.puff', spiral: 'motion.mood.spiral', star: 'motion.mood.star', cry: 'motion.mood.cry', gloom: 'motion.mood.gloom',
 };
 /** The settings the pose tab offers, in this order; one the player does not have is left out. */
 const POSE: [string, keyof Dict][] = [
   ['angleX', 'motion.pose.angleX'], ['angleY', 'motion.pose.angleY'], ['angleZ', 'motion.pose.angleZ'], ['bodyX', 'motion.pose.bodyX'], ['bodyZ', 'motion.pose.bodyZ'],
   ['gazeX', 'motion.pose.gazeX'], ['gazeY', 'motion.pose.gazeY'], ['eyeOpenL', 'motion.pose.eyeOpenL'], ['eyeOpenR', 'motion.pose.eyeOpenR'], ['browY', 'motion.pose.browY'],
-  ['mouthOpen', 'motion.pose.mouthOpen'], ['mouthRound', 'motion.pose.mouthRound'], ['blush', 'motion.pose.blush'], ['lightX', 'motion.pose.lightX'],
+  ['mouthOpen', 'motion.pose.mouthOpen'], ['mouthRound', 'motion.pose.mouthRound'], ['blush', 'motion.pose.blush'], ['eyeThrough', 'motion.pose.eyeThrough'], ['lightX', 'motion.pose.lightX'],
+];
+const CG_PARAMS: [string, keyof Dict, number][] = [
+  ['breath', 'motion.cg.param.breath', 1.0],
+  ['parallax', 'motion.cg.param.parallax', 1.15],
+  ['hair', 'motion.cg.param.hair', 1.25],
+  ['fx', 'motion.cg.param.fx', 1.0],
+  ['head', 'motion.cg.param.head', 1.0],
 ];
 const FRAMING_NAMES: Record<MotionFraming, keyof Dict> = { full: 'motion.view.full', half: 'motion.view.half', face: 'motion.view.face' };
 const SPEEDS = [0.5, 1, 2] as const;
@@ -37,43 +46,59 @@ function keptBackdrop(): { kind: Backdrop; color: string } {
 }
 function keepBackdrop(value: { kind: Backdrop; color: string }): void { try { localStorage.setItem(KEPT, JSON.stringify(value)); } catch { /* a convenience */ } }
 
-/** Where a slider starts: open eyes, everything else at rest. */
-const rest = (name: string, [low, high]: readonly [number, number]): number => Math.min(high, Math.max(low, name.startsWith('eyeOpen') ? 1 : 0));
+/** Where a slider starts: open eyes, eyeThrough at 0.28, everything else at rest. */
+const rest = (name: string, [low, high]: readonly [number, number]): number => Math.min(high, Math.max(low, name.startsWith('eyeOpen') ? 1 : name === 'eyeThrough' ? 0.28 : 0));
 
 /**
- * One moving character to look at closely: framing and zoom, backdrop, pausing and speed, where it looks, a picture
- * of it, full screen; beside it its moods, its pose, and what to do with it (`use`).
+ * Unified viewer for both Standing Rigs (bust & full-body) and pose-preserving Living CGs.
  */
-export function MotionViewer({ characterId, name, use }: { characterId: string; name: string; use: ReactNode }) {
+export function MotionViewer({ characterId, name, mode = 'bust', use }: { characterId: string; name: string; mode?: MotionMode; use: ReactNode }) {
   const { t } = useI18n();
   const wrap = useRef<HTMLDivElement>(null), host = useRef<HTMLDivElement>(null), playback = useRef<MotionPlayback>({ paused: false, speed: 1 });
   const camera = useRef<MotionCamera>(WHOLE);
   const [zoom, setZoom] = useState(1), [framing, setFraming] = useState<MotionFraming | null>('full');
   const [paused, setPaused] = useState(false), [speed, setSpeed] = useState(1), [gaze, setGaze] = useState<Gaze>('follow');
   const [backdrop, setBackdrop] = useState(keptBackdrop), [tab, setTab] = useState<Tab>('moods');
-  const [mood, setMood] = useState('calm'), [held, setHeld] = useState<Record<string, number>>({}), [dot, setDot] = useState({ x: 0.5, y: 0.5 });
+  const [mood, setMood] = useState('calm'), [outfitIdx, setOutfitIdx] = useState(0), [comparing, setComparing] = useState(false);
+  const [held, setHeld] = useState<Record<string, number>>({}), [dot, setDot] = useState({ x: 0.5, y: 0.5 });
 
   const place = useCallback((actor: MotionActor | null, next?: MotionCamera) => {
     if (next) camera.current = next;
     if (!actor) return;
-    showCamera(actor, camera.current);
-    setZoom(camera.current.zoom);
+    if (actor.kind === 'living-cg') {
+      actor.fit?.();
+      setZoom(1);
+    } else if (actor.fullBody && !next) {
+      actor.fit?.();
+      setZoom(1);
+    } else {
+      showCamera(actor, camera.current);
+      setZoom(camera.current.zoom);
+    }
     if (playback.current.paused) actor.update(1e-4);
   }, []);
   const { state, actor } = useMotionActor(characterId, host, playback, a => place(a));
-  const canFrame = Boolean(actor?.frame);
+  const isLivingCg = mode === 'living-cg' || actor?.kind === 'living-cg';
+  const canFrame = !isLivingCg && Boolean(actor?.frame);
 
   useEffect(() => { playback.current = { paused, speed }; }, [paused, speed]);
   useEffect(() => { keepBackdrop(backdrop); }, [backdrop]);
-  useEffect(() => { setMood('calm'); setHeld({}); setGaze('follow'); camera.current = WHOLE; setFraming('full'); }, [characterId]);
+  useEffect(() => { setMood('calm'); setOutfitIdx(0); setComparing(false); setHeld({}); setGaze('follow'); setTab('moods'); camera.current = WHOLE; setFraming('full'); }, [characterId]);
 
   const frameTo = (next: MotionFraming): void => {
-    if (!actor) return;
+    if (!actor || isLivingCg) return;
     setFraming(next);
+    if (next === 'full' && actor.fullBody) {
+      actor.fit?.();
+      camera.current = WHOLE;
+      setZoom(1);
+      if (playback.current.paused) actor.update(1e-4);
+      return;
+    }
     place(actor, framed(next, actor.canvas.width, actor.canvas.height));
   };
   const zoomBy = (factor: number, px?: number, py?: number): void => {
-    if (!actor) return;
+    if (!actor || isLivingCg) return;
     const { width, height } = actor.canvas;
     setFraming(null);
     place(actor, zoomAt(camera.current, factor, px ?? width / 2, py ?? height / 2, width, height));
@@ -82,7 +107,7 @@ export function MotionViewer({ characterId, name, use }: { characterId: string; 
   // the wheel zooms; React's own wheel listener cannot stop the page from scrolling
   useEffect(() => {
     const box = host.current;
-    if (!box || !actor?.frame) return;
+    if (!box || !canFrame || !actor) return;
     const wheel = (event: WheelEvent): void => {
       event.preventDefault();
       const rect = box.getBoundingClientRect();
@@ -112,7 +137,10 @@ export function MotionViewer({ characterId, name, use }: { characterId: string; 
     if (drag.current) {
       setFraming(null);
       place(actor, panBy(drag.current.camera, at.x - drag.current.x, at.y - drag.current.y, actor.canvas.width, actor.canvas.height));
-    } else if (gaze === 'follow') actor.lookAt(...gazeAt(camera.current, at.x, at.y, actor.canvas.width, actor.canvas.height));
+    } else if (gaze === 'follow') {
+      if (isLivingCg) actor.lookAt(at.nx * 2 - 1, at.ny * 2 - 1);
+      else actor.lookAt(...gazeAt(camera.current, at.x, at.y, actor.canvas.width, actor.canvas.height));
+    }
   };
   const up = (): void => { drag.current = null; };
 
@@ -138,6 +166,7 @@ export function MotionViewer({ characterId, name, use }: { characterId: string; 
     if (paused) actor?.update(1e-4);
   };
   const letGo = (): void => { actor?.release?.(); setHeld({}); lookAs('follow'); };
+  const compare = (on: boolean): void => { setComparing(on); actor?.setStatic?.(on); };
 
   const picture = (): void => {
     actor?.canvas.toBlob(blob => {
@@ -154,13 +183,17 @@ export function MotionViewer({ characterId, name, use }: { characterId: string; 
     else void wrap.current?.requestFullscreen?.();
   };
 
-  const moods = actor?.moods ?? Object.keys(MOOD_NAMES);
+  const moods = actor?.moods ?? Object.keys(MOOD_NAMES).slice(0, 7);
+  const outfits = actor?.outfits ?? [];
   const pose = actor?.params && actor.set ? POSE.filter(([key]) => actor.params![key]) : [];
   const shown = state === 'shown';
-  const backdropClass = styles[`backdrop_${backdrop.kind}`] ?? '';
+  const backdropClass = isLivingCg ? styles.backdrop_dark : (styles[`backdrop_${backdrop.kind}`] ?? '');
+  const tabItems = isLivingCg
+    ? [{ value: 'moods', label: t('motion.tabs.preview') }, { value: 'use', label: t('motion.tabs.use') }]
+    : [{ value: 'moods', label: t('motion.tabs.moods') }, { value: 'pose', label: t('motion.tabs.pose') }, { value: 'use', label: t('motion.tabs.use') }];
 
   return <div className={styles.detail}>
-    <div ref={wrap} className={`${styles.viewer} ${backdropClass}`} style={backdrop.kind === 'color' ? { background: backdrop.color } : undefined} data-backdrop={backdrop.kind}>
+    <div ref={wrap} className={`${styles.viewer} ${backdropClass}`} style={!isLivingCg && backdrop.kind === 'color' ? { background: backdrop.color } : undefined} data-backdrop={isLivingCg ? 'dark' : backdrop.kind}>
       <div ref={host} className={styles.stage} role="img" aria-label={name} data-testid="motion-stage" data-state={state}
         onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onDoubleClick={() => frameTo('full')}
         onPointerLeave={() => { if (gaze === 'follow') actor?.lookAway?.(); }}>
@@ -176,14 +209,14 @@ export function MotionViewer({ characterId, name, use }: { characterId: string; 
           <span className={styles.zoom} data-testid="motion-zoom">{Math.round(zoom * 100)}%</span>
           <button type="button" className={styles.tool} aria-label={t('motion.view.zoomIn')} onClick={() => zoomBy(1.2)}><Icon name="plus" size={14} /></button>
         </div>}
-        <div className={`${styles.toolbar} ${styles.toolbarEnd}`} role="group" aria-label={t('motion.bg.label')}>
+        {!isLivingCg && <div className={`${styles.toolbar} ${styles.toolbarEnd}`} role="group" aria-label={t('motion.bg.label')}>
           <span className={styles.toolLabel}>{t('motion.bg.label')}</span>
           {BACKDROPS.map(([kind, label]) => <button key={kind} type="button" className={`${styles.swatch} ${styles[`swatch_${kind}`] ?? ''}`} aria-label={t(label)} title={t(label)} aria-pressed={backdrop.kind === kind}
             onClick={() => setBackdrop(b => ({ ...b, kind }))} data-testid={`motion-bg-${kind}`} />)}
           <label className={`${styles.swatch} ${styles.swatch_color}`} title={t('motion.bg.color')} data-on={backdrop.kind === 'color' ? 'true' : undefined}>
             <input type="color" value={backdrop.color} aria-label={t('motion.bg.color')} onChange={e => setBackdrop({ kind: 'color', color: e.target.value })} onClick={() => setBackdrop(b => ({ ...b, kind: 'color' }))} />
           </label>
-        </div>
+        </div>}
         <div className={`${styles.toolbar} ${styles.toolbarBottom}`} role="toolbar" aria-label={t('motion.play.label')}>
           <button type="button" className={styles.tool} onClick={() => setPaused(p => !p)} aria-pressed={paused} data-testid="motion-pause">
             <Icon name={paused ? 'play' : 'pause'} size={14} /> {paused ? t('motion.play.play') : t('motion.play.pause')}
@@ -196,6 +229,14 @@ export function MotionViewer({ characterId, name, use }: { characterId: string; 
           <div className={styles.toggles} role="group" aria-label={t('motion.gaze.label')}>
             {GAZES.map(([g, label]) => <button key={g} type="button" className={styles.toggle} aria-pressed={gaze === g} onClick={() => lookAs(g)} data-testid={`motion-gaze-${g}`}>{t(label)}</button>)}
           </div>
+          {isLivingCg && <>
+            <span className={styles.toolSep} />
+            <button type="button" className={styles.tool} aria-pressed={comparing}
+              onPointerDown={() => compare(true)} onPointerUp={() => compare(false)} onPointerLeave={() => compare(false)} onPointerCancel={() => compare(false)}
+              data-testid="motion-compare">
+              {t('motion.compareHold')}
+            </button>
+          </>}
           <span className={styles.toolSep} />
           <button type="button" className={styles.tool} onClick={picture} aria-label={t('motion.play.picture')} title={t('motion.play.picture')} data-testid="motion-picture"><Icon name="image" size={15} /></button>
           <button type="button" className={styles.tool} onClick={fullScreen} aria-label={t('motion.play.fullScreen')} title={t('motion.play.fullScreen')}><Icon name="maximize" size={15} /></button>
@@ -204,22 +245,46 @@ export function MotionViewer({ characterId, name, use }: { characterId: string; 
       </>}
     </div>
     <aside className={styles.panel}>
-      <SegmentedTabs className={styles.tabs} label={t('motion.tabs.label')} value={tab} onValueChange={v => setTab(v as Tab)}
-        items={[{ value: 'moods', label: t('motion.tabs.moods') }, { value: 'pose', label: t('motion.tabs.pose') }, { value: 'use', label: t('motion.tabs.use') }]} />
-      {tab === 'moods' && <div className={styles.tabBody}>
+      <SegmentedTabs className={styles.tabs} label={t('motion.tabs.label')} value={tab} onValueChange={v => setTab(v as Tab)} items={tabItems} />
+      {tab === 'moods' && !isLivingCg && <div className={styles.tabBody}>
         <h3>{t('motion.tabs.moods')}</h3>
         <div className={styles.moods}>
           {moods.map(m => <button key={m} type="button" className={styles.mood} aria-pressed={mood === m} disabled={!shown} onClick={() => setMood(actor?.mood(m) ?? m)}>
             {MOOD_NAMES[m] ? t(MOOD_NAMES[m]) : m}
           </button>)}
         </div>
+        {outfits.length > 1 && <>
+          <h3>{t('motion.outfits')}</h3>
+          <div className={styles.moods}>
+            {outfits.map((key, i) => <button key={key} type="button" className={styles.mood} aria-pressed={outfitIdx === i} disabled={!shown}
+              onClick={() => setOutfitIdx(actor?.outfit?.(i) ?? i)} data-testid={`motion-outfit-${i}`}>
+              {t('motion.outfitOne', { n: i + 1 })}
+            </button>)}
+          </div>
+        </>}
         <h3>{t('motion.talk')}</h3>
         <div className={styles.row}>
           <Button size="sm" variant="secondary" disabled={!shown} onClick={() => actor?.talk(1.5)} data-testid="motion-talk">{t('motion.talkShort')}</Button>
           <Button size="sm" variant="secondary" disabled={!shown} onClick={() => actor?.talk(5)}>{t('motion.talkLong')}</Button>
         </div>
       </div>}
-      {tab === 'pose' && <div className={styles.tabBody}>
+      {tab === 'moods' && isLivingCg && <div className={styles.tabBody} data-testid="motion-cg-controls">
+        <h3>{t('motion.tabs.preview')}</h3>
+        <div className={styles.row}>
+          <Button size="sm" variant="secondary" disabled={!shown} onClick={() => actor?.talk(3.2)} data-testid="motion-talk">{t('motion.talk')}</Button>
+          <Button size="sm" variant="secondary" disabled={!shown} onClick={() => actor?.blink?.()} data-testid="motion-blink">{t('motion.blink')}</Button>
+        </div>
+        <h3>{t('motion.pose.fine')}</h3>
+        {CG_PARAMS.map(([key, label, def]) => {
+          const range = actor?.params?.[key] ?? ([0, 2] as const), value = held[key] ?? def;
+          return <label key={key} className={styles.slider} data-held={key in held ? 'true' : undefined}>
+            <span>{t(label)}</span>
+            <input type="range" min={range[0]} max={range[1]} step={0.05} value={value} onChange={e => hold(key, Number(e.target.value))} />
+          </label>;
+        })}
+        <Button size="sm" variant="secondary" className={styles.wide} onClick={letGo} disabled={!shown}>{t('motion.cg.reset')}</Button>
+      </div>}
+      {tab === 'pose' && !isLivingCg && <div className={styles.tabBody}>
         <h3>{t('motion.pose.where')}</h3>
         <div className={styles.pad} role="slider" aria-label={t('motion.pose.where')} aria-valuetext={`${Math.round(dot.x * 100)}%, ${Math.round(dot.y * 100)}%`} tabIndex={0}
           onPointerDown={e => { e.currentTarget.setPointerCapture?.(e.pointerId); aim(e); }} onPointerMove={e => { if (e.buttons) aim(e); }}>

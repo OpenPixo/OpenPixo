@@ -3,12 +3,18 @@ import { MOTION_PLAYER_URL } from '../../providers/motion';
 /** What the Pixo Motion player gives for one character (`game-sdk/openpixo-motion/web`). */
 export interface MotionActor {
   canvas: HTMLCanvasElement;
+  kind?: 'standing' | 'living-cg';
+  fullBody?: boolean;
   moods?: string[];
+  outfits?: string[];
   /** Each setting `set` takes, with its lowest and highest value. */
   params?: Record<string, readonly [number, number]>;
   update(seconds: number): void;
   mood(name: string): string;
   talk(seconds?: number): void;
+  blink?(): void;
+  outfit?(index: number): number;
+  setStatic?(staticMode: boolean): void;
   lookAt(x: number, y: number): void;
   lookAway?(): void;
   /** Places it in the canvas again after the canvas changed size. */

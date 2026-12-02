@@ -1,7 +1,7 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import {
   MOTION_API_ERROR_CODES,
-  type InstalledMotionCharacter, type MotionApiErrorCode, type MotionCharacter, type MotionCharactersResponse, type MotionJob, type MotionPortrait, type MotionStatus,
+  type InstalledMotionCharacter, type MotionApiErrorCode, type MotionCharacter, type MotionCharactersResponse, type MotionJob, type MotionPortrait, type MotionRigMode, type MotionStatus,
 } from '@openpixo/contracts';
 import { isCloudAccountAvailable, useOpenPixoAccount } from '../hooks/useOpenPixoAccount';
 
@@ -35,16 +35,28 @@ export const fetchMotionStatus = (): Promise<MotionStatus> => json('/api/motion/
 export const fetchMotionCharacters = (): Promise<MotionCharactersResponse> => json('/api/motion/characters');
 export const fetchMotionCharacter = (id: string): Promise<MotionCharacter> => json(of(id));
 /** Paid per portrait, within the daily limit. The same request id again answers the same portrait. */
-export function paintPortrait(text: string, picture: File | null, requestId: string): Promise<MotionPortrait> {
+export function paintPortrait(text: string, picture: File | null, requestId: string, mode?: MotionRigMode): Promise<MotionPortrait> {
   const form = new FormData();
   form.append('text', text);
   form.append('requestId', requestId);
+  if (mode) form.append('mode', mode);
   if (picture) form.append('picture', picture, picture.name || 'picture');
   return json('/api/motion/portraits', 'POST', form);
 }
 export const fetchPortrait = (id: string): Promise<MotionPortrait> => json(`/api/motion/portraits/${encodeURIComponent(id)}`);
 /** Spends credits. The same request id again answers the same job. */
 export const orderMotion = (portraitId: string, name: string, requestId: string): Promise<MotionJob> => json('/api/motion/jobs', 'POST', { portraitId, name, requestId });
+/** Spends credits directly to animate an uploaded illustration without changing its pose. */
+export function orderLivingCg(opts: { name: string; picture: File; removeUi: boolean; hairBangs: boolean; parallax: boolean; requestId: string }): Promise<MotionJob> {
+  const form = new FormData();
+  form.append('name', opts.name);
+  form.append('requestId', opts.requestId);
+  form.append('removeUi', String(opts.removeUi));
+  form.append('hairBangs', String(opts.hairBangs));
+  form.append('parallax', String(opts.parallax));
+  form.append('picture', opts.picture, opts.picture.name || 'illustration');
+  return json('/api/motion/living-cg', 'POST', form);
+}
 export const fetchMotionJob = (id: string): Promise<MotionJob> => json(`/api/motion/jobs/${encodeURIComponent(id)}`);
 export const renameMotion = (id: string, name: string): Promise<MotionCharacter> => json(of(id), 'PATCH', { name });
 export const deleteMotion = (id: string): Promise<unknown> => json(of(id), 'DELETE');

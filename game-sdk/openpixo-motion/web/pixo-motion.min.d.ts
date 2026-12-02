@@ -2,7 +2,7 @@
 // Types for pixo-motion.min.js, for TypeScript games. The player itself is plain JavaScript.
 
 export interface PixoMotionOptions {
-  /** Size the character is drawn at, in pixels. Defaults to 512 by 640. */
+  /** Size the character is drawn at, in pixels. Defaults to 512 by 640 for standing rigs, or natural aspect for Living CGs. */
   width?: number;
   height?: number;
   /** Draw into this canvas instead of a new one. */
@@ -11,18 +11,30 @@ export interface PixoMotionOptions {
   onLineEnd?: () => void;
 }
 
-/** One character, drawn into its canvas. */
+/** One moving character or Living CG, drawn into its canvas. */
 export interface PixoMotion {
   /** Where it is drawn. Put it in the page, or use it as a texture. */
   readonly canvas: HTMLCanvasElement;
-  /** The moods `mood` takes. */
+  /** `'standing'` for a bust or full-body character rig, `'living-cg'` for a pose-preserving dynamic illustration. */
+  readonly kind?: 'standing' | 'living-cg';
+  /** True when this standing rig includes full-body legs and skirt/clothing physics. */
+  readonly fullBody?: boolean;
+  /** The moods `mood` takes. Empty for Living CGs. */
   readonly moods: string[];
+  /** Outfit keys available on this character (`body1`, `body2`, ...). */
+  readonly outfits?: string[];
   /** Moves it on by this many seconds and draws it. Call it every frame. */
   update(seconds: number): void;
   /** Changes its mood and returns the mood it now has (the old one when the name is not one of `moods`). */
   mood(name: string): string;
   /** Moves its mouth as if talking, for this many seconds (2.5 when left out). */
   talk(seconds?: number): void;
+  /** Triggers a natural blink immediately. */
+  blink?(): void;
+  /** Switches to the outfit at `index` and returns the active outfit index. */
+  outfit?(index: number): number;
+  /** Toggles static comparison mode (pauses deformation and shows the still base illustration on Living CGs). */
+  setStatic?(staticMode: boolean): void;
   /** Turns it to look at a point, x and y from -1 to 1: x grows to the right of the screen, y downwards (0, 0 is straight at you). */
   lookAt(x: number, y: number): void;
   /** Lets it look where it likes again. */
@@ -44,7 +56,7 @@ export interface PixoMotion {
   destroy(): void;
 }
 
-/** Reads a .pxmo file and makes the character. */
+/** Reads a .pxmo file and makes the character or Living CG. */
 export function createPixoMotion(file: ArrayBuffer, options?: PixoMotionOptions): Promise<PixoMotion>;
 
 /** Reads a .pxmo file without making a character; `createPixoMotion` also takes what it returns. */

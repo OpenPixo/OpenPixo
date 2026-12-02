@@ -1,16 +1,21 @@
 /**
- * Pixo Motion: one moving 2D character made from one portrait, delivered as a `.pxmo` file.
+ * Pixo Motion: moving 2D characters (bust or full-body) and pose-preserving Living CG illustrations, delivered as `.pxmo` files.
  * The first part is the app's copy of what the cloud's character service and the app say to each other
  * (`<characterUrl>/v1/motion/...`); a test holds its codes and states. The second part is what the daemon adds
  * for `/api/motion/*`, which the web page and `pixo motion` share. Pure types and values. Nothing here says how a
  * character is made: steps are neutral words, progress is a share, and no answer holds anything of the making.
  */
 
+export const MOTION_RIG_MODES = ['bust', 'full'] as const;
+export type MotionRigMode = (typeof MOTION_RIG_MODES)[number];
+export const MOTION_MODES = ['bust', 'full', 'living-cg'] as const;
+export type MotionMode = (typeof MOTION_MODES)[number];
+
 export const MOTION_PORTRAIT_STATES = ['painting', 'ready', 'failed'] as const;
 /** The portrait is painted first and shown; the user takes it, or asks for another. Each is paid for (`portraitPrice`), within a daily limit. */
 export type MotionPortraitState = (typeof MOTION_PORTRAIT_STATES)[number];
 export const MOTION_JOB_STATES = ['waiting', 'painting', 'checking', 'building', 'baking', 'succeeded', 'failed'] as const;
-/** An order, after the user took a portrait and confirmed the price. */
+/** An order, after the user took a portrait (or uploaded a CG) and confirmed the price. */
 export type MotionJobState = (typeof MOTION_JOB_STATES)[number];
 export const MOTION_CHARACTER_STATES = ['making', 'ready', 'failed'] as const;
 export type MotionCharacterState = (typeof MOTION_CHARACTER_STATES)[number];
@@ -28,8 +33,16 @@ export type MotionPictureType = (typeof MOTION_PICTURE_TYPES)[number];
 export interface MotionService {
   paused: boolean;
   priceVersion: number;
-  /** Credits for one finished character. Charged only when the file is delivered. */
+  /** Credits for one finished bust standing character. Charged only when the file is delivered. */
   price: number;
+  /** Credits for one finished full-body standing character. */
+  fullPrice: number;
+  /** Credits for one pose-preserving Living CG. */
+  livingCgPrice: number;
+  /** Additional credits for removing UI overlays on a Living CG. */
+  livingCgRemoveUiPrice: number;
+  /** Credits for adding an extra outfit to an existing standing character. */
+  outfitPrice: number;
   /**
    * Credits for one portrait painted from words, and from a picture: what the same picture costs through hosted image
    * generation. Apart from the character's price; charged when it is painted, returned when it fails.
@@ -44,6 +57,8 @@ export interface MotionService {
 export interface MotionPortraitRequest {
   /** The user's description, in any language. */
   text: string;
+  /** Framing of the standing rig: bust (default) or full-body. */
+  mode?: MotionRigMode;
   /** A picture of the character to start from, as base64. */
   picture?: { type: MotionPictureType; data: string };
   /** Asking again with the same id answers the same portrait. */
@@ -52,6 +67,7 @@ export interface MotionPortraitRequest {
 
 export interface MotionPortrait {
   id: string;
+  mode: MotionRigMode;
   state: MotionPortraitState;
   /** The words it was painted from. */
   text: string;
@@ -65,6 +81,19 @@ export interface MotionPortrait {
 }
 
 export interface MotionOrderRequest { portraitId: string; name: string; requestId: string }
+
+/** Direct pose-preserving Living CG order from an uploaded illustration (no portrait step). */
+export interface MotionLivingCgOrderRequest {
+  name: string;
+  picture: { type: MotionPictureType; data: string };
+  /** Remove dialogue box / HUD overlays before animating (+livingCgRemoveUiPrice credits). */
+  removeUi?: boolean;
+  /** Separate overhanging front hair bangs for independent sway. Default true. */
+  hairBangs?: boolean;
+  /** Enable multi-plane background parallax. Default true. */
+  parallax?: boolean;
+  requestId: string;
+}
 
 export interface MotionJob {
   id: string;
@@ -83,6 +112,7 @@ export interface MotionJob {
 export interface MotionCharacter {
   id: string;
   name: string;
+  mode: MotionMode;
   state: MotionCharacterState;
   portraitId: string;
   /** The finished file, once there is one. */
@@ -122,11 +152,21 @@ export interface MotionErrorResponse { error: { code: MotionApiErrorCode; messag
 export interface MotionStatus { available: boolean; signedIn: boolean; service: MotionService | null }
 
 /**
- * POST /api/motion/portraits. JSON `{ text, picture?, requestId? }` with the picture as base64, or multipart with the
- * fields `text` and `requestId` and the file `picture` (the web page and the CLI send that, so a big picture fits).
+ * POST /api/motion/portraits. JSON `{ text, mode?, picture?, requestId? }` with the picture as base64, or multipart with the
+ * fields `text`, `mode`, `requestId` and the file `picture` (the web page and the CLI send that, so a big picture fits).
  * Without a request id the daemon makes one.
  */
-export interface MotionPortraitCreateRequest { text: string; picture?: { type: MotionPictureType; data: string }; requestId?: string }
+export interface MotionPortraitCreateRequest { text: string; mode?: MotionRigMode; picture?: { type: MotionPictureType; data: string }; requestId?: string }
+
+/** POST /api/motion/living-cg: multipart or JSON direct pose-preserving Living CG order. */
+export interface MotionLivingCgCreateRequest {
+  name: string;
+  picture: { type: MotionPictureType; data: string };
+  removeUi?: boolean;
+  hairBangs?: boolean;
+  parallax?: boolean;
+  requestId?: string;
+}
 
 /** POST /api/motion/jobs: spends credits. The same `requestId` again answers the same job. */
 export type MotionOrderCreateRequest = MotionOrderRequest;

@@ -1,5 +1,5 @@
 import {
-  MOTION_CHARACTER_STATES, MOTION_ERROR_CODES, MOTION_JOB_STATES, MOTION_PORTRAIT_STATES,
+  MOTION_CHARACTER_STATES, MOTION_ERROR_CODES, MOTION_JOB_STATES, MOTION_MODES, MOTION_PORTRAIT_STATES, MOTION_RIG_MODES,
   type MotionCharacter, type MotionErrorCode, type MotionJob, type MotionPortrait, type MotionService,
 } from '@openpixo/contracts';
 import { MotionError } from './errors.js';
@@ -27,6 +27,10 @@ export function service(value: unknown): MotionService {
   const s = row(value);
   return {
     paused: s.paused === true, priceVersion: count(s.priceVersion), price: count(s.price),
+    fullPrice: s.fullPrice == null ? 320 : count(s.fullPrice),
+    livingCgPrice: s.livingCgPrice == null ? 90 : count(s.livingCgPrice),
+    livingCgRemoveUiPrice: s.livingCgRemoveUiPrice == null ? 15 : count(s.livingCgRemoveUiPrice),
+    outfitPrice: s.outfitPrice == null ? 30 : count(s.outfitPrice),
     // a cloud from before portraits were paid sends none: they were free there
     portraitPrice: s.portraitPrice == null ? 0 : count(s.portraitPrice),
     portraitPicturePrice: s.portraitPicturePrice == null ? 0 : count(s.portraitPicturePrice),
@@ -37,7 +41,8 @@ export function service(value: unknown): MotionService {
 export function portrait(value: unknown): MotionPortrait {
   const p = row(value);
   return {
-    id: match(MOTION_ID, p.id), state: one(MOTION_PORTRAIT_STATES, p.state), text: text(p.text, 4000), fromPicture: p.fromPicture === true, used: p.used === true,
+    id: match(MOTION_ID, p.id), mode: p.mode == null ? 'bust' : one(MOTION_RIG_MODES, p.mode),
+    state: one(MOTION_PORTRAIT_STATES, p.state), text: text(p.text, 4000), fromPicture: p.fromPicture === true, used: p.used === true,
     errorCode: reason(p.errorCode, 'MOTION_PAINTING_FAILED'), createdAt: date(p.createdAt), expiresAt: date(p.expiresAt),
   };
 }
@@ -54,7 +59,8 @@ export function job(value: unknown): MotionJob {
 export function character(value: unknown): MotionCharacter {
   const c = row(value), file = c.file == null ? null : row(c.file);
   return {
-    id: match(MOTION_ID, c.id), name: text(c.name, 200), state: one(MOTION_CHARACTER_STATES, c.state), portraitId: match(MOTION_ID, c.portraitId),
+    id: match(MOTION_ID, c.id), name: text(c.name, 200), mode: c.mode == null ? 'bust' : one(MOTION_MODES, c.mode),
+    state: one(MOTION_CHARACTER_STATES, c.state), portraitId: match(MOTION_ID, c.portraitId),
     file: file ? { bytes: count(file.bytes), sha256: match(SHA256, file.sha256) } : null,
     job: c.job == null ? null : job(c.job), createdAt: date(c.createdAt), updatedAt: date(c.updatedAt),
   };

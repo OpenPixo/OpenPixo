@@ -7,10 +7,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { motionCliTiming, runMotionCli } from '../../src/motion/cli.js';
 
 const PORTRAIT = '11111111-2222-4333-8444-555555555555', CHARACTER = '22222222-2222-4333-8444-555555555555', JOB = '33333333-2222-4333-8444-555555555555';
-const portrait = (state: string) => ({ id: PORTRAIT, state, text: 'a fox knight', fromPicture: false, used: false, errorCode: null, createdAt: '', expiresAt: '' });
+const portrait = (state: string, mode = 'bust') => ({ id: PORTRAIT, mode, state, text: 'a fox knight', fromPicture: false, used: false, errorCode: null, createdAt: '', expiresAt: '' });
 const job = (state: string, more = {}) => ({ id: JOB, characterId: CHARACTER, state, progress: state === 'succeeded' ? 1 : 0.5, creditsReserved: 60, creditsCharged: state === 'succeeded' ? 60 : null, errorCode: null, createdAt: '', updatedAt: '', ...more });
-const fox = { id: CHARACTER, name: 'Fox Knight', state: 'ready', portraitId: PORTRAIT, file: { bytes: 4, sha256: 'a'.repeat(64) }, job: null, createdAt: '', updatedAt: '' };
-const service = { available: true, signedIn: true, service: { paused: false, priceVersion: 1, price: 60, portraitPrice: 4, portraitPicturePrice: 7, portraitsPerDay: 10, portraitsLeft: 9 } };
+const fox = { id: CHARACTER, name: 'Fox Knight', mode: 'bust', state: 'ready', portraitId: PORTRAIT, file: { bytes: 4, sha256: 'a'.repeat(64) }, job: null, createdAt: '', updatedAt: '' };
+const service = { available: true, signedIn: true, service: { paused: false, priceVersion: 4, price: 60, fullPrice: 320, livingCgPrice: 90, livingCgRemoveUiPrice: 15, outfitPrice: 30, portraitPrice: 4, portraitPicturePrice: 7, portraitsPerDay: 10, portraitsLeft: 9 } };
 
 let server: Server, url: string, dir: string, asked: { route: string; method: string; body: string; type: string }[], answers: (route: string, method: string) => [number, unknown] | 'drop' | Buffer, out: string[], err: string[];
 beforeEach(async () => {
@@ -83,10 +83,31 @@ describe('pixo motion portrait', () => {
 
 describe('pixo motion order', () => {
   it('shows the price and orders nothing without --yes', async () => {
-    answers = () => [200, service];
+    answers = (route) => route === '/motion/service' ? [200, service] : [200, portrait('ready')];
     await run('order', PORTRAIT, '--name', 'Fox Knight');
-    expect(asked.map(a => a.route)).toEqual(['/motion/service']);
+    expect(asked.map(a => a.route)).toEqual(['/motion/service', `/motion/portraits/${PORTRAIT}`]);
     expect(out.join('\n')).toContain('Price: 60 credits');
+    // full-body portrait previews the full-body price (320 credits)
+    out.length = 0;
+    answers = (route) => route === '/motion/service' ? [200, service] : [200, portrait('ready', 'full')];
+    await run('order', PORTRAIT, '--name', 'Fox Knight', '--json');
+    expect(json()).toEqual({ price: 320, mode: 'full' });
+  });
+
+  it('previews and submits a Living CG with pixo motion living-cg', async () => {
+    const image = path.join(dir, 'cg.png');
+    await writeFile(image, 'CG-BYTES');
+    answers = (route) => route === '/motion/service' ? [200, service] : [200, job('waiting', { creditsReserved: 105 })];
+    await run('living-cg', '--image', image, '--name', 'Lu Cheng', '--remove-ui', '--json');
+    expect(json()).toEqual({ price: 105, removeUi: true, hairBangs: true, parallax: true });
+    expect(asked.filter(a => a.route === '/motion/living-cg')).toEqual([]);
+    out.length = 0;
+    await run('living-cg', '--image', image, '--name', 'Lu Cheng', '--remove-ui', '--yes', '--json');
+    const sent = asked.filter(a => a.route === '/motion/living-cg');
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.body).toContain('CG-BYTES');
+    expect(sent[0]!.body).toContain('Lu Cheng');
+    expect(json()).toMatchObject({ id: JOB, creditsReserved: 105 });
   });
 
   it('orders once, whatever answers get lost on the way, and waits for the character', async () => {

@@ -1,4 +1,4 @@
-import type { MotionCharacter, MotionJob, MotionOrderRequest, MotionPortrait, MotionPortraitRequest, MotionService } from '@openpixo/contracts';
+import type { MotionCharacter, MotionJob, MotionLivingCgOrderRequest, MotionOrderRequest, MotionPortrait, MotionPortraitRequest, MotionService } from '@openpixo/contracts';
 import type { CharacterAccount } from '../character/cloud.js';
 import { isMotionCode, MotionError, motionError } from './errors.js';
 import * as wire from './wire.js';
@@ -58,6 +58,10 @@ export class MotionCloud {
   /** Spends credits. The same request id answers the same job, so a lost answer can be asked for again. */
   async order(request: MotionOrderRequest): Promise<MotionJob> {
     try { return this.notice(wire.job(await this.json('jobs', 'POST', request)))!; } finally { this.account.creditsChanged(); }
+  }
+  /** Spends credits directly for a pose-preserving Living CG from an uploaded illustration. */
+  async orderLivingCg(request: MotionLivingCgOrderRequest): Promise<MotionJob> {
+    try { return this.notice(wire.job(await this.json('living-cg', 'POST', request)))!; } finally { this.account.creditsChanged(); }
   }
   async job(id: string): Promise<MotionJob> { return this.notice(wire.job(await this.json(`jobs/${id}`)))!; }
 

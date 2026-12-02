@@ -3,8 +3,8 @@ import path from 'node:path';
 import type { Express, Request, Response } from 'express';
 import multer from 'multer';
 import {
-  gamePlanIsPending, MOTION_NAME_MAX, MOTION_PICTURE_MAX_BYTES, MOTION_TEXT_MAX,
-  type GameMotionPromptInput, type MotionCharactersResponse, type MotionPictureType, type MotionPortraitRequest, type MotionStatus, type MotionSuggestion, type Project,
+  gamePlanIsPending, MOTION_NAME_MAX, MOTION_PICTURE_MAX_BYTES, MOTION_RIG_MODES, MOTION_TEXT_MAX,
+  type GameMotionPromptInput, type MotionCharactersResponse, type MotionPictureType, type MotionPortraitRequest, type MotionRigMode, type MotionStatus, type MotionSuggestion, type Project,
 } from '@openpixo/contracts';
 import { getProject } from '../db.js';
 import { detectEngineProfile } from '../game/engine-detect.js';
@@ -33,9 +33,15 @@ export interface MotionFacts { promptFacts(projectId: string | null | undefined)
 
 const REQUEST_ID = /^[A-Za-z0-9._:-]{8,200}$/u;
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/u;
-const pictureUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MOTION_PICTURE_MAX_BYTES, files: 1, fields: 4 } }).single('picture');
+const pictureUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MOTION_PICTURE_MAX_BYTES, files: 1, fields: 8 } }).single('picture');
 const record = (value: unknown): Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const invalid = (message?: string): never => { throw new MotionError('MOTION_REQUEST_INVALID', message); };
+const flag = (value: unknown, fallback: boolean): boolean => value === undefined || value === '' ? fallback : value === true || value === 'true' || value === '1';
+const rigMode = (value: unknown): MotionRigMode | undefined => {
+  if (value === undefined || value === '') return undefined;
+  const found = MOTION_RIG_MODES.find(m => m === value);
+  return found ?? invalid();
+};
 const param = (req: Request, name: string): string => String(req.params[name]);
 const id = (req: Request): string => { const value = param(req, 'id'); return MOTION_ID.test(value) ? value : (() => { throw new MotionError('MOTION_NOT_FOUND'); })(); };
 
@@ -152,8 +158,7 @@ export function registerMotionRoutes(app: Express, ctx: RegisterMotionRoutesDeps
     return sendFile(res, path.join(ctx.sdkDir, MOTION_SDK, 'web', 'pixo-motion.min.js'), 'text/javascript; charset=utf-8');
   });
 
-  // Paid per portrait, within a daily limit; only the user asks for one.
-  on('post', '/api/motion/portraits', 'user', async (req, res) => {
+  const readUploadedPicture = async (req: Request, res: Response): Promise<{ o: Record<string, unknown>; given?: NonNullable<MotionPortraitRequest['picture']> }> => {
     if (req.is('multipart/form-data')) {
       await new Promise<void>((resolve, reject) => pictureUpload(req, res, error => error ? reject(error) : resolve())).catch((error: unknown) => {
         const code = (error as { code?: string }).code;
@@ -168,11 +173,30 @@ export function registerMotionRoutes(app: Express, ctx: RegisterMotionRoutesDeps
       if (typeof p.data !== 'string' || !BASE64.test(p.data) || p.data.length > Math.ceil(MOTION_PICTURE_MAX_BYTES / 3) * 4) throw new MotionError('MOTION_PICTURE_INVALID');
       given = picture(Buffer.from(p.data, 'base64'));
     }
+    return { o, ...(given ? { given } : {}) };
+  };
+
+  // Paid per portrait, within a daily limit; only the user asks for one.
+  on('post', '/api/motion/portraits', 'user', async (req, res) => {
+    const { o, given } = await readUploadedPicture(req, res);
+    const mode = rigMode(o.mode);
     const requestId = o.requestId === undefined || o.requestId === '' ? randomUUID() : typeof o.requestId === 'string' && REQUEST_ID.test(o.requestId) ? o.requestId : invalid();
-    return cloud.paint({ text: words(o.text, Boolean(given)), ...(given ? { picture: given } : {}), requestId });
+    return cloud.paint({ text: words(o.text, Boolean(given)), ...(mode ? { mode } : {}), ...(given ? { picture: given } : {}), requestId });
   });
   on('get', '/api/motion/portraits/:id', 'read', req => cloud.portrait(id(req)));
   on('get', '/api/motion/portraits/:id/picture', 'read', async (req, res) => sendFile(res, await files.portrait(id(req)), 'image/png'));
+
+  // Direct pose-preserving Living CG from an uploaded illustration; only the user spends credits.
+  on('post', '/api/motion/living-cg', 'user', async (req, res) => {
+    const { o, given } = await readUploadedPicture(req, res);
+    if (!given) throw new MotionError('MOTION_PICTURE_INVALID');
+    const requestId = o.requestId === undefined || o.requestId === '' ? randomUUID() : typeof o.requestId === 'string' && REQUEST_ID.test(o.requestId) ? o.requestId : invalid();
+    return cloud.orderLivingCg({
+      name: title(o.name), picture: given,
+      removeUi: flag(o.removeUi, false), hairBangs: flag(o.hairBangs, true), parallax: flag(o.parallax, true),
+      requestId,
+    });
+  });
 
   // The one way to spend credits here, with a portrait the user took and a price they were shown.
   on('post', '/api/motion/jobs', 'user', async req => {

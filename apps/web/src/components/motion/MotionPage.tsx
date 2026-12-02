@@ -40,6 +40,7 @@ export function MotionPage({ characterId, games, onOpenAccount, onOpenProject }:
   const { credits } = useOpenPixoCredits(signedIn);
   const [characters, setCharacters] = useState<MotionCharacter[] | null>(null), [suggestions, setSuggestions] = useState<MotionSuggestion[]>([]);
   const [failed, setFailed] = useState<string | null>(null);
+  const [filter, setFilter] = useState<'all' | 'standing' | 'living-cg'>('all');
   const maker = useMotionMaker();
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
@@ -108,7 +109,8 @@ export function MotionPage({ characterId, games, onOpenAccount, onOpenProject }:
   else {
     // being made first, then finished ones, then what did not work out
     const order = { making: 0, ready: 1, failed: 2 } as const;
-    const sorted = [...characters].sort((a, b) => order[a.state] - order[b.state]);
+    const filtered = characters.filter(c => filter === 'all' ? true : filter === 'living-cg' ? c.mode === 'living-cg' : c.mode !== 'living-cg');
+    const sorted = [...filtered].sort((a, b) => order[a.state] - order[b.state]);
     const card = (c: MotionCharacter) => <MotionCard key={c.id} character={c} onOpen={() => navigate({ kind: 'home', view: 'motion', motionId: c.id })}
       onDeleted={() => setCharacters(all => all?.filter(x => x.id !== c.id) ?? null)} onChange={() => void read()} />;
     const going = maker.step.kind !== 'describe';
@@ -120,6 +122,13 @@ export function MotionPage({ characterId, games, onOpenAccount, onOpenProject }:
         <Button size="sm" variant="primary" onClick={() => { maker.setText(s.text); maker.setStep({ kind: 'describe' }); setSuggestions(all => all.filter(x => x.id !== s.id)); void dropMotionSuggestion(s.id).catch(() => {}); toNew(); }}>{t('motion.useSuggestion')}</Button>
         <Button size="sm" variant="ghost" onClick={() => { setSuggestions(all => all.filter(x => x.id !== s.id)); void dropMotionSuggestion(s.id).catch(() => {}); }}>{t('motion.dismiss')}</Button>
       </div>)}
+      {characters.length > 4 && <div className={styles.filters} role="group" aria-label={t('motion.mode.label')}>
+        {([['all', 'motion.filter.all'], ['standing', 'motion.filter.standing'], ['living-cg', 'motion.filter.livingCg']] as const).map(([key, label]) => (
+          <button key={key} type="button" className={styles.filterPill} aria-pressed={filter === key} onClick={() => setFilter(key)} data-testid={`motion-filter-${key}`}>
+            {t(label)}
+          </button>
+        ))}
+      </div>}
       <div className={styles.cards}>
         <button type="button" className={`${styles.card} ${styles.newCard}`} onClick={toNew} data-testid="motion-new">
           <span className={styles.cardStage}>

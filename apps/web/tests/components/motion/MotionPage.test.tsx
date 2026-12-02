@@ -16,16 +16,16 @@ vi.mock('../../../src/hooks/useOpenPixoAccount', () => ({
   isCloudAccountAvailable: () => true,
 }));
 const actor = {
-  canvas: null as unknown as HTMLCanvasElement, moods: ['calm', 'happy'], params: { angleX: [-30, 30] as const, mouthOpen: [0, 1] as const },
-  update: vi.fn(), mood: vi.fn((name: string) => name), talk: vi.fn(), lookAt: vi.fn(), lookAway: vi.fn(), fit: vi.fn(), frame: vi.fn(), set: vi.fn(), release: vi.fn(),
+  canvas: null as unknown as HTMLCanvasElement, kind: 'standing' as 'standing' | 'living-cg', moods: ['calm', 'happy'], params: { angleX: [-30, 30] as const, mouthOpen: [0, 1] as const },
+  update: vi.fn(), mood: vi.fn((name: string) => name), talk: vi.fn(), blink: vi.fn(), setStatic: vi.fn(), lookAt: vi.fn(), lookAway: vi.fn(), fit: vi.fn(), frame: vi.fn(), set: vi.fn(), release: vi.fn(),
 };
 const player = { createPixoMotion: vi.fn(async () => actor) };
 vi.mock('../../../src/components/motion/motion-player', () => ({ loadMotionPlayer: async () => player, canShowMotion: () => true }));
 
 const PORTRAIT = '11111111-2222-4333-8444-555555555555', ID = '22222222-2222-4333-8444-555555555555', OTHER = '33333333-2222-4333-8444-555555555555', at = '2026-11-27T00:00:00.000Z';
-const portrait = (change: Partial<MotionPortrait> = {}): MotionPortrait => ({ id: PORTRAIT, state: 'painting', text: 'a fox knight', fromPicture: false, used: false, errorCode: null, createdAt: at, expiresAt: at, ...change });
+const portrait = (change: Partial<MotionPortrait> = {}): MotionPortrait => ({ id: PORTRAIT, mode: 'bust', state: 'painting', text: 'a fox knight', fromPicture: false, used: false, errorCode: null, createdAt: at, expiresAt: at, ...change });
 const job = (change: Partial<MotionJob> = {}): MotionJob => ({ id: 'job-00000001', characterId: ID, state: 'building', progress: 0.5, creditsReserved: 60, creditsCharged: null, errorCode: null, createdAt: at, updatedAt: at, ...change });
-const fox = (change: Partial<MotionCharacter> = {}): MotionCharacter => ({ id: ID, name: 'Fox Knight', state: 'ready', portraitId: PORTRAIT, file: { bytes: 4, sha256: 'a'.repeat(64) }, job: null, createdAt: at, updatedAt: at, ...change });
+const fox = (change: Partial<MotionCharacter> = {}): MotionCharacter => ({ id: ID, name: 'Fox Knight', mode: 'bust', state: 'ready', portraitId: PORTRAIT, file: { bytes: 4, sha256: 'a'.repeat(64) }, job: null, createdAt: at, updatedAt: at, ...change });
 
 let status: MotionStatus, answer: MotionCharactersResponse, painted: MotionPortrait, fetchMock: ReturnType<typeof vi.fn>;
 const sent = (path: string, method: string): unknown[] => fetchMock.mock.calls.filter(([url, init]) => String(url) === path && (init?.method ?? 'GET') === method).map(([, init]) => init?.body ?? null);
@@ -33,7 +33,8 @@ const flush = async (): Promise<void> => { await act(async () => { await new Pro
 
 beforeEach(async () => {
   actor.canvas = document.createElement('canvas');
-  status = { available: true, signedIn: true, service: { paused: false, priceVersion: 1, price: 60, portraitPrice: 4, portraitPicturePrice: 7, portraitsPerDay: 10, portraitsLeft: 7 } };
+  actor.kind = 'standing';
+  status = { available: true, signedIn: true, service: { paused: false, priceVersion: 4, price: 60, fullPrice: 320, livingCgPrice: 90, livingCgRemoveUiPrice: 15, outfitPrice: 30, portraitPrice: 4, portraitPicturePrice: 7, portraitsPerDay: 10, portraitsLeft: 7 } };
   answer = { characters: [fox()], suggestions: [] };
   painted = portrait({ state: 'ready' });
   fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -42,6 +43,7 @@ beforeEach(async () => {
     if (path === '/api/motion/characters') return Response.json(answer);
     if (path === '/api/motion/portraits' && method === 'POST') return Response.json(portrait());
     if (path === `/api/motion/portraits/${PORTRAIT}`) return Response.json(painted);
+    if (path === '/api/motion/living-cg' && method === 'POST') return Response.json(job({ state: 'waiting', progress: 0, creditsReserved: 90 }));
     if (path === '/api/motion/jobs' && method === 'POST') return Response.json(job({ state: 'waiting', progress: 0 }));
     if (path === `/api/motion/characters/${ID}/file`) return new Response(new Uint8Array([1, 2, 3, 4]));
     if (path === `/api/motion/characters/${ID}/install`) return Response.json({ characterId: ID, slug: 'fox-knight', name: 'Fox Knight', file: 'public/assets/characters/fox-knight.pxmo', engine: 'phaser', player: [], playerState: 'written', usage: 'await addPixoMotion(this, x, y, \'fox-knight\')' });
@@ -280,5 +282,34 @@ describe('looking at one closely', () => {
     expect(actor.set).toHaveBeenLastCalledWith({ angleX: 12 });
     fireEvent.click(screen.getByRole('button', { name: 'Let it move on its own' }));
     expect(actor.release).toHaveBeenCalledWith();
+  });
+
+  it('orders a Living CG directly and renders its 2-tab preview viewer', async () => {
+    await show({ characterId: MOTION_NEW });
+    fireEvent.click(screen.getByTestId('motion-mode-living-cg'));
+    expect(screen.getByTestId('motion-cg-price').textContent).toBe('90');
+    fireEvent.click(screen.getByTestId('motion-cg-remove-ui'));
+    expect(screen.getByTestId('motion-cg-price').textContent).toBe('105');
+    fireEvent.click(screen.getByTestId('motion-cg-remove-ui'));
+    expect(screen.getByTestId('motion-cg-price').textContent).toBe('90');
+    fireEvent.change(screen.getByTestId('motion-cg-input'), { target: { files: [new File(['png'], 'cg.png', { type: 'image/png' })] } });
+    fireEvent.change(screen.getByTestId('motion-cg-name'), { target: { value: 'Lu Cheng' } });
+    await act(async () => { fireEvent.click(screen.getByTestId('motion-cg-make')); });
+    await flush();
+    expect(sent('/api/motion/living-cg', 'POST')).toHaveLength(1);
+    cleanup();
+
+    actor.kind = 'living-cg';
+    answer.characters = [fox({ mode: 'living-cg', name: 'Lu Cheng' })];
+    await show({ characterId: ID });
+    await flush();
+    expect(screen.getByTestId('motion-cg-controls')).toBeTruthy();
+    expect(screen.queryByTestId('motion-bg-check')).toBeNull();
+    fireEvent.click(screen.getByTestId('motion-blink'));
+    expect(actor.blink).toHaveBeenCalled();
+    fireEvent.pointerDown(screen.getByTestId('motion-compare'));
+    expect(actor.setStatic).toHaveBeenLastCalledWith(true);
+    fireEvent.pointerUp(screen.getByTestId('motion-compare'));
+    expect(actor.setStatic).toHaveBeenLastCalledWith(false);
   });
 });

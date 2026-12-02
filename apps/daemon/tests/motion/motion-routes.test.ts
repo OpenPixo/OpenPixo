@@ -23,18 +23,19 @@ const PXMO = Buffer.concat([Buffer.from('PXMO'), Buffer.from('the character')]),
 /** What the cloud would never send on, in every answer. */
 const SECRET = { prompt: 'SECRET', source: 'SECRET', bucketKey: 'SECRET' };
 
-const portrait = (change: Partial<MotionPortrait> = {}): MotionPortrait => ({ id: PORTRAIT, state: 'painting', text: 'a fox knight', fromPicture: false, used: false, errorCode: null, createdAt: at, expiresAt: at, ...change });
+const portrait = (change: Partial<MotionPortrait> = {}): MotionPortrait => ({ id: PORTRAIT, mode: 'bust', state: 'painting', text: 'a fox knight', fromPicture: false, used: false, errorCode: null, createdAt: at, expiresAt: at, ...change });
 const job = (change: Partial<MotionJob> = {}): MotionJob => ({ id: JOB, characterId: CHARACTER, state: 'waiting', progress: 0, creditsReserved: 60, creditsCharged: null, errorCode: null, createdAt: at, updatedAt: at, ...change });
-const character = (change: Partial<MotionCharacter> = {}): MotionCharacter => ({ id: CHARACTER, name: 'Fox Knight', state: 'ready', portraitId: PORTRAIT, file: { bytes: PXMO.length, sha256: sha(PXMO) }, job: job({ state: 'succeeded', progress: 1, creditsCharged: 60 }), createdAt: at, updatedAt: at, ...change });
+const character = (change: Partial<MotionCharacter> = {}): MotionCharacter => ({ id: CHARACTER, name: 'Fox Knight', mode: 'bust', state: 'ready', portraitId: PORTRAIT, file: { bytes: PXMO.length, sha256: sha(PXMO) }, job: job({ state: 'succeeded', progress: 1, creditsCharged: 60 }), createdAt: at, updatedAt: at, ...change });
 
 let facts: MotionFacts, root: string, sdk: string, db: ReturnType<typeof openDatabase>, server: Server, base: string, sameOrigin: boolean, signedIn: boolean, available: boolean, balanceReads: number;
 let asked: { route: string; method: string; body: any }[], downloads: string[], painted: boolean, jobState: MotionJob['state'], files: Map<string, Buffer>, baseUrl: string, cloud: (route: string, method: string, body: unknown) => unknown;
 
 function answer(route: string, method: string): unknown {
-  if (route === 'motion/service') return { ...SECRET, paused: false, priceVersion: 2, price: 60, portraitPrice: 4, portraitPicturePrice: 7, portraitsPerDay: 10, portraitsLeft: 7 };
+  if (route === 'motion/service') return { ...SECRET, paused: false, priceVersion: 4, price: 250, fullPrice: 320, livingCgPrice: 90, livingCgRemoveUiPrice: 15, outfitPrice: 30, portraitPrice: 4, portraitPicturePrice: 7, portraitsPerDay: 10, portraitsLeft: 7 };
   if (route === 'motion/portraits' && method === 'POST') return { ...portrait(), ...SECRET };
   if (route === `motion/portraits/${PORTRAIT}`) return { ...portrait({ state: painted ? 'ready' : 'painting' }), ...SECRET };
   if (route === `motion/portraits/${PORTRAIT}/download`) return { id: PORTRAIT, baseUrl: `${ORIGIN}/files/p`, token: 'file-token', expiresAt: at, files: [{ name: 'portrait.png', bytes: PAINTED.length, sha256: sha(PAINTED) }, { name: 'making.png', bytes: 1, sha256: sha(Buffer.from('x')) }] };
+  if (route === 'motion/living-cg' && method === 'POST') return { ...job({ creditsReserved: 90 }), ...SECRET };
   if (route === 'motion/jobs' && method === 'POST') return { ...job(), ...SECRET };
   if (route === `motion/jobs/${JOB}`) return { ...job({ state: jobState, progress: jobState === 'succeeded' ? 1 : 0.4, creditsCharged: jobState === 'succeeded' ? 60 : null }), ...SECRET };
   if (route === 'motion/characters') return { characters: [{ ...character(), ...SECRET }] };
@@ -121,7 +122,10 @@ const pictureForm = (data: Buffer, text = 'a fox knight'): FormData => {
 
 describe('the service', () => {
   it('says whether there is one before anything else', async () => {
-    expect((await call('/motion/service')).json).toEqual({ available: true, signedIn: true, service: { paused: false, priceVersion: 2, price: 60, portraitPrice: 4, portraitPicturePrice: 7, portraitsPerDay: 10, portraitsLeft: 7 } });
+    expect((await call('/motion/service')).json).toEqual({
+      available: true, signedIn: true,
+      service: { paused: false, priceVersion: 4, price: 250, fullPrice: 320, livingCgPrice: 90, livingCgRemoveUiPrice: 15, outfitPrice: 30, portraitPrice: 4, portraitPicturePrice: 7, portraitsPerDay: 10, portraitsLeft: 7 },
+    });
     signedIn = false;
     expect((await call('/motion/service')).json).toEqual({ available: true, signedIn: false, service: null });
     available = false;
@@ -288,14 +292,38 @@ describe('an agent', () => {
 
   it('never paints, orders, renames or deletes', async () => {
     const token = agent();
+    const cgForm = new FormData();
+    cgForm.append('name', 'Night Scene');
+    cgForm.append('picture', new Blob([new Uint8Array(PNG)]), 'cg.png');
     for (const [route, method, body] of [
-      ['/motion/portraits', 'POST', { text: 'a fox knight' }], ['/motion/portraits', 'POST', pictureForm(PNG)], ['/motion/jobs', 'POST', { portraitId: PORTRAIT, name: 'Fox', requestId: 'request-1' }],
+      ['/motion/portraits', 'POST', { text: 'a fox knight' }], ['/motion/portraits', 'POST', pictureForm(PNG)], ['/motion/living-cg', 'POST', cgForm],
+      ['/motion/jobs', 'POST', { portraitId: PORTRAIT, name: 'Fox', requestId: 'request-1' }],
       [`/motion/characters/${CHARACTER}`, 'PATCH', { name: 'Fox' }], [`/motion/characters/${CHARACTER}`, 'DELETE'],
     ] as const) expect(await call(route, method, body, token), route).toMatchObject({ status: 403, json: { error: { code: 'MOTION_USER_ONLY' } } });
     // a page of another origin neither
     sameOrigin = false;
     expect((await call('/motion/jobs', 'POST', { portraitId: PORTRAIT, name: 'Fox', requestId: 'request-1' })).status).toBe(403);
+    expect((await call('/motion/living-cg', 'POST', cgForm)).status).toBe(403);
     expect(asked).toEqual([]);
+  });
+
+  it('forwards full-body portrait mode and user-only Living CG orders', async () => {
+    await call('/motion/portraits', 'POST', { text: 'a knight', mode: 'full', requestId: 'request-full-1' });
+    expect(asked.at(-1)!.body).toEqual({ text: 'a knight', mode: 'full', requestId: 'request-full-1' });
+    const cgForm = new FormData();
+    cgForm.append('name', 'Lu Cheng');
+    cgForm.append('removeUi', 'true');
+    cgForm.append('hairBangs', 'true');
+    cgForm.append('parallax', 'false');
+    cgForm.append('requestId', 'request-cg-1');
+    cgForm.append('picture', new Blob([new Uint8Array(PNG)]), 'cg.png');
+    const res = await call('/motion/living-cg', 'POST', cgForm);
+    expect(res.status).toBe(200);
+    expect(res.json).toMatchObject({ creditsReserved: 90 });
+    expect(asked.at(-1)).toEqual({
+      route: 'motion/living-cg', method: 'POST',
+      body: { name: 'Lu Cheng', picture: { type: 'image/png', data: PNG.toString('base64') }, removeUi: true, hairBangs: true, parallax: false, requestId: 'request-cg-1' },
+    });
   });
 
   it('is told about moving characters only in a build that has them', async () => {

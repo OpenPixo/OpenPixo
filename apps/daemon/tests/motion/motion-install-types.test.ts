@@ -16,7 +16,7 @@ const REPO = fileURLToPath(new URL('../../../../', import.meta.url));
 const SDK = path.join(REPO, 'game-sdk');
 const TSC = path.join(path.dirname(createRequire(import.meta.url).resolve('@typescript/native/package.json')), 'bin', 'tsc');
 const CHARACTER: MotionCharacter = {
-  id: '22222222-2222-4333-8444-555555555555', name: 'Fox Knight', state: 'ready', portraitId: '11111111-2222-4333-8444-555555555555',
+  id: '22222222-2222-4333-8444-555555555555', name: 'Fox Knight', mode: 'bust', state: 'ready', portraitId: '11111111-2222-4333-8444-555555555555',
   file: { bytes: 4, sha256: 'a'.repeat(64) }, job: null, createdAt: '2026-11-27T00:00:00.000Z', updatedAt: '2026-11-27T00:00:00.000Z',
 };
 

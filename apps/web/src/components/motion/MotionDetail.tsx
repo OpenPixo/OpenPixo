@@ -81,7 +81,7 @@ export function MotionDetail({ character: c, games, balance, onBack, onChange, o
         {balance}
       </div>
     </header>
-    {c.state === 'ready' ? <MotionViewer characterId={c.id} name={c.name} use={use} />
+    {c.state === 'ready' ? <MotionViewer characterId={c.id} name={c.name} mode={c.mode} use={use} />
       : <div className={styles.detail}>
         <div className={`${styles.viewer} ${styles.backdrop_dark}`}><div className={styles.stageCentered}>
           {c.state === 'making' && c.job ? <MotionProgress job={c.job} />
