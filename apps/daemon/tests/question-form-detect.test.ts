@@ -51,6 +51,26 @@ describe('scanQuestionForms', () => {
     });
   });
 
+  it('counts a form written with <question>/<prompt>/<option> child tags', () => {
+    const form = [
+      '<question-form id="stage3-asset-plan">',
+      '<question id="scope" type="single"><prompt>按哪套清单开工？</prompt>',
+      '<option value="core-11">核心精简版</option><option value="full-19">完整动画版</option>',
+      '</question>',
+      '<question id="extra" type="text"><prompt>补充要求（可选）</prompt></question>',
+      '</question-form>',
+    ].join('\n');
+    expect(scanQuestionForms(form)).toEqual({ renderable: 1, unrenderable: 0, unterminated: false });
+  });
+
+  it('does not accept <question> child markup without options for a choice', () => {
+    expect(
+      scanQuestionForms(
+        '<question-form><question id="a" type="single"><prompt>Pick</prompt></question></question-form>',
+      ),
+    ).toEqual({ renderable: 0, unrenderable: 1, unterminated: false });
+  });
+
   it('does not accept malformed legacy child markup as a renderable form', () => {
     expect(
       scanQuestionForms(

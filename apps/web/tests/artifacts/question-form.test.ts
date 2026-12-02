@@ -178,6 +178,99 @@ describe('splitOnQuestionForms', () => {
     ]);
   });
 
+  // Production repro (Antigravity run, 2026-12-02, stage 3 asset plan): after
+  // several JSON forms in the same conversation the model switched to
+  // `<question>` / `<prompt>` / `<option>` child tags. The user saw only the
+  // "could not be rendered" fallback and could not answer.
+  const QUESTION_CHILD_FORM = [
+    '<question-form id="stage3-asset-plan">',
+    '  <question id="scope" type="single">',
+    '    <prompt>按哪套清单开工生成并接入游戏？</prompt>',
+    '    <option value="core-11">核心精简版（11 次生图，推荐）</option>',
+    '    <option value="full-19">完整动画版（19 次生图）</option>',
+    '  </question>',
+    '  <question id="picks" type="multiple" required="true">',
+    '    <prompt>哪些要做动作表？</prompt>',
+    '    <option value="heroes">干员</option>',
+    '    <option value="boss">Boss</option>',
+    '  </question>',
+    '  <question id="extra" type="text">',
+    '    <prompt>对清单有增删或特别要求吗？（可选，留空直接开工）</prompt>',
+    '  </question>',
+    '</question-form>',
+  ].join('\n');
+
+  it('renders a form written with <question>/<prompt>/<option> child tags', () => {
+    expect(splitOnQuestionForms(QUESTION_CHILD_FORM)).toEqual([
+      {
+        kind: 'form',
+        raw: QUESTION_CHILD_FORM,
+        form: {
+          id: 'stage3-asset-plan',
+          title: 'A few quick questions',
+          questions: [
+            {
+              id: 'scope',
+              label: '按哪套清单开工生成并接入游戏？',
+              type: 'radio',
+              options: [
+                { label: '核心精简版（11 次生图，推荐）', value: 'core-11' },
+                { label: '完整动画版（19 次生图）', value: 'full-19' },
+              ],
+            },
+            {
+              id: 'picks',
+              label: '哪些要做动作表？',
+              type: 'checkbox',
+              required: true,
+              options: [
+                { label: '干员', value: 'heroes' },
+                { label: 'Boss', value: 'boss' },
+              ],
+            },
+            {
+              id: 'extra',
+              label: '对清单有增删或特别要求吗？（可选，留空直接开工）',
+              type: 'text',
+            },
+          ],
+        },
+      },
+    ]);
+  });
+
+  it('hides a streaming <question> child-tag form instead of leaking markup', () => {
+    const partial = `Stage 3.\n${QUESTION_CHILD_FORM.slice(0, QUESTION_CHILD_FORM.indexOf('<option'))}`;
+    expect(stripTrailingOpenQuestionForm(partial)).toEqual({
+      text: 'Stage 3.\n',
+      hadOpenForm: true,
+    });
+  });
+
+  it('keeps <question> child markup it cannot read unrenderable', () => {
+    const shapes = [
+      // a choice question with no options
+      '<question-form><question id="a" type="single"><prompt>Pick</prompt></question></question-form>',
+      // a stray element inside a question
+      '<question-form><question id="a"><prompt>Pick</prompt><div>x</div></question></question-form>',
+      // a question that never closes
+      '<question-form><question id="a"><prompt>Pick</prompt></question-form>',
+      // prose next to the questions
+      '<question-form>Hello <question id="a" type="text"><prompt>Name</prompt></question></question-form>',
+    ];
+    for (const input of shapes) {
+      expect({ input, segments: splitOnQuestionForms(input) }).toEqual({
+        input,
+        segments: [
+          {
+            kind: 'text',
+            text: 'The assistant sent a question form that could not be rendered. Please ask it to resend the questions.',
+          },
+        ],
+      });
+    }
+  });
+
   it('keeps a streamed legacy child-tag form hidden instead of leaking markup', () => {
     const partial = [
       'One quick check.\n',

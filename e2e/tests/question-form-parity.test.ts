@@ -117,6 +117,17 @@ const CORPUS: Record<string, string> = {
     '<question-text id="mood" label="Mood" />',
     '</question-form>',
   ].join(''),
+  'a form written with <question>/<prompt>/<option> child tags': [
+    '<question-form id="plan">',
+    '<question id="scope" type="single"><prompt>Which list?</prompt>',
+    '<option value="core">Core</option><option value="full">Full</option></question>',
+    '<question id="notes" type="text"><prompt>Anything else?</prompt></question>',
+    '</question-form>',
+  ].join('\n'),
+  '<question> child markup with a choice but no options':
+    '<question-form><question id="a" type="single"><prompt>Pick</prompt></question></question-form>',
+  '<question> child markup holding a stray element':
+    '<question-form><question id="a"><prompt>Pick</prompt><div>x</div></question></question-form>',
   'malformed legacy child markup':
     '<question-form><question-select id="format"><option>MP3</question-select></question-form>',
   'an empty questions array': '<question-form>{"questions":[]}</question-form>',

@@ -389,6 +389,9 @@ const LEGACY_QUESTION_TAGS = ['<question-select', '<question-text'] as const;
 
 function couldCompleteAsLegacyQuestionFormBody(body: string): boolean {
   const lower = body.toLowerCase();
+  // `<question …>` children (see parseLegacyForm); the boundary keeps
+  // `<question-form>` and other `question-*` names out.
+  if (/^<question(?:[\s/>]|$)/.test(lower)) return true;
   return LEGACY_QUESTION_TAGS.some(
     (tag) => tag.startsWith(lower) || lower.startsWith(tag),
   );
@@ -555,17 +558,24 @@ function parseForm(body: string, attrs: Record<string, string>): FormParseResult
 }
 
 /**
- * Compatibility reader for the child-tag protocol persisted by older runs.
- * It is deliberately narrow: the body must contain only `question-select` or
- * `question-text` children (plus whitespace), and select options must be
- * balanced `<option>` elements. Arbitrary XML must remain unrenderable.
+ * Compatibility reader for child-tag bodies instead of JSON. Two shapes:
+ *
+ *  · `question-select` / `question-text`, persisted by older runs;
+ *  · `<question id type>` holding one `<prompt>` (or `<label>`) and
+ *    `<option value>` children, which models still drift to mid-conversation
+ *    (Antigravity, 2026-12-02) even though the prompt asks for JSON.
+ *
+ * It is deliberately narrow: the body must contain only those children (plus
+ * whitespace), options must be balanced `<option>` elements, and a choice
+ * question must have options. Arbitrary XML must remain unrenderable. Keep in
+ * sync with `packages/contracts/src/api/question-form-markup.ts`.
  */
 function parseLegacyForm(
   body: string,
   attrs: Record<string, string>,
 ): QuestionForm | null {
   const questions: FormQuestion[] = [];
-  const childRe = /<(question-select|question-text)\b([^>]*?)(\/?)>/gi;
+  const childRe = /<(question-select|question-text|question)(?=[\s/>])([^>]*?)(\/?)>/gi;
   let cursor = 0;
   let match: RegExpExecArray | null;
   while ((match = childRe.exec(body)) !== null) {
@@ -601,6 +611,20 @@ function parseLegacyForm(
         label,
         type: 'select',
         options: parsed.options,
+        ...(required ? { required: true } : {}),
+        ...(placeholder ? { placeholder } : {}),
+      });
+    } else if (tagName === 'question') {
+      const parsed = parseQuestionChildren(inner);
+      if (!parsed) return null;
+      const options = parsed.options.length > 0 ? parsed.options : undefined;
+      const type = normalizeType(questionAttrs.type, options);
+      if (CHOICE_TYPES.has(type) !== Boolean(options)) return null;
+      questions.push({
+        id,
+        label: labelAttr || parsed.prompt || id,
+        type,
+        ...(options ? { options } : {}),
         ...(required ? { required: true } : {}),
         ...(placeholder ? { placeholder } : {}),
       });
@@ -653,6 +677,43 @@ function parseLegacyOptions(
   const trailing = inner.slice(cursor);
   if (/<[^>]+>/.test(trailing) || cleanLegacyText(trailing)) return null;
   return { options, ...(leadingText ? { leadingText } : {}) };
+}
+
+const CHOICE_TYPES: ReadonlySet<QuestionType> = new Set([
+  'radio',
+  'checkbox',
+  'select',
+  'direction-cards',
+]);
+
+/** Children of a `<question>`: at most one `<prompt>`/`<label>`, then `<option>`s. */
+function parseQuestionChildren(
+  inner: string,
+): { prompt?: string; options: FormOption[] } | null {
+  const partRe = /<(prompt|label|option)\b([^>]*)>([\s\S]*?)<\/\1\s*>/gi;
+  const options: FormOption[] = [];
+  let prompt: string | undefined;
+  let cursor = 0;
+  let match: RegExpExecArray | null;
+  while ((match = partRe.exec(inner)) !== null) {
+    if (inner.slice(cursor, match.index).trim()) return null;
+    const rawText = match[3] ?? '';
+    if (/<[^>]+>/.test(rawText)) return null;
+    const text = cleanLegacyText(rawText);
+    if (!text) return null;
+    if ((match[1] ?? '').toLowerCase() === 'option') {
+      const optionAttrs = parseAttrs(match[2] ?? '');
+      const value =
+        cleanLegacyText(optionAttrs.value) || cleanLegacyText(optionAttrs.id) || text;
+      options.push({ label: text, value });
+    } else {
+      if (prompt !== undefined || options.length > 0) return null;
+      prompt = text;
+    }
+    cursor = match.index + match[0].length;
+  }
+  if (inner.slice(cursor).trim()) return null;
+  return { ...(prompt ? { prompt } : {}), options };
 }
 
 function cleanLegacyText(value: string | undefined): string {

@@ -69,13 +69,16 @@ export function questionFormBodyIsRenderable(body: string): boolean {
 }
 
 /**
- * Mirror of the web parser's narrow legacy child-tag compatibility reader.
- * Older persisted conversations can contain `question-select` and
- * `question-text` children instead of a JSON body. Only that closed grammar is
- * accepted; arbitrary XML and unbalanced options remain unrenderable.
+ * Mirror of the web parser's narrow child-tag compatibility reader
+ * (`parseLegacyForm`). Older persisted conversations can contain
+ * `question-select` and `question-text` children instead of a JSON body, and
+ * models still drift to `<question id type>` holding one `<prompt>`/`<label>`
+ * and `<option>` children. Only those closed grammars are accepted; arbitrary
+ * XML, unbalanced options and a choice question without options remain
+ * unrenderable.
  */
 function legacyQuestionFormBodyIsRenderable(body: string): boolean {
-  const childRe = /<(question-select|question-text)\b([^>]*?)(\/?)>/gi;
+  const childRe = /<(question-select|question-text|question)(?=[\s/>])([^>]*?)(\/?)>/gi;
   let cursor = 0;
   let questionCount = 0;
   let match: RegExpExecArray | null;
@@ -95,6 +98,11 @@ function legacyQuestionFormBodyIsRenderable(body: string): boolean {
     }
     if (tagName === 'question-select') {
       if (!legacySelectOptionsAreRenderable(inner)) return false;
+    } else if (tagName === 'question') {
+      const optionCount = questionChildOptionCount(inner);
+      if (optionCount === null) return false;
+      const isChoice = isChoiceQuestionType(parseTypeAttr(match[2] ?? ''), optionCount > 0);
+      if (isChoice !== optionCount > 0) return false;
     } else if (/<[^>]+>/.test(inner)) {
       return false;
     }
@@ -104,6 +112,62 @@ function legacyQuestionFormBodyIsRenderable(body: string): boolean {
   }
   return questionCount > 0 && !body.slice(cursor).trim();
 }
+
+/**
+ * Option count of a `<question>`'s children, or null when they break the
+ * grammar: at most one `<prompt>`/`<label>` before any `<option>`, each with
+ * plain non-empty text, and nothing else but whitespace.
+ */
+function questionChildOptionCount(inner: string): number | null {
+  const partRe = /<(prompt|label|option)\b([^>]*)>([\s\S]*?)<\/\1\s*>/gi;
+  let options = 0;
+  let sawPrompt = false;
+  let cursor = 0;
+  let match: RegExpExecArray | null;
+  while ((match = partRe.exec(inner)) !== null) {
+    if (inner.slice(cursor, match.index).trim()) return null;
+    const rawText = match[3] ?? '';
+    // The web reader decodes a few entities and collapses whitespace; that
+    // leaves text empty exactly when it is whitespace only.
+    if (/<[^>]+>/.test(rawText) || !rawText.trim()) return null;
+    if ((match[1] ?? '').toLowerCase() === 'option') {
+      options += 1;
+    } else {
+      if (sawPrompt || options > 0) return null;
+      sawPrompt = true;
+    }
+    cursor = match.index + match[0].length;
+  }
+  return inner.slice(cursor).trim() ? null : options;
+}
+
+// Same attribute reading as the web parser's `parseAttrs` (last `type` wins).
+function parseTypeAttr(rawAttrs: string): string | undefined {
+  const re = /(\w+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+  let type: string | undefined;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(rawAttrs)) !== null) {
+    if (m[1] === 'type') type = m[2] ?? m[3] ?? '';
+  }
+  return type;
+}
+
+/**
+ * Whether the web parser's `normalizeType` maps this `type` to a choice control
+ * (radio, checkbox, select, direction-cards). With no type, a question with
+ * options becomes a radio and one without becomes text.
+ */
+function isChoiceQuestionType(raw: string | undefined, hasOptions: boolean): boolean {
+  if (raw === undefined) return hasOptions;
+  return CHOICE_TYPE_NAMES.has(raw.toLowerCase().trim());
+}
+
+const CHOICE_TYPE_NAMES: ReadonlySet<string> = new Set([
+  'radio', 'single', 'choice',
+  'checkbox', 'multi', 'multiple',
+  'select', 'dropdown',
+  'direction-cards', 'directions', 'cards', 'direction',
+]);
 
 function legacySelectOptionsAreRenderable(inner: string): boolean {
   const optionRe = /<option\b([^>]*)>([\s\S]*?)<\/option\s*>/gi;
