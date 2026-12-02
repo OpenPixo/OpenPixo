@@ -430,6 +430,13 @@ Speed, 2026-11-16. A Flash step's own model time is often one or two seconds, so
   29 credits without generating anything. The hosted agent prompt asks for small output and
   no audit of old attempts, and the media contract's art rules say a make-or-remake request
   starts with the generation and reads the game only to connect the result (every runtime).
+- Balance, difficulty and pacing over many runs are measured with a rules-only seeded simulation, never by
+  playing the game in real time (2026-12-02). A Codex build of a ricochet roguelite spent 105 of its 165
+  checking minutes on 17 real-time replays of all three chapters, about 6 minutes each, while its own rules
+  simulation answered the same question in 11 s. The `game-balance-data` skill had told it to "measure actual
+  encounters" to confirm a simulation; it now says to check the simulation against one real run per stage and
+  tune with the simulation. The verification block also limits a game's own play-driving script to what
+  `game playtest` cannot do, run once per stage.
 - A playtest whose script fits its duration no longer fails because taking frames made it end a
   moment late (`apps/desktop/src/main/game-capture-playtest.ts`); one such failure threw away 51 s.
 

@@ -33,7 +33,7 @@ The user's balance goal and the project's existing rules, engine, version and au
 2. Record the baseline and target range, including player strategy and units.
 3. For exposed source values, run `pixo game tuning list --json`; use a returned ID with `pixo game tuning set <id> <value> --json`. Otherwise edit the existing authoring source.
 4. Compare the baseline and candidate using the same scenarios and, for stochastic rules, the same seeds.
-5. Run `pixo game verify --steps check --json` for Godot or Unity, or `pixo game verify --steps build --json` for web, then play the changed encounter and compare observed results with modelled results.
+5. Run `pixo game verify --steps check --json` for Godot or Unity, or `pixo game verify --steps build --json` for web, then play the changed encounter once and compare observed results with modelled results. A whole run is checked by the simulation, not by playing it.
 
 Add `--project <id>` when `PIXO_PROJECT_ID` is absent. Tuning discovers supported Godot literals, scene values, `tuning.json` and `src/tuning.json`; it does not edit arbitrary CSV, curves or Unity ScriptableObjects. Re-list after structural edits. In Unity, edit the ScriptableObject's `.asset` or the serialized value on the prefab, and check that a scene override is not hiding the change.
 
@@ -44,6 +44,7 @@ Add `--project <id>` when `PIXO_PROJECT_ID` is absent. Tuning discovers supporte
 | One stat feels wrong | Change one owned value; measure the affected encounter |
 | A whole level range spikes | Plot values and marginal gains over the range plus boundary points |
 | Economy has random rewards | Paired seeded trials with several player strategies |
+| Difficulty or pacing over a whole run, several seeds or strategies | A rules-only simulation: the game's own formulas in a script with seeds and no rendering, hundreds of runs in seconds. Never replay the game in real time for this; one replay takes minutes |
 | Designers need spreadsheet editing | Add deterministic conversion into the existing runtime format |
 | Runtime and simulation disagree | Reconcile formulas, timing and rounding before tuning the numbers |
 | "Check the balance" of a whole system | Audit every owned value against its target, then the broken shapes below |
@@ -114,7 +115,8 @@ function seededRandom(seed: number): () => number {
 | Edit CSV and generated JSON independently | Regenerate from one source to prevent drift |
 | Use a different seed set after tuning | Reuse seeds and strategies so random variation is not mistaken for improvement |
 | Average successful upgrades only | Report non-reach rate and conditional timing explicitly |
-| Treat simulation as playtest evidence | Measure actual encounters to validate strategy and timing assumptions |
+| Treat simulation as playtest evidence | Check the simulation against one real run per stage (same seed and strategy; compare kills, turns and damage taken), then tune with the simulation |
+| Confirm every tuning change with a real-time replay | Rerun the simulation; a real run of the whole game takes minutes and belongs at the end of the stage |
 | Call a value with no target balanced | List it as not judged; balance is measured against a stated target |
 
 ## Done when

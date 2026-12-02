@@ -64,6 +64,16 @@ it('says what a playtest costs, confirms changes with it and diagnoses from the 
   expect(block).toContain('A fix or a change to one part needs only the playtest of the part it changed, not this whole loop.');
 });
 
+it('measures balance and pacing with a rules-only simulation, not by replaying the game in real time', () => {
+  const block = renderGameVerificationBlock();
+  // A ricochet roguelite build spent 105 of its 165 checking minutes on 17 real-time three-chapter
+  // replays (about 6 minutes each) to judge difficulty; its own seeded rules simulation took 11 s (2026-12-02).
+  expect(block).toContain('Difficulty, balance, pacing and win rates over many runs or seeds are measured with a rules-only simulation');
+  expect(block).toContain('Never play the whole game in real time to measure them');
+  expect(block).toContain('one real run at the end of a stage');
+  expect(block).toContain('A script of your own that plays the game is only for what the playtest command cannot do');
+});
+
 it('runs every check as one plain command and saves its JSON with --report, never through a shell wrapper', () => {
   const block = renderGameVerificationBlock();
   // Codex chained, piped, redirected and assigned each check (`| Out-File`, `> x.json; $LASTEXITCODE`,
