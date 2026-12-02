@@ -1,8 +1,8 @@
 import { open } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { PRODUCT_CLI_NAME, GAME_PLAYTEST_LIMITS, GAME_PLAYTEST_PRESET_IDS, GAME_PLAYTEST_PRESETS, gamePlaytestPreset,
-  gamePlaytestPresetInfo, isGamePlaytestPresetId, isGamePlaytestSeed, parseGamePlaytestRequest, randomGamePlaytestSeed,
-  type GamePlaytestReport, type GameVerifyContext, type GamePlaytestResult, type GameWebCaptureResult } from '@openpixo/contracts';
+  gamePlaytestPresetInfo, gameViewportText, isGamePlaytestPresetId, isGamePlaytestSeed, parseGamePlaytestRequest, parseGameViewportText,
+  randomGamePlaytestSeed, type GamePlaytestReport, type GameViewport, type GameVerifyContext, type GamePlaytestResult, type GameWebCaptureResult } from '@openpixo/contracts';
 import { resolveDaemonUrl } from '../daemon-url.js';
 import { decodeAgentTextBytes } from '../text-file-decoding.js';
 import { gameToolResolver } from './verify.js';
@@ -10,21 +10,21 @@ import { playtestGame } from './playtest.js';
 import { gameReportPathFromArgs, writeGameErrorReport, writeGameReport } from './cli-report.js';
 
 export const GAME_PLAYTEST_USAGE = PRODUCT_CLI_NAME + ' game playtest [--project <id>] [--script <file|-> | --preset <'
-  + GAME_PLAYTEST_PRESET_IDS.join('|') + '> [--seed <0..4294967295>]] [--duration <seconds: 0.1..30>] [--json] [--report <file>]\n'
+  + GAME_PLAYTEST_PRESET_IDS.join('|') + '> [--seed <0..4294967295>]] [--duration <seconds: 0.1..30>] [--viewport <WIDTHxHEIGHT, default 1280x720>] [--json] [--report <file>]\n'
   + PRODUCT_CLI_NAME + ' game playtest --list-presets [--json]';
 
 /** Expand --preset/--seed through the same pure preset functions the UI uses. A seeded preset without
  * --seed draws a fresh seed; the report records it so the run can be replayed with --seed. */
-export function gamePlaytestPresetRequest(preset: string, seed: string | undefined): ReturnType<typeof gamePlaytestPreset> {
+export function gamePlaytestPresetRequest(preset: string, seed: string | undefined, viewport?: GameViewport): ReturnType<typeof gamePlaytestPreset> {
   if (!isGamePlaytestPresetId(preset)) throw new Error('Unknown playtest preset "' + preset + '". Choose one of: ' + GAME_PLAYTEST_PRESET_IDS.join(', '));
   const info = gamePlaytestPresetInfo(preset);
   if (!info.seeded) {
     if (seed !== undefined) throw new Error('Preset "' + preset + '" is not random; --seed applies only to: '
       + GAME_PLAYTEST_PRESETS.filter(item => item.seeded).map(item => item.id).join(', '));
-    return gamePlaytestPreset(preset);
+    return gamePlaytestPreset(preset, viewport ? { viewport } : {});
   }
   if (seed !== undefined && (!/^\d{1,10}$/.test(seed) || !isGamePlaytestSeed(Number(seed)))) throw new Error('--seed must be a whole number from 0 to 4294967295');
-  return gamePlaytestPreset(preset, { seed: seed === undefined ? randomGamePlaytestSeed() : Number(seed) });
+  return gamePlaytestPreset(preset, { seed: seed === undefined ? randomGamePlaytestSeed() : Number(seed), ...(viewport ? { viewport } : {}) });
 }
 
 function printGamePlaytestPresets(json: boolean): void {
@@ -37,7 +37,8 @@ function printGamePlaytestPresets(json: boolean): void {
 function gamePlaytestReplayHint(report: GamePlaytestReport): string | null {
   if (!report.preset) return null;
   return 'Preset: ' + report.preset + (report.seed !== undefined ? ' (seed ' + report.seed + ')\nReplay: ' + PRODUCT_CLI_NAME
-    + ' game playtest --preset ' + report.preset + ' --seed ' + report.seed : '');
+    + ' game playtest --preset ' + report.preset + ' --seed ' + report.seed
+    + (report.viewport ? ' --viewport ' + gameViewportText(report.viewport) : '') : '');
 }
 /** A script written from PowerShell carries a byte order mark; see `decodeAgentTextBytes`. */
 export async function readGamePlaytestScript(file: string): Promise<unknown> {
@@ -69,7 +70,7 @@ export async function runGamePlaytestCli(args: string[]): Promise<void> {
     if (args.includes('--help') || args.includes('-h')) { console.log(GAME_PLAYTEST_USAGE); return; }
     const { values } = parseArgs({ args: args.slice(1), options: {
       project: { type: 'string' }, script: { type: 'string' }, duration: { type: 'string' },
-      preset: { type: 'string' }, seed: { type: 'string' }, 'list-presets': { type: 'boolean' },
+      preset: { type: 'string' }, seed: { type: 'string' }, 'list-presets': { type: 'boolean' }, viewport: { type: 'string' },
       json: { type: 'boolean' }, report: { type: 'string' }, 'daemon-url': { type: 'string' },
     } });
     if (values['list-presets']) { printGamePlaytestPresets(json); return; }
@@ -77,8 +78,10 @@ export async function runGamePlaytestCli(args: string[]): Promise<void> {
     if (values.seed !== undefined && values.preset === undefined) throw new Error('--seed needs a seeded --preset (random or monkey)');
     const projectId = values.project ?? process.env.PIXO_PROJECT_ID;
     if (!projectId) throw new Error('Project id required. ' + GAME_PLAYTEST_USAGE);
+    const viewport = values.viewport === undefined ? undefined : parseGameViewportText(values.viewport);
     const request = parseGamePlaytestRequest({
-      ...(values.preset !== undefined ? gamePlaytestPresetRequest(values.preset, values.seed) : {}),
+      ...(values.preset !== undefined ? gamePlaytestPresetRequest(values.preset, values.seed, viewport) : {}),
+      ...(viewport ? { viewport } : {}),
       ...(values.script ? { script: await readGamePlaytestScript(values.script) } : {}),
       ...(values.duration !== undefined ? { durationMs: Number(values.duration) * 1000 } : {}),
     });
@@ -103,7 +106,8 @@ export async function runGamePlaytestCli(args: string[]): Promise<void> {
     const saved = await writeGameReport(values.report, result);
     if (json) process.stdout.write(JSON.stringify(result, null, 2) + '\n');
     else {
-      console.log('Playtest: ' + result.status + ' (' + result.playtest.durationMs + ' ms)');
+      console.log('Playtest: ' + result.status + ' (' + result.playtest.durationMs + ' ms'
+        + (result.playtest.viewport ? ', ' + gameViewportText(result.playtest.viewport) : '') + ')');
       const replay = gamePlaytestReplayHint(result.playtest);
       if (replay) console.log(replay);
       if (result.playtest.reasonCode) console.log(result.playtest.reasonCode);

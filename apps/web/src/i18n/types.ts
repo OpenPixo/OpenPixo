@@ -4753,6 +4753,13 @@ export interface Dict {
   'gameVerify.verify': string;
   'gameVerify.title': string;
   'gameVerify.capture': string;
+  'gameViewport.label': string;
+  'gameViewport.hint': string;
+  'gameViewport.option.1280x720': string;
+  'gameViewport.option.1920x1080': string;
+  'gameViewport.option.1600x900': string;
+  'gameViewport.option.540x960': string;
+  'gameViewport.option.390x844': string;
   'gameVerify.screenshotHostUnavailable': string;
   'gameVerify.buildPassed': string;
   'gameVerify.running': string;

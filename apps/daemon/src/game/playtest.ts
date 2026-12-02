@@ -17,7 +17,8 @@ import { createGodotErrorCollector, godotProjectUsesCSharp } from './playtest-di
  * preset's output, otherwise the report's provenance would describe a run that never happened. */
 export function assertGamePlaytestProvenance(request: ParsedGamePlaytestRequest): void {
   if (!request.preset) return;
-  const expected = parseGamePlaytestRequest(gamePlaytestPreset(request.preset, request.seed === undefined ? {} : { seed: request.seed }));
+  const expected = parseGamePlaytestRequest(gamePlaytestPreset(request.preset, {
+    ...(request.seed === undefined ? {} : { seed: request.seed }), ...(request.viewport ? { viewport: request.viewport } : {}) }));
   if (JSON.stringify(expected.script) !== JSON.stringify(request.script)) throw new Error('Playtest script does not match the declared preset and seed');
 }
 
@@ -28,8 +29,10 @@ export async function playtestGame(options: {
 }): Promise<GamePlaytestResult> {
   const request = parseGamePlaytestRequest(options.request ?? {}), { profile, artifactDir } = options;
   assertGamePlaytestProvenance(request);
-  const provenance = { ...(request.preset ? { preset: request.preset } : {}), ...(request.seed !== undefined ? { seed: request.seed } : {}) };
   const web = ['phaser', 'threejs', 'web-generic'].includes(profile.engine);
+  // Godot opens at its project's window size, so a requested viewport is reported only for web games.
+  const provenance = { ...(request.preset ? { preset: request.preset } : {}), ...(request.seed !== undefined ? { seed: request.seed } : {}),
+    ...(web && request.viewport ? { viewport: request.viewport } : {}) };
   const result: GamePlaytestResult = { status: 'unavailable', steps: [], screenshots: [], missingTools: [],
     playtest: { completed: false, durationMs: 0, frames: [], console: [], pageErrors: [], fps: null, inputSupported: web, ...provenance } };
   const unavailable = (reasonCode: GamePlaytestReason) => { result.status = 'unavailable'; result.playtest.reasonCode = reasonCode; return result; };
@@ -70,7 +73,8 @@ export async function playtestGame(options: {
     const env = web ? {} : await godotHomeEnv(artifactDir);
     const outcome = await executeGameProcess<GameWebCaptureResult>({ projectDir: options.projectDir, command: { ...command, timeoutMs }, argv, executable, output: append, env,
       ...(web ? { action: async ({ urlReady, remainingMs }) => {
-        const url = await urlReady; return options.captureWeb!({ url, timeoutMs: remainingMs(), waitMs: 0, playtest: request });
+        const url = await urlReady; return options.captureWeb!({ url, timeoutMs: remainingMs(), waitMs: 0, playtest: request,
+          ...(request.viewport ? { viewport: request.viewport } : {}) });
       } } : {}) });
     if (web) {
       const capture = outcome.value;

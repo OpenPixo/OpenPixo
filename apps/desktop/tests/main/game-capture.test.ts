@@ -28,3 +28,24 @@ it('refuses non-local targets without creating a window', async () => {
   expect(await captureGamePage({ url: 'https://example.com/', timeoutMs: 1000, waitMs: 10 })).toMatchObject({ status: 'failed' });
   expect(mocks.create).not.toHaveBeenCalled();
 });
+
+it('opens the capture window at the requested viewport, or the playtest viewport, and refuses a mismatch', async () => {
+  const contents = {
+    setFrameRate: vi.fn(), setWindowOpenHandler: vi.fn(), on: vi.fn(),
+    session: { webRequest: { onBeforeRequest: vi.fn() }, setPermissionRequestHandler: vi.fn() },
+    executeJavaScript: vi.fn(async () => {}),
+    capturePage: vi.fn(async () => ({ getSize: () => ({ width: 540, height: 960 }), toPNG: () => Buffer.from('png') })),
+  };
+  mocks.create.mockImplementation(function () { return { webContents: contents, loadURL: async () => {}, isDestroyed: () => false, destroy: () => {} }; });
+  expect(await captureGamePage({ url: 'http://localhost:5199/', timeoutMs: 1000, waitMs: 0, viewport: { width: 540, height: 960 } }))
+    .toMatchObject({ status: 'passed', width: 540, height: 960 });
+  expect(mocks.create).toHaveBeenLastCalledWith(expect.objectContaining({ width: 540, height: 960, useContentSize: true }));
+  await captureGamePage({ url: 'http://localhost:5199/', timeoutMs: 1000, waitMs: 0 });
+  expect(mocks.create).toHaveBeenLastCalledWith(expect.objectContaining({ width: 1280, height: 720 }));
+  mocks.create.mockClear();
+  for (const input of [{ viewport: { width: 100, height: 960 } }, { viewport: '540x960' },
+    { viewport: { width: 1280, height: 720 }, playtest: { viewport: { width: 540, height: 960 } } }]) {
+    expect(await captureGamePage({ url: 'http://localhost:5199/', timeoutMs: 1000, waitMs: 0, ...input })).toMatchObject({ status: 'failed' });
+  }
+  expect(mocks.create).not.toHaveBeenCalled();
+});

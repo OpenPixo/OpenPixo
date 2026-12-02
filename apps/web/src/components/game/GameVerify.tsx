@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@openpixo/components';
-import type { GameVerifyRequest, GameVerifyResult, GameVerifyStep } from '@openpixo/contracts';
+import { GAME_VIEWPORT_DEFAULT, type GameVerifyRequest, type GameVerifyResult, type GameVerifyStep, type GameViewport } from '@openpixo/contracts';
 
 import { useT } from '../../i18n';
 import { notifyStarterFactsChanged } from '../project-start/events';
@@ -8,6 +8,7 @@ import styles from './GameVerify.module.css';
 import { GameFailure } from './GameFailure';
 import { gameRequestError, readGameResponse } from './GameRun.errors';
 import { GameStepPill, GameSummaryRow, stepStatus } from './GameSummaryRow';
+import { sendsViewport } from './GameViewportSelect';
 
 export function StepLog({ step, url, headers }: { step: GameVerifyStep; url: string; headers: Record<string, string> }) {
   const t = useT();
@@ -55,8 +56,10 @@ export type GameVerifyController = ReturnType<typeof useGameVerify>;
  * session recorded. `completedAt` is known only for results produced here:
  * the stored result carries no timestamp.
  */
-export function useGameVerify({ projectId, enabled = true, startRequest = 0 }: {
+export function useGameVerify({ projectId, enabled = true, startRequest = 0, viewport = GAME_VIEWPORT_DEFAULT }: {
   projectId: string; enabled?: boolean; startRequest?: number;
+  /** Screen size for Run + screenshot of a web game, shared with playtests. */
+  viewport?: GameViewport;
 }) {
   const [busy, setBusy] = useState(false);
   const [state, setState] = useState<{ result: GameVerifyResult; completedAt?: number; fresh: boolean } | null>(null);
@@ -82,7 +85,8 @@ export function useGameVerify({ projectId, enabled = true, startRequest = 0 }: {
     ranRef.current = true;
     setBusy(true); setError(null);
     try {
-      const input: GameVerifyRequest = screenshot ? { steps: ['check', 'build', 'run'], screenshot: true } : {};
+      const input: GameVerifyRequest = screenshot ? { steps: ['check', 'build', 'run'], screenshot: true,
+        ...(sendsViewport(viewport) ? { viewport: { width: viewport.width, height: viewport.height } } : {}) } : {};
       const response = await fetch(base, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(input) });
       setState({ result: await readGameResponse<GameVerifyResult>(response), completedAt: Date.now(), fresh: true });
       notifyStarterFactsChanged(projectId);

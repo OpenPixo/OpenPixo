@@ -1,12 +1,14 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Button, Input, Tag, Textarea } from '@openpixo/components';
-import { isGamePlaytestSeed, parseGamePlaytestRequest, type GamePlaytestPresetId, type GamePlaytestResult } from '@openpixo/contracts';
+import { GAME_VIEWPORT_DEFAULT, gameViewportText, isGamePlaytestSeed, parseGamePlaytestRequest, type GamePlaytestPresetId,
+  type GamePlaytestResult, type GameViewport } from '@openpixo/contracts';
 import { useT } from '../../i18n';
 import { GAME_PLAYTEST_PRESETS, PLAYTEST_INPUT_COPY, PLAYTEST_PRESET_COPY, gamePlaytestPreset, gamePlaytestPresetInfo,
   randomGamePlaytestSeed } from './playtest-presets';
 import { GameFailure } from './GameFailure';
 import { gameRequestError, readGameResponse } from './GameRun.errors';
 import { GameSummaryRow } from './GameSummaryRow';
+import { GameViewportSelect, sendsViewport } from './GameViewportSelect';
 import styles from './GamePlaytest.module.css';
 
 const STATUS_KEYS = { passed: 'gameVerify.status.passed', failed: 'gameVerify.status.failed', unavailable: 'gameVerify.status.unavailable' } as const;
@@ -36,19 +38,27 @@ export function useGamePlaytest({ projectId, enabled = true }: { projectId: stri
   const [error, setError] = useState<ReturnType<typeof gameRequestError> | null>(null);
   const [state, setState] = useState<{ result: GamePlaytestResult; completedAt: number } | null>(null);
   const [selected, setSelected] = useState(0);
+  /** Screen size for playtests and Run + screenshot; script points are in this space. */
+  const [viewport, setViewport] = useState<GameViewport>({ ...GAME_VIEWPORT_DEFAULT });
+  const viewportRef = useRef(viewport);
   const artifactBase = '/api/projects/' + encodeURIComponent(projectId) + '/game/verify/';
   const seeded = source ? gamePlaytestPresetInfo(source.preset).seeded : false;
   const seedValid = /^\d{1,10}$/.test(seedText) && isGamePlaytestSeed(Number(seedText));
 
   /** Expand a preset into the editor exactly as `pixo game playtest --preset` would. */
-  const applyPreset = (preset: GamePlaytestPresetId, presetSeed = seed): PlaytestDraft => {
+  const applyPreset = (preset: GamePlaytestPresetId, presetSeed = seed, size = viewportRef.current): PlaytestDraft => {
     const info = gamePlaytestPresetInfo(preset);
-    const value = gamePlaytestPreset(preset, info.seeded ? { seed: presetSeed } : {});
+    const value = gamePlaytestPreset(preset, { ...(info.seeded ? { seed: presetSeed } : {}), ...(sendsViewport(size) ? { viewport: size } : {}) });
     const draft: PlaytestDraft = { script: JSON.stringify(value.script, null, 2), duration: String(value.durationMs / 1000),
       source: info.seeded ? { preset, seed: presetSeed } : { preset } };
     if (info.seeded) { setSeed(presetSeed); setSeedText(String(presetSeed)); }
     setScript(draft.script); setDuration(draft.duration); setSource(draft.source); setInvalid(false);
     return draft;
+  };
+  /** A preset in the editor is expanded again for the new size; a hand-written script is kept as written. */
+  const changeViewport = (next: GameViewport) => {
+    viewportRef.current = next; setViewport(next);
+    if (source) applyPreset(source.preset, seed, next);
   };
   const changeSeed = (text: string) => {
     setSeedText(text);
@@ -68,7 +78,9 @@ export function useGamePlaytest({ projectId, enabled = true }: { projectId: stri
     setInvalid(false); setError(null);
     let request;
     try {
-      request = parseGamePlaytestRequest({ script: JSON.parse(draft.script), durationMs: Number(draft.duration) * 1000, ...draft.source });
+      const size = viewportRef.current;
+      request = parseGamePlaytestRequest({ script: JSON.parse(draft.script), durationMs: Number(draft.duration) * 1000, ...draft.source,
+        ...(sendsViewport(size) ? { viewport: size } : {}) });
     } catch { setInvalid(true); return false; }
     setBusy(true);
     void (async () => {
@@ -90,7 +102,7 @@ export function useGamePlaytest({ projectId, enabled = true }: { projectId: stri
   const runPreset = (preset: GamePlaytestPresetId) => run(applyPreset(preset, randomGamePlaytestSeed()));
   const runDraft = () => run({ script, duration, source });
   return {
-    enabled, busy, script, setScript, duration, setDuration, source, setSource, seed, seedText, seeded, seedValid, copied,
+    enabled, busy, script, setScript, duration, setDuration, source, setSource, seed, seedText, seeded, seedValid, copied, viewport, changeViewport,
     invalid, error, result: state?.result ?? null, completedAt: state?.completedAt, selected, setSelected, artifactBase,
     applyPreset, changeSeed, copySeed, run, runPreset, runDraft,
   };
@@ -154,10 +166,15 @@ export function GamePlaytestEditor({ playtest, disabled, onStarted }: {
         </label>
         <p id={id + '-hint'} className={styles.hint}>{t('gamePlaytest.scriptHint')}</p>
       </details>
+      <label className={styles.viewport} htmlFor={id + '-viewport'}>{t('gameViewport.label')}
+        <GameViewportSelect id={id + '-viewport'} labelled describedBy={id + '-viewport-hint'} value={playtest.viewport} disabled={busy}
+          onChange={playtest.changeViewport} />
+      </label>
       <label htmlFor={id + '-duration'}>{t('gamePlaytest.duration')}
         <Input id={id + '-duration'} type="number" min="0.1" max="30" step="0.1" value={playtest.duration} disabled={busy}
           onChange={event => playtest.setDuration(event.target.value)} />
       </label>
+      <p id={id + '-viewport-hint'} className={styles.viewportHint}>{t('gameViewport.hint')}</p>
     </div>
     {playtest.invalid ? <p role="alert" className={styles.alert}>{t('gamePlaytest.invalid')}</p> : null}
     <div className={styles.footer}>
@@ -208,6 +225,7 @@ export function GamePlaytestSummary({ playtest, disabled, now }: { playtest: Gam
   const meta = [
     report.preset ? t(PLAYTEST_PRESET_COPY[report.preset].name) : null,
     report.seed !== undefined ? t('gamePlaytest.resultSeed', { seed: report.seed }) : null,
+    report.viewport ? gameViewportText(report.viewport) : null,
     t('panel.game.frameCount', { n: report.frames.length }),
   ].filter(Boolean).join(' · ');
   return <GameSummaryRow label={t('panel.game.lastPlaytest')} status={result.status} meta={<span className={styles.metaText}>{meta}</span>}
@@ -222,7 +240,12 @@ export function GamePlaytestSummary({ playtest, disabled, now }: { playtest: Gam
           <Button size="sm" variant="secondary" onClick={() => void playtest.copySeed(reportSeed.seed, 'result')}>{t('gamePlaytest.copySeed')}</Button>
           <CopiedStatus playtest={playtest} where="result" />
           <Button size="sm" variant="secondary" disabled={busy || disabled}
-            onClick={() => void playtest.run(playtest.applyPreset(reportSeed.preset, reportSeed.seed))}>{t('gamePlaytest.replaySeed')}</Button>
+            onClick={() => {
+              // A replay is the same run: the same preset, seed and screen size.
+              const size = report.viewport ?? { ...GAME_VIEWPORT_DEFAULT };
+              playtest.changeViewport(size);
+              void playtest.run(playtest.applyPreset(reportSeed.preset, reportSeed.seed, size));
+            }}>{t('gamePlaytest.replaySeed')}</Button>
         </> : null}
       </div> : null}
       {result.status === 'failed' ? <p>{t('gamePlaytest.failedHint')}</p> : null}

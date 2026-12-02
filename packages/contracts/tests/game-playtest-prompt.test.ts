@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { renderGameVerificationBlock } from '../src/prompts/openpixo-game.js';
 it('teaches the bounded playtest command while retaining evidence and screenshot honesty', () => {
   const block = renderGameVerificationBlock();
-  expect(block.split('\n').filter(line => line.includes('game playtest'))).toEqual([
+  expect(block.split('\n').filter(line => line.startsWith('"$PIXO_NODE_BIN"') && line.includes('game playtest'))).toEqual([
     '"$PIXO_NODE_BIN" "$PIXO_BIN" game playtest --script playtest.json --duration 8 --json',
     '"$PIXO_NODE_BIN" "$PIXO_BIN" game playtest --preset <id> [--seed <n>] --json',
     '"$PIXO_NODE_BIN" "$PIXO_BIN" game playtest --list-presets --json',
@@ -12,6 +12,18 @@ it('teaches the bounded playtest command while retaining evidence and screenshot
   expect(block).toContain('playtest.fps');
   expect(block).toContain('playtest.frames');
   expect(block).toMatchSnapshot();
+});
+
+// 2026-12-02: capture was fixed at 1280x720, so a portrait game's agent hand-rolled a headless-Chrome
+// harness for 540x960 and 1600x900 shots (about 37 minutes over 57 calls).
+it('names the --viewport flag once: phone size for portrait games, one wide size for desktop games', () => {
+  const block = renderGameVerificationBlock();
+  const lines = block.split('\n').filter(line => line.includes('--viewport <WIDTHxHEIGHT>'));
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toContain('a portrait or mobile game checks its phone size (`--viewport 540x960`)');
+  expect(lines[0]).toContain('a desktop game that supports wide screens checks one wide size');
+  expect(block).toContain('Pointer coordinates use the chosen viewport (default 1280x720)');
+  expect(block).not.toContain('Pointer coordinates use a 1280x720 viewport');
 });
 
 // "Open every frame" put 182 full-size frames into one Codex conversation (about 158 MB

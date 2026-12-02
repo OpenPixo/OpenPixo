@@ -93,7 +93,8 @@ export async function verifyGame(options: {
         executable: tool.executable, output: append, env: engineEnv,
         ...(name === 'run' && web ? { action: async ({ urlReady, remainingMs }) => {
           const url = await urlReady;
-          return request.screenshot ? options.captureWeb!({ url, timeoutMs: remainingMs(), waitMs: 1000 }) : undefined;
+          return request.screenshot ? options.captureWeb!({ url, timeoutMs: remainingMs(), waitMs: 1000,
+            ...(request.viewport ? { viewport: request.viewport } : {}) }) : undefined;
         } } : {}),
       });
       if (outcome.value && outcome.value.status !== 'passed') {

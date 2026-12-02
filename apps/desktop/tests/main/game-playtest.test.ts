@@ -94,3 +94,19 @@ it('finishes a script that fits its duration even when taking frames makes it ru
   expect(labels).toEqual(expect.arrayContaining(['middle', 'end']));
   expect(debuggerApi.sendCommand).toHaveBeenCalledWith('Input.dispatchKeyEvent', expect.objectContaining({ type: 'keyDown', key: 'Enter' }));
 });
+it('sizes a playtest window from the playtest viewport so pointer steps land inside it', async () => {
+  vi.useFakeTimers();
+  const debuggerApi = { attach: vi.fn(), detach: vi.fn(), isAttached: () => true, removeListener: vi.fn(), on: vi.fn(),
+    sendCommand: vi.fn(async (_method: string, _params?: Record<string, unknown>) => ({})) };
+  const contents = { debugger: debuggerApi, setFrameRate: vi.fn(), setWindowOpenHandler: vi.fn(), on: vi.fn(),
+    session: { webRequest: { onBeforeRequest: vi.fn() }, setPermissionRequestHandler: vi.fn() },
+    executeJavaScript: vi.fn(async (script: string) => script.includes('.active = false') ? [0, 16, 32] : undefined),
+    capturePage: vi.fn(async () => ({ getSize: () => ({ width: 540, height: 960 }), toPNG: () => Buffer.from('png') })) };
+  mocks.create.mockImplementation(function () { return { webContents: contents, isDestroyed: () => false, destroy: vi.fn(), loadURL: async () => {} }; });
+  const promise = captureGamePage({ url: 'http://localhost:5199/', timeoutMs: 5000, waitMs: 0,
+    playtest: { durationMs: 500, viewport: { width: 540, height: 960 }, script: [{ click: [500, 900] }] } });
+  await vi.runAllTimersAsync();
+  expect(await promise).toMatchObject({ status: 'passed' });
+  expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ width: 540, height: 960 }));
+  expect(debuggerApi.sendCommand).toHaveBeenCalledWith('Input.dispatchMouseEvent', expect.objectContaining({ type: 'mousePressed', x: 500, y: 900 }));
+});

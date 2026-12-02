@@ -1,4 +1,4 @@
-import { PRODUCT_CLI_NAME, GAME_SCREENSHOT_HOST_UNAVAILABLE } from '@openpixo/contracts';
+import { PRODUCT_CLI_NAME, GAME_SCREENSHOT_HOST_UNAVAILABLE, parseGameViewport } from '@openpixo/contracts';
 import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Express, Request, Response } from 'express';
@@ -23,11 +23,11 @@ export interface RegisterGameVerifyRoutesDeps extends RouteDeps<'db' | 'http' | 
 function parseRequest(body: unknown): GameVerifyRequest {
   const value = (body ?? {}) as GameVerifyRequest;
   if (!value || typeof value !== 'object' || Array.isArray(value)
-    || Object.keys(value).some(key => !['steps', 'screenshot', 'runId'].includes(key))
+    || Object.keys(value).some(key => !['steps', 'screenshot', 'runId', 'viewport'].includes(key))
     || (value.steps !== undefined && (!Array.isArray(value.steps) || value.steps.length > 3 || value.steps.some(step => !GAME_VERIFY_STEPS.includes(step))))
     || (value.screenshot !== undefined && typeof value.screenshot !== 'boolean')
     || (value.runId !== undefined && (typeof value.runId !== 'string' || value.runId.length > 200))) throw new Error('Invalid game verification request');
-  return value;
+  return value.viewport === undefined ? value : { ...value, viewport: parseGameViewport(value.viewport) };
 }
 
 export function registerGameVerifyRoutes(app: Express, ctx: RegisterGameVerifyRoutesDeps): void {
@@ -104,6 +104,7 @@ export function registerGameVerifyRoutes(app: Express, ctx: RegisterGameVerifyRo
       const input = req.body as GameWebCaptureRequest;
       if (!input || !gameLocalUrl(input.url) || !Number.isInteger(input.timeoutMs) || input.timeoutMs < 1 || input.timeoutMs > 120_000
         || !Number.isInteger(input.waitMs) || input.waitMs < 0 || input.waitMs > 5000) throw new Error('Invalid local game capture request');
+      if (input.viewport !== undefined) parseGameViewport(input.viewport);
       res.json(ctx.captureGameWeb ? await ctx.captureGameWeb(input) : GAME_SCREENSHOT_HOST_UNAVAILABLE);
     } catch (caught) { error(res, caught); }
   });

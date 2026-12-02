@@ -190,6 +190,22 @@ it('captures a screenshot from the playtest menu and times the result', async ()
   expect(gameStatus()).toBe('');
 });
 
+// 2026-12-02: a portrait game's agent wrote its own headless-Chrome harness for phone-sized shots.
+it.each([['en', 'Screen size', '540×960 phone, portrait'], ['zh-CN', '画面尺寸', '540×960 手机竖屏']] as const)(
+  'takes Run + screenshot at the screen size chosen in the toolbar (%s)', async (locale, label, phone) => {
+    const fetchMock = verifyWith(() => Response.json(passed));
+    vi.stubGlobal('fetch', fetchMock);
+    renderGameView({}, locale);
+    const select = gameToolbar().getByRole('combobox', { name: label }) as HTMLSelectElement;
+    expect(within(select).getByRole('option', { name: phone })).toBeTruthy();
+    fireEvent.change(select, { target: { value: '540x960' } });
+    fireEvent.click(screen.getByTestId('game-playtest-menu'));
+    fireEvent.click(screen.getByRole('menuitem', { name: locale === 'en' ? 'Run + screenshot' : '运行并截图' }));
+    await flush();
+    const [, init] = callsTo(fetchMock, '/game/verify', 'POST')[0] as [string, RequestInit];
+    expect(JSON.parse(String(init.body))).toEqual({ steps: ['check', 'build', 'run'], screenshot: true, viewport: { width: 540, height: 960 } });
+  });
+
 it('shows Verify and Playtest only for a folder-backed project', async () => {
   vi.stubGlobal('fetch', routeFetch());
   renderGameView({ controls: { verifyAvailable: false, startRequest: null } });

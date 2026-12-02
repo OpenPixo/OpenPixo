@@ -6,6 +6,7 @@ import { Icon } from '../Icon';
 import { GameRunButton, GameRunNotice, useGameRunController } from '../game/GameRun';
 import { GameVerifyNotice, GameVerifySummary, useGameVerify } from '../game/GameVerify';
 import { GamePlaytestEditor, GamePlaytestNotice, GamePlaytestSummary, useGamePlaytest } from '../game/GamePlaytest';
+import { GameViewportSelect } from '../game/GameViewportSelect';
 import { GameStage, gameStageContent, type GameStageShot } from '../game/GameStage';
 import { ShareButton, ShareDialog, useShareAvailable } from '../game/ShareDialog';
 import { GameToolbarMenu, type GameToolbarMenuItem } from '../game/GameToolbarMenu';
@@ -80,8 +81,9 @@ export function GameView({
   const verifyEnabled = Boolean(controls?.verifyAvailable) && !held;
   const start = controls?.startRequest ?? null;
   const run = useGameRunController({ projectId, enabled: runEnabled, startRequest: start?.kind === 'run-game' ? start.nonce : 0, agentRunning: agentRunning === true });
-  const verify = useGameVerify({ projectId, enabled: verifyEnabled, startRequest: start?.kind === 'verify' ? start.nonce : 0 });
+  // Playtests own the chosen screen size; Run + screenshot uses the same one.
   const playtest = useGamePlaytest({ projectId, enabled: verifyEnabled });
+  const verify = useGameVerify({ projectId, enabled: verifyEnabled, startRequest: start?.kind === 'verify' ? start.nonce : 0, viewport: playtest.viewport });
   const [editorOpen, setEditorOpen] = useState(false);
   const shareAvailable = useShareAvailable(projectId, runEnabled && !viewerOnly, refreshKey ?? 0);
   const [shareOpen, setShareOpen] = useState(false);
@@ -130,6 +132,8 @@ export function GameView({
             <GameToolbarMenu label={t('panel.game.playtestMenu')} trigger={t('gamePlaytest.open')} disabled={playtest.busy}
               testId="game-playtest-menu" items={playtestItems}
               openSignal={start?.kind === 'playtest' ? start.nonce : 0} />
+            <GameViewportSelect className={styles.viewport} value={playtest.viewport} disabled={playtest.busy || verify.busy}
+              onChange={playtest.changeViewport} />
           </>
         ) : null}
         {shareAvailable ? <ShareButton onClick={() => setShareOpen(true)} /> : null}

@@ -172,6 +172,54 @@ it('replays a finished run with the seed recorded in its report', async () => {
   expect((within(sheet).getByRole('radio', { name: 'Random keys for 10 seconds' }) as HTMLInputElement).checked).toBe(true);
 });
 
+// 2026-12-02: a portrait game's agent wrote its own headless-Chrome harness for phone-sized playtests.
+it('runs presets at the chosen screen size, scales their points, shows the size and replays at it', async () => {
+  const viewport = { width: 540, height: 960 };
+  const request = playtestFetch(body => Response.json({ status: 'passed', steps: [], screenshots: [], missingTools: [],
+    playtest: report({ durationMs: 10000, preset: body.preset, seed: body.seed, viewport: body.viewport }) }));
+  vi.stubGlobal('fetch', request);
+  renderGameView();
+  fireEvent.change(gameToolbar().getByRole('combobox', { name: 'Screen size' }), { target: { value: '540x960' } });
+  openMenu();
+  await act(async () => { fireEvent.click(menuItem('Click a grid')); });
+  expect(bodies(request).at(-1)).toEqual(parseGamePlaytestRequest(gamePlaytestPreset('clickGrid', { viewport })));
+  expect(bodies(request).at(-1)?.script).toEqual(expect.arrayContaining([{ click: [152, 213] }]));
+  // The editor shows the same size, and changing it there expands the preset again.
+  let sheet = openEditor();
+  const size = within(sheet).getByLabelText('Screen size') as HTMLSelectElement;
+  expect(size.value).toBe('540x960');
+  fireEvent.click(within(sheet).getByRole('radio', { name: 'Random keys for 10 seconds' }));
+  fireEvent.change(within(sheet).getByLabelText('Seed'), { target: { value: '77' } });
+  await start();
+  const summary = screen.getByTestId('game-playtest-summary');
+  expect(await within(summary).findByText(/540x960/)).toBeTruthy();
+  // A replay uses the size its report recorded, whatever the picker says now.
+  fireEvent.change(gameToolbar().getByRole('combobox', { name: 'Screen size' }), { target: { value: '1280x720' } });
+  await act(async () => { fireEvent.click(within(summary).getByRole('button', { name: 'Replay with this seed' })); });
+  expect(bodies(request).at(-1)).toEqual(parseGamePlaytestRequest(gamePlaytestPreset('random', { seed: 77, viewport })));
+  // Back to the default size: the request carries no viewport, exactly as before sizes existed.
+  sheet = openEditor();
+  fireEvent.change(within(sheet).getByLabelText('Screen size'), { target: { value: '1280x720' } });
+  await start();
+  expect(bodies(request).at(-1)).toEqual(parseGamePlaytestRequest(gamePlaytestPreset('random', { seed: 77 })));
+});
+
+it('refuses a hand-written point outside the chosen screen size', async () => {
+  const request = playtestFetch(() => Response.json({ status: 'passed', steps: [], screenshots: [], missingTools: [], playtest: report() }));
+  vi.stubGlobal('fetch', request);
+  renderGameView();
+  const sheet = openEditor();
+  fireEvent.change(within(sheet).getByLabelText('Screen size'), { target: { value: '390x844' } });
+  fireEvent.click(within(sheet).getByText('Advanced: edit input script'));
+  fireEvent.change(within(sheet).getByLabelText('Input script (JSON)'), { target: { value: '[{"click":[1000,100]}]' } });
+  await start();
+  expect(within(sheet).getByRole('alert')).toBeTruthy();
+  expect(bodies(request)).toEqual([]);
+  fireEvent.change(within(sheet).getByLabelText('Input script (JSON)'), { target: { value: '[{"click":[380,800]}]' } });
+  await start();
+  expect(bodies(request).at(-1)).toMatchObject({ script: [{ click: [380, 800] }], viewport: { width: 390, height: 844 } });
+});
+
 it('drops preset provenance once the script is edited by hand', async () => {
   const request = playtestFetch(() => Response.json({ status: 'passed', steps: [], screenshots: [], missingTools: [], playtest: report() }));
   vi.stubGlobal('fetch', request);

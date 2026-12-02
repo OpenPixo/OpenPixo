@@ -149,6 +149,22 @@ it('records seeded preset provenance in the report and keeps it through registra
   expect(() => normalizeGamePlaytestReport({ ...result.playtest, preset: 'observe' }, result.screenshots)).toThrow();
 });
 
+// 2026-12-02: a portrait game's agent wrote its own headless-Chrome harness for 540x960 shots.
+it('opens a web playtest at the requested viewport and records it, with the preset scaled to that size', async () => {
+  const viewport = { width: 540, height: 960 };
+  const request = gamePlaytestPreset('clickGrid', { viewport });
+  const captureWeb = vi.fn(async () => captured());
+  const result = await playtestGame({ profile: profile(['node', '-e', "console.log('http://localhost:5199/');setInterval(()=>{},1000)"]),
+    projectDir, artifactDir, request, resolveTool: () => process.execPath, captureWeb });
+  expect(result).toMatchObject({ status: 'passed', playtest: { preset: 'clickGrid', viewport } });
+  expect(captureWeb).toHaveBeenCalledWith(expect.objectContaining({ viewport, playtest: expect.objectContaining({ viewport }) }));
+  expect((await registerGameVerifyResult(artifactDir, result, 'agent')).playtest).toMatchObject({ viewport });
+  // The 1280x720 script claimed for a wide viewport is not that preset's output there.
+  await expect(playtestGame({ profile: profile(['node']), projectDir, artifactDir, resolveTool: () => process.execPath,
+    request: { ...gamePlaytestPreset('clickGrid'), viewport: { width: 1920, height: 1080 } } })).rejects.toThrow(/preset and seed/);
+  expect(() => normalizeGamePlaytestReport({ ...result.playtest, viewport: { width: 10, height: 10 } }, result.screenshots)).toThrow();
+});
+
 it('refuses a script that does not match its declared preset and seed before spawning anything', async () => {
   const resolveTool = vi.fn(() => process.execPath);
   const request = gamePlaytestPreset('random', { seed: 1 });

@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { BrowserWindow } from 'electron';
-import { parseGamePlaytestRequest, type GameWebCaptureRequest, type GameWebCaptureResult } from '@openpixo/contracts';
+import { parseGamePlaytestRequest, parseGameViewport, sameGameViewport, type GameViewport, type GameWebCaptureRequest,
+  type GameWebCaptureResult } from '@openpixo/contracts';
 import { captureGamePlaytest } from './game-capture-playtest.js';
 
-export type GameCaptureInput = Omit<GameWebCaptureRequest, 'playtest'> & { playtest?: unknown };
+export type GameCaptureInput = Omit<GameWebCaptureRequest, 'playtest' | 'viewport'> & { playtest?: unknown; viewport?: unknown };
 
 /** Isolated, hidden Chromium capture. No preload, Node, shared cookies, or file navigation. */
 export async function captureGamePage(input: GameCaptureInput): Promise<GameWebCaptureResult> {
-  let url: URL, playtest: ReturnType<typeof parseGamePlaytestRequest> | undefined;
+  let url: URL, playtest: ReturnType<typeof parseGamePlaytestRequest> | undefined, viewport: GameViewport;
   try {
     url = new URL(input.url);
     if (url.protocol !== 'http:' || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) || url.username || url.password) throw new Error('Game capture requires a loopback HTTP URL');
@@ -17,10 +18,13 @@ export async function captureGamePage(input: GameCaptureInput): Promise<GameWebC
       playtest = parseGamePlaytestRequest(input.playtest);
       if (playtest.durationMs >= input.timeoutMs) throw new Error('Capture timeout must exceed playtest duration');
     }
+    // Playtest pointer steps were checked against the playtest's viewport, so the window must be that size.
+    viewport = parseGameViewport(input.viewport ?? playtest?.viewport);
+    if (playtest?.viewport && !sameGameViewport(viewport, playtest.viewport)) throw new Error('Capture viewport differs from the playtest viewport');
   } catch (error) { return { status: 'failed', message: error instanceof Error ? error.message : String(error) }; }
   // A never-shown window produces no compositor frames on Windows: requestAnimationFrame never
   // fires and WebGL/canvas captures come back black. Offscreen rendering keeps the page painting.
-  const window = new BrowserWindow({ show: false, width: 1280, height: 720, useContentSize: true,
+  const window = new BrowserWindow({ show: false, width: viewport.width, height: viewport.height, useContentSize: true,
     webPreferences: { offscreen: true, nodeIntegration: false, contextIsolation: true, sandbox: true, backgroundThrottling: false, partition: 'game-capture-' + randomUUID() } });
   const contents = window.webContents;
   contents.setFrameRate(60);

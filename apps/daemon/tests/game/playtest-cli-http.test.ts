@@ -8,6 +8,7 @@ import { runGameCli } from '../../src/game/verify-cli.js';
 import { registerGamePlaytestRoutes } from '../../src/game/playtest-routes.js';
 import type { RegisterGameVerifyRoutesDeps } from '../../src/routes/game-verify.js';
 import { requireLocalDaemonRequest } from '../../src/http/local-daemon-request.js';
+import { closeDatabase, insertProject, openDatabase } from '../../src/db.js';
 const roots: string[] = [];
 afterEach(async () => { vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); process.exitCode = undefined;
   await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
@@ -82,6 +83,58 @@ it('prints a replay command for seeded runs and draws a seed when none is given'
   const body = JSON.parse(String(request.mock.calls[0]?.[1]?.body));
   expect(Number.isInteger(body.seed)).toBe(true);
   expect(lines.join('\n')).toContain('--preset random --seed ' + body.seed);
+});
+// 2026-12-02: a portrait game's agent wrote its own headless-Chrome harness for 540x960 shots.
+it('sends --viewport with a script, scales a preset to it, and prints it in the replay command', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'pixo-playtest-cli-')); roots.push(root);
+  const file = path.join(root, 'inputs.json'); await writeFile(file, '[{"click":[500,900]}]');
+  vi.stubEnv('PIXO_TOOL_TOKEN', '');
+  const viewport = { width: 540, height: 960 };
+  const request = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body));
+    return Response.json({ status: 'passed', steps: [], screenshots: [], missingTools: [],
+      playtest: { ...report, ...(body.preset ? { preset: body.preset, seed: body.seed } : {}), viewport: body.viewport } });
+  });
+  vi.stubGlobal('fetch', request);
+  const lines: string[] = [];
+  vi.spyOn(console, 'log').mockImplementation((line: string) => { lines.push(line); });
+  await runGameCli(['playtest', '--project', 'game', '--script', file, '--viewport', '540x960', '--daemon-url', 'http://127.0.0.1:7456']);
+  expect(JSON.parse(String(request.mock.calls[0]?.[1]?.body))).toEqual({ durationMs: 5000, captureIntervalMs: 1000, script: [{ click: [500, 900] }], viewport });
+  expect(lines).toContain('Playtest: passed (100 ms, 540x960)');
+  await runGameCli(['playtest', '--project', 'game', '--preset', 'monkey', '--seed', '9', '--viewport', '540x960', '--daemon-url', 'http://127.0.0.1:7456']);
+  expect(JSON.parse(String(request.mock.calls[1]?.[1]?.body))).toEqual(parseGamePlaytestRequest(gamePlaytestPreset('monkey', { seed: 9, viewport })));
+  expect(lines.join('\n')).toContain('--preset monkey --seed 9 --viewport 540x960');
+});
+it('refuses a --viewport out of bounds and a script point outside the chosen viewport', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'pixo-playtest-cli-')); roots.push(root);
+  const file = path.join(root, 'inputs.json'); await writeFile(file, '[{"click":[1000,100]}]');
+  vi.stubEnv('PIXO_TOOL_TOKEN', '');
+  vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('an invalid request must not reach the daemon'); }));
+  const output = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+  for (const args of [['--viewport', '100x960'], ['--viewport', '4000x2000'], ['--viewport', 'phone'], ['--script', file, '--viewport', '540x960']]) {
+    output.mockClear(); process.exitCode = undefined;
+    await runGameCli(['playtest', '--project', 'game', ...args, '--daemon-url', 'http://127.0.0.1:7456', '--json']);
+    expect(JSON.parse(String(output.mock.calls[0]?.[0]))).toHaveProperty('error.message');
+    expect(process.exitCode).toBe(1);
+  }
+});
+it('refuses at the HTTP endpoint a playtest whose pointer steps leave its viewport', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'pixo-playtest-http-')); roots.push(root);
+  const db = openDatabase(root, { dataDir: root });
+  insertProject(db, { id: 'game', name: 'Game', metadata: { baseDir: root }, createdAt: 1, updatedAt: 1 });
+  const app = express(); app.use(express.json());
+  registerGamePlaytestRoutes(app, { db, paths: { PROJECTS_DIR: root, ARTIFACTS_DIR: root, RUNTIME_DATA_DIR: root },
+    http: { requireLocalDaemonRequest, isLocalSameOrigin: () => true, resolvedPortRef: { current: 0 },
+      sendApiError: (res: ExpressResponse, status: number, _code: string, message: string) => res.status(status).json({ error: message }) },
+    authorizeProjectRequest: async () => true } as unknown as RegisterGameVerifyRoutesDeps);
+  const server = app.listen(0, '127.0.0.1'); await new Promise<void>(resolve => server.once('listening', resolve));
+  try {
+    const url = 'http://127.0.0.1:' + (server.address() as {port:number}).port + '/api/projects/game/game/playtest';
+    for (const body of [{ viewport: { width: 540, height: 960 }, script: [{ click: [600, 100] }] }, { viewport: { width: 4000, height: 960 } }]) {
+      const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      expect(response.status).toBe(400); expect(await response.text()).toMatch(/Invalid/);
+    }
+  } finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); closeDatabase(); }
 });
 it('lists presets as clean JSON without a project and rejects contradictory preset flags', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('listing presets must not contact the daemon'); }));

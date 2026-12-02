@@ -1,4 +1,4 @@
-import { PRODUCT_CLI_NAME } from '@openpixo/contracts';
+import { PRODUCT_CLI_NAME, parseGameViewportText } from '@openpixo/contracts';
 import { parseArgs } from 'node:util';
 import type { GameVerifyContext, GameVerifyRegisterRequest, GameVerifyResult, GameVerifyStepName, GameWebCaptureResult } from '@openpixo/contracts';
 import { resolveDaemonUrl } from '../daemon-url.js';
@@ -8,7 +8,7 @@ import { GAME_PLAYTEST_USAGE, runGamePlaytestCli } from './playtest-cli.js';
 import { GAME_PLAN_USAGE, runGamePlanCli } from './plan-cli.js';
 import { gameReportPathFromArgs, writeGameErrorReport, writeGameReport } from './cli-report.js';
 
-const USAGE = `${PRODUCT_CLI_NAME} game verify [--project <id>] [--steps check,build,run] [--screenshot] [--json] [--report <file>]\n${GAME_RUN_USAGE}`;
+const USAGE = `${PRODUCT_CLI_NAME} game verify [--project <id>] [--steps check,build,run] [--screenshot [--viewport <WIDTHxHEIGHT>]] [--json] [--report <file>]\n${GAME_RUN_USAGE}`;
 
 /** Verification runs in the agent's CLI child; game lifecycle stays daemon-owned. */
 export async function runGameCli(args: string[]): Promise<void> {
@@ -23,13 +23,16 @@ export async function runGameCli(args: string[]): Promise<void> {
     if (args[0] !== 'verify') throw new Error(`Usage: ${USAGE}`);
     const { values } = parseArgs({ args: args.slice(1), options: {
       project: { type: 'string' }, steps: { type: 'string' }, screenshot: { type: 'boolean' }, json: { type: 'boolean' },
-      report: { type: 'string' }, 'daemon-url': { type: 'string' },
+      viewport: { type: 'string' }, report: { type: 'string' }, 'daemon-url': { type: 'string' },
     } });
     json = values.json === true;
     const projectId = values.project ?? process.env.PIXO_PROJECT_ID;
     if (!projectId) throw new Error(`Project id required. Usage: ${USAGE}`);
     const steps = values.steps?.split(',') as GameVerifyStepName[] | undefined;
     if (steps?.some(step => !['check', 'build', 'run'].includes(step))) throw new Error('--steps must contain check, build, or run');
+    // A web game's screenshot window size; Godot opens at its project's size.
+    if (values.viewport !== undefined && !values.screenshot) throw new Error('--viewport sets the screenshot size; add --screenshot');
+    const viewport = values.viewport === undefined ? undefined : parseGameViewportText(values.viewport);
     const base = (await resolveDaemonUrl({ flagUrl: values['daemon-url'] ?? null })).replace(/\/$/, '');
     const prefix = `${base}/api/projects/${encodeURIComponent(projectId)}/game/verify`;
     const headers: Record<string, string> = { 'Content-Type': 'application/json', Origin: new URL(base).origin };
@@ -44,7 +47,7 @@ export async function runGameCli(args: string[]): Promise<void> {
     const prepared = await api<GameVerifyContext>('/context');
     const runId = prepared.runId ?? process.env.PIXO_RUN_ID;
     const result = await verifyGame({ ...prepared, request: { ...(steps ? { steps } : {}),
-      ...(values.screenshot !== undefined ? { screenshot: values.screenshot } : {}), ...(runId ? { runId } : {}) },
+      ...(values.screenshot !== undefined ? { screenshot: values.screenshot } : {}), ...(runId ? { runId } : {}), ...(viewport ? { viewport } : {}) },
       resolveTool: gameToolResolver(prepared.toolPaths),
       ...(prepared.webCaptureAvailable ? { captureWeb: input => api<GameWebCaptureResult>('/capture', input) } : {}),
     });

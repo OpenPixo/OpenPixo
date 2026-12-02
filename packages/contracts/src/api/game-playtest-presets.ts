@@ -1,9 +1,12 @@
 // Type-only imports keep this module free of a runtime cycle with game-project.ts, which re-exports it.
 import type { GamePlaytestPoint, GamePlaytestPresetId, GamePlaytestStep } from './game-project.js';
+import { GAME_VIEWPORT_DEFAULT, parseGameViewport, sameGameViewport, type GameViewport } from './game-viewport.js';
 
 /** A preset expanded into the same bounded request the JSON editor and CLI `--script` send. */
 export interface GamePlaytestPresetRequest {
   preset: GamePlaytestPresetId; seed?: number; durationMs: number; script: GamePlaytestStep[];
+  /** Present when the preset was expanded for a requested viewport. */
+  viewport?: GameViewport;
 }
 export type GamePlaytestPresetInput = 'none' | 'keyboard' | 'mouse' | 'mixed';
 export interface GamePlaytestPresetInfo {
@@ -44,18 +47,35 @@ export function randomGamePlaytestSeed(random: () => number = Math.random): numb
   return Math.floor(random() * 4_294_967_296) >>> 0;
 }
 
-// Board geometry shared by clickGrid and drag: 8x6 cells of 80px centred in the 1280x720 viewport.
+// Board geometry shared by clickGrid and drag: 8x6 cells of 80px centred in the 1280x720 viewport
+// (presets are written for 1280x720 and scaled to the requested viewport).
 const CELL = 80, BOARD_COLS = 8, BOARD_ROWS = 6, BOARD_X = 360, BOARD_Y = 160;
 const cell = (col: number, row: number): GamePlaytestPoint => [BOARD_X + col * CELL, BOARD_Y + row * CELL];
 
+/**
+ * Presets are written for 1280x720. At another viewport every point keeps its place as a share of
+ * the screen (a phone's grid is taller and narrower), and a seeded preset draws the same sequence.
+ */
+function scaleGamePlaytestScript(script: GamePlaytestStep[], viewport: GameViewport): GamePlaytestStep[] {
+  if (sameGameViewport(viewport, GAME_VIEWPORT_DEFAULT)) return script;
+  const point = ([x, y]: GamePlaytestPoint): GamePlaytestPoint => [
+    Math.min(viewport.width - 1, Math.round(x * viewport.width / GAME_VIEWPORT_DEFAULT.width)),
+    Math.min(viewport.height - 1, Math.round(y * viewport.height / GAME_VIEWPORT_DEFAULT.height)),
+  ];
+  return script.map(step => 'click' in step ? { click: point(step.click) } : 'move' in step ? { move: point(step.move) }
+    : 'mouseDown' in step ? { mouseDown: point(step.mouseDown) } : 'mouseUp' in step ? { mouseUp: point(step.mouseUp) }
+    : 'drag' in step ? { drag: { ...step.drag, from: point(step.drag.from), to: point(step.drag.to) } } : step);
+}
+
 /** Expand a preset. Pure: seeded presets require the seed instead of drawing one themselves. */
-export function gamePlaytestPreset(id: GamePlaytestPresetId, options: { seed?: number } = {}): GamePlaytestPresetRequest {
+export function gamePlaytestPreset(id: GamePlaytestPresetId, options: { seed?: number; viewport?: GameViewport } = {}): GamePlaytestPresetRequest {
   const info = gamePlaytestPresetInfo(id);
   if (!info) throw new Error('Unknown playtest preset');
   const seed = options.seed;
   if (info.seeded && (seed === undefined || !Number.isInteger(seed) || seed < 0 || seed > 0xffff_ffff)) throw new Error('Seeded playtest presets need a seed between 0 and 4294967295');
-  const result = (script: GamePlaytestStep[]): GamePlaytestPresetRequest =>
-    ({ preset: id, ...(info.seeded ? { seed: seed! } : {}), durationMs: info.durationMs, script });
+  const viewport = options.viewport === undefined ? undefined : parseGameViewport(options.viewport);
+  const result = (script: GamePlaytestStep[]): GamePlaytestPresetRequest => ({ preset: id, ...(info.seeded ? { seed: seed! } : {}),
+    durationMs: info.durationMs, script: viewport ? scaleGamePlaytestScript(script, viewport) : script, ...(viewport ? { viewport } : {}) });
   switch (id) {
     case 'observe': return result([]);
     case 'runJump': return result([

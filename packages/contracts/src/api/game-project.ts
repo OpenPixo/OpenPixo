@@ -2,6 +2,7 @@
 // Spec: specs/current/openpixo-phase1-game-harness.md
 import type { GameProjectSetup } from './game-setup.js';
 import type { GameEngineOption } from './game-plan.js';
+import { parseGameViewport, type GameViewport } from './game-viewport.js';
 
 export const GAME_ENGINE_IDS = [
   'godot',
@@ -73,6 +74,8 @@ export interface GameVerifyRequest {
   steps?: GameVerifyStepName[];
   screenshot?: boolean;
   runId?: string;
+  /** Web screenshot window size; absent means 1280x720. Godot uses its project's size. */
+  viewport?: GameViewport;
 }
 
 export interface GameVerifyStep {
@@ -165,6 +168,8 @@ export interface GameWebCaptureRequest {
   timeoutMs: number;
   waitMs: number;
   playtest?: GamePlaytestRequest;
+  /** Capture window size; absent means the playtest's viewport, else 1280x720. */
+  viewport?: GameViewport;
 }
 
 export type GameWebCaptureResult =
@@ -292,13 +297,13 @@ export interface GameTemplateGitResult {
 // bounded input scripts and measured playtest evidence.
 export const GAME_PLAYTEST_LIMITS = {
   durationMs: 30_000, frames: 24, steps: 128, scriptBytes: 32_768,
-  consoleMessages: 200, pageErrors: 100, messageLength: 2000, width: 1280, height: 720,
+  consoleMessages: 200, pageErrors: 100, messageLength: 2000,
   /** Upper bound for one key hold or one drag gesture. */
   gestureMs: 5000,
   /** Seeds are unsigned 32-bit integers, so the number alone reproduces a preset's PRNG state. */
   seedMax: 0xffff_ffff,
 } as const;
-/** Viewport pixel coordinates inside the 1280x720 capture surface. */
+/** Viewport pixel coordinates inside the capture surface (the request's viewport, default 1280x720). */
 export type GamePlaytestPoint = [number, number];
 export type GamePlaytestStep = { wait: number } | { key: string; down: boolean }
   | { key: string; press: true; holdMs?: number } | { click: GamePlaytestPoint } | { capture: string }
@@ -325,10 +330,12 @@ export function isGamePlaytestSeed(value: unknown): value is number {
 export interface GamePlaytestRequest {
   script?: GamePlaytestStep[]; durationMs?: number; captureIntervalMs?: number;
   preset?: GamePlaytestPresetId; seed?: number;
+  /** Web capture window size; pointer steps must lie inside it. Absent means 1280x720. */
+  viewport?: GameViewport;
 }
 export interface ParsedGamePlaytestRequest {
   script: GamePlaytestStep[]; durationMs: number; captureIntervalMs: number;
-  preset?: GamePlaytestPresetId; seed?: number;
+  preset?: GamePlaytestPresetId; seed?: number; viewport?: GameViewport;
 }
 export interface GamePlaytestFps { min: number; avg: number; samples: number }
 export interface GamePlaytestConsole { level: 'debug' | 'info' | 'log' | 'warning' | 'error'; text: string; atMs: number }
@@ -348,6 +355,8 @@ export interface GamePlaytestReport extends Omit<GameWebPlaytestCapture, 'frames
   overview?: GameVerifyScreenshot;
   /** Provenance copied from the request: replaying `preset` with `seed` reproduces the exact input script. */
   preset?: GamePlaytestPresetId; seed?: number;
+  /** The web capture window size the request asked for; absent for the 1280x720 default and for Godot. */
+  viewport?: GameViewport;
 }
 export interface GamePlaytestResult extends GameVerifyResult { playtest: GamePlaytestReport }
 
@@ -355,10 +364,10 @@ export function gamePlaytestKeySupported(key: string): boolean {
   return /^(?:[a-zA-Z0-9]|Arrow(?:Left|Right|Up|Down)|Space|Enter|Escape|Tab|Backspace|Shift|Control|Alt)$/.test(key);
 }
 
-function gamePlaytestPoint(value: unknown): GamePlaytestPoint | null {
+function gamePlaytestPoint(value: unknown, viewport: GameViewport): GamePlaytestPoint | null {
   if (!Array.isArray(value) || value.length !== 2 || !value.every(v => typeof v === 'number' && Number.isFinite(v))) return null;
   const [x, y] = value as [number, number];
-  return x >= 0 && x < GAME_PLAYTEST_LIMITS.width && y >= 0 && y < GAME_PLAYTEST_LIMITS.height ? [x, y] : null;
+  return x >= 0 && x < viewport.width && y >= 0 && y < viewport.height ? [x, y] : null;
 }
 
 /**
@@ -377,7 +386,8 @@ export function parseGamePlaytestRequest(input: unknown): ParsedGamePlaytestRequ
   const fail = (): never => { throw new Error('Invalid game playtest input script or limits'); };
   if (!input || typeof input !== 'object' || Array.isArray(input)) return fail();
   const value = input as Record<string, unknown>;
-  if (Object.keys(value).some(key => !['script', 'durationMs', 'captureIntervalMs', 'preset', 'seed'].includes(key))) return fail();
+  if (Object.keys(value).some(key => !['script', 'durationMs', 'captureIntervalMs', 'preset', 'seed', 'viewport'].includes(key))) return fail();
+  const viewport = parseGameViewport(value.viewport);
   const durationMs = value.durationMs ?? 5000;
   const captureIntervalMs = value.captureIntervalMs ?? gamePlaytestDefaultCaptureInterval(durationMs);
   if (!Number.isInteger(durationMs) || (durationMs as number) < 100 || (durationMs as number) > GAME_PLAYTEST_LIMITS.durationMs
@@ -401,7 +411,7 @@ export function parseGamePlaytestRequest(input: unknown): ParsedGamePlaytestRequ
     if ('wait' in item && keys.length === 1 && Number.isInteger(item.wait) && item.wait >= 0) { elapsed += item.wait; return { wait: item.wait }; }
     if ('capture' in item && keys.length === 1 && typeof item.capture === 'string' && /^[\w-]{1,64}$/.test(item.capture)) { captures++; return { capture: item.capture }; }
     if (keys.length === 1 && ['click', 'move', 'mouseDown', 'mouseUp'].includes(keys[0]!)) {
-      const name = keys[0] as 'click' | 'move' | 'mouseDown' | 'mouseUp', point = gamePlaytestPoint(item[name]) ?? fail();
+      const name = keys[0] as 'click' | 'move' | 'mouseDown' | 'mouseUp', point = gamePlaytestPoint(item[name], viewport) ?? fail();
       if (name === 'move') return { move: point };
       if (name === 'mouseUp') { if (!pointerDown) return fail(); pointerDown = false; return { mouseUp: point }; }
       if (pointerDown) return fail();
@@ -413,7 +423,7 @@ export function parseGamePlaytestRequest(input: unknown): ParsedGamePlaytestRequ
       if (pointerDown || !drag || typeof drag !== 'object' || Array.isArray(drag)
         || Object.keys(drag).some(key => !['from', 'to', 'durationMs'].includes(key))) return fail();
       const gestureInput = drag as Record<string, unknown>;
-      const from = gamePlaytestPoint(gestureInput.from) ?? fail(), to = gamePlaytestPoint(gestureInput.to) ?? fail();
+      const from = gamePlaytestPoint(gestureInput.from, viewport) ?? fail(), to = gamePlaytestPoint(gestureInput.to, viewport) ?? fail();
       return { drag: { from, to, durationMs: gesture(gestureInput.durationMs, 300) } };
     }
     if (typeof item.key !== 'string' || !gamePlaytestKeySupported(item.key)) return fail();
@@ -425,10 +435,12 @@ export function parseGamePlaytestRequest(input: unknown): ParsedGamePlaytestRequ
   });
   if (elapsed > (durationMs as number) || captures >= GAME_PLAYTEST_LIMITS.frames) return fail();
   return { durationMs: durationMs as number, captureIntervalMs: captureIntervalMs as number, script,
-    ...(preset !== undefined ? { preset } : {}), ...(seeded ? { seed: seed as number } : {}) };
+    ...(preset !== undefined ? { preset } : {}), ...(seeded ? { seed: seed as number } : {}),
+    ...(value.viewport !== undefined ? { viewport } : {}) };
 }
 
 export * from './game-playtest-presets.js';
+export * from './game-viewport.js';
 
 /** Use total measured time rather than averaging reciprocal frame intervals. */
 export function gamePlaytestFps(timestamps: number[]): GamePlaytestFps | null {

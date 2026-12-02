@@ -181,6 +181,30 @@ it('captures a web URL then stops the server, and reports an absent desktop as u
   expect(unavailable).toMatchObject({ status: 'unavailable', steps: [{ status: 'unavailable', exitCode: null }] });
 });
 
+it('passes the requested screenshot viewport to the capture host, from the CLI --viewport flag too', async () => {
+  const p = profile({ run: command('server') }, 'phaser');
+  const captureWeb = vi.fn(async () => ({ status: 'passed' as const, pngBase64: png, width: 1, height: 1 }));
+  await verifyGame({ profile: p, projectDir, artifactDir, request: { steps: ['run'], screenshot: true, viewport: { width: 540, height: 960 } },
+    resolveTool: gameToolResolver(), captureWeb });
+  expect(captureWeb).toHaveBeenCalledWith(expect.objectContaining({ viewport: { width: 540, height: 960 } }));
+  const captures: unknown[] = [];
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (url, init) => {
+    if (String(url).endsWith('/context')) return Response.json({ profile: p, projectDir, artifactDir, toolPaths: {}, webCaptureAvailable: true });
+    if (String(url).endsWith('/capture')) { captures.push(JSON.parse(String(init?.body))); return Response.json({ status: 'passed', pngBase64: png, width: 1, height: 1 }); }
+    if (String(url).endsWith('/register')) return Response.json(await registerGameVerifyResult(artifactDir, JSON.parse(String(init?.body)).result));
+    throw new Error(String(url));
+  }));
+  const output = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+  await runGameCli(['verify', '--project', 'game', '--steps', 'run', '--screenshot', '--viewport', '1600x900', '--json']);
+  expect(captures).toEqual([expect.objectContaining({ viewport: { width: 1600, height: 900 } })]);
+  for (const args of [['--viewport', '540x960'], ['--screenshot', '--viewport', '100x100'], ['--screenshot', '--viewport', 'phone']]) {
+    output.mockClear(); process.exitCode = undefined;
+    await runGameCli(['verify', '--project', 'game', ...args, '--json']);
+    expect(JSON.parse(String(output.mock.calls[0]?.[0]))).toHaveProperty('error.message', expect.stringMatching(/viewport/));
+    expect(process.exitCode).toBe(1);
+  }
+});
+
 it('preserves a verified build and actionable screenshot host reason through CLI registration', async () => {
   vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (url, init) => {
     if (String(url).endsWith('/context')) return Response.json({ profile: profile({ build: command('ok'), run: command('server') }, 'phaser'),
@@ -250,6 +274,14 @@ it('returns the same actionable unavailable host reason from the HTTP capture en
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ status: 'unavailable', reasonCode: 'SCREENSHOT_HOST_UNAVAILABLE', message: expect.stringContaining('OpenPixo desktop app') });
     expect(await (await fetch(`${base}/context`)).json()).toMatchObject({ webCaptureAvailable: false });
+    for (const viewport of [{ width: 100, height: 960 }, '540x960', { width: 540, height: 960, scale: 2 }]) {
+      const refused = await fetch(`${base}/capture`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: 'http://127.0.0.1:5199/', timeoutMs: 1000, waitMs: 0, viewport }) });
+      expect(refused.status).toBe(400);
+    }
+    const sized = await fetch(`${base}/capture`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: 'http://127.0.0.1:5199/', timeoutMs: 1000, waitMs: 0, viewport: { width: 540, height: 960 } }) });
+    expect(sized.status).toBe(200);
   } finally {
     server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); closeDatabase();
   }

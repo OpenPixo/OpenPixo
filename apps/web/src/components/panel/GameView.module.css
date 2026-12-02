@@ -188,3 +188,13 @@
   .chevron, .splitHandle::after { transition: none; }
   .spinner { animation: none; }
 }
+
+/* Screen size for playtests and Run + screenshot: a compact select at the toolbar's 28px button height. */
+.viewport {
+  width: auto;
+  max-width: 190px;
+  height: 28px;
+  padding-top: 0;
+  padding-bottom: 0;
+  font: var(--shell-meta-font);
+}
