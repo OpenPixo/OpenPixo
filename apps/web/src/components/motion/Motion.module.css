@@ -49,23 +49,49 @@ button.card:hover .cardStage, button.card:focus-visible .cardStage { box-shadow:
 .poster { position: absolute; left: 6%; bottom: 0; width: 88%; height: 90%; object-fit: contain; object-position: 50% 100%; filter: drop-shadow(0 10px 24px rgba(0, 0, 0, 0.5)); }
 .posterCover { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .cardBadge { position: absolute; top: 10px; left: 10px; z-index: 1; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; color: var(--ink); background: rgba(13, 11, 18, 0.72); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14); backdrop-filter: blur(6px); }
-.filters { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; }
+
+/* Library creation entry + filters */
+.heroGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 24px; }
+.heroCard { display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between; gap: 10px; width: 100%; height: auto; min-height: 126px; padding: 18px 20px; border: 0; border-radius: 18px; text-align: left; white-space: normal; color: var(--ink); cursor: pointer; background: var(--studio-glass); box-shadow: inset 0 0 0 1px var(--studio-edge); transition: transform 200ms var(--ease), background-color 200ms var(--ease), box-shadow 200ms var(--ease); }
+.heroCard:hover, .heroCard:focus-visible { transform: translateY(-2px); background: rgba(255, 255, 255, 0.06); box-shadow: inset 0 0 0 1.5px rgba(160, 140, 255, 0.65); color: var(--ink); }
+.heroCardCg:hover, .heroCardCg:focus-visible { box-shadow: inset 0 0 0 1.5px rgba(196, 245, 66, 0.65); }
+.heroTop { display: flex; align-items: center; gap: 10px; width: 100%; }
+.heroIcon { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 10px; color: #fff; background: rgba(108, 75, 255, 0.35); box-shadow: inset 0 0 0 1px rgba(160, 140, 255, 0.45); }
+.heroCardCg .heroIcon { color: var(--studio-on-lime); background: var(--lime); box-shadow: none; }
+.heroCard strong { font-size: 16px; font-weight: 700; }
+.heroCard p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.heroFoot { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; margin-top: 2px; font-size: 12px; font-weight: 600; color: var(--lime); }
+.heroArrow { color: var(--muted); transition: transform 200ms var(--ease), color 200ms var(--ease); }
+.heroCard:hover .heroArrow { transform: translateX(3px); color: var(--ink); }
+
+.libraryHead { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 4px 0 14px; }
+.libraryHead h2 { margin: 0; font-size: 15px; font-weight: 600; color: var(--muted); }
+.filters { display: flex; flex-wrap: wrap; gap: 6px; }
 .filterPill { height: 30px; min-height: 0; padding: 0 12px; border: 0; border-radius: 999px; color: var(--muted); font-size: 12.5px; font-weight: 600; cursor: pointer; background: rgba(255, 255, 255, 0.05); box-shadow: inset 0 0 0 1px var(--studio-edge); transition: color 200ms var(--ease), background-color 200ms var(--ease); }
 .filterPill:hover { color: var(--ink); background: rgba(255, 255, 255, 0.1); }
 .filterPill[aria-pressed='true'] { color: #fff; background: rgba(108, 75, 255, 0.55); box-shadow: inset 0 0 0 1px rgba(160, 140, 255, 0.8); }
-.modeCards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 8px 0 14px; }
-.modeCard { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; border: 0; border-radius: 14px; text-align: left; color: var(--ink); cursor: pointer; background: var(--studio-glass); box-shadow: inset 0 0 0 1px var(--studio-edge); transition: background-color 200ms var(--ease), box-shadow 200ms var(--ease); }
-.modeCard:hover { background: rgba(255, 255, 255, 0.06); }
-.modeCard[aria-pressed='true'] { background: rgba(108, 75, 255, 0.16); box-shadow: inset 0 0 0 2px var(--violet); }
-.modeCard strong { font-size: 15px; }
-.modeCard p { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.45; }
-.modeCard small { margin-top: 4px; color: var(--lime); font-size: 12px; font-weight: 600; }
-.rigRow { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
-.rigLabel { color: var(--muted); font-size: 13px; font-weight: 600; }
-.cgPreview { width: 100%; max-height: 280px; margin-top: 12px; border-radius: 12px; object-fit: contain; background: #0b0910; }
-.cgOptions { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
-.cgToggle { display: flex; align-items: center; gap: 10px; color: var(--ink); font-size: 13px; cursor: pointer; }
-.cgToggle input { width: 16px; height: 16px; accent-color: var(--violet); }
+
+/* Header mode switcher & Living CG workbench */
+.modeTabs { display: inline-flex; padding: 3px; border-radius: 10px; background: rgba(255, 255, 255, 0.06); box-shadow: inset 0 0 0 1px var(--studio-edge); }
+.modeTab { display: inline-flex; align-items: center; gap: 6px; height: 30px; min-height: 0; padding: 0 14px; border: 0; border-radius: 7px; color: var(--muted); font-size: 13px; font-weight: 600; white-space: nowrap; cursor: pointer; background: none; transition: color 180ms var(--ease), background-color 180ms var(--ease); }
+.modeTab:hover { color: var(--ink); background: rgba(255, 255, 255, 0.06); }
+.modeTab[aria-pressed='true'], .modeTab[aria-pressed='true']:hover { color: #fff; background: var(--violet); }
+.rigRow { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 6px; }
+.cgLayout { display: grid; grid-template-columns: minmax(320px, 390px) minmax(0, 1fr); gap: 20px; margin-top: 8px; animation: enter 200ms var(--ease); }
+.cgRail { display: flex; flex-direction: column; gap: 14px; align-self: start; }
+.cgOptions { display: flex; flex-direction: column; gap: 10px; }
+.cgToggle { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px; color: var(--ink); font-size: 13px; cursor: pointer; background: rgba(255, 255, 255, 0.04); box-shadow: inset 0 0 0 1px var(--studio-edge); }
+.cgToggle input { width: 16px; height: 16px; margin: 0; accent-color: var(--violet); }
+.cgCanvas { position: relative; display: flex; align-items: center; justify-content: center; min-height: min(64vh, 560px); overflow: hidden; border-radius: 18px; background: var(--stage); box-shadow: inset 0 0 0 1px var(--studio-edge); transition: box-shadow 200ms var(--ease), background-color 200ms var(--ease); }
+.cgCanvas[data-over='true'] { box-shadow: inset 0 0 0 2px var(--lime); background: rgba(196, 245, 66, 0.06); }
+.cgCanvasEmpty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; width: 100%; height: 100%; min-height: min(64vh, 560px); padding: 32px; border: 0; border-radius: 18px; text-align: center; white-space: normal; color: var(--ink); background: none; cursor: pointer; }
+.cgCanvasEmpty:hover { background: rgba(255, 255, 255, 0.03); color: var(--ink); }
+.cgCanvasIcon { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 16px; color: var(--lime); background: rgba(196, 245, 66, 0.12); box-shadow: inset 0 0 0 1px rgba(196, 245, 66, 0.28); }
+.cgCanvasEmpty strong { font-size: 16px; }
+.cgCanvasEmpty span { max-width: 360px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.cgCanvasImg { width: 100%; height: 100%; max-height: min(68vh, 620px); object-fit: contain; padding: 16px; }
+.cgCanvasBar { position: absolute; top: 14px; right: 14px; display: flex; align-items: center; gap: 8px; }
+.cgPriceRow { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding-top: 6px; border-top: 1px solid var(--studio-edge); }
 .cardMaking { background: linear-gradient(140deg, rgba(108, 75, 255, 0.3), rgba(196, 245, 66, 0.1) 70%), #16131f; }
 .cardDown { background: #15121c; }
 .cardOpen { display: flex; width: 100%; height: 100%; padding: 0; border: 0; color: var(--ink); background: none; cursor: pointer; }
@@ -203,7 +229,7 @@ button.card:hover .cardStage, button.card:focus-visible .cardStage { box-shadow:
 /* By the page's own width, not the window's: the app's sidebar takes part of the window. */
 .page { container-type: inline-size; }
 @container (max-width: 900px) {
-  .createGrid, .pick { grid-template-columns: minmax(0, 1fr); }
+  .createGrid, .pick, .heroGrid, .cgLayout { grid-template-columns: minmax(0, 1fr); }
   .stepper li { padding-right: 4px; font-size: 0; }
   .stepper li span { font-size: 12px; }
   /* the stage takes the page's width; the panel goes under it and the page scrolls */

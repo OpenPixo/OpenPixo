@@ -85,7 +85,10 @@ export function MotionPage({ characterId, games, onOpenAccount, onOpenProject }:
   </button> : null;
 
   const toList = (): void => navigate({ kind: 'home', view: 'motion' });
-  const toNew = (): void => navigate({ kind: 'home', view: 'motion', motionId: MOTION_NEW });
+  const toNew = (kind?: 'standing' | 'living-cg'): void => {
+    if (kind) maker.setCreateKind(kind);
+    navigate({ kind: 'home', view: 'motion', motionId: MOTION_NEW });
+  };
   if (open && status?.available && signedIn) {
     return <main className={`${theme.studio} ${styles.page}`} data-theme="dark" data-testid="motion-detail">
       <MotionDetail key={open.id} character={open} games={sortedGames} balance={balance} onBack={toList} onOpenProject={onOpenProject}
@@ -119,26 +122,44 @@ export function MotionPage({ characterId, games, onOpenAccount, onOpenProject }:
       {failed && <p className={styles.notice} role="alert">{failed}</p>}
       {suggestions.map(s => <div key={s.id} className={styles.suggestion}>
         <div><strong>{t('motion.suggested', { game: s.projectName })}</strong><p>{s.text}</p></div>
-        <Button size="sm" variant="primary" onClick={() => { maker.setText(s.text); maker.setStep({ kind: 'describe' }); setSuggestions(all => all.filter(x => x.id !== s.id)); void dropMotionSuggestion(s.id).catch(() => {}); toNew(); }}>{t('motion.useSuggestion')}</Button>
+        <Button size="sm" variant="primary" onClick={() => { maker.setText(s.text); maker.setStep({ kind: 'describe' }); setSuggestions(all => all.filter(x => x.id !== s.id)); void dropMotionSuggestion(s.id).catch(() => {}); toNew('standing'); }}>{t('motion.useSuggestion')}</Button>
         <Button size="sm" variant="ghost" onClick={() => { setSuggestions(all => all.filter(x => x.id !== s.id)); void dropMotionSuggestion(s.id).catch(() => {}); }}>{t('motion.dismiss')}</Button>
       </div>)}
-      {characters.length > 4 && <div className={styles.filters} role="group" aria-label={t('motion.mode.label')}>
-        {([['all', 'motion.filter.all'], ['standing', 'motion.filter.standing'], ['living-cg', 'motion.filter.livingCg']] as const).map(([key, label]) => (
-          <button key={key} type="button" className={styles.filterPill} aria-pressed={filter === key} onClick={() => setFilter(key)} data-testid={`motion-filter-${key}`}>
-            {t(label)}
-          </button>
-        ))}
-      </div>}
-      <div className={styles.cards}>
-        <button type="button" className={`${styles.card} ${styles.newCard}`} onClick={toNew} data-testid="motion-new">
-          <span className={styles.cardStage}>
-            <span className={styles.newPlus} aria-hidden="true"><Icon name="plus" size={24} /></span>
-            <strong>{going ? t('motion.continue') : t('motion.new')}</strong>
-            <small>{going ? t('motion.continueHint') : status.service ? t('motion.newHint', { credits: status.service.price, portrait: status.service.portraitPrice }) : t('motion.pricesLater')}</small>
+      <div className={styles.heroGrid}>
+        <button type="button" className={styles.heroCard} onClick={() => toNew('standing')} data-testid="motion-new">
+          <span className={styles.heroTop}>
+            <span className={styles.heroIcon} aria-hidden="true"><Icon name="sparkles" size={18} /></span>
+            <strong>{going ? t('motion.continue') : t('motion.hero.standing.title')}</strong>
+          </span>
+          <p>{going ? t('motion.continueHint') : t('motion.hero.standing.desc')}</p>
+          <span className={styles.heroFoot}>
+            <span>{status.service ? t('motion.hero.standing.price', { portrait: status.service.portraitPrice, bust: status.service.price, full: status.service.fullPrice }) : t('motion.pricesLater')}</span>
+            <span className={styles.heroArrow} aria-hidden="true"><Icon name="arrow-right" size={15} /></span>
           </span>
         </button>
-        {sorted.map(card)}
+        <button type="button" className={`${styles.heroCard} ${styles.heroCardCg}`} onClick={() => toNew('living-cg')} data-testid="motion-new-cg">
+          <span className={styles.heroTop}>
+            <span className={styles.heroIcon} aria-hidden="true"><Icon name="image" size={18} /></span>
+            <strong>{t('motion.hero.cg.title')}</strong>
+          </span>
+          <p>{t('motion.hero.cg.desc')}</p>
+          <span className={styles.heroFoot}>
+            <span>{status.service ? t('motion.hero.cg.price', { credits: status.service.livingCgPrice }) : t('motion.pricesLater')}</span>
+            <span className={styles.heroArrow} aria-hidden="true"><Icon name="arrow-right" size={15} /></span>
+          </span>
+        </button>
       </div>
+      {characters.length > 0 && <div className={styles.libraryHead}>
+        <h2>{t('motion.library')}</h2>
+        {characters.length > 4 && <div className={styles.filters} role="group" aria-label={t('motion.mode.label')}>
+          {([['all', 'motion.filter.all'], ['standing', 'motion.filter.standing'], ['living-cg', 'motion.filter.livingCg']] as const).map(([key, label]) => (
+            <button key={key} type="button" className={styles.filterPill} aria-pressed={filter === key} onClick={() => setFilter(key)} data-testid={`motion-filter-${key}`}>
+              {t(label)}
+            </button>
+          ))}
+        </div>}
+      </div>}
+      {sorted.length > 0 && <div className={styles.cards}>{sorted.map(card)}</div>}
     </>;
   }
 

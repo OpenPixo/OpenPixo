@@ -88,8 +88,9 @@ describe('the page', () => {
     answer.characters = [fox({ id: '44444444-2222-4333-8444-555555555555', name: 'Lost', state: 'failed', file: null, job: job({ state: 'failed', errorCode: 'MOTION_BUILD_FAILED' }) }), fox(), fox({ id: OTHER, name: 'Owl', state: 'making', file: null, job: job() })];
     await show();
     const start = screen.getByTestId('motion-new');
-    expect(start.textContent).toContain('New moving character');
-    expect(start.textContent).toContain('Portraits from 4 credits; a finished character is 60.');
+    expect(start.textContent).toContain('Generate standing rig');
+    expect(start.textContent).toContain('Portrait from 4 · Bust 60 / Full 320 cr');
+    expect(screen.getByTestId('motion-new-cg').textContent).toContain('90 credits');
     const cards = screen.getAllByTestId('motion-card');
     expect(cards.map(c => c.dataset.state)).toEqual(['making', 'ready', 'failed']);
     expect(cards[1]!.querySelector('img')!.getAttribute('src')).toBe(`/api/motion/characters/${ID}/poster`);
@@ -292,8 +293,9 @@ describe('looking at one closely', () => {
     expect(screen.getByTestId('motion-cg-price').textContent).toBe('105');
     fireEvent.click(screen.getByTestId('motion-cg-remove-ui'));
     expect(screen.getByTestId('motion-cg-price').textContent).toBe('90');
-    fireEvent.change(screen.getByTestId('motion-cg-input'), { target: { files: [new File(['png'], 'cg.png', { type: 'image/png' })] } });
-    fireEvent.change(screen.getByTestId('motion-cg-name'), { target: { value: 'Lu Cheng' } });
+    fireEvent.change(screen.getByTestId('motion-cg-input'), { target: { files: [new File(['png'], 'lu_cheng.png', { type: 'image/png' })] } });
+    // auto-fills name from uploaded filename so user can submit immediately
+    expect((screen.getByTestId('motion-cg-name') as HTMLInputElement).value).toBe('lu cheng');
     await act(async () => { fireEvent.click(screen.getByTestId('motion-cg-make')); });
     await flush();
     expect(sent('/api/motion/living-cg', 'POST')).toHaveLength(1);
