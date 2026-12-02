@@ -66,6 +66,7 @@ import { createGameFromTemplate } from './NewGameDialog.api';
 import { gameCreationErrorKey, rememberedGameParent, rememberGameParent } from './NewGameDialog.errors';
 import { MoreSettings, ToggleRow } from './new-game/WizardSteps';
 import { saveGameSetup, uploadReferences } from './new-game/game-setup-api';
+import { closeSetupGate } from './new-game/setup-routing';
 import { StoreCover } from './store/StoreCover';
 import { itemTitle } from './store/workshop-catalog';
 import {
@@ -625,6 +626,8 @@ export function NewGameDialog({
       rememberStudio(draft.studio);
       rememberScope(enrichedDraft.scope);
       clearDraft();
+      // The user just finished the 1-screen launcher; skip the legacy 6-step in-project setup gate so kickoff runs immediately.
+      closeSetupGate(projectId);
       onMade?.({ projectId, templateId });
       await onCreated({ ok: true, projectId, conversationId: created.conversationId, entryFile: created.entryFile });
       requestClose();

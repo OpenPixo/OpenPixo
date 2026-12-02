@@ -169,6 +169,7 @@ describe('NewGameDialog (1-screen launcher)', () => {
       entryFile: 'index.html',
     }));
     expect(sessionStorage.getItem('pixo:auto-send-prompt:game-id')).toBe('A 3D cozy floating-island builder');
+    expect(sessionStorage.getItem('pixo:game-setup-closed:game-id')).toBe('1');
   });
 
   it('starts from a Workshop asset pack and Pixo Motion characters, auto-installing both and noting them in kickoff', async () => {
