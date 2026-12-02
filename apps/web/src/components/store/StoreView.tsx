@@ -22,6 +22,7 @@ export type StoreTab = 'featured' | StoreItemKind;
 export interface StoreActions {
   onTryExample?: (prompt: string, styleId?: string) => void;
   onUseStyle?: (styleId: string) => void;
+  onStartGameWithPack?: (item: StoreCatalogItem) => void;
 }
 export interface StoreViewProps extends StoreActions {
   itemName?: string;
@@ -33,11 +34,13 @@ export interface StoreViewProps extends StoreActions {
 
 type WorkshopTab = 'discover' | WorkshopKind;
 
-/** Shelf copy per category, in Discover order. */
-const SHELVES: Array<{ kind: WorkshopKind; size: 'default' | 'feature' }> = [
+/** Shelf copy per category, split into visual game creation showcase vs agent extensions. */
+const ASSET_SHELVES: Array<{ kind: WorkshopKind; size: 'default' | 'feature' }> = [
   { kind: 'asset-pack', size: 'feature' },
-  { kind: 'skill', size: 'default' },
   { kind: 'project-template', size: 'default' },
+];
+const EXTENSION_SHELVES: Array<{ kind: WorkshopKind; size: 'default' | 'feature' }> = [
+  { kind: 'skill', size: 'default' },
   { kind: 'mcp', size: 'default' },
 ];
 
@@ -92,8 +95,10 @@ function StoreCatalog({ initialTab, projects, onOpenAccount, ...actions }: Store
     && (!search || searchText(item, t(`workshop.kind.${item.kind}`), locale).includes(search)));
   const filtersActive = Boolean(search || tag || engine || pricing);
   const visibleItems = tab === 'discover' ? filtered : filtered.filter(item => item.kind === tab);
-  const engines = [...new Set(workshopItems.flatMap(item => item.engines).filter(value => value !== 'any'))].sort();
-  const tags = quickTags(tab === 'discover' ? workshopItems : workshopItems.filter(item => item.kind === tab));
+  const activePool = tab === 'discover' ? workshopItems : workshopItems.filter(item => item.kind === tab);
+  const engines = [...new Set(activePool.flatMap(item => item.engines).filter(value => value !== 'any'))].sort();
+  const hasMixedPricing = new Set(activePool.map(item => item.pricing.type)).size > 1;
+  const tags = quickTags(activePool, 8);
   const slides = heroSlides(workshopItems);
   const buyItem = buyName ? items.find(item => item.name === buyName) ?? null : null;
 
@@ -119,7 +124,7 @@ function StoreCatalog({ initialTab, projects, onOpenAccount, ...actions }: Store
   const clearFilters = () => { setQ(''); setTag(''); setEngine(''); setPricing(''); };
   const card = (item: StoreCatalogItem, size: 'default' | 'feature' = item.kind === 'asset-pack' ? 'feature' : 'default') =>
     <StoreCard key={item.name} item={item} size={size} installing={installingName === item.name} disabled={Boolean(installingName)}
-      onInstall={installFromCard} onBuy={openBuy} />;
+      onInstall={installFromCard} onBuy={openBuy} onStartGameWithPack={actions.onStartGameWithPack} />;
 
   const tabItems = [
     { value: 'discover', label: t('workshop.tab.discover'), id: 'workshop-tab-discover', panelId: 'workshop-items' },
@@ -146,35 +151,52 @@ function StoreCatalog({ initialTab, projects, onOpenAccount, ...actions }: Store
     {loading ? <LoadingShelves label={t('common.loading')} /> : error ? (
       <div className={styles.failure} role="alert"><p>{error}</p><Button onClick={() => setRetry(value => value + 1)}>{t('store.retry')}</Button></div>
     ) : <section id="workshop-items" role="tabpanel" aria-labelledby={`workshop-tab-${tab}`} className={styles.panel}>
-      <div className={styles.toolbar}>
+      {(tags.length > 0 || engines.length > 1 || hasMixedPricing || filtersActive) ? <div className={styles.toolbar}>
         {tags.length ? <div className={styles.chips} role="group" aria-label={t('workshop.tags')}>
           {tags.map(value => <button key={value} type="button" className={styles.chip} aria-pressed={tag === value}
             onClick={() => setTag(current => current === value ? '' : value)}>#{humanizeTag(value)}</button>)}
         </div> : <span />}
         <div className={styles.filters}>
-          <Select aria-label={t('store.engine')} value={engine} onChange={event => setEngine(event.target.value)}>
+          {(engines.length > 1 || engine) ? <Select aria-label={t('store.engine')} value={engine} onChange={event => setEngine(event.target.value)}>
             <option value="">{t('store.allEngines')}</option>{engines.map(value => <option key={value} value={value}>{value}</option>)}
-          </Select>
-          <Select aria-label={t('store.pricing')} value={pricing} onChange={event => setPricing(event.target.value as typeof pricing)}>
+          </Select> : null}
+          {(hasMixedPricing || pricing) ? <Select aria-label={t('store.pricing')} value={pricing} onChange={event => setPricing(event.target.value as typeof pricing)}>
             <option value="">{t('workshop.anyPrice')}</option><option value="free">{t('store.free')}</option><option value="paid">{t('store.paid')}</option>
-          </Select>
+          </Select> : null}
           {filtersActive ? <Button variant="ghost" size="sm" className={styles.clear} onClick={clearFilters}><X size={14} aria-hidden="true" />{t('workshop.clearFilters')}</Button> : null}
         </div>
-      </div>
+      </div> : null}
       {installError ? <p className={styles.installError} role="alert">{installError}</p> : null}
       {notice ? <p className={styles.notice} role="status">{notice}</p> : null}
       {tab === 'discover' && !filtersActive ? <>
         <WorkshopHero slides={slides} installingName={installingName} onInstall={install} onBuy={openBuy}
+          onStartGameWithPack={actions.onStartGameWithPack}
           examplesOpen={examplesOpen} onToggleExamples={() => setExamplesOpen(value => !value)} />
         {examplesOpen ? <div id="workshop-toolkit-examples">
           <StoreExamples examples={workshopItems.filter(item => item.kind === 'skill').flatMap(item => item.examples ?? [])} onTryExample={actions.onTryExample} />
         </div> : null}
-        {SHELVES.map(({ kind, size }) => {
+        {ASSET_SHELVES.map(({ kind, size }) => {
           const shelfItems = workshopItems.filter(item => item.kind === kind);
           if (!shelfItems.length) return null;
           return <StoreShelf key={kind} title={t(`workshop.shelf.${kind}.title`)} subtitle={t(`workshop.shelf.${kind}.subtitle`)}
             count={shelfItems.length} size={size} onSeeAll={() => setTab(kind)}>{shelfItems.map(item => card(item, size))}</StoreShelf>;
         })}
+        {EXTENSION_SHELVES.some(({ kind }) => workshopItems.some(item => item.kind === kind)) ? (
+          <div className={styles.extensionsBand}>
+            {ASSET_SHELVES.some(({ kind }) => workshopItems.some(item => item.kind === kind)) ? (
+              <div className={styles.bandHead}>
+                <Eyebrow>{t('workshop.band.extensionsTitle')}</Eyebrow>
+                <p>{t('workshop.band.extensionsHint')}</p>
+              </div>
+            ) : null}
+            {EXTENSION_SHELVES.map(({ kind, size }) => {
+              const shelfItems = workshopItems.filter(item => item.kind === kind);
+              if (!shelfItems.length) return null;
+              return <StoreShelf key={kind} title={t(`workshop.shelf.${kind}.title`)} subtitle={t(`workshop.shelf.${kind}.subtitle`)}
+                count={shelfItems.length} size={size} onSeeAll={() => setTab(kind)}>{shelfItems.map(item => card(item, size))}</StoreShelf>;
+            })}
+          </div>
+        ) : null}
         <aside className={styles.moved}>
           <span className={styles.pixel} aria-hidden="true" />
           <div><strong>{t('workshop.movedTitle')}</strong><span>{t('workshop.moved')}</span></div>

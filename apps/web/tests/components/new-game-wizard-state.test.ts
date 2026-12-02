@@ -6,6 +6,7 @@ import {
   GENRE_GROUPS,
   GENRE_VALUES,
   SAMPLE_TEMPLATE_ID,
+  buildKickoffMessage,
   clearDraft,
   draftToSetup,
   emptyDraft,
@@ -94,14 +95,14 @@ describe('wizard gating', () => {
     expect(draft.stores).toEqual([]);
   });
 
-  it('asks a new game for its view, and holds a first-timer to the 2D ones', () => {
+  it('asks a new game for its view and keeps 3D and HD-2D open to first-timers too', () => {
     expect(stepProblems(emptyDraft(), 'view', create)).toEqual(['perspective']);
     expect(stepProblems({ ...emptyDraft(), perspective: 'third-person-3d' }, 'view', create)).toEqual([]);
     const beginner = { ...create, experience: 'first' as const };
-    expect(stepProblems({ ...emptyDraft(), perspective: 'third-person-3d' }, 'view', beginner)).toEqual(['perspective']);
-    expect(stepProblems({ ...emptyDraft(), perspective: 'hd-2d' }, 'view', beginner)).toEqual(['perspective']);
+    expect(stepProblems({ ...emptyDraft(), perspective: 'third-person-3d' }, 'view', beginner)).toEqual([]);
+    expect(stepProblems({ ...emptyDraft(), perspective: 'hd-2d' }, 'view', beginner)).toEqual([]);
     expect(stepProblems({ ...emptyDraft(), perspective: 'top-down-2d' }, 'view', beginner)).toEqual([]);
-    expect(perspectivesFor(true)).toEqual(['side-2d', 'top-down-2d', 'isometric-2d', 'ui-2d']);
+    expect(perspectivesFor(true)).toHaveLength(8);
     expect(perspectivesFor(false)).toHaveLength(8);
     expect(isBeginner({ mode: 'edit', experience: 'first' })).toBe(false);
     expect(stepProblems({ ...emptyDraft(), perspective: '' }, 'view', { mode: 'edit' })).toEqual([]);
@@ -167,12 +168,28 @@ describe('starters', () => {
     expect(ids('side-2d', SAMPLE_TEMPLATE_ID)).toContain(SAMPLE_TEMPLATE_ID);
   });
 
-  it('offers a first-timer only the 2D Phaser and Godot starters, whatever the view', () => {
+  it('keeps 3D starters available to first-timers while still recommending 2D web first when perspective is open', () => {
     const ids = (perspective: WizardDraft['perspective']) => startersFor({ perspective, templateId: '' }, templates, true).map(item => item.id);
     expect(ids('side-2d')).toEqual(['godot4-2d', 'phaser3-vite']);
-    expect(ids('third-person-3d')).toEqual(['godot4-2d', 'phaser3-vite']);
+    expect(ids('third-person-3d')).toEqual(['godot4-3d', 'threejs-vite']);
+    expect(ids('')).toEqual(['godot4-2d', 'godot4-3d', 'phaser3-vite', 'threejs-vite']);
+    expect(recommendedStarter({ ...base(), perspective: '' }, templates, [engine('godot', true), engine('phaser', true), engine('threejs', true)], true))
+      .toBe('phaser3-vite');
     expect(recommendedStarter({ ...base(), perspective: 'side-2d' }, [...templates, template('cocos-2d', 'Cocos · 2D', 'cocos-creator')],
       [engine('godot', true), engine('phaser', true)], true)).toBe('phaser3-vite');
+  });
+
+  it('builds a kickoff message that preserves the idea and names installed packs and motion characters', () => {
+    const t = (key: keyof typeof en, vars?: Record<string, string>) =>
+      en[key].replace(/\{(\w+)\}/g, (_, k: string) => vars?.[k] ?? `{${k}}`);
+    const msg = buildKickoffMessage(t, { ...emptyDraft(), pitch: 'A cozy night-city visual novel' }, {
+      pack: { title: 'City Night UI', folder: 'assets/packs/city-night' },
+      motionNames: ['Sora', 'Rainy Balcony CG'],
+    });
+    expect(msg).toContain('A cozy night-city visual novel');
+    expect(msg).toContain('City Night UI');
+    expect(msg).toContain('assets/packs/city-night/PACK.md');
+    expect(msg).toContain('Sora, Rainy Balcony CG');
   });
 
   const base = () => ({ perspective: 'side-2d' as const, templateId: '', stores: [] as WizardDraft['stores'], scope: 'quick' as const, steamLater: false });

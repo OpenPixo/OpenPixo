@@ -1,16 +1,46 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { Button, ConfirmDialog, Input, VisuallyHidden } from '@openpixo/components';
 import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
+import {
+  Button,
+  Dialog,
+  DialogBody,
+  DialogFooter,
+  DialogTitle,
+  Input,
+  Select,
+  Textarea,
+  VisuallyHidden,
+} from '@openpixo/components';
+import {
+  GAME_PERSPECTIVES,
+  GAME_SCOPES,
   GAME_SETUP_LIMITS,
   gameFolderNameProblem,
   type CheckGameTargetResponse,
   type GameEngineOption,
-  type GameExperience,
   type GameFolderNameProblem,
+  type GamePerspective,
+  type GameScope,
   type GameTemplateSummary,
+  type MotionCharacter,
+  type StoreCatalogItem,
 } from '@openpixo/contracts';
-import { Check } from 'lucide-react';
-import { isOpenPixoHostAvailable, pickHostWorkingDir, authorizeHostGameParent, type OpenPixoHostProjectImportSuccess } from '@openpixo/host';
+import { Check, ImagePlus, Package, Sparkles, X } from 'lucide-react';
+import {
+  isOpenPixoHostAvailable,
+  pickHostWorkingDir,
+  authorizeHostGameParent,
+  type OpenPixoHostProjectImportSuccess,
+} from '@openpixo/host';
 
 import { useI18n } from '../i18n';
 import type { Dict } from '../i18n/types';
@@ -21,6 +51,8 @@ import {
 } from '../state/game-templates';
 import { fetchProjectLocations } from '../state/project-locations';
 import { pickLocalFolderPath } from '../state/projects';
+import { fetchStoreCatalog, installStoreItem } from '../state/store';
+import { fetchMotionCharacters, installMotion, motionPoster } from '../providers/motion';
 import { openExternalUrl } from '../providers/registry';
 import {
   isAbsoluteFolderPath,
@@ -32,23 +64,21 @@ import {
 import styles from './NewGameDialog.module.css';
 import { createGameFromTemplate } from './NewGameDialog.api';
 import { gameCreationErrorKey, rememberedGameParent, rememberGameParent } from './NewGameDialog.errors';
-import { GameSetupWizard } from './new-game/GameSetupWizard';
-import { ToggleRow } from './new-game/WizardSteps';
+import { MoreSettings, ToggleRow } from './new-game/WizardSteps';
 import { saveGameSetup, uploadReferences } from './new-game/game-setup-api';
-import { fetchGameExperience, saveGameExperience } from './new-game/experience';
+import { StoreCover } from './store/StoreCover';
+import { itemTitle } from './store/workshop-catalog';
 import {
+  GENRE_GROUPS,
   SAMPLE_TEMPLATE_ID,
+  buildKickoffMessage,
+  canBecomeReference,
   clearDraft,
-  draftReferences,
   draftToSetup,
   emptyDraft,
   engineInstallHelp,
   folderNameFromTitle,
-  gameFolderName,
   hasDesktopStore,
-  isBeginner,
-  kickoffPrompt,
-  loadDraft,
   recommendedStarter,
   referencesFromFiles,
   rememberScope,
@@ -56,21 +86,19 @@ import {
   rememberedScope,
   rememberedStudio,
   runnableAlternative,
-  saveDraft,
-  setDraftReferences,
   starterEngineMissing,
   startersFor,
   suggestedLanguages,
   templateDimension,
   templateDraftDefaults,
-  wizardSteps,
   withSuggestedLanguages,
+  withSuggestedSetup,
+  type GenrePreset,
   type WizardDraft,
   type WizardReference,
-  type WizardStepId,
 } from './new-game/wizard-state';
 
-interface Props {
+export interface NewGameDialogProps {
   onClose: () => void;
   onCreated: (response: OpenPixoHostProjectImportSuccess) => Promise<void> | void;
   /** Runs once the game exists, before `onCreated` opens it, with the template it was made from. */
@@ -81,9 +109,11 @@ interface Props {
   initialPrompt?: string;
   /** Images attached on Home, kept as the game's references. */
   initialFiles?: readonly File[];
+  /** A Workshop asset pack chosen before opening ("Start a new game with this pack"). */
+  initialPack?: StoreCatalogItem;
   /** Open an existing engine project instead of starting a new one. */
   onOpenFolder?: () => void;
-  /** Settings → Game engines, where an installed engine's location is set. The draft survives the dialog closing. */
+  /** Settings → Game engines, where an installed engine's location is set. */
   onOpenEngineSettings?: () => void;
 }
 
@@ -93,12 +123,6 @@ const DESCRIPTIONS: Record<string, keyof Dict> = {
   'threejs-vite': 'game.template.threejs-vite',
   'godot4-2d': 'game.template.godot4-2d',
   'godot4-3d': 'game.template.godot4-3d',
-};
-
-/** What each engine a first-timer is offered is, in a few plain words. */
-const BEGINNER_ENGINE_ABOUT: Readonly<Record<string, keyof Dict>> = {
-  phaser: 'game.wizard.engineAbout.phaser',
-  godot: 'game.wizard.engineAbout.godot',
 };
 
 const NAME_PROBLEMS: Record<GameFolderNameProblem, keyof Dict> = {
@@ -131,50 +155,70 @@ function queueKickoff(projectId: string, prompt: string) {
   } catch { /* Without sessionStorage the project opens and the user starts the first turn. */ }
 }
 
-/** A new draft: the user's studio and last game size are already known; the languages follow `suggestedLanguages`. */
-function freshDraft(templateId: string): WizardDraft {
-  return { ...emptyDraft(templateId), studio: rememberedStudio(), scope: rememberedScope(), ...templateDraftDefaults(templateId) };
-}
-
-/** `step` null: the first screen, whichever that turns out to be once the experience answer is known. */
-function initialDraft(initialTemplateId: string, initialPrompt: string): { draft: WizardDraft; step: WizardStepId | null } {
+function createInitialDraft(initialTemplateId: string, initialPrompt: string): WizardDraft {
   const pitch = initialPrompt.trim().slice(0, GAME_SETUP_LIMITS.pitch);
-  const stored = loadDraft();
-  if (!stored) return { draft: { ...freshDraft(initialTemplateId), ...(pitch ? { pitch } : {}) }, step: null };
-  // Starting from Home wins over what was remembered; the other answers are kept.
-  if (pitch) return { draft: { ...stored.draft, pitch, ...(initialTemplateId ? { templateId: initialTemplateId } : {}) }, step: null };
-  if (initialTemplateId && stored.draft.templateId !== initialTemplateId) {
-    return { draft: { ...stored.draft, templateId: initialTemplateId }, step: null };
-  }
-  return stored;
+  const scope: GameScope = rememberedScope() || 'crafted';
+  return {
+    ...emptyDraft(initialTemplateId),
+    studio: rememberedStudio(),
+    scope,
+    ...templateDraftDefaults(initialTemplateId),
+    ...(pitch ? { pitch } : {}),
+  };
 }
 
-export function NewGameDialog({ onClose, onCreated, onMade, initialTemplateId = '', initialError, initialPrompt = '', initialFiles, onOpenFolder, onOpenEngineSettings }: Props) {
+function pickPackStarter(
+  pack: StoreCatalogItem | null,
+  draft: WizardDraft,
+  templates: readonly GameTemplateSummary[],
+  engines: readonly GameEngineOption[] | undefined,
+): string {
+  const starters = startersFor(draft, templates, false).filter(item => item.id !== SAMPLE_TEMPLATE_ID);
+  if (pack) {
+    const specificEngines = pack.engines.filter(e => e !== 'any');
+    if (specificEngines.length) {
+      const runnable = (item: GameTemplateSummary) => engines?.find(e => e.engine === item.engine)?.available !== false;
+      const match = starters.find(item => specificEngines.includes(item.engine) && runnable(item))
+        ?? starters.find(item => specificEngines.includes(item.engine));
+      if (match) return match.id;
+    }
+  }
+  return recommendedStarter(draft, templates, engines, false);
+}
+
+const ALL_GENRES: readonly GenrePreset[] = GENRE_GROUPS.flatMap(group => group.genres);
+
+export function NewGameDialog({
+  onClose,
+  onCreated,
+  onMade,
+  initialTemplateId = '',
+  initialError,
+  initialPrompt = '',
+  initialFiles,
+  initialPack,
+  onOpenFolder,
+  onOpenEngineSettings,
+}: NewGameDialogProps) {
   const { t, locale } = useI18n();
   const id = useId();
   const hostMode = useMemo(() => isOpenPixoHostAvailable(), []);
   const firstMessage = initialPrompt.trim();
+  const isSampleFallback = initialTemplateId === SAMPLE_TEMPLATE_ID;
 
-  const [{ draft: startDraft, step: startStep }] = useState(() => initialDraft(initialTemplateId, initialPrompt));
-  const [ownDraft, setDraftState] = useState<WizardDraft>(startDraft);
-  const [storedStep, setStep] = useState<WizardStepId | null>(startStep);
-  // The saved answer to "have you made a game before?": undefined while it loads, null when never given.
-  const [savedExperience, setSavedExperience] = useState<GameExperience | null | undefined>(undefined);
-  const [experienceChoice, setExperienceChoice] = useState<GameExperience | null>(null);
-  const experience = experienceChoice ?? savedExperience ?? null;
-  const beginner = isBeginner({ mode: 'create', experience });
-  // Languages the user never touched follow the UI language and whether they are asked at all.
-  const draft = useMemo(() => withSuggestedLanguages(ownDraft, suggestedLanguages(locale, beginner)), [ownDraft, locale, beginner]);
-  // Decided once, when the answer loads, so the screen does not vanish after it is answered.
-  const [askExperience, setAskExperience] = useState(false);
-  const [confirmingStartOver, setConfirmingStartOver] = useState(false);
-  const [restored] = useState(() => loadDraft() !== null);
-  const [references, setReferencesState] = useState<WizardReference[]>(() => {
-    if (!initialFiles?.length) return draftReferences();
-    const fromHome = referencesFromFiles(initialFiles);
-    setDraftReferences(fromHome);
-    return fromHome;
-  });
+  const [ownDraft, setDraftState] = useState<WizardDraft>(() => createInitialDraft(initialTemplateId, initialPrompt));
+  const draft = useMemo(
+    () => withSuggestedLanguages(ownDraft, suggestedLanguages(locale, false)),
+    [ownDraft, locale],
+  );
+  const [references, setReferences] = useState<WizardReference[]>(() =>
+    initialFiles?.length ? referencesFromFiles(initialFiles) : [],
+  );
+  const [selectedPack, setSelectedPack] = useState<StoreCatalogItem | null>(initialPack ?? null);
+  const [availablePacks, setAvailablePacks] = useState<StoreCatalogItem[]>(() => (initialPack ? [initialPack] : []));
+  const [motionItems, setMotionItems] = useState<MotionCharacter[]>([]);
+  const [selectedMotionIds, setSelectedMotionIds] = useState<string[]>([]);
+
   const [templates, setTemplates] = useState<GameTemplateSummary[]>([]);
   const [engines, setEngines] = useState<GameEngineOption[] | undefined>(undefined);
   const [recheck, setRecheck] = useState<'idle' | 'checking' | 'still-missing'>('idle');
@@ -190,95 +234,109 @@ export function NewGameDialog({ onClose, onCreated, onMade, initialTemplateId = 
   const [closing, setClosing] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [nameTouched, setNameTouched] = useState(false);
+  const [moreOpenOverride, setMoreOpenOverride] = useState(false);
   const [check, setCheck] = useState<CheckState | null>(null);
-  const [error, setError] = useState<{ message: string; detail?: string } | null>(() => initialError ? localizedError(initialError, 'game.createFailed') : null);
+  const [error, setError] = useState<{ message: string; detail?: string } | null>(() =>
+    initialError ? localizedError(initialError, 'game.createFailed') : null,
+  );
 
+  const ideaRef = useRef<HTMLTextAreaElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
   const parentRef = useRef<HTMLInputElement>(null);
   const browseRef = useRef<HTMLButtonElement>(null);
   const stopRef = useRef<HTMLButtonElement>(null);
+  const refInputRef = useRef<HTMLInputElement>(null);
   const radioRefs = useRef(new Map<string, HTMLButtonElement>());
   const pickSeq = useRef(0);
   const parentAuthSeq = useRef(0);
   const userEditedParent = useRef(Boolean(parentPath));
   const defaultParent = useRef('');
-  /** The default folder the desktop host was already asked to vouch for, so a refusal is asked once. */
   const hostVouchedDefault = useRef<string | null>(null);
+  const selectedPackRef = useRef(selectedPack);
+  selectedPackRef.current = selectedPack;
 
   const templateId = draft.templateId;
   const name = draft.name;
-  // The folder follows the title until the user names it themselves.
-  const trimmedName = gameFolderName(draft);
+  const packTitle = selectedPack ? itemTitle(selectedPack, locale) : '';
+  const derivedTitle = draft.title.trim() || (packTitle ? packTitle.slice(0, 32) : '');
+  const trimmedName = name.trim() || folderNameFromTitle(derivedTitle);
   const trimmedParent = parentPath.trim();
   const nameProblem = gameFolderNameProblem(trimmedName);
   const parentAbsolute = isAbsoluteFolderPath(trimmedParent);
-  // The picker token only vouches for the exact path it was minted for.
   const token = picked && picked.path === trimmedParent && !tokenExpired ? picked.token : undefined;
   const checkKey = `${trimmedParent}\n${trimmedName}\n${token ?? ''}${createParent ? '\ncreate-parent' : ''}`;
-
-  // The finished sample needs no gating, so it never asks.
-  useEffect(() => {
-    const controller = new AbortController();
-    void fetchGameExperience(controller.signal).then(saved => {
-      if (controller.signal.aborted) return;
-      setSavedExperience(saved);
-      setAskExperience(saved === null && initialTemplateId !== SAMPLE_TEMPLATE_ID);
-    });
-    return () => controller.abort();
-  }, [initialTemplateId]);
-  const steps = useMemo(() => wizardSteps('create', askExperience), [askExperience]);
-  const step: WizardStepId = storedStep && steps.includes(storedStep) ? storedStep : steps[0]!;
-
-  // Every answer is saved as it changes, so closing the dialog keeps the draft.
-  const setDraft = useCallback((next: WizardDraft) => setDraftState(next), []);
-  useEffect(() => { if (!closing) saveDraft(draft, step); }, [closing, draft, step]);
-
-  /** Leaving the experience screen remembers the answer for every later game. */
-  function changeStep(next: WizardStepId) {
-    if (step === 'experience' && experienceChoice && experienceChoice !== savedExperience) {
-      setSavedExperience(experienceChoice);
-      void saveGameExperience(experienceChoice);
-    }
-    setStep(next);
-  }
-  const setReferences = useCallback((next: WizardReference[]) => { setDraftReferences(next); setReferencesState(next); }, []);
 
   function localizedError(caught: unknown, fallback: keyof Dict) {
     const code = caught instanceof GameTemplateRequestError ? caught.code : undefined;
     const key = gameCreationErrorKey(code);
-    return { message: t(key ?? fallback), ...(!key || code === 'CREATE_FAILED' || code === 'PARENT_UNREADABLE'
-      ? { detail: caught instanceof Error ? caught.message : String(caught) } : {}) };
+    return {
+      message: t(key ?? fallback),
+      ...(!key || code === 'CREATE_FAILED' || code === 'PARENT_UNREADABLE'
+        ? { detail: caught instanceof Error ? caught.message : String(caught) }
+        : {}),
+    };
   }
 
   function changeParent(value: string) {
-    parentAuthSeq.current++; setAuthorizingParent(false);
+    parentAuthSeq.current++;
+    setAuthorizingParent(false);
     userEditedParent.current = true;
-    setParentPath(value); setParentSuggested(false); setCreateParent(false);
+    setParentPath(value);
+    setParentSuggested(false);
+    setCreateParent(false);
     if (isAbsoluteFolderPath(value.trim())) rememberGameParent(value.trim());
   }
 
   const requestClose = useCallback(() => setClosing(true), []);
 
-  // Templates.
+  // Load templates & machine engines, auto-selecting the best runnable starter immediately.
   useEffect(() => {
     const controller = new AbortController();
     void fetchGameTemplates(controller.signal).then(({ templates: items, engines: machine, defaultParentDir }) => {
+      if (controller.signal.aborted) return;
       defaultParent.current = defaultParentDir ?? '';
       setTemplates(items);
       setEngines(machine);
-      // The starter is chosen on the engine step, once the answers can suggest one.
-      setDraftState(current => !current.templateId || items.some(item => item.id === current.templateId)
-        ? current : { ...current, templateId: '' });
+      setDraftState(current => {
+        const keepCurrent = Boolean(current.templateId && items.some(item => item.id === current.templateId));
+        if (keepCurrent) return current;
+        const suggested = pickPackStarter(selectedPackRef.current, current, items, machine);
+        return { ...current, templateId: suggested };
+      });
       if (defaultParentDir && !userEditedParent.current) setParentPath(defaultParentDir);
     }).catch(err => {
       if (!controller.signal.aborted) setError(localizedError(err, 'game.loadFailed'));
-    }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoading(false);
+    });
     return () => controller.abort();
   }, [t]);
 
-  // Default parent. Only an explicit daemon answer is used — the user's own
-  // configured project locations — and only where a typed path can be
-  // authorized at all (the desktop host requires its picker instead).
+  // Silently load usable Workshop asset packs & ready Pixo Motion characters (never blocks creation).
+  useEffect(() => {
+    if (isSampleFallback) return;
+    let alive = true;
+    void fetchStoreCatalog({}, locale).then(result => {
+      if (!alive || !result?.items) return;
+      const usable = result.items.filter(item =>
+        item.kind === 'asset-pack' && (item.pricing.type === 'free' || item.owned),
+      );
+      setAvailablePacks(current => {
+        const seen = new Set(usable.map(item => item.name));
+        const extra = current.filter(item => !seen.has(item.name));
+        return [...extra, ...usable];
+      });
+    }).catch(() => { /* Optional enrichment only. */ });
+
+    void fetchMotionCharacters().then(result => {
+      if (!alive || !result?.characters) return;
+      setMotionItems(result.characters.filter(item => item.state === 'ready'));
+    }).catch(() => { /* Signed out or motion unavailable. */ });
+
+    return () => { alive = false; };
+  }, [isSampleFallback, locale]);
+
+  // Default parent from configured project locations when not in desktop host mode.
   useEffect(() => {
     if (hostMode) return;
     let alive = true;
@@ -287,14 +345,11 @@ export function NewGameDialog({ onClose, onCreated, onMade, initialTemplateId = 
       if (!alive || !external || userEditedParent.current) return;
       setParentPath(current => current || external.path);
       setParentSuggested(true);
-    });
+    }).catch(() => {});
     return () => { alive = false; };
   }, [hostMode]);
 
-  // A picker confirmation lapses after its token's expiry. The host's own vouching for
-  // its default folder was never the user's confirmation, so when that one lapses the
-  // next check vouches again instead of asking the user to Browse for a folder they
-  // never chose: the token lasts a minute and the setup takes longer.
+  // Picker token expiry tracking.
   useEffect(() => {
     setTokenExpired(false);
     if (!picked?.expiresAt) return;
@@ -308,39 +363,48 @@ export function NewGameDialog({ onClose, onCreated, onMade, initialTemplateId = 
     return () => window.clearTimeout(timer);
   }, [picked]);
 
-  // Debounced preflight: exists / not found / refused / needs the picker.
+  // Debounced target preflight (and desktop host auto-vouching for the default games folder).
   useEffect(() => {
     if (nameProblem || !parentAbsolute || picking) { setCheck(null); return; }
     const controller = new AbortController();
     setCheck({ key: checkKey, phase: 'checking' });
     const timer = window.setTimeout(() => {
-      void checkGameTarget({ parentDir: trimmedParent, name: trimmedName, ...(createParent ? { createParent: true } : {}) }, token, controller.signal)
-        .then(result => {
-          if (controller.signal.aborted) return;
-          const untouchedDefault = !userEditedParent.current && trimmedParent === defaultParent.current;
-          if (result.status === 'picker-required' && hostMode && !token && untouchedDefault
-            && hostVouchedDefault.current !== trimmedParent) {
-            hostVouchedDefault.current = trimmedParent;
-            void vouchForDefaultParent(trimmedParent, () => setCheck({ key: checkKey, phase: 'done', result }));
-            return;
-          }
-          if (result.status === 'invalid-parent' && result.reasonCode === 'PARENT_NOT_FOUND'
-            && !createParent && untouchedDefault) {
-            void changeCreateParent(true);
-            return;
-          }
-          setCheck({ key: checkKey, phase: 'done', result });
-        })
-        // An older daemon without the preflight, or a transient failure: create still validates.
-        .catch(() => { if (!controller.signal.aborted) setCheck(null); });
+      void checkGameTarget(
+        { parentDir: trimmedParent, name: trimmedName, ...(createParent ? { createParent: true } : {}) },
+        token,
+        controller.signal,
+      ).then(result => {
+        if (controller.signal.aborted) return;
+        const untouchedDefault = !userEditedParent.current && trimmedParent === defaultParent.current;
+        if (result.status === 'picker-required' && hostMode && !token && untouchedDefault
+          && hostVouchedDefault.current !== trimmedParent) {
+          hostVouchedDefault.current = trimmedParent;
+          void vouchForDefaultParent(trimmedParent, () => setCheck({ key: checkKey, phase: 'done', result }));
+          return;
+        }
+        if (result.status === 'invalid-parent' && result.reasonCode === 'PARENT_NOT_FOUND'
+          && !createParent && untouchedDefault) {
+          void changeCreateParent(true);
+          return;
+        }
+        setCheck({ key: checkKey, phase: 'done', result });
+      }).catch(() => {
+        if (!controller.signal.aborted) setCheck(null);
+      });
     }, CHECK_DEBOUNCE_MS);
     return () => { controller.abort(); window.clearTimeout(timer); };
   }, [checkKey, nameProblem, parentAbsolute, picking, token, trimmedName, trimmedParent, createParent]);
 
-  // Keep focus inside the dialog while the waiting row replaces nothing but adds a stop button.
   useEffect(() => {
     if (picking) stopRef.current?.focus();
   }, [picking]);
+
+  // Revoke object URLs created for references on unmount.
+  const referencesRef = useRef(references);
+  referencesRef.current = references;
+  useEffect(() => () => {
+    for (const ref of referencesRef.current) URL.revokeObjectURL(ref.url);
+  }, []);
 
   const result = check?.key === checkKey && check.phase === 'done' ? check.result : null;
   const checking = check?.key === checkKey && check.phase === 'checking';
@@ -374,20 +438,14 @@ export function NewGameDialog({ onClose, onCreated, onMade, initialTemplateId = 
     ? splitTarget(result.target)
     : parentAbsolute ? previewGameTarget(trimmedParent, trimmedName) : null;
 
-  const selectedTemplate = templates.find(template => template.id === templateId);
   const templateLabel = (template: GameTemplateSummary) => locale === 'zh-CN' ? template.nameZhCN || template.name : template.name;
-  const starters = startersFor(draft, templates, beginner);
-  const recommended = recommendedStarter(draft, templates, engines, beginner);
-  // A starter stays chosen while it still fits; changing the perspective (or being a first-timer) can rule it out.
-  const suggestTemplate = useCallback((current: WizardDraft) => {
-    const valid = startersFor(current, templates, beginner).some(template => template.id === current.templateId);
-    return valid ? current.templateId : recommendedStarter(current, templates, engines, beginner);
-  }, [beginner, engines, templates]);
-  // A starter whose engine this computer lacks cannot be created until it is installed or switched.
+  const starters = startersFor(draft, templates, false);
+  const recommended = recommendedStarter(draft, templates, engines, false);
   const missingEngine = starterEngineMissing(templateId, templates, engines);
-  const alternative = missingEngine ? runnableAlternative(draft, templates, engines, beginner) : null;
+  const alternative = missingEngine ? runnableAlternative(draft, templates, engines, false) : null;
 
-  /** Ask the daemon again what this computer can run, after the user installed or located an engine. */
+  const moreNeedsAttention = Boolean(nameMessage || locationMessage || moreOpenOverride || (isSampleFallback && error));
+
   async function recheckEngines() {
     const engine = missingEngine?.engine;
     setRecheck('checking');
@@ -400,14 +458,6 @@ export function NewGameDialog({ onClose, onCreated, onMade, initialTemplateId = 
     }
   }
 
-  /**
-   * The folder OpenPixo suggested itself, untouched by the user, needs no picker in the
-   * desktop app: the host vouches for its default games folder, as the quick sample does.
-   * The daemon answers `picker-required` before it says whether a folder exists, so
-   * without this the preflight stopped there and a first-time user met a red
-   * 「请点击“浏览…”」 on the last setup screen (2026-11-10 beginner audit). Once
-   * vouched for, the next check sees a missing folder and ticks 「创建这个文件夹」.
-   */
   async function vouchForDefaultParent(parent: string, refused: () => void) {
     const sequence = ++parentAuthSeq.current;
     try {
@@ -427,7 +477,8 @@ export function NewGameDialog({ onClose, onCreated, onMade, initialTemplateId = 
     const sequence = ++parentAuthSeq.current;
     setCreateParent(checked);
     if (!checked || !hostMode || token) return;
-    setAuthorizingParent(true); setError(null);
+    setAuthorizingParent(true);
+    setError(null);
     try {
       const approved = await authorizeHostGameParent(trimmedParent);
       if (sequence !== parentAuthSeq.current) return;
@@ -436,7 +487,9 @@ export function NewGameDialog({ onClose, onCreated, onMade, initialTemplateId = 
       setPicked({ path: approved.baseDir, token: approved.token, expiresAt: pickerTokenExpiry(approved.token) });
     } catch (cause) {
       if (sequence === parentAuthSeq.current) setError(localizedError(cause, 'game.dialog.targetRejected'));
-    } finally { if (sequence === parentAuthSeq.current) setAuthorizingParent(false); }
+    } finally {
+      if (sequence === parentAuthSeq.current) setAuthorizingParent(false);
+    }
   }
 
   async function browse() {
@@ -469,7 +522,6 @@ export function NewGameDialog({ onClose, onCreated, onMade, initialTemplateId = 
     }
   }
 
-  /** The daemon's picker request cannot be withdrawn; its late answer is ignored. */
   function stopWaiting() {
     pickSeq.current += 1;
     setPicking(false);
@@ -478,9 +530,37 @@ export function NewGameDialog({ onClose, onCreated, onMade, initialTemplateId = 
 
   function focusBlockedField() {
     setSubmitted(true);
-    if (nameProblem || nameMessage) nameRef.current?.focus();
-    else if (locationMessage && result?.status === 'picker-required') browseRef.current?.focus();
-    else if (!trimmedParent || !parentAbsolute || locationMessage) parentRef.current?.focus();
+    setMoreOpenOverride(true);
+    window.setTimeout(() => {
+      if (nameProblem || nameMessage) nameRef.current?.focus();
+      else if (locationMessage && result?.status === 'picker-required') browseRef.current?.focus();
+      else if (!trimmedParent || !parentAbsolute || locationMessage) parentRef.current?.focus();
+    }, 0);
+  }
+
+  function handleAddReferences(event: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(event.target.files ?? []).filter(canBecomeReference);
+    event.target.value = '';
+    if (!files.length) return;
+    setReferences(current => {
+      const remaining = Math.max(0, GAME_SETUP_LIMITS.references - current.length);
+      if (!remaining) return current;
+      return [...current, ...referencesFromFiles(files.slice(0, remaining))];
+    });
+  }
+
+  function removeReference(refId: string) {
+    setReferences(current => {
+      const target = current.find(item => item.id === refId);
+      if (target) URL.revokeObjectURL(target.url);
+      return current.filter(item => item.id !== refId);
+    });
+  }
+
+  function toggleMotion(charId: string) {
+    setSelectedMotionIds(current =>
+      current.includes(charId) ? current.filter(idItem => idItem !== charId) : [...current, charId],
+    );
   }
 
   async function create() {
@@ -490,43 +570,77 @@ export function NewGameDialog({ onClose, onCreated, onMade, initialTemplateId = 
     setCreating(true);
     setError(null);
     try {
-      const setup = draftToSetup(draft);
-      const created = await createGameFromTemplate({ templateId, parentDir: trimmedParent, name: trimmedName,
-        ...(createParent ? { createParent: true } : {}), setup }, token);
+      const enrichedDraft = withSuggestedSetup({ ...draft, scope: draft.scope || 'crafted' }, templateId);
+      const setup = draftToSetup(enrichedDraft);
+      const created = await createGameFromTemplate(
+        {
+          templateId,
+          parentDir: trimmedParent,
+          name: trimmedName,
+          ...(createParent ? { createParent: true } : {}),
+          setup,
+        },
+        token,
+      );
       const projectId = created.project.id;
-      // Reference images can only be written once the project folder exists.
+
+      // Upload references if any.
       if (references.length) {
         const uploaded = await uploadReferences(projectId, references);
-        if (uploaded.paths.length) await saveGameSetup(projectId, draftToSetup(draft, uploaded.paths)).catch(() => {});
+        if (uploaded.paths.length) await saveGameSetup(projectId, draftToSetup(enrichedDraft, uploaded.paths)).catch(() => {});
       }
-      // What the user typed on Home is the first message, word for word.
-      if (firstMessage) queueKickoff(projectId, firstMessage);
-      else if (draft.kickoff) queueKickoff(projectId, kickoffPrompt(t, draft));
+
+      // Install attached Workshop asset pack if selected.
+      let installedPackFolder: string | undefined;
+      if (selectedPack) {
+        try {
+          const installed = await installStoreItem({ name: selectedPack.name, version: selectedPack.version, projectId });
+          installedPackFolder = installed.folder;
+        } catch (packErr) {
+          console.warn('[NewGameDialog] Workshop pack install after create failed:', packErr);
+        }
+      }
+
+      // Install selected Pixo Motion characters / Living CGs if any.
+      const installedMotionNames: string[] = [];
+      for (const charId of selectedMotionIds) {
+        const charItem = motionItems.find(item => item.id === charId);
+        try {
+          await installMotion(charId, projectId);
+          if (charItem) installedMotionNames.push(charItem.name);
+        } catch (motionErr) {
+          console.warn('[NewGameDialog] Motion install after create failed:', motionErr);
+        }
+      }
+
+      // Queue kickoff message with the user's idea + any pre-installed real assets.
+      if (firstMessage || draft.kickoff) {
+        const kickoff = buildKickoffMessage(t, enrichedDraft, {
+          ...(firstMessage ? { firstMessage } : {}),
+          ...(selectedPack ? { pack: { title: packTitle, folder: installedPackFolder } } : {}),
+          ...(installedMotionNames.length ? { motionNames: installedMotionNames } : {}),
+        });
+        if (kickoff) queueKickoff(projectId, kickoff);
+      }
+
       rememberStudio(draft.studio);
-      rememberScope(draft.scope);
+      rememberScope(enrichedDraft.scope);
       clearDraft();
       onMade?.({ projectId, templateId });
       await onCreated({ ok: true, projectId, conversationId: created.conversationId, entryFile: created.entryFile });
       requestClose();
     } catch (err) {
-      // A token is single-use: once the daemon has seen it, it cannot vouch again.
       if (token) setPicked(null);
       if (err instanceof GameTemplateRequestError && (err.code === 'TARGET_EXISTS' || /already exists/i.test(err.message))) {
         setCheck({ key: `${trimmedParent}\n${trimmedName}\n${createParent ? '\ncreate-parent' : ''}`, phase: 'done', result: { status: 'exists' } });
-        nameRef.current?.focus();
+        setMoreOpenOverride(true);
+        window.setTimeout(() => nameRef.current?.focus(), 0);
       } else {
         setError(localizedError(err, 'game.createFailed'));
       }
     } finally {
       setCreating(false);
     }
-  }
-
-  function startOver() {
-    clearDraft();
-    setReferencesState([]);
-    setDraftState(freshDraft(''));
-    setStep(null);
   }
 
   function selectTemplate(next: string, focus: boolean) {
@@ -548,33 +662,27 @@ export function NewGameDialog({ onClose, onCreated, onMade, initialTemplateId = 
     selectTemplate(starters[next]!.id, true);
   }
 
-  /**
-   * What choosing this engine means, in one plain line: a web engine runs here at
-   * once and shares as a link; Godot is downloaded first and makes games that
-   * install on a computer. A game meant for Steam hears what that takes instead,
-   * except a first-timer, who is never told about Steam builds.
-   */
   function engineMeans(template: GameTemplateSummary): string | null {
     if (template.id === SAMPLE_TEMPLATE_ID) return null;
     const native = template.engine === 'godot';
-    if (!beginner && (hasDesktopStore(draft) || (draft.scope === 'long' && draft.steamLater))) return t(native ? 'game.wizard.engineDesktop.native' : 'game.wizard.engineDesktop.web');
+    if (hasDesktopStore(draft) || (draft.scope === 'long' && draft.steamLater)) {
+      return t(native ? 'game.wizard.engineDesktop.native' : 'game.wizard.engineDesktop.web');
+    }
     return t(native ? 'game.wizard.engineMeans.godot' : 'game.wizard.engineMeans.web');
   }
 
-  /** A first-timer reads what the engine is, not the starter's file list (GDScript, string tables, Vite); a kit reads what it already has. */
   function engineDescription(template: GameTemplateSummary): string {
-    // A kit says what it already has; that matters more to a first-timer than the engine.
-    if (beginner && template.id !== SAMPLE_TEMPLATE_ID && !template.genres?.length && BEGINNER_ENGINE_ABOUT[template.engine]) return t(BEGINNER_ENGINE_ABOUT[template.engine]!);
-    return (locale === 'zh-CN' ? template.descriptionZhCN : undefined) ||
-      (DESCRIPTIONS[template.id] ? t(DESCRIPTIONS[template.id]!) : template.description);
+    return (locale === 'zh-CN' ? template.descriptionZhCN : undefined)
+      || (DESCRIPTIONS[template.id] ? t(DESCRIPTIONS[template.id]!) : template.description);
   }
 
-  /** Said where the engine is chosen: what is missing, how to get it, and a starter that runs here instead. */
   function engineMissingPanel(machine: GameEngineOption) {
     const install = engineInstallHelp(machine);
     const downloadName = install.tool === 'npm' ? 'Node.js' : machine.name;
     const alternativeName = alternative ? splitTemplateName(templateLabel(alternative)).engine : '';
-    const tip = install.tool === 'godot' ? t('game.wizard.engineMissingGodotTip') : install.tool === 'npm' ? t('game.wizard.engineMissingNodeTip') : '';
+    const tip = install.tool === 'godot'
+      ? t('game.wizard.engineMissingGodotTip')
+      : install.tool === 'npm' ? t('game.wizard.engineMissingNodeTip') : '';
     return (
       <div className={styles.engineMissing} data-testid="engine-missing">
         <p className={styles.engineMissingTitle}>{t('game.wizard.engineMissingTitle', { tool: machine.name })}</p>
@@ -607,268 +715,519 @@ export function NewGameDialog({ onClose, onCreated, onMade, initialTemplateId = 
   const nameMessageId = `${id}-name-message`;
   const locationMessageId = `${id}-location-message`;
   const targetId = `${id}-target`;
-
-  const templatePicker = (
-    <fieldset className={styles.section} disabled={busy}>
-      {/* The screen's question already asks for the engine; the legend only names the group. */}
-      <legend id={id + '-engine'} className={styles.hiddenLegend}><VisuallyHidden>{t('game.dialog.engine')}</VisuallyHidden></legend>
-      {loading ? (
-        <div className={styles.grid} role="status" aria-label={t('game.loading')}>
-          {[0, 1, 2, 3].map(index => <span key={index} className={styles.skeleton} />)}
-        </div>
-      ) : starters.length ? (
-        <div className={styles.grid} role="radiogroup" aria-labelledby={id + '-engine'} onKeyDown={onTemplateKeyDown}>
-          {starters.map((template, index) => {
-            const selected = template.id === templateId;
-            const sample = template.id === SAMPLE_TEMPLATE_ID;
-            const label = templateLabel(template);
-            const { engine } = splitTemplateName(label);
-            const dimensionTag = templateDimension(template).toUpperCase();
-            const description = engineDescription(template);
-            const means = engineMeans(template);
-            const machine = engines?.find(item => item.engine === template.engine);
-            return (
-              <button
-                key={template.id}
-                ref={node => { if (node) radioRefs.current.set(template.id, node); else radioRefs.current.delete(template.id); }}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                aria-label={label}
-                aria-describedby={`${id}-${template.id}-desc`}
-                tabIndex={selected || (!starters.some(item => item.id === templateId) && index === 0) ? 0 : -1}
-                disabled={busy}
-                className={styles.card}
-                style={{ ['--i' as string]: index } as CSSProperties}
-                data-engine={template.engine}
-                onClick={() => selectTemplate(template.id, false)}
-              >
-                <span className={styles.art} aria-hidden="true">
-                  {sample ? <PlatformerGlyph /> : dimensionTag === '3D' ? <CubeGlyph /> : <SpriteGlyph />}
-                </span>
-                <span className={styles.cardText}>
-                  <span className={styles.cardTitle}>
-                    <span className={styles.engine}>{engine}</span>
-                    {sample ? <span className={styles.tag}>{t('game.template.sampleTag')}</span> : <span className={styles.tag}>{dimensionTag}</span>}
-                    {template.id === recommended ? <span className={styles.recommended}>{t('game.wizard.suggested')}</span> : null}
-                  </span>
-                  <span id={`${id}-${template.id}-desc`} className={styles.cardDescription}>{description}</span>
-                  {means ? <span className={styles.cardMeans}>{means}</span> : null}
-                  {machine ? (
-                    <span className={machine.available ? styles.machineReady : styles.machineMissing}>
-                      {machine.available
-                        ? t('game.wizard.engineReady')
-                        : t('game.wizard.engineMissing', { tool: machine.name })}
-                    </span>
-                  ) : null}
-                </span>
-                <span className={styles.tick} aria-hidden="true"><Check size={12} strokeWidth={3} /></span>
-              </button>
-            );
-          })}
-        </div>
-      ) : !error ? (
-        <p className={styles.empty} role="status">{t('game.noTemplates')}</p>
-      ) : null}
-      {missingEngine ? engineMissingPanel(missingEngine) : null}
-      {/* Not beside "Godot is missing": people read it as "open Godot's folder" and imported the engine as a game. */}
-      {onOpenFolder && !missingEngine ? (
-        <p className={styles.existing}>
-          {t('game.wizard.existingProject')}
-          <Button size="sm" variant="ghost" onClick={() => { requestClose(); onOpenFolder(); }}>{t('game.wizard.existingProjectOpen')}</Button>
-        </p>
-      ) : null}
-    </fieldset>
-  );
-
-  const nameAndLocation = (
-    <>
-      <div className={styles.section}>
-        <label className={styles.label} htmlFor={id + '-name'}>{t('game.dialog.name')}</label>
-        <Input
-          ref={nameRef}
-          id={id + '-name'}
-          className={styles.input}
-          value={name}
-          placeholder={folderNameFromTitle(draft.title)}
-          onChange={event => setDraftState(current => ({ ...current, name: event.target.value }))}
-          onBlur={() => setNameTouched(true)}
-          disabled={busy}
-          autoComplete="off"
-          spellCheck={false}
-          aria-invalid={nameMessage ? true : undefined}
-          aria-describedby={nameMessageId}
-        />
-        <p id={nameMessageId} className={nameMessage ? styles.messageError : styles.message} aria-live="polite">
-          {nameMessage ?? t('game.dialog.nameHint')}
-        </p>
-      </div>
-
-      <div className={styles.section}>
-        <label className={styles.label} htmlFor={id + '-parent'}>{t('game.dialog.location')}</label>
-        <div className={styles.locationRow}>
-          <Input
-            ref={parentRef}
-            id={id + '-parent'}
-            className={[styles.input, styles.pathInput].join(' ')}
-            value={parentPath}
-            placeholder={t('game.dialog.locationPlaceholder')}
-            onChange={event => changeParent(event.target.value)}
-            disabled={busy}
-            autoComplete="off"
-            spellCheck={false}
-            aria-invalid={locationInvalid ? true : undefined}
-            aria-describedby={`${locationMessageId} ${targetId}`}
-          />
-          <Button
-            ref={browseRef}
-            className={styles.browse}
-            onClick={() => void browse()}
-            disabled={busy || picking}
-            aria-busy={picking}
-          >
-            <FolderGlyph />
-            {t('game.dialog.browse')}
-          </Button>
-        </div>
-        {picking ? (
-          <div className={styles.waiting} role="status">
-            <span className={styles.spinner} aria-hidden="true" />
-            <span className={styles.waitingText}>
-              <strong>{t('game.dialog.pickerWaiting')}</strong>
-              <span>{t('game.dialog.pickerWaitingHint')}</span>
-            </span>
-            <Button ref={stopRef} size="sm" variant="ghost" onClick={stopWaiting}>{t('game.dialog.pickerStop')}</Button>
-          </div>
-        ) : (
-          <p id={locationMessageId} className={locationInvalid ? styles.messageError : styles.message} aria-live="polite">
-            {locationMessage ?? (parentSuggested ? t('game.dialog.locationSuggested') : t('game.dialog.locationHint'))}
-          </p>
-        )}
-
-        {locationDetail ? <details className={styles.details}><summary>{t('game.errorDetails')}</summary><pre>{locationDetail}</pre></details> : null}
-        {hostMode || result?.reasonCode === 'PARENT_NOT_FOUND' || createParent ? <label className={styles.createParent} htmlFor={id + '-create-parent'}>
-          <Input id={id + '-create-parent'} type="checkbox" checked={createParent} disabled={busy} onChange={event => void changeCreateParent(event.target.checked)} />
-          {t('game.dialog.createParent')}
-        </label> : null}
-
-        <div id={targetId} className={styles.target} data-state={result?.status ?? (checking ? 'checking' : 'idle')}>
-          <span className={styles.targetLabel}>{t('game.dialog.target')}</span>
-          {preview ? (
-            <span className={styles.targetPath} data-testid="new-game-target">
-              <span className={styles.targetParent}>{preview.parent}</span>
-              <span className={styles.targetName}>{preview.name || '…'}</span>
-            </span>
-          ) : (
-            <span className={styles.targetPending}>{t('game.dialog.targetPending')}</span>
-          )}
-          {checking ? (
-            <span className={styles.targetStatus} role="status">
-              <span className={styles.spinner} aria-hidden="true" />{t('game.dialog.checking')}
-            </span>
-          ) : result?.status === 'available' ? (
-            <span className={[styles.targetStatus, styles.targetReady].join(' ')} role="status">
-              <span className={styles.readyTick} aria-hidden="true" />{t('game.dialog.available')}
-            </span>
-          ) : null}
-        </div>
-      </div>
-    </>
-  );
-
-  // A message typed on Home is already the first turn, so there is nothing to choose.
   const startsPlanning = Boolean(firstMessage) || draft.kickoff;
-  const kickoffToggle = firstMessage
-    ? <p className={styles.message}>{t('game.wizard.firstMessage')}</p>
-    : (
-      <ToggleRow tone="brand" checked={draft.kickoff} disabled={busy} title={t('game.wizard.kickoff')} hint={t('game.wizard.kickoffHint')}
-        onChange={kickoff => setDraftState(current => ({ ...current, kickoff }))} />
-    );
-
-  // What creating does next, said before the user commits: where, which engine, and then
-  // the planning steps in order: talk through the gameplay, pick from style samples,
-  // approve a short plan, and build one part at a time with a try after each.
-  const sampleChosen = templateId === SAMPLE_TEMPLATE_ID;
+  const hasAssetsSection = !isSampleFallback && (availablePacks.length > 0 || motionItems.length > 0 || Boolean(selectedPack));
   const targetPath = preview && preview.name ? `${preview.parent}${preview.name}` : '';
-  const whatHappensNext = (
-    <section className={styles.nextSteps} aria-label={t('game.wizard.nextTitle')} data-testid="what-happens-next">
-      <h3 className={styles.label}>{t('game.wizard.nextTitle')}</h3>
-      <ul className={styles.nextList}>
-        <li>{t('game.wizard.nextFolder', { path: targetPath || t('game.dialog.targetPending') })}</li>
-        {selectedTemplate ? (
-          <li>
-            {t('game.wizard.nextEngine', { engine: templateLabel(selectedTemplate) })}
-            {missingEngine ? <span className={styles.machineMissing}> {t('game.wizard.nextEngineMissing', { tool: missingEngine.name })}</span> : null}
-          </li>
-        ) : null}
-        {sampleChosen ? <li>{t('game.wizard.nextSample')}</li> : null}
-      </ul>
-      {sampleChosen ? null : (
-        <ol className={styles.nextList} data-testid="what-happens-next-flow">
-          <li>{t(draft.scope === 'quick'
-            ? (startsPlanning ? 'game.wizard.nextPlanQuick' : 'game.wizard.nextPlanQuickLater')
-            : (startsPlanning ? 'game.wizard.nextPlan' : 'game.wizard.nextPlanLater'))}</li>
-          <li>{t('game.wizard.nextSamples')}</li>
-          <li>{t('game.wizard.nextApprove')}</li>
-          <li>{t('game.wizard.nextBuild')}</li>
-        </ol>
-      )}
-    </section>
-  );
-
-  const errorBlock = error ? <div><p className={styles.alert} role="alert">{error.message}</p>
-    {error.detail ? <details className={styles.details}><summary>{t('game.errorDetails')}</summary><pre>{error.detail}</pre></details> : null}
-  </div> : null;
-
-  // The screens depend on whether the experience question is asked, so the dialog opens once that is known.
-  if (savedExperience === undefined) return null;
-  const firstStep = step === steps[0];
+  const hasInstallingAssets = Boolean(selectedPack || selectedMotionIds.length > 0 || references.length > 0);
 
   return (
     <div onKeyDown={event => { if (event.key === 'Escape' && picking) { event.preventDefault(); stopWaiting(); } }}>
-      <GameSetupWizard
-        title={t('game.new')}
-        context={{
-          mode: 'create', locationReady: !blocked && Boolean(templateId), engineMissing: Boolean(missingEngine), experience,
-          ...(beginner && !loading ? { allowedTemplateIds: starters.map(template => template.id) } : {}),
-        }}
-        steps={steps}
-        draft={draft}
-        onDraftChange={setDraft}
-        step={step}
-        onStepChange={changeStep}
-        onExperienceChange={setExperienceChoice}
-        references={references}
-        onReferencesChange={setReferences}
-        engineLead={templatePicker}
-        suggestTemplate={suggestTemplate}
-        reviewTail={nameAndLocation}
-        reviewOptions={<>{kickoffToggle}{whatHappensNext}</>}
-        summary={{ templateName: selectedTemplate ? templateLabel(selectedTemplate) : undefined }}
-        finishLabel={t(startsPlanning ? 'game.wizard.createAndPlan' : 'game.create')}
-        finishBusyLabel={t('game.creating')}
-        busy={busy}
-        locked={picking || loading}
-        error={errorBlock}
-        footerNote={restored && firstStep ? <p className={styles.message}>{t('game.wizard.draftRestored')}</p> : null}
-        onFinish={() => void create()}
-        onBlockedFinish={focusBlockedField}
-        onStartOver={restored || !firstStep ? () => setConfirmingStartOver(true) : undefined}
-        closing={closing}
-        onRequestClose={requestClose}
-        onClosed={onClose}
-      />
-      <ConfirmDialog
-        open={confirmingStartOver}
-        title={t('game.wizard.startOverTitle')}
-        destructive
-        confirmLabel={t('game.wizard.startOver')}
-        cancelLabel={t('common.cancel')}
-        onCancel={() => setConfirmingStartOver(false)}
-        onConfirm={() => { setConfirmingStartOver(false); startOver(); }}
+      <Dialog
+        ariaLabelledBy={`${id}-title`}
+        open={!closing}
+        onAfterClose={() => { if (closing) onClose(); }}
+        onClose={onClose}
+        initialFocusRef={ideaRef}
+        className={styles.launcherDialog}
+        layout="sectioned"
+        closeOnEscape={!busy && !picking}
+        closeOnBackdrop={false}
+        as="form"
+        onSubmit={event => { event.preventDefault(); void create(); }}
       >
-        <p>{t('game.wizard.startOverBody')}</p>
-      </ConfirmDialog>
+        <div className={styles.launcherForm} data-testid="new-game-launcher" aria-busy={busy}>
+          <header className={styles.launcherHeader}>
+            <div className={styles.launcherTitleGroup}>
+              <DialogTitle id={`${id}-title`} className={styles.launcherTitle}>{t('game.new')}</DialogTitle>
+              <p className={styles.launcherSubtitle}>{t('game.launcher.subtitle')}</p>
+            </div>
+            <Button
+              variant="ghost"
+              size="sm"
+              className={styles.closeBtn}
+              onClick={requestClose}
+              disabled={busy || picking}
+              aria-label={t('common.cancel')}
+              title={t('common.cancel')}
+            >
+              <X size={16} aria-hidden="true" />
+            </Button>
+          </header>
+
+          <DialogBody className={styles.launcherBody}>
+            {error ? (
+              <div>
+                <p className={styles.alert} role="alert">{error.message}</p>
+                {error.detail ? <details className={styles.details}><summary>{t('game.errorDetails')}</summary><pre>{error.detail}</pre></details> : null}
+              </div>
+            ) : null}
+
+            {/* Attached Workshop Pack spotlight banner when selected */}
+            {selectedPack ? (
+              <div className={styles.packBanner} data-testid="new-game-pack-banner">
+                <div className={styles.packBannerThumb}><StoreCover item={selectedPack} /></div>
+                <div className={styles.packBannerInfo}>
+                  <span className={styles.packBannerTitle}>{packTitle}</span>
+                  <span className={styles.packBannerMeta}>{t('game.launcher.packAttached')}</span>
+                </div>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={busy}
+                  aria-label={t('game.launcher.packRemove')}
+                  onClick={() => setSelectedPack(null)}
+                >
+                  <X size={14} aria-hidden="true" />
+                </Button>
+              </div>
+            ) : null}
+
+            {/* 1. Idea / Pitch */}
+            {!isSampleFallback ? (
+              <div className={styles.section}>
+                <div className={styles.fieldRowHead}>
+                  <label className={styles.label} htmlFor={`${id}-idea`}>{t('game.launcher.ideaLabel')}</label>
+                  <input
+                    ref={refInputRef}
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    hidden
+                    onChange={handleAddReferences}
+                  />
+                  <button
+                    type="button"
+                    className={styles.refTrigger}
+                    disabled={busy || references.length >= GAME_SETUP_LIMITS.references}
+                    onClick={() => refInputRef.current?.click()}
+                  >
+                    <ImagePlus size={14} aria-hidden="true" />
+                    {t('game.launcher.addReference')}
+                  </button>
+                </div>
+                <Textarea
+                  ref={ideaRef}
+                  id={`${id}-idea`}
+                  data-testid="new-game-idea"
+                  className={styles.ideaTextarea}
+                  rows={3}
+                  maxLength={GAME_SETUP_LIMITS.pitch}
+                  value={draft.pitch}
+                  placeholder={t('game.launcher.ideaPlaceholder')}
+                  disabled={busy}
+                  onChange={event => setDraftState(current => ({ ...current, pitch: event.target.value }))}
+                />
+                {references.length > 0 ? (
+                  <div className={styles.refThumbs}>
+                    {references.map(ref => (
+                      <div key={ref.id} className={styles.refThumb}>
+                        <img src={ref.url} alt={ref.file.name} />
+                        <button
+                          type="button"
+                          className={styles.refRemove}
+                          aria-label={t('game.launcher.removeReference')}
+                          onClick={() => removeReference(ref.id)}
+                        >
+                          <X size={11} aria-hidden="true" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
+            {/* 2. Scope (3 compact pills, never blocking) */}
+            {!isSampleFallback ? (
+              <fieldset className={styles.section} disabled={busy}>
+                <legend className={styles.label}>{t('game.launcher.scopeLabel')}</legend>
+                <div className={styles.scopeGroup} role="radiogroup" aria-label={t('game.launcher.scopeLabel')}>
+                  {GAME_SCOPES.map(scopeValue => {
+                    const checked = (draft.scope || 'crafted') === scopeValue;
+                    return (
+                      <button
+                        key={scopeValue}
+                        type="button"
+                        role="radio"
+                        aria-checked={checked}
+                        className={styles.scopePill}
+                        onClick={() => setDraftState(current => ({ ...current, scope: scopeValue }))}
+                      >
+                        <span className={styles.scopePillTitle}>{t(`game.wizard.scope.${scopeValue}` as keyof Dict)}</span>
+                        <span className={styles.scopePillMeta}>{t(`game.wizard.scopeTime.${scopeValue}` as keyof Dict)} · {t(`game.wizard.scopeHint.${scopeValue}` as keyof Dict)}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </fieldset>
+            ) : null}
+
+            {/* 3. Engine / Starter (All 2D & 3D engines always visible) */}
+            <fieldset className={styles.section} disabled={busy}>
+              <legend id={`${id}-engine`} className={styles.label}>{t('game.launcher.engineLabel')}</legend>
+              {loading ? (
+                <div className={styles.grid} role="status" aria-label={t('game.loading')}>
+                  {[0, 1, 2, 3].map(index => <span key={index} className={styles.skeleton} />)}
+                </div>
+              ) : starters.length ? (
+                <div className={styles.grid} role="radiogroup" aria-labelledby={`${id}-engine`} onKeyDown={onTemplateKeyDown}>
+                  {starters.map((template, index) => {
+                    const selected = template.id === templateId;
+                    const sample = template.id === SAMPLE_TEMPLATE_ID;
+                    const label = templateLabel(template);
+                    const { engine } = splitTemplateName(label);
+                    const dimensionTag = templateDimension(template).toUpperCase();
+                    const description = engineDescription(template);
+                    const means = engineMeans(template);
+                    const machine = engines?.find(item => item.engine === template.engine);
+                    return (
+                      <button
+                        key={template.id}
+                        ref={node => { if (node) radioRefs.current.set(template.id, node); else radioRefs.current.delete(template.id); }}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        aria-label={label}
+                        aria-describedby={`${id}-${template.id}-desc`}
+                        tabIndex={selected || (!starters.some(item => item.id === templateId) && index === 0) ? 0 : -1}
+                        disabled={busy}
+                        className={styles.card}
+                        style={{ ['--i' as string]: index } as CSSProperties}
+                        data-engine={template.engine}
+                        onClick={() => selectTemplate(template.id, false)}
+                      >
+                        <span className={styles.art} aria-hidden="true">
+                          {sample ? <PlatformerGlyph /> : dimensionTag === '3D' ? <CubeGlyph /> : <SpriteGlyph />}
+                        </span>
+                        <span className={styles.cardText}>
+                          <span className={styles.cardTitle}>
+                            <span className={styles.engine}>{engine}</span>
+                            {sample ? <span className={styles.tag}>{t('game.template.sampleTag')}</span> : <span className={styles.tag}>{dimensionTag}</span>}
+                            {template.id === recommended ? <span className={styles.recommended}>{t('game.wizard.suggested')}</span> : null}
+                          </span>
+                          <span id={`${id}-${template.id}-desc`} className={styles.cardDescription}>{description}</span>
+                          {means ? <span className={styles.cardMeans}>{means}</span> : null}
+                          {machine ? (
+                            <span className={machine.available ? styles.machineReady : styles.machineMissing}>
+                              {machine.available
+                                ? t('game.wizard.engineReady')
+                                : t('game.wizard.engineMissing', { tool: machine.name })}
+                            </span>
+                          ) : null}
+                        </span>
+                        <span className={styles.tick} aria-hidden="true"><Check size={12} strokeWidth={3} /></span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : !error ? (
+                <p className={styles.empty} role="status">{t('game.noTemplates')}</p>
+              ) : null}
+              {missingEngine ? engineMissingPanel(missingEngine) : null}
+            </fieldset>
+
+            {/* 4. Starter Assets (Owned/Free Workshop Packs + Ready Pixo Motion Characters) */}
+            {hasAssetsSection ? (
+              <section className={styles.assetsBox} data-testid="new-game-assets" aria-label={t('game.launcher.assetsLabel')}>
+                <div className={styles.assetsHead}>
+                  <span className={styles.label}>{t('game.launcher.assetsLabel')}</span>
+                  <p className={styles.assetsHint}>{t('game.launcher.assetsHint')}</p>
+                </div>
+
+                {availablePacks.length > 0 ? (
+                  <div className={styles.assetSubgroup}>
+                    <span className={styles.assetSubLabel}>
+                      <Package size={13} aria-hidden="true" />
+                      {t('game.launcher.packLabel')}
+                    </span>
+                    <div className={styles.assetStrip} role="group" aria-label={t('game.launcher.packLabel')}>
+                      {availablePacks.map(pack => {
+                        const active = selectedPack?.name === pack.name;
+                        const label = itemTitle(pack, locale);
+                        return (
+                          <button
+                            key={pack.name}
+                            type="button"
+                            className={styles.assetChip}
+                            aria-pressed={active}
+                            disabled={busy}
+                            onClick={() => setSelectedPack(current => (current?.name === pack.name ? null : pack))}
+                          >
+                            <span className={styles.assetChipThumb}><StoreCover item={pack} /></span>
+                            <span>{label}</span>
+                            {active ? <Check size={13} aria-hidden="true" /> : null}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : null}
+
+                {motionItems.length > 0 ? (
+                  <div className={styles.assetSubgroup}>
+                    <span className={styles.assetSubLabel}>
+                      <Sparkles size={13} aria-hidden="true" />
+                      {t('game.launcher.motionLabel')}
+                      {selectedMotionIds.length > 0 ? (
+                        <span className={styles.assetChipMeta}>
+                          {t('game.launcher.motionCount', { count: String(selectedMotionIds.length) })}
+                        </span>
+                      ) : null}
+                    </span>
+                    <div className={styles.assetStrip} role="group" aria-label={t('game.launcher.motionLabel')}>
+                      {motionItems.map(character => {
+                        const active = selectedMotionIds.includes(character.id);
+                        return (
+                          <button
+                            key={character.id}
+                            type="button"
+                            className={styles.assetChip}
+                            aria-pressed={active}
+                            disabled={busy}
+                            onClick={() => toggleMotion(character.id)}
+                          >
+                            <span className={styles.assetChipThumb}>
+                              <img src={motionPoster(character.id)} alt="" loading="lazy" />
+                            </span>
+                            <span>{character.name}</span>
+                            <span className={styles.assetChipMeta}>
+                              {character.mode === 'living-cg' ? t('motion.filter.livingCg') : t('motion.filter.standing')}
+                            </span>
+                            {active ? <Check size={13} aria-hidden="true" /> : null}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : null}
+              </section>
+            ) : null}
+
+            {/* 5. Collapsible More Settings (optional title/genre/view/art + folder location + kickoff) */}
+            <MoreSettings
+              label={t('game.launcher.moreSettings')}
+              reveal={moreNeedsAttention}
+              defaultOpen={isSampleFallback}
+              testId="new-game-more"
+            >
+              {!isSampleFallback ? (
+                <div className={styles.optionalGrid}>
+                  <div className={styles.optionalField}>
+                    <label htmlFor={`${id}-title-input`}>{t('game.launcher.optionalTitle')}</label>
+                    <Input
+                      id={`${id}-title-input`}
+                      value={draft.title}
+                      maxLength={GAME_SETUP_LIMITS.title}
+                      placeholder={t('game.launcher.optionalTitlePlaceholder')}
+                      disabled={busy}
+                      onChange={event => setDraftState(current => ({ ...current, title: event.target.value }))}
+                    />
+                  </div>
+                  <div className={styles.optionalField}>
+                    <label htmlFor={`${id}-genre`}>{t('game.launcher.optionalGenre')}</label>
+                    <Select
+                      id={`${id}-genre`}
+                      value={draft.genre === 'custom' ? '' : draft.genre}
+                      disabled={busy}
+                      onChange={event => setDraftState(current => ({ ...current, genre: event.target.value as GenrePreset | '' }))}
+                    >
+                      <option value="">{t('game.launcher.optionalGenreAny')}</option>
+                      {ALL_GENRES.map(g => (
+                        <option key={g} value={g}>{t(`game.wizard.genre.${g}` as keyof Dict)}</option>
+                      ))}
+                    </Select>
+                  </div>
+                  <div className={styles.optionalField}>
+                    <label htmlFor={`${id}-perspective`}>{t('game.launcher.optionalPerspective')}</label>
+                    <Select
+                      id={`${id}-perspective`}
+                      value={draft.perspective}
+                      disabled={busy}
+                      onChange={event => {
+                        const perspective = event.target.value as GamePerspective | '';
+                        setDraftState(current => {
+                          const next = { ...current, perspective };
+                          const valid = startersFor(next, templates, false).some(item => item.id === next.templateId);
+                          return valid ? next : { ...next, templateId: pickPackStarter(selectedPack, next, templates, engines) };
+                        });
+                      }}
+                    >
+                      <option value="">{t('game.launcher.optionalPerspectiveAny')}</option>
+                      {GAME_PERSPECTIVES.map(view => (
+                        <option key={view} value={view}>{t(`game.wizard.perspective.${view}` as keyof Dict)}</option>
+                      ))}
+                    </Select>
+                  </div>
+                  <div className={styles.optionalField}>
+                    <label htmlFor={`${id}-direction`}>{t('game.launcher.optionalDirection')}</label>
+                    <Input
+                      id={`${id}-direction`}
+                      value={draft.direction}
+                      maxLength={GAME_SETUP_LIMITS.direction}
+                      placeholder={t('game.launcher.optionalDirectionPlaceholder')}
+                      disabled={busy}
+                      onChange={event => setDraftState(current => ({ ...current, direction: event.target.value }))}
+                    />
+                  </div>
+                </div>
+              ) : null}
+
+              {/* Folder name & location */}
+              <div className={styles.section}>
+                <label className={styles.label} htmlFor={`${id}-name`}>{t('game.dialog.name')}</label>
+                <Input
+                  ref={nameRef}
+                  id={`${id}-name`}
+                  className={styles.input}
+                  value={name}
+                  placeholder={folderNameFromTitle(derivedTitle)}
+                  onChange={event => setDraftState(current => ({ ...current, name: event.target.value }))}
+                  onBlur={() => setNameTouched(true)}
+                  disabled={busy}
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-invalid={nameMessage ? true : undefined}
+                  aria-describedby={nameMessageId}
+                />
+                <p id={nameMessageId} className={nameMessage ? styles.messageError : styles.message} aria-live="polite">
+                  {nameMessage ?? t('game.dialog.nameHint')}
+                </p>
+              </div>
+
+              <div className={styles.section}>
+                <label className={styles.label} htmlFor={`${id}-parent`}>{t('game.dialog.location')}</label>
+                <div className={styles.locationRow}>
+                  <Input
+                    ref={parentRef}
+                    id={`${id}-parent`}
+                    className={[styles.input, styles.pathInput].join(' ')}
+                    value={parentPath}
+                    placeholder={t('game.dialog.locationPlaceholder')}
+                    onChange={event => changeParent(event.target.value)}
+                    disabled={busy}
+                    autoComplete="off"
+                    spellCheck={false}
+                    aria-invalid={locationInvalid ? true : undefined}
+                    aria-describedby={`${locationMessageId} ${targetId}`}
+                  />
+                  <Button
+                    ref={browseRef}
+                    className={styles.browse}
+                    onClick={() => void browse()}
+                    disabled={busy || picking}
+                    aria-busy={picking}
+                  >
+                    <FolderGlyph />
+                    {t('game.dialog.browse')}
+                  </Button>
+                </div>
+                {picking ? (
+                  <div className={styles.waiting} role="status">
+                    <span className={styles.spinner} aria-hidden="true" />
+                    <span className={styles.waitingText}>
+                      <strong>{t('game.dialog.pickerWaiting')}</strong>
+                      <span>{t('game.dialog.pickerWaitingHint')}</span>
+                    </span>
+                    <Button ref={stopRef} size="sm" variant="ghost" onClick={stopWaiting}>{t('game.dialog.pickerStop')}</Button>
+                  </div>
+                ) : (
+                  <p id={locationMessageId} className={locationInvalid ? styles.messageError : styles.message} aria-live="polite">
+                    {locationMessage ?? (parentSuggested ? t('game.dialog.locationSuggested') : t('game.dialog.locationHint'))}
+                  </p>
+                )}
+
+                {locationDetail ? <details className={styles.details}><summary>{t('game.errorDetails')}</summary><pre>{locationDetail}</pre></details> : null}
+                {hostMode || result?.reasonCode === 'PARENT_NOT_FOUND' || createParent ? (
+                  <label className={styles.createParent} htmlFor={`${id}-create-parent`}>
+                    <Input
+                      id={`${id}-create-parent`}
+                      type="checkbox"
+                      checked={createParent}
+                      disabled={busy}
+                      onChange={event => void changeCreateParent(event.target.checked)}
+                    />
+                    {t('game.dialog.createParent')}
+                  </label>
+                ) : null}
+
+                <div id={targetId} className={styles.target} data-state={result?.status ?? (checking ? 'checking' : 'idle')}>
+                  <span className={styles.targetLabel}>{t('game.dialog.target')}</span>
+                  {preview ? (
+                    <span className={styles.targetPath} data-testid="new-game-target">
+                      <span className={styles.targetParent}>{preview.parent}</span>
+                      <span className={styles.targetName}>{preview.name || '…'}</span>
+                    </span>
+                  ) : (
+                    <span className={styles.targetPending}>{t('game.dialog.targetPending')}</span>
+                  )}
+                  {checking ? (
+                    <span className={styles.targetStatus} role="status">
+                      <span className={styles.spinner} aria-hidden="true" />{t('game.dialog.checking')}
+                    </span>
+                  ) : result?.status === 'available' ? (
+                    <span className={[styles.targetStatus, styles.targetReady].join(' ')} role="status">
+                      <span className={styles.readyTick} aria-hidden="true" />{t('game.dialog.available')}
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+
+              {firstMessage ? (
+                <p className={styles.message}>{t('game.wizard.firstMessage')}</p>
+              ) : (
+                <ToggleRow
+                  tone="brand"
+                  checked={draft.kickoff}
+                  disabled={busy}
+                  title={t('game.wizard.kickoff')}
+                  hint={t('game.wizard.kickoffHint')}
+                  onChange={kickoff => setDraftState(current => ({ ...current, kickoff }))}
+                />
+              )}
+            </MoreSettings>
+          </DialogBody>
+
+          <DialogFooter className={styles.launcherFooter}>
+            <div className={styles.footerLeft}>
+              <button
+                type="button"
+                className={styles.footerTargetBtn}
+                data-invalid={Boolean(nameMessage || locationMessage) || undefined}
+                onClick={() => setMoreOpenOverride(true)}
+                title={targetPath || t('game.dialog.locationPlaceholder')}
+              >
+                <FolderGlyph />
+                <span>{t('game.launcher.saveTo')}</span>
+                <span className={styles.footerTargetMono}>
+                  {targetPath || t('game.dialog.targetPending')}
+                </span>
+              </button>
+              {onOpenFolder && !missingEngine ? (
+                <Button size="sm" variant="ghost" disabled={busy} onClick={() => { requestClose(); onOpenFolder(); }}>
+                  {t('game.wizard.existingProjectOpen')}
+                </Button>
+              ) : null}
+            </div>
+            <div className={styles.footerActions}>
+              <Button variant="ghost" onClick={requestClose} disabled={busy || picking}>
+                {t('common.cancel')}
+              </Button>
+              <Button
+                type="submit"
+                variant="primary"
+                data-testid="new-game-submit"
+                disabled={busy || picking || loading || !templateId || Boolean(missingEngine)}
+                aria-busy={creating}
+              >
+                {creating
+                  ? t(hasInstallingAssets ? 'game.launcher.installingAssets' : 'game.creating')
+                  : t(startsPlanning ? 'game.wizard.createAndPlan' : 'game.create')}
+              </Button>
+            </div>
+          </DialogFooter>
+          <VisuallyHidden>{t('game.dialog.engine')}</VisuallyHidden>
+        </div>
+      </Dialog>
     </div>
   );
 }

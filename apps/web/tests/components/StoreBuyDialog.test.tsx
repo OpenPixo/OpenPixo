@@ -211,4 +211,15 @@ describe('Workshop item page for an owned pack', () => {
     expect(await screen.findByText('Create a game first, then add this pack to it.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Add to game' })).toBeNull();
   });
+
+  it('offers one-click new game launch even with zero projects and pairs story packs with Pixo Motion', async () => {
+    const onStartGameWithPack = vi.fn();
+    mockApi({ detail: { owned: true, tags: ['otome', 'visual-novel'] } });
+    render(<StoreView itemName={pack.name} projects={[]} onStartGameWithPack={onStartGameWithPack} />);
+    const startBtn = await screen.findByTestId('store-pack-start-new-game');
+    fireEvent.click(startBtn);
+    expect(onStartGameWithPack).toHaveBeenCalledWith(expect.objectContaining({ name: pack.name }));
+    expect(screen.getByTestId('store-motion-pair')).toBeTruthy();
+    expect(screen.queryByText('Create a game first, then add this pack to it.')).toBeNull();
+  });
 });

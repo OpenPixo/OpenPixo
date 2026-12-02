@@ -48,6 +48,52 @@
 .facts dd { margin: 0; overflow-wrap: anywhere; }
 
 .actions { position: sticky; top: 24px; display: flex; flex-direction: column; gap: 16px; padding: 22px; box-shadow: 0 0 0 1px var(--line), var(--sh-2); }
+.startGameBtn { gap: 7px; width: 100%; }
+.packDivider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--faint);
+  font-size: 12px;
+}
+.packDivider::before,
+.packDivider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+.motionPair {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  padding: 16px 18px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--violet) 9%, var(--bg-subtle)), var(--bg-subtle));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--violet) 24%, var(--line));
+}
+.motionPairCopy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.motionPairCopy strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink);
+  font: 600 14.5px var(--sans);
+}
+.motionPairCopy span {
+  color: var(--text-muted);
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+.motionPair button { gap: 5px; flex: none; }
 .project { display: grid; gap: 8px; color: var(--ink-2); font-size: 13px; }
 .balance { margin: -4px 0 0; color: var(--text-muted); font-size: 13.5px; line-height: 1.5; }
 .installed { display: inline-flex; align-items: center; gap: 8px; color: var(--green); font-size: 13.5px; }

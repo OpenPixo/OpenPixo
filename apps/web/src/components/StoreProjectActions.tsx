@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
 import { Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Select } from '@openpixo/components';
+import type { StoreCatalogItem } from '@openpixo/contracts';
 import { useI18n } from '../i18n';
 import { navigate } from '../router';
 import { setProjectArtStyle } from '../providers/styles';
@@ -15,9 +16,10 @@ interface Props {
   projects: StoreProject[];
   onOpenProject: (id: string) => Promise<boolean> | boolean | void;
   onOpenAccount?: () => void;
+  onStartGameWithPack?: (item: StoreCatalogItem) => void;
 }
 
-export function StoreProjectActions({ itemName, initialTab, projects, onOpenProject, onOpenAccount }: Props) {
+export function StoreProjectActions({ itemName, initialTab, projects, onOpenProject, onOpenAccount, onStartGameWithPack }: Props) {
   const { t, locale } = useI18n();
   const titleId = useId();
   const selectId = useId();
@@ -52,6 +54,7 @@ export function StoreProjectActions({ itemName, initialTab, projects, onOpenProj
 
   return <>
     <StoreView itemName={itemName} initialTab={initialTab} projects={projects} onOpenAccount={onOpenAccount}
+      onStartGameWithPack={onStartGameWithPack}
       onTryExample={(prompt, styleId) => begin({ kind: 'example', prompt, styleId })}
       onUseStyle={styleId => begin({ kind: 'style', styleId })} />
     {pending && <Dialog open={pickerOpen} ariaLabelledBy={titleId} closeOnEscape={!busy} closeOnBackdrop={!busy}

@@ -19,12 +19,13 @@ function opensItem(target: EventTarget, card: Element): boolean {
   return !control || !card.contains(control) || control.hasAttribute('data-card-open');
 }
 
-export function StoreCard({ item, installing = false, disabled = false, onInstall, onBuy, size = 'default', as: Wrapper = 'li' }: {
+export function StoreCard({ item, installing = false, disabled = false, onInstall, onBuy, onStartGameWithPack, size = 'default', as: Wrapper = 'li' }: {
   item: StoreCatalogItem;
   installing?: boolean;
   disabled?: boolean;
   onInstall?: (item: StoreCatalogItem) => void;
   onBuy?: (item: StoreCatalogItem) => void;
+  onStartGameWithPack?: (item: StoreCatalogItem) => void;
   /** `feature` is the large asset-pack card. */
   size?: 'default' | 'feature';
   as?: 'li' | 'div';
@@ -56,8 +57,11 @@ export function StoreCard({ item, installing = false, disabled = false, onInstal
           {item.installedVersion || item.builtIn ? null : paid ? <Button variant="primary" size="sm" className={styles.action} disabled={disabled || !onBuy}
             aria-label={t('workshop.buyItem', { name: title })} onClick={() => onBuy?.(item)}>{t('workshop.buy')}</Button>
             : item.kind === 'asset-pack'
-              ? <Button variant="secondary" size="sm" className={styles.action}
-                onClick={() => navigate({ kind: 'home', view: 'store', storeItemName: item.name })}>{t('workshop.pack.addToGame')}</Button>
+              ? onStartGameWithPack
+                ? <Button variant="primary" size="sm" className={styles.action}
+                  onClick={() => onStartGameWithPack(item)}>{t('workshop.pack.startNewGameShort')}</Button>
+                : <Button variant="secondary" size="sm" className={styles.action}
+                  onClick={() => navigate({ kind: 'home', view: 'store', storeItemName: item.name })}>{t('workshop.pack.addToGame')}</Button>
               : <Button variant="secondary" size="sm" className={styles.action} disabled={disabled || installing || !onInstall}
                 aria-label={t('workshop.installItem', { name: title })} onClick={() => onInstall?.(item)}>{t(installing ? 'store.installing' : 'store.install')}</Button>}
         </div>

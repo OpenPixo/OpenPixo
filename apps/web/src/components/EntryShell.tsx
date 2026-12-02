@@ -10,7 +10,7 @@ import { CharactersPage } from './characters/CharactersPage';
 import { MotionPage } from './motion/MotionPage';
 import { StoreProjectActions } from './StoreProjectActions';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
-import { type ChatSessionMode, type CreateProjectExampleReference, type RunContextSelection } from '@openpixo/contracts';
+import { type ChatSessionMode, type CreateProjectExampleReference, type RunContextSelection, type StoreCatalogItem } from '@openpixo/contracts';
 import type { OpenPixoHostProjectImportSuccess } from '@openpixo/host';
 import { useAnalytics } from '../analytics/provider';
 import { trackHomeNavClick, trackPageView } from '../analytics/events';
@@ -292,6 +292,7 @@ export function EntryShell({
   }
 
   const [homeSetup, setHomeSetup] = useState<{ prompt: string; files: File[] } | null>(null);
+  const [packNewGame, setPackNewGame] = useState<StoreCatalogItem | null>(null);
   const onboardingSample = useQuickSample(onImportFolderResponse);
   const guide = useFirstRunGuide();
   const [signInOpen, setSignInOpen] = useState(false);
@@ -773,7 +774,16 @@ export function EntryShell({
             {view === 'motion' ? <MotionPage characterId={route.kind === 'home' ? route.motionId : undefined} games={projects}
               onOpenAccount={() => onOpenSettings('account')} onOpenProject={onOpenProject} /> : null}
             {view === 'game-hub' ? <GameHubView onOpenProject={onOpenProject} onOpenAccount={() => onOpenSettings('account')} /> : null}
-            {view === 'store' ? <StoreProjectActions itemName={route.kind === 'home' ? route.storeItemName : undefined} initialTab={route.kind === 'home' ? route.storeTab : undefined} projects={projects} onOpenProject={onOpenProject} onOpenAccount={() => onOpenSettings('account')} /> : null}
+            {view === 'store' ? (
+              <StoreProjectActions
+                itemName={route.kind === 'home' ? route.storeItemName : undefined}
+                initialTab={route.kind === 'home' ? route.storeTab : undefined}
+                projects={projects}
+                onOpenProject={onOpenProject}
+                onOpenAccount={() => onOpenSettings('account')}
+                {...(onImportFolderResponse ? { onStartGameWithPack: (item: StoreCatalogItem) => setPackNewGame(item) } : {})}
+              />
+            ) : null}
             {null}
             {null}
             {view === 'integrations' ? (
@@ -874,6 +884,17 @@ export function EntryShell({
           onOpenEngineSettings={() => onOpenSettings('gameEngines')}
           onCreated={async response => {
             clearHomeComposerDraft();
+            await onImportFolderResponse(response);
+          }}
+        />
+      )}
+      {packNewGame && onImportFolderResponse && (
+        <NewGameDialog
+          initialPack={packNewGame}
+          onClose={() => setPackNewGame(null)}
+          onOpenEngineSettings={() => onOpenSettings('gameEngines')}
+          onCreated={async response => {
+            setPackNewGame(null);
             await onImportFolderResponse(response);
           }}
         />

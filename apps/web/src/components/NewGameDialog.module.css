@@ -509,3 +509,425 @@
   font-size: var(--font-size-13, 13px);
   color: var(--text-muted);
 }
+
+/* ---------- 1-screen studio launcher ---------- */
+
+.launcherDialog {
+  --ng-ease: cubic-bezier(0.23, 1, 0.32, 1);
+  --ng-enter: 200ms;
+  --ng-exit: 140ms;
+  width: min(820px, calc(100vw - var(--spacing-32, 32px)));
+  max-width: none;
+  max-height: calc(100vh - var(--spacing-48, 48px));
+  overflow: hidden;
+}
+
+.launcherForm {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: calc(100vh - var(--spacing-48, 48px));
+}
+
+.launcherHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--spacing-12, 12px);
+  padding: var(--spacing-20, 20px) var(--spacing-24, 24px) var(--spacing-14, 14px);
+  border-bottom: var(--stroke-thin, 1px) solid var(--border-soft);
+}
+
+.launcherTitleGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.launcherTitle {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--text-strong);
+}
+
+.launcherSubtitle {
+  margin: 0;
+  font-size: var(--font-size-13, 13px);
+  color: var(--text-muted);
+}
+
+.closeBtn {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+}
+
+.launcherBody {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--spacing-20, 20px) var(--spacing-24, 24px);
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-20, 20px);
+}
+
+.fieldRowHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-8, 8px);
+}
+
+.ideaTextarea {
+  width: 100%;
+  min-height: 82px;
+  font-size: var(--font-size-14, 14px);
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.refTrigger {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: var(--stroke-thin, 1px) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-app);
+  color: var(--text-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 140ms var(--ng-ease), color 140ms var(--ng-ease), background-color 140ms var(--ng-ease);
+}
+
+.refTrigger:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  color: var(--text-strong);
+  background: var(--bg-fill-tertiary);
+}
+
+.refThumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.refThumb {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  border: var(--stroke-thin, 1px) solid var(--border);
+  background: var(--bg-fill-tertiary);
+}
+
+.refThumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.refRemove {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+/* ---------- scope segmented pills ---------- */
+
+.scopeGroup {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--spacing-8, 8px);
+}
+
+.scopePill {
+  height: auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 10px 12px;
+  border: var(--stroke-thin, 1px) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-app);
+  color: var(--text);
+  text-align: left;
+  white-space: normal;
+  cursor: pointer;
+  transition: border-color 140ms var(--ng-ease), background-color 140ms var(--ng-ease), box-shadow 140ms var(--ng-ease);
+}
+
+.scopePill:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--bg-fill-tertiary);
+}
+
+.scopePill[aria-checked='true'] {
+  border-color: var(--selected);
+  background: var(--selected-soft);
+  box-shadow: inset 0 0 0 1px var(--selected);
+}
+
+.scopePillTitle {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.scopePillMeta {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+
+/* ---------- starter assets (Workshop pack + Pixo Motion) ---------- */
+
+.assetsBox {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-12, 12px);
+  padding: var(--spacing-14, 14px) var(--spacing-16, 16px);
+  border: var(--stroke-thin, 1px) solid var(--border-soft);
+  border-radius: var(--radius-md);
+  background: var(--bg-fill-tertiary);
+}
+
+.assetsHead {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.assetsHint {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.assetSubgroup {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.assetSubLabel {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-soft);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.packBanner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: var(--stroke-thin, 1px) solid var(--selected);
+  border-radius: var(--radius-sm);
+  background: var(--selected-soft);
+}
+
+.packBannerThumb {
+  width: 64px;
+  height: 44px;
+  flex: none;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--bg-app);
+}
+
+.packBannerInfo {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.packBannerTitle {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.packBannerMeta {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.assetStrip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.assetChip {
+  height: auto;
+  min-height: 40px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px 5px 6px;
+  border: var(--stroke-thin, 1px) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-app);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  white-space: normal;
+  cursor: pointer;
+  transition: border-color 140ms var(--ng-ease), background-color 140ms var(--ng-ease), box-shadow 140ms var(--ng-ease);
+}
+
+.assetChip:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--bg-panel);
+}
+
+.assetChip[aria-pressed='true'] {
+  border-color: var(--selected);
+  background: var(--selected-soft);
+  box-shadow: inset 0 0 0 1px var(--selected);
+}
+
+.assetChipThumb {
+  width: 34px;
+  height: 28px;
+  flex: none;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--bg-fill-secondary);
+}
+
+.assetChipThumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.assetChipMeta {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--bg-fill-secondary);
+  color: var(--text-muted);
+}
+
+/* ---------- more settings grid ---------- */
+
+.optionalGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--spacing-12, 12px);
+}
+
+@media (max-width: 600px) {
+  .optionalGrid,
+  .scopeGroup { grid-template-columns: 1fr; }
+}
+
+.optionalField {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.optionalField label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+/* ---------- sticky footer ---------- */
+
+.launcherFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-12, 12px);
+  padding: var(--spacing-14, 14px) var(--spacing-24, 24px);
+  border-top: var(--stroke-thin, 1px) solid var(--border-soft);
+  background: var(--bg-app);
+}
+
+.footerLeft {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.footerTargetBtn {
+  height: auto;
+  min-height: 0;
+  max-width: 100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.footerTargetBtn:hover {
+  background: var(--bg-fill-tertiary);
+  color: var(--text-strong);
+}
+
+.footerTargetBtn[data-invalid='true'] {
+  color: var(--red);
+}
+
+.footerTargetMono {
+  font-family: var(--mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.footerActions {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-8, 8px);
+  flex: none;
+}

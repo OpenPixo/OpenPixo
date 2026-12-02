@@ -6,17 +6,16 @@ covered by [prompt-composition.md](prompt-composition.md#new-game-plan).
 
 ## Setup dialog
 
-- Every new game starts in the setup dialog, one question per screen.
-- The first time only, it asks the user's experience unless first run already did (app config `gameExperience`, also in Settings and `pixo config`). Every game, it asks the size (`gameSetup.scope`: quick 2–4 hours / crafted 3–15 days / long 1 month+, last answer preselected).
-- A first-timer sees only 2D views and only the Phaser and Godot starters.
-- There is no release screen: no stores, systems, Steam features, price or milestone. Languages sit under 更多设置, and only a long project offers one "以后想上 Steam" checkbox (`release.steamLater`).
+- Every new game starts in `NewGameDialog`, a single-screen launcher: idea/pitch, project scope (`gameSetup.scope`: quick / crafted [default] / long), engine/starter, optional starter assets (owned/free Workshop asset packs, ready Pixo Motion characters/Living CGs, and reference images), plus a collapsible "More settings" fold for optional title, genre, perspective, art direction, folder location, and auto-kickoff.
+- Every perspective (2D, HD-2D, 3D) and every starter engine (Phaser 2D, Godot 2D, Three.js 3D, Godot 3D) stays available to all users regardless of experience level; beginners are never hidden from 3D or Three.js, and receive a soft 2D recommendation badge instead.
+- Launching a new game from the Workshop ("Start a new game with this pack") opens `NewGameDialog` pre-bound to that asset pack, auto-installs the pack (and any selected Pixo Motion assets) immediately after project creation, and includes their installed location in the kickoff message so the agent builds with real art from turn 1.
+- There is no release screen: no stores, systems, Steam features, price or milestone.
 - New questions must change what gets built and stay few. `apps/web/src/components/new-game/setup-routing.ts` holds the routing rules.
 - A plain idea typed on Home opens `NewGameDialog` before a project exists, and the text becomes its first message word for word.
 - A start that binds to a project the dialog cannot make (a plugin, a skill, a folder, other attached context) is created as before, and `ProjectView` opens `GameSetupDialog` and holds the first message when `newGameNeedsSetup` says so. Closing it continues in chat.
 - The finished sample stays one click, and an imported game with work in it is never interrupted.
 - An engine counts as installed when Settings names it, it is on PATH, or, for Godot on Windows, it sits where the zip, Steam, Scoop or winget put it (`apps/daemon/src/game/godot-locate.ts`). A Godot path in Settings may be the folder Godot was unpacked into. The "open the project folder" link is hidden beside the missing-engine panel, and importing Godot's own program folder is refused with `ENGINE_INSTALL_FOLDER`, because it would skip setup and make the engine's folder the game.
-- The required answers in `wizard-state.ts` ask more of a new game than `gameSetupStepComplete` asks of a stored setup, so older projects and scripted setups are not called unfinished. A stored setup counts as started with a genre plus a size or (older setups) platforms.
-- Older setups' release answers are kept and still become build requirements in `renderReleaseRequirements`; Steam is otherwise mentioned only when `steamLater` is set.
+- The required answers in `wizard-state.ts` still power in-project `GameSetupDialog` editing; older setups' release answers are kept and still become build requirements in `renderReleaseRequirements`; Steam is otherwise mentioned only when `steamLater` is set.
 
 ## The five steps in chat
 

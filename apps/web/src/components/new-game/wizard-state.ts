@@ -248,16 +248,16 @@ export function perspectiveDimension(perspective: WizardDraft['perspective']): '
   return perspective.endsWith('-3d') ? '3d' : '2d';
 }
 
-/** The views on offer: a first-timer sees only plain 2D ones (2.5D puts sprites in a 3D scene). */
-export function perspectivesFor(beginner: boolean): readonly GamePerspective[] {
-  return beginner ? GAME_PERSPECTIVES.filter(id => perspectiveDimension(id) === '2d') : GAME_PERSPECTIVES;
+/** The views on offer: every perspective stays available (beginners get a 2D recommendation badge, not a lock). */
+export function perspectivesFor(_beginner: boolean): readonly GamePerspective[] {
+  return GAME_PERSPECTIVES;
 }
 
 export function templateDimension(template: GameTemplateSummary): '2d' | '3d' {
   return splitTemplateName(template.name).dimension === '3D' || template.engine === 'threejs' ? '3d' : '2d';
 }
 
-/** Engines a first-timer is offered, each with a one-line plain explanation. */
+/** Engines recommended first for beginners (still never hiding 3D or other engines). */
 export const BEGINNER_ENGINES = ['phaser', 'godot'] as const;
 
 /** Whether a starter is a kit for the chosen genre: one that already has that genre's systems built. */
@@ -268,19 +268,18 @@ export function isKitFor(template: GameTemplateSummary, genre: WizardDraft['genr
 /**
  * The starters that fit the chosen perspective. The sample is a finished game,
  * not a place to start, so it only appears when it is the current choice. A
- * kit (a starter with `genres`) appears only for its genres. A first-timer sees
- * only the 2D Phaser and Godot starters.
+ * kit (a starter with `genres`) appears only for its genres. Beginners are no
+ * longer hidden from 3D or Three.js starters.
  */
 export function startersFor(
   draft: Pick<WizardDraft, 'perspective' | 'templateId'> & { genre?: WizardDraft['genre'] },
   templates: readonly GameTemplateSummary[],
-  beginner = false,
+  _beginner = false,
 ): GameTemplateSummary[] {
   const dimension = perspectiveDimension(draft.perspective);
   return templates.filter(template => {
     if (template.id === SAMPLE_TEMPLATE_ID) return template.id === draft.templateId;
     if (template.genres?.length && !isKitFor(template, draft.genre)) return false;
-    if (beginner) return (BEGINNER_ENGINES as readonly string[]).includes(template.engine) && templateDimension(template) === '2d';
     return !dimension || dimension === 'both' || templateDimension(template) === dimension;
   });
 }
@@ -307,8 +306,12 @@ export function recommendedStarter(
   const starters = startersFor(draft, templates, beginner).filter(template => template.id !== SAMPLE_TEMPLATE_ID);
   const runnable = (template: GameTemplateSummary) => engines?.find(engine => engine.engine === template.engine)?.available !== false;
   const pick = (pool: readonly GameTemplateSummary[]) => {
-    const native = pool.find(template => template.engine === 'godot' && runnable(template));
-    const web = pool.find(template => template.engine !== 'godot' && runnable(template));
+    const prefer2d = !perspectiveDimension(draft.perspective);
+    const ordered = prefer2d
+      ? [...pool.filter(t => templateDimension(t) === '2d'), ...pool.filter(t => templateDimension(t) === '3d')]
+      : pool;
+    const native = ordered.find(template => template.engine === 'godot' && runnable(template));
+    const web = ordered.find(template => template.engine !== 'godot' && runnable(template));
     return wantsNativeBuild(draft) ? native ?? web : web ?? native;
   };
   return (pick(starters.filter(template => isKitFor(template, draft.genre))) ?? pick(starters))?.id ?? starters[0]?.id ?? '';
@@ -726,8 +729,39 @@ type Translate = (key: keyof Dict, vars?: Record<string, string>) => string;
  */
 export function kickoffPrompt(t: Translate, draft: WizardDraft): string {
   const genre = draft.genre === 'custom' ? draft.genreCustom.trim() : draft.genre ? t(`game.wizard.genre.${draft.genre}` as keyof Dict) : '';
+  const title = draft.title.trim();
+  if (!title && !genre) {
+    const pitch = draft.pitch.trim();
+    return pitch || t(draft.scope === 'quick' ? 'game.launcher.kickoffOpenQuick' : 'game.launcher.kickoffOpen');
+  }
   return t(draft.scope === 'quick' ? 'game.wizard.kickoffPromptQuick' : 'game.wizard.kickoffPrompt', {
-    title: draft.title.trim(),
+    title: title || t('game.launcher.untitled'),
     genre,
   }).replace(/\s{2,}/g, ' ').trim();
+}
+
+export interface KickoffExtras {
+  firstMessage?: string;
+  pack?: { title: string; folder?: string };
+  motionNames?: readonly string[];
+}
+
+/**
+ * Builds the project's first chat message, keeping the user's own idea up front
+ * and noting any Workshop asset pack or Pixo Motion characters installed at creation.
+ */
+export function buildKickoffMessage(t: Translate, draft: WizardDraft, extras: KickoffExtras = {}): string {
+  const parts: string[] = [];
+  const lead = extras.firstMessage?.trim() || draft.pitch.trim();
+  if (lead) parts.push(lead);
+  else parts.push(kickoffPrompt(t, draft));
+  if (extras.pack) {
+    parts.push(extras.pack.folder
+      ? t('game.launcher.kickoffPackWithFolder', { title: extras.pack.title, folder: extras.pack.folder })
+      : t('game.launcher.kickoffPack', { title: extras.pack.title }));
+  }
+  if (extras.motionNames?.length) {
+    parts.push(t('game.launcher.kickoffMotion', { names: extras.motionNames.join(', ') }));
+  }
+  return parts.join('\n\n').trim();
 }

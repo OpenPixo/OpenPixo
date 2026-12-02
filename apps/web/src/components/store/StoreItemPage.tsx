@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button, Card, Eyebrow, Select, Tag } from '@openpixo/components';
-import type { StoreItemDetail, StorePurchaseResponse } from '@openpixo/contracts';
-import { ArrowLeft, BadgeCheck, CircleSlash, FileText, Quote } from 'lucide-react';
+import type { StoreCatalogItem, StoreItemDetail, StorePurchaseResponse } from '@openpixo/contracts';
+import { ArrowLeft, ArrowRight, BadgeCheck, CircleSlash, FileText, Quote, Sparkles } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import { navigate } from '../../router';
 import { usePageNavigationReady } from '../../observability/navigation-timing';
@@ -22,12 +22,14 @@ import styles from './StoreItemPage.module.css';
 
 const OPEN_LICENSES = ['MIT', 'Apache-2.0', 'BSD-2-Clause', 'BSD-3-Clause', 'CC0-1.0', 'CC-BY-4.0'];
 const HIDDEN_TAGS = new Set(['first-party', 'openpixo']);
+const MOTION_PAIR_TAGS = new Set(['otome', 'visual-novel', 'vn', 'story', 'dialogue', 'character', 'anime']);
 
-export function StoreItemPage({ name, projects, onTryExample, onOpenAccount }: {
+export function StoreItemPage({ name, projects, onTryExample, onStartGameWithPack, onOpenAccount }: {
   name: string;
   projects: StoreProject[];
   onTryExample?: (prompt: string, styleId?: string) => void;
   onUseStyle?: (id: string) => void;
+  onStartGameWithPack?: (item: StoreCatalogItem) => void;
   onOpenAccount: () => void;
 }) {
   const { t, locale } = useI18n();
@@ -96,6 +98,7 @@ export function StoreItemPage({ name, projects, onTryExample, onOpenAccount }: {
   const tags = (item?.tags ?? []).filter(tag => !HIDDEN_TAGS.has(tag));
   const engines = (item?.engines ?? []).filter(engine => engine !== 'any');
   const paid = item ? needsPurchase(item) : false;
+  const pairsWithMotion = Boolean(isPack && (item?.tags ?? []).some(tag => MOTION_PAIR_TAGS.has(tag.toLowerCase())));
   const back = <Button variant="ghost" className={styles.back} onClick={() => navigate({ kind: 'home', view: 'store' })}>
     <ArrowLeft size={16} aria-hidden="true" />{t('store.title')}
   </Button>;
@@ -121,6 +124,17 @@ export function StoreItemPage({ name, projects, onTryExample, onOpenAccount }: {
           <div className={styles.layout}>
             <div className={styles.main}>
               {item.previews.length ? <PreviewGallery previews={item.previews} title={title} /> : null}
+              {pairsWithMotion ? (
+                <aside className={styles.motionPair} data-testid="store-motion-pair">
+                  <div className={styles.motionPairCopy}>
+                    <strong><Sparkles size={15} aria-hidden="true" />{t('workshop.pack.motionPairTitle')}</strong>
+                    <span>{t('workshop.pack.motionPairBody')}</span>
+                  </div>
+                  <Button variant="secondary" size="sm" onClick={() => navigate({ kind: 'home', view: 'motion' })}>
+                    {t('workshop.pack.motionPairAction')}<ArrowRight size={14} aria-hidden="true" />
+                  </Button>
+                </aside>
+              ) : null}
               {tags.length || item.requires.capabilities?.length ? <section className={styles.section} aria-labelledby="store-inside-title">
                 <h2 id="store-inside-title">{t('workshop.detail.inside')}</h2>
                 {tags.length ? <ul className={styles.chips}>{tags.map(tag => <li key={tag}>#{humanizeTag(tag)}</li>)}</ul> : null}
@@ -158,12 +172,27 @@ export function StoreItemPage({ name, projects, onTryExample, onOpenAccount }: {
               </section>
             </div>
             <Card className={styles.actions}>
-              {item.builtIn ? null : <Eyebrow>{t(paid ? 'workshop.detail.buyEyebrow' : 'store.readyForAgent')}</Eyebrow>}
+              {item.builtIn ? null : <Eyebrow>{t(paid ? 'workshop.detail.buyEyebrow' : isPack ? 'workshop.pack.readyEyebrow' : 'store.readyForAgent')}</Eyebrow>}
               <StorePrice item={item} size="lg" />
               {item.builtIn ? <>
                 <p className={styles.balance}>{t(item.builtIn.enabled ? 'store.builtInHint' : 'store.builtInOffHint')}</p>
                 <Button variant="secondary" onClick={openSkillsSettings} data-testid="store-manage-skills">{t('store.manageSkills')}</Button>
               </> : null}
+              {isPack && !paid && onStartGameWithPack ? (
+                <Button
+                  variant="primary"
+                  size="lg"
+                  className={styles.startGameBtn}
+                  data-testid="store-pack-start-new-game"
+                  onClick={() => onStartGameWithPack(item)}
+                >
+                  <Sparkles size={15} aria-hidden="true" />
+                  {t('workshop.pack.startNewGame')}
+                </Button>
+              ) : null}
+              {isPack && !paid && onStartGameWithPack && projects.length ? (
+                <div className={styles.packDivider}><span>{t('workshop.pack.orAddExisting')}</span></div>
+              ) : null}
               {(isPack ? !paid : !paid && !item.installedVersion && !item.builtIn) && projects.length ? <label className={styles.project}>{t(isPack ? 'workshop.pack.game' : 'store.project')}
                 <Select value={projectId} disabled={installing} data-testid="store-pack-game" onChange={event => { setProjectId(event.target.value); setMessage(''); }}>
                   {isPack ? null : <option value="">{t('store.thisDevice')}</option>}
@@ -171,9 +200,9 @@ export function StoreItemPage({ name, projects, onTryExample, onOpenAccount }: {
                 </Select>
               </label> : null}
               {paid ? <Button variant="primary" size="lg" onClick={() => setBuyOpen(true)}>{t('workshop.buy')}</Button>
-                : isPack ? projects.length ? <Button variant="primary" size="lg" disabled={installing || !projectId} onClick={() => { void install(); }}>
+                : isPack ? projects.length ? <Button variant={onStartGameWithPack ? 'secondary' : 'primary'} size="lg" disabled={installing || !projectId} onClick={() => { void install(); }}>
                   {installing ? t('workshop.pack.adding') : t('workshop.pack.addToGame')}</Button>
-                  : <p className={styles.balance}>{t('workshop.pack.needGame')}</p>
+                  : onStartGameWithPack ? null : <p className={styles.balance}>{t('workshop.pack.needGame')}</p>
                 : item.installedVersion || item.builtIn ? null
                   : <Button variant="primary" size="lg" disabled={installing} onClick={() => { void install(); }}>{installing ? t('store.installing') : t('store.install')}</Button>}
               {paid && signedIn && credits ? <p className={styles.balance}>{t('workshop.credits.aria', { n: formatCredits(credits.available, locale) })}</p> : null}

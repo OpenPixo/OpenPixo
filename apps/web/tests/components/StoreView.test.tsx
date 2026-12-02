@@ -211,3 +211,19 @@ it('links the Generate note to the 生成 page, game or not', async () => {
   const link = await screen.findByRole('link', { name: 'Open Generate →' });
   expect(link.getAttribute('href')).toBe('/generate');
 });
+
+it('launches a new game directly from a free or owned asset pack card and spotlight', async () => {
+  const onStartGameWithPack = vi.fn();
+  const freePack = item('City Night UI', 'asset-pack', {
+    name: 'openpixo/otome-city-night-ui',
+    pricing: { type: 'free', listCredits: 200 },
+  });
+  mockCatalog([freePack, item('Game feel', 'skill')]);
+  render(<StoreView onStartGameWithPack={onStartGameWithPack} />);
+  const heroBtn = await screen.findByRole('button', { name: 'Start a new game with this pack' });
+  fireEvent.click(heroBtn);
+  expect(onStartGameWithPack).toHaveBeenCalledWith(expect.objectContaining({ name: 'openpixo/otome-city-night-ui' }));
+  fireEvent.click(screen.getByRole('button', { name: 'New game' }));
+  expect(onStartGameWithPack).toHaveBeenCalledTimes(2);
+  expect(screen.getByText('Agent extensions')).toBeTruthy();
+});

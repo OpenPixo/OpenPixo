@@ -21,11 +21,12 @@ function prefersReducedMotion() {
  * touches the carousel in any way (or never, with reduced motion); arrows,
  * dots, Left/Right keys and a pause button stay available throughout.
  */
-export function WorkshopHero({ slides, installingName, onInstall, onBuy, examplesOpen, onToggleExamples }: {
+export function WorkshopHero({ slides, installingName, onInstall, onBuy, onStartGameWithPack, examplesOpen, onToggleExamples }: {
   slides: HeroSlide[];
   installingName?: string;
   onInstall: (item: StoreCatalogItem) => Promise<void>;
   onBuy: (item: StoreCatalogItem) => void;
+  onStartGameWithPack?: (item: StoreCatalogItem) => void;
   examplesOpen: boolean;
   onToggleExamples: () => void;
 }) {
@@ -81,7 +82,8 @@ export function WorkshopHero({ slides, installingName, onInstall, onBuy, example
               <FeaturedSkillsPack skills={slide.skills} onInstall={onInstall} installing={Boolean(installingName)}
                 examplesOpen={examplesOpen} onToggleExamples={onToggleExamples} />
             </> : <ItemSlideCopy item={slide.item} eyebrow={t(slide.kind === 'pack' ? 'workshop.hero.flagship' : 'workshop.hero.template')}
-              installing={installingName === slide.item.name} disabled={Boolean(installingName)} onInstall={onInstall} onBuy={onBuy} locale={locale} />}
+              installing={installingName === slide.item.name} disabled={Boolean(installingName)} onInstall={onInstall} onBuy={onBuy}
+              onStartGameWithPack={onStartGameWithPack} locale={locale} />}
           </div>
           <SlideVisual slide={slide} eager={slideIndex === 0} />
         </div>;
@@ -109,9 +111,10 @@ function slideName(slide: HeroSlide, locale: string, toolkit: string) {
   return slide.kind === 'toolkit' ? toolkit : itemTitle(slide.item, locale);
 }
 
-function ItemSlideCopy({ item, eyebrow, installing, disabled, onInstall, onBuy, locale }: {
+function ItemSlideCopy({ item, eyebrow, installing, disabled, onInstall, onBuy, onStartGameWithPack, locale }: {
   item: StoreCatalogItem; eyebrow: string; installing: boolean; disabled: boolean; locale: string;
   onInstall: (item: StoreCatalogItem) => Promise<void>; onBuy: (item: StoreCatalogItem) => void;
+  onStartGameWithPack?: (item: StoreCatalogItem) => void;
 }) {
   const { t } = useI18n();
   const [error, setError] = useState('');
@@ -133,10 +136,12 @@ function ItemSlideCopy({ item, eyebrow, installing, disabled, onInstall, onBuy, 
             </span>}
       {item.installedVersion ? null : paid
         ? <Button variant="primary" size="lg" aria-label={t('workshop.buyItem', { name: title })} onClick={() => onBuy(item)}>{t('workshop.buy')}</Button>
-        : <Button variant="primary" size="lg" disabled={disabled} aria-label={t('workshop.installItem', { name: title })} onClick={() => {
-          setError('');
-          void onInstall(item).catch(cause => setError(cause instanceof Error ? cause.message : String(cause)));
-        }}>{item.kind === 'asset-pack' ? t('workshop.pack.addToGame') : t(installing ? 'store.installing' : 'store.install')}</Button>}
+        : item.kind === 'asset-pack' && onStartGameWithPack
+          ? <Button variant="primary" size="lg" onClick={() => onStartGameWithPack(item)}>{t('workshop.pack.startNewGame')}</Button>
+          : <Button variant="primary" size="lg" disabled={disabled} aria-label={t('workshop.installItem', { name: title })} onClick={() => {
+            setError('');
+            void onInstall(item).catch(cause => setError(cause instanceof Error ? cause.message : String(cause)));
+          }}>{item.kind === 'asset-pack' ? t('workshop.pack.addToGame') : t(installing ? 'store.installing' : 'store.install')}</Button>}
       <Button variant="secondary" size="lg" className={styles.secondary} onClick={open}>{t('workshop.hero.view')}</Button>
     </div>
     {error ? <p className={styles.error} role="alert">{error}</p> : null}
