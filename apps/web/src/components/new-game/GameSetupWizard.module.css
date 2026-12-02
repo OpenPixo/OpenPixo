@@ -915,6 +915,7 @@
 
 .toggleRow {
   display: flex;
+  flex-direction: row;
   align-items: flex-start;
   gap: var(--spacing-10, 10px);
   padding: var(--spacing-12, 12px) var(--spacing-14, 14px);
@@ -929,7 +930,8 @@
   background: var(--brand-surface);
 }
 
-.dialog .toggleRow input { flex: none; width: auto; height: auto; margin: 2px 0 0; accent-color: var(--selected); }
+.dialog .toggleRow input,
+.toggleRow input[type='checkbox'] { flex: none; width: auto; height: auto; margin: 3px 0 0; accent-color: var(--selected); }
 
 .toggleRow > span {
   flex: 1 1 auto;

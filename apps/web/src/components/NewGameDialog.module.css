@@ -522,6 +522,19 @@
   overflow: hidden;
 }
 
+.launcherDialog label:has(> input[type='checkbox']) {
+  flex-direction: row;
+  align-items: flex-start;
+}
+
+.launcherDialog input[type='checkbox'] {
+  flex: none;
+  width: auto;
+  height: auto;
+  margin: 3px 0 0;
+  accent-color: var(--selected);
+}
+
 .launcherForm {
   display: flex;
   flex-direction: column;
