@@ -179,7 +179,8 @@ export function ExecutionShell({
   const [userToggled, setUserToggled] = useState(false);
   // The fold at done waits for the reader to be back at the bottom
   // (`auto-collapse-gate.ts`).
-  useLifecycleOpen(lifecycleOpen, userToggled, setOpen);
+  const shellRef = useRef<HTMLDetailsElement | null>(null);
+  useLifecycleOpen(lifecycleOpen, userToggled, setOpen, shellRef);
   /*
    * ⚠️ **`<details>` 的 `toggle` 事件不区分是谁掀开的**(OPEND-2557 的真因)。
    *
@@ -328,6 +329,7 @@ export function ExecutionShell({
       elapsed={elapsed ?? undefined}
       open={open}
       onToggle={onToggle}
+      rootRef={shellRef}
       expandable={items.length > 0}
       deferBody={deferCollapsedBodies}
       className={hasTodo ? styles.hasTodo : undefined}

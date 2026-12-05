@@ -32,6 +32,7 @@ import { useMemo, useRef, type ReactElement } from 'react';
 import { Tokens } from './CodeView';
 import { useCodeTokens } from './useCodeTokens';
 import { useThinkingFollow } from './useThinkingFollow';
+import { innerScrollProps } from './inner-scroll-wheel-gate';
 import styles from './record.module.css';
 
 export interface TerminalOutputProps {
@@ -62,7 +63,7 @@ export function TerminalOutput({ text, language }: TerminalOutputProps): ReactEl
   const code = useMemo(() => (language ? lines.map((line) => line.text).join('\n') : ''), [language, lines]);
   const tokens = useCodeTokens(code, language);
   return (
-    <div className={styles.term} ref={ref}>
+    <div className={styles.term} ref={ref} {...innerScrollProps}>
       {lines.map((line, i) => (
         <div key={i} className={line.tone}>{tokens?.[i] ? <Tokens tokens={tokens[i]!} /> : line.text}</div>
       ))}

@@ -13,6 +13,7 @@ import { CopyButton } from './CopyButton';
 import { Tokens } from './CodeView';
 import { TerminalOutput } from './TerminalOutput';
 import { useCodeTokens } from './useCodeTokens';
+import { innerScrollProps } from './inner-scroll-wheel-gate';
 import styles from './record.module.css';
 
 /** 记忆化边界见 `ToolRow` 原来的说明:秒表每秒重渲,不该把几百行输出重算一遍 */
@@ -42,7 +43,7 @@ export function CommandBody({ command, terminal, toolName }: {
         {terminal ? <CopyButton text={terminal} label={t('chat.code.copyOutput')} className={styles.codeTool} /> : null}
       </div>
       {command ? (
-        <div className={`${styles.term} ${styles.cmd}`}>
+        <div className={`${styles.term} ${styles.cmd}`} {...innerScrollProps}>
           <div>{tokens ? tokens.map((line, index) => (
             <span key={index}>{index > 0 ? '\n' : null}<Tokens tokens={line} /></span>
           )) : command}</div>

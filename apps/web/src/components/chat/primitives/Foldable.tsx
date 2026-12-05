@@ -18,6 +18,7 @@
  *     —— 详见 `handleToggle` 上方那段(OPEND-2557)。
  */
 import {
+  type MutableRefObject,
   type ReactElement,
   type Ref,
   type SyntheticEvent,
@@ -29,6 +30,7 @@ import {
 import { useLifecycleOpen } from './auto-collapse-gate';
 import type { FoldableProps } from './contract';
 import { ChevronIcon } from './icons';
+import { INNER_SCROLL_ATTR } from './inner-scroll-wheel-gate';
 import styles from './record.module.css';
 
 export function Foldable({
@@ -44,9 +46,16 @@ export function Foldable({
   stream,
   deferBody = false,
   bodyRef,
+  rootRef,
   className,
   children,
-}: FoldableProps & { stream?: boolean; bodyRef?: Ref<HTMLDivElement>; className?: string }): ReactElement {
+}: FoldableProps & {
+  stream?: boolean;
+  bodyRef?: Ref<HTMLDivElement>;
+  /** The `<details>` itself, for a controlled owner whose own fold waits on the gate (`ExecutionShell`). */
+  rootRef?: MutableRefObject<HTMLDetailsElement | null>;
+  className?: string;
+}): ReactElement {
   const seedOpen = lifecycleOpen ?? Boolean(defaultOpen);
   const [selfOpen, setSelfOpen] = useState(seedOpen);
   const [bodyActivated, setBodyActivated] = useState(Boolean(seedOpen || open));
@@ -77,7 +86,9 @@ export function Foldable({
    * 自动收起要等读者回到底部才执行,免得对话变短把正在往下滚的读者甩上去
    * (`auto-collapse-gate.ts`)。
    */
-  useLifecycleOpen(lifecycleOpen, userToggled, setSelfOpen);
+  const ownRootRef = useRef<HTMLDetailsElement | null>(null);
+  const detailsRef = rootRef ?? ownRootRef;
+  useLifecycleOpen(lifecycleOpen, userToggled, setSelfOpen, detailsRef);
 
   /*
    * ⚠️ **`<details>` 的 `toggle` 事件不区分是谁掀开的**(OPEND-2557 的真因,在壳那一层
@@ -120,7 +131,7 @@ export function Foldable({
   ].filter(Boolean).join(' ');
 
   return (
-    <details className={classes} open={isOpen} onToggle={handleToggle}>
+    <details ref={detailsRef} className={classes} open={isOpen} onToggle={handleToggle}>
       <summary onClick={() => {
         if (deferBody && expandable && hasBody) setBodyActivated(true);
       }}>
@@ -146,6 +157,7 @@ export function Foldable({
           ref={bodyRef}
           className={[styles.body, stream ? styles.stream : styles.stack, scroll ? styles.scroll : null]
             .filter(Boolean).join(' ')}
+          {...(scroll ? { [INNER_SCROLL_ATTR]: '' } : {})}
         >
           {children}
         </div>

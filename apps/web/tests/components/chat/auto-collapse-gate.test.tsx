@@ -136,6 +136,122 @@ describe('automatic folds wait for the reader', () => {
   });
 });
 
+describe('at the bottom a fold waits until its element is out of sight', () => {
+  /*
+   * Measured on a replayed Codex run with the reader following the bottom: a
+   * finished step drawer folded from 1,517px to 34px on screen, and since the
+   * bottom pin keeps the newest line, the middle of the view jumped to the top
+   * of the turn. Folds held while the reader was scrolled up did the same, all
+   * at once, the moment they came back — "when I scroll to the bottom the view
+   * jumps back up".
+   */
+  function makeSightGate() {
+    let open = false;
+    let outOfSight = false;
+    const seen: Element[] = [];
+    const gate = createAutoCollapseGate(
+      () => open,
+      (element) => {
+        seen.push(element);
+        return outOfSight;
+      },
+    );
+    return {
+      gate,
+      seen,
+      returnToBottom() {
+        open = true;
+        act(() => gate.notify());
+      },
+      scrollOutOfSight() {
+        outOfSight = true;
+        act(() => gate.notify());
+      },
+    };
+  }
+
+  it('a held step still on screen stays open when the reader reaches the bottom', () => {
+    const g = makeSightGate();
+    const { rerender } = render(step(g.gate, true));
+    echoToggle(fold());
+    rerender(step(g.gate, false));
+
+    g.returnToBottom();
+    expect(fold().open, 'folding it now would pull the view up').toBe(true);
+    expect(g.seen).toContain(fold());
+  });
+
+  it('it folds once new output has carried it out of sight', () => {
+    const g = makeSightGate();
+    const { rerender } = render(step(g.gate, true));
+    echoToggle(fold());
+    rerender(step(g.gate, false));
+    g.returnToBottom();
+
+    g.scrollOutOfSight();
+    expect(fold().open).toBe(false);
+  });
+
+  it('a step that finishes on screen while the reader follows waits too', () => {
+    const g = makeSightGate();
+    g.returnToBottom();
+    const { rerender } = render(step(g.gate, true));
+    echoToggle(fold());
+    rerender(step(g.gate, false));
+    expect(fold().open, 'the bottom pin would pull older content down into view').toBe(true);
+
+    g.scrollOutOfSight();
+    expect(fold().open).toBe(false);
+  });
+
+  it('a step that finishes out of sight while the reader follows folds at once', () => {
+    const g = makeSightGate();
+    g.returnToBottom();
+    g.scrollOutOfSight();
+    const { rerender } = render(step(g.gate, true));
+    echoToggle(fold());
+    rerender(step(g.gate, false));
+    expect(fold().open).toBe(false);
+  });
+
+  it('the whole record held at done waits for sight as well', () => {
+    const T0 = 1_800_000_000_000;
+    const KEY = 'b8e4d02fe3c51672';
+    const before: PersistedAgentEvent[] = [
+      { kind: 'done_key', key: KEY },
+      { kind: 'tool_use', id: 't1', name: 'Read', input: { file_path: 'a.ts' }, startedAt: T0 + 1_000 },
+      { kind: 'tool_result', toolUseId: 't1', content: 'ok', isError: false, completedAt: T0 + 2_000 },
+      { kind: 'text', text: 'Building the page.' },
+    ];
+    const after: PersistedAgentEvent[] = [...before, { kind: 'text', text: `<pixo-done key="${KEY}"/>Delivered page.html` }];
+    const live = (events: PersistedAgentEvent[]): ReactElement => (
+      <I18nProvider initial="en">
+        <AutoCollapseGateContext.Provider value={g.gate}>
+          <AssistantMessage
+            message={{ id: 'm1', role: 'assistant', content: '', createdAt: T0, runStatus: 'running', events }}
+            streaming
+          />
+        </AutoCollapseGateContext.Provider>
+      </I18nProvider>
+    );
+    const g = makeSightGate();
+    const { container, rerender } = render(live(before));
+    const card = (): HTMLDetailsElement => {
+      const el = container.querySelector<HTMLDetailsElement>('details[class*="flat"]');
+      if (!el) throw new Error('execution record did not render');
+      return el;
+    };
+    echoToggle(card());
+    rerender(live(after));
+    g.returnToBottom();
+    expect(card().open).toBe(true);
+    expect(g.seen).toContain(card());
+
+    g.scrollOutOfSight();
+    expect(card().open).toBe(false);
+  });
+});
+
 describe('the whole record waits too', () => {
   const T0 = 1_800_000_000_000;
   const KEY = 'a7f3c91ed2b40561';

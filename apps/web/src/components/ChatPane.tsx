@@ -8,9 +8,11 @@ import { QuoteBar } from './chat/QuoteBar';
 import { chatLogSelfResizeObserveDisabled } from '../runtime/chat-scroll-experiments';
 import { releaseChatScrollTakeover } from '../runtime/chat-scroll-takeover';
 import { shouldShowJumpToLatest } from '../runtime/chat/jump-to-latest';
-import { AutoCollapseGateContext, createAutoCollapseGate } from './chat/primitives/auto-collapse-gate';
+import { AutoCollapseGateContext, createAutoCollapseGate, isOutsideVisibleLog } from './chat/primitives/auto-collapse-gate';
+import { attachInnerScrollWheelGate } from './chat/primitives/inner-scroll-wheel-gate';
 import {
   distanceFromBottom,
+  downwardGestureResumesFollow,
   followIntentWhileDraggingScrollbar,
   isAtBottom as isSampleAtBottom,
   isScrollbarPress,
@@ -1016,12 +1018,24 @@ export function ChatPane({
    * When the execution record may fold finished work (`auto-collapse-gate.ts`):
    * only when the fold cannot move the reader — following the bottom, or the
    * new turn pinned to the top, and not holding the scrollbar or a selection.
+   * At the bottom the folding element must also be out of sight: the bottom
+   * pin keeps the newest line, so a fold on screen pulls older content down
+   * into view. While the turn is pinned on top that motion is the point (the
+   * newest work moves up under the pinned message), so it folds at once.
    */
-  const [autoCollapseGate] = useState(() => createAutoCollapseGate(() => (
-    !scrollbarDragRef.current
-    && !selectionFollowPausedRef.current
-    && (anchorActiveRef.current || followIntentRef.current.following)
-  )));
+  const [autoCollapseGate] = useState(() => createAutoCollapseGate(
+    () => (
+      !scrollbarDragRef.current
+      && !selectionFollowPausedRef.current
+      && (anchorActiveRef.current || followIntentRef.current.following)
+    ),
+    (element) => {
+      if (anchorActiveRef.current) return true;
+      const log = logRef.current;
+      if (!log || !log.contains(element)) return true;
+      return isOutsideVisibleLog(log.getBoundingClientRect(), element.getBoundingClientRect());
+    },
+  ));
   /*
    * 「几何变了,去重算一次」的入口。它归下面那个 Resize/Mutation observer 的
    * effect 所有(帧的取消也写在那条 effect 的清理里),而 scroll 监听在**另一条**
@@ -2312,7 +2326,27 @@ export function ChatPane({
        * 记漏了,随之而来的那次「位置变小」就还是会被读成用户上滑。
        */
       recordWheelWitness(target, event.deltaY);
-      if (event.deltaY >= 0) return;
+      if (event.deltaY > 0) {
+        /*
+         * Pushing down while the log already sits at its bottom asks for the
+         * newest output, so following resumes here. Without this a reader the
+         * bottom came to (a fold or finished command output shrank the chat
+         * under them and the browser clamped them) stayed parked: that move is
+         * not their own scroll down, nothing moves on the next notch, and new
+         * output piled up below them. Not while the new turn is pinned to the
+         * top; that model has its own release.
+         */
+        if (
+          !followIntentRef.current.following
+          && !anchorActiveRef.current
+          && downwardGestureResumesFollow(readViewportSample(target))
+        ) {
+          armFollow();
+          syncFollowState();
+        }
+        return;
+      }
+      if (event.deltaY === 0) return;
       /*
        * 判据是**这一格有没有可能真的离开底部**,不是「有没有发生一次滚轮手势」。
        * 一屏装得下的对话上,滚轮响了但屏幕纹丝不动 —— 那一刻用户在物理上就在
@@ -2403,7 +2437,10 @@ export function ChatPane({
     el.addEventListener('touchmove', onTouchMove, { passive: true });
     el.addEventListener('pointerdown', onPointerDown, { passive: true });
     el.addEventListener('keydown', onOtherInput, { passive: true });
+    // Command output, thinking and code boxes take the wheel only once pointed at.
+    const detachInnerScrollWheelGate = attachInnerScrollWheelGate(el);
     return () => {
+      detachInnerScrollWheelGate();
       endScrollbarDrag();
       // Capture final scroll state before unmount; the ref normally
       // tracks via onScroll, but programmatic scrolls or layout shifts

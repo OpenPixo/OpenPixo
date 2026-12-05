@@ -205,6 +205,22 @@ export function upwardGestureCanEscapeBottom(sample: ScrollSample): boolean {
 }
 
 /**
+ * A downward wheel or swipe made while the log already sits at its bottom
+ * resumes following: the reader is asking for what comes next.
+ *
+ * `nextFollowIntent` resumes only on the reader's own scroll down that lands
+ * at the bottom. During a run the bottom often comes to the reader instead:
+ * finished command output or a fold shrinks the chat and the browser clamps
+ * them onto the new bottom. That move is not theirs, and once they are there
+ * a further notch moves nothing and fires no scroll event, so without this
+ * rule they stayed parked while new output piled up below. Same 8px yardstick
+ * as the rest of this file.
+ */
+export function downwardGestureResumesFollow(sample: ScrollSample): boolean {
+  return isAtBottom(sample);
+}
+
+/**
  * 这一段位移发生时,**滚轮**在朝哪个方向要。
  *
  * 计数而不是存最后一格的方向:一次触控板轻扫在两个 scroll 事件之间能吐十几格,

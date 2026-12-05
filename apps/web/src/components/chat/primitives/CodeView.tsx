@@ -6,6 +6,7 @@
  * 字宽行高不变,所以展开时不会跳。
  */
 import { useMemo, type ReactElement, type ReactNode } from 'react';
+import { innerScrollProps } from './inner-scroll-wheel-gate';
 import { Button } from '@openpixo/components';
 import { useT } from '../../../i18n';
 import type { CodeLine } from '../../../runtime/chat/contract';
@@ -39,7 +40,7 @@ export function CodeView({ path, language, lines, copyText, onOpen, openLabel }:
         {onOpen ? <Button size="sm" variant="ghost" className={styles.action} onClick={onOpen}>{openLabel}</Button> : null}
         <CopyButton text={copyText} className={styles.action} />
       </div>
-      <div className={styles.body} tabIndex={0}>
+      <div className={styles.body} tabIndex={0} {...innerScrollProps}>
         {shown.map((line, index) => (
           <Line key={index} line={line} tokens={tokens?.[index]} />
         ))}

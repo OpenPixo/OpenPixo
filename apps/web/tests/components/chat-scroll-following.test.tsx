@@ -624,6 +624,70 @@ describe('流式输出时的滚动跟随(用户 2026-08-27)', () => {
     expect(geom.scrollTop).toBe(maxScrollTop() - 30);
   });
 
+  it('the chat shrinking under a reader on their way down, then a notch down at the bottom, resumes following', async () => {
+    /*
+     * Measured on a replayed Codex run: finished command output collapsed
+     * while the reader scrolled back down, the browser clamped them onto the
+     * new bottom, and they stayed parked there — the clamp is not their own
+     * scroll down, a further notch at the bottom moves nothing and fires no
+     * scroll event, and new output piled up below them.
+     */
+    geom = { contentHeight: 5000, clientHeight: 400, scrollTop: 0 };
+    let text = 'chunk';
+    const { rerender } = render(chatPaneEl(longConversation(text), { streaming: true }));
+    await flushFrames();
+    expect(geom.scrollTop).toBe(4600);
+
+    await userScrollTo(3000);
+    await userScrollTo(4300);
+    // A finished command's output collapses below them; the browser clamps.
+    geom.contentHeight = 4500;
+    await act(async () => {
+      settleScrollAfterLayout();
+      fireEvent.scroll(chatLog());
+      await Promise.resolve();
+    });
+    await triggerResize();
+    await flushFrames();
+    expect(geom.scrollTop).toBe(maxScrollTop());
+
+    // One more notch down: already at the bottom, so nothing moves.
+    await act(async () => {
+      fireEvent.wheel(chatLog(), { deltaY: 120 });
+      await Promise.resolve();
+    });
+
+    text += ' more';
+    geom.contentHeight += 120;
+    await act(async () => {
+      rerender(chatPaneEl(longConversation(text), { streaming: true }));
+    });
+    await triggerResize();
+    await flushFrames();
+    expect(geom.scrollTop, 'new output must stay in view').toBe(maxScrollTop());
+  });
+
+  it('a notch down above the bottom does not resume following', async () => {
+    geom = { contentHeight: 5000, clientHeight: 400, scrollTop: 0 };
+    let text = 'chunk';
+    const { rerender } = render(chatPaneEl(longConversation(text), { streaming: true }));
+    await flushFrames();
+
+    await userScrollTo(3000);
+    await act(async () => {
+      fireEvent.wheel(chatLog(), { deltaY: 120 });
+      await Promise.resolve();
+    });
+    text += ' more';
+    geom.contentHeight += 120;
+    await act(async () => {
+      rerender(chatPaneEl(longConversation(text), { streaming: true }));
+    });
+    await triggerResize();
+    await flushFrames();
+    expect(geom.scrollTop).toBe(3000);
+  });
+
   it('运行中刚加入发送队列时,第一次手动上滚必须立即挣脱,后续队列 / Plan resize 不得抢回', async () => {
     /*
      * OPEND-2532 的时序不是普通的「流式时上滚」:

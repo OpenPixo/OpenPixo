@@ -1897,6 +1897,16 @@
    */
   scrollbar-gutter: stable;
 }
+/*
+ * Inside the chat log these boxes take the wheel only once the reader points at
+ * them (`inner-scroll-wheel-gate.ts`): a box sliding under a still cursor kept
+ * swallowing the notches meant for the chat. `hidden` still lets the box follow
+ * its own tail from code.
+ */
+:global(.chat-log) .fold .body.scroll:not([data-wheel-engaged]),
+:global(.chat-log) .term:not([data-wheel-engaged]) {
+  overflow-y: hidden;
+}
 .fold .body.scroll::-webkit-scrollbar {
   width: 8px;
 }

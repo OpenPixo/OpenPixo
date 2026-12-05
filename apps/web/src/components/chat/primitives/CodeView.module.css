@@ -48,6 +48,11 @@
   line-height: 1.6;
   tab-size: 4;
 }
+/* In the chat log the wheel reaches this box only once the reader points at it
+   (`inner-scroll-wheel-gate.ts`); sideways scrolling stays as it was. */
+:global(.chat-log) .body:not([data-wheel-engaged]) {
+  overflow-y: hidden;
+}
 .body:focus-visible {
   outline: 2px solid var(--chat-accent);
   outline-offset: -2px;
