@@ -1015,6 +1015,12 @@ export type PersistedAgentEvent =
        * missing rather than showing `0.0s`.
        */
       completedAt?: number;
+      /**
+       * The agent stopped this command itself (for example Ctrl+C to the dev
+       * server it started for its own checks). Not a failure: `isError` is
+       * false and the chat says "stopped" in a neutral style.
+       */
+      stoppedByAgent?: boolean;
     }
   | {
       kind: 'diagnostic';

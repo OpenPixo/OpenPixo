@@ -814,6 +814,12 @@
   padding: 0;
   cursor: pointer;
 }
+/* agent 自己停掉的命令:和「失败」同一个位置,中性色,不是警示 */
+.stopped {
+  flex: none;
+  font-size: var(--chat-t-cap);
+  color: var(--chat-text-soft);
+}
 .why:hover { color: color-mix(in srgb, var(--chat-red) 70%, var(--chat-text-strong)); }
 
 /* ── 文件名按钮 ─────────────────────────────────────────────── */

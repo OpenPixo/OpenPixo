@@ -59,6 +59,11 @@ export interface ToolRow {
    */
   pending: boolean;
   failed: boolean;
+  /**
+   * agent 自己停掉的命令(给自己的后台进程发了 Ctrl+C,例如它为自查开的 dev server)。
+   * 不是失败:这一行写「已停止」,中性样式,不挂失败标记(暗影锻炉实录 2026-12-05)。
+   */
+  stopped?: boolean;
   /** 失败原因;有原因走「· 原因」写法,没有只给「失败」按钮(S1 待设计确认) */
   failReason: string | null;
   /**

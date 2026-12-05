@@ -21,6 +21,7 @@ import {
   $isElementNode,
   $isTextNode,
   $isLineBreakNode,
+  $selectAll,
   COMMAND_PRIORITY_HIGH,
   COMMAND_PRIORITY_LOW,
   KEY_ENTER_COMMAND,
@@ -196,6 +197,8 @@ export interface LexicalComposerInputHandle {
   setText(text: string): void;
   clear(): void;
   focus(): void;
+  /** Focus with the whole text selected, so typing or pasting replaces it. */
+  selectAll(): void;
   insertText(text: string): void;
   insertMention(insert: MentionInsert): void;
   replaceActiveTrigger(text: string): void;
@@ -804,6 +807,12 @@ export const LexicalComposerInput = forwardRef<
       },
       focus() {
         editorRef.current?.focus();
+      },
+      selectAll() {
+        const editor = editorRef.current;
+        if (!editor) return;
+        editor.update(() => { $selectAll(); }, { discrete: true });
+        editor.focus();
       },
       insertText(text: string) {
         const editor = editorRef.current;

@@ -949,11 +949,17 @@ function handleCodexEvent(obj: unknown, onEvent: StreamEventHandler, state: Pars
         });
       }
       const content = stringifyContent(item.aggregated_output ?? '');
+      const unsuccessful = typeof item.exit_code === 'number' ? item.exit_code !== 0 : item.status === 'failed';
+      // `stopped_by_agent` rides along from the app-server transport only
+      // (`commandStoppedByAgent` in codex-app-server/normalize.ts): the agent
+      // stopped its own command with Ctrl+C, which is not a failure.
+      const stoppedByAgent = unsuccessful && item.stopped_by_agent === true;
       onEvent({
         type: 'tool_result',
         toolUseId: item.id,
         content,
-        isError: typeof item.exit_code === 'number' ? item.exit_code !== 0 : item.status === 'failed',
+        isError: unsuccessful && !stoppedByAgent,
+        ...(stoppedByAgent ? { stoppedByAgent: true } : {}),
       });
       const connectorToolError = connectorToolSelectionErrorMessage(content);
       if (connectorToolError && !state.codexErrorEmitted) {

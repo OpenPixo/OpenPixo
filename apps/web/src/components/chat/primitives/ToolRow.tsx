@@ -174,11 +174,14 @@ export function ToolRow({
     )
     : null);
 
+  /* 行尾的状态字:失败(红,可点看原因),或 agent 自己停掉的命令「已停止」(中性) */
   const failButton = row.failed && onShowFailure
     ? <button type="button" className={styles.why} onClick={() => onShowFailure(row)}>{t('chat.record.failed')}</button>
     : row.failed
       ? <span className={styles.why}>{t('chat.record.failed')}</span>
-      : null;
+      : row.stopped
+        ? <span className={styles.stopped}>{t('chat.record.stopped')}</span>
+        : null;
 
   const rowClass = `${styles.tool}${row.failed ? ` ${styles.fail}` : ''}`;
 
@@ -303,7 +306,7 @@ export function ToolRow({
       : null;
     return (
       <Foldable
-        summary={<>{icon}<span className={styles.name}>{t(`chat.record.plain.${plainWords.key}`, plainWords.vars)}</span></>}
+        summary={<>{icon}<span className={styles.name}>{t(`chat.record.plain.${plainWords.key}`, plainWords.vars)}</span>{failButton}</>}
         elapsed={hits ?? elapsed ?? (row.pending ? '' : undefined)}
         lifecycleOpen={lifecycleOpen}
         deferBody={deferBody}

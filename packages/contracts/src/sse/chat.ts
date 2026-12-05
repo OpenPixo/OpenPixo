@@ -353,7 +353,18 @@ export type DaemonAgentPayload =
       /** Bounded preview of the output produced so far, when the agent streams it. */
       output?: string;
     }
-  | { type: 'tool_result'; toolUseId: string; content: string; isError?: boolean; completedAt?: number }
+  | {
+      type: 'tool_result';
+      toolUseId: string;
+      content: string;
+      isError?: boolean;
+      completedAt?: number;
+      /**
+       * The agent stopped this command itself (Ctrl+C to its own background
+       * process), so its non-zero end is not a failure; `isError` is false.
+       */
+      stoppedByAgent?: boolean;
+    }
   | { type: 'usage'; usage?: { input_tokens?: number; output_tokens?: number }; costUsd?: number; durationMs?: number; stopReason?: string | null }
   /**
    * How full the conversation's context is, as the runtime reported it for its last

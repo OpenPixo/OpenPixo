@@ -35,7 +35,7 @@ import {
 } from './ProjectSearchModal';
 import { UpdaterPopup } from './UpdaterPopup';
 import { WhatsNewPopup } from './WhatsNewPopup';
-import { clearHomeComposerDraft, HomeView, type HomeComposerSubmit } from './HomeView';
+import { clearHomeComposerDraft, HomeView, selectHomeComposerDraft, type HomeComposerSubmit } from './HomeView';
 import { entryStrategyRoutingFields } from './entry-strategy-routing';
 import { homeWorkingDirCreateFields } from './home-working-dir';
 import { EntryBlankState } from './EntryBlankState';
@@ -291,7 +291,9 @@ export function EntryShell({
     return (await onOpenProject(id)) !== false;
   }
 
-  const [homeSetup, setHomeSetup] = useState<{ prompt: string; files: File[] } | null>(null);
+  const [homeSetup, setHomeSetup] = useState<{ prompt: string; files: File[]; fromComposer?: boolean } | null>(null);
+  // Set once the Home launcher made its game, so closing it does not pull focus back to Home.
+  const homeSetupCreated = useRef(false);
   const [packNewGame, setPackNewGame] = useState<StoreCatalogItem | null>(null);
   const onboardingSample = useQuickSample(onImportFolderResponse);
   const guide = useFirstRunGuide();
@@ -476,7 +478,8 @@ export function EntryShell({
     // A new game starts in its setup. The composer keeps the text until a game
     // is actually created, so cancelling loses nothing.
     if (onImportFolderResponse && homeSubmitOpensSetup(payload)) {
-      setHomeSetup({ prompt: payload.prompt, files: payload.attachments ?? [] });
+      homeSetupCreated.current = false;
+      setHomeSetup({ prompt: payload.prompt, files: payload.attachments ?? [], fromComposer: true });
       return 'blocked' as const;
     }
 
@@ -880,9 +883,15 @@ export function EntryShell({
         <NewGameDialog
           initialPrompt={homeSetup.prompt}
           initialFiles={homeSetup.files}
-          onClose={() => setHomeSetup(null)}
+          onClose={() => {
+            setHomeSetup(null);
+            // Cancelled: the idea stays in the composer, selected, so pasting
+            // it again replaces it instead of doubling it.
+            if (homeSetup.fromComposer && !homeSetupCreated.current) selectHomeComposerDraft();
+          }}
           onOpenEngineSettings={() => onOpenSettings('gameEngines')}
           onCreated={async response => {
+            homeSetupCreated.current = true;
             clearHomeComposerDraft();
             await onImportFolderResponse(response);
           }}

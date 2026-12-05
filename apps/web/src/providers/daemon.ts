@@ -2151,6 +2151,7 @@ function translateAgentEvent(data: DaemonAgentPayload): AgentEvent | null {
       content: String(data.content ?? ''),
       isError: Boolean(data.isError),
       ...(typeof data.completedAt === 'number' ? { completedAt: data.completedAt } : {}),
+      ...(data.stoppedByAgent === true ? { stoppedByAgent: true } : {}),
     };
   }
   if (t === 'usage') {

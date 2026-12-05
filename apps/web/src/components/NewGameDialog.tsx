@@ -136,11 +136,17 @@ const NAME_PROBLEMS: Record<GameFolderNameProblem, keyof Dict> = {
 
 const CHECK_DEBOUNCE_MS = 250;
 
-/** A parent confirmed in the desktop host's picker: the token is bound to exactly `path`. */
+/**
+ * A parent the desktop host vouched for: the token is bound to exactly `path`.
+ * `byUser` is true when the user confirmed it in the system picker; the host's
+ * silent confirmation of the default folder is not something the user can see
+ * expire, so only a user confirmation is ever called expired.
+ */
 interface PickedParent {
   path: string;
   token: string;
   expiresAt: number | null;
+  byUser: boolean;
 }
 
 type CheckState =
@@ -280,6 +286,15 @@ export function NewGameDialog({
     };
   }
 
+  /**
+   * The suggested default folder is the default however the field got there:
+   * typed back after a look elsewhere, it is vouched for again like the
+   * untouched default, instead of asking for the system picker.
+   */
+  function isDefaultParent(parent: string) {
+    return Boolean(parent) && parent === defaultParent.current;
+  }
+
   function changeParent(value: string) {
     parentAuthSeq.current++;
     setAuthorizingParent(false);
@@ -378,15 +393,15 @@ export function NewGameDialog({
         controller.signal,
       ).then(result => {
         if (controller.signal.aborted) return;
-        const untouchedDefault = !userEditedParent.current && trimmedParent === defaultParent.current;
-        if (result.status === 'picker-required' && hostMode && !token && untouchedDefault
+        const atDefault = isDefaultParent(trimmedParent);
+        if (result.status === 'picker-required' && hostMode && !token && atDefault
           && hostVouchedDefault.current !== trimmedParent) {
           hostVouchedDefault.current = trimmedParent;
           void vouchForDefaultParent(trimmedParent, () => setCheck({ key: checkKey, phase: 'done', result }));
           return;
         }
         if (result.status === 'invalid-parent' && result.reasonCode === 'PARENT_NOT_FOUND'
-          && !createParent && untouchedDefault) {
+          && !createParent && atDefault) {
           void changeCreateParent(true);
           return;
         }
@@ -426,7 +441,9 @@ export function NewGameDialog({
     if (result.status === 'invalid-parent') return t(gameCreationErrorKey(result.reasonCode) ?? 'game.dialog.parentUnreadable');
     if (result.status === 'rejected') return t('game.dialog.targetRejected');
     if (result.status === 'picker-required') {
-      return picked?.path === trimmedParent && tokenExpired ? t('game.dialog.locationExpired') : t('game.dialog.locationPicker');
+      return picked?.path === trimmedParent && picked.byUser && tokenExpired
+        ? t('game.dialog.locationExpired')
+        : t('game.dialog.locationPicker');
     }
     return null;
   })();
@@ -470,7 +487,7 @@ export function NewGameDialog({
       defaultParent.current = approved.baseDir;
       hostVouchedDefault.current = approved.baseDir;
       setParentPath(approved.baseDir);
-      setPicked({ path: approved.baseDir, token: approved.token, expiresAt: pickerTokenExpiry(approved.token) });
+      setPicked({ path: approved.baseDir, token: approved.token, expiresAt: pickerTokenExpiry(approved.token), byUser: false });
     } catch {
       if (sequence === parentAuthSeq.current) refused();
     }
@@ -487,7 +504,7 @@ export function NewGameDialog({
       if (sequence !== parentAuthSeq.current) return;
       if (!approved.ok) throw new Error('reason' in approved ? approved.reason : 'Game parent authorization failed');
       setParentPath(approved.baseDir);
-      setPicked({ path: approved.baseDir, token: approved.token, expiresAt: pickerTokenExpiry(approved.token) });
+      setPicked({ path: approved.baseDir, token: approved.token, expiresAt: pickerTokenExpiry(approved.token), byUser: false });
     } catch (cause) {
       if (sequence === parentAuthSeq.current) setError(localizedError(cause, 'game.dialog.targetRejected'));
     } finally {
@@ -508,7 +525,7 @@ export function NewGameDialog({
           throw new Error('reason' in chosen ? chosen.reason : t('game.pickFailed'));
         }
         changeParent(chosen.baseDir);
-        setPicked({ path: chosen.baseDir, token: chosen.token, expiresAt: pickerTokenExpiry(chosen.token) });
+        setPicked({ path: chosen.baseDir, token: chosen.token, expiresAt: pickerTokenExpiry(chosen.token), byUser: true });
       } else {
         const chosen = await pickLocalFolderPath();
         if (seq !== pickSeq.current || !chosen) return;
