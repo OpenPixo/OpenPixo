@@ -168,6 +168,7 @@ interface HomeComposerPluginDraft {
   projectKind: ProjectKind | null;
 }
 const HOME_COMPOSER_SEED_EVENT = 'pixo:home-composer:seed';
+const HOME_COMPOSER_SELECT_EVENT = 'pixo:home-composer:select';
 
 function readHomeComposerDraft(key: string): string | null {
   if (typeof window === 'undefined') return null;
@@ -219,6 +220,18 @@ export function clearHomeComposerDraft(): void {
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent(HOME_COMPOSER_SEED_EVENT, { detail: { prompt: '' } }));
   }
+}
+
+/**
+ * Bring the user back to a draft that is still in the Home composer, selected
+ * whole. A Home idea opens the new-game launcher and stays in the composer, so
+ * cancelling loses nothing; but a user who then pastes the idea again would
+ * append it to the kept copy, and the doubled text becomes the next game's
+ * first message (forge run F2). With the draft selected, a paste or typing
+ * replaces it, and the highlight shows that it is still there.
+ */
+export function selectHomeComposerDraft(): void {
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(HOME_COMPOSER_SELECT_EVENT));
 }
 
 /** Seed the Home composer from another surface. */
@@ -428,6 +441,20 @@ export function HomeView({
   const [detailsRecord, setDetailsRecord] = useState<InstalledPluginRecord | null>(null);
   const [detailsSkill, setDetailsSkill] = useState<SkillSummary | null>(null);
   const inputRef = useRef<HomeHeroHandle | null>(null);
+  // See `selectHomeComposerDraft`. Deferred so it lands after the closing
+  // dialog has handed focus back to whatever opened it.
+  useEffect(() => {
+    let timer: number | undefined;
+    function onSelect() {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => inputRef.current?.selectAll(), 0);
+    }
+    window.addEventListener(HOME_COMPOSER_SELECT_EVENT, onSelect);
+    return () => {
+      window.removeEventListener(HOME_COMPOSER_SELECT_EVENT, onSelect);
+      window.clearTimeout(timer);
+    };
+  }, []);
   const homeViewRef = useRef<HTMLDivElement | null>(null);
   const consumedHandoffIdRef = useRef<number | null>(null);
   const activePluginApplyRequestRef = useRef(0);

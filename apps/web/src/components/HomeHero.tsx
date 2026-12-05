@@ -70,6 +70,8 @@ export interface HomeHeroSubmitHandler {
 export interface HomeHeroHandle {
   focus(): void;
   focusEnd(): void;
+  /** Focus with the whole prompt selected (see `selectHomeComposerDraft`). */
+  selectAll(): void;
   // Flash the send button twice — fired after a plugin Use action or an
   // example-prompt card seeds the composer, to pull the eye to the next step.
   pulseSend(): void;
@@ -580,6 +582,9 @@ export const HomeHero = forwardRef<HomeHeroHandle, Props>(function HomeHero(
       },
       focusEnd() {
         editorRef.current?.focus();
+      },
+      selectAll() {
+        editorRef.current?.selectAll();
       },
       pulseSend() {
         triggerSendAttention();
