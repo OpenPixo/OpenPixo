@@ -1,4 +1,4 @@
-import { PRODUCT_CLI_NAME, GAME_SCREENSHOT_HOST_UNAVAILABLE, parseGameViewport } from '@openpixo/contracts';
+import { PRODUCT_CLI_NAME, GAME_SCREENSHOT_HOST_UNAVAILABLE, parseGameCompareTarget, parseGameViewport } from '@openpixo/contracts';
 import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Express, Request, Response } from 'express';
@@ -23,11 +23,12 @@ export interface RegisterGameVerifyRoutesDeps extends RouteDeps<'db' | 'http' | 
 function parseRequest(body: unknown): GameVerifyRequest {
   const value = (body ?? {}) as GameVerifyRequest;
   if (!value || typeof value !== 'object' || Array.isArray(value)
-    || Object.keys(value).some(key => !['steps', 'screenshot', 'runId', 'viewport'].includes(key))
+    || Object.keys(value).some(key => !['steps', 'screenshot', 'runId', 'viewport', 'compare'].includes(key))
     || (value.steps !== undefined && (!Array.isArray(value.steps) || value.steps.length > 3 || value.steps.some(step => !GAME_VERIFY_STEPS.includes(step))))
     || (value.screenshot !== undefined && typeof value.screenshot !== 'boolean')
     || (value.runId !== undefined && (typeof value.runId !== 'string' || value.runId.length > 200))) throw new Error('Invalid game verification request');
-  return value.viewport === undefined ? value : { ...value, viewport: parseGameViewport(value.viewport) };
+  return { ...value, ...(value.viewport === undefined ? {} : { viewport: parseGameViewport(value.viewport) }),
+    ...(value.compare === undefined ? {} : { compare: parseGameCompareTarget(value.compare) }) };
 }
 
 export function registerGameVerifyRoutes(app: Express, ctx: RegisterGameVerifyRoutesDeps): void {

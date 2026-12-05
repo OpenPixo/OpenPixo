@@ -29,7 +29,7 @@ export function StepLog({ step, url, headers }: { step: GameVerifyStep; url: str
   </details>;
 }
 
-export function Screenshot({ url, headers, index }: { url: string; headers: Record<string, string>; index: number }) {
+export function Screenshot({ url, headers, index, alt }: { url: string; headers: Record<string, string>; index: number; alt?: string }) {
   const t = useT();
   const [src, setSrc] = useState('');
   const [error, setError] = useState(false);
@@ -43,7 +43,7 @@ export function Screenshot({ url, headers, index }: { url: string; headers: Reco
     }).catch(() => { if (!controller.signal.aborted) setError(true); });
     return () => { controller.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
   }, [url, headers]);
-  return src ? <a href={src} target="_blank" rel="noreferrer"><img src={src} alt={t('gameVerify.screenshot', { n: index + 1 })} /></a>
+  return src ? <a href={src} target="_blank" rel="noreferrer"><img src={src} alt={alt ?? t('gameVerify.screenshot', { n: index + 1 })} /></a>
     : <p>{t(error ? 'gameVerify.loadFailed' : 'gameVerify.loading')}</p>;
 }
 
@@ -85,8 +85,11 @@ export function useGameVerify({ projectId, enabled = true, startRequest = 0, vie
     ranRef.current = true;
     setBusy(true); setError(null);
     try {
+      // A screenshot compared with a screen's layout image (`--compare`) keeps being compared with it.
+      const compare = state?.result.comparison?.target;
       const input: GameVerifyRequest = screenshot ? { steps: ['check', 'build', 'run'], screenshot: true,
-        ...(sendsViewport(viewport) ? { viewport: { width: viewport.width, height: viewport.height } } : {}) } : {};
+        ...(sendsViewport(viewport) ? { viewport: { width: viewport.width, height: viewport.height } } : {}),
+        ...(compare ? { compare } : {}) } : {};
       const response = await fetch(base, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(input) });
       setState({ result: await readGameResponse<GameVerifyResult>(response), completedAt: Date.now(), fresh: true });
       notifyStarterFactsChanged(projectId);
@@ -160,6 +163,11 @@ export function GameVerifySummary({ verify, disabled, now }: { verify: GameVerif
       {result.steps.map(step => <StepLog key={step.logRef} step={step} url={`${base}/${step.logRef}`} headers={headers} />)}
       {result.screenshots.length ? <div className={styles.screenshots}>{result.screenshots.map((shot, index) =>
         <Screenshot key={shot.ref} index={index} url={`${base}/${shot.ref}`} headers={headers} />)}</div> : null}
+      {result.comparison ? <div className={styles.comparison} data-testid="game-verify-comparison">
+        <p>{t('gameVerify.comparison', { target: result.comparison.target })}</p>
+        <Screenshot index={0} url={`${base}/${result.comparison.image.ref}`} headers={headers}
+          alt={t('gameVerify.comparisonImage', { target: result.comparison.target })} />
+      </div> : null}
       <div className={styles.actions}>
         <Button size="sm" variant="secondary" disabled={busy || disabled} onClick={() => void verify.verify()}>{t('gameVerify.verify')}</Button>
         <Button size="sm" variant="secondary" disabled={busy || disabled} onClick={() => void verify.verify(true)}>{t('gameVerify.capture')}</Button>

@@ -202,8 +202,16 @@ describe('a new game is planned before it is built', () => {
   it('writes a short plan of build stages, each with what the user can try and the art it needs', () => {
     expect(block).toMatch(/3 to 6 build stages \(阶段\)/);
     expect(block).toMatch(/stage 1 is the smallest playable version of the core loop/);
-    expect(block).toMatch(/what the user will be able to try at its end and which art it needs/);
+    expect(block).toMatch(/what the user will be able to try at its end, which screens it adds and which art it needs/);
     expect(block).toMatch(/in the user's language and plain words/);
+  });
+
+  // 暗影锻炉 run, 2026-12-06: screens built without a picture to match came out as webpages.
+  it('gives every screen beyond the style reference its own layout before it is built', () => {
+    expect(block).toMatch(/Every screen the style reference does not show .* gets its own layout image before it is built; count those images in the art/);
+    const textOnly = blockOf(composeOpenPixoGamePrompt({ gamePlan: { status: 'planning' }, streamFormat: 'plain' }), GAME_PLAN_BLOCK_HEADING);
+    expect(textOnly).toMatch(/gets a short written layout \(the place in the game it is, its biggest thing, where the rest sits\)/);
+    expect(textOnly).not.toMatch(/layout image/);
   });
 
   it('follows these steps even when the app\'s kickoff message names a shorter route', () => {
@@ -333,6 +341,12 @@ describe('after approval, and for games that already exist', () => {
     expect(block).toMatch(/Never start the next stage until the user says so/);
   });
 
+  it('makes each new screen\'s layout image before its code and checks the screen beside it', () => {
+    const block = blockOf(composeOpenPixoGamePrompt({ gamePlan: { status: 'approved' } }), GAME_PLAN_BLOCK_HEADING);
+    expect(block).toMatch(/Before you write a screen the style reference does not show .*make its layout image from the style reference with this stage's art \(the `game-key-image` skill, step 6\)/);
+    expect(block).toMatch(/game verify --screenshot --compare <image>`, and name each screen's image in the project notes/);
+  });
+
   it('lists the art it will make and waits for the user before generating it', () => {
     const block = blockOf(composeOpenPixoGamePrompt({ gamePlan: { status: 'approved' } }), GAME_PLAN_BLOCK_HEADING);
     expect(block).toMatch(/Before generating any art, list what you will make \(what, how many, the animation states of each character that moves, and about how many credits when it is paid from the art budget\) and wait for the user's OK/);
@@ -378,6 +392,10 @@ describe('a game is a game, not a webpage', () => {
   it('rules out the landing-page shape by name', () => {
     for (const part of ['landing page', 'hero section', 'marketing copy', 'page header', 'footer']) expect(block).toContain(part);
     expect(block).toMatch(/game (embedded )?in a box/);
+  });
+
+  it('rules out the webpage shape inside the canvas too', () => {
+    expect(block).toMatch(/Inside the canvas a screen is a place in the game, not a page: no flat backdrop with a title plaque over a centred column, no rows of text buttons as tabs or filters, no previous and next paging, unless the user asks for it or the game's genre draws its menus that way/);
   });
 
   it('keeps web-design skills away from the game, including global ones', () => {

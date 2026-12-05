@@ -38,3 +38,7 @@
 .screenshots { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; padding-top: 8px; }
 .screenshots img { display: block; width: 100%; height: auto; border-radius: var(--shell-radius); box-shadow: 0 0 0 1px var(--line); }
 .screenshots p { margin: 0; color: var(--text-muted); font-size: 13px; }
+/* `--compare`: the target and the capture in one wide image, shown at full width. */
+.comparison { display: grid; gap: 4px; padding-top: 8px; }
+.comparison img { display: block; width: 100%; height: auto; border-radius: var(--shell-radius); box-shadow: 0 0 0 1px var(--line); }
+.comparison p { margin: 0; color: var(--text-muted); font-size: 13px; }

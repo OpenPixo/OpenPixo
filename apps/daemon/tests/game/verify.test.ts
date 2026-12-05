@@ -362,3 +362,63 @@ it('saves a failure to --report as well, so the agent reads why it did not run',
   expect(process.exitCode).toBe(1);
   process.exitCode = undefined;
 });
+
+// 暗影锻炉 run, 2026-12-06: menu screens drifted from their layout images because the
+// agent compared against a thumbnail of the target in a grid of screenshots.
+it('puts the --compare target beside the screenshot at one height, and keeps it through registration', async () => {
+  const sharp = (await import('sharp')).default;
+  await mkdir(path.join(projectDir, 'concept'));
+  await sharp({ create: { width: 90, height: 160, channels: 3, background: '#a05020' } }).png().toFile(path.join(projectDir, 'concept', 'screen-bag.png'));
+  const p = profile({ run: command('server') }, 'phaser');
+  const captureWeb = vi.fn(async () => ({ status: 'passed' as const, pngBase64: png, width: 1, height: 1 }));
+  const result = await verifyGame({ profile: p, projectDir, artifactDir, resolveTool: gameToolResolver(), captureWeb,
+    request: { steps: ['run'], screenshot: true, compare: 'concept\\screen-bag.png' } });
+  expect(result.status).toBe('passed');
+  expect(result.comparison).toEqual({ target: 'concept/screen-bag.png',
+    image: { ref: expect.any(String), width: expect.any(Number), height: expect.any(Number), path: expect.stringContaining(artifactDir) } });
+  const meta = await sharp(result.comparison!.image.path!).metadata();
+  expect(meta.format).toBe('jpeg');
+  // Target (90x160 scaled to 160 high) and the 1x1 capture (160x160) side by side, captions above.
+  expect(meta.width).toBe(90 + 160 + 12);
+  expect(meta.height).toBe(160 + 22 + 8);
+  const registered = await registerGameVerifyResult(artifactDir, result, 'agent-run');
+  expect(registered.comparison).toEqual(result.comparison);
+  await expect(registerGameVerifyResult(artifactDir, { ...result, comparison: { target: 'concept/screen-bag.png', image: result.screenshots[0] } }))
+    .rejects.toThrow(/comparison/);
+  await expect(registerGameVerifyResult(artifactDir, { ...result, comparison: { ...result.comparison, target: '../x.png' } }))
+    .rejects.toThrow(/--compare/);
+});
+
+it('refuses a --compare target outside the project, missing, unreadable or without --screenshot before the game starts', async () => {
+  const p = profile({ run: command('server') }, 'phaser');
+  const captureWeb = vi.fn(async () => ({ status: 'passed' as const, pngBase64: png, width: 1, height: 1 }));
+  await writeFile(path.join(root, 'outside.png'), Buffer.from(png, 'base64'));
+  await writeFile(path.join(projectDir, 'fake.png'), 'not an image');
+  const attempt = (request: object) => verifyGame({ profile: p, projectDir, artifactDir, resolveTool: gameToolResolver(), captureWeb,
+    request: { steps: ['run'], ...request } });
+  await expect(attempt({ screenshot: true, compare: '../outside.png' })).rejects.toThrow(/inside the project/);
+  await expect(attempt({ screenshot: true, compare: 'concept/none.png' })).rejects.toThrow(/No image at concept\/none.png/);
+  await expect(attempt({ screenshot: true, compare: 'fake.png' })).rejects.toThrow(/not an image this host can read/);
+  await expect(attempt({ compare: 'fake.png' })).rejects.toThrow(/add --screenshot/);
+  expect(captureWeb).not.toHaveBeenCalled();
+});
+
+it('sends --compare from the CLI and prints the comparison path', async () => {
+  const sharp = (await import('sharp')).default;
+  await sharp({ create: { width: 54, height: 96, channels: 3, background: '#204060' } }).png().toFile(path.join(projectDir, 'layout.png'));
+  const p = profile({ run: command('server') }, 'phaser');
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (url, init) => {
+    if (String(url).endsWith('/context')) return Response.json({ profile: p, projectDir, artifactDir, toolPaths: {}, webCaptureAvailable: true });
+    if (String(url).endsWith('/capture')) return Response.json({ status: 'passed', pngBase64: png, width: 1, height: 1 });
+    if (String(url).endsWith('/register')) return Response.json(await registerGameVerifyResult(artifactDir, JSON.parse(String(init?.body)).result));
+    throw new Error(String(url));
+  }));
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  await runGameCli(['verify', '--project', 'game', '--steps', 'run', '--screenshot', '--viewport', '540x960', '--compare', 'layout.png']);
+  expect(log.mock.calls.flat().join('\n')).toMatch(/Comparison with layout\.png: .+\.jpg/);
+  const output = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+  process.exitCode = undefined;
+  await runGameCli(['verify', '--project', 'game', '--compare', 'layout.png', '--json']);
+  expect(JSON.parse(String(output.mock.calls[0]?.[0]))).toHaveProperty('error.message', expect.stringMatching(/add --screenshot/));
+  expect(process.exitCode).toBe(1);
+});
