@@ -5,6 +5,8 @@
   // Opaque application payload. The desktop capture host validates the shared
   // game contract before it creates a window; the protocol only bounds the wire.
   playtest?: unknown;
+  // Window size for the capture; the desktop parses it with the shared game contract.
+  viewport?: unknown;
 };
 
 export function normalizeDesktopGameCaptureInput(value: unknown): DesktopGameCaptureInput {
@@ -20,5 +22,12 @@ export function normalizeDesktopGameCaptureInput(value: unknown): DesktopGameCap
     try { wire = JSON.stringify(input.playtest); } catch { throw new Error('invalid game playtest input'); }
     if (!wire || wire.length > 32_768) throw new Error('game playtest input exceeds capture limit');
   }
-  return { url: url.href, timeoutMs: input.timeoutMs, waitMs: input.waitMs, ...(input.playtest !== undefined ? { playtest: input.playtest } : {}) };
+  let viewport: { width: number; height: number } | undefined;
+  if (input.viewport !== undefined) {
+    const size = input.viewport as Record<string, unknown> | null;
+    if (!size || typeof size !== 'object' || Array.isArray(size) || typeof size.width !== 'number' || typeof size.height !== 'number') throw new Error('invalid game capture viewport');
+    viewport = { width: size.width, height: size.height };
+  }
+  return { url: url.href, timeoutMs: input.timeoutMs, waitMs: input.waitMs, ...(input.playtest !== undefined ? { playtest: input.playtest } : {}),
+    ...(viewport ? { viewport } : {}) };
 }

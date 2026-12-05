@@ -9,6 +9,11 @@ describe('game playtest transport', () => {
   it('keeps legacy screenshot requests unchanged', () => {
     expect(normalizeDesktopSidecarMessage({ type: SIDECAR_MESSAGES.CAPTURE_GAME, input })).toEqual({ type: SIDECAR_MESSAGES.CAPTURE_GAME, input });
   });
+  it('carries the screenshot window size of a plain verify capture', () => {
+    // `pixo game verify --screenshot --viewport 540x960` sends no playtest, so the size travels alone.
+    const viewport = { width: 540, height: 960 };
+    expect(normalizeDesktopSidecarMessage({ type: SIDECAR_MESSAGES.CAPTURE_GAME, input: { ...input, viewport } })).toEqual({ type: SIDECAR_MESSAGES.CAPTURE_GAME, input: { ...input, viewport } });
+  });
   it('rejects a remote page and malformed or oversized script envelopes', () => {
     const normalize = (extra: object) => normalizeDesktopSidecarMessage({ type: SIDECAR_MESSAGES.CAPTURE_GAME, input: { ...input, ...extra } });
     expect(() => normalize({ url: 'https://example.com' })).toThrow(/loopback/);
