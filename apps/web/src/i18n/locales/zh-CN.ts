@@ -4173,6 +4173,7 @@ export const zhCN: Dict = {
   'chat.record.action.test': "运行测试",
   'chat.record.listJoin': "、",
   'chat.record.failed': "失败",
+  'chat.record.stopped': "已停止",
   'chat.record.hits': "{count} 处",
   'chat.record.running': "进行中",
   'chat.record.thinking': "思考中",

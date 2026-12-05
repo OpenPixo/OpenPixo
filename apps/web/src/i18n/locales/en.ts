@@ -4037,6 +4037,7 @@ export const en: Dict = {
   'chat.record.action.test': "Ran test",
   'chat.record.listJoin': ", ",
   'chat.record.failed': "Failed",
+  'chat.record.stopped': "Stopped",
   'chat.record.hits': "{count} hits",
   'chat.record.running': "Working",
   'chat.record.thinking': "Thinking",

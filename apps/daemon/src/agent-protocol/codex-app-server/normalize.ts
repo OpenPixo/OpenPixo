@@ -17,9 +17,11 @@ import { createCodexTurnUsage } from '../../observability/codex-turn-usage.js';
  * "Same frame shape" is not "same information". Where this wire carries MORE
  * than `exec --json` ever did, the extra field rides along on the synthesized
  * frame and the codex branch decides what to do with it — a file change's
- * `diff` is the one such field today (`FileUpdateChange.diff`, required here,
- * absent there). Dropping it to keep the frame narrow is what made codex file
- * rows show elapsed time where Claude's showed `+N −M`.
+ * `diff` (`FileUpdateChange.diff`, required here, absent there) and a
+ * command's `stopped_by_agent` (from `item/commandExecution/terminalInteraction`,
+ * see `commandStoppedByAgent`) are such fields today. Dropping the diff to keep
+ * the frame narrow is what made codex file rows show elapsed time where
+ * Claude's showed `+N −M`.
  *
  * These additions cannot round-trip through an `exec --json` frame,
  * because that stream has no shape for them, and are therefore owned here:
@@ -92,6 +94,22 @@ function execPatchKind(kind: unknown): string {
  */
 const COMMAND_OUTPUT_LIMIT = 2_000;
 const COMMAND_OUTPUT_MIN_INTERVAL_MS = 250;
+
+const CTRL_C = '\u0003';
+
+/**
+ * A command ended because the agent stopped it, not because it failed: the
+ * agent sent it Ctrl+C while it ran, and it then ended unsuccessfully (Ctrl+C
+ * makes most programs exit non-zero; codex reports `status: "failed"`). The
+ * 暗影锻炉 build (2026-12-05) showed its own stopped dev server as
+ * 「pnpm.cmd dev 失败 9m 14s」. A command that exits cleanly after Ctrl+C is an
+ * ordinary success and needs no mark.
+ */
+function commandStoppedByAgent(item: JsonObject, run: { interruptedByAgent: boolean } | undefined): boolean {
+  if (!run?.interruptedByAgent) return false;
+  const exitCode = num(item.exitCode);
+  return exitCode !== undefined ? exitCode !== 0 : str(item.status) === 'failed';
+}
 
 /** Item types whose `exec --json` branch ends an assistant-message run. */
 const BOUNDARY_CLEARING_ITEM_TYPES = new Set([
@@ -240,6 +258,10 @@ export function createCodexAppServerNormalizer(
    */
   type RunningCommand = {
     command: string;
+    /** The unified-exec session id the agent writes stdin to (`write_stdin`). */
+    processId: string;
+    /** The agent sent this command Ctrl+C (see `handleTerminalInteraction`). */
+    interruptedByAgent: boolean;
     startedAt: number;
     output: string;
     published: boolean;
@@ -347,6 +369,23 @@ export function createCodexAppServerNormalizer(
     // Stop growing the buffer once it can no longer change what is published.
     if (run.output.length < COMMAND_OUTPUT_LIMIT) run.output += delta;
     publishRunningCommand(id, run);
+  }
+
+  /**
+   * `item/commandExecution/terminalInteraction`: the agent wrote to a running
+   * command's stdin (`write_stdin`). Only Ctrl+C matters here: it is how an
+   * agent stops its own background command, such as a dev server it started
+   * for its checks. `itemId` names the command; the session `processId` is
+   * the fallback, because it is the handle the agent itself wrote to.
+   */
+  function handleTerminalInteraction(params: JsonObject): void {
+    if (!str(params.stdin).includes(CTRL_C)) return;
+    const byId = runningCommands.get(str(params.itemId));
+    const processId = str(params.processId);
+    const run = byId ?? (processId
+      ? [...runningCommands.values()].find((candidate) => candidate.processId === processId)
+      : undefined);
+    if (run) run.interruptedByAgent = true;
   }
 
   function emitMessageText(itemId: string, text: string): void {
@@ -536,6 +575,8 @@ export function createCodexAppServerNormalizer(
       if (id) {
         runningCommands.set(id, {
           command: str(item.command),
+          processId: str(item.processId),
+          interruptedByAgent: false,
           startedAt: num(params.startedAtMs) ?? now(),
           output: '',
           published: false,
@@ -548,7 +589,9 @@ export function createCodexAppServerNormalizer(
         return;
       }
     }
+    let stoppedByAgent = false;
     if (item.type === 'commandExecution' && lifecycle === 'item.completed') {
+      stoppedByAgent = commandStoppedByAgent(item, runningCommands.get(str(item.id)));
       runningCommands.delete(str(item.id));
     }
 
@@ -580,6 +623,7 @@ export function createCodexAppServerNormalizer(
       unknownItems += 1;
       return;
     }
+    if (stoppedByAgent) execItem.stopped_by_agent = true;
     const emittedSomething = routeFrame({ type: lifecycle, item: execItem });
     if (emittedSomething && BOUNDARY_CLEARING_ITEM_TYPES.has(str(execItem.type))) {
       previousEventWasMessage = false;
@@ -771,6 +815,9 @@ export function createCodexAppServerNormalizer(
           return;
         case 'item/commandExecution/outputDelta':
           handleCommandOutputDelta(params);
+          return;
+        case 'item/commandExecution/terminalInteraction':
+          handleTerminalInteraction(params);
           return;
         case 'item/fileChange/patchUpdated':
           handlePatchUpdated(params);

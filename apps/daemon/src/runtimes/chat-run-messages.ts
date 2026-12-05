@@ -637,6 +637,7 @@ function unboundedAgentPayloadToPersistedAgentEvent(data: unknown): PersistedAge
       ...(typeof data.completedAt === 'number' && Number.isFinite(data.completedAt)
         ? { completedAt: data.completedAt }
         : {}),
+      ...(data.stoppedByAgent === true ? { stoppedByAgent: true } : {}),
     };
   }
   if (type === 'usage') {

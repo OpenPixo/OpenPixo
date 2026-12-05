@@ -4245,6 +4245,7 @@ export interface Dict {
   'chat.record.action.test': string;
   'chat.record.listJoin': string;
   'chat.record.failed': string;
+  'chat.record.stopped': string;
   'chat.record.hits': string;
   /**
    * S12「上游响应慢，已等 N 秒」。**2026-08-27 起没有调用点** —— 产品把这句文案从壳头

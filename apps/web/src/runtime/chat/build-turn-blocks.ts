@@ -2305,7 +2305,8 @@ function buildToolRow(
    */
   const waitStillRunning = command !== '' && mediaWaitCall(command) != null
     && readMediaJobOutcome(result?.content)?.state === 'running';
-  const failed = (Boolean(result?.isError) && !waitStillRunning && !isArtBudgetStop(result?.content)) || verifyFailed;
+  const stopped = result?.stoppedByAgent === true;
+  const failed = (Boolean(result?.isError) && !stopped && !waitStillRunning && !isArtBudgetStop(result?.content)) || verifyFailed;
   /*
    * 失败的那条命令不叫「使用技能」:命令常常顺带读了别的文件,失败的是整条命令,
    * 画成「使用技能 · X 失败」会把锅扣在技能上(真机 codex 2026-11-12)。照普通命令落行。
@@ -2341,6 +2342,7 @@ function buildToolRow(
     delta: diffStat(event.name, event.input),
     elapsedMs,
     failed,
+    ...(stopped && !failed ? { stopped: true } : {}),
     failReason: failureReason(failed, result?.content),
     ...(action ? { action } : {}),
     command: command ? command : null,
