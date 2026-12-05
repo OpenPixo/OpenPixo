@@ -280,6 +280,41 @@ describe('NewGameDialog (1-screen launcher)', () => {
     expect(createGameFromTemplate).toHaveBeenCalledWith(expect.objectContaining({ parentDir }), pickerToken);
   });
 
+  it('treats a retyped default folder as the default again after its host confirmation lapsed', async () => {
+    vi.useFakeTimers({ now: new Date('2026-12-05T10:00:00Z') });
+    const parentDir = 'C:\\Documents\\OpenPixo Games';
+    const tokenFor = (minute: number) => `n${minute}~${new Date(Date.parse('2026-12-05T10:00:00Z') + (minute + 1) * 60_000).toISOString()}~sig`;
+    vi.mocked(fetchGameTemplates).mockResolvedValue({ templates: [sampleTemplate], defaultParentDir: parentDir });
+    vi.mocked(checkGameTarget).mockImplementation(async (_input, token) => token ? { status: 'available' } : { status: 'picker-required' });
+    vi.mocked(authorizeHostGameParent)
+      .mockResolvedValueOnce({ ok: true, baseDir: parentDir, token: tokenFor(0) })
+      .mockResolvedValueOnce({ ok: true, baseDir: parentDir, token: tokenFor(2) });
+    vi.mocked(createGameFromTemplate).mockResolvedValue(created);
+
+    render(<NewGameDialog initialTemplateId={sampleTemplate.id} onClose={vi.fn()} onCreated={vi.fn()} />);
+    await act(async () => {});
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    expect(authorizeHostGameParent).toHaveBeenCalledTimes(1);
+
+    const parentInput = screen.getByLabelText(en['game.dialog.location']);
+    fireEvent.change(parentInput, { target: { value: 'D:\\Elsewhere' } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    expect(screen.getByText(en['game.dialog.locationPicker'])).toBeTruthy();
+
+    // The silent host confirmation of the default lapses while the user looks elsewhere.
+    await act(async () => { await vi.advanceTimersByTimeAsync(90_000); });
+    fireEvent.change(parentInput, { target: { value: parentDir } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+
+    expect(screen.queryByText(en['game.dialog.locationExpired'])).toBeNull();
+    expect(authorizeHostGameParent).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByTestId('new-game-submit'));
+    await act(async () => {});
+    expect(createGameFromTemplate).toHaveBeenCalledWith(expect.objectContaining({ parentDir }), tokenFor(2));
+  });
+
   it('blocks Create when selected engine is missing, and offers download, recheck, locate and switch', async () => {
     const onOpenEngineSettings = vi.fn();
     vi.mocked(fetchGameTemplates).mockResolvedValue({
