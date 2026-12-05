@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { GameVerifyResult, GameVerifyScreenshot } from '@openpixo/contracts';
+import { parseGameCompareTarget, type GameVerifyResult, type GameVerifyScreenshot } from '@openpixo/contracts';
 import { VERIFY_LOG_LIMIT } from './verify.js';
 import { missingGameToolGuidance } from './verify-tools.js';
 import { normalizeGamePlaytestReport } from './playtest-store.js';
@@ -59,6 +59,11 @@ export async function registerGameVerifyResult(dir: string, input: unknown, runI
     result.playtest = normalizeGamePlaytestReport(value.playtest, result.screenshots, overview);
     if (result.status === 'passed' && (!result.playtest.completed || !result.playtest.frames.length
       || result.playtest.pageErrors.length || result.playtest.console.some(message => message.level === 'error'))) throw new Error('Invalid passing playtest result');
+  }
+  if (value.comparison !== undefined) {
+    const ref = value.comparison?.image?.ref;
+    if (typeof ref !== 'string' || value.screenshots.some(shot => shot.ref === ref) || !result.screenshots.length) throw new Error('Invalid comparison image');
+    result.comparison = { target: parseGameCompareTarget(value.comparison.target), image: await gameVerifyImage(dir, ref) };
   }
   await mkdir(dir, { recursive: true });
   // Keep every registration (including its runId) and a cheap toolbar read pointer.

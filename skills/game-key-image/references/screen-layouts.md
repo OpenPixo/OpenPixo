@@ -112,13 +112,35 @@ A row describes the genres in its title. A neighbouring genre takes a row's zone
 
 ## Other screens
 
-Made after approval with the master as image 1; frames, buttons, fonts and the currency bar match the master exactly.
+Made after approval, one image per screen, with the master as image 1 (SKILL.md step 6); frames, buttons, fonts and the currency bar match the master exactly. Each image is that screen's build target, so it has to show a composition the engine can rebuild, not a poster.
 
-| Screen | Layout |
+**Every screen is a place in the game's world.** The game's own place for that job fills the whole screen, and the screen's content sits in it in that place's shapes. What decides it, in this order: what the user said or showed for this screen, then how this game's genre and era usually draw it (a retro RPG's command list, a minimal puzzle game's flat panels, a sci-fi terminal), then the defaults below. The places come from this game's setting; the nouns here are examples, not a kit: a space game's bag is a cargo hold or a suit's pouches, a modern game's is a phone or a backpack, never a fantasy chest by default.
+
+Defaults, when nothing above says otherwise:
+
+- **One subject, biggest.** Each screen has one thing the player came for, drawn large near the centre: the hero on a character screen (about a third of the height), the item on the anvil on an upgrade screen, the rival on an arena screen. Everything else is smaller and around it.
+- **Containers with a shape.** Lists and grids sit inside something from the world (an open chest, a satchel, a book, a scroll, a notice board, a shop counter), filled edge to edge, never in a flat rectangle with empty space below.
+- **Tabs are icons on the container's edge** (bookmarks, labels, switches, whatever the place has), the selected one joined to it. More content scrolls rather than paging with previous and next.
+- **Costs and gains on the button**, as icon + number badges ("🪙1,200 💎3/8", "+128"), not as lines of text above it.
+- **Details float beside the item** as a small card, not a new screen or a full-screen form.
+- **Screens differ.** Two screens of one game never share the same skeleton; each has its own place and subject.
+
+| Screen | A default place and layout (put in this game's own setting) |
 | --- | --- |
 | Title | a scene from the game's world, the logo upper centre, 3–4 menu entries below |
 | Pause | the game screen dimmed, a centred panel with 4 entries |
-| Shop | the shopkeeper or sign to one side, item cards (icon, name, price) on the other, money top right |
-| Inventory | a grid of slots in rarity frames, a detail panel for the selected item |
+| Character or loadout | the hero large on a stand in a room of the world (armoury, camp, ship's cabin), equipment slots in a ring or arc around them, the key stats on a plaque or scroll at their feet |
+| Inventory | an open container of the world (chest, satchel, cart) filling most of the screen, its grid filled edge to edge, icon bookmark tabs on its edge, a detail card floating beside the selected item, the sort or salvage action as a badge button on the container |
+| Shop | the shopkeeper or stall to one side, goods laid on the counter or shelves (icon, price badge), money top right |
+| Upgrade, forge or crafting | the workstation (anvil, cauldron, workbench) large in the middle with the item on it, the before → after numbers beside it, one big action button with its costs as badges, the choice of items in a strip below |
+| Arena, map or level select | the world itself: rivals on podiums, nodes on a map, doors in a hall; the player picks a thing in the place, not a row in a list |
 | Results | a large banner, rewards in a row of frames, continue and retry |
 | Battle (when separate) | as the turn-based battle row, in the master's look |
+
+**Webpage signs: redo the image when any is true**, unless the user asked for it or this game's genre clearly draws the screen that way (then say so in the reply).
+
+- A flat or dark empty backdrop with content floating on it.
+- A title plaque top centre, then one centred column or grid: the same skeleton as another screen.
+- A row or rows of text buttons as tabs or filters, or previous / next buttons with a page count.
+- Buttons that are only words, or stats as lines of form text ("Attack 35 → 36").
+- The subject small, or a large area empty.

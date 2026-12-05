@@ -4884,6 +4884,8 @@ export interface Dict {
   'gameVerify.loadFailed': string;
   'gameVerify.log': string;
   'gameVerify.screenshot': string;
+  'gameVerify.comparison': string;
+  'gameVerify.comparisonImage': string;
   'gameVerify.missingTools': string;
   'gameVerify.toolUnavailable': string;
   'gameVerify.downloadTool': string;

@@ -235,7 +235,11 @@ and two steps never share a form. A step is never skipped because Game setup ans
   tool is raised and the user asked to install it or switch; an unchosen engine is recommended
   only from the ready ones (Phaser preselected for a quick game).
 - The plan, short and in plain words, lists 3-6 build stages: stage 1 is the smallest playable
-  core loop, and each says what the user can try at its end and which art it needs.
+  core loop, and each says what the user can try at its end, which screens it adds and which art it
+  needs. Every screen the style reference does not show gets its own layout image, counted in the
+  art (a text-only run writes a short layout in words instead). 2026-12-06, 暗影锻炉: the battle
+  screen built from a concept image looked like a mobile game, while the bag and forge screens,
+  built from element lists, came out as webpages.
 
 A quick game (`gameSetup.scope === 'quick'`) keeps every step, each short: 2 samples and 3 stages.
 The block also tells the agent not to ask where the game is sold, which systems or its price.
@@ -261,7 +265,10 @@ falls back to "your last message before their approval".
 After approval the block says to build one stage per turn: start with the stage label ("阶段 1 /
 共 4：能玩的最小版本"), taken from the last label in the conversation (no daemon state), build only
 that stage, verify it, say exactly how to try it, end with a `<question-form>` to go on or change
-something, and never start the next stage before the user says so. Before generating art it lists
+something, and never start the next stage before the user says so. Before writing a screen the
+style reference does not show, it makes that screen's layout image with the stage's art
+(`game-key-image` step 6), builds the screen to match it, checks it with `game verify --screenshot
+--compare <image>` and names the image in the project notes. Before generating art it lists
 what it will make (and the credits, when budget-paid) and waits for the user's OK. The starters
 follow while no engine exists; a starter whose `template.json` lists `genres` is labelled as a kit
 for them, and the agent is told to begin from it when it fits. The block also says to read a root
@@ -445,7 +452,10 @@ Speed, 2026-11-16. A Flash step's own model time is often one or two seconds, so
 The `A game is a game` block is always present. A browser-engine game is one
 full-viewport canvas with every screen drawn as an in-game scene; a landing page or a game
 in a box is ruled out by name, and web-design skills, including global ones the
-runtime loads on its own, must not shape it. This rule is prompt text: a global skill is
+runtime loads on its own, must not shape it. Inside the canvas a screen is a place in the game, not a
+page: no flat backdrop with a title plaque over a centred column, no rows of text buttons as tabs or
+filters, no previous and next paging, unless the user asks for it or the genre draws its menus that way
+(2026-12-06). This rule is prompt text: a global skill is
 loaded by the runtime, outside the host's control. The web starters in `game-templates/` have
 the same shape.
 
@@ -520,6 +530,8 @@ are absent. Do not duplicate that text in another composer.
 The verification block teaches `pixo game playtest --script <file|-> --duration <seconds> --json` for gameplay and interaction changes. The shared `GamePlaytestRequest` accepts bounded wait/key/click/move/mouseDown/mouseUp/drag/capture steps, a duration of at most 30 seconds, and a capture interval; at most 24 frames are retained. Pointer coordinates use the chosen viewport (default 1280×720). `move` hovers or aims, paired `mouseDown`/`mouseUp` steps hold and release the left button, and `drag` specifies `from`, `to` and optional `durationMs` for a smooth left-button gesture.
 
 `--viewport <WIDTHxHEIGHT>` (each side 320 to 3840, default 1280x720) sets the capture window of a web game for `pixo game playtest` and `pixo game verify --screenshot`; the UI offers the same choice as a screen-size picker in the game toolbar and the playtest editor. The block tells a portrait or mobile game to check its phone size and a desktop game with wide screens to check one wide size (2026-12-02: a portrait Phaser game's agent hand-rolled a headless-Chrome harness for 540x960 and 1600x900 shots because capture was fixed at 1280x720, about 37 minutes over 57 calls). Script points are validated against the chosen viewport, presets keep their place as a share of the screen at any size, and the report records a requested viewport so `--preset`/`--seed`/`--viewport` replays the same run. Godot keeps its project's window size and ignores the option.
+
+`--compare <path>` on `pixo game verify --screenshot` (HTTP `compare`, a project-relative PNG, JPEG or WebP checked by `parseGameCompareTarget` and resolved inside the project folder before the game starts) puts that target picture and the first screenshot side by side at one height in one JPEG, returned as `comparison: { target, image }` and kept through registration. The block tells the agent to add it when a screen has a target picture and to judge the layout against it before any detail; the game view's 上次验证 row shows the comparison and its Run + screenshot keeps comparing with the same target. 2026-12-06: an agent that put a thumbnail of the concept in a grid of eight screenshots called web-like screens "consistent".
 
 `pixo game playtest --list-presets --json` lists observe, runJump, wasd, clickGrid, drag, random and monkey. `pixo game playtest --preset <id> [--seed <n>] --json` expands a shared preset instead of reading `--script`. Random and monkey accept a seed from 0 to 4294967295; the report records even an automatically chosen seed so the same preset and seed replay the same inputs. Agents select or customize inputs to exercise the changed behavior, then inspect frames, console/page errors and measured rAF min/average FPS before reporting results. Godot movie capture has no input replay and reports no measured FPS. The engine profile says so up front (`ENGINE_PLAYTEST_FACTS` in `openpixo-game.ts`, a `- Playtest:` line for Godot, Unity, Unreal and Bevy), so the agent does not learn it from `SCRIPT_UNSUPPORTED`: for Godot it adds an autotest autoload that acts only under `OS.has_feature("movie")`, presses input actions from code and reports a miss with `push_error`, which the host's Godot error scan turns into a failed playtest. That scan ignores the .NET build's own `.NET` startup errors (a missing .NET SDK) for a project without C# (`playtest-diagnostics.ts`), in `game verify` and `game playtest` alike.
 

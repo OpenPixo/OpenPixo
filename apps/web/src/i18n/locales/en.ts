@@ -4652,6 +4652,8 @@ export const en: Dict = {
   'gameVerify.loadFailed': 'Could not load this artifact.',
   'gameVerify.log': 'Step log',
   'gameVerify.screenshot': 'Game screenshot {n}',
+  'gameVerify.comparison': 'Target {target} on the left, this screenshot on the right. Run + screenshot compares with it again.',
+  'gameVerify.comparisonImage': '{target} beside the screenshot',
   'gameVerify.missingTools': 'Missing tools: {tools}',
   'gameVerify.toolUnavailable': 'Could not find {name} ({tool}).',
   'gameVerify.downloadTool': 'Download {name}',

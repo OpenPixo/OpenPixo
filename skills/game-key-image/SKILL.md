@@ -37,11 +37,11 @@ The user's words, the confirmed one minute of play and Game setup come first. Th
 | File | Read it |
 | --- | --- |
 | [references/looks.md](references/looks.md) | At step 2: the looks, their installed styles and how to choose candidates |
-| [references/screen-layouts.md](references/screen-layouts.md) | At step 3: build methods, HUD rules, each genre's screen, the other screens |
+| [references/screen-layouts.md](references/screen-layouts.md) | At step 3: build methods, HUD rules, each genre's screen; at step 6, before each other screen: the other screens as places |
 | [references/prompt-templates.md](references/prompt-templates.md) | Before every prompt: the Style DNA, the templates, the Avoid block, text rules |
 | [references/ui-kit.md](references/ui-kit.md) | At step 6: UI component groups, states, sheets and 9-slice |
 
-**When each part runs.** Planning (read-only) runs steps 1–5 (sending prompts via `--prompt-file -`, never writing `art/` files during read-only planning). Once the plan is approved, Stage 1 writes `art/style-bible.md` and builds the stage's core gameplay art (`game-art-set`); UI kit and component sheets (step 6 / `references/ui-kit.md`, `ui-nine-slice`, or installed Workshop UI packs) are built in the stage that adds styled HUD/menu chrome rather than front-loading 10 UI sheets before gameplay exists. A new area runs steps 3–5 with the master as image 1 (`concept/key-<area>.png`); replacing the project's look passes `--no-reference` so the old style reference does not bleed in.
+**When each part runs.** Planning (read-only) runs steps 1–5 (sending prompts via `--prompt-file -`, never writing `art/` files during read-only planning). Once the plan is approved, Stage 1 writes `art/style-bible.md` and builds the stage's core gameplay art (`game-art-set`); UI kit and component sheets (step 6 / `references/ui-kit.md`, `ui-nine-slice`, or installed Workshop UI packs) are built in the stage that adds styled HUD/menu chrome rather than front-loading 10 UI sheets before gameplay exists. The same stage makes a layout image for each screen it adds that the master does not show, before that screen's code (step 6). A new area runs steps 3–5 with the master as image 1 (`concept/key-<area>.png`); replacing the project's look passes `--no-reference` so the old style reference does not bleed in.
 
 ## Steps
 
@@ -80,7 +80,9 @@ The user's words, the confirmed one minute of play and Game setup come first. Th
 
 6. **Grow the set from the master** (after plan approval, proportional to each stage):
    - Write `art/style-bible.md` first, with the picked DNA word for word.
+   - **Every other screen gets a layout image before its code.** When a stage adds a screen the master does not show (character, inventory, shop, upgrade, map, results, a menu hub, a second mode), make one image per screen from the master: the master as `--image`, the game's aspect, `--background scene`, saved as `concept/screen-<name>.png`. Draw the screen as a place in the game's world ([screen-layouts.md](references/screen-layouts.md#other-screens)), not as panels on an empty backdrop, and test it with the anti-pattern list there. List these images with the stage's art; the one the user accepts is that screen's target. Name each target in the game's notes (`AGENTS.md`: screen → image path) and build the screen to match it. A screen written without one comes out as a webpage: title plaque, centred column, rows of text buttons (暗影锻炉 run, 2026-12-06).
    - When a stage adds styled menus, panels or HUD frames (and no Workshop UI pack in `assets/packs/` already covers it), generate only the UI groups that stage actually uses ([ui-kit.md](references/ui-kit.md) or `ui-nine-slice`). Each prompt passes the master as `--image`, is saved in `art/prompts/<id>.txt`, and is checked with `pixo look` (text-only runs; otherwise open the image yourself) before the next one.
+   - Before a screen's code, lay the sliced pieces it will use over its backdrop once, as a still mock, and compare it with the screen's layout image. A piece the layout needs and the kit lacks (the screen's backdrop, a shaped container, a bookmark tab) is made then, not improvised in code.
    - These follow the art list and the art card; this skill adds no approval of its own.
 
 7. **Report** what was made, by path, what failed or is missing, and what it cost.
@@ -95,7 +97,7 @@ A 2D engine draws with no perspective, but an image model draws like an illustra
 | `side-2d` | flat orthographic side view like a 2D platformer engine: platforms seen exactly from the side with a thin top edge; background layers are flat cut-outs behind | about 20 tiles across; the player 1.5–2 tiles |
 | `isometric-2d` | isometric 2:1 projection on a diamond grid, fixed camera, parallel edges; characters seen from the same angle, facing along a diagonal, feet on a tile centre | about 1/10 of the screen height |
 | `hd-2d` | 2D sprites on a 3D diorama stage, tilted fixed camera, soft focus only at the top and bottom edges | about 1/8 |
-| `ui-2d` | flat screen layout: panels, cards or boxes over one backdrop; a battle stage that sets fighters near and far keeps that shallow depth (the near one larger, lower left, from behind; the far one smaller, upper right), with the HUD flat | portraits, half the screen at most |
+| `ui-2d` | flat 2D screen with no perspective, set in one place of the game's world (a table, a counter, a workbench, a stage) that fills the screen; the interface takes that place's shapes (cards on the table, goods on the counter) instead of floating panels over an empty backdrop; a battle stage that sets fighters near and far keeps that shallow depth (the near one larger, lower left, from behind; the far one smaller, upper right), with the HUD flat | portraits, half the screen at most |
 | `third-person-3d` | third-person perspective camera a few metres behind and above the player, looking slightly down; the ground fills the lower half and recedes | about 1/3 for a character, 1/5 for a vehicle |
 | `first-person-3d` | first-person view, the held item lower right | held item only |
 | `top-down-3d` | high three-quarter 3D camera, fixed angle | about 1/10 |

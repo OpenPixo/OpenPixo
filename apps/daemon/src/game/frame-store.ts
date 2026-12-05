@@ -78,6 +78,42 @@ export async function saveGamePlaytestOverview(artifactDir: string, frames: Game
   return { ref, width, height, path: file };
 }
 
+const COMPARISON_HEIGHT = 960;
+const COMPARISON_MAX_WIDTH = 2560;
+
+/**
+ * The screen's target image (left) and a capture (right) at one height in one JPEG,
+ * each half captioned, so the composition is compared at the same size instead of
+ * against a thumbnail. Throws when the target cannot be decoded.
+ */
+export async function saveGameComparison(artifactDir: string, targetFile: string, targetLabel: string,
+  shot: GameVerifyScreenshot): Promise<GameVerifyScreenshot> {
+  const target = sharp(targetFile, { limitInputPixels: 64_000_000 }).flatten({ background: '#000' });
+  const targetMeta = await sharp(targetFile, { limitInputPixels: 64_000_000 }).metadata();
+  if (!targetMeta.width || !targetMeta.height) throw new Error('The --compare target is not an image this host can read');
+  const shotWidth = shot.width || 16, shotHeight = shot.height || 9;
+  let height = Math.min(COMPARISON_HEIGHT, Math.max(targetMeta.height, shotHeight));
+  const widthAt = (h: number) => Math.round(targetMeta.width! * h / targetMeta.height!) + Math.round(shotWidth * h / shotHeight) + 3 * OVERVIEW_GAP;
+  if (widthAt(height) > COMPARISON_MAX_WIDTH) height = Math.floor(height * COMPARISON_MAX_WIDTH / widthAt(height));
+  const leftWidth = Math.max(1, Math.round(targetMeta.width * height / targetMeta.height));
+  const rightWidth = Math.max(1, Math.round(shotWidth * height / shotHeight));
+  const width = leftWidth + rightWidth + 3 * OVERVIEW_GAP, total = height + OVERVIEW_CAPTION + 2 * OVERVIEW_GAP;
+  const left = await target.resize(leftWidth, height, { fit: 'fill' }).png().toBuffer();
+  const right = await sharp(shot.path!).resize(rightWidth, height, { fit: 'fill' }).png().toBuffer()
+    .catch(() => sharp({ create: { width: rightWidth, height, channels: 3, background: '#000' } }).png().toBuffer());
+  const label = (text: string, w: number) => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${OVERVIEW_CAPTION}">`
+    + `<text x="4" y="16" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#ffffff">${escapeXml(text)}</text></svg>`);
+  const top = OVERVIEW_GAP + OVERVIEW_CAPTION, rightLeft = 2 * OVERVIEW_GAP + leftWidth;
+  const ref = randomUUID(), file = path.resolve(artifactDir, `${ref}.jpg`);
+  const data = await sharp({ create: { width, height: total, channels: 3, background: '#1b1b22' } }).composite([
+    { input: label(`target · ${targetLabel}`, leftWidth), left: OVERVIEW_GAP, top: OVERVIEW_GAP },
+    { input: label(`capture · ${shot.width}x${shot.height}`, rightWidth), left: rightLeft, top: OVERVIEW_GAP },
+    { input: left, left: OVERVIEW_GAP, top }, { input: right, left: rightLeft, top },
+  ]).jpeg({ quality: OVERVIEW_QUALITY, mozjpeg: true }).toBuffer();
+  await writeFile(file, data);
+  return { ref, width, height: total, path: file };
+}
+
 /** Width and height of a stored frame, or null when the bytes are not a PNG or a JPEG. */
 export async function gameFrameSize(bytes: Buffer): Promise<{ width: number; height: number } | null> {
   const png = bytes.length >= 24 && bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a';
@@ -93,9 +129,9 @@ const POINTERS = ['latest.json', 'latest-playtest.json'];
 
 function refsOf(result: unknown): string[] {
   const value = result as { steps?: Array<{ logRef?: unknown }>; screenshots?: Array<{ ref?: unknown }>;
-    playtest?: { frames?: Array<{ ref?: unknown }>; overview?: { ref?: unknown } } } | null;
+    playtest?: { frames?: Array<{ ref?: unknown }>; overview?: { ref?: unknown } }; comparison?: { image?: { ref?: unknown } } } | null;
   const refs = [...(value?.steps ?? []).map(step => step?.logRef), ...(value?.screenshots ?? []).map(shot => shot?.ref),
-    ...(value?.playtest?.frames ?? []).map(frame => frame?.ref), value?.playtest?.overview?.ref];
+    ...(value?.playtest?.frames ?? []).map(frame => frame?.ref), value?.playtest?.overview?.ref, value?.comparison?.image?.ref];
   return refs.filter((ref): ref is string => typeof ref === 'string');
 }
 

@@ -22,7 +22,7 @@ covered by [prompt-composition.md](prompt-composition.md#new-game-plan).
 - Every new game, any size, walks 玩法 → 画风 → 引擎与技术 → 计划 → 制作 in chat, one step at a time, each confirmed by the user and labelled in the user's language ("第 2 步 / 共 5 步：画风").
 - Setup answers are starting points to confirm, not settled facts.
 - Gameplay ends with a "one minute of play" the user confirms. Art shows 2–3 samples of the game and the pick becomes the style reference; only a palette the user set is a requirement.
-- The plan lists 3–6 stages. After approval the agent builds one stage per turn ("阶段 1 / 共 4：…", read from the conversation, no daemon state), says how to try it, ends with a `<question-form>` and waits. It lists art before generating it.
+- The plan lists 3–6 stages, each with the screens it adds. Every screen the style reference does not show gets its own layout image before it is built, and is checked beside it with `pixo game verify --screenshot --compare <image>` (2026-12-06: screens built from element lists came out as webpages). After approval the agent builds one stage per turn ("阶段 1 / 共 4：…", read from the conversation, no daemon state), says how to try it, ends with a `<question-form>` and waits. It lists art before generating it.
 - A quick game keeps every step, short. A game that already exists is not interviewed.
 - Text: `renderGamePlanBlock` and the per-turn `renderGamePlanTurnNote` (`packages/contracts/src/prompts/openpixo-game.ts`). App config `gameExperience` reaches the prompt as an explicit input.
 - Approval records the newest agent message as `metadata.gamePlan.approvedPlan`, so build turns see the plan whatever the transcript keeps.

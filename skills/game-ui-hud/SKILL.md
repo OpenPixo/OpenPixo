@@ -2,9 +2,9 @@
 name: game-ui-hud
 en_name: Game HUD, menus and input focus
 zh_name: 游戏 HUD、菜单与输入焦点
-description: "Implement in-game HUD, title and start screens, pause and settings menus with keyboard and controller focus in Godot 4, Unity 6, Phaser 3, Three.js or a plain web game, styled to fit the game. Use for playable game UI, its look and scaling; not a website dashboard or image-only UI mockup."
-en_description: "Implement in-game HUD, title and start screens, pause and settings menus with keyboard and controller focus in Godot 4, Unity 6, Phaser 3, Three.js or a plain web game, styled to fit the game. Use for playable game UI, its look and scaling; not a website dashboard or image-only UI mockup."
-zh_description: "在 Godot 4、Unity 6、Phaser 3、Three.js 或普通网页游戏中实现游戏 HUD、标题与开始界面、暂停和设置菜单及键盘和手柄焦点，并让界面风格贴合游戏；处理可玩界面的外观与缩放，不用于网站仪表盘或纯图片 UI 效果图。"
+description: "Implement in-game HUD, title and start screens, pause and settings menus, and menu screens such as character, inventory, shop and upgrade, with keyboard and controller focus in Godot 4, Unity 6, Phaser 3, Three.js or a plain web game, styled to fit the game. Use for playable game UI, its look and scaling; not a website dashboard or image-only UI mockup."
+en_description: "Implement in-game HUD, title and start screens, pause and settings menus, and menu screens such as character, inventory, shop and upgrade, with keyboard and controller focus in Godot 4, Unity 6, Phaser 3, Three.js or a plain web game, styled to fit the game. Use for playable game UI, its look and scaling; not a website dashboard or image-only UI mockup."
+zh_description: "在 Godot 4、Unity 6、Phaser 3、Three.js 或普通网页游戏中实现游戏 HUD、标题与开始界面、暂停和设置菜单、角色/背包/商店/锻造等二级界面及键盘和手柄焦点，并让界面风格贴合游戏；处理可玩界面的外观与缩放，不用于网站仪表盘或纯图片 UI 效果图。"
 triggers:
   - game HUD
   - pause menu
@@ -26,12 +26,14 @@ triggers:
   - inventory grid
   - dialogue box
   - tutorial prompt
+  - character screen
   - 血条
   - 小地图
   - 伤害数字
   - 背包格子
   - 对话框
   - 新手引导提示
+  - 角色界面
 license: Apache-2.0
 pixo:
   mode: utility
@@ -70,11 +72,12 @@ When the task is one of these, read its companion file before building; this fil
 | Inventory grid, hotbar, item details | [references/inventory-grids.md](references/inventory-grids.md) |
 | Dialogue box, speech bubbles, choices | [references/dialogue-boxes.md](references/dialogue-boxes.md) |
 | Building a title or start screen | [references/title-screens.md](references/title-screens.md) |
+| Character, inventory, shop, upgrade, arena or other menu screens opened from the main screen | [references/meta-screens.md](references/meta-screens.md) |
 | Control prompts and tutorial hints | [references/tutorial-prompts.md](references/tutorial-prompts.md) |
 
 ## 1280×720 layout zones & readability rules
 
-Keep a `24 px` safe margin around a `1280×720` logical canvas so nothing clips or collides:
+Keep a `24 px` safe margin around a `1280×720` logical canvas so nothing clips or collides. A portrait game uses the same corners on its own canvas (for example `720×1280`); its menu screens follow [references/meta-screens.md](references/meta-screens.md), not these zones:
 
 | Zone (`1280×720`) | Anchor & coordinates | Typical HUD content |
 | --- | --- | --- |
@@ -156,3 +159,4 @@ Draw HUD, title and pause inside the canvas—never as HTML `<button>` or `<div>
 - [ ] HUD values subscribe to authoritative gameplay state, stay fixed at `zoom = 1` inside safe margins, and pass `>= 18 px` CJK / `>= 4.5:1` contrast over busy gameplay.
 - [ ] Title, pause and settings support shared keyboard, pointer and gamepad selection without leaking input on resume or scene restart.
 - [ ] `pixo game verify` and `pixo game playtest` pass, and screenshots are checked with `pixo look` (text-only runs; otherwise open the image yourself) to confirm nothing overlaps or reads like a web dashboard.
+- [ ] Every menu screen matches its layout image side by side (`pixo game verify --screenshot --compare <image>`) and shows none of the webpage signs in [references/meta-screens.md](references/meta-screens.md).

@@ -1,14 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { accessSync, constants, statSync } from 'node:fs';
-import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { GAME_SCREENSHOT_HOST_UNAVAILABLE, type EngineProfile, type GameVerifyRequest, type GameVerifyResult,
+import { GAME_SCREENSHOT_HOST_UNAVAILABLE, parseGameCompareTarget, type EngineProfile, type GameVerifyRequest, type GameVerifyResult,
   type GameVerifyStep, type GameVerifyStepName, type GameWebCaptureRequest, type GameWebCaptureResult } from '@openpixo/contracts';
 import { resolveOnPath } from '../runtimes/executables.js';
 import { missingGameToolGuidance } from './verify-tools.js';
 import { resolveGameCommandTool } from './install-deps.js';
 import { executeGameProcess, GameCommandTimeout, VERIFY_LOG_LIMIT } from './verify-process.js';
-import { saveGameFrame } from './frame-store.js';
+import sharp from 'sharp';
+import { saveGameComparison, saveGameFrame } from './frame-store.js';
 import { godotMovieArgs } from './playtest-godot.js';
 import { godotHomeEnv } from './godot-home.js';
 import { findInstalledGodot, godotInConfiguredFolder } from './godot-locate.js';
@@ -38,6 +39,27 @@ export function gameToolResolver(overrides: Partial<Record<string, string>> = {}
   };
 }
 
+const COMPARE_TARGET_MAX_BYTES = 25 * 1024 * 1024;
+
+/**
+ * The `compare` target as a readable image file inside the project folder, links
+ * resolved, checked before any command runs so a wrong path costs no game start.
+ */
+export async function resolveGameCompareTarget(projectDir: string, target: unknown): Promise<string> {
+  const relative = parseGameCompareTarget(target);
+  const root = await realpath(projectDir);
+  let file: string;
+  try { file = await realpath(path.resolve(root, relative)); }
+  catch { throw new Error(`No image at ${relative} in the project folder`); }
+  const inside = path.relative(root, file);
+  if (!inside || inside.startsWith('..') || path.isAbsolute(inside)) throw new Error('The --compare target must stay inside the project folder');
+  const info = await stat(file);
+  if (!info.isFile() || info.size > COMPARE_TARGET_MAX_BYTES) throw new Error(`${relative} is not an image file of at most 25 MB`);
+  const meta = await sharp(file, { limitInputPixels: 64_000_000 }).metadata().catch(() => null);
+  if (!meta?.width || !meta.height) throw new Error(`${relative} is not an image this host can read`);
+  return file;
+}
+
 /** argv is exclusively the detected profile; capture flags are host-owned constants. */
 export async function verifyGame(options: {
   profile: EngineProfile; projectDir: string; artifactDir: string; request?: GameVerifyRequest;
@@ -48,6 +70,8 @@ export async function verifyGame(options: {
   const requested = request.steps ?? ['check', ...(profile.commands.build ? ['build' as const] : []), ...(request.screenshot ? ['run' as const] : [])];
   const names = (['check', 'build', 'run'] as const).filter(name => requested.includes(name));
   const result: GameVerifyResult = { status: 'unavailable', steps: [], screenshots: [], missingTools: [], ...(request.runId ? { runId: request.runId } : {}) };
+  if (request.compare !== undefined && !request.screenshot) throw new Error('--compare puts a target image beside the screenshot; add --screenshot');
+  const compareFile = request.compare === undefined ? undefined : await resolveGameCompareTarget(options.projectDir, request.compare);
   // Every step's tool is found before any runs, so a missing one stops nothing halfway.
   const resolved = new Map<GameVerifyStepName, { executable: string; argv: string[] }>();
   for (const name of names) {
@@ -126,5 +150,10 @@ export async function verifyGame(options: {
     if (step.status === 'failed') { result.status = 'failed'; return result; }
   }
   result.status = executed && !unavailable ? 'passed' : 'unavailable';
+  const shot = result.screenshots[0];
+  if (compareFile && shot) {
+    const target = parseGameCompareTarget(request.compare);
+    result.comparison = { target, image: await saveGameComparison(artifactDir, compareFile, target, shot) };
+  }
   return result;
 }

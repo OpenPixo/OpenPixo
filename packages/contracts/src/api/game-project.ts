@@ -76,6 +76,8 @@ export interface GameVerifyRequest {
   runId?: string;
   /** Web screenshot window size; absent means 1280x720. Godot uses its project's size. */
   viewport?: GameViewport;
+  /** Project-relative path of the screen's target image, put beside the screenshot (`parseGameCompareTarget`); needs `screenshot`. */
+  compare?: string;
 }
 
 export interface GameVerifyStep {
@@ -141,6 +143,14 @@ export interface GameVerifyResult {
   runId?: string;
   /** playtests share verification artifacts and the CLI confinement boundary. */
   playtest?: GamePlaytestReport;
+  /** The `compare` target and the first screenshot side by side, target on the left. */
+  comparison?: GameVerifyComparison;
+}
+
+export interface GameVerifyComparison {
+  /** The project-relative target path the request named. */
+  target: string;
+  image: GameVerifyScreenshot;
 }
 
 /** CLI preparation only: fetching this context never executes project commands. */
@@ -441,6 +451,7 @@ export function parseGamePlaytestRequest(input: unknown): ParsedGamePlaytestRequ
 
 export * from './game-playtest-presets.js';
 export * from './game-viewport.js';
+export * from './game-compare.js';
 
 /** Use total measured time rather than averaging reciprocal frame intervals. */
 export function gamePlaytestFps(timestamps: number[]): GamePlaytestFps | null {

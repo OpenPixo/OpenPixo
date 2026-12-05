@@ -1,4 +1,4 @@
-import { PRODUCT_CLI_NAME, parseGameViewportText } from '@openpixo/contracts';
+import { PRODUCT_CLI_NAME, parseGameCompareTarget, parseGameViewportText } from '@openpixo/contracts';
 import { parseArgs } from 'node:util';
 import type { GameVerifyContext, GameVerifyRegisterRequest, GameVerifyResult, GameVerifyStepName, GameWebCaptureResult } from '@openpixo/contracts';
 import { resolveDaemonUrl } from '../daemon-url.js';
@@ -8,7 +8,7 @@ import { GAME_PLAYTEST_USAGE, runGamePlaytestCli } from './playtest-cli.js';
 import { GAME_PLAN_USAGE, runGamePlanCli } from './plan-cli.js';
 import { gameReportPathFromArgs, writeGameErrorReport, writeGameReport } from './cli-report.js';
 
-const USAGE = `${PRODUCT_CLI_NAME} game verify [--project <id>] [--steps check,build,run] [--screenshot [--viewport <WIDTHxHEIGHT>]] [--json] [--report <file>]\n${GAME_RUN_USAGE}`;
+const USAGE = `${PRODUCT_CLI_NAME} game verify [--project <id>] [--steps check,build,run] [--screenshot [--viewport <WIDTHxHEIGHT>] [--compare <image>]] [--json] [--report <file>]\n${GAME_RUN_USAGE}`;
 
 /** Verification runs in the agent's CLI child; game lifecycle stays daemon-owned. */
 export async function runGameCli(args: string[]): Promise<void> {
@@ -23,7 +23,7 @@ export async function runGameCli(args: string[]): Promise<void> {
     if (args[0] !== 'verify') throw new Error(`Usage: ${USAGE}`);
     const { values } = parseArgs({ args: args.slice(1), options: {
       project: { type: 'string' }, steps: { type: 'string' }, screenshot: { type: 'boolean' }, json: { type: 'boolean' },
-      viewport: { type: 'string' }, report: { type: 'string' }, 'daemon-url': { type: 'string' },
+      viewport: { type: 'string' }, compare: { type: 'string' }, report: { type: 'string' }, 'daemon-url': { type: 'string' },
     } });
     json = values.json === true;
     const projectId = values.project ?? process.env.PIXO_PROJECT_ID;
@@ -33,6 +33,9 @@ export async function runGameCli(args: string[]): Promise<void> {
     // A web game's screenshot window size; Godot opens at its project's size.
     if (values.viewport !== undefined && !values.screenshot) throw new Error('--viewport sets the screenshot size; add --screenshot');
     const viewport = values.viewport === undefined ? undefined : parseGameViewportText(values.viewport);
+    // The screen's target picture beside the capture, path relative to the project folder.
+    if (values.compare !== undefined && !values.screenshot) throw new Error('--compare puts a target image beside the screenshot; add --screenshot');
+    const compare = values.compare === undefined ? undefined : parseGameCompareTarget(values.compare);
     const base = (await resolveDaemonUrl({ flagUrl: values['daemon-url'] ?? null })).replace(/\/$/, '');
     const prefix = `${base}/api/projects/${encodeURIComponent(projectId)}/game/verify`;
     const headers: Record<string, string> = { 'Content-Type': 'application/json', Origin: new URL(base).origin };
@@ -47,7 +50,8 @@ export async function runGameCli(args: string[]): Promise<void> {
     const prepared = await api<GameVerifyContext>('/context');
     const runId = prepared.runId ?? process.env.PIXO_RUN_ID;
     const result = await verifyGame({ ...prepared, request: { ...(steps ? { steps } : {}),
-      ...(values.screenshot !== undefined ? { screenshot: values.screenshot } : {}), ...(runId ? { runId } : {}), ...(viewport ? { viewport } : {}) },
+      ...(values.screenshot !== undefined ? { screenshot: values.screenshot } : {}), ...(runId ? { runId } : {}), ...(viewport ? { viewport } : {}),
+      ...(compare ? { compare } : {}) },
       resolveTool: gameToolResolver(prepared.toolPaths),
       ...(prepared.webCaptureAvailable ? { captureWeb: input => api<GameWebCaptureResult>('/capture', input) } : {}),
     });
@@ -67,6 +71,7 @@ export async function runGameCli(args: string[]): Promise<void> {
         if (guidance.installUrl) console.log(`Download ${guidance.name}: ${guidance.installUrl}`);
       }
       for (const shot of registered.screenshots) console.log(`Screenshot: ${shot.path}`);
+      if (registered.comparison) console.log(`Comparison with ${registered.comparison.target}: ${registered.comparison.image.path}`);
       if (saved) console.log(`Report: ${saved}`);
     }
     // The same codes as `game playtest`: a check that could not run is not a pass.

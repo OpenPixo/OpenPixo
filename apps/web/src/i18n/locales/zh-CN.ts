@@ -4788,6 +4788,8 @@ export const zhCN: Dict = {
   'gameVerify.loadFailed': '无法加载此产物。',
   'gameVerify.log': '步骤日志',
   'gameVerify.screenshot': '游戏截图 {n}',
+  'gameVerify.comparison': '左边是目标图 {target}，右边是这次截图。再次运行并截图时会继续对照。',
+  'gameVerify.comparisonImage': '{target} 与截图对照',
   'gameVerify.missingTools': '缺少工具：{tools}',
   'gameVerify.toolUnavailable': '未找到 {name}（{tool}）。',
   'gameVerify.downloadTool': '下载 {name}',

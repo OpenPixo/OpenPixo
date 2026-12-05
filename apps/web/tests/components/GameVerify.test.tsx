@@ -214,3 +214,29 @@ it('shows Verify and Playtest only for a folder-backed project', async () => {
   expect(gameToolbar().queryByRole('button', { name: 'Playtest' })).toBeNull();
   expect(gameToolbar().getByRole('button', { name: 'Run' })).toBeTruthy();
 });
+
+// 暗影锻炉 run, 2026-12-06: `game verify --screenshot --compare <layout image>` puts the screen's
+// target picture beside the capture; the user sees it here and the next capture compares again.
+it('shows a stored comparison with its target and keeps comparing on Run + screenshot', async () => {
+  const comparison = { target: 'concept/screen-bag.png', image: { ref: 'cmp-1', width: 1092, height: 990 } };
+  const fetchMock = routeFetch((path, method) => {
+    if (path.endsWith('/game/verify/latest')) return Response.json({ ...passed, screenshots: [{ ref: 'shot-3', width: 540, height: 960 }], comparison });
+    if (path.endsWith('/game/verify') && method === 'POST') return Response.json(passed);
+    if (path.endsWith('/game/verify/cmp-1') || path.endsWith('/game/verify/shot-3')) return new Response(new Blob(['x'], { type: 'image/jpeg' }));
+    return undefined;
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  renderGameView();
+  const summary = await screen.findByTestId('game-verify-summary');
+  fireEvent.click(within(summary).getByRole('button', { expanded: false }));
+  const shown = await within(summary).findByTestId('game-verify-comparison');
+  expect(shown.textContent).toContain('Target concept/screen-bag.png on the left');
+  await flush();
+  // The comparison image is fetched from the verification artifacts like any screenshot.
+  expect(callsTo(fetchMock, '/game/verify/cmp-1', 'GET')).toHaveLength(1);
+  fireEvent.click(screen.getByTestId('game-playtest-menu'));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Run + screenshot' }));
+  await flush();
+  const [, init] = callsTo(fetchMock, '/game/verify', 'POST')[0] as [string, RequestInit];
+  expect(JSON.parse(String(init.body))).toEqual({ steps: ['check', 'build', 'run'], screenshot: true, compare: 'concept/screen-bag.png' });
+});
