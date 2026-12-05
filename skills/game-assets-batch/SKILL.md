@@ -34,7 +34,7 @@ The user's selected files, requested transform and the project's asset conventio
 1. Resolve selected project-relative inputs with `pixo asset info <rel-path> --json`; `pixo asset list --kind image --json` helps locate named assets.
 2. Confirm the few parameters that affect the result: size or grid, transparency, loudness, format and destination. Infer only from explicit task or project evidence.
 3. Run one operation over those inputs. Use `--dry-run --json` first for large or uncertain batches.
-4. Read the real JSON report (`results[]`, `output`, `extraOutputs`); inspect processed images with `pixo look` and verify audio duration/loudness with `pixo asset info` (and ask the user to audition subtle loop seams in-game).
+4. Read the real JSON report (`results[]`, `output`, `extraOutputs`); inspect processed images with `pixo look` (text-only runs; otherwise open the image yourself) and verify audio duration/loudness with `pixo asset info` (and ask the user to audition subtle loop seams in-game).
 5. Chain only successful relevant outputs into the next operation; report counts, preservation result and produced paths.
 
 Commands inherit `PIXO_PROJECT_ID`; otherwise add `--project <id>`. Inputs and `--out` are project-relative. Resolve attachments to actual project files; report inputs that are external or have not been imported rather than guessing their index paths.

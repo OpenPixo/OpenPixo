@@ -131,7 +131,7 @@ func load_game() -> Dictionary:
 
 - Prefer `pixo asset export-spritesheet <frames...> --out art/sprites/fox.png --format godot --fps 10 --json` (add `--no-loop` for one-shot attacks/deaths) to produce an atlas PNG and ready-to-use `SpriteFrames` `.tres`.
 - When generating art via `pixo recipe run <id>`, follow the project's Art Card budget and pass the style anchor (`ref_image=<anchor>` or `--image <anchor>`) before adopting candidates and re-running `pixo game verify --steps check --json` so Godot imports the new files.
-- Because `pixo game playtest --duration 8 --json` runs Godot's `--write-movie` recorder without host keyboard injection, drive automated gameplay checks from a movie-only hook and inspect `playtest.overview.path` with `pixo look`:
+- Because `pixo game playtest --duration 8 --json` runs Godot's `--write-movie` recorder without host keyboard injection, drive automated gameplay checks from a movie-only hook and inspect `playtest.overview.path` with `pixo look` (text-only runs; otherwise open the image yourself):
 
 ```gdscript
 # Inside game/game.gd _ready() or a movie-only autoload:
@@ -156,4 +156,4 @@ Put HUD and menus in a `CanvasLayer` of Control nodes (`texture_filter = CanvasI
 
 - [ ] `pixo game verify --steps check --json` passes with zero GDScript/resource parse warnings, and every `Input.is_action_*` key exists in `project.godot`.
 - [ ] Signals connect once, physics callbacks use `set_deferred`/`call_deferred`, and saves use `SaveGame` / `user://`.
-- [ ] `pixo game playtest --duration 8 --json` runs cleanly and `playtest.overview.path` is verified via `pixo look`.
+- [ ] `pixo game playtest --duration 8 --json` runs cleanly and `playtest.overview.path` is verified via `pixo look` (text-only runs; otherwise open the image yourself).

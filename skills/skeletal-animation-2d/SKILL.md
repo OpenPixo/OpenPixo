@@ -41,7 +41,7 @@ Use the external Spine, DragonBones, Godot `Skeleton2D` or Unity `2D Animation` 
 1. Check `pixo character sample|mine --json` and `pixo motion list --json` first; otherwise inspect the project's existing Spine, DragonBones or `.psb` source files.
 2. Verify runtime compatibility before wiring clips; keep physics shapes on the unscaled root and rig visuals on a child node.
 3. Run `pixo game verify --steps check --json` (Godot), `--steps check,build` (Unity) or `--steps check,build,run --screenshot --json` (web).
-4. Run `pixo game playtest --duration 8 --json` where supported (using `if OS.has_feature("movie"):` in Godot to exercise clips) and inspect `playtest.overview.path` with `pixo look`.
+4. Run `pixo game playtest --duration 8 --json` where supported (using `if OS.has_feature("movie"):` in Godot to exercise clips) and inspect `playtest.overview.path` with `pixo look` (text-only runs; otherwise open the image yourself).
 
 Commands assume `PIXO_PROJECT_ID`; otherwise add `--project <id>`.
 Godot capture observes only; browser automation does not imply native-runtime support; Unity has no capture, so test in the Editor or a player.
@@ -155,6 +155,6 @@ Unsubscribe owned events and dispose runtime objects on shutdown; multiple actor
 
 ## Done when
 
-- [ ] Requested joints, moods or clips survive poses, transitions, mirroring and target-scale inspection via `pixo look`.
+- [ ] Requested joints, moods or clips survive poses, transitions, mirroring and target-scale inspection via `pixo look` (text-only runs; otherwise open the image yourself).
 - [ ] Foot contact, draw order, atlas pages and premultiplied alpha look clean; multiple actors maintain independent state.
 - [ ] `pixo game verify` and `pixo game playtest --duration 8 --json` pass cleanly (or Editor test steps are listed for Unity).

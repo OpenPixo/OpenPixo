@@ -56,7 +56,7 @@ Preserve the user's requested UI, project visual and input conventions, engine a
 1. Find the authoritative state and UI owner; initialize displays from current values, then subscribe to changes once.
 2. Lay out elements using the `1280×720` safe-margin zones and genre conventions below, keeping HUD cameras/layers at `zoom = 1` outside world zoom or camera shake.
 3. Give one owner responsibility for pause state, input consumption and focus restoration.
-4. Run `pixo game verify` (`--steps check` on Godot, `--steps check,build` on Unity, `--steps check,build,run --screenshot` on web) and `pixo game playtest`, inspecting screenshots and `playtest.overview.path` with `pixo look`.
+4. Run `pixo game verify` (`--steps check` on Godot, `--steps check,build` on Unity, `--steps check,build,run --screenshot` on web) and `pixo game playtest`, inspecting screenshots and `playtest.overview.path` with `pixo look` (text-only runs; otherwise open the image yourself).
 
 ## Focused design jobs
 
@@ -155,4 +155,4 @@ Draw HUD, title and pause inside the canvas—never as HTML `<button>` or `<div>
 
 - [ ] HUD values subscribe to authoritative gameplay state, stay fixed at `zoom = 1` inside safe margins, and pass `>= 18 px` CJK / `>= 4.5:1` contrast over busy gameplay.
 - [ ] Title, pause and settings support shared keyboard, pointer and gamepad selection without leaking input on resume or scene restart.
-- [ ] `pixo game verify` and `pixo game playtest` pass, and screenshots are checked with `pixo look` to confirm nothing overlaps or reads like a web dashboard.
+- [ ] `pixo game verify` and `pixo game playtest` pass, and screenshots are checked with `pixo look` (text-only runs; otherwise open the image yourself) to confirm nothing overlaps or reads like a web dashboard.

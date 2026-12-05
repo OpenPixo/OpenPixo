@@ -74,13 +74,13 @@ The user's words, the confirmed one minute of play and Game setup come first. Th
 5. **Make the key screens.**
    - **Generate:** fill template 1 with the shared layout and each DNA, matching Game setup's aspect (`--size 1536x864` for 16:9 landscape, `--size 864x1536` for 9:16 portrait, `--size 1024x1024` for square) with `--background scene` and `--style none` (plus `--no-reference` when replacing an already-saved style reference). Send each prompt on stdin with `--prompt-file -`, and save it as `concept/style-<n>.png`.
    - **Use only the user's pictures as `--image`:** never another candidate, or the user compares one look twice.
-   - **Test and retry:** inspect every candidate with `pixo look <path> --question "Does this read as an authentic in-game screenshot with consistent camera projection, gameplay-scale characters, walkable ground and zero garbled text, rather than a poster?"` against the screenshot test below. A defect gets one targeted prompt edit and one retry.
+   - **Test and retry:** inspect every candidate with `pixo look <path> --question "Does this read as an authentic in-game screenshot with consistent camera projection, gameplay-scale characters, walkable ground and zero garbled text, rather than a poster?"` (text-only runs; otherwise open the image yourself) against the screenshot test below. A defect gets one targeted prompt edit and one retry.
    - **Show the candidates:** list them by path, one line each: the look, the released game it would pass for, and its weakest point; ask the user to pick via `<question-form>`. Recommend the one closest to what the user's words picture, never the one cheapest to build.
    - **Changes and the pick:** a requested change is an edit with the picked image as `--image`, saved as the next version. Record the pick as the planning section says.
 
 6. **Grow the set from the master** (after plan approval, proportional to each stage):
    - Write `art/style-bible.md` first, with the picked DNA word for word.
-   - When a stage adds styled menus, panels or HUD frames (and no Workshop UI pack in `assets/packs/` already covers it), generate only the UI groups that stage actually uses ([ui-kit.md](references/ui-kit.md) or `ui-nine-slice`). Each prompt passes the master as `--image`, is saved in `art/prompts/<id>.txt`, and is checked with `pixo look` before the next one.
+   - When a stage adds styled menus, panels or HUD frames (and no Workshop UI pack in `assets/packs/` already covers it), generate only the UI groups that stage actually uses ([ui-kit.md](references/ui-kit.md) or `ui-nine-slice`). Each prompt passes the master as `--image`, is saved in `art/prompts/<id>.txt`, and is checked with `pixo look` (text-only runs; otherwise open the image yourself) before the next one.
    - These follow the art list and the art card; this skill adds no approval of its own.
 
 7. **Report** what was made, by path, what failed or is missing, and what it cost.

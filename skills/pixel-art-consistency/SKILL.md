@@ -67,7 +67,7 @@ Match native sprite dimensions to the logical pixel world (`1280×720` divided b
 | `3×` (`426×240`) | Action platformer / survivor | `16×16` or `24×24` | `32×32` or `48×48` | `24×24`–`32×32` | `16×16` |
 | `2×` (`640×360`) | Detailed HD pixel | `32×32` | `48×64` or `64×64` | `32×32`–`48×48` | `24×24` |
 
-Never drop an unscaled `512×512` generated PNG directly into a zoomed pixel world without downsizing (`pixelate --sample average --small` or `setDisplaySize`), and always inspect the final in-game screenshot with `pixo look`.
+Never drop an unscaled `512×512` generated PNG directly into a zoomed pixel world without downsizing (`pixelate --sample average --small` or `setDisplaySize`), and always inspect the final in-game screenshot with `pixo look` (text-only runs; otherwise open the image yourself).
 
 Useful contract fields, only where needed:
 

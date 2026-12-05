@@ -38,7 +38,7 @@ If reproduction remains uncertain, report attempts and add bounded diagnostics i
 1. Read the reported symptom, logs, screenshots and relevant source files first. When the root cause is clear in code, patch it directly without wasting a browser launch to re-screenshot an already-known bug; run a pre-fix `playtest` only when runtime logs or state traces are needed to pinpoint the cause.
 2. Isolate one boundary involving state, physics, coordinates or lifecycle and patch its owner cleanly.
 3. Run `pixo game verify --steps check,build,run --screenshot --json` (or `--steps check` on Godot/Unity).
-4. Replay the exact input sequence and nearby boundary via `pixo game playtest --script - --duration 5 --json` on stdin (avoid leaving temporary `repro.json` files in the repo!), and inspect `playtest.overview.path` with `pixo look`.
+4. Replay the exact input sequence and nearby boundary via `pixo game playtest --script - --duration 5 --json` on stdin (avoid leaving temporary `repro.json` files in the repo!), and inspect `playtest.overview.path` with `pixo look` (text-only runs; otherwise open the image yourself).
 
 Commands assume `PIXO_PROJECT_ID`; otherwise add `--project <id>`.
 Keep credentials and personal data out of copied diagnostics.
@@ -69,7 +69,7 @@ pixo game playtest --script - --duration 4 --json
 - **Start past the Title screen:** if the game boots into a `Title` menu, put `{"wait": 400}, {"key": "Enter", "press": true}, {"wait": 400}` at the start of the stdin `--script -` JSON so gameplay inputs actually reach the `Game` scene!
 - Choose presets by bindings: `runJump` uses `ArrowRight` and `Space`, `wasd` uses `WASD`. `--seed` applies only to `random` or `monkey` (`0..4294967295`).
 - Mouse coordinates are in the `1280 × 720` capture viewport: for a `Phaser.Scale.FIT` game of logical size `(gw, gh)`, compute `scale = Math.min(1280 / gw, 720 / gh)` and map logical `(lx, ly)` to `[Math.round((1280 - gw * scale) / 2 + lx * scale), Math.round((720 - gh * scale) / 2 + ly * scale)]`.
-- On Godot 4, `pixo game playtest --duration 8 --json` runs `--write-movie` without host key injection: drive automated repro steps inside `if OS.has_feature("movie"):`, then inspect `playtest.overview.path` with `pixo look`.
+- On Godot 4, `pixo game playtest --duration 8 --json` runs `--write-movie` without host key injection: drive automated repro steps inside `if OS.has_feature("movie"):`, then inspect `playtest.overview.path` with `pixo look` (text-only runs; otherwise open the image yourself).
 
 Example `repro.json` for hover, hold, release and drag; replace points to match the defect:
 
