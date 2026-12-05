@@ -105,13 +105,13 @@ pixo media generate --surface image --model <id-from-system-prompt-Models> --pro
 
 ## Recipes and character cards
 
-- **Environment & 3D recipes:** `tileset-seamless`, `parallax-layers`, `ui-nine-slice`, `vfx-sequence`, `character-turnaround`, `model-from-image`, `pbr-texture`, `skybox`. Read `pixo recipe show <id> --json` first, pass `"style=<style line>"` (and `ref_image=<anchor>` where supported), inspect staged candidates with `pixo look`, then `pixo recipe adopt <runId> --candidate <id> --json`.
+- **Environment & 3D recipes:** `tileset-seamless`, `parallax-layers`, `ui-nine-slice`, `vfx-sequence`, `character-turnaround`, `model-from-image`, `pbr-texture`, `skybox`. Read `pixo recipe show <id> --json` first, pass `"style=<style line>"` (and `ref_image=<anchor>` where supported), inspect staged candidates with `pixo look` (text-only runs; otherwise open the image yourself), then `pixo recipe adopt <runId> --candidate <id> --json`.
 - **Two-step animated sprite recipes:** save an approved character design first with `pixo character create <slug> --name "<name>" --description "<features>" --reference <approved-design.png>`, then run `sprite-walk-8dir`, `sprite-idle-8dir`, `sprite-attack-8dir`, `sprite-cast-8dir`, `sprite-hit-8dir`, `sprite-death-8dir` (top-down/iso) or `sprite-walk-side`, `sprite-idle-side`, `sprite-jump-side`, `sprite-attack-side` (side-view).
 - **Neural cutout (`act-cutout`, 1 credit):** when an approved sprite or prop has intricate hair, smoke or semi-transparent edges that `--transparent` chroma keying clips, run `pixo recipe run act-cutout --input image=<path> --wait --json` and adopt the clean cutout.
 
 ## Review every result
 
-Inspect every generated sheet or candidate with `pixo look <path> --question "Does this match the style anchor's outline/lighting, is the whole subject centered without cropped edges, and is alpha clean with no background halo or text?"`:
+Inspect every generated sheet or candidate with `pixo look <path> --question "Does this match the style anchor's outline/lighting, is the whole subject centered without cropped edges, and is alpha clean with no background halo or text?"` (text-only runs; otherwise open the image yourself):
 
 - [ ] Next to the anchor and the other approved images, it looks like the same game: light direction, outline, texture and detail level.
 - [ ] The whole subject is visible and centred in the sheet's view; no piece is marked `touchesEdge` or `empty` in `file.pieces`.

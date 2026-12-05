@@ -35,7 +35,7 @@ Use for 3D gameplay, `.glb` asset integration, camera/lighting readability, in-c
 2. Set up readable 3D space: `ACESFilmicToneMapping`, hemisphere + directional key light, patterned ground / `GridHelper`, and circular blob shadows under moving actors so jump height and depth read clearly.
 3. Normalize every loaded `.glb` with `THREE.Box3` to its target height in meters and snap feet to `y = 0` before attaching gameplay colliders.
 4. Draw title, HUD, pause and results into an in-canvas `1280×720` `CanvasTexture` pass (`>= 18 px` CJK, `>= 20 px` body)—never add HTML `<button>` or `<div>` overlays around the canvas.
-5. Run `"$PIXO_NODE_BIN" "$PIXO_BIN" game verify --steps check,build,run --screenshot --json` and `game playtest`, inspecting screenshots and `playtest.overview.path` with `pixo look`.
+5. Run `"$PIXO_NODE_BIN" "$PIXO_BIN" game verify --steps check,build,run --screenshot --json` and `game playtest`, inspecting screenshots and `playtest.overview.path` with `pixo look` (text-only runs; otherwise open the image yourself).
 
 ## 1. Renderer, clamped loop & spatial readability
 
@@ -181,4 +181,4 @@ export function disposeObject3D(root: THREE.Object3D): void {
 
 - [ ] `.glb` models stand planted on the ground at coherent meter proportions, with blob shadows and readable lighting.
 - [ ] HUD, title and pause render crisply inside the canvas (`>= 18 px` CJK) with keyboard (`WASD` + `Arrows`) and pointer support.
-- [ ] `pixo game verify --steps check,build,run --screenshot --json` and `pixo game playtest` pass, with screenshots and `playtest.overview.path` verified via `pixo look`.
+- [ ] `pixo game verify --steps check,build,run --screenshot --json` and `pixo game playtest` pass, with screenshots and `playtest.overview.path` verified via `pixo look` (text-only runs; otherwise open the image yourself).

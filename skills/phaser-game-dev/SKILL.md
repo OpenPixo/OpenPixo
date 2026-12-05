@@ -37,7 +37,7 @@ Apply the relevant section; a local fix does not require new scenes, an input se
 2. Confirm `physics: { default: 'arcade', arcade: { gravity: { x: 0, y: 900 } } }` is enabled in `Phaser.Types.Core.GameConfig` before calling `this.physics.add.*`.
 3. Patch that owner using installed Phaser types, portable asset URLs, and **unscaled texture pixels** for `setSize`/`setOffset`.
 4. Run `"$PIXO_NODE_BIN" "$PIXO_BIN" game verify --steps check,build --json` (PowerShell: `& $env:PIXO_NODE_BIN $env:PIXO_BIN`); inspect compiler and bundler output.
-5. Run `game playtest --preset <name> --json` (or `--script - --json`) and inspect the returned `playtest.overview.path` contact sheet with `pixo look` (`--question "Are sprites aligned to ground, HUD text crisp >= 18px, and framing clear?"`).
+5. Run `game playtest --preset <name> --json` (or `--script - --json`) and inspect the returned `playtest.overview.path` contact sheet with `pixo look` (text-only runs; otherwise open the image yourself) (`--question "Are sprites aligned to ground, HUD text crisp >= 18px, and framing clear?"`).
 
 Commands assume `PIXO_PROJECT_ID`; otherwise add `--project <id>`.
 
@@ -160,6 +160,6 @@ this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => bgm.stop());
 - [ ] The affected Scene starts and restarts without duplicate handlers, BGM tracks, assets or animations.
 - [ ] Asset URLs, frame names and unscaled `setSize`/`setOffset` hitboxes match the real textures; saves validate every field.
 - [ ] Keyboard (WASD + Arrows) and first-gesture audio work in the browser.
-- [ ] `pixo game verify --steps check,build,run --screenshot --json` and `pixo game playtest` pass, with screenshots/contact sheets verified via `pixo look`.
+- [ ] `pixo game verify --steps check,build,run --screenshot --json` and `pixo game playtest` pass, with screenshots/contact sheets verified via `pixo look` (text-only runs; otherwise open the image yourself).
 
 API reference: [Phaser 3.90](https://docs.phaser.io/api-documentation/3.90.0/namespace/phaser); the installed package's types remain authoritative.

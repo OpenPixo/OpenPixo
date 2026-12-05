@@ -96,6 +96,23 @@ describe('shipped skill references', () => {
   });
 });
 
+describe('image checks in shipped skills', () => {
+  it('ask for `pixo look` only where the run reads text only', () => {
+    // `pixo look` refuses every runtime but the text-only OpenPixo-credits agent, so a skill that
+    // sends every agent there makes Codex, Claude Code and OpenCode fail before looking themselves.
+    const files = skillFolders().flatMap((folder) => {
+      const dir = path.join(SKILLS_ROOT, folder);
+      const refs = existsSync(path.join(dir, 'references')) ? readdirSync(path.join(dir, 'references')).filter((name) => name.endsWith('.md')).map((name) => path.join('references', name)) : [];
+      return ['SKILL.md', ...refs].map((file) => path.join(folder, file));
+    });
+    const unconditional = files.flatMap((file) => readFileSync(path.join(SKILLS_ROOT, file), 'utf8').split(/\r?\n/)
+      .map((line, index) => ({ line, at: `${file}:${index + 1}` }))
+      .filter(({ line }) => [...line.matchAll(/`pixo look[^`]*`/g)].some((match) => !line.slice(match.index! + match[0].length).startsWith(' (text-only runs')))
+      .map(({ at }) => at));
+    expect(unconditional).toEqual([]);
+  });
+});
+
 describe('sub-skill names', () => {
   it('serves each routed sub-skill of a shipped skill with its names', async () => {
     const catalog = await listSkills(['', SKILLS_ROOT]);

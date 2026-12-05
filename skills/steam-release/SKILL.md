@@ -122,7 +122,7 @@ Keep editable masters; recompose crops rather than stretch.
 Preview localized titles and smallest placements in the portal. Feature claims and content-survey answers must match the game.
 Inspect dimensions and origin using `pixo asset info <path> --json` and `pixo asset provenance <path> --json`.
 
-If new capsule base artwork is requested on an approved Art Card, generate clean master art within `pixo media generate`'s `1536 px` long-edge cap (passing `--image <style-anchor>`), then compose exact slot dimensions (`Header 920×430`, `Small 462×174`, `Main 1232×706`, `Vertical 748×896`, `Library Capsule 600×900`, `Library Hero 3840×1240`—always confirming current pixel specs in the Steamworks partner portal!) using `pixo asset resize` and `pixo asset edit --crop` / `--pad`, and inspect every output with `pixo look`.
+If new capsule base artwork is requested on an approved Art Card, generate clean master art within `pixo media generate`'s `1536 px` long-edge cap (passing `--image <style-anchor>`), then compose exact slot dimensions (`Header 920×430`, `Small 462×174`, `Main 1232×706`, `Vertical 748×896`, `Library Capsule 600×900`, `Library Hero 3840×1240`—always confirming current pixel specs in the Steamworks partner portal!) using `pixo asset resize` and `pixo asset edit --crop` / `--pad`, and inspect every output with `pixo look` (text-only runs; otherwise open the image yourself).
 For Steam's **AI-Generated Content Disclosure** in the partner survey, run `pixo asset list --origin generated --json` (`pixo asset provenance <path> --json`) to produce an exact inventory of generated vs hand-authored files in the build.
 
 ## Demo and event checks, when requested

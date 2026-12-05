@@ -31,7 +31,7 @@ Run a spike only when the user asks for one. A new game's planning steps and bui
 
 1. **Turn 1 — Build & expose for play:** write the falsifiable question and success criterion in `prototypes/<name>/README.md` alongside the original entry scene/config.
 2. Build only what answers the question inside `prototypes/<name>/`, include a concise on-screen control legend + `R` instant reset, and expose key feel numbers in `src/tuning.json` / `@export` so the user can tweak them in OpenPixo's **Tune** tab.
-3. Point the game's entry at the spike (or add a one-key shortcut from Title), run `pixo game verify --steps check,build,run --screenshot --json` (or `--steps check` on Godot/Unity) and `pixo game playtest`, checking the frame with `pixo look`.
+3. Point the game's entry at the spike (or add a one-key shortcut from Title), run `pixo game verify --steps check,build,run --screenshot --json` (or `--steps check` on Godot/Unity) and `pixo game playtest`, checking the frame with `pixo look` (text-only runs; otherwise open the image yourself).
 4. **Keep the spike active so the user can click Run and play it!** End Turn 1 with a `<question-form>` asking for their verdict (`PROCEED`, `PIVOT`, or `KILL`).
 5. **Turn 2 — Conclude & restore:** once the user replies, record their verdict and findings in `prototypes/<name>/README.md`, and **restore the original entry** so the main game boots normally again.
 
@@ -93,5 +93,5 @@ Next question: does a dash that refunds on a perfect dodge keep players engaged?
 ## Done when
 
 - [ ] `prototypes/<name>/README.md` records the question, success criterion, original entry, and (`NOT ASSESSED` on Turn 1 → user's verdict on Turn 2).
-- [ ] `pixo game verify` and `pixo game playtest` pass and screenshots are checked with `pixo look`.
+- [ ] `pixo game verify` and `pixo game playtest` pass and screenshots are checked with `pixo look` (text-only runs; otherwise open the image yourself).
 - [ ] Turn 1 leaves the spike runnable with a `<question-form>` for the user's verdict; Turn 2 restores the original entry with nothing outside `prototypes/<name>/` altered.

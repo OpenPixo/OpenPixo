@@ -35,10 +35,10 @@ This workflow wires ordered frames, sprite sheets, recipe outputs (`sprite-walk/
 
 ## Quick path
 
-1. Inspect the sheet or frames with `pixo asset info <path> --json` and `pixo asset frames check <frames...> --json` (plus `pixo look` on the sheet).
+1. Inspect the sheet or frames with `pixo asset info <path> --json` and `pixo asset frames check <frames...> --json` (plus `pixo look` (text-only runs; otherwise open the image yourself) on the sheet).
 2. Prefer `pixo asset export-spritesheet` (`--format godot`, `--format phaser`, or `--format aseprite`) over `asset pack` when building character clips: `export-spritesheet` preserves uniform cells, named animations, FPS, and `--no-loop` one-shots without nested-path frame keys.
 3. Integrate on a bottom-centered visual anchor (`setOrigin(0.5, 1)` / `offset`) while keeping gameplay collision hitboxes fixed in size and grounded.
-4. Run `pixo game verify --steps check,build,run --screenshot --json` (or `--steps check` on Godot/Unity) and `pixo game playtest`, checking `playtest.overview.path` with `pixo look`.
+4. Run `pixo game verify --steps check,build,run --screenshot --json` (or `--steps check` on Godot/Unity) and `pixo game playtest`, checking `playtest.overview.path` with `pixo look` (text-only runs; otherwise open the image yourself).
 
 Commands assume `PIXO_PROJECT_ID`; otherwise add `--project <id>`.
 
