@@ -1,5 +1,25 @@
 # Changelog
 
+## OpenPixo 1.0.17
+
+- **Full-body moving characters and Living CG.** Moving characters can now be made full-body (320 credits) as well as bust (250). **Living CG** brings a finished illustration to life without changing its pose — blinking, breathing, hair in the breeze and scene parallax — for 90 credits, plus 15 to remove a dialogue box or HUD first. Both also work from `pixo motion`.
+- **A one-screen new-game launcher.** Starting a game now fits on one screen with simpler engine descriptions and a searchable starter-asset bar, and a Workshop pack can go straight into a new game.
+- **Pick the screen size for game checks.** Screenshots and playtests of web games can use 1280×720, 1920×1080, 1600×900 or the phone sizes 540×960 and 390×844, from the game toolbar or `--viewport` on `pixo game verify` and `pixo game playtest`, so portrait and mobile games are checked at their real size.
+- **Optional gameplay twists while planning.** The gameplay step can offer up to three optional twists on your own idea; only what you pick goes into the plan.
+- **Smoother chat.** The mouse wheel scrolls the chat during a run instead of getting stuck in command output boxes, and the view no longer jumps when finished steps fold at the bottom. A command the AI stopped itself shows as "Stopped", not "Failed", and question forms written in another format now render.
+- **Fixes.** Godot games run from the app on Windows show their window again; art credit approval no longer depends on approving the plan; balance checks use a quick rules simulation instead of long real-time replays; cancelling the new-game launcher keeps your idea selected so pasting it again replaces it; and retyping the default game folder no longer asks you to confirm it again.
+
+This build is not code signed yet. Windows may show "Unknown publisher" the first time you run the installer; choose **More info**, then **Run anyway**. Windows with Smart App Control turned on will block it.
+
+- **全身动态角色与动态 CG。** 动态角色现在除了半身（250 积分），还能做全身（320 积分）。**动态 CG** 让一张成品插画动起来，保持原姿势和构图——眨眼、呼吸、发丝飘动和场景视差——90 积分，先去掉对话框或界面再加 15 积分。命令行 `pixo motion` 也能用。
+- **一屏新建游戏。** 新建游戏现在一屏完成，引擎介绍更好懂，起始素材收进可搜索的一栏，工坊素材包也能直接放进新游戏。
+- **检查游戏时可选画面尺寸。** 网页游戏的截图和试玩可选 1280×720、1920×1080、1600×900 或手机尺寸 540×960、390×844（在游戏工具栏选，或给 `pixo game verify`、`pixo game playtest` 加 `--viewport`），竖屏和手机游戏按真实尺寸检查。
+- **规划时可选玩法变化。** 玩法这一步会就你的点子给出最多三个可选的玩法变化，只有你选的才会写进计划。
+- **对话更顺。** AI 运行时滚轮能正常滚动对话，不会卡在命令输出框里；底部已完成的步骤折叠时画面不再跳动。AI 自己停掉的命令显示「已停止」而不是「失败」，换了写法的问题表单也能正常显示。
+- **修复。** 在 Windows 上从应用运行 Godot 游戏又能看到窗口了；美术积分的批准不再和计划批准绑在一起；平衡检查改用快速的规则模拟，不再长时间实时回放；取消新建游戏时保留并选中你的点子，再粘贴会直接替换；重新输入默认游戏文件夹不会再要求确认。
+
+这个版本还没有代码签名。第一次运行安装包时，Windows 可能提示“未知发布者”，请点“更多信息”，再点“仍要运行”。开启了智能应用控制（Smart App Control）的 Windows 会直接拦截。
+
 ## OpenPixo 1.0.16
 
 - **Moving characters in Story templates and published web games.** Both **Story** starter templates (Phaser 3 and Godot 4) now play Pixo Motion (`.pxmo`) characters out of the box — with mood changes, lip-sync while dialogue types out, and adjustable typing speeds in Godot — and web games that include `.pxmo` characters or installed Workshop packs publish cleanly to `superpixo.com`.
