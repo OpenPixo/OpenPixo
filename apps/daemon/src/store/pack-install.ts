@@ -14,7 +14,7 @@ const MAX_FILE_BYTES = 25 * 1024 * 1024;
 const MAX_PACK_BYTES = 500 * 1024 * 1024;
 const MANIFEST_BYTES = 4 * 1024 * 1024;
 /** Lowercase folders, no dot-names, and only the file types packs ship. Mirrors the play Worker's rule. */
-const PACK_FILE = /^(?:[a-z0-9][a-z0-9_-]*\/){0,3}[a-zA-Z0-9][a-zA-Z0-9_.-]*\.(?:png|webp|json|md)$/u;
+const PACK_FILE = /^(?:[a-z0-9][a-z0-9_-]*\/){0,3}[a-zA-Z0-9][a-zA-Z0-9_.-]*\.(?:png|webp|glb|json|md)$/u;
 const SHA256 = /^[0-9a-f]{64}$/u;
 
 /** The manifest is checked whole before any file is fetched: a pack with one bad entry installs nothing. */

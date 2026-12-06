@@ -2350,6 +2350,80 @@
         "fantasy",
         "hud"
       ]
+    },
+    {
+      "name": "openpixo/anime-town-3d",
+      "title": "Anime Town Square: 3D Toon Props",
+      "title_i18n": {
+        "en": "Anime Town Square: 3D Toon Props",
+        "zh-CN": "动漫小镇广场 · 3渲2 3D 道具"
+      },
+      "version": "1.0.0",
+      "kind": "asset-pack",
+      "source": "openpixo-cloud:anime-town-3d",
+      "engines": [
+        "any"
+      ],
+      "license": "LicenseRef-OpenPixo-Asset",
+      "assetLicense": {
+        "commercialUse": true,
+        "attributionRequired": false
+      },
+      "pricing": {
+        "type": "free",
+        "sku": "workshop.anime-town-3d",
+        "listCredits": 380
+      },
+      "description": "Build a whole fantasy town square in an anime toon-shaded (3渲2) look: 24 separate glTF (.glb) 3D models at real-world scale, with a cottage, a two-storey townhouse, a fountain, an entrance archway, a market stall with barrels, crates, a treasure chest and a hand cart, a roofed well, lantern posts, a stone lamp, banner poles, a signpost, stone-wall and fence segments that tile in a row, a shade tree, shrubs, flower beds and boulders. Calm palette of warm wood, light stone, cream and muted navy; no text or logos. Each model is one mesh with a 4K texture, faces +Z and stands on the ground. PACK.md names every piece for your agent. Godot, Unity and Three.js ready.",
+      "description_i18n": {
+        "en": "Build a whole fantasy town square in an anime toon-shaded (3渲2) look: 24 separate glTF (.glb) 3D models at real-world scale, with a cottage, a two-storey townhouse, a fountain, an entrance archway, a market stall with barrels, crates, a treasure chest and a hand cart, a roofed well, lantern posts, a stone lamp, banner poles, a signpost, stone-wall and fence segments that tile in a row, a shade tree, shrubs, flower beds and boulders. Calm palette of warm wood, light stone, cream and muted navy; no text or logos. Each model is one mesh with a 4K texture, faces +Z and stands on the ground. PACK.md names every piece for your agent. Godot, Unity and Three.js ready.",
+        "zh-CN": "用 3渲2 动漫风搭一整个奇幻小镇广场：24 个独立的 glTF（.glb）3D 模型，真实尺寸，包括小屋、两层小楼、喷泉、入口拱门、集市摊位与木桶、木箱、宝箱、手推车、带顶水井、灯笼柱、石灯笼、旗杆、路牌、可以首尾相接的石墙段和木栅栏段、大树、灌木、花坛和石头堆。暖木、浅石、米白和深蓝的克制配色，没有文字和标志。每个模型一个网格、4K 贴图，正面朝 +Z，底部贴地。PACK.md 写明每件素材，agent 直接就能用。Godot、Unity、Three.js 直接可用。"
+      },
+      "tags": [
+        "premium",
+        "3d",
+        "props",
+        "fantasy",
+        "town",
+        "anime"
+      ]
+    },
+    {
+      "name": "openpixo/anime-street-3d",
+      "title": "Anime Near-Future Street: 3D Toon Props",
+      "title_i18n": {
+        "en": "Anime Near-Future Street: 3D Toon Props",
+        "zh-CN": "近未来街道 · 3渲2 3D 道具"
+      },
+      "version": "1.0.0",
+      "kind": "asset-pack",
+      "source": "openpixo-cloud:anime-street-3d",
+      "engines": [
+        "any"
+      ],
+      "license": "LicenseRef-OpenPixo-Asset",
+      "assetLicense": {
+        "commercialUse": true,
+        "attributionRequired": false
+      },
+      "pricing": {
+        "type": "free",
+        "sku": "workshop.anime-street-3d",
+        "listCredits": 240
+      },
+      "description": "Dress a near-future city street in an anime toon-shaded (3渲2) look: 13 separate glTF (.glb) 3D models at real-world scale: a vending machine, a street lamp, a traffic cone, a road barrier, a trash bin, a postbox, a utility cabinet, a fire hydrant, a park bench, a hedge planter, a hard-shell crate, a supply capsule and an A-frame sign. Calm off-white, light grey and teal with small orange accents; no text or logos. Each model is one mesh with a 4K texture, faces +Z and stands on the ground. PACK.md names every piece for your agent. Godot, Unity and Three.js ready.",
+      "description_i18n": {
+        "en": "Dress a near-future city street in an anime toon-shaded (3渲2) look: 13 separate glTF (.glb) 3D models at real-world scale: a vending machine, a street lamp, a traffic cone, a road barrier, a trash bin, a postbox, a utility cabinet, a fire hydrant, a park bench, a hedge planter, a hard-shell crate, a supply capsule and an A-frame sign. Calm off-white, light grey and teal with small orange accents; no text or logos. Each model is one mesh with a 4K texture, faces +Z and stands on the ground. PACK.md names every piece for your agent. Godot, Unity and Three.js ready.",
+        "zh-CN": "用 3渲2 动漫风布置一条近未来城市街道：13 个独立的 glTF（.glb）3D 模型，真实尺寸：自动售货机、路灯、路锥、路障、垃圾桶、邮筒、配电柜、消防栓、公园长椅、绿篱花箱、硬壳箱、补给舱和 A 字立牌。米白、浅灰、青绿加少量橙色点缀的克制配色，没有文字和标志。每个模型一个网格、4K 贴图，正面朝 +Z，底部贴地。PACK.md 写明每件素材，agent 直接就能用。Godot、Unity、Three.js 直接可用。"
+      },
+      "tags": [
+        "premium",
+        "3d",
+        "props",
+        "sci-fi",
+        "city",
+        "anime"
+      ]
     }
   ]
 }

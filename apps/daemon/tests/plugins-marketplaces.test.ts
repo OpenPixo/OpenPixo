@@ -444,7 +444,9 @@ it('parses every Workshop pack and keeps existing skill, MCP and template tags',
   // decision, 2026-12-01): every other pack was retired from the catalogue.
   const expectedCredits: Record<string, number> = { 'tiny-kingdoms': 380 };
   // Free for a limited time: the store shows this list price struck through. Nothing charges it.
-  const limitedFreeListCredits: Record<string, number> = { 'otome-city-night-ui': 200, 'otome-court-fantasy-ui': 200 };
+  const limitedFreeListCredits: Record<string, number> = {
+    'otome-city-night-ui': 200, 'otome-court-fantasy-ui': 200, 'anime-town-3d': 380, 'anime-street-3d': 240,
+  };
   const packs = manifest.plugins.filter(entry => entry.kind === 'asset-pack');
   const paid = manifest.plugins.filter(entry => entry.pricing?.type === 'paid');
   expect(paid.map(entry => entry.name).sort()).toEqual(Object.keys(expectedCredits).map(slug => 'openpixo/' + slug).sort());
@@ -464,7 +466,7 @@ it('parses every Workshop pack and keeps existing skill, MCP and template tags',
         : { type: 'free', sku: 'workshop.' + slug });
     expect(entry.title_i18n?.['zh-CN']).toBeTruthy();
     expect(entry.description_i18n?.['zh-CN']).toBeTruthy();
-    expect(entry.description).toContain('Godot and Phaser ready');
+    expect(entry.description).toMatch(/Godot.* ready\./);
     expect(entry.tags?.length).toBeGreaterThan(0);
     // A pack is chosen on its artwork: the store page needs a cover and at least two previews.
     for (const file of [`covers/${slug}.webp`, `previews/${slug}/1.webp`, `previews/${slug}/2.webp`]) {
@@ -479,5 +481,5 @@ it('parses every Workshop pack and keeps existing skill, MCP and template tags',
     manifestText: JSON.stringify(manifest) });
   expect(seeded.ok).toBe(true);
   if (!seeded.ok) throw new Error(seeded.message);
-  expect(seeded.row.manifest.plugins.filter(entry => entry.kind === 'asset-pack')).toHaveLength(3);
+  expect(seeded.row.manifest.plugins.filter(entry => entry.kind === 'asset-pack')).toHaveLength(5);
 });
