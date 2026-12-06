@@ -21,6 +21,19 @@ export type MarkdownLinkClickHandler = (
   event: MouseEvent<HTMLAnchorElement>,
 ) => void;
 
+export interface MarkdownImageInfo {
+  /** Safe resolved src URL passed to `<img>`. */
+  src: string;
+  /** Original destination written in Markdown (`![alt](written)`). */
+  written: string;
+  alt: string;
+}
+
+export type MarkdownImageClickHandler = (
+  image: MarkdownImageInfo,
+  event: MouseEvent<HTMLButtonElement>,
+) => void;
+
 export interface RenderMarkdownOptions {
   /**
    * Fired on every rendered `<a>` click before the default link
@@ -39,6 +52,11 @@ export interface RenderMarkdownOptions {
    */
   resolveImageSrc?: (src: string) => string | null;
   /**
+   * When provided, rendered markdown images become clickable triggers so the
+   * caller can open them in the full image lightbox.
+   */
+  onImageClick?: MarkdownImageClickHandler;
+  /**
    * Disable asynchronous syntax highlighting while a fenced block is still
    * growing. The plain, escaped code block remains visible; callers can enable
    * highlighting on the final snapshot without launching Shiki for every
@@ -54,6 +72,44 @@ export function renderMarkdown(input: string, options?: RenderMarkdownOptions): 
       {blocks.map((b, i) => renderBlock(b, i, options))}
     </>
   );
+}
+
+/**
+ * Extracts every rendered image from Markdown in document order using the same
+ * block/inline rules as `renderMarkdown` (skipping code blocks and inline code).
+ */
+export function extractMarkdownImages(
+  input: string,
+  resolveImageSrc?: (src: string) => string | null,
+): MarkdownImageInfo[] {
+  const blocks = parseBlocks(input);
+  const out: MarkdownImageInfo[] = [];
+  const scanInline = (text: string) => {
+    const re = /(`[^`]+`)|!\[([^\]]*)\]\((<[^>\n]+>|[^)\s]+)\)/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(text))) {
+      if (m[1] || m[3] === undefined) continue;
+      const written = unwrapMarkdownDestination(m[3]);
+      const alt = m[2] || '';
+      const src = isSafeMarkdownImageSrc(written) ? written : resolveImageSrc?.(written) ?? '';
+      if (isSafeMarkdownImageSrc(src)) {
+        out.push({ src, written, alt });
+      }
+    }
+  };
+  for (const block of blocks) {
+    if (block.kind === 'p' || block.kind === 'h' || block.kind === 'bq') {
+      scanInline(block.text);
+    } else if (block.kind === 'ul' || block.kind === 'ol') {
+      for (const item of block.items) scanInline(item);
+    } else if (block.kind === 'table') {
+      for (const cell of block.headers) scanInline(cell);
+      for (const row of block.rows) {
+        for (const cell of row) scanInline(cell);
+      }
+    }
+  }
+  return out;
 }
 
 type TableAlign = 'left' | 'right' | 'center' | null;
@@ -642,17 +698,36 @@ function renderInline(text: string, options?: RenderMarkdownOptions): ReactNode 
       const alt = m[2] || '';
       const src = isSafeMarkdownImageSrc(written) ? written : options?.resolveImageSrc?.(written) ?? '';
       if (isSafeMarkdownImageSrc(src)) {
-        out.push(
+        const img = (
           <img
-            key={key++}
             className="md-image"
             src={src}
             alt={alt}
             loading="lazy"
             referrerPolicy="no-referrer"
             style={{ maxWidth: '100%', height: 'auto', borderRadius: 6 }}
-          />,
+          />
         );
+        if (options?.onImageClick) {
+          const info: MarkdownImageInfo = { src, written, alt };
+          const onImageClick = options.onImageClick;
+          out.push(
+            <button
+              key={key++}
+              type="button"
+              className="md-image-btn"
+              data-testid="md-image-trigger"
+              data-md-image-src={src}
+              aria-label={alt || written}
+              title={alt || written}
+              onClick={(event) => onImageClick(info, event)}
+            >
+              {img}
+            </button>,
+          );
+        } else {
+          out.push(<Fragment key={key++}>{img}</Fragment>);
+        }
       } else {
         // Unsafe scheme — drop the image tag but keep the alt text so
         // the user sees what the model meant to show.

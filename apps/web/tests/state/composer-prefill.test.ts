@@ -31,4 +31,13 @@ describe('project composer prefill', () => {
     expect(seen).toEqual(['Add multiplayer']);
     expect(takeProjectComposerPrefill('first')?.text).toBe('After closing');
   });
+
+  it('carries optional image attachments through in-memory and sessionStorage handoffs', () => {
+    const attachments = [{ path: 'assets/hero.png', name: 'hero.png', kind: 'image' as const }];
+    queueProjectComposerPrefill('first', 'Make it darker', attachments);
+    const taken = takeProjectComposerPrefill('first');
+    expect(taken?.text).toBe('Make it darker');
+    expect(taken?.attachments).toEqual(attachments);
+    expect(takeProjectComposerPrefill('first')).toBeUndefined();
+  });
 });

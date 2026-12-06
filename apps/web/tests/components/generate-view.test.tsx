@@ -400,4 +400,27 @@ describe('生成', () => {
     fireEvent.click(detail.getAllByTestId('generate-sibling')[1]!);
     await waitFor(() => expect(within(screen.getByTestId('generate-detail')).getByTestId('generate-download').getAttribute('href')).toContain('/candidates/c2/'));
   });
+
+  it('uses the shared image viewer tools in ResultDetail and supports Send to chat from the lightbox', async () => {
+    api.runs = [readyRun()];
+    const onSendToChat = vi.fn();
+    show({ start: 'library', onSendToChat });
+    fireEvent.click(await library().findByTestId('generate-tile'));
+    const detail = within(await screen.findByTestId('generate-detail'));
+    expect(detail.getByTestId('image-viewer-viewport')).toBeTruthy();
+    expect(detail.getByTestId('image-viewer-measure')).toBeTruthy();
+    expect(detail.getByTestId('image-viewer-channels')).toBeTruthy();
+    expect(detail.getByTestId('image-viewer-flip-h')).toBeTruthy();
+    expect(detail.getByTestId('image-viewer-rotate-cw')).toBeTruthy();
+
+    fireEvent.click(detail.getByTestId('image-viewer-expand'));
+    const lightbox = within(await screen.findByTestId('generate-image-lightbox'));
+    fireEvent.change(lightbox.getByTestId('image-lightbox-send-input'), {
+      target: { value: 'Add a glowing outline' },
+    });
+    await act(async () => {
+      fireEvent.submit(lightbox.getByTestId('image-lightbox-send-form'));
+    });
+    await waitFor(() => expect(onSendToChat).toHaveBeenCalledWith('p1', 'assets/images/a_slime.png', 'Add a glowing outline'));
+  });
 });

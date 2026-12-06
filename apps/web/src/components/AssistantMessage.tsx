@@ -15,13 +15,17 @@ import { turnSkillIds } from "../runtime/chat/turn-skills";
 import { useRunChanges } from "./changes/useRunChanges";
 import { changeDiffItem, PANEL_CHANGES_ROOT } from "./panel/panel-nav";
 import { collectTurnAssets, isTurnMediaPath, withCheckpointAssets, withoutGalleryImages } from "../runtime/chat/turn-assets";
-import { chatImageSrc } from "../runtime/chat/chat-image-src";
+import { chatImageSrc, resolveChatImageTarget } from "../runtime/chat/chat-image-src";
+import { ImageLightbox, type LightboxImageItem } from "./image-viewer/ImageLightbox";
+import { sendImageItemToChat } from "./image-viewer/send-image-to-chat";
 import { languageOfPath } from "../runtime/chat/tool-preview";
 import { turnChangeRows, type TurnChangeRow } from "../runtime/chat/turn-changes";
 import { indexArtifactRefs, messageArtifactRefs } from "../runtime/chat/artifact-refs";
 import { assistantMessageNeverHadARun } from "../runtime/chat/host-authored-message";
 import {
+  extractMarkdownImages,
   renderMarkdown,
+  type MarkdownImageClickHandler,
   type MarkdownLinkClickHandler,
 } from "../runtime/markdown";
 import {
@@ -3004,6 +3008,7 @@ function ProseBlock({
     (src: string) => chatImageSrc(src, { projectId, projectFileNames, projectResolvedDir }),
     [projectFileNames, projectId, projectResolvedDir],
   );
+  const [openInlineImageIndex, setOpenInlineImageIndex] = useState<number | null>(null);
   // The question-form scanner preserves card/code spans as opaque text. Decode
   // those complete cards here so payload-owned forms never become renderables.
   // Use the shell's code-aware boundary so quoted card examples stay Markdown,
@@ -3046,6 +3051,36 @@ function ProseBlock({
       break;
     }
   }
+  const inlineLightboxItems = useMemo<LightboxImageItem[]>(() => {
+    const scope = { projectId, projectFileNames, projectResolvedDir };
+    const seen = new Map<string, LightboxImageItem>();
+    for (const seg of renderable) {
+      if (seg.kind !== "text") continue;
+      for (const img of extractMarkdownImages(seg.text, resolveImageSrc)) {
+        if (seen.has(img.src)) continue;
+        const resolved = resolveChatImageTarget(img.written, scope) ?? resolveChatImageTarget(img.src, scope);
+        const rawName = resolved?.projectPath ?? img.written.split(/[?#]/)[0] ?? img.src;
+        const fileName = rawName.split('/').pop() || img.alt || 'image';
+        seen.set(img.src, {
+          key: resolved?.projectPath ?? img.src,
+          src: img.src,
+          title: img.alt.trim() || fileName,
+          alt: img.alt || fileName,
+          projectId: resolved?.projectId ?? projectId ?? undefined,
+          projectPath: resolved?.projectPath,
+          downloadUrl: img.src,
+          downloadName: fileName,
+        });
+      }
+    }
+    return [...seen.values()];
+  }, [renderable, resolveImageSrc, projectId, projectFileNames, projectResolvedDir]);
+
+  const onImageClick = useCallback<MarkdownImageClickHandler>((image) => {
+    const idx = inlineLightboxItems.findIndex((entry) => entry.src === image.src);
+    if (idx >= 0) setOpenInlineImageIndex(idx);
+  }, [inlineLightboxItems]);
+
   /**
    * 一段正文可以「看上去空但仍有东西要画」:还没闭合的 `<question-form>` 被剥掉之后,
    * 留下来的加载框才是这一块此刻的全部内容。
@@ -3064,7 +3099,7 @@ function ProseBlock({
         if (seg.kind === "text") {
           return (
             <Fragment key={seg.key}>
-              {renderMarkdown(seg.text, { onLinkClick, resolveImageSrc })}
+              {renderMarkdown(seg.text, { onLinkClick, resolveImageSrc, onImageClick })}
             </Fragment>
           );
         }
@@ -3116,6 +3151,19 @@ function ProseBlock({
         );
       })}
       {hadOpenForm ? <QuestionFormLoading /> : null}
+      {openInlineImageIndex !== null && inlineLightboxItems[openInlineImageIndex] ? (
+        <ImageLightbox
+          items={inlineLightboxItems}
+          index={openInlineImageIndex}
+          onIndex={setOpenInlineImageIndex}
+          onClose={() => setOpenInlineImageIndex(null)}
+          testId="chat-inline-image-viewer"
+          onOpenFile={onRequestOpenFile}
+          onSendToChat={projectId
+            ? ({ item, prompt }) => sendImageItemToChat({ item, prompt, projectId })
+            : undefined}
+        />
+      ) : null}
     </div>
   );
 }

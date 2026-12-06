@@ -46,7 +46,7 @@ export type GenerateSection = 'create' | 'library';
  */
 export function GenerateView({
   projectId, files, games, viewerOnly, initialRecipeId, referencePaths, referenceRequest, section, onSection,
-  onOpenFile, onFilesChanged, onOpenExtensions, onOpenAccount,
+  onOpenFile, onSendToChat, onFilesChanged, onOpenExtensions, onOpenAccount,
 }: {
   /** The game picked at the top of the page, or null for art made for no game. */
   projectId: string | null;
@@ -62,6 +62,8 @@ export function GenerateView({
   /** Changes each time "generate from" hands pictures over, so the same ones twice still apply. */
   referenceRequest: number;
   onOpenFile: (projectId: string, path: string) => void;
+  /** Opens the target game's chat with this image attached (and optional AI edit prompt). */
+  onSendToChat?: ((projectId: string, path: string, prompt: string) => void) | undefined;
   /** A result was saved into this game. */
   onFilesChanged: (projectId: string) => Promise<void> | void;
   onOpenExtensions: () => void;
@@ -187,7 +189,7 @@ export function GenerateView({
     <Dialog open={Boolean(detail && run && candidate)} onClose={closeDetail} onAfterClose={() => setShownDetail(null)} size="lg" ariaLabelledBy="generate-detail-title" {...STUDIO_DIALOG}>
       {run && candidate && <ResultDetail run={run} candidate={candidate} title={runTitle(run, recipes, locale)} readOnly={viewerOnly}
         games={games} defaultGameId={projectId}
-        onBack={closeDetail} onSaved={savedInto} onOpenFile={onOpenFile}
+        onBack={closeDetail} onSaved={savedInto} onOpenFile={onOpenFile} onSendToChat={onSendToChat}
         onAgain={next => { setForm(next); setDetail(null); onSection('create'); setAgain(value => value + 1); }}
         onEdit={next => { setForm(next); setDetail(null); toCreate(); }}
         onPickCandidate={candidateId => setDetail({ runId: run.id, candidateId })}

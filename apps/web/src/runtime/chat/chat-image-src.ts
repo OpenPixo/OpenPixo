@@ -8,6 +8,39 @@ export interface ChatImageScope {
   projectResolvedDir?: string | null;
 }
 
+export interface ResolvedChatImageTarget {
+  src: string;
+  projectId: string;
+  projectPath: string;
+}
+
+const PROJECT_FILE_URL_RE = /^\/api\/projects\/([^/]+)\/(?:raw|files)\/(.+?)(?:[?#].*)?$/;
+
+/**
+ * Resolves a markdown image path (`concept/style-1.png` or `/api/projects/...`)
+ * to its served URL and owning project file path, or null when it does not
+ * refer to a project image.
+ */
+export function resolveChatImageTarget(src: string, scope: ChatImageScope): ResolvedChatImageTarget | null {
+  if (!scope.projectId) return null;
+  const projectUrlMatch = PROJECT_FILE_URL_RE.exec(src);
+  if (projectUrlMatch) {
+    const urlProjectId = decodeURIComponent(projectUrlMatch[1]!);
+    const filePath = decodeURIComponent(projectUrlMatch[2]!);
+    if (urlProjectId === scope.projectId && isGalleryImagePath(filePath)) {
+      return { src, projectId: urlProjectId, projectPath: filePath };
+    }
+  }
+  const target = resolveChatFileLink(src, scope.projectFileNames, scope.projectId, scope.projectResolvedDir);
+  if (!target || !isGalleryImagePath(target.filePath)) return null;
+  const targetProjectId = target.kind === 'project-file' ? target.projectId : scope.projectId;
+  return {
+    src: projectRawUrl(targetProjectId, target.filePath),
+    projectId: targetProjectId,
+    projectPath: target.filePath,
+  };
+}
+
 /**
  * Where an image the agent writes into its reply (`![label](concept/style-1.png)`) loads
  * from: an image file of this project, or of another project the reply names, served by
@@ -19,8 +52,5 @@ export interface ChatImageScope {
  * owner saw only labels, never a style sample.
  */
 export function chatImageSrc(src: string, scope: ChatImageScope): string | null {
-  if (!scope.projectId) return null;
-  const target = resolveChatFileLink(src, scope.projectFileNames, scope.projectId, scope.projectResolvedDir);
-  if (!target || !isGalleryImagePath(target.filePath)) return null;
-  return projectRawUrl(target.kind === 'project-file' ? target.projectId : scope.projectId, target.filePath);
+  return resolveChatImageTarget(src, scope)?.src ?? null;
 }

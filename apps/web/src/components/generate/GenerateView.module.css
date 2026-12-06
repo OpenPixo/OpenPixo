@@ -114,16 +114,21 @@
 .tileBadge { position: absolute; left: 8px; bottom: 8px; padding: 2px 8px; border-radius: 7px; color: var(--studio-on-lime, #141128); background: var(--lime); font-size: 11px; font-weight: 650; }
 
 /* The dialogs: a preset, a result, the game's style. */
-.dialog { width: min(1080px, calc(100vw - 48px)); max-width: none; color: var(--ink); background: var(--bg-panel); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08), 0 40px 100px -30px rgba(0, 0, 0, 0.9); }
+.dialog { width: min(1320px, calc(100vw - 48px)); max-width: none; color: var(--ink); background: var(--bg-panel); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08), 0 40px 100px -30px rgba(0, 0, 0, 0.9); }
 
 /* One result, large: the picture beside what made it and what to do with it. */
-.detail { display: grid; grid-template-columns: minmax(0, 1fr) 320px; min-width: 0; min-height: min(640px, 80vh); }
-.stage { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 16px; background: var(--studio-ground, var(--bg)); }
+.detail { display: grid; grid-template-columns: minmax(0, 1fr) 320px; min-width: 0; height: min(820px, calc(100dvh - 48px)); min-height: min(640px, 80vh); }
+.stage { display: flex; flex-direction: column; gap: 10px; min-width: 0; min-height: 0; padding: 16px; background: var(--studio-ground, var(--bg)); }
+.stageModeBar { display: inline-flex; align-self: flex-start; gap: 2px; padding: 2px; border-radius: 8px; background: rgba(255, 255, 255, 0.06); }
+.stageModeBtn { height: 26px; min-height: 0; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 12px; font-weight: 600; cursor: pointer; }
+.stageModeBtn[aria-pressed='true'] { background: rgba(255, 255, 255, 0.14); color: var(--ink); }
 .preview { display: grid; flex: 1; place-items: center; min-height: 280px; padding: 12px; border-radius: 16px;
   background-color: rgba(255, 255, 255, 0.02);
   background-image: linear-gradient(45deg, rgba(255, 255, 255, 0.035) 25%, transparent 25%, transparent 75%, rgba(255, 255, 255, 0.035) 75%), linear-gradient(45deg, rgba(255, 255, 255, 0.035) 25%, transparent 25%, transparent 75%, rgba(255, 255, 255, 0.035) 75%);
   background-position: 0 0, 10px 10px; background-size: 20px 20px; }
+.previewCanvas { display: flex; padding: 0; overflow: hidden; background: transparent; border: 1px solid rgba(255, 255, 255, 0.08); }
 .preview img { max-width: 100%; max-height: 66vh; object-fit: contain; image-rendering: auto; }
+.previewCanvas img { max-width: none; max-height: none; object-fit: initial; }
 .preview audio { width: 100%; }
 .derivedBox { color: var(--muted); font-size: 12px; }
 /* The run's other results, to flip between without closing. */
@@ -163,9 +168,9 @@
   color: var(--studio-on-lime, #141128); background: var(--lime); font-size: 14px; font-weight: 650; }
 .saveButton:hover:not(:disabled) { color: var(--studio-on-lime, #141128); background: var(--lime); filter: brightness(1.06); }
 .saveButton:disabled { color: var(--ink-2); background: rgba(255, 255, 255, 0.08); cursor: default; }
-.detailActions { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; }
-/* 下载 / 再来一次 / 改一下: equal pills under the main button. */
-.secondaryAction { display: inline-flex; align-items: center; justify-content: center; height: 40px; min-height: 0; padding: 0 10px; border: 0; border-radius: 999px; color: var(--ink);
+.detailActions { display: flex; flex-wrap: wrap; gap: 8px; }
+/* 下载 / 发送到对话 / 再来一次 / 改一下: equal pills under the main button, wrapping cleanly in the 320px sidebar. */
+.secondaryAction { display: inline-flex; flex: 1 1 92px; align-items: center; justify-content: center; height: 40px; min-height: 0; padding: 0 12px; border: 0; border-radius: 999px; color: var(--ink);
   font-size: 13px; font-weight: 600; text-decoration: none; white-space: nowrap; cursor: pointer; background: rgba(255, 255, 255, 0.06); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
   transition: background-color 200ms cubic-bezier(0.23, 1, 0.32, 1); }
 .secondaryAction:hover { color: var(--ink); background: rgba(255, 255, 255, 0.11); }
@@ -189,7 +194,8 @@
 .toolChoice[aria-busy='true'] { color: var(--studio-on-lime, #141128); background: var(--lime); }
 
 @media (max-width: 860px) {
-  .detail { grid-template-columns: minmax(0, 1fr); }
+  .detail { grid-template-columns: minmax(0, 1fr); height: auto; }
+  .stage { min-height: 360px; }
   .info { border-left: 0; border-top: 1px solid rgba(255, 255, 255, 0.07); }
 }
 @media (max-width: 760px) {

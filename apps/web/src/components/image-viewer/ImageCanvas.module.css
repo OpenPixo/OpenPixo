@@ -1,0 +1,430 @@
+/* Shared interactive image inspection canvas: pan/zoom, ruler, channels,
+   flip/rotate preview, pixel grid, and eyedropper readout.
+   Owned by components/image-viewer/ImageCanvas.tsx. */
+
+.root {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.viewport {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+  outline: none;
+}
+.viewport[data-mode='pan']:active,
+.viewport[data-panning='true'] {
+  cursor: grabbing;
+}
+.viewport[data-mode='measure'] {
+  cursor: crosshair;
+}
+.viewport[data-space-pan='true'] {
+  cursor: grab;
+}
+.viewport[data-space-pan='true']:active {
+  cursor: grabbing;
+}
+.viewport:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.checker {
+  --checker-a: #ffffff;
+  --checker-b: #e6e4ee;
+  background-color: var(--checker-a);
+  background-image: conic-gradient(var(--checker-b) 25%, transparent 0 50%, var(--checker-b) 0 75%, transparent 0);
+  background-size: 16px 16px;
+}
+.light {
+  background: #ffffff;
+}
+.dark {
+  background: #17151f;
+}
+
+:global([data-theme='dark']) .checker {
+  --checker-a: #2a2638;
+  --checker-b: #221f2e;
+}
+@media (prefers-color-scheme: dark) {
+  :global(html:not([data-theme])) .checker {
+    --checker-a: #2a2638;
+    --checker-b: #221f2e;
+  }
+}
+
+.stageBox {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+
+.media {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  max-width: none;
+  max-height: none;
+  transform-origin: center center;
+  pointer-events: none;
+  -webkit-user-drag: none;
+}
+
+.channelCanvas {
+  display: block;
+}
+
+.hiddenMedia {
+  opacity: 0;
+}
+
+/* Above 100% each source pixel stays a sharp block, not a blur. */
+.pixelated {
+  image-rendering: pixelated;
+}
+
+/* Until the image reports its size there is nothing to place. */
+.pending {
+  visibility: hidden;
+}
+
+.grid {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, rgba(128, 128, 128, 0.45) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(128, 128, 128, 0.45) 1px, transparent 1px);
+}
+
+.customStage {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  color: var(--text-muted);
+  font-size: 14px;
+  text-align: center;
+}
+
+/* ── Ruler / Measure SVG overlay ── */
+.measureLayer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.measureRectShadow {
+  fill: color-mix(in srgb, var(--accent) 4%, transparent);
+  stroke: rgba(0, 0, 0, 0.55);
+  stroke-width: 2.5;
+  stroke-dasharray: 5 4;
+}
+
+.measureRect {
+  fill: none;
+  stroke: #ffffff;
+  stroke-width: 1.25;
+  stroke-dasharray: 5 4;
+}
+
+.measureLineShadow {
+  stroke: rgba(0, 0, 0, 0.72);
+  stroke-width: 3.5;
+  stroke-linecap: round;
+}
+
+.measureLine {
+  stroke: var(--accent, #6366f1);
+  stroke-width: 1.75;
+  stroke-linecap: round;
+}
+
+.measurePointOuter {
+  fill: rgba(0, 0, 0, 0.78);
+  stroke: #ffffff;
+  stroke-width: 1.5;
+}
+
+.measurePointInner {
+  fill: var(--accent, #6366f1);
+  stroke: #ffffff;
+  stroke-width: 1.25;
+}
+
+.measureTag {
+  position: absolute;
+  z-index: 2;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(16, 15, 24, 0.88);
+  color: #ffffff;
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28), inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+  transform: translate(-50%, -100%);
+}
+
+.svgDefs {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* ── Bottom controls bar ── */
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-height: 40px;
+  padding: 5px 10px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-panel);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.readout {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 150px;
+  min-width: 0;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+  font-family: var(--mono, ui-monospace, monospace);
+}
+
+.position {
+  min-width: 58px;
+  white-space: nowrap;
+}
+
+.color {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.alphaTag {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  flex: none;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.2);
+}
+
+.copied {
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.hintText {
+  font-family: var(--sans, system-ui, sans-serif);
+  color: var(--text-muted);
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.measureReadout {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.measureCopyBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  color: var(--text);
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.measureCopyBtn:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-muted);
+}
+
+.toolGroups {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-inline-start: auto;
+}
+
+.group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.divider {
+  width: 1px;
+  height: 16px;
+  background: var(--border-strong);
+  opacity: 0.65;
+  flex: none;
+}
+
+.channelGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 2px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+}
+
+.channelBtn {
+  height: 24px;
+  min-width: 24px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: calc(var(--radius-sm) - 1px);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 140ms cubic-bezier(0.23, 1, 0.32, 1), color 140ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.channelBtn:hover:not(:disabled) {
+  color: var(--text);
+}
+.channelBtn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.channelBtn[aria-checked='true'] {
+  background: var(--bg-panel);
+  color: var(--text-strong);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+.channelBtn[data-channel='r'][aria-checked='true'] {
+  color: #e5484d;
+}
+.channelBtn[data-channel='g'][aria-checked='true'] {
+  color: #30a46c;
+}
+.channelBtn[data-channel='b'][aria-checked='true'] {
+  color: #3b82f6;
+}
+
+.controls .iconButton {
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+}
+.controls .iconButton[aria-pressed='true'],
+.controls .bgChoice[aria-checked='true'] {
+  color: var(--text-strong);
+  background: var(--bg-muted);
+}
+
+.controls .textButton {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.controls .textButton[aria-pressed='true'] {
+  color: var(--text-strong);
+  background: var(--bg-muted);
+}
+
+.transformBadge {
+  height: 24px;
+  padding: 0 6px;
+  gap: 3px;
+  border-radius: var(--radius-sm);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+}
+
+.bgSample {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.22);
+}
+.sample_checker {
+  background-color: #ffffff;
+  background-image: conic-gradient(#bdbac8 25%, transparent 0 50%, #bdbac8 0 75%, transparent 0);
+  background-size: 7px 7px;
+}
+.sample_light {
+  background: #ffffff;
+}
+.sample_dark {
+  background: #17151f;
+}
+
+.zoom {
+  min-width: 44px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}

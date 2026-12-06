@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Select } from '@openpixo/components';
 import { recipeActsOnResultOf, type RecipeCandidate, type RecipeRun, type RecipeRunQuote, type RecipeRunRequest, type RecipeSummary } from '@openpixo/contracts';
 import { useI18n } from '../../i18n';
@@ -7,6 +7,9 @@ import { adoptStudioCandidates, quoteStudioRun, startStudioRun } from '../../pro
 import { formatCredits } from '../account/account-format';
 import { localizedRecipeCopy } from '../studio/localization';
 import { Icon } from '../Icon';
+import { ImageCanvas } from '../image-viewer/ImageCanvas';
+import { ImageLightbox, type LightboxImageItem } from '../image-viewer/ImageLightbox';
+import type { Size } from '../image-viewer/image-view';
 import { CandidateMedia, stagedFileUrl } from '../studio/CandidateGrid';
 import { RecipeFailure } from '../studio/RecipeFailure';
 import { formFromRun, runSummary, type GenerateForm } from './generate-request';
@@ -65,7 +68,7 @@ export interface GenerateGame { id: string; name: string }
  * picked here. 下载 saves a copy wherever the user picks; 再来一次 and 改一下 put the
  * same request back in the box (plain recipes only).
  */
-export function ResultDetail({ run, candidate, title, readOnly, games, defaultGameId, onBack, onSaved, onOpenFile, onAgain, onEdit, onPickCandidate,
+export function ResultDetail({ run, candidate, title, readOnly, games, defaultGameId, onBack, onSaved, onOpenFile, onSendToChat, onAgain, onEdit, onPickCandidate,
   actions = [], onActionStarted }: {
   run: RecipeRun;
   candidate: RecipeCandidate;
@@ -78,6 +81,8 @@ export function ResultDetail({ run, candidate, title, readOnly, games, defaultGa
   /** Saved into this game; the run comes back with where. */
   onSaved: (run: RecipeRun, projectId: string) => Promise<void>;
   onOpenFile: (projectId: string, path: string) => void;
+  /** Opens the game's chat with this saved image attached (and optional AI edit prompt). */
+  onSendToChat?: ((projectId: string, path: string, prompt: string) => void) | undefined;
   onAgain: (form: GenerateForm) => void;
   onEdit: (form: GenerateForm) => void;
   /** Shows another result of the same run. */
@@ -90,8 +95,15 @@ export function ResultDetail({ run, candidate, title, readOnly, games, defaultGa
   const { t, locale } = useI18n();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
+  const [expanded, setExpanded] = useState(false);
+  const [natural, setNatural] = useState<Size | null>(null);
+  const [sheetMode, setSheetMode] = useState<'sprite' | 'sheet'>('sprite');
   const headingRef = useRef<HTMLHeadingElement | null>(null);
-  useEffect(() => { headingRef.current?.focus({ preventScroll: true }); }, [candidate.id]);
+  useEffect(() => {
+    headingRef.current?.focus({ preventScroll: true });
+    setNatural(null);
+    setSheetMode('sprite');
+  }, [candidate.id]);
 
   const form = formFromRun(run);
   const savedGame = candidate.adoptedPaths?.length ? candidate.adoptedProjectId ?? run.projectId : null;
@@ -157,13 +169,116 @@ export function ResultDetail({ run, candidate, title, readOnly, games, defaultGa
     } finally { setPending(false); }
   }
 
+  const sheetFiles = usable ? spriteSheetFiles(candidate) : null;
+  const primaryFile = candidate.stagedFiles[0];
+  const inspectFileIndex = sheetFiles
+    ? sheetFiles.image
+    : primaryFile?.mime.startsWith('image/')
+      ? 0
+      : null;
+  const inspectUrl = inspectFileIndex !== null ? stagedFileUrl(run, candidate, inspectFileIndex) : null;
+  const imageCandidates = useMemo(
+    () => run.candidates.filter((entry) => Boolean(spriteSheetFiles(entry) || entry.stagedFiles[0]?.mime.startsWith('image/'))),
+    [run.candidates],
+  );
+  const activeCandidateIndex = Math.max(0, imageCandidates.findIndex((entry) => entry.id === candidate.id));
+  const stepCandidate = useCallback((direction: 'previous' | 'next') => {
+    if (!onPickCandidate || imageCandidates.length < 2) return;
+    const nextIndex = direction === 'next'
+      ? (activeCandidateIndex + 1) % imageCandidates.length
+      : (activeCandidateIndex - 1 + imageCandidates.length) % imageCandidates.length;
+    const next = imageCandidates[nextIndex];
+    if (next) onPickCandidate(next.id);
+  }, [onPickCandidate, imageCandidates, activeCandidateIndex]);
+
+  const sendToChat = useCallback(async (promptText: string): Promise<boolean> => {
+    if (readOnly || !usable || !target || !onSendToChat) return false;
+    let adoptedPath = saved[0];
+    if (!adoptedPath) {
+      setPending(true);
+      setError('');
+      try {
+        const adoptedRun = await adoptStudioCandidates(target, run.id, [candidate.id]);
+        await onSaved(adoptedRun, target);
+        const updatedCandidate = adoptedRun.candidates.find((entry) => entry.id === candidate.id);
+        adoptedPath = updatedCandidate?.adoptedPaths?.[0];
+      } catch (cause) {
+        console.warn('[generate] send to chat save failed:', cause);
+        setError(cause instanceof Error && cause.message ? cause.message : t('generate.failed'));
+        return false;
+      } finally {
+        setPending(false);
+      }
+    }
+    if (!adoptedPath) return false;
+    onSendToChat(target, adoptedPath, promptText);
+    return true;
+  }, [readOnly, usable, target, onSendToChat, saved, run.id, candidate.id, onSaved, t]);
+
+  const lightboxItems = useMemo<LightboxImageItem[]>(() => imageCandidates.map((entry) => {
+    const entrySheet = spriteSheetFiles(entry);
+    const fileIndex = entrySheet ? entrySheet.image : 0;
+    const url = stagedFileUrl(run, entry, fileIndex);
+    const entrySavedGame = entry.adoptedPaths?.length ? entry.adoptedProjectId ?? run.projectId : null;
+    const entrySavedPath = entrySavedGame && entrySavedGame === target ? entry.adoptedPaths?.[0] : undefined;
+    return {
+      key: `${run.id}:${entry.id}:${fileIndex}`,
+      src: url,
+      title: run.candidates.length > 1 ? `${label} · ${entry.index + 1}` : label,
+      alt: label,
+      projectId: entrySavedGame ?? undefined,
+      projectPath: entrySavedPath,
+      downloadUrl: url,
+      downloadName: downloadName(run, entry, fileIndex),
+      ...(entrySheet ? {
+        sprite: {
+          playing: true,
+          stage: <SpriteSheetPreview run={run} candidate={entry} />,
+        },
+      } : {}),
+    };
+  }), [imageCandidates, run, label, target]);
+
   return <section className={styles.detail} aria-labelledby="generate-detail-title" data-testid="generate-detail">
     <div className={styles.stage}>
-      <div className={styles.preview}>
-        {/* A result with an engine sprite sheet plays it; its clip is still among the files. */}
-        {usable && spriteSheetFiles(candidate) ? <SpriteSheetPreview run={run} candidate={candidate} />
-          : candidate.stagedFiles[0] ? <CandidateMedia file={candidate.stagedFiles[0]} url={stagedFileUrl(run, candidate, 0)} label={label} />
-          : candidate.error ? null : <p className={styles.muted} role="status">{t('studio.cloud.generating')}</p>}
+      {sheetFiles ? (
+        <div className={styles.stageModeBar} role="group" aria-label={t('fileViewer.imageViewer.tools')}>
+          <button
+            type="button"
+            className={styles.stageModeBtn}
+            aria-pressed={sheetMode === 'sprite'}
+            onClick={() => setSheetMode('sprite')}
+          >
+            {t('fileViewer.imageViewer.viewSprite')}
+          </button>
+          <button
+            type="button"
+            className={styles.stageModeBtn}
+            aria-pressed={sheetMode === 'sheet'}
+            onClick={() => setSheetMode('sheet')}
+          >
+            {t('fileViewer.imageViewer.viewSheet')}
+          </button>
+        </div>
+      ) : null}
+      <div className={inspectUrl ? `${styles.preview} ${styles.previewCanvas}` : styles.preview}>
+        {inspectUrl ? (
+          <ImageCanvas
+            key={`${run.id}:${candidate.id}:${inspectFileIndex}`}
+            src={inspectUrl}
+            alt={label}
+            shortcutsDisabled={expanded}
+            onStep={imageCandidates.length > 1 && onPickCandidate ? stepCandidate : undefined}
+            onExpand={() => setExpanded(true)}
+            onNaturalSize={setNatural}
+            customStage={sheetFiles ? <SpriteSheetPreview run={run} candidate={candidate} /> : undefined}
+            customStageActive={Boolean(sheetFiles && sheetMode === 'sprite')}
+          />
+        ) : primaryFile ? (
+          <CandidateMedia file={primaryFile} url={stagedFileUrl(run, candidate, 0)} label={label} />
+        ) : candidate.error ? null : (
+          <p className={styles.muted} role="status">{t('studio.cloud.generating')}</p>
+        )}
       </div>
       {run.candidates.length > 1 && onPickCandidate && <div className={styles.siblings} role="group" aria-label={t('generate.otherResults')}>
         {run.candidates.map(entry => <button key={entry.id} type="button" className={styles.sibling} aria-pressed={entry.id === candidate.id}
@@ -187,6 +302,7 @@ export function ResultDetail({ run, candidate, title, readOnly, games, defaultGa
           <h3 id="generate-detail-title" ref={headingRef} tabIndex={-1} className={styles.detailTitle}>{label}</h3>
           <p className={styles.detailMeta}>
             <span>{new Date(run.createdAt).toLocaleString(locale, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
+            {natural ? <span>{t('fileViewer.imageViewer.dimensions', { width: natural.width, height: natural.height })}</span> : null}
             {run.candidates.length > 1 && <span>{t('generate.resultNumber', { n: candidate.index + 1, total: run.candidates.length })}</span>}
           </p>
         </div>
@@ -241,6 +357,17 @@ export function ResultDetail({ run, candidate, title, readOnly, games, defaultGa
       <div className={styles.detailActions}>
         {usable && <a className={styles.secondaryAction} href={stagedFileUrl(run, candidate, 0)} download={downloadName(run, candidate, 0)}
           data-testid="generate-download">{t('generate.download')}</a>}
+        {usable && !readOnly && target && onSendToChat && inspectUrl && (
+          <button
+            type="button"
+            className={styles.secondaryAction}
+            disabled={pending}
+            data-testid="generate-send-to-chat"
+            onClick={() => void sendToChat('')}
+          >
+            {t('fileViewer.imageViewer.sendToChat')}
+          </button>
+        )}
         {form && !readOnly && <button type="button" className={styles.secondaryAction} onClick={() => onAgain(form)} data-testid="generate-again">{t('generate.again')}</button>}
         {form && !readOnly && <button type="button" className={styles.secondaryAction} onClick={() => onEdit(form)} data-testid="generate-edit">{t('generate.edit')}</button>}
       </div>
@@ -255,5 +382,22 @@ export function ResultDetail({ run, candidate, title, readOnly, games, defaultGa
         </ul>
       </section>}
     </aside>
+    {expanded && lightboxItems.length > 0 ? (
+      <ImageLightbox
+        items={lightboxItems}
+        index={activeCandidateIndex}
+        onIndex={onPickCandidate && imageCandidates.length > 1 ? (nextIndex) => {
+          const next = imageCandidates[nextIndex];
+          if (next) onPickCandidate(next.id);
+        } : undefined}
+        onClose={() => setExpanded(false)}
+        theme="dark"
+        testId="generate-image-lightbox"
+        viewerOnly={readOnly}
+        defaultSpriteView={sheetMode}
+        onOpenFile={savedGame && saved.length > 0 ? (path) => onOpenFile(savedGame, path) : undefined}
+        onSendToChat={!readOnly && target && onSendToChat ? ({ prompt }) => sendToChat(prompt) : undefined}
+      />
+    ) : null}
   </section>;
 }

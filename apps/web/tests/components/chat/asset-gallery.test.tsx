@@ -8,6 +8,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { PersistedAgentEvent, ProjectAsset } from '@openpixo/contracts';
 import { AssistantMessage } from '../../../src/components/AssistantMessage';
 import { AssetGallery, galleryFrames } from '../../../src/components/chat/AssetGallery';
+import { STAGE_ATTACHMENT_EVENT, type StageAttachmentEventDetail } from '../../../src/runtime/chat/project-file-reference';
 import type { ChatMessage, ProjectFile } from '../../../src/types';
 
 beforeAll(() => {
@@ -56,6 +57,43 @@ describe('AssetGallery', () => {
 
     fireEvent.click(within(viewer).getByRole('button', { name: 'Open in files' }));
     expect(onOpenFile).toHaveBeenCalledWith('assets/hero.png');
+  });
+
+  it('exposes full inspection tools and send-to-chat inside the AssetGallery lightbox', () => {
+    const received: StageAttachmentEventDetail[] = [];
+    const listener = (event: Event) => {
+      event.preventDefault();
+      received.push((event as CustomEvent<StageAttachmentEventDetail>).detail);
+    };
+    window.addEventListener(STAGE_ATTACHMENT_EVENT, listener);
+    try {
+      render(
+        <AssetGallery
+          assets={[{ path: 'assets/hero.png', source: 'media', kind: 'image' }]}
+          projectId="p1"
+          imageSrc={src}
+        />,
+      );
+      fireEvent.click(screen.getByTestId('chat-asset-assets/hero.png'));
+      const viewer = screen.getByTestId('chat-asset-viewer');
+      expect(within(viewer).getByTestId('image-viewer-measure')).toBeTruthy();
+      expect(within(viewer).getByTestId('image-viewer-channels')).toBeTruthy();
+      expect(within(viewer).getByTestId('image-viewer-flip-h')).toBeTruthy();
+      expect(within(viewer).getByTestId('image-viewer-rotate-cw')).toBeTruthy();
+
+      fireEvent.change(within(viewer).getByTestId('image-lightbox-send-input'), {
+        target: { value: 'Make the armor gold' },
+      });
+      fireEvent.submit(within(viewer).getByTestId('image-lightbox-send-form'));
+      expect(received).toHaveLength(1);
+      expect(received[0]).toMatchObject({
+        prompt: 'Make the armor gold',
+        revealChat: true,
+        attachments: [{ path: 'assets/hero.png', name: 'hero.png', kind: 'image' }],
+      });
+    } finally {
+      window.removeEventListener(STAGE_ATTACHMENT_EVENT, listener);
+    }
   });
 
   it('renders nothing for an empty turn', () => {
@@ -142,5 +180,50 @@ describe('AssistantMessage shows the images a turn generated', () => {
     );
     expect(screen.queryByTestId('artifact-card-assets/hero.png')).toBeNull();
     expect(screen.getByTestId('artifact-card-assets/other.png')).toBeTruthy();
+  });
+
+  it('opens inline markdown images in the full lightbox and sends AI edits to chat', () => {
+    const received: StageAttachmentEventDetail[] = [];
+    const listener = (event: Event) => {
+      event.preventDefault();
+      received.push((event as CustomEvent<StageAttachmentEventDetail>).detail);
+    };
+    window.addEventListener(STAGE_ATTACHMENT_EVENT, listener);
+    try {
+      render(
+        <AssistantMessage
+          message={message({
+            events: [],
+            content: 'Pick a style:\n\n![Style A](concept/style-1.png)\n![Style B](concept/style-2.png)',
+          })}
+          streaming={false}
+          projectId="p1"
+          projectFileNames={new Set(['concept/style-1.png', 'concept/style-2.png'])}
+        />,
+      );
+      const triggers = screen.getAllByTestId('md-image-trigger');
+      expect(triggers).toHaveLength(2);
+      fireEvent.click(triggers[0]!);
+      const viewer = screen.getByTestId('chat-inline-image-viewer');
+      expect(within(viewer).getByText('Style A')).toBeTruthy();
+      expect(within(viewer).getByTestId('image-viewer-measure')).toBeTruthy();
+      expect(within(viewer).getByTestId('image-viewer-channels')).toBeTruthy();
+
+      fireEvent.click(within(viewer).getByRole('button', { name: 'Next image' }));
+      expect(within(viewer).getByText('Style B')).toBeTruthy();
+
+      fireEvent.change(within(viewer).getByTestId('image-lightbox-send-input'), {
+        target: { value: 'Add warmer lighting' },
+      });
+      fireEvent.submit(within(viewer).getByTestId('image-lightbox-send-form'));
+      expect(received).toHaveLength(1);
+      expect(received[0]).toMatchObject({
+        prompt: 'Add warmer lighting',
+        revealChat: true,
+        attachments: [{ path: 'concept/style-2.png', name: 'style-2.png', kind: 'image' }],
+      });
+    } finally {
+      window.removeEventListener(STAGE_ATTACHMENT_EVENT, listener);
+    }
   });
 });
