@@ -823,15 +823,17 @@ const MAC_WINDOW_CHROME =
  */
 export const WINDOWS_TITLEBAR_HEIGHT = 40;
 export const WINDOWS_CUSTOM_TITLEBAR_CLASS = "pixo-custom-titlebar";
+/** The buttons' glyph colour per page ground: the light app's ink, or near-white
+ *  over the dark studio pages (生成, 角色, 动态角色), which ask for it on mount. */
+export const WINDOWS_TITLEBAR_SYMBOL_COLORS = Object.freeze({ light: "#2A2645", dark: "#F4F2FA" });
+function windowsTitleBarOverlay(ground: "light" | "dark") {
+  return { color: "#00000000", symbolColor: WINDOWS_TITLEBAR_SYMBOL_COLORS[ground], height: WINDOWS_TITLEBAR_HEIGHT };
+}
 const WINDOWS_WINDOW_CHROME =
   process.platform === "win32"
     ? ({
         titleBarStyle: "hidden" as const,
-        titleBarOverlay: {
-          color: "#00000000",
-          symbolColor: "#2A2645",
-          height: WINDOWS_TITLEBAR_HEIGHT,
-        },
+        titleBarOverlay: windowsTitleBarOverlay("light"),
       })
     : {};
 
@@ -2645,6 +2647,7 @@ export async function createDesktopRuntime(options: DesktopRuntimeOptions): Prom
 
 
   ipcMain.removeAllListeners("pixo:appearance:set-theme");
+  ipcMain.removeAllListeners("pixo:appearance:window-controls-ground");
   ipcMain.removeAllListeners("pixo:attention:set-running");
   ipcMain.removeAllListeners("pixo:attention:request");
   // Agent runs on the taskbar: a progress state while one is going, and a
@@ -2674,6 +2677,25 @@ export async function createDesktopRuntime(options: DesktopRuntimeOptions): Prom
     // is the same value `pinNativeAppearanceToLight` already set at startup.
     nativeTheme.themeSource = theme;
   });
+
+  // The Windows caption buttons are drawn by the OS over a transparent strip,
+  // so their glyphs must contrast with whatever page is underneath. A dark
+  // page asks for light glyphs and gives them back when it closes; a full
+  // page load starts over on the light app.
+  const setWindowControlsGround = (ground: "light" | "dark"): void => {
+    if (process.platform !== "win32" || window.isDestroyed()) return;
+    try {
+      window.setTitleBarOverlay(windowsTitleBarOverlay(ground));
+    } catch (error: unknown) {
+      console.error("desktop title bar overlay update failed", error);
+    }
+  };
+  ipcMain.on("pixo:appearance:window-controls-ground", (event, ground: unknown) => {
+    if (!isHostSender(event)) return;
+    if (ground !== "light" && ground !== "dark") return;
+    setWindowControlsGround(ground);
+  });
+  window.webContents.on("did-navigate", () => setWindowControlsGround("light"));
 
   ipcMain.removeHandler('pixo:print-pdf');
   ipcMain.handle('pixo:print-pdf', async (event, html: unknown, nonce: unknown, options: unknown): Promise<void> => {

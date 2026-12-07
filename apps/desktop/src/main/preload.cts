@@ -387,6 +387,9 @@ const hostBridge = {
     // app theme. Fire-and-forget: the main process validates the value.
     setTheme: (theme: 'light' | 'dark' | 'system'): void =>
       ipcRenderer.send('pixo:appearance:set-theme', theme),
+    // Light caption-button glyphs over the dark studio pages (Windows only).
+    setWindowControlsGround: (ground: 'light' | 'dark'): void =>
+      ipcRenderer.send('pixo:appearance:window-controls-ground', ground),
   },
   attention: {
     setRunning: (running: boolean): void => ipcRenderer.send('pixo:attention:set-running', running),

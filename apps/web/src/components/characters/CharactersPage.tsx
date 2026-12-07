@@ -8,6 +8,7 @@ import { characterErrorCode, dropCharacterSuggestion, fetchCharacterGear, fetchC
 import { navigate } from '../../router';
 import { formatCredits } from '../account/account-format';
 import { Icon } from '../Icon';
+import { useDarkWindowControls } from '../generate/useDarkWindowControls';
 import theme from '../generate/studio-theme.module.css';
 import { CharacterCard } from './CharacterCard';
 import { CharacterDetail } from './CharacterDetail';
@@ -33,6 +34,7 @@ export function CharactersPage({ characterId, games, onOpenAccount, onOpenProjec
   onOpenAccount: () => void;
   onOpenProject: (id: string) => void;
 }) {
+  useDarkWindowControls();
   const { t, locale } = useI18n();
   const status = useCharactersStatus(), signedIn = Boolean(status?.signedIn);
   const { credits } = useOpenPixoCredits(signedIn);

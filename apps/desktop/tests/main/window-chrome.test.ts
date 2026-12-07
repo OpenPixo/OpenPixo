@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 
 const runtimeSource = readFileSync(new URL("../../src/main/runtime.ts", import.meta.url), "utf8");
+const preloadSource = readFileSync(new URL("../../src/main/preload.cts", import.meta.url), "utf8");
 
 /**
  * runtime.ts constructs three BrowserWindows — the brand splash
@@ -83,5 +84,15 @@ describe("desktop BrowserWindow chrome options", () => {
     expect(runtimeSource).toContain("options.updater?.snapshot() ?? unavailableUpdaterStatus()");
     expect(runtimeSource).toContain("options.updater?.status() ?? unavailableUpdaterStatus()");
     expect(runtimeSource).toContain("sendUpdaterStatus()");
+  });
+
+  test("draws the Windows caption buttons light over the dark studio pages", () => {
+    // The glyphs used to stay #2A2645 on 生成 / 角色 / 动态角色, nearly invisible on their dark ground.
+    expect(runtimeSource).toContain('WINDOWS_TITLEBAR_SYMBOL_COLORS = Object.freeze({ light: "#2A2645", dark: "#F4F2FA" })');
+    expect(runtimeSource).toContain('ipcMain.on("pixo:appearance:window-controls-ground"');
+    expect(runtimeSource).toContain("window.setTitleBarOverlay(windowsTitleBarOverlay(ground))");
+    // A reload or crash recovery skips the page's cleanup, so a fresh load starts light again.
+    expect(runtimeSource).toContain('window.webContents.on("did-navigate", () => setWindowControlsGround("light"))');
+    expect(preloadSource).toContain("ipcRenderer.send('pixo:appearance:window-controls-ground', ground)");
   });
 });

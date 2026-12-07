@@ -38,6 +38,7 @@ export type {
   OpenPixoHostPreviewNavigationFailure,
   OpenPixoHostPreviewNavigationFailureListener,
   OpenPixoHostAppearanceTheme,
+  OpenPixoHostWindowControlsGround,
   OpenPixoHostBrowserClearDataOptions,
   OpenPixoHostUpdaterAction,
   OpenPixoHostUpdaterState,

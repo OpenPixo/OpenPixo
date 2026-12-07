@@ -15,6 +15,8 @@
     radial-gradient(24% 36% at 66% 52%, rgba(255, 122, 198, 0.08), transparent 70%); filter: blur(10px); }
 .header { position: absolute; top: 0; left: 0; right: 0; z-index: 5; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center;
   gap: 12px 24px; padding: 14px clamp(16px, 2.4vw, 32px) 26px; pointer-events: none;
+  /* The balance stays left of the Windows caption buttons (styles/window-titlebar.css). */
+  padding-right: calc(clamp(16px, 2.4vw, 32px) + var(--pixo-window-controls-inset, 0px));
   background: linear-gradient(to bottom, rgba(12, 10, 19, 0.92), rgba(12, 10, 19, 0.6) 55%, transparent); }
 .header > * { pointer-events: auto; }
 /* The page's name is for screen readers; the rail already says where you are. */
@@ -40,4 +42,4 @@
 .gameSelect { width: auto; min-width: 150px; height: 32px; padding-top: 0; padding-bottom: 0; padding-left: 2px; border: 0; color: var(--ink); background-color: transparent; font-weight: 600; cursor: pointer; }
 .gameSelect:focus { border: 0; box-shadow: none; }
 .gameSelect option { color: var(--ink); background: var(--bg-elevated); }
-@media (max-width: 760px) { .header { grid-template-columns: minmax(0, 1fr) auto; padding: 12px 16px 20px; } .sections { grid-column: 1 / -1; grid-row: 2; justify-self: center; } }
+@media (max-width: 760px) { .header { grid-template-columns: minmax(0, 1fr) auto; padding: 12px calc(16px + var(--pixo-window-controls-inset, 0px)) 20px 16px; } .sections { grid-column: 1 / -1; grid-row: 2; justify-self: center; } }

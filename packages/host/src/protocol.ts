@@ -133,6 +133,9 @@ export const OPENPIXO_HOST_APPEARANCE_THEMES = Object.freeze({
 export type OpenPixoHostAppearanceTheme =
   (typeof OPENPIXO_HOST_APPEARANCE_THEMES)[keyof typeof OPENPIXO_HOST_APPEARANCE_THEMES];
 
+/** The page's ground under the window controls: `dark` asks for light glyphs. */
+export type OpenPixoHostWindowControlsGround = "light" | "dark";
+
 export const OPENPIXO_HOST_UPDATER_ACTIONS = Object.freeze({
   CHECK: "check",
   CLEAR_CACHE: "clear-cache",
@@ -370,6 +373,12 @@ export type OpenPixoHostBridge = {
   // must feature-detect before invoking.
   appearance?: {
     setTheme(theme: OpenPixoHostAppearanceTheme): void;
+    /**
+     * What the page shows under the window's own minimise / maximise / close
+     * buttons (the Windows window controls overlay), so the host draws them in
+     * a colour that reads on it. Optional on older hosts; other platforms ignore it.
+     */
+    setWindowControlsGround?(ground: OpenPixoHostWindowControlsGround): void;
   };
   // Optional: what the taskbar shows about agent runs. Fire-and-forget; older
   // hosts and the browser have none, so callers feature-detect.

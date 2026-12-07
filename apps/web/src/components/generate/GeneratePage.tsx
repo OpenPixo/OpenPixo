@@ -9,6 +9,7 @@ import { navigate } from '../../router';
 import { takeGenerateHandoff } from '../studio/entry';
 import { GenerateView, type GenerateSection } from './GenerateView';
 import styles from './GeneratePage.module.css';
+import { useDarkWindowControls } from './useDarkWindowControls';
 import theme from './studio-theme.module.css';
 
 const LAST_GAME_KEY = 'pixo:generate:game';
@@ -36,6 +37,7 @@ export function GeneratePage({ routeProjectId, games, onOpenAccount, onOpenExten
   onOpenAccount: () => void;
   onOpenExtensions: () => void;
 }) {
+  useDarkWindowControls();
   const { t, locale } = useI18n();
   const account = useOpenPixoAccount();
   const signedIn = isCloudAccountAvailable(account.status) && Boolean(account.status?.signedIn);

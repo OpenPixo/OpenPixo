@@ -8,6 +8,7 @@ import { dropMotionSuggestion, fetchMotionCharacters, motionErrorCode, refreshMo
 import { navigate } from '../../router';
 import { formatCredits } from '../account/account-format';
 import { Icon } from '../Icon';
+import { useDarkWindowControls } from '../generate/useDarkWindowControls';
 import theme from '../generate/studio-theme.module.css';
 import { errorText, isOpen } from './motion-text';
 import { MotionCard } from './MotionCard';
@@ -35,6 +36,7 @@ export function MotionPage({ characterId, games, onOpenAccount, onOpenProject }:
   onOpenAccount: () => void;
   onOpenProject: (id: string) => void;
 }) {
+  useDarkWindowControls();
   const { t, locale } = useI18n();
   const status = useMotionStatus(), signedIn = Boolean(status?.signedIn);
   const { credits } = useOpenPixoCredits(signedIn);
