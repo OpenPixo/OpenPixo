@@ -5,7 +5,7 @@
 
 export { HOLD, buildAnimations, headBox, retargetWeapon, MOTION_NAMES } from './animations.js';
 export type { AnimEvent, Animation, MotionName, Timeline, TrackKey, WeaponTrack, Window } from './animations.js';
-export { JOINT_BLEND, buildCharacterData, limbWeighting, soleY } from './build.js';
+export { JOINT_BLEND, KNEE_SIDE_FROM_DRAWING, buildCharacterData, limbWeighting, soleY } from './build.js';
 export type { CharacterData, JointBlend, LegIK, LimbWeighting, SpringChain, UVRect, WeaponPoints } from './build.js';
 export { CharacterInstance, WEAPON_ATTACK_DIG, WEAPON_REST_CLEARANCE, createCharacter, fitWeaponToGround, sampleMotion, sampleMotionFrames } from './character.js';
 export type { BonePose, InstanceOptions, MeshPose, PoseFrame, SampleOptions, StepOptions } from './character.js';

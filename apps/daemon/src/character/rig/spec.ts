@@ -27,7 +27,7 @@ import {
 } from './image.js';
 import { FIST_PART, findFist, fistOutline } from './fist.js';
 import { pieces, toPoint, type Piece } from './read.js';
-import type { DesignSpec, FinishSpec, JointRef, PartSpec, Point, RigSpec, WeaponSpec } from './types.js';
+import type { Box, DesignSpec, FinishSpec, JointRef, PartSpec, Point, RigSpec, WeaponSpec } from './types.js';
 
 /** The design choices of a character (the prototype's `chars/<c>/char.json`; only these fields are read). */
 export interface RigSource {
@@ -65,6 +65,10 @@ export interface MakeRigSpecResult {
   grip?: Picture;
   /** Handle pixels cut from the grip piece. */
   trimmed: number;
+  /** Pixels of the grip piece before the cut (for checks: how much of it was cut). */
+  gripArea: number;
+  /** Where the cut handle was, drawing pixels (x, y, width, height), when anything was cut. */
+  trimBox?: Box;
   /**
    * Palm hold: pixels where the design shows the weapon over the near forearm, less those where it shows the forearm
    * over the weapon (below -400 the weapon goes under the whole arm and there is no fist overlay).
@@ -239,6 +243,23 @@ export function makeRigSpec(input: MakeRigSpecInput): MakeRigSpecResult {
   }
   const keep = labelMask(cc, keepLabel, gm2.width, gm2.height);
   const trimmed = maskCount(grip.mask) - maskCount(keep);
+  let trimBox: Box | undefined;
+  if (trimmed > 0) {
+    let x0 = Infinity;
+    let y0 = Infinity;
+    let x1 = -Infinity;
+    let y1 = -Infinity;
+    for (let i = 0; i < keep.data.length; i++) {
+      if (!grip.mask.data[i] || keep.data[i]) continue;
+      const x = i % W;
+      const y = (i - x) / W;
+      x0 = Math.min(x0, x);
+      y0 = Math.min(y0, y);
+      x1 = Math.max(x1, x);
+      y1 = Math.max(y1, y);
+    }
+    trimBox = [x0, y0, x1 - x0 + 1, y1 - y0 + 1];
+  }
   const weapon: WeaponSpec = {
     ...src.weapon,
     guard: toPoint(ha),
@@ -503,7 +524,13 @@ export function makeRigSpec(input: MakeRigSpecInput): MakeRigSpecResult {
     weapon,
     ...(Object.keys(ignore).length ? { ignore } : {}),
   };
-  const result: MakeRigSpecResult = { spec, trimmed, ...(handleOver !== undefined ? { handleOver } : {}) };
+  const result: MakeRigSpecResult = {
+    spec,
+    trimmed,
+    gripArea: grip.area,
+    ...(trimBox ? { trimBox } : {}),
+    ...(handleOver !== undefined ? { handleOver } : {}),
+  };
   if (trimmed > 0.02 * grip.area) {
     const g2: RgbaImage = { width: graw.width, height: graw.height, data: graw.data.slice() };
     for (let i = 0; i < keep.data.length; i++) if (!keep.data[i]) g2.data[i * 4 + 3] = 0;

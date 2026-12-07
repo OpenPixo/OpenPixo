@@ -342,6 +342,13 @@ export function buildAnimations(R: RigData, boneIndex: Record<string, number>): 
   // (it stretches on the way up); the head lands a frame and a half late and nods.
   const legLen = legs.length ? legs.reduce((a, g) => a + g.l1 + g.l2, 0) / legs.length : WALK_LEG;
   const step = Math.min(1, legLen / WALK_LEG);
+  // The other motions move the hips and feet (the attack's crouch, lunge and step, the hurt's lean-back, the dash and
+  // the hop) by this share of their keyed pixels: the square of the walk's, since a leg half as long reaches half as
+  // far and, its knee and ankle as thick as anyone's, bends only about half as far before its outline folds. The same
+  // pixels bent the brute's stubby legs (0.58 of WALK_LEG) about 70 degrees at knee and ankle at once, and his boots and
+  // baggy trousers, drawn round a shin shorter than they are thick, tore and folded over (2026-12-07). Legs of
+  // WALK_LEG or longer move by the keyed pixels.
+  const low = step * step;
   const S = 38 * step;
   const LIFT = 32 * step;
   const ST = 0.5;
@@ -423,13 +430,13 @@ export function buildAnimations(R: RigData, boneIndex: Record<string, number>): 
       chest: [[0, 1, 1, 'ease'], [WB, 0.93, 1.03, 'ease'], [I, 1.07, 0.99, 'linear'], [F, 1.06, 0.99, 'ease'], [END, 1, 1]],
       armF1: [[0, 1, 1, 'ease'], [WB, 1.05, 1, 'ease'], [I, 0.9, 1, 'linear'], [F, 0.9, 1, 'ease'], [END, 1, 1]],
     });
-    const lunge = { x: 62, y: -50 };
-    const crouch = { x: -20, y: -30 };
-    const follow = { x: 68, y: -52 };
+    const lunge = { x: 62 * low, y: -50 * low };
+    const crouch = { x: -20 * low, y: -30 * low };
+    const follow = { x: 68 * low, y: -52 * low };
     keyed(attack, 'translate', {
       hip: [[0, 0, 0, 'ease'], [WB, crouch.x, crouch.y, 'ease'], [I, lunge.x, lunge.y, 'linear'], [F, follow.x, follow.y, 'ease'], [END, 0, 0]],
       // the front foot lifts on the wind-up and lands just before the impact; it steps back during the recovery
-      tgtF: [[0, 0, 0, 'ease'], [WB + 0.02, 34, 22, 'ease'], [I - 0.01, 80, 0, 'linear'], [F + 0.03, 80, 0, 'ease'], [0.34, 34, 12, 'ease'], [END, 0, 0]],
+      tgtF: [[0, 0, 0, 'ease'], [WB + 0.02, 34 * low, 22 * low, 'ease'], [I - 0.01, 80 * low, 0, 'linear'], [F + 0.03, 80 * low, 0, 'ease'], [0.34, 34 * low, 12 * low, 'ease'], [END, 0, 0]],
       // the back foot slides in a little, and further if the lunge would stretch that leg past its reach; keyed on the
       // hip's own keys and curves, so it keeps pace with the body in between
       tgtN: [
@@ -467,8 +474,8 @@ export function buildAnimations(R: RigData, boneIndex: Record<string, number>): 
       armN1: [[0, 1, 1, 'ease'], [CAST.windup, 1, 1, 'snap'], [I, 1.08, 1.03, 'linear'], [F, 1.08, 1.03, 'ease'], [END, 1, 1]],
     });
     keyed(attack, 'translate', {
-      hip: [[0, 0, 0, 'ease'], [WB, -14, -6, 'ease'], [I, 30, -22, 'linear'], [F, 34, -24, 'ease'], [END, 0, 0]],
-      tgtF: [[0, 0, 0, 'ease'], [WB + 0.02, 20, 18, 'ease'], [I - 0.01, 40, 0, 'linear'], [F + 0.04, 40, 0, 'ease'], [END, 0, 0]],
+      hip: [[0, 0, 0, 'ease'], [WB, -14 * low, -6 * low, 'ease'], [I, 30 * low, -22 * low, 'linear'], [F, 34 * low, -24 * low, 'ease'], [END, 0, 0]],
+      tgtF: [[0, 0, 0, 'ease'], [WB + 0.02, 20 * low, 18 * low, 'ease'], [I - 0.01, 40 * low, 0, 'linear'], [F + 0.04, 40 * low, 0, 'ease'], [END, 0, 0]],
     });
     attack.events.push({ t: I, name: 'cast' });
   }
@@ -485,7 +492,7 @@ export function buildAnimations(R: RigData, boneIndex: Record<string, number>): 
     spine: [[0, 14, 'out'], [R1, 17, 'ease'], [HURT_LEN, 0]], chest: [[0, 8, 'out'], [R1, 10, 'ease'], [HURT_LEN, 0]], head: [[0, 13, 'out'], [R1 + 0.03, 21, 'ease'], [HURT_LEN, 0]],
     armN1: [[0, 16, 'out'], [R1, 21, 'ease'], [HURT_LEN, 0]], armF1: [[0, 26, 'out'], [R1, 34, 'ease'], [HURT_LEN, 0]], armF2: [[0, 20, 'out'], [R1, 28, 'ease'], [HURT_LEN, 0]],
   });
-  keyed(hurt, 'translate', { hip: [[0, -26, -14, 'out'], [R1, -34, -18, 'ease'], [HURT_LEN, 0, 0]] });
+  keyed(hurt, 'translate', { hip: [[0, -26 * low, -14 * low, 'out'], [R1, -34 * low, -18 * low, 'ease'], [HURT_LEN, 0, 0]] });
   keyed(hurt, 'scale', { chest: [[0, 0.94, 1.02, 'out'], [R1, 0.92, 1.03, 'ease'], [HURT_LEN, 1, 1]] });
   A.hurt = hurt;
 
@@ -494,14 +501,14 @@ export function buildAnimations(R: RigData, boneIndex: Record<string, number>): 
   const hold = (pose: Record<string, PoseSpec>, extra: Partial<Animation> = {}): Animation => sampled(newAnim(0.5, extra), 1, () => pose);
   A.dash = hold(
     {
-      hip: { y: -34, x: 14, r: -4 }, spine: { r: -16 }, chest: { r: -6 }, head: { r: 16 }, armN1: { r: 32 }, armN2: { r: 24 }, handN: { r: 12 }, armF1: { r: -42, sx: 0.94, sy: 1 }, armF2: { r: 34 },
-      tgtN: { x: -80, y: 46, r: -22 }, tgtF: { x: 70, y: 18, r: -8 },
+      hip: { y: -34 * low, x: 14 * low, r: -4 }, spine: { r: -16 }, chest: { r: -6 }, head: { r: 16 }, armN1: { r: 32 }, armN2: { r: 24 }, handN: { r: 12 }, armF1: { r: -42, sx: 0.94, sy: 1 }, armF2: { r: 34 },
+      tgtN: { x: -80 * low, y: 46 * low, r: -22 }, tgtF: { x: 70 * low, y: 18 * low, r: -8 },
     },
     { ghost: true },
   );
   A.hop = hold({
-    hip: { y: -12 }, spine: { r: 7 }, chest: { r: 4 }, head: { r: -5 }, armN1: { r: -12 }, armF1: { r: 36 }, armF2: { r: 26 },
-    tgtN: { x: -10, y: 80, r: 14 }, tgtF: { x: 10, y: 56, r: 10 },
+    hip: { y: -12 * low }, spine: { r: 7 }, chest: { r: 4 }, head: { r: -5 }, armN1: { r: -12 }, armF1: { r: 36 }, armF2: { r: 26 },
+    tgtN: { x: -10 * low, y: 80 * low, r: 14 }, tgtF: { x: 10 * low, y: 56 * low, r: 10 },
   });
 
   for (const n in A) {

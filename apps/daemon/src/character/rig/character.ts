@@ -23,10 +23,10 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { buildRig } from './build.js';
-import { applyArmour, type GearLayout } from './gear.js';
+import { applyArmour, type ArmourSet, type GearLayout } from './gear.js';
 import { decodePicture, type Picture } from './image.js';
-import { readJoints } from './read.js';
-import { makeRigSpec, type HairLock, type RigSource } from './spec.js';
+import { readJoints, type MapJoints } from './read.js';
+import { makeRigSpec, type HairLock, type MakeRigSpecResult, type RigSource } from './spec.js';
 import type { Point, RigData, RigSpec } from './types.js';
 import {
   fistPalette,
@@ -97,6 +97,40 @@ export interface BuildCharacterResult {
   ownFrom: 'grip' | 'sheet';
   /** Scale of the extra weapons sheet, when weapons were painted alone. */
   weaponScale?: number;
+  /** What the build read and made on the way, for the picture checks (`buildCharacter(src, out, { facts: true })`). */
+  facts?: BuildFacts;
+}
+
+/** What a build read and made on the way: the inputs of the picture checks. Nothing here changes what is built. */
+export interface BuildFacts {
+  source: RigSource;
+  /** The part pictures by stem and `ref` (the design), as read. */
+  pictures: Record<string, Picture>;
+  map: Picture;
+  /** The map's joints as read, when they were read from the map (not from a joints file). */
+  mapRead?: MapJoints;
+  /** The spec's handle trim of the grip picture (`makeRigSpec`). */
+  trim: Pick<MakeRigSpecResult, 'trimmed' | 'gripArea' | 'trimBox' | 'handleOver'>;
+  /** The own weapon as taken from the grip picture, and the one used (the same, or the sheet's first). */
+  ownTaken: WeaponPicture;
+  ownUsed: WeaponPicture;
+  /** Whether a weapons-alone sheet was there. */
+  weaponsAlone: boolean;
+  /** The extra weapons and how they were taken: from the weapons-alone sheet, or out of the fists painted. */
+  extra: WeaponPicture[];
+  extraFrom?: 'sheet' | 'fists';
+  /** Fists only: how each weapon was taken out of its fist. */
+  extraRemovals?: HandRemoval[];
+  /** Armour: the gear layout, the painted sheet and the sheet as sent, and every set laid over the character. */
+  gear?: { layout: GearLayout; painted?: Picture; sheet?: Picture; faceMask?: Picture };
+  armour: ArmourSet[];
+  /** Every variant's spec and pictures as built (weapon placed in the palm). */
+  builds: { id: string; kind: BuiltVariant['kind']; spec: RigSpec; pictures: Record<string, Picture> }[];
+}
+
+export interface BuildCharacterOptions {
+  /** Keep what the build read and made (`BuildCharacterResult.facts`), for the picture checks. Holds every picture. */
+  facts?: boolean;
 }
 
 const ARMOUR_NAMES = ['iron', 'fur', 'bronze'];
@@ -109,7 +143,7 @@ const readPicture = async (file: string): Promise<Picture> => decodePicture(awai
  * Build every variant of a character. With `outDir`, writes `<outDir>/<id>/rig-data.json` and `atlas.png` per
  * variant and `<outDir>/variants.json`.
  */
-export async function buildCharacter(src: CharacterSource, outDir?: string): Promise<BuildCharacterResult> {
+export async function buildCharacter(src: CharacterSource, outDir?: string, opts: BuildCharacterOptions = {}): Promise<BuildCharacterResult> {
   const source = await readJson<RigSource>(src.charJson);
   // every weapon is held in the palm of the arm's own fist
   source.hold = 'palm';
@@ -117,14 +151,17 @@ export async function buildCharacter(src: CharacterSource, outDir?: string): Pro
   for (const stem of [...Object.keys(source.images), 'ref']) pictures[stem] = await readPicture(path.join(src.artDir, `${stem}.png`));
   const map = await readPicture(src.map);
   let mapJoints: Record<string, Point>;
+  let mapRead: MapJoints | undefined;
   if (src.mapJoints) mapJoints = await readJson<Record<string, Point>>(src.mapJoints);
   else {
     const read = readJoints(map);
+    mapRead = read;
     if (read.missing.length) throw new Error(`${src.name}: the map does not show ${read.missing.join(', ')}`);
     mapJoints = read.joints;
   }
   const locks = (await readJson<{ locks: HairLock[] }>(src.locks)).locks;
-  const { spec, grip: trimmedGrip } = makeRigSpec({ name: src.name, source, mapJoints, locks, pictures, map });
+  const made = makeRigSpec({ name: src.name, source, mapJoints, locks, pictures, map });
+  const { spec, grip: trimmedGrip } = made;
   const { ref: _ref, ...parts } = pictures;
   const plain = spec.label.replace(' (auto)', '');
   const g = src.gearDir;
@@ -139,6 +176,8 @@ export async function buildCharacter(src: CharacterSource, outDir?: string): Pro
   let extra: WeaponPicture[] = [];
   let weaponScale: number | undefined;
   let ownFrom: BuildCharacterResult['ownFrom'] = 'grip';
+  let extraFrom: BuildFacts['extraFrom'];
+  let extraRemovals: HandRemoval[] | undefined;
   if (has('weapons-alone.png')) {
     const sheet = await readPicture(path.join(g!, 'weapons-alone.png'));
     // the sheet's scale: from the same weapons painted into the fist when there are some (the prototype's
@@ -150,19 +189,23 @@ export async function buildCharacter(src: CharacterSource, outDir?: string): Pro
       WEAPON_NAMES,
     );
     extra = r.weapons;
+    extraFrom = 'sheet';
     weaponScale = r.scale;
     if (!usable.ok) {
       ownWeaponPicture = r.own;
       ownFrom = 'sheet';
     }
   } else if (layout?.weapon?.length && has('weapon-painted.png') && has('weapon-sheet.png')) {
-    extra = weaponsFromFists(
+    const r = weaponsFromFists(
       await readPicture(path.join(g!, 'weapon-painted.png')),
       await readPicture(path.join(g!, 'weapon-sheet.png')),
       layout.weapon.map((e) => ({ col: e.col, at: e.at, size: e.size })),
       WEAPON_NAMES,
       fistPalette(spec, parts, map),
-    ).weapons;
+    );
+    extra = r.weapons;
+    extraFrom = 'fists';
+    extraRemovals = r.removals;
   }
   if (!usable.ok && ownFrom === 'grip') {
     throw new Error(
@@ -174,14 +217,17 @@ export async function buildCharacter(src: CharacterSource, outDir?: string): Pro
   const builds: { id: string; kind: BuiltVariant['kind']; spec: RigSpec; pictures: Record<string, Picture> }[] = [];
   const base = placeWeapon(spec, parts, ownWeaponPicture);
   builds.push({ id: src.name, kind: 'base', ...base });
+  let gear: BuildFacts['gear'];
+  let armour: ArmourSet[] = [];
   if (g && layout && has('armour-painted.png')) {
-    const sets = applyArmour(spec, parts, {
+    gear = {
       layout,
       painted: await readPicture(path.join(g, 'armour-painted.png')),
       ...(has('armour-sheet.png') ? { sheet: await readPicture(path.join(g, 'armour-sheet.png')) } : {}),
       ...(has('face-mask.png') ? { faceMask: await readPicture(path.join(g, 'face-mask.png')) } : {}),
-      names: ARMOUR_NAMES,
-    });
+    };
+    const sets = applyArmour(spec, parts, { ...gear, painted: gear.painted!, names: ARMOUR_NAMES });
+    armour = sets;
     for (const s of sets) {
       const placed = placeWeapon(s.spec, { ...parts, ...s.parts }, ownWeaponPicture);
       builds.push({ id: `${src.name}-a${s.set + 1}`, kind: 'armour', ...placed });
@@ -209,5 +255,29 @@ export async function buildCharacter(src: CharacterSource, outDir?: string): Pro
       JSON.stringify(variants.map((v) => ({ id: v.id, label: v.label, kind: v.kind })), null, 1),
     );
   }
-  return { spec, variants, own: taken.removal, ownUsable: usable, ownFrom, ...(weaponScale !== undefined ? { weaponScale } : {}) };
+  const result: BuildCharacterResult = { spec, variants, own: taken.removal, ownUsable: usable, ownFrom, ...(weaponScale !== undefined ? { weaponScale } : {}) };
+  if (opts.facts) {
+    result.facts = {
+      source,
+      pictures,
+      map,
+      ...(mapRead ? { mapRead } : {}),
+      trim: {
+        trimmed: made.trimmed,
+        gripArea: made.gripArea,
+        ...(made.trimBox ? { trimBox: made.trimBox } : {}),
+        ...(made.handleOver !== undefined ? { handleOver: made.handleOver } : {}),
+      },
+      ownTaken: taken.weapon,
+      ownUsed: ownWeaponPicture,
+      weaponsAlone: has('weapons-alone.png'),
+      extra,
+      ...(extraFrom ? { extraFrom } : {}),
+      ...(extraRemovals ? { extraRemovals } : {}),
+      ...(gear ? { gear } : {}),
+      armour,
+      builds,
+    };
+  }
+  return result;
 }
