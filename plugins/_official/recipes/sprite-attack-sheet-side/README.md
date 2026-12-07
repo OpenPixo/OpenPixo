@@ -11,7 +11,7 @@ Step 1 of a side-view attack animation, for platformers, brawlers and other side
 
 ## Inputs
 
-- `character` (character-ref, required): the design to follow.
+- `character` (character-ref) or `picture` (image-ref), exactly one: the design to follow, a saved character or a picture of one. With no game, `picture` is an upload (`pixo recipe reference <file>`). On the Tools page (工具) this is the tool's first step.
 - `attack` (text, required): what the strike is, e.g. "one fast horizontal sword slash". Use the same words in both steps.
 - `style` (text): empty takes the game's look.
 

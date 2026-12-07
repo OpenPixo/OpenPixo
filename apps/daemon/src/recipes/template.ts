@@ -22,15 +22,49 @@ export function validateRecipeInputs(recipe: Recipe, supplied: Record<string, un
     }
     inputs[field.name] = value;
   }
+  for (const group of recipe.oneOf ?? []) {
+    const given = group.filter(name => inputs[name] !== undefined && inputs[name] !== '');
+    if (given.length === 0) throw new Error(`Missing input: one of ${group.join(', ')}`);
+    if (given.length > 1) throw new Error(`Give only one of: ${group.join(', ')}`);
+  }
   return inputs;
 }
 
-export function recipeVariables(inputs: Record<string, unknown>, engine?: EngineProfile | null, character?: CharacterCard): Record<string, unknown> {
+/** What a recipe's `{{character.*}}` templates read. */
+export type RecipeCharacterFields = Pick<CharacterCard, 'slug' | 'name' | 'description' | 'style'>;
+
+/**
+ * A picture standing in for a saved character (specs/current/tools-page.md §4): the picture is
+ * the design reference, and its file name names the files. An uploaded picture is named by its
+ * hash, so it gives a short `character-<hash>` name.
+ */
+export function pictureCharacter(picture: string): RecipeCharacterFields {
+  const base = (picture.split(/[\\/]/u).at(-1) ?? '').replace(/\.[^.]*$/u, '');
+  const slug = /^[a-f0-9]{64}$/u.test(base) ? `character-${base.slice(0, 8)}`
+    : base.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/gu, '-').replace(/^-+|-+$/gu, '').slice(0, 60).replace(/-+$/u, '') || 'character';
+  return { slug, name: 'the character shown in the reference image', description: 'drawn exactly as the reference image shows it, same design, colours and proportions', style: '' };
+}
+
+/**
+ * The picture input that stands in for this recipe's character, when the user gave a picture
+ * instead of a character: an image-ref in the same `oneOf` group as a character-ref.
+ */
+export function standInPicture(recipe: Recipe, inputs: Record<string, unknown>): string | null {
+  for (const group of recipe.oneOf ?? []) {
+    const fields = group.map(name => recipe.inputs.find(field => field.name === name));
+    if (!fields.some(field => field?.type === 'character-ref')) continue;
+    const picture = fields.find(field => field?.type === 'image-ref' && typeof inputs[field.name] === 'string' && inputs[field.name] !== '');
+    if (picture) return String(inputs[picture.name]);
+  }
+  return null;
+}
+
+export function recipeVariables(inputs: Record<string, unknown>, engine?: EngineProfile | null, character?: RecipeCharacterFields): Record<string, unknown> {
   const root = (engine?.assetRoots[0] || 'assets').replaceAll('\\', '/').replace(/\/$/, '') || 'assets';
   return { ...inputs, 'engine.id': engine?.engine ?? 'unknown', 'engine.assetRoot': root,
     ...Object.fromEntries(Object.entries({ sprite: 'sprites', texture: 'textures', ui: 'ui', audio: 'audio', model: 'models' })
       .map(([key, dir]) => [`engine.${key}Root`, `${root}/${dir}`])),
-    ...(character ? Object.fromEntries(['slug', 'name', 'description', 'style'].map(key => [`character.${key}`, character[key as keyof CharacterCard]])) : {}),
+    ...(character ? Object.fromEntries(['slug', 'name', 'description', 'style'].map(key => [`character.${key}`, character[key as keyof RecipeCharacterFields]])) : {}),
   };
 }
 export function renderRecipeTemplate(template: string, variables: Record<string, unknown>): string {

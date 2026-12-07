@@ -17,12 +17,13 @@ export function recipeExampleUrl(recipeId: string, index: number, which: 'before
 }
 
 /**
- * The presets 生成 offers: media recipes other than the box's plain ones. With no game,
+ * The presets 生成 offers: media recipes other than the box's plain ones and the Tools page's tools. With no game,
  * only recipes for any engine that need no character; with a game, those its engine can use.
  */
 export function generatePresets(recipes: readonly RecipeSummary[], game: { engine?: GameEngineId | null | undefined } | null): RecipeSummary[] {
-  // An action recipe acts on a result, so it is offered on that result (ResultDetail), not as a preset.
-  return recipes.filter(recipe => recipe.surface !== 'code' && recipe.surface !== 'video' && !recipe.acts && !PLAIN_RECIPES.has(plainId(recipe.id))
+  // An action recipe acts on a result, so it is offered on that result (ResultDetail), not as a preset;
+  // a tool starts from a picture the user has, so it is on the Tools page (工具), not here.
+  return recipes.filter(recipe => recipe.surface !== 'code' && recipe.surface !== 'video' && !recipe.acts && !recipe.tool && !PLAIN_RECIPES.has(plainId(recipe.id))
     && (game ? recipeMatchesEngine(recipe, game.engine) : recipe.engines.includes('any') && !recipe.needsGame));
 }
 

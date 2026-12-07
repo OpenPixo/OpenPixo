@@ -6,7 +6,7 @@ One image with the character shown from several angles at the same scale, keyed 
 
 ## Inputs
 
-- `character` (character-ref, required): Character
+- `character` (character-ref) or `picture` (image-ref), exactly one: a saved character, or a picture of one (an upload with no game, `pixo recipe reference <file>`).
 - `views` (select, default `front, side and back`): Views
 - `style` (select, default `match the reference images`): Art style
 

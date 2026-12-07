@@ -23,6 +23,8 @@ export type EntryHomeView =
   | 'game-hub'
   // 生成: the one generator for images, audio and 3D, with or without a game.
   | 'generate'
+  // 工具: tools that start from a picture the user has (specs/current/tools-page.md).
+  | 'tools'
   // 角色: finished characters whose gear can be changed, for every game.
   | 'characters'
   // 动态角色: one character that moves, made from one portrait.
@@ -44,6 +46,8 @@ export type Route =
       storeTab?: 'style' | 'recipe' | 'character-card';
       /** 生成 opened for this game (`/generate/:projectId`); absent is the page's last choice. */
       generateProjectId?: string;
+      /** One tool (`/tools/:id`, the recipe id without `openpixo/`); absent is the gallery. */
+      toolId?: string;
       /** One character (`/characters/:id`); absent is the list. */
       characterId?: string;
       /** One moving character (`/motion/:id`); absent is the page. */
@@ -79,6 +83,9 @@ export function parseRoute(pathname: string): Route {
   }
   if (parts[0] === 'motion') {
     return { kind: 'home', view: 'motion', ...(parts[1] ? { motionId: decodeURIComponent(parts[1]) } : {}) };
+  }
+  if (parts[0] === 'tools') {
+    return { kind: 'home', view: 'tools', ...(parts[1] ? { toolId: decodeURIComponent(parts[1]) } : {}) };
   }
   if (parts[0] === 'generate') {
     return { kind: 'home', view: 'generate', ...(parts[1] ? { generateProjectId: decodeURIComponent(parts[1]) } : {}) };
@@ -161,6 +168,7 @@ export function buildPath(route: Route): string {
     if (route.view === 'game-hub') return '/game-hub';
     if (route.view === 'characters') return route.characterId ? `/characters/${encodeURIComponent(route.characterId)}` : '/characters';
     if (route.view === 'motion') return route.motionId ? `/motion/${encodeURIComponent(route.motionId)}` : '/motion';
+    if (route.view === 'tools') return route.toolId ? `/tools/${encodeURIComponent(route.toolId)}` : '/tools';
     if (route.view === 'generate') return route.generateProjectId ? `/generate/${encodeURIComponent(route.generateProjectId)}` : '/generate';
     if (route.view === 'integrations') return '/integrations';
     if (route.view === 'community') return '/';

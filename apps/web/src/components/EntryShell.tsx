@@ -6,6 +6,7 @@
 // wrapper that passes data and callbacks through to this shell.
 
 import { GeneratePage } from './generate/GeneratePage';
+import { ToolsPage } from './tools/ToolsPage';
 import { CharactersPage } from './characters/CharactersPage';
 import { MotionPage } from './motion/MotionPage';
 import { StoreProjectActions } from './StoreProjectActions';
@@ -710,7 +711,7 @@ export function EntryShell({
           />
         ) : null}
         <main
-          className={`entry-main entry-main--scroll${view === 'home' ? ` ${styles.homeScroll}` : ''}${view === 'generate' || view === 'characters' || view === 'motion' ? ` ${styles.generateScroll}` : ''}`}
+          className={`entry-main entry-main--scroll${view === 'home' ? ` ${styles.homeScroll}` : ''}${view === 'generate' || view === 'tools' || view === 'characters' || view === 'motion' ? ` ${styles.generateScroll}` : ''}`}
           ref={entryMainScrollRef}
         >
           {/* Navigation and search belong to the rail; the home content uses
@@ -722,7 +723,7 @@ export function EntryShell({
             className={[
               'entry-main__inner',
               view === 'home' ? '' : 'entry-main__inner--wide',
-              view === 'generate' || view === 'characters' || view === 'motion' ? styles.generateInner : '',
+              view === 'generate' || view === 'tools' || view === 'characters' || view === 'motion' ? styles.generateInner : '',
             ].filter(Boolean).join(' ')}
           >
             <div className="entry-main__view-home" data-testid="entry-view-home" data-active={view === 'home' ? 'true' : 'false'} {...inactiveViewProps(view === 'home')}>
@@ -772,6 +773,8 @@ export function EntryShell({
 
             {view === 'generate' ? <GeneratePage routeProjectId={route.kind === 'home' ? route.generateProjectId : undefined} games={projects}
               onOpenAccount={() => onOpenSettings('account')} onOpenExtensions={() => changeView('store')} /> : null}
+            {view === 'tools' ? <ToolsPage toolId={route.kind === 'home' ? route.toolId : undefined} games={projects}
+              onOpenAccount={() => onOpenSettings('account')} /> : null}
             {view === 'characters' ? <CharactersPage characterId={route.kind === 'home' ? route.characterId : undefined} games={projects}
               onOpenAccount={() => onOpenSettings('account')} onOpenProject={onOpenProject} /> : null}
             {view === 'motion' ? <MotionPage characterId={route.kind === 'home' ? route.motionId : undefined} games={projects}

@@ -30,7 +30,7 @@ const media = (imageConfigured = false, audioConfigured = false) => ({ capabilit
   i2i: { configured: imageConfigured, providers: imageConfigured ? ['image-provider'] : [] },
   music: { configured: audioConfigured, providers: audioConfigured ? ['audio-provider'] : [] },
 } });
-const banner = 'To run recipes, connect your own tool (Codex or an API key).';
+const banner = 'To run recipes, connect your own model (Codex or an API key).';
 
 function mockStudio(capabilities: () => Response | Promise<Response>) {
   const fetchMock = vi.fn(async (url: string) => {
@@ -58,7 +58,7 @@ afterEach(() => { cleanup(); sessionStorage.clear(); vi.unstubAllGlobals(); vi.r
 describe('Studio media provider guidance', () => {
   it.each([
     ['en', banner, 'Set up providers', 'Needs an image tool'],
-    ['zh-CN', '要运行配方，先连接你自己的工具（Codex 或 API key）。', '设置服务商', '需要图片工具'],
+    ['zh-CN', '要运行配方，先接入你自己的模型（Codex 或 API key）。', '设置服务商', '需要图片工具'],
   ] as const)('shows localized setup guidance when no capability is configured (%s)', async (locale, text, setup, missing) => {
     mockStudio(() => json(media()));
     const dispatch = vi.spyOn(window, 'dispatchEvent');

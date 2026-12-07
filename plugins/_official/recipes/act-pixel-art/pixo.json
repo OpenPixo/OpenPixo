@@ -7,7 +7,7 @@
     "en": "Turn into pixel art",
     "zh-CN": "转成像素画"
   },
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publishedAt": "2026-11-29T12:00:00+09:00",
   "description": "Shrinks the picture to a pixel-art size with clean, fully solid or fully clear pixels, and limits it to 24 colours.",
   "description_i18n": {
@@ -38,6 +38,10 @@
         "on": [
           "image"
         ]
+      },
+      "tool": {
+        "group": "picture",
+        "order": 3
       },
       "inputs": [
         {

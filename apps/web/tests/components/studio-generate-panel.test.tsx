@@ -55,7 +55,7 @@ function show(referencePaths: string[] = [], initialRecipeId?: string) {
   return render(<I18nProvider initial="en"><StudioPanel projectId="game" files={[]} referencePaths={referencePaths} initialRecipeId={initialRecipeId}
     onOpenFile={vi.fn()} onRefreshFiles={vi.fn()} onOpenExtensions={vi.fn()} /></I18nProvider>);
 }
-const noProviderBanner = /To run recipes, connect your own tool/;
+const noProviderBanner = /To run recipes, connect your own model/;
 
 describe('Generate panel', () => {
   it('treats a project without an engine folder as "no engine", not a failed check', async () => {

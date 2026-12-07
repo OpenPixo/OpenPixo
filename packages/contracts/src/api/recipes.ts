@@ -25,6 +25,11 @@ export interface RecipeSummary {
   local?: boolean;
   /** A local tool's one choice, offered as buttons on the result (`colors`: 8 · 16 · 32). */
   choice?: RecipeToolChoice;
+  /**
+   * A tool on the Tools page (工具): its section, and its later steps in order, the action
+   * recipes whose `acts.recipes` names it (a walk sheet's step animates it).
+   */
+  tool?: NonNullable<Recipe['tool']> & { steps: string[] };
 }
 /** The one select input of a local tool, as the result's tool buttons offer it. */
 export interface RecipeToolChoice {

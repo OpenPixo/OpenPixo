@@ -29,6 +29,12 @@ describe('parseRoute / buildPath (issue #1505)', () => {
     expect(roundTrip(route)).toEqual(route);
     expect(buildPath(route)).toBe('/store/styles');
   });
+  it('round-trips the Tools page and one tool on it', () => {
+    expect(parseRoute('/tools')).toEqual({ kind: 'home', view: 'tools' });
+    const tool: Route = { kind: 'home', view: 'tools', toolId: 'sprite-walk-sheet-8dir' };
+    expect(roundTrip(tool)).toEqual(tool);
+    expect(buildPath(tool)).toBe('/tools/sprite-walk-sheet-8dir');
+  });
   it('parses the home route', () => {
     expect(parseRoute('/')).toEqual({ kind: 'home', view: 'home' });
     expect(parseRoute('')).toEqual({ kind: 'home', view: 'home' });

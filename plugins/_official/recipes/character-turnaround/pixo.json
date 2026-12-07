@@ -7,7 +7,7 @@
     "en": "Character turnaround",
     "zh-CN": "角色三视图"
   },
-  "version": "0.2.1",
+  "version": "0.3.0",
   "publishedAt": "2026-10-27T18:47:39+09:00",
   "description": "Front, side and back views of one character at identical scale on a transparent background, ready to use as character-card reference images.",
   "description_i18n": {
@@ -33,15 +33,32 @@
       "engines": [
         "any"
       ],
+      "tool": {
+        "group": "animation",
+        "order": 6
+      },
+      "oneOf": [
+        [
+          "character",
+          "picture"
+        ]
+      ],
       "inputs": [
         {
           "name": "character",
-          "label": "Character",
+          "label": "Saved character",
           "label_i18n": {
-            "zh-CN": "角色"
+            "zh-CN": "已保存的角色"
           },
-          "type": "character-ref",
-          "required": true
+          "type": "character-ref"
+        },
+        {
+          "name": "picture",
+          "label": "Or a picture of the character",
+          "label_i18n": {
+            "zh-CN": "或一张角色图"
+          },
+          "type": "image-ref"
         },
         {
           "name": "views",

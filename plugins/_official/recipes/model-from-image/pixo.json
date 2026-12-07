@@ -7,7 +7,7 @@
     "en": "3D model from image",
     "zh-CN": "图生 3D 模型"
   },
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publishedAt": "2026-10-27T18:47:39+09:00",
   "description": "Turns one reference image of a prop or character into a textured 3D model (GLB).",
   "description_i18n": {
@@ -33,6 +33,10 @@
       "engines": [
         "any"
       ],
+      "tool": {
+        "group": "3d",
+        "order": 1
+      },
       "inputs": [
         {
           "name": "image",
@@ -60,7 +64,10 @@
         "requires": [
           "image-to-3d"
         ],
-        "recommended": ["tripo-v2.5-gateway", "meshy-6-gateway"],
+        "recommended": [
+          "tripo-v2.5-gateway",
+          "meshy-6-gateway"
+        ],
         "fallback": []
       },
       "generation": {

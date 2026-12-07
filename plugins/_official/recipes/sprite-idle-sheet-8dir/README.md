@@ -13,7 +13,7 @@ Step 1 of an idle animation. It draws one character eight times on a green scree
 
 ## Inputs
 
-- `character` (character-ref, required): the design to follow.
+- `character` (character-ref) or `picture` (image-ref), exactly one: the design to follow, a saved character or a picture of one. With no game, `picture` is an upload (`pixo recipe reference <file>`). On the Tools page (工具) this is the tool's first step.
 - `style` (select): clean cartoon, hand-painted 2D, chibi 2D, or a pixel-art look.
 
 ## Check before animating

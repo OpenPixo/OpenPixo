@@ -7,7 +7,7 @@
     "en": "8-direction idle sheet",
     "zh-CN": "8 方向待机姿势图"
   },
-  "version": "0.1.1",
+  "version": "0.2.0",
   "publishedAt": "2026-11-15T12:00:00+09:00",
   "description": "Step 1 of an idle animation: one character drawn standing at rest in all eight directions on a green screen, ready to animate with the 8-direction idle.",
   "description_i18n": {
@@ -37,15 +37,40 @@
       "dimension": [
         "2d"
       ],
+      "tool": {
+        "group": "animation",
+        "order": 2,
+        "title": "8-direction idle",
+        "title_i18n": {
+          "zh-CN": "8 方向待机"
+        },
+        "description": "A calm breathing loop in all eight directions, as an engine sprite sheet.",
+        "description_i18n": {
+          "zh-CN": "一张角色图，做成 8 个方向的呼吸待机精灵图。"
+        }
+      },
+      "oneOf": [
+        [
+          "character",
+          "picture"
+        ]
+      ],
       "inputs": [
         {
           "name": "character",
-          "label": "Character",
+          "label": "Saved character",
           "label_i18n": {
-            "zh-CN": "角色"
+            "zh-CN": "已保存的角色"
           },
-          "type": "character-ref",
-          "required": true
+          "type": "character-ref"
+        },
+        {
+          "name": "picture",
+          "label": "Or a picture of the character",
+          "label_i18n": {
+            "zh-CN": "或一张角色图"
+          },
+          "type": "image-ref"
         },
         {
           "name": "style",
