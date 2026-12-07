@@ -12,15 +12,16 @@ import { DEG, clamp, norm180 } from './math.js';
 import type { Skeleton } from './skeleton.js';
 
 /**
- * Pose the knee and elbow helpers from the joints' bends: each turns half as far as its joint and stretches across the
- * limb by the miter of the bend (relative to the bend it was drawn with), so the joint's vertices neither pinch inside
- * nor flatten outside. Reads the lower bones' local turns, so it holds for a mirrored skeleton too.
+ * Pose the knee and elbow helpers from the joints' bends: each turns half as far as its joint (further on a stubby limb
+ * whose bend reaches further up it than down: `JointHelper.share`) and stretches across the limb by the miter of the
+ * bend (relative to the bend it was drawn with), so the joint's vertices neither pinch inside nor flatten outside.
+ * Reads the lower bones' local turns, so it holds for a mirrored skeleton too.
  */
 export function poseJointHelpers(sk: Skeleton, data: CharacterData): void {
   for (const h of data.helpers) {
     const bend = norm180(sk.bones[h.lower]!.rotation);
     const hb = sk.bones[h.bone]!;
-    hb.rotation = bend / 2;
+    hb.rotation = bend * h.share;
     hb.scaleX = 1;
     // the inside of the bend goes to where the two sides of the limb meet (the inner corner of a bent tube), so its
     // outline never crosses itself; the outside reaches part way to the outer corner, so it stays round. A stretch of
@@ -33,7 +34,7 @@ export function poseJointHelpers(sk: Skeleton, data: CharacterData): void {
     hb.scaleY = s;
     // the inside of the bend is on the helper's +y side when the lower bone turned counter-clockwise from its setup
     const off = Math.sign(norm180(bend - h.rest)) * ((inner - outer) / 2) * h.thick;
-    const r = (bend / 2) * DEG;
+    const r = hb.rotation * DEG;
     hb.x = h.x - off * Math.sin(r);
     hb.y = h.y + off * Math.cos(r);
     hb.update(sk);

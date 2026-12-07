@@ -7,7 +7,7 @@ import { MESH_GROW } from '../template.js';
 import type { BoneRow, BuiltPart, FaceEllipse, PartSpec, Point, RigData } from '../types.js';
 import { buildAnimations, type Animation } from './animations.js';
 import { DEG, angUp, clamp, norm180 } from './math.js';
-import { chainWeights, segDist, Skeleton, type BoneData, type Influence, type MeshData, type SkeletonData } from './skeleton.js';
+import { chainWeights, segDist, Skeleton, type Bone, type BoneData, type Influence, type MeshData, type SkeletonData } from './skeleton.js';
 
 /** Two-bone leg IK: thigh and shin reach the target bone, the foot copies its turn. Bone indices. */
 export interface LegIK {
@@ -104,6 +104,14 @@ export const JOINT_BLEND = 1;
  * curve with (narrower, a stubby arm hinged on one stretched triangle).
  */
 export const JOINT_ALONG = 0.45;
+/**
+ * A limb whose lower bone is shorter than the limb is thick at the joint (the brute's shin, inside a boot as wide as
+ * it is tall) bends in its softer upper part: above the joint the bend reaches this share of the upper bone (and at
+ * most the limb's half-thickness), below it JOINT_ALONG of the short bone as before. A bend that wide is needed for the
+ * inside of a thick joint not to fold over itself, and the cloth above takes it while the boot or cuff keeps its
+ * drawing.
+ */
+export const JOINT_ALONG_UPPER = 0.7;
 
 /** A joint where a limb part meets the next part: vertices near it blend toward the bone across it. */
 export interface JointBlend {
@@ -146,9 +154,20 @@ export interface LimbJoint {
   l: [number, number];
   /** Bend half-width along the limb, and how far to the side of a limb part cut at the joint the bend reaches. */
   half: number;
+  /** The bend's half-width above the joint, along the upper bone (wider than `half` on a stubby limb: JOINT_ALONG_UPPER). */
+  halfUp: number;
   reach: number;
   /** Half-thickness of the limb at the joint. */
   thick: number;
+  /**
+   * A stiff boot (a leg thicker at the ankle than its shin is long): the shin and foot meet along a line through the
+   * ankle instead of each vertex taking the bone it is nearest along. Across a boot that wide the nearest bone changes
+   * all at once on the line halfway between the two bones, and the boot tore there at the first turn of the ankle. The
+   * foot holds what lies past that halfway line (the instep and toe) or below the ankle across the shin (the heel and
+   * the whole sole, which must stay on the ground). `at` is the ankle; `n` the unit normal of the halfway line toward
+   * the foot, `down` the shin's direction (character space).
+   */
+  endCut?: { at: [number, number]; n: [number, number]; down: [number, number] };
 }
 
 /** A joint helper bone and what drives it (see `LimbJoint`). Bone indices. */
@@ -158,8 +177,13 @@ export interface JointHelper {
   lower: number;
   /** The joint's bend in the setup pose, degrees (lower bone's turn minus the upper bone's). */
   rest: number;
-  /** The helper's local turn in the setup pose (half the setup bend), degrees. */
+  /** The helper's local turn in the setup pose (`share` of the setup bend), degrees. */
   turn0: number;
+  /**
+   * Share of the joint's bend the helper turns: half, or more where the bend reaches further up the limb than down it
+   * (`LimbJoint.halfUp`), so each side of the joint line turns by the same amount per pixel.
+   */
+  share: number;
   /** The joint's place on the upper bone (the helper's setup position, local to the upper bone). */
   x: number;
   y: number;
@@ -260,8 +284,21 @@ export function limbWeighting(R: RigData, sk: Skeleton): Map<string, LimbWeighti
         if (k > 0 && sl.chain) spec = Math.max(spec, sl.chain[Math.min(k - 1, sl.chain.length - 1)]!);
       }
       const half = clamp(JOINT_BLEND * thick, spec, Math.max(spec, JOINT_ALONG * Math.min(upper.data.len, lower.data.len)));
+      const halfUp = lower.data.len < thick ? clamp(JOINT_BLEND * thick, spec, Math.max(spec, JOINT_ALONG_UPPER * upper.data.len)) : half;
       const un = Math.hypot(upper.a, upper.c) || 1;
       const ln = Math.hypot(lower.a, lower.c) || 1;
+      let endCut: LimbJoint['endCut'];
+      const E = sk.need(L[2]!);
+      if (a === 'leg' && lower.data.len < endThickness(R, sk, lower, E)) {
+        const en = Math.hypot(E.a, E.c) || 1;
+        const u2: [number, number] = [E.a / en, E.c / en];
+        const b: [number, number] = [u2[0] - lower.a / ln, u2[1] - lower.c / ln];
+        const bn = Math.hypot(b[0], b[1]);
+        // the normal of the halfway line, toward the foot (a straight ankle: the shin's own direction)
+        let n: [number, number] = bn > 1e-6 ? [-b[1] / bn, b[0] / bn] : [lower.a / ln, lower.c / ln];
+        if (n[0] * u2[0] + n[1] * u2[1] < 0) n = [-n[0], -n[1]];
+        endCut = { at: [E.worldX, E.worldY], n, down: [lower.a / ln, lower.c / ln] };
+      }
       const joint: LimbJoint = {
         name: (a === 'leg' ? 'knee' : 'elbow') + side,
         upper: sk.data.boneIndex[L[0]!]!,
@@ -271,6 +308,8 @@ export function limbWeighting(R: RigData, sk: Skeleton): Map<string, LimbWeighti
         u: [upper.a / un, upper.c / un],
         l: [lower.a / ln, lower.c / ln],
         half,
+        halfUp,
+        ...(endCut ? { endCut } : {}),
         // as wide as the limb: baggy cloth beside the joint bends with it (the blend along the limb may be narrower)
         reach: 1.25 * thick,
         thick,
@@ -299,6 +338,32 @@ export function limbWeighting(R: RigData, sk: Skeleton): Map<string, LimbWeighti
     }
   }
   return out;
+}
+
+/**
+ * The half-thickness of a limb at its ankle or wrist (`lower` the shin or forearm, `end` the foot or hand), from the
+ * setup outline of the parts the end bone moves, measured as the knees' is.
+ * `sk` holds the rig's own bones in their setup pose.
+ */
+export function endThickness(R: RigData, sk: Skeleton, lower: Bone, end: Bone): number {
+  const parts = R.slots
+    .filter((sl) => !sl.cut && sl.bones.includes(end.data.name))
+    .map((sl) => R.parts.find((p) => p.name === sl.name))
+    .filter((p): p is BuiltPart => !!p);
+  const O = joint(R, 'root');
+  const ground = soleY(R);
+  const n = Math.hypot(lower.a, lower.c) || 1;
+  const down: [number, number] = [lower.a / n, lower.c / n];
+  const near: number[] = [];
+  for (const p of parts) {
+    for (let i = 0; i < p.verts.length; i += 2) {
+      const x = p.verts[i]! - O[0] - end.worldX;
+      const y = ground - p.verts[i + 1]! - end.worldY;
+      if (Math.abs(x * down[0] + y * down[1]) < 0.2 * Math.min(lower.data.len, end.data.len)) near.push(Math.abs(y * down[0] - x * down[1]));
+    }
+  }
+  near.sort((a, b) => a - b);
+  return near.length ? near[Math.floor(0.9 * (near.length - 1))]! : 0;
 }
 
 export function buildCharacterData(R: RigData): CharacterData {
@@ -370,15 +435,17 @@ export function buildCharacterData(R: RigData): CharacterData {
     const low = bones[j.lower]!;
     if (low.parent !== j.upper) continue;
     const rest = norm180(low.rotation);
+    const share = j.halfUp / (j.halfUp + j.half);
     boneIndex[j.name] = bones.length;
-    bones.push({ name: j.name, parent: j.upper, x: low.x, y: low.y, rotation: rest / 2, len: 0 });
+    bones.push({ name: j.name, parent: j.upper, x: low.x, y: low.y, rotation: rest * share, len: 0 });
     const short = Math.min(bones[j.upper]!.len, low.len);
     helpers.push({
       bone: boneIndex[j.name]!,
       upper: j.upper,
       lower: j.lower,
       rest,
-      turn0: rest / 2,
+      turn0: rest * share,
+      share,
       x: low.x,
       y: low.y,
       thick: j.thick,
@@ -665,8 +732,15 @@ export function faceWeighting(part: BuiltPart, face: FaceRig): (i: number) => nu
 }
 
 /** Bones a limb vertex may follow outside a joint's bend, and inside it (with the joint's helper). */
-/** The band outside the fist's outline (share of the fist's size) over which the arm eases from the hand into its own weights. */
-export const FIST_BAND = 0.3;
+/**
+ * The band outside the fist's outline (share of the fist's size) over which the arm eases from the hand into its own
+ * weights. Where the fist is drawn over the upper arm (the brute holds his axe up by his shoulder), the shoulder behind
+ * it is not drawn, and when the strike swings the hand away whatever the band leaves behind stretches between them: at
+ * 0.3 the pauldron tore into dark streaks, at 0.6 the iron pauldron of an armour set smeared into a smooth pale band
+ * (2026-12-07). A whole fist's width carries the drawn pauldron round the fist with it, intact, and leaves the stretch
+ * at the shoulder, where the body and the arm's own bend cover it.
+ */
+export const FIST_BAND = 1;
 export const LIMB_BONES = 2;
 export const LIMB_BONES_AT_JOINT = 3;
 
@@ -688,8 +762,18 @@ export function jointWeighting(sk: Skeleton, slot: PartSpec, limb: LimbWeighting
   // the ankle or wrist blend the spec asks for, between the lower bone and the foot or hand
   const k = hard.indexOf(L.data.name);
   const ankle = slot.chain ? slot.chain[Math.min(Math.max(k, 0), slot.chain.length - 1)]! : 8;
+  const cut = j.endCut;
   const lowerSide = (wx: number, wy: number): [number, number][] => {
     if (!hasE) return [[j.lower, 1]];
+    if (cut) {
+      const x = wx - cut.at[0];
+      const y = wy - cut.at[1];
+      const f = smooth((Math.max(x * cut.n[0] + y * cut.n[1], x * cut.down[0] + y * cut.down[1]) + ankle) / (2 * ankle));
+      return [
+        [j.lower, 1 - f],
+        [j.end, f],
+      ];
+    }
     const w = chainWeights(sk, [L.data.name, E.data.name], [ankle], wx, wy);
     return [
       [j.lower, w[0]!],
@@ -715,10 +799,15 @@ export function jointWeighting(sk: Skeleton, slot: PartSpec, limb: LimbWeighting
       q = Math.abs(oy * dir[0] - ox * dir[1]);
       side = smooth((q - j.reach) / j.reach);
     }
-    const x = s / j.half;
+    const x = s / (s < 0 ? j.halfUp : j.half);
     // the helper carries the limb itself; cloth hanging well beyond its width (a wide sleeve) is not stretched with it
-    const h = Math.abs(x) < 1 ? (1 - x * x) ** 2 * (1 - smooth((q - 1.1 * j.thick) / (0.6 * j.thick))) : 0;
-    const base: [number, number][] = s < 0 ? [[j.upper, 1]] : lowerSide(wx, wy);
+    const far = smooth((q - 1.1 * j.thick) / (0.6 * j.thick));
+    const h = Math.abs(x) < 1 ? (1 - x * x) ** 2 * (1 - far) : 0;
+    // Without the helper a vertex follows the upper bone above the joint line and the lower ones below it. Out where the
+    // helper lets go, the two blend across the bend instead: a hard switch there tore the baggy trousers bulging past
+    // the brute's boot cuffs at the knee.
+    const low = (1 - far) * (s < 0 ? 0 : 1) + far * smooth((s + j.halfUp) / (j.halfUp + j.half));
+    const base: [number, number][] = [[j.upper, 1 - low], ...lowerSide(wx, wy).map(([bi, w]): [number, number] => [bi, w * low])];
     const out = new Map<number, number>();
     const add = (bi: number, w: number): void => void (w > 0 && out.set(bi, (out.get(bi) ?? 0) + w));
     add(helper, h * (1 - side));
