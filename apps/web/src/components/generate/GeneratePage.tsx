@@ -6,6 +6,7 @@ import { fetchProjectFiles } from '../../providers/registry';
 import { isCloudAccountAvailable, useOpenPixoAccount, useOpenPixoCredits } from '../../hooks/useOpenPixoAccount';
 import { formatCredits } from '../account/account-format';
 import { navigate } from '../../router';
+import { queueProjectComposerPrefill } from '../../state/composer-prefill';
 import { takeGenerateHandoff } from '../studio/entry';
 import { GenerateView, type GenerateSection } from './GenerateView';
 import styles from './GeneratePage.module.css';
@@ -104,6 +105,14 @@ export function GeneratePage({ routeProjectId, games, onOpenAccount, onOpenExten
       section={section} onSection={setSection}
       initialRecipeId={handoff.recipeId} referencePaths={handoff.references} referenceRequest={handoff.request}
       onOpenFile={(id, path) => navigate({ kind: 'project', projectId: id, fileName: path })}
+      onSendToChat={(id, path, prompt) => {
+        queueProjectComposerPrefill(id, prompt, [{
+          path,
+          name: path.split('/').pop() || path,
+          kind: 'image',
+        }]);
+        navigate({ kind: 'project', projectId: id, fileName: null });
+      }}
       onFilesChanged={id => { if (id === projectId) return readFiles(id, true); }}
       onOpenExtensions={onOpenExtensions} onOpenAccount={onOpenAccount} />
   </main>;

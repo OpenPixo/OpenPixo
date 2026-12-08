@@ -153,83 +153,13 @@
   pointer-events: none;
 }
 
-/* ── 大图浮层 ── */
-.viewer {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.viewerHead {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  min-width: 0;
-}
-
-.viewerTitle {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.viewerMeta {
-  flex: none;
-  font-size: var(--chat-t-cap);
-  color: var(--chat-text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.viewerBody {
-  padding-top: 4px;
-}
-
-.stage {
+/* Animated sprite inside the shared ImageLightbox customStage. */
+.spriteStage {
   position: relative;
-  height: min(60vh, 520px);
-  overflow: hidden;
-  border: var(--chat-stroke) solid var(--chat-border);
-  border-radius: var(--chat-radius-lg);
-}
-
-.stageMedia {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  padding: 16px;
-  box-sizing: border-box;
-  object-fit: contain;
-}
-.stageMedia[hidden] {
-  display: none;
-}
-
-.stageFailed {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  margin: 0;
-  padding: 16px;
-  color: var(--chat-text-muted);
-  font-size: var(--chat-t-body);
-  text-align: center;
-}
-
-.viewerFoot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.nav,
-.actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+  inset: auto;
+  width: min(100%, 560px);
+  height: min(100%, 560px);
+  padding: 0;
 }
 
 /* A wrapper that only marks an item for the right-click menu; it adds no box. */

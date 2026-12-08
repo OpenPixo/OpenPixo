@@ -103,6 +103,161 @@ export function formatZoom(scale: number): string {
   return `${percent >= 10 ? Math.round(percent) : Math.round(percent * 10) / 10}%`;
 }
 
+/** Non-destructive inspection transform applied only inside the viewer. */
+export type Rotation = 0 | 90 | 180 | 270;
+export interface ImageTransform {
+  rotation: Rotation;
+  flipH: boolean;
+  flipV: boolean;
+}
+export const IDENTITY_TRANSFORM: ImageTransform = { rotation: 0, flipH: false, flipV: false };
+
+export function isIdentityTransform(transform: ImageTransform): boolean {
+  return transform.rotation === 0 && !transform.flipH && !transform.flipV;
+}
+
+export function rotateTransform(transform: ImageTransform, delta: 90 | -90): ImageTransform {
+  const rotation = ((((transform.rotation + delta) % 360) + 360) % 360) as Rotation;
+  return { ...transform, rotation };
+}
+
+/** Displayed bounding size after rotating the source image by `rotation`. */
+export function effectiveSize(natural: Size, rotation: Rotation): Size {
+  return rotation === 90 || rotation === 270
+    ? { width: natural.height, height: natural.width }
+    : natural;
+}
+
+/**
+ * Maps a pixel coordinate in the transformed (rotated, then screen-flipped) display
+ * back to the corresponding source pixel coordinate in `natural`.
+ */
+export function displayToSourcePixel(pixel: Point, natural: Size, transform: ImageTransform): Point {
+  const eff = effectiveSize(natural, transform.rotation);
+  const ux = transform.flipH ? eff.width - 1 - pixel.x : pixel.x;
+  const uy = transform.flipV ? eff.height - 1 - pixel.y : pixel.y;
+  switch (transform.rotation) {
+    case 0:
+      return { x: ux, y: uy };
+    case 90:
+      return { x: uy, y: natural.height - 1 - ux };
+    case 180:
+      return { x: natural.width - 1 - ux, y: natural.height - 1 - uy };
+    case 270:
+      return { x: natural.width - 1 - uy, y: ux };
+  }
+}
+
+/** Channel inspection modes: full RGBA, opaque RGB (exposes fringe), isolated R/G/B, or Alpha matte. */
+export type ChannelMode = 'rgba' | 'rgb' | 'r' | 'g' | 'b' | 'a';
+export const CHANNEL_MODES: readonly ChannelMode[] = ['rgba', 'rgb', 'r', 'g', 'b', 'a'] as const;
+
+export function nextChannelMode(current: ChannelMode): ChannelMode {
+  const index = CHANNEL_MODES.indexOf(current);
+  return CHANNEL_MODES[(index + 1) % CHANNEL_MODES.length]!;
+}
+
+/**
+ * Writes a channel-isolated RGBA buffer for crisp canvas rendering.
+ * Isolated channels (R, G, B, A) render as opaque grayscale so values and
+ * semi-transparent halos are immediately legible on any backdrop.
+ */
+export function applyChannelFilter(source: Uint8ClampedArray, target: Uint8ClampedArray, mode: ChannelMode): void {
+  if (mode === 'rgba') {
+    target.set(source);
+    return;
+  }
+  const len = source.length;
+  if (mode === 'rgb') {
+    for (let i = 0; i < len; i += 4) {
+      target[i] = source[i]!;
+      target[i + 1] = source[i + 1]!;
+      target[i + 2] = source[i + 2]!;
+      target[i + 3] = 255;
+    }
+    return;
+  }
+  const offset = mode === 'r' ? 0 : mode === 'g' ? 1 : mode === 'b' ? 2 : 3;
+  for (let i = 0; i < len; i += 4) {
+    const value = source[i + offset]!;
+    target[i] = value;
+    target[i + 1] = value;
+    target[i + 2] = value;
+    target[i + 3] = 255;
+  }
+}
+
+/** Fallback SVG feColorMatrix values when canvas pixel readback is skipped (e.g. >40 MP). */
+export function channelSvgMatrix(mode: ChannelMode): string | null {
+  switch (mode) {
+    case 'rgba': return null;
+    case 'rgb': return '1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 0 1';
+    case 'r': return '1 0 0 0 0  1 0 0 0 0  1 0 0 0 0  0 0 0 0 1';
+    case 'g': return '0 1 0 0 0  0 1 0 0 0  0 1 0 0 0  0 0 0 0 1';
+    case 'b': return '0 0 1 0 0  0 0 1 0 0  0 0 1 0 0  0 0 0 0 1';
+    case 'a': return '0 0 0 1 0  0 0 0 1 0  0 0 0 1 0  0 0 0 0 1';
+  }
+}
+
+/** A ruler measurement between two pixel-grid intersections in displayed image coordinates. */
+export interface Measurement {
+  start: Point;
+  end: Point;
+}
+
+export interface MeasurementMetrics {
+  width: number;
+  height: number;
+  distance: number;
+  /** Inclination from horizontal in degrees (`0`–`90`). */
+  angle: number;
+}
+
+/** Snaps a viewport point to the nearest pixel-grid intersection inside `[0, width] × [0, height]`. */
+export function snapGridPoint(view: ImageView, point: Point, image: Size): Point {
+  const x = Math.round((point.x - view.x) / view.scale);
+  const y = Math.round((point.y - view.y) / view.scale);
+  return {
+    x: Math.max(0, Math.min(image.width, x)),
+    y: Math.max(0, Math.min(image.height, y)),
+  };
+}
+
+/** Constrain a ruler endpoint to 0°, 45°, or 90° relative to `start` while staying inside `image`. */
+export function snapMeasurementAngle(start: Point, end: Point, image: Size): Point {
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  if (dx === 0 && dy === 0) return end;
+  const octant = Math.round(Math.atan2(dy, dx) / (Math.PI / 4));
+  const angle = octant * (Math.PI / 4);
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  if (Math.abs(sin) < 0.01) return { x: end.x, y: start.y };
+  if (Math.abs(cos) < 0.01) return { x: start.x, y: end.y };
+  const sx = cos > 0 ? 1 : -1;
+  const sy = sin > 0 ? 1 : -1;
+  const step = Math.min(
+    Math.round(Math.max(Math.abs(dx), Math.abs(dy))),
+    sx > 0 ? image.width - start.x : start.x,
+    sy > 0 ? image.height - start.y : start.y,
+  );
+  return { x: start.x + sx * step, y: start.y + sy * step };
+}
+
+export function measureMetrics(measurement: Measurement): MeasurementMetrics {
+  const width = Math.abs(measurement.end.x - measurement.start.x);
+  const height = Math.abs(measurement.end.y - measurement.start.y);
+  const distance = Math.hypot(width, height);
+  const angle = distance === 0 ? 0 : Math.round(((Math.atan2(height, width) * 180) / Math.PI) * 10) / 10;
+  return { width, height, distance, angle };
+}
+
+/** Formats pixel distance cleanly (`32` for exact integers, `22.6` otherwise). */
+export function formatDistance(value: number): string {
+  const rounded = Math.round(value * 10) / 10;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+}
+
 const RASTER_EXTENSIONS = /\.(png|jpe?g|gif|webp|bmp|avif|ico|tga)$/i;
 
 function folderOf(name: string): string {
@@ -112,6 +267,15 @@ function folderOf(name: string): string {
 
 export interface SiblingImages { index: number; total: number; previous: string | null; next: string | null }
 
+/** Ordered raster images in the same folder as `current`. */
+export function folderImages(names: readonly string[], current: string): string[] {
+  const folder = folderOf(current);
+  const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+  return names
+    .filter((name) => folderOf(name) === folder && RASTER_EXTENSIONS.test(name))
+    .sort(collator.compare);
+}
+
 /**
  * The raster images in the same folder as `current`, in the order a file
  * browser lists them (numbers compared as numbers, so `walk_2` precedes
@@ -119,11 +283,7 @@ export interface SiblingImages { index: number; total: number; previous: string 
  * the current one are not included.
  */
 export function siblingImages(names: readonly string[], current: string): SiblingImages {
-  const folder = folderOf(current);
-  const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
-  const siblings = names
-    .filter((name) => folderOf(name) === folder && RASTER_EXTENSIONS.test(name))
-    .sort(collator.compare);
+  const siblings = folderImages(names, current);
   const index = siblings.indexOf(current);
   if (index < 0 || siblings.length < 2) {
     return { index: Math.max(0, index), total: Math.max(1, siblings.length), previous: null, next: null };

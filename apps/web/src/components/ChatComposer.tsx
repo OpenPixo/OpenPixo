@@ -98,6 +98,7 @@ import {
 
 import {
   decodeProjectFileDrag,
+  FOCUS_CHAT_COMPOSER_EVENT,
   PROJECT_FILE_DRAG_MIME,
   STAGE_ATTACHMENT_EVENT,
   type StageAttachmentEventDetail,
@@ -381,6 +382,7 @@ export interface ChatComposerDraftOptions {
 
 export interface ChatComposerHandle {
   setDraft: (text: string, options?: ChatComposerDraftOptions) => void;
+  stageAttachments?: (attachments: ChatAttachment[]) => void;
   restoreDraft: (draft: {
     /**
      * 队列里存的正文 —— 里面**可能已经折着**一段 `> 原文` 的引文前缀。
@@ -1162,6 +1164,15 @@ export const ChatComposer = forwardRef<ChatComposerHandle, Props>(
       ref,
       () => ({
         setDraft: prefillComposerDraft,
+        stageAttachments: (attachments: ChatAttachment[]) => {
+          const valid = attachments.filter(
+            (item): item is ChatAttachment => Boolean(item && item.path && item.name),
+          );
+          if (valid.length === 0) return;
+          const orderStart = reserveAttachmentOrders(valid.length);
+          appendOrderedStagedAttachments(assignChatAttachmentOrders(valid, orderStart));
+          editorRef.current?.focus();
+        },
         restoreDraft: ({ text, attachments = [], quotes: restoredQuotes = [], meta }) => {
           /*
            * 引用是发送时**折进正文**的(`submit()` 里那个 `> 原文` 前缀),所以
@@ -2024,10 +2035,23 @@ export const ChatComposer = forwardRef<ChatComposerHandle, Props>(
         e.preventDefault();
         const orderStart = reserveAttachmentOrders(attachments.length);
         appendOrderedStagedAttachments(assignChatAttachmentOrders(attachments, orderStart));
+        const incomingPrompt = detail?.prompt?.trim();
+        if (incomingPrompt) {
+          const current = (editorRef.current?.getText() ?? draftRef.current).trim();
+          prefillComposerDraft(current ? `${current}\n${incomingPrompt}` : incomingPrompt);
+        } else {
+          editorRef.current?.focus();
+        }
+      }
+      function onFocusComposer() {
         editorRef.current?.focus();
       }
       window.addEventListener(STAGE_ATTACHMENT_EVENT, onStageAttachment);
-      return () => window.removeEventListener(STAGE_ATTACHMENT_EVENT, onStageAttachment);
+      window.addEventListener(FOCUS_CHAT_COMPOSER_EVENT, onFocusComposer);
+      return () => {
+        window.removeEventListener(STAGE_ATTACHMENT_EVENT, onStageAttachment);
+        window.removeEventListener(FOCUS_CHAT_COMPOSER_EVENT, onFocusComposer);
+      };
     }, [staged]);
 
     // Paste handler invoked by the editor's PastePlugin. `files` are the items

@@ -3,7 +3,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { renderMarkdown } from '../../src/runtime/markdown';
+import { extractMarkdownImages, renderMarkdown } from '../../src/runtime/markdown';
 
 function html(input: string): string {
   return renderToStaticMarkup(<>{renderMarkdown(input)}</>);
@@ -359,5 +359,24 @@ describe('renderMarkdown', () => {
     expect(out).toContain('<em>i</em>');
     expect(out).toContain('<code class="md-inline-code">c</code>');
     expect(out).toContain('<img');
+  });
+
+  it('makes markdown images clickable when onImageClick is provided and extracts non-code images', () => {
+    const onImageClick = vi.fn();
+    render(<>{renderMarkdown('Check ![Hero](/api/byok-image/hero.png)', { onImageClick })}</>);
+    const btn = screen.getByTestId('md-image-trigger');
+    fireEvent.click(btn);
+    expect(onImageClick).toHaveBeenCalledWith(
+      { src: '/api/byok-image/hero.png', written: '/api/byok-image/hero.png', alt: 'Hero' },
+      expect.anything(),
+    );
+
+    const extracted = extractMarkdownImages(
+      '```\n![Ignored](/ignored.png)\n```\nInline `![AlsoIgnored](/x.png)` and ![Real](art/hero.png)',
+      (p) => (p === 'art/hero.png' ? '/api/projects/p1/raw/art/hero.png' : null),
+    );
+    expect(extracted).toEqual([
+      { src: '/api/projects/p1/raw/art/hero.png', written: 'art/hero.png', alt: 'Real' },
+    ]);
   });
 });

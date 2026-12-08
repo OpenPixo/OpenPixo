@@ -142,6 +142,29 @@ describe('composer daily-use conveniences', () => {
       [expect.objectContaining({ path: 'art/hero.png', name: 'hero.png', kind: 'image' })], undefined);
   });
 
+  it('seeds optional AI edit prompt text alongside staged image attachments', async () => {
+    const { props } = setup();
+    await flushMounts();
+    const event = new CustomEvent<StageAttachmentEventDetail>(STAGE_ATTACHMENT_EVENT, {
+      cancelable: true,
+      detail: {
+        attachments: [{ path: 'art/hero.png', name: 'hero.png', kind: 'image', size: 2048 }],
+        prompt: 'Make the cape glow cyan',
+        revealChat: true,
+      },
+    });
+    let delivered = true;
+    act(() => { delivered = window.dispatchEvent(event); });
+    expect(delivered).toBe(false);
+    expect(await screen.findByTestId('staged-attachment-image')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('chat-send'));
+    expect(props.onSend).toHaveBeenCalledWith(
+      'Make the cape glow cyan',
+      [expect.objectContaining({ path: 'art/hero.png', name: 'hero.png', kind: 'image' })],
+      undefined,
+    );
+  });
+
   it('leaves plain-text drops available to the editor', async () => {
     setup();
     await flushMounts();

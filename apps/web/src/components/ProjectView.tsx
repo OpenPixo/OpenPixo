@@ -1,6 +1,11 @@
 import { PRODUCT_NAME } from '@openpixo/contracts';
 import { PRODUCT_CLI_NAME } from '@openpixo/contracts';
-import { subscribeProjectComposerPrefill, takeProjectComposerPrefill } from '../state/composer-prefill';
+import {
+  subscribeProjectComposerPrefill,
+  takeProjectComposerPrefill,
+  type ProjectComposerPrefill,
+} from '../state/composer-prefill';
+import { STAGE_ATTACHMENT_EVENT, type StageAttachmentEventDetail } from '../runtime/chat/project-file-reference';
 import { takeProjectGameStart } from '../state/game-start-request';
 import { requestEntryNewGame } from './entryRailBridge';
 import { useProjectGuide } from './first-run/ProjectGuide';
@@ -8176,7 +8181,7 @@ export function ProjectView({
   );
 
   // Signal that pushes a draft into the chat composer (the "Import repo" CTA).
-  const [composerDraftSignal, setComposerDraftSignal] = useState<{ text: string; nonce: number }>();
+  const [composerDraftSignal, setComposerDraftSignal] = useState<ProjectComposerPrefill>();
   useEffect(() => {
     const prefill = takeProjectComposerPrefill(project.id);
     if (prefill) setComposerDraftSignal(prefill);
@@ -8188,6 +8193,15 @@ export function ProjectView({
       setWorkspaceFocused(false);
     });
   }, [project.id]);
+  // Sending an image to chat from the viewer/lightbox reveals the chat column if focus mode hid it.
+  useEffect(() => {
+    const onStageAttachment = (event: Event) => {
+      const detail = (event as CustomEvent<StageAttachmentEventDetail>).detail;
+      if (detail?.revealChat) setWorkspaceFocused(false);
+    };
+    window.addEventListener(STAGE_ATTACHMENT_EVENT, onStageAttachment);
+    return () => window.removeEventListener(STAGE_ATTACHMENT_EVENT, onStageAttachment);
+  }, []);
   // Mirrors share, but opens the workspace's Download/Export menu (PDF / image /
   // zip / standalone HTML / save-as-template) instead of a bare file download.
   /*

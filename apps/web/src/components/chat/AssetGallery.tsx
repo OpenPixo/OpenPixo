@@ -16,16 +16,16 @@
  * 卡面读这一轮的**快照**(有就用,`artifactRefs` 的 ready 快照),打开永远去工作区最新那份 ——
  * 和产物卡同一条裁决(`runtime/chat/artifact-refs.ts`)。
  */
-import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactElement } from 'react';
-import { Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from '@openpixo/components';
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactElement } from 'react';
 import type { AssetFrame, ProjectAsset } from '@openpixo/contracts';
 import { useT } from '../../i18n';
 import { fetchAssetInfo } from '../../providers/project-assets';
 import type { TurnAsset } from '../../runtime/chat/turn-assets';
 import { detectFrameGrid, spriteFrames } from '../assets/frame-grid';
 import { Icon } from '../Icon';
+import { ImageLightbox, type LightboxImageItem } from '../image-viewer/ImageLightbox';
+import { sendImageItemToChat } from '../image-viewer/send-image-to-chat';
 import { AudioArtifact } from './AudioArtifact';
-import { chatSeam } from './ChatRoot';
 import { VideoArtifact } from './VideoArtifact';
 import { Model3dViewer } from '../Model3dViewer';
 import { useContextMenu } from '../context-menu/ContextMenu';
@@ -315,91 +315,51 @@ function AssetViewer({ assets, index, projectId, imageSrc, onIndex, onClose, onO
   onClose: () => void;
   onOpenFile?: ((name: string) => void) | undefined;
 }): ReactElement {
-  const t = useT();
   const asset = assets[index]!;
   const src = imageSrc(asset.path);
   const [natural, setNatural] = useState<Natural | null>(null);
-  const [failed, setFailed] = useState(false);
   const [playing, setPlaying] = useState(() => !prefersReducedMotion());
   const frames = useSpriteFrames(projectId, asset.path, natural);
   const frame = useFrameClock(frames, playing);
-  const many = assets.length > 1;
-  useEffect(() => { setNatural(null); setFailed(false); }, [asset.path]);
 
   useEffect(() => {
-    if (!many) return undefined;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'ArrowRight') onIndex((index + 1) % assets.length);
-      else if (event.key === 'ArrowLeft') onIndex((index - 1 + assets.length) % assets.length);
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [many, index, assets.length, onIndex]);
+    setNatural(null);
+  }, [asset.path]);
 
-  const download = () => downloadFile(src, baseName(asset.path));
-  const pixel = natural != null && isPixelArt(natural);
+  const items = useMemo<LightboxImageItem[]>(() => assets.map((entry, entryIndex) => {
+    const entrySrc = imageSrc(entry.path);
+    const active = entryIndex === index;
+    return {
+      key: entry.path,
+      src: entrySrc,
+      title: baseName(entry.path),
+      alt: entry.path,
+      projectId,
+      projectPath: entry.path,
+      downloadUrl: entrySrc,
+      downloadName: baseName(entry.path),
+      ...(active && frames && natural ? {
+        sprite: {
+          frameCount: frames.length,
+          playing,
+          onTogglePlay: () => setPlaying((value) => !value),
+          stage: <SpriteFrame src={src} natural={natural} frame={frames[frame]!} className={styles.spriteStage} />,
+        },
+      } : {}),
+    };
+  }), [assets, imageSrc, index, projectId, frames, natural, playing, src, frame]);
 
   return (
-    <Dialog open onClose={onClose} size="lg" ariaLabel={asset.path} data-testid="chat-asset-viewer">
-      <div {...chatSeam(styles.viewer)}>
-        <DialogHeader className={styles.viewerHead}>
-          <DialogTitle className={styles.viewerTitle}>{baseName(asset.path)}</DialogTitle>
-          <span className={styles.viewerMeta}>
-            {natural ? `${natural.width} × ${natural.height}` : null}
-            {frames ? ` · ${t('chat.assets.frames', { count: frames.length })}` : null}
-            {many ? ` · ${t('chat.assets.position', { index: index + 1, total: assets.length })}` : null}
-          </span>
-        </DialogHeader>
-        <DialogBody className={styles.viewerBody}>
-          <div className={styles.stage}>
-            <span className={styles.checker} aria-hidden hidden={failed} />
-            {frames && natural ? (
-              <SpriteFrame src={src} natural={natural} frame={frames[frame]!} className={styles.stageMedia} />
-            ) : null}
-            {failed ? <p className={styles.stageFailed} role="status">{t('chat.assets.missing', { name: baseName(asset.path) })}</p> : null}
-            <img
-              key={asset.path}
-              className={`${styles.stageMedia} ${pixel ? styles.pixel : ''}`}
-              src={src}
-              alt={asset.path}
-              hidden={Boolean(frames && natural) || failed}
-              onLoad={(event) => setNatural({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
-              onError={() => setFailed(true)}
-            />
-          </div>
-        </DialogBody>
-        <DialogFooter className={styles.viewerFoot}>
-          <span className={styles.nav}>
-            {many ? (
-              <>
-                <Button size="sm" variant="ghost" onClick={() => onIndex((index - 1 + assets.length) % assets.length)}>
-                  {t('chat.assets.prev')}
-                </Button>
-                <Button size="sm" variant="ghost" onClick={() => onIndex((index + 1) % assets.length)}>
-                  {t('chat.assets.next')}
-                </Button>
-              </>
-            ) : null}
-            {frames ? (
-              <Button size="sm" variant="ghost" aria-pressed={playing} onClick={() => setPlaying((value) => !value)}>
-                {t(playing ? 'chat.assets.pause' : 'chat.assets.play')}
-              </Button>
-            ) : null}
-          </span>
-          <span className={styles.actions}>
-            <Button size="sm" variant="secondary" onClick={download}>{t('chat.assets.download')}</Button>
-            {onOpenFile ? (
-              <Button
-                size="sm"
-                variant="primary"
-                onClick={() => { onOpenFile(asset.path); onClose(); }}
-              >
-                {t('chat.assets.openInFiles')}
-              </Button>
-            ) : null}
-          </span>
-        </DialogFooter>
-      </div>
-    </Dialog>
+    <ImageLightbox
+      items={items}
+      index={index}
+      onIndex={onIndex}
+      onClose={onClose}
+      testId="chat-asset-viewer"
+      onOpenFile={onOpenFile}
+      onNaturalSize={setNatural}
+      defaultSpriteView="sprite"
+      onSendToChat={({ item, prompt }) => sendImageItemToChat({ item, prompt, projectId })}
+    />
   );
 }

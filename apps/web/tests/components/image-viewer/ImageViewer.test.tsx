@@ -93,4 +93,43 @@ describe('ImageViewer', () => {
     fireEvent.error(screen.getByRole('img'));
     expect(screen.getByText('This image could not be shown.')).toBeTruthy();
   });
+
+  it('supports channel/alpha view, flip/rotate preview, ruler measuring, and fullscreen expand', () => {
+    render(<ImageViewer projectId="p1" file={file} fileNames={names} onStep={vi.fn()} />);
+    loadImage(32, 16);
+    const viewport = screen.getByTestId('image-viewer-viewport');
+
+    // Channel switching
+    fireEvent.click(screen.getByRole('radio', { name: 'Alpha matte (C)' }));
+    expect(viewport.getAttribute('data-channel')).toBe('a');
+    fireEvent.keyDown(viewport, { key: 'C', shiftKey: true });
+    expect(viewport.getAttribute('data-channel')).toBe('rgba');
+
+    // Flip & Rotate preview
+    fireEvent.click(screen.getByTestId('image-viewer-flip-h'));
+    fireEvent.click(screen.getByTestId('image-viewer-rotate-cw'));
+    expect(viewport.getAttribute('data-flip-h')).toBe('true');
+    expect(viewport.getAttribute('data-rotation')).toBe('90');
+    fireEvent.click(screen.getByTestId('image-viewer-reset-transform'));
+    expect(viewport.getAttribute('data-rotation')).toBe('0');
+    expect(viewport.getAttribute('data-flip-h')).toBeNull();
+
+    // Ruler / Measure tool
+    vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue({
+      left: 0, top: 0, width: 848, height: 648, right: 848, bottom: 648, x: 0, y: 0, toJSON: () => {},
+    });
+    fireEvent.click(screen.getByTestId('image-viewer-measure'));
+    expect(viewport.getAttribute('data-mode')).toBe('measure');
+    // 32x16 in 848x648 fits at 25x: image spans x=[24..824], y=[124..524]
+    fireEvent.pointerDown(viewport, { button: 0, pointerId: 1, clientX: 24, clientY: 124 });
+    fireEvent.pointerMove(viewport, { button: 0, pointerId: 1, clientX: 224, clientY: 224 });
+    fireEvent.pointerUp(viewport, { button: 0, pointerId: 1, clientX: 224, clientY: 224 });
+    expect(screen.getByTestId('image-viewer-measure-readout').textContent).toContain('8 × 4 px');
+    fireEvent.keyDown(viewport, { key: 'Escape' });
+    expect(screen.queryByTestId('image-viewer-measure-readout')).toBeNull();
+
+    // Expand to full lightbox
+    fireEvent.click(screen.getByTestId('image-viewer-expand'));
+    expect(screen.getByTestId('image-lightbox')).toBeTruthy();
+  });
 });

@@ -421,7 +421,7 @@ interface Props {
   continueBrandExtractionBusy?: boolean;
   // Bumped by the parent to push a draft into the composer (used by the
   // "Import repo" CTA). The nonce lets the same text fire more than once.
-  composerDraftSignal?: { text: string; nonce: number };
+  composerDraftSignal?: { text: string; attachments?: ChatAttachment[]; nonce: number };
   projectMetadata?: ProjectMetadata;
   // Authoritative post-patch project from the daemon — see ChatComposer's
   // prop of the same name for the recency invariant.
@@ -1887,7 +1887,12 @@ export function ChatPane({
     if (!composerDraftSignal) return;
     if (lastDraftSignalNonceRef.current === composerDraftSignal.nonce) return;
     lastDraftSignalNonceRef.current = composerDraftSignal.nonce;
-    composerRef.current?.setDraft(composerDraftSignal.text);
+    if (composerDraftSignal.attachments?.length) {
+      composerRef.current?.stageAttachments?.(composerDraftSignal.attachments);
+    }
+    if (composerDraftSignal.text) {
+      composerRef.current?.setDraft(composerDraftSignal.text);
+    }
   }, [composerDraftSignal]);
 
 

@@ -19,8 +19,13 @@ import { looksLikeImageName } from './staged-attachment';
  * "no chat is open to take it" (`dispatchEvent` returns false when handled).
  */
 export const STAGE_ATTACHMENT_EVENT = 'pixo:stage-attachment';
+export const FOCUS_CHAT_COMPOSER_EVENT = 'pixo:focus-chat-composer';
 export interface StageAttachmentEventDetail {
   attachments: ChatAttachment[];
+  /** Optional edit/instruction text handed along with the attachment (e.g. from the image lightbox). */
+  prompt?: string;
+  /** Ask the project shell to bring the chat pane into view if focus mode hid it. */
+  revealChat?: boolean;
 }
 
 /** Drag MIME carried by project-file drags. Its payload is JSON, see below. */
