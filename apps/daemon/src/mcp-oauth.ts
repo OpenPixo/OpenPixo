@@ -20,9 +20,11 @@
 // Token persistence lives in `mcp-tokens.ts`. This file is the protocol
 // layer; storage is somebody else's job.
 
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { createHash, randomBytes } from 'node:crypto';
 import path from 'node:path';
+
+import { tightenPrivateFile, writePrivateFileAtomic } from './storage/private-file.js';
 
 // ───────────────────────────────────────────────────────────────────────
 // Types — narrow subsets of the relevant RFC payloads.
@@ -207,6 +209,7 @@ function clientsFile(dataDir: string): string {
 async function readClientCache(dataDir: string): Promise<ClientCacheFile> {
   try {
     const raw = await readFile(clientsFile(dataDir), 'utf8');
+    await tightenPrivateFile(clientsFile(dataDir));
     const parsed = JSON.parse(raw);
     if (!parsed || !Array.isArray(parsed.clients)) return { clients: [] };
     return { clients: parsed.clients.filter(isRegisteredClient) };
@@ -231,11 +234,9 @@ async function writeClientCache(
   dataDir: string,
   next: ClientCacheFile,
 ): Promise<void> {
-  const file = clientsFile(dataDir);
-  await mkdir(path.dirname(file), { recursive: true });
-  const tmp = file + '.' + randomBytes(4).toString('hex') + '.tmp';
-  await writeFile(tmp, JSON.stringify(next, null, 2), 'utf8');
-  await rename(tmp, file);
+  // A dynamic registration can carry a client_secret: owner-only from the
+  // first byte.
+  await writePrivateFileAtomic(clientsFile(dataDir), JSON.stringify(next, null, 2));
 }
 
 /**

@@ -1,19 +1,20 @@
 // Persistent xAI OAuth token storage.
 //
 // Mirrors the pattern in `mcp-tokens.ts` (atomic write + per-dataDir
-// in-memory mutex + chmod 0600), but simplified for the xAI single-token
+// in-memory mutex + owner-only file), but simplified for the xAI single-token
 // case: there's only ever one xAI account active per dataDir, so we
 // don't need the per-server-id map. The on-disk layout is `{ token: ... }`
 // to leave room for future multi-account or multi-account-id schemas
 // without breaking existing files.
 //
 // File: `<dataDir>/xai-tokens.json`
-// Permissions: chmod 0600 best-effort on POSIX.
+// Permissions: created 0600 on POSIX; an older looser file is narrowed when read.
 // Lock: in-memory promise chain keyed by dataDir.
 
-import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { randomBytes } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+
+import { tightenPrivateFile, writePrivateFileAtomic } from '../storage/private-file.js';
 
 /**
  * Stored xAI OAuth token. Mirrors the relevant subset of an OAuth 2.0
@@ -94,6 +95,7 @@ function sanitizeToken(raw: unknown): StoredXAIToken | null {
 export async function readTokensFile(dataDir: string): Promise<XAITokensFile> {
   try {
     const raw = await readFile(tokensFile(dataDir), 'utf8');
+    await tightenPrivateFile(tokensFile(dataDir));
     return sanitizeTokensFile(JSON.parse(raw));
   } catch (err: unknown) {
     const e = err as { code?: string; name?: string; message?: string };
@@ -123,26 +125,9 @@ async function writeTokensFile(
   dataDir: string,
   next: XAITokensFile,
 ): Promise<XAITokensFile> {
-  const file = tokensFile(dataDir);
-  await mkdir(path.dirname(file), { recursive: true });
-  const tmp = file + '.' + randomBytes(4).toString('hex') + '.tmp';
-  await writeFile(tmp, JSON.stringify(next, null, 2), 'utf8');
-  await rename(tmp, file);
-  // Best-effort lockdown of file mode. Bearer tokens grant posting-as-you
-  // against xAI APIs (and the user's X account scope), so we restrict to
-  // owner-only read/write where the OS supports it.
-  try {
-    await chmod(file, 0o600);
-  } catch (err: unknown) {
-    const e = err as { code?: string; message?: string };
-    if (e.code !== 'ENOTSUP' && e.code !== 'EPERM') {
-      console.warn(
-        '[xai-tokens] could not chmod 0600',
-        file,
-        e.message ?? err,
-      );
-    }
-  }
+  // Bearer tokens grant posting-as-you against xAI APIs (and the user's X
+  // account scope), so the file is owner-only from its first byte.
+  await writePrivateFileAtomic(tokensFile(dataDir), JSON.stringify(next, null, 2));
   return next;
 }
 
