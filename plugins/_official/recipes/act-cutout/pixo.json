@@ -83,5 +83,19 @@
         "name": "{{name}}_cutout"
       }
     }
-  }
+  },
+  "examples": [
+    {
+      "title": "Knight cut out of a scene",
+      "title_i18n": {
+        "zh-CN": "从场景里抠出骑士"
+      },
+      "prompt": "the knight, cut out of the canal scene",
+      "prompt_i18n": {
+        "zh-CN": "把骑士从运河场景里抠出来"
+      },
+      "before": "examples/knight-before.webp",
+      "after": "examples/knight-after.webp"
+    }
+  ]
 }

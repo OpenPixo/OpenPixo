@@ -144,5 +144,19 @@
         "name": "{{character.slug}}_attack_side_sheet"
       }
     }
-  }
+  },
+  "examples": [
+    {
+      "title": "Adventurer sword slash",
+      "title_i18n": {
+        "zh-CN": "冒险者挥剑攻击"
+      },
+      "prompt": "the adventurer slashing with a sword, seen from the side",
+      "prompt_i18n": {
+        "zh-CN": "冒险者侧视挥剑攻击"
+      },
+      "before": "examples/adventurer-before.webp",
+      "cover": "examples/adventurer-cover.webp"
+    }
+  ]
 }

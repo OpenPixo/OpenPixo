@@ -1,0 +1,67 @@
+/*
+ * 工具 and the 动态角色 pages under it: the dark studio (generate/studio-theme.module.css) in
+ * plain neutral charcoal, with no violet. Colour comes from the pictures; lime marks only the
+ * one paid action on a page and the balance. Put this class on the same element as the studio's.
+ * The studio derives its accent from --violet on that element, so redefining it here turns every
+ * primary button white with dark type.
+ */
+.neutral {
+  --studio-ground: #0E0F11;
+  --studio-glass: #16171A;
+  --studio-edge: rgba(255, 255, 255, 0.06);
+  --studio-raised: #1F2024;
+  --studio-muted: #8B8C8F;
+  --studio-faint: #5E6064;
+  --bg-panel: #16171A;
+  --bg-elevated: #1F2024;
+  --violet: #F4F4F5;
+  --violet-strong: #FFFFFF;
+  --violet-soft: rgba(255, 255, 255, 0.12);
+  --accent-contrast: #111214;
+  --muted: var(--studio-muted);
+  background: var(--studio-ground);
+}
+
+/*
+ * 工具's pages in the app's light theme (no data-theme="dark" on the element): the same studio names
+ * on white. Put it after .neutral; the doubled class wins over both studio scopes. Primary buttons
+ * turn near-black with white type; lime still marks only the one paid action and the balance.
+ */
+.light.light {
+  --studio-ground: #FFFFFF;
+  --studio-glass: #FFFFFF;
+  --studio-edge: #E6E6E9;
+  --studio-raised: #F2F3F5;
+  --studio-muted: #6E6F73;
+  --studio-faint: #A0A1A6;
+  --studio-on-lime: #141416;
+  --bg-panel: #FFFFFF;
+  --bg-elevated: #F7F7F8;
+  --violet: #141416;
+  --violet-strong: #000000;
+  --violet-soft: rgba(20, 20, 22, 0.1);
+  --accent-tint: rgba(20, 20, 22, 0.06);
+  --accent-contrast: #FFFFFF;
+  --muted: var(--studio-muted);
+  color: var(--ink);
+  background: var(--studio-ground);
+}
+
+/* The one paid action on a page: lime, with the price on it. */
+.payButton { gap: 8px; height: 50px; border-radius: 13px; font-size: 15.5px; font-weight: 800; color: #111214; background: var(--lime);
+  box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.16); }
+.payButton:hover:not(:disabled) { color: #111214; background: var(--lime); filter: brightness(1.05); }
+.payButton:disabled { color: var(--studio-muted); background: var(--studio-raised); box-shadow: none; }
+
+/* A page's way back: 工具 / where you are. */
+.crumbs { display: flex; align-items: center; gap: 8px; min-width: 0; margin: 0; color: var(--studio-muted); font-size: 14px; font-weight: 500; }
+.crumbs button { height: auto; min-height: 0; padding: 0; border: 0; color: inherit; font: inherit; background: none; cursor: pointer; }
+.crumbs button:hover { color: var(--ink); background: none; }
+.crumbs [aria-current] { overflow: hidden; color: var(--ink); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.crumbSep { color: var(--studio-faint); }
+
+/* 生成's floating bar, faded into this page's ground instead of its violet-black. */
+.neutral .bar { background: linear-gradient(to bottom, rgba(14, 15, 17, 0.94), rgba(14, 15, 17, 0.6) 55%, transparent); }
+.light .bar { background: linear-gradient(to bottom, rgba(255, 255, 255, 0.96), rgba(255, 255, 255, 0.75) 60%, transparent); }
+/* The bar's pills (the game, the balance) on white: a hairline instead of a dark glass. */
+.light .bar label, .light .bar button[data-testid='tools-credits'] { background: #FFFFFF; box-shadow: inset 0 0 0 1px #E6E6E9; }

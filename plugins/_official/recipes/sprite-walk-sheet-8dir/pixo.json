@@ -146,7 +146,8 @@
         "character": "hero"
       },
       "before": "examples/adventurer-before.webp",
-      "after": "examples/adventurer-after.webp"
+      "after": "examples/adventurer-after.webp",
+      "cover": "examples/adventurer-cover.webp"
     }
   ]
 }

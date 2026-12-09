@@ -14,18 +14,22 @@ import { studioCharacters, studioRecipeDetail, useCacheEntry } from '../studio/s
 import { FadeImage, loadingFrame } from '../generate/FadeImage';
 import { leadExample, recipeExampleUrl } from '../generate/PresetCards';
 import { ReferenceUpload, type UploadedReference } from '../generate/ReferenceUpload';
+import { uploadReferences } from '../new-game/game-setup-api';
+import { uploadGenerateReference } from '../../providers/studio';
 import { ResultDetail, resultActions, type GenerateGame } from '../generate/ResultDetail';
 import { runTitle } from '../generate/GenerateHistory';
 import { SpriteSheetPreview, spriteSheetFiles } from '../generate/SpriteSheetPreview';
 import { useRunHistory } from '../generate/useRunHistory';
 import theme from '../generate/studio-theme.module.css';
+import neutral from './tools-theme.module.css';
 import { plainRecipeId, stepInputs, toolCopy, toolFileName, toolFormFields, toolRuns, toolSlots } from './tools-catalog';
 import { confirmedPrice, usePricedStart, type PricedStart } from './usePricedStart';
+import { handedPicture, letGoOfPicture } from './picture-handoff';
 import styles from './Tools.module.css';
 
 const NO_CHARACTERS: CharacterCard[] = [];
 const PICTURE = /\.(png|jpe?g|webp)$/iu;
-const STUDIO_DIALOG = { className: theme.studio, 'data-theme': 'dark' } as const;
+const STUDIO_DIALOG = { className: `${theme.studio} ${neutral.neutral} ${neutral.light}` } as const;
 
 /** A recipe's full manifest, read once and kept by the studio cache. */
 function useRecipeDetail(id: string | undefined): RecipeDetail | null {
@@ -81,6 +85,31 @@ export function ToolWorkspace({ tool, recipes, projectId, files, games, onBack, 
   const [valid, setValid] = useState(true);
   const [count, setCount] = useState(1);
   const [styleId, setStyleId] = useState<string | null | undefined>();
+  // A picture dropped on the gallery for this tool: into the game picked at the top, or uploaded like the upload button does.
+  useEffect(() => {
+    const file = handedPicture(plainRecipeId(tool.id));
+    if (!file) return;
+    let alive = true;
+    void (async () => {
+      try {
+        if (projectId) {
+          const { paths } = await uploadReferences(projectId, [{ id: 'handed', file, url: '' }]);
+          if (!alive || !paths[0]) return;
+          letGoOfPicture(file);
+          await onFilesChanged(projectId);
+          if (alive) { setGameFile(paths[0]); setCharacter(''); }
+        } else {
+          const { ref } = await uploadGenerateReference(file);
+          if (!alive) return;
+          letGoOfPicture(file);
+          setUpload({ ref, name: file.name, preview: typeof URL.createObjectURL === 'function' ? URL.createObjectURL(file) : undefined });
+        }
+      } catch (cause) { console.warn('[tools] could not use the picture from the gallery:', cause); }
+    })();
+    return () => { alive = false; };
+  // The picture is read once, when the tool opens.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useEffect(() => {
     if (!recipe) return;
     setValues(Object.fromEntries(fields.filter(field => field.default !== undefined).map(field => [field.name, field.default])));
@@ -175,7 +204,9 @@ export function ToolWorkspace({ tool, recipes, projectId, files, games, onBack, 
           onOpen={() => setDetailOpen(true)} />
         : upload?.preview && !projectId ? <img className={styles.stagePicture} src={upload.preview} alt={upload.name} data-testid="tools-picture-preview" />
         : example ? <figure className={`${styles.example} ${loadingFrame}`} data-testid="tools-example">
-          <FadeImage src={recipeExampleUrl(tool.id, example.index, example.example.after ? 'after' : 'cover')} className={styles.exampleAfter} />
+          {/* The finished result leads: a tool of several steps keeps it as its cover (8 方向行走's walk, not
+              step 1's green-screen sheet); a one-step tool shows what it made. */}
+          <FadeImage src={recipeExampleUrl(tool.id, example.index, example.example.cover ? 'cover' : 'after')} className={styles.exampleAfter} data-testid="tools-example-picture" />
           {example.example.before && <span className={styles.exampleBefore}><img src={recipeExampleUrl(tool.id, example.index, 'before')} alt="" />
             <span aria-hidden="true">→</span></span>}
           <figcaption className={styles.exampleCaption}>{t('tools.example')}</figcaption>

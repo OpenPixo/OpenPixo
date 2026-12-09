@@ -103,5 +103,22 @@
         "name": "{{name}}_trimmed"
       }
     }
-  }
+  },
+  "examples": [
+    {
+      "title": "Knight, edges trimmed",
+      "title_i18n": {
+        "zh-CN": "骑士裁掉透明边"
+      },
+      "prompt": "the knight with the empty edges cut away",
+      "prompt_i18n": {
+        "zh-CN": "裁掉骑士四周的透明空白"
+      },
+      "inputs": {
+        "padding": "0"
+      },
+      "before": "examples/knight-before.webp",
+      "after": "examples/knight-after.webp"
+    }
+  ]
 }

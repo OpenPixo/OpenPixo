@@ -34,15 +34,15 @@ type Backdrop = 'dark' | 'light' | 'check' | 'color';
 const BACKDROPS: [Exclude<Backdrop, 'color'>, keyof Dict][] = [['dark', 'motion.bg.dark'], ['light', 'motion.bg.light'], ['check', 'motion.bg.check']];
 type Tab = 'moods' | 'pose' | 'use';
 
-/** The backdrop is a convenience of this browser. */
-const KEPT = 'openpixo.motion.backdrop';
+/** The backdrop is a convenience of this browser; v2 since the page went light (2026-12-10), so everyone starts on light once. */
+const KEPT = 'openpixo.motion.backdrop.v2';
 function keptBackdrop(): { kind: Backdrop; color: string } {
   try {
     const value = JSON.parse(localStorage.getItem(KEPT) ?? 'null') as { kind?: unknown; color?: unknown } | null;
-    const kind = ['dark', 'light', 'check', 'color'].includes(String(value?.kind)) ? value!.kind as Backdrop : 'dark';
+    const kind = ['dark', 'light', 'check', 'color'].includes(String(value?.kind)) ? value!.kind as Backdrop : 'light';
     const color = typeof value?.color === 'string' && /^#[0-9a-f]{6}$/iu.test(value.color) ? value.color : '#3a6ea5';
     return { kind, color };
-  } catch { return { kind: 'dark', color: '#3a6ea5' }; }
+  } catch { return { kind: 'light', color: '#3a6ea5' }; }
 }
 function keepBackdrop(value: { kind: Backdrop; color: string }): void { try { localStorage.setItem(KEPT, JSON.stringify(value)); } catch { /* a convenience */ } }
 

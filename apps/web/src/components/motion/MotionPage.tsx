@@ -8,8 +8,10 @@ import { dropMotionSuggestion, fetchMotionCharacters, motionErrorCode, refreshMo
 import { navigate } from '../../router';
 import { formatCredits } from '../account/account-format';
 import { Icon } from '../Icon';
-import { useDarkWindowControls } from '../generate/useDarkWindowControls';
 import theme from '../generate/studio-theme.module.css';
+import { Crumbs } from '../tools/Crumbs';
+import neutral from '../tools/tools-theme.module.css';
+import { MOTION_NEW, MOTION_NEW_CG } from './motion-routes';
 import { errorText, isOpen } from './motion-text';
 import { MotionCard } from './MotionCard';
 import { MotionDetail } from './MotionDetail';
@@ -18,8 +20,7 @@ import styles from './Motion.module.css';
 
 export interface MotionPageGame { id: string; name: string; updatedAt?: number | string | undefined; createdAt?: number | string | undefined }
 
-/** `/motion/new`: making one. No character has this id: theirs are eight characters or longer. */
-export const MOTION_NEW = 'new';
+export { MOTION_NEW, MOTION_NEW_CG } from './motion-routes';
 
 /** Work goes on in the cloud whether the page is open or not; this is only how often it is looked at. */
 const LOOK_MS = 3_000;
@@ -27,7 +28,7 @@ const LOOK_MS = 3_000;
 const SERVICE_MS = 30_000;
 
 /**
- * 动态角色: one character that moves, made from one portrait. Describe or show it, take the portrait,
+ * 动态角色, under 工具: one character that moves, made from one portrait. Describe or show it, take the portrait,
  * confirm the price, and a few minutes later it moves here, ready to download or to put into a game.
  */
 export function MotionPage({ characterId, games, onOpenAccount, onOpenProject }: {
@@ -36,7 +37,6 @@ export function MotionPage({ characterId, games, onOpenAccount, onOpenProject }:
   onOpenAccount: () => void;
   onOpenProject: (id: string) => void;
 }) {
-  useDarkWindowControls();
   const { t, locale } = useI18n();
   const status = useMotionStatus(), signedIn = Boolean(status?.signedIn);
   const { credits } = useOpenPixoCredits(signedIn);
@@ -78,7 +78,10 @@ export function MotionPage({ characterId, games, onOpenAccount, onOpenProject }:
   }, [working, read]);
 
   const sortedGames = useMemo(() => [...games].sort((a, b) => time(b) - time(a)), [games]);
-  const creating = characterId === MOTION_NEW;
+  const creating = characterId === MOTION_NEW || characterId === MOTION_NEW_CG;
+  const createKind = characterId === MOTION_NEW_CG ? 'living-cg' : 'standing';
+  const { setCreateKind } = maker;
+  useEffect(() => { if (creating) setCreateKind(createKind); }, [creating, createKind, setCreateKind]);
   const open = characterId && !creating ? characters?.find(c => c.id === characterId) : undefined;
   usePageNavigationReady({ page: 'motion', visible: status !== null, ready: characters !== null || !signedIn, failure: failed !== null });
 
@@ -87,21 +90,23 @@ export function MotionPage({ characterId, games, onOpenAccount, onOpenProject }:
   </button> : null;
 
   const toList = (): void => navigate({ kind: 'home', view: 'motion' });
-  const toNew = (kind?: 'standing' | 'living-cg'): void => {
-    if (kind) maker.setCreateKind(kind);
-    navigate({ kind: 'home', view: 'motion', motionId: MOTION_NEW });
+  const toTools = (): void => navigate({ kind: 'home', view: 'tools' });
+  const toNew = (kind: 'standing' | 'living-cg' = 'standing'): void => {
+    maker.setCreateKind(kind);
+    navigate({ kind: 'home', view: 'motion', motionId: kind === 'living-cg' ? MOTION_NEW_CG : MOTION_NEW });
   };
+  const page = `${theme.studio} ${neutral.neutral} ${neutral.light} ${styles.page}`;
   if (open && status?.available && signedIn) {
-    return <main className={`${theme.studio} ${styles.page}`} data-theme="dark" data-testid="motion-detail">
-      <MotionDetail key={open.id} character={open} games={sortedGames} balance={balance} onBack={toList} onOpenProject={onOpenProject}
+    return <main className={page} data-testid="motion-detail">
+      <MotionDetail key={open.id} character={open} games={sortedGames} balance={balance} onBack={toList} onTools={toTools} onOpenProject={onOpenProject}
         onChange={next => setCharacters(all => all?.map(c => c.id === next.id ? next : c) ?? null)}
         onDeleted={id => { setCharacters(all => all?.filter(c => c.id !== id) ?? null); navigate({ kind: 'home', view: 'motion' }, { replace: true }); }} />
     </main>;
   }
   if (creating && status?.available && signedIn) {
     const sample = characters?.find(c => c.state === 'ready')?.id ?? null;
-    return <main className={`${theme.studio} ${styles.page}`} data-theme="dark" data-testid="motion-create">
-      <MotionCreate maker={maker} service={status.service} available={credits?.available ?? null} sampleId={sample} balance={balance} onBack={toList} onOpenAccount={onOpenAccount}
+    return <main className={page} data-testid="motion-create">
+      <MotionCreate maker={maker} service={status.service} available={credits?.available ?? null} sampleId={sample} balance={balance} onBack={toTools} onOpenAccount={onOpenAccount}
         onOrdered={job => { void read().then(() => { if (alive.current) navigate({ kind: 'home', view: 'motion', motionId: job.characterId }, { replace: true }); }); }} />
     </main>;
   }
@@ -127,28 +132,22 @@ export function MotionPage({ characterId, games, onOpenAccount, onOpenProject }:
         <Button size="sm" variant="primary" onClick={() => { maker.setText(s.text); maker.setStep({ kind: 'describe' }); setSuggestions(all => all.filter(x => x.id !== s.id)); void dropMotionSuggestion(s.id).catch(() => {}); toNew('standing'); }}>{t('motion.useSuggestion')}</Button>
         <Button size="sm" variant="ghost" onClick={() => { setSuggestions(all => all.filter(x => x.id !== s.id)); void dropMotionSuggestion(s.id).catch(() => {}); }}>{t('motion.dismiss')}</Button>
       </div>)}
-      <div className={styles.heroGrid}>
-        <button type="button" className={styles.heroCard} onClick={() => toNew('standing')} data-testid="motion-new">
-          <span className={styles.heroTop}>
-            <span className={styles.heroIcon} aria-hidden="true"><Icon name="sparkles" size={18} /></span>
+      <div className={styles.ways}>
+        <button type="button" className={styles.way} onClick={() => toNew('standing')} data-testid="motion-new">
+          <img src="/tools-art/motion-standing.webp" alt="" className={styles.wayArt} style={{ objectPosition: 'right 20%' }} />
+          <span className={styles.wayText}>
             <strong>{going ? t('motion.continue') : t('motion.hero.standing.title')}</strong>
-          </span>
-          <p>{going ? t('motion.continueHint') : t('motion.hero.standing.desc')}</p>
-          <span className={styles.heroFoot}>
             <span>{status.service ? t('motion.hero.standing.price', { portrait: status.service.portraitPrice, bust: status.service.price, full: status.service.fullPrice }) : t('motion.pricesLater')}</span>
-            <span className={styles.heroArrow} aria-hidden="true"><Icon name="arrow-right" size={15} /></span>
           </span>
+          <Icon name="arrow-right" size={16} />
         </button>
-        <button type="button" className={`${styles.heroCard} ${styles.heroCardCg}`} onClick={() => toNew('living-cg')} data-testid="motion-new-cg">
-          <span className={styles.heroTop}>
-            <span className={styles.heroIcon} aria-hidden="true"><Icon name="image" size={18} /></span>
-            <strong>{t('motion.hero.cg.title')}</strong>
-          </span>
-          <p>{t('motion.hero.cg.desc')}</p>
-          <span className={styles.heroFoot}>
+        <button type="button" className={styles.way} onClick={() => toNew('living-cg')} data-testid="motion-new-cg">
+          <img src="/tools-art/motion-cg.webp" alt="" className={styles.wayArt} style={{ objectPosition: '70% 40%' }} />
+          <span className={styles.wayText}>
+            <strong>{t('motion.cg.title')}</strong>
             <span>{status.service ? t('motion.hero.cg.price', { credits: status.service.livingCgPrice }) : t('motion.pricesLater')}</span>
-            <span className={styles.heroArrow} aria-hidden="true"><Icon name="arrow-right" size={15} /></span>
           </span>
+          <Icon name="arrow-right" size={16} />
         </button>
       </div>
       {characters.length > 0 && <div className={styles.libraryHead}>
@@ -165,12 +164,13 @@ export function MotionPage({ characterId, games, onOpenAccount, onOpenProject }:
     </>;
   }
 
-  return <main className={`${theme.studio} ${styles.page}`} data-theme="dark" data-testid="motion-page">
+  return <main className={page} data-testid="motion-page">
     <div className={styles.scroll}>
       <header className={styles.header}>
-        <h1>{t('motion.title')}</h1>
+        <Crumbs trail={[{ label: t('tools.title'), onClick: toTools }, { label: t('tools.myMotion') }]} />
         <div className={styles.right}>{balance}</div>
       </header>
+      <h1 className={styles.pageTitle}>{t('tools.myMotion')}</h1>
       {status?.available && <p className={styles.lead}>{t('motion.lead')}</p>}
       {characterId && characters && !open && <p className={styles.notice} role="status"><Icon name="info" size={14} /> {t('motion.gone')}</p>}
       {body}

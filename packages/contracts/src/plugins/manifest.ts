@@ -243,7 +243,8 @@ export const PluginExampleSchema = z.object({
   /**
    * Recipes only: the form values this example fills in besides the prompt, and its
    * pictures, relative to the plugin folder. `after` is what the recipe made; `before` the
-   * picture it started from, if any; `cover` stands in for a result with no picture (audio).
+   * picture it started from, if any; `cover` stands in for a result with no picture (audio),
+   * or is a tool's finished result when its first step's `after` is only a sheet on the way there.
    */
   inputs: z.record(z.unknown()).optional(),
   before: z.string().refine(isRecipeRelativePath, 'Example pictures must be relative with no ..').optional(),

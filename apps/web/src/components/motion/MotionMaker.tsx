@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type ReactNode } from 'react';
 import { Button, Input, Textarea } from '@openpixo/components';
 import {
   MOTION_NAME_MAX, MOTION_PICTURE_MAX_BYTES, MOTION_PICTURE_TYPES, MOTION_TEXT_MAX,
@@ -8,6 +8,9 @@ import { useI18n } from '../../i18n';
 import type { Dict } from '../../i18n/types';
 import { fetchPortrait, motionErrorCode, orderLivingCg, orderMotion, paintPortrait, portraitPicture, refreshMotionStatus } from '../../providers/motion';
 import { Icon } from '../Icon';
+import { Crumbs } from '../tools/Crumbs';
+import { handedPicture, letGoOfPicture } from '../tools/picture-handoff';
+import neutral from '../tools/tools-theme.module.css';
 import { showCamera, WHOLE } from './motion-camera';
 import { codeText, errorText } from './motion-text';
 import { MOOD_NAMES } from './MotionViewer';
@@ -79,8 +82,9 @@ const STANDING_STEPS: (keyof Dict)[] = ['motion.stepper.describe', 'motion.stepp
 const stepNumber = (step: Step): number => step.kind === 'describe' ? 1 : step.kind === 'confirm' ? 3 : 2;
 
 /**
- * Standing Rig: 1 describe or reference → 2 pick a portrait → 3 name & generate.
- * Living CG: single-screen workbench — drop illustration on big studio canvas, optional UI removal, 1-click animate.
+ * Under 工具, laid out like Higgsfield's tools: the picture in the middle, this tool's settings at the side.
+ * Standing Rig: 1 upload a character or describe one → 2 pick a portrait → 3 name & generate.
+ * Living CG: drop the illustration on the canvas, optional UI removal, 1-click animate.
  */
 export function MotionCreate({ maker, service, available, sampleId, balance, onBack, onOrdered, onOpenAccount }: {
   maker: MotionMakerState;
@@ -96,7 +100,7 @@ export function MotionCreate({ maker, service, available, sampleId, balance, onB
 }) {
   const { t } = useI18n();
   const {
-    createKind, setCreateKind, rigMode, setRigMode,
+    createKind, rigMode, setRigMode,
     text, setText, picture, setPicture, step, setStep, name, setName, busy, setBusy, error, setError, painted,
     cgRemoveUi, setCgRemoveUi, cgRequestId, setCgRequestId,
     reset,
@@ -186,6 +190,20 @@ export function MotionCreate({ maker, service, available, sampleId, balance, onB
       if (derived) setName(derived);
     }
   }
+  // A picture dropped on 工具's gallery for this page.
+  const isCgNow = createKind === 'living-cg';
+  useEffect(() => {
+    const file = handedPicture('motion');
+    if (!file || step.kind !== 'describe') return;
+    letGoOfPicture(file);
+    choose(file, isCgNow);
+  // Read once, when the page opens with the kind it was opened for.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isCgNow]);
+  const paste = (autoName: boolean) => (event: ClipboardEvent<HTMLElement>): void => {
+    const file = Array.from(event.clipboardData.files).find(entry => entry.type.startsWith('image/'));
+    if (file && !busy) { event.preventDefault(); choose(file, autoName); }
+  };
   const drop = (autoName: boolean) => (event: DragEvent<HTMLElement>): void => {
     event.preventDefault();
     setDropping(false);
@@ -210,39 +228,9 @@ export function MotionCreate({ maker, service, available, sampleId, balance, onB
     const named = name.trim().length > 0 && [...name.trim()].length <= MOTION_NAME_MAX;
     const short = cgPrice !== null && available !== null && available < cgPrice;
     const readyToGo = Boolean(picture) && named && !paused && cgPrice !== null;
-    body = <div className={styles.cgLayout} data-testid="motion-cg-form">
+    body = <div className={styles.canvasLayout} data-testid="motion-cg-form">
       <input ref={fileInput} type="file" hidden accept={MOTION_PICTURE_TYPES.join(',')} onChange={e => { choose(e.target.files?.[0], true); e.target.value = ''; }} data-testid="motion-cg-input" />
-      <aside className={`${styles.box} ${styles.cgRail}`}>
-        <div>
-          <h2>{t('motion.cg.title')}</h2>
-          <p className={styles.hint}>{t('motion.cg.subtitle')}</p>
-        </div>
-        <label className={styles.field}>
-          <span>{t('motion.nameLabel')}</span>
-          <Input value={name} maxLength={MOTION_NAME_MAX} disabled={busy} placeholder={t('motion.namePlaceholder')} onChange={e => setName(e.target.value)} data-testid="motion-cg-name" />
-        </label>
-        <div className={styles.cgOptions}>
-          <label className={styles.cgToggle}>
-            <input type="checkbox" checked={cgRemoveUi} disabled={busy} onChange={e => setCgRemoveUi(e.target.checked)} data-testid="motion-cg-remove-ui" />
-            <span>{t('motion.cg.removeUi', { credits: cgUiExtra })}</span>
-          </label>
-        </div>
-        {cgPrice !== null && <div className={styles.cgPriceRow}>
-          <div className={styles.price}><strong data-testid="motion-cg-price">{cgPrice}</strong><span>{t('motion.credits')}</span></div>
-          {available !== null && <span className={styles.hint}>{short ? t('motion.short', { count: available }) : t('motion.after', { count: available, after: available - cgPrice })}</span>}
-        </div>}
-        <ul className={styles.points}>
-          <li>{t('motion.priceNote')}</li>
-          <li>{t('motion.cg.makingHint')}</li>
-        </ul>
-        {service && short ? <Button variant="primary" size="lg" className={styles.wide} onClick={onOpenAccount}>{t('generate.topUp')}</Button>
-          : <Button variant="primary" size="lg" className={styles.wide} disabled={busy || !readyToGo} onClick={() => void submitLivingCg()} data-testid="motion-cg-make">
-            {busy ? t('motion.ordering') : !picture ? t('motion.cg.uploadFirst') : t('motion.cg.make', { credits: cgPrice ?? 0 })}
-            {picture && !busy && <Icon name="arrow-right" size={16} />}
-          </Button>}
-        {problem}
-      </aside>
-      <div className={styles.cgCanvas} data-over={dropping ? 'true' : undefined}
+      <div className={styles.cgCanvas} data-over={dropping ? 'true' : undefined} onPaste={paste(true)}
         onDragOver={e => { e.preventDefault(); setDropping(true); }} onDragLeave={() => setDropping(false)} onDrop={drop(true)}>
         {preview ? <>
           <img className={styles.cgCanvasImg} src={preview} alt={name || picture?.name || ''} />
@@ -250,68 +238,106 @@ export function MotionCreate({ maker, service, available, sampleId, balance, onB
             <Button size="sm" variant="secondary" disabled={busy} onClick={() => fileInput.current?.click()}>{t('motion.cg.replace')}</Button>
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => setPicture(null)}>{t('motion.pictureRemove')}</Button>
           </div>
-        </> : <button type="button" className={styles.cgCanvasEmpty} disabled={busy} onClick={() => fileInput.current?.click()}>
-          <span className={styles.cgCanvasIcon} aria-hidden="true"><Icon name="image" size={26} /></span>
-          <strong>{t('motion.cg.dropCanvas')}</strong>
-          <span>{t('motion.cg.uploadHint')}</span>
-        </button>}
+        </> : <div className={styles.intro}>
+          <div className={styles.introArt}><img className={styles.introCover} src="/tools-art/motion-cg.webp" alt="" style={{ objectPosition: '70% 40%' }} />
+            <span className={styles.introTag}><i />{t('motion.sampleTag')}</span></div>
+          <h2 className={styles.introTitle}>{t('motion.cg.title')}</h2>
+          <p className={styles.introLead}>{t('motion.cg.subtitle')}</p>
+          <button type="button" className={styles.uploadButton} disabled={busy} onClick={() => fileInput.current?.click()} data-testid="motion-cg-upload">
+            <Icon name="upload" size={17} />{t('motion.cg.upload')}</button>
+          <p className={styles.introHint}>{t('motion.cg.uploadHint')}</p>
+        </div>}
       </div>
+      <aside className={styles.setup} aria-labelledby="motion-setup-title">
+        <h2 id="motion-setup-title" className={styles.setupTitle}>{t('motion.setup.cg')}</h2>
+        <label className={styles.field}>
+          <span>{t('motion.nameLabel')}</span>
+          <Input value={name} maxLength={MOTION_NAME_MAX} disabled={busy} placeholder={t('motion.namePlaceholder')} onChange={e => setName(e.target.value)} data-testid="motion-cg-name" />
+        </label>
+        <label className={styles.cgToggle}>
+          <input type="checkbox" checked={cgRemoveUi} disabled={busy} onChange={e => setCgRemoveUi(e.target.checked)} data-testid="motion-cg-remove-ui" />
+          <span>{t('motion.cg.removeUi', { credits: cgUiExtra })}</span>
+        </label>
+        <ul className={styles.checks}>
+          <li>{t('motion.cg.adds.blink')}</li><li>{t('motion.cg.adds.hair')}</li><li>{t('motion.cg.adds.parallax')}</li>
+        </ul>
+        <div className={styles.grow} />
+        {cgPrice !== null && <div className={styles.cgPriceRow}>
+          <div className={styles.price}><strong data-testid="motion-cg-price">{cgPrice}</strong><span>{t('motion.credits')}</span></div>
+          {available !== null && <span className={styles.hint}>{short ? t('motion.short', { count: available }) : t('motion.after', { count: available, after: available - cgPrice })}</span>}
+        </div>}
+        {service && short ? <Button variant="primary" size="lg" className={styles.wide} onClick={onOpenAccount}>{t('generate.topUp')}</Button>
+          : <Button size="lg" className={`${neutral.payButton} ${styles.wide}`} disabled={busy || !readyToGo} onClick={() => void submitLivingCg()} data-testid="motion-cg-make">
+            {busy ? t('motion.ordering') : !picture ? t('motion.cg.uploadFirst') : t('motion.cg.make', { credits: cgPrice ?? 0 })}
+            {picture && !busy && <Icon name="arrow-right" size={16} />}
+          </Button>}
+        <p className={styles.hint}>{t('motion.priceNote')} {t('motion.cg.makingHint')}</p>
+        {problem}
+      </aside>
     </div>;
   } else if (step.kind === 'describe') {
     const enough = text.trim().length >= 2 || Boolean(picture), cost = portraitCost(Boolean(picture));
-    body = <>
-      <div className={styles.createGrid}>
-        <section className={styles.box} aria-label={t('motion.describe')} data-testid="motion-describe">
-          <div className={styles.rigRow}>
-            <h2>{t('motion.who')}</h2>
-            {bustPrice !== null && <div className={styles.toggles} role="group" aria-label={t('motion.rig.label')}>
-              <button type="button" className={styles.toggle} aria-pressed={rigMode === 'bust'} disabled={busy} onClick={() => setRigMode('bust')} data-testid="motion-rig-bust">
-                {t('motion.rig.bust', { credits: bustPrice })}
-              </button>
-              <button type="button" className={styles.toggle} aria-pressed={rigMode === 'full'} disabled={busy} onClick={() => setRigMode('full')} data-testid="motion-rig-full">
-                {t('motion.rig.full', { credits: fullPrice })}
-              </button>
-            </div>}
+    const makePrice = rigMode === 'full' ? fullPrice : bustPrice;
+    body = <div className={styles.canvasLayout}>
+      <div className={styles.canvas} data-over={dropping ? 'true' : undefined} onPaste={paste(false)}
+        onDragOver={e => { e.preventDefault(); setDropping(true); }} onDragLeave={() => setDropping(false)} onDrop={drop(false)}>
+        <section className={styles.intro} aria-label={t('motion.describe')} data-testid="motion-describe">
+          <input ref={fileInput} type="file" hidden accept={MOTION_PICTURE_TYPES.join(',')} onChange={e => { choose(e.target.files?.[0], false); e.target.value = ''; }} data-testid="motion-picture-input" />
+          <div className={styles.introArt}>
+            {preview ? <img className={styles.introPicture} src={preview} alt={picture?.name ?? ''} data-testid="motion-picture-preview" />
+              : sampleId ? <MotionSample characterId={sampleId} />
+              : <img className={styles.introCover} src="/tools-art/motion-standing.webp" alt="" style={{ objectPosition: '72% 22%' }} />}
+            {!preview && <span className={styles.introTag}><i />{t('motion.sampleTag')}</span>}
           </div>
-          <p className={styles.hint}>{t('motion.whoHint')}</p>
-          <Textarea className={styles.words} rows={4} maxLength={MOTION_TEXT_MAX} value={text} disabled={busy} placeholder={t('motion.placeholder')} aria-label={t('motion.describe')} onChange={e => setText(e.target.value)} data-testid="motion-text" />
-          <div className={styles.examples}>
+          <h2 className={styles.introTitle}>{t('motion.hero.standing.title')}</h2>
+          <p className={styles.introLead}>{preview ? t('motion.pictureUsed') : t('motion.uploadLead')}</p>
+          {preview ? <div className={styles.introPicked}>
+            <Button size="sm" variant="secondary" disabled={busy} onClick={() => fileInput.current?.click()}>{t('motion.cg.replace')}</Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setPicture(null)}>{t('motion.pictureRemove')}</Button>
+          </div> : <>
+            <button type="button" className={styles.uploadButton} disabled={busy} onClick={() => fileInput.current?.click()} data-testid="motion-upload">
+              <Icon name="upload" size={17} />{t('motion.uploadCharacter')}</button>
+            <p className={styles.introHint}>{t('motion.uploadHint')}</p>
+          </>}
+          <div className={styles.or}>{preview ? t('motion.wordsToo') : t('motion.noPicture')}</div>
+          <Textarea className={styles.words} rows={2} maxLength={MOTION_TEXT_MAX} value={text} disabled={busy} placeholder={t('motion.placeholder')} aria-label={t('motion.describe')} onChange={e => setText(e.target.value)} data-testid="motion-text" />
+          {!preview && <div className={styles.examples}>
             {EXAMPLES.map(key => <button key={key} type="button" className={styles.example} disabled={busy} onClick={() => setText(t(key))}>{t(key)}</button>)}
-          </div>
-          <div className={styles.or}>{t('motion.or')}</div>
-          <div className={styles.drop} data-over={dropping ? 'true' : undefined} onDragOver={e => { e.preventDefault(); setDropping(true); }} onDragLeave={() => setDropping(false)} onDrop={drop(false)}>
-            <input ref={fileInput} type="file" hidden accept={MOTION_PICTURE_TYPES.join(',')} onChange={e => { choose(e.target.files?.[0], false); e.target.value = ''; }} data-testid="motion-picture-input" />
-            {preview ? <>
-              <img className={styles.dropPicture} src={preview} alt="" />
-              <div className={styles.dropWords}><strong>{picture?.name}</strong><span>{t('motion.pictureUsed')}</span></div>
-              <Button size="sm" variant="ghost" disabled={busy} onClick={() => setPicture(null)}>{t('motion.pictureRemove')}</Button>
-            </> : <>
-              <span className={styles.dropIcon}><Icon name="image" size={18} /></span>
-              <div className={styles.dropWords}><strong>{t('motion.refTitle')}</strong><span>{t('motion.refHint')}</span></div>
-              <Button size="sm" variant="secondary" disabled={busy} onClick={() => fileInput.current?.click()}>{t('motion.picture')}</Button>
-            </>}
-          </div>
+          </div>}
           {problem}
         </section>
-        <aside className={`${styles.box} ${styles.get}`}>
-          {sampleId && <MotionSample characterId={sampleId} />}
-          <dl className={styles.facts}>
-            <div><dt>{t('motion.get.what')}</dt><dd>{t('motion.get.whatText')}</dd></div>
-            <div><dt>{t('motion.get.does')}</dt><dd>{t('motion.get.doesText')}</dd></div>
-            <div><dt>{t('motion.get.where')}</dt><dd>{t('motion.get.whereText')}</dd></div>
-          </dl>
-        </aside>
       </div>
-      <footer className={styles.createFoot}>
-        <span className={styles.hint} data-testid="motion-paint-note">
-          {!service ? t('motion.pricesLater') : cannotPay(cost) ? t('motion.short', { count: available ?? 0 }) : t('motion.paintNote', { count: left })}
-        </span>
-        {service && cannotPay(cost) ? <Button variant="primary" size="lg" onClick={onOpenAccount}>{t('generate.topUp')}</Button>
-          : <Button variant="primary" size="lg" disabled={busy || !enough || paused || left < 1} onClick={() => void paint()} data-testid="motion-paint">
+      <aside className={styles.setup} aria-labelledby="motion-setup-title">
+        <h2 id="motion-setup-title" className={styles.setupTitle}>{t('motion.setup.standing')}</h2>
+        {bustPrice !== null && <div className={styles.field}>
+          <span>{t('motion.rig.label')}</span>
+          <div className={styles.rigChoices} role="group" aria-label={t('motion.rig.label')}>
+            <button type="button" className={styles.rigChoice} aria-pressed={rigMode === 'bust'} disabled={busy} onClick={() => setRigMode('bust')} data-testid="motion-rig-bust">
+              <span className={styles.figure} data-mode="bust" aria-hidden="true" /><strong>{t('motion.badge.bust')}</strong><small>{t('motion.makeCost', { credits: bustPrice })}</small>
+            </button>
+            <button type="button" className={styles.rigChoice} aria-pressed={rigMode === 'full'} disabled={busy} onClick={() => setRigMode('full')} data-testid="motion-rig-full">
+              <span className={styles.figure} data-mode="full" aria-hidden="true" /><strong>{t('motion.badge.full')}</strong><small>{t('motion.makeCost', { credits: fullPrice })}</small>
+            </button>
+          </div>
+        </div>}
+        <div className={styles.field}>
+          <span>{t('motion.get.what')}</span>
+          <ul className={styles.checks}><li>{t('motion.get.whatText')}</li><li>{t('motion.get.doesText')}</li><li>{t('motion.get.whereText')}</li></ul>
+        </div>
+        <div className={styles.grow} />
+        {service && <dl className={styles.costs}>
+          <div><dt>{t('motion.costPortrait')}</dt><dd>{cost} {t('motion.credits')}</dd></div>
+          {makePrice !== null && <div><dt>{t('motion.costMake')}</dt><dd>{makePrice} {t('motion.credits')}</dd></div>}
+        </dl>}
+        {service && cannotPay(cost) ? <Button variant="primary" size="lg" className={styles.wide} onClick={onOpenAccount}>{t('generate.topUp')}</Button>
+          : <Button size="lg" className={`${neutral.payButton} ${styles.wide}`} disabled={busy || !enough || paused || left < 1} onClick={() => void paint()} data-testid="motion-paint">
             {busy ? t('motion.painting') : paintLabel(cost)} <Icon name="arrow-right" size={16} />
           </Button>}
-      </footer>
-    </>;
+        <p className={styles.hint} data-testid="motion-paint-note">
+          {!service ? t('motion.pricesLater') : cannotPay(cost) ? t('motion.short', { count: available ?? 0 }) : t('motion.paintNote', { count: left })}
+        </p>
+      </aside>
+    </div>;
   } else if (step.kind === 'painting' || step.kind === 'portrait') {
     const portrait = step.kind === 'portrait' ? step.portrait : null;
     const lost = Boolean(portrait?.fromPicture) && !picture;
@@ -358,7 +384,7 @@ export function MotionCreate({ maker, service, available, sampleId, balance, onB
           <li>{t('motion.makingHint')}</li>
         </ul>
         {short ? <Button variant="primary" size="lg" onClick={onOpenAccount}>{t('generate.topUp')}</Button>
-          : <Button variant="primary" size="lg" disabled={busy || !named || paused || price === null} onClick={() => void order(portrait, step.requestId)} data-testid="motion-make">{busy ? t('motion.ordering') : t('motion.make', { credits: price ?? 0 })}</Button>}
+          : <Button size="lg" className={neutral.payButton} disabled={busy || !named || paused || price === null} onClick={() => void order(portrait, step.requestId)} data-testid="motion-make">{busy ? t('motion.ordering') : t('motion.make', { credits: price ?? 0 })}</Button>}
         {!named && !short && <p className={styles.hint}>{t('motion.nameFirst')}</p>}
         <Button variant="ghost" disabled={busy} onClick={() => setStep({ kind: 'portrait', portrait })}>{t('motion.otherPortrait')}</Button>
         {problem}
@@ -367,24 +393,13 @@ export function MotionCreate({ maker, service, available, sampleId, balance, onB
   }
 
   return <>
-    <header className={styles.detailHeader}>
-      <Button size="icon" variant="ghost" aria-label={t('motion.back')} onClick={onBack}><Icon name="arrow-left" size={16} /></Button>
-      <h1>{t('motion.new')}</h1>
-      {step.kind === 'describe' && <div className={styles.modeTabs} role="group" aria-label={t('motion.mode.label')}>
-        <button type="button" className={styles.modeTab} aria-pressed={createKind === 'standing'} disabled={busy}
-          onClick={() => { setCreateKind('standing'); setError(null); }} data-testid="motion-mode-standing">
-          {t('motion.mode.standing.title')}
-        </button>
-        <button type="button" className={styles.modeTab} aria-pressed={createKind === 'living-cg'} disabled={busy}
-          onClick={() => { setCreateKind('living-cg'); setError(null); }} data-testid="motion-mode-living-cg">
-          {t('motion.mode.livingCg.title')}
-        </button>
-      </div>}
-      {!isCg && <ol className={styles.stepper} aria-label={t('motion.stepper.label')}>
+    <header className={styles.createHeader}>
+      <Crumbs trail={[{ label: t('tools.title'), onClick: onBack }, { label: isCg ? t('motion.cg.title') : t('motion.hero.standing.title') }]} />
+      {!isCg ? <ol className={styles.stepper} aria-label={t('motion.stepper.label')}>
         {STANDING_STEPS.map((key, i) => <li key={key} data-state={i + 1 < now ? 'done' : i + 1 === now ? 'now' : undefined} aria-current={i + 1 === now ? 'step' : undefined}>
           <span>{i + 1 < now ? <Icon name="check" size={12} /> : i + 1}</span>{t(key)}
         </li>)}
-      </ol>}
+      </ol> : <span />}
       <div className={styles.right}>{balance}</div>
     </header>
     <div className={styles.scroll}>
