@@ -11,7 +11,7 @@ import path from 'node:path';
 export const PUBLISH_ALLOWED_EXTENSIONS = new Set(['html', 'js', 'mjs', 'css', 'json', 'map', 'wasm', 'png', 'jpg', 'jpeg', 'gif', 'webp',
   'svg', 'avif', 'ico', 'mp3', 'ogg', 'wav', 'm4a', 'opus', 'webm', 'mp4', 'ttf', 'otf', 'woff', 'woff2', 'txt', 'xml', 'csv', 'atlas', 'fnt',
   'tmx', 'tsx', 'tmj', 'tsj', 'ldtk', 'bin', 'glb', 'gltf', 'ktx2', 'hdr', 'pxmo']);
-export const PUBLISH_PRECHECK_CAPS = { totalBytes: 200 * 1024 * 1024, fileBytes: 50 * 1024 * 1024, files: 2000, pathLength: 512 };
+export const PUBLISH_PRECHECK_CAPS = { fileBytes: 50 * 1024 * 1024, files: 2000, pathLength: 512 };
 
 /** The game host answers these paths itself on every game's subdomain. */
 const RESERVED_ROOTS = new Set(['__rooms', '__openpixo']);
@@ -153,8 +153,17 @@ function refuse(refusals: Refusal[]): PublishBundleError {
   return new PublishBundleError('PUBLISH_REFUSED', `${count} in this build can't go on a public link (${reasons}).`, named.map(item => item.path));
 }
 
+export interface CollectBundleOptions {
+  /**
+   * The most a game may hold on the account's plan, as the cloud reported it. Plans differ, so
+   * there is no size every account shares: without a number the cloud's own refusal at
+   * publish-begin, which comes before any upload, is the only size check.
+   */
+  maxTotalBytes?: number;
+}
+
 /** Walks, checks and hashes one build folder. Nothing leaves the machine here. */
-export async function collectBundle({ rootDir, staticRoot }: BuildOutput): Promise<PublishBundle> {
+export async function collectBundle({ rootDir, staticRoot }: BuildOutput, { maxTotalBytes }: CollectBundleOptions = {}): Promise<PublishBundle> {
   const refusals: Refusal[] = [];
   const walked = await walk(rootDir, staticRoot, refusals);
   if (!walked.some(file => file.relative === 'index.html')) {
@@ -171,8 +180,8 @@ export async function collectBundle({ rootDir, staticRoot }: BuildOutput): Promi
     }
   }
   if (refusals.length) throw refuse(refusals);
-  if (totalBytes > PUBLISH_PRECHECK_CAPS.totalBytes) {
-    throw new PublishBundleError('PUBLISH_REFUSED', `This build is ${Math.ceil(totalBytes / (1024 * 1024))} MB; a public link holds at most ${PUBLISH_PRECHECK_CAPS.totalBytes / (1024 * 1024)} MB.`);
+  if (maxTotalBytes !== undefined && maxTotalBytes > 0 && totalBytes > maxTotalBytes) {
+    throw new PublishBundleError('PUBLISH_REFUSED', `This build is ${Math.ceil(totalBytes / (1024 * 1024))} MB; your plan's public link holds at most ${Math.floor(maxTotalBytes / (1024 * 1024))} MB.`);
   }
   const files: BundleFile[] = new Array(walked.length);
   let next = 0;

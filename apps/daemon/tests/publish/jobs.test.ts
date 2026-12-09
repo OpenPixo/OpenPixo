@@ -338,3 +338,37 @@ describe('extraGamePrice', () => {
     expect(extraGamePrice(value, game)).toBe(price);
   });
 });
+
+describe('the size a plan allows', () => {
+  const MIB = 1_048_576;
+  const plan = (maxGameBytes: number): PublishPlan => ({ planRequired: false, sku: 'plan_studio_monthly', maxLiveGames: 50, maxGameBytes, liveGames: 0 });
+
+  /** Sparse files: the size is real, the disk use is not. */
+  async function addBuildBytes(sizes: number[]): Promise<void> {
+    const fs = await import('node:fs/promises');
+    for (const [index, size] of sizes.entries()) {
+      const file = path.join(root, 'dist', `part${index}.bin`);
+      await fs.writeFile(file, '');
+      await fs.truncate(file, size);
+    }
+  }
+
+  it('lets a plan larger than 200 MB send its larger game to the cloud', async () => {
+    // 210 MB, every file under the 50 MB file cap; the Studio plan allows 500 MB.
+    await addBuildBytes([50 * MIB, 50 * MIB, 50 * MIB, 50 * MIB, 10 * MIB]);
+    account.shareStatus.mockResolvedValue(shareStatus({ publishPlan: plan(500 * MIB) }));
+    account.publishBegin.mockRejectedValue(new PublishCloudError('PUBLISH_PAUSED'));
+    const job = await finish(jobs());
+    expect(job.error?.code).toBe('PUBLISH_PAUSED');
+    expect(account.publishBegin).toHaveBeenCalledTimes(1);
+    expect(account.publishBegin.mock.calls[0]![0].files.reduce((sum, file) => sum + file.size, 0)).toBeGreaterThan(200 * MIB);
+  });
+
+  it("refuses locally against the account's own plan size, naming it", async () => {
+    await addBuildBytes([50 * MIB, 10 * MIB]);
+    account.shareStatus.mockResolvedValue(shareStatus({ publishPlan: plan(50 * MIB) }));
+    const job = await finish(jobs());
+    expect(job).toMatchObject({ phase: 'failed', error: { code: 'PUBLISH_REFUSED', message: expect.stringContaining('at most 50 MB') } });
+    expect(account.publishBegin).not.toHaveBeenCalled();
+  });
+});

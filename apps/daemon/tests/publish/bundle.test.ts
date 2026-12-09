@@ -117,7 +117,7 @@ describe('collecting a bundle', () => {
     expect((await refusal(collectBundle(dist()))).refusedFiles).toEqual(['big.bin']);
   });
 
-  it('refuses a build over the total cap', async () => {
+  it("refuses a build over the plan's total, and has no total of its own without one", async () => {
     await write('dist/index.html');
     const fs = await import('node:fs/promises');
     for (let index = 0; index < 5; index += 1) {
@@ -125,9 +125,12 @@ describe('collecting a bundle', () => {
       await fs.writeFile(file, '');
       await fs.truncate(file, PUBLISH_PRECHECK_CAPS.fileBytes);
     }
-    const error = await refusal(collectBundle(dist()));
+    const error = await refusal(collectBundle(dist(), { maxTotalBytes: 200 * 1024 * 1024 }));
     expect(error.code).toBe('PUBLISH_REFUSED');
-    expect(error.message).toContain('200 MB');
+    expect(error.message).toContain('at most 200 MB');
+    // 250 MB: a 500 MB plan, or a cloud that has not said, leaves the total to the cloud.
+    expect((await collectBundle(dist(), { maxTotalBytes: 500 * 1024 * 1024 })).totalBytes).toBe(5 * PUBLISH_PRECHECK_CAPS.fileBytes + 1);
+    expect((await collectBundle(dist())).files).toHaveLength(6);
   });
 
   it('refuses a link that leaves the build folder', async () => {
