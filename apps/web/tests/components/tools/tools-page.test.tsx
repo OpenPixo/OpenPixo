@@ -45,10 +45,12 @@ let api: { runs: RecipeRun[]; quoted: Array<Record<string, unknown>>; started: A
   quoteGate?: Promise<void>;
   /** While set, reading the recipe list fails. */
   recipesDown?: boolean;
-  recipes?: RecipeSummary[] };
+  recipes?: RecipeSummary[];
+  /** The refs the next uploads are stored under, in order; then `references/abc.png`. */
+  uploads: string[] };
 beforeEach(() => {
   resetStudioCacheForTests();
-  api = { runs: [], quoted: [], started: [], credits: 12 };
+  api = { runs: [], quoted: [], started: [], credits: 12, uploads: [] };
   vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
     const url = new URL(input, 'http://localhost');
     const body = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : undefined;
@@ -58,7 +60,7 @@ beforeEach(() => {
       case '/api/styles': return Response.json({ styles: [] });
       case '/api/recipes/sprite-walk-sheet-8dir': return Response.json({ ...walkSheet, manifest: { name: 'openpixo/sprite-walk-sheet-8dir', version: '0.2.0', pixo: { kind: 'recipe', recipe: sheetRecipe } } });
       case '/api/recipes/sprite-walk-8dir': return Response.json({ ...walk, manifest: { name: 'openpixo/sprite-walk-8dir', version: '0.3.0', pixo: { kind: 'recipe', recipe: walkRecipe } } });
-      case '/api/generate/references': return Response.json({ ref: 'references/abc.png', mime: 'image/png', size: 4 });
+      case '/api/generate/references': return Response.json({ ref: api.uploads.shift() ?? 'references/abc.png', mime: 'image/png', size: 4 });
       case '/api/recipes': return api.recipesDown ? Response.json({ error: { code: 'DOWN', message: 'down' } }, { status: 503 }) : Response.json(api.recipes ?? []);
       case '/api/recipes/model-from-image': return Response.json({ ...modelFromImage, manifest: { name: 'openpixo/model-from-image', version: '0.1.1', pixo: { kind: 'recipe', recipe: modelRecipe } } });
       case '/api/generate/quote': api.quoted.push(body!);
@@ -203,6 +205,51 @@ describe('a price buys only what it was shown for', () => {
     expect(api.quoted.at(-1)).toMatchObject({ sourceCandidate: { runId: 'run-sheet', candidateId: 'c2' } });
     await act(async () => { fireEvent.click(await step(2).findByTestId('tools-confirm')); });
     expect(api.started).toEqual([expect.objectContaining({ recipeId: 'sprite-walk-8dir', quoteId: QUOTE_ID, sourceCandidate: { runId: 'run-sheet', candidateId: 'c2' } })]);
+  });
+
+  it('asks for a new price when another picture is uploaded after step 1 was priced', async () => {
+    api.uploads = ['references/sprite-a.png', 'references/sprite-b.png'];
+    show();
+    const first = step(1);
+    await waitFor(() => expect(screen.getByRole('heading', { name: '8-direction walk' })).toBeTruthy());
+    const upload = (name: string) => act(async () => {
+      fireEvent.change(screen.getByTestId('generate-upload-input'), { target: { files: [new File([new Uint8Array([1, 2, 3, 4])], name, { type: 'image/png' })] } });
+    });
+    await upload('Sprite A.png');
+    await waitFor(() => expect((first.getByTestId('tools-run') as HTMLButtonElement).disabled).toBe(false));
+    await act(async () => { fireEvent.click(first.getByTestId('tools-run')); });
+    await first.findByTestId('tools-confirm');
+    expect(api.quoted.at(-1)).toMatchObject({ inputs: { picture: 'references/sprite-a.png' } });
+
+    // The user swaps in sprite B, then presses where Confirm was.
+    await upload('Sprite B.png');
+    await waitFor(() => expect(first.queryByTestId('tools-confirm')).toBeNull());
+    await act(async () => { fireEvent.click(stepButton(first)); });
+    expect(api.started).toEqual([]);
+    expect(api.quoted.at(-1)).toMatchObject({ inputs: { picture: 'references/sprite-b.png' } });
+    await act(async () => { fireEvent.click(await first.findByTestId('tools-confirm')); });
+    expect(api.started).toEqual([expect.objectContaining({ quoteId: QUOTE_ID, inputs: { picture: 'references/sprite-b.png' } })]);
+  });
+
+  it('asks for a new price when another game picture is selected after step 1 was priced', async () => {
+    render(<I18nProvider initial="en"><ToolWorkspace tool={walkSheet} recipes={[walkSheet, walk]} projectId="p1"
+      files={[{ name: 'sprites/a.png' }, { name: 'sprites/b.png' }] as never} games={[{ id: 'p1', name: 'Game' }]}
+      onBack={vi.fn()} onOpenAccount={vi.fn()} onFilesChanged={vi.fn()} onOpenFile={vi.fn()} /></I18nProvider>);
+    const first = step(1);
+    const picker = await screen.findByTestId('tools-game-picture');
+    fireEvent.change(picker, { target: { value: 'sprites/a.png' } });
+    await waitFor(() => expect((first.getByTestId('tools-run') as HTMLButtonElement).disabled).toBe(false));
+    await act(async () => { fireEvent.click(first.getByTestId('tools-run')); });
+    await first.findByTestId('tools-confirm');
+    expect(api.quoted.at(-1)).toMatchObject({ inputs: { picture: 'sprites/a.png' } });
+
+    fireEvent.change(picker, { target: { value: 'sprites/b.png' } });
+    expect(first.queryByTestId('tools-confirm')).toBeNull();
+    await act(async () => { fireEvent.click(stepButton(first)); });
+    expect(api.started).toEqual([]);
+    expect(api.quoted.at(-1)).toMatchObject({ inputs: { picture: 'sprites/b.png' } });
+    await act(async () => { fireEvent.click(await first.findByTestId('tools-confirm')); });
+    expect(api.started).toEqual([expect.objectContaining({ quoteId: QUOTE_ID, inputs: { picture: 'sprites/b.png' } })]);
   });
 
   it('asks for a new price when a step-2 setting changes after it was priced', async () => {
