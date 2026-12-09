@@ -113,5 +113,22 @@
         "name": "{{name}}_pixel"
       }
     }
-  }
+  },
+  "examples": [
+    {
+      "title": "Knight to pixel art",
+      "title_i18n": {
+        "zh-CN": "骑士转像素画"
+      },
+      "prompt": "the knight, shrunk to 128 px pixel art",
+      "prompt_i18n": {
+        "zh-CN": "把骑士缩成 128 像素的像素画"
+      },
+      "inputs": {
+        "size": "128"
+      },
+      "before": "examples/knight-before.webp",
+      "after": "examples/knight-after.webp"
+    }
+  ]
 }

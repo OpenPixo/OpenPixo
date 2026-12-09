@@ -4,7 +4,7 @@ import { getOpenPixoHost } from '@openpixo/host';
 let darkPages = 0;
 
 /**
- * The dark studio pages (生成, 角色, 动态角色) run under the window's own
+ * The dark studio pages (生成, 角色) run under the window's own
  * minimise / maximise / close buttons, which Windows draws in the light app's
  * dark ink. While one of these pages is open, ask the desktop host for light
  * glyphs; the last one to close hands them back. Browsers and older hosts have

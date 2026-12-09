@@ -107,5 +107,19 @@
         "name": "{{name}}_{{colors}}colors"
       }
     }
-  }
+  },
+  "examples": [
+    {
+      "title": "Canal scene, fewer colours",
+      "title_i18n": {
+        "zh-CN": "运河场景减少颜色"
+      },
+      "prompt": "the canal scene, redrawn in its main colours",
+      "prompt_i18n": {
+        "zh-CN": "运河场景只用主色重画"
+      },
+      "before": "examples/canal-before.webp",
+      "after": "examples/canal-after.webp"
+    }
+  ]
 }

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// The dark studio pages (生成, 角色, 动态角色) sat under the Windows
+// The dark studio pages (生成, 角色; 动态角色 and 工具 went light on 2026-12-10) sat under the Windows
 // minimise / maximise / close buttons: the glyphs were drawn in the light app's
 // dark ink, almost invisible on the dark ground, and the header's right-hand
 // controls (the balance) ran underneath them.
@@ -43,9 +43,12 @@ describe('studio pages and the Windows caption buttons', () => {
     expect(setWindowControlsGround).not.toHaveBeenCalled();
   });
 
-  it('calls the hook on every dark studio page', () => {
-    for (const page of ['generate/GeneratePage.tsx', 'characters/CharactersPage.tsx', 'motion/MotionPage.tsx']) {
+  it('calls the hook on every dark studio page, and not on the light ones', () => {
+    for (const page of ['generate/GeneratePage.tsx', 'characters/CharactersPage.tsx']) {
       expect(source(page), page).toMatch(/\n\s*useDarkWindowControls\(\);/);
+    }
+    for (const page of ['motion/MotionPage.tsx', 'tools/ToolsPage.tsx']) {
+      expect(source(page), page).not.toMatch(/useDarkWindowControls/);
     }
   });
 

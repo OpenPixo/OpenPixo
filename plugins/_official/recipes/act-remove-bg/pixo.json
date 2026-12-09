@@ -107,5 +107,19 @@
         "name": "{{name}}_cutout"
       }
     }
-  }
+  },
+  "examples": [
+    {
+      "title": "Green screen removed",
+      "title_i18n": {
+        "zh-CN": "去掉绿幕"
+      },
+      "prompt": "the adventurer sheet without its green background",
+      "prompt_i18n": {
+        "zh-CN": "冒险者精灵图去掉绿色背景"
+      },
+      "before": "examples/adventurer-before.webp",
+      "after": "examples/adventurer-after.webp"
+    }
+  ]
 }

@@ -9,6 +9,8 @@ import { ToolGallery, ToolsPage } from '../../../src/components/tools/ToolsPage'
 import { ToolWorkspace } from '../../../src/components/tools/ToolWorkspace';
 import { findTool, stepInputs, toolCopy, toolFileName, toolRuns, toolSlots, toolsInGroup } from '../../../src/components/tools/tools-catalog';
 import { resetOpenPixoAccountStoreForTests } from '../../../src/hooks/useOpenPixoAccount';
+import { handedPicture, handOffPicture, resetHandedPictureForTests } from '../../../src/components/tools/picture-handoff';
+import { refreshMotionStatus } from '../../../src/providers/motion';
 
 const QUOTE_ID = '0b7c1f9e-6a3d-4a8e-9f1b-2c3d4e5f6a7b';
 
@@ -47,7 +49,10 @@ let api: { runs: RecipeRun[]; quoted: Array<Record<string, unknown>>; started: A
   recipesDown?: boolean;
   recipes?: RecipeSummary[];
   /** The refs the next uploads are stored under, in order; then `references/abc.png`. */
-  uploads: string[] };
+  uploads: string[];
+  /** 动态角色's service, when this build has it. */
+  motion?: unknown;
+  motionCharacters?: unknown[] };
 beforeEach(() => {
   resetStudioCacheForTests();
   api = { runs: [], quoted: [], started: [], credits: 12, uploads: [] };
@@ -61,6 +66,8 @@ beforeEach(() => {
       case '/api/recipes/sprite-walk-sheet-8dir': return Response.json({ ...walkSheet, manifest: { name: 'openpixo/sprite-walk-sheet-8dir', version: '0.2.0', pixo: { kind: 'recipe', recipe: sheetRecipe } } });
       case '/api/recipes/sprite-walk-8dir': return Response.json({ ...walk, manifest: { name: 'openpixo/sprite-walk-8dir', version: '0.3.0', pixo: { kind: 'recipe', recipe: walkRecipe } } });
       case '/api/generate/references': return Response.json({ ref: api.uploads.shift() ?? 'references/abc.png', mime: 'image/png', size: 4 });
+      case '/api/motion/service': return api.motion ? Response.json(api.motion) : Response.json({}, { status: 404 });
+      case '/api/motion/characters': return Response.json({ characters: api.motionCharacters ?? [], suggestions: [] });
       case '/api/recipes': return api.recipesDown ? Response.json({ error: { code: 'DOWN', message: 'down' } }, { status: 503 }) : Response.json(api.recipes ?? []);
       case '/api/recipes/model-from-image': return Response.json({ ...modelFromImage, manifest: { name: 'openpixo/model-from-image', version: '0.1.1', pixo: { kind: 'recipe', recipe: modelRecipe } } });
       case '/api/generate/quote': api.quoted.push(body!);
@@ -79,7 +86,7 @@ beforeEach(() => {
     }
   }));
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); resetOpenPixoAccountStoreForTests(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); resetOpenPixoAccountStoreForTests(); resetHandedPictureForTests(); });
 
 describe('the Tools page catalogue', () => {
   it('finds each input a tool starts from', () => {
@@ -129,6 +136,85 @@ describe('the Tools gallery', () => {
     expect(screen.getAllByTestId('tools-card')).toHaveLength(2);
     fireEvent.click(animation.getByTestId('tools-card'));
     await waitFor(() => expect(window.location.pathname).toBe('/tools/sprite-walk-sheet-8dir'));
+  });
+
+  it('shows one kind of tool at a time from its tab, and 3D among the big tools', () => {
+    render(<I18nProvider initial="en"><ToolGallery recipes={[walkSheet, walk, trim, modelFromImage]} /></I18nProvider>);
+    const featured = within(screen.getByRole('region', { name: '3D' }));
+    expect(featured.getByTestId('tools-card').dataset.recipeId).toBe('model-from-image');
+    expect(screen.getAllByTestId('tools-tab').map(tab => tab.dataset.tab)).toEqual(['all', 'featured', 'animation', 'picture']);
+    fireEvent.click(screen.getAllByTestId('tools-tab').find(tab => tab.dataset.tab === 'picture')!);
+    expect(screen.queryByRole('region', { name: 'Character animation' })).toBeNull();
+    expect(screen.queryByRole('region', { name: '3D' })).toBeNull();
+    expect(screen.getByRole('region', { name: 'Picture fixes' })).toBeTruthy();
+    expect(screen.getAllByTestId('tools-card').map(card => card.dataset.recipeId)).toEqual(['act-trim']);
+  });
+
+  it('stands a sprite tool for one cut-out frame of its own example', () => {
+    render(<I18nProvider initial="en"><ToolGallery recipes={[walkSheet, walk]} /></I18nProvider>);
+    const art = screen.getByTestId('tools-card').querySelector('img');
+    expect(art?.getAttribute('src')).toBe('/tools-art/poster-sprite-walk-sheet-8dir.webp');
+  });
+});
+
+describe('starting from a picture on the gallery', () => {
+  const knight = () => new File([new Uint8Array([1, 2, 3, 4])], 'Knight.png', { type: 'image/png' });
+
+  it('asks what the picture should become, and hands it to the tool picked', async () => {
+    render(<I18nProvider initial="en"><ToolGallery recipes={[walkSheet, walk, trim]} /></I18nProvider>);
+    const file = knight();
+    fireEvent.change(screen.getByTestId('tools-hero-input'), { target: { files: [file] } });
+    const choices = within(screen.getByTestId('tools-hero-chooser')).getAllByTestId('tools-hero-choice');
+    expect(choices.map(choice => choice.dataset.to)).toEqual(['sprite-walk-sheet-8dir', 'act-trim']);
+    fireEvent.click(choices[1]!);
+    await waitFor(() => expect(window.location.pathname).toBe('/tools/act-trim'));
+    expect(handedPicture('act-trim')).toBe(file);
+    expect(handedPicture('sprite-walk-sheet-8dir')).toBeNull();
+  });
+
+  it('turns away a file that is not a picture', () => {
+    render(<I18nProvider initial="en"><ToolGallery recipes={[walkSheet, walk, trim]} /></I18nProvider>);
+    fireEvent.change(screen.getByTestId('tools-hero-input'), { target: { files: [new File(['x'], 'notes.txt', { type: 'text/plain' })] } });
+    expect(screen.getByRole('alert').textContent).toContain('choose a PNG, JPG or WebP');
+    expect(screen.queryByTestId('tools-hero-chooser')).toBeNull();
+  });
+
+  it('leads a tool\'s page with its finished result, not the sheet on the way there', () => {
+    const withExample = { ...walkSheet, examples: [{ title: 'Adventurer', prompt: '', before: 'examples/a-before.webp', after: 'examples/a-after.webp', cover: 'examples/a-cover.webp' }] };
+    render(<I18nProvider initial="en"><ToolWorkspace tool={withExample} recipes={[withExample, walk]} projectId={null} files={[]} games={[]}
+      onBack={vi.fn()} onOpenAccount={vi.fn()} onFilesChanged={vi.fn()} onOpenFile={vi.fn()} /></I18nProvider>);
+    expect(screen.getByTestId('tools-example-picture').getAttribute('src')).toBe('/api/recipes/sprite-walk-sheet-8dir/examples/0/cover');
+  });
+
+  it('the tool opens with that picture uploaded, ready to price', async () => {
+    handOffPicture(knight(), 'sprite-walk-sheet-8dir');
+    render(<I18nProvider initial="en"><ToolWorkspace tool={walkSheet} recipes={[walkSheet, walk]} projectId={null} files={[]} games={[]}
+      onBack={vi.fn()} onOpenAccount={vi.fn()} onFilesChanged={vi.fn()} onOpenFile={vi.fn()} /></I18nProvider>);
+    const first = within(screen.getAllByTestId('tools-step').find(entry => entry.dataset.step === '1')!);
+    await waitFor(() => expect((first.getByTestId('tools-run') as HTMLButtonElement).disabled).toBe(false));
+    await act(async () => { fireEvent.click(first.getByTestId('tools-run')); });
+    expect(api.quoted).toEqual([expect.objectContaining({ recipeId: 'sprite-walk-sheet-8dir', inputs: { picture: 'references/abc.png' } })]);
+    expect(handedPicture('sprite-walk-sheet-8dir')).toBeNull();
+  });
+});
+
+describe('动态角色 on the Tools page', () => {
+  const service = { paused: false, priceVersion: 4, price: 250, fullPrice: 320, livingCgPrice: 90, livingCgRemoveUiPrice: 15, outfitPrice: 30, portraitPrice: 4,
+    portraitPicturePrice: 7, portraitsPerDay: 5, portraitsLeft: 5 };
+  it("offers its two ways in with their prices, and the user's latest characters", async () => {
+    api.motion = { available: true, signedIn: true, service };
+    api.motionCharacters = [{ id: '22222222-2222-4333-8444-555555555555', name: 'Fox Knight', mode: 'bust', state: 'ready', portraitId: null,
+      file: { bytes: 12_100_000, sha256: 'a'.repeat(64) }, job: null, createdAt: '2026-11-28T00:00:00.000Z', updatedAt: '2026-11-28T00:00:00.000Z' }];
+    await refreshMotionStatus();
+    render(<I18nProvider initial="en"><ToolGallery recipes={[walkSheet, walk, trim]} /></I18nProvider>);
+    const motion = within(await screen.findByRole('region', { name: 'Moving character' }));
+    expect(motion.getByTestId('tools-motion-standing').textContent).toContain('Portrait from 4 · Bust 250 / Full 320 cr');
+    expect(motion.getByTestId('tools-motion-cg').textContent).toContain('90 credits');
+    expect((await motion.findByTestId('tools-motion-work')).textContent).toContain('Fox Knight');
+    fireEvent.click(motion.getByTestId('tools-motion-cg'));
+    expect(window.location.pathname).toBe('/motion/new-cg');
+    fireEvent.click(motion.getByTestId('tools-motion-all'));
+    expect(window.location.pathname).toBe('/motion');
   });
 });
 

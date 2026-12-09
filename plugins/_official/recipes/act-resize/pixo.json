@@ -104,5 +104,22 @@
         "name": "{{name}}_x{{scale}}"
       }
     }
-  }
+  },
+  "examples": [
+    {
+      "title": "Pixel knight, 4x",
+      "title_i18n": {
+        "zh-CN": "像素骑士放大 4 倍"
+      },
+      "prompt": "the pixel knight, enlarged four times",
+      "prompt_i18n": {
+        "zh-CN": "像素骑士放大 4 倍"
+      },
+      "inputs": {
+        "scale": "4"
+      },
+      "before": "examples/knight-before.webp",
+      "after": "examples/knight-after.webp"
+    }
+  ]
 }

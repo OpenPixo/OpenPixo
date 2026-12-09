@@ -4,7 +4,8 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MotionCharacter, MotionCharactersResponse, MotionJob, MotionPortrait, MotionStatus } from '@openpixo/contracts';
 
-import { MOTION_NEW, MotionPage } from '../../../src/components/motion/MotionPage';
+import { MOTION_NEW, MOTION_NEW_CG, MotionPage } from '../../../src/components/motion/MotionPage';
+import { handOffPicture, resetHandedPictureForTests } from '../../../src/components/tools/picture-handoff';
 import { I18nProvider } from '../../../src/i18n';
 import type { Locale } from '../../../src/i18n/types';
 import { refreshMotionStatus } from '../../../src/providers/motion';
@@ -67,6 +68,7 @@ describe('the page', () => {
     expect(parseRoute('/motion')).toEqual({ kind: 'home', view: 'motion' });
     expect(parseRoute(`/motion/${ID}`)).toEqual({ kind: 'home', view: 'motion', motionId: ID });
     expect(parseRoute(`/motion/${MOTION_NEW}`)).toEqual({ kind: 'home', view: 'motion', motionId: MOTION_NEW });
+    expect(parseRoute(`/motion/${MOTION_NEW_CG}`)).toEqual({ kind: 'home', view: 'motion', motionId: MOTION_NEW_CG });
     expect(buildPath({ kind: 'home', view: 'motion', motionId: ID })).toBe(`/motion/${ID}`);
   });
 
@@ -267,9 +269,11 @@ describe('looking at one closely', () => {
     expect(screen.getByTestId('motion-zoom').textContent).toBe('100%');
     fireEvent.click(screen.getByTestId('motion-pause'));
     expect(screen.getByTestId('motion-pause').textContent).toContain('Play');
-    fireEvent.click(screen.getByTestId('motion-bg-light'));
+    // the page is light, so the stage starts light; dark is one click away and is kept
     expect(screen.getByTestId('motion-stage').parentElement!.dataset.backdrop).toBe('light');
-    expect(JSON.parse(localStorage.getItem('openpixo.motion.backdrop')!)).toMatchObject({ kind: 'light' });
+    fireEvent.click(screen.getByTestId('motion-bg-dark'));
+    expect(screen.getByTestId('motion-stage').parentElement!.dataset.backdrop).toBe('dark');
+    expect(JSON.parse(localStorage.getItem('openpixo.motion.backdrop.v2')!)).toMatchObject({ kind: 'dark' });
     fireEvent.click(screen.getByTestId('motion-gaze-camera'));
     expect(actor.lookAt).toHaveBeenLastCalledWith(0, 0);
   });
@@ -285,9 +289,32 @@ describe('looking at one closely', () => {
     expect(actor.release).toHaveBeenCalledWith();
   });
 
-  it('orders a Living CG directly and renders its 2-tab preview viewer', async () => {
+  it('sits under 工具: the way back goes to the Tools page, and each kind of making has its own address', async () => {
     await show({ characterId: MOTION_NEW });
-    fireEvent.click(screen.getByTestId('motion-mode-living-cg'));
+    const crumbs = within(screen.getByTestId('tools-crumbs'));
+    expect(crumbs.getByText('Generate standing rig').getAttribute('aria-current')).toBe('page');
+    fireEvent.click(crumbs.getByRole('button', { name: 'Tools' }));
+    expect(window.location.pathname).toBe('/tools');
+    cleanup();
+    await show();
+    fireEvent.click(screen.getByTestId('motion-new-cg'));
+    expect(window.location.pathname).toBe(`/motion/${MOTION_NEW_CG}`);
+  });
+
+  it('starts from a picture dropped on the Tools page, priced as a portrait from a picture', async () => {
+    resetHandedPictureForTests();
+    handOffPicture(new File(['png'], 'fox.png', { type: 'image/png' }), 'motion');
+    await show({ characterId: MOTION_NEW });
+    expect(screen.getByTestId('motion-paint').textContent).toContain('Paint portrait · 7 credits');
+    cleanup();
+    // used once: the page opened again starts empty
+    await show({ characterId: MOTION_NEW });
+    expect(screen.getByTestId('motion-paint').textContent).toContain('Paint portrait · 4 credits');
+  });
+
+  it('orders a Living CG directly and renders its 2-tab preview viewer', async () => {
+    await show({ characterId: MOTION_NEW_CG });
+    expect(screen.queryByTestId('motion-describe')).toBeNull();
     expect(screen.getByTestId('motion-cg-price').textContent).toBe('90');
     fireEvent.click(screen.getByTestId('motion-cg-remove-ui'));
     expect(screen.getByTestId('motion-cg-price').textContent).toBe('105');

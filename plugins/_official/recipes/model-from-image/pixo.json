@@ -81,5 +81,19 @@
         "name": "{{name}}"
       }
     }
-  }
+  },
+  "examples": [
+    {
+      "title": "Knight as a 3D model",
+      "title_i18n": {
+        "zh-CN": "骑士变成 3D 模型"
+      },
+      "prompt": "the knight as a textured 3D model",
+      "prompt_i18n": {
+        "zh-CN": "把骑士做成带贴图的 3D 模型"
+      },
+      "before": "examples/knight-before.webp",
+      "cover": "examples/knight-cover.webp"
+    }
+  ]
 }

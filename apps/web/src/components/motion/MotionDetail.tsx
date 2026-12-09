@@ -4,6 +4,7 @@ import { MOTION_NAME_MAX, type InstalledMotionCharacter, type MotionCharacter } 
 import { useI18n } from '../../i18n';
 import { deleteMotion, installMotion, motionDownload, renameMotion } from '../../providers/motion';
 import { Icon } from '../Icon';
+import { Crumbs } from '../tools/Crumbs';
 import { codeText, errorText } from './motion-text';
 import { MotionProgress } from './MotionProgress';
 import { MotionViewer } from './MotionViewer';
@@ -12,11 +13,14 @@ import styles from './Motion.module.css';
 export interface MotionGame { id: string; name: string }
 
 /** One moving character: how far it is, or the character moving, to look at, download and put into a game. */
-export function MotionDetail({ character: c, games, balance, onBack, onChange, onDeleted, onOpenProject }: {
+export function MotionDetail({ character: c, games, balance, onBack, onTools, onChange, onDeleted, onOpenProject }: {
   character: MotionCharacter;
   games: readonly MotionGame[];
   balance: ReactNode;
+  /** To the list of the user's moving characters. */
   onBack: () => void;
+  /** To 工具, which 动态角色 is part of. */
+  onTools?: () => void;
   onChange: (next: MotionCharacter) => void;
   onDeleted: (id: string) => void;
   onOpenProject: (id: string) => void;
@@ -70,6 +74,8 @@ export function MotionDetail({ character: c, games, balance, onBack, onChange, o
   return <>
     <header className={styles.detailHeader}>
       <Button size="icon" variant="ghost" aria-label={t('motion.back')} onClick={onBack}><Icon name="arrow-left" size={16} /></Button>
+      {onTools && <><Crumbs trail={[{ label: t('tools.title'), onClick: onTools }, { label: t('tools.myMotion'), onClick: onBack }]} />
+        <span className={styles.crumbSep} aria-hidden="true">/</span></>}
       {naming === null ? <h1>{c.name}{c.state === 'ready' && <Button size="icon" variant="ghost" aria-label={t('motion.rename')} onClick={() => setNaming(c.name)}><Icon name="pencil" size={14} /></Button>}</h1>
         : <form className={styles.rename} onSubmit={e => { e.preventDefault(); void rename(); }}>
           <Input value={naming} maxLength={MOTION_NAME_MAX} autoFocus aria-label={t('motion.nameLabel')} onChange={e => setNaming(e.target.value)} />

@@ -131,5 +131,19 @@
         "name": "{{character.slug}}_walk_side_sheet"
       }
     }
-  }
+  },
+  "examples": [
+    {
+      "title": "Adventurer side walk",
+      "title_i18n": {
+        "zh-CN": "冒险者侧视行走"
+      },
+      "prompt": "the adventurer walking, seen from the side",
+      "prompt_i18n": {
+        "zh-CN": "冒险者侧视行走"
+      },
+      "before": "examples/adventurer-before.webp",
+      "cover": "examples/adventurer-cover.webp"
+    }
+  ]
 }
