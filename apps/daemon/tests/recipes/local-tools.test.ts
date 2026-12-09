@@ -182,6 +182,29 @@ describe('running a free tool', () => {
     expect(small.colors.size).toBeLessThanOrEqual(24);
   });
 
+  it('keeps a small bright colour when turning a picture into pixel art', async () => {
+    // A transparent picture whose figure has many shades of brown in wide stripes, each more common
+    // than any one shade of the small red patch on it, like a knight's red scarf.
+    const id = game();
+    const rgba = Buffer.alloc(128 * 128 * 4);
+    for (let y = 16; y < 112; y++) for (let x = 16; x < 112; x++) {
+      const stripe = (x - 16) >> 1;
+      rgba.set([90 + stripe, 70 + Math.round(stripe * 0.8), 60 + Math.round(stripe * 0.6), 255], (y * 128 + x) * 4);
+    }
+    for (let y = 24; y < 40; y++) for (let x = 24; x < 40; x++) {
+      const shade = (y - 24) >> 1;
+      rgba.set([200 + shade * 5, 20 + shade * 2, 24 + shade, 255], (y * 128 + x) * 4);
+    }
+    await sharp(rgba, { raw: { width: 128, height: 128, channels: 4 } }).png().toFile(path.join(projectsDir(), id, 'art', 'knight.png'));
+    const run = await ready(await post(`/api/projects/${id}/recipe-runs`, { recipeId: 'act-pixel-art', inputs: { source: 'art/knight.png', size: '64' } }));
+    const out = await pixels(staged(run));
+    expect([out.width, out.height]).toEqual([64, 64]);
+    expect(out.colors.size).toBeLessThanOrEqual(24);
+    expect(out.at(0, 0)[3]).toBe(0);
+    const [r, g, b] = out.at(16, 16);
+    expect(r! - Math.max(g!, b!), `the red patch came out as ${[r, g, b]}`).toBeGreaterThan(120);
+  });
+
   it('reduces colours with a palette file, and enlarges without blurring', async () => {
     const id = game();
     const file = path.join(projectsDir(), id, 'art', 'sky.png');

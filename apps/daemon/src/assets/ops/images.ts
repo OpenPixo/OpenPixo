@@ -85,6 +85,72 @@ async function readPalette(root: string, value: unknown): Promise<RGB[] | undefi
 }
 
 /**
+ * The `count` colours that best stand for a picture's visible pixels (RGBA; each pixel counts by its
+ * alpha), most used first. A median cut splits the colours into boxes, always cutting the box whose
+ * widest channel range is largest for its share of the picture, so a small patch far from the rest (a
+ * red scarf on a brown figure) still gets a colour of its own instead of losing to many near shades of
+ * the common colours. A few rounds then move each colour to the mean of the pixels nearest to it.
+ * Deterministic: the same picture always gives the same colours. Empty when nothing is visible.
+ */
+export function quantizeColors(rgba: Uint8Array, count: number): RGB[] {
+  const weights = new Map<number, number>();
+  for (let i = 0; i < rgba.length; i += 4) {
+    if (!rgba[i + 3]) continue;
+    const key = (rgba[i]! << 16) | (rgba[i + 1]! << 8) | rgba[i + 2]!;
+    weights.set(key, (weights.get(key) ?? 0) + rgba[i + 3]! / 255);
+  }
+  const entries = [...weights].sort((a, b) => a[0] - b[0]).map(([key, weight]) => ({ color: [(key >> 16) & 255, (key >> 8) & 255, key & 255] as RGB, weight }));
+  const total = entries.reduce((sum, entry) => sum + entry.weight, 0);
+  const mean = (group: typeof entries): RGB => {
+    let r = 0, g = 0, b = 0, w = 0;
+    for (const { color, weight } of group) { r += color[0] * weight; g += color[1] * weight; b += color[2] * weight; w += weight; }
+    return [r / w, g / w, b / w];
+  };
+  const widest = (group: typeof entries) => [0, 1, 2].map(c => {
+    let low = 255, high = 0;
+    for (const { color } of group) { low = Math.min(low, color[c]!); high = Math.max(high, color[c]!); }
+    return high - low;
+  });
+  const boxes = entries.length ? [entries] : [];
+  while (boxes.length < count) {
+    let pick = -1, best = 0;
+    boxes.forEach((box, index) => {
+      if (box.length < 2) return;
+      const priority = Math.max(...widest(box)) * Math.sqrt(box.reduce((sum, entry) => sum + entry.weight, 0) / total);
+      if (priority > best) { best = priority; pick = index; }
+    });
+    if (pick < 0) break;
+    const box = boxes[pick]!, ranges = widest(box), channel = ranges.indexOf(Math.max(...ranges));
+    const sorted = [...box].sort((a, b) => a.color[channel]! - b.color[channel]! || a.color[0] - b.color[0] || a.color[1] - b.color[1] || a.color[2] - b.color[2]);
+    const half = sorted.reduce((sum, entry) => sum + entry.weight, 0) / 2;
+    let cut = 1;
+    for (let running = sorted[0]!.weight; cut < sorted.length - 1 && running + sorted[cut]!.weight <= half; cut++) running += sorted[cut]!.weight;
+    boxes.splice(pick, 1, sorted.slice(0, cut), sorted.slice(cut));
+  }
+  let centres = boxes.map(mean);
+  const nearest = (color: RGB) => {
+    let index = 0, distance = Infinity;
+    centres.forEach((centre, i) => {
+      const d = (centre[0] - color[0]) ** 2 + (centre[1] - color[1]) ** 2 + (centre[2] - color[2]) ** 2;
+      if (d < distance) { distance = d; index = i; }
+    });
+    return index;
+  };
+  for (let round = 0; round < 6; round++) {
+    const groups = centres.map(() => [] as typeof entries);
+    for (const entry of entries) groups[nearest(entry.color)]!.push(entry);
+    centres = centres.map((centre, i) => groups[i]!.length ? mean(groups[i]!) : centre);
+  }
+  centres = centres.map(centre => centre.map(Math.round) as RGB);
+  const used = new Map<string, number>();
+  for (const entry of entries) {
+    const color = hex(centres[nearest(entry.color)]!);
+    used.set(color, (used.get(color) ?? 0) + entry.weight);
+  }
+  return [...used].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([color]) => rgb(color));
+}
+
+/**
  * A green- or blue-screen key with a soft edge, for footage where the screen colour drifts
  * (compressed video, painted backgrounds). A pixel's distance from the screen is how much less
  * its screen channel stands out over the other two than the key colour's does: within
@@ -276,14 +342,10 @@ export async function planImageOp(root: string, source: string, file: string, op
       if (params.apply !== undefined && typeof params.apply !== 'boolean') throw new Error('apply must be boolean');
       const apply = params.apply === true;
       return { outputs: [...(apply ? [primary] : []), `${stem}.gpl`, `${stem}.hex`], produce: async targets => {
-        const quantized = await image(file).resize({ width: 256, height: 256, fit: 'inside', withoutEnlargement: true, kernel: 'nearest' }).png({ palette: true, colours: Math.max(2, count), dither: 0 }).toBuffer();
-        const data = await image(quantized).ensureAlpha().raw().toBuffer();
-        const frequency = new Map<string, number>();
-        for (let i = 0; i < data.length; i += 4) if (data[i + 3]) {
-          const color = hex([data[i]!, data[i + 1]!, data[i + 2]!]);
-          frequency.set(color, (frequency.get(color) ?? 0) + 1);
-        }
-        const colors = declared ? declared.slice(0, count).map(hex) : [...frequency].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, count).map(([color]) => color);
+        // The image library's own quantizer is not used: some builds ignore its colour count and
+        // return 256 shades, and keeping only the most common of those dropped small bright colours.
+        const colors = declared ? declared.slice(0, count).map(hex) : quantizeColors(
+          await image(file).resize({ width: 256, height: 256, fit: 'inside', withoutEnlargement: true, kernel: 'nearest' }).ensureAlpha().raw().toBuffer(), count).map(hex);
         if (!colors.length) { if (apply) colors.push('000000'); else throw new Error('Image contains no visible colors'); }
         if (apply) {
           const palette = colors.map(rgb);
