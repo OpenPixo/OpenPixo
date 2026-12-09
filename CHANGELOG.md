@@ -1,5 +1,23 @@
 # Changelog
 
+## OpenPixo 1.0.18
+
+- **Tools (工具): start from a picture you already have.** A new Tools page sits beside Generate. Drop in a picture and pick what it becomes: 8-direction or side-view walk, idle and attack sheets, a turnaround, a 3D model, or a quick fix such as trimming, cutting out or turning it into pixel art. Each tool shows a finished example and its real price, and every paid step waits for your own click. Moving characters (动态角色) now live under Tools too, with makers that start from an upload. Also from the CLI: `pixo recipe list --tools`.
+- **One image viewer everywhere.** Pictures in chat, Generate and your files open in the same near-full-screen viewer, with a ruler (M), colour-channel and transparency views (C), flip and rotate previews (H, V, R), and a bar to send the picture back to the AI with an edit request.
+- **Game screens that look like a game.** While planning, the AI lists the screens each stage adds, and any screen your style reference doesn't show gets its own layout picture before it is built. Screenshots can be checked side by side against that picture with `pixo game verify --screenshot --compare <image>`, so inventory and shop screens stop coming out like web pages.
+- **3D props in the Workshop.** Two anime toon-shaded 3D packs, **Anime Town Square** (24 models) and **Anime Near-Future Street** (13), are free for a limited time, and Workshop packs can now carry `.glb` models.
+- **Fixes.** The pixel-art tool keeps small bright colours, so a red scarf no longer turns brown. A price you confirm buys only what it was shown for: picking another picture, result or setting asks for a new price. Games publish up to your plan's own size limit instead of a fixed 200 MB. A game message sent again after a lost answer arrives only once. Imported games with large ignored build files keep undo. Window buttons stay readable over the dark pages.
+
+This build is not code signed yet. Windows may show "Unknown publisher" the first time you run the installer; choose **More info**, then **Run anyway**. Windows with Smart App Control turned on will block it.
+
+- **工具：从你已有的图片开始。** 「生成」旁新增「工具」页。放进一张图片，选它要变成什么：8 方向或横版的行走、待机、攻击序列图，转面图，3D 模型，或裁边、抠图、转像素画之类的快速处理。每个工具都先展示成品示例和真实价格，每一步付费操作都要你亲自点。动态角色也搬进了「工具」，从上传图片开始做。命令行也能用：`pixo recipe list --tools`。
+- **处处同一个看图器。** 对话、「生成」和文件里的图片都用同一个接近全屏的看图器：标尺（M）、颜色通道和透明度查看（C）、翻转与旋转预览（H、V、R），还能把图片连同修改要求发回给 AI。
+- **游戏画面更像游戏。** 规划时 AI 会列出每个阶段新增的画面，风格参考图里没有的画面，先画一张布局图再动手做。截图可以和这张图并排对照检查（`pixo game verify --screenshot --compare <图片>`），背包、商店这类画面不再做成网页的样子。
+- **工坊新增 3D 道具。** 两套 3渲2 动漫风 3D 道具包 **动漫小镇广场**（24 个模型）和 **近未来街道**（13 个）限时免费，工坊素材包现在也能带 `.glb` 模型。
+- **修复。** 像素画工具会保留小块鲜艳的颜色，红围巾不会再变成棕色。确认的价格只买当时报价的那一次：换了图片、结果或设置都会重新报价。发布游戏的大小上限按你的套餐来，不再固定 200 MB。没收到回应而重发的游戏消息只会送达一次。文件夹里有大的已忽略构建文件的导入游戏，撤销功能不会再失效。深色页面上的窗口按钮看得清了。
+
+这个版本还没有代码签名。第一次运行安装包时，Windows 可能提示“未知发布者”，请点“更多信息”，再点“仍要运行”。开启了智能应用控制（Smart App Control）的 Windows 会直接拦截。
+
 ## OpenPixo 1.0.17
 
 - **Full-body moving characters and Living CG.** Moving characters can now be made full-body (320 credits) as well as bust (250). **Living CG** brings a finished illustration to life without changing its pose — blinking, breathing, hair in the breeze and scene parallax — for 90 credits, plus 15 to remove a dialogue box or HUD first. Both also work from `pixo motion`.
