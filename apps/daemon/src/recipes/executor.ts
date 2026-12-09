@@ -1,9 +1,10 @@
-﻿import { constants, readFileSync } from 'node:fs';
+﻿import { constants } from 'node:fs';
 import { copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { isLocalRecipe, isRecipeRelativePath, OPENPIXO_IMAGE_SIZES, parseOpenPixoResolution, type OpenPixoGenerationAspect, type ArtStyle, type AssetOpRequest, type EngineProfile, type Recipe, type RecipeDetail, type RecipeRun, type RecipeRunOrigin, type RecipeRunRequest } from '@openpixo/contracts';
+import { hashAssetFile } from '../assets/paths.js';
 import { recordAssetProvenance } from '../assets/provenance-store.js';
 import { runAssetOp } from '../assets/ops/index.js';
 import { finishResumedHostedImage, generateMedia } from '../media/index.js';
@@ -718,9 +719,13 @@ export class RecipeExecutor {
             const descriptor: unknown = JSON.parse(await readFile(target, 'utf8'));
             await writeFile(target, `${JSON.stringify(rewrite(descriptor), null, 2)}\n`);
           }
+          // Hashed once the descriptors hold their final bytes, as a stream and before the transaction
+          // opens: a large result read whole and synchronously stalled every request the daemon served.
+          const hashes = new Map<string, string>();
+          for (const rel of written) hashes.set(rel, await hashAssetFile(path.join(projectRoot, rel)));
           this.deps.db.transaction(() => {
             for (const rel of written) {
-              const contentHash = hashFileSync(projectRoot, rel);
+              const contentHash = hashes.get(rel)!;
               recordAssetProvenance(this.deps.db, { projectId, relPath: rel, contentHash, origin: 'generated', recipeRunId: id,
                 ...(candidate.mediaTaskId ? { mediaTaskId: candidate.mediaTaskId } : {}), provider: record.run.model.provider, model: record.run.model.id,
                 promptText: record.prompt, referenceHashes: record.referenceHashes, params: { recipeId: record.run.recipeId, recipeVersion: record.run.recipeVersion, inputs: record.run.inputs, ...(record.run.styleId !== undefined ? { styleId: record.run.styleId } : {}) } });
@@ -759,4 +764,3 @@ function detachedTask(): Pick<LiveTask, 'id' | 'status' | 'file' | 'error' | 'en
   return { id: randomUUID(), status: 'queued' } as Pick<LiveTask, 'id' | 'status' | 'file' | 'error' | 'endedAt'>;
 }
 
-function hashFileSync(root: string, relative: string): string { return hash(readFileSync(path.join(root, relative))); }

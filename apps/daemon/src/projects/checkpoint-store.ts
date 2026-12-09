@@ -25,6 +25,8 @@ export interface CheckpointStoreLimits {
 }
 
 const DEFAULT_LIMITS: CheckpointStoreLimits = { maxFiles: 30_000, maxBytes: 2 * 1024 ** 3 };
+/** An untracked file over this size is never read into a snapshot (see `NEVER_RECORDED_EXCLUSIONS` in checkpoints.ts). */
+export const CHECKPOINT_MAX_UNTRACKED_FILE_BYTES = 50 * 1024 ** 2;
 const MEASURE_TTL_MS = 30_000;
 
 /** Skipped at any depth: dependencies, tool caches and OpenPixo's own staging. */
@@ -57,17 +59,32 @@ export function checkpointStoreExcludes(): string {
 
 const measured = new Map<string, { at: number; over: boolean }>();
 
-/** Whether the files a store would record exceed its limits. Stops at the first excess. */
-export async function exceedsCheckpointStoreLimits(folder: string, limits: CheckpointStoreLimits = DEFAULT_LIMITS): Promise<boolean> {
+/** Whether what a snapshot would record exceeds the limits, counted exactly. See `exceedsCheckpointStoreLimits`. */
+export type RecordedFilesExceed = (limits: CheckpointStoreLimits) => Promise<boolean>;
+
+/**
+ * Whether the files a store would record exceed its limits. The limits apply to what a snapshot
+ * records, not to the folder: an ignored 2 GB export is never read, so it must not take a game's
+ * checkpoints away. A quick walk first bounds that from above and stops at the first excess; only
+ * a folder over the bound is counted exactly, by `recordedExceed`, with the project's ignore rules.
+ */
+export async function exceedsCheckpointStoreLimits(folder: string, limits: CheckpointStoreLimits = DEFAULT_LIMITS,
+  recordedExceed?: RecordedFilesExceed): Promise<boolean> {
   const key = `${folder}\0${limits.maxFiles}\0${limits.maxBytes}`;
   const cached = measured.get(key);
   if (cached && Date.now() - cached.at < MEASURE_TTL_MS) return cached.over;
-  const over = await measure(folder, limits);
+  let over = await measureUpperBound(folder, limits);
+  if (over && recordedExceed) over = await recordedExceed(limits);
   measured.set(key, { at: Date.now(), over });
   return over;
 }
 
-async function measure(root: string, limits: CheckpointStoreLimits): Promise<boolean> {
+/**
+ * Counts at least every file a snapshot records. Without the project's ignore rules it may count
+ * more; it leaves out only what a store never records whatever those rules say: the excluded
+ * folders and any file over `CHECKPOINT_MAX_UNTRACKED_FILE_BYTES` (a store tracks nothing).
+ */
+async function measureUpperBound(root: string, limits: CheckpointStoreLimits): Promise<boolean> {
   const anywhere = new Set(EXCLUDED_ANYWHERE.map(name => name.toLowerCase()));
   const atRoot = new Set(EXCLUDED_AT_ROOT.map(name => name.toLowerCase()));
   let files = 0;
@@ -84,10 +101,13 @@ async function measure(root: string, limits: CheckpointStoreLimits): Promise<boo
         if (anywhere.has(name) || (directory === root && atRoot.has(name))) continue;
         pending.push(path.join(directory, entry.name));
       } else if (entry.isFile()) {
+        let size;
+        try { size = (await stat(path.join(directory, entry.name))).size; }
+        catch { continue; }
+        if (size > CHECKPOINT_MAX_UNTRACKED_FILE_BYTES) continue;
         files += 1;
         if (files > limits.maxFiles) return true;
-        try { bytes += (await stat(path.join(directory, entry.name))).size; }
-        catch { continue; }
+        bytes += size;
         if (bytes > limits.maxBytes) return true;
       }
     }

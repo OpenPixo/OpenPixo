@@ -1,11 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, rm, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { checkpointStore, removeCheckpointStore, type CheckpointStore } from '../../src/projects/checkpoint-store.js';
 import { createRunCheckpointHook } from '../../src/projects/checkpoint-run.js';
-import { ProjectCheckpoints } from '../../src/projects/checkpoints.js';
+import { CHECKPOINT_MAX_UNTRACKED_FILE_BYTES, ProjectCheckpoints } from '../../src/projects/checkpoints.js';
 
 let root: string;
 let folder: string;
@@ -101,6 +101,43 @@ describe('a project that is not its own repository', () => {
   it('reports a folder too large to snapshot instead of hashing it on every run', async () => {
     const small = { dir: store.dir, limits: { maxFiles: 1, maxBytes: 1024 } };
     await writeFile(path.join(folder, 'second.js'), 'x');
+    const checkpoints = new ProjectCheckpoints(folder, undefined, small);
+    expect(await checkpoints.list()).toEqual({ status: 'unavailable', reason: 'project_too_large', checkpoints: [] });
+    await expect(checkpoints.snapshot(input)).rejects.toMatchObject({ code: 'CHECKPOINT_UNAVAILABLE', message: 'project_too_large' });
+    expect(await exists(store.dir)).toBe(false);
+  });
+
+  it('measures only what a snapshot records: ignored exports do not make a game too large', async () => {
+    const small = { dir: store.dir, limits: { maxFiles: 10, maxBytes: 1024 } };
+    await writeFile(path.join(folder, '.gitignore'), 'export/\n');
+    await mkdir(path.join(folder, 'export'));
+    for (let index = 0; index < 20; index += 1) await writeFile(path.join(folder, 'export', `part${index}.pck`), 'x'.repeat(512));
+    const checkpoints = new ProjectCheckpoints(folder, undefined, small);
+    expect(await checkpoints.list()).toMatchObject({ status: 'available' });
+    const checkpoint = (await checkpoints.snapshot(input))!;
+    await writeFile(path.join(folder, 'game.js'), 'const speed = 2;\n');
+    expect((await new ProjectCheckpoints(folder, undefined, small).finish(checkpoint.id)).runChanges).toEqual([{ path: 'game.js', status: 'modified' }]);
+  });
+
+  it('leaves an untracked file over the snapshot size cap out of the measure, as the snapshot does', async () => {
+    const small = { dir: store.dir, limits: { maxFiles: 10, maxBytes: 1024 * 1024 } };
+    const exported = path.join(folder, 'game.pck');
+    await writeFile(exported, '');
+    // Sparse: the size is real, the disk use is not.
+    await truncate(exported, CHECKPOINT_MAX_UNTRACKED_FILE_BYTES + 1);
+    const checkpoints = new ProjectCheckpoints(folder, undefined, small);
+    expect(await checkpoints.list()).toMatchObject({ status: 'available' });
+    expect(await checkpoints.snapshot(input)).toMatchObject({ runId: 'run-1' });
+  });
+
+  it('still counts recorded files next to ignored ones', async () => {
+    const small = { dir: store.dir, limits: { maxFiles: 3, maxBytes: 1024 * 1024 } };
+    await writeFile(path.join(folder, '.gitignore'), 'export/\n');
+    await mkdir(path.join(folder, 'export'));
+    for (let index = 0; index < 5; index += 1) {
+      await writeFile(path.join(folder, 'export', `part${index}.pck`), 'x');
+      await writeFile(path.join(folder, `level${index}.json`), '{}');
+    }
     const checkpoints = new ProjectCheckpoints(folder, undefined, small);
     expect(await checkpoints.list()).toEqual({ status: 'unavailable', reason: 'project_too_large', checkpoints: [] });
     await expect(checkpoints.snapshot(input)).rejects.toMatchObject({ code: 'CHECKPOINT_UNAVAILABLE', message: 'project_too_large' });

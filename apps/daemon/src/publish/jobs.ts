@@ -130,7 +130,8 @@ export class PublishJobs {
     if (!request.skipBuild) await this.deps.build(context);
 
     phase('checking');
-    const bundle = await collectBundle(await findBuildOutput(context.projectDir, webProjectCwd(context.profile), Boolean(context.profile.commands.build)));
+    const bundle = await collectBundle(await findBuildOutput(context.projectDir, webProjectCwd(context.profile), Boolean(context.profile.commands.build)),
+      { ...(status.publishPlan ? { maxTotalBytes: status.publishPlan.maxGameBytes } : {}) });
     job.filesTotal = bundle.files.length;
 
     const begun = await this.begin(projectId, context, bundle, request);
