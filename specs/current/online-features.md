@@ -130,6 +130,11 @@ Names: `[a-z0-9_-]{1,40}` for collections and keys. `data` is JSON, at most 64 K
 error: { code, message } }`). Ops: `register`, `me`, `put`, `get`, `top`, `rank`, `pick`,
 `recordMatch`, `send`, `inbox`, `remove`, `forgetMe`. `ONLINE_PROTOCOL_VERSION = 1`.
 
+The SDK retries a request once when it gets no answer, and the first try may have arrived. `send`
+therefore carries a `sendId` the SDK makes up once per message; a second `send` from the same player
+with the same `sendId` is answered as sent and stored once. Games built before `sendId` send none,
+and each of their sends is stored.
+
 ### Storage schema (same SQL in the Durable Object and the local emulator)
 
 ```sql
@@ -145,6 +150,7 @@ create table inbox (id integer primary key autoincrement, player text not null, 
 create table matches (id text primary key, player text not null, collection text not null,
   opponent text not null, key text not null, created_at integer not null, used integer not null default 0);
 create table meta (k text primary key, v text not null);  -- schema version, usage counters, state
+alter table inbox add column send_id text;  -- a later version; null for games built before sendId
 ```
 
 Each copy migrates itself on wake from `meta.schema_version`. Changes must stay additive.

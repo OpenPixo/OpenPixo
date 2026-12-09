@@ -166,6 +166,19 @@ function jsonBytes(value: unknown, max: number, what: string): void {
 
 const sleep = (ms: number) => new Promise<void>(resolve => { setTimeout(resolve, ms); });
 
+const ID_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+
+/** Names one message. A retry repeats it, so the service stores the message once. */
+function newSendId(): string {
+  const bytes = new Uint8Array(20);
+  const crypto = (globalThis as { crypto?: { getRandomValues?(array: Uint8Array): Uint8Array } }).crypto;
+  if (crypto?.getRandomValues) crypto.getRandomValues(bytes);
+  else for (let index = 0; index < bytes.length; index += 1) bytes[index] = Math.floor(Math.random() * 256);
+  let id = '';
+  for (const byte of bytes) id += ID_ALPHABET[byte % ID_ALPHABET.length];
+  return id;
+}
+
 type Reply = { ok: true } & Record<string, unknown> | { ok: false; error: { code: OnlineErrorCode; message: string } };
 
 class OnlineClient {
@@ -191,7 +204,11 @@ class OnlineClient {
     } catch { /* Private windows can refuse storage; the player lasts for this page. */ }
   }
 
-  /** One request, retried once when the service is briefly unavailable. */
+  /**
+   * One request, retried once when the service is briefly unavailable. The first try may have
+   * arrived with only its answer lost: `send` carries a `sendId` so the repeat stores no second
+   * message, saves and reads repeat harmlessly, and a repeated `recordMatch` is refused as used.
+   */
   private async post(body: Record<string, unknown>, auth: boolean): Promise<Reply> {
     const { base } = this.chosen();
     for (let attempt = 0; ; attempt += 1) {
@@ -344,7 +361,7 @@ export const online = {
   async send(player: string, data: unknown): Promise<void> {
     if (typeof player !== 'string' || !player) throw new OnlineError('bad-request', undefined, 'send needs a player id.');
     jsonBytes(data, MAX_INBOX_BYTES, 'message');
-    await client.call({ op: 'send', to: player, data });
+    await client.call({ op: 'send', to: player, data, sendId: newSendId() });
   },
 
   /** This player's messages, newest first. */

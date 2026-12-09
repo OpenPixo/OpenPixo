@@ -10,6 +10,8 @@ export const ONLINE_MAX_DOC_BYTES = 65_536;
 export const ONLINE_MAX_INBOX_BYTES = 2_048;
 export const ONLINE_MAX_QUERY_LIMIT = 100;
 export const ONLINE_NAME_PATTERN = /^[a-z0-9_-]{1,40}$/u;
+/** A `send` the SDK makes up once and repeats on a retry, so a retried send is delivered once. */
+export const ONLINE_SEND_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/u;
 export const ONLINE_DEFAULT_KEY = 'main';
 export const ONLINE_INITIAL_RATING = 1000;
 
@@ -65,7 +67,11 @@ export type OnlineRequest =
   /** Defaults: by 'rating'. Near the caller's own document's value for that field. */
   | { op: 'pick'; v: number; collection: string; key?: string; by?: OnlineSortField }
   | { op: 'recordMatch'; v: number; matchId: string; result: OnlineMatchResult }
-  | { op: 'send'; v: number; to: string; data: unknown }
+  /**
+   * `sendId` names one message: a second send with the same id from the same player is answered
+   * as sent and stored once. Optional, because games built before it send none.
+   */
+  | { op: 'send'; v: number; to: string; data: unknown; sendId?: string }
   | { op: 'inbox'; v: number; limit?: number }
   | { op: 'remove'; v: number; collection: string; key?: string }
   | { op: 'forgetMe'; v: number };

@@ -182,6 +182,27 @@ describe('online over the local emulator', () => {
     expect((await caught(online.top('saves'))).code).toBe('unavailable');
     expect(fetchSpy).toHaveBeenCalledTimes(2);
   });
+
+  it('delivers a message once when its answer is lost and the send is retried', async () => {
+    page(testPage());
+    const reader = await load();
+    const readerId = (await reader.online.me()).id;
+    page(testPage());
+    const writer = await load();
+    await writer.online.me();
+    const real = globalThis.fetch;
+    // The service takes the message, then the connection drops before the answer arrives.
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+      .mockImplementationOnce(async (...args) => { await real(...args); throw new TypeError('connection reset'); })
+      .mockImplementation((...args) => real(...args));
+    await writer.online.send(readerId, { n: 1 });
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    fetchSpy.mockRestore();
+    expect((await reader.online.inbox()).map(message => message.data)).toEqual([{ n: 1 }]);
+    // Two sends of the same thing are still two messages.
+    await writer.online.send(readerId, { n: 1 });
+    expect((await reader.online.inbox()).map(message => message.data)).toEqual([{ n: 1 }, { n: 1 }]);
+  });
 });
 
 describe('choosing a backend', () => {

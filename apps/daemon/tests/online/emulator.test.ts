@@ -334,6 +334,20 @@ describe('inbox', () => {
     expect(refused(friend.token, { op: 'send', data: 1 })).toBe('bad-request');
     expect(refused(friend.token, { op: 'send', to: friend.player.id, data: 1 })).toBe('bad-request');
   });
+
+  it('stores a repeated sendId from the same player once, and keeps sends without one apart', () => {
+    const me = register();
+    const friend = register();
+    const other = register();
+    expect(ok(friend.token, { op: 'send', to: me.player.id, data: 'a', sendId: 'send-0001' })).toEqual({ ok: true, sent: true });
+    expect(ok(friend.token, { op: 'send', to: me.player.id, data: 'a', sendId: 'send-0001' })).toEqual({ ok: true, sent: true });
+    ok(other.token, { op: 'send', to: me.player.id, data: 'b', sendId: 'send-0001' });
+    ok(friend.token, { op: 'send', to: me.player.id, data: 'c' });
+    ok(friend.token, { op: 'send', to: me.player.id, data: 'c' });
+    expect(ok(me.token, { op: 'inbox' }).messages.map((message: { data: string }) => message.data)).toEqual(['c', 'c', 'b', 'a']);
+    expect(refused(friend.token, { op: 'send', to: me.player.id, data: 1, sendId: 'short' })).toBe('bad-request');
+    expect(refused(friend.token, { op: 'send', to: me.player.id, data: 1, sendId: 12345678 })).toBe('bad-request');
+  });
 });
 
 describe('forgetMe', () => {
@@ -406,9 +420,9 @@ describe('creator tools', () => {
   it('migrates a fresh database to the current schema version', () => {
     register();
     const db = emulator['db']('game');
-    expect(db.prepare("select v from meta where k = 'schema_version'").get()).toEqual({ v: '2' });
+    expect(db.prepare("select v from meta where k = 'schema_version'").get()).toEqual({ v: '3' });
     const indexes = (db.prepare("select name from sqlite_master where type = 'index' and name not like 'sqlite_%' order by name").all() as { name: string }[]).map(row => row.name);
-    expect(indexes).toEqual(['docs_rating', 'docs_score', 'inbox_player', 'matches_player']);
+    expect(indexes).toEqual(['docs_rating', 'docs_score', 'inbox_player', 'inbox_send', 'matches_player']);
     const tables = (db.prepare("select name from sqlite_master where type = 'table' and name not like 'sqlite_%' order by name").all() as { name: string }[]).map(row => row.name);
     expect(tables).toEqual(['docs', 'inbox', 'matches', 'meta', 'players']);
     emulator.dispose();
@@ -442,6 +456,7 @@ insert into players values ('pold', 'hash', 7, 1, 1);`);
   emulator = new OnlineEmulator({ dataDir, now: () => clock });
   expect(emulator.summary('old').players).toBe(1);
   const db = emulator['db']('old');
-  expect(db.prepare("select v from meta where k = 'schema_version'").get()).toEqual({ v: '2' });
+  expect(db.prepare("select v from meta where k = 'schema_version'").get()).toEqual({ v: '3' });
   expect(db.prepare("select name from sqlite_master where name = 'inbox_player'").get()).toBeTruthy();
+  expect(db.prepare("select name from sqlite_master where name = 'inbox_send'").get()).toBeTruthy();
 });

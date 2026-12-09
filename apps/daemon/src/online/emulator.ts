@@ -4,7 +4,7 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 import {
   ONLINE_DEFAULT_KEY, ONLINE_INITIAL_RATING, ONLINE_MAX_DOC_BYTES, ONLINE_MAX_INBOX_BYTES, ONLINE_MAX_QUERY_LIMIT,
-  ONLINE_NAME_PATTERN, ONLINE_PROTOCOL_VERSION, onlinePlayerName,
+  ONLINE_NAME_PATTERN, ONLINE_PROTOCOL_VERSION, ONLINE_SEND_ID_PATTERN, onlinePlayerName,
   type OnlineDataResponse, type OnlineDoc, type OnlineErrorCode, type OnlineFailure, type OnlineInboxMessage, type OnlineMatchResult,
   type OnlinePlayer, type OnlineResponse, type OnlineSeedRequest, type OnlineSeedResponse, type OnlineSortField, type OnlineSortOrder,
 } from '@openpixo/contracts';
@@ -53,6 +53,9 @@ create table meta (k text primary key, v text not null);`,
   2: `
 create index inbox_player on inbox (player);
 create index matches_player on matches (player);`,
+  3: `
+alter table inbox add column send_id text;
+create index inbox_send on inbox (from_player, send_id);`,
 };
 
 export class OnlineRefusal extends Error {
@@ -245,9 +248,15 @@ export class OnlineEmulator {
         const to = body.to as string;
         if (to === me.id) refuse('bad-request', 'A player cannot send a message to themselves.');
         if (body.data === undefined) refuse('bad-request', 'send needs data.');
+        if (body.sendId !== undefined && (typeof body.sendId !== 'string' || !ONLINE_SEND_ID_PATTERN.test(body.sendId))) {
+          refuse('bad-request', 'sendId must be 8 to 64 letters, digits, "_" or "-".');
+        }
+        const sendId = body.sendId as string | undefined;
         const { text } = serialize(body.data, ONLINE_MAX_INBOX_BYTES, 'message');
         if (!db.prepare('select 1 from players where id = ?').get(to)) refuse('not-found', 'No player has that id.');
-        db.prepare('insert into inbox (player, from_player, data, created_at) values (?, ?, ?, ?)').run(to, me.id, text, this.now());
+        // A retry of a send that already arrived: it was delivered, and stays delivered once.
+        if (sendId && db.prepare('select 1 from inbox where from_player = ? and send_id = ?').get(me.id, sendId)) return { sent: true };
+        db.prepare('insert into inbox (player, from_player, data, created_at, send_id) values (?, ?, ?, ?, ?)').run(to, me.id, text, this.now(), sendId ?? null);
         // Only the newest messages are kept, so an inbox nobody reads stays small.
         db.prepare(`delete from inbox where player = ? and id not in (select id from inbox where player = ? order by id desc limit ?)`)
           .run(to, to, ONLINE_LOCAL_LIMITS.inboxKept);
