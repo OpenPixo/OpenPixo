@@ -7,7 +7,10 @@ tools through CLI and file contracts.
 
 OpenPixo's own Windows distribution uses `tools-release openpixo
 metadata|publish|rollback|site-manifest` and `site export` (publish/rollback dry-run unless
-`--execute`; unsigned installers refused unless `--allow-unsigned`). Its
+`--execute`; unsigned installers refused unless `--allow-unsigned`; publish only
+moves a channel's feed forward, with a conditional write over the pointer it read,
+re-running the live version leaves the feed alone, and an older version is refused
+so going back is always an explicit `rollback`). Its
 channels, R2 layout, signing setup and checklist are in
 `openpixo-internal/docs/coordination/PACKAGING.md` ("Public Windows distribution"). The channel
 matrix below describes the inherited upstream lanes.

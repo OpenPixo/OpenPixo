@@ -100,6 +100,7 @@ export async function publishRelease(options: ReleaseOptions): Promise<Upload[]>
     console.warn(`WARNING: publishing an UNSIGNED release (${unsignedReason}). Windows will show "Unknown publisher"; metadata records signed: false.`);
   }
   const storage = storageFromEnv();
+  const pointer = await forwardPointerCondition(storage, options);
   for (const upload of plan) {
     const body = readFileSync(upload.bodyPath);
     const request = { ...storage, body, objectKey: upload.objectKey, cacheControl: upload.cacheControl, contentType: contentType(upload.bodyPath) };
@@ -109,13 +110,42 @@ export async function publishRelease(options: ReleaseOptions): Promise<Upload[]>
         const existing = result.status === 412 ? await getStorageObject({ ...storage, objectKey: upload.objectKey }) : null;
         if (!existing?.bytes.equals(body)) throw new Error(`immutable upload failed (${result.status}): ${upload.objectKey}`);
       }
+    } else if (pointer == null) {
+      console.log(`${upload.objectKey} already points at ${options.version}; left unchanged`);
+      continue;
     } else {
-      await putStorageObject(request);
+      await putStorageObject({ ...request, headers: pointer });
     }
     console.log(`published ${upload.objectKey}`);
   }
   printUrls(urls, prefix);
   return plan;
+}
+
+/**
+ * Publish only ever moves a channel's feed forward. The live pointer is read
+ * once, before anything is uploaded:
+ * - an older version is refused; moving the feed backwards is `rollback`'s job;
+ * - the same version leaves the pointer alone (a re-run after a crash keeps
+ *   any floor `set-min-version` has put on it since), so this returns null;
+ * - a newer version is written only over the exact pointer that was read
+ *   (If-Match), or only while there is still none (If-None-Match), so a
+ *   publish or rollback that lands in between fails this one instead of
+ *   being overwritten.
+ */
+async function forwardPointerCondition(storage: StorageConfig, options: ReleaseOptions): Promise<Record<string, string> | null> {
+  const objectKey = `updates/${options.channel}/latest/metadata.json`;
+  const current = await getStorageObject({ ...storage, objectKey });
+  if (!current) return { "if-none-match": "*" };
+  const currentVersion = (JSON.parse(current.text) as { releaseVersion: string }).releaseVersion;
+  parseMetadata(current.bytes, currentVersion, options.channel);
+  const order = compareVersions(options.version, currentVersion);
+  if (order < 0) {
+    throw new Error(`refusing to publish ${options.version}: the ${options.channel} feed already serves ${currentVersion}; use "rollback --version ${options.version}" to move it back on purpose`);
+  }
+  if (order === 0) return null;
+  if (!current.etag) throw new Error("latest metadata has no ETag; cannot safely replace the pointer");
+  return { "if-match": current.etag };
 }
 
 function printUrls(urls: PublicUrls, prefix: string): void {

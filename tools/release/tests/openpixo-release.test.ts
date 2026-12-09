@@ -125,7 +125,8 @@ describe("OpenPixo releases", () => {
     storageEnv();
     vi.spyOn(console, "log").mockImplementation(() => {});
     storage.putStorageObjectWithStatus.mockResolvedValue({ ok: true, status: 200 }).mockResolvedValueOnce({ ok: false, status: 412 });
-    storage.getStorageObject.mockImplementationOnce(async (request) => ({
+    // No feed yet; the one immutable object that already exists is identical.
+    storage.getStorageObject.mockImplementation(async (request) => request.objectKey.startsWith("updates/") ? null : ({
       bytes: readFileSync(join(options.artifactsDir, request.objectKey.split("/").at(-1)!)),
     }));
     await publishRelease(options);
@@ -137,8 +138,54 @@ describe("OpenPixo releases", () => {
     expect(storage.putStorageObject.mock.invocationCallOrder[0]).toBeGreaterThan(storage.putStorageObjectWithStatus.mock.invocationCallOrder.at(-1)!);
     storage.putStorageObject.mockClear();
     storage.putStorageObjectWithStatus.mockResolvedValueOnce({ ok: false, status: 412 });
-    storage.getStorageObject.mockResolvedValueOnce({ bytes: Buffer.from("different release") });
+    storage.getStorageObject.mockImplementation(async (request) => request.objectKey.startsWith("updates/") ? null : { bytes: Buffer.from("different release") });
     await expect(publishRelease(options)).rejects.toThrow(/immutable upload failed/);
+    expect(storage.putStorageObject).not.toHaveBeenCalled();
+  });
+
+  it("refuses to replay an older release over the live feed and leaves the pointer alone", async () => {
+    const { options } = await fixture("0.2.0-beta.1");
+    const { metadata: current } = await fixture("0.2.0-beta.2");
+    const currentBytes = Buffer.from(`${JSON.stringify(current)}\n`);
+    storageEnv();
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    // Every immutable object of the old release is already there, byte for byte.
+    storage.putStorageObjectWithStatus.mockResolvedValue({ ok: false, status: 412 });
+    storage.getStorageObject.mockImplementation(async (request) => request.objectKey === "updates/beta/latest/metadata.json"
+      ? { bytes: currentBytes, text: currentBytes.toString(), etag: '"current"' }
+      : { bytes: readFileSync(join(options.artifactsDir, request.objectKey.split("/").at(-1)!)) });
+    await expect(publishRelease(options)).rejects.toThrow(/0\.2\.0-beta\.2.*rollback/);
+    expect(storage.putStorageObject).not.toHaveBeenCalled();
+    expect(storage.putStorageObjectWithStatus).not.toHaveBeenCalled();
+  });
+
+  it("advances the feed only from the pointer it read: If-Match on replace, If-None-Match on first publish", async () => {
+    const { options } = await fixture("0.2.0-beta.2");
+    const { metadata: previous } = await fixture("0.2.0-beta.1");
+    const previousBytes = Buffer.from(`${JSON.stringify(previous)}\n`);
+    storageEnv();
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    storage.putStorageObjectWithStatus.mockResolvedValue({ ok: true, status: 200 });
+    storage.getStorageObject.mockResolvedValueOnce({ bytes: previousBytes, text: previousBytes.toString(), etag: '"previous"' });
+    await publishRelease(options);
+    expect(storage.putStorageObject).toHaveBeenCalledTimes(1);
+    expect(storage.putStorageObject.mock.calls[0]?.[0]).toMatchObject({
+      objectKey: "updates/beta/latest/metadata.json", headers: { "if-match": '"previous"' },
+    });
+
+    storage.putStorageObject.mockClear();
+    storage.getStorageObject.mockResolvedValueOnce(null);
+    await publishRelease(options);
+    expect(storage.putStorageObject.mock.calls[0]?.[0]).toMatchObject({
+      objectKey: "updates/beta/latest/metadata.json", headers: { "if-none-match": "*" },
+    });
+
+    // Re-running the publish of the live version (e.g. after a crash) keeps the
+    // pointer, including any floor set-min-version put on it since.
+    storage.putStorageObject.mockClear();
+    const live = readFileSync(join(options.artifactsDir, "metadata.json"));
+    storage.getStorageObject.mockResolvedValueOnce({ bytes: live, text: live.toString(), etag: '"live"' });
+    await publishRelease(options);
     expect(storage.putStorageObject).not.toHaveBeenCalled();
   });
 
