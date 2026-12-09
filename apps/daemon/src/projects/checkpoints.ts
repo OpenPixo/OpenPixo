@@ -1,10 +1,11 @@
 import { initializeProjectGit, runProjectGit, runProjectGitBytes } from './git.js';
 import { checkpointRelativePath, literalPathspec, parseUnifiedDiff, splitFileDiffs } from './checkpoint-diff.js';
-import { checkpointStoreExcludes, exceedsCheckpointStoreLimits, type CheckpointStore } from './checkpoint-store.js';
+import { CHECKPOINT_MAX_UNTRACKED_FILE_BYTES, checkpointStoreExcludes, exceedsCheckpointStoreLimits, type CheckpointStore, type CheckpointStoreLimits } from './checkpoint-store.js';
 import { isReservedProjectFilePath, RESERVED_PROJECT_FILE_SEGMENTS } from '../project-reserved-paths.js';
 import { isPackageStorePath, PACKAGE_STORE_DIR_NAMES } from '../project-ignored-dirs.js';
 import { randomUUID } from 'node:crypto';
-import { access, copyFile, lstat, mkdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { access, copyFile, lstat, mkdir, mkdtemp, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { CHECKPOINT_DIFF_LIMITS } from '@openpixo/contracts';
 import type {
@@ -77,7 +78,7 @@ const NEVER_RECORDED_EXCLUSIONS = [
   ':(exclude,glob)**/*.tmp', ':(exclude,glob)%SystemDrive%/**',
 ];
 const SNAPSHOT_EXCLUSIONS = [...UNRECORDED_PATH_EXCLUSIONS, ...IN_FLIGHT_WRITE_EXCLUSIONS, ...NEVER_RECORDED_EXCLUSIONS];
-export const CHECKPOINT_MAX_UNTRACKED_FILE_BYTES = 50 * 1024 ** 2;
+export { CHECKPOINT_MAX_UNTRACKED_FILE_BYTES };
 
 /**
  * The index of the last snapshot, kept beside the repository. Rebuilding the index from nothing
@@ -226,7 +227,9 @@ export class ProjectCheckpoints {
     try {
       const gitDir = await this.gitDir();
       if (gitDir) {
-        if (await exceedsCheckpointStoreLimits(this.folder, this.store?.limits)) return { status: 'unavailable', reason: 'project_too_large' };
+        if (await exceedsCheckpointStoreLimits(this.folder, this.store?.limits, limits => this.recordedFilesExceed(gitDir, limits))) {
+          return { status: 'unavailable', reason: 'project_too_large' };
+        }
         if (!await pathExists(path.join(gitDir, 'HEAD'))) {
           if (!prepare) {
             await runProjectGit(this.folder, ['--version'], { signal: this.signal });
@@ -420,18 +423,54 @@ export class ProjectCheckpoints {
 
   /**
    * The files a fresh `git add -A` would pick up besides tracked ones (not ignored, not excluded),
-   * and which of them are over the size cap, by size alone: nothing is read.
+   * which of them are over the size cap, by size alone: nothing is read, and the bytes of the rest.
    */
-  private async untrackedFiles(git: (args: string[]) => Promise<string>): Promise<{ all: Set<string>; large: Set<string> }> {
+  private async untrackedFiles(git: (args: string[]) => Promise<string>): Promise<{ all: Set<string>; large: Set<string>; recordedBytes: number }> {
     const listed = (await git(['ls-files', '--others', '--exclude-standard', '-z', '--', '.', ...SNAPSHOT_EXCLUSIONS])).split('\0').filter(Boolean);
     const large = new Set<string>();
+    let recordedBytes = 0;
     for (let start = 0; start < listed.length; start += 64) {
       await Promise.all(listed.slice(start, start + 64).map(async file => {
-        try { if ((await lstat(path.join(this.folder, file))).size > CHECKPOINT_MAX_UNTRACKED_FILE_BYTES) large.add(file); }
-        catch { /* Gone already: `git add` sees that too. */ }
+        try {
+          const { size } = await lstat(path.join(this.folder, file));
+          if (size > CHECKPOINT_MAX_UNTRACKED_FILE_BYTES) large.add(file); else recordedBytes += size;
+        } catch { /* Gone already: `git add` sees that too. */ }
       }));
     }
-    return { all: new Set(listed), large };
+    return { all: new Set(listed), large, recordedBytes };
+  }
+
+  /**
+   * Whether what a snapshot of this store would record (see `readFolderInto`: tracked entries, and
+   * untracked files under the project's ignore rules, `SNAPSHOT_EXCLUSIONS` and the size cap) is over
+   * `limits`. A store not created yet is stood in for by a throwaway repository outside the data
+   * root with the same `info/exclude`, so asking creates no store for a project that may be too large.
+   */
+  private async recordedFilesExceed(gitDir: string, limits: CheckpointStoreLimits): Promise<boolean> {
+    const probe = await pathExists(path.join(gitDir, 'HEAD')) ? null : await mkdtemp(path.join(os.tmpdir(), 'pixo-checkpoint-measure-'));
+    try {
+      const git = (args: string[]) => runProjectGit(this.folder, args, { gitDir: probe ?? gitDir, signal: this.signal });
+      if (probe) {
+        await git(['init', '--quiet']);
+        await mkdir(path.join(probe, 'info'), { recursive: true });
+        await writeFile(path.join(probe, 'info', 'exclude'), checkpointStoreExcludes());
+      }
+      const [trackedRaw, untracked] = await Promise.all([git(['ls-files', '-z']), this.untrackedFiles(git)]);
+      const tracked = trackedRaw.split('\0').filter(file => file && !isUnrecordedPath(file));
+      if (tracked.length + untracked.all.size - untracked.large.size > limits.maxFiles) return true;
+      let bytes = untracked.recordedBytes;
+      for (const file of tracked) {
+        try { bytes += (await lstat(path.join(this.folder, file))).size; } catch { /* Deleted: recorded as gone. */ }
+        if (bytes > limits.maxBytes) return true;
+      }
+      return bytes > limits.maxBytes;
+    } catch (error) {
+      // A listing too long to read is a folder too large to snapshot.
+      if ((error as { code?: unknown }).code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return true;
+      throw error;
+    } finally {
+      if (probe) await rm(probe, { recursive: true, force: true }).catch(() => {});
+    }
   }
 
   private async changes(from: string, to: string): Promise<CheckpointFileChange[]> {
