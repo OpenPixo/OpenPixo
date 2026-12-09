@@ -70,4 +70,37 @@ export function listAssetProvenance(
   });
 }
 
+export interface LatestAssetProvenance {
+  origin: AssetProvenance['origin'];
+  /** The hash the newest record was written with; a different current hash means the file changed since. */
+  contentHash: string;
+}
+
+/**
+ * The newest record per asset, matched as `listAssetProvenance` matches (path OR current hash), for a
+ * whole page in one query. A list shows only the newest origin and whether the file changed since,
+ * so it neither loads each asset's history nor parses its params; the provenance route has those.
+ */
+export function latestAssetProvenance(
+  db: Database.Database,
+  projectId: string,
+  assets: readonly { relPath: string; contentHash?: string | null }[],
+): Map<string, LatestAssetProvenance> {
+  migrateProjectAssets(db);
+  const latest = new Map<string, LatestAssetProvenance>();
+  if (!assets.length) return latest;
+  const rows = db.prepare(`WITH page(rel_path, content_hash) AS (
+      SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(@page)),
+    newest AS (SELECT page.rel_path AS rel_path, (SELECT p.rowid FROM asset_provenance p WHERE p.rowid IN (
+        SELECT rowid FROM asset_provenance WHERE project_id = @project AND rel_path = page.rel_path
+        UNION ALL SELECT rowid FROM asset_provenance WHERE project_id = @project AND content_hash = page.content_hash)
+      ORDER BY p.created_at DESC, p.rowid DESC LIMIT 1) AS provenance_rowid FROM page)
+    SELECT newest.rel_path AS relPath, a.origin AS origin, a.content_hash AS contentHash
+    FROM newest JOIN asset_provenance a ON a.rowid = newest.provenance_rowid`)
+    .all({ project: projectId, page: JSON.stringify(assets.map(asset => [asset.relPath, asset.contentHash ?? null])) }) as
+    { relPath: string; origin: AssetProvenance['origin']; contentHash: string }[];
+  for (const row of rows) latest.set(row.relPath, { origin: row.origin, contentHash: row.contentHash });
+  return latest;
+}
+
 function json(value: unknown): string | null { return value === undefined ? null : JSON.stringify(value); }

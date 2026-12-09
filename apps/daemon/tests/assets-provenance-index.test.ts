@@ -1,7 +1,7 @@
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { listAssetProvenance, recordAssetProvenance } from '../src/assets/provenance-store.js';
+import { latestAssetProvenance, listAssetProvenance, recordAssetProvenance } from '../src/assets/provenance-store.js';
 
 // Every listed asset looks its provenance up by path or by content hash. As
 // `rel_path = ? OR content_hash = ?` SQLite walked all of the project's
@@ -27,6 +27,24 @@ describe('asset provenance lookup', () => {
       .map(({ detail }) => detail);
     expect(plan.some((detail) => /\(project_id=\? AND rel_path=\?\)/.test(detail))).toBe(true);
     expect(plan.some((detail) => /\(project_id=\? AND content_hash=\?\)/.test(detail))).toBe(true);
+  });
+
+  it('answers a page of assets with the same index seeks, newest record per asset', () => {
+    db = new Database(':memory:');
+    record(db, 'old', 'p1', 'art/hero.png', 'old-hash', 1);
+    record(db, 'renamed', 'p1', 'art/elsewhere.png', 'current-hash', 2);
+    record(db, 'other-project', 'p2', 'art/hero.png', 'newest', 9);
+    const prepared: string[] = [];
+    const prepare = db.prepare.bind(db);
+    db.prepare = ((sql: string) => { prepared.push(sql); return prepare(sql); }) as typeof db.prepare;
+    const latest = latestAssetProvenance(db, 'p1', [{ relPath: 'art/hero.png', contentHash: 'current-hash' }, { relPath: 'art/new.png', contentHash: null }]);
+    expect([...latest]).toEqual([['art/hero.png', { origin: 'generated', contentHash: 'current-hash' }]]);
+    const lookup = prepared.find((sql) => sql.includes('json_each(@page)'))!;
+    const plan = (prepare(`EXPLAIN QUERY PLAN ${lookup}`).all({ project: 'p1', page: '[["a","b"]]' }) as { detail: string }[])
+      .map(({ detail }) => detail);
+    expect(plan.some((detail) => /\(project_id=\? AND rel_path=\?\)/.test(detail))).toBe(true);
+    expect(plan.some((detail) => /\(project_id=\? AND content_hash=\?\)/.test(detail))).toBe(true);
+    expect(plan.some((detail) => /^SCAN (asset_provenance|p)\b/.test(detail))).toBe(false);
   });
 
   it('still finds lineage by path and by hash after a rename, newest first, within the project', () => {

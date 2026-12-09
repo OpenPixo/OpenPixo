@@ -7,7 +7,7 @@ import { isHiddenInImportedProject, mimeFor, resolveProjectDir } from '../projec
 import { makeIgnored, subscribe, type ProjectWatchEvent } from '../project-watchers.js';
 import { isEngineCacheDirAt, isEngineCacheDirNameFor, isIgnoredProjectDirName } from '../project-ignored-dirs.js';
 import { assetRelPath, hashAssetFile, resolveAssetFile } from './paths.js';
-import { listAssetProvenance } from './provenance-store.js';
+import { latestAssetProvenance, type LatestAssetProvenance } from './provenance-store.js';
 import { readAssetEvidence } from './semantics.js';
 import { migrateProjectAssets } from './store.js';
 
@@ -241,7 +241,8 @@ export class ProjectAssetIndexer {
     if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw new Error('Asset limit must be between 1 and 1000');
     const rows = this.db.prepare(`SELECT * FROM project_assets WHERE ${clauses.join(' AND ')} ORDER BY rel_path LIMIT ?`).all(...args, limit + 1) as AssetRow[];
     const page = rows.slice(0, limit);
-    return { assets: page.map(row => this.asset(row)), nextCursor: rows.length > limit
+    const provenance = latestAssetProvenance(this.db, id, page.map(row => ({ relPath: row.rel_path, contentHash: row.content_hash })));
+    return { assets: page.map(row => this.asset(row, provenance.get(row.rel_path))), nextCursor: rows.length > limit
       ? Buffer.from(JSON.stringify(page.at(-1)!.rel_path)).toString('base64url') : null };
   }
 
@@ -249,17 +250,17 @@ export class ProjectAssetIndexer {
     return this.db.prepare('SELECT * FROM project_assets WHERE project_id = ? AND rel_path = ?').get(id, rel) as AssetRow | undefined;
   }
 
-  private asset(row: AssetRow): ProjectAsset {
-    const provenance = listAssetProvenance(this.db, row.project_id, { relPath: row.rel_path, ...(row.content_hash ? { contentHash: row.content_hash } : {}) });
+  /** `latest` is the row's newest provenance record from `latestAssetProvenance`, absent for a file nothing made. */
+  private asset(row: AssetRow, latest: LatestAssetProvenance | undefined): ProjectAsset {
     return { projectId: row.project_id, relPath: row.rel_path, kind: row.kind, size: row.size, mtime: row.mtime,
       semantics: JSON.parse(row.semantics_json ?? '[]'), tags: JSON.parse(row.tags_json ?? '[]'), indexedAt: row.indexed_at,
-      origin: provenance[0]?.origin ?? 'imported',
+      origin: latest?.origin ?? 'imported',
       ...(row.mime ? { mime: row.mime } : {}), ...(row.content_hash ? { contentHash: row.content_hash } : {}),
       ...(row.width !== null ? { width: row.width } : {}), ...(row.height !== null ? { height: row.height } : {}),
       ...(row.duration_ms !== null ? { durationMs: row.duration_ms } : {}),
       ...(row.engine_meta_json ? { engineMeta: JSON.parse(row.engine_meta_json) as EngineAssetMeta } : {}),
       ...(row.library_asset_id ? { libraryAssetId: row.library_asset_id } : {}),
-      ...(provenance[0]?.modifiedSinceProvenance !== undefined ? { modifiedSinceProvenance: provenance[0].modifiedSinceProvenance } : {}),
+      ...(latest && row.content_hash ? { modifiedSinceProvenance: latest.contentHash !== row.content_hash } : {}),
     };
   }
 
@@ -274,7 +275,7 @@ export class ProjectAssetIndexer {
     await this.enrich(session, rel);
     const row = this.row(id, rel);
     if (!row) throw new Error('Asset not found');
-    return this.asset(row);
+    return this.asset(row, latestAssetProvenance(this.db, id, [{ relPath: rel, contentHash: row.content_hash }]).get(rel));
   }
 
   async tags(id: string, paths: string[], add: string[], remove: string[], metadata?: ProjectMetadata): Promise<ProjectAsset[]> {
