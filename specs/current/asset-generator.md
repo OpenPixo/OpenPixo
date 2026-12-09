@@ -31,7 +31,8 @@ marketplace, membership.
 Made with the owner, 2026-11-14:
 
 1. The generator is the front of 生成素材. Recipes become **presets** inside it,
-   not a separate list.
+   not a separate list. Changed 2026-12-08 (decision 10): recipes that start from a
+   picture move to the Tools page (工具).
 2. It covers **图片 · 音频 (音效 / 语音 / 音乐) · 3D** from the first release.
    Video comes later, except the 8-direction walk and idle (2026-11-15, decision 9).
 3. Results are **staged**. Nothing enters the project until the user presses
@@ -53,6 +54,12 @@ Made with the owner, 2026-11-14:
    users get it through the hosted walk clip; it replaces the single-image 64-frame grid.
    The 8-direction idle uses the same two steps (`sprite-idle-sheet-8dir`, `sprite-idle-8dir`) and
    the same hosted clip, played at half speed so one breath takes 1.75 s.
+10. **生成 starts from words; 工具 starts from a picture** (2026-12-08). The character
+   animation sheets, the turnaround, image-to-3D and the picture tools get their own
+   pages on a separate Tools page (工具), and the character tools also take an
+   uploaded picture. The free tools stay as buttons under 生成 results. "Tool" in
+   the UI means only that page; a user's own model is "your own model".
+   `tools-page.md` is the spec.
 
 Still open (§12): the prices of the new hosted services, and default counts.
 

@@ -70,4 +70,19 @@ describe('useRunHistory polling', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(10); });
     expect(listStudioRuns.mock.calls.length).toBeGreaterThan(whileHidden);
   });
+
+  it('keeps a run started while an older read was on its way, and keeps polling it', async () => {
+    // The first read left before the run existed and answers with an empty list.
+    listStudioRuns.mockImplementationOnce(slowAnswer(500, []));
+    listStudioRuns.mockImplementation(slowAnswer(50, [run('generating')]));
+    const view = renderHook(() => useRunHistory(null, true));
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    act(() => { view.result.current.add(run('generating')); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+    expect(view.result.current.runs?.map(entry => entry.id)).toEqual(['r1']);
+
+    listStudioRuns.mockImplementation(slowAnswer(50, [run('ready')]));
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(view.result.current.runs?.[0]?.status).toBe('ready');
+  });
 });

@@ -17,7 +17,7 @@ import { getCharacter } from './characters.js';
 import { LOCAL_RECIPE_MODEL } from './models.js';
 import { checkRecipeFile } from './checks.js';
 import { recipeFileName, recipePath } from './paths.js';
-import { recipeVariables, renderRecipeParams, renderRecipeTemplate, validateRecipeInputs } from './template.js';
+import { pictureCharacter, recipeVariables, renderRecipeParams, renderRecipeTemplate, standInPicture, validateRecipeInputs, type RecipeCharacterFields } from './template.js';
 import { mergeImageArtStyle } from '../media/art-style.js';
 import { applyRecipePostprocessStyle, type RecipePostprocessStep } from './postprocess-style.js';
 import { recipeLook, recipeStyleSlot, type RecipeLook } from './game-look.js';
@@ -49,6 +49,8 @@ interface StoredRun {
    * output names a character: those are saved only at the paths they were made with.
    */
   outputTemplate?: { dir: string; name: string } | undefined;
+  /** The stand-in a picture gave in place of a saved character, so its output names render again on saving. */
+  standIn?: RecipeCharacterFields | undefined;
   /**
    * What happens to a candidate's file once it arrives, kept so a paid job that outlives its
    * daemon is finished the same way by the next start. Absent on older runs: those stage the
@@ -89,7 +91,9 @@ export interface RecipeExecutorDeps {
 }
 /** What a video recipe fixes about its clip (`generation.video`). */
 export interface RecipeVideo { duration: number; resolution?: string | undefined; loop?: boolean | undefined }
-export interface PreparedRecipe { inputs: Record<string, unknown>; variables: Record<string, unknown>; references: string[] }
+export interface PreparedRecipe { inputs: Record<string, unknown>; variables: Record<string, unknown>; references: string[];
+  /** A picture given in place of a saved character, standing in for it in the templates. */
+  standIn?: RecipeCharacterFields | undefined }
 
 /** What one hosted candidate is priced on, the same for the art budget and for the user's own quote. */
 export interface RecipePricingInput {
@@ -163,7 +167,9 @@ export async function prepareRecipe(detail: RecipeDetail, projectRoot: string, r
     const file = await recipePath(projectRoot, ref);
     if (!(await stat(file)).isFile() || !String(mimeFor(file)).startsWith('image/')) throw new Error(`Image reference required: ${ref}`);
   }
-  return { inputs, variables: recipeVariables(inputs, engine, characters[0]), references };
+  const picture = characters.length ? null : standInPicture(recipe, inputs);
+  const standIn = picture ? pictureCharacter(picture) : undefined;
+  return { inputs, variables: recipeVariables(inputs, engine, characters[0] ?? standIn), references, ...(standIn ? { standIn } : {}) };
 }
 
 export class RecipeExecutor {
@@ -359,7 +365,7 @@ export class RecipeExecutor {
       model: { provider: model.provider, id: model.id }, status: 'queued', candidates: Array.from({ length: count }, (_, index) => ({ id: randomUUID(), index, stagedFiles: [], checks: [] })), createdAt: Date.now(), updatedAt: Date.now() },
       prompt, ...(plan.resolution ? { resolution: plan.resolution } : {}),
       ...(plan.background ? { background: plan.background } : {}), ...(plan.video ? { video: plan.video } : {}), output, referenceHashes: referenceBytes.map(ref => hash(ref.bytes)),
-      ...(namesCharacter ? {} : { outputTemplate: { dir: recipe.output!.dir, name: recipe.output!.name } }),
+      ...(namesCharacter ? {} : { outputTemplate: { dir: recipe.output!.dir, name: recipe.output!.name } }), ...(prepared.standIn ? { standIn: prepared.standIn } : {}),
       ...(paid ? { finish: { steps, checks: recipe.checks ?? [], variables: prepared.variables, ...(aspect ? { aspect } : {}) } } : {}) };
     this.records.set(id, record);
     try { await this.save(record); }
@@ -745,7 +751,7 @@ export class RecipeExecutor {
   /** A no-game run's output folder and name, rendered for the engine of the game it is saved into. */
   private outputFor(record: StoredRun, engine: EngineProfile | null | undefined): { dir: string; name: string } {
     if (!record.outputTemplate) return record.output;
-    const variables = recipeVariables(record.run.inputs, engine);
+    const variables = recipeVariables(record.run.inputs, engine, record.standIn);
     const dir = renderRecipeTemplate(record.outputTemplate.dir, variables);
     if (!isRecipeRelativePath(dir)) throw new Error('Rendered output.dir must be relative and contain no ..');
     return { dir, name: recipeFileName(renderRecipeTemplate(record.outputTemplate.name, variables)) };

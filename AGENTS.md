@@ -29,7 +29,7 @@ Read the nearest `AGENTS.md` on the way to the files you change, top-down:
 | Architecture, skills, agent adapters, modes | `docs/architecture.md`, `docs/skills-protocol.md`, `docs/agent-adapters.md`, `docs/modes.md`, `docs/references.md` |
 | Shared game prompt text or daemon game prompt inputs | `docs/prompt-composition.md` |
 | New-game setup, the plan gate, asking the user questions | `docs/game-planning.md` |
-| Hosted generation, provider naming, recipe spending, the art budget | `docs/hosted-media-and-art-budget.md`; Studio and recipe runs: `specs/current/asset-generator.md` (draft) |
+| Hosted generation, provider naming, recipe spending, the art budget | `docs/hosted-media-and-art-budget.md`; Studio and recipe runs: `specs/current/asset-generator.md` (draft); the Tools page (工具): `specs/current/tools-page.md` (draft) |
 | First-login walkthrough, the finished sample, instant play | `docs/first-run.md` |
 | Characters, moving characters, `game-sdk` players | `docs/characters.md` |
 | Agent runtimes, stream parsers, stdin, steering, starting a Run | `apps/daemon/AGENTS.md` "Agent runtime conventions" and "Starting a physical Run" |

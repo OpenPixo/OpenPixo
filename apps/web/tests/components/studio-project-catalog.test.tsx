@@ -160,6 +160,6 @@ describe('project-aware Generate catalogue', () => {
   it('does not ask for keys when a keyless provider is available', async () => {
     show();
     await screen.findByText('pixel-character');
-    expect(screen.queryByText(/To run recipes, connect your own tool/)).toBeNull();
+    expect(screen.queryByText(/To run recipes, connect your own model/)).toBeNull();
   });
 });

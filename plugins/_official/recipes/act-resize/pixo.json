@@ -7,7 +7,7 @@
     "en": "Enlarge with sharp pixels",
     "zh-CN": "放大（像素保持清晰）"
   },
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publishedAt": "2026-11-29T12:00:00+09:00",
   "description": "Makes the picture 2, 3 or 4 times bigger without blurring, so pixel art stays crisp.",
   "description_i18n": {
@@ -38,6 +38,10 @@
         "on": [
           "image"
         ]
+      },
+      "tool": {
+        "group": "picture",
+        "order": 5
       },
       "inputs": [
         {

@@ -3,7 +3,9 @@ import { realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { GAME_RECIPES_PROMPT_LIMIT, isLocalRecipe, PluginManifestSchema, resolveLocalizedText, type GameRecipePromptEntry, type Recipe, type RecipeDetail, type RecipeSummary } from '@openpixo/contracts';
 
-export interface RecipeFilter { surface?: string; category?: string; engine?: string }
+export interface RecipeFilter { surface?: string; category?: string; engine?: string;
+  /** Only the Tools page's (工具) tools. */
+  tools?: boolean }
 
 /** Only an explicit passing real-provider evaluation marks a recipe as verified. */
 export function recipeEvaluationVerified(evaluation: string): boolean {
@@ -51,13 +53,28 @@ export function discoverRecipes(bundledPluginsDir: string): RecipeDetail[] {
         ...(manifest.pixo.preview?.poster ? { preview: manifest.pixo.preview.poster } : {}), manifest });
     } catch (error) { console.warn(`[recipes] Skipping invalid manifest ${entry.name}: ${error instanceof Error ? error.message : String(error)}`); }
   }
-  return recipes;
+  return withToolSteps(recipes);
+}
+
+/**
+ * Each tool's later steps: the action recipes whose `acts.recipes` names it, by id. A step is
+ * reached from its tool, so it is never a tool of its own.
+ */
+function withToolSteps(recipes: RecipeDetail[]): RecipeDetail[] {
+  const plain = (id: string) => id.slice(id.lastIndexOf('/') + 1);
+  return recipes.map(recipe => {
+    const tool = recipe.manifest.pixo!.recipe!.tool;
+    if (!tool) return recipe;
+    const steps = recipes.filter(step => step.acts?.recipes?.some(id => plain(id) === recipe.id)).map(step => step.id);
+    return { ...recipe, tool: { ...tool, steps } };
+  });
 }
 
 export function recipeSummaries(recipes: RecipeDetail[], filter: RecipeFilter = {}): RecipeSummary[] {
   return recipes.filter(recipe => (!filter.surface || recipe.surface === filter.surface)
     && (!filter.category || recipe.category === filter.category)
-    && (!filter.engine || recipe.engines.includes('any') || recipe.engines.includes(filter.engine)))
+    && (!filter.engine || recipe.engines.includes('any') || recipe.engines.includes(filter.engine))
+    && (!filter.tools || Boolean(recipe.tool)))
     .map(({ manifest, ...summary }) => ({ ...summary, verified: summary.verified ?? false,
       title_i18n: manifest.title_i18n, description_i18n: manifest.description_i18n,
       ...(manifest.examples?.length ? { examples: manifest.examples } : {}) }));

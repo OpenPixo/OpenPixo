@@ -54,6 +54,18 @@ it('lists one game\'s runs, the no-game ones, or every run', async () => {
   ]);
 });
 
+it('lists the Tools page\'s tools with --tools, and every recipe without it', async () => {
+  const request = vi.fn(async (_url: string, _init?: RequestInit) => Response.json([]));
+  vi.stubGlobal('fetch', request);
+  vi.spyOn(console, 'log').mockImplementation(() => {});
+  await runRecipeCli(['list', '--tools', '--json']);
+  await runRecipeCli(['list', '--surface', 'image', '--json']);
+  expect(request.mock.calls.map(call => call[0])).toEqual([
+    'http://127.0.0.1:7456/api/recipes?tools=true',
+    'http://127.0.0.1:7456/api/recipes?surface=image',
+  ]);
+});
+
 it('makes art for no game from a terminal, and saves it into the game named on adopt', async () => {
   const request = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({ id: 'run-1', status: 'ready', candidates: [] }));
   vi.stubGlobal('fetch', request);

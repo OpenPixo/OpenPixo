@@ -7,7 +7,7 @@
     "en": "AI cutout",
     "zh-CN": "智能抠图"
   },
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publishedAt": "2026-11-29T12:00:00+09:00",
   "description": "Cuts the subject out of any picture, busy backgrounds included, on a transparent background at the picture's own size.",
   "description_i18n": {
@@ -38,6 +38,10 @@
         "on": [
           "image"
         ]
+      },
+      "tool": {
+        "group": "picture",
+        "order": 1
       },
       "inputs": [
         {

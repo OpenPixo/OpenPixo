@@ -208,7 +208,9 @@ export function registerRecipeRoutes(app: Express, ctx: RecipeRoutesDeps): Recip
     const recipe = findRecipe(catalog(), request.recipeId).manifest.pixo?.recipe;
     const source = request.inputs?.source;
     if (!recipe?.acts || !recipe.inputs.some(input => input.name === 'name') || request.inputs?.name !== undefined || typeof source !== 'string') return request;
-    return { ...request, inputs: { ...request.inputs, name: path.posix.basename(source.replaceAll('\\', '/'), path.posix.extname(source)) } };
+    const base = path.posix.basename(source.replaceAll('\\', '/'), path.posix.extname(source));
+    // An uploaded picture is named by its hash; its result gets a short name from it.
+    return { ...request, inputs: { ...request.inputs, name: /^[a-f0-9]{64}$/u.test(base) ? `picture_${base.slice(0, 8)}` : base } };
   }
   /** The recipe a request names, refused where it cannot run: the wrong engine, or no game for code or a character. */
   function recipeFor(target: RunTarget, request: RecipeQuoteRequest): RecipeDetail {
@@ -398,6 +400,7 @@ export function registerRecipeRoutes(app: Express, ctx: RecipeRoutesDeps): Recip
         ...(typeof req.query.surface === 'string' ? { surface: req.query.surface } : {}),
         ...(typeof req.query.category === 'string' ? { category: req.query.category } : {}),
         ...(typeof req.query.engine === 'string' ? { engine: req.query.engine } : {}),
+        ...(req.query.tools === 'true' ? { tools: true } : {}),
       }));
     } catch (error) { fail(res, error); }
   });

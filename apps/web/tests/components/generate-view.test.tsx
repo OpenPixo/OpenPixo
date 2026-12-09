@@ -120,7 +120,7 @@ describe('生成', () => {
   it('runs with an own tool at once, without a price', async () => {
     api.capabilities = { t2i: { configured: true, providers: ['openai'] } };
     show();
-    await waitFor(() => expect(box().getByTestId('generate-estimate').textContent).toBe('Made with your own tool, no credits'));
+    await waitFor(() => expect(box().getByTestId('generate-estimate').textContent).toBe('Made with your own model, no credits'));
     await describeAndGenerate();
     await waitFor(() => expect(api.started).toHaveLength(1));
     expect(api.started[0]).toMatchObject({ projectId: 'p1', recipeId: 'image', count: 2, inputs: { prompt: 'a green slime', name: 'a_green_slime' } });
@@ -171,7 +171,7 @@ describe('生成', () => {
     resetStudioCacheForTests();
     api.capabilities = { t2i: { configured: true, providers: ['openai'] } };
     show();
-    await waitFor(() => expect(box().getByTestId('generate-estimate').textContent).toBe('Made with your own tool, no credits'));
+    await waitFor(() => expect(box().getByTestId('generate-estimate').textContent).toBe('Made with your own model, no credits'));
     fireEvent.click(box().getByTestId('generate-size'));
     expect(box().getByTestId('generate-aspect-21:9')).toBeEnabled();
     expect(box().getByTestId('generate-resolution-4k').textContent).toBe('4K');
@@ -206,7 +206,7 @@ describe('生成', () => {
     show();
     await describeAndGenerate();
     expect(await box().findByText('Nothing set up can make this yet.')).toBeTruthy();
-    expect(box().getByRole('button', { name: 'Set up tools' })).toBeTruthy();
+    expect(box().getByRole('button', { name: 'Set up your own model' })).toBeTruthy();
   });
 
   it('notices when cloud generation opens again', async () => {

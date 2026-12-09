@@ -609,6 +609,8 @@ export function EntryNavRail({
           </NavButton>
           <NavButton active={view === 'generate'} ariaLabel={t('generate.pageTitle')} label={t('generate.pageTitle')}
             onClick={() => selectView('generate')} testId="entry-nav-generate"><Icon name="sparkles" size={16} /></NavButton>
+          <NavButton active={view === 'tools'} ariaLabel={t('tools.title')} label={t('tools.title')}
+            onClick={() => selectView('tools')} testId="entry-nav-tools"><Icon name="hammer" size={16} /></NavButton>
           {characters?.available ? <NavButton active={view === 'characters'} ariaLabel={t('characters.title')} label={t('characters.title')}
             onClick={() => selectView('characters')} testId="entry-nav-characters"><Icon name="users" size={16} /></NavButton> : null}
           {motion?.available ? <NavButton active={view === 'motion'} ariaLabel={t('motion.title')} label={t('motion.title')}

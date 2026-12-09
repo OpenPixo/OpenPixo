@@ -88,6 +88,9 @@ export const RecipeActsOnSchema = z.enum(['image', 'audio', 'model3d']);
 /** The clip sizes a video recipe can ask for, by frame height. */
 export const RecipeVideoResolutionSchema = z.enum(['480p', '768p', '1080p']);
 export type RecipeVideoResolution = z.infer<typeof RecipeVideoResolutionSchema>;
+/** The Tools page's (工具) sections: what a tool does to the picture it starts from. */
+export const RecipeToolGroupSchema = z.enum(['animation', 'picture', '3d']);
+export type RecipeToolGroup = z.infer<typeof RecipeToolGroupSchema>;
 
 export const RecipeSchema = z.object({
   surface: RecipeSurfaceSchema,
@@ -103,6 +106,23 @@ export const RecipeSchema = z.object({
    * makes sense on one kind of picture (a walk only animates a walk sheet).
    */
   acts: z.object({ on: z.array(RecipeActsOnSchema).min(1), recipes: z.array(z.string().min(1)).min(1).optional() }).optional(),
+  /**
+   * Set on a recipe that starts from a picture the user already has: it is a tool on the Tools
+   * page (工具) instead of a preset on 生成 (specs/current/tools-page.md). Its later steps are
+   * the action recipes whose `acts.recipes` names it.
+   */
+  tool: z.object({
+    group: RecipeToolGroupSchema,
+    /** Where its card sits in its section, lowest first; tools without one follow, in catalogue order. */
+    order: z.number().int().min(0).max(999).optional(),
+    /** The job the tool does, for its card, when the recipe's own title names only its first step. */
+    title: z.string().min(1).max(80).optional(),
+    title_i18n: z.record(z.string().min(1).max(80)).optional(),
+    description: z.string().min(1).max(240).optional(),
+    description_i18n: z.record(z.string().min(1).max(240)).optional(),
+  }).optional(),
+  /** Groups of optional inputs of which exactly one must be given (a saved character or a picture). */
+  oneOf: z.array(z.array(z.string().min(1)).min(2)).optional(),
   inputs: z.array(InputFieldSchema).default([]),
   prompt: z.string().min(1).optional(),
   negative: z.string().optional(),
@@ -160,6 +180,17 @@ export const RecipeSchema = z.object({
   if (new Set(names).size !== names.length || names.some(name => !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name))) {
     ctx.addIssue({ code: 'custom', message: 'Recipe input names must be unique bare names' });
   }
+  const grouped = new Set<string>();
+  for (const group of recipe.oneOf ?? []) {
+    for (const name of group) {
+      const input = recipe.inputs.find(field => field.name === name);
+      if (!input) ctx.addIssue({ code: 'custom', message: `oneOf names an input the recipe does not have: ${name}` });
+      else if (input.required) ctx.addIssue({ code: 'custom', message: `An input in oneOf cannot be required: ${name}` });
+      if (grouped.has(name)) ctx.addIssue({ code: 'custom', message: `An input is in more than one oneOf group: ${name}` });
+      grouped.add(name);
+    }
+  }
+  if (recipe.tool && recipe.surface === 'code') ctx.addIssue({ code: 'custom', message: 'A code recipe cannot be a tool' });
   for (const input of recipe.inputs) validateRecipeInputTranslations(input, message => ctx.addIssue({ code: 'custom', message }));
   validateRecipeTemplateVariables(recipe, recipe, message => ctx.addIssue({ code: 'custom', message }));
 });

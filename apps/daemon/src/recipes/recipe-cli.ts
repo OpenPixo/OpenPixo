@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { ChatRunStatus, ChatRunStatusResponse, GenerateReferenceResponse, RecipeRun, RecipeRunQuote, RecipeRunResponse } from '@openpixo/contracts';
 import { parseRecipeInputs, recipeCliApi, recipeCliError, recipeCliText, recipeCliUpload } from './cli-common.js';
 
-const USAGE = `${PRODUCT_CLI_NAME} recipe list [--surface image|audio|video|model3d|code] [--category <category>] [--engine <engine>] [--json]
+const USAGE = `${PRODUCT_CLI_NAME} recipe list [--surface image|audio|video|model3d|code] [--category <category>] [--engine <engine>] [--tools] [--json]
 ${PRODUCT_CLI_NAME} recipe show <id> [--json]
 ${PRODUCT_CLI_NAME} recipe quote <id> [--project <id> | --no-game] [same inputs and options as run] [--json]
 ${PRODUCT_CLI_NAME} recipe run <id> [--project <id> | --no-game] [--input k=v]... [--inputs-file <path|->] [--prompt-file <path|->]
@@ -25,6 +25,8 @@ A run that spends credits needs a price you confirmed: \`quote\` prices it, then
 with the same inputs and options spends exactly that. An agent's runs are paid from the art budget instead.
 An action recipe (\`show\` lists what it \`acts\` on) takes a staged result with --source-run and --candidate,
 before that result is adopted: e.g. \`run sprite-walk-8dir --source-run <runId> --candidate <id>\` animates a walk sheet.
+\`list --tools\` lists the Tools page's (工具) tools, each with its group and its later steps: a tool that starts from a
+character takes either --input character=<slug> or --input picture=<ref>, and each step runs on its result as above.
 --wait exits 0 when ready, 2 while running after timeout (default 300s), 5 on failure/cancellation.`;
 
 export function recipeWaitExitCode(status: RecipeRun['status']): 0 | 2 | 5 {
@@ -45,7 +47,7 @@ export async function runRecipeCli(args: string[]): Promise<void> {
       input: { type: 'string', multiple: true }, 'inputs-file': { type: 'string' }, 'prompt-file': { type: 'string' },
       model: { type: 'string' }, style: { type: 'string' }, count: { type: 'string' }, candidate: { type: 'string', multiple: true },
       wait: { type: 'boolean' }, timeout: { type: 'string' }, quote: { type: 'string' }, origin: { type: 'string' }, limit: { type: 'string' },
-      'source-run': { type: 'string' },
+      'source-run': { type: 'string' }, tools: { type: 'boolean' },
     } });
     json = values.json === true;
     if (positionals.length !== (command === 'list' || command === 'runs' ? 0 : 1)) throw new Error(USAGE);
@@ -55,6 +57,7 @@ export async function runRecipeCli(args: string[]): Promise<void> {
     if (command === 'list') {
       const query = new URLSearchParams();
       for (const key of ['surface', 'category', 'engine'] as const) if (values[key]) query.set(key, values[key]);
+      if (values.tools) query.set('tools', 'true');
       result = await api(`/api/recipes?${query}`);
     } else if (command === 'show') result = await api(`/api/recipes/${id}`);
     else if (command === 'reference') {
@@ -94,7 +97,7 @@ Use it as a reference input of a run with no game, e.g. --input reference=${refe
         if (!json) {
           console.log(quote.paid
             ? `${quote.credits} credits for ${quote.count} candidate${quote.count === 1 ? '' : 's'} (${quote.available} available, price held until ${quote.expiresAt}).\nRun it with the same inputs and options plus: --quote ${quote.quoteId}`
-            : `Free: ${quote.model.id} makes it with your own tools. Run it without --quote.`);
+            : `Free: ${quote.model.id} makes it with your own key. Run it without --quote.`);
           return;
         }
         result = quote;
