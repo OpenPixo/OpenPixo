@@ -446,6 +446,39 @@ describe("standalone exact lifecycle", () => {
     await expect(stat(join(root, "blobs", "sha256", artifactSha(artifact)))).resolves.toMatchObject({ size: artifact.byteLength });
     expect(await readdir(join(root, "trash"))).toHaveLength(1);
   });
+
+  it("aborts the sweep before moving anything when a channel's namespaces cannot be listed", async () => {
+    const root = await mkdtemp(join(tmpdir(), "standalone-sweep-unreadable-")); roots.push(root);
+    const keys = generateKeyPairSync("ed25519");
+    const trusted = new Map([["test", keys.publicKey]]);
+    const betaArtifact = Buffer.from("beta closure");
+    const previewArtifact = Buffer.from("preview closure");
+    const beta = new StandaloneStore(root, { channel: "somechan", namespace: "shared" });
+    const preview = new StandaloneStore(root, { channel: "somepreview", namespace: "shared" });
+    await beta.prepare(signStandaloneMetadata(metadata(betaArtifact), "test", keys.privateKey), trusted, await blobOptions(root, betaArtifact));
+    await preview.prepare(
+      signStandaloneMetadata(metadata(previewArtifact, "0.1.0-somepreview.1", "0.1.0", "somepreview"), "test", keys.privateKey),
+      trusted,
+      await blobOptions(root, previewArtifact),
+    );
+    // The preview channel's namespace directory is present but cannot be
+    // enumerated (a non-directory here, so readdir fails with ENOTDIR the way
+    // EACCES or EIO would on another machine).
+    const namespaces = join(root, "channels", "somepreview", "namespaces");
+    await rm(namespaces, { recursive: true, force: true });
+    await writeFile(namespaces, "not a directory");
+    const trashed = async () => (await readdir(join(root, "trash")).catch(() => [])).length;
+
+    await expect(sweepStandaloneStore(root)).rejects.toMatchObject({ code: "ENOTDIR" });
+    await expect(stat(join(root, "blobs", "sha256", artifactSha(previewArtifact)))).resolves.toMatchObject({ size: previewArtifact.byteLength });
+    expect(await trashed()).toBe(0);
+
+    // A channel with no namespaces directory at all genuinely references nothing.
+    await rm(namespaces, { force: true });
+    await expect(sweepStandaloneStore(root)).resolves.toEqual({ discardedBlobs: 1, discardedMaterializations: 0 });
+    await expect(stat(join(root, "blobs", "sha256", artifactSha(betaArtifact)))).resolves.toMatchObject({ size: betaArtifact.byteLength });
+    expect(await trashed()).toBe(1);
+  });
 });
 
 function artifactSha(bytes: Uint8Array): string { return sha256Hex(bytes); }
