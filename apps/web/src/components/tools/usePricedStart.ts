@@ -5,27 +5,47 @@ import { quoteStudioRun, startStudioRun, StudioRequestError } from '../../provid
 
 /**
  * Where one priced start stands. `key` names the button that asked, so only it shows the state.
- * - `working`: pricing or starting.
- * - `confirm`: the run costs credits; nothing is spent until the user presses again.
+ * - `working`: pricing (`quote`) or starting (`start`).
+ * - `confirm`: the run costs credits; nothing is spent until the user presses again on the same request.
  * - `short`: not enough credits for it.
  * - `noModel`: nothing set up can make it.
  */
 export type PricedStart =
   | { kind: 'idle' }
-  | { kind: 'working'; key: string }
+  | { kind: 'working'; key: string; phase: 'quote' | 'start' }
   | { kind: 'confirm'; key: string; credits: number; request: RecipeRunRequest }
   | { kind: 'short'; key: string; credits?: number | undefined }
   | { kind: 'noModel'; key: string };
 
+/** A request as one string, keys sorted, without its quote: two requests that ask for the same run match. */
+function requestKey(request: RecipeRunRequest): string {
+  const { quoteId: _quote, ...asked } = request;
+  return JSON.stringify(asked, (_name, value: unknown) => value && typeof value === 'object' && !Array.isArray(value)
+    ? Object.fromEntries(Object.entries(value as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+    : value);
+}
+
+/**
+ * The price waiting for confirmation on this button, only while it was quoted for exactly this
+ * request: another candidate, input, count or style is a different run and needs its own price.
+ */
+export function confirmedPrice(state: PricedStart, key: string, request: RecipeRunRequest | null): Extract<PricedStart, { kind: 'confirm' }> | null {
+  return state.kind === 'confirm' && state.key === key && request !== null && requestKey(state.request) === requestKey(request) ? state : null;
+}
+
 /**
  * A tool's step buttons: each click prices the run first (`…/recipe-runs/quote`). A free run
  * (a local tool, or the user's own key) starts at once; a paid one waits for a second click on
- * the price it showed, the way a next step on a 生成 result does. Every paid step is its own click.
+ * the price it showed, the way a next step on a 生成 result does. Every paid step is its own click,
+ * and the second click buys only the request that was priced: a price answer that arrives after
+ * `reset` (the inputs changed) is dropped, and a press on a changed request asks for a new price.
  */
 export function usePricedStart(projectId: string | null, onStarted: (run: RecipeRun, key: string) => void) {
   const [state, setState] = useState<PricedStart>({ kind: 'idle' });
   const [error, setError] = useState('');
   const mounted = useRef(true);
+  /** Counts price requests; an answer counts only while its number is still the latest. */
+  const asked = useRef(0);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
   const fail = useCallback((key: string, cause: unknown) => {
@@ -38,7 +58,7 @@ export function usePricedStart(projectId: string | null, onStarted: (run: Recipe
   }, []);
 
   const start = useCallback(async (key: string, request: RecipeRunRequest) => {
-    setState({ kind: 'working', key }); setError('');
+    setState({ kind: 'working', key, phase: 'start' }); setError('');
     try {
       const run = await startStudioRun(projectId, request);
       if (!('candidates' in run)) throw new Error('A code recipe has no results here');
@@ -49,22 +69,33 @@ export function usePricedStart(projectId: string | null, onStarted: (run: Recipe
     } catch (cause) { fail(key, cause); }
   }, [projectId, onStarted, fail]);
 
-  /** First click: price it. A confirmed price: start it. */
-  const press = useCallback(async (key: string, request: RecipeRunRequest) => {
-    if (state.kind === 'working') return;
-    if (state.kind === 'confirm' && state.key === key) { await start(key, state.request); return; }
-    setState({ kind: 'working', key }); setError('');
+  /** Prices `request` afresh: a free run starts at once, a paid one waits for its confirmation. */
+  const price = useCallback(async (key: string, request: RecipeRunRequest) => {
+    const ticket = ++asked.current;
+    setState({ kind: 'working', key, phase: 'quote' }); setError('');
     try {
       const quote: RecipeRunQuote = await quoteStudioRun(projectId, request);
-      if (!mounted.current) return;
+      if (!mounted.current || ticket !== asked.current) return;
       if (!quote.paid) { await start(key, request); return; }
       void refreshOpenPixoCredits();
       if (quote.available < quote.credits) { setState({ kind: 'short', key, credits: quote.credits }); return; }
       setState({ kind: 'confirm', key, credits: quote.credits, request: { ...request, quoteId: quote.quoteId } });
-    } catch (cause) { fail(key, cause); }
-  }, [state, projectId, start, fail]);
+    } catch (cause) { if (ticket === asked.current) fail(key, cause); }
+  }, [projectId, start, fail]);
 
-  /** The inputs changed: a price shown for the old ones no longer holds. */
-  const reset = useCallback(() => { setState(current => current.kind === 'working' ? current : { kind: 'idle' }); setError(''); }, []);
-  return { state, error, press, reset };
+  /** First click: price it. A press on the very request whose price is showing: start it. */
+  const press = useCallback(async (key: string, request: RecipeRunRequest) => {
+    if (state.kind === 'working') return;
+    const confirmed = confirmedPrice(state, key, request);
+    if (confirmed) { await start(key, confirmed.request); return; }
+    await price(key, request);
+  }, [state, start, price]);
+
+  /** The inputs changed: a price shown, or on its way, for the old ones no longer holds. A start under way goes on. */
+  const reset = useCallback(() => {
+    asked.current += 1;
+    setState(current => current.kind === 'working' && current.phase === 'start' ? current : { kind: 'idle' });
+    setError('');
+  }, []);
+  return { state, error, press, price, reset };
 }

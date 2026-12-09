@@ -21,10 +21,13 @@ function pageVisible(): boolean {
  * game's, or every run when no game is picked. Read while 生成 is showing, again when
  * the window comes back, and while any run is still working, 1.5 s after the last read
  * settled. A slow read is never cut off by the next poll, and a hidden page does not poll.
+ * A run the view adds itself (`add`) is never dropped by a read that left before it existed:
+ * that read is abandoned and a fresh one asked for.
  */
 export function useRunHistory(projectId: string | null, active: boolean) {
   const [runs, setRuns] = useState<RecipeRun[] | null>(null);
   const [failed, setFailed] = useState(false);
+  /** The read on its way, if any; null once it settled. */
   const controller = useRef<AbortController | null>(null);
   const refresh = useCallback(async () => {
     controller.current?.abort();
@@ -39,6 +42,8 @@ export function useRunHistory(projectId: string | null, active: boolean) {
       if (current.signal.aborted) return;
       console.warn('[generate] history read failed:', cause);
       setFailed(true);
+    } finally {
+      if (controller.current === current) controller.current = null;
     }
   }, [projectId]);
 
@@ -74,6 +79,10 @@ export function useRunHistory(projectId: string | null, active: boolean) {
     return () => { stopped = true; window.clearTimeout(timer); };
   }, [active, working, visible, refresh]);
 
-  const add = useCallback((run: RecipeRun) => setRuns(previous => mergeRuns(previous ?? [], [run])), []);
+  const add = useCallback((run: RecipeRun) => {
+    setRuns(previous => mergeRuns(previous ?? [], [run]));
+    // A read on its way left before this run existed; its list would drop it and stop the polling.
+    if (controller.current) void refresh();
+  }, [refresh]);
   return { runs, failed, refresh, add };
 }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Select } from '@openpixo/components';
+import { Button, Select } from '@openpixo/components';
 import type { ProjectFile, RecipeSummary, RecipeToolGroup } from '@openpixo/contracts';
 import type { Dict } from '../../i18n/types';
 import { useI18n } from '../../i18n';
@@ -56,8 +56,11 @@ export function ToolsPage({ toolId, games, onOpenAccount }: {
   const signedIn = isCloudAccountAvailable(account.status) && Boolean(account.status?.signedIn);
   const { credits } = useOpenPixoCredits(signedIn);
   const recipesEntry = studioRecipes();
-  const { value: recipes, failed } = useCacheEntry(recipesEntry);
+  const { value: recipes, failed, pending } = useCacheEntry(recipesEntry);
   useEffect(() => { void recipesEntry.refresh(); }, [recipesEntry]);
+  // Not known yet and the last read failed: say so with a way to read again, never "loading" or "not found".
+  const unreadable = !recipes && failed && !pending;
+  const retry = useCallback(() => { void recipesEntry.refresh({ force: true }); }, [recipesEntry]);
 
   const sorted = useMemo(() => [...games].sort((a, b) => time(b.updatedAt ?? b.createdAt) - time(a.updatedAt ?? a.createdAt))
     .map(game => ({ id: game.id, name: game.name })), [games]);
@@ -105,14 +108,30 @@ export function ToolsPage({ toolId, games, onOpenAccount }: {
             onBack={() => navigate({ kind: 'home', view: 'tools' })} onOpenAccount={onOpenAccount}
             onFilesChanged={id => { if (id === projectId) return readFiles(id, true); }}
             onOpenFile={(id, path) => navigate({ kind: 'project', projectId: id, fileName: path })} />
-          : <p className={styles.notice} role={recipes || failed ? 'alert' : 'status'}>{recipes || failed ? t('tools.notFound') : t('tools.loading')}</p>
-        : <ToolGallery recipes={recipes ?? null} />}
+          : recipes ? <p className={styles.notice} role="alert">{t('tools.notFound')}</p>
+          : unreadable ? <ToolsUnreadable onRetry={retry} />
+          : <p className={styles.notice} role="status">{t('tools.loading')}</p>
+        : <ToolGallery recipes={recipes ?? null} unreadable={unreadable} onRetry={retry} />}
     </div>
   </main>;
 }
 
+/** The tool list could not be read: what happened and a way to read it again. */
+function ToolsUnreadable({ onRetry }: { onRetry: () => void }) {
+  const { t } = useI18n();
+  return <div className={styles.notice} role="alert" data-testid="tools-unreadable">
+    <span>{t('tools.loadFailed')}</span>
+    <Button size="sm" variant="secondary" onClick={onRetry}>{t('studio.cloud.retry')}</Button>
+  </div>;
+}
+
 /** The gallery: one section per kind of job, each tool a picture of what it makes. */
-export function ToolGallery({ recipes }: { recipes: readonly RecipeSummary[] | null }) {
+export function ToolGallery({ recipes, unreadable = false, onRetry }: {
+  recipes: readonly RecipeSummary[] | null;
+  /** The list is not known and its last read failed. */
+  unreadable?: boolean;
+  onRetry?: () => void;
+}) {
   const { t } = useI18n();
   const characters = useCharactersStatus();
   const motion = useMotionStatus();
@@ -126,7 +145,7 @@ export function ToolGallery({ recipes }: { recipes: readonly RecipeSummary[] | n
       <h2 className={styles.heroTitle}>{t('tools.heroTitle')}</h2>
       <p className={styles.heroLead}>{t('tools.lead')}</p>
     </div>
-    {!recipes && <p className={styles.notice} role="status">{t('tools.loading')}</p>}
+    {!recipes && (unreadable && onRetry ? <ToolsUnreadable onRetry={onRetry} /> : <p className={styles.notice} role="status">{t('tools.loading')}</p>)}
     {recipes && TOOL_GROUPS.map(group => {
       const tools = toolsInGroup(recipes, group);
       if (!tools.length) return null;

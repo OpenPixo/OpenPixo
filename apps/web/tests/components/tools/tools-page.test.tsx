@@ -5,7 +5,7 @@ import type { RecipeRun, RecipeSummary } from '@openpixo/contracts';
 import { I18nProvider } from '../../../src/i18n';
 import { generatePresets } from '../../../src/components/generate/PresetCards';
 import { resetStudioCacheForTests } from '../../../src/components/studio/studio-cache';
-import { ToolGallery } from '../../../src/components/tools/ToolsPage';
+import { ToolGallery, ToolsPage } from '../../../src/components/tools/ToolsPage';
 import { ToolWorkspace } from '../../../src/components/tools/ToolWorkspace';
 import { findTool, stepInputs, toolCopy, toolFileName, toolRuns, toolSlots, toolsInGroup } from '../../../src/components/tools/tools-catalog';
 import { resetOpenPixoAccountStoreForTests } from '../../../src/hooks/useOpenPixoAccount';
@@ -19,12 +19,17 @@ const walk: RecipeSummary = { id: 'sprite-walk-8dir', title: '8-direction walk a
   category: 'character', engines: ['any'], requires: ['i2v-loop'], acts: { on: ['image'], recipes: ['openpixo/sprite-walk-sheet-8dir'] } };
 const trim: RecipeSummary = { id: 'act-trim', title: 'Trim', description: 'Cut empty edges', version: '0.1.1', surface: 'image', category: 'tool',
   engines: ['any'], requires: [], local: true, acts: { on: ['image'] }, tool: { group: 'picture', steps: [] } };
+const modelFromImage: RecipeSummary = { id: 'model-from-image', title: '3D model from image', description: 'One picture to a model', version: '0.1.1', surface: 'model3d',
+  category: '3d', engines: ['any'], requires: ['image-to-3d'], tool: { group: '3d', steps: [] } };
 const iconSet: RecipeSummary = { id: 'item-icon-set', title: 'Item icon set', description: '', version: '0.1.0', surface: 'image', category: 'items', engines: ['any'], requires: ['t2i'] };
 
 const sheetRecipe = { surface: 'image', category: 'character', engines: ['any'], prompt: 'p', models: { requires: ['t2i', 'i2i'] }, output: { dir: 'a', name: 'b' },
   generation: { count: { default: 2, max: 4 }, aspect: '16:9' }, oneOf: [['character', 'picture']], tool: walkSheet.tool,
   inputs: [{ name: 'character', label: 'Saved character', type: 'character-ref' }, { name: 'picture', label: 'Or a picture', type: 'image-ref' },
     { name: 'style', label: 'Art style', type: 'string' }] };
+const modelRecipe = { surface: 'model3d', category: '3d', engines: ['any'], prompt: 'p', models: { requires: ['image-to-3d'] }, output: { dir: 'a', name: 'b' },
+  generation: { count: { default: 1, max: 2 } }, tool: modelFromImage.tool,
+  inputs: [{ name: 'image', label: 'Reference image', type: 'image-ref', required: true }, { name: 'name', label: 'File name', type: 'string', required: true }] };
 const walkRecipe = { surface: 'video', category: 'character', engines: ['any'], prompt: 'p', models: { requires: ['i2v-loop'] }, output: { dir: 'a', name: 'b' },
   acts: walk.acts, inputs: [{ name: 'source', type: 'image-ref', required: true }, { name: 'frames', label: 'Frames', type: 'select', options: ['21', '7'], default: '21' }] };
 
@@ -35,7 +40,12 @@ function sheetRun(overrides: Partial<RecipeRun> = {}): RecipeRun {
     createdAt: 1_000, updatedAt: 1_000, ...overrides } as RecipeRun;
 }
 
-let api: { runs: RecipeRun[]; quoted: Array<Record<string, unknown>>; started: Array<Record<string, unknown>>; credits: number };
+let api: { runs: RecipeRun[]; quoted: Array<Record<string, unknown>>; started: Array<Record<string, unknown>>; credits: number;
+  /** While set, a quote answers only once it settles: a slow price. */
+  quoteGate?: Promise<void>;
+  /** While set, reading the recipe list fails. */
+  recipesDown?: boolean;
+  recipes?: RecipeSummary[] };
 beforeEach(() => {
   resetStudioCacheForTests();
   api = { runs: [], quoted: [], started: [], credits: 12 };
@@ -49,7 +59,10 @@ beforeEach(() => {
       case '/api/recipes/sprite-walk-sheet-8dir': return Response.json({ ...walkSheet, manifest: { name: 'openpixo/sprite-walk-sheet-8dir', version: '0.2.0', pixo: { kind: 'recipe', recipe: sheetRecipe } } });
       case '/api/recipes/sprite-walk-8dir': return Response.json({ ...walk, manifest: { name: 'openpixo/sprite-walk-8dir', version: '0.3.0', pixo: { kind: 'recipe', recipe: walkRecipe } } });
       case '/api/generate/references': return Response.json({ ref: 'references/abc.png', mime: 'image/png', size: 4 });
+      case '/api/recipes': return api.recipesDown ? Response.json({ error: { code: 'DOWN', message: 'down' } }, { status: 503 }) : Response.json(api.recipes ?? []);
+      case '/api/recipes/model-from-image': return Response.json({ ...modelFromImage, manifest: { name: 'openpixo/model-from-image', version: '0.1.1', pixo: { kind: 'recipe', recipe: modelRecipe } } });
       case '/api/generate/quote': api.quoted.push(body!);
+        if (api.quoteGate) await api.quoteGate;
         return Response.json({ paid: true, quoteId: QUOTE_ID, model: { provider: 'openpixo', id: 'x' }, count: 1, credits: api.credits, available: 40,
           candidates: [{ credits: api.credits }], expiresAt: '2026-12-08T13:00:00.000Z', warnings: [] });
       case '/api/generate/runs':
@@ -154,5 +167,149 @@ describe('one tool', () => {
     expect(api.quoted).toEqual([{ recipeId: 'sprite-walk-8dir', projectId: null, inputs: { frames: '21' }, sourceCandidate: { runId: 'run-sheet', candidateId: 'c1' } }]);
     await act(async () => { fireEvent.click(await step(2).findByTestId('tools-confirm')); });
     expect(api.started).toEqual([expect.objectContaining({ recipeId: 'sprite-walk-8dir', quoteId: QUOTE_ID, sourceCandidate: { runId: 'run-sheet', candidateId: 'c1' } })]);
+  });
+});
+
+/** The button a step shows now: its price to confirm, or the one that asks for a price. */
+const stepButton = (scope: ReturnType<typeof within>) => (scope.queryByTestId('tools-confirm') ?? scope.getByTestId('tools-run')) as HTMLButtonElement;
+
+describe('a price buys only what it was shown for', () => {
+  function show(tool: RecipeSummary = walkSheet) {
+    render(<I18nProvider initial="en"><ToolWorkspace tool={tool} recipes={[walkSheet, walk, modelFromImage]} projectId={null} files={[]} games={[{ id: 'p1', name: 'Game' }]}
+      onBack={vi.fn()} onOpenAccount={vi.fn()} onFilesChanged={vi.fn()} onOpenFile={vi.fn()} /></I18nProvider>);
+  }
+  const step = (n: number) => within(screen.getAllByTestId('tools-step').find(entry => entry.dataset.step === String(n))!);
+  const twoSheets = () => sheetRun({ candidates: [
+    { id: 'c1', index: 0, stagedFiles: [{ role: 'primary', ref: 'C:/data/recipe-runs/run-sheet/c1/primary.png', mime: 'image/png' }], checks: [] },
+    { id: 'c2', index: 1, stagedFiles: [{ role: 'primary', ref: 'C:/data/recipe-runs/run-sheet/c2/primary.png', mime: 'image/png' }], checks: [] },
+  ] });
+
+  it('asks for a new price when another result of step 1 is picked after step 2 was priced', async () => {
+    api.runs = [twoSheets()];
+    show();
+    fireEvent.click(await screen.findByTestId('tools-result'));
+    await waitFor(() => expect((step(2).getByTestId('tools-run') as HTMLButtonElement).disabled).toBe(false));
+    await act(async () => { fireEvent.click(step(2).getByTestId('tools-run')); });
+    await step(2).findByTestId('tools-confirm');
+    expect(api.quoted.at(-1)).toMatchObject({ sourceCandidate: { runId: 'run-sheet', candidateId: 'c1' } });
+
+    // The user picks the second sheet, then presses the step-2 button again.
+    expect(step(2).getByTestId('tools-step-source').textContent).toBe('Uses result 1 of step 1.');
+    fireEvent.click(screen.getAllByTestId('tools-sibling')[1]!);
+    expect(step(2).getByTestId('tools-step-source').textContent).toBe('Uses result 2 of step 1.');
+    expect(step(2).queryByTestId('tools-confirm')).toBeNull();
+    await act(async () => { fireEvent.click(stepButton(step(2))); });
+    expect(api.started).toEqual([]);
+    expect(api.quoted.at(-1)).toMatchObject({ sourceCandidate: { runId: 'run-sheet', candidateId: 'c2' } });
+    await act(async () => { fireEvent.click(await step(2).findByTestId('tools-confirm')); });
+    expect(api.started).toEqual([expect.objectContaining({ recipeId: 'sprite-walk-8dir', quoteId: QUOTE_ID, sourceCandidate: { runId: 'run-sheet', candidateId: 'c2' } })]);
+  });
+
+  it('asks for a new price when a step-2 setting changes after it was priced', async () => {
+    api.runs = [sheetRun()];
+    show();
+    fireEvent.click(await screen.findByTestId('tools-result'));
+    await waitFor(() => expect((step(2).getByTestId('tools-run') as HTMLButtonElement).disabled).toBe(false));
+    await act(async () => { fireEvent.click(step(2).getByTestId('tools-run')); });
+    await step(2).findByTestId('tools-confirm');
+
+    fireEvent.change(step(2).getByRole('combobox'), { target: { value: '7' } });
+    expect(step(2).queryByTestId('tools-confirm')).toBeNull();
+    await act(async () => { fireEvent.click(stepButton(step(2))); });
+    expect(api.started).toEqual([]);
+    expect(api.quoted.at(-1)).toMatchObject({ inputs: { frames: '7' } });
+  });
+
+  it('drops a price that arrives after step 1 was changed', async () => {
+    show();
+    const first = step(1);
+    await waitFor(() => expect(screen.getByRole('heading', { name: '8-direction walk' })).toBeTruthy());
+    const file = new File([new Uint8Array([1, 2, 3, 4])], 'Knight.png', { type: 'image/png' });
+    await act(async () => { fireEvent.change(screen.getByTestId('generate-upload-input'), { target: { files: [file] } }); });
+    await waitFor(() => expect((first.getByTestId('tools-run') as HTMLButtonElement).disabled).toBe(false));
+
+    let answer!: () => void;
+    api.quoteGate = new Promise(resolve => { answer = resolve; });
+    await act(async () => { fireEvent.click(first.getByTestId('tools-run')); });
+    expect(api.quoted).toEqual([expect.objectContaining({ count: 2 })]);
+    // While that price is on its way, the user asks for three results.
+    fireEvent.change(first.getByTestId('tools-count'), { target: { value: '3' } });
+    api.quoteGate = undefined;
+    await act(async () => { answer(); await new Promise(resolve => setTimeout(resolve, 0)); });
+
+    expect(first.queryByTestId('tools-confirm')).toBeNull();
+    await act(async () => { fireEvent.click(stepButton(first)); });
+    expect(api.started).toEqual([]);
+    expect(api.quoted.at(-1)).toMatchObject({ count: 3 });
+    await act(async () => { fireEvent.click(await first.findByTestId('tools-confirm')); });
+    expect(api.started).toEqual([expect.objectContaining({ count: 3, quoteId: QUOTE_ID })]);
+  });
+});
+
+describe('a Tools result opened in its detail', () => {
+  const modelRun = () => sheetRun({ id: 'run-model', recipeId: 'model-from-image', surface: 'model3d', inputs: { image: 'references/abc.png', name: 'chest' },
+    candidates: [{ id: 'm1', index: 0, stagedFiles: [{ role: 'primary', ref: 'C:/data/recipe-runs/run-model/m1/primary.bin', mime: 'application/octet-stream' }], checks: [] }] });
+  async function openDetail() {
+    api.runs = [modelRun()];
+    render(<I18nProvider initial="en"><ToolWorkspace tool={modelFromImage} recipes={[modelFromImage]} projectId={null} files={[]} games={[{ id: 'p1', name: 'Game' }]}
+      onBack={vi.fn()} onOpenAccount={vi.fn()} onFilesChanged={vi.fn()} onOpenFile={vi.fn()} /></I18nProvider>);
+    await waitFor(() => expect(screen.getByRole('heading', { name: '3D model from image' })).toBeTruthy());
+    expect((screen.getByTestId('tools-run') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(await screen.findByTestId('tools-result'));
+    fireEvent.click(await screen.findByTestId('tools-open-result'));
+    await screen.findByTestId('generate-edit');
+  }
+
+  it('Edit puts what made the result back into the tool', async () => {
+    await openDetail();
+    await act(async () => { fireEvent.click(screen.getByTestId('generate-edit')); });
+    await waitFor(() => expect((screen.getByTestId('tools-run') as HTMLButtonElement).disabled).toBe(false));
+    expect(api.quoted).toEqual([]);
+  });
+
+  it('Generate again prices the same request and waits for the user to confirm it', async () => {
+    await openDetail();
+    await act(async () => { fireEvent.click(screen.getByTestId('generate-again')); });
+    const confirm = await screen.findByTestId('tools-confirm');
+    expect(api.quoted).toEqual([expect.objectContaining({ recipeId: 'model-from-image', inputs: { image: 'references/abc.png', name: 'chest' } })]);
+    expect(api.started).toEqual([]);
+    await act(async () => { fireEvent.click(confirm); });
+    expect(api.started).toEqual([expect.objectContaining({ recipeId: 'model-from-image', quoteId: QUOTE_ID, inputs: { image: 'references/abc.png', name: 'chest' } })]);
+  });
+});
+
+describe('the Tools page when the tool list cannot be read', () => {
+  function page(toolId?: string) {
+    render(<I18nProvider initial="en"><ToolsPage toolId={toolId} games={[]} onOpenAccount={vi.fn()} /></I18nProvider>);
+  }
+
+  it('says the gallery could not load and reads it again on request', async () => {
+    api.recipesDown = true;
+    page();
+    const problem = await screen.findByRole('alert');
+    expect(problem.textContent).toContain('Could not load the tools.');
+    expect(screen.queryByText('Loading tools…')).toBeNull();
+    api.recipesDown = false;
+    api.recipes = [walkSheet, walk];
+    await act(async () => { fireEvent.click(within(problem).getByRole('button', { name: 'Try again' })); });
+    expect(await screen.findByTestId('tools-card')).toBeTruthy();
+  });
+
+  it('opening a tool directly says the list failed, not that the tool does not exist', async () => {
+    api.recipesDown = true;
+    page('sprite-walk-sheet-8dir');
+    const problem = await screen.findByRole('alert');
+    expect(problem.textContent).toContain('Could not load the tools.');
+    expect(screen.queryByText('This tool is not available.')).toBeNull();
+    api.recipesDown = false;
+    api.recipes = [walkSheet, walk];
+    await act(async () => { fireEvent.click(within(problem).getByRole('button', { name: 'Try again' })); });
+    expect(await screen.findByTestId('tools-workspace')).toBeTruthy();
+  });
+
+  it('says a tool is not available only after the list was read', async () => {
+    api.recipes = [walkSheet];
+    page('no-such-tool');
+    expect((await screen.findByRole('alert')).textContent).toBe('This tool is not available.');
   });
 });

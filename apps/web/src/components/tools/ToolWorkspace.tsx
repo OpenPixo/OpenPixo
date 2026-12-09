@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Dialog, Select } from '@openpixo/components';
 import type { CharacterCard, ProjectFile, RecipeCandidate, RecipeDetail, RecipeRun, RecipeRunRequest, RecipeSummary } from '@openpixo/contracts';
 import { useI18n } from '../../i18n';
@@ -20,7 +20,7 @@ import { SpriteSheetPreview, spriteSheetFiles } from '../generate/SpriteSheetPre
 import { useRunHistory } from '../generate/useRunHistory';
 import theme from '../generate/studio-theme.module.css';
 import { plainRecipeId, stepInputs, toolCopy, toolFileName, toolFormFields, toolRuns, toolSlots } from './tools-catalog';
-import { usePricedStart, type PricedStart } from './usePricedStart';
+import { confirmedPrice, usePricedStart, type PricedStart } from './usePricedStart';
 import styles from './Tools.module.css';
 
 const NO_CHARACTERS: CharacterCard[] = [];
@@ -105,7 +105,7 @@ export function ToolWorkspace({ tool, recipes, projectId, files, games, onBack, 
 
   const started = useCallback((run: RecipeRun) => { history.add(run); setShown({ runId: run.id }); }, [history]);
   const priced = usePricedStart(projectId, started);
-  const { reset } = priced;
+  const { reset, price } = priced;
   useEffect(() => { reset(); }, [upload, gameFile, character, values, count, styleId, reset]);
 
   const pictureRef = projectId ? gameFile : upload?.ref ?? '';
@@ -121,6 +121,40 @@ export function ToolWorkspace({ tool, recipes, projectId, files, games, onBack, 
     return { recipeId: tool.id, inputs, ...(takesCount ? { count } : {}),
       ...(recipe?.surface === 'image' && !local && styleId !== undefined ? { styleId } : {}) };
   }
+
+  /**
+   * 改一下 and 再来一次 on a step-1 result: the form goes back to what made it (its picture or
+   * character only when it was made for the game picked now). 再来一次 then asks for a fresh price
+   * once the restored form has rendered, so a paid run still waits for its own confirmation.
+   */
+  function restore(run: RecipeRun) {
+    if (!isFirstStep(run)) return;
+    const inputs = run.inputs;
+    const text = (name: string | null) => { const value = name ? inputs[name] : undefined; return typeof value === 'string' && value ? value : null; };
+    if ((run.projectId ?? null) === projectId) {
+      const saved = text(slots.character);
+      const picture = text(slots.picture);
+      if (saved) { setCharacter(saved); setGameFile(''); setUpload(null); }
+      else if (picture) {
+        setCharacter('');
+        if (projectId) setGameFile(picture);
+        // An upload is known only by its ref; the result's own file name keeps the name it was made under.
+        else setUpload({ ref: picture, name: text(slots.name) ?? picture });
+      }
+    }
+    setValues(Object.fromEntries(fields.map(field => [field.name, inputs[field.name] ?? field.default]).filter(([, value]) => value !== undefined)));
+    const max = recipe?.generation?.count.max ?? 1;
+    if (run.candidates.length) setCount(Math.min(max, run.candidates.length));
+    if (run.styleId !== undefined) setStyleId(run.styleId);
+  }
+  const [again, setAgain] = useState(0);
+  const pricedAgain = useRef(0);
+  // After the reset above has dropped any older price: 再来一次 prices the restored request.
+  useEffect(() => {
+    if (again === pricedAgain.current) return;
+    pricedAgain.current = again;
+    if (ready) void price(tool.id, firstRequest());
+  });
 
   const pictures = files.filter(file => PICTURE.test(file.name)).map(file => file.name);
   const example = leadExample(tool);
@@ -184,7 +218,7 @@ export function ToolWorkspace({ tool, recipes, projectId, files, games, onBack, 
           <Select value={String(count)} onChange={event => setCount(Number(event.target.value))} data-testid="tools-count">
             {Array.from({ length: recipe.generation.count.max }, (_, index) => index + 1).map(value => <option key={value} value={value}>{value}</option>)}
           </Select></label>}
-        <StepButton stepKey={tool.id} state={priced.state} disabled={!ready} free={local}
+        <StepButton stepKey={tool.id} request={ready ? firstRequest() : null} state={priced.state} disabled={!ready} free={local}
           onPress={() => void priced.press(tool.id, firstRequest())} onOpenAccount={onOpenAccount} />
       </section>
 
@@ -213,7 +247,8 @@ export function ToolWorkspace({ tool, recipes, projectId, files, games, onBack, 
       {shownRun && shownCandidate && <ResultDetail run={shownRun} candidate={shownCandidate} title={runTitle(shownRun, recipes, locale)}
         games={games} defaultGameId={projectId} onBack={() => setDetailOpen(false)}
         onSaved={async (saved, target) => { history.add(saved); await onFilesChanged(target); }} onOpenFile={onOpenFile}
-        onAgain={() => setDetailOpen(false)} onEdit={() => setDetailOpen(false)}
+        onAgain={() => { restore(shownRun); setDetailOpen(false); setAgain(value => value + 1); }}
+        onEdit={() => { restore(shownRun); setDetailOpen(false); }}
         onPickCandidate={candidateId => setShown({ runId: shownRun.id, candidateId })}
         actions={resultActions(recipes, shownRun, shownCandidate)}
         onActionStarted={next => { setDetailOpen(false); started(next); }} />}
@@ -269,28 +304,35 @@ function LaterStep({ stepId, number, recipes, files, sheet, state, onPress, onOp
   useEffect(() => { setValues(stepInputs(fields, sheet?.run ?? null)); }, [fields, sheet?.runId]);
   const ready = Boolean(detail && sheet) && valid;
   const title = summary ? localizedRecipeCopy(summary, locale).title : stepId;
+  const request: RecipeRunRequest | null = sheet && ready
+    ? { recipeId: stepId, inputs: values, sourceCandidate: { runId: sheet.runId, candidateId: sheet.candidateId } } : null;
+  const pickedIndex = sheet ? sheet.run.candidates.findIndex(entry => entry.id === sheet.candidateId) : -1;
   return <section className={styles.step} aria-labelledby={`tools-step-${number}`} data-testid="tools-step" data-step={number}>
     <h3 id={`tools-step-${number}`} className={styles.stepTitle}><span className={styles.stepNumber}>{t('tools.step', { n: number })}</span>{title}</h3>
-    <p className={styles.muted}>{sheet ? t('tools.usingResult', { n: 1 }) : t('tools.needsStep', { n: 1 })}</p>
+    <p className={styles.muted} data-testid="tools-step-source">{sheet ? t('tools.usingResult', { n: 1, k: pickedIndex + 1 }) : t('tools.needsStep', { n: 1 })}</p>
     {sheet && <p className={styles.hint}>{t('tools.checkFirst')}</p>}
     {fields.length > 0 && <RecipeInputs fields={fields} values={values} files={files} characters={NO_CHARACTERS} maxCount={4}
       onChange={setValues} onValidityChange={setValid} />}
-    <StepButton stepKey={stepId} state={state} disabled={!ready} free={Boolean(summary?.local)} onOpenAccount={onOpenAccount}
-      onPress={() => sheet && onPress({ recipeId: stepId, inputs: values, sourceCandidate: { runId: sheet.runId, candidateId: sheet.candidateId } })} />
+    <StepButton stepKey={stepId} request={request} state={state} disabled={!ready} free={Boolean(summary?.local)} onOpenAccount={onOpenAccount}
+      onPress={() => { if (request) onPress(request); }} />
   </section>;
 }
 
-/** A step's button: 开始, then the price to confirm when it costs credits. */
-function StepButton({ stepKey, state, disabled, free, onPress, onOpenAccount }: {
-  stepKey: string; state: PricedStart; disabled: boolean; free: boolean; onPress: () => void; onOpenAccount: () => void;
+/**
+ * A step's button: 开始, then the price to confirm when it costs credits. The price shows only
+ * while `request` (what the step would run now) is the request it was quoted for.
+ */
+function StepButton({ stepKey, request, state, disabled, free, onPress, onOpenAccount }: {
+  stepKey: string; request: RecipeRunRequest | null; state: PricedStart; disabled: boolean; free: boolean; onPress: () => void; onOpenAccount: () => void;
 }) {
   const { t, locale } = useI18n();
   const mine = state.kind !== 'idle' && state.key === stepKey;
   const working = mine && state.kind === 'working';
+  const confirm = confirmedPrice(state, stepKey, request);
   return <div className={styles.stepAction}>
     <Button variant="primary" className={styles.runButton} disabled={disabled || (state.kind === 'working' && !working)} aria-busy={working}
-      onClick={onPress} data-testid={mine && state.kind === 'confirm' ? 'tools-confirm' : 'tools-run'}>
-      {mine && state.kind === 'confirm' ? t('tools.confirm', { count: formatCredits(state.credits, locale) })
+      onClick={onPress} data-testid={confirm ? 'tools-confirm' : 'tools-run'}>
+      {confirm ? t('tools.confirm', { count: formatCredits(confirm.credits, locale) })
         : <><Icon name="play" size={14} />{t('tools.make')}{free && <span className={styles.freeTag}>{t('tools.free')}</span>}</>}
     </Button>
     {mine && state.kind === 'short' && <p className={styles.problem} role="alert">

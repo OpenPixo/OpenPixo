@@ -2720,6 +2720,7 @@ export interface Dict {
   'tools.allTools': string;
   'tools.notFound': string;
   'tools.loading': string;
+  'tools.loadFailed': string;
   'tools.picture': string;
   'tools.uploadPicture': string;
   'tools.changePicture': string;
