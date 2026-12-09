@@ -6,13 +6,14 @@
 // `<dataDir>/mcp-tokens.json` keyed by McpServerConfig.id, with the same
 // atomic write + per-dataDir mutex pattern the rest of the daemon uses.
 //
-// File mode: chmod 0600 on POSIX so other local users can't read raw
-// bearer tokens. This is best-effort — we log and continue if the chmod
-// fails (e.g. on Windows / some networked filesystems).
+// File mode: created 0600 on POSIX so other local users can't read raw
+// bearer tokens; an older looser file is narrowed when read. Windows relies
+// on the data directory's ACLs.
 
-import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { randomBytes } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+
+import { tightenPrivateFile, writePrivateFileAtomic } from './storage/private-file.js';
 
 /**
  * Stored OAuth token for a single MCP server. Mirrors the relevant subset
@@ -148,6 +149,7 @@ function sanitizeToken(raw: unknown): StoredMcpToken | null {
 export async function readTokensFile(dataDir: string): Promise<McpTokensFile> {
   try {
     const raw = await readFile(tokensFile(dataDir), 'utf8');
+    await tightenPrivateFile(tokensFile(dataDir));
     return sanitizeTokensFile(JSON.parse(raw));
   } catch (err: unknown) {
     const e = err as { code?: string; name?: string; message?: string };
@@ -177,26 +179,9 @@ async function writeTokensFile(
   dataDir: string,
   next: McpTokensFile,
 ): Promise<McpTokensFile> {
-  const file = tokensFile(dataDir);
-  await mkdir(path.dirname(file), { recursive: true });
-  const tmp = file + '.' + randomBytes(4).toString('hex') + '.tmp';
-  await writeFile(tmp, JSON.stringify(next, null, 2), 'utf8');
-  await rename(tmp, file);
-  // Best-effort lockdown of file mode. Bearer tokens can hand someone
-  // posting-as-you against the upstream MCP, so we restrict to owner-only
-  // read/write where the OS supports it.
-  try {
-    await chmod(file, 0o600);
-  } catch (err: unknown) {
-    const e = err as { code?: string; message?: string };
-    if (e.code !== 'ENOTSUP' && e.code !== 'EPERM') {
-      console.warn(
-        '[mcp-tokens] could not chmod 0600',
-        file,
-        e.message ?? err,
-      );
-    }
-  }
+  // Bearer tokens can hand someone posting-as-you against the upstream MCP,
+  // so the file is owner-only from its first byte.
+  await writePrivateFileAtomic(tokensFile(dataDir), JSON.stringify(next, null, 2));
   return next;
 }
 
