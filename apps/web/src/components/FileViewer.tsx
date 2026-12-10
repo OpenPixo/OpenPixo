@@ -1272,9 +1272,10 @@ export const FileViewer = memo(function FileViewer({
     return <SvgViewer projectId={projectId} file={file} />;
   }
   if (file.kind === 'image') {
+    // Not keyed by file: stepping to a sibling must keep an open lightbox open.
+    // ImageViewer resets what belongs to one picture itself.
     return (
       <ImageViewer
-        key={`${file.name}:${file.mtime}`}
         projectId={projectId}
         file={file}
         viewerOnly={viewerOnly}

@@ -7,7 +7,7 @@ import { isCloudAccountAvailable, useOpenPixoAccount, useOpenPixoCredits } from 
 import { formatCredits } from '../account/account-format';
 import { navigate } from '../../router';
 import { queueProjectComposerPrefill } from '../../state/composer-prefill';
-import { takeGenerateHandoff } from '../studio/entry';
+import { takeGenerateHandoff, type GenerateHandoff } from '../studio/entry';
 import { GenerateView, type GenerateSection } from './GenerateView';
 import styles from './GeneratePage.module.css';
 import { useDarkWindowControls } from './useDarkWindowControls';
@@ -15,6 +15,22 @@ import theme from './studio-theme.module.css';
 
 const LAST_GAME_KEY = 'pixo:generate:game';
 const NO_FILES: ProjectFile[] = [];
+const NO_REFERENCES: string[] = [];
+
+/** What an entry point inside a game handed over, and the game it was handed over for. */
+interface PageHandoff { projectId: string | null; references: string[]; request: number; recipeId: string | null }
+
+/**
+ * A hand-off belongs to the game it was made for and is used once: the view for that game
+ * gets it, any other game (or none) never does, and leaving that game spends it, so coming
+ * back does not put the pictures in the box again. Its paths are that game's files; in
+ * another game they would name a different file of the same name, or none.
+ */
+function nextHandoff(previous: PageHandoff, projectId: string | null, waiting: GenerateHandoff | null): PageHandoff {
+  if (waiting) return { projectId, references: waiting.references ?? [], request: previous.request + 1, recipeId: waiting.recipeId ?? null };
+  if (previous.projectId === projectId || previous.projectId === null) return previous;
+  return { projectId: null, references: [], request: previous.request, recipeId: null };
+}
 
 interface PageGame { id: string; name: string; updatedAt?: number | string | undefined; createdAt?: number | string | undefined }
 
@@ -50,15 +66,16 @@ export function GeneratePage({ routeProjectId, games, onOpenAccount, onOpenExten
   const projectId = picked && (known(picked) || !games.length) ? picked : null;
   const [files, setFiles] = useState<ProjectFile[]>(NO_FILES);
   const [section, setSection] = useState<GenerateSection>('create');
-  const [handoff, setHandoff] = useState<{ references: string[]; request: number; recipeId: string | null }>({ references: [], request: 0, recipeId: null });
+  const [handoff, setHandoff] = useState<PageHandoff>({ projectId: null, references: [], request: 0, recipeId: null });
 
   useEffect(() => { if (routeProjectId) setPicked(routeProjectId); }, [routeProjectId]);
   // An entry point inside the game handed over pictures or a preset with it.
   useEffect(() => {
-    if (!projectId) return;
-    const waiting = takeGenerateHandoff(projectId);
-    if (waiting) setHandoff(previous => ({ references: waiting.references ?? [], request: previous.request + 1, recipeId: waiting.recipeId ?? null }));
+    const waiting = projectId ? takeGenerateHandoff(projectId) : null;
+    setHandoff(previous => nextHandoff(previous, projectId, waiting));
   }, [projectId]);
+  // This effect runs after the new game's view has mounted, so the view is given only its own game's hand-off.
+  const given = handoff.projectId !== null && handoff.projectId === projectId ? handoff : null;
   const projectIdRef = useRef(projectId);
   projectIdRef.current = projectId;
   const readFiles = useCallback(async (id: string, fresh = false) => {
@@ -103,7 +120,7 @@ export function GeneratePage({ routeProjectId, games, onOpenAccount, onOpenExten
     </header>
     <GenerateView key={projectId ?? 'none'} projectId={projectId} files={files} games={sorted}
       section={section} onSection={setSection}
-      initialRecipeId={handoff.recipeId} referencePaths={handoff.references} referenceRequest={handoff.request}
+      initialRecipeId={given?.recipeId ?? null} referencePaths={given?.references ?? NO_REFERENCES} referenceRequest={given?.request ?? 0}
       onOpenFile={(id, path) => navigate({ kind: 'project', projectId: id, fileName: path })}
       onSendToChat={(id, path, prompt) => {
         queueProjectComposerPrefill(id, prompt, [{

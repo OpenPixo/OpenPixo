@@ -50,7 +50,18 @@ export function ImageViewer({
   const [natural, setNatural] = useState<Size | null>(null);
   const [failed, setFailed] = useState(false);
   const [editing, setEditing] = useState(false);
+  // The lightbox outlives the picture: stepping in it shows the next file in this same viewer.
   const [expanded, setExpanded] = useState(false);
+
+  // Size, load failure and the editor belong to one picture; another file (or a new version) starts clean.
+  const fileKey = `${file.name}:${file.mtime}`;
+  const [shownKey, setShownKey] = useState(fileKey);
+  if (shownKey !== fileKey) {
+    setShownKey(fileKey);
+    setNatural(null);
+    setFailed(false);
+    setEditing(false);
+  }
 
   const siblings = useMemo(
     () => (fileNames && onStep ? siblingImages(fileNames, file.name) : null),
@@ -67,9 +78,15 @@ export function ImageViewer({
     [fileNames, onStep, file.name],
   );
 
+  // The open picture is always in the lightbox, even before the file list has caught up with it.
+  const lightboxNames = useMemo(
+    () => (siblingList.includes(file.name) ? siblingList : [file.name]),
+    [siblingList, file.name],
+  );
+  const lightboxIndex = Math.max(0, lightboxNames.indexOf(file.name));
+
   const lightboxItems = useMemo<LightboxImageItem[]>(() => {
-    const names = siblingList.length > 0 ? siblingList : [file.name];
-    return names.map((name) => {
+    return lightboxNames.map((name) => {
       const current = name === file.name;
       return {
         key: current ? `${name}:${file.mtime}` : name,
@@ -84,7 +101,7 @@ export function ImageViewer({
         downloadName: baseName(name),
       };
     });
-  }, [siblingList, file.name, file.mtime, file.size, projectId, url]);
+  }, [lightboxNames, file.name, file.mtime, file.size, projectId, url]);
 
   const canEdit = !viewerOnly && !!natural && !failed;
 
@@ -178,10 +195,10 @@ export function ImageViewer({
       {expanded ? (
         <ImageLightbox
           items={lightboxItems}
-          index={siblings ? siblings.index : 0}
-          onIndex={siblings && onStep ? (nextIndex) => {
-            const target = siblingList[nextIndex];
-            if (target) onStep(target);
+          index={lightboxIndex}
+          onIndex={onStep ? (nextIndex) => {
+            const target = lightboxNames[nextIndex];
+            if (target && target !== file.name) onStep(target);
           } : undefined}
           onClose={() => setExpanded(false)}
           viewerOnly={viewerOnly}

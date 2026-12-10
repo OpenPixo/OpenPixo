@@ -41,6 +41,28 @@ describe('生成 page', () => {
     expect(window.sessionStorage.getItem('openpixo:generate-handoff')).toBeNull();
   });
 
+  it('gives a hand-off only to the game it was made for, once: another game, no game or a return get none', async () => {
+    queueGenerateHandoff({ projectId: 'new', references: ['assets/hero.png'], recipeId: 'item-icon-set' });
+    show('new');
+    await waitFor(() => expect(last()).toMatchObject({ projectId: 'new', referencePaths: ['assets/hero.png'], initialRecipeId: 'item-icon-set' }));
+    const select = screen.getByTestId('generate-game') as HTMLSelectElement;
+    const forGame = (id: string | null) => view.props.filter(props => props.projectId === id);
+
+    fireEvent.change(select, { target: { value: 'old' } });
+    await waitFor(() => expect(last().projectId).toBe('old'));
+    // Not even the first render of the other game's view may carry the hand-off.
+    for (const props of forGame('old')) expect(props).toMatchObject({ referencePaths: [], initialRecipeId: null });
+
+    fireEvent.change(select, { target: { value: '' } });
+    await waitFor(() => expect(last().projectId).toBeNull());
+    for (const props of forGame(null)) expect(props).toMatchObject({ referencePaths: [], initialRecipeId: null });
+
+    const before = view.props.length;
+    fireEvent.change(select, { target: { value: 'new' } });
+    await waitFor(() => expect(last().projectId).toBe('new'));
+    for (const props of view.props.slice(before)) expect(props).toMatchObject({ referencePaths: [], initialRecipeId: null });
+  });
+
   it('forgets a remembered game that no longer exists', () => {
     window.localStorage.setItem('pixo:generate:game', 'gone');
     show();

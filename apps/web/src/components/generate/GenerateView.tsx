@@ -28,6 +28,15 @@ function writeNoGameStyle(styleId: string | null | undefined) {
   try { if (styleId) window.localStorage.setItem(NO_STYLE_KEY, styleId); else window.localStorage.removeItem(NO_STYLE_KEY); } catch { /* a convenience only */ }
 }
 
+/**
+ * A result's request, to run again or change from the game picked now. Its pictures are its
+ * own game's files (or, with no game, uploads), so they come back only into that game: in
+ * another game, or with none, they would name a different file of the same name, or none.
+ */
+function requestForGame(form: GenerateForm, run: Pick<RecipeRun, 'projectId'>, projectId: string | null): GenerateForm {
+  return (run.projectId ?? null) === projectId ? form : { ...form, references: [] };
+}
+
 /** The studio's dialogs render outside the page, so each carries the studio's dark theme itself. */
 const STUDIO_DIALOG = { className: `${theme.studio} ${styles.dialog}`, 'data-theme': 'dark' } as const;
 
@@ -190,8 +199,8 @@ export function GenerateView({
       {run && candidate && <ResultDetail run={run} candidate={candidate} title={runTitle(run, recipes, locale)} readOnly={viewerOnly}
         games={games} defaultGameId={projectId}
         onBack={closeDetail} onSaved={savedInto} onOpenFile={onOpenFile} onSendToChat={onSendToChat}
-        onAgain={next => { setForm(next); setDetail(null); onSection('create'); setAgain(value => value + 1); }}
-        onEdit={next => { setForm(next); setDetail(null); toCreate(); }}
+        onAgain={next => { setForm(requestForGame(next, run, projectId)); setDetail(null); onSection('create'); setAgain(value => value + 1); }}
+        onEdit={next => { setForm(requestForGame(next, run, projectId)); setDetail(null); toCreate(); }}
         onPickCandidate={candidateId => setDetail({ runId: run.id, candidateId })}
         actions={resultActions(recipes ?? [], run, candidate)}
         onActionStarted={next => { remember(next); setDetail(null); onSection('library'); }} />}

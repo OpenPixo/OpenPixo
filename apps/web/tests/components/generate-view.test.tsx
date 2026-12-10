@@ -253,6 +253,30 @@ describe('生成', () => {
     expect((await box().findByRole('checkbox', { name: /art\/hero\.png/ }) as HTMLInputElement).checked).toBe(true);
   });
 
+  it('leaves another game\'s pictures out when 再来一次 or 改一下 runs a result again with no game', async () => {
+    api.capabilities = { t2i: { configured: true, providers: ['openai'] }, i2i: { configured: true, providers: ['openai'] } };
+    api.runs = [readyRun({ projectId: 'p2', inputs: { prompt: 'a slime', aspect: '1:1', transparent: false, name: 'a_slime', reference: 'assets/hero.png' } })];
+    show({ projectId: null, files: [], start: 'library' });
+    fireEvent.click(await library().findByTestId('generate-tile'));
+    await act(async () => { fireEvent.click(await screen.findByTestId('generate-again')); });
+    await waitFor(() => expect(api.started).toHaveLength(1));
+    expect(api.started[0]).toMatchObject({ projectId: null, inputs: { prompt: 'a slime' } });
+    expect(api.started[0]!.inputs).not.toHaveProperty('reference');
+
+    fireEvent.click(await library().findByTestId('generate-tile'));
+    fireEvent.click(await screen.findByTestId('generate-edit'));
+    expect((box().getByTestId('generate-text') as HTMLTextAreaElement).value).toBe('a slime');
+    expect(box().queryByRole('checkbox', { name: /hero\.png/ })).toBeNull();
+  });
+
+  it('keeps a result\'s own pictures when it is run again in the game it was made for', async () => {
+    api.runs = [readyRun({ inputs: { prompt: 'a slime', aspect: '1:1', transparent: false, name: 'a_slime', reference: 'art/hero.png' } })];
+    show({ start: 'library' });
+    fireEvent.click(await library().findByTestId('generate-tile'));
+    fireEvent.click(await screen.findByTestId('generate-edit'));
+    expect((await box().findByRole('checkbox', { name: /art\/hero\.png/ }) as HTMLInputElement).checked).toBe(true);
+  });
+
   it('picks a reference from the game\'s pictures panel, which then closes on Esc', async () => {
     show();
     expect(box().queryByRole('checkbox', { name: /art\/hero\.png/ })).toBeNull();
