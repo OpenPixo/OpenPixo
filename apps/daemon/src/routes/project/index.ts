@@ -4318,7 +4318,8 @@ export function registerProjectFileRoutes(app: Express, ctx: RegisterProjectFile
                 projectId,
                 desiredName,
                 buf,
-                {},
+                // `overwrite=false` refuses an existing name with 409 FILE_EXISTS, as the JSON form does.
+                req.body?.overwrite === 'false' ? { overwrite: false } : {},
                 uploadProject?.metadata,
               );
               const versionCapture = uploadProject && requestedSource && /\.html?$/i.test(meta.name) && versionLock

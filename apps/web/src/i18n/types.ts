@@ -339,6 +339,8 @@ export interface Dict {
   'game.launcher.optionalDirectionPlaceholder': string;
   'game.launcher.saveTo': string;
   'game.launcher.installingAssets': string;
+  'game.launcher.referencesFailed': string;
+  'game.launcher.openGame': string;
   'game.launcher.untitled': string;
   'game.launcher.kickoffOpen': string;
   'game.launcher.kickoffOpenQuick': string;
@@ -4681,6 +4683,7 @@ export interface Dict {
   'game.wizard.pixelSizeValue': string;
   'game.wizard.references': string;
   'game.wizard.referencesHint': string;
+  'game.wizard.referencesExisting': string;
   'game.wizard.referencesAdd': string;
   'game.wizard.referenceRemove': string;
   'game.wizard.referenceTooLarge': string;
@@ -4934,6 +4937,8 @@ export interface Dict {
   'game.setup.save': string;
   'game.setup.saving': string;
   'game.setup.saveFailed': string;
+  'game.setup.referencesFull': string;
+  'game.setup.referencesFailed': string;
   'game.setup.card.title': string;
   'game.setup.card.body': string;
   'game.setup.card.action': string;

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { useState } from 'react';
+import { StrictMode, useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -348,7 +348,7 @@ describe('NewGameDialog (1-screen launcher)', () => {
     const file = new File(['png'], 'mood.png', { type: 'image/png' });
     vi.stubGlobal('URL', { ...URL, createObjectURL: vi.fn(() => 'blob:mood'), revokeObjectURL: vi.fn() });
     vi.mocked(createGameFromTemplate).mockResolvedValue(created);
-    vi.mocked(uploadReferences).mockResolvedValue({ paths: ['art/references/01-mood.png'], failed: 0 });
+    vi.mocked(uploadReferences).mockResolvedValue({ paths: ['art/references/01-mood.png'], failed: [] });
     vi.mocked(saveGameSetup).mockResolvedValue({ setup: {}, missingSteps: [] });
 
     render(<NewGameDialog initialPrompt="A neon stealth tactics game" initialFiles={[file]} onClose={vi.fn()} onCreated={vi.fn()} />);
@@ -360,6 +360,35 @@ describe('NewGameDialog (1-screen launcher)', () => {
       art: expect.objectContaining({ references: ['art/references/01-mood.png'] }),
     }));
     expect(sessionStorage.getItem('pixo:auto-send-prompt:game-id')).toBe('A neon stealth tactics game');
+  });
+
+  it('says so when a reference image could not be added, before opening the game', async () => {
+    const file = new File(['png'], 'mood.png', { type: 'image/png' });
+    vi.stubGlobal('URL', { ...URL, createObjectURL: vi.fn(() => 'blob:mood'), revokeObjectURL: vi.fn() });
+    vi.mocked(createGameFromTemplate).mockResolvedValue(created);
+    vi.mocked(uploadReferences).mockImplementation(async (_id, references) => ({ paths: [], failed: [...references] }));
+    const onCreated = vi.fn();
+
+    render(<NewGameDialog initialFiles={[file]} onClose={vi.fn()} onCreated={onCreated} />);
+    await screen.findByRole('radio', { name: 'Phaser 3 · 2D' });
+    fireEvent.click(screen.getByTestId('new-game-submit'));
+
+    expect((await screen.findByRole('alert')).textContent).toBe(translate('game.launcher.referencesFailed', { count: '1' }));
+    expect(onCreated).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: en['game.launcher.openGame'] }));
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ ok: true, projectId: 'game-id' })));
+  });
+
+  it('keeps reference thumbnails under StrictMode and lets go of them on unmount', async () => {
+    const file = new File(['png'], 'mood.png', { type: 'image/png' });
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal('URL', { ...URL, createObjectURL: vi.fn(() => 'blob:mood'), revokeObjectURL });
+    const view = render(<StrictMode><NewGameDialog initialFiles={[file]} onClose={vi.fn()} onCreated={vi.fn()} /></StrictMode>);
+    await screen.findByRole('radio', { name: 'Phaser 3 · 2D' });
+    await act(async () => { await Promise.resolve(); });
+    expect(revokeObjectURL).not.toHaveBeenCalled();
+    view.unmount();
+    await waitFor(() => expect(revokeObjectURL).toHaveBeenCalledWith('blob:mood'));
   });
 
   it('auto-reveals More Settings when the target folder already exists', async () => {

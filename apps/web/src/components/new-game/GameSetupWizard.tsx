@@ -226,7 +226,7 @@ export function GameSetupWizard(props: GameSetupWizardProps) {
                 {stepId === 'art' ? (
                   <ArtStep draft={draft} update={update} showProblems={showProblems} styleList={orderedStyles} stylesLoading={stylesLoading}
                     stylesFailed={stylesFailed} onRetryStyles={() => setStylesAttempt(attempt => attempt + 1)}
-                    references={props.references} onReferences={props.onReferencesChange} onReferenceError={setReferenceError} beginner={beginner} />
+                    references={props.references} existingReferences={props.summary.extraReferences ?? 0} onReferences={props.onReferencesChange} onReferenceError={setReferenceError} beginner={beginner} />
                 ) : null}
                 {stepId === 'setup' ? <SetupStep draft={draft} update={update} showProblems={showProblems} lead={props.engineLead} beginner={beginner} /> : null}
                 {stepId === 'review' ? (
