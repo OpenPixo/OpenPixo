@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
-import { access, lstat, mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { access, lstat, mkdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve, sep } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import {
   LAUNCHER_SCHEMA_VERSION,
@@ -367,16 +368,44 @@ async function readOrCreateRuntimeDescriptor(
   channel: LauncherChannel,
 ): Promise<LauncherRuntimeDescriptor> {
   await mkdir(dirname(launcherPaths.runtimePath), { recursive: true });
-  if (await pathExists(launcherPaths.runtimePath)) {
-    return validateLauncherRuntimeDescriptor(
-      await readJsonFile<LauncherRuntimeDescriptor>(launcherPaths.runtimePath),
-      { channel, namespace: config.namespace },
-    );
+  const persisted = await readRuntimeDescriptorFile(launcherPaths.runtimePath);
+  if (persisted != null) {
+    return validateLauncherRuntimeDescriptor(persisted, { channel, namespace: config.namespace });
   }
 
   const descriptor = initialRuntimeDescriptor(config, channel);
-  await writeFile(launcherPaths.runtimePath, `${JSON.stringify(descriptor, null, 2)}\n`, "utf8");
+  await writeJsonFile(launcherPaths.runtimePath, descriptor);
   return descriptor;
+}
+
+/**
+ * Reads runtime.json, answering `null` when there is nothing usable in it: the
+ * file is missing, or it is damaged (empty, cut short, zero-filled, or not a
+ * JSON object), which is what a crash or power loss during a non-atomic write
+ * leaves behind. A damaged file counts as a missing one, so the launcher starts
+ * over from the installed package, which is always on disk; aborting would keep
+ * the app from ever starting until the file was deleted by hand. A readable
+ * object is returned as is, so the caller still refuses one that names another
+ * channel, namespace or schema: that is someone else's state, not damage. Read
+ * errors other than a missing file (a lock, a permission problem) still throw,
+ * because they say nothing about the content.
+ */
+async function readRuntimeDescriptorFile(path: string): Promise<LauncherRuntimeDescriptor | null> {
+  let text: string;
+  try {
+    text = await readFile(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (parsed == null || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  return parsed as LauncherRuntimeDescriptor;
 }
 
 function maxRuntimePointer(runtime: LauncherRuntimeDescriptor): string | null {
@@ -592,9 +621,44 @@ export async function resolvePackagedLauncherRuntime(
   };
 }
 
+/**
+ * Error codes Windows returns while another process (antivirus, the search
+ * indexer) briefly holds the target open; they clear on their own.
+ */
+const TRANSIENT_RENAME_CODES = new Set(["EACCES", "EBUSY", "EPERM"]);
+
+/** Waits between rename attempts: about 1.5 s in all, then the error stands. */
+const RENAME_RETRY_DELAYS_MS: readonly number[] = [25, 50, 100, 200, 400, 800];
+
+/**
+ * Atomic JSON write for launcher state: the file keeps either its old content
+ * or the whole new one, never a part. The bytes go to a temporary file in the
+ * same directory and are flushed to disk, then the temporary file is renamed
+ * over the target (Node replaces an existing file on Windows too; a short-lived
+ * lock is retried). The temporary file does not outlive a failed write. Same
+ * shape as the desktop updater's `writeJson` (`apps/desktop/src/main/updater/support.ts`),
+ * which writes the same launcher files after an update.
+ */
 async function writeJsonFile(path: string, payload: unknown): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
+  const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    await writeFile(tmp, `${JSON.stringify(payload, null, 2)}\n`, { encoding: "utf8", flush: true });
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        await rename(tmp, path);
+        break;
+      } catch (error) {
+        const delay = RENAME_RETRY_DELAYS_MS[attempt];
+        const code = (error as NodeJS.ErrnoException | null)?.code;
+        if (delay == null || code == null || !TRANSIENT_RENAME_CODES.has(code)) throw error;
+        await sleep(delay);
+      }
+    }
+  } catch (error) {
+    await rm(tmp, { force: true }).catch(() => undefined);
+    throw error;
+  }
 }
 
 /**
