@@ -73,6 +73,14 @@ export function tForLanguageTag(
   };
 }
 
+/**
+ * One string in every bundled locale, for text the app sent earlier and has to
+ * recognise again after the user switches language (an art card's approval).
+ */
+export function tInEveryLocale(key: DictKey, vars?: Record<string, string | number>): string[] {
+  return LOCALES.map((locale) => tForLanguageTag(locale)!(key, vars));
+}
+
 // Read the OS locale the desktop host attached to its client descriptor.
 // Packaged desktop builds need this because Chromium otherwise reports
 // en-US through navigator.language regardless of the OS setting. We go

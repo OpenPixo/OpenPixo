@@ -60,7 +60,7 @@ describe('cutting art cards out of a reply', () => {
 
 describe('whether an art card can be approved', () => {
   const card = { credits: 32, items: ['Hero design: 1 image'], hiddenItems: 0 };
-  const base = { card, latest: true, nextUserContent: undefined, approvalMessage: 'Approved: make this art (up to 32 credits).', busy: false, budget: state() };
+  const base = { card, latest: true, nextUserContent: undefined, approvalMessages: ['Approved: make this art (up to 32 credits).', '批准：做这些素材（最多 32 积分）。'], busy: false, budget: state() };
 
   it('is ready on the latest reply, between turns, within the budget', () => {
     expect(artRequestStatus(base)).toEqual({ kind: 'ready' });
@@ -68,6 +68,11 @@ describe('whether an art card can be approved', () => {
 
   it('is answered once the approval message follows it', () => {
     expect(artRequestStatus({ ...base, nextUserContent: 'Approved: make this art (up to 32 credits).' })).toEqual({ kind: 'approved' });
+  });
+
+  it('is answered by the approval in any shipped language, not only the current one', () => {
+    expect(artRequestStatus({ ...base, nextUserContent: '批准：做这些素材（最多 32 积分）。\n' })).toEqual({ kind: 'approved' });
+    expect(artRequestStatus({ ...base, nextUserContent: 'Approved: make this art (up to 64 credits).' })).toEqual({ kind: 'stale' });
   });
 
   it.each([
