@@ -1211,6 +1211,56 @@ describe("desktop updater", () => {
     }
   });
 
+  // Quitting while the post-download lifecycle holds its lock leaves the lock
+  // behind. Unless the automatic paths reclaim it, release cleanup never runs
+  // again and old payload archives pile up in the user's data folder.
+  it("reclaims a dead-owner lifecycle lock on cold start and when the next version is ready", async () => {
+    const root = makeRoot();
+    const first = await createUpdaterFixture({ version: "1.0.1" });
+    const second = await createUpdaterFixture({ artifactBody: "openpixo updater fixture 1.0.2", version: "1.0.2" });
+    const lockRoot = join(root, "state", "lock");
+    const plantDeadOwnerLock = async () => {
+      await mkdir(lockRoot, { recursive: true });
+      await writeFile(join(lockRoot, "owner.json"), JSON.stringify({
+        createdAt: new Date().toISOString(),
+        owner: "openpixo-updater-lifecycle",
+        pid: 2_147_483_647,
+        version: 1,
+      }));
+    };
+    try {
+      const firstSession = createDesktopUpdater({
+        arch: "arm64",
+        downloadRoot: root,
+        env: updaterEnv(first.metadataUrl),
+        source: SIDECAR_SOURCES.TOOLS_PACK,
+      });
+      expect((await firstSession.checkForUpdates()).state).toBe(DESKTOP_UPDATE_STATES.DOWNLOADED);
+      await plantDeadOwnerLock();
+
+      const nextSession = createDesktopUpdater({
+        arch: "arm64",
+        downloadRoot: root,
+        env: updaterEnv(second.metadataUrl),
+        source: SIDECAR_SOURCES.TOOLS_PACK,
+      });
+      const restored = await nextSession.status();
+      expect(existsSync(lockRoot)).toBe(false);
+      expect(restored.cache?.lifecycle?.lastTrigger).toBe("cold-start");
+
+      await plantDeadOwnerLock();
+      const ready = await nextSession.checkForUpdates();
+      expect(ready.state).toBe(DESKTOP_UPDATE_STATES.DOWNLOADED);
+      expect(ready.active?.version).toBe("1.0.2");
+      expect(existsSync(lockRoot)).toBe(false);
+      expect(ready.cache?.lifecycle?.lastTrigger).toBe("next-version-ready");
+    } finally {
+      await first.close();
+      await second.close();
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
   it("reclaims a dead-owner lifecycle lock during manual cache clear", async () => {
     const root = makeRoot();
     const fixture = await createUpdaterFixture();

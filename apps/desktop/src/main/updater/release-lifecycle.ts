@@ -1,4 +1,4 @@
-import { lstat, mkdir, readdir, realpath, rename, rm } from "node:fs/promises";
+import { lstat, mkdir, readdir, realpath, rename, rm, stat } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 
 import type {
@@ -205,11 +205,55 @@ export function releaseCleanupError(code: string, message: string, details?: unk
   return createError(code, message, details);
 }
 
+/**
+ * Age past which a lifecycle lock is stale whoever it names. The task under the
+ * lock only scans and deletes local release directories, which never takes
+ * this long, and Windows hands a dead owner's process id to another process
+ * soon enough that a live id alone proves nothing.
+ */
+export const STALE_LIFECYCLE_LOCK_AGE_MS = 30 * 60 * 1000;
+
+/**
+ * Whether the held lock is provably abandoned: its owner process is gone, or it
+ * is older than {@link STALE_LIFECYCLE_LOCK_AGE_MS} (from the owner file, or
+ * from the lock directory itself when the owner file was never written).
+ */
+async function lifecycleLockIsStale(lockRoot: string): Promise<{ ownerPid: number | null; stale: boolean }> {
+  const owner = await readJson<unknown>(join(lockRoot, LOCK_OWNER_FILE));
+  const ownerRecord = isRecord(owner) && owner.owner === "openpixo-updater-lifecycle"
+    && owner.version === RELEASE_CLEANUP_DESCRIPTOR_VERSION
+    ? owner
+    : null;
+  const ownerPid = ownerRecord != null && typeof ownerRecord.pid === "number"
+    && Number.isSafeInteger(ownerRecord.pid) && ownerRecord.pid > 0
+    ? ownerRecord.pid
+    : null;
+  if (ownerPid != null) {
+    try {
+      process.kill(ownerPid, 0);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ESRCH") return { ownerPid, stale: true };
+    }
+  }
+  const createdAtMs = ownerRecord != null && typeof ownerRecord.createdAt === "string"
+    ? Date.parse(ownerRecord.createdAt)
+    : Number.NaN;
+  const lockedAtMs = Number.isFinite(createdAtMs)
+    ? createdAtMs
+    : (await stat(lockRoot).catch(() => null))?.mtimeMs ?? Number.NaN;
+  return { ownerPid, stale: Number.isFinite(lockedAtMs) && Date.now() - lockedAtMs > STALE_LIFECYCLE_LOCK_AGE_MS };
+}
+
+/**
+ * Runs `task` under the cross-process lifecycle lock. A lock left by a process
+ * that quit or crashed mid-task is reclaimed on every path once it is provably
+ * stale, so cleanup is never blocked for good; a live, recent lock is waited
+ * out by skipping (null).
+ */
 export async function withUpdaterLifecycleLock<T>(
   layout: DesktopUpdaterStoreLayout,
   logger: DesktopUpdaterLogger,
   task: () => Promise<T>,
-  options: { reclaimStale?: boolean } = {},
 ): Promise<T | null> {
   await mkdir(layout.stateRoot, { recursive: true });
   const acquire = async (): Promise<boolean> => {
@@ -222,22 +266,9 @@ export async function withUpdaterLifecycleLock<T>(
     }
   };
   let acquired = await acquire();
-  if (!acquired && options.reclaimStale === true) {
-    const owner = await readJson<unknown>(join(layout.lockRoot, LOCK_OWNER_FILE));
-    const ownerPid = isRecord(owner) && owner.owner === "openpixo-updater-lifecycle"
-      && owner.version === RELEASE_CLEANUP_DESCRIPTOR_VERSION
-      && typeof owner.pid === "number" && Number.isSafeInteger(owner.pid) && owner.pid > 0
-      ? owner.pid
-      : null;
-    let ownerIsDead = false;
-    if (ownerPid != null) {
-      try {
-        process.kill(ownerPid, 0);
-      } catch (error) {
-        ownerIsDead = (error as NodeJS.ErrnoException).code === "ESRCH";
-      }
-    }
-    if (ownerIsDead) {
+  if (!acquired) {
+    const { ownerPid, stale } = await lifecycleLockIsStale(layout.lockRoot);
+    if (stale) {
       const staleLockRoot = `${layout.lockRoot}.stale-${process.pid}-${Date.now()}`;
       try {
         await rename(layout.lockRoot, staleLockRoot);
@@ -479,7 +510,6 @@ export async function runUpdateReleaseLifecycle(input: {
   layout: DesktopUpdaterStoreLayout;
   logger: DesktopUpdaterLogger;
   now: () => Date;
-  reclaimStaleLock?: boolean;
   readyVersion?: string;
   trigger: DesktopUpdateCacheLifecycleTrigger;
 }): Promise<DesktopUpdateCacheLifecycleSummary | null> {
@@ -531,5 +561,5 @@ export async function runUpdateReleaseLifecycle(input: {
     });
     await writeJson(layout.cleanupPath, cleaned);
     return summarizeReleaseCleanupDescriptor(cleaned, config.platform);
-  }, { reclaimStale: input.reclaimStaleLock });
+  });
 }

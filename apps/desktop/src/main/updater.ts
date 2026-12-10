@@ -1533,7 +1533,6 @@ export function createDesktopUpdater(
       layout,
       logger,
       now,
-      reclaimStaleLock: true,
       trigger: "manual",
     });
     if (releaseSummary == null) {
