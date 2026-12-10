@@ -58,7 +58,9 @@ export async function requestOpenPixoQuote(daemonUrl: string, flags: HostedFlags
     return api<OpenPixoGenerationQuote>('/cloud-media/quote', 'POST', body);
   }
   const base = (await resolveDaemonUrl({ flagUrl: daemonUrl })).replace(/\/$/u, '');
-  const token = process.env.PIXO_API_TOKEN;
+  // An agent's token goes first: the daemon then says that an agent's requests are priced by
+  // the daemon. Without it the quote would look like the user's own.
+  const token = process.env.PIXO_TOOL_TOKEN || process.env.PIXO_API_TOKEN;
   let response: Response;
   try {
     response = await fetch(`${base}/api/projects/${encodeURIComponent(flags.project)}/media/openpixo-quote`, {

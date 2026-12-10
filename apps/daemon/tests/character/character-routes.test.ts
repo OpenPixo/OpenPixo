@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import type { Server } from 'node:http';
 import os from 'node:os';
@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { CHARACTER_ERROR_CODES, CHARACTER_SAMPLES, type AnimatedCharacter, type CharacterJob } from '@openpixo/contracts';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { resetDesktopAuthForTests, setDesktopAuthSecret } from '../../src/desktop-auth.js';
 import { AccountError } from '../../src/account/errors.js';
 import { registerCharacterRoutes, type CharacterFacts } from '../../src/character/routes.js';
 import { closeDatabase, openDatabase } from '../../src/db.js';
@@ -29,6 +30,7 @@ const gear = { designs: [{ id: 'armor0', kind: 'armor', style: 'ink', madeFor: I
 /** What the cloud would never send, in every answer. */
 const SECRET = { form: 'SECRET', spec: 'SECRET', prompt: 'SECRET', bucketKey: 'SECRET' };
 
+let runsActive = false;
 let facts: CharacterFacts, root: string, db: ReturnType<typeof openDatabase>, server: Server, base: string, sameOrigin: boolean, signedIn: boolean, available: boolean, charactersOpen: boolean, balanceReads: number;
 let asked: { route: string; method: string; body: unknown }[], open: string[], sample: boolean, downloads: string[], revision: number, files: Map<string, Buffer>, cloud: (route: string, method: string, body: unknown) => unknown;
 
@@ -62,7 +64,7 @@ beforeEach(async () => {
   app.use(express.json());
   facts = registerCharacterRoutes(app, {
     db, packPollMs: 1, sdkDir: SDK, paths: { RUNTIME_DATA_DIR: root, PROJECTS_DIR: path.join(root, 'projects') } as never,
-    http: { requireLocalDaemonRequest: (_q: unknown, _s: unknown, next: () => void) => next(), isLocalSameOrigin: () => sameOrigin, resolvedPortRef: { current: 0 }, sendApiError: (res: express.Response, status: number, code: string, message: string) => res.status(status).json({ error: { code, message } }) } as never,
+    http: { requireLocalDaemonRequest: (_q: unknown, _s: unknown, next: () => void) => next(), isLocalSameOrigin: () => sameOrigin, resolvedPortRef: { current: 0 }, anyAgentRunActive: () => runsActive, sendApiError: (res: express.Response, status: number, code: string, message: string) => res.status(status).json({ error: { code, message } }) } as never,
     authorizeProjectRequest: async () => true, authorizeProjectToolRequest: async () => ({}) as never,
     account: {
       characterOrigin: () => available ? ORIGIN : null, charactersOpen: () => charactersOpen, hasSession: async () => signedIn, creditsChanged: () => { balanceReads++; },
@@ -523,5 +525,35 @@ describe('characters in a game', () => {
     db.prepare('UPDATE projects SET metadata_json = ? WHERE id = ?').run(JSON.stringify({ kind: 'prototype', gamePlan: { status: 'planning' } }), 'game');
     expect(await install({}, agent())).toMatchObject({ status: 403, json: { error: { code: 'CHARACTER_USER_ONLY' } } });
     expect((await install()).status).toBe(200);
+  });
+});
+
+/** The wire format of a desktop signature, pinned here apart from the daemon's own signer. */
+function signApproval(secret: Buffer, action: string, projectId: string | null): string {
+  const nonce = randomBytes(16).toString('base64url'), exp = new Date(Date.now() + 60_000).toISOString();
+  return [nonce, exp, createHmac('sha256', secret).update(['openpixo-user-approval-v1', action, projectId ?? '', nonce, exp].join('\n')).digest('base64url')].join('~');
+}
+
+describe('spending while an agent runs somewhere', () => {
+  afterEach(() => { runsActive = false; resetDesktopAuthForTests(); });
+  const send = (route: string, method: string, body: unknown, headers: Record<string, string> = {}) =>
+    fetch(`${base}/api${route}`, { method, headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+
+  it('waits without the desktop app\'s signature, and goes through with it', async () => {
+    const secret = randomBytes(32);
+    setDesktopAuthSecret(secret);
+    runsActive = true;
+    const before = asked.length;
+    const priced = await send('/characters/briefs', 'POST', { kind: 'character', text: 'a cook' });
+    expect(priced.status).toBe(409);
+    expect((await priced.json() as { error: { code: string } }).error.code).toBe('RUN_ACTIVE');
+    expect((await send('/characters/orders', 'POST', { briefId: BRIEF, requestId: 'request-1' })).status).toBe(409);
+    expect((await send(`/characters/${ID}`, 'DELETE', {})).status).toBe(409);
+    expect(asked).toHaveLength(before);
+    const signedOrder = await send('/characters/orders', 'POST', { briefId: BRIEF, requestId: 'request-1' }, { 'x-pixo-user-approval': signApproval(secret, 'character-order', null) });
+    expect(signedOrder.status).toBe(200);
+    // signed for pricing, it cannot order
+    const wrong = await send('/characters/orders', 'POST', { briefId: BRIEF, requestId: 'request-2' }, { 'x-pixo-user-approval': signApproval(secret, 'character-brief', null) });
+    expect(wrong.status).toBe(403);
   });
 });

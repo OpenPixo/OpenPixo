@@ -18,6 +18,7 @@ import { findMediaModel, hostedAudioKind, hostedAudioParams, hostedModelSurface,
 import { ImageOutputSizeError, OPENPIXO_MEDIA_PROVIDER_ID, PRODUCT_CLI_NAME, hostedResolution, isOpenPixoRemoveBgService, isOpenPixoVideoService, resolveImageOutputSize } from '@openpixo/contracts';
 import type { ArtBudgetLedger } from '../game/art-budget.js';
 import { isAgentToken } from '../http/tool-request-auth.js';
+import { requireUserApproval } from '../http/user-approval.js';
 import { AccountError } from '../account/errors.js';
 import { CLOUD_REQUEST_ID } from '../account/cloud-media.js';
 import { accountError } from '../account/errors.js';
@@ -450,9 +451,8 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
       }
     }
     if (hostedModel && !options.grant) {
-      if (typeof design?.runs?.list === 'function' && design.runs.list({ projectId, status: 'active' }).length > 0) {
-        return sendApiError(res, 409, 'RUN_ACTIVE', 'User-confirmed credit spending waits until the current run on this game has ended.');
-      }
+      // The user's own spending: the desktop app's signature, or no agent run anywhere.
+      if (!requireUserApproval(req, res, ctx.http, { action: 'media-generate', projectId, refusal: 'Only the user can confirm a price.' })) return;
       const confirm = new AccountError('GENERATION_CONFIRMATION_REQUIRED');
       const { quoteId, cloudRequestId } = body;
       // A voice is the service's style, and it has to reach the cloud the way it was quoted.
@@ -1294,9 +1294,7 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
         const confirm = new AccountError('GENERATION_CONFIRMATION_REQUIRED');
         return res.status(confirm.status).json(confirm.response());
       }
-      if (typeof design?.runs?.list === 'function' && design.runs.list({ projectId: project.id, status: 'active' }).length > 0) {
-        return sendApiError(res, 409, 'RUN_ACTIVE', 'User-confirmed credit spending waits until the current run on this game has ended.');
-      }
+      if (!requireUserApproval(req, res, ctx.http, { action: 'media-quote', projectId: project.id, refusal: 'Only the user can ask for a price.' })) return;
       const body = req.body ?? {};
       const hosted: OpenPixoHostedMedia = ctx.media.openpixoHosted;
       const audioKind = hostedAudioKind(body.service);

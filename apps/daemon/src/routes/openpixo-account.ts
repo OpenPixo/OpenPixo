@@ -4,9 +4,13 @@ import type { OpenPixoAccountService } from '../account/service.js';
 import { record } from '../account/supabase.js';
 import { sendApiError } from '../http/api-errors.js';
 import { isLoopbackPeerAddress } from '../http/local-daemon-request.js';
-import { isAgentToken } from '../http/tool-request-auth.js';
+import { requireUserApproval, type UserApprovalHttp } from '../http/user-approval.js';
 
 export interface RegisterOpenPixoAccountRoutesDeps { account: OpenPixoAccountService }
+export interface RegisterOpenPixoAccountApiRoutesDeps extends RegisterOpenPixoAccountRoutesDeps {
+  /** Who may charge the saved card or redeem a code; see `requireUserApproval`. */
+  http: UserApprovalHttp;
+}
 
 function callbackPage(ok: boolean, code: string): string {
   const expired = code === 'ACCOUNT_LOGIN_EXPIRED';
@@ -40,7 +44,7 @@ export function registerOpenPixoAccountCallback(app: Express, { account }: Regis
   });
 }
 
-export function registerOpenPixoAccountRoutes(app: Express, { account }: RegisterOpenPixoAccountRoutesDeps): void {
+export function registerOpenPixoAccountRoutes(app: Express, { account, http }: RegisterOpenPixoAccountApiRoutesDeps): void {
   app.use(['/api/openpixo/account', '/api/openpixo/credits', '/api/openpixo/cloud-media'], (_req, res, next) => {
     res.set('Cache-Control', 'no-store');
     next();
@@ -88,16 +92,15 @@ export function registerOpenPixoAccountRoutes(app: Express, { account }: Registe
   app.post('/api/openpixo/credits/portal', endpoint(() => account.portal()));
   app.post('/api/openpixo/credits/plan-change/preview', endpoint((req) => account.planChangePreview(record(req.body).sku)));
   // These charge the saved card or claim a user voucher with no page in between, so only the user may call them, never a run's agent.
-  const userOnly = (req: Request, res: Response, next: NextFunction) => {
-    if (isAgentToken(req)) return sendApiError(res, 403, 'FORBIDDEN', 'Only the user can change plan or redeem a code.');
-    next();
+  const userOnly = (action: 'account-plan-change' | 'account-redeem') => (req: Request, res: Response, next: NextFunction) => {
+    if (requireUserApproval(req, res, http, { action, projectId: null, refusal: 'Only the user can change plan or redeem a code.' })) next();
   };
-  app.post('/api/openpixo/credits/redeem', userOnly, endpoint((req) => account.redeemCode(record(req.body).code)));
-  app.post('/api/openpixo/credits/plan-change', userOnly, endpoint((req) => {
+  app.post('/api/openpixo/credits/redeem', userOnly('account-redeem'), endpoint((req) => account.redeemCode(record(req.body).code)));
+  app.post('/api/openpixo/credits/plan-change', userOnly('account-plan-change'), endpoint((req) => {
     const input = record(req.body);
     return account.planChangeApply(input.sku, input.expectedChargeMinor);
   }));
-  app.post('/api/openpixo/credits/plan-change/cancel', userOnly, endpoint(() => account.planChangeCancel()));
+  app.post('/api/openpixo/credits/plan-change/cancel', userOnly('account-plan-change'), endpoint(() => account.planChangeCancel()));
   // Says only that the balance may have moved; the UI re-reads it through the same route as everyone else.
   app.get('/api/openpixo/credits/events', (req, res) => {
     res.status(200).set({ 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });

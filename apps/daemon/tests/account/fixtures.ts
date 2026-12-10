@@ -109,7 +109,8 @@ export async function accountHarness(options: Partial<Pick<OpenPixoAccountServic
     }
     next();
   });
-  registerOpenPixoAccountRoutes(app, { account });
+  // The guard above stands in for the origin check; no agent run is active in these tests.
+  registerOpenPixoAccountRoutes(app, { account, http: { isLocalSameOrigin: () => true, resolvedPortRef: { current: 0 }, anyAgentRunActive: () => false } });
   app.get('/api/local-feature', (_req, res) => { res.json({ local: true }); });
   const server = createServer(app);
   const url = await listen(server);

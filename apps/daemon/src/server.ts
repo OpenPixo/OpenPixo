@@ -2466,6 +2466,8 @@ export async function startServer({
     requireLocalDaemonRequest,
     isLocalSameOrigin,
     resolvedPortRef,
+    // Any project: an agent's shell may name another project than its own.
+    anyAgentRunActive: () => design.runs.list({ status: 'active' }).length > 0,
   };
   const attributionService = registerAttributionRoutes(app, {
     analytics: analyticsService,
@@ -2760,7 +2762,7 @@ export async function startServer({
 
   // External services
   registerDoctorRoutes(app, { http: httpDeps, paths: pathDeps });
-  registerOpenPixoAccountRoutes(app, { account: openPixoAccount });
+  registerOpenPixoAccountRoutes(app, { account: openPixoAccount, http: httpDeps });
   registerExchangeRatesRoutes(app, { exchangeRates: new ExchangeRates({ dataDir: RUNTIME_DATA_DIR }) });
   registerOpenPixoAgentRoutes(app, { account: openPixoAccount, gateway: openPixoAgentGateway });
   registerMcpRoutes(app, {
@@ -7575,7 +7577,6 @@ export async function startServer({
       ledger: artBudgetLedger,
       openpixoHosted: openPixoHosted,
       hasSession: () => openPixoAccount.hasSession(),
-      isAgentRunActive: (projectId) => (projectId ? design.runs.list({ projectId, status: 'active' }) : design.runs.list({ status: 'active' })).length > 0,
     }, gameFunnel });
   registerImageLookRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectToolRequest, gateway: openPixoAgentGateway,
     cloudTools: () => cloudSkills.toolsForHostedRun(),

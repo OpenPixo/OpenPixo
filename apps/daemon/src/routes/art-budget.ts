@@ -15,6 +15,7 @@ import { accountError } from '../account/errors.js';
 import { getProject } from '../db.js';
 import type { ArtBudgetLedger } from '../game/art-budget.js';
 import { bearerTokenFromRequest, isAgentToken } from '../http/tool-request-auth.js';
+import { requireUserApproval, sendRunStarted, UNSIGNED_WHILE_RUNNING_MESSAGE, type UserApproval } from '../http/user-approval.js';
 import type { RouteDeps } from '../server-context.js';
 import { toolTokenRegistry } from '../tool-tokens.js';
 
@@ -42,12 +43,13 @@ export type ArtBudgetSetOutcome =
   | { ok: false; status: number; code: string; message: string };
 
 /**
- * Sets a budget for the user. Waits while a run is active, because that is the only
- * time an agent has a shell, so a token-less call from one cannot raise its own limit.
+ * Sets a budget for a request the guard already took for the user's (`requireUserApproval`).
+ * Also waits while this project has a run, so the limit never moves under a run that spends it.
  * Only a raise asks the cloud: lowering or clearing must work signed out and offline.
- * The balance read is awaited, so a run that started meanwhile is checked for again.
+ * The balance read is awaited, so a run that started meanwhile is checked for again, and an
+ * unsigned approval is checked again with it.
  */
-export async function setArtBudgetForUser(deps: ArtBudgetDeps, projectId: string, credits: number): Promise<ArtBudgetSetOutcome> {
+export async function setArtBudgetForUser(deps: ArtBudgetDeps, projectId: string, credits: number, approval: Pick<UserApproval, 'stillHolds'>): Promise<ArtBudgetSetOutcome> {
   const runActive: ArtBudgetSetOutcome = { ok: false, status: 409, code: 'RUN_ACTIVE', message: RUN_ACTIVE_MESSAGE };
   if (deps.isProjectBusy(projectId)) return runActive;
   const current = deps.ledger.read(projectId);
@@ -64,15 +66,17 @@ export async function setArtBudgetForUser(deps: ArtBudgetDeps, projectId: string
       return { ok: false, status: 400, code: ART_BUDGET_OVER_BALANCE, message: `The art budget cannot be more than your balance allows (${ceiling} credits).` };
     }
     if (deps.isProjectBusy(projectId)) return runActive;
+    if (!approval.stillHolds()) return { ok: false, status: 409, code: 'RUN_ACTIVE', message: UNSIGNED_WHILE_RUNNING_MESSAGE };
   }
   deps.ledger.setLimit(projectId, credits);
   return { ok: true };
 }
 
 /**
- * Records the art card the user approved. The user's alone, on the same terms as the
- * budget: an agent's shell exists only during a run, so this waits for it to end.
- * It is at most what the budget has left, which stays the hard limit.
+ * Records the art card the user approved, for a request the guard already took for the
+ * user's. Like the budget it waits while this project has a run, so an approval never
+ * lands on a run that is already spending. It is at most what the budget has left,
+ * which stays the hard limit.
  */
 export function approveArtForUser(deps: Pick<ArtBudgetDeps, 'ledger' | 'isProjectBusy'>, projectId: string, credits: number): ArtBudgetSetOutcome {
   if (deps.isProjectBusy(projectId)) return { ok: false, status: 409, code: 'RUN_ACTIVE', message: RUN_ACTIVE_MESSAGE };
@@ -134,12 +138,12 @@ export function registerArtBudgetRoutes(app: Express, ctx: RegisterArtBudgetRout
     return { budget: ctx.ledger.read(id), mode: ctx.ledger.readMode(id), approval: ctx.ledger.readApproval(id), runActive: ctx.isProjectBusy(id) };
   }
 
-  /** The guards every change shares: the user's alone, from this machine's own page or CLI. */
-  async function userMayChange(req: Request, res: Response, id: string, refusal: string): Promise<boolean> {
-    if (!getProject(ctx.db, id)) { http.sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'project not found'); return false; }
-    if (isAgentToken(req)) { http.sendApiError(res, 403, 'FORBIDDEN', refusal); return false; }
-    if (!http.isLocalSameOrigin(req, http.resolvedPortRef.current)) { http.sendApiError(res, 403, 'FORBIDDEN', 'local origin required'); return false; }
-    return ctx.authorizeProjectRequest(req, res, id, { mode: 'write', capability: 'writeFiles' });
+  /** The guards every change shares: the user's alone (`requireUserApproval`). */
+  async function userMayChange(req: Request, res: Response, id: string, action: 'art-budget-change' | 'art-approve', refusal: string): Promise<UserApproval | null> {
+    if (!getProject(ctx.db, id)) { http.sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'project not found'); return null; }
+    const approval = requireUserApproval(req, res, http, { action, projectId: id, refusal });
+    if (!approval) return null;
+    return await ctx.authorizeProjectRequest(req, res, id, { mode: 'write', capability: 'writeFiles' }) ? approval : null;
   }
 
   /** A valid agent token, granted for this project. */
@@ -162,7 +166,8 @@ export function registerArtBudgetRoutes(app: Express, ctx: RegisterArtBudgetRout
 
   app.post('/api/projects/:id/art-budget', http.requireLocalDaemonRequest, async (req, res) => {
     const id = String(req.params.id);
-    if (!await userMayChange(req, res, id, 'Only the user can set the art budget')) return;
+    const approval = await userMayChange(req, res, id, 'art-budget-change', 'Only the user can set the art budget');
+    if (!approval) return;
     const { credits: rawCredits, mode: rawMode } = (req.body ?? {}) as { credits?: unknown; mode?: unknown };
     if (rawCredits === undefined && rawMode === undefined) return http.sendApiError(res, 400, 'BAD_REQUEST', 'credits or mode is required');
     const credits = rawCredits === undefined ? undefined : parseArtBudgetCredits(rawCredits);
@@ -172,13 +177,14 @@ export function registerArtBudgetRoutes(app: Express, ctx: RegisterArtBudgetRout
     // A mode change waits for the run like a budget change: letting a run switch to auto would let it spend unasked.
     if (ctx.isProjectBusy(id)) return http.sendApiError(res, 409, 'RUN_ACTIVE', RUN_ACTIVE_MESSAGE);
     if (credits !== undefined) {
-      const outcome = await setArtBudgetForUser(ctx, id, credits);
+      const outcome = await setArtBudgetForUser(ctx, id, credits, approval);
       if (!outcome.ok) return http.sendApiError(res, outcome.status, outcome.code, outcome.message);
       balanceCache = null;
     }
     if (mode !== undefined) {
       // Checked again: setting a raise awaited the balance, and a run may have started meanwhile.
       if (ctx.isProjectBusy(id)) return http.sendApiError(res, 409, 'RUN_ACTIVE', RUN_ACTIVE_MESSAGE);
+      if (!approval.stillHolds()) { sendRunStarted(res); return; }
       ctx.ledger.setMode(id, mode);
     }
     return res.json(await userState(id));
@@ -186,7 +192,7 @@ export function registerArtBudgetRoutes(app: Express, ctx: RegisterArtBudgetRout
 
   app.post('/api/projects/:id/art-budget/approve', http.requireLocalDaemonRequest, async (req, res) => {
     const id = String(req.params.id);
-    if (!await userMayChange(req, res, id, 'Only the user can approve art')) return;
+    if (!await userMayChange(req, res, id, 'art-approve', 'Only the user can approve art')) return;
     const credits = parseArtApprovalCredits((req.body ?? {}).credits);
     if (credits === null) return http.sendApiError(res, 400, 'BAD_REQUEST', 'credits must be a whole number above 0');
     const outcome = approveArtForUser(ctx, id, credits);

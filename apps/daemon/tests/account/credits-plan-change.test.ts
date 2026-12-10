@@ -56,7 +56,8 @@ describe('who may change plan', () => {
     };
     const app = express();
     app.use(express.json());
-    registerOpenPixoAccountRoutes(app, { account: account as unknown as OpenPixoAccountService });
+    registerOpenPixoAccountRoutes(app, { account: account as unknown as OpenPixoAccountService,
+      http: { isLocalSameOrigin: () => true, resolvedPortRef: { current: 0 }, anyAgentRunActive: () => false } });
     const server = createServer(app).listen(0, '127.0.0.1');
     await once(server, 'listening');
     const { port } = server.address() as { port: number };

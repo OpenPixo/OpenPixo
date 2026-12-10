@@ -1,4 +1,4 @@
-﻿import path from 'node:path';
+import path from 'node:path';
 import type { Express, Response } from 'express';
 import { StoreItemKindSchema, type MarketplacePluginEntry, type StoreCatalogQuery, type StoreCatalogResponse, type StoreInstallRequest, type StoreInstallResponse, type StorePurchaseRequest, type StorePurchaseResponse } from '@openpixo/contracts';
 import type { RouteDeps } from '../server-context.js';
@@ -14,6 +14,7 @@ import { resolveMarketplaceEntryVersion } from '../registry/versioning.js';
 import { installStoreItem } from '../store/install.js';
 import { withBuiltInSkills, type BuiltInSkill } from '../store/built-in-skills.js';
 import { isAgentToken } from '../http/tool-request-auth.js';
+import { requireUserApproval } from '../http/user-approval.js';
 import { ownedStoreItems, purchaseStoreItem, StorePurchaseError, withOwnership, type StoreAccount } from '../store/purchase.js';
 import { enableInstalledProjectExtension, ProjectExtensionError } from '../services/project-extensions.js';
 import { catalogLocale, setProjectArtStyle } from '../styles/service.js';
@@ -104,8 +105,7 @@ export function registerStoreRoutes(app: Express, ctx: RegisterStoreRoutesDeps):
 
   app.post('/api/store/purchase', http.requireLocalDaemonRequest, async (req, res) => {
     try {
-      if (isAgentToken(req)) return sendApiError(res, 403, 'FORBIDDEN', 'Only the user can spend credits on store items');
-      if (!http.isLocalSameOrigin(req, http.resolvedPortRef.current)) return sendApiError(res, 403, 'FORBIDDEN', 'local origin required');
+      if (!requireUserApproval(req, res, http, { action: 'store-purchase', projectId: null, refusal: 'Only the user can spend credits on store items' })) return;
       const body = req.body as Partial<StorePurchaseRequest> | undefined;
       if (!body || typeof body.name !== 'string' || !body.name.trim()
         || (body.version !== undefined && typeof body.version !== 'string')) {

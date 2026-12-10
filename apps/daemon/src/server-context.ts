@@ -6,6 +6,8 @@ import type {
 } from './projects/project-access.js';
 
 export interface HttpDeps {
+  /** True while an agent run is active in any project; see `http/user-approval.ts`. */
+  anyAgentRunActive: () => boolean;
   createSseResponse: (...args: any[]) => any;
   getPublicBaseUrl?: (...args: any[]) => string;
   isLocalSameOrigin: (...args: any[]) => boolean;

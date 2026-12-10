@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import type { Server } from 'node:http';
 import os from 'node:os';
@@ -8,6 +8,7 @@ import express from 'express';
 import type { MotionCharacter, MotionJob, MotionPortrait } from '@openpixo/contracts';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { AccountError } from '../../src/account/errors.js';
+import { resetDesktopAuthForTests, setDesktopAuthSecret } from '../../src/desktop-auth.js';
 import { closeDatabase, openDatabase } from '../../src/db.js';
 import { GODOT_PLAYER_FILES } from '../../src/motion/install.js';
 import { registerMotionRoutes, type MotionFacts } from '../../src/motion/routes.js';
@@ -27,6 +28,7 @@ const portrait = (change: Partial<MotionPortrait> = {}): MotionPortrait => ({ id
 const job = (change: Partial<MotionJob> = {}): MotionJob => ({ id: JOB, characterId: CHARACTER, state: 'waiting', progress: 0, creditsReserved: 60, creditsCharged: null, errorCode: null, createdAt: at, updatedAt: at, ...change });
 const character = (change: Partial<MotionCharacter> = {}): MotionCharacter => ({ id: CHARACTER, name: 'Fox Knight', mode: 'bust', state: 'ready', portraitId: PORTRAIT, file: { bytes: PXMO.length, sha256: sha(PXMO) }, job: job({ state: 'succeeded', progress: 1, creditsCharged: 60 }), createdAt: at, updatedAt: at, ...change });
 
+let runsActive = false;
 let facts: MotionFacts, root: string, sdk: string, db: ReturnType<typeof openDatabase>, server: Server, base: string, sameOrigin: boolean, signedIn: boolean, available: boolean, balanceReads: number;
 let asked: { route: string; method: string; body: any }[], downloads: string[], painted: boolean, jobState: MotionJob['state'], files: Map<string, Buffer>, baseUrl: string, cloud: (route: string, method: string, body: unknown) => unknown;
 
@@ -68,7 +70,7 @@ beforeEach(async () => {
   app.use(express.json({ limit: '4mb' }));
   facts = registerMotionRoutes(app, {
     db, sdkDir: sdk, paths: { RUNTIME_DATA_DIR: root, PROJECTS_DIR: path.join(root, 'projects') } as never,
-    http: { requireLocalDaemonRequest: (_q: unknown, _s: unknown, next: () => void) => next(), isLocalSameOrigin: () => sameOrigin, resolvedPortRef: { current: 0 }, sendApiError: (res: express.Response, status: number, code: string, message: string) => res.status(status).json({ error: { code, message } }) } as never,
+    http: { requireLocalDaemonRequest: (_q: unknown, _s: unknown, next: () => void) => next(), isLocalSameOrigin: () => sameOrigin, resolvedPortRef: { current: 0 }, anyAgentRunActive: () => runsActive, sendApiError: (res: express.Response, status: number, code: string, message: string) => res.status(status).json({ error: { code, message } }) } as never,
     authorizeProjectRequest: async () => true, authorizeProjectToolRequest: async () => ({}) as never,
     account: {
       characterOrigin: () => available ? ORIGIN : null, hasSession: async () => signedIn, creditsChanged: () => { balanceReads++; },
@@ -331,5 +333,28 @@ describe('an agent', () => {
     expect([await facts.promptFacts(null), await facts.promptFacts('nothing')]).toEqual([null, null]);
     available = false;
     expect(await facts.promptFacts('game')).toBeNull();
+  });
+});
+
+describe('spending while an agent runs somewhere', () => {
+  afterEach(() => { runsActive = false; resetDesktopAuthForTests(); });
+  const sign = (secret: Buffer, action: string): string => {
+    const nonce = randomBytes(16).toString('base64url'), exp = new Date(Date.now() + 60_000).toISOString();
+    return [nonce, exp, createHmac('sha256', secret).update(['openpixo-user-approval-v1', action, '', nonce, exp].join('\n')).digest('base64url')].join('~');
+  };
+  const send = (route: string, body: unknown, headers: Record<string, string> = {}) =>
+    fetch(`${base}/api${route}`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+
+  it('waits without the desktop app\'s signature, and goes through with it', async () => {
+    const secret = randomBytes(32);
+    setDesktopAuthSecret(secret);
+    runsActive = true;
+    const painted = await send('/motion/portraits', { text: 'a fox knight', requestId: 'request-portrait-1' });
+    expect(painted.status).toBe(409);
+    expect((await painted.json() as { error: { code: string } }).error.code).toBe('RUN_ACTIVE');
+    expect((await send('/motion/jobs', { portraitId: PORTRAIT, name: 'Fox', requestId: 'request-1' })).status).toBe(409);
+    expect(asked).toEqual([]);
+    const ordered = await send('/motion/jobs', { portraitId: PORTRAIT, name: 'Fox', requestId: 'request-1' }, { 'x-pixo-user-approval': sign(secret, 'motion-order') });
+    expect(ordered.status).toBe(200);
   });
 });

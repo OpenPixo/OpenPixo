@@ -25,6 +25,7 @@ describe('static resource mutation routes', () => {
           db: {} as any,
           http: {
             createSseResponse: () => undefined,
+            anyAgentRunActive: () => false,
             isLocalSameOrigin,
             requireLocalDaemonRequest: (_req: unknown, _res: unknown, next: () => void) => next(),
             resolvedPortRef: {

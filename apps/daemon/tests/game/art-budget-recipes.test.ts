@@ -4,7 +4,7 @@
  * hosted-media module, over a fake cloud that keeps the cloud's money rules. No real
  * cloud, no real image tool, nothing spent.
  */
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import type { Server } from 'node:http';
@@ -14,6 +14,7 @@ import type { OpenPixoCloudGenerationJob, OpenPixoGenerationParams, RecipeRun, R
 import express from 'express';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { closeDatabase, getProject, insertProject, openDatabase } from '../../src/db.js';
+import { resetDesktopAuthForTests, setDesktopAuthSecret } from '../../src/desktop-auth.js';
 import { ArtBudgetLedger } from '../../src/game/art-budget.js';
 import { IMAGE_MODELS } from '../../src/media/models.js';
 import { OpenPixoHostedMedia, type HostedCloud } from '../../src/media/openpixo-hosted.js';
@@ -146,11 +147,10 @@ describe('recipes that spend credits', () => {
     app.use(express.json());
     executor = registerRecipeRoutes(app, { db, mediaTasks: createMediaTaskStore(db, { isRunActive: () => true }),
       paths: { RUNTIME_DATA_DIR: path.join(root, 'data'), PROJECT_ROOT: root, PROJECTS_DIR: projectsDir(), SKILLS_DIR: path.join(root, 'skills'), USER_SKILLS_DIR: path.join(root, 'user-skills'), BUNDLED_PLUGINS_DIR: bundled },
-      http: { requireLocalDaemonRequest: (_req: express.Request, _res: express.Response, next: express.NextFunction) => next(), isLocalSameOrigin: () => true, resolvedPortRef: { current: 0 },
+      http: { requireLocalDaemonRequest: (_req: express.Request, _res: express.Response, next: express.NextFunction) => next(), isLocalSameOrigin: () => true, resolvedPortRef: { current: 0 }, anyAgentRunActive: () => busy.size > 0,
         sendApiError: (res: express.Response, status: number, code: string, message: string) => res.status(status).json({ error: { code, message } }) } as never,
       authorizeProjectRequest: async () => true, authorizeProjectToolRequest: async () => true as never, resources: { listAllSkills: async () => [] },
-      artBudget: { ledger, openpixoHosted: hosted, hasSession: async () => signedIn,
-        isAgentRunActive: (projectId: string | null) => projectId ? busy.has(projectId) : busy.size > 0 },
+      artBudget: { ledger, openpixoHosted: hosted, hasSession: async () => signedIn },
     });
     server = app.listen(0, '127.0.0.1');
     await new Promise(resolve => server.once('listening', resolve));
@@ -441,5 +441,37 @@ describe('recipes that spend credits', () => {
     expect(refusedRun.status).toBe(409);
     expect(((await refusedRun.json()) as { error: { code: string } }).error.code).toBe('RUN_ACTIVE');
     expect(cloud.charged).toBe(0);
+  });
+
+  it('refuses a token-less price or confirmed run for one game while an agent runs in another, and takes the desktop app\'s signature', async () => {
+    const other = project(), id = project();
+    const quote = await (await quoteRecipe(id, { count: 1 })).json() as Extract<RecipeRunQuote, { paid: true }>;
+    busy.add(other);
+    const refusedQuote = await quoteRecipe(id, { count: 1 });
+    expect(refusedQuote.status).toBe(409);
+    expect((await errorOf(refusedQuote)).code).toBe('RUN_ACTIVE');
+    const refusedRun = await runRecipe(id, { count: 1, quoteId: quote.quoteId });
+    expect(refusedRun.status).toBe(409);
+    expect(cloud.charged).toBe(0);
+
+    const secret = randomBytes(32);
+    setDesktopAuthSecret(secret);
+    try {
+      const sign = (action: string, projectId: string) => {
+        const nonce = randomBytes(16).toString('base64url'), exp = new Date(Date.now() + 60_000).toISOString();
+        return [nonce, exp, createHmac('sha256', secret).update(['openpixo-user-approval-v1', action, projectId, nonce, exp].join('\n')).digest('base64url')].join('~');
+      };
+      const signedFetch = (route: string, body: Record<string, unknown>, action: string) => fetch(`${base}/api/projects/${id}/${route}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'x-pixo-user-approval': sign(action, id) }, body: JSON.stringify({ recipeId: 'test-hosted', ...body }),
+      });
+      const priced = await signedFetch('recipe-runs/quote', { count: 1 }, 'recipe-quote');
+      expect(priced.status, await priced.clone().text()).toBe(200);
+      const { quoteId } = await priced.json() as Extract<RecipeRunQuote, { paid: true }>;
+      // A price signature does not start a run.
+      expect((await signedFetch('recipe-runs', { count: 1, quoteId }, 'recipe-quote')).status).toBe(403);
+      await ready(id, await signedFetch('recipe-runs', { count: 1, quoteId }, 'recipe-run'));
+    } finally {
+      resetDesktopAuthForTests();
+    }
   });
 });

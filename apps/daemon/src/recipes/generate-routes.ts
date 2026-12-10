@@ -46,7 +46,7 @@ export function registerGenerateRoutes(app: Express, handlers: RecipeRunHandlers
     try {
       const { projectId, ...request } = GenerateQuoteRequestSchema.parse(req.body);
       const target = await targetFor(req, res, true, projectId); if (!target) return;
-      await handlers.quote(target, request, res);
+      await handlers.quote(target, request, req, res);
     } catch (error) { fail(res, error); }
   });
   app.post('/api/generate/runs', requireLocalDaemonRequest, async (req, res, next) => {

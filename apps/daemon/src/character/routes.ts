@@ -3,11 +3,12 @@ import path from 'node:path';
 import type { Express, Request, Response } from 'express';
 import {
   CHARACTER_BODIES, CHARACTER_GEAR_TYPES, CHARACTER_KINDS, CHARACTER_STYLES, gamePlanIsPending, isSampleCharacter, type AnimatedCharacter, type CharacterBriefRequest, type GameCharactersPromptInput, type CharacterGame, type CharacterSampleResponse, type CharactersResponse, type CharactersStatus, type CharacterSuggestion,
-  type CharacterUpdate, type InstalledCharacter, type InstalledCharactersResponse, type LocalCharacter, type Project,
+  type CharacterUpdate, type InstalledCharacter, type InstalledCharactersResponse, type LocalCharacter, type Project, type UserApprovalAction,
 } from '@openpixo/contracts';
 import { getProject } from '../db.js';
 import { detectEngineProfile } from '../game/engine-detect.js';
 import { bearerTokenFromRequest, isAgentToken } from '../http/tool-request-auth.js';
+import { requireUserApproval } from '../http/user-approval.js';
 import { sendValidatedFile } from '../http/send-file.js';
 import { ensureProject, resolveProjectDir } from '../projects.js';
 import { GAME_PLAN_NOT_APPROVED } from '../routes/game-plan.js';
@@ -87,17 +88,20 @@ export function registerCharacterRoutes(app: Express, ctx: RegisterCharacterRout
   const root = path.join(ctx.paths.RUNTIME_DATA_DIR, 'characters'), cloud = new CharacterCloud(ctx.account), records = new CharacterRecords(root);
   const packages = new CharacterPackages(root, cloud, ctx.fetchFile);
 
-  type Access = 'read' | 'free' | 'user';
+  /** Reading, the free changes, or one of the user's own actions (`requireUserApproval`). */
+  type Access = 'read' | 'free' | Extract<UserApprovalAction, `character-${string}`>;
   /** Sends the refusal itself. */
   function allowed(req: Request, res: Response, access: Access): boolean {
     const refuse = (error: CharacterError): false => { res.status(error.status).json(error.response()); return false; };
     if (isAgentToken(req)) {
-      if (access === 'user') return refuse(new CharacterError('CHARACTER_USER_ONLY'));
+      if (access !== 'read' && access !== 'free') return refuse(new CharacterError('CHARACTER_USER_ONLY'));
       // Reading and the free changes go with the right to make art for a game.
       const grant = toolTokenRegistry.validate(bearerTokenFromRequest(req), { operation: 'media:generate', endpoint: '/api/tools/media/generate' });
       return grant.ok || refuse(new CharacterError('CHARACTER_USER_ONLY'));
     }
-    return access === 'read' || isLocalSameOrigin(req, resolvedPortRef.current) || refuse(new CharacterError('CHARACTER_USER_ONLY'));
+    if (access === 'read') return true;
+    if (access === 'free') return isLocalSameOrigin(req, resolvedPortRef.current) || refuse(new CharacterError('CHARACTER_USER_ONLY'));
+    return requireUserApproval(req, res, ctx.http, { action: access, projectId: null }) !== null;
   }
 
   function on(method: 'get' | 'post' | 'patch' | 'put' | 'delete', route: string, access: Access, handler: (req: Request, res: Response) => Promise<unknown>): void {
@@ -166,14 +170,14 @@ export function registerCharacterRoutes(app: Express, ctx: RegisterCharacterRout
     res.setHeader('X-Content-Type-Options', 'nosniff');
     sendValidatedFile(res, file);
   });
-  on('patch', '/api/characters/gear/:piece', 'user', req => cloud.renamePiece(matching(PIECE_ID, param(req, 'piece')), title(record(req.body).label, 40)));
-  on('delete', '/api/characters/gear/:piece', 'user', async req => { const left = await cloud.removePiece(matching(PIECE_ID, param(req, 'piece'))); packages.forgetIcons(); return left; });
-  on('delete', '/api/characters/gear/motions/:motion', 'user', req => cloud.removeGearMotion(matching(MOTION_NAME, param(req, 'motion'))));
-  on('delete', '/api/characters/suggestions/:suggestion', 'user', async req => { await records.dropSuggestion(param(req, 'suggestion')); return { ok: true }; });
+  on('patch', '/api/characters/gear/:piece', 'character-manage', req => cloud.renamePiece(matching(PIECE_ID, param(req, 'piece')), title(record(req.body).label, 40)));
+  on('delete', '/api/characters/gear/:piece', 'character-manage', async req => { const left = await cloud.removePiece(matching(PIECE_ID, param(req, 'piece'))); packages.forgetIcons(); return left; });
+  on('delete', '/api/characters/gear/motions/:motion', 'character-manage', req => cloud.removeGearMotion(matching(MOTION_NAME, param(req, 'motion'))));
+  on('delete', '/api/characters/suggestions/:suggestion', 'character-manage', async req => { await records.dropSuggestion(param(req, 'suggestion')); return { ok: true }; });
 
-  on('post', '/api/characters/briefs', 'user', req => cloud.brief(briefRequest(req.body)));
+  on('post', '/api/characters/briefs', 'character-brief', req => cloud.brief(briefRequest(req.body)));
   // The one way to spend credits here. It takes a price that the user was shown.
-  on('post', '/api/characters/orders', 'user', req => {
+  on('post', '/api/characters/orders', 'character-order', req => {
     const o = record(req.body);
     if (typeof o.briefId !== 'string' || !CHARACTER_ID.test(o.briefId) || typeof o.requestId !== 'string' || !REQUEST_ID.test(o.requestId)) return invalid();
     return cloud.order({ briefId: o.briefId, requestId: o.requestId });
@@ -190,7 +194,7 @@ export function registerCharacterRoutes(app: Express, ctx: RegisterCharacterRout
     if (change.name !== undefined && isAgentToken(req)) throw new CharacterError('CHARACTER_USER_ONLY');
     return (await local([await cloud.update(own(req), change)]))[0];
   });
-  on('delete', '/api/characters/:id', 'user', async req => { await cloud.remove(own(req)); await packages.forget(id(req)); return { id: id(req), deleted: true }; });
+  on('delete', '/api/characters/:id', 'character-manage', async req => { await cloud.remove(own(req)); await packages.forget(id(req)); return { id: id(req), deleted: true }; });
   on('put', '/api/characters/:id/motions/:motion', 'free', async req => (await local([await cloud.saveMotion(own(req), matching(MOTION_NAME, param(req, 'motion')), tuning(record(req.body).tuning))]))[0]);
   on('delete', '/api/characters/:id/motions/:motion', 'free', async req => (await local([await cloud.removeMotion(own(req), matching(MOTION_NAME, param(req, 'motion')))]))[0]);
   on('post', '/api/characters/:id/pack', 'free', req => {
