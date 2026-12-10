@@ -384,4 +384,22 @@ export class ArtBudgetLedger {
         AND NOT EXISTS (SELECT 1 FROM openpixo_cloud_jobs WHERE request_id = ?)`)
       .run(this.now(), requestId, requestId);
   }
+
+  /**
+   * At boot, before anything can reserve again, gives back every reservation the last
+   * daemon made and never sent: it was quit or crashed between the reservation and the
+   * job record, while a request was still uploading its references. The same proof as
+   * `releaseIfNeverSubmitted`: the hosted module writes the job record through to the
+   * disk before its first submit, under the charge's own request id, so no record means
+   * the cloud never saw the request. Nothing is in flight at boot, so nothing here can
+   * race a request on its way. Returns how many were given back.
+   */
+  releaseUnsentAtBoot(): number {
+    const { changes } = this.db.prepare(`UPDATE project_art_budget_charges SET status = 'released', updated_at = ?
+      WHERE status = 'reserved'
+        AND NOT EXISTS (SELECT 1 FROM openpixo_cloud_jobs WHERE openpixo_cloud_jobs.request_id = project_art_budget_charges.request_id)`)
+      .run(this.now());
+    if (changes > 0) console.warn(`[art-budget] gave back ${changes} reservation(s) the last run of the daemon never sent`);
+    return changes;
+  }
 }

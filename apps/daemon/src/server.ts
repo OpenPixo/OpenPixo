@@ -2198,6 +2198,8 @@ export async function startServer({
   });
   const artBudgetLedger = new ArtBudgetLedger(db);
   openPixoHosted.attachSettlement(artBudgetLedger);
+  // Before anything can reserve again: what the last daemon reserved and never sent is free.
+  artBudgetLedger.releaseUnsentAtBoot();
   const mediaReconcile = reconcileMediaTasksOnBoot(db, {
     terminalTtlMs: TASK_TTL_AFTER_DONE_MS,
     preserveTaskIds: pendingHostedTaskIds(db),
