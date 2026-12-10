@@ -30,11 +30,12 @@ The key image comes first and is made with care: `skills/game-key-image`.
 - `skills/game-key-image/` (new), built like a UI suite: the key screen is the style master, and a Style DNA paragraph written for it is pasted word for word into every later prompt. After approval the set grows from it: `art/style-bible.md`, a UI kit board, UI component sheets and the other screens, each made with the master as image 1. It has four references:
   - `looks.md`: looks mapped to the installed styles, with their UI frame language.
   - `screen-layouts.md`: zone-by-zone gameplay screens per genre.
-  - `prompt-templates.md`: the labelled templates and the Avoid block.
+  - `prompt-templates.md`: the labelled templates and the Avoid line.
   - `ui-kit.md`: component groups, states and 9-slice margins.
 - `packages/contracts/src/prompts/openpixo-game.ts`: step 2 makes each sample a key image with the skill; the setup style seeds one sample, not all.
 - `skills/game-art-set/SKILL.md`: points style samples and key images to the new skill; a new area or look starts with its key image; the style line is the style bible's Style DNA.
 - `skills/game-ui-hud/SKILL.md`: HUD pieces come from the UI kit.
+- 2026-12-11: templates 1 and 3 became short "real in-game screenshot" prompts (look, the genre's usual layout, concrete content with every on-screen string). The long Avoid block that forbade mobile game UI, the HUD framing rules and "every other screen is a place in the game's world" were dropped after a blind test on 暗影锻炉 (Nano Banana 3, 6 pairs): the short prompts won on layout 5 to 1 and overall 2 to 0 with 4 ties. Other screens now follow the genre's commercial layout, floating panels included.
 
 ## How we know it works
 
