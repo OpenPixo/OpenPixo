@@ -204,6 +204,37 @@ describe('online over the local emulator', () => {
     expect((await reader.online.inbox()).map(message => message.data)).toEqual([{ n: 1 }, { n: 1 }]);
   });
 
+  it('keeps one player when the first registration\'s answer is lost and it is retried', async () => {
+    const storage = page(testPage());
+    const { online } = await load();
+    const real = globalThis.fetch;
+    const bodies: Record<string, unknown>[] = [];
+    // The service registers the player, then the connection drops before the answer arrives.
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+      .mockImplementationOnce(async (input, init) => {
+        bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        await real(input, init);
+        throw new TypeError('connection reset');
+      })
+      .mockImplementation(async (input, init) => {
+        bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return real(input, init);
+      });
+    const player = await online.me();
+    fetchSpy.mockRestore();
+    expect(bodies.map(body => body.op)).toEqual(['register', 'register', 'me']);
+    expect(bodies[0]!.registerId).toMatch(/^[A-Za-z0-9_-]{8,64}$/u);
+    expect(bodies[1]!.registerId).toBe(bodies[0]!.registerId);
+    expect(emulator.summary('game').players).toBe(1);
+    expect((await online.put('saves', 1)).player).toBe(player.id);
+    expect([...storage.values.values()]).toHaveLength(1);
+    // A later registration is a new attempt with its own id.
+    page(testPage());
+    const other = await load();
+    expect((await other.online.me()).id).not.toBe(player.id);
+    expect(emulator.summary('game').players).toBe(2);
+  });
+
   it('keeps one player when two calls at once find the saved token gone', async () => {
     const storage = page(testPage());
     const { online } = await load();

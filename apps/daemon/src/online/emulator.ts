@@ -4,7 +4,7 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 import {
   ONLINE_DEFAULT_KEY, ONLINE_INITIAL_RATING, ONLINE_MAX_DOC_BYTES, ONLINE_MAX_INBOX_BYTES, ONLINE_MAX_QUERY_LIMIT,
-  ONLINE_NAME_PATTERN, ONLINE_PROTOCOL_VERSION, ONLINE_SEND_ID_PATTERN, onlinePlayerName,
+  ONLINE_NAME_PATTERN, ONLINE_PROTOCOL_VERSION, ONLINE_REGISTER_REPEAT_MS, ONLINE_SEND_ID_PATTERN, onlinePlayerName,
   type OnlineDataResponse, type OnlineDoc, type OnlineErrorCode, type OnlineFailure, type OnlineInboxMessage, type OnlineMatchResult,
   type OnlinePlayer, type OnlineResponse, type OnlineSeedRequest, type OnlineSeedResponse, type OnlineSortField, type OnlineSortOrder,
 } from '@openpixo/contracts';
@@ -56,6 +56,9 @@ create index matches_player on matches (player);`,
   3: `
 alter table inbox add column send_id text;
 create index inbox_send on inbox (from_player, send_id);`,
+  4: `
+alter table players add column register_id text;
+create index players_register on players (register_id);`,
 };
 
 export class OnlineRefusal extends Error {
@@ -177,7 +180,7 @@ export class OnlineEmulator {
       const body = record(request);
       if (body.v !== ONLINE_PROTOCOL_VERSION) refuse('protocol-mismatch', `This emulator speaks protocol ${ONLINE_PROTOCOL_VERSION}.`);
       const db = this.db(projectId);
-      if (body.op === 'register') return { ok: true, ...this.register(db) };
+      if (body.op === 'register') return { ok: true, ...this.register(db, body.registerId) };
       const player = this.authenticate(db, projectId, token);
       return { ok: true, ...db.transaction(() => this.run(db, player, body))() } as OnlineResponse;
     } catch (error) {
@@ -187,16 +190,31 @@ export class OnlineEmulator {
     }
   }
 
-  private register(db: Database.Database): { player: OnlinePlayer; token: string } {
+  /**
+   * A repeat of a recent registration (the SDK retries one whose answer it lost) gets the same
+   * player with a new token, as the hosted backend answers it; only the token's hash is kept.
+   */
+  private register(db: Database.Database, registerId: unknown): { player: OnlinePlayer; token: string } {
+    if (registerId !== undefined && (typeof registerId !== 'string' || !ONLINE_SEND_ID_PATTERN.test(registerId))) {
+      refuse('bad-request', 'registerId must be 8 to 64 letters, digits, "_" or "-".');
+    }
+    const id = registerId as string | undefined;
     const token = newToken();
-    const row = this.insertPlayer(db, hashToken(token));
+    const earlier = id === undefined ? undefined : db.prepare(`select id, name_seed from players where register_id = ? and created_at >= ?
+      order by created_at desc limit 1`).get(id, this.now() - ONLINE_REGISTER_REPEAT_MS) as PlayerRow | undefined;
+    if (earlier) {
+      db.prepare('update players set token_hash = ? where id = ?').run(hashToken(token), earlier.id);
+      return { player: playerOf(earlier), token };
+    }
+    const row = this.insertPlayer(db, hashToken(token), id ?? null);
     return { player: playerOf(row), token };
   }
 
-  private insertPlayer(db: Database.Database, tokenHash: string): PlayerRow {
+  private insertPlayer(db: Database.Database, tokenHash: string, registerId: string | null = null): PlayerRow {
     const now = this.now();
     const row = { id: newPlayerId(), name_seed: randomInt(0, 2 ** 31) };
-    db.prepare('insert into players (id, token_hash, name_seed, created_at, last_seen_at) values (?, ?, ?, ?, ?)').run(row.id, tokenHash, row.name_seed, now, now);
+    db.prepare('insert into players (id, token_hash, name_seed, created_at, last_seen_at, register_id) values (?, ?, ?, ?, ?, ?)')
+      .run(row.id, tokenHash, row.name_seed, now, now, registerId);
     return row;
   }
 
