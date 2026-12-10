@@ -312,6 +312,35 @@ describe('looking at one closely', () => {
     expect(screen.getByTestId('motion-paint').textContent).toContain('Paint portrait · 4 credits');
   });
 
+  it.each(['does not list it yet', 'cannot be read'])('waits for a character just paid for when the list %s, instead of calling it gone', async (why) => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    answer = { characters: [fox({ id: OTHER, name: 'Owl' })], suggestions: [] };
+    let down = false;
+    const base = fetchMock.getMockImplementation() as (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+    fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) =>
+      down && String(input) === '/api/motion/characters' ? Promise.resolve(new Response('{}', { status: 503 })) : base(input, init));
+    const page = (characterId: string) => <I18nProvider initial="en"><MotionPage characterId={characterId} games={[]} onOpenAccount={vi.fn()} onOpenProject={vi.fn()} /></I18nProvider>;
+    const view = render(page(MOTION_NEW_CG));
+    await flush();
+    await flush();
+    down = why === 'cannot be read';
+    fireEvent.change(screen.getByTestId('motion-cg-input'), { target: { files: [new File(['png'], 'fox.png', { type: 'image/png' })] } });
+    await act(async () => { fireEvent.click(screen.getByTestId('motion-cg-make')); });
+    await flush();
+    expect(window.location.pathname).toBe(`/motion/${ID}`);
+    view.rerender(page(ID));
+    await flush();
+    expect(screen.queryByText('This moving character is not there any more.')).toBeNull();
+    expect(screen.getByText('Loading the character…')).toBeTruthy();
+    // The cloud lists it a moment later; the page keeps looking and opens it.
+    down = false;
+    answer.characters = [fox({ mode: 'living-cg', state: 'making', file: null, job: job({ state: 'waiting', progress: 0 }) }), ...answer.characters];
+    await act(async () => { vi.advanceTimersByTime(3_000); });
+    await flush();
+    expect(screen.getByTestId('motion-detail')).toBeTruthy();
+    expect(screen.queryByText('This moving character is not there any more.')).toBeNull();
+  });
+
   it('orders a Living CG directly and renders its 2-tab preview viewer', async () => {
     await show({ characterId: MOTION_NEW_CG });
     expect(screen.queryByTestId('motion-describe')).toBeNull();
