@@ -1211,6 +1211,56 @@ describe("desktop updater", () => {
     }
   });
 
+  // Quitting while the post-download lifecycle holds its lock leaves the lock
+  // behind. Unless the automatic paths reclaim it, release cleanup never runs
+  // again and old payload archives pile up in the user's data folder.
+  it("reclaims a dead-owner lifecycle lock on cold start and when the next version is ready", async () => {
+    const root = makeRoot();
+    const first = await createUpdaterFixture({ version: "1.0.1" });
+    const second = await createUpdaterFixture({ artifactBody: "openpixo updater fixture 1.0.2", version: "1.0.2" });
+    const lockRoot = join(root, "state", "lock");
+    const plantDeadOwnerLock = async () => {
+      await mkdir(lockRoot, { recursive: true });
+      await writeFile(join(lockRoot, "owner.json"), JSON.stringify({
+        createdAt: new Date().toISOString(),
+        owner: "openpixo-updater-lifecycle",
+        pid: 2_147_483_647,
+        version: 1,
+      }));
+    };
+    try {
+      const firstSession = createDesktopUpdater({
+        arch: "arm64",
+        downloadRoot: root,
+        env: updaterEnv(first.metadataUrl),
+        source: SIDECAR_SOURCES.TOOLS_PACK,
+      });
+      expect((await firstSession.checkForUpdates()).state).toBe(DESKTOP_UPDATE_STATES.DOWNLOADED);
+      await plantDeadOwnerLock();
+
+      const nextSession = createDesktopUpdater({
+        arch: "arm64",
+        downloadRoot: root,
+        env: updaterEnv(second.metadataUrl),
+        source: SIDECAR_SOURCES.TOOLS_PACK,
+      });
+      const restored = await nextSession.status();
+      expect(existsSync(lockRoot)).toBe(false);
+      expect(restored.cache?.lifecycle?.lastTrigger).toBe("cold-start");
+
+      await plantDeadOwnerLock();
+      const ready = await nextSession.checkForUpdates();
+      expect(ready.state).toBe(DESKTOP_UPDATE_STATES.DOWNLOADED);
+      expect(ready.active?.version).toBe("1.0.2");
+      expect(existsSync(lockRoot)).toBe(false);
+      expect(ready.cache?.lifecycle?.lastTrigger).toBe("next-version-ready");
+    } finally {
+      await first.close();
+      await second.close();
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
   it("reclaims a dead-owner lifecycle lock during manual cache clear", async () => {
     const root = makeRoot();
     const fixture = await createUpdaterFixture();
@@ -1569,6 +1619,99 @@ describe("desktop updater", () => {
         active: { generation: 0, version: "1.0.0-beta.1" },
         lastSuccessful: { generation: 0, version: "1.0.0-beta.1" },
       });
+    } finally {
+      await fixture.close();
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
+  // A failed adoption leaves releases/<key> behind. Renaming a fresh staging
+  // directory onto it fails (EPERM on Windows, ENOTEMPTY elsewhere), so without
+  // replacing the leftover every later download of that release fails too.
+  it("replaces a same-key release left by a failed adoption when the release is downloaded again", async () => {
+    const root = makeRoot();
+    const fixture = await createUpdaterFixture({
+      channel: "beta",
+      includePayload: true,
+      payloadBody: "openpixo payload retried after a failed adoption",
+      platform: "win",
+      version: "1.0.0-beta.2",
+    });
+    const namespaceRoot = join(root, "launcher", "channels", "beta", "namespaces", "release-beta-win");
+    const launcherRuntimePath = join(root, "launcher", "runtime.json");
+    const launcherLaunchPath = join(root, "installed", "OpenPixo Beta.exe");
+    let extractCount = 0;
+    try {
+      await mkdir(join(root, "installed"), { recursive: true });
+      await writeFile(launcherLaunchPath, "");
+      await mkdir(join(namespaceRoot, "versions", "1.0.0-beta.1"), { recursive: true });
+      await writeFile(
+        launcherRuntimePath,
+        `${JSON.stringify({
+          active: { generation: 0, version: "1.0.0-beta.1" },
+          channel: "beta",
+          lastSuccessful: { generation: 0, version: "1.0.0-beta.1" },
+          namespace: "release-beta-win",
+          schemaVersion: LAUNCHER_SCHEMA_VERSION,
+        })}\n`,
+      );
+      const updater = createDesktopUpdater({
+        arch: "x64",
+        currentVersion: "1.0.0-beta.1",
+        downloadRoot: join(root, "updates"),
+        env: {
+          ...updaterEnv(fixture.metadataUrl, "win32"),
+          [DESKTOP_UPDATE_ENV.CURRENT_VERSION]: "1.0.0-beta.1",
+        },
+        launcherRoot: root,
+        launcherLaunchPath,
+        launcherRuntimePath,
+        namespace: "release-beta-win",
+        source: SIDECAR_SOURCES.PACKAGED,
+      }, {
+        extractLauncherPayloadArchive: async ({ destinationRoot }) => {
+          extractCount += 1;
+          await mkdir(join(destinationRoot, "payload", "resources"), { recursive: true });
+          await writeFile(join(destinationRoot, "payload", "OpenPixo.exe"), "");
+          await writeFile(
+            join(destinationRoot, "manifest.json"),
+            `${JSON.stringify({
+              channel: "beta",
+              entry: { cwd: "payload", executable: "payload/OpenPixo.exe" },
+              namespace: "release-beta-win",
+              payloadRoot: "payload",
+              platform: "win32",
+              schemaVersion: LAUNCHER_SCHEMA_VERSION,
+              version: "1.0.0-beta.2",
+            })}\n`,
+          );
+          // The first adoption fails: no packaged config. The retry is whole.
+          if (extractCount > 1) {
+            await mkdir(join(destinationRoot, "payload", "resources", "openpixo"), { recursive: true });
+            await writeFile(join(destinationRoot, "payload", "resources", "openpixo-config.json"), "{}\n");
+          }
+        },
+      });
+
+      const failed = await updater.checkForUpdates();
+      expect(failed.error?.code).toBe("launcher-payload-prepare-failed");
+      const leftovers = await readdir(join(root, "updates", "releases"));
+      expect(leftovers).toHaveLength(1);
+      // A virus scanner quarantines the archive: the leftover cannot be adopted.
+      const leftoverDir = join(root, "updates", "releases", leftovers[0]!);
+      for (const entry of await readdir(leftoverDir)) {
+        if (entry !== "metadata.json" && entry !== "checksum.json") await rm(join(leftoverDir, entry));
+      }
+
+      const retried = await updater.checkForUpdates();
+
+      expect(retried.error).toBeUndefined();
+      expect(retried.state).toBe(DESKTOP_UPDATE_STATES.DOWNLOADED);
+      expect(fixture.artifactRequests()).toBe(2);
+      expect(await readdir(join(root, "updates", "releases"))).toEqual(leftovers);
+      expect(retried.downloadPath).toContain(leftovers[0]!);
+      expect(existsSync(retried.downloadPath ?? "")).toBe(true);
+      expect(await readdir(join(root, "updates", "staging"))).toEqual([]);
     } finally {
       await fixture.close();
       rmSync(root, { force: true, recursive: true });

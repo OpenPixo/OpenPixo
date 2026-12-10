@@ -22,6 +22,11 @@ export type DesktopUpdaterScheduler = {
 };
 
 type StartupSilentPayloadUpdateOptions = {
+  /**
+   * Whether a silent restart is allowed right now (the user's preference and no
+   * running task). Asked before the install starts and again right before it
+   * commits to the restart.
+   */
   isEnabled(): Promise<boolean>;
   requestQuit(): void;
 };
@@ -118,9 +123,12 @@ export function createDesktopUpdaterScheduler(
         && status.capabilities.canApplyInPlace
       ) {
         try {
-          const enabled = await options.startupSilentPayloadUpdate.isEnabled();
+          const silentUpdate = options.startupSilentPayloadUpdate;
+          const enabled = await silentUpdate.isEnabled();
           if (enabled) {
-            status = await updater.installUpdate({ trigger: "silent" });
+            // Asked again once the archive is verified, just before the apply
+            // commits to a restart: a task started meanwhile postpones it.
+            status = await updater.installUpdate({ confirmApply: () => silentUpdate.isEnabled(), trigger: "silent" });
             if (status.installResult != null) {
               stop("silent-payload-installed");
               options.startupSilentPayloadUpdate.requestQuit();

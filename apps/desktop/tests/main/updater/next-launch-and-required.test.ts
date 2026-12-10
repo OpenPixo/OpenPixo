@@ -175,6 +175,26 @@ describe("a downloaded update applies on the next launch", () => {
     expect(manual.installResult?.activeVersion).toBe(NEXT);
   });
 
+  // The startup silent apply checks for running tasks, then verifies the whole
+  // archive. A task started meanwhile must stop the apply before the pointer
+  // moves and the restart is armed; otherwise quitting kills that task.
+  it("stops a silent apply before moving anything when it is no longer confirmed", async () => {
+    const { launcherPaths, root, updater } = await installedUpdater();
+    expect((await updater.checkForUpdates()).state).toBe(DESKTOP_UPDATE_STATES.DOWNLOADED);
+    const confirmApply = vi.fn(async () => false);
+
+    const postponed = await updater.installUpdate({ confirmApply, trigger: "silent" });
+
+    expect(confirmApply).toHaveBeenCalledTimes(1);
+    expect(postponed.installResult).toBeUndefined();
+    expect(postponed.state).toBe(DESKTOP_UPDATE_STATES.DOWNLOADED);
+    expect(await readJson(launcherPaths.runtimePath)).toMatchObject({ active: { version: CURRENT } });
+    expect(existsSync(launcherPaths.attemptsPath)).toBe(false);
+    expect((await readJson(join(root, "updates", "metadata.json")) as { autoAppliedKey?: string }).autoAppliedKey).toBeUndefined();
+    // Nothing was spent: a later apply still goes ahead.
+    await expect(updater.applyOnNextLaunch?.()).resolves.toBe(true);
+  });
+
   it("keeps the release eligible when the pointer could not be moved", async () => {
     const { launcherPaths, makeUpdater, root, updater } = await installedUpdater();
     expect((await updater.checkForUpdates()).state).toBe(DESKTOP_UPDATE_STATES.DOWNLOADED);
