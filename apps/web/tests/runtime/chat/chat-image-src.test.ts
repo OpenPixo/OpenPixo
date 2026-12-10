@@ -23,4 +23,13 @@ describe('chatImageSrc', () => {
     }
     expect(chatImageSrc('concept/style-1.png', { projectId: null })).toBeNull();
   });
+
+  // A reply naming `progress_50%.png` used to throw a URIError while the message rendered,
+  // which took the whole app down and again every time that conversation was opened.
+  it('never throws on a link with a stray percent sign', () => {
+    for (const src of ['/api/projects/p1/raw/progress_50%.png', '/api/projects/p%zz/raw/x.png', 'progress_50%.png', 'C:/Games/x/100%.png']) {
+      expect(() => chatImageSrc(src, scope), src).not.toThrow();
+    }
+    expect(chatImageSrc('/api/projects/p1/raw/progress_50%.png', scope)).toBeNull();
+  });
 });
