@@ -134,8 +134,19 @@ export function ResultDetail({ run, candidate, title, readOnly, games, defaultGa
   // An action runs on this result before it is saved; a price is confirmed here first, like the box's.
   const [action, setAction] = useState<{ kind: 'idle' } | { kind: 'working'; id: string }
     | { kind: 'confirm'; id: string; quote: Extract<RecipeRunQuote, { paid: true }>; request: RecipeRunRequest }>({ kind: 'idle' });
-  useEffect(() => { setAction({ kind: 'idle' }); }, [candidate.id]);
+  useEffect(() => { setAction({ kind: 'idle' }); }, [run.id, candidate.id]);
+  // The result on screen now, read after an await: the user may have moved to another result meanwhile.
+  const shownRef = useRef({ runId: run.id, candidateId: candidate.id });
+  shownRef.current = { runId: run.id, candidateId: candidate.id };
+  /**
+   * An action spends on the result its request names, so a request may start, or be offered
+   * for confirmation, only while that result is the one shown. A price that comes back after
+   * the user moved on is for a result they are no longer looking at and is dropped.
+   */
+  const isShown = (source: RecipeRunRequest['sourceCandidate']) =>
+    source?.runId === shownRef.current.runId && source.candidateId === shownRef.current.candidateId;
   async function startAction(request: RecipeRunRequest) {
+    if (!isShown(request.sourceCandidate)) { setAction({ kind: 'idle' }); return; }
     setAction({ kind: 'working', id: request.recipeId }); setError('');
     try {
       const started = await startStudioRun(run.projectId, request);
@@ -151,11 +162,16 @@ export function ResultDetail({ run, candidate, title, readOnly, games, defaultGa
     setAction({ kind: 'working', id: recipe.id }); setError('');
     try {
       const quote = await quoteStudioRun(run.projectId, request);
+      // Moved to another result while this was priced: its reset already left the actions idle.
+      if (!isShown(request.sourceCandidate)) return;
       if (!quote.paid) { await startAction(request); return; }
       void refreshOpenPixoCredits();
       if (quote.available < quote.credits) { setAction({ kind: 'idle' }); setError(t('generate.actionShort', { count: formatCredits(quote.credits, locale) })); return; }
       setAction({ kind: 'confirm', id: recipe.id, quote, request: { ...request, quoteId: quote.quoteId } });
-    } catch (cause) { setAction({ kind: 'idle' }); setError(cause instanceof Error && cause.message ? cause.message : t('generate.failed')); }
+    } catch (cause) {
+      if (!isShown(request.sourceCandidate)) return;
+      setAction({ kind: 'idle' }); setError(cause instanceof Error && cause.message ? cause.message : t('generate.failed'));
+    }
   }
 
   async function save() {
@@ -345,7 +361,8 @@ export function ResultDetail({ run, candidate, title, readOnly, games, defaultGa
       {usable && !readOnly && nextSteps.length > 0 && <div className={styles.detailActions} role="group" aria-label={t('generate.nextStep')}>
         {nextSteps.map(recipe => {
           const name = localizedRecipeCopy(recipe, locale).title;
-          const confirming = action.kind === 'confirm' && action.id === recipe.id ? action : null;
+          const confirming = action.kind === 'confirm' && action.id === recipe.id
+            && action.request.sourceCandidate?.runId === run.id && action.request.sourceCandidate.candidateId === candidate.id ? action : null;
           return confirming
             ? <Button key={recipe.id} className={styles.saveButton} onClick={() => void startAction(confirming.request)} data-testid="generate-action-confirm">
               {t('generate.actionConfirm', { name, count: formatCredits(confirming.quote.credits, locale) })}</Button>
