@@ -11,6 +11,7 @@ import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/p
 import path from 'node:path';
 
 import { isSafeId, kindFor, mimeFor, resolveProjectDir, validateProjectPath } from './projects.js';
+import { isSameProjectSegment } from './project-reserved-paths.js';
 
 const VERSION_ROOT = '.file-versions';
 const VERSION_MANIFEST = 'manifest.json';
@@ -433,7 +434,7 @@ function validateUserFileName(fileName: string): string {
 
 export function isProjectFileVersionPath(raw: unknown): boolean {
   const value = String(raw ?? '').replace(/\\/g, '/');
-  return value.split('/').filter(Boolean).includes(VERSION_ROOT);
+  return value.split('/').filter(Boolean).some((segment) => isSameProjectSegment(segment, VERSION_ROOT));
 }
 
 export async function listProjectFileVersions(
