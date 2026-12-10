@@ -74,3 +74,36 @@ describe('SetupStep resolution', () => {
     expect(moved.tabIndex).toBe(0);
   });
 });
+
+describe('ArtStep references', () => {
+  const image = (name: string) => new File(['png'], name, { type: 'image/png' });
+
+  function References({ existing, onReferences }: { existing: number; onReferences: (next: unknown[]) => void }) {
+    const [draft, setDraft] = useState<WizardDraft>(emptyDraft('t'));
+    return (
+      <ArtStep draft={draft} update={patch => setDraft(current => ({ ...current, ...patch }))} showProblems={false}
+        styleList={[]} stylesLoading={false} stylesFailed={false} onRetryStyles={vi.fn()}
+        references={[]} existingReferences={existing} onReferences={onReferences} onReferenceError={vi.fn()} />
+    );
+  }
+
+  it('counts the pictures the game already has, so the total never passes the limit', () => {
+    vi.stubGlobal('URL', { ...URL, createObjectURL: vi.fn(() => 'blob:x'), revokeObjectURL: vi.fn() });
+    try {
+      const onReferences = vi.fn();
+      const { container } = render(<References existing={4} onReferences={onReferences} />);
+      const input = container.querySelector('input[type="file"]')!;
+      fireEvent.change(input, { target: { files: [image('a.png'), image('b.png'), image('c.png'), image('d.png')] } });
+      expect(onReferences).toHaveBeenCalledOnce();
+      expect(onReferences.mock.calls[0]![0]).toHaveLength(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('offers no add button once the game already has the most it can keep', () => {
+    render(<References existing={6} onReferences={vi.fn()} />);
+    expect(screen.queryByRole('button', { name: 'Add images', hidden: true })).toBeNull();
+    expect(screen.getByText(/already has 6/)).toBeTruthy();
+  });
+});

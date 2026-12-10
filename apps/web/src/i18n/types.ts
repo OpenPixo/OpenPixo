@@ -4681,6 +4681,7 @@ export interface Dict {
   'game.wizard.pixelSizeValue': string;
   'game.wizard.references': string;
   'game.wizard.referencesHint': string;
+  'game.wizard.referencesExisting': string;
   'game.wizard.referencesAdd': string;
   'game.wizard.referenceRemove': string;
   'game.wizard.referenceTooLarge': string;
@@ -4934,6 +4935,7 @@ export interface Dict {
   'game.setup.save': string;
   'game.setup.saving': string;
   'game.setup.saveFailed': string;
+  'game.setup.referencesFull': string;
   'game.setup.card.title': string;
   'game.setup.card.body': string;
   'game.setup.card.action': string;

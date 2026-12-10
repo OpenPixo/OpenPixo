@@ -348,7 +348,7 @@ describe('NewGameDialog (1-screen launcher)', () => {
     const file = new File(['png'], 'mood.png', { type: 'image/png' });
     vi.stubGlobal('URL', { ...URL, createObjectURL: vi.fn(() => 'blob:mood'), revokeObjectURL: vi.fn() });
     vi.mocked(createGameFromTemplate).mockResolvedValue(created);
-    vi.mocked(uploadReferences).mockResolvedValue({ paths: ['art/references/01-mood.png'], failed: 0 });
+    vi.mocked(uploadReferences).mockResolvedValue({ paths: ['art/references/01-mood.png'], failed: [] });
     vi.mocked(saveGameSetup).mockResolvedValue({ setup: {}, missingSteps: [] });
 
     render(<NewGameDialog initialPrompt="A neon stealth tactics game" initialFiles={[file]} onClose={vi.fn()} onCreated={vi.fn()} />);

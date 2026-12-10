@@ -1,9 +1,9 @@
 import { useState } from 'react';
-import type { GameProjectSetup, GameProjectSetupResponse } from '@openpixo/contracts';
+import { GAME_SETUP_LIMITS, parseGameProjectSetup, type GameProjectSetup, type GameProjectSetupResponse } from '@openpixo/contracts';
 import { useT } from '../../i18n';
 import { GameSetupWizard } from '../new-game/GameSetupWizard';
 import { saveGameSetup, uploadReferences } from '../new-game/game-setup-api';
-import { draftToSetup, furthestReachableStep, setupToDraft, wizardSteps, type WizardDraft, type WizardReference, type WizardStepId } from '../new-game/wizard-state';
+import { draftToSetup, furthestReachableStep, referencePath, setupToDraft, wizardSteps, type WizardDraft, type WizardReference, type WizardStepId } from '../new-game/wizard-state';
 
 const EDIT_STEPS = wizardSteps('edit');
 import styles from './GameSetupCard.module.css';
@@ -32,20 +32,35 @@ export function GameSetupDialog({ projectId, setup, projectName, onClose, onSave
   const [references, setReferences] = useState<WizardReference[]>([]);
   const [saving, setSaving] = useState(false);
   const [closing, setClosing] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const existing = setup?.art?.references ?? [];
+  const [problem, setProblem] = useState<string | null>(null);
+  const stored = setup?.art?.references ?? [];
 
+  /**
+   * Nothing is written unless the setup can then be saved with it: the new
+   * pictures must fit beside the stored ones and the setup must pass the same
+   * check the daemon makes.
+   */
   async function save() {
     setSaving(true);
-    setFailed(false);
+    setProblem(null);
     try {
-      const uploaded = references.length ? await uploadReferences(projectId, references) : { paths: [] };
-      const result = await saveGameSetup(projectId, draftToSetup(draft, [...existing, ...uploaded.paths]));
-      for (const reference of references) URL.revokeObjectURL(reference.url);
+      const pending = references;
+      if (stored.length + pending.length > GAME_SETUP_LIMITS.references) {
+        setProblem(t('game.setup.referencesFull', { count: String(GAME_SETUP_LIMITS.references) }));
+        return;
+      }
+      const planned = pending.map((reference, index) => referencePath(reference.file, stored.length + index));
+      if (!parseGameProjectSetup(draftToSetup(draft, [...stored, ...planned])).ok) {
+        setProblem(t('game.setup.saveFailed'));
+        return;
+      }
+      const uploaded = pending.length ? await uploadReferences(projectId, pending, stored) : { paths: [], failed: [] };
+      const result = await saveGameSetup(projectId, draftToSetup(draft, [...stored, ...uploaded.paths]));
+      for (const reference of pending) URL.revokeObjectURL(reference.url);
       onSaved(result);
       setClosing(true);
     } catch {
-      setFailed(true);
+      setProblem(t('game.setup.saveFailed'));
     } finally {
       setSaving(false);
     }
@@ -62,11 +77,11 @@ export function GameSetupDialog({ projectId, setup, projectName, onClose, onSave
       onStepChange={setStep}
       references={references}
       onReferencesChange={setReferences}
-      summary={{ extraReferences: existing.length }}
+      summary={{ extraReferences: stored.length }}
       finishLabel={t('game.setup.save')}
       finishBusyLabel={t('game.setup.saving')}
       busy={saving || closing}
-      error={failed ? <p className={styles.error} role="alert">{t('game.setup.saveFailed')}</p> : null}
+      error={problem ? <p className={styles.error} role="alert">{problem}</p> : null}
       onFinish={() => void save()}
       closing={closing}
       onRequestClose={() => setClosing(true)}

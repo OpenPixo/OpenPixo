@@ -429,10 +429,12 @@ export function ViewStep({ draft, update, showProblems, beginner, isNew }: { dra
  * A first-timer is not asked for colours, pixel size or who makes the final art.
  * There is no "generate a style sample" toggle: planning always shows samples.
  */
-export function ArtStep({ draft, update, showProblems, styleList, stylesLoading, stylesFailed, onRetryStyles, references, onReferences, onReferenceError, beginner = false }: {
+export function ArtStep({ draft, update, showProblems, styleList, stylesLoading, stylesFailed, onRetryStyles, references, existingReferences = 0, onReferences, onReferenceError, beginner = false }: {
   draft: WizardDraft; update: Update; showProblems: boolean;
   styleList: ArtStyle[]; stylesLoading: boolean; stylesFailed: boolean; onRetryStyles: () => void;
-  references: WizardReference[]; onReferences: (next: WizardReference[]) => void; onReferenceError: (message: string | null) => void;
+  /** New pictures; `existingReferences` counts the ones the game already keeps, which share the limit. */
+  references: WizardReference[]; existingReferences?: number;
+  onReferences: (next: WizardReference[]) => void; onReferenceError: (message: string | null) => void;
   beginner?: boolean;
 }) {
   const t = useT();
@@ -446,9 +448,11 @@ export function ArtStep({ draft, update, showProblems, styleList, stylesLoading,
     update({ styleId: style.id, pixelSize: style.constraints?.pixelSize ?? (style.medium.includes('pixel') ? 16 : 0) });
   }
 
+  const referenceRoom = GAME_SETUP_LIMITS.references - existingReferences - references.length;
+
   function addFiles(files: FileList | null) {
     if (!files) return;
-    const room = GAME_SETUP_LIMITS.references - references.length;
+    const room = referenceRoom;
     const accepted: WizardReference[] = [];
     let rejected: string | null = null;
     for (const file of [...files].slice(0, Math.max(0, room))) {
@@ -524,7 +528,7 @@ export function ArtStep({ draft, update, showProblems, styleList, stylesLoading,
                 </button>
               </figure>
             ))}
-            {references.length < GAME_SETUP_LIMITS.references ? (
+            {referenceRoom > 0 ? (
               <button type="button" className={styles.referenceAdd} onClick={() => fileRef.current?.click()}>
                 <ImagePlus size={16} aria-hidden="true" />
                 <span>{t('game.wizard.referencesAdd')}</span>
@@ -534,7 +538,10 @@ export function ArtStep({ draft, update, showProblems, styleList, stylesLoading,
               aria-label={t('game.wizard.referencesAdd')}
               onChange={event => { addFiles(event.target.files); event.target.value = ''; }} />
           </div>
-          <p className={styles.hint}>{t('game.wizard.referencesHint', { count: String(GAME_SETUP_LIMITS.references) })}</p>
+          <p className={styles.hint}>
+            {t('game.wizard.referencesHint', { count: String(GAME_SETUP_LIMITS.references) })}
+            {existingReferences > 0 ? ` ${t('game.wizard.referencesExisting', { count: String(existingReferences) })}` : null}
+          </p>
         </div>
         {beginner ? null : (
           <>
