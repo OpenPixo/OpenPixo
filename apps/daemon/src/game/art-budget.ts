@@ -68,7 +68,8 @@ export interface ReserveArtBudgetCharge {
 export type ReserveArtBudgetResult =
   | { ok: true; charge: ArtBudgetCharge; reused: boolean }
   | { ok: false; reason: 'budget'; budget: ProjectArtBudget | null }
-  | { ok: false; reason: 'approval'; budget: ProjectArtBudget; approval: ArtBudgetApproval | null };
+  | { ok: false; reason: 'approval'; budget: ProjectArtBudget; approval: ArtBudgetApproval | null }
+  | { ok: false; reason: 'run-ended' };
 
 /** How a run ended, as the run registry reports it. */
 export interface ArtRunEnd {
@@ -197,7 +198,26 @@ export async function artBudgetRunFacts(input: {
 }
 
 export class ArtBudgetLedger {
+  private isRunLive: ((runId: string) => boolean) | undefined;
+
   constructor(private readonly db: Database.Database, private readonly now: () => number = Date.now) {}
+
+  /**
+   * Tells the ledger which runs are still going, as the run registry sees them right
+   * now. It must answer synchronously: it is asked inside the reservation.
+   */
+  attachRunLiveness(isRunLive: (runId: string) => boolean): void { this.isRunLive = isRunLive; }
+
+  /**
+   * Whether a request made by this run may still take a charge. A run that has ended
+   * takes none: its end (`runEnded`) may already have carried its approval over to
+   * the next run, and a late request claiming it back would leave every later run
+   * refused until the user approves a new card. A request with no run, or a ledger
+   * not told about runs, is not held up here.
+   */
+  runMaySpend(runId: string | null): boolean {
+    return runId === null || !this.isRunLive || this.isRunLive(runId);
+  }
 
   /** Null until someone sets a budget for this project. */
   read(projectId: string): ProjectArtBudget | null {
@@ -335,10 +355,12 @@ export class ArtBudgetLedger {
    * The one place a charge is taken. Synchronous by construction: the check and the
    * insert share a transaction with no await between them, so two requests can never
    * both pass on a budget that covers one, and two runs can never both claim one
-   * approval. An open charge is reused first: it was paid for already.
+   * approval. An open charge is reused first: it was paid for already. A run that
+   * has ended by now takes nothing (`runMaySpend`), checked in the same step.
    */
   reserve(input: ReserveArtBudgetCharge): ReserveArtBudgetResult {
     return this.db.transaction((): ReserveArtBudgetResult => {
+      if (!this.runMaySpend(input.runId)) return { ok: false, reason: 'run-ended' };
       const existing = this.reusable(input.projectId, input.fingerprint, input.runId);
       if (existing) return { ok: true, charge: existing, reused: true };
       const budget = this.read(input.projectId);

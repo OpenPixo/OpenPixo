@@ -96,6 +96,11 @@ function approvalNeeded(approval: ArtBudgetApproval | null, runId: string | null
   return refuse(409, ART_APPROVAL_REQUIRED, `This project asks before spending credits. ${state} ${ask}`);
 }
 
+/** Nothing was charged: the turn that asked ended while the request was being priced. */
+function runEnded(asset: string): HostedRefusal {
+  return refuse(401, 'TOOL_TOKEN_INVALID', `This turn has ended, so this ${asset} was not made and nothing was charged.`);
+}
+
 /**
  * The cloud, not the agent, stopped this request: a wrong prompt or option is the
  * agent's to fix in the same turn, anything else may end the turn without the art.
@@ -294,6 +299,8 @@ export async function prepareAgentHostedRequest(input: AgentHostedRequestInput):
     ...(style !== undefined ? { style } : {}), ...(duration !== undefined ? { duration } : {}), warnings,
   } });
 
+  // Pricing awaited; the run may have ended meanwhile (see `ArtBudgetLedger.runMaySpend`).
+  if (!ledger.runMaySpend(runId)) return runEnded(asset);
   const open = ledger.reusable(projectId, fingerprint, runId);
   if (open) return request(open);
   if (budget.remainingCredits <= 0) return exhausted(budget, asset);
@@ -314,6 +321,7 @@ export async function prepareAgentHostedRequest(input: AgentHostedRequestInput):
   const reserved = ledger.reserve({ projectId, runId, fingerprint, quoteId: quote.quoteId, service, credits: quote.credits,
     requestId: `artbudget-${randomUUID()}`, requireApproval });
   if (!reserved.ok) {
+    if (reserved.reason === 'run-ended') return runEnded(asset);
     return reserved.reason === 'approval' ? approvalNeeded(reserved.approval, runId, asset, quote.credits) : exhausted(reserved.budget, asset, quote.credits);
   }
   return request(reserved.charge);

@@ -2398,6 +2398,8 @@ export async function startServer({
     getAppVersion: currentAppVersion,
     readAnalyticsContext,
   };
+  // A request priced while its run ended takes no charge or approval for it.
+  artBudgetLedger.attachRunLiveness((runId) => design.runs.list({ status: 'active' }).some((run: { id?: unknown }) => run.id === runId));
   // Interactive Terminal sessions (node-pty). In-memory, process-local, and
   // killed on daemon shutdown — see shutdownDaemonRuns below.
   const terminalService = createTerminalService();
