@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { CharacterCard, EngineProfile, Recipe } from '@openpixo/contracts';
 import { isRecipeRelativePath } from '@openpixo/contracts';
 
@@ -40,9 +41,22 @@ export type RecipeCharacterFields = Pick<CharacterCard, 'slug' | 'name' | 'descr
  */
 export function pictureCharacter(picture: string): RecipeCharacterFields {
   const base = (picture.split(/[\\/]/u).at(-1) ?? '').replace(/\.[^.]*$/u, '');
-  const slug = /^[a-f0-9]{64}$/u.test(base) ? `character-${base.slice(0, 8)}`
-    : base.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/gu, '-').replace(/^-+|-+$/gu, '').slice(0, 60).replace(/-+$/u, '') || 'character';
+  const slug = /^[a-f0-9]{64}$/u.test(base) ? `character-${base.slice(0, 8)}` : pictureSlug(base);
   return { slug, name: 'the character shown in the reference image', description: 'drawn exactly as the reference image shows it, same design, colours and proportions', style: '' };
+}
+
+/**
+ * A folder name every engine takes (lowercase ASCII letters, digits, hyphens), read from a
+ * picture's own name. Characters with no ASCII form (`勇者`, `法师`) are not dropped silently:
+ * the slug then ends in a short hash of the whole name, so two such pictures never share a folder
+ * and the same picture always gets the same one.
+ */
+function pictureSlug(base: string): string {
+  const folded = base.normalize('NFKD').replace(/\p{M}/gu, '');
+  const ascii = (max: number) => folded.toLowerCase().replace(/[^a-z0-9]+/gu, '-').replace(/^-+|-+$/gu, '').slice(0, max).replace(/-+$/u, '');
+  if (!/[^\x00-\x7f]/u.test(folded) && ascii(60)) return ascii(60);
+  const hash = createHash('sha256').update(base.normalize('NFC')).digest('hex').slice(0, 8);
+  return `${ascii(50) || 'character'}-${hash}`;
 }
 
 /**

@@ -94,7 +94,21 @@ describe('a picture in place of a saved character', () => {
   it('names the files after the picture, and a hash-named upload with a short name', () => {
     expect(pictureCharacter('art/Hero Knight.png').slug).toBe('hero-knight');
     expect(pictureCharacter(`generate/references/${'ab12'.repeat(16)}.png`).slug).toBe('character-ab12ab12');
-    expect(pictureCharacter('art/勇者.png').slug).toBe('character');
+  });
+
+  it('gives pictures named in Chinese their own folder, the same one each time', () => {
+    const hero = pictureCharacter('art/勇者.png').slug, mage = pictureCharacter('art/法师.png').slug;
+    expect(hero).toMatch(/^character-[a-f0-9]{8}$/u);
+    expect(mage).toMatch(/^character-[a-f0-9]{8}$/u);
+    expect(hero).not.toBe(mage);
+    expect(pictureCharacter('uploads/勇者.png').slug).toBe(hero);
+    // a name that keeps only some ASCII still tells two pictures apart
+    const hero2 = pictureCharacter('art/勇者2.png').slug, mage2 = pictureCharacter('art/法师2.png').slug;
+    expect(hero2).toMatch(/^2-[a-f0-9]{8}$/u);
+    expect(hero2).not.toBe(mage2);
+    // accents fold to ASCII without a hash
+    expect(pictureCharacter('art/Héros.png').slug).toBe('heros');
+    for (const slug of [hero, mage, hero2, mage2]) expect(slug).toMatch(/^[a-z0-9]+(?:-[a-z0-9]+)*$/u);
   });
 
   it('uses the picture as the design reference and fills the character templates', async () => {

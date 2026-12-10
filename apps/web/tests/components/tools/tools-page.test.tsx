@@ -99,7 +99,14 @@ describe('the Tools page catalogue', () => {
   it('names files after the picture, and an uploaded picture by a short name', () => {
     expect(toolFileName('My Hero.PNG', 'x')).toBe('my_hero');
     expect(toolFileName(`references/${'ab'.repeat(32)}.png`, 'x')).toBe('picture_abababab');
-    expect(toolFileName('勇者.png', 'walk')).toBe('walk');
+    // pictures named in Chinese keep apart, by a short stable hash of the name
+    const hero = toolFileName('勇者.png', 'walk'), mage = toolFileName('法师.png', 'walk');
+    expect(hero).toMatch(/^walk_[a-f0-9]{8}$/u);
+    expect(hero).not.toBe(mage);
+    expect(toolFileName('uploads/勇者.png', 'walk')).toBe(hero);
+    expect(toolFileName('勇者2.png', 'walk')).toMatch(/^2_[a-f0-9]{8}$/u);
+    expect(toolFileName('勇者2.png', 'walk')).not.toBe(toolFileName('法师2.png', 'walk'));
+    expect(toolFileName('Héros.png', 'x')).toBe('heros');
   });
 
   it('shows a tool by its job, keeps its runs and its steps\' together, and carries step 1\'s words into a step', () => {

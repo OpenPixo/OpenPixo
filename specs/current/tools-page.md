@@ -79,7 +79,10 @@ character **or** a picture:
 - With a picture, the picture is the design reference where the character's images
   were. With no game, it is an upload (`POST /api/generate/references`,
   `pixo recipe reference`), as on 生成. Its file name names the results
-  (`character-<hash>` for an upload, whose name is its hash).
+  (`character-<hash>` for an upload, whose name is its hash). Names stay ASCII so
+  every engine takes the folder; a name with characters that have no ASCII form
+  (`勇者.png`) ends in a short hash of the whole name, so two such pictures never
+  share a folder.
 - `needsGame` is set only when a character is the sole way in, so these tools work
   with no game picked.
 
