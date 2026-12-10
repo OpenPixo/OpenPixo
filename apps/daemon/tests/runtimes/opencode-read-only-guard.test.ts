@@ -1,8 +1,9 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { build } from 'esbuild';
 import { describe, expect, it } from 'vitest';
 import {
   applyOpenCodeReadOnlyGuard,
@@ -25,13 +26,14 @@ async function loadGuard(options: {
   which?: ((name: string) => unknown) | null;
   configShell?: string;
   skipConfig?: boolean;
+  source?: string;
 } = {}) {
   const context: Record<string, unknown> = {
     process: { platform: options.platform ?? 'win32', env: options.SHELL === undefined ? {} : { SHELL: options.SHELL } },
   };
   const which = options.which === undefined ? powershellOnPath : options.which;
   if (which) context.Bun = { which };
-  vm.runInNewContext(OPEN_CODE_READ_ONLY_GUARD_SOURCE.replace('export default ', 'globalThis.guardFactory = '), context);
+  vm.runInNewContext((options.source ?? OPEN_CODE_READ_ONLY_GUARD_SOURCE).replace('export default ', 'globalThis.guardFactory = '), context);
   const hooks = await (context.guardFactory as () => Promise<Hooks>)();
   const config: Record<string, unknown> = { permission: { bash: 'deny', edit: 'deny', webfetch: 'allow' } };
   if (options.configShell) config.shell = options.configShell;
@@ -83,6 +85,11 @@ describe('the OpenCode read-only guard plugin', () => {
       HERE_STRING,
       HERE_STRING.replace('$OutputEncoding = [Text.UTF8Encoding]::new($false)\r\n', ''),
       HERE_STRING.replaceAll('\r\n', '\n'),
+      // The shapes Flash wrote in the 2026-12-11 hosted run: the encoding line ended by `;`, and
+      // the here-string held in a variable that is then piped.
+      HERE_STRING.replace('::new($false)\r\n', '::new($false); '),
+      HERE_STRING.replace("\r\n@'", "\r\n$prompt = @'").replace("'@ | &", "'@\r\n$prompt | &"),
+      '& $env:PIXO_NODE_BIN $env:PIXO_BIN media generate --help',
       'dir concept',
       'git status',
       'git log --oneline -5',
@@ -113,6 +120,11 @@ describe('the OpenCode read-only guard plugin', () => {
       "@'\nfox\n'@ | & $env:PIXO_NODE_BIN $env:PIXO_BIN media generate --prompt-file -; Remove-Item src",
       "@'\nfox\n'@ | Set-Content concept/a.txt",
       "$OutputEncoding = Remove-Item src\n@'\nfox\n'@ | & $env:PIXO_NODE_BIN $env:PIXO_BIN media generate --prompt-file -",
+      "$prompt = @'\nfox\n'@\n$other | & $env:PIXO_NODE_BIN $env:PIXO_BIN media generate --prompt-file -",
+      "$prompt = @'\nfox\n'@\n$prompt | Remove-Item src",
+      "@'\nfox\n'@\n$prompt | & $env:PIXO_NODE_BIN $env:PIXO_BIN media generate --prompt-file -",
+      "$prompt = @'\nfox\n'@ | & $env:PIXO_NODE_BIN $env:PIXO_BIN media generate --prompt-file -",
+      'Test-Path -LiteralPath $env:PIXO_PROJECT_DIR; & $env:PIXO_NODE_BIN $env:PIXO_BIN style get $env:PIXO_PROJECT_ID',
     ]) expect(await verdict(command), JSON.stringify(command)).toBe('refused');
   });
 
@@ -160,6 +172,33 @@ describe('the OpenCode read-only guard plugin', () => {
       const { verdict } = await loadGuard({ ...options, which: name => (name === 'pwsh' ? 'pwsh.exe' : null) });
       expect(await verdict(HERE_STRING), JSON.stringify(options)).toBe('run');
     }
+  });
+});
+
+// 2026-12-11 hosted run on a bundled dev daemon: every planning command was refused, even a
+// one-line `media generate --help`. The guard used to copy the checker with
+// Function.prototype.toString, and the bundle (esbuild keepNames) had wrapped its inner
+// functions in `__name(…)`, a helper the plugin file does not have; each check threw and
+// the throw counted as a refusal.
+describe('the guard module from a bundled daemon', () => {
+  it('still runs the host CLI and refuses the bypasses', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'pixo-guard-bundle-'));
+    try {
+      const bundled = await build({
+        entryPoints: [fileURLToPath(new URL('../../src/runtimes/opencode-read-only-guard.ts', import.meta.url))],
+        bundle: true, platform: 'node', format: 'esm', target: 'node24',
+        keepNames: true, minify: true, write: false, logLevel: 'silent',
+      });
+      const file = path.join(root, 'guard-bundle.mjs');
+      await writeFile(file, bundled.outputFiles[0]!.text);
+      const module = await import(pathToFileURL(file).href) as { OPEN_CODE_READ_ONLY_GUARD_SOURCE: string };
+      const { verdict } = await loadGuard({ source: module.OPEN_CODE_READ_ONLY_GUARD_SOURCE });
+      expect(await verdict('& $env:PIXO_NODE_BIN $env:PIXO_BIN media generate --help')).toBe('run');
+      expect(await verdict(HERE_STRING)).toBe('run');
+      expect(await verdict(HERE_STRING.replace("\r\n@'", "\r\n$prompt = @'").replace("'@ | &", "'@\r\n$prompt | &"))).toBe('run');
+      expect(await verdict('& $env:PIXO_NODE_BIN $env:PIXO_BIN look concept/a.png --question "Is the HUD readable?"')).toBe('run');
+      for (const command of BYPASSES) expect(await verdict(command), command).toBe('refused');
+    } finally { await rm(root, { recursive: true, force: true }); }
   });
 });
 
