@@ -113,6 +113,20 @@ describe('playing and changing the game', () => {
     expect(readFirstRunGuide()).toMatchObject({ step: 'tune' });
   });
 
+  it('moves one step for a double click on Next, though the next card puts its Next in the same place', () => {
+    at('play');
+    show();
+    // A double click arrives as two clicks, the second with a click count of 2, on whatever is under the pointer by then.
+    fireEvent.click(next(), { detail: 1 });
+    expect(readFirstRunGuide()).toMatchObject({ step: 'tune' });
+    fireEvent.click(next(), { detail: 2 });
+    expect(readFirstRunGuide()).toMatchObject({ step: 'tune' });
+    expect(card().textContent).toContain('This is free: no AI, no credits.');
+    // A later, separate click still goes on.
+    fireEvent.click(next(), { detail: 1 });
+    expect(readFirstRunGuide()).toMatchObject({ step: 'ask' });
+  });
+
   it('points at one setting until it is saved', () => {
     at('tune');
     show();

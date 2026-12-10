@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import { Button } from '@openpixo/components';
 import { isCloudAccountAvailable, useOpenPixoAccount, useOpenPixoCredits } from '../../hooks/useOpenPixoAccount';
 import { useT } from '../../i18n';
@@ -35,6 +35,16 @@ export interface ProjectGuide {
   /** Drawn above the composer. */
   chat: ReactNode;
   game: GameViewGuide | undefined;
+}
+
+/**
+ * Next moves one step per click. The next card draws its own Next where this one was, so the
+ * second click of a double click (a click count above 1) would land on it and skip a step.
+ * Keyboard presses have a click count of 0 and always count.
+ */
+function advanceOnce(event: MouseEvent): void {
+  if (event.detail > 1) return;
+  advanceFirstRunGuide();
 }
 
 export interface ProjectGuideInput {
@@ -99,8 +109,8 @@ export function useProjectGuide(input: ProjectGuideInput): ProjectGuide {
   const fill = asking && canAsk && messagesReady && messages.length === 0 && !running;
   useEffect(() => { if (fill) fillComposer(); }, [fill, fillComposer]);
 
-  const next = <Button size="sm" variant="primary" onClick={advanceFirstRunGuide} data-testid="first-run-guide-next">{t('guide.next')}</Button>;
-  const nextQuiet = <Button size="sm" variant="secondary" onClick={advanceFirstRunGuide} data-testid="first-run-guide-next">{t('guide.next')}</Button>;
+  const next = <Button size="sm" variant="primary" onClick={advanceOnce} data-testid="first-run-guide-next">{t('guide.next')}</Button>;
+  const nextQuiet = <Button size="sm" variant="secondary" onClick={advanceOnce} data-testid="first-run-guide-next">{t('guide.next')}</Button>;
 
   function gameCard(run: GuideRun): ReactNode {
     if (step === 'play') {
@@ -120,7 +130,7 @@ export function useProjectGuide(input: ProjectGuideInput): ProjectGuide {
   }
 
   function askCard(): ReactNode {
-    const later = <Button size="sm" variant="ghost" onClick={advanceFirstRunGuide} data-testid="first-run-guide-later">{t('guide.ask.later')}</Button>;
+    const later = <Button size="sm" variant="ghost" onClick={advanceOnce} data-testid="first-run-guide-later">{t('guide.ask.later')}</Button>;
     if (ask === 'working') {
       return <GuideCard step="ask" tone="working" title={t('guide.ask.title')} body={t('guide.ask.working')} onSkip={skipFirstRunGuide} />;
     }
