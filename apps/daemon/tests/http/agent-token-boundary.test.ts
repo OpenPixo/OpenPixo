@@ -86,6 +86,14 @@ describe('what an agent\'s token cannot reach, at the daemon HTTP boundary', () 
     expect((await call('POST', `/api/projects/${projectId}/files`, { name: 'note.txt', content: 'x' })).status).toBe(200);
   });
 
+  it('refuses a path in any letter case, since Express routes it to the same handler', async () => {
+    refused(await call('POST', `/API/Projects/${projectId}/Terminals`, { shell: 'cmd.exe' }, asAgent()));
+    refused(await call('GET', `/api/PROJECTS/${projectId}/terminals`, undefined, asAgent()));
+    refused(await call('PUT', '/API/App-Config', { gameExperience: 'experienced' }, asAgent()));
+    refused(await call('DELETE', `/Api/Projects/${projectId}`, undefined, asAgent()));
+    refused(await call('POST', `/api/projects/${projectId}/FILES`, { name: 'case.txt', content: 'x' }, asAgent()));
+  });
+
   it('refuses a token that no longer validates, rather than reading it as the user', async () => {
     refused(await call('PUT', '/api/app-config', { gameExperience: 'experienced' }, asAgent('pixott_expired')));
   });
