@@ -77,6 +77,25 @@ describe('the walkthrough store', () => {
     });
   });
 
+  it('does not bring back an earlier step when the daemon answers two saves out of order', async () => {
+    const { answers, saved } = daemon();
+    startFirstRunGuide('sample');
+    answers.shift()!({ firstRunGuide: saved(0) });
+    await vi.waitFor(() => expect(answers).toHaveLength(0));
+    advanceFirstRunGuide();
+    advanceFirstRunGuide();
+    expect(readFirstRunGuide()).toMatchObject({ step: 'ask' });
+    // The answer to the later save lands first, the one to the earlier save last.
+    answers[1]!({ firstRunGuide: { status: 'active', step: 'ask', projectId: 'sample' } });
+    await Promise.resolve();
+    answers[0]!({ firstRunGuide: { status: 'active', step: 'tune', projectId: 'sample' } });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(readFirstRunGuide()).toMatchObject({ step: 'ask' });
+    // With nothing left to save, what the daemon has is what shows again.
+    publishFirstRunGuide({ status: 'skipped', step: 'ask', projectId: 'sample' });
+    expect(readFirstRunGuide()).toMatchObject({ status: 'skipped' });
+  });
+
   it('keeps going in this window when the daemon cannot save', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('offline'); }));
     startFirstRunGuide('sample');

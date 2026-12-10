@@ -504,6 +504,29 @@ describe("FilesPanel selection", () => {
     expect(onOpenFile).not.toHaveBeenCalled();
   });
 
+  it("commits on clicking away again after a rename that failed", async () => {
+    useGrid();
+    const files = generateFiles(1);
+    const onRenameFile = vi.fn()
+      .mockResolvedValueOnce(null)
+      .mockImplementationOnce(async (_from: string, to: string) => ({ ...files[0]!, name: to }));
+    const { container } = renderPanel(files, { onRenameFile });
+    const field = () => container.querySelector<HTMLInputElement>(".df-rename-input");
+
+    fireEvent.click(container.querySelector(".df-card-name-btn")!);
+    fireEvent.change(field()!, { target: { value: "taken.html" } });
+    fireEvent.keyDown(field()!, { key: "Enter" });
+    await waitFor(() => expect(onRenameFile).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(field()?.disabled).toBe(false));
+    // The field is open again with the failed name: typing goes on in it, and clicking away commits as usual.
+    expect(document.activeElement).toBe(field());
+    fireEvent.change(field()!, { target: { value: "hero.html" } });
+    fireEvent.blur(field()!);
+    await waitFor(() => expect(onRenameFile).toHaveBeenCalledTimes(2));
+    expect(onRenameFile).toHaveBeenLastCalledWith("file-1.html", "hero.html");
+    await waitFor(() => expect(field()).toBeNull());
+  });
+
   it("opens instead of renaming from the card name for read-only viewers", () => {
     useGrid();
     const files = generateFiles(1);

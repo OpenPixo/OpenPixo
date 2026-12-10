@@ -69,8 +69,16 @@ export function MotionPage({ characterId, games, onOpenAccount, onOpenProject }:
     return () => clearInterval(timer);
   }, [unserved]);
 
+  // A character paid for here exists, even before the list (or a failed read of it) shows it:
+  // it is on its way, never gone, and the page keeps looking until it is listed.
+  const [ordered, setOrdered] = useState<string | null>(null);
+  const listed = (id: string): boolean => characters?.some(c => c.id === id) ?? false;
+  const awaited = ordered && !listed(ordered) ? ordered : null;
+  useEffect(() => { if (ordered && !awaited) setOrdered(null); }, [ordered, awaited]);
+
   // while something is made, look again
-  const working = characters?.filter(c => c.state === 'making' || isOpen(c.job)).map(c => c.id).join() ?? '';
+  const making = characters?.filter(c => c.state === 'making' || isOpen(c.job)).map(c => c.id) ?? [];
+  const working = (awaited ? [...making, awaited] : making).join();
   useEffect(() => {
     if (!working) return;
     const timer = setInterval(() => { if (document.visibilityState !== 'hidden') void read(); }, LOOK_MS);
@@ -107,7 +115,7 @@ export function MotionPage({ characterId, games, onOpenAccount, onOpenProject }:
     const sample = characters?.find(c => c.state === 'ready')?.id ?? null;
     return <main className={page} data-testid="motion-create">
       <MotionCreate maker={maker} service={status.service} available={credits?.available ?? null} sampleId={sample} balance={balance} onBack={toTools} onOpenAccount={onOpenAccount}
-        onOrdered={job => { void read().then(() => { if (alive.current) navigate({ kind: 'home', view: 'motion', motionId: job.characterId }, { replace: true }); }); }} />
+        onOrdered={job => { setOrdered(job.characterId); void read().then(() => { if (alive.current) navigate({ kind: 'home', view: 'motion', motionId: job.characterId }, { replace: true }); }); }} />
     </main>;
   }
 
@@ -172,7 +180,8 @@ export function MotionPage({ characterId, games, onOpenAccount, onOpenProject }:
       </header>
       <h1 className={styles.pageTitle}>{t('tools.myMotion')}</h1>
       {status?.available && <p className={styles.lead}>{t('motion.lead')}</p>}
-      {characterId && characters && !open && <p className={styles.notice} role="status"><Icon name="info" size={14} /> {t('motion.gone')}</p>}
+      {characterId && characterId === awaited && <p className={styles.notice} role="status" aria-busy="true">{t('motion.loading')}</p>}
+      {characterId && characters && !open && characterId !== awaited && <p className={styles.notice} role="status"><Icon name="info" size={14} /> {t('motion.gone')}</p>}
       {body}
     </div>
   </main>;
