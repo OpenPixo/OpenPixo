@@ -163,6 +163,7 @@ describe('the art budget', () => {
     const http = {
       sendApiError: (res: express.Response, status: number, code: string, message: string) => res.status(status).json({ error: { code, message } }),
       requireLocalDaemonRequest, isLocalSameOrigin, resolvedPortRef: portRef,
+      anyAgentRunActive: () => busy.size > 0,
     };
     const paths = { PROJECT_ROOT: root, PROJECTS_DIR: projectsDir(), RUNTIME_DATA_DIR: path.join(root, 'data') };
     const account = {

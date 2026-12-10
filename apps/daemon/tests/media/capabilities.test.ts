@@ -96,7 +96,7 @@ async function capabilitiesResponse(
       sendApiError: noop,
       requireLocalDaemonRequest: noop,
       isLocalSameOrigin: () => true,
-      resolvedPortRef: { current: 0 },
+      resolvedPortRef: { current: 0 }, anyAgentRunActive: () => false,
     },
     paths: { PROJECT_ROOT: root, PROJECTS_DIR: root, RUNTIME_DATA_DIR: dataRoot },
     ids: { randomUUID: () => 'unused' },

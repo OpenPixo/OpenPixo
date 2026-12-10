@@ -192,6 +192,7 @@ describe("runtime wiring", () => {
       "shell:open-external", "shell:open-path", "shell:show-item-in-folder",
       "dialog:pick-and-import", "dialog:pick-and-replace-working-dir", "dialog:pick-working-dir",
       "dialog:authorize-game-parent", "pixo:print-pdf", "pixo:capture-page", "browser:clear-data",
+      "pixo:user-approval:sign",
     ]));
     for (const { channel, body } of handlers) {
       const firstStatement = body.slice(body.indexOf("=>") + 2).trim().slice(0, 200);

@@ -8,6 +8,7 @@ import {
   authorizeHostGameParent,
   canRevealHostProjectFile,
   revealHostProjectFile,
+  signHostUserApproval,
   OPENPIXO_HOST_GLOBAL,
   OPENPIXO_HOST_VERSION,
   clearHostBrowserData,
@@ -386,4 +387,15 @@ it('requests exact game-parent authorization only from hosts supporting it', asy
   expect(approve).toHaveBeenCalledWith({ baseDir: '/games', createParent: true });
   expect(await authorizeHostGameParent('/games', { [OPENPIXO_HOST_GLOBAL]: createMockOpenPixoHost() })).toMatchObject({ ok: false });
   expect(await authorizeHostGameParent('/games', {})).toMatchObject({ ok: false });
+});
+
+it('asks the host to sign a user approval, and fails without a host that can', async () => {
+  const sign = vi.fn(async () => ({ ok: true as const, token: 'nonce~exp~sig' }));
+  const scope = { [OPENPIXO_HOST_GLOBAL]: createMockOpenPixoHost({ approval: { sign } }) };
+  expect(await signHostUserApproval('game-plan-approve', 'p1', scope)).toEqual({ ok: true, token: 'nonce~exp~sig' });
+  expect(sign).toHaveBeenCalledWith({ action: 'game-plan-approve', projectId: 'p1' });
+  const refusing = { [OPENPIXO_HOST_GLOBAL]: createMockOpenPixoHost({ approval: { sign: async () => ({ ok: false as const, reason: 'no secret' }) } }) };
+  expect(await signHostUserApproval('store-purchase', null, refusing)).toEqual({ ok: false, reason: 'no secret' });
+  expect(await signHostUserApproval('store-purchase', null, { [OPENPIXO_HOST_GLOBAL]: createMockOpenPixoHost() })).toMatchObject({ ok: false });
+  expect(await signHostUserApproval('store-purchase', null, {})).toMatchObject({ ok: false });
 });

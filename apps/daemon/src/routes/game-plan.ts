@@ -25,6 +25,7 @@ import { detectEngineProfile } from '../game/engine-detect.js';
 import { approvedPlanText, folderHoldsExistingWork } from '../game/plan.js';
 import { copyGameTemplateInto, GameTemplateError, gameTemplateErrorCode } from '../game/templates.js';
 import { bearerTokenFromRequest, isAgentToken } from '../http/tool-request-auth.js';
+import { requireUserApproval } from '../http/user-approval.js';
 import { resolveProjectDir } from '../projects.js';
 import type { RouteDeps } from '../server-context.js';
 import { toolTokenRegistry } from '../tool-tokens.js';
@@ -77,8 +78,8 @@ export interface RegisterGamePlanRoutesDeps extends RouteDeps<'db' | 'http' | 'p
 
 /**
  * The approval gate for a new game. Reading and approving stay with the local
- * user (UI and `pixo game plan`): approval refuses an agent's token, and waits
- * while a run is active because that is the only time an agent has a shell.
+ * user (UI and `pixo game plan`): approval is the user's alone (`requireUserApproval`),
+ * and also waits while this project has a run, so the plan recorded is the one the user read.
  * Two more things wait for approval here: a starter copied into the project,
  * and what an agent may spend, guarded ahead of the media and recipe routes.
  */
@@ -116,11 +117,13 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
 
   app.post('/api/projects/:id/game-plan/approve', http.requireLocalDaemonRequest, async (req, res) => {
     const id = String(req.params.id);
+    if (!store.get(id)) return http.sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'project not found');
+    const approval = requireUserApproval(req, res, http, { action: 'game-plan-approve', projectId: id, refusal: 'Only the user can approve the plan' });
+    if (!approval) return;
+    if (!await ctx.authorizeProjectRequest(req, res, id, { mode: 'write', capability: 'writeFiles' })) return;
+    // Read after the await, and again before the write: other metadata changes must survive the approval.
     const project = store.get(id);
     if (!project) return http.sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'project not found');
-    if (isAgentToken(req)) return http.sendApiError(res, 403, 'FORBIDDEN', 'Only the user can approve the plan');
-    if (!http.isLocalSameOrigin(req, http.resolvedPortRef.current)) return http.sendApiError(res, 403, 'FORBIDDEN', 'local origin required');
-    if (!await ctx.authorizeProjectRequest(req, res, id, { mode: 'write', capability: 'writeFiles' })) return;
     const plan = project.metadata?.gamePlan;
     if (!plan) return http.sendApiError(res, 400, 'BAD_REQUEST', 'This project has no plan to approve');
     const requested = (req.body as ApproveGamePlanRequest | undefined)?.artBudgetCredits;
@@ -132,7 +135,7 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
     }
     if (ctx.isProjectBusy(id)) return http.sendApiError(res, 409, 'RUN_ACTIVE', 'The plan can be approved when the current run has ended');
     if (credits !== undefined) {
-      const outcome = await setArtBudgetForUser(ctx.artBudget, id, credits);
+      const outcome = await setArtBudgetForUser(ctx.artBudget, id, credits, approval);
       if (!outcome.ok) return http.sendApiError(res, outcome.status, outcome.code, outcome.message);
     }
     if (plan.status === 'approved') {
@@ -142,7 +145,10 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
     // Approval waits for the run to end, so the newest agent message is the one the user just read.
     const recorded = approvedPlanText(store.latestAgentMessage(id));
     const approved = { ...plan, status: 'approved' as const, approvedAt: Date.now(), ...(recorded ? { approvedPlan: recorded } : {}) };
-    const updated = store.update(id, { metadata: { ...project.metadata!, gamePlan: approved } });
+    // Setting the budget awaited the cloud; write onto the metadata as it is now.
+    const latest = store.get(id);
+    if (!latest) return http.sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'project not found');
+    const updated = store.update(id, { metadata: { ...latest.metadata!, gamePlan: approved } });
     if (!updated) return http.sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'project not found');
     store.forgetAgentSessions(id);
     ctx.gameFunnel?.record(req, 'game_plan_approved', gamePlanApprovedProperties({

@@ -14,6 +14,7 @@ import type { AuthorizeProjectRequest, AuthorizeProjectToolRequest } from '../pr
 import { publicErrorMessage } from '../http/api-errors.js';
 import { sendValidatedFile } from '../http/send-file.js';
 import { bearerTokenFromRequest } from '../http/tool-request-auth.js';
+import { requireUserApproval } from '../http/user-approval.js';
 import { toolTokenRegistry, type ToolTokenGrant } from '../tool-tokens.js';
 import type { ArtBudgetLedger } from '../game/art-budget.js';
 import { planHostedRequest, prepareAgentHostedRequest, type AgentHostedRequest } from '../game/art-budget-spend.js';
@@ -47,7 +48,6 @@ export interface RecipeRoutesDeps {
     ledger: ArtBudgetLedger;
     openpixoHosted: OpenPixoHostedMedia;
     hasSession: () => Promise<boolean>;
-    isAgentRunActive?: (projectId: string | null) => boolean;
   } | undefined;
   /** Counts finished runs and kept candidates, with the user's consent; absent in tests. */
   gameFunnel?: GameFunnelRecorder;
@@ -104,7 +104,7 @@ export interface RecipeRunHandlers {
   noGame(req: Request, res: Response, write: boolean): Promise<RunTarget | null>;
   /** True when the request carries an agent's token (sends a refusal for a bad one and returns null). */
   agentGrant(req: Request, res: Response): ToolTokenGrant | null | undefined;
-  quote(target: RunTarget, request: RecipeQuoteRequest, res: Response): Promise<void>;
+  quote(target: RunTarget, request: RecipeQuoteRequest, req: Request, res: Response): Promise<void>;
   run(target: RunTarget, request: RecipeRunRequest, req: Request, res: Response, next: NextFunction): Promise<void>;
   list(scope: RunScope, query: Request['query']): Promise<RecipeRunListResponse>;
   generateRoot: string;
@@ -277,7 +277,7 @@ export function registerRecipeRoutes(app: Express, ctx: RecipeRoutesDeps): Recip
 
   // Prices every candidate of a run for the user to confirm. Nothing is spent here. Only the
   // local UI or the user's own CLI may ask: an agent's recipes are paid from the art budget.
-  async function quote(target: RunTarget, request: RecipeQuoteRequest, res: Response): Promise<void> {
+  async function quote(target: RunTarget, request: RecipeQuoteRequest, req: Request, res: Response): Promise<void> {
     if (target.grant) { sendApiError(res, 403, 'GENERATION_CONFIRMATION_REQUIRED', 'An agent\'s recipes are paid from the art budget; only the user confirms a price.'); return; }
     request = await withSource(target, request);
     const detail = recipeFor(target, request);
@@ -287,10 +287,8 @@ export function registerRecipeRoutes(app: Express, ctx: RecipeRoutesDeps): Recip
     const { model } = await chooseModel(detail, target, request, engine);
     const plan = await executor.plan(detail, target.root, request, model, engine, await lookFor(detail, target, request));
     if (model.provider !== 'openpixo') { const body: RecipeRunQuote = { paid: false, model: { provider: model.provider, id: model.id }, count: plan.count }; res.json(body); return; }
-    if (ctx.artBudget?.isAgentRunActive?.(target.id)) {
-      sendApiError(res, 409, 'RUN_ACTIVE', 'User-confirmed credit spending waits until the current agent run has ended.');
-      return;
-    }
+    // The user's own price: the desktop app's signature, or no agent run anywhere.
+    if (!requireUserApproval(req, res, ctx.http, { action: 'recipe-quote', projectId: target.id, refusal: 'Only the user can ask for a price.' })) return;
     const { openpixoHosted } = ctx.artBudget!;
     const requests: AgentHostedRequest[] = [];
     const candidates: Array<{ credits: number }> = [];
@@ -359,10 +357,7 @@ export function registerRecipeRoutes(app: Express, ctx: RecipeRoutesDeps): Recip
     if (request.quoteId) {
       // The user confirmed this price; it pays for exactly the run it was given for, once.
       if (target.grant) { sendApiError(res, 403, 'GENERATION_CONFIRMATION_REQUIRED', 'A price the user confirmed cannot pay for an agent\'s run.'); return; }
-      if (ctx.artBudget?.isAgentRunActive?.(target.id)) {
-        sendApiError(res, 409, 'RUN_ACTIVE', 'User-confirmed credit spending waits until the current agent run has ended.');
-        return;
-      }
+      if (!requireUserApproval(req, res, ctx.http, { action: 'recipe-run', projectId: target.id, refusal: 'Only the user can confirm a price.' })) return;
       const held = heldQuote(request.quoteId);
       if (!held || held.projectId !== target.id) { sendApiError(res, 409, 'RECIPE_QUOTE_UNKNOWN', 'This price has expired or was never given. Ask for a new one.'); return; }
       if (held.key !== quotedRequest(request)) { sendApiError(res, 409, 'RECIPE_QUOTE_MISMATCH', 'This run asks for something other than what was priced. Ask for a new price.'); return; }
@@ -430,7 +425,7 @@ export function registerRecipeRoutes(app: Express, ctx: RecipeRoutesDeps): Recip
   app.post('/api/projects/:id/recipe-runs/quote', requireLocalDaemonRequest, async (req, res) => {
     try {
       const target = await project(req, res, true); if (!target) return;
-      await quote(target, RecipeQuoteRequestSchema.parse(req.body), res);
+      await quote(target, RecipeQuoteRequestSchema.parse(req.body), req, res);
     } catch (error) { fail(res, error); }
   });
   app.post('/api/projects/:id/recipe-runs', requireLocalDaemonRequest, async (req, res, next) => {

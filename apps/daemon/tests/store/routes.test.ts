@@ -1,4 +1,4 @@
-﻿import { createHash } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { cp, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import type { Server } from 'node:http';
 import os from 'node:os';
@@ -56,7 +56,7 @@ beforeEach(async () => {
   allowOrigin = true; allowLocal = true;
   deps = {
     db, paths: { RUNTIME_DATA_DIR: root, PLUGIN_REGISTRY_DIR: path.join(root, 'registry'), PROJECTS_DIR: path.join(root, 'projects'), USER_SKILLS_DIR: path.join(root, 'user-skills'), SKILLS_DIR: path.join(root, 'skills') } as RegisterStoreRoutesDeps['paths'],
-    http: { requireLocalDaemonRequest: (_req, res, next) => allowLocal ? next() : res.sendStatus(403), isLocalSameOrigin: () => allowOrigin, resolvedPortRef: { current: 0 } } as RegisterStoreRoutesDeps['http'],
+    http: { requireLocalDaemonRequest: (_req, res, next) => allowLocal ? next() : res.sendStatus(403), isLocalSameOrigin: () => allowOrigin, resolvedPortRef: { current: 0 }, anyAgentRunActive: () => false } as RegisterStoreRoutesDeps['http'],
     authorizeProjectRequest: async () => true,
   };
   registerStoreRoutes(app, deps);

@@ -21,7 +21,7 @@ function harness() {
   const deps = {
     db: {}, design: functionProxy(),
     http: { sendApiError: (res: any, status: number, code: string, message: string) => res.status(status).json({ error: { code, message } }),
-      requireLocalDaemonRequest: noop, isLocalSameOrigin: () => true, resolvedPortRef: { current: 0 } },
+      requireLocalDaemonRequest: noop, isLocalSameOrigin: () => true, resolvedPortRef: { current: 0 }, anyAgentRunActive: () => false },
     paths: { PROJECT_ROOT: root, PROJECTS_DIR: root, RUNTIME_DATA_DIR: root }, ids: { randomUUID: () => 'task-id' },
     auth: functionProxy({ optionalToolGrantFromRequest: () => null,
       authorizeToolRequest: () => ({ projectId: 'p', token: 'test-token' }) }),

@@ -134,7 +134,7 @@ describe('plan approval in the funnel', () => {
         sendApiError: (res: express.Response, status: number, code: string, message: string) => res.status(status).json({ error: { code, message } }),
         requireLocalDaemonRequest: (_req: express.Request, _res: express.Response, next: express.NextFunction) => next(),
         isLocalSameOrigin: () => true,
-        resolvedPortRef: { current: 0 },
+        resolvedPortRef: { current: 0 }, anyAgentRunActive: () => false,
       } as never,
       paths: { PROJECTS_DIR: '', RUNTIME_DATA_DIR: '' } as never,
       authorizeProjectRequest: (async () => true) as never,

@@ -122,7 +122,7 @@ it('prepares and installs nested build-only web dependencies through the HTTP su
     http: {
       createSseResponse: vi.fn(), sendMulterError: vi.fn(),
       requireLocalDaemonRequest: (_req: express.Request, _res: express.Response, next: express.NextFunction) => next(),
-      isLocalSameOrigin: () => true, resolvedPortRef: { current: 0 },
+      isLocalSameOrigin: () => true, resolvedPortRef: { current: 0 }, anyAgentRunActive: () => false,
       sendApiError: (res: express.Response, status: number, code: string, message: string) => res.status(status).json({ error: { code, message } }),
     },
   });

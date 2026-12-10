@@ -20,6 +20,7 @@ import type {
   OpenPixoHostUpdaterResult,
   OpenPixoHostUpdaterStatusAction,
   OpenPixoHostUpdaterStatusListener,
+  OpenPixoHostUserApprovalResult,
 } from "./protocol.js";
 import { getOpenPixoHost } from "./detection.js";
 
@@ -171,6 +172,28 @@ export async function authorizeHostGameParent(baseDir: string, scope: OpenPixoHo
   if (!host?.project.authorizeGameParent) return unavailable('host build does not support game parent authorization');
   try { return await host.project.authorizeGameParent({ baseDir, createParent: true }); }
   catch (error) { return unavailable(error instanceof Error ? error.message : String(error)); }
+}
+
+/**
+ * Ask the host to sign one of the user's own actions for one project (or none).
+ * Fails without a desktop host, or one too old to sign; the caller then sends
+ * the request unsigned.
+ */
+export async function signHostUserApproval(
+  action: string,
+  projectId: string | null,
+  scope: OpenPixoHostGlobalScope = globalThis,
+): Promise<OpenPixoHostUserApprovalResult> {
+  const host = getOpenPixoHost(scope);
+  if (typeof host?.approval?.sign !== "function") return unavailable("host build does not sign user approvals");
+  try {
+    const result = await host.approval.sign({ action, projectId });
+    return result?.ok === true && typeof result.token === "string" && result.token.length > 0
+      ? { ok: true, token: result.token }
+      : failure(result && result.ok === false ? result.reason : "the host returned no approval");
+  } catch (error) {
+    return unavailable(error instanceof Error ? error.message : String(error));
+  }
 }
 
 /** Print HTML to PDF through the host. */

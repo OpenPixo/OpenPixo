@@ -31,11 +31,16 @@ export const USER_ONLY_ROUTES: readonly UserOnlyRoute[] = [
   },
 ];
 
-/** The refusal for a request, or null when an agent's token may make it (or there is none). */
+/**
+ * The refusal for a request, or null when an agent's token may make it (or there is none).
+ * Express matches routes without regard to case, so `/API/Projects/x/Terminals` reaches the
+ * terminal handler; the path is compared in lower case to match the same requests.
+ */
 export function userOnlyRefusal(method: string, path: string, agentToken: boolean): string | null {
   if (!agentToken) return null;
   const read = READ_METHODS.has(method.toUpperCase());
-  const route = USER_ONLY_ROUTES.find(entry => entry.path.test(path) && (entry.methods === 'all' || !read));
+  const lowered = path.toLowerCase();
+  const route = USER_ONLY_ROUTES.find(entry => entry.path.test(lowered) && (entry.methods === 'all' || !read));
   return route?.refusal ?? null;
 }
 

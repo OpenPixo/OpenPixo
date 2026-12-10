@@ -2,6 +2,7 @@ import type {
   StoreCatalogQuery, StoreCatalogResponse, StoreInstallRequest, StoreInstallResponse, StoreItemDetail,
   StorePurchaseRequest, StorePurchaseResponse,
 } from '@openpixo/contracts';
+import { userApprovalHeaders } from '../providers/user-approval';
 import { navigate } from '../router';
 
 export const WORKSHOP_KINDS = ['skill', 'mcp', 'project-template', 'asset-pack'] as const;
@@ -45,9 +46,9 @@ export function storeErrorCode(error: unknown): string | null {
   return error instanceof StoreRequestError ? error.code : null;
 }
 
-async function storeRequest<T>(route: string, body?: StoreInstallRequest | StorePurchaseRequest): Promise<T> {
+async function storeRequest<T>(route: string, body?: StoreInstallRequest | StorePurchaseRequest, extraHeaders: Record<string, string> = {}): Promise<T> {
   const response = await fetch(route, body ? {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...extraHeaders }, body: JSON.stringify(body),
   } : undefined);
   const result = await response.json().catch(() => null) as { error?: { code?: unknown; message?: unknown } | string } | null;
   if (!response.ok) {
@@ -75,6 +76,6 @@ export function installStoreItem(body: StoreInstallRequest): Promise<StoreInstal
 }
 
 /** Spends credits on a paid item. The daemon prices it; the client never sends an amount. */
-export function purchaseStoreItem(body: StorePurchaseRequest): Promise<StorePurchaseResponse> {
-  return storeRequest('/api/store/purchase', body);
+export async function purchaseStoreItem(body: StorePurchaseRequest): Promise<StorePurchaseResponse> {
+  return storeRequest('/api/store/purchase', body, await userApprovalHeaders('store-purchase', null));
 }

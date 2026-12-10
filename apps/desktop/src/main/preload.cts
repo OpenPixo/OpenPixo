@@ -20,6 +20,8 @@ import type {
   OpenPixoHostUpdaterOpenDialogRequest,
   OpenPixoHostUpdaterStatusListener,
   OpenPixoHostUpdaterStatusSnapshot,
+  OpenPixoHostUserApprovalRequest,
+  OpenPixoHostUserApprovalResult,
 } from '@openpixo/host';
 
 const OPENPIXO_HOST_GLOBAL: typeof import('@openpixo/host').OPENPIXO_HOST_GLOBAL = '__pixo__';
@@ -200,6 +202,20 @@ const project = {
     ipcRenderer.invoke('dialog:pick-working-dir')
       .then(normalizePickWorkingDirResult)
       .catch((error: unknown) => pickWorkingDirFailure(reasonFromError(error))),
+};
+
+// The user's own money and account actions. Main signs one action for one
+// project with the desktop auth secret, which never reaches the renderer.
+const approval = {
+  sign: async (input: OpenPixoHostUserApprovalRequest): Promise<OpenPixoHostUserApprovalResult> => {
+    try {
+      const result: unknown = await ipcRenderer.invoke('pixo:user-approval:sign', input);
+      if (isRecord(result) && result.ok === true && typeof result.token === 'string') return { ok: true, token: result.token };
+      return failure(isRecord(result) && typeof result.reason === 'string' ? result.reason : 'the approval was not signed');
+    } catch (error) {
+      return failure(reasonFromError(error));
+    }
+  },
 };
 
 const shell = {
@@ -406,6 +422,7 @@ const hostBridge = {
       return () => { ipcRenderer.removeListener("pixo:download-finished", handler); };
     },
   },
+  approval,
   shell,
   browser,
   capture,

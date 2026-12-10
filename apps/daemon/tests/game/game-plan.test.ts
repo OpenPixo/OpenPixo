@@ -403,6 +403,7 @@ describe('approval during a run', () => {
         requireLocalDaemonRequest: (_req: express.Request, _res: express.Response, next: express.NextFunction) => next(),
         isLocalSameOrigin: () => true,
         resolvedPortRef: { current: 0 },
+        anyAgentRunActive: () => false,
       } as never,
       paths: { PROJECTS_DIR: '', RUNTIME_DATA_DIR: '' } as never,
       authorizeProjectRequest: (async () => true) as never,
@@ -435,6 +436,55 @@ describe('approval during a run', () => {
   });
 });
 
+describe('approval and other metadata writes', () => {
+  it('keeps a metadata change made while the approval was being checked', async () => {
+    const store = new Map<string, { id: string; metadata: Record<string, unknown> }>();
+    const app = express();
+    app.use(express.json());
+    registerGamePlanRoutes(app, {
+      db: {} as never,
+      http: {
+        sendApiError: (res: express.Response, status: number, code: string, message: string) => res.status(status).json({ error: { code, message } }),
+        requireLocalDaemonRequest: (_req: express.Request, _res: express.Response, next: express.NextFunction) => next(),
+        isLocalSameOrigin: () => true,
+        resolvedPortRef: { current: 0 },
+        anyAgentRunActive: () => false,
+      } as never,
+      paths: { PROJECTS_DIR: '', RUNTIME_DATA_DIR: '' } as never,
+      // Another write lands while the route awaits: the engine was detected meanwhile.
+      authorizeProjectRequest: (async () => {
+        const current = store.get('p1')!;
+        store.set('p1', { ...current, metadata: { ...current.metadata, engineProfile: { engine: 'godot' } } });
+        return true;
+      }) as never,
+      authorizeProjectToolRequest: (async () => true) as never,
+      templatesRoot: '',
+      isProjectBusy: () => false,
+      artBudget: {} as never,
+      store: {
+        get: (id) => store.get(id) as never,
+        update: (id, patch) => { store.set(id, { id, metadata: patch.metadata as unknown as Record<string, unknown> }); return store.get(id) as never; },
+        forgetAgentSessions: () => {},
+        latestAgentMessage: () => null,
+        conversationAgentMessages: () => null,
+        createConversation: () => { throw new Error('not used here'); },
+      },
+    });
+    store.set('p1', { id: 'p1', metadata: { kind: 'other', gamePlan: { status: 'planning', startedAt: 1 } } });
+    const server = app.listen(0);
+    try {
+      const { port } = server.address() as { port: number };
+      const response = await fetch(`http://127.0.0.1:${port}/api/projects/p1/game-plan/approve`, { method: 'POST' });
+      expect(response.status, await response.clone().text()).toBe(200);
+      const metadata = store.get('p1')!.metadata;
+      expect((metadata.gamePlan as { status: string }).status).toBe('approved');
+      expect(metadata.engineProfile).toEqual({ engine: 'godot' });
+    } finally {
+      await new Promise(resolve => server.close(resolve));
+    }
+  });
+});
+
 describe('approval after /compact', () => {
   it('records the plan, not a later conversation summary', async () => {
     const dataDir = await mkdtemp(path.join(tmpdir(), 'openpixo-plan-compact-'));
@@ -448,6 +498,7 @@ describe('approval after /compact', () => {
         requireLocalDaemonRequest: (_req: express.Request, _res: express.Response, next: express.NextFunction) => next(),
         isLocalSameOrigin: () => true,
         resolvedPortRef: { current: 0 },
+        anyAgentRunActive: () => false,
       } as never,
       paths: { PROJECTS_DIR: '', RUNTIME_DATA_DIR: dataDir } as never,
       authorizeProjectRequest: (async () => true) as never,

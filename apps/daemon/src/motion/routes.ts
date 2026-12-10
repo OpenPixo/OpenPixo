@@ -4,11 +4,12 @@ import type { Express, Request, Response } from 'express';
 import multer from 'multer';
 import {
   gamePlanIsPending, MOTION_NAME_MAX, MOTION_PICTURE_MAX_BYTES, MOTION_RIG_MODES, MOTION_TEXT_MAX,
-  type GameMotionPromptInput, type MotionCharactersResponse, type MotionPictureType, type MotionPortraitRequest, type MotionRigMode, type MotionStatus, type MotionSuggestion, type Project,
+  type GameMotionPromptInput, type MotionCharactersResponse, type MotionPictureType, type MotionPortraitRequest, type MotionRigMode, type MotionStatus, type MotionSuggestion, type Project, type UserApprovalAction,
 } from '@openpixo/contracts';
 import { getProject } from '../db.js';
 import { detectEngineProfile } from '../game/engine-detect.js';
 import { bearerTokenFromRequest, isAgentToken } from '../http/tool-request-auth.js';
+import { requireUserApproval } from '../http/user-approval.js';
 import { sendValidatedFile } from '../http/send-file.js';
 import { ensureProject, resolveProjectDir } from '../projects.js';
 import { GAME_PLAN_NOT_APPROVED } from '../routes/game-plan.js';
@@ -78,13 +79,14 @@ export function registerMotionRoutes(app: Express, ctx: RegisterMotionRoutesDeps
   const root = path.join(ctx.paths.RUNTIME_DATA_DIR, 'motion'), cloud = new MotionCloud(ctx.account), files = new MotionFiles(root, cloud, ctx.fetchFile), records = new MotionRecords(root);
   const agentGrant = (req: Request) => toolTokenRegistry.validate(bearerTokenFromRequest(req), { operation: 'media:generate', endpoint: '/api/tools/media/generate' });
 
-  type Access = 'read' | 'user';
+  /** Reading, or one of the user's own actions (`requireUserApproval`). */
+  type Access = 'read' | Extract<UserApprovalAction, `motion-${string}`>;
   /** Sends the refusal itself. */
   function allowed(req: Request, res: Response, access: Access): boolean {
     const refuse = (): false => { const error = new MotionError('MOTION_USER_ONLY'); res.status(error.status).json(error.response()); return false; };
     // reading goes with the right to make art for a game
     if (isAgentToken(req)) return access === 'read' && agentGrant(req).ok || refuse();
-    return access === 'read' || isLocalSameOrigin(req, resolvedPortRef.current) || refuse();
+    return access === 'read' || requireUserApproval(req, res, ctx.http, { action: access, projectId: null }) !== null;
   }
 
   function on(method: 'get' | 'post' | 'patch' | 'delete', route: string, access: Access, handler: (req: Request, res: Response) => Promise<unknown>): void {
@@ -177,7 +179,7 @@ export function registerMotionRoutes(app: Express, ctx: RegisterMotionRoutesDeps
   };
 
   // Paid per portrait, within a daily limit; only the user asks for one.
-  on('post', '/api/motion/portraits', 'user', async (req, res) => {
+  on('post', '/api/motion/portraits', 'motion-portrait', async (req, res) => {
     const { o, given } = await readUploadedPicture(req, res);
     const mode = rigMode(o.mode);
     const requestId = o.requestId === undefined || o.requestId === '' ? randomUUID() : typeof o.requestId === 'string' && REQUEST_ID.test(o.requestId) ? o.requestId : invalid();
@@ -187,7 +189,7 @@ export function registerMotionRoutes(app: Express, ctx: RegisterMotionRoutesDeps
   on('get', '/api/motion/portraits/:id/picture', 'read', async (req, res) => sendFile(res, await files.portrait(id(req)), 'image/png'));
 
   // Direct pose-preserving Living CG from an uploaded illustration; only the user spends credits.
-  on('post', '/api/motion/living-cg', 'user', async (req, res) => {
+  on('post', '/api/motion/living-cg', 'motion-living-cg', async (req, res) => {
     const { o, given } = await readUploadedPicture(req, res);
     if (!given) throw new MotionError('MOTION_PICTURE_INVALID');
     const requestId = o.requestId === undefined || o.requestId === '' ? randomUUID() : typeof o.requestId === 'string' && REQUEST_ID.test(o.requestId) ? o.requestId : invalid();
@@ -199,7 +201,7 @@ export function registerMotionRoutes(app: Express, ctx: RegisterMotionRoutesDeps
   });
 
   // The one way to spend credits here, with a portrait the user took and a price they were shown.
-  on('post', '/api/motion/jobs', 'user', async req => {
+  on('post', '/api/motion/jobs', 'motion-order', async req => {
     const o = record(req.body);
     if (typeof o.portraitId !== 'string' || !MOTION_ID.test(o.portraitId) || typeof o.requestId !== 'string' || !REQUEST_ID.test(o.requestId)) return invalid();
     return cloud.order({ portraitId: o.portraitId, name: title(o.name), requestId: o.requestId });
@@ -208,8 +210,8 @@ export function registerMotionRoutes(app: Express, ctx: RegisterMotionRoutesDeps
 
   on('get', '/api/motion/characters', 'read', async (): Promise<MotionCharactersResponse> => ({ characters: await cloud.list(), suggestions: await suggestions() }));
   on('get', '/api/motion/characters/:id', 'read', req => cloud.get(id(req)));
-  on('patch', '/api/motion/characters/:id', 'user', req => cloud.rename(id(req), title(record(req.body).name)));
-  on('delete', '/api/motion/characters/:id', 'user', async req => { await cloud.remove(id(req)); await files.forget(id(req)); return { id: id(req), deleted: true }; });
+  on('patch', '/api/motion/characters/:id', 'motion-manage', req => cloud.rename(id(req), title(record(req.body).name)));
+  on('delete', '/api/motion/characters/:id', 'motion-manage', async req => { await cloud.remove(id(req)); await files.forget(id(req)); return { id: id(req), deleted: true }; });
   on('get', '/api/motion/characters/:id/file', 'read', async (req, res) => {
     const folder = await files.character(id(req));
     if (req.query.download === '1') {
@@ -238,7 +240,7 @@ export function registerMotionRoutes(app: Express, ctx: RegisterMotionRoutesDeps
     const saved = await records.suggest(project.id, words(o.text, false));
     return { ...saved, projectName: project.name };
   });
-  on('delete', '/api/motion/suggestions/:suggestion', 'user', async req => { await records.drop(param(req, 'suggestion')); return { ok: true }; });
+  on('delete', '/api/motion/suggestions/:suggestion', 'motion-manage', async req => { await records.drop(param(req, 'suggestion')); return { ok: true }; });
 
   return {
     async promptFacts(projectId) {

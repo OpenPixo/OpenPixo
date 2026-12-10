@@ -2,9 +2,10 @@ import { useEffect, useSyncExternalStore } from 'react';
 import {
   CHARACTER_ERROR_CODES,
   type CharacterBrief, type CharacterBriefRequest, type CharacterErrorCode, type CharacterGear, type CharacterJob, type CharacterSampleResponse, type CharactersResponse, type CharactersStatus,
-  type CharacterTuning, type CharacterUpdate, type CharacterWear, type InstalledCharacter, type LocalCharacter,
+  type CharacterTuning, type CharacterUpdate, type CharacterWear, type InstalledCharacter, type LocalCharacter, type UserApprovalAction,
 } from '@openpixo/contracts';
 import { isCloudAccountAvailable, useOpenPixoAccount } from '../hooks/useOpenPixoAccount';
+import { canSignUserApprovals, userApprovalHeaders } from './user-approval';
 
 /** Daemon client for animated characters. The daemon is the only one that talks to the cloud. */
 export class CharacterRequestError extends Error {
@@ -17,10 +18,14 @@ export class CharacterRequestError extends Error {
 const KNOWN = new Set<string>(CHARACTER_ERROR_CODES);
 export const characterErrorCode = (error: unknown): CharacterErrorCode | null => error instanceof CharacterRequestError ? error.code : null;
 
-async function send(url: string, method: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
+/** `approval`: one of the user's own actions, signed in the desktop app (`userApprovalHeaders`). */
+async function send(url: string, method: string, body?: unknown, signal?: AbortSignal, approval?: UserApprovalAction): Promise<Response> {
   let response: Response;
   try {
-    response = await fetch(url, { method, cache: 'no-store', ...(signal ? { signal } : {}), ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) });
+    // Without a desktop host the request starts at once, as it always did.
+    const signed = approval && canSignUserApprovals() ? await userApprovalHeaders(approval, null) : {};
+    response = await fetch(url, { method, cache: 'no-store', ...(signal ? { signal } : {}),
+      ...(body === undefined ? { headers: signed } : { headers: { 'Content-Type': 'application/json', ...signed }, body: JSON.stringify(body) }) });
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') throw error;
     throw new CharacterRequestError('The daemon could not be reached.', null, 0);
@@ -29,7 +34,7 @@ async function send(url: string, method: string, body?: unknown, signal?: AbortS
   const data = await response.json().catch(() => null) as { error?: { code?: string; message?: string } } | null, code = data?.error?.code;
   throw new CharacterRequestError(data?.error?.message ?? `Request failed (${response.status})`, code && KNOWN.has(code) ? code as CharacterErrorCode : null, response.status);
 }
-const json = async <T>(url: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> => await (await send(url, method, body, signal)).json() as T;
+const json = async <T>(url: string, method = 'GET', body?: unknown, signal?: AbortSignal, approval?: UserApprovalAction): Promise<T> => await (await send(url, method, body, signal, approval)).json() as T;
 const of = (id: string): string => `/api/characters/${encodeURIComponent(id)}`;
 
 export const fetchCharactersStatus = (): Promise<CharactersStatus> => json('/api/characters/service');
@@ -38,18 +43,18 @@ export const fetchCharacters = (signal?: AbortSignal): Promise<CharactersRespons
 export const fetchSampleCharacter = async (language: string): Promise<LocalCharacter | null> => (await json<CharacterSampleResponse>(`/api/characters/sample?language=${encodeURIComponent(language)}`)).character;
 export const fetchCharacter = (id: string): Promise<LocalCharacter> => json(of(id));
 export const fetchCharacterGear = (): Promise<CharacterGear> => json('/api/characters/gear');
-export const priceCharacter = (request: CharacterBriefRequest, signal?: AbortSignal): Promise<CharacterBrief> => json('/api/characters/briefs', 'POST', request, signal);
+export const priceCharacter = (request: CharacterBriefRequest, signal?: AbortSignal): Promise<CharacterBrief> => json('/api/characters/briefs', 'POST', request, signal, 'character-brief');
 /** Spends credits. The same request id again answers the same job. */
-export const orderCharacter = (briefId: string, requestId: string): Promise<CharacterJob> => json('/api/characters/orders', 'POST', { briefId, requestId });
+export const orderCharacter = (briefId: string, requestId: string): Promise<CharacterJob> => json('/api/characters/orders', 'POST', { briefId, requestId }, undefined, 'character-order');
 export const updateCharacter = (id: string, change: CharacterUpdate): Promise<LocalCharacter> => json(of(id), 'PATCH', change);
-export const deleteCharacter = (id: string): Promise<unknown> => json(of(id), 'DELETE');
+export const deleteCharacter = (id: string): Promise<unknown> => json(of(id), 'DELETE', undefined, undefined, 'character-manage');
 export const saveCharacterMotion = (id: string, motion: string, tuning: CharacterTuning): Promise<LocalCharacter> => json(`${of(id)}/motions/${motion}`, 'PUT', { tuning });
 export const removeCharacterMotion = (id: string, motion: string): Promise<LocalCharacter> => json(`${of(id)}/motions/${motion}`, 'DELETE');
 export const packCharacter = (id: string): Promise<CharacterJob> => json(`${of(id)}/pack`, 'POST', { requestId: crypto.randomUUID() });
-export const renamePiece = (piece: string, label: string): Promise<CharacterGear> => json(`/api/characters/gear/${piece}`, 'PATCH', { label });
-export const removePiece = (piece: string): Promise<CharacterGear> => json(`/api/characters/gear/${piece}`, 'DELETE');
-export const removeGearMotion = (motion: string): Promise<CharacterGear> => json(`/api/characters/gear/motions/${motion}`, 'DELETE');
-export const dropCharacterSuggestion = (id: string): Promise<unknown> => json(`/api/characters/suggestions/${encodeURIComponent(id)}`, 'DELETE');
+export const renamePiece = (piece: string, label: string): Promise<CharacterGear> => json(`/api/characters/gear/${piece}`, 'PATCH', { label }, undefined, 'character-manage');
+export const removePiece = (piece: string): Promise<CharacterGear> => json(`/api/characters/gear/${piece}`, 'DELETE', undefined, undefined, 'character-manage');
+export const removeGearMotion = (motion: string): Promise<CharacterGear> => json(`/api/characters/gear/motions/${motion}`, 'DELETE', undefined, undefined, 'character-manage');
+export const dropCharacterSuggestion = (id: string): Promise<unknown> => json(`/api/characters/suggestions/${encodeURIComponent(id)}`, 'DELETE', undefined, undefined, 'character-manage');
 export const installCharacter = (projectId: string, characterId: string): Promise<InstalledCharacter & { playerState: 'written' | 'same' | 'edited' }> => json(`/api/projects/${encodeURIComponent(projectId)}/heroes`, 'POST', { characterId });
 export const uninstallCharacter = (projectId: string, slug: string): Promise<unknown> => json(`/api/projects/${encodeURIComponent(projectId)}/heroes/${encodeURIComponent(slug)}`, 'DELETE');
 

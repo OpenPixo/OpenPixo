@@ -47,7 +47,7 @@ async function startServer() {
         res.status(status).json({ error: { code, message } }),
       requireLocalDaemonRequest: (_req: unknown, _res: unknown, next: () => void) => next(),
       isLocalSameOrigin: () => true,
-      resolvedPortRef: { current: 0 },
+      resolvedPortRef: { current: 0 }, anyAgentRunActive: () => false,
     },
     paths: {
       PROJECT_ROOT: projectDir,

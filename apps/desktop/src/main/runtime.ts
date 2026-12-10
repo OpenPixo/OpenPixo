@@ -5,6 +5,7 @@ import { defaultGamesRoot, GameParentAuthorization } from "./game-parent-authori
 import { captureGamePage, type GameCaptureInput } from "./game-capture.js";
 import { reportDesktopObservabilityEvent } from "./observability.js";
 import { resolveProjectFileForReveal } from "./reveal-file.js";
+import { mintUserApproval } from "./user-approval.js";
 import { execFile } from "node:child_process";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { appendFile, mkdir, realpath, stat, writeFile } from "node:fs/promises";
@@ -2013,6 +2014,7 @@ export async function createDesktopRuntime(options: DesktopRuntimeOptions): Prom
   ipcMain.removeHandler("dialog:pick-and-replace-working-dir");
   ipcMain.removeHandler("dialog:pick-working-dir");
   ipcMain.removeHandler("dialog:authorize-game-parent");
+  ipcMain.removeHandler("pixo:user-approval:sign");
   ipcMain.removeHandler("shell:open-external");
   ipcMain.removeHandler("shell:open-path");
   ipcMain.removeHandler("shell:show-item-in-folder");
@@ -2159,6 +2161,12 @@ export async function createDesktopRuntime(options: DesktopRuntimeOptions): Prom
       return await mintHomeWorkingDirToken({ baseDir, desktopAuthSecret: options.desktopAuthSecret,
         registerDesktopAuth: options.registerDesktopAuthWithDaemon });
     } catch (error) { return { ok: false, reason: error instanceof Error ? error.message : String(error) }; }
+  });
+  // The user's own money and account actions: the renderer's main frame asks for
+  // a signature over one action and project; an agent never holds the secret.
+  ipcMain.handle("pixo:user-approval:sign", async (event, input: unknown) => {
+    if (!isHostSender(event)) return { ok: false, reason: "user approvals are only available to the main window" };
+    return mintUserApproval({ desktopAuthSecret: options.desktopAuthSecret, registerDesktopAuth: options.registerDesktopAuthWithDaemon }, input);
   });
   ipcMain.handle("dialog:pick-working-dir", async (event) => {
     requireHostSender(event);

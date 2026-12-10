@@ -1,4 +1,5 @@
 import type { ApproveArtRequest, ArtBudgetResponse, ArtSpendingMode, SetArtBudgetRequest } from '@openpixo/contracts';
+import { userApprovalHeaders } from '../providers/user-approval';
 
 /** The same endpoints as `pixo game plan budget`. */
 function route(projectId: string): string {
@@ -19,10 +20,11 @@ export async function fetchArtBudget(projectId: string, signal?: AbortSignal): P
   return await response.json() as ArtBudgetResponse;
 }
 
-async function post(url: string, request: unknown, what: string): Promise<ArtBudgetResponse> {
+/** Signed in the desktop app as the user's own change (`userApprovalHeaders`). */
+async function post(projectId: string, url: string, request: unknown, what: string, action: 'art-budget-change' | 'art-approve'): Promise<ArtBudgetResponse> {
   const response = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...await userApprovalHeaders(action, projectId) },
     body: JSON.stringify(request),
   });
   const body = await response.json().catch(() => ({})) as ArtBudgetResponse & { error?: { code?: string; message?: string } };
@@ -35,7 +37,7 @@ async function post(url: string, request: unknown, what: string): Promise<ArtBud
 /** Change the budget, the spending mode, or both; either may be left out, not both. */
 export async function setArtBudget(projectId: string, change: number | SetArtBudgetRequest): Promise<ArtBudgetResponse> {
   const request: SetArtBudgetRequest = typeof change === 'number' ? { credits: change } : change;
-  return await post(route(projectId), request, 'Changing the art budget');
+  return await post(projectId, route(projectId), request, 'Changing the art budget', 'art-budget-change');
 }
 
 export async function setArtSpendingMode(projectId: string, mode: ArtSpendingMode): Promise<ArtBudgetResponse> {
@@ -45,7 +47,7 @@ export async function setArtSpendingMode(projectId: string, mode: ArtSpendingMod
 /** The user's click on an art card's Approve. */
 export async function approveArt(projectId: string, credits: number): Promise<ArtBudgetResponse> {
   const request: ApproveArtRequest = { credits };
-  return await post(`${route(projectId)}/approve`, request, 'Approving the art');
+  return await post(projectId, `${route(projectId)}/approve`, request, 'Approving the art', 'art-approve');
 }
 
 /** A reply is the budget state when it carries the fields every state has. */

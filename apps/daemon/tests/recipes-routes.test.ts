@@ -26,7 +26,7 @@ it('discovers recipes, serves character CRUD, reports missing skills and forward
     paths: { RUNTIME_DATA_DIR: dataDir, PROJECT_ROOT: root, PROJECTS_DIR: root, SKILLS_DIR: path.join(root, 'skills'), USER_SKILLS_DIR: path.join(root, 'user-skills'), BUNDLED_PLUGINS_DIR: bundled },
     http: { requireLocalDaemonRequest: (_req, _res, next) => next(), isLocalSameOrigin: () => true, resolvedPortRef: { current: 0 },
       sendApiError: (res, status, code, message) => res.status(status).json({ error: { code, message } }),
-      createSseResponse: () => undefined, sendMulterError: () => undefined },
+      createSseResponse: () => undefined, sendMulterError: () => undefined, anyAgentRunActive: () => false },
     authorizeProjectRequest: authorize, authorizeProjectToolRequest: async (_res, projectId) => ({ projectId }), resources: { listAllSkills: async () => catalogSkills as never },
   });
   const start = vi.fn();

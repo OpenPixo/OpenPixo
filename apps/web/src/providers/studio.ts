@@ -1,3 +1,4 @@
+import { userApprovalHeaders } from './user-approval';
 import type { CharacterCard, CharacterListResponse, CharacterUpdateRequest, GenerateReferenceResponse, RecipeDetail, RecipeListResponse, RecipeQuoteRequest, RecipeRun, RecipeRunListResponse, RecipeRunQuote, RecipeRunRequest, RecipeRunResponse } from '@openpixo/contracts';
 
 
@@ -7,10 +8,10 @@ export class StudioRequestError extends Error {
 
 const projectUrl = (id: string) => `/api/projects/${encodeURIComponent(id)}`;
 
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
+async function request<T>(url: string, init?: RequestInit, extraHeaders: Record<string, string> = {}): Promise<T> {
   const response = await fetch(url, {
     ...init,
-    headers: { ...({}), ...(init?.body ? { 'Content-Type': 'application/json' } : {}) },
+    headers: { ...extraHeaders, ...(init?.body ? { 'Content-Type': 'application/json' } : {}) },
   });
   const body = await response.json();
   // Code recipes return their actionable result with HTTP 409.
@@ -41,12 +42,15 @@ export function saveStudioCharacter(projectId: string, card: CharacterCard, slug
 const GENERATE = '/api/generate';
 const runUrl = (runId: string) => `${GENERATE}/runs/${encodeURIComponent(runId)}`;
 
-export function startStudioRun(projectId: string | null, body: RecipeRunRequest) {
-  return request<RecipeRunResponse>(`${GENERATE}/runs`, { method: 'POST', body: JSON.stringify({ ...body, projectId }) });
+/** A run at a price the user confirmed (`quoteId`) carries the desktop app's signature; a free run needs none. */
+export async function startStudioRun(projectId: string | null, body: RecipeRunRequest) {
+  return request<RecipeRunResponse>(`${GENERATE}/runs`, { method: 'POST', body: JSON.stringify({ ...body, projectId }) },
+    body.quoteId ? await userApprovalHeaders('recipe-run', projectId) : {});
 }
 /** Prices a run for the user to confirm; `paid: false` means their own tool makes it. Nothing is spent. */
-export function quoteStudioRun(projectId: string | null, body: RecipeQuoteRequest) {
-  return request<RecipeRunQuote>(`${GENERATE}/quote`, { method: 'POST', body: JSON.stringify({ ...body, projectId }) });
+export async function quoteStudioRun(projectId: string | null, body: RecipeQuoteRequest) {
+  return request<RecipeRunQuote>(`${GENERATE}/quote`, { method: 'POST', body: JSON.stringify({ ...body, projectId }) },
+    await userApprovalHeaders('recipe-quote', projectId));
 }
 /** Runs on this machine, newest first, the user's and the agent's: one game's, or every run when no game is given. */
 export function listStudioRuns(projectId: string | null, signal?: AbortSignal) {

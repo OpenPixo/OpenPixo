@@ -17,6 +17,7 @@ import type {
   StartGoogleSignInResponse,
 } from '@openpixo/contracts';
 import { OPENPIXO_ACCOUNT_ERROR_CODES } from '@openpixo/contracts';
+import { userApprovalHeaders } from './user-approval';
 
 /**
  * Daemon client for the OpenPixo account and credits routes. The daemon holds
@@ -44,11 +45,11 @@ export function accountErrorCode(error: unknown): OpenPixoAccountErrorCode | nul
   return error instanceof OpenPixoAccountRequestError ? error.code : null;
 }
 
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
+async function request<T>(url: string, init?: RequestInit, extraHeaders: Record<string, string> = {}): Promise<T> {
   const response = await fetch(url, {
     cache: 'no-store',
     ...init,
-    headers: init?.body ? { 'Content-Type': 'application/json' } : undefined,
+    headers: init?.body ? { 'Content-Type': 'application/json', ...extraHeaders } : extraHeaders,
   });
   const body = await response.json().catch(() => null) as
     | { error?: { code?: unknown; message?: unknown; retryAfterSec?: unknown; reason?: unknown } }
@@ -147,8 +148,8 @@ export function createOpenPixoCheckout(sku: string, paymentMethod?: OpenPixoChec
   }));
 }
 
-export function redeemOpenPixoCode(code: string) {
-  return request<RedeemOpenPixoCodeResponse>('/api/openpixo/credits/redeem', post({ code }));
+export async function redeemOpenPixoCode(code: string) {
+  return request<RedeemOpenPixoCodeResponse>('/api/openpixo/credits/redeem', post({ code }), await userApprovalHeaders('account-redeem', null));
 }
 
 export function createOpenPixoBillingPortal() {
@@ -160,11 +161,12 @@ export function previewOpenPixoPlanChange(sku: string, signal?: AbortSignal) {
 }
 
 /** Charges the saved card for an upgrade, so `expectedChargeMinor` must be what the user just agreed to. */
-export function applyOpenPixoPlanChange(sku: string, expectedChargeMinor: number) {
-  return request<OpenPixoPlanChangeResponse>('/api/openpixo/credits/plan-change', post({ sku, expectedChargeMinor }));
+export async function applyOpenPixoPlanChange(sku: string, expectedChargeMinor: number) {
+  return request<OpenPixoPlanChangeResponse>('/api/openpixo/credits/plan-change', post({ sku, expectedChargeMinor }),
+    await userApprovalHeaders('account-plan-change', null));
 }
 
 /** Abandons an upgrade waiting for verification, or undoes a pending downgrade. */
-export function cancelOpenPixoPlanChange() {
-  return request<OpenPixoPlanChangeResponse>('/api/openpixo/credits/plan-change/cancel', post());
+export async function cancelOpenPixoPlanChange() {
+  return request<OpenPixoPlanChangeResponse>('/api/openpixo/credits/plan-change/cancel', post(), await userApprovalHeaders('account-plan-change', null));
 }
