@@ -49,12 +49,39 @@ describe('Codex on a read-only turn', () => {
 
 describe('Claude Code on a read-only turn', () => {
   it('removes the edit tools and keeps the host deciding through the approval tool', () => {
-    agentCapabilities.set('claude', { mcpConfig: true, permissionPromptTool: true });
+    agentCapabilities.set('claude', { mcpConfig: true, permissionPromptTool: true, settings: true });
     const args = claudeAgentDef.buildArgs('', [], [], {}, { approvalMode: 'in-app', readOnlyTurn: true });
     expect(args[args.indexOf('--disallowedTools') + 1]).toBe(READ_ONLY_TURN_CLAUDE_DISALLOWED_TOOLS.join(','));
     for (const tool of ['Write', 'Edit', 'MultiEdit', 'NotebookEdit']) expect(READ_ONLY_TURN_CLAUDE_DISALLOWED_TOOLS).toContain(tool);
     expect(args).toContain('--permission-prompt-tool');
     expect(args).not.toContain('bypassPermissions');
+  });
+
+  // An allow rule such as "Bash" or "Bash(npm *)" in the user's ~/.claude/settings.json or
+  // an imported game's .claude/settings.json would otherwise run the command before the host
+  // is asked. Claude Code checks ask rules before allow rules, from every settings source.
+  it('sends every shell command to the host, whatever allow rules the settings files hold', () => {
+    expect(claudeAgentDef.capabilityFlags['--settings']).toBe('settings');
+    agentCapabilities.set('claude', { mcpConfig: true, permissionPromptTool: true, settings: true });
+    const args = claudeAgentDef.buildArgs('', [], [], {}, { approvalMode: 'in-app', readOnlyTurn: true });
+    const index = args.indexOf('--settings');
+    expect(index).toBeGreaterThan(-1);
+    expect(JSON.parse(args[index + 1]!)).toEqual({ permissions: { ask: ['Bash', 'PowerShell'] } });
+    expect(args).toContain('--permission-prompt-tool');
+  });
+
+  it('removes the shell tools outright from a build that cannot take --settings', () => {
+    agentCapabilities.set('claude', { mcpConfig: true, permissionPromptTool: true });
+    const args = claudeAgentDef.buildArgs('', [], [], {}, { approvalMode: 'in-app', readOnlyTurn: true });
+    expect(args).not.toContain('--settings');
+    const disallowed = args[args.indexOf('--disallowedTools') + 1]!.split(',');
+    expect(disallowed).toEqual(expect.arrayContaining([...READ_ONLY_TURN_CLAUDE_DISALLOWED_TOOLS, 'Bash', 'PowerShell']));
+  });
+
+  it('adds no settings to an ordinary turn', () => {
+    agentCapabilities.set('claude', { mcpConfig: true, permissionPromptTool: true, settings: true });
+    const args = claudeAgentDef.buildArgs('', [], [], {}, { approvalMode: 'in-app' });
+    expect(args).not.toContain('--settings');
   });
 
   it('never bypasses permissions, even when approvals are skipped or unsupported', () => {

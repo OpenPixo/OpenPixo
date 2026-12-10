@@ -1,7 +1,11 @@
 import { agentCapabilities } from '../capabilities.js';
 import { DEFAULT_MODEL_OPTION } from './shared.js';
 import { loadMmdRouteModels } from '../mmd-routes.js';
-import { READ_ONLY_TURN_CLAUDE_DISALLOWED_TOOLS } from '../read-only-turn.js';
+import {
+  READ_ONLY_TURN_CLAUDE_DISALLOWED_TOOLS,
+  READ_ONLY_TURN_CLAUDE_SETTINGS,
+  READ_ONLY_TURN_CLAUDE_SHELL_TOOLS,
+} from '../read-only-turn.js';
 import type { RuntimeAgentDef } from '../types.js';
 
 const CLAUDE_FALLBACK_MODELS = [
@@ -46,6 +50,7 @@ export const claudeAgentDef = {
       '--mcp-config': 'mcpConfig',
       '--permission-prompt-tool': 'permissionPromptTool',
       '--effort': 'effort',
+      '--settings': 'settings',
     },
     // `--thinking-display` is a real option but it is hidden from both
     // `claude --help` and `claude -p --help`, so the capabilityFlags scan
@@ -131,8 +136,14 @@ export const claudeAgentDef = {
       // Not `--permission-mode plan`: that mode has its own plan-file and
       // ExitPlanMode flow, and the plan here is written in chat. Without the
       // prompt tool, default mode refuses what it would have had to ask about.
+      // Settings files can allow a shell command outright, so the shells get an
+      // ask rule that routes them to the host; a build without `--settings`
+      // loses them instead.
       if (runtimeContext.readOnlyTurn) {
-        args.push('--disallowedTools', READ_ONLY_TURN_CLAUDE_DISALLOWED_TOOLS.join(','));
+        const disallowed: string[] = [...READ_ONLY_TURN_CLAUDE_DISALLOWED_TOOLS];
+        if (caps.settings) args.push('--settings', READ_ONLY_TURN_CLAUDE_SETTINGS);
+        else disallowed.push(...READ_ONLY_TURN_CLAUDE_SHELL_TOOLS);
+        args.push('--disallowedTools', disallowed.join(','));
       }
       if (runtimeContext.approvalMode !== 'skip' && caps.permissionPromptTool && caps.mcpConfig) {
         args.push('--permission-mode', 'default', '--permission-prompt-tool', 'mcp__openpixo_approvals__request');
