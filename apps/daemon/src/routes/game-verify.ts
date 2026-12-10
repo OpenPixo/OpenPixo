@@ -80,7 +80,9 @@ export function registerGameVerifyRoutes(app: Express, ctx: RegisterGameVerifyRo
       if (!await authorize(req, res, true)) return;
       const request = parseRequest(req.body);
       const prepared = await context(req);
-      const result = await verifyGame({ ...prepared, request, resolveTool: gameToolResolver(prepared.toolPaths),
+      // Only the game view calls this route (agents verify in the CLI). Its `compare` is the last
+      // result's target sent again, so an image renamed or deleted since must not block screenshots.
+      const result = await verifyGame({ ...prepared, request, resolveTool: gameToolResolver(prepared.toolPaths), whenCompareMissing: 'skip',
         ...(ctx.captureGameWeb ? { captureWeb: ctx.captureGameWeb } : {}) });
       const registered = await registerGameVerifyResult(prepared.artifactDir, result, request.runId);
       ctx.gameFunnel?.record(req, 'game_verified', gameVerifiedProperties({ result: registered, engine: prepared.profile.engine, actor: 'user', mode: 'verify' }));

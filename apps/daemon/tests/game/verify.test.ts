@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import express, { type Response } from 'express';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { EngineProfile } from '@openpixo/contracts';
+import type { EngineProfile, GameVerifyResult } from '@openpixo/contracts';
 import { gameToolResolver, verifyGame, VERIFY_LOG_LIMIT } from '../../src/game/verify.js';
 import { GODOT_HOME_DIRNAME } from '../../src/game/godot-home.js';
 import { gameVerifyArtifact, registerGameVerifyResult } from '../../src/game/verify-store.js';
@@ -400,6 +400,53 @@ it('refuses a --compare target outside the project, missing, unreadable or witho
   await expect(attempt({ screenshot: true, compare: 'concept/none.png' })).rejects.toThrow(/No image at concept\/none.png/);
   await expect(attempt({ screenshot: true, compare: 'fake.png' })).rejects.toThrow(/not an image this host can read/);
   await expect(attempt({ compare: 'fake.png' })).rejects.toThrow(/add --screenshot/);
+  expect(captureWeb).not.toHaveBeenCalled();
+});
+
+// The game view's Run + screenshot sends the last comparison's target again. Once that layout
+// image was renamed or deleted, every screenshot from the view failed with "No image at …" and
+// the old result stayed on screen, so the view could not take a screenshot any more.
+it('still screenshots from the game view when the carried-over compare image is gone, and says the comparison was skipped', async () => {
+  await writeFile(path.join(projectDir, 'package.json'), JSON.stringify({ dependencies: { phaser: '^3.90.0' }, scripts: { dev: 'vite' } }));
+  await writeFile(path.join(projectDir, 'index.html'), '<!doctype html>');
+  // `npm run dev` answers like a dev server; no real package manager runs.
+  const server = path.join(root, 'bin', `server${process.platform === 'win32' ? '.cmd' : ''}`);
+  await writeFile(path.join(root, 'bin', `npm${process.platform === 'win32' ? '.cmd' : ''}`), await readFile(server), { mode: 0o755 });
+  const db = openDatabase(root, { dataDir: root });
+  insertProject(db, { id: 'game', name: 'Game', metadata: { baseDir: projectDir }, createdAt: 1, updatedAt: 1 });
+  const captureGameWeb = vi.fn(async () => ({ status: 'passed' as const, pngBase64: png, width: 1, height: 1 }));
+  const app = express(); app.use(express.json());
+  registerGameVerifyRoutes(app, {
+    db, paths: { PROJECTS_DIR: root, ARTIFACTS_DIR: artifactDir, RUNTIME_DATA_DIR: root }, captureGameWeb,
+    http: { requireLocalDaemonRequest, isLocalSameOrigin: () => true, resolvedPortRef: { current: 0 },
+      sendApiError: (res: Response, code: number, _error: string, message: string) => res.status(code).json({ error: message }) },
+    authorizeProjectRequest: async () => true,
+  } as unknown as RegisterGameVerifyRoutesDeps);
+  const listening = app.listen(0, '127.0.0.1');
+  await new Promise<void>(resolve => listening.once('listening', resolve));
+  const base = `http://127.0.0.1:${(listening.address() as { port: number }).port}/api/projects/game/game/verify`;
+  try {
+    const response = await fetch(base, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ steps: ['check', 'build', 'run'], screenshot: true, compare: 'concept/screen-bag.png' }) });
+    const result = await response.json();
+    expect(response.status).toBe(200);
+    expect(result).toMatchObject({ status: 'passed', screenshots: [{ ref: expect.any(String) }],
+      comparisonSkipped: { target: 'concept/screen-bag.png', reason: 'missing' } });
+    expect(result).not.toHaveProperty('comparison');
+    expect(captureGameWeb).toHaveBeenCalledTimes(1);
+    // The stored result the view reloads says the same, and carries no target to send again.
+    const latest = await (await fetch(`${base}/latest`)).json() as GameVerifyResult;
+    expect(latest.comparisonSkipped).toEqual({ target: 'concept/screen-bag.png', reason: 'missing' });
+    expect(latest).not.toHaveProperty('comparison');
+  } finally {
+    listening.closeAllConnections(); await new Promise<void>(resolve => listening.close(() => resolve())); closeDatabase();
+  }
+});
+
+it('keeps refusing a --compare image an agent names that is not there, before the game starts', async () => {
+  const captureWeb = vi.fn(async () => ({ status: 'passed' as const, pngBase64: png, width: 1, height: 1 }));
+  await expect(verifyGame({ profile: profile({ run: command('server') }, 'phaser'), projectDir, artifactDir, resolveTool: gameToolResolver(), captureWeb,
+    request: { steps: ['run'], screenshot: true, compare: 'concept/typo.png' } })).rejects.toThrow(/No image at concept\/typo.png/);
   expect(captureWeb).not.toHaveBeenCalled();
 });
 

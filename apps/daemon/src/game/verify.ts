@@ -41,6 +41,11 @@ export function gameToolResolver(overrides: Partial<Record<string, string>> = {}
 
 const COMPARE_TARGET_MAX_BYTES = 25 * 1024 * 1024;
 
+/** The `compare` target names nothing in the project folder (never made, renamed or deleted). */
+export class GameCompareTargetMissing extends Error {
+  constructor(readonly target: string) { super(`No image at ${target} in the project folder`); }
+}
+
 /**
  * The `compare` target as a readable image file inside the project folder, links
  * resolved, checked before any command runs so a wrong path costs no game start.
@@ -50,7 +55,11 @@ export async function resolveGameCompareTarget(projectDir: string, target: unkno
   const root = await realpath(projectDir);
   let file: string;
   try { file = await realpath(path.resolve(root, relative)); }
-  catch { throw new Error(`No image at ${relative} in the project folder`); }
+  catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') throw new GameCompareTargetMissing(relative);
+    throw new Error(`No image at ${relative} in the project folder`);
+  }
   const inside = path.relative(root, file);
   if (!inside || inside.startsWith('..') || path.isAbsolute(inside)) throw new Error('The --compare target must stay inside the project folder');
   const info = await stat(file);
@@ -60,10 +69,29 @@ export async function resolveGameCompareTarget(projectDir: string, target: unkno
   return file;
 }
 
+/**
+ * The `compare` target's file, or why there is none. A target someone named (`pixo game
+ * verify --compare`) must exist, so a typo stops before the game starts instead of quietly
+ * dropping the check. A target carried over from the last result (`'skip'`, the game view's
+ * Run + screenshot) only rides along: once its image is gone the screenshot runs without it,
+ * and the result says so instead of every later screenshot failing.
+ */
+async function gameCompareFile(projectDir: string, compare: string | undefined, whenMissing: 'fail' | 'skip'):
+  Promise<{ file?: string; skipped?: GameVerifyResult['comparisonSkipped'] }> {
+  if (compare === undefined) return {};
+  try { return { file: await resolveGameCompareTarget(projectDir, compare) }; }
+  catch (error) {
+    if (whenMissing === 'skip' && error instanceof GameCompareTargetMissing) return { skipped: { target: error.target, reason: 'missing' } };
+    throw error;
+  }
+}
+
 /** argv is exclusively the detected profile; capture flags are host-owned constants. */
 export async function verifyGame(options: {
   profile: EngineProfile; projectDir: string; artifactDir: string; request?: GameVerifyRequest;
   resolveTool: (id: string) => string | null | Promise<string | null>; captureWeb?: GameWebCapture;
+  /** What a `compare` target that is not in the project does: stop before anything runs (default), or skip the comparison. */
+  whenCompareMissing?: 'fail' | 'skip';
 }): Promise<GameVerifyResult> {
   const { profile, artifactDir, resolveTool } = options;
   const request = options.request ?? {};
@@ -71,7 +99,8 @@ export async function verifyGame(options: {
   const names = (['check', 'build', 'run'] as const).filter(name => requested.includes(name));
   const result: GameVerifyResult = { status: 'unavailable', steps: [], screenshots: [], missingTools: [], ...(request.runId ? { runId: request.runId } : {}) };
   if (request.compare !== undefined && !request.screenshot) throw new Error('--compare puts a target image beside the screenshot; add --screenshot');
-  const compareFile = request.compare === undefined ? undefined : await resolveGameCompareTarget(options.projectDir, request.compare);
+  const { file: compareFile, skipped: comparisonSkipped } = await gameCompareFile(options.projectDir, request.compare, options.whenCompareMissing ?? 'fail');
+  if (comparisonSkipped) result.comparisonSkipped = comparisonSkipped;
   // Every step's tool is found before any runs, so a missing one stops nothing halfway.
   const resolved = new Map<GameVerifyStepName, { executable: string; argv: string[] }>();
   for (const name of names) {

@@ -86,6 +86,7 @@ export function useGameVerify({ projectId, enabled = true, startRequest = 0, vie
     setBusy(true); setError(null);
     try {
       // A screenshot compared with a screen's layout image (`--compare`) keeps being compared with it.
+      // If that image is gone the daemon still screenshots and answers `comparisonSkipped`, which ends the carry-over.
       const compare = state?.result.comparison?.target;
       const input: GameVerifyRequest = screenshot ? { steps: ['check', 'build', 'run'], screenshot: true,
         ...(sendsViewport(viewport) ? { viewport: { width: viewport.width, height: viewport.height } } : {}),
@@ -168,6 +169,8 @@ export function GameVerifySummary({ verify, disabled, now }: { verify: GameVerif
         <Screenshot index={0} url={`${base}/${result.comparison.image.ref}`} headers={headers}
           alt={t('gameVerify.comparisonImage', { target: result.comparison.target })} />
       </div> : null}
+      {result.comparisonSkipped ? <p className={styles.muted} data-testid="game-verify-comparison-skipped">
+        {t('gameVerify.comparisonSkipped', { target: result.comparisonSkipped.target })}</p> : null}
       <div className={styles.actions}>
         <Button size="sm" variant="secondary" disabled={busy || disabled} onClick={() => void verify.verify()}>{t('gameVerify.verify')}</Button>
         <Button size="sm" variant="secondary" disabled={busy || disabled} onClick={() => void verify.verify(true)}>{t('gameVerify.capture')}</Button>
