@@ -301,7 +301,7 @@ export async function prepareAgentHostedRequest(input: AgentHostedRequestInput):
 
   // Pricing awaited; the run may have ended meanwhile (see `ArtBudgetLedger.runMaySpend`).
   if (!ledger.runMaySpend(runId)) return runEnded(asset);
-  const open = ledger.reusable(projectId, fingerprint, runId);
+  const open = ledger.takeReusable(projectId, fingerprint, runId);
   if (open) return request(open);
   if (budget.remainingCredits <= 0) return exhausted(budget, asset);
   if (requireApproval) {
