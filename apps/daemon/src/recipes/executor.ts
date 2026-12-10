@@ -596,6 +596,8 @@ export class RecipeExecutor {
         const candidateRoot = await recipePath(this.root, `${run.id}/${candidate.id}`);
         const state = hostedJobState(this.deps.db, candidateRoot);
         if (state === null) {
+          // Never sent, so its art-budget reservation was already given back at boot
+          // (`ArtBudgetLedger.releaseUnsentAtBoot`).
           if (!candidate.stagedFiles.length && !candidate.error) candidate.error = unsent;
           return;
         }

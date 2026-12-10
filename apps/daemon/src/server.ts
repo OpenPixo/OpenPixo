@@ -2198,6 +2198,8 @@ export async function startServer({
   });
   const artBudgetLedger = new ArtBudgetLedger(db);
   openPixoHosted.attachSettlement(artBudgetLedger);
+  // Before anything can reserve again: what the last daemon reserved and never sent is free.
+  artBudgetLedger.releaseUnsentAtBoot();
   const mediaReconcile = reconcileMediaTasksOnBoot(db, {
     terminalTtlMs: TASK_TTL_AFTER_DONE_MS,
     preserveTaskIds: pendingHostedTaskIds(db),
@@ -2396,6 +2398,8 @@ export async function startServer({
     getAppVersion: currentAppVersion,
     readAnalyticsContext,
   };
+  // A request priced while its run ended takes no charge or approval for it.
+  artBudgetLedger.attachRunLiveness((runId) => design.runs.list({ status: 'active' }).some((run: { id?: unknown }) => run.id === runId));
   // Interactive Terminal sessions (node-pty). In-memory, process-local, and
   // killed on daemon shutdown — see shutdownDaemonRuns below.
   const terminalService = createTerminalService();

@@ -324,6 +324,21 @@ function prechargeGaveUp(error: AccountError): AccountError {
   return final;
 }
 
+/**
+ * Runs one write that must be on the disk before the next step. In WAL mode
+ * better-sqlite3 commits with `synchronous = NORMAL`: a crash of this app keeps the
+ * commit, a power cut or a crash of the system can undo it. `FULL` syncs the log at
+ * this commit, and with it everything committed before. Synchronous, so nothing else
+ * runs on the connection between the two pragmas.
+ */
+function writeThrough<T>(db: Database.Database, write: () => T): T {
+  const level = Number(db.pragma('synchronous', { simple: true }));
+  if (db.inTransaction || level >= 2) return write();
+  db.pragma('synchronous = FULL');
+  try { return write(); }
+  finally { db.pragma(`synchronous = ${level}`); }
+}
+
 interface LinkRow {
   task_id: string; project_id: string; cloud_job_id: string | null; request_id: string; quote_id: string;
   service: string; params_json: string; output: string; state: string; write_root?: string | null;
@@ -615,10 +630,12 @@ export class OpenPixoHostedMedia {
     throwIfCancelled(args.signal);
     const triedBefore = this.options.db.prepare('SELECT 1 FROM openpixo_cloud_jobs WHERE request_id = ? LIMIT 1').get(args.cloudRequestId) !== undefined;
     const writeRoot = args.writeRoot ? path.resolve(args.writeRoot) : null;
-    this.options.db.prepare(`INSERT INTO openpixo_cloud_jobs
+    // No record means nothing was sent (`ArtBudgetLedger.releaseIfNeverSubmitted`, and its
+    // boot reconcile after a crash), so the record must outlast a power cut too.
+    writeThrough(this.options.db, () => this.options.db.prepare(`INSERT INTO openpixo_cloud_jobs
       (task_id, project_id, request_id, quote_id, service, params_json, output, state, write_root, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, 'submitting', ?, ?, ?)`)
-      .run(args.taskId, args.projectId, args.cloudRequestId, args.quoteId, args.service, JSON.stringify(args.params), args.output, writeRoot, this.now(), this.now());
+      .run(args.taskId, args.projectId, args.cloudRequestId, args.quoteId, args.service, JSON.stringify(args.params), args.output, writeRoot, this.now(), this.now()));
     return this.follow({ task_id: args.taskId, project_id: args.projectId, cloud_job_id: null, request_id: args.cloudRequestId,
       quote_id: args.quoteId, service: args.service, params_json: JSON.stringify(args.params), output: args.output, state: 'submitting', write_root: writeRoot },
     args.metadata, args.onProgress, args.onBytesWritten, triedBefore, checks);

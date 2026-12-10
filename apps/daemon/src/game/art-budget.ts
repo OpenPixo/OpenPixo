@@ -68,7 +68,8 @@ export interface ReserveArtBudgetCharge {
 export type ReserveArtBudgetResult =
   | { ok: true; charge: ArtBudgetCharge; reused: boolean }
   | { ok: false; reason: 'budget'; budget: ProjectArtBudget | null }
-  | { ok: false; reason: 'approval'; budget: ProjectArtBudget; approval: ArtBudgetApproval | null };
+  | { ok: false; reason: 'approval'; budget: ProjectArtBudget; approval: ArtBudgetApproval | null }
+  | { ok: false; reason: 'run-ended' };
 
 /** How a run ended, as the run registry reports it. */
 export interface ArtRunEnd {
@@ -197,7 +198,34 @@ export async function artBudgetRunFacts(input: {
 }
 
 export class ArtBudgetLedger {
+  private isRunLive: ((runId: string) => boolean) | undefined;
+  /**
+   * How many requests in this process were handed each open charge and have not
+   * given it back, by request id. Identical requests share one charge and one cloud
+   * request id, so one of them failing before it sent anything must not free the
+   * charge while another is still on its way to the cloud with it. In memory only:
+   * nothing is in flight after a restart, and `releaseUnsentAtBoot` covers that.
+   */
+  private readonly holders = new Map<string, number>();
+
   constructor(private readonly db: Database.Database, private readonly now: () => number = Date.now) {}
+
+  /**
+   * Tells the ledger which runs are still going, as the run registry sees them right
+   * now. It must answer synchronously: it is asked inside the reservation.
+   */
+  attachRunLiveness(isRunLive: (runId: string) => boolean): void { this.isRunLive = isRunLive; }
+
+  /**
+   * Whether a request made by this run may still take a charge. A run that has ended
+   * takes none: its end (`runEnded`) may already have carried its approval over to
+   * the next run, and a late request claiming it back would leave every later run
+   * refused until the user approves a new card. A request with no run, or a ledger
+   * not told about runs, is not held up here.
+   */
+  runMaySpend(runId: string | null): boolean {
+    return runId === null || !this.isRunLive || this.isRunLive(runId);
+  }
 
   /** Null until someone sets a budget for this project. */
   read(projectId: string): ProjectArtBudget | null {
@@ -332,13 +360,32 @@ export class ArtBudgetLedger {
   }
 
   /**
+   * `reusable`, for a request that will send what it gets: an open charge counts it
+   * as one more holder, which gives it back with `releaseIfNeverSubmitted` if it
+   * fails before sending.
+   */
+  takeReusable(projectId: string, fingerprint: string, runId: string | null): ArtBudgetCharge | null {
+    const charge = this.reusable(projectId, fingerprint, runId);
+    if (charge) this.hold(charge);
+    return charge;
+  }
+
+  private hold(charge: ArtBudgetCharge): void {
+    if (charge.status === 'reserved') this.holders.set(charge.requestId, (this.holders.get(charge.requestId) ?? 0) + 1);
+  }
+
+  /**
    * The one place a charge is taken. Synchronous by construction: the check and the
    * insert share a transaction with no await between them, so two requests can never
    * both pass on a budget that covers one, and two runs can never both claim one
-   * approval. An open charge is reused first: it was paid for already.
+   * approval. An open charge is reused first: it was paid for already. A run that
+   * has ended by now takes nothing (`runMaySpend`), checked in the same step. The
+   * caller holds what it gets, new or reused, until it sends it or gives it back
+   * with `releaseIfNeverSubmitted`.
    */
   reserve(input: ReserveArtBudgetCharge): ReserveArtBudgetResult {
-    return this.db.transaction((): ReserveArtBudgetResult => {
+    const result = this.db.transaction((): ReserveArtBudgetResult => {
+      if (!this.runMaySpend(input.runId)) return { ok: false, reason: 'run-ended' };
       const existing = this.reusable(input.projectId, input.fingerprint, input.runId);
       if (existing) return { ok: true, charge: existing, reused: true };
       const budget = this.read(input.projectId);
@@ -360,16 +407,20 @@ export class ArtBudgetLedger {
       const { requireApproval: _requireApproval, ...charge } = input;
       return { ok: true, reused: false, charge: { ...charge, status: 'reserved' } };
     }).immediate();
+    if (result.ok) this.hold(result.charge);
+    return result;
   }
 
   /** The cloud settled this request; records what it really charged. A no-op for a request the budget did not pay. */
   charged(requestId: string, credits: number): void {
+    this.holders.delete(requestId);
     this.db.prepare(`UPDATE project_art_budget_charges SET status = 'spent', credits = ?, updated_at = ? WHERE request_id = ?`)
       .run(credits, this.now(), requestId);
   }
 
   /** The cloud kept nothing. Never reverses a settled charge. */
   released(requestId: string): void {
+    this.holders.delete(requestId);
     this.db.prepare(`UPDATE project_art_budget_charges SET status = 'released', updated_at = ? WHERE request_id = ? AND status = 'reserved'`)
       .run(this.now(), requestId);
   }
@@ -377,11 +428,34 @@ export class ArtBudgetLedger {
   /**
    * Releases a reservation that never got as far as the cloud. The hosted module
    * records a job before its first submit, so no record means nothing was sent.
+   * Called once by each holder that failed before sending; while another request
+   * still holds the same charge, it may yet send it, so the charge stays.
    */
   releaseIfNeverSubmitted(requestId: string): void {
+    const held = this.holders.get(requestId) ?? 0;
+    if (held > 1) { this.holders.set(requestId, held - 1); return; }
+    this.holders.delete(requestId);
     this.db.prepare(`UPDATE project_art_budget_charges SET status = 'released', updated_at = ?
       WHERE request_id = ? AND status = 'reserved'
         AND NOT EXISTS (SELECT 1 FROM openpixo_cloud_jobs WHERE request_id = ?)`)
       .run(this.now(), requestId, requestId);
+  }
+
+  /**
+   * At boot, before anything can reserve again, gives back every reservation the last
+   * daemon made and never sent: it was quit or crashed between the reservation and the
+   * job record, while a request was still uploading its references. The same proof as
+   * `releaseIfNeverSubmitted`: the hosted module writes the job record through to the
+   * disk before its first submit, under the charge's own request id, so no record means
+   * the cloud never saw the request. Nothing is in flight at boot, so nothing here can
+   * race a request on its way. Returns how many were given back.
+   */
+  releaseUnsentAtBoot(): number {
+    const { changes } = this.db.prepare(`UPDATE project_art_budget_charges SET status = 'released', updated_at = ?
+      WHERE status = 'reserved'
+        AND NOT EXISTS (SELECT 1 FROM openpixo_cloud_jobs WHERE openpixo_cloud_jobs.request_id = project_art_budget_charges.request_id)`)
+      .run(this.now());
+    if (changes > 0) console.warn(`[art-budget] gave back ${changes} reservation(s) the last run of the daemon never sent`);
+    return changes;
   }
 }

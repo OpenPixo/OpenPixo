@@ -24,7 +24,9 @@ Daemon paths below are under `apps/daemon/src/`.
 
 - The daemon prices every agent request itself (`game/art-budget-spend.ts`): an agent supplies no quote, price or request id. The check and the reservation are synchronous in `ArtBudgetLedger.reserve`; do not put an await between them.
 - A charge counts as used until the cloud proves it kept nothing. `OpenPixoHostedMedia.follow` reports that proof through `HostedSettlement`; do not release on a timeout, a crash or an unknown failure.
-- A retry of an open request reuses its request id and quote, so the cloud answers with the job it already has.
+- The one exception is a reservation with no job record, which never reached the cloud: `OpenPixoHostedMedia.generate` writes the record through to the disk, under the charge's request id, before its first submit. `ArtBudgetLedger.releaseIfNeverSubmitted` gives such a reservation back in process, and `releaseUnsentAtBoot` gives back what a quit or crash left, at boot before anything can reserve.
+- A retry of an open request reuses its request id and quote, so the cloud answers with the job it already has. The ledger counts every request in the process holding such a shared charge, so one that fails before sending never frees it while another may still send it.
+- A request whose run ended while it was being priced takes no charge and claims no approval (`ArtBudgetLedger.runMaySpend`, asked inside the reservation).
 - A cancel stops a hosted request only before its job is recorded (`OpenPixoHostedMedia.generate` checks the signal right before). After that the job is paid, so a recipe run follows it to its file and ends ready with it, and a restart follows an open job back into its recipe run (`RecipeExecutor` with `hosted`) instead of calling the run failed.
 
 ## Hosted services
