@@ -210,7 +210,9 @@ describe('a new game is planned before it is built', () => {
   it('gives every screen beyond the style reference its own layout before it is built', () => {
     expect(block).toMatch(/Every screen the style reference does not show .* gets its own layout image before it is built; count those images in the art/);
     const textOnly = blockOf(composeOpenPixoGamePrompt({ gamePlan: { status: 'planning' }, streamFormat: 'plain' }), GAME_PLAN_BLOCK_HEADING);
-    expect(textOnly).toMatch(/gets a short written layout \(the place in the game it is, its biggest thing, where the rest sits\)/);
+    // 2026-12-11 blind test: screens follow the genre's commercial layout, not "a place in the game's world".
+    expect(textOnly).toMatch(/gets a short written layout \(the layout this genre's commercial games use for it, its biggest thing, where the rest sits\)/);
+    expect(textOnly).not.toMatch(/place in the game/);
     expect(textOnly).not.toMatch(/layout image/);
   });
 
@@ -345,6 +347,9 @@ describe('after approval, and for games that already exist', () => {
     const block = blockOf(composeOpenPixoGamePrompt({ gamePlan: { status: 'approved' } }), GAME_PLAN_BLOCK_HEADING);
     expect(block).toMatch(/Before you write a screen the style reference does not show .*make its layout image from the style reference with this stage's art \(the `game-key-image` skill, step 6\)/);
     expect(block).toMatch(/game verify --screenshot --compare <image>`, and name each screen's image in the project notes/);
+    // 2026-12-11 blind test: the floating-panel layout beat "a place in the game's world".
+    expect(block).toMatch(/drawn as a real screenshot of that screen in the layout this genre's commercial games use, floating panels over the dimmed game scene included/);
+    expect(block).not.toMatch(/place in the game's world/);
   });
 
   it('lists the art it will make and waits for the user before generating it', () => {
@@ -395,7 +400,7 @@ describe('a game is a game, not a webpage', () => {
   });
 
   it('rules out the webpage shape inside the canvas too', () => {
-    expect(block).toMatch(/Inside the canvas a screen is a place in the game, not a page: no flat backdrop with a title plaque over a centred column, no rows of text buttons as tabs or filters, no previous and next paging, unless the user asks for it or the game's genre draws its menus that way/);
+    expect(block).toMatch(/Inside the canvas a screen is a game screen, not a page: menus sit over the game's own scene \(panels over the dimmed game are fine\), never on a flat empty backdrop; no unstyled text buttons, no previous and next paging, unless the user asks for it or the game's genre draws its menus that way/);
   });
 
   it('keeps web-design skills away from the game, including global ones', () => {

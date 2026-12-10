@@ -14,13 +14,13 @@ One group is one sheet (one image call), 4–12 pieces. Generate only the groups
 | `hud-icons` | the game's own status and resource icons: coin, heart, clock, day, bag, the key items | core | 4x2 |
 | `slots` | empty item slot, selected slot, rarity frames (common, uncommon, rare, epic, legendary) | std | 4x2 |
 | `small-buttons` | close, back, plus, settings, pause, sound | std | 3x2 |
-| `toggles` | icon bookmark tab normal and selected (it sits on a container's edge), toggle on and off, slider track and knob, checkbox on and off | std | 4x2 |
+| `toggles` | tab normal and selected, toggle on and off, slider track and knob, checkbox on and off | std | 4x2 |
 | `prompts` | keyboard key cap, mouse buttons, gamepad A B X Y, as empty frames the engine writes the letter into | std | 4x2 |
 | `badges` | new marker, count dot, lock, check, star on and off | ext | 3x2 |
 | `containers` | the shaped holders a screen's layout image uses for lists and grids: whatever this game's setting holds things in (for example a satchel or chest interior, a book spread, a cargo crate, a terminal panel, a counter top), each with a plain inside to fill | std | 2x3 |
 | `banners` | name ribbon, victory banner, defeat banner, divider ornament | ext | 2x2 |
 
-A screen other than the master's also needs its own backdrop, the place its layout image shows, from this game's setting. Make it like a level background from the master and the layout image, not as a UI sheet, and never fill a screen with a flat colour instead. A screen's title, when it has one, sits on its container or as a small name ribbon, never as the same plaque at the top of every screen.
+A screen whose layout image shows its own backdrop behind the panels needs it made like a level background from the master and the layout image, not as a UI sheet; never fill a screen with a flat colour instead.
 
 Large single pieces that the player looks at most (the primary button, the dialogue box, the main HUD frame) are worth one image each with template 6, saved as `<name>-hq.png`.
 

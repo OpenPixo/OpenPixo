@@ -452,10 +452,12 @@ Speed, 2026-11-16. A Flash step's own model time is often one or two seconds, so
 The `A game is a game` block is always present. A browser-engine game is one
 full-viewport canvas with every screen drawn as an in-game scene; a landing page or a game
 in a box is ruled out by name, and web-design skills, including global ones the
-runtime loads on its own, must not shape it. Inside the canvas a screen is a place in the game, not a
-page: no flat backdrop with a title plaque over a centred column, no rows of text buttons as tabs or
-filters, no previous and next paging, unless the user asks for it or the genre draws its menus that way
-(2026-12-06). This rule is prompt text: a global skill is
+runtime loads on its own, must not shape it. Inside the canvas a screen is a game screen, not a
+page: menus sit over the game's own scene (panels over the dimmed game are fine), never on a flat
+empty backdrop; no unstyled text buttons and no previous and next paging, unless the user asks for it
+or the genre draws its menus that way (2026-12-06; the earlier "a place in the game" wording was
+dropped on 2026-12-11, when a blind test of layout images preferred the genre's usual floating
+panels). This rule is prompt text: a global skill is
 loaded by the runtime, outside the host's control. The web starters in `game-templates/` have
 the same shape.
 
