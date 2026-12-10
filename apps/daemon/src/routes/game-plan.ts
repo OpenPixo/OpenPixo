@@ -142,7 +142,10 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
     // Approval waits for the run to end, so the newest agent message is the one the user just read.
     const recorded = approvedPlanText(store.latestAgentMessage(id));
     const approved = { ...plan, status: 'approved' as const, approvedAt: Date.now(), ...(recorded ? { approvedPlan: recorded } : {}) };
-    const updated = store.update(id, { metadata: { ...project.metadata!, gamePlan: approved } });
+    // Setting the budget awaited the cloud; write onto the metadata as it is now.
+    const latest = store.get(id);
+    if (!latest) return http.sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'project not found');
+    const updated = store.update(id, { metadata: { ...latest.metadata!, gamePlan: approved } });
     if (!updated) return http.sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'project not found');
     store.forgetAgentSessions(id);
     ctx.gameFunnel?.record(req, 'game_plan_approved', gamePlanApprovedProperties({
