@@ -28,7 +28,7 @@ You decide the grid size, details panel, sort action and input mapping. Ask firs
 - **State marks that do not need words.** Equipped: a small corner badge. New: a dot that clears on first selection. Unusable: dimmed. Rarity: a frame tint plus a shape or pip, because colour alone fails for colour-blind players.
 - **Actions show their binding.** "Use", "Equip", "Drop" with the button glyph for the current device. Destructive actions (drop, sell, salvage) ask once or need a hold.
 - **Grid shape fits the screen.** 5–8 columns at 720p; slots at least 44 pt on touch. Long names wrap in the details panel, which allows translations 30–40 % longer.
-- **The grid sits in a container from the world** (whatever the game's setting has: a satchel, a chest, a cargo crate, a terminal panel) and fills it; long inventories scroll inside it instead of paging. A full inventory screen follows [meta-screens.md](meta-screens.md).
+- **The grid sits in the panel its layout image shows** (a framed panel over the dimmed game scene in most games, or a shaped holder such as a satchel or a terminal) and fills it; long inventories scroll inside it instead of paging. A full inventory screen follows [meta-screens.md](meta-screens.md).
 
 ## Build it
 
