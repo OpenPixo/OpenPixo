@@ -15,6 +15,7 @@ import { FadeImage, loadingFrame } from '../generate/FadeImage';
 import { leadExample, recipeExampleUrl } from '../generate/PresetCards';
 import { ReferenceUpload, type UploadedReference } from '../generate/ReferenceUpload';
 import { uploadReferences } from '../new-game/game-setup-api';
+import { useReleaseObjectUrls } from '../new-game/reference-urls';
 import { uploadGenerateReference } from '../../providers/studio';
 import { ResultDetail, resultActions, type GenerateGame } from '../generate/ResultDetail';
 import { runTitle } from '../generate/GenerateHistory';
@@ -79,6 +80,7 @@ export function ToolWorkspace({ tool, recipes, projectId, files, games, onBack, 
   const local = Boolean(tool.local);
 
   const [upload, setUpload] = useState<UploadedReference | null>(null);
+  useReleaseObjectUrls([upload?.preview]);
   const [gameFile, setGameFile] = useState('');
   const [character, setCharacter] = useState('');
   const [values, setValues] = useState<Record<string, unknown>>({});

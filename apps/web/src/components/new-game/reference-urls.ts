@@ -22,3 +22,30 @@ export function useReleaseReferenceUrls(references: readonly WizardReference[]):
     };
   }, []);
 }
+
+/**
+ * Let go of each picture preview (`blob:` URL) a component made once it no longer shows it:
+ * at once when it leaves `urls` (replaced or removed), and the rest when the component really
+ * unmounts. As above, the unmount release waits a microtask so StrictMode's remount keeps
+ * them. `urls` lists every preview the component still shows; anything but `blob:` is skipped.
+ */
+export function useReleaseObjectUrls(urls: readonly (string | null | undefined)[]): void {
+  const held = useRef<ReadonlySet<string>>(new Set());
+  const mounted = useRef(false);
+  useEffect(() => {
+    const next = new Set(urls.filter((url): url is string => typeof url === 'string' && url.startsWith('blob:')));
+    for (const url of held.current) if (!next.has(url)) URL.revokeObjectURL(url);
+    held.current = next;
+  });
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      void Promise.resolve().then(() => {
+        if (mounted.current) return;
+        for (const url of held.current) URL.revokeObjectURL(url);
+        held.current = new Set();
+      });
+    };
+  }, []);
+}

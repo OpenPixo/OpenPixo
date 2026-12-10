@@ -11,6 +11,7 @@ import { useStudioProject } from '../studio/useStudioProject';
 import { GenerateBox } from './GenerateBox';
 import { GenerateHistory, RecentRuns, runTitle } from './GenerateHistory';
 import { initialGenerateForm, presetServiceId, withKind, withPreset, withStyle, type GenerateForm } from './generate-request';
+import { useReleaseObjectUrls } from '../new-game/reference-urls';
 import { generatePresets, PresetCards, type PresetSample } from './PresetCards';
 import { PresetDrawer } from './PresetDrawer';
 import type { UploadedReference } from './ReferenceUpload';
@@ -115,7 +116,10 @@ export function GenerateView({
   // A run started here, or saved from its detail, shows at once; the next read confirms it.
   const { add } = history;
   const remember = useCallback((next: RecipeRun) => add(next), [add]);
-  const addUpload = useCallback((upload: UploadedReference) => setUploads(previous => previous.some(entry => entry.ref === upload.ref) ? previous : [...previous, upload]), []);
+  // The same picture again is the same ref: the newer upload takes its place, and the older preview is let go.
+  const addUpload = useCallback((upload: UploadedReference) => setUploads(previous => previous.some(entry => entry.ref === upload.ref)
+    ? previous.map(entry => entry.ref === upload.ref ? upload : entry) : [...previous, upload]), []);
+  useReleaseObjectUrls(uploads.map(upload => upload.preview));
   const runs = history.runs;
   // A dialog keeps showing what it showed while it fades out, and lets go once it has closed.
   const [shownDetail, setShownDetail] = useState(detail);

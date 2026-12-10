@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RecipeRun, RecipeSummary } from '@openpixo/contracts';
 import { I18nProvider } from '../../../src/i18n';
@@ -215,6 +216,48 @@ describe('starting from a picture on the gallery', () => {
     render(<I18nProvider initial="zh-CN"><ToolWorkspace tool={walkSheet} recipes={[walkSheet, walk]} projectId="p1" files={[]} games={[{ id: 'p1', name: 'Game' }]}
       onBack={vi.fn()} onOpenAccount={vi.fn()} onFilesChanged={vi.fn()} onOpenFile={vi.fn()} /></I18nProvider>);
     expect((await screen.findByTestId('tools-handed-problem')).textContent).toContain('拖进来的图片没能加进来');
+  });
+});
+
+describe('picture previews on a tool\'s page', () => {
+  let made: string[];
+  let revoked: string[];
+  beforeEach(() => {
+    made = []; revoked = [];
+    vi.stubGlobal('URL', Object.assign(class extends URL {}, {
+      createObjectURL: () => { const url = `blob:preview-${made.length + 1}`; made.push(url); return url; },
+      revokeObjectURL: (url: string) => { revoked.push(url); },
+    }));
+  });
+  const upload = (name: string) => act(async () => {
+    fireEvent.change(screen.getByTestId('generate-upload-input'), { target: { files: [new File([new Uint8Array([1, 2, 3, 4])], name, { type: 'image/png' })] } });
+  });
+
+  it('lets go of a replaced preview at once and of the last one when the page closes, even in strict mode', async () => {
+    api.uploads = ['references/a.png', 'references/b.png'];
+    const { unmount } = render(<StrictMode><I18nProvider initial="en"><ToolWorkspace tool={walkSheet} recipes={[walkSheet, walk]} projectId={null} files={[]} games={[]}
+      onBack={vi.fn()} onOpenAccount={vi.fn()} onFilesChanged={vi.fn()} onOpenFile={vi.fn()} /></I18nProvider></StrictMode>);
+    await upload('A.png');
+    await waitFor(() => expect(screen.getByTestId('tools-picture-preview').getAttribute('src')).toBe('blob:preview-1'));
+    // Strict mode's extra unmount and mount let go of nothing that is still shown.
+    await act(async () => { await Promise.resolve(); });
+    expect(revoked).toEqual([]);
+    await upload('B.png');
+    await waitFor(() => expect(screen.getByTestId('tools-picture-preview').getAttribute('src')).toBe('blob:preview-2'));
+    expect(revoked).toEqual(['blob:preview-1']);
+    unmount();
+    await act(async () => { await Promise.resolve(); });
+    expect(revoked).toEqual(['blob:preview-1', 'blob:preview-2']);
+  });
+
+  it('lets go of the preview of a picture dropped on the gallery when the page closes', async () => {
+    handOffPicture(new File([new Uint8Array([1, 2, 3, 4])], 'Knight.png', { type: 'image/png' }), 'sprite-walk-sheet-8dir');
+    const { unmount } = render(<I18nProvider initial="en"><ToolWorkspace tool={walkSheet} recipes={[walkSheet, walk]} projectId={null} files={[]} games={[]}
+      onBack={vi.fn()} onOpenAccount={vi.fn()} onFilesChanged={vi.fn()} onOpenFile={vi.fn()} /></I18nProvider>);
+    await waitFor(() => expect(screen.getByTestId('tools-picture-preview').getAttribute('src')).toBe('blob:preview-1'));
+    unmount();
+    await act(async () => { await Promise.resolve(); });
+    expect(revoked).toEqual(['blob:preview-1']);
   });
 });
 
