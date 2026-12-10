@@ -70,12 +70,84 @@ describe("desktop updater scheduler", () => {
 
       expect(readSilentPreference).toHaveBeenCalledTimes(1);
       expect(updater.installUpdate).toHaveBeenCalledTimes(1);
-      expect(updater.installUpdate).toHaveBeenCalledWith({ trigger: "silent" });
+      expect(updater.installUpdate).toHaveBeenCalledWith(expect.objectContaining({ trigger: "silent" }));
       expect(updater.checkForUpdates).toHaveBeenCalledWith({ trigger: "silent" });
       expect(requestQuit).toHaveBeenCalledTimes(1);
       expect(scheduler.isRunning()).toBe(false);
       await vi.advanceTimersByTimeAsync(500);
       expect(updater.checkForUpdates).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // The restart-safety check runs before the archive is verified, which takes a
+  // while. A task the user starts in that window must stop the silent restart.
+  it("re-checks restart safety before committing the startup silent apply", async () => {
+    vi.useFakeTimers();
+    const requestQuit = vi.fn();
+    // Clear at the first look; a task has started by the time the apply commits.
+    const restartIsSafe = vi.fn().mockResolvedValueOnce(true).mockResolvedValue(false);
+    const payloadStatus = {
+      arch: "x64",
+      artifact: {
+        name: "openpixo-1.0.1-win-x64-payload.7z",
+        platformKey: "win",
+        size: 1024,
+        type: "payload",
+        url: "https://example.invalid/payload.7z",
+      },
+      capabilities: {
+        canApplyInPlace: true,
+        canDownload: true,
+        canOpenInstaller: false,
+        requiresManualInstall: false,
+      },
+      channel: DESKTOP_UPDATE_CHANNELS.BETA,
+      currentVersion: "1.0.0",
+      downloadPath: "C:/updates/payload.7z",
+      enabled: true,
+      mode: "package-launcher" as const,
+      platform: "win32",
+      state: DESKTOP_UPDATE_STATES.DOWNLOADED,
+      supported: true,
+    };
+    // Like the real updater: an apply that is no longer confirmed changes nothing.
+    const installUpdate = vi.fn(async (options?: { confirmApply?: () => Promise<boolean> }) => {
+      if (options?.confirmApply != null && !(await options.confirmApply())) return payloadStatus;
+      return {
+        ...payloadStatus,
+        installResult: { activeVersion: "1.0.1", dryRun: false, openedAt: "2026-12-11T00:00:00.000Z", path: "C:/updates/payload.7z" },
+      };
+    });
+    const updater = {
+      checkForUpdates: vi.fn(async () => payloadStatus),
+      config: {},
+      downloadUpdate: vi.fn(),
+      handle: vi.fn(),
+      installUpdate,
+      shouldAutoCheck: vi.fn(() => true),
+      snapshot: vi.fn(() => ({ ...payloadStatus, installResult: undefined })),
+      status: vi.fn(async () => payloadStatus),
+      subscribe: vi.fn(() => () => undefined),
+    };
+    try {
+      const scheduler = createDesktopUpdaterScheduler(updater as any, {
+        backoffInitialMs: 100,
+        backoffMaxMs: 1000,
+        initialDelayMs: 10,
+        intervalMs: 100,
+        startupSilentPayloadUpdate: { isEnabled: restartIsSafe, requestQuit },
+      });
+
+      scheduler.start();
+      await vi.advanceTimersByTimeAsync(10);
+
+      expect(installUpdate).toHaveBeenCalledTimes(1);
+      expect(restartIsSafe).toHaveBeenCalledTimes(2);
+      expect(requestQuit).not.toHaveBeenCalled();
+      expect(scheduler.isRunning()).toBe(true);
+      scheduler.stop("test");
     } finally {
       vi.useRealTimers();
     }

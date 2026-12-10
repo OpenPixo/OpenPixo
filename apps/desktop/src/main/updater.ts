@@ -172,6 +172,12 @@ export type LoadedRelease = {
 
 type ActionOptions = {
   autoDownload?: boolean;
+  /**
+   * Install only: asked once the archive is verified, right before the launcher
+   * pointer moves and the restart is armed. Answering false (or failing) stops
+   * the install with nothing changed; the release stays downloaded.
+   */
+  confirmApply?: () => Promise<boolean>;
   trigger?: "manual" | "silent";
 };
 
@@ -1323,6 +1329,13 @@ export function createDesktopUpdater(
       );
     }
     metric("install_verify", "success");
+    // Verifying a large archive takes a while; what made the install safe to
+    // start (no running task) may have changed. This is the last point where
+    // stopping leaves nothing half done.
+    if (options.confirmApply != null && !(await options.confirmApply().catch(() => false))) {
+      logUpdateEvent("install-not-confirmed", { key: activeRelease.ref.key, trigger: options.trigger ?? "manual" });
+      return setState(DESKTOP_UPDATE_STATES.DOWNLOADED);
+    }
     metric("install_open", "started");
     if (activeRelease.ref.artifact.type === "payload") {
       let observation: InstallerObservationHandle | null = null;
