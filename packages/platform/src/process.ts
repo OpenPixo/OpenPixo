@@ -599,6 +599,16 @@ async function captureWindowsStampedProcessTrees<
  * Collect the transitive set of descendant PIDs (including the roots) from a
  * process snapshot list, returned sorted descending so children precede parents.
  *
+ * A parent PID alone does not prove parenthood: Windows keeps an orphan's
+ * parent PID after the parent exits and reuses PIDs, so an orphan such as
+ * Explorer or a browser can name a PID that now belongs to one of our
+ * processes. When both sides carry an OS creation time, a process is a child
+ * only of the newest generation of its parent PID that was created at or
+ * before it; an older process is never adopted. Links where either side has no
+ * creation time (POSIX `ps` snapshots) are followed as before. The snapshot
+ * list may merge several captures, so one PID may appear in several
+ * generations.
+ *
  * @param processes - The full process snapshot list to walk.
  * @param rootPids - The root PIDs whose subtrees to collect (non-numbers ignored).
  * @returns The unique PIDs of the roots and all their descendants, descending.
@@ -607,23 +617,42 @@ export function collectProcessTreePids(
   processes: ProcessSnapshot[],
   rootPids: Array<number | null | undefined>,
 ): number[] {
-  const queue = [...new Set(rootPids.filter((pid): pid is number => typeof pid === "number"))];
-  const visited = new Set<number>();
-  const childrenByParent = new Map<number, number[]>();
-  for (const processInfo of processes) {
-    const children = childrenByParent.get(processInfo.ppid) ?? [];
-    children.push(processInfo.pid);
-    childrenByParent.set(processInfo.ppid, children);
+  type Generation = { pid: number; startedAtMs: number | undefined };
+  const knownTime = (value: number | undefined): value is number =>
+    typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+  const generationsByPid = new Map<number, Set<number | undefined>>();
+  const childrenByParent = new Map<number, Generation[]>();
+  for (const { pid, ppid, startedAtMs } of processes) {
+    const startedAt = knownTime(startedAtMs) ? startedAtMs : undefined;
+    generationsByPid.set(pid, (generationsByPid.get(pid) ?? new Set()).add(startedAt));
+    const children = childrenByParent.get(ppid) ?? [];
+    children.push({ pid, startedAtMs: startedAt });
+    childrenByParent.set(ppid, children);
   }
-  while (queue.length > 0) {
-    const pid = queue.shift();
-    if (pid == null || visited.has(pid)) continue;
-    visited.add(pid);
-    for (const childPid of childrenByParent.get(pid) ?? []) {
-      if (!visited.has(childPid)) queue.push(childPid);
+  const belongsTo = (child: Generation, parent: Generation): boolean => {
+    if (parent.startedAtMs === undefined || child.startedAtMs === undefined) return true;
+    if (child.startedAtMs < parent.startedAtMs) return false;
+    for (const other of generationsByPid.get(parent.pid) ?? []) {
+      if (other !== undefined && other > parent.startedAtMs && other <= child.startedAtMs) return false;
+    }
+    return true;
+  };
+
+  const queue: Generation[] = [...new Set(rootPids.filter((pid): pid is number => typeof pid === "number"))]
+    .flatMap(pid => [...(generationsByPid.get(pid) ?? [undefined])].map(startedAtMs => ({ pid, startedAtMs })));
+  const visited = new Set<string>();
+  const pids = new Set<number>();
+  for (let index = 0; index < queue.length; index++) {
+    const parent = queue[index]!;
+    const key = `${parent.pid}@${parent.startedAtMs ?? "?"}`;
+    if (visited.has(key)) continue;
+    visited.add(key);
+    pids.add(parent.pid);
+    for (const child of childrenByParent.get(parent.pid) ?? []) {
+      if (belongsTo(child, parent)) queue.push(child);
     }
   }
-  return [...visited].sort((left, right) => right - left);
+  return [...pids].sort((left, right) => right - left);
 }
 
 /**

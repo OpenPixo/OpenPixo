@@ -69,6 +69,30 @@ describe("collectProcessTreePids", () => {
     const processes = [snapshot(100, 200), snapshot(200, 100)];
     expect(collectProcessTreePids(processes, [100])).toEqual([200, 100]);
   });
+
+  // Windows keeps an orphan's parent PID after the parent exits and reuses PIDs: an orphan (Explorer,
+  // a browser) whose dead parent's PID was later given to our process is not our child.
+  const timed = (pid: number, ppid: number, startedAtMs?: number): ProcessSnapshot =>
+    ({ command: `pid-${pid}`, pid, ppid, ...(startedAtMs === undefined ? {} : { startedAtMs }) });
+
+  it("does not adopt a process created before the parent whose PID it names", () => {
+    const processes = [timed(100, 1, 50), timed(200, 100, 10), timed(201, 200, 20), timed(300, 100, 60)];
+    expect(collectProcessTreePids(processes, [100])).toEqual([300, 100]);
+  });
+
+  it("follows each generation of a reused PID only to its own children", () => {
+    // Snapshots merged across captures: our child 300 exited and its PID went to a newer process;
+    // an orphan older than both generations of 300 still names 300 as its parent.
+    // 600 was created after the newer 300 existed, so it is that process's child, not ours.
+    const processes = [timed(100, 1, 50), timed(300, 100, 60), timed(400, 300, 70), timed(300, 1, 90), timed(500, 300, 30),
+      timed(600, 300, 95)];
+    expect(collectProcessTreePids(processes, [100])).toEqual([400, 300, 100]);
+  });
+
+  it("keeps following links when either side has no creation time", () => {
+    const processes = [timed(100, 1, 50), timed(200, 100), timed(300, 200, 10), timed(400, 1), timed(500, 400, 5)];
+    expect(collectProcessTreePids(processes, [100, 400])).toEqual([500, 400, 300, 200, 100]);
+  });
 });
 
 describe("selectStampedProcessesAtInvocation", () => {
