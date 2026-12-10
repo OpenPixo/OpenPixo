@@ -21,14 +21,18 @@ export const READ_ONLY_TURN_TOOL_OPERATIONS = [
 
 const SHELL_TOOLS = new Set(['Bash', 'PowerShell']);
 type Shell = 'bash' | 'powershell';
-// The host CLI subcommands that read or make concept art. Nothing that scaffolds.
+// The host CLI subcommands that read, look at or make concept art. Nothing that scaffolds.
+// `look` sends one picture to the image viewer and prints its answer; the token may already
+// do it on a read-only turn (`image:look`), and without it the OpenPixo-credits agent, which
+// does not see pictures, cannot check the style samples it is planning with.
 const HOST_CLI_SUBCOMMANDS = [
   'media generate', 'media wait',
   'style list', 'style info', 'style set', 'style get', 'style reference',
   'recipe list', 'recipe show',
   'project game-setup',
+  'look',
 ] as const;
-const HOST_CLI = new RegExp(String.raw`^(?:"?\$\{?PIXO_NODE_BIN\}?"?\s+"?\$\{?PIXO_BIN\}?"?|&\s*\$env:PIXO_NODE_BIN\s+\$env:PIXO_BIN|pixo)\s+(?:${HOST_CLI_SUBCOMMANDS.map(sub => sub.replace(' ', String.raw`\s+`)).join('|')})\b`);
+const HOST_CLI = new RegExp(String.raw`^(?:"?\$\{?PIXO_NODE_BIN\}?"?\s+"?\$\{?PIXO_BIN\}?"?|&\s*"?\$env:PIXO_NODE_BIN"?\s+"?\$env:PIXO_BIN"?|pixo)\s+(?:${HOST_CLI_SUBCOMMANDS.map(sub => sub.replace(' ', String.raw`\s+`)).join('|')})\b`);
 // Outside quotes these chain a second command, run one inside this one, or write a file.
 // Parentheses matter to PowerShell, which evaluates `(…)` in an argument.
 const SHELL_CONTROL = /[;&|<>`\n\r()]/;
@@ -115,11 +119,20 @@ export function readOnlyTurnClaudeDecision(payload: ClaudeApprovalInput): Claude
     : { behavior: 'deny', message: READ_ONLY_TURN_MESSAGE };
 }
 
-// OpenCode runs bash. Each allowed command is named in full; a trailing ` *` covers its arguments.
-const OPENCODE_HOST_CLI_FORMS = ['"$PIXO_NODE_BIN" "$PIXO_BIN"', '"${PIXO_NODE_BIN}" "${PIXO_BIN}"', '$PIXO_NODE_BIN $PIXO_BIN', 'pixo'] as const;
+// OpenCode's shell is bash, or PowerShell on Windows, where it is what the bundled agent gets;
+// the prompt gives each its own form (`& $env:PIXO_NODE_BIN $env:PIXO_BIN …`). Each allowed
+// command is named in full; a trailing ` *` covers its arguments. OpenCode 1.18 checks each
+// command it parses out of the line on its own, by its text.
+const OPENCODE_HOST_CLI_FORMS = [
+  '"$PIXO_NODE_BIN" "$PIXO_BIN"', '"${PIXO_NODE_BIN}" "${PIXO_BIN}"', '$PIXO_NODE_BIN $PIXO_BIN',
+  '& $env:PIXO_NODE_BIN $env:PIXO_BIN', '& "$env:PIXO_NODE_BIN" "$env:PIXO_BIN"',
+  'pixo',
+] as const;
 const OPENCODE_READ_PROBES = ['ls', 'dir', 'cat', 'type', 'git status', 'git log'] as const;
 // Listed last so they win over every allow: anything that chains, redirects or substitutes.
-const OPENCODE_SHELL_CONTROL = ['*;*', '*&*', '*|*', '*>*', '*<*', '*`*', '*$(*', '*\n*', '*\r*'] as const;
+// `?*&*` spares only PowerShell's call operator at the very start of a command, which the
+// PowerShell form needs; any other `&` (`a & b`, `&&`, a second `& cmd`) is still refused.
+const OPENCODE_SHELL_CONTROL = ['*;*', '?*&*', '*|*', '*>*', '*<*', '*`*', '*$(*', '*\n*', '*\r*'] as const;
 
 function openCodeReadOnlyBashRules(): Record<string, 'allow' | 'deny'> {
   const rules: Record<string, 'allow' | 'deny'> = { '*': 'deny' };

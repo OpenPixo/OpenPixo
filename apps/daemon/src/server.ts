@@ -2718,6 +2718,7 @@ export async function startServer({
     hasCloudSession: () => openPixoAccount.hasSession(),
     mediaTasks: mediaTaskStore.mediaTasks,
     createMediaTask: mediaTaskStore.createMediaTask,
+    liveTaskWritingOutput: mediaTaskStore.liveTaskWritingOutput,
     persistMediaTask: mediaTaskStore.persistMediaTask,
     appendTaskProgress: mediaTaskStore.appendTaskProgress,
     notifyTaskWaiters: mediaTaskStore.notifyTaskWaiters,

@@ -573,9 +573,11 @@ what it cost; read it before the next call.
 
 \`media generate\` waits up to ~25 s and prints either \`{"file":{...}}\` or
 \`{"taskId":"...","nextSince":n}\`. On a \`taskId\`, loop
-\`"$PIXO_NODE_BIN" "$PIXO_BIN" media wait <taskId> --since <nextSince>\`: exit \`0\` is
+\`"$PIXO_NODE_BIN" "$PIXO_BIN" media wait <taskId> --since <nextSince>\`
+(PowerShell: \`& $env:PIXO_NODE_BIN $env:PIXO_BIN media wait <taskId> --since <nextSince>\`): exit \`0\` is
 done (last stdout line is \`{"file":{...}}\`), exit \`2\` is still running (repeat
-with the returned \`nextSince\`; not an error), exit \`5\` is failed. Never say a
+with the returned \`nextSince\`; not an error), exit \`5\` is failed. The wait blocks
+until the file is written, so never wait by listing the output folder. Never say a
 render started or finished unless the command ran and returned that.
 
 ${gameModelSection(input)}
