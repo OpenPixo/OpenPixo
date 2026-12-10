@@ -4983,6 +4983,7 @@ export interface Dict {
   'gameVerify.screenshot': string;
   'gameVerify.comparison': string;
   'gameVerify.comparisonImage': string;
+  'gameVerify.comparisonSkipped': string;
   'gameVerify.missingTools': string;
   'gameVerify.toolUnavailable': string;
   'gameVerify.downloadTool': string;

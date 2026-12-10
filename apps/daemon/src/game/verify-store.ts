@@ -65,6 +65,10 @@ export async function registerGameVerifyResult(dir: string, input: unknown, runI
     if (typeof ref !== 'string' || value.screenshots.some(shot => shot.ref === ref) || !result.screenshots.length) throw new Error('Invalid comparison image');
     result.comparison = { target: parseGameCompareTarget(value.comparison.target), image: await gameVerifyImage(dir, ref) };
   }
+  if (value.comparisonSkipped !== undefined) {
+    if (value.comparison !== undefined || value.comparisonSkipped?.reason !== 'missing') throw new Error('Invalid skipped comparison');
+    result.comparisonSkipped = { target: parseGameCompareTarget(value.comparisonSkipped.target), reason: 'missing' };
+  }
   await mkdir(dir, { recursive: true });
   // Keep every registration (including its runId) and a cheap toolbar read pointer.
   const record = randomUUID();

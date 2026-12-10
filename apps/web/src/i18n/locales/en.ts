@@ -4751,6 +4751,7 @@ export const en: Dict = {
   'gameVerify.screenshot': 'Game screenshot {n}',
   'gameVerify.comparison': 'Target {target} on the left, this screenshot on the right. Run + screenshot compares with it again.',
   'gameVerify.comparisonImage': '{target} beside the screenshot',
+  'gameVerify.comparisonSkipped': 'No comparison: {target} is no longer in the project. Run + screenshot takes plain screenshots now.',
   'gameVerify.missingTools': 'Missing tools: {tools}',
   'gameVerify.toolUnavailable': 'Could not find {name} ({tool}).',
   'gameVerify.downloadTool': 'Download {name}',

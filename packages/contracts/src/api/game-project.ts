@@ -145,12 +145,23 @@ export interface GameVerifyResult {
   playtest?: GamePlaytestReport;
   /** The `compare` target and the first screenshot side by side, target on the left. */
   comparison?: GameVerifyComparison;
+  /**
+   * The game view's screenshot named a `compare` target that is no longer in the project
+   * (renamed or deleted): the screenshot ran without it. Never set alongside `comparison`.
+   */
+  comparisonSkipped?: GameVerifyComparisonSkipped;
 }
 
 export interface GameVerifyComparison {
   /** The project-relative target path the request named. */
   target: string;
   image: GameVerifyScreenshot;
+}
+
+export interface GameVerifyComparisonSkipped {
+  /** The project-relative target path the request named. */
+  target: string;
+  reason: 'missing';
 }
 
 /** CLI preparation only: fetching this context never executes project commands. */

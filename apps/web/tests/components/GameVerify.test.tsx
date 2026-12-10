@@ -240,3 +240,34 @@ it('shows a stored comparison with its target and keeps comparing on Run + scree
   const [, init] = callsTo(fetchMock, '/game/verify', 'POST')[0] as [string, RequestInit];
   expect(JSON.parse(String(init.body))).toEqual({ steps: ['check', 'build', 'run'], screenshot: true, compare: 'concept/screen-bag.png' });
 });
+
+// A renamed or deleted layout image used to block every later Run + screenshot from this view.
+it.each([
+  ['en', 'Run + screenshot', 'No comparison: concept/screen-bag.png is no longer in the project. Run + screenshot takes plain screenshots now.'],
+  ['zh-CN', '运行并截图', '没有对照：项目里已找不到 concept/screen-bag.png。之后运行并截图只截图，不再对照。'],
+] as const)('says a comparison was skipped because its image is gone, and stops sending that target (%s)', async (locale, capture, note) => {
+  const comparison = { target: 'concept/screen-bag.png', image: { ref: 'cmp-1', width: 1092, height: 990 } };
+  const skipped: GameVerifyResult = { ...passed, screenshots: [{ ref: 'shot-4', width: 540, height: 960 }],
+    comparisonSkipped: { target: 'concept/screen-bag.png', reason: 'missing' } };
+  const fetchMock = routeFetch((path, method) => {
+    if (path.endsWith('/game/verify/latest')) return Response.json({ ...passed, screenshots: [{ ref: 'shot-3', width: 540, height: 960 }], comparison });
+    if (path.endsWith('/game/verify') && method === 'POST') return Response.json(skipped);
+    if (/\/game\/verify\/(cmp-1|shot-\d)$/.test(path)) return new Response(new Blob(['x'], { type: 'image/jpeg' }));
+    return undefined;
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  renderGameView({}, locale);
+  const summary = await screen.findByTestId('game-verify-summary');
+  fireEvent.click(within(summary).getByRole('button', { expanded: false }));
+  await within(summary).findByTestId('game-verify-comparison');
+  fireEvent.click(within(summary).getByRole('button', { name: capture }));
+  expect(await within(summary).findByText(note)).toBeTruthy();
+  expect(within(summary).queryByTestId('game-verify-comparison')).toBeNull();
+  fireEvent.click(within(summary).getByRole('button', { name: capture }));
+  await flush();
+  const bodies = callsTo(fetchMock, '/game/verify', 'POST').map(call => JSON.parse(String((call as [string, RequestInit])[1].body)));
+  expect(bodies).toEqual([
+    { steps: ['check', 'build', 'run'], screenshot: true, compare: 'concept/screen-bag.png' },
+    { steps: ['check', 'build', 'run'], screenshot: true },
+  ]);
+});
