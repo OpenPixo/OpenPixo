@@ -168,8 +168,11 @@ const sleep = (ms: number) => new Promise<void>(resolve => { setTimeout(resolve,
 
 const ID_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
 
-/** Names one message. A retry repeats it, so the service stores the message once. */
-function newSendId(): string {
+/**
+ * Names one message or one registration. A retry repeats it, so the service stores the message
+ * once and answers a repeated registration with the same player.
+ */
+function newRequestId(): string {
   const bytes = new Uint8Array(20);
   const crypto = (globalThis as { crypto?: { getRandomValues?(array: Uint8Array): Uint8Array } }).crypto;
   if (crypto?.getRandomValues) crypto.getRandomValues(bytes);
@@ -225,9 +228,9 @@ class OnlineClient {
    * - reads, `put`, `remove`, `me` and `forgetMe` leave the same result when run twice;
    * - `send` carries a `sendId`, so the service stores the message once;
    * - `recordMatch` is refused as used, which recordMatch then counts as recorded;
-   * - `register` can leave behind a player nobody holds a token for. Not repeating it would not
-   *   prevent that, because the next call registers again; only the service can, by answering a
-   *   repeated registration with the same player.
+   * - `register` carries a `registerId`, so the service answers the repeat with the same player
+   *   (and a new token). A service from before registerId ignores it and can leave behind a player
+   *   nobody holds a token for.
    * `token` signs the request; it stays the same for the repeat.
    */
   private async post(body: Record<string, unknown>, token: string | null): Promise<Exchange> {
@@ -252,7 +255,7 @@ class OnlineClient {
   private async register(): Promise<void> {
     this.registering ??= (async () => {
       try {
-        const { reply } = await this.post({ op: 'register' }, null);
+        const { reply } = await this.post({ op: 'register', registerId: newRequestId() }, null);
         if (!reply.ok) throw failure(reply);
         this.player = reply.player as OnlinePlayer;
         this.keepToken(reply.token as string);
@@ -432,7 +435,7 @@ export const online = {
   async send(player: string, data: unknown): Promise<void> {
     if (typeof player !== 'string' || !player) throw new OnlineError('bad-request', undefined, 'send needs a player id.');
     jsonBytes(data, MAX_INBOX_BYTES, 'message');
-    await client.call({ op: 'send', to: player, data, sendId: newSendId() });
+    await client.call({ op: 'send', to: player, data, sendId: newRequestId() });
   },
 
   /** This player's messages, newest first. */

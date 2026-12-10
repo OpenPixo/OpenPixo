@@ -350,6 +350,29 @@ describe('inbox', () => {
   });
 });
 
+describe('repeated registration', () => {
+  it('answers a repeated registerId with the same player and a new token, for ten minutes', () => {
+    const first = ok(null, { op: 'register', registerId: 'reg-0001' });
+    const again = ok(null, { op: 'register', registerId: 'reg-0001' });
+    expect(again.player).toEqual(first.player);
+    // Only the token's hash is kept, so the repeat carries a new token and the lost one stops working.
+    expect(again.token).not.toBe(first.token);
+    expect(ok(again.token, { op: 'me' }).player).toEqual(first.player);
+    expect(refused(first.token, { op: 'me' })).toBe('unauthorized');
+    expect(emulator.summary('game').players).toBe(1);
+    // Another id, no id, another project, or the same id after ten minutes: a new player.
+    expect(ok(null, { op: 'register', registerId: 'reg-0002' }).player.id).not.toBe(first.player.id);
+    expect(register().player.id).not.toBe(first.player.id);
+    expect(ok(null, { op: 'register', registerId: 'reg-0001' }, 'other').player.id).not.toBe(first.player.id);
+    clock += 10 * 60_000;
+    expect(ok(null, { op: 'register', registerId: 'reg-0001' }).player).toEqual(first.player);
+    clock += 1;
+    expect(ok(null, { op: 'register', registerId: 'reg-0001' }).player.id).not.toBe(first.player.id);
+    expect(refused(null, { op: 'register', registerId: 'short' })).toBe('bad-request');
+    expect(refused(null, { op: 'register', registerId: 12345678 })).toBe('bad-request');
+  });
+});
+
 describe('forgetMe', () => {
   it('deletes the player, their documents, inbox, messages they sent and matches', () => {
     const me = register();
@@ -420,9 +443,9 @@ describe('creator tools', () => {
   it('migrates a fresh database to the current schema version', () => {
     register();
     const db = emulator['db']('game');
-    expect(db.prepare("select v from meta where k = 'schema_version'").get()).toEqual({ v: '3' });
+    expect(db.prepare("select v from meta where k = 'schema_version'").get()).toEqual({ v: '4' });
     const indexes = (db.prepare("select name from sqlite_master where type = 'index' and name not like 'sqlite_%' order by name").all() as { name: string }[]).map(row => row.name);
-    expect(indexes).toEqual(['docs_rating', 'docs_score', 'inbox_player', 'inbox_send', 'matches_player']);
+    expect(indexes).toEqual(['docs_rating', 'docs_score', 'inbox_player', 'inbox_send', 'matches_player', 'players_register']);
     const tables = (db.prepare("select name from sqlite_master where type = 'table' and name not like 'sqlite_%' order by name").all() as { name: string }[]).map(row => row.name);
     expect(tables).toEqual(['docs', 'inbox', 'matches', 'meta', 'players']);
     emulator.dispose();
@@ -456,7 +479,8 @@ insert into players values ('pold', 'hash', 7, 1, 1);`);
   emulator = new OnlineEmulator({ dataDir, now: () => clock });
   expect(emulator.summary('old').players).toBe(1);
   const db = emulator['db']('old');
-  expect(db.prepare("select v from meta where k = 'schema_version'").get()).toEqual({ v: '3' });
+  expect(db.prepare("select v from meta where k = 'schema_version'").get()).toEqual({ v: '4' });
   expect(db.prepare("select name from sqlite_master where name = 'inbox_player'").get()).toBeTruthy();
   expect(db.prepare("select name from sqlite_master where name = 'inbox_send'").get()).toBeTruthy();
+  expect(db.prepare("select name from sqlite_master where name = 'players_register'").get()).toBeTruthy();
 });

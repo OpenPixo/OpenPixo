@@ -135,8 +135,13 @@ therefore carries a `sendId` the SDK makes up once per message; a second `send` 
 with the same `sendId` is answered as sent and stored once. Games built before `sendId` send none,
 and each of their sends is stored. A repeated `recordMatch` is refused as used (`match-expired`);
 when the match came from `pick` on the same page less than 29 minutes earlier, the SDK reads both
-ratings back and returns them as the result instead. A repeated `register` can leave a player row
-nobody holds a token for; only an idempotent registration in the service would avoid that.
+ratings back and returns them as the result instead. `register` carries a `registerId` the SDK
+makes up once per registration attempt and reuses on its retry; a second `register` with the same
+`registerId` within 10 minutes (`ONLINE_REGISTER_REPEAT_MS`) gets the same player with a new token,
+since only the token's hash is stored (the lost token stops working), and counts neither as a new
+player nor toward the per-address new-player limit. Games built before `registerId` send none, and
+a service from before it ignores it; a lost registration answer can then still leave a player row
+nobody holds a token for.
 
 When a refusal says the player's token is unknown (`unauthorized`), the SDK drops that token only
 if it is still the one it holds, and calls at the same moment share one registration, so a slow
@@ -158,6 +163,8 @@ create table matches (id text primary key, player text not null, collection text
   opponent text not null, key text not null, created_at integer not null, used integer not null default 0);
 create table meta (k text primary key, v text not null);  -- schema version, usage counters, state
 alter table inbox add column send_id text;  -- a later version; null for games built before sendId
+alter table players add column register_id text;  -- a later version; null for games built before registerId
+create index players_register on players (register_id);
 ```
 
 Each copy migrates itself on wake from `meta.schema_version`. Changes must stay additive.
