@@ -40,6 +40,15 @@ function storedGame(): string | null {
 function storeGame(id: string | null) {
   try { if (id) window.localStorage.setItem(LAST_GAME_KEY, id); else window.localStorage.removeItem(LAST_GAME_KEY); } catch { /* a convenience only */ }
 }
+/**
+ * The game 生成 works for: the one picked (or remembered) while the list of games has it.
+ * Before the list is read the pick is kept, so opening 生成 for a game does not flicker to
+ * none; once it is read, a game it lacks is gone, even when no game is left at all, and
+ * nothing is made for it.
+ */
+export function pickedGame(picked: string | null, listed: boolean, gamesLoading: boolean): string | null {
+  return picked && (listed || gamesLoading) ? picked : null;
+}
 const time = (value: number | string | undefined) => typeof value === 'number' ? value : Date.parse(value ?? '') || 0;
 
 /**
@@ -47,10 +56,12 @@ const time = (value: number | string | undefined) => typeof value === 'number' ?
  * for none. The game picker at the top decides where references come from and which
  * game a result is saved into; with no game, results wait in history until saved into one.
  */
-export function GeneratePage({ routeProjectId, games, onOpenAccount, onOpenExtensions }: {
+export function GeneratePage({ routeProjectId, games, gamesLoading = false, onOpenAccount, onOpenExtensions }: {
   /** `/generate/:projectId`: the game an entry point opened 生成 for. */
   routeProjectId: string | undefined;
   games: readonly PageGame[];
+  /** The list of games is still being read (or could not be read), so an empty list does not yet mean no games. */
+  gamesLoading?: boolean | undefined;
   onOpenAccount: () => void;
   onOpenExtensions: () => void;
 }) {
@@ -63,12 +74,16 @@ export function GeneratePage({ routeProjectId, games, onOpenAccount, onOpenExten
     .map(game => ({ id: game.id, name: game.name })), [games]);
   const known = useCallback((id: string | null | undefined) => Boolean(id && games.some(game => game.id === id)), [games]);
   const [picked, setPicked] = useState<string | null>(() => routeProjectId ?? storedGame());
-  const projectId = picked && (known(picked) || !games.length) ? picked : null;
+  const projectId = pickedGame(picked, known(picked), gamesLoading);
   const [files, setFiles] = useState<ProjectFile[]>(NO_FILES);
   const [section, setSection] = useState<GenerateSection>('create');
   const [handoff, setHandoff] = useState<PageHandoff>({ projectId: null, references: [], request: 0, recipeId: null });
 
   useEffect(() => { if (routeProjectId) setPicked(routeProjectId); }, [routeProjectId]);
+  // A remembered game the list no longer has was deleted: it is not offered the next time either.
+  useEffect(() => {
+    if (picked && !projectId && !gamesLoading && storedGame() === picked) storeGame(null);
+  }, [picked, projectId, gamesLoading]);
   // An entry point inside the game handed over pictures or a preset with it.
   useEffect(() => {
     const waiting = projectId ? takeGenerateHandoff(projectId) : null;
