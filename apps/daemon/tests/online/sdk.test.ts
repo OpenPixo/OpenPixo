@@ -203,6 +203,53 @@ describe('online over the local emulator', () => {
     await writer.online.send(readerId, { n: 1 });
     expect((await reader.online.inbox()).map(message => message.data)).toEqual([{ n: 1 }, { n: 1 }]);
   });
+
+  it('keeps one player when two calls at once find the saved token gone', async () => {
+    const storage = page(testPage());
+    const { online } = await load();
+    await online.me();
+    // The backend forgot the player (forgetMe in another tab, or a reset) while this page kept its token.
+    emulator.reset('game');
+    const real = globalThis.fetch;
+    let releaseBoard!: () => void;
+    const boardHeld = new Promise<void>(resolve => { releaseBoard = resolve; });
+    let held = false;
+    // The leaderboard's refusal arrives late, after the save has already registered the player again.
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const response = await real(input, init);
+      if (!held && (JSON.parse(String(init?.body)) as { op: string }).op === 'top') { held = true; await boardHeld; }
+      return response;
+    });
+    const board = online.top('saves');
+    const saved = await online.put('saves', { level: 3 });
+    const token = [...storage.values.values()][0];
+    releaseBoard();
+    await board;
+    expect([...storage.values.values()]).toEqual([token]);
+    expect((await online.me()).id).toBe(saved.player);
+    expect((await online.get('saves')).data).toEqual({ level: 3 });
+    expect(emulator.summary('game').players).toBe(1);
+  });
+
+  it('counts a match whose answer was lost as recorded when the retry is refused as used', async () => {
+    page(testPage());
+    const defender = await load();
+    await defender.online.put('teams', { units: ['knight'] });
+    page(testPage());
+    const attacker = await load();
+    await attacker.online.put('teams', { units: ['mage'] });
+    const match = await attacker.online.pick('teams');
+    const real = globalThis.fetch;
+    // The service records the result, then the connection drops before the answer arrives.
+    vi.spyOn(globalThis, 'fetch')
+      .mockImplementationOnce(async (...args) => { await real(...args); throw new TypeError('connection reset'); })
+      .mockImplementation((...args) => real(...args));
+    expect(await attacker.online.recordMatch(match.matchId, 'win')).toEqual({ you: 1016, opponent: 984 });
+    vi.restoreAllMocks();
+    // Recorded once: a second report of the same match is still refused.
+    expect((await caught(attacker.online.recordMatch(match, 'win'))).code).toBe('match-expired');
+    expect((await defender.online.get('teams')).rating).toBe(984);
+  });
 });
 
 describe('choosing a backend', () => {

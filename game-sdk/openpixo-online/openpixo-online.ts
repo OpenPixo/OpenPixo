@@ -181,11 +181,26 @@ function newSendId(): string {
 
 type Reply = { ok: true } & Record<string, unknown> | { ok: false; error: { code: OnlineErrorCode; message: string } };
 
+interface Exchange {
+  reply: Reply;
+  /** The first try got `unavailable` or no answer, so it may have arrived; this is the repeat's answer. */
+  repeated: boolean;
+}
+
+/** A match from `pick` on this page, so a recordMatch whose answer was lost can read the ratings back. */
+interface PickedMatch { collection: string; key: string; opponent: string; at: number }
+
+/** How long the service accepts a match from `pick`. */
+const MATCH_TTL_MS = 30 * 60_000;
+/** A match picked at most this long ago was still open when recordMatch first sent it. */
+const MATCH_FRESH_MS = MATCH_TTL_MS - 60_000;
+
 class OnlineClient {
   private backend: Backend | null = null;
   private token: string | null = null;
   private player: OnlinePlayer | null = null;
   private registering: Promise<void> | null = null;
+  private readonly picked = new Map<string, PickedMatch>();
 
   private chosen(): Backend {
     if (!this.backend) {
@@ -205,17 +220,23 @@ class OnlineClient {
   }
 
   /**
-   * One request, retried once when the service is briefly unavailable. The first try may have
-   * arrived with only its answer lost: `send` carries a `sendId` so the repeat stores no second
-   * message, saves and reads repeat harmlessly, and a repeated `recordMatch` is refused as used.
+   * One request, sent again once when the service is briefly unavailable. The first try may have
+   * arrived with only its answer lost, so each op must end as if it ran once:
+   * - reads, `put`, `remove`, `me` and `forgetMe` leave the same result when run twice;
+   * - `send` carries a `sendId`, so the service stores the message once;
+   * - `recordMatch` is refused as used, which recordMatch then counts as recorded;
+   * - `register` can leave behind a player nobody holds a token for. Not repeating it would not
+   *   prevent that, because the next call registers again; only the service can, by answering a
+   *   repeated registration with the same player.
+   * `token` signs the request; it stays the same for the repeat.
    */
-  private async post(body: Record<string, unknown>, auth: boolean): Promise<Reply> {
+  private async post(body: Record<string, unknown>, token: string | null): Promise<Exchange> {
     const { base } = this.chosen();
     for (let attempt = 0; ; attempt += 1) {
       let reply: Reply | null = null;
       try {
         const response = await fetch(`${base}/v1`, { method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...(auth && this.token ? { Authorization: `Bearer ${this.token}` } : {}) },
+          headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
           body: JSON.stringify({ v: PROTOCOL_VERSION, ...body }) });
         reply = await response.json().catch(() => null) as Reply | null;
       } catch { reply = null; }
@@ -223,14 +244,15 @@ class OnlineClient {
         reply = { ok: false, error: { code: 'unavailable', message: 'No answer from the online service.' } };
       }
       if (!reply.ok && reply.error?.code === 'unavailable' && attempt === 0) { await sleep(RETRY_DELAY_MS); continue; }
-      return reply;
+      return { reply, repeated: attempt > 0 };
     }
   }
 
+  /** Calls at the same moment share one registration, so they get the same player. */
   private async register(): Promise<void> {
     this.registering ??= (async () => {
       try {
-        const reply = await this.post({ op: 'register' }, false);
+        const { reply } = await this.post({ op: 'register' }, null);
         if (!reply.ok) throw failure(reply);
         this.player = reply.player as OnlinePlayer;
         this.keepToken(reply.token as string);
@@ -239,19 +261,68 @@ class OnlineClient {
     return this.registering;
   }
 
-  /** Signs the player in on first use. A token the backend no longer knows gets a new player, once. */
-  async call<T>(body: Record<string, unknown>): Promise<T> {
-    this.chosen();
+  /** The token to sign a call with, registering the player first when there is none. */
+  private async signedIn(): Promise<string | null> {
     if (!this.token) await this.register();
-    let reply = await this.post(body, true);
-    if (!reply.ok && reply.error?.code === 'unauthorized') {
+    return this.token;
+  }
+
+  /**
+   * The token to try again with after the service refused `refused`. Only a token that is still
+   * the current one is dropped: a slow refusal can arrive after another call already registered
+   * the player again, and dropping that token would split one player into two.
+   */
+  private async renewed(refused: string | null): Promise<string | null> {
+    if (this.token === refused) {
       this.keepToken(null);
       this.player = null;
-      await this.register();
-      reply = await this.post(body, true);
     }
+    return this.signedIn();
+  }
+
+  /** Signs the player in on first use. A token the backend no longer knows gets a new player, once. */
+  private async exchange(body: Record<string, unknown>): Promise<Exchange> {
+    this.chosen();
+    const token = await this.signedIn();
+    const sent = await this.post(body, token);
+    if (sent.reply.ok || sent.reply.error?.code !== 'unauthorized') return sent;
+    return this.post(body, await this.renewed(token));
+  }
+
+  async call<T>(body: Record<string, unknown>): Promise<T> {
+    const { reply } = await this.exchange(body);
     if (!reply.ok) throw failure(reply);
     return reply as unknown as T;
+  }
+
+  remember(match: OnlineMatch): void {
+    const now = Date.now();
+    for (const [id, picked] of this.picked) if (now - picked.at > MATCH_TTL_MS) this.picked.delete(id);
+    this.picked.set(match.matchId, { collection: match.doc.collection, key: match.doc.key, opponent: match.doc.player, at: now });
+  }
+
+  /**
+   * Records once. When the first try's answer was lost and the repeat is refused as used, the
+   * first try was recorded: a match picked on this page less than half an hour ago cannot have
+   * expired yet. The ratings it set are read back instead of reporting a failure.
+   */
+  async recordMatch(matchId: string, result: OnlineMatchResult): Promise<{ you: number; opponent: number }> {
+    const picked = this.picked.get(matchId);
+    const fresh = picked !== undefined && Date.now() - picked.at < MATCH_FRESH_MS;
+    const { reply, repeated } = await this.exchange({ op: 'recordMatch', matchId, result });
+    if (reply.ok) {
+      this.picked.delete(matchId);
+      return { you: reply.you as number, opponent: reply.opponent as number };
+    }
+    if (reply.error?.code === 'match-expired' && repeated && fresh && picked) {
+      this.picked.delete(matchId);
+      const me = await this.me();
+      const rating = async (player: string) => (await this.call<{ doc: OnlineDoc | null }>({ op: 'get',
+        collection: picked.collection, key: picked.key, player })).doc?.rating;
+      const [you, opponent] = await Promise.all([rating(me.id), rating(picked.opponent)]);
+      if (you !== undefined && opponent !== undefined) return { you, opponent };
+    }
+    throw failure(reply);
   }
 
   async me(): Promise<OnlinePlayer> {
@@ -342,6 +413,7 @@ export const online = {
     const key = optionalKey(options.key);
     const { match } = await client.call<{ match: OnlineMatch<T> | null }>({ op: 'pick', collection, ...(key ? { key } : {}),
       ...(options.by ? { by: options.by } : {}) });
+    if (match) client.remember(match);
     return match;
   },
 
@@ -353,8 +425,7 @@ export const online = {
     const matchId = typeof match === 'string' ? match : match?.matchId;
     if (typeof matchId !== 'string' || !matchId) throw new OnlineError('bad-request', undefined, 'recordMatch needs the match from pick().');
     if (result !== 'win' && result !== 'loss' && result !== 'draw') throw new OnlineError('bad-request', undefined, 'result must be "win", "loss" or "draw".');
-    const { you, opponent } = await client.call<{ you: number; opponent: number }>({ op: 'recordMatch', matchId, result });
-    return { you, opponent };
+    return client.recordMatch(matchId, result);
   },
 
   /** Puts a short message (at most 2 KB) in another player's inbox. Only the newest 50 are kept. */

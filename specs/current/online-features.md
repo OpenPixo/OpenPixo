@@ -133,7 +133,14 @@ error: { code, message } }`). Ops: `register`, `me`, `put`, `get`, `top`, `rank`
 The SDK retries a request once when it gets no answer, and the first try may have arrived. `send`
 therefore carries a `sendId` the SDK makes up once per message; a second `send` from the same player
 with the same `sendId` is answered as sent and stored once. Games built before `sendId` send none,
-and each of their sends is stored.
+and each of their sends is stored. A repeated `recordMatch` is refused as used (`match-expired`);
+when the match came from `pick` on the same page less than 29 minutes earlier, the SDK reads both
+ratings back and returns them as the result instead. A repeated `register` can leave a player row
+nobody holds a token for; only an idempotent registration in the service would avoid that.
+
+When a refusal says the player's token is unknown (`unauthorized`), the SDK drops that token only
+if it is still the one it holds, and calls at the same moment share one registration, so a slow
+refusal never replaces a player another call has just registered.
 
 ### Storage schema (same SQL in the Durable Object and the local emulator)
 
