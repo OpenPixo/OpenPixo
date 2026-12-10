@@ -70,7 +70,10 @@ export interface MediaGenerationRequest {
    * Final image size in pixels (images only). One side alone keeps `aspect`.
    * The daemon resolves both through `resolveImageOutputSize`: the long edge is
    * capped at `IMAGE_OUTPUT_MAX_EDGE`, the provider renders at its native size,
-   * and the result is resized to exactly this size.
+   * and the result is resized to exactly this size. An opaque render of another
+   * shape is first cropped to its centre (the file's note says which edges were
+   * cut and by how much); a
+   * transparent subject is fitted whole.
    */
   width?: number;
   height?: number;

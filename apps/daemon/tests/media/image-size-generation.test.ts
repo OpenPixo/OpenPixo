@@ -126,4 +126,27 @@ describe('Codex image_gen instruction', () => {
     expect(codexImageInstruction({ dataRoot: '.', prompt: 'x', aspect: '16:9', resolution: '1920x1080' })).toContain('Size hint: 1920x1080.');
     expect(codexImageInstruction({ dataRoot: '.', prompt: 'x', resolution: '1024x1024' })).toContain('Size hint: 1024x1024.');
   });
+
+  it('keeps UI inside the part of the canvas that survives the crop to the final shape', () => {
+    // image_gen draws 9:16 on a 2:3 canvas; a real 背包 screen lost "第4关", "28/40" and
+    // the end nav buttons to the crop (2026-12-11).
+    const tall = codexImageInstruction({ dataRoot: '.', prompt: 'An inventory screen', aspect: '9:16',
+      finalSize: { width: 864, height: 1536, aspect: '9:16', warnings: [] } });
+    expect(tall).toContain('Framing: image_gen draws this on a 1024x1536 canvas');
+    expect(tall).toContain('cutting 80px off the left and right edges');
+    expect(tall).toContain('inside the centred 864x1536 area');
+    const wide = codexImageInstruction({ dataRoot: '.', prompt: 'A battle HUD', aspect: '16:9',
+      finalSize: { width: 1536, height: 864, aspect: '16:9', warnings: [] } });
+    expect(wide).toContain('1536x1024 canvas');
+    expect(wide).toContain('cutting 80px off the top and bottom edges');
+    expect(wide).toContain('inside the centred 1536x864 area');
+    // A smaller final size of the same shape loses the same margins of the canvas.
+    expect(codexImageInstruction({ dataRoot: '.', prompt: 'x', aspect: '9:16',
+      finalSize: { width: 576, height: 1024, aspect: '9:16', warnings: [] } })).toContain('cutting 80px off the left and right edges');
+    // Nothing is cut from a square, and a transparent subject is fitted whole.
+    expect(codexImageInstruction({ dataRoot: '.', prompt: 'x', finalSize: { width: 512, height: 512, aspect: '1:1', warnings: [] } }))
+      .not.toContain('Framing');
+    expect(codexImageInstruction({ dataRoot: '.', prompt: 'x', background: 'transparent', aspect: '9:16',
+      finalSize: { width: 864, height: 1536, aspect: '9:16', warnings: [] } })).not.toContain('Framing');
+  });
 });

@@ -8,7 +8,7 @@ import type { CodexImageReasonCode, GeneratedProjectAssetFile, ImageOutputSize, 
 import { kindFor, mimeFor, resolveProjectWritePath } from '../projects.js';
 import { clampCodexReasoning } from '../runtimes/defs/shared.js';
 import { codexImageDataRoot, resolveCodexImageRuntime, type CodexImageRuntime } from './codex-image-runtime.js';
-import { finalSizeInstruction, keyedBackgroundInstruction, type RgbColor, type ShapedImage } from './image-output.js';
+import { cropSafeAreaInstruction, finalSizeInstruction, keyedBackgroundInstruction, type PixelSize, type RgbColor, type ShapedImage } from './image-output.js';
 
 const DEFAULT_TIMEOUT_MS = 15 * 60 * 1000;
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
@@ -143,8 +143,27 @@ export function codexSizeHint(options: Pick<CodexImageOptions, 'aspect' | 'resol
   return hinted !== null && Math.abs(hinted / target - 1) <= 0.02 ? resolution : undefined;
 }
 
+/** image_gen draws only these canvases; a request gets the one nearest its shape. */
+const CODEX_IMAGE_CANVASES: readonly PixelSize[] = [
+  { width: 1024, height: 1024 }, { width: 1536, height: 1024 }, { width: 1024, height: 1536 },
+];
+
+/** The canvas image_gen draws a final size on: 9:16 lands on 1024x1536, 16:9 on 1536x1024. */
+export function codexImageCanvas(final: PixelSize): PixelSize {
+  const target = Math.log(final.width / final.height);
+  let best = CODEX_IMAGE_CANVASES[0]!;
+  for (const canvas of CODEX_IMAGE_CANVASES) {
+    if (Math.abs(Math.log(canvas.width / canvas.height) - target) < Math.abs(Math.log(best.width / best.height) - target)) best = canvas;
+  }
+  return best;
+}
+
 export function codexImageInstruction(options: CodexImageOptions): string {
   const sizeHint = codexSizeHint(options);
+  // An opaque image is cropped from the canvas to the final shape; a transparent subject is fitted whole.
+  const framing = options.finalSize && options.background !== 'transparent'
+    ? cropSafeAreaInstruction(codexImageCanvas(options.finalSize), options.finalSize, 'image_gen')
+    : undefined;
   return [
     `Use your built-in image_gen tool to generate exactly ${options.count ?? 1} image(s).`,
     'Make one image_gen call per image. Do not use API/CLI fallbacks, write code, or run shell commands.',
@@ -154,6 +173,7 @@ export function codexImageInstruction(options: CodexImageOptions): string {
     ...(options.aspect ? [`Aspect ratio: ${options.aspect}.`] : []),
     ...(sizeHint ? [`Size hint: ${sizeHint}.`] : []),
     ...(options.finalSize ? [finalSizeInstruction(options.finalSize)] : []),
+    ...(framing ? [`${framing} Put this framing in the image_gen prompt.`] : []),
     '', 'Image request:', options.prompt,
     ...(options.negativePrompt ? ['', 'Avoid:', options.negativePrompt] : []),
     '', 'When finished, reply only with DONE.',

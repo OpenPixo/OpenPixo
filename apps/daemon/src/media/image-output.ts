@@ -72,6 +72,52 @@ export function finalSizeInstruction(size: ImageOutputSize): string {
   return `Final asset size: ${size.width}x${size.height} px (the host resizes it).${small ? ' It is shown small: use bold, readable shapes and few fine details.' : ''}`;
 }
 
+export interface PixelSize { width: number; height: number }
+export interface CropBox extends PixelSize { left: number; top: number }
+
+/**
+ * The part of an opaque render that survives being fitted to a final size of
+ * another shape: the largest centred box with the final shape. A provider that
+ * draws 9:16 on a 2:3 canvas (1024x1536) keeps the centred 864x1536 and loses
+ * 80px at each side. This is the one crop rule: `shapeImageOutput` cuts exactly
+ * this box, and `cropSafeAreaInstruction` tells the generator about it in advance.
+ */
+export function coverCropBox(render: PixelSize, final: PixelSize): CropBox {
+  const finalRatio = final.width / final.height;
+  if (render.width / render.height > finalRatio) {
+    const width = Math.min(render.width, Math.max(1, Math.round(render.height * finalRatio)));
+    return { left: Math.floor((render.width - width) / 2), top: 0, width, height: render.height };
+  }
+  const height = Math.min(render.height, Math.max(1, Math.round(render.width / finalRatio)));
+  return { left: 0, top: Math.floor((render.height - height) / 2), width: render.width, height };
+}
+
+/** A cut under this share of an edge is rounding, not lost content. */
+const NOTABLE_TRIM = 0.01;
+
+/** Which edges an opaque fit cuts, and by how many render pixels each; null when nothing notable is cut. */
+export function coverCropTrim(render: PixelSize, final: PixelSize): { edges: 'left and right' | 'top and bottom'; each: number } | null {
+  const box = coverCropBox(render, final);
+  if (box.left >= Math.max(1, render.width * NOTABLE_TRIM)) return { edges: 'left and right', each: box.left };
+  if (box.top >= Math.max(1, render.height * NOTABLE_TRIM)) return { edges: 'top and bottom', each: box.top };
+  return null;
+}
+
+/**
+ * Prompt text for a generator whose canvas is not the final shape, so an opaque
+ * image will be cropped afterwards. Without it, game UI drawn to the canvas edge
+ * loses its HUD and end buttons to the crop. Undefined when nothing notable is cut.
+ */
+export function cropSafeAreaInstruction(render: PixelSize, final: PixelSize, canvasName = 'the generator'): string | undefined {
+  const trim = coverCropTrim(render, final);
+  if (!trim) return undefined;
+  const box = coverCropBox(render, final);
+  return [
+    `Framing: ${canvasName} draws this on a ${render.width}x${render.height} canvas, and the host crops it to the final shape, cutting ${trim.each}px off the ${trim.edges} edges.`,
+    `Keep all text, HUD, buttons, panels and the main subject inside the centred ${box.width}x${box.height} area; only background may run into the cut edges.`,
+  ].join(' ');
+}
+
 export function planImageOutput(input: {
   width?: unknown; height?: unknown; aspect?: unknown;
   background?: unknown; pixelArt?: boolean | undefined; prompt?: string | undefined;
@@ -218,6 +264,10 @@ export async function shapeImageOutput(bytes: Buffer, plan: ImageOutputPlan): Pr
     if (bounds && (bounds.width < width || bounds.height < height)) {
       pipeline = sharp(await pipeline.extract(bounds).png().toBuffer());
     }
+  }
+  if (plan.size && !plan.transparent) {
+    // An opaque render loses exactly the margins the generator was told about.
+    pipeline = pipeline.extract(coverCropBox({ width, height }, plan.size));
   }
   if (plan.size) {
     pipeline = pipeline.resize(plan.size.width, plan.size.height, {
