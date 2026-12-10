@@ -2743,6 +2743,7 @@ export interface Dict {
   'tools.picture': string;
   'tools.uploadPicture': string;
   'tools.changePicture': string;
+  'tools.handedFailed': string;
   'tools.gamePicture': string;
   'tools.savedCharacter': string;
   'tools.pickPicture': string;

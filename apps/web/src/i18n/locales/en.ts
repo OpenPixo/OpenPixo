@@ -2409,6 +2409,7 @@ export const en: Dict = {
   'tools.picture': "Picture",
   'tools.uploadPicture': "Upload a picture",
   'tools.changePicture': "Change picture",
+  'tools.handedFailed': "The picture you dropped could not be added. Upload it again, or choose a smaller PNG, JPG or WebP.",
   'tools.gamePicture': "A picture from the game",
   'tools.savedCharacter': "Or a saved character",
   'tools.pickPicture': "Pick a picture",

@@ -772,6 +772,7 @@ export function EntryShell({
             </div>
 
             {view === 'generate' ? <GeneratePage routeProjectId={route.kind === 'home' ? route.generateProjectId : undefined} games={projects}
+              gamesLoading={projectsLoading || projectsLoadFailed}
               onOpenAccount={() => onOpenSettings('account')} onOpenExtensions={() => changeView('store')} /> : null}
             {view === 'tools' ? <ToolsPage toolId={route.kind === 'home' ? route.toolId : undefined} games={projects}
               onOpenAccount={() => onOpenSettings('account')} /> : null}

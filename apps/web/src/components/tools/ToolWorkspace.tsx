@@ -15,6 +15,7 @@ import { FadeImage, loadingFrame } from '../generate/FadeImage';
 import { leadExample, recipeExampleUrl } from '../generate/PresetCards';
 import { ReferenceUpload, type UploadedReference } from '../generate/ReferenceUpload';
 import { uploadReferences } from '../new-game/game-setup-api';
+import { useReleaseObjectUrls } from '../new-game/reference-urls';
 import { uploadGenerateReference } from '../../providers/studio';
 import { ResultDetail, resultActions, type GenerateGame } from '../generate/ResultDetail';
 import { runTitle } from '../generate/GenerateHistory';
@@ -79,22 +80,33 @@ export function ToolWorkspace({ tool, recipes, projectId, files, games, onBack, 
   const local = Boolean(tool.local);
 
   const [upload, setUpload] = useState<UploadedReference | null>(null);
+  useReleaseObjectUrls([upload?.preview]);
   const [gameFile, setGameFile] = useState('');
   const [character, setCharacter] = useState('');
   const [values, setValues] = useState<Record<string, unknown>>({});
   const [valid, setValid] = useState(true);
   const [count, setCount] = useState(1);
   const [styleId, setStyleId] = useState<string | null | undefined>();
+  // The picture dropped on the gallery could not be added: said here, not only in the console.
+  const [handedFailed, setHandedFailed] = useState(false);
   // A picture dropped on the gallery for this tool: into the game picked at the top, or uploaded like the upload button does.
   useEffect(() => {
     const file = handedPicture(plainRecipeId(tool.id));
     if (!file) return;
     let alive = true;
+    const failed = (cause: unknown) => {
+      if (!alive) return;
+      console.warn('[tools] could not use the picture from the gallery:', cause);
+      // Trying the same picture again would fail the same way; the user picks another below.
+      letGoOfPicture(file);
+      setHandedFailed(true);
+    };
     void (async () => {
       try {
         if (projectId) {
           const { paths } = await uploadReferences(projectId, [{ id: 'handed', file, url: '' }]);
-          if (!alive || !paths[0]) return;
+          if (!alive) return;
+          if (!paths[0]) { failed('the game did not take the picture'); return; }
           letGoOfPicture(file);
           await onFilesChanged(projectId);
           if (alive) { setGameFile(paths[0]); setCharacter(''); }
@@ -104,7 +116,7 @@ export function ToolWorkspace({ tool, recipes, projectId, files, games, onBack, 
           letGoOfPicture(file);
           setUpload({ ref, name: file.name, preview: typeof URL.createObjectURL === 'function' ? URL.createObjectURL(file) : undefined });
         }
-      } catch (cause) { console.warn('[tools] could not use the picture from the gallery:', cause); }
+      } catch (cause) { failed(cause); }
     })();
     return () => { alive = false; };
   // The picture is read once, when the tool opens.
@@ -225,7 +237,7 @@ export function ToolWorkspace({ tool, recipes, projectId, files, games, onBack, 
         <div className={styles.pictureRow}>
           {projectId
             ? pictures.length ? <label className={styles.field}><span>{t('tools.gamePicture')}</span>
-              <Select value={gameFile} onChange={event => { setGameFile(event.target.value); if (event.target.value) setCharacter(''); }} data-testid="tools-game-picture">
+              <Select value={gameFile} onChange={event => { setGameFile(event.target.value); if (event.target.value) { setCharacter(''); setHandedFailed(false); } }} data-testid="tools-game-picture">
                 <option value="">{t('tools.pickPicture')}</option>
                 {pictures.map(name => <option key={name} value={name}>{name}</option>)}
               </Select></label>
@@ -233,10 +245,11 @@ export function ToolWorkspace({ tool, recipes, projectId, files, games, onBack, 
             : <>
               {upload && <span className={styles.uploaded} title={upload.name}>
                 {upload.preview && <img src={upload.preview} alt="" />}<span>{upload.name}</span></span>}
-              <ReferenceUpload className={styles.uploadButton} onUploaded={next => { setUpload(next); setCharacter(''); }}>
+              <ReferenceUpload className={styles.uploadButton} onUploaded={next => { setUpload(next); setCharacter(''); setHandedFailed(false); }}>
                 <Icon name="upload" size={15} />{upload ? t('tools.changePicture') : t('tools.uploadPicture')}</ReferenceUpload>
             </>}
         </div>
+        {handedFailed && <p className={styles.problem} role="alert" data-testid="tools-handed-problem">{t('tools.handedFailed')}</p>}
         {slots.character && projectId && characters.length > 0 && <label className={styles.field}><span>{t('tools.savedCharacter')}</span>
           <Select value={character} onChange={event => { setCharacter(event.target.value); if (event.target.value) setGameFile(''); }} data-testid="tools-character">
             <option value="">{t('tools.pickPicture')}</option>

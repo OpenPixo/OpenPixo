@@ -69,6 +69,27 @@ describe('生成 page', () => {
     expect(last().projectId).toBeNull();
   });
 
+  it('forgets a remembered game once the list is read with no games left, and does not remember it again', async () => {
+    // The user deleted their only game; 生成 remembered it.
+    window.localStorage.setItem('pixo:generate:game', 'gone');
+    render(<I18nProvider initial="en">
+      <GeneratePage routeProjectId={undefined} games={[]} gamesLoading={false} onOpenAccount={vi.fn()} onOpenExtensions={vi.fn()} /></I18nProvider>);
+    expect(last().projectId).toBeNull();
+    expect((screen.getByTestId('generate-game') as HTMLSelectElement).value).toBe('');
+    await waitFor(() => expect(window.localStorage.getItem('pixo:generate:game')).toBeNull());
+  });
+
+  it('keeps a remembered game while the list of games is still being read', async () => {
+    window.localStorage.setItem('pixo:generate:game', 'old');
+    const page = (games: typeof GAMES, gamesLoading: boolean) => <I18nProvider initial="en">
+      <GeneratePage routeProjectId={undefined} games={games} gamesLoading={gamesLoading} onOpenAccount={vi.fn()} onOpenExtensions={vi.fn()} /></I18nProvider>;
+    const { rerender } = render(page([], true));
+    expect(last().projectId).toBe('old');
+    rerender(page(GAMES, false));
+    await waitFor(() => expect(last().projectId).toBe('old'));
+    expect(window.localStorage.getItem('pixo:generate:game')).toBe('old');
+  });
+
   it('shows a signed-in balance, one click from topping up', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: string) => {
       const path = new URL(input, 'http://localhost').pathname;

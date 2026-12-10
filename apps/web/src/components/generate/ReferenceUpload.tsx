@@ -6,7 +6,8 @@ import styles from './GenerateBox.module.css';
 
 /**
  * A picture uploaded to 生成 for a run with no game: the daemon's ref, the file's own
- * name, and a local preview of it while this page is open.
+ * name, and a local preview of it while this page is open. The preview is a `blob:` URL
+ * its holder lets go of (`useReleaseObjectUrls`) once it stops showing it.
  */
 export interface UploadedReference { ref: string; name: string; preview?: string | undefined }
 

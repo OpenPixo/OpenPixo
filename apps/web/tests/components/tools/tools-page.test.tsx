@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RecipeRun, RecipeSummary } from '@openpixo/contracts';
 import { I18nProvider } from '../../../src/i18n';
@@ -50,6 +51,8 @@ let api: { runs: RecipeRun[]; quoted: Array<Record<string, unknown>>; started: A
   recipes?: RecipeSummary[];
   /** The refs the next uploads are stored under, in order; then `references/abc.png`. */
   uploads: string[];
+  /** While set, uploading a picture with no game fails the way an over-size picture does. */
+  referenceFails?: boolean;
   /** 动态角色's service, when this build has it. */
   motion?: unknown;
   motionCharacters?: unknown[] };
@@ -65,7 +68,8 @@ beforeEach(() => {
       case '/api/styles': return Response.json({ styles: [] });
       case '/api/recipes/sprite-walk-sheet-8dir': return Response.json({ ...walkSheet, manifest: { name: 'openpixo/sprite-walk-sheet-8dir', version: '0.2.0', pixo: { kind: 'recipe', recipe: sheetRecipe } } });
       case '/api/recipes/sprite-walk-8dir': return Response.json({ ...walk, manifest: { name: 'openpixo/sprite-walk-8dir', version: '0.3.0', pixo: { kind: 'recipe', recipe: walkRecipe } } });
-      case '/api/generate/references': return Response.json({ ref: api.uploads.shift() ?? 'references/abc.png', mime: 'image/png', size: 4 });
+      case '/api/generate/references': if (api.referenceFails) return Response.json({ error: { code: 'RECIPE_INVALID', message: 'A reference picture can be at most 16 MB.' } }, { status: 400 });
+        return Response.json({ ref: api.uploads.shift() ?? 'references/abc.png', mime: 'image/png', size: 4 });
       case '/api/motion/service': return api.motion ? Response.json(api.motion) : Response.json({}, { status: 404 });
       case '/api/motion/characters': return Response.json({ characters: api.motionCharacters ?? [], suggestions: [] });
       case '/api/recipes': return api.recipesDown ? Response.json({ error: { code: 'DOWN', message: 'down' } }, { status: 503 }) : Response.json(api.recipes ?? []);
@@ -202,6 +206,65 @@ describe('starting from a picture on the gallery', () => {
     await act(async () => { fireEvent.click(first.getByTestId('tools-run')); });
     expect(api.quoted).toEqual([expect.objectContaining({ recipeId: 'sprite-walk-sheet-8dir', inputs: { picture: 'references/abc.png' } })]);
     expect(handedPicture('sprite-walk-sheet-8dir')).toBeNull();
+  });
+
+  it('says so when the dropped picture could not be uploaded, instead of opening empty', async () => {
+    api.referenceFails = true;
+    handOffPicture(knight(), 'sprite-walk-sheet-8dir');
+    render(<I18nProvider initial="en"><ToolWorkspace tool={walkSheet} recipes={[walkSheet, walk]} projectId={null} files={[]} games={[]}
+      onBack={vi.fn()} onOpenAccount={vi.fn()} onFilesChanged={vi.fn()} onOpenFile={vi.fn()} /></I18nProvider>);
+    expect((await screen.findByTestId('tools-handed-problem')).textContent).toContain('The picture you dropped could not be added');
+    expect(screen.queryByTestId('tools-picture-preview')).toBeNull();
+  });
+
+  it('says so when the dropped picture could not be added to the game', async () => {
+    handOffPicture(knight(), 'sprite-walk-sheet-8dir');
+    // The game's file upload answers 404 in this harness, so nothing is written.
+    render(<I18nProvider initial="zh-CN"><ToolWorkspace tool={walkSheet} recipes={[walkSheet, walk]} projectId="p1" files={[]} games={[{ id: 'p1', name: 'Game' }]}
+      onBack={vi.fn()} onOpenAccount={vi.fn()} onFilesChanged={vi.fn()} onOpenFile={vi.fn()} /></I18nProvider>);
+    expect((await screen.findByTestId('tools-handed-problem')).textContent).toContain('拖进来的图片没能加进来');
+  });
+});
+
+describe('picture previews on a tool\'s page', () => {
+  let made: string[];
+  let revoked: string[];
+  beforeEach(() => {
+    made = []; revoked = [];
+    vi.stubGlobal('URL', Object.assign(class extends URL {}, {
+      createObjectURL: () => { const url = `blob:preview-${made.length + 1}`; made.push(url); return url; },
+      revokeObjectURL: (url: string) => { revoked.push(url); },
+    }));
+  });
+  const upload = (name: string) => act(async () => {
+    fireEvent.change(screen.getByTestId('generate-upload-input'), { target: { files: [new File([new Uint8Array([1, 2, 3, 4])], name, { type: 'image/png' })] } });
+  });
+
+  it('lets go of a replaced preview at once and of the last one when the page closes, even in strict mode', async () => {
+    api.uploads = ['references/a.png', 'references/b.png'];
+    const { unmount } = render(<StrictMode><I18nProvider initial="en"><ToolWorkspace tool={walkSheet} recipes={[walkSheet, walk]} projectId={null} files={[]} games={[]}
+      onBack={vi.fn()} onOpenAccount={vi.fn()} onFilesChanged={vi.fn()} onOpenFile={vi.fn()} /></I18nProvider></StrictMode>);
+    await upload('A.png');
+    await waitFor(() => expect(screen.getByTestId('tools-picture-preview').getAttribute('src')).toBe('blob:preview-1'));
+    // Strict mode's extra unmount and mount let go of nothing that is still shown.
+    await act(async () => { await Promise.resolve(); });
+    expect(revoked).toEqual([]);
+    await upload('B.png');
+    await waitFor(() => expect(screen.getByTestId('tools-picture-preview').getAttribute('src')).toBe('blob:preview-2'));
+    expect(revoked).toEqual(['blob:preview-1']);
+    unmount();
+    await act(async () => { await Promise.resolve(); });
+    expect(revoked).toEqual(['blob:preview-1', 'blob:preview-2']);
+  });
+
+  it('lets go of the preview of a picture dropped on the gallery when the page closes', async () => {
+    handOffPicture(new File([new Uint8Array([1, 2, 3, 4])], 'Knight.png', { type: 'image/png' }), 'sprite-walk-sheet-8dir');
+    const { unmount } = render(<I18nProvider initial="en"><ToolWorkspace tool={walkSheet} recipes={[walkSheet, walk]} projectId={null} files={[]} games={[]}
+      onBack={vi.fn()} onOpenAccount={vi.fn()} onFilesChanged={vi.fn()} onOpenFile={vi.fn()} /></I18nProvider>);
+    await waitFor(() => expect(screen.getByTestId('tools-picture-preview').getAttribute('src')).toBe('blob:preview-1'));
+    unmount();
+    await act(async () => { await Promise.resolve(); });
+    expect(revoked).toEqual(['blob:preview-1']);
   });
 });
 

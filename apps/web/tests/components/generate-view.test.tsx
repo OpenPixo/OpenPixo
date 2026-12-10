@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { useState } from 'react';
+import { StrictMode, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RecipeRun } from '@openpixo/contracts';
 import { I18nProvider } from '../../src/i18n';
@@ -299,6 +299,32 @@ describe('生成', () => {
     await waitFor(() => expect(api.started).toHaveLength(1));
     expect(api.quoted[0]).toMatchObject({ projectId: null });
     expect(api.started[0]).toMatchObject({ projectId: null, inputs: { reference: 'references/abc.png' } });
+  });
+
+  it('lets go of an uploaded picture\'s preview when it is uploaded again and when the page closes, even in strict mode', async () => {
+    const made: string[] = [];
+    const revoked: string[] = [];
+    vi.stubGlobal('URL', Object.assign(class extends URL {}, {
+      createObjectURL: () => { const url = `blob:preview-${made.length + 1}`; made.push(url); return url; },
+      revokeObjectURL: (url: string) => { revoked.push(url); },
+    }));
+    const { unmount } = render(<StrictMode><I18nProvider initial="en"><Harness projectId={null} files={[]} games={GAMES}
+      initialRecipeId={null} referencePaths={[]} referenceRequest={0} onOpenFile={vi.fn()} onFilesChanged={vi.fn()}
+      onOpenExtensions={vi.fn()} onOpenAccount={vi.fn()} /></I18nProvider></StrictMode>);
+    const upload = () => act(async () => {
+      fireEvent.change(box().getByTestId('generate-upload-input'), { target: { files: [new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'hero.png', { type: 'image/png' })] } });
+    });
+    await upload();
+    await box().findByRole('checkbox', { name: /hero\.png/ });
+    await act(async () => { await Promise.resolve(); });
+    expect(revoked).toEqual([]);
+    // The same picture again is the same reference: one preview is kept, the other let go.
+    await upload();
+    await waitFor(() => expect(made).toHaveLength(2));
+    await waitFor(() => expect(revoked).toHaveLength(1));
+    unmount();
+    await act(async () => { await Promise.resolve(); });
+    expect([...revoked].sort()).toEqual(['blob:preview-1', 'blob:preview-2']);
   });
 
   it('saves a no-game result into the game picked in its detail, and names each run\'s game', async () => {
