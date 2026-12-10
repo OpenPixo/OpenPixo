@@ -339,6 +339,8 @@ export interface Dict {
   'game.launcher.optionalDirectionPlaceholder': string;
   'game.launcher.saveTo': string;
   'game.launcher.installingAssets': string;
+  'game.launcher.referencesFailed': string;
+  'game.launcher.openGame': string;
   'game.launcher.untitled': string;
   'game.launcher.kickoffOpen': string;
   'game.launcher.kickoffOpenQuick': string;
@@ -4936,6 +4938,7 @@ export interface Dict {
   'game.setup.saving': string;
   'game.setup.saveFailed': string;
   'game.setup.referencesFull': string;
+  'game.setup.referencesFailed': string;
   'game.setup.card.title': string;
   'game.setup.card.body': string;
   'game.setup.card.action': string;

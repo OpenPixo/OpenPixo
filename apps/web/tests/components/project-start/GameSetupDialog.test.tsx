@@ -77,4 +77,40 @@ describe('GameSetupDialog references', () => {
     expect(uploadReferences).toHaveBeenCalledWith('game', [expect.objectContaining({ id: 'a' })], ['art/references/01-old.png', 'art/references/02-old.png']);
     expect(vi.mocked(saveGameSetup).mock.calls[0]![1]?.art?.references).toEqual(['art/references/01-old.png', 'art/references/02-old.png', 'art/references/03-a.png']);
   });
+
+  it('says so when a picture could not be added, keeps the ones that were, and stays open with the failed one', async () => {
+    const a = picture('a');
+    const b = picture('b');
+    vi.mocked(uploadReferences).mockResolvedValue({ paths: ['art/references/02-a.png'], failed: [b] });
+    const onSaved = vi.fn();
+    open(withReferences(1), { onSaved });
+    pictures = [a, b];
+    fireEvent.click(screen.getByRole('button', { name: 'add' }));
+    fireEvent.click(screen.getByRole('button', { name: 'save' }));
+
+    expect((await screen.findByRole('alert')).textContent).toBe(t('game.setup.referencesFailed', { count: '1' }));
+    expect(vi.mocked(saveGameSetup).mock.calls[0]![1]?.art?.references).toEqual(['art/references/01-old.png', 'art/references/02-a.png']);
+    expect(onSaved).toHaveBeenCalledOnce();
+    expect(screen.getByTestId('pending').textContent).toBe('1');
+    expect(screen.getByTestId('existing').textContent).toBe('2');
+    expect(revoke).toHaveBeenCalledWith('blob:a');
+    expect(revoke).not.toHaveBeenCalledWith('blob:b');
+
+    // Trying again uploads only the picture that failed, next to the saved ones.
+    vi.mocked(uploadReferences).mockResolvedValue({ paths: ['art/references/03-b.png'], failed: [] });
+    fireEvent.click(screen.getByRole('button', { name: 'save' }));
+    await waitFor(() => expect(saveGameSetup).toHaveBeenCalledTimes(2));
+    expect(uploadReferences).toHaveBeenLastCalledWith('game', [b], ['art/references/01-old.png', 'art/references/02-a.png']);
+    expect(vi.mocked(saveGameSetup).mock.calls[1]![1]?.art?.references)
+      .toEqual(['art/references/01-old.png', 'art/references/02-a.png', 'art/references/03-b.png']);
+  });
+
+  it('lets go of the picture previews when closed without saving', () => {
+    const view = open(withReferences(0));
+    pictures = [picture('a')];
+    fireEvent.click(screen.getByRole('button', { name: 'add' }));
+    fireEvent.click(screen.getByRole('button', { name: 'cancel' }));
+    view.unmount();
+    return waitFor(() => expect(revoke).toHaveBeenCalledWith('blob:a'));
+  });
 });

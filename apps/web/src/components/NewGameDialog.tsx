@@ -66,6 +66,7 @@ import { createGameFromTemplate } from './NewGameDialog.api';
 import { gameCreationErrorKey, rememberedGameParent, rememberGameParent } from './NewGameDialog.errors';
 import { MoreSettings, ToggleRow } from './new-game/WizardSteps';
 import { saveGameSetup, uploadReferences } from './new-game/game-setup-api';
+import { useReleaseReferenceUrls } from './new-game/reference-urls';
 import { closeSetupGate } from './new-game/setup-routing';
 import { StoreCover } from './store/StoreCover';
 import { itemTitle } from './store/workshop-catalog';
@@ -240,6 +241,8 @@ export function NewGameDialog({
   const [picking, setPicking] = useState(false);
   const [authorizingParent, setAuthorizingParent] = useState(false);
   const [creating, setCreating] = useState(false);
+  /** A game that was made while some reference images were not: it opens once the user has read why. */
+  const [made, setMade] = useState<OpenPixoHostProjectImportSuccess | null>(null);
   const [closing, setClosing] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [nameTouched, setNameTouched] = useState(false);
@@ -417,12 +420,7 @@ export function NewGameDialog({
     if (picking) stopRef.current?.focus();
   }, [picking]);
 
-  // Revoke object URLs created for references on unmount.
-  const referencesRef = useRef(references);
-  referencesRef.current = references;
-  useEffect(() => () => {
-    for (const ref of referencesRef.current) URL.revokeObjectURL(ref.url);
-  }, []);
+  useReleaseReferenceUrls(references);
 
   const result = check?.key === checkKey && check.phase === 'done' ? check.result : null;
   const checking = check?.key === checkKey && check.phase === 'checking';
@@ -453,6 +451,8 @@ export function NewGameDialog({
 
   const blocked = Boolean(nameProblem) || !parentAbsolute || Boolean(nameMessage) || Boolean(locationMessage);
   const busy = creating || closing || authorizingParent;
+  /** Once the game exists, the only way out is to open it. */
+  const closeLocked = busy || Boolean(made);
 
   const preview = result?.target
     ? splitTarget(result.target)
@@ -583,7 +583,18 @@ export function NewGameDialog({
     );
   }
 
+  async function openMade(response: OpenPixoHostProjectImportSuccess) {
+    setCreating(true);
+    try {
+      await onCreated(response);
+      requestClose();
+    } finally {
+      setCreating(false);
+    }
+  }
+
   async function create() {
+    if (made) { await openMade(made); return; }
     setSubmitted(true);
     if (!templateId || picking || busy || missingEngine) return;
     if (blocked) { focusBlockedField(); return; }
@@ -604,10 +615,15 @@ export function NewGameDialog({
       );
       const projectId = created.project.id;
 
-      // Upload references if any.
+      // Upload references if any; a picture that is not written or not listed is missing, and the user is told.
+      let missingReferences = 0;
       if (references.length) {
         const uploaded = await uploadReferences(projectId, references);
-        if (uploaded.paths.length) await saveGameSetup(projectId, draftToSetup(enrichedDraft, uploaded.paths)).catch(() => {});
+        missingReferences = uploaded.failed.length;
+        if (uploaded.paths.length) {
+          await saveGameSetup(projectId, draftToSetup(enrichedDraft, uploaded.paths))
+            .catch(() => { missingReferences += uploaded.paths.length; });
+        }
       }
 
       // Install attached Workshop asset pack if selected.
@@ -649,7 +665,13 @@ export function NewGameDialog({
       // The user just finished the 1-screen launcher; skip the legacy 6-step in-project setup gate so kickoff runs immediately.
       closeSetupGate(projectId);
       onMade?.({ projectId, templateId });
-      await onCreated({ ok: true, projectId, conversationId: created.conversationId, entryFile: created.entryFile });
+      const response: OpenPixoHostProjectImportSuccess = { ok: true, projectId, conversationId: created.conversationId, entryFile: created.entryFile };
+      if (missingReferences) {
+        setMade(response);
+        setError({ message: t('game.launcher.referencesFailed', { count: String(missingReferences) }) });
+        return;
+      }
+      await onCreated(response);
       requestClose();
     } catch (err) {
       if (token) setPicked(null);
@@ -770,7 +792,7 @@ export function NewGameDialog({
         initialFocusRef={ideaRef}
         className={styles.launcherDialog}
         layout="sectioned"
-        closeOnEscape={!busy && !picking}
+        closeOnEscape={!closeLocked && !picking}
         closeOnBackdrop={false}
         as="form"
         onSubmit={event => { event.preventDefault(); void create(); }}
@@ -786,7 +808,7 @@ export function NewGameDialog({
               size="sm"
               className={styles.closeBtn}
               onClick={requestClose}
-              disabled={busy || picking}
+              disabled={closeLocked || picking}
               aria-label={t('common.cancel')}
               title={t('common.cancel')}
             >
@@ -1334,13 +1356,13 @@ export function NewGameDialog({
                 </span>
               </button>
               {onOpenFolder && !missingEngine ? (
-                <Button size="sm" variant="ghost" disabled={busy} onClick={() => { requestClose(); onOpenFolder(); }}>
+                <Button size="sm" variant="ghost" disabled={closeLocked} onClick={() => { requestClose(); onOpenFolder(); }}>
                   {t('game.wizard.existingProjectOpen')}
                 </Button>
               ) : null}
             </div>
             <div className={styles.footerActions}>
-              <Button variant="ghost" onClick={requestClose} disabled={busy || picking}>
+              <Button variant="ghost" onClick={requestClose} disabled={closeLocked || picking}>
                 {t('common.cancel')}
               </Button>
               <Button
@@ -1350,9 +1372,11 @@ export function NewGameDialog({
                 disabled={busy || picking || loading || !templateId || Boolean(missingEngine)}
                 aria-busy={creating}
               >
-                {creating
-                  ? t(hasInstallingAssets ? 'game.launcher.installingAssets' : 'game.creating')
-                  : t(startsPlanning ? 'game.wizard.createAndPlan' : 'game.create')}
+                {made
+                  ? t('game.launcher.openGame')
+                  : creating
+                    ? t(hasInstallingAssets ? 'game.launcher.installingAssets' : 'game.creating')
+                    : t(startsPlanning ? 'game.wizard.createAndPlan' : 'game.create')}
               </Button>
             </div>
           </DialogFooter>

@@ -3,6 +3,7 @@ import { GAME_SETUP_LIMITS, parseGameProjectSetup, type GameProjectSetup, type G
 import { useT } from '../../i18n';
 import { GameSetupWizard } from '../new-game/GameSetupWizard';
 import { saveGameSetup, uploadReferences } from '../new-game/game-setup-api';
+import { useReleaseReferenceUrls } from '../new-game/reference-urls';
 import { draftToSetup, furthestReachableStep, referencePath, setupToDraft, wizardSteps, type WizardDraft, type WizardReference, type WizardStepId } from '../new-game/wizard-state';
 
 const EDIT_STEPS = wizardSteps('edit');
@@ -33,12 +34,15 @@ export function GameSetupDialog({ projectId, setup, projectName, onClose, onSave
   const [saving, setSaving] = useState(false);
   const [closing, setClosing] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const stored = setup?.art?.references ?? [];
+  /** References in the game's folder that this setup lists: the saved ones, then any written by an earlier try. */
+  const [stored, setStored] = useState<readonly string[]>(() => setup?.art?.references ?? []);
+  useReleaseReferenceUrls(references);
 
   /**
    * Nothing is written unless the setup can then be saved with it: the new
    * pictures must fit beside the stored ones and the setup must pass the same
-   * check the daemon makes.
+   * check the daemon makes. A picture that fails is named, the rest is saved,
+   * and the dialog stays open with only the failed pictures to try again.
    */
   async function save() {
     setSaving(true);
@@ -55,9 +59,18 @@ export function GameSetupDialog({ projectId, setup, projectName, onClose, onSave
         return;
       }
       const uploaded = pending.length ? await uploadReferences(projectId, pending, stored) : { paths: [], failed: [] };
-      const result = await saveGameSetup(projectId, draftToSetup(draft, [...stored, ...uploaded.paths]));
-      for (const reference of pending) URL.revokeObjectURL(reference.url);
+      const written = [...stored, ...uploaded.paths];
+      // Written files stay listed for the next try even if this save fails.
+      setStored(written);
+      const failedIds = new Set(uploaded.failed.map(reference => reference.id));
+      setReferences(uploaded.failed);
+      for (const reference of pending) if (!failedIds.has(reference.id)) URL.revokeObjectURL(reference.url);
+      const result = await saveGameSetup(projectId, draftToSetup(draft, written));
       onSaved(result);
+      if (uploaded.failed.length) {
+        setProblem(t('game.setup.referencesFailed', { count: String(uploaded.failed.length) }));
+        return;
+      }
       setClosing(true);
     } catch {
       setProblem(t('game.setup.saveFailed'));
