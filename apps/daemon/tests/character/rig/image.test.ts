@@ -1,3 +1,4 @@
+import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
 import {
   closeMask,
@@ -30,6 +31,31 @@ function mask(w: number, h: number, on: (x: number, y: number) => boolean): Mask
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) data[y * w + x] = on(x, y) ? 1 : 0;
   return { width: w, height: h, data };
 }
+
+describe('decodePicture', () => {
+  it('lays a transparent picture over the key green, so its clear pixels key out', async () => {
+    // 8x8, fully clear (stored as black), with an opaque red 4x4 square in the middle
+    const w = 8, h = 8, rgba = new Uint8Array(w * h * 4);
+    for (let y = 2; y < 6; y++) for (let x = 2; x < 6; x++) rgba.set([220, 30, 20, 255], (y * w + x) * 4);
+    const png = await sharp(Buffer.from(rgba), { raw: { width: w, height: h, channels: 4 } }).png().toBuffer();
+    const k = keyGreen(await decodePicture(png));
+    const alpha = (x: number, y: number) => k.data[(y * w + x) * 4 + 3];
+    expect(alpha(0, 0)).toBe(0);
+    expect(alpha(7, 7)).toBe(0);
+    expect(alpha(3, 3)).toBe(1);
+    let opaque = 0;
+    for (let i = 0; i < w * h; i++) if (k.data[i * 4 + 3]! > 0.5) opaque++;
+    expect(opaque).toBe(16);
+  });
+
+  it('keys out the clear pixels of a grey picture with transparency too', async () => {
+    const ga = Buffer.from([200, 255, 0, 0, 90, 255, 255, 0]);
+    const png = await sharp(ga, { raw: { width: 4, height: 1, channels: 2 } }).png().toBuffer();
+    const k = keyGreen(await decodePicture(png));
+    expect([3, 7, 11, 15].map((i) => k.data[i])).toEqual([1, 0, 1, 0]);
+    expect(k.data[0]).toBeCloseTo(200 / 255, 6);
+  });
+});
 
 describe('keyGreen', () => {
   it('clears pure green, keeps other colours opaque and unchanged', () => {
