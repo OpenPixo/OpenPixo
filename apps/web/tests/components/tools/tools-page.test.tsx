@@ -50,6 +50,8 @@ let api: { runs: RecipeRun[]; quoted: Array<Record<string, unknown>>; started: A
   recipes?: RecipeSummary[];
   /** The refs the next uploads are stored under, in order; then `references/abc.png`. */
   uploads: string[];
+  /** While set, uploading a picture with no game fails the way an over-size picture does. */
+  referenceFails?: boolean;
   /** 动态角色's service, when this build has it. */
   motion?: unknown;
   motionCharacters?: unknown[] };
@@ -65,7 +67,8 @@ beforeEach(() => {
       case '/api/styles': return Response.json({ styles: [] });
       case '/api/recipes/sprite-walk-sheet-8dir': return Response.json({ ...walkSheet, manifest: { name: 'openpixo/sprite-walk-sheet-8dir', version: '0.2.0', pixo: { kind: 'recipe', recipe: sheetRecipe } } });
       case '/api/recipes/sprite-walk-8dir': return Response.json({ ...walk, manifest: { name: 'openpixo/sprite-walk-8dir', version: '0.3.0', pixo: { kind: 'recipe', recipe: walkRecipe } } });
-      case '/api/generate/references': return Response.json({ ref: api.uploads.shift() ?? 'references/abc.png', mime: 'image/png', size: 4 });
+      case '/api/generate/references': if (api.referenceFails) return Response.json({ error: { code: 'RECIPE_INVALID', message: 'A reference picture can be at most 16 MB.' } }, { status: 400 });
+        return Response.json({ ref: api.uploads.shift() ?? 'references/abc.png', mime: 'image/png', size: 4 });
       case '/api/motion/service': return api.motion ? Response.json(api.motion) : Response.json({}, { status: 404 });
       case '/api/motion/characters': return Response.json({ characters: api.motionCharacters ?? [], suggestions: [] });
       case '/api/recipes': return api.recipesDown ? Response.json({ error: { code: 'DOWN', message: 'down' } }, { status: 503 }) : Response.json(api.recipes ?? []);
@@ -195,6 +198,23 @@ describe('starting from a picture on the gallery', () => {
     await act(async () => { fireEvent.click(first.getByTestId('tools-run')); });
     expect(api.quoted).toEqual([expect.objectContaining({ recipeId: 'sprite-walk-sheet-8dir', inputs: { picture: 'references/abc.png' } })]);
     expect(handedPicture('sprite-walk-sheet-8dir')).toBeNull();
+  });
+
+  it('says so when the dropped picture could not be uploaded, instead of opening empty', async () => {
+    api.referenceFails = true;
+    handOffPicture(knight(), 'sprite-walk-sheet-8dir');
+    render(<I18nProvider initial="en"><ToolWorkspace tool={walkSheet} recipes={[walkSheet, walk]} projectId={null} files={[]} games={[]}
+      onBack={vi.fn()} onOpenAccount={vi.fn()} onFilesChanged={vi.fn()} onOpenFile={vi.fn()} /></I18nProvider>);
+    expect((await screen.findByTestId('tools-handed-problem')).textContent).toContain('The picture you dropped could not be added');
+    expect(screen.queryByTestId('tools-picture-preview')).toBeNull();
+  });
+
+  it('says so when the dropped picture could not be added to the game', async () => {
+    handOffPicture(knight(), 'sprite-walk-sheet-8dir');
+    // The game's file upload answers 404 in this harness, so nothing is written.
+    render(<I18nProvider initial="zh-CN"><ToolWorkspace tool={walkSheet} recipes={[walkSheet, walk]} projectId="p1" files={[]} games={[{ id: 'p1', name: 'Game' }]}
+      onBack={vi.fn()} onOpenAccount={vi.fn()} onFilesChanged={vi.fn()} onOpenFile={vi.fn()} /></I18nProvider>);
+    expect((await screen.findByTestId('tools-handed-problem')).textContent).toContain('拖进来的图片没能加进来');
   });
 });
 

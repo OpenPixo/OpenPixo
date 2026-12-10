@@ -2492,6 +2492,7 @@ export const zhCN: Dict = {
   'tools.picture': "图片",
   'tools.uploadPicture': "上传图片",
   'tools.changePicture': "换一张",
+  'tools.handedFailed': "拖进来的图片没能加进来。请重新上传，或换一张更小的 PNG、JPG 或 WebP 图片。",
   'tools.gamePicture': "游戏里的图片",
   'tools.savedCharacter': "或已保存的角色",
   'tools.pickPicture': "选一张图片",
