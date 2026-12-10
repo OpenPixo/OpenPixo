@@ -90,14 +90,18 @@ export function artRequestStatus(input: {
   latest: boolean;
   /** The user message that follows this reply, if any. */
   nextUserContent: string | undefined;
-  /** The message an approval of this card sends, in the UI language. */
-  approvalMessage: string;
+  /**
+   * The message an approval of this card sends, in every language the app ships: the
+   * user may have approved it in one language and switched to another since.
+   */
+  approvalMessages: readonly string[];
   busy: boolean;
   budget: ArtBudgetResponse | null;
 }): ArtRequestStatus {
-  const { card, latest, nextUserContent, approvalMessage, busy, budget } = input;
+  const { card, latest, nextUserContent, approvalMessages, busy, budget } = input;
   if (nextUserContent !== undefined) {
-    return nextUserContent.trim() === approvalMessage.trim() ? { kind: 'approved' } : { kind: 'stale' };
+    const answer = nextUserContent.trim();
+    return approvalMessages.some((message) => message.trim() === answer) ? { kind: 'approved' } : { kind: 'stale' };
   }
   if (!latest) return { kind: 'stale' };
   if (busy || budget?.runActive) return { kind: 'busy' };

@@ -8,7 +8,9 @@ import type { ArtBudgetResponse } from '@openpixo/contracts';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AssistantMessage } from '../../../src/components/AssistantMessage';
+import { I18nProvider } from '../../../src/i18n';
 import { en } from '../../../src/i18n/locales/en';
+import { zhCN } from '../../../src/i18n/locales/zh-CN';
 import type { ChatMessage } from '../../../src/types';
 
 afterEach(() => {
@@ -159,6 +161,26 @@ describe('the art card in a reply', () => {
     stubDaemon(budgetState());
     renderReply({ nextUserContent: MESSAGE_SENT });
     expect(screen.getByTestId('art-request-approved').textContent).toBe('Approved, up to 32 credits');
+    expect(screen.queryByTestId('art-request-approve')).toBeNull();
+  });
+
+  /*
+   * Reported 2026-12-11: approve a card in English, switch the app to 简体中文, and the
+   * card read "not approved, the conversation moved on". The approval stays recognised
+   * whatever language it was sent in, in both directions.
+   */
+  it.each([
+    ['sent in English, read in 简体中文', 'zh-CN' as const, en['chat.artRequest.message'].replace('{credits}', '32')],
+    ['sent in 简体中文, read in English', 'en' as const, zhCN['chat.artRequest.message'].replace('{credits}', '32')],
+  ])('keeps an approval answered after a language switch (%s)', async (_name, locale, sent) => {
+    stubDaemon(budgetState());
+    render(
+      <I18nProvider initial={locale}>
+        <AssistantMessage message={reply(REPLY)} streaming={false} projectId="p1" conversationId="c1" isLast nextUserContent={sent} />
+      </I18nProvider>,
+    );
+    expect(screen.getByTestId('art-request-card').dataset.status).toBe('approved');
+    expect(screen.getByTestId('art-request-approved')).toBeTruthy();
     expect(screen.queryByTestId('art-request-approve')).toBeNull();
   });
 });

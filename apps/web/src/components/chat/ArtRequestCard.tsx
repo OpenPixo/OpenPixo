@@ -8,11 +8,11 @@
  * Syntax and parser: `@openpixo/contracts` `api/art-request`. Whether it can be
  * approved: `runtime/chat/art-request.ts` `artRequestStatus`.
  */
-import { useId, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { Button, Tag, VisuallyHidden } from '@openpixo/components';
 import type { ArtRequestCard as ArtRequestCardData } from '@openpixo/contracts';
 import type { Dict } from '../../i18n/types';
-import { useT } from '../../i18n';
+import { tInEveryLocale, useT } from '../../i18n';
 import { artSpendingMode } from '../../runtime/chat/art-budget';
 import { artRequestStatus } from '../../runtime/chat/art-request';
 import { ArtBudgetRequestError, approveArt, setArtBudget, setArtSpendingMode } from '../../state/art-budget';
@@ -64,7 +64,8 @@ export function ArtRequestCard({
   const [error, setError] = useState<keyof Dict | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const approvalMessage = t('chat.artRequest.message', { credits: card.credits });
-  const status = artRequestStatus({ card, latest, nextUserContent, approvalMessage, busy: streaming, budget: state });
+  const approvalMessages = useMemo(() => tInEveryLocale('chat.artRequest.message', { credits: card.credits }), [card.credits]);
+  const status = artRequestStatus({ card, latest, nextUserContent, approvalMessages, busy: streaming, budget: state });
   const asks = artSpendingMode(state) === 'ask';
   const canApprove = status.kind === 'ready' || status.kind === 'needs-budget';
   const disabled = !canApprove || working || sendDisabled || !onSend || !projectId;
