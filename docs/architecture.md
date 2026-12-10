@@ -223,6 +223,14 @@ The implementation source of truth is `apps/daemon/src/desktop-auth.ts`,
 `apps/daemon/src/import-export-routes.ts`, and the desktop/packaged launchers.
 Shared DTOs live in `packages/contracts`.
 
+The same secret signs the user's own money and account actions (plan approval,
+the art budget, confirmed prices, orders, plan changes, store purchases): the
+main process signs one action for one project, valid for a minute and once,
+and `apps/daemon/src/http/user-approval.ts` takes a signed request for the
+user's whatever runs elsewhere, and an unsigned one only while no agent run is
+active. The rules are in
+[hosted-media-and-art-budget.md](hosted-media-and-art-budget.md#who-is-the-user).
+
 ## 7. Security boundaries
 
 - The daemon binds to loopback by default. Non-loopback/public deployment

@@ -17,7 +17,7 @@ Daemon paths below are under `apps/daemon/src/`.
 ## The ledger and who sets a budget
 
 - A user with credits and no own image tool gets art from the agent through the project's art budget and per-batch art cards — kept strictly separate from game plan approval (`GamePlanBar` approves the plan only, never modifies credits). The ledger is two SQLite tables in `game/art-budget.ts`, never project metadata, because metadata is read-modify-written in many places.
-- Only the user sets a budget or approves spending: the independent art budget line above the composer (`apps/web/src/components/chat/ArtBudgetLine.tsx`, shown during both planning and build), one-click budget raise + approve on an `<art-request>` card (`ArtRequestCard.tsx`), or `pixo game plan budget`. `routes/art-budget.ts` refuses an agent's token and waits while the project has an active run.
+- Only the user sets a budget or approves spending: the independent art budget line above the composer (`apps/web/src/components/chat/ArtBudgetLine.tsx`, shown during both planning and build), one-click budget raise + approve on an `<art-request>` card (`ArtRequestCard.tsx`), or `pixo game plan budget`. `routes/art-budget.ts` takes the change for the user's only through `requireUserApproval` (see [Who is the user](#who-is-the-user)) and waits while the project has an active run.
 - A budget the user approves during planning (via an art card or the art budget line) pays for planning's style samples; audio and 3D still wait for plan approval.
 
 ## Pricing and settlement
@@ -40,7 +40,7 @@ Daemon paths below are under `apps/daemon/src/`.
 Image, audio, 3D and looping-video recipes (not code) reach a hosted model only after every own tool, and pay on one of the two authorities media uses:
 
 - **Run with an agent's token:** from the budget, one candidate by default, every candidate priced and reserved by the daemon before the run starts (`recipes/routes.ts`).
-- **Run by the user:** at a price they confirmed with `POST /api/generate/quote` (or the per-game `POST /api/projects/:id/recipe-runs/quote`; `pixo recipe quote`, then `run --quote`), which the daemon holds per run and per game (or no game) and refuses for a different request, another game or an agent's token.
+- **Run by the user:** at a price they confirmed with `POST /api/generate/quote` (or the per-game `POST /api/projects/:id/recipe-runs/quote`; `pixo recipe quote`, then `run --quote`), which the daemon holds per run and per game (or no game) and refuses for a different request, another game or an agent's token. Pricing and running at that price are the user's own actions (see [Who is the user](#who-is-the-user)).
 
 Both price through `planHostedRequest` (`game/art-budget-spend.ts`). `configuredRecipeProviders` still leaves `openpixo` out.
 
@@ -50,12 +50,19 @@ Both price through `planHostedRequest` (`game/art-budget-spend.ts`). `configured
 ## Spending modes and art cards
 
 - Each project has a spending mode, `ask` (default) or `auto` (`ArtSpendingMode`), set on the art budget line or `pixo game plan budget --mode`. In `auto` the budget alone limits spending.
-- In `ask` the agent spends only what the user approved on an art card: the agent ends its reply with `<art-request credits="N">` (`packages/contracts/src/api/art-request.ts`), the chat draws Approve, and the click calls `POST /api/projects/:id/art-budget/approve` (`pixo game plan approve-art`), which refuses an agent's token and waits while a run is active.
+- In `ask` the agent spends only what the user approved on an art card: the agent ends its reply with `<art-request credits="N">` (`packages/contracts/src/api/art-request.ts`), the chat draws Approve, and the click calls `POST /api/projects/:id/art-budget/approve` (`pixo game plan approve-art`), which is the user's alone (see [Who is the user](#who-is-the-user)) and waits while the project has a run.
 - One approval pays one run at a time, the first that spends from it; `ArtBudgetLedger.reserve` checks and claims it in the same transaction as the budget.
 - When that run fails, the daemon shuts down under it, or it finishes after one of its paid requests did not deliver (refused by the cloud while pricing, released, or still open), what it left carries over to the next run, which finishes the list without a new card (`approvalCarriesOver`, decided at the run's end). A clean finish or the user's stop keeps it with the run.
 - Every run that held an approval counts against it, so it never pays more than approved, and a new approval replaces it rather than adding to it.
 - Planning's style samples need no card.
 
-## Token-less local calls during an active run
+## Who is the user
 
-An agent's shell exists only while a run is active. Just as `/art-budget` and `/art-budget/approve` refuse changes with `409 RUN_ACTIVE` during a run, token-less local hosted quotes and user-confirmed generation (`POST /api/projects/:id/media/openpixo-quote`, `POST /api/projects/:id/media/generate` with `quoteId`, `POST /api/projects/:id/recipe-runs/quote`, `POST /api/generate/quote`, and confirmed-quote recipe runs) also wait with `409 RUN_ACTIVE` while an agent run is active (`apps/daemon/tests/game/art-budget.test.ts`, `apps/daemon/tests/game/art-budget-recipes.test.ts`).
+Money and account actions are the user's alone: approving a plan, setting the art budget or the spending mode, approving art, pricing and confirming hosted media (`POST /api/projects/:id/media/openpixo-quote`, `POST /api/projects/:id/media/generate` with `quoteId`), pricing and running recipes at a confirmed price (`/recipe-runs/quote`, `/recipe-runs` with `quoteId`, `/api/generate/quote`, `/api/generate/runs`), character briefs and orders and their renames and deletes, motion portraits, Living CG, motion orders and their renames and deletes, plan changes, redeeming a code and store purchases. One guard decides for all of them, `requireUserApproval` (`apps/daemon/src/http/user-approval.ts`); a route adds only its own reasons to wait:
+
+- An agent's `pixott_` token is never the user, valid or not.
+- The request comes from this machine's own page or CLI.
+- In the desktop app the click is signed. The web UI asks the host (`signHostUserApproval`, IPC `pixo:user-approval:sign`, main frame only) for a signature over one action and one project (or none), and sends it as `X-Pixo-User-Approval`. The main process signs it with the desktop auth secret, which only it and the daemon hold (`apps/desktop/src/main/user-approval.ts`, `apps/daemon/src/desktop-auth.ts`); the text both sign, the action list and the header come from `packages/contracts/src/api/user-approval.ts`. A signature is valid for that action and project only, for a minute, once. A signed request is the user whatever runs in other projects; a signature that does not fit is refused with `403 USER_APPROVAL_INVALID`.
+- Every agent's shell can reach the daemon without a token and name any project, so an unsigned request (the user's own `pixo` in a terminal, the web UI in a browser) is the user only while no agent run is active in any project. Otherwise it gets `409 RUN_ACTIVE`, whose message says why and that the desktop app's button works at any time. A route that awaits before it writes checks again (`UserApproval.stillHolds`).
+
+Plan approval, the art budget, the spending mode and art approval also wait while the same project has a run, for their own reasons: the plan recorded is the agent message the user just read, and a limit or an approval never moves under a run that spends it (`apps/daemon/tests/http/user-approval.test.ts`, `apps/daemon/tests/game/art-budget.test.ts`, `apps/daemon/tests/game/art-budget-recipes.test.ts`).
