@@ -193,11 +193,11 @@ describe("Windows pack artifact boundaries", () => {
   });
 
   it("invalidates Windows payload caches for the OpenPixo resource layout", () => {
-    expect(winBuilderSource).toContain("const WIN_ARCHIVE_CACHE_VERSION = 4");
+    expect(winBuilderSource).toContain("const WIN_ARCHIVE_CACHE_VERSION = 5");
     expect(winBuilderSource).toContain("const WIN_ELECTRON_BUILDER_DIR_CACHE_VERSION = 13");
     expect(winBuilderSource).toContain("const WIN_NSIS_BASE_PAYLOAD_INPUT_HASH_CACHE_VERSION = 3");
-    expect(winPayloadSource).toContain("const WIN_LAUNCHER_PAYLOAD_BASE_CACHE_VERSION = 3");
-    expect(winPayloadSource).toContain("const WIN_LAUNCHER_PAYLOAD_ARCHIVE_CACHE_VERSION = 3");
+    expect(winPayloadSource).toContain("const WIN_LAUNCHER_PAYLOAD_BASE_CACHE_VERSION = 4");
+    expect(winPayloadSource).toContain("const WIN_LAUNCHER_PAYLOAD_ARCHIVE_CACHE_VERSION = 4");
   });
 
   it("puts the app icon on the cached executable that --to dir builds run", () => {

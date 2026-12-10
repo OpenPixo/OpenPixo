@@ -22,8 +22,8 @@ import { WIN_PAYLOAD_SEVEN_Z_CREATE_ARGS, resolveWinNsisOverlayRequiredPaths } f
 import type { WinBuiltAppManifest, WinPackTiming, WinPaths } from "./types.js";
 
 const execFileAsync = promisify(execFile);
-const WIN_LAUNCHER_PAYLOAD_BASE_CACHE_VERSION = 3;
-const WIN_LAUNCHER_PAYLOAD_ARCHIVE_CACHE_VERSION = 3;
+const WIN_LAUNCHER_PAYLOAD_BASE_CACHE_VERSION = 4;
+const WIN_LAUNCHER_PAYLOAD_ARCHIVE_CACHE_VERSION = 4;
 
 export type WinLauncherPayloadManifest = {
   channel: string;
@@ -204,7 +204,11 @@ export async function buildWinLauncherPayloadArchive(
     });
   } else {
     const sourceKey = builtApp.cacheEntryPath == null
-      ? await runSegment("launcher-payload:base-input-hash", async () => hashPath(builtApp.unpackedRoot))
+      // The payload archives the whole unpacked tree, dependencies included
+      // (resources/app/node_modules, the web standalone node_modules), so the
+      // hash must not skip node_modules as hashPath does by default.
+      ? await runSegment("launcher-payload:base-input-hash", async () =>
+        hashPath(builtApp.unpackedRoot, { ignoreDirectoryNames: [] }))
       : `cache-entry:${builtApp.cacheEntryPath}`;
     const configBody = await readFile(paths.packagedConfigPath, "utf8");
     let baseArchivePath: string | null = null;

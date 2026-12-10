@@ -146,14 +146,24 @@ Current materialization-time parameters:
 The downstream `win.nsis-payload-overlay`, `win.nsis-installer`,
 `win.portable-zip`, and `win.launcher-payload` nodes carry `namespace` and the
 full `packagedVersion` in their keys, because their content includes the
-already-stamped payload. `win.nsis-payload-base` instead carries only
+already-stamped payload. Because they ship `resources/openpixo-config.json`,
+`win.nsis-payload-overlay` and `win.portable-zip` carry its exact bytes as
+`packagedConfigBody`, `win.launcher-payload` carries them as `configBody`, and
+`win.nsis-installer` inherits them through `overlayPayloadKey`: a same-version
+rebuild with a different update feed, cloud or usage endpoint never reuses an
+archive that holds the old file. The `tests/win-archive-cache-keys.test.ts`
+witness changes only those settings and confirms the keys change while the
+base payload key does not. `win.nsis-payload-base` instead carries only
 `versionCore`: its content excludes `OpenPixo.exe`,
 `resources/app/package.json`, and `resources/openpixo-config.json`, which
 are assigned to the version-bearing overlay.
 `win.launcher-payload-base` is the exception: its key carries `namespace`, but
 version identity reaches it only indirectly through the upstream `sourceKey`;
 the final `win.launcher-payload` archive explicitly carries the
-version-bearing `manifest` and `configBody`.
+version-bearing `manifest` and `configBody`. When the unpacked app carries no
+cache entry, `sourceKey` hashes the whole unpacked tree including every
+`node_modules` directory, so a dependency-only change at the same version
+changes both launcher payload keys (witness in the same test file).
 
 **Requirement.** A value may be a materialization-time parameter only when
 both hold:
@@ -229,9 +239,11 @@ materialized prerelease counter change keeps the key stable.
 
 The Windows electron-builder directory cache schema is version 12. Resources
 use `openpixo`, `openpixo-web-standalone`, and `openpixo-config.json`. The
-Windows archive recipe is version 4, the NSIS base input-hash recipe is version
-3, and both launcher payload cache recipes are version 3. These versions cover
-the resource layout and the config file's exclusion from the base archive.
+Windows archive recipe is version 5, the NSIS base input-hash recipe is version
+3, and both launcher payload cache recipes are version 4. These versions cover
+the resource layout, the config file's exclusion from the base archive, the
+config bytes in the overlay and portable zip keys, and the launcher payload
+source hash that includes `node_modules`.
 
 The workspace-build source-input schema is version 14; the Windows packaged-app
 source-input schema is version 8. The runtime-directory exclusion follows the

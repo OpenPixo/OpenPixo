@@ -70,7 +70,7 @@ import type {
 } from "./types.js";
 
 const execFileAsync = promisify(execFile);
-const WIN_ARCHIVE_CACHE_VERSION = 4;
+const WIN_ARCHIVE_CACHE_VERSION = 5;
 const WIN_ELECTRON_BUILDER_DIR_CACHE_VERSION = 13;
 const WIN_NSIS_BASE_PAYLOAD_INPUT_HASH_CACHE_VERSION = 3;
 
@@ -668,6 +668,10 @@ export async function runElectronBuilder(
   });
   if (shouldBuildWinNsisInstaller(config.to) || shouldBuildWinPortableZip(config.to)) {
     const signingCacheKey = resolveWinSigningCacheKey(config);
+    // The overlay payload and the portable zip ship this exact file (update
+    // feed, cloud and usage endpoints, namespace root), so their keys carry its
+    // bytes; the installer inherits them through overlayPayloadKey.
+    const packagedConfigBody = await readFile(paths.packagedConfigPath, "utf8");
     const nsisInstallerImplementation = shouldBuildWinNsisInstaller(config.to)
       ? await runSegment("nsis-installer:implementation-hash", () => hashWinNsisInstallerImplementation(config))
       : null;
@@ -728,6 +732,7 @@ export async function runElectronBuilder(
         archiveCacheVersion: WIN_ARCHIVE_CACHE_VERSION,
         key,
         namespace: config.namespace,
+        packagedConfigBody,
         packagedVersion,
         signing: signingCacheKey,
         target: "nsis-payload-overlay",
@@ -889,6 +894,7 @@ export async function runElectronBuilder(
             archiveCacheVersion: WIN_ARCHIVE_CACHE_VERSION,
             namespace: config.namespace,
             packagedAppKey,
+            packagedConfigBody,
             packagedVersion,
             signing: signingCacheKey,
             target: "portable-zip",
