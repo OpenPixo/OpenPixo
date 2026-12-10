@@ -5,7 +5,7 @@ import { chmod, mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import JSZip from 'jszip';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import {
   resetDesktopAuthForTests,
@@ -586,12 +586,15 @@ describe('POST /api/import/folder', () => {
 
     const localFolder = makeFolder();
     await writeFile(path.join(localFolder, 'local-only.html'), '<!doctype html><p>local</p>');
-    const replaceResp = await fetch(`${baseUrl}/api/projects/${project.id}/working-dir`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ baseDir: localFolder }),
-    });
-    expect(replaceResp.status).toBe(200);
+    // The folder can only change once the run has ended (RUN_ACTIVE until then).
+    await vi.waitFor(async () => {
+      const replaceResp = await fetch(`${baseUrl}/api/projects/${project.id}/working-dir`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ baseDir: localFolder }),
+      });
+      expect(replaceResp.status).toBe(200);
+    }, { timeout: 10_000, interval: 50 });
 
     const resultPackageResp = await fetch(
       `${baseUrl}/api/runs/${runBody.runId}/result-package`,

@@ -2895,6 +2895,7 @@ export async function startServer({
     db,
     publicFileMutations,
     releaseProjectFolder: (projectId) => projectAssetRoutes.release(projectId),
+    isProjectBusy: checkpointProjectBusyReader(design.runs),
 
     http: httpDeps,
     uploads: uploadDeps,

@@ -38,7 +38,7 @@ covered by [prompt-composition.md](prompt-composition.md#new-game-plan).
 ## Game shape
 
 - A game is the whole window, not a webpage with a game in it (`renderGameShapeBlock`).
-- The folder picked on Home becomes the project's `metadata.baseDir` through the existing working-dir handoff, not a `linkedDirs` reference.
+- The folder picked on Home becomes the project's `metadata.baseDir` through the existing working-dir handoff, not a `linkedDirs` reference. A folder that already holds a game ends planning, so `POST /api/projects/:id/working-dir` refuses an agent's token and answers `RUN_ACTIVE` while a run is active.
 - `pixo game verify`, `playtest`, run and engine detection work on every project, managed or not.
 
 ## Asking the user questions
