@@ -13,13 +13,28 @@ export const READ_ONLY_TURN_MESSAGE = 'OpenPixo keeps this project read-only unt
 
 export const READ_ONLY_TURN_CLAUDE_DISALLOWED_TOOLS = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'] as const;
 
+/** Claude Code's shell tools. On a read-only turn the host decides every call (`readOnlyTurnClaudeDecision`). */
+export const READ_ONLY_TURN_CLAUDE_SHELL_TOOLS = ['Bash', 'PowerShell'] as const;
+
+/**
+ * `--settings` for a read-only Claude Code turn. An allow rule for a shell
+ * command in the user's or the project's settings files ("Bash", "Bash(npm *)")
+ * would run it without asking anyone. Claude Code checks ask rules before allow
+ * rules, merged from every settings source, so this ask rule sends each shell
+ * call to the permission prompt tool, where the host decides. With no prompt
+ * tool, `-p` refuses what it would have to ask about.
+ */
+export const READ_ONLY_TURN_CLAUDE_SETTINGS = JSON.stringify({
+  permissions: { ask: [...READ_ONLY_TURN_CLAUDE_SHELL_TOOLS] },
+});
+
 /** What an agent's tool token may do on a read-only turn: read, look at images, and make concept art. */
 export const READ_ONLY_TURN_TOOL_OPERATIONS = [
   'approvals:request', 'project:next-steps:read', 'game:tuning:read', 'checkpoint:read',
   'style:read', 'style:write', 'asset:read', 'image:look', 'cloud:tool', 'media:generate', 'deliverable-syntax:check',
 ] as const;
 
-const SHELL_TOOLS = new Set(['Bash', 'PowerShell']);
+const SHELL_TOOLS = new Set<string>(READ_ONLY_TURN_CLAUDE_SHELL_TOOLS);
 type Shell = 'bash' | 'powershell';
 // The host CLI subcommands that read or make concept art. Nothing that scaffolds.
 const HOST_CLI_SUBCOMMANDS = [
@@ -99,9 +114,9 @@ function isHostCliCommand(command: string, shell: Shell): boolean {
 
 /**
  * What the host answers Claude Code's permission tool during a read-only turn,
- * or null when the request goes on to the user as usual. Claude Code itself
- * allows read-only commands without asking, so a shell command that reaches
- * this point is one it could not call safe.
+ * or null when the request goes on to the user as usual. An ask rule
+ * (`READ_ONLY_TURN_CLAUDE_SETTINGS`) sends shell commands here even when a
+ * settings file allows them; only the host CLI is allowed.
  */
 export function readOnlyTurnClaudeDecision(payload: ClaudeApprovalInput): ClaudeApprovalResult | null {
   const tool = payload.tool_name;

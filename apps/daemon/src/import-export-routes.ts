@@ -7,6 +7,7 @@ import { godotInstallFolderExecutable } from './game/godot-locate.js';
 
 import type { Express, Response } from 'express';
 import { publicFileMutationHandler } from './routes/public-file-mutation-handler.js';
+import { isAgentToken } from './http/tool-request-auth.js';
 
 import { deleteProjectWorkspaceArtifacts } from './chat-artifacts/store.js';
 import {
@@ -56,6 +57,8 @@ export interface RegisterImportRoutesDeps extends RouteDeps<'db' | 'http' | 'upl
   publicFileMutations?: ProjectMutations;
   /** Lets go of what the daemon holds open in a project's folder, such as its asset index watcher. */
   releaseProjectFolder?: (projectId: string) => Promise<void>;
+  /** True while a run of the project is active; it keeps working in the folder it started in. */
+  isProjectBusy?: (projectId: string) => boolean;
 }
 
 export function registerImportRoutes(app: Express, ctx: RegisterImportRoutesDeps) {
@@ -123,6 +126,14 @@ export function registerImportRoutes(app: Express, ctx: RegisterImportRoutesDeps
       const existing = getProject(db, projectId);
       if (!existing) {
         return sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'project not found');
+      }
+      // Moving the folder can end planning (a folder holding a game has nothing to plan)
+      // and moves the project's artifacts, so it is the user's step, taken between runs.
+      if (isAgentToken(req)) {
+        return sendApiError(res, 403, 'FORBIDDEN', 'Only the user can change the project folder');
+      }
+      if (ctx.isProjectBusy?.(projectId)) {
+        return sendApiError(res, 409, 'RUN_ACTIVE', 'The project folder can be changed when the current run has ended');
       }
       if (ctx.authorizeProjectRequest && !await ctx.authorizeProjectRequest(req, res, projectId, { mode: 'write', capability: 'writeFiles' })) return;
       const { baseDir, orchestratorWorkspace } = req.body || {};

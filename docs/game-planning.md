@@ -32,13 +32,13 @@ covered by [prompt-composition.md](prompt-composition.md#new-game-plan).
 
 - The state is daemon-owned `metadata.gamePlan`, stamped at creation: `POST /api/projects` for kinds that can be a game, game-from-template except the finished sample, and an import of an empty folder. No stamp means no gate. `skipDiscoveryBrief` (`pixo project create --skip-plan`) opts out for scripted use.
 - Only the user approves: the bar above the composer (`apps/web/src/components/chat/GamePlanBar.tsx`) or `pixo game plan approve`, both through `POST /api/projects/:id/game-plan/approve`. That route takes a request for the user's only through `requireUserApproval` (see [hosted-media-and-art-budget.md](hosted-media-and-art-budget.md#who-is-the-user)): never an agent's token, any time with the desktop app's signature, and without one only while no agent run is active in any project. It also waits while this project has a run, so the plan recorded is the agent message the user just read. Do not add a path where the model's output ends planning, including a reserved form id.
-- The gate is not prompt wording. While planning, `startChatRun` forces Plan mode, and Plan mode is read-only on every runtime (`apps/daemon/src/runtimes/read-only-turn.ts`): Codex gets the `read-only` sandbox with no approvals, Claude Code loses its edit tools and the host answers its permission requests, OpenCode gets deny rules.
+- The gate is not prompt wording. While planning, `startChatRun` forces Plan mode, and Plan mode is read-only on every runtime (`apps/daemon/src/runtimes/read-only-turn.ts`): Codex gets the `read-only` sandbox with no approvals, Claude Code loses its edit tools and an ask rule passed with `--settings` sends every shell command to the host, even one a settings file allows (a build without `--settings` loses its shell tools), OpenCode gets deny rules.
 - `apps/daemon/src/routes/game-plan.ts` refuses recipes and non-image media from an agent token (planning images have no count; paid ones are bounded by the user's art budget, see [hosted-media-and-art-budget.md](hosted-media-and-art-budget.md)), and refuses `pixo game scaffold`.
 
 ## Game shape
 
 - A game is the whole window, not a webpage with a game in it (`renderGameShapeBlock`).
-- The folder picked on Home becomes the project's `metadata.baseDir` through the existing working-dir handoff, not a `linkedDirs` reference.
+- The folder picked on Home becomes the project's `metadata.baseDir` through the existing working-dir handoff, not a `linkedDirs` reference. A folder that already holds a game ends planning, so `POST /api/projects/:id/working-dir` refuses an agent's token and answers `RUN_ACTIVE` while a run is active.
 - `pixo game verify`, `playtest`, run and engine detection work on every project, managed or not.
 
 ## Asking the user questions

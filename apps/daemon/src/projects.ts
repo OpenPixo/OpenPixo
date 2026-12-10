@@ -29,7 +29,7 @@ import {
 } from './artifacts/publication-guard.js';
 import { normalizeArtifactRuntimeImports } from './artifacts/runtime-compat.js';
 import { isIgnoredProjectDirName, isSkippedProjectDir } from './project-ignored-dirs.js';
-import { isReservedProjectFilePath, RESERVED_PROJECT_FILE_SEGMENTS } from './project-reserved-paths.js';
+import { isReservedProjectFilePath, isReservedProjectFileSegment } from './project-reserved-paths.js';
 import {
   isSandboxImportedProjectRootAllowed,
   isSandboxModeEnabled,
@@ -108,6 +108,22 @@ export function isHiddenInImportedProject(name, metadata?): boolean {
   if (!hasExternalProjectRoot(metadata)) return false;
   const segments = String(name ?? '').replace(/\\/g, '/').split('/').filter(Boolean);
   return segments.some((segment) => segment.startsWith('.'));
+}
+
+/**
+ * The hidden and reserved rules, applied again to the path the file system
+ * resolved. A request can name a folder by another spelling: a symlink, or on
+ * Windows the 8.3 short name (`GIT~1` for `.git`, `FILE-V~1` for
+ * `.file-versions`), which realpath turns back into the long name.
+ */
+function assertResolvedPathAllowed(rootReal, real, metadata?) {
+  const relative = path.relative(rootReal, real);
+  if (!relative) return;
+  const segments = relative.split(path.sep).filter(Boolean);
+  if (segments.some(isReservedProjectFileSegment)) {
+    throw new Error('reserved project path');
+  }
+  assertVisibleForImportedProject(segments.join('/'), metadata);
 }
 
 export function assertSandboxProjectRootAvailable(metadata?) {
@@ -214,7 +230,7 @@ export async function createProjectFolder(projectsRoot, projectId, name, metadat
   assertVisibleForImportedProject(name, metadata);
   const dir = await ensureProject(projectsRoot, projectId, metadata);
   const safeName = sanitizePath(name);
-  const target = await resolveSafeReal(dir, safeName);
+  const target = await resolveSafeReal(dir, safeName, metadata);
   await mkdir(target, { recursive: true });
   const st = await stat(target);
   if (!st.isDirectory()) {
@@ -253,7 +269,7 @@ export async function deleteProjectFolder(projectsRoot, projectId, name, metadat
   assertVisibleForImportedProject(name, metadata);
   const dir = resolveProjectDir(projectsRoot, projectId, metadata);
   const safeName = sanitizePath(name);
-  const target = await resolveSafeReal(dir, safeName);
+  const target = await resolveSafeReal(dir, safeName, metadata);
   const dirReal = await realpath(dir).catch(() => dir);
   if (target === dirReal) {
     const err = new Error('cannot delete project root');
@@ -815,7 +831,7 @@ ${list(assetFiles)}
 export async function readProjectFile(projectsRoot, projectId, name, metadata?) {
   assertVisibleForImportedProject(name, metadata);
   const dir = resolveProjectDir(projectsRoot, projectId, metadata);
-  const file = await resolveSafeReal(dir, name);
+  const file = await resolveSafeReal(dir, name, metadata);
   const buf = await readFile(file);
   const st = await stat(file);
   const rootReal = await realpath(dir).catch(() => dir);
@@ -839,7 +855,7 @@ export async function readProjectFile(projectsRoot, projectId, name, metadata?) 
 export async function resolveProjectDeletePath(projectsRoot, projectId, name, metadata?) {
   assertVisibleForImportedProject(name, metadata);
   const dir = resolveProjectDir(projectsRoot, projectId, metadata);
-  const filePath = await resolveSafeReal(dir, name);
+  const filePath = await resolveSafeReal(dir, name, metadata);
   const rootReal = await realpath(dir).catch(() => dir);
   return { filePath, name: toProjectPath(path.relative(rootReal, filePath)) };
 }
@@ -849,13 +865,13 @@ export async function resolveProjectDeletePath(projectsRoot, projectId, name, me
 /** Resolve an existing or future output through the project's symlink-aware boundary. */
 export async function resolveProjectWritePath(projectsRoot, projectId, name, metadata?) {
   assertVisibleForImportedProject(name, metadata);
-  return resolveSafeReal(resolveProjectDir(projectsRoot, projectId, metadata), name);
+  return resolveSafeReal(resolveProjectDir(projectsRoot, projectId, metadata), name, metadata);
 }
 
 export async function resolveProjectFilePath(projectsRoot, projectId, name, metadata?) {
   assertVisibleForImportedProject(name, metadata);
   const dir = resolveProjectDir(projectsRoot, projectId, metadata);
-  const file = await resolveSafeReal(dir, name);
+  const file = await resolveSafeReal(dir, name, metadata);
   const st = await stat(file);
   const rootReal = await realpath(dir).catch(() => dir);
   const rel = toProjectPath(path.relative(rootReal, file));
@@ -880,7 +896,7 @@ export async function writeProjectFile(
   assertVisibleForImportedProject(name, metadata);
   const dir = await ensureProject(projectsRoot, projectId, metadata);
   const safeName = sanitizePath(name);
-  const target = await resolveSafeReal(dir, safeName);
+  const target = await resolveSafeReal(dir, safeName, metadata);
   body = normalizeArtifactRuntimeImports(safeName, body);
   if (!overwrite) {
     try {
@@ -1057,7 +1073,7 @@ function parseManifest(raw) {
 export async function deleteProjectFile(projectsRoot, projectId, name, metadata?) {
   assertVisibleForImportedProject(name, metadata);
   const dir = resolveProjectDir(projectsRoot, projectId, metadata);
-  const file = await resolveSafeReal(dir, name);
+  const file = await resolveSafeReal(dir, name, metadata);
   await unlink(file);
 }
 
@@ -1077,7 +1093,7 @@ export async function renameProjectFile(projectsRoot, projectId, fromName, toNam
     }
     throw err;
   }
-  const source = await resolveSafeReal(dir, oldName);
+  const source = await resolveSafeReal(dir, oldName, metadata);
   const sourceStat = await stat(source);
   if (!sourceStat.isFile()) {
     const err = new Error('source is not a regular file');
@@ -1103,7 +1119,7 @@ export async function renameProjectFile(projectsRoot, projectId, fromName, toNam
     };
   }
 
-  const target = await resolveSafeReal(dir, newName);
+  const target = await resolveSafeReal(dir, newName, metadata);
   const targetPath = source === target ? resolveSafe(dir, newName) : target;
 
   if (source !== target) {
@@ -1527,8 +1543,10 @@ function resolveSafe(dir, name) {
 // the link at open() time). This helper realpath()s the resolved
 // candidate (or its existing prefix, for writes that haven't created
 // the file yet) and re-validates against the realpath of dir, so
-// descendant symlinks can't reach outside the project.
-async function resolveSafeReal(dir, name) {
+// descendant symlinks can't reach outside the project. The resolved path is
+// then held to the reserved-folder rule and, given the project's metadata, the
+// imported-folder hidden rule (assertResolvedPathAllowed).
+async function resolveSafeReal(dir, name, metadata?) {
   const candidate = resolveSafe(dir, name);
   const rootReal = await realpath(dir).catch(() => dir);
   let real;
@@ -1545,6 +1563,7 @@ async function resolveSafeReal(dir, name) {
     e.code = 'EPATHESCAPE';
     throw e;
   }
+  assertResolvedPathAllowed(rootReal, real, metadata);
   return real;
 }
 
@@ -1580,7 +1599,7 @@ export function validateProjectPath(raw) {
   if (parts.length === 0 || parts.some((p) => FORBIDDEN_SEGMENT.test(p))) {
     throw new Error('invalid file name');
   }
-  if (parts.some((part) => RESERVED_PROJECT_FILE_SEGMENTS.has(part))) {
+  if (parts.some(isReservedProjectFileSegment)) {
     throw new Error('reserved project path');
   }
   return parts.join('/');
