@@ -19,6 +19,7 @@ import { closeDatabase, getProject, insertProject, openDatabase } from '../../sr
 import { ArtBudgetLedger } from '../../src/game/art-budget.js';
 import { requireLocalDaemonRequest } from '../../src/http/local-daemon-request.js';
 import { createToolRequestAuth } from '../../src/http/tool-request-auth.js';
+import { signUserApproval, verifyUserApproval } from '../../src/http/user-approval.js';
 import { requestOpenPixoQuote } from '../../src/media/openpixo-hosted-cli.js';
 import { isLocalSameOrigin } from '../../src/origin-validation.js';
 import { resolveProjectDir } from '../../src/projects.js';
@@ -37,6 +38,26 @@ function sign(secret: Buffer, action: string, projectId: string | null, options:
   const text = ['openpixo-user-approval-v1', action, projectId ?? '', nonce, exp].join('\n');
   return [nonce, exp, createHmac('sha256', secret).update(text).digest('base64url')].join('~');
 }
+
+describe('the signature format', () => {
+  /** The same vector the desktop main process's test signs. */
+  const VECTOR = 'n1~2026-12-11T00:01:00.000Z~cKosucVDwjasXfujPlZwuzvqBcCVgmR2o8BJory3T3k';
+  const SHARED = Buffer.from('shared-test-secret');
+  const NOW = Date.parse('2026-12-11T00:00:00.000Z');
+
+  it('is the one the desktop signs, for one action and project, once, until it expires', () => {
+    expect(signUserApproval(SHARED, 'game-plan-approve', 'p1', { nonce: 'n1', exp: '2026-12-11T00:01:00.000Z' })).toBe(VECTOR);
+    expect(verifyUserApproval(SHARED, 'game-plan-approve', 'p1', VECTOR, NOW, new Map())).toMatchObject({ ok: true, nonce: 'n1' });
+    expect(verifyUserApproval(SHARED, 'game-plan-approve', 'p2', VECTOR, NOW, new Map()).ok).toBe(false);
+    expect(verifyUserApproval(SHARED, 'art-approve', 'p1', VECTOR, NOW, new Map()).ok).toBe(false);
+    expect(verifyUserApproval(SHARED, 'game-plan-approve', 'p1', VECTOR, NOW, new Map([['n1', NOW + 60_000]])).ok).toBe(false);
+    expect(verifyUserApproval(SHARED, 'game-plan-approve', 'p1', VECTOR, NOW + 60_000, new Map()).ok).toBe(false);
+    expect(verifyUserApproval(Buffer.from('other'), 'game-plan-approve', 'p1', VECTOR, NOW, new Map()).ok).toBe(false);
+    for (const broken of ['', 'n1', 'n1~x~y', '~2026-12-11T00:01:00.000Z~sig', `${VECTOR}~extra`]) {
+      expect(verifyUserApproval(SHARED, 'game-plan-approve', 'p1', broken, NOW, new Map()).ok, broken).toBe(false);
+    }
+  });
+});
 
 describe('user approvals', () => {
   let root = '';

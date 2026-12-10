@@ -359,6 +359,14 @@ export type OpenPixoHostDownloadResult = {
   state: "completed" | "cancelled" | "interrupted";
 };
 
+/** One action (the daemon's `UserApprovalAction` list) for one project, or for none. */
+export type OpenPixoHostUserApprovalRequest = {
+  action: string;
+  projectId: string | null;
+};
+
+export type OpenPixoHostUserApprovalResult = { ok: true; token: string } | OpenPixoHostFailure;
+
 export type OpenPixoHostBridge = {
   startup?: {
     context(): Promise<{ launch_attempt_id: string; app_session_id: string } | null>;
@@ -379,6 +387,12 @@ export type OpenPixoHostBridge = {
      * a colour that reads on it. Optional on older hosts; other platforms ignore it.
      */
     setWindowControlsGround?(ground: OpenPixoHostWindowControlsGround): void;
+  };
+  // Optional: signs one of the user's own money or account actions with the
+  // secret only the main process and the daemon hold (`X-Pixo-User-Approval`).
+  // Older hosts and the browser have none; the request then goes unsigned.
+  approval?: {
+    sign(input: OpenPixoHostUserApprovalRequest): Promise<OpenPixoHostUserApprovalResult>;
   };
   // Optional: what the taskbar shows about agent runs. Fire-and-forget; older
   // hosts and the browser have none, so callers feature-detect.
