@@ -128,6 +128,31 @@ describe('redraw loop with fake painters', () => {
     expect(r2.stopped).toMatchObject({ stem: 'ref' });
   });
 
+  it('a checker that throws after a paint: stops, keeps the count of paints made, says why', async () => {
+    const throwing: PictureChecker = (stem, p) => {
+      if (stem === 'headthighs' && p.toString('utf8') === 'bad head') throw new Error('checker broke');
+      return check(stem, p, {});
+    };
+    const seen: PaintAttempt[] = [];
+    const r = await redrawUntilClean(PLAN, painter({ ref: ['good design'], headthighs: ['bad head'] }), throwing, { onAttempt: (a) => seen.push(a) });
+    expect(r.ok).toBe(false);
+    expect(r.pictures).toEqual({});
+    expect(r.paints).toBe(2);
+    expect(r.attempts.at(-1)).toMatchObject({ stem: 'headthighs', attempt: 0, ok: false, error: 'checker broke' });
+    expect(seen).toEqual(r.attempts);
+    expect(r.stopped).toMatchObject({ stem: 'headthighs', findings: [] });
+    expect(r.stopped!.reason).toContain('checker broke');
+    // an async checker that rejects, on a redraw
+    const rejecting: PictureChecker = async (stem, p) => {
+      if (p.toString('utf8') === 'bad 2') throw new Error('checker timed out');
+      return check(stem, p, {});
+    };
+    const r2 = await redrawUntilClean(PLAN, painter({ ref: ['bad 1', 'bad 2', 'good'], headthighs: ['good'] }), rejecting);
+    expect(r2.paints).toBe(2);
+    expect(r2.stopped).toMatchObject({ stem: 'ref' });
+    expect(r2.stopped!.reason).toContain('checker timed out');
+  });
+
   it('fewer redraws when asked; a reference drawn later than its user is an error', async () => {
     const r = await redrawUntilClean(PLAN, painter({ ref: ['bad', 'good'], headthighs: ['good'] }), check, { maxRedraws: 0 });
     expect(r.ok).toBe(false);

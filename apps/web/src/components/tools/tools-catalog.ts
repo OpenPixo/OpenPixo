@@ -55,11 +55,25 @@ export function toolFormFields(fields: readonly InputField[], slots: ToolSlots):
   return fields.filter(field => !own.has(field.name));
 }
 
-/** A file name a recipe accepts, from a picture's own name: lowercase letters, digits, underscores. */
+/**
+ * A file name a recipe accepts, from a picture's own name: lowercase letters, digits, underscores.
+ * Characters with no ASCII form (`勇者`, `法师`) are not dropped silently: the name then ends in a
+ * short hash of the whole name, so two such pictures never share a file name.
+ */
 export function toolFileName(fileName: string, fallback: string): string {
   const base = fileName.replace(/^.*[\\/]/u, '').replace(/\.[^.]*$/u, '');
-  const slug = base.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/gu, '_').replace(/^_+|_+$/gu, '').slice(0, 40).replace(/_+$/u, '');
-  return /^[a-f0-9]{64}$/u.test(base) ? `picture_${base.slice(0, 8)}` : slug || fallback;
+  if (/^[a-f0-9]{64}$/u.test(base)) return `picture_${base.slice(0, 8)}`;
+  const folded = base.normalize('NFKD').replace(/\p{M}/gu, '');
+  const slug = (max: number) => folded.toLowerCase().replace(/[^a-z0-9]+/gu, '_').replace(/^_+|_+$/gu, '').slice(0, max).replace(/_+$/u, '');
+  if (!/[^\x00-\x7f]/u.test(folded)) return slug(40) || fallback;
+  return `${slug(30) || fallback}_${nameHash(base.normalize('NFC'))}`;
+}
+
+/** Eight hex digits from a name (FNV-1a over its UTF-16 code units): short, stable, not secret. */
+function nameHash(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
+  return (hash >>> 0).toString(16).padStart(8, '0');
 }
 
 /** This tool's runs, its first step's and its later steps', newest first. */

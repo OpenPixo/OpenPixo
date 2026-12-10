@@ -8,7 +8,7 @@
  */
 import sharp from 'sharp';
 
-/** An 8-bit RGB picture as read from a PNG; any alpha is dropped, as the prototype read its pictures. */
+/** An 8-bit RGB picture as read from a PNG; any alpha is laid over the key green (see `decodePicture`). */
 export interface Picture {
   width: number;
   height: number;
@@ -34,8 +34,16 @@ export type Vec = [number, number];
 
 // ---------------------------------------------------------------------------------------------- PNG
 
+/** The flat green the rig keys out (`keyGreen`, `overGreen`). */
+export const KEY_GREEN = '#00ff00';
+
+/**
+ * Read a PNG as 8-bit RGB. A picture with transparency is laid over the key green first, so its clear pixels key out
+ * like the painted green background does; dropping the alpha instead would keep whatever colour a clear pixel stores
+ * (usually black) and the part mask would fill the frame. An opaque picture reads exactly as the prototype read it.
+ */
 export async function decodePicture(png: Buffer | Uint8Array): Promise<Picture> {
-  const { data, info } = await sharp(png).removeAlpha().toColourspace('srgb').raw().toBuffer({ resolveWithObject: true });
+  const { data, info } = await sharp(png).flatten({ background: KEY_GREEN }).removeAlpha().toColourspace('srgb').raw().toBuffer({ resolveWithObject: true });
   const n = info.width * info.height;
   if (info.channels === 3) return { width: info.width, height: info.height, data: new Uint8Array(data.buffer, data.byteOffset, n * 3) };
   // grey pictures: repeat the one channel, as OpenCV's colour read does
