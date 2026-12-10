@@ -70,6 +70,7 @@ import {
   readJson,
   readJsonStrict,
   renameWithRetry,
+  replaceDirectory,
   writeJson,
 } from "./updater/support.js";
 import {
@@ -373,6 +374,31 @@ async function loadActiveRelease(
     return { ok: false, error: storeError };
   }
   return { ok: true, active: { path: artifactPath, ref: active } };
+}
+
+/**
+ * Moves a verified staging directory to `releases/<key>`.
+ *
+ * A directory already at that key, when nothing references it, is a leftover
+ * that could not be adopted (a failed adoption, or an archive a virus scanner
+ * quarantined); Windows refuses to rename onto any existing directory, so the
+ * leftover is moved aside into `.back/`, which the next check sweeps, and the
+ * fresh download takes its place. A release still referenced (by `referenced`)
+ * is never moved: the plain rename then fails as before.
+ */
+async function promoteStagedRelease(input: {
+  backDir: string;
+  referenced: boolean;
+  releaseDir: string;
+  stagingDir: string;
+}): Promise<"promoted" | "replaced-leftover"> {
+  const existing = await lstat(input.releaseDir).catch(() => null);
+  if (existing == null || input.referenced) {
+    await renameWithRetry(input.stagingDir, input.releaseDir);
+    return "promoted";
+  }
+  await replaceDirectory(input.stagingDir, input.releaseDir, input.backDir);
+  return "replaced-leftover";
 }
 
 async function loadVerifiedReleaseForCandidate(
@@ -1067,7 +1093,13 @@ export function createDesktopUpdater(
       await writeJson(join(stagingDir, "checksum.json"), resolvedChecksum);
       try {
         // A freshly downloaded installer is what a virus scanner holds open.
-        await renameWithRetry(stagingDir, releaseDir);
+        const promoted = await promoteStagedRelease({
+          backDir: join(opened.root.layout.backRoot, `release-${key}-${cycleId}`),
+          referenced: activeRelease?.ref.key === key || opened.metadata.active?.key === key,
+          releaseDir,
+          stagingDir,
+        });
+        if (promoted === "replaced-leftover") logUpdateEvent("download-replaced-leftover-release", { key });
       } catch (renameError) {
         return await failDownload(createError("release-promote-failed", renameError instanceof Error ? renameError.message : String(renameError)));
       }

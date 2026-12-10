@@ -1575,6 +1575,99 @@ describe("desktop updater", () => {
     }
   });
 
+  // A failed adoption leaves releases/<key> behind. Renaming a fresh staging
+  // directory onto it fails (EPERM on Windows, ENOTEMPTY elsewhere), so without
+  // replacing the leftover every later download of that release fails too.
+  it("replaces a same-key release left by a failed adoption when the release is downloaded again", async () => {
+    const root = makeRoot();
+    const fixture = await createUpdaterFixture({
+      channel: "beta",
+      includePayload: true,
+      payloadBody: "openpixo payload retried after a failed adoption",
+      platform: "win",
+      version: "1.0.0-beta.2",
+    });
+    const namespaceRoot = join(root, "launcher", "channels", "beta", "namespaces", "release-beta-win");
+    const launcherRuntimePath = join(root, "launcher", "runtime.json");
+    const launcherLaunchPath = join(root, "installed", "OpenPixo Beta.exe");
+    let extractCount = 0;
+    try {
+      await mkdir(join(root, "installed"), { recursive: true });
+      await writeFile(launcherLaunchPath, "");
+      await mkdir(join(namespaceRoot, "versions", "1.0.0-beta.1"), { recursive: true });
+      await writeFile(
+        launcherRuntimePath,
+        `${JSON.stringify({
+          active: { generation: 0, version: "1.0.0-beta.1" },
+          channel: "beta",
+          lastSuccessful: { generation: 0, version: "1.0.0-beta.1" },
+          namespace: "release-beta-win",
+          schemaVersion: LAUNCHER_SCHEMA_VERSION,
+        })}\n`,
+      );
+      const updater = createDesktopUpdater({
+        arch: "x64",
+        currentVersion: "1.0.0-beta.1",
+        downloadRoot: join(root, "updates"),
+        env: {
+          ...updaterEnv(fixture.metadataUrl, "win32"),
+          [DESKTOP_UPDATE_ENV.CURRENT_VERSION]: "1.0.0-beta.1",
+        },
+        launcherRoot: root,
+        launcherLaunchPath,
+        launcherRuntimePath,
+        namespace: "release-beta-win",
+        source: SIDECAR_SOURCES.PACKAGED,
+      }, {
+        extractLauncherPayloadArchive: async ({ destinationRoot }) => {
+          extractCount += 1;
+          await mkdir(join(destinationRoot, "payload", "resources"), { recursive: true });
+          await writeFile(join(destinationRoot, "payload", "OpenPixo.exe"), "");
+          await writeFile(
+            join(destinationRoot, "manifest.json"),
+            `${JSON.stringify({
+              channel: "beta",
+              entry: { cwd: "payload", executable: "payload/OpenPixo.exe" },
+              namespace: "release-beta-win",
+              payloadRoot: "payload",
+              platform: "win32",
+              schemaVersion: LAUNCHER_SCHEMA_VERSION,
+              version: "1.0.0-beta.2",
+            })}\n`,
+          );
+          // The first adoption fails: no packaged config. The retry is whole.
+          if (extractCount > 1) {
+            await mkdir(join(destinationRoot, "payload", "resources", "openpixo"), { recursive: true });
+            await writeFile(join(destinationRoot, "payload", "resources", "openpixo-config.json"), "{}\n");
+          }
+        },
+      });
+
+      const failed = await updater.checkForUpdates();
+      expect(failed.error?.code).toBe("launcher-payload-prepare-failed");
+      const leftovers = await readdir(join(root, "updates", "releases"));
+      expect(leftovers).toHaveLength(1);
+      // A virus scanner quarantines the archive: the leftover cannot be adopted.
+      const leftoverDir = join(root, "updates", "releases", leftovers[0]!);
+      for (const entry of await readdir(leftoverDir)) {
+        if (entry !== "metadata.json" && entry !== "checksum.json") await rm(join(leftoverDir, entry));
+      }
+
+      const retried = await updater.checkForUpdates();
+
+      expect(retried.error).toBeUndefined();
+      expect(retried.state).toBe(DESKTOP_UPDATE_STATES.DOWNLOADED);
+      expect(fixture.artifactRequests()).toBe(2);
+      expect(await readdir(join(root, "updates", "releases"))).toEqual(leftovers);
+      expect(retried.downloadPath).toContain(leftovers[0]!);
+      expect(existsSync(retried.downloadPath ?? "")).toBe(true);
+      expect(await readdir(join(root, "updates", "staging"))).toEqual([]);
+    } finally {
+      await fixture.close();
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
   it("rejects launcher payloads that cannot resolve packaged config before activating them", async () => {
     const root = makeRoot();
     const fixture = await createUpdaterFixture({
