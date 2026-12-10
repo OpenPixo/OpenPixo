@@ -6,6 +6,7 @@ import { CHAT_TOOL_OPERATIONS } from '../../src/tool-tokens.js';
 import {
   READ_ONLY_TURN_CLAUDE_DISALLOWED_TOOLS,
   READ_ONLY_TURN_TOOL_OPERATIONS,
+  openCodeReadOnlyBashRules,
   readOnlyTurnClaudeDecision,
   readOnlyTurnOpenCodeConfig,
 } from '../../src/runtimes/read-only-turn.js';
@@ -150,6 +151,32 @@ describe('Claude Code on a read-only turn', () => {
       .toBe('deny');
   });
 
+  // bash reads `$'…'` with backslash escapes, so `\'` does not close it there, while a plain
+  // single-quoted string closes at it. Here bash runs `touch hacked`, which the checker read as
+  // quoted text up to the final `\'`.
+  it('denies the bash quoting forms the checker would read differently', () => {
+    for (const command of [
+      `"$PIXO_NODE_BIN" "$PIXO_BIN" look a.png --question $'a\\' ' ; touch hacked ; \\'`,
+      `pixo look a.png --question $'x'`,
+      `pixo look a.png --question $"x"`,
+    ]) expect(decide('Bash', { command })?.behavior, command).toBe('deny');
+  });
+
+  it('allows a long prompt piped from a single-quoted PowerShell here-string, and nothing hidden in it', () => {
+    const cli = '& $env:PIXO_NODE_BIN $env:PIXO_BIN media generate --project $env:PIXO_PROJECT_ID --output concept/a.png --prompt-file -';
+    for (const command of [
+      `$OutputEncoding = [Text.UTF8Encoding]::new($false)\n@'\nA knight's "brave" fox; $(nothing) runs\n'@ | ${cli}`,
+      `@'\nfox\n'@ | ${cli}`,
+    ]) expect(decide('PowerShell', { command })?.behavior, command).toBe('allow');
+    for (const command of [
+      `@'\nfox\n'@; Remove-Item src\n'@ | ${cli}`,
+      `@"\n$(Remove-Item src)\n"@ | ${cli}`,
+      `@'\nfox\n'@ | Remove-Item src`,
+    ]) expect(decide('PowerShell', { command })?.behavior, command).toBe('deny');
+    // bash has no here-string; there the same text runs the lines after a quote in the prompt.
+    expect(decide('Bash', { command: `@'\nfox\n'@ | ${cli}` })?.behavior).toBe('deny');
+  });
+
   it('leaves other tools to the normal approval the user sees', () => {
     expect(decide('WebSearch', { query: 'x' })).toBeNull();
     expect(decide('mcp__server__tool', {})).toBeNull();
@@ -168,11 +195,11 @@ describe('the tool token on a read-only turn', () => {
 });
 
 describe('OpenCode on a read-only turn', () => {
-  it('denies edits and all shell commands except the host CLI and read-only probes', () => {
+  it('denies edits and the shell; the guard plugin brings back only the host CLI and read-only probes', () => {
     const permission = readOnlyTurnOpenCodeConfig().permission as Record<string, unknown>;
     expect(permission.edit).toBe('deny');
-    const bash = permission.bash as Record<string, string>;
-    expect(Object.entries(bash)[0]).toEqual(['*', 'deny']);
+    expect(permission.bash).toBe('deny');
+    expect(Object.entries(openCodeReadOnlyBashRules())[0]).toEqual(['*', 'deny']);
   });
 
   /**
@@ -182,7 +209,7 @@ describe('OpenCode on a read-only turn', () => {
    * a rule that is safe here is safe however OpenCode splits a command line.
    */
   function openCodeDecision(command: string): string {
-    const bash = (readOnlyTurnOpenCodeConfig().permission as Record<string, unknown>).bash as Record<string, string>;
+    const bash = openCodeReadOnlyBashRules();
     let decision = 'ask';
     for (const [pattern, action] of Object.entries(bash)) {
       let source = pattern.replaceAll('\\', '/').replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.');

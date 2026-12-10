@@ -1085,7 +1085,7 @@ function refuseSplitMediaPrompt(rawArgs) {
     `${PRODUCT_CLI_NAME} media generate got ${loose.length} word(s) outside any flag (${shown}${loose.length > 6 ? ' …' : ''}). `
       + 'The shell split a value, usually the prompt at a quote inside it, and nothing was generated. '
       + 'Pass the prompt on stdin with --prompt-file - from a quoted here-document '
-      + "(bash: <<'EOF' … EOF; PowerShell: $OutputEncoding = [Text.UTF8Encoding]::new($false); $prompt | & … --prompt-file -).",
+      + "(bash: <<'EOF' … EOF; PowerShell: $OutputEncoding = [Text.UTF8Encoding]::new($false), then @' … '@ | & … --prompt-file -).",
   );
   process.exit(2);
 }
