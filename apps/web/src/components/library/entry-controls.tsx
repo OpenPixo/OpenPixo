@@ -1,5 +1,5 @@
 import { isSubmitEnter } from '../../utils/ime';
-import type { DragEvent, MouseEvent } from 'react';
+import { useEffect, useRef, type DragEvent, type MouseEvent } from 'react';
 import type { ProjectFile } from '../../types';
 import { RemixIcon } from '../RemixIcon';
 import type { TranslateFn } from './file-meta';
@@ -102,10 +102,26 @@ export function EntryMenuButton({ name, className, ctx }: { name: string; classN
   );
 }
 
-/** Inline rename field: Enter commits, Esc cancels, blur commits. */
+/**
+ * Inline rename field: Enter commits, Esc cancels, blur commits.
+ * Enter and Esc settle the attempt, so the blur that follows them does not commit again. A save
+ * that fails opens the field for a new attempt, in which blur commits as usual.
+ */
 export function RenameInput({ state, ctx }: { state: RenameState; ctx: EntryContext }) {
+  const field = useRef<HTMLInputElement>(null);
+  const settled = useRef(false);
+  const wasSaving = useRef(state.saving);
+  useEffect(() => {
+    const reopened = wasSaving.current && !state.saving;
+    wasSaving.current = state.saving;
+    if (!reopened) return;
+    // Enter left the cursor here (the disabled field dropped it); after a blur, the user is elsewhere.
+    if (settled.current) field.current?.focus();
+    settled.current = false;
+  }, [state.saving]);
   return (
     <input
+      ref={field}
       autoFocus
       className="df-rename-input"
       aria-label={ctx.t('common.rename')}
@@ -114,20 +130,20 @@ export function RenameInput({ state, ctx }: { state: RenameState; ctx: EntryCont
       onChange={(event) => ctx.onRenameDraft({ ...state, draft: event.target.value })}
       onClick={(event) => event.stopPropagation()}
       onDoubleClick={(event) => event.stopPropagation()}
-      onBlur={(event) => {
-        if (event.currentTarget.dataset.skipRenameCommit === '1') return;
+      onBlur={() => {
+        if (settled.current) return;
         ctx.onCommitRename(state.name, state.draft);
       }}
       onKeyDown={(event) => {
         if (isSubmitEnter(event)) {
           event.preventDefault();
-          event.currentTarget.dataset.skipRenameCommit = '1';
+          settled.current = true;
           ctx.onCommitRename(state.name, state.draft);
         } else if (event.key === 'Escape') {
           event.preventDefault();
           // Esc here cancels the rename; it must not also pop the panel stack.
           event.stopPropagation();
-          event.currentTarget.dataset.skipRenameCommit = '1';
+          settled.current = true;
           ctx.onCancelRename();
         }
       }}
