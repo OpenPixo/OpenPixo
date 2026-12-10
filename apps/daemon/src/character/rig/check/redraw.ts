@@ -55,11 +55,11 @@ export interface PaintAttempt {
   attempt: number;
   /** The notes sent with this attempt. */
   notes: string[];
-  /** What the checks found on what came back (none when the painter failed). */
+  /** What the checks found on what came back (none when the painter or the checker failed). */
   findings: Finding[];
   /** Whether the picture passed (no `fail` finding about it). */
   ok: boolean;
-  /** The painter's error, when it failed. */
+  /** The painter's or the checker's error, when one failed. */
   error?: string;
 }
 
@@ -108,7 +108,8 @@ export function noteOf(f: Finding): string {
 /**
  * Draw every picture of the plan in order, each checked as it comes back and drawn again on a failed check, at most
  * `maxRedraws` times. Stops at the first picture still failing after that, or at the first painter error, and then
- * returns no pictures.
+ * returns no pictures. A checker that throws also stops the loop, never the call, so `paints` always reaches the
+ * caller to count against.
  */
 export async function redrawUntilClean(plan: readonly PicturePlan[], service: PictureService, check: PictureChecker, o: RedrawOptions = {}): Promise<RedrawResult> {
   const maxRedraws = Math.min(Math.max(0, o.maxRedraws ?? MAX_REDRAWS), MAX_REDRAWS);
@@ -138,7 +139,17 @@ export async function redrawUntilClean(plan: readonly PicturePlan[], service: Pi
         o.onAttempt?.(a);
         return stop(p.stem, `the painter failed on "${p.stem}" (attempt ${attempt + 1}): ${error}`, []);
       }
-      const findings = await check(p.stem, png, drawn);
+      let findings: Finding[];
+      try {
+        findings = await check(p.stem, png, drawn);
+      } catch (e) {
+        // the paint is made and counted; stop with the count rather than lose it in a thrown error
+        const error = e instanceof Error ? e.message : String(e);
+        const a: PaintAttempt = { stem: p.stem, attempt, notes, findings: [], ok: false, error };
+        attempts.push(a);
+        o.onAttempt?.(a);
+        return stop(p.stem, `the check failed on "${p.stem}" (attempt ${attempt + 1}): ${error}`, []);
+      }
       const bad = blocking(p.stem, findings);
       const a: PaintAttempt = { stem: p.stem, attempt, notes, findings, ok: bad.length === 0 };
       attempts.push(a);
