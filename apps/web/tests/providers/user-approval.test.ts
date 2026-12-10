@@ -1,0 +1,83 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { installMockOpenPixoHost } from '@openpixo/host/testing';
+import { orderCharacter, priceCharacter } from '../../src/providers/characters';
+import { orderMotion } from '../../src/providers/motion';
+import { applyOpenPixoPlanChange, redeemOpenPixoCode } from '../../src/providers/openpixo-account';
+import { generateCloudMedia, quoteCloudMedia } from '../../src/providers/openpixo-cloud-media';
+import { quoteStudioRun, startStudioRun } from '../../src/providers/studio';
+import { approveArt, setArtBudget } from '../../src/state/art-budget';
+import { approveGamePlan } from '../../src/state/game-plan';
+import { purchaseStoreItem } from '../../src/state/store';
+
+/**
+ * In the desktop app every money or account action carries the main process's
+ * signature for that action and project, so the daemon takes it for the user's
+ * own click even while an agent works in another game. In a browser there is no
+ * signature and the request goes as before.
+ */
+describe('user approvals on the web side', () => {
+  let restoreHost: (() => void) | null = null;
+  const sign = vi.fn(async ({ action, projectId }: { action: string; projectId: string | null }) =>
+    ({ ok: true as const, token: `signed:${action}:${projectId ?? '-'}` }));
+  const fetchMock = vi.fn(async () => new Response(JSON.stringify({ project: {}, plan: {}, budget: null, runActive: false, ok: true, quoteId: 'q1', paid: false }), { status: 200 }));
+
+  beforeEach(() => {
+    sign.mockClear();
+    fetchMock.mockClear();
+    vi.stubGlobal('fetch', fetchMock);
+  });
+  afterEach(() => {
+    restoreHost?.();
+    restoreHost = null;
+    vi.unstubAllGlobals();
+  });
+
+  const sentHeader = (call = 0): string | null => {
+    const init = (fetchMock.mock.calls[call] as unknown as [string, RequestInit | undefined])[1];
+    return new Headers(init?.headers).get('x-pixo-user-approval');
+  };
+
+  it('signs each action for its own project in the desktop app', async () => {
+    restoreHost = installMockOpenPixoHost({ host: { approval: { sign } } });
+    const cases: Array<[() => Promise<unknown>, string]> = [
+      [() => approveGamePlan('p1'), 'signed:game-plan-approve:p1'],
+      [() => setArtBudget('p1', 40), 'signed:art-budget-change:p1'],
+      [() => approveArt('p1', 4), 'signed:art-approve:p1'],
+      [() => quoteCloudMedia('p1', 'openpixo-image', { prompt: 'a slime' }), 'signed:media-quote:p1'],
+      [() => generateCloudMedia('p1', { service: 'openpixo-image', params: { prompt: 'a slime' }, output: 'a.png', quoteId: 'q', cloudRequestId: 'cli-12345678' }), 'signed:media-generate:p1'],
+      [() => quoteStudioRun('p1', { recipeId: 'r' } as never), 'signed:recipe-quote:p1'],
+      [() => startStudioRun(null, { recipeId: 'r', quoteId: 'q' } as never), 'signed:recipe-run:-'],
+      [() => priceCharacter({ kind: 'character', text: 'a cook' } as never), 'signed:character-brief:-'],
+      [() => orderCharacter('b', 'request-1'), 'signed:character-order:-'],
+      [() => orderMotion('p', 'Fox', 'request-1'), 'signed:motion-order:-'],
+      [() => applyOpenPixoPlanChange('plan_pro_monthly', 1410), 'signed:account-plan-change:-'],
+      [() => redeemOpenPixoCode('GIFT'), 'signed:account-redeem:-'],
+      [() => purchaseStoreItem({ name: 'pack' }), 'signed:store-purchase:-'],
+    ];
+    for (const [call, expected] of cases) {
+      fetchMock.mockClear();
+      await call();
+      expect(sentHeader(), expected).toBe(expected);
+    }
+  });
+
+  it('sends a free run unsigned, and everything unsigned without a desktop host', async () => {
+    restoreHost = installMockOpenPixoHost({ host: { approval: { sign } } });
+    await startStudioRun('p1', { recipeId: 'r' } as never);
+    expect(sentHeader()).toBeNull();
+    restoreHost();
+    restoreHost = null;
+    sign.mockClear();
+    fetchMock.mockClear();
+    await approveGamePlan('p1');
+    expect(sentHeader()).toBeNull();
+    expect(sign).not.toHaveBeenCalled();
+  });
+
+  it('still sends the request when the host could not sign', async () => {
+    restoreHost = installMockOpenPixoHost({ host: { approval: { sign: async () => ({ ok: false as const, reason: 'handshake failed' }) } } });
+    await approveGamePlan('p1');
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(sentHeader()).toBeNull();
+  });
+});
