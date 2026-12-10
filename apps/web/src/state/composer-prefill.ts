@@ -16,25 +16,43 @@ const listeners = new Map<string, Set<() => void>>();
 const storageKey = (projectId: string) => `openpixo:composer-prefill:${projectId}`;
 let nonce = Date.now();
 
+/**
+ * Every saved draft is tagged JSON, so what the user wrote comes back word for word: a
+ * prompt that is itself JSON shaped like a draft (`{"text":"…"}`) stays that prompt.
+ */
+const STORED_TAG = 'openpixo-prefill:v2:';
+
 function encodeStored(entry: StoredPrefill): string {
-  return entry.attachments?.length ? JSON.stringify(entry) : entry.text;
+  return STORED_TAG + JSON.stringify(entry);
 }
 
-function decodeStored(raw: string): StoredPrefill {
-  if (raw.startsWith('{')) {
-    try {
-      const parsed = JSON.parse(raw) as Partial<StoredPrefill>;
-      if (typeof parsed.text === 'string') {
-        const attachments = Array.isArray(parsed.attachments)
-          ? parsed.attachments.filter((item): item is ChatAttachment => Boolean(item && item.path && item.name))
-          : undefined;
-        return attachments?.length ? { text: parsed.text, attachments } : { text: parsed.text };
-      }
-    } catch {
-      /* Plain text starting with `{`: keep verbatim. */
-    }
+function readEntry(value: unknown): StoredPrefill | null {
+  if (!value || typeof value !== 'object') return null;
+  const parsed = value as Partial<StoredPrefill>;
+  if (typeof parsed.text !== 'string') return null;
+  const attachments = Array.isArray(parsed.attachments)
+    ? parsed.attachments.filter((item): item is ChatAttachment => Boolean(item && item.path && item.name))
+    : undefined;
+  return attachments?.length ? { text: parsed.text, attachments } : { text: parsed.text };
+}
+
+function parseJson(raw: string): unknown {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return undefined;
   }
-  return { text: raw };
+}
+
+/**
+ * Reads a tagged draft, and still reads the two untagged forms earlier versions saved:
+ * a raw prompt, or `{ text, attachments }` JSON when it carried attachments.
+ */
+function decodeStored(raw: string): StoredPrefill | undefined {
+  if (raw.startsWith(STORED_TAG)) {
+    return readEntry(parseJson(raw.slice(STORED_TAG.length))) ?? undefined;
+  }
+  return (raw.startsWith('{') ? readEntry(parseJson(raw)) : null) ?? { text: raw };
 }
 
 export function queueProjectComposerPrefill(
