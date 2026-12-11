@@ -1,0 +1,118 @@
+// Drives one OpenPixo daemon over its HTTP API: the same endpoints the web UI and
+// the `pixo` CLI call. Nothing here touches the renderer.
+import { randomUUID } from 'node:crypto';
+
+export class ApiError extends Error {
+  constructor(readonly status: number, readonly code: string | null, message: string) { super(message); }
+}
+
+export async function api<T>(base: string, path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+  const response = await fetch(`${base}${path}`, {
+    method: init.method ?? (init.body === undefined ? 'GET' : 'POST'),
+    headers: { 'content-type': 'application/json', accept: 'application/json' },
+    ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
+  });
+  const text = await response.text();
+  const json = text ? JSON.parse(text) as Record<string, any> : {};
+  if (!response.ok) throw new ApiError(response.status, json?.error?.code ?? null, `${init.method ?? 'GET'} ${path} → ${response.status} ${text.slice(0, 400)}`);
+  return json as T;
+}
+
+/** What the onboarding screens set, in one call. */
+export async function configure(base: string, codexBin: string, codexHome: string): Promise<void> {
+  await api(base, '/api/app-config', { method: 'PUT', body: {
+    agentId: 'codex', onboardingCompleted: true, privacyDecisionAt: Date.now(), skillId: null,
+    agentModels: { codex: { model: 'default', reasoning: 'low' } },
+    agentCliEnv: { codex: { CODEX_BIN: codexBin, CODEX_HOME: codexHome } },
+    telemetry: { metrics: false, content: false, artifactManifest: false },
+  } });
+}
+
+export type CreatedGame = { projectId: string; conversationId: string; baseDir: string | null };
+
+/** The setup dialog's create call (`pixo project create-game` is the CLI twin). */
+export async function createGame(base: string, input: { templateId: string; parentDir: string; name: string; setup: unknown }): Promise<CreatedGame> {
+  const created = await api<{ project: { id: string; metadata?: { baseDir?: string } }; conversationId: string }>(
+    base, '/api/projects/game-from-template', { body: { ...input, createParent: true, ...(input.setup ? { setup: input.setup } : {}) } });
+  return { projectId: created.project.id, conversationId: created.conversationId, baseDir: created.project.metadata?.baseDir ?? null };
+}
+
+export async function startTurn(base: string, game: { projectId: string; conversationId: string }, message: string): Promise<string> {
+  const started = await api<{ runId: string }>(base, '/api/runs', { body: {
+    projectId: game.projectId, conversationId: game.conversationId, agentId: 'codex', message,
+    assistantMessageId: randomUUID(), userMessageId: randomUUID(), clientRequestId: randomUUID(),
+  } });
+  return started.runId;
+}
+
+export type RunOutcome = { runId: string; status: string; ms: number; events: Record<string, number> };
+
+/** Follows the run's SSE stream until `end`, then reads the final status. No polling of page text. */
+export async function waitForRun(base: string, runId: string, timeoutMs: number): Promise<RunOutcome> {
+  const started = Date.now();
+  const counts: Record<string, number> = {};
+  const response = await fetch(`${base}/api/runs/${encodeURIComponent(runId)}/events`, {
+    headers: { accept: 'text/event-stream' }, signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!response.ok || !response.body) throw new ApiError(response.status, null, `run events ${runId} → ${response.status}`);
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let ended = false;
+  for await (const chunk of response.body) {
+    buffer += decoder.decode(chunk as Uint8Array, { stream: true });
+    let split: number;
+    while ((split = buffer.indexOf('\n\n')) >= 0) {
+      const frame = buffer.slice(0, split);
+      buffer = buffer.slice(split + 2);
+      const event = /^event: (.*)$/m.exec(frame)?.[1] ?? 'message';
+      const data = /^data: (.*)$/m.exec(frame)?.[1];
+      let type = event;
+      if (event === 'agent' && data) { try { type = `agent:${String(JSON.parse(data).type)}`; } catch { /* keep the SSE name */ } }
+      counts[type] = (counts[type] ?? 0) + 1;
+      if (event === 'end') ended = true;
+    }
+    if (ended) break;
+  }
+  const status = await api<{ status: string }>(base, `/api/runs/${encodeURIComponent(runId)}`);
+  return { runId, status: status.status, ms: Date.now() - started, events: counts };
+}
+
+export type Message = { id: string; role: string; content: string; runStatus?: string | null };
+
+export async function messages(base: string, game: { projectId: string; conversationId: string }): Promise<Message[]> {
+  const body = await api<{ messages: Message[] }>(base, `/api/projects/${game.projectId}/conversations/${game.conversationId}/messages`);
+  return body.messages;
+}
+
+export type QuestionForm = { id: string; questions: Array<{ id: string; label: string; options?: unknown[] }> };
+
+/** The `<question-form>` blocks of an agent message (canonical JSON body only). */
+export function questionForms(text: string): QuestionForm[] {
+  const forms: QuestionForm[] = [];
+  for (const match of text.matchAll(/<question-form\b([^>]*)>([\s\S]*?)<\/question-form>/g)) {
+    const id = /\bid="([^"]+)"/.exec(match[1] ?? '')?.[1] ?? 'form';
+    try {
+      const body = JSON.parse(match[2] ?? '') as { questions?: QuestionForm['questions'] };
+      forms.push({ id, questions: body.questions ?? [] });
+    } catch { forms.push({ id, questions: [] }); }
+  }
+  return forms;
+}
+
+/** Same text the web's formatFormAnswers sends (apps/web/src/artifacts/question-form.ts). */
+export function formatFormAnswers(form: QuestionForm, answers: Record<string, string>): string {
+  return [`[form answers — ${form.id}]`, ...form.questions.map(q => `- ${q.label}: ${answers[q.id]?.trim() || '(skipped)'}`)].join('\n');
+}
+
+/** The plan bar's approve. Unsigned, so the daemon takes it for the user only while no run is active. */
+export async function approvePlan(base: string, projectId: string): Promise<{ status: string }> {
+  const body = await api<{ plan: { status: string } }>(base, `/api/projects/${projectId}/game-plan/approve`, { body: {} });
+  return body.plan;
+}
+
+/** The plan bar's "next stage in a new conversation"; `locale` is the UI language the web sends. */
+export async function nextStageConversation(base: string, projectId: string, fromConversationId: string, locale: string): Promise<{ conversationId: string; firstMessage: string }> {
+  const body = await api<{ conversation: { id: string }; firstMessage: string }>(
+    base, `/api/projects/${projectId}/game-plan/next-stage-conversation`, { body: { fromConversationId, locale } });
+  return { conversationId: body.conversation.id, firstMessage: body.firstMessage };
+}
