@@ -1,0 +1,189 @@
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import sharp from 'sharp';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { IsoBlockoutMeta, IsoCutDetail, IsoScene, IsoSpritesFile } from '@openpixo/contracts';
+import { runAssetOp } from '../src/assets/ops/index.js';
+import { renderBlockout } from '../src/assets/ops/iso/blockout.js';
+import { findLines, lineStats } from '../src/assets/ops/iso/lines.js';
+import { drawLine, fillPolygon } from '../src/assets/ops/iso/raster.js';
+import { drawOrder, layOutScene, nearer, project } from '../src/assets/ops/iso/scene.js';
+
+const PROPS: IsoScene = {
+  B: 300,
+  pieces: [
+    { name: 'chest', at: [250, 560], anchor: [0.5, 0, 0.3], parts: [{ box: [0, 1, 0, 0.45, 0, 0.6] }, { arch: { x: [0, 1], at: [0.3, 0.45], r: 0.3 } }] },
+    { name: 'barrel', at: [640, 600], parts: [{ cylinder: { at: [0, 0], r: 0.32, y: [0, 0.75] } }] },
+  ],
+};
+
+describe('isometric blockout geometry', () => {
+  it('projects with the game camera and places pieces where the prototype did', () => {
+    expect(project([1, 0, 0], [0, 0], 300)).toEqual([150, 75]);
+    expect(project([0, 0, 1], [0, 0], 300)).toEqual([-150, 75]);
+    expect(project([0, 1, 0], [0, 0], 300)[1]).toBeCloseTo(-183);
+    const { meta } = layOutScene(PROPS);
+    // Rectangles and foot points of the 2026-12-12 Python prototype (props_meta.json, cut_by_id.py).
+    expect(meta.pieces[0]).toMatchObject({ name: 'chest', id: 1, cut: 'grown', boxOnly: false, anchorPx: [280, 620], rect: { left: 160, top: 440, width: 240, height: 240 } });
+    expect(meta.pieces[1]).toMatchObject({ name: 'barrel', id: 2, anchorPx: [640, 600], rect: { left: 572, top: 428 } });
+  });
+
+  it('draws a nearer part over a farther one whatever the list order', () => {
+    const back = [-0.39, 0.39, 0.12, 1.68, -0.46, -0.4] as const;
+    const board = [-0.39, 0.39, 0.45, 0.49, -0.4, 0.42] as const;
+    const top = [-0.46, 0.46, 1.68, 1.8, -0.46, 0.46] as const;
+    const post = [-0.46, -0.39, 0, 1.8, -0.46, 0.46] as const;
+    expect(nearer([...board], [...back])).toBe(1);
+    expect(nearer([...top], [...board])).toBe(1);
+    expect(nearer([...post], [...board])).toBe(-1);
+    const screen = { left: 0, top: 0, right: 10, bottom: 10 };
+    const order = drawOrder([{ id: 'top', bounds: [...top] as never, screen }, { id: 'board', bounds: [...board] as never, screen },
+      { id: 'back', bounds: [...back] as never, screen }, { id: 'post', bounds: [...post] as never, screen }]).map(item => item.id);
+    expect(order.indexOf('back')).toBeLessThan(order.indexOf('board'));
+    expect(order.indexOf('post')).toBeLessThan(order.indexOf('board'));
+    expect(order.at(-1)).toBe('top');
+  });
+
+  it('lays pieces out apart, keeps marker items farther, and refuses crowded or oversized scenes', () => {
+    const { meta } = layOutScene({ B: 200, pieces: [
+      { name: 'a', parts: [{ box: [0, 1, 0, 1, 0, 1] }] },
+      { name: 'b', parts: [{ box: [0, 1, 0, 1, 0, 1] }] },
+      { name: 'lamp', parts: [{ box: [0, 0.2, 0, 0.3, 0, 0.05] }, { cylinder: { at: [0.1, 0.2], r: 0.08, y: [0, 0.2] }, marker: true }] },
+    ] });
+    const [a, b, lamp] = meta.pieces;
+    expect(lamp!.cut).toBe('whole');
+    expect(b!.rect.left - (a!.rect.left + a!.rect.width)).toBeGreaterThanOrEqual(40);
+    expect(lamp!.rect.left - (b!.rect.left + b!.rect.width)).toBeGreaterThanOrEqual(60);
+    expect(() => layOutScene({ B: 300, pieces: [{ name: 'a', at: [300, 500], parts: [{ box: [0, 1, 0, 1, 0, 1] }] }, { name: 'b', at: [520, 500], parts: [{ box: [0, 1, 0, 1, 0, 1] }] }] }))
+      .toThrow(/px apart; separate pieces need 40 px/);
+    expect(() => layOutScene({ B: 2000, pieces: [{ name: 'huge', parts: [{ box: [0, 1, 0, 1, 0, 1] }] }] })).toThrow(/does not fit/);
+    expect(() => layOutScene({ B: 300, pieces: [{ name: 'bad', parts: [{ box: [1, 0, 0, 1, 0, 1] }] }] })).toThrow(/smaller to the larger/);
+    expect(() => layOutScene({ B: 300, pieces: [{ name: 'w1', run: 'r', at: [100, 500], parts: [{ box: [0, 1, 0, 1, 0, 0.3] }] },
+      { name: 'w2', run: 'r', at: [101, 500], parts: [{ box: [1, 2, 0, 1, 0, 0.3] }] }] })).toThrow(/share one "at"/);
+  });
+
+  it('writes exact flat ID colours and no anti-aliasing', () => {
+    const laid = layOutScene(PROPS);
+    const { ids } = renderBlockout(laid);
+    const seen = new Set<string>();
+    for (let i = 0; i < ids.length; i += 3) seen.add(`${ids[i]},${ids[i + 1]},${ids[i + 2]}`);
+    expect([...seen].sort()).toEqual(['0,0,0', '1,0,0', '2,0,0']);
+  });
+});
+
+describe('line measurement', () => {
+  const stripes = (slope: number) => {
+    const points: Array<[number, number]> = [];
+    for (let k = 0; k < 5; k++) for (let x = 0; x < 120; x++) points.push([x, Math.round(20 + k * 25 + slope * x)]);
+    for (let y = 0; y < 150; y++) points.push([130, y]);
+    return points;
+  };
+  it('finds straight runs and reports their slope and how much runs at 0.5', () => {
+    const good = lineStats(findLines(stripes(0.5), 30));
+    expect(good.medianSlope).toBeCloseTo(0.5, 2);
+    expect(good.onGrid).toBe(1);
+    expect(good.vertical).toBeGreaterThan(0.15);
+    const skewed = lineStats(findLines(stripes(0.38), 30));
+    expect(skewed.medianSlope).toBeCloseTo(0.38, 2);
+    expect(skewed.onGrid).toBe(0);
+  });
+});
+
+describe('iso-blockout and iso-cut ops', () => {
+  let root: string;
+  beforeEach(async () => { root = await mkdtemp(path.join(tmpdir(), 'asset-ops-iso-')); await mkdir(path.join(root, 'art')); });
+  afterEach(async () => {
+    if (!root.startsWith(path.join(tmpdir(), 'asset-ops-iso-'))) throw new Error('Unsafe cleanup target');
+    await rm(root, { recursive: true, force: true });
+  });
+
+  /** A "painting" made from the blockout itself, optionally with marks drawn on it. */
+  async function paintFromBlockout(blockoutRel: string, out: string, mark?: (rgb: Buffer, meta: IsoBlockoutMeta) => void) {
+    const meta = JSON.parse(await readFile(path.join(root, blockoutRel), 'utf8')) as IsoBlockoutMeta;
+    const grey = await sharp(path.join(root, path.posix.dirname(blockoutRel), meta.files.blockout)).removeAlpha().raw().toBuffer();
+    mark?.(grey, meta);
+    await writeFile(path.join(root, out), await sharp(grey, { raw: { width: meta.canvas[0], height: meta.canvas[1], channels: 3 } }).png().toBuffer());
+  }
+
+  it('draws a scene, cuts a painting of it into anchored sprites, and never overwrites', async () => {
+    await writeFile(path.join(root, 'art/props.json'), JSON.stringify(PROPS));
+    const blockout = await runAssetOp({ projectRoot: root }, { op: 'iso-blockout', inputs: ['art/props.json'], out: 'art/blockout' });
+    expect(blockout.results[0]).toMatchObject({ status: 'succeeded', output: 'art/blockout/props-blockout.json',
+      extraOutputs: ['art/blockout/props-blockout.png', 'art/blockout/props-id.png'] });
+    await paintFromBlockout('art/blockout/props-blockout.json', 'art/painted.png');
+    const cut = await runAssetOp({ projectRoot: root }, { op: 'iso-cut', inputs: ['art/painted.png'], params: { blockout: 'art/blockout/props-blockout.json' } });
+    const result = cut.results[0]!;
+    expect(result.status).toBe('succeeded');
+    expect(result.output).toBe('derived/iso-cut/painted/sprites.json');
+    expect(result.extraOutputs).toEqual(['derived/iso-cut/painted/overlay.png', 'derived/iso-cut/painted/chest.png', 'derived/iso-cut/painted/barrel.png']);
+    const detail = result.detail as unknown as IsoCutDetail;
+    expect(detail.ok).toBe(true);
+    for (const piece of detail.pieces) { expect(piece.iou).toBeGreaterThan(0.97); expect(piece.coverage).toBeGreaterThan(0.97); }
+    const sprites = JSON.parse(await readFile(path.join(root, result.output!), 'utf8')) as IsoSpritesFile;
+    expect(sprites.B).toBe(300);
+    const chest = sprites.sprites.chest!;
+    const png = await sharp(path.join(root, 'derived/iso-cut/painted/chest.png')).metadata();
+    expect([png.width, png.height]).toEqual([chest.w, chest.h]);
+    // The anchor is the foot point (280, 620) minus the crop's corner, a few pixels outside the blockout's 160, 440.
+    expect(chest.anchor[0]).toBeGreaterThan(118); expect(chest.anchor[0]).toBeLessThan(124);
+    expect(chest.anchor[1]).toBeGreaterThan(178); expect(chest.anchor[1]).toBeLessThan(184);
+    const again = await runAssetOp({ projectRoot: root }, { op: 'iso-blockout', inputs: ['art/props.json'], out: 'art/blockout' });
+    expect(again.results[0]!.status).toBe('skipped');
+  });
+
+  it('cuts a connected run by nearest piece, each sprite reaching 2 px into its neighbours', async () => {
+    const scene: IsoScene = { B: 200, pieces: [0, 1, 2].map(k => ({ name: `wall_${k}`, run: 'back', parts: [{ box: [k, k + 1, 0, 1.8, 0, 0.35] }] })) };
+    await writeFile(path.join(root, 'art/walls.json'), JSON.stringify(scene));
+    const blockout = await runAssetOp({ projectRoot: root }, { op: 'iso-blockout', inputs: ['art/walls.json'] });
+    await paintFromBlockout(blockout.results[0]!.output!, 'art/walls.png');
+    const cut = await runAssetOp({ projectRoot: root }, { op: 'iso-cut', inputs: ['art/walls.png'], params: { blockout: blockout.results[0]!.output } });
+    const detail = cut.results[0]!.detail as unknown as IsoCutDetail;
+    expect(detail.pieces.map(piece => piece.cut)).toEqual(['nearest', 'nearest', 'nearest']);
+    expect(detail.pieces.every(piece => piece.coverage > 0.99)).toBe(true);
+    expect(detail.issues).toEqual([]);
+    // Joined pieces overlap: the middle one starts before the first one ends.
+    const meta = JSON.parse(await readFile(path.join(root, blockout.results[0]!.output!), 'utf8')) as IsoBlockoutMeta;
+    const left = (name: string) => { const piece = meta.pieces.find(p => p.name === name)!; const s = detail.pieces.find(p => p.name === name)!.sprite!; return piece.anchorPx[0] - s.anchor[0]; };
+    const first = detail.pieces[0]!.sprite!;
+    expect(left('wall_1')).toBeLessThan(left('wall_0') + first.w);
+  });
+
+  it('reports a piece whose inside runs off the grid', async () => {
+    const scene: IsoScene = { B: 300, pieces: [{ name: 'case', at: [768, 700], parts: [{ box: [-0.45, 0.45, 0, 1.6, -0.45, 0.45] }] }] };
+    await writeFile(path.join(root, 'art/case.json'), JSON.stringify(scene));
+    const blockout = await runAssetOp({ projectRoot: root }, { op: 'iso-blockout', inputs: ['art/case.json'] });
+    const shelves = (slope: number) => (rgb: Buffer, meta: IsoBlockoutMeta) => {
+      const [width, height] = meta.canvas;
+      const left = meta.faces.find(face => face.facing === 'left')!;
+      const inLeft = new Uint8Array(width * height);
+      fillPolygon(left.points, width, height, (x, y) => { inLeft[y * width + x] = 1; });
+      const xs = left.points.map(p => p[0]);
+      const x0 = Math.min(...xs) + 12, x1 = Math.max(...xs) - 12;
+      for (let k = 0; k < 6; k++) for (let t = 0; t < 3; t++) {
+        const y0 = 330 + k * 50 + t;
+        drawLine([x0, y0], [x1, y0 + slope * (x1 - x0)], width, height, (x, y) => {
+          if (!inLeft[y * width + x]) return;
+          rgb[(y * width + x) * 3] = 30; rgb[(y * width + x) * 3 + 1] = 20; rgb[(y * width + x) * 3 + 2] = 10;
+        });
+      }
+    };
+    await paintFromBlockout(blockout.results[0]!.output!, 'art/straight.png', shelves(0.5));
+    await paintFromBlockout(blockout.results[0]!.output!, 'art/skewed.png', shelves(0.36));
+    const straight = await runAssetOp({ projectRoot: root }, { op: 'iso-cut', inputs: ['art/straight.png'], params: { blockout: blockout.results[0]!.output } });
+    const skewed = await runAssetOp({ projectRoot: root }, { op: 'iso-cut', inputs: ['art/skewed.png'], params: { blockout: blockout.results[0]!.output } });
+    const good = straight.results[0]!.detail as unknown as IsoCutDetail, bad = skewed.results[0]!.detail as unknown as IsoCutDetail;
+    expect(good.pieces[0]!.faces.left?.medianSlope).toBeCloseTo(0.5, 1);
+    expect(good.issues).toEqual([]);
+    expect(bad.pieces[0]!.faces.left?.medianSlope).toBeCloseTo(0.36, 1);
+    expect(bad.issues.join(' ')).toMatch(/case: lines inside its left face run at slope 0\.3\d/);
+  });
+
+  it('refuses a cut without its blockout and a blockout from a non-JSON file', async () => {
+    await writeFile(path.join(root, 'art/painted.png'), await sharp({ create: { width: 8, height: 8, channels: 3, background: '#212e3b' } }).png().toBuffer());
+    const cut = await runAssetOp({ projectRoot: root }, { op: 'iso-cut', inputs: ['art/painted.png'] });
+    expect(cut.results[0]).toMatchObject({ status: 'failed', error: expect.stringMatching(/--blockout/) });
+    const blockout = await runAssetOp({ projectRoot: root }, { op: 'iso-blockout', inputs: ['art/painted.png'] });
+    expect(blockout.results[0]).toMatchObject({ status: 'failed', error: expect.stringMatching(/scene \.json/) });
+  });
+});

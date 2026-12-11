@@ -1,10 +1,10 @@
 import { PRODUCT_CLI_NAME } from '@openpixo/contracts';
 import { parseArgs } from 'node:util';
-import { ASSET_OP_NAMES, type AssetOpName, type AssetOpReport, type AssetOpRequest } from '@openpixo/contracts';
+import { ASSET_OP_NAMES, type AssetOpName, type AssetOpReport, type AssetOpRequest, type IsoBlockoutDetail, type IsoCutDetail } from '@openpixo/contracts';
 import { resolveDaemonUrl } from '../../daemon-url.js';
 
 /** First argv tokens of `pixo asset ...` this module handles (e.g. `resize`, `slice`, `audio`). */
-export const ASSET_OP_COMMANDS: ReadonlySet<string> = new Set(['resize', 'trim', 'slice', 'pack', 'export-spritesheet', 'pixelate', 'palette', 'seamless-check', 'remove-bg', 'frames', 'video-frames', 'audio']);
+export const ASSET_OP_COMMANDS: ReadonlySet<string> = new Set(['resize', 'trim', 'slice', 'pack', 'export-spritesheet', 'pixelate', 'palette', 'seamless-check', 'remove-bg', 'frames', 'video-frames', 'audio', 'iso']);
 
 const USAGE = `${PRODUCT_CLI_NAME} asset <op> <inputs...> [--project <id>] [--out <rel-dir>] [--json] [--dry-run]
   resize          --width/--height <px> | --scale <factor> [--filter nearest|lanczos]
@@ -34,6 +34,17 @@ const USAGE = `${PRODUCT_CLI_NAME} asset <op> <inputs...> [--project <id>] [--ou
   video-frames    <video.mp4> [--count N] [--fps N] [--drop-repeated-end]
                   One PNG per frame in time order. --count keeps N spread evenly; --drop-repeated-end drops a last
                   frame that repeats the first (a clip that loops back to its start image).
+  iso blockout    <scene.json> [--out <dir>]
+                  Isometric kit (skills/game-art-set/references/isometric-kit.md): draws the scene's exact grey
+                  blockout to paint over, its ID map and <scene>-blockout.json (pieces, anchors, faces).
+                  Scene: { "B": 300, "pieces": [{ "name": "chest", "parts": [{ "box": [x0,x1,y0,y1,z0,z1] },
+                  { "arch": { "x": [0,1], "at": [z,y], "r": 0.3 } }] }, { "name": "barrel", "parts": [{ "cylinder":
+                  { "at": [x,z], "r": 0.32, "y": [0,0.75] } }] }] }; per piece optional "run", "anchor": [x,y,z], "at": [sx,sy],
+                  "front", "cut"; per part optional "marker": true. Cells; nearer parts always cover farther ones.
+  iso cut         <painted.png> --blockout <scene-blockout.json> [--grow <px, default 16>] [--background <RRGGBB>]
+                  Cuts the painting into one sprite per piece by the ID map, writes sprites.json (w, h, foot anchor, B)
+                  and overlay.png (blockout edges over the painting), and reports per piece IoU, coverage,
+                  outline and inner line slopes, and plain issues.
   audio normalize --lufs <target>
   audio trim      --silence-threshold <dB>
   audio loop      --crossfade-ms <ms>
@@ -41,14 +52,14 @@ const USAGE = `${PRODUCT_CLI_NAME} asset <op> <inputs...> [--project <id>] [--ou
 Outputs default to derived/<op>/<original-relative-path> (PNG/WAV unless specified).
 Dry runs plan outputs without writing. Existing outputs are skipped.`;
 
-const NUMERIC_FLAGS = new Set(['width', 'height', 'scale', 'padding', 'margin', 'spacing', 'max-size', 'size', 'pixel-size', 'frame-columns', 'colors', 'tolerance', 'lufs', 'crossfade-ms', 'sample-rate', 'columns', 'fps', 'count', 'softness', 'loop-seconds']);
-const STRING_FLAGS = ['filter', 'grid', 'cell', 'format', 'palette', 'dither', 'mode', 'color', 'model', 'silence-threshold', 'name', 'animations', 'canvas', 'order', 'sample'];
+const NUMERIC_FLAGS = new Set(['width', 'height', 'scale', 'padding', 'margin', 'spacing', 'max-size', 'size', 'pixel-size', 'frame-columns', 'colors', 'tolerance', 'lufs', 'crossfade-ms', 'sample-rate', 'columns', 'fps', 'count', 'softness', 'loop-seconds', 'grow']);
+const STRING_FLAGS = ['filter', 'grid', 'cell', 'format', 'palette', 'dither', 'mode', 'color', 'model', 'silence-threshold', 'name', 'animations', 'canvas', 'order', 'sample', 'blockout', 'background'];
 
 export async function runAssetOpCli(args: string[]): Promise<void> {
   let json = args.includes('--json');
   try {
     if (!args.length || args.includes('--help') || args.includes('-h')) { console.log(USAGE); return; }
-    const grouped = args[0] === 'audio' || args[0] === 'frames';
+    const grouped = args[0] === 'audio' || args[0] === 'frames' || args[0] === 'iso';
     const op = (grouped ? `${args[0]}-${args[1]}` : args[0]) as AssetOpName;
     if (!ASSET_OP_NAMES.includes(op)) throw new Error(`Unknown asset operation. ${USAGE}`);
     const rest = args.slice(grouped ? 2 : 1);
@@ -101,6 +112,7 @@ export async function runAssetOpCli(args: string[]): Promise<void> {
         for (const issue of summary.issues) console.log(`- ${issue}`);
         if (summary.ok) console.log('The frames hold steady.');
       }
+      for (const item of report.results) if (item.detail && report.op.startsWith('iso-')) printIsoDetail(report.op, item.detail);
       if (report.reportPath) console.log(`Report: ${report.reportPath}`);
     }
     if (report.counts.failed > 0 || !report.originalsPreserved) process.exitCode = 1;
@@ -110,4 +122,19 @@ export async function runAssetOpCli(args: string[]): Promise<void> {
     else process.stderr.write(`${message}\n`);
     process.exitCode = 1;
   }
+}
+
+function printIsoDetail(op: AssetOpName, detail: Record<string, unknown>): void {
+  if (op === 'iso-blockout') {
+    const blockout = detail as unknown as IsoBlockoutDetail;
+    for (const piece of blockout.pieces) console.log(`  ${piece.id}\t${piece.name}\t${piece.cut}\trect ${piece.rect.left},${piece.rect.top} ${piece.rect.width}x${piece.rect.height}\tanchor ${piece.anchorPx.join(',')}`);
+    return;
+  }
+  const cut = detail as unknown as IsoCutDetail;
+  for (const piece of cut.pieces) {
+    const inner = Object.entries(piece.faces).filter(([, stats]) => stats?.medianSlope != null).map(([face, stats]) => `${face} ${stats!.medianSlope}`).join(', ');
+    console.log(`  ${piece.name}\t${piece.cut}\tIoU ${piece.iou}\tcoverage ${piece.coverage}\toutline ${piece.outline.medianSlope ?? '-'}\tinside ${inner || '-'}`);
+  }
+  for (const issue of cut.issues) console.log(`- ${issue}`);
+  if (cut.ok) console.log('Every piece fits its blockout.');
 }

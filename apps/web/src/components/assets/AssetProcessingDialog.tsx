@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button, Input, Select } from '@openpixo/components';
-import { ASSET_OP_NAMES, type AssetOpName, type AssetOpReport, type EngineProfileResponse } from '@openpixo/contracts';
+import { PANEL_ASSET_OP_NAMES, type PanelAssetOpName, type AssetOpReport, type EngineProfileResponse } from '@openpixo/contracts';
 import { useI18n } from '../../i18n';
 import type { Dict } from '../../i18n/types';
 import { processProjectAssets } from '../../providers/project-assets';
@@ -10,7 +10,7 @@ import styles from './Assets.module.css';
 interface Field {
   name: string; label: keyof Dict; boolean?: boolean; value?: string; options?: string[]; required?: boolean; min?: number; max?: number; step?: number;
 }
-const fields: Record<AssetOpName, Field[]> = {
+const fields: Record<PanelAssetOpName, Field[]> = {
   resize: [
     { name: 'width', label: 'gameAssets.param.width', min: 1, max: 8192 },
     { name: 'height', label: 'gameAssets.param.height', min: 1, max: 8192 },
@@ -69,13 +69,13 @@ const fields: Record<AssetOpName, Field[]> = {
   ],
 };
 
-const isFramesOp = (op: AssetOpName): boolean => op === 'frames-check' || op === 'frames-align';
+const isFramesOp = (op: PanelAssetOpName): boolean => op === 'frames-check' || op === 'frames-align';
 
 export function AssetProcessingDialog({ projectId, paths, onClose, onProcessed }: {
   projectId: string; paths: string[]; onClose: () => void; onProcessed: () => Promise<void>;
 }) {
   const { locale, t } = useI18n();
-  const [op, setOp] = useState<AssetOpName>('resize');
+  const [op, setOp] = useState<PanelAssetOpName>('resize');
   const [exportFormat, setExportFormat] = useState('aseprite-json');
   const formatChosen = useRef(false);
   useEffect(() => {
@@ -116,8 +116,8 @@ export function AssetProcessingDialog({ projectId, paths, onClose, onProcessed }
         .catch(cause => setError(locale === 'zh-CN' ? t('gameAssets.processFailed') : cause instanceof Error ? cause.message : t('gameAssets.processFailed')))
         .finally(() => setBusy(false));
     }}>
-      <label>{t('gameAssets.operation')}<Select value={op} disabled={busy} onChange={event => { setOp(event.target.value as AssetOpName); setError(null); }}>
-        {ASSET_OP_NAMES.map(value => <option value={value} key={value}>{t(`gameAssets.op.${value}`)}</option>)}
+      <label>{t('gameAssets.operation')}<Select value={op} disabled={busy} onChange={event => { setOp(event.target.value as PanelAssetOpName); setError(null); }}>
+        {PANEL_ASSET_OP_NAMES.map(value => <option value={value} key={value}>{t(`gameAssets.op.${value}`)}</option>)}
       </Select></label>
       {op === 'export-spritesheet' && <p className={styles.muted}>{t('gameAssets.export.hint')}</p>}
       {isFramesOp(op) && <p className={styles.muted}>{t('gameAssets.frames.hint')}</p>}

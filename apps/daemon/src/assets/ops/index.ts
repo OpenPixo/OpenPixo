@@ -10,6 +10,8 @@ import { image, planImageOp, type OpPlan } from './images.js';
 import { planPack, type PackInput } from './pack.js';
 import { planSpritesheet } from './export-spritesheet.js';
 import { planVideoFrames } from './video.js';
+import { planIsoBlockout } from './iso/blockout.js';
+import { planIsoCut } from './iso/cut.js';
 import { alignFrames, encodePng, measureFrame, readRgba, summarizeFrames, type FrameMeasure } from './frames.js';
 import { outputStem } from './images.js';
 import { detectEngineProfile } from '../../game/engine-detect.js';
@@ -114,6 +116,8 @@ export async function runAssetOp(ctx: AssetOpContext, request: AssetOpRequest): 
     for (const { result, source, file } of sources) {
       try {
         const plan = request.op === 'video-frames' ? await planVideoFrames(source, file, params, out)
+          : request.op === 'iso-blockout' ? await planIsoBlockout(source, file, out)
+          : request.op === 'iso-cut' ? await planIsoCut(root, source, file, params, out)
           : audio ? planAudioOp(source, file, request.op, params, out) : await planImageOp(root, source, file, request.op, params, out);
         await execute(plan, [result], [result.sourceSha256!]);
       } catch (error) { result.error = message(error); }

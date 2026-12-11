@@ -43,6 +43,7 @@ export * from './api/art-budget.js';
 export * from './api/art-request.js';
 export * from './api/game-tuning.js';
 export * from './api/asset-ops.js';
+export * from './api/iso-kit.js';
 export * from './api/recipes.js';
 export * from './api/host-tools.js';
 export * from './api/media.js';

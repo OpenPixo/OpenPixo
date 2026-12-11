@@ -18,8 +18,21 @@ export const ASSET_OP_NAMES = [
   'audio-trim',
   'audio-loop',
   'audio-convert',
+  'iso-blockout',
+  'iso-cut',
 ] as const;
 export type AssetOpName = (typeof ASSET_OP_NAMES)[number];
+
+/**
+ * Ops only agents run, through `pixo asset` (the isometric kit tools, `api/iso-kit.ts`): their inputs
+ * are a scene JSON or a painting plus its blockout, so they are left out of the files panel's
+ * processing dialog and out of recipe postprocessing.
+ */
+export const AGENT_ONLY_ASSET_OP_NAMES = ['iso-blockout', 'iso-cut'] as const satisfies readonly AssetOpName[];
+export type PanelAssetOpName = Exclude<AssetOpName, (typeof AGENT_ONLY_ASSET_OP_NAMES)[number]>;
+/** The ops a person picks in the files panel and a recipe may postprocess with. */
+export const PANEL_ASSET_OP_NAMES = ASSET_OP_NAMES.filter((op): op is PanelAssetOpName =>
+  !(AGENT_ONLY_ASSET_OP_NAMES as readonly string[]).includes(op)) as [PanelAssetOpName, ...PanelAssetOpName[]];
 
 /** POST /api/projects/:id/asset-ops */
 export interface AssetOpRequest {
@@ -69,7 +82,8 @@ export interface AssetOpReport {
   /** Project-relative report file, absent for dry runs. */
   reportPath?: string;
   counts: Record<AssetOpItemStatus, number>;
-  /** Facts about the inputs as one set; `frames-check` and `frames-align` report `FramesCheckSummary`. */
+  /** Facts about the inputs as one set; `frames-check` and `frames-align` report `FramesCheckSummary`.
+   * `iso-blockout` and `iso-cut` put theirs in the result's `detail` (`IsoBlockoutDetail`, `IsoCutDetail`). */
   summary?: FramesCheckSummary;
 }
 

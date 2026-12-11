@@ -94,3 +94,28 @@ it('exposes engine export through the same asset-op CLI and HTTP endpoint with J
   const config = report.results[0]!.extraOutputs!.find(file => file.endsWith('.animations.json'))!;
   expect(JSON.parse(await readFile(path.join(root, 'imported', config), 'utf8')).anims[0]).toMatchObject({ frameRate: 12, repeat: 0 });
 });
+
+it('runs the isometric kit through `asset iso blockout` and `asset iso cut` on the same endpoint', async () => {
+  const grant = toolTokenRegistry.mint({ runId: 'iso-cli', projectId: 'project' });
+  vi.stubEnv('PIXO_PROJECT_ID', 'project'); vi.stubEnv('PIXO_TOOL_TOKEN', grant.token);
+  await writeFile(path.join(root, 'imported', 'crate.json'), JSON.stringify({ B: 160, pieces: [{ name: 'crate', parts: [{ box: [0, 1, 0, 0.8, 0, 1] }] }] }));
+  const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+  await runAssetOpCli(['iso', 'blockout', 'crate.json', '--out', 'art/blockout', '--json', '--daemon-url', base]);
+  const blockout = JSON.parse(stdout.mock.calls.map(call => String(call[0])).join('')) as AssetOpReport;
+  expect(blockout).toMatchObject({ op: 'iso-blockout', counts: { succeeded: 1, failed: 0, skipped: 0 } });
+  expect(blockout.results[0]!.output).toBe('art/blockout/crate-blockout.json');
+  // Paint it with the grey blockout itself, then cut it from the CLI.
+  await writeFile(path.join(root, 'imported', 'painted.png'), await readFile(path.join(root, 'imported', 'art/blockout/crate-blockout.png')));
+  stdout.mockClear();
+  await runAssetOpCli(['iso', 'cut', 'painted.png', '--blockout', 'art/blockout/crate-blockout.json', '--grow', '12', '--json', '--daemon-url', base]);
+  const cut = JSON.parse(stdout.mock.calls.map(call => String(call[0])).join('')) as AssetOpReport;
+  expect(cut).toMatchObject({ op: 'iso-cut', params: { blockout: 'art/blockout/crate-blockout.json', grow: 12 }, counts: { succeeded: 1, failed: 0, skipped: 0 } });
+  expect(cut.results[0]!.detail).toMatchObject({ ok: true, B: 160, pieces: [{ name: 'crate', cut: 'grown' }] });
+  expect(listAssetProvenance(db, 'project', { relPath: 'derived/iso-cut/painted/crate.png' })).toHaveLength(1);
+  // Without --json the fit prints one line per piece.
+  const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  await runAssetOpCli(['iso', 'cut', 'painted.png', '--blockout', 'art/blockout/crate-blockout.json', '--out', 'again', '--daemon-url', base]);
+  const printed = log.mock.calls.map(call => String(call[0])).join('\n');
+  expect(printed).toMatch(/crate\tgrown\tIoU 0\.9\d+\tcoverage 1\toutline 0\.5\tinside /);
+  expect(printed).toContain('Every piece fits its blockout.');
+});

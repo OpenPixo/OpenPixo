@@ -1,0 +1,151 @@
+// Isometric painted kit tools for agents: `pixo asset iso blockout` and `pixo asset iso cut`
+// (asset ops `iso-blockout` and `iso-cut`). The method is skills/game-art-set/references/isometric-kit.md
+// "Paint over a grey blockout": draw an exact grey blockout and an ID map from a scene, have a model
+// paint over the grey blockout, then cut the painting into sprites by the ID map and measure the fit.
+// Units are floor cells: x and z on the ground, y up; larger x + z is nearer the camera.
+
+/** `[x0, x1, y0, y1, z0, z1]` in cells. */
+export type IsoBox = [number, number, number, number, number, number];
+
+interface IsoPartCommon {
+  /**
+   * The shape only marks where a small detailed item goes and roughly how big it is (a lamp's body,
+   * a plant); the painting replaces it. A piece with a marker part is cut as its whole connected painting.
+   */
+  marker?: boolean;
+}
+export interface IsoBoxPart extends IsoPartCommon { box: IsoBox }
+export interface IsoCylinderPart extends IsoPartCommon {
+  /** Upright cylinder: centre `at: [x, z]`, radius `r`, from `y[0]` to `y[1]`; `sides` defaults to 40. */
+  cylinder: { at: [number, number]; r: number; y: [number, number]; sides?: number };
+}
+export interface IsoArchPart extends IsoPartCommon {
+  /**
+   * Half cylinder lying flat side down (an arched chest lid). Give `x: [from, to]` to run it along x,
+   * with `at: [z, y]` the centre of its flat side, or `z: [from, to]` with `at: [x, y]`. `sides` defaults to 24.
+   */
+  arch: { x?: [number, number]; z?: [number, number]; at: [number, number]; r: number; sides?: number };
+}
+export type IsoPart = IsoBoxPart | IsoCylinderPart | IsoArchPart;
+
+/** How `iso cut` takes a piece's pixels from the painting. */
+export type IsoCutMode =
+  /** Painted pixels inside the piece's ID mask grown by `grow` px that connect to the piece. */
+  | 'grown'
+  /** The whole connected painting at the piece (small items with a marker part); anchored at `anchor`. */
+  | 'whole'
+  /** Pieces of one connected run: every painted pixel goes to its nearest piece, each reaching 2 px into its neighbours. */
+  | 'nearest';
+
+export interface IsoScenePiece {
+  /** Sprite name: letters, digits, `_` and `-`. */
+  name: string;
+  /** Parts drawn into this piece; nearer parts always cover farther ones, whatever the list order. */
+  parts: IsoPart[];
+  /** Pieces sharing a run name stand joined, as in the game, and are cut by nearest piece. */
+  run?: string;
+  /** Canvas pixel of the world origin (0, 0, 0). Omitted: the tool lays pieces out itself, 40 px apart (60 around marker items). */
+  at?: [number, number];
+  /** The world point the sprite is placed by. Defaults to the centre of the piece's base; for a wall lamp, where its plate meets the wall. */
+  anchor?: [number, number, number];
+  /** Which face is the piece's front, for the notes and the paint prompt, e.g. "+z (lower left): open side". */
+  front?: string;
+  /** Overrides the cut mode the scene implies. */
+  cut?: IsoCutMode;
+}
+
+export interface IsoScene {
+  /** Blockout tile width in pixels: one value for the whole game (isometric-kit.md step 2). */
+  B: number;
+  /** Canvas `[width, height]`, 64–4096 px each; defaults to `[1536, 1024]`. */
+  canvas?: [number, number];
+  /** Flat background colour; defaults to `#212e3b`. */
+  background?: string;
+  pieces: IsoScenePiece[];
+}
+
+export type IsoFacing = 'top' | 'left' | 'right' | 'curved' | 'back';
+
+/** `blockout.json`, written by `iso blockout` and read by `iso cut`. */
+export interface IsoBlockoutMeta {
+  version: 1;
+  B: number;
+  canvas: [number, number];
+  background: string;
+  /** File names next to this JSON. */
+  files: { blockout: string; idMap: string };
+  pieces: IsoBlockoutPiece[];
+  /** Every visible face in draw order (later covers earlier), canvas pixels. */
+  faces: Array<{ piece: number; facing: IsoFacing; points: Array<[number, number]> }>;
+}
+
+export interface IsoBlockoutPiece {
+  name: string;
+  /** ID map colour `rgb(id % 256, floor(id / 256), 0)`. */
+  id: number;
+  cut: IsoCutMode;
+  run?: string;
+  front?: string;
+  /** Every part is a box: outline and inner lines must run at ±0.5 or straight up. */
+  boxOnly: boolean;
+  origin: [number, number];
+  anchor: [number, number, number];
+  anchorPx: [number, number];
+  rect: { left: number; top: number; width: number; height: number };
+}
+
+/** `sprites.json`, written by `iso cut`: placement data for the engine (isometric-world.md). */
+export interface IsoSpritesFile {
+  /** Blockout tile width the sprites were painted at; the engine scales every sprite by `W / B`. */
+  B: number;
+  sprites: Record<string, { file: string; w: number; h: number; anchor: [number, number]; cut: IsoCutMode }>;
+}
+
+/** Straight lines found in one region of the painting. Slopes are screen dy/dx (y down); vertical lines are counted apart. */
+export interface IsoLineStats {
+  /** Straight lines found (unbroken runs at least about B/10 px long). */
+  lines: number;
+  /** Their total length in pixels. */
+  length: number;
+  /** Share of that length running straight up (within 8°). */
+  vertical: number;
+  /** Length-weighted median |slope| of the lines that are not vertical (0.5 on the grid); null with none. */
+  medianSlope: number | null;
+  /** Share of the non-vertical lines' length at |slope| 0.44–0.56; null with none. */
+  onGrid: number | null;
+}
+
+export interface IsoCutPieceReport {
+  name: string;
+  cut: IsoCutMode;
+  /** Painted pixels kept for the piece over its blockout shape (intersection over union). */
+  iou: number;
+  /** Share of the piece's blockout area that is painted. */
+  coverage: number;
+  /** Kept painting's size over the blockout shape's size (largest of width and height ratios). */
+  sizeRatio: number;
+  outline: IsoLineStats;
+  /** Lines inside the piece, by the facing of the blockout face under them. */
+  faces: Partial<Record<IsoFacing, IsoLineStats>>;
+  sprite: { file: string; w: number; h: number; anchor: [number, number] } | null;
+  issues: string[];
+}
+
+/** `detail` of an `iso-cut` result. */
+export interface IsoCutDetail {
+  B: number;
+  canvas: [number, number];
+  /** The painting was not at the blockout's size and was scaled to it. */
+  scaledFrom: [number, number] | null;
+  pieces: IsoCutPieceReport[];
+  /** Every piece's issues, one plain sentence each. */
+  issues: string[];
+  ok: boolean;
+}
+
+/** `detail` of an `iso-blockout` result. */
+export interface IsoBlockoutDetail {
+  B: number;
+  canvas: [number, number];
+  pieces: Array<Pick<IsoBlockoutPiece, 'name' | 'id' | 'cut' | 'rect' | 'anchorPx'>>;
+}
