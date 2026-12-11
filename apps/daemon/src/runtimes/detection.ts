@@ -101,7 +101,24 @@ function detectionEnvironmentScope(def: RuntimeAgentDef, configuredEnv: Record<s
 // shape: the same CLI name shadowed in many search directories at once.
 const MAX_EXECUTABLE_ATTEMPTS = 8;
 
-function rememberRuntimeVersions(agentId: string, scope: string, versions: DetectedRuntimeVersions): void {
+/**
+ * Record what a version probe learned. A probe that read no version says nothing new about a
+ * binary whose version is already known (same scope), and one that ran out of time says nothing
+ * at all, so neither replaces what is remembered: a later caller keeps the known version or
+ * probes again. Callers that gate on the version (OpenCode's read-only guard on a planning turn)
+ * would otherwise start without it whenever the agent list's own probe of every CLI ran slow.
+ */
+function rememberRuntimeVersions(
+  agentId: string,
+  scope: string,
+  versions: DetectedRuntimeVersions,
+  probe: { timedOut?: boolean | undefined } = {},
+): void {
+  if (!versions.agentCliVersion) {
+    if (probe.timedOut) return;
+    const known = detectedRuntimeVersions.get(agentId);
+    if (known?.agentCliVersion && detectedRuntimeVersionScopes.get(agentId) === scope) return;
+  }
   detectedRuntimeVersions.set(agentId, versions);
   detectedRuntimeVersionScopes.set(agentId, scope);
   if (versions.agentCliVersion) missingRuntimeVersionRetryAt.delete(agentId);
@@ -262,7 +279,7 @@ async function fetchModels(
 
 export type VersionProbeOutcome =
   | { kind: 'not-invocable'; cause: NotInvocableCause }
-  | { kind: 'spawned'; version: string | null };
+  | { kind: 'spawned'; version: string | null; timedOut?: true };
 
 // cmd.exe's equivalent of POSIX 127 ("command not found").
 const WINDOWS_COMMAND_NOT_FOUND_EXIT = 9009;
@@ -376,10 +393,17 @@ async function probeVersionAtPath(
     const rawVersion = String(stdout).trim().split('\n')[0]?.trim() || null;
     return { kind: 'spawned', version: rawVersion };
   } catch (err) {
-    if (reportTimeout && (err as { killed?: boolean })?.killed) throw new ReadinessProbeTimeout();
-    return classifyVersionProbeFailure(err);
+    const killed = Boolean((err as { killed?: boolean })?.killed);
+    if (reportTimeout && killed) throw new ReadinessProbeTimeout();
+    const outcome = classifyVersionProbeFailure(err);
+    return killed && outcome.kind === 'spawned' ? { ...outcome, timedOut: true } : outcome;
   }
 }
+
+// A version probe that ran out of time is asked once more with this much time, where a run
+// waits on the answer (`ensureDetectedRuntimeVersions`). OpenCode's `--version` takes about
+// 2 s on a quiet Windows machine and more under load, close to the 3 s first try.
+const RUNTIME_VERSION_RETRY_TIMEOUT_MS = 15_000;
 
 type RuntimeVersionProbeContext = {
   selectedPath: string;
@@ -483,13 +507,16 @@ async function probeRuntimeVersionsOnly(
   def: RuntimeAgentDef,
   context: RuntimeVersionProbeContext,
 ): Promise<DetectedRuntimeVersions | null> {
-  const outcome = await probeVersionAtPath(def, context.launchPath, context.probeEnv);
+  let outcome = await probeVersionAtPath(def, context.launchPath, context.probeEnv);
+  if (outcome.kind === 'spawned' && outcome.timedOut) {
+    outcome = await probeVersionAtPath(def, context.launchPath, context.probeEnv, RUNTIME_VERSION_RETRY_TIMEOUT_MS);
+  }
   if (outcome.kind !== 'spawned') return null;
   const versions: DetectedRuntimeVersions = {
     invocable: true,
     ...(outcome.version ? { agentCliVersion: outcome.version } : {}),
   };
-  rememberRuntimeVersions(def.id, context.scope, versions);
+  rememberRuntimeVersions(def.id, context.scope, versions, { timedOut: outcome.timedOut });
   return { ...versions };
 }
 
@@ -602,7 +629,8 @@ async function probe(
   configuredEnv: Record<string, string>,
   isCurrent: () => boolean,
 ): Promise<DetectedAgent> {
-  detectedRuntimeVersions.delete(def.id);
+  // The remembered version stays until this pass has an answer (`rememberRuntimeVersions`): a run
+  // starting meanwhile must not lose a version that is still true.
   missingRuntimeVersionRetryAt.delete(def.id);
   // Forget what a previous pass proved unusable before re-probing: a rescan
   // after the user repairs or reinstalls a CLI must not keep skipping it.
@@ -754,6 +782,7 @@ async function probe(
       def.id,
       readinessContext?.scope ?? '',
       runtimeVersions,
+      { timedOut: outcome.timedOut },
     );
   }
   return {
