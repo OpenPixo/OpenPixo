@@ -66,7 +66,22 @@ export function readOnlyTurnClaudeDecision(payload: ClaudeApprovalInput): Claude
   const command = typeof payload.input.command === 'string' ? payload.input.command : '';
   return readOnlyShellCommandAllowed(command, tool === 'PowerShell' ? 'powershell' : 'bash', HOST_CLI_SUBCOMMANDS)
     ? { behavior: 'allow', updatedInput: payload.input }
-    : { behavior: 'deny', message: READ_ONLY_TURN_MESSAGE };
+    : { behavior: 'deny', message: readOnlyShellRefusalMessage() };
+}
+
+/**
+ * What a refused shell command is told on a read-only turn. It names what does run, because the
+ * edit refusal (`READ_ONLY_TURN_MESSAGE`) read as "everything is blocked": hosted Flash, refused a
+ * folder listing while planning, concluded it could not make concept art either and described its
+ * art styles in words (2026-12-11). `probes` are the plain reads this runtime also allows.
+ */
+export function readOnlyShellRefusalMessage(probes: readonly string[] = []): string {
+  const reads = probes.length > 0 ? `, or one plain read (${probes.join(', ')})` : '';
+  return 'OpenPixo refused this one command, not the planning work. Until the user approves the plan, a shell command may '
+    + `run only OpenPixo's own CLI in the form your instructions give (${HOST_CLI_SUBCOMMANDS.join(', ')})${reads}, `
+    + 'alone on its line: nothing chained with ; or &&, piped or redirected, except a single-quoted here-string piped into '
+    + 'media generate --prompt-file -. Making concept art, waiting for it, looking at it and setting the style all still work, '
+    + 'so carry on with them. Read files with your read and search tools. Nothing else can change the project before the plan is approved.';
 }
 
 // OpenCode's shell is bash, or PowerShell on Windows, where it is what the bundled agent gets;
@@ -78,7 +93,11 @@ const OPENCODE_HOST_CLI_FORMS = [
   '& $env:PIXO_NODE_BIN $env:PIXO_BIN', '& "$env:PIXO_NODE_BIN" "$env:PIXO_BIN"',
   'pixo',
 ] as const;
-export const OPENCODE_READ_PROBES = ['ls', 'dir', 'cat', 'type', 'git status', 'git log'] as const;
+// PowerShell's own names for the same reads (`dir`, `ls`, `cat` and `type` are its aliases for
+// two of them), which a model on Windows writes first. `Test-Path` only answers True or False.
+export const OPENCODE_READ_PROBES = [
+  'ls', 'dir', 'cat', 'type', 'git status', 'git log', 'Get-ChildItem', 'Get-Content', 'Test-Path',
+] as const;
 // Listed last so they win over every allow: anything that chains, redirects or substitutes.
 // `?*&*` spares only PowerShell's call operator at the very start of a command, which the
 // PowerShell form needs; any other `&` (`a & b`, `&&`, a second `& cmd`) is still refused.

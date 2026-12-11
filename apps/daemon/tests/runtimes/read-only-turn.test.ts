@@ -6,7 +6,9 @@ import { CHAT_TOOL_OPERATIONS } from '../../src/tool-tokens.js';
 import {
   READ_ONLY_TURN_CLAUDE_DISALLOWED_TOOLS,
   READ_ONLY_TURN_TOOL_OPERATIONS,
+  READ_ONLY_TURN_MESSAGE,
   openCodeReadOnlyBashRules,
+  readOnlyShellRefusalMessage,
   readOnlyTurnClaudeDecision,
   readOnlyTurnOpenCodeConfig,
 } from '../../src/runtimes/read-only-turn.js';
@@ -111,6 +113,16 @@ describe('Claude Code on a read-only turn', () => {
       expect(decision?.behavior, tool).toBe('deny');
       expect(decision && 'message' in decision ? decision.message : '').toMatch(/plan/i);
     }
+  });
+
+  // A refused shell command must not read as "everything is blocked": the model then gives up on
+  // the concept art it is allowed to make (hosted Flash, 2026-12-11).
+  it('tells a refused shell command what still runs, and an edit that the project is read-only', () => {
+    const shell = decide('PowerShell', { command: 'Get-ChildItem concept | Select-Object Name' });
+    expect(shell).toEqual({ behavior: 'deny', message: readOnlyShellRefusalMessage() });
+    expect(readOnlyShellRefusalMessage()).toMatch(/media generate/);
+    expect(readOnlyShellRefusalMessage()).not.toMatch(/Get-ChildItem/);
+    expect(decide('Write', { file_path: 'a.js', content: '' })).toEqual({ behavior: 'deny', message: READ_ONLY_TURN_MESSAGE });
   });
 
   it('allows the host CLI, and nothing chained onto it', () => {
