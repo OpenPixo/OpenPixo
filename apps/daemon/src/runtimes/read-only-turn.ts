@@ -1,11 +1,14 @@
 import type { ClaudeApprovalInput, ClaudeApprovalResult } from '@openpixo/contracts';
+import { readOnlyShellCommandAllowed } from './read-only-shell.js';
 
 /**
  * A read-only turn (Plan mode, and every turn of a new game before its plan is
  * approved) must not change the project, whatever the model decides. Each
  * runtime gets the strongest thing it offers: Codex a read-only sandbox, Claude
- * Code no edit tools plus a host decision on each shell command, OpenCode
- * deny rules in its permission config. The one thing still allowed is the host
+ * Code no edit tools plus a host decision on each shell command, OpenCode no edit
+ * tools and no shell unless OpenPixo's guard plugin loads and checks each command
+ * (`opencode-read-only-guard.ts`). Claude Code and OpenCode judge a command with the
+ * same function (`read-only-shell.ts`). The one thing still allowed is the host
  * CLI, which reaches the daemon; the daemon applies its own gate to that.
  */
 
@@ -36,81 +39,17 @@ export const READ_ONLY_TURN_TOOL_OPERATIONS = [
 
 const SHELL_TOOLS = new Set<string>(READ_ONLY_TURN_CLAUDE_SHELL_TOOLS);
 type Shell = 'bash' | 'powershell';
-// The host CLI subcommands that read or make concept art. Nothing that scaffolds.
-const HOST_CLI_SUBCOMMANDS = [
+// The host CLI subcommands that read, look at or make concept art. Nothing that scaffolds.
+// `look` sends one picture to the image viewer and prints its answer; the token may already
+// do it on a read-only turn (`image:look`), and without it the OpenPixo-credits agent, which
+// does not see pictures, cannot check the style samples it is planning with.
+export const HOST_CLI_SUBCOMMANDS = [
   'media generate', 'media wait',
   'style list', 'style info', 'style set', 'style get', 'style reference',
   'recipe list', 'recipe show',
   'project game-setup',
+  'look',
 ] as const;
-const HOST_CLI = new RegExp(String.raw`^(?:"?\$\{?PIXO_NODE_BIN\}?"?\s+"?\$\{?PIXO_BIN\}?"?|&\s*\$env:PIXO_NODE_BIN\s+\$env:PIXO_BIN|pixo)\s+(?:${HOST_CLI_SUBCOMMANDS.map(sub => sub.replace(' ', String.raw`\s+`)).join('|')})\b`);
-// Outside quotes these chain a second command, run one inside this one, or write a file.
-// Parentheses matter to PowerShell, which evaluates `(…)` in an argument.
-const SHELL_CONTROL = /[;&|<>`\n\r()]/;
-const POWERSHELL_SINGLE_QUOTE = /['\u2018\u2019\u201a\u201b]/;
-const POWERSHELL_DOUBLE_QUOTE = /["\u201c\u201d\u201e]/;
-
-/**
- * True when the command runs only itself: nothing chained, redirected or substituted,
- * outside quotes or inside double quotes, where both shells still run `$(…)` (and bash
- * backticks). Each shell's own quoting is followed, because a string one shell sees as
- * closed the other reads on past: PowerShell has no backslash escape and also closes a
- * string at a curly quote. Unbalanced quoting is refused.
- */
-function runsOnlyItself(command: string, shell: Shell): boolean {
-  const single = shell === 'powershell' ? POWERSHELL_SINGLE_QUOTE : /'/;
-  const double = shell === 'powershell' ? POWERSHELL_DOUBLE_QUOTE : /"/;
-  const escape = shell === 'powershell' ? '`' : '\\';
-  let i = 0;
-  while (i < command.length) {
-    const char = command[i]!;
-    if (single.test(char)) {
-      let end = i + 1;
-      for (; end < command.length; end += 1) {
-        if (!single.test(command[end]!)) continue;
-        // PowerShell writes a quote inside single quotes by doubling it.
-        if (shell === 'powershell' && single.test(command[end + 1] ?? '')) { end += 1; continue; }
-        break;
-      }
-      if (end >= command.length) return false;
-      i = end + 1;
-      continue;
-    }
-    if (double.test(char)) {
-      let end = i + 1;
-      for (; end < command.length; end += 1) {
-        const inner = command[end]!;
-        if (inner === escape) { end += 1; continue; }
-        if (inner === '$' && command[end + 1] === '(') return false;
-        if (shell === 'bash' && inner === '`') return false;
-        if (!double.test(inner)) continue;
-        if (shell === 'powershell' && double.test(command[end + 1] ?? '')) { end += 1; continue; }
-        break;
-      }
-      if (end >= command.length) return false;
-      i = end + 1;
-      continue;
-    }
-    // An escaped character outside quotes is still refused if it is a control character
-    // (`\;` is literal in bash but a separator in PowerShell), and never opens a quote.
-    if (shell === 'bash' && char === '\\') {
-      if (SHELL_CONTROL.test(command[i + 1] ?? '')) return false;
-      i += 2;
-      continue;
-    }
-    if (SHELL_CONTROL.test(char) || (char === '$' && command[i + 1] === '(')) return false;
-    i += 1;
-  }
-  return true;
-}
-
-function isHostCliCommand(command: string, shell: Shell): boolean {
-  const trimmed = command.trim();
-  if (!HOST_CLI.test(trimmed)) return false;
-  // The PowerShell leading form starts with `&`; judge only what follows it. (Bash will not
-  // even parse a line that starts with `&`, so the same strip is safe there.)
-  return runsOnlyItself(trimmed.replace(/^&\s*/, ''), shell);
-}
 
 /**
  * What the host answers Claude Code's permission tool during a read-only turn,
@@ -125,18 +64,34 @@ export function readOnlyTurnClaudeDecision(payload: ClaudeApprovalInput): Claude
   }
   if (!SHELL_TOOLS.has(tool)) return null;
   const command = typeof payload.input.command === 'string' ? payload.input.command : '';
-  return isHostCliCommand(command, tool === 'PowerShell' ? 'powershell' : 'bash')
+  return readOnlyShellCommandAllowed(command, tool === 'PowerShell' ? 'powershell' : 'bash', HOST_CLI_SUBCOMMANDS)
     ? { behavior: 'allow', updatedInput: payload.input }
     : { behavior: 'deny', message: READ_ONLY_TURN_MESSAGE };
 }
 
-// OpenCode runs bash. Each allowed command is named in full; a trailing ` *` covers its arguments.
-const OPENCODE_HOST_CLI_FORMS = ['"$PIXO_NODE_BIN" "$PIXO_BIN"', '"${PIXO_NODE_BIN}" "${PIXO_BIN}"', '$PIXO_NODE_BIN $PIXO_BIN', 'pixo'] as const;
-const OPENCODE_READ_PROBES = ['ls', 'dir', 'cat', 'type', 'git status', 'git log'] as const;
+// OpenCode's shell is bash, or PowerShell on Windows, where it is what the bundled agent gets;
+// the prompt gives each its own form (`& $env:PIXO_NODE_BIN $env:PIXO_BIN …`). Each allowed
+// command is named in full; a trailing ` *` covers its arguments. OpenCode 1.18 checks each
+// command it parses out of the line on its own, by its text.
+const OPENCODE_HOST_CLI_FORMS = [
+  '"$PIXO_NODE_BIN" "$PIXO_BIN"', '"${PIXO_NODE_BIN}" "${PIXO_BIN}"', '$PIXO_NODE_BIN $PIXO_BIN',
+  '& $env:PIXO_NODE_BIN $env:PIXO_BIN', '& "$env:PIXO_NODE_BIN" "$env:PIXO_BIN"',
+  'pixo',
+] as const;
+export const OPENCODE_READ_PROBES = ['ls', 'dir', 'cat', 'type', 'git status', 'git log'] as const;
 // Listed last so they win over every allow: anything that chains, redirects or substitutes.
-const OPENCODE_SHELL_CONTROL = ['*;*', '*&*', '*|*', '*>*', '*<*', '*`*', '*$(*', '*\n*', '*\r*'] as const;
+// `?*&*` spares only PowerShell's call operator at the very start of a command, which the
+// PowerShell form needs; any other `&` (`a & b`, `&&`, a second `& cmd`) is still refused.
+const OPENCODE_SHELL_CONTROL = ['*;*', '?*&*', '*|*', '*>*', '*<*', '*`*', '*$(*', '*\n*', '*\r*'] as const;
 
-function openCodeReadOnlyBashRules(): Record<string, 'allow' | 'deny'> {
+/**
+ * OpenCode's own permission table for the shell on a read-only turn, which the guard plugin
+ * restores when it loads. A second layer only: OpenCode 1.18 asks permission just for the
+ * commands its parser finds in a line, and on PowerShell a line can run code it never calls a
+ * command (`[IO.File]::WriteAllText(…)`, a line ending in a lone `-`). The guard's own check of
+ * the whole line is what holds.
+ */
+export function openCodeReadOnlyBashRules(): Record<string, 'allow' | 'deny'> {
   const rules: Record<string, 'allow' | 'deny'> = { '*': 'deny' };
   const allow = (command: string) => { rules[command] = 'allow'; rules[`${command} *`] = 'allow'; };
   for (const form of OPENCODE_HOST_CLI_FORMS) for (const sub of HOST_CLI_SUBCOMMANDS) allow(`${form} ${sub}`);
@@ -146,10 +101,15 @@ function openCodeReadOnlyBashRules(): Record<string, 'allow' | 'deny'> {
 }
 
 /**
- * OpenCode config for a read-only turn, merged over the run's provider config.
- * Later rules win in OpenCode's wildcard table, so the catch-all deny comes first and
- * the shell-control denies come last. No rule matches on a fragment such as
- * `*PIXO_BIN*`, which any command could carry in an argument or a comment.
+ * OpenCode config for a read-only turn, merged over the run's provider config. Edits and the
+ * shell are denied outright, so OpenCode leaves both tools out. The read-only guard plugin
+ * (`opencode-read-only-guard.ts`) puts the shell back with `openCodeReadOnlyBashRules()` from
+ * its `config` hook and checks every command itself; if it is not staged, or OpenCode cannot
+ * load it, the turn has no shell at all rather than an unchecked one.
+ *
+ * In the rule table later rules win, so the catch-all deny comes first and the shell-control
+ * denies come last. No rule matches on a fragment such as `*PIXO_BIN*`, which any command
+ * could carry in an argument or a comment.
  */
 export function readOnlyTurnOpenCodeConfig(extraConfig: Record<string, unknown> = {}): Record<string, unknown> {
   const existing = extraConfig.permission && typeof extraConfig.permission === 'object' && !Array.isArray(extraConfig.permission)
@@ -160,7 +120,7 @@ export function readOnlyTurnOpenCodeConfig(extraConfig: Record<string, unknown> 
     permission: {
       ...existing,
       edit: 'deny',
-      bash: openCodeReadOnlyBashRules(),
+      bash: 'deny',
     },
   };
 }

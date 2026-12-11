@@ -21,12 +21,29 @@ export interface LiveMediaTask {
   endedAt: number | null;
   waiters: Set<() => void>;
   _gcScheduled?: boolean;
+  /**
+   * The project file this task writes, as `mediaOutputKey` spells it, while it runs. Only
+   * the live process needs it: after a restart an unfinished task is interrupted.
+   */
+  outputKey?: string | undefined;
 }
 
 export interface CreateMediaTaskInfo {
   surface?: string | undefined;
   model?: string | undefined;
   runId?: string | undefined;
+  /** `mediaOutputKey` of the file the task will write, when the caller named one. */
+  outputKey?: string | undefined;
+}
+
+/**
+ * One spelling for one project file, so two requests for the same file match however the
+ * path was written: forward slashes, and no case, because Windows and macOS ignore it (on
+ * Linux two names that differ only in case are then held as one, which costs only a wait).
+ * `safeOutput` is the name `sanitizePath` made, the one the file is written under.
+ */
+export function mediaOutputKey(safeOutput: string): string {
+  return safeOutput.replace(/\\/g, '/').toLowerCase();
 }
 
 export interface MediaTaskStoreOptions {
@@ -58,6 +75,7 @@ export function createMediaTaskStore(
   hydrateMediaTask(row: MediaTaskRow): LiveMediaTask;
   getLiveMediaTask(taskId: string): LiveMediaTask | null;
   createMediaTask(taskId: string, projectId: string, info?: CreateMediaTaskInfo): LiveMediaTask;
+  liveTaskWritingOutput(projectId: string, outputKey: string): LiveMediaTask | null;
   persistMediaTask(task: LiveMediaTask): void;
   appendTaskProgress(task: LiveMediaTask, line: string): void;
   notifyTaskWaiters(task: LiveMediaTask): void;
@@ -105,6 +123,7 @@ export function createMediaTaskStore(
       startedAt: Date.now(),
       endedAt: null,
       waiters: new Set(),
+      ...(info.outputKey ? { outputKey: info.outputKey } : {}),
     };
     mediaTasks.set(taskId, task);
     const insert: MediaTaskInsert = {
@@ -122,6 +141,18 @@ export function createMediaTaskStore(
     };
     insertMediaTask(db, insert);
     return task;
+  }
+
+  /**
+   * The queued or running task of this project that will write this file, if any. Two tasks
+   * never write one file at once: the later one would replace whatever the earlier one left,
+   * even after someone chose it (2026-12-11, a picked style sample replaced a turn later).
+   */
+  function liveTaskWritingOutput(projectId: string, outputKey: string): LiveMediaTask | null {
+    for (const task of mediaTasks.values()) {
+      if (task.projectId === projectId && task.outputKey === outputKey && !MEDIA_TERMINAL_STATUSES.has(task.status)) return task;
+    }
+    return null;
   }
 
   function persistMediaTask(task: LiveMediaTask): void {
@@ -198,6 +229,7 @@ export function createMediaTaskStore(
     hydrateMediaTask,
     getLiveMediaTask,
     createMediaTask,
+    liveTaskWritingOutput,
     persistMediaTask,
     appendTaskProgress,
     notifyTaskWaiters,

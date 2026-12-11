@@ -6,6 +6,7 @@ import { CHAT_TOOL_OPERATIONS } from '../../src/tool-tokens.js';
 import {
   READ_ONLY_TURN_CLAUDE_DISALLOWED_TOOLS,
   READ_ONLY_TURN_TOOL_OPERATIONS,
+  openCodeReadOnlyBashRules,
   readOnlyTurnClaudeDecision,
   readOnlyTurnOpenCodeConfig,
 } from '../../src/runtimes/read-only-turn.js';
@@ -165,6 +166,44 @@ describe('Claude Code on a read-only turn', () => {
     }
   });
 
+  it('allows looking at an image and the quoted PowerShell form', () => {
+    for (const [tool, command] of [
+      ['Bash', '"$PIXO_NODE_BIN" "$PIXO_BIN" look concept/style-1.png --question "Is the HUD text readable?"'],
+      ['PowerShell', '& $env:PIXO_NODE_BIN $env:PIXO_BIN look concept/style-1.png --question "Is the HUD text readable?"'],
+      ['PowerShell', '& "$env:PIXO_NODE_BIN" "$env:PIXO_BIN" media wait task_1 --since 1'],
+    ] as const) {
+      expect(decide(tool, { command })?.behavior, `${tool}: ${command}`).toBe('allow');
+    }
+    expect(decide('PowerShell', { command: '& "$env:PIXO_NODE_BIN" "$env:PIXO_BIN" look a.png --question x; Remove-Item a.png' })?.behavior)
+      .toBe('deny');
+  });
+
+  // bash reads `$'…'` with backslash escapes, so `\'` does not close it there, while a plain
+  // single-quoted string closes at it. Here bash runs `touch hacked`, which the checker read as
+  // quoted text up to the final `\'`.
+  it('denies the bash quoting forms the checker would read differently', () => {
+    for (const command of [
+      `"$PIXO_NODE_BIN" "$PIXO_BIN" look a.png --question $'a\\' ' ; touch hacked ; \\'`,
+      `pixo look a.png --question $'x'`,
+      `pixo look a.png --question $"x"`,
+    ]) expect(decide('Bash', { command })?.behavior, command).toBe('deny');
+  });
+
+  it('allows a long prompt piped from a single-quoted PowerShell here-string, and nothing hidden in it', () => {
+    const cli = '& $env:PIXO_NODE_BIN $env:PIXO_BIN media generate --project $env:PIXO_PROJECT_ID --output concept/a.png --prompt-file -';
+    for (const command of [
+      `$OutputEncoding = [Text.UTF8Encoding]::new($false)\n@'\nA knight's "brave" fox; $(nothing) runs\n'@ | ${cli}`,
+      `@'\nfox\n'@ | ${cli}`,
+    ]) expect(decide('PowerShell', { command })?.behavior, command).toBe('allow');
+    for (const command of [
+      `@'\nfox\n'@; Remove-Item src\n'@ | ${cli}`,
+      `@"\n$(Remove-Item src)\n"@ | ${cli}`,
+      `@'\nfox\n'@ | Remove-Item src`,
+    ]) expect(decide('PowerShell', { command })?.behavior, command).toBe('deny');
+    // bash has no here-string; there the same text runs the lines after a quote in the prompt.
+    expect(decide('Bash', { command: `@'\nfox\n'@ | ${cli}` })?.behavior).toBe('deny');
+  });
+
   it('leaves other tools to the normal approval the user sees', () => {
     expect(decide('WebSearch', { query: 'x' })).toBeNull();
     expect(decide('mcp__server__tool', {})).toBeNull();
@@ -183,27 +222,62 @@ describe('the tool token on a read-only turn', () => {
 });
 
 describe('OpenCode on a read-only turn', () => {
-  it('denies edits and all shell commands except the host CLI and read-only probes', () => {
+  it('denies edits and the shell; the guard plugin brings back only the host CLI and read-only probes', () => {
     const permission = readOnlyTurnOpenCodeConfig().permission as Record<string, unknown>;
     expect(permission.edit).toBe('deny');
-    const bash = permission.bash as Record<string, string>;
-    expect(Object.entries(bash)[0]).toEqual(['*', 'deny']);
+    expect(permission.bash).toBe('deny');
+    expect(Object.entries(openCodeReadOnlyBashRules())[0]).toEqual(['*', 'deny']);
   });
 
   /**
-   * OpenCode's table: `*` matches any text and the last matching rule wins. Judged against
-   * the whole command, the strictest reading, so a rule that is safe here is safe however
-   * OpenCode splits a command line.
+   * OpenCode's table, matched the way OpenCode 1.18.35 matches it (`Wildcard.match`): `*` is
+   * any text, `?` one character, a trailing ` *` also matches nothing, case is ignored, and
+   * the last matching rule wins. Judged against the whole command, the strictest reading, so
+   * a rule that is safe here is safe however OpenCode splits a command line.
    */
   function openCodeDecision(command: string): string {
-    const bash = (readOnlyTurnOpenCodeConfig().permission as Record<string, unknown>).bash as Record<string, string>;
+    const bash = openCodeReadOnlyBashRules();
     let decision = 'ask';
     for (const [pattern, action] of Object.entries(bash)) {
-      const source = pattern.split('*').map(part => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('[\\s\\S]*');
-      if (new RegExp(`^${source}$`).test(command)) decision = action;
+      let source = pattern.replaceAll('\\', '/').replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.');
+      if (source.endsWith(' .*')) source = `${source.slice(0, -3)}( .*)?`;
+      if (new RegExp(`^${source}$`, 'si').test(command.replaceAll('\\', '/'))) decision = action;
     }
     return decision;
   }
+
+  // 2026-12-11 hosted run on Windows: OpenCode's shell there is PowerShell, the agent wrote
+  // the form the prompt gives for it, and every one of these was refused, so the picked style
+  // was never recorded, `media wait` never ran and the agent could not look at its samples.
+  it('allows the PowerShell form the prompt names for the same subcommands', () => {
+    for (const command of [
+      '& $env:PIXO_NODE_BIN $env:PIXO_BIN media wait c0a631bc-8ade-472f-9d7e-6d2149129698 --since 1',
+      '& $env:PIXO_NODE_BIN $env:PIXO_BIN style reference $env:PIXO_PROJECT_ID concept/style-1.png',
+      '& $env:PIXO_NODE_BIN $env:PIXO_BIN style set $env:PIXO_PROJECT_ID chibi-cute',
+      '& "$env:PIXO_NODE_BIN" "$env:PIXO_BIN" media wait c0a631bc --since 1',
+      '& $env:PIXO_NODE_BIN $env:PIXO_BIN media generate --project $env:PIXO_PROJECT_ID --surface image --output concept/style-1.png',
+    ]) expect(openCodeDecision(command), command).toBe('allow');
+    for (const command of [
+      '& $env:PIXO_NODE_BIN -e "require(\'fs\').rmSync(\'src\', { recursive: true })" $env:PIXO_BIN',
+      '& $env:PIXO_NODE_BIN $env:PIXO_BIN game scaffold --template phaser3-vite',
+      '& $env:PIXO_NODE_BIN $env:PIXO_BIN style list & Remove-Item -Recurse src',
+      '& $env:PIXO_NODE_BIN $env:PIXO_BIN style list; Remove-Item -Recurse src',
+      '& $env:PIXO_NODE_BIN $env:PIXO_BIN style list | Set-Content styles.txt',
+      '& Remove-Item -Recurse src',
+      '&& pixo style list',
+    ]) expect(openCodeDecision(command), command).toBe('deny');
+  });
+
+  // The same run: `pixo look` is how the OpenPixo-credits agent sees a picture. Its token may
+  // already look on a read-only turn (`image:look`); the shell rules left the command out.
+  it('lets the agent look at an image in every form', () => {
+    for (const command of [
+      '"$PIXO_NODE_BIN" "$PIXO_BIN" look concept/style-2.png --question "Is any HUD text cut off?"',
+      '& $env:PIXO_NODE_BIN $env:PIXO_BIN look concept/style-2.png --question "Is any HUD text cut off?"',
+      'pixo look concept/style-1.png --prompt-file question.txt',
+    ]) expect(openCodeDecision(command), command).toBe('allow');
+    expect(openCodeDecision('pixo look concept/a.png --question x > answer.txt')).toBe('deny');
+  });
 
   it('allows only the host CLI and read-only probes, with nothing chained or redirected', () => {
     for (const command of [

@@ -41,6 +41,72 @@ function applyDependencyFetchDefaults(env: NodeJS.ProcessEnv): void {
   }
 }
 
+/** OpenCode's pure mode loads no plugins, so neither the previews nor the read-only guard. */
+export function openCodePureMode(env: NodeJS.ProcessEnv): boolean {
+  return /^(1|true)$/iu.test(env.OPENCODE_PURE ?? '');
+}
+
+/**
+ * Write one generated plugin module under the daemon's data root, named by its content hash,
+ * and return its path. Verified content is reused; a truncated or modified file is replaced
+ * atomically, so concurrent launches never load partial JS.
+ */
+export async function stageOpenCodePluginModule(dataDir: string, name: string, source: string): Promise<string> {
+  const hash = createHash('sha256').update(source).digest('hex').slice(0, 16);
+  const dir = path.join(dataDir, 'agent-runtime', 'opencode', 'plugins');
+  const file = path.join(dir, `${name}-${hash}.mjs`);
+  if (await readFile(file, 'utf8').catch(() => null) !== source) {
+    await mkdir(dir, { recursive: true });
+    const temporary = `${file}.${randomUUID()}.tmp`;
+    try {
+      await writeFile(temporary, source, { flag: 'wx', mode: 0o600 });
+      try {
+        await rename(temporary, file);
+      } catch (error) {
+        // Windows refuses to replace a file another launch is renaming into place at the same
+        // moment (EPERM). That launch wrote the same content; only a wrong file is a failure.
+        if (await readFile(file, 'utf8').catch(() => null) !== source) throw error;
+      }
+    } finally {
+      await rm(temporary, { force: true });
+    }
+  }
+  return file;
+}
+
+/**
+ * The child's config overlay, or null when it cannot take another plugin (not an object, or a
+ * `plugin` value that is not a list). Throws on JSON OpenCode could not read either.
+ */
+export function openCodePluginOverlay(env: NodeJS.ProcessEnv): Record<string, unknown> | null {
+  const config: unknown = env.OPENCODE_CONFIG_CONTENT ? JSON.parse(env.OPENCODE_CONFIG_CONTENT) : {};
+  if (!config || typeof config !== 'object' || Array.isArray(config)) return null;
+  const overlay = config as Record<string, unknown>;
+  if (overlay.plugin !== undefined && !Array.isArray(overlay.plugin)) return null;
+  return overlay;
+}
+
+/**
+ * List the staged module last in the child's plugins. OpenCode's overlay replaces the plugin
+ * list of the user's own config content, so that list is carried over first.
+ */
+export function addOpenCodePlugin(
+  env: NodeJS.ProcessEnv,
+  overlay: Record<string, unknown>,
+  file: string,
+  inheritedConfigContent?: string,
+): void {
+  const inherited: unknown = inheritedConfigContent ? JSON.parse(inheritedConfigContent) : {};
+  const inheritedPlugins = inherited && typeof inherited === 'object' && 'plugin' in inherited && Array.isArray(inherited.plugin)
+    ? inherited.plugin : [];
+  const plugins = Array.isArray(overlay.plugin) ? overlay.plugin : [];
+  const href = pathToFileURL(file).href;
+  env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
+    ...overlay, plugin: [...new Set([...inheritedPlugins, ...plugins].filter(plugin => plugin !== href)), href],
+  });
+  applyDependencyFetchDefaults(env);
+}
+
 /** Mutates only this child's config overlay; dataDir is the daemon's resolved root. */
 export async function applyOpenCodeEventPlugin(
   env: NodeJS.ProcessEnv,
@@ -48,34 +114,12 @@ export async function applyOpenCodeEventPlugin(
   version: string | undefined,
   inheritedConfigContent?: string,
 ): Promise<boolean> {
-  if (!supportsOpenCodeEventPlugin(version) || /^(1|true)$/iu.test(env.OPENCODE_PURE ?? '')) return false;
-  const config: unknown = env.OPENCODE_CONFIG_CONTENT ? JSON.parse(env.OPENCODE_CONFIG_CONTENT) : {};
-  if (!config || typeof config !== 'object' || Array.isArray(config)) return false;
-  const overlay = config as Record<string, unknown>;
-  if (overlay.plugin !== undefined && !Array.isArray(overlay.plugin)) return false;
-  const inherited: unknown = inheritedConfigContent ? JSON.parse(inheritedConfigContent) : {};
-  const inheritedPlugins = inherited && typeof inherited === 'object' && 'plugin' in inherited && Array.isArray(inherited.plugin)
-    ? inherited.plugin : [];
-  const plugins = Array.isArray(overlay.plugin) ? overlay.plugin : [];
-  const hash = createHash('sha256').update(OPEN_CODE_EVENT_PLUGIN_SOURCE).digest('hex').slice(0, 16);
-  const dir = path.join(dataDir, 'agent-runtime', 'opencode', 'plugins');
-  const file = path.join(dir, `tool-events-${hash}.mjs`);
-  // Reuse verified content on subsequent turns; repair a truncated/modified
-  // module before advertising it to the child.
-  if (await readFile(file, 'utf8').catch(() => null) !== OPEN_CODE_EVENT_PLUGIN_SOURCE) {
-    await mkdir(dir, { recursive: true });
-    // Atomic replacement keeps concurrent launches from loading partial JS.
-    const temporary = `${file}.${randomUUID()}.tmp`;
-    try {
-      await writeFile(temporary, OPEN_CODE_EVENT_PLUGIN_SOURCE, { flag: 'wx', mode: 0o600 });
-      await rename(temporary, file);
-    } finally {
-      await rm(temporary, { force: true });
-    }
-  }
-  env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
-    ...overlay, plugin: [...new Set([...inheritedPlugins, ...plugins, pathToFileURL(file).href])],
-  });
-  applyDependencyFetchDefaults(env);
+  if (!supportsOpenCodeEventPlugin(version) || openCodePureMode(env)) return false;
+  const overlay = openCodePluginOverlay(env);
+  if (!overlay) return false;
+  // Parse the inherited content before writing anything, so malformed JSON leaves disk alone.
+  if (inheritedConfigContent) JSON.parse(inheritedConfigContent);
+  const file = await stageOpenCodePluginModule(dataDir, 'tool-events', OPEN_CODE_EVENT_PLUGIN_SOURCE);
+  addOpenCodePlugin(env, overlay, file, inheritedConfigContent);
   return true;
 }

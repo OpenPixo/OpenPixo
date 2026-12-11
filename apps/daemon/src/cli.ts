@@ -5,6 +5,7 @@ import { basename } from 'node:path';
 import { CODEX_IMAGE_CLI_STRING_FLAGS, CODEX_IMAGE_CLI_HELP, codexImageCliModel, codexImageCliRequestOptions } from './media/codex-image-cli.js';
 import { IMAGE_SHEET_CLI_BOOLEAN_FLAGS, IMAGE_SHEET_CLI_HELP, IMAGE_SHEET_CLI_STRING_FLAGS, IMAGE_SIZE_CLI_BOOLEAN_FLAGS, IMAGE_SIZE_CLI_HELP, IMAGE_SIZE_CLI_STRING_FLAGS, imageSheetCliRequestOptions, imageSizeCliRequestOptions } from './media/image-size-cli.js';
 import { resolveSheetRequest } from './media/sheet-request.js';
+import { mediaStillRunningMessage } from './media/wait-hint.js';
 import { confirmOpenPixoHosted, describeQuote, isOpenPixoHostedModel, OPENPIXO_CLI_HELP, OPENPIXO_CLI_STRING_FLAGS, requestOpenPixoQuote } from './media/openpixo-hosted-cli.js';
 import { GAME_SETUP_CLI_FLAGS, runProjectGameSetupCli } from './game/setup-cli.js';
 import { splitResearchSubcommand } from './research/cli-args.js';
@@ -1084,7 +1085,7 @@ function refuseSplitMediaPrompt(rawArgs) {
     `${PRODUCT_CLI_NAME} media generate got ${loose.length} word(s) outside any flag (${shown}${loose.length > 6 ? ' …' : ''}). `
       + 'The shell split a value, usually the prompt at a quote inside it, and nothing was generated. '
       + 'Pass the prompt on stdin with --prompt-file - from a quoted here-document '
-      + "(bash: <<'EOF' … EOF; PowerShell: $OutputEncoding = [Text.UTF8Encoding]::new($false); $prompt | & … --prompt-file -).",
+      + "(bash: <<'EOF' … EOF; PowerShell: $OutputEncoding = [Text.UTF8Encoding]::new($false), then @' … '@ | & … --prompt-file -).",
   );
   process.exit(2);
 }
@@ -1435,15 +1436,13 @@ async function pollUntilDoneOrBudget(daemonUrl, taskId, sinceStart, options = {}
     elapsed: Math.round((Date.now() - startedAt) / 1000),
   };
   process.stdout.write(JSON.stringify(handoff) + '\n');
-  const stillRunningHint =
-    stillRunningExitCode === 0
-      ? 'This is a successful queued/running handoff, not a failure.'
-      : `exit code ${stillRunningExitCode} = still running.`;
-  process.stderr.write(
-    `task ${taskId} still running after ${handoff.elapsed}s. ` +
-      `Run \`"$PIXO_NODE_BIN" "$PIXO_BIN" media wait ${taskId} --since ${since}\` to continue in an agent runtime ` +
-      `(${stillRunningHint}).\n`,
-  );
+  process.stderr.write(`${mediaStillRunningMessage({
+    taskId,
+    since,
+    elapsedSeconds: handoff.elapsed,
+    stillRunningExitCode,
+    platform: process.platform,
+  })}\n`);
   await flushStreamsAndExit(stillRunningExitCode);
 }
 

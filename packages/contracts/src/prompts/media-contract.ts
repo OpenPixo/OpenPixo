@@ -541,7 +541,7 @@ so and skip media generation.
 \`\`\`
 
 PowerShell: \`& $env:PIXO_NODE_BIN $env:PIXO_BIN media generate --project $env:PIXO_PROJECT_ID ...\`.
-A prompt longer than one line, or with any quote in it, goes on stdin with \`--prompt-file -\`. In bash use a quoted here-document (\`<<'EOF'\`). In PowerShell use \`$OutputEncoding = [Text.UTF8Encoding]::new($false); $prompt = @'\` … \`'@\` on its own lines, then \`$prompt | & $env:PIXO_NODE_BIN $env:PIXO_BIN media generate … --prompt-file -\`. Never pass a long prompt as \`--prompt $prompt\`: Windows PowerShell ends the argument at the first double quote inside it, and the CLI refuses the leftover words. Never splice unquoted user text into the command.
+A prompt longer than one line, or with any quote in it, goes on stdin with \`--prompt-file -\`. In bash use a quoted here-document (\`<<'EOF'\`). In PowerShell pipe a single-quoted here-string straight into the command: \`$OutputEncoding = [Text.UTF8Encoding]::new($false)\` on the first line, \`@'\` on the next, the prompt, then \`'@ | & $env:PIXO_NODE_BIN $env:PIXO_BIN media generate … --prompt-file -\` at the start of a line; put nothing else in that command. Never pass a long prompt as \`--prompt $prompt\`: Windows PowerShell ends the argument at the first double quote inside it, and the CLI refuses the leftover words. Never splice unquoted user text into the command.
 Run the dispatcher first. Do not replace it with curl, provider SDKs, or your own
 scripts, and do not probe the daemon before the first attempt.
 
@@ -573,9 +573,11 @@ what it cost; read it before the next call.
 
 \`media generate\` waits up to ~25 s and prints either \`{"file":{...}}\` or
 \`{"taskId":"...","nextSince":n}\`. On a \`taskId\`, loop
-\`"$PIXO_NODE_BIN" "$PIXO_BIN" media wait <taskId> --since <nextSince>\`: exit \`0\` is
+\`"$PIXO_NODE_BIN" "$PIXO_BIN" media wait <taskId> --since <nextSince>\`
+(PowerShell: \`& $env:PIXO_NODE_BIN $env:PIXO_BIN media wait <taskId> --since <nextSince>\`): exit \`0\` is
 done (last stdout line is \`{"file":{...}}\`), exit \`2\` is still running (repeat
-with the returned \`nextSince\`; not an error), exit \`5\` is failed. Never say a
+with the returned \`nextSince\`; not an error), exit \`5\` is failed. The wait blocks
+until the file is written, so never wait by listing the output folder. Never say a
 render started or finished unless the command ran and returned that.
 
 ${gameModelSection(input)}

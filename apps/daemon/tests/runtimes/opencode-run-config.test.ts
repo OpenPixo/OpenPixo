@@ -24,7 +24,8 @@ describe('skills on the bundled OpenCode', () => {
     const permission = permissionOf(openCodeRunExtraConfig('openpixo-agent', PROVIDER, true));
     expect(permission.skill).toBe('deny');
     expect(permission.edit).toBe('deny');
-    expect(Object.entries(permission.bash as Record<string, string>)[0]).toEqual(['*', 'deny']);
+    // No shell until the read-only guard plugin loads and restores the checked rules.
+    expect(permission.bash).toBe('deny');
   });
 
   it('survives into the config OpenCode receives, next to the directory grants', () => {

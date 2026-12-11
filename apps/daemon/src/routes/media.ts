@@ -58,6 +58,8 @@ import { scaffoldHyperFramesComposition } from '../media/hyperframes-scaffold.js
 import { assignMediaTaskBatches } from '../media/task-batches.js';
 import { mediaTaskErrorFromFailure } from '../media/task-error.js';
 import { resolveSheetRequest } from '../media/sheet-request.js';
+import { mediaOutputKey, type LiveMediaTask } from '../media/task-store.js';
+import { sanitizePath } from '../projects.js';
 import type { ImageSheetPlan } from '../media/image-sheet.js';
 import { mergeImageArtStyle } from '../media/art-style.js';
 import { projectUsesPixelGrid, resolveArtStyleForGeneration } from '../styles/service.js';
@@ -296,7 +298,7 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
   const chatArtifactQuota = resolveChatArtifactQuota(process.env);
   const { authorizeToolRequest, optionalToolGrantFromRequest, requestProjectOverride } = ctx.auth;
   const { randomUUID } = ctx.ids;
-  const { MEDIA_PROVIDERS, IMAGE_MODELS, VIDEO_MODELS, MODEL3D_MODELS, AUDIO_MODELS_BY_KIND, MEDIA_ASPECTS, VIDEO_LENGTHS_SEC, AUDIO_DURATIONS_SEC, readMaskedConfig, writeConfig, generateMedia, createMediaTask, persistMediaTask, appendTaskProgress, notifyTaskWaiters, getLiveMediaTask, mediaTaskSnapshot, listMediaTasksByProject, listElevenLabsVoiceOptions } = ctx.media;
+  const { MEDIA_PROVIDERS, IMAGE_MODELS, VIDEO_MODELS, MODEL3D_MODELS, AUDIO_MODELS_BY_KIND, MEDIA_ASPECTS, VIDEO_LENGTHS_SEC, AUDIO_DURATIONS_SEC, readMaskedConfig, writeConfig, generateMedia, createMediaTask, liveTaskWritingOutput, persistMediaTask, appendTaskProgress, notifyTaskWaiters, getLiveMediaTask, mediaTaskSnapshot, listMediaTasksByProject, listElevenLabsVoiceOptions } = ctx.media;
   const { readAppConfig, writeAppConfig } = ctx.appConfig;
   const onAppConfigWritten =
     typeof ctx.appConfig.onAppConfigWritten === 'function'
@@ -358,6 +360,24 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
     };
   };
 
+  /**
+   * Refuse a file a queued or running task of this project is still writing. Asked once
+   * before any pricing, and again in the same tick as the task is created, so two requests
+   * cannot both pass. The earlier task is left alone: a hosted charge it made is not given
+   * back by stopping it, and a new name chosen behind the caller's back would leave the agent
+   * and the user pointing at different files.
+   */
+  const refuseOutputInProgress = (res: any, projectId: string, outputKey: string | null): boolean => {
+    const busy: LiveMediaTask | null = outputKey ? liveTaskWritingOutput?.(projectId, outputKey) ?? null : null;
+    if (!busy) return false;
+    const seconds = Math.max(0, Math.round((Date.now() - busy.startedAt) / 1000));
+    sendApiError(res, 409, 'OUTPUT_IN_PROGRESS',
+      `Task ${busy.id} is still writing this file (started ${seconds}s ago). Wait for it with \`media wait ${busy.id}\` `
+      + `(the same ${PRODUCT_CLI_NAME} command you generate with) and look at what it made, or write the new picture to another --output. `
+      + 'Starting the same file twice lets the later one replace the earlier, even after someone chose it.');
+    return true;
+  };
+
   const handleGenerate = async (
     req: any,
     res: any,
@@ -366,6 +386,12 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
     const projectId = options.projectId;
     const project = getProject(db, projectId);
     if (!project) return res.status(404).json({ error: 'project not found' });
+    // A name that is not a valid project path is refused later, where it always was.
+    let outputKey: string | null = null;
+    if (typeof req.body?.output === 'string' && req.body.output.trim()) {
+      try { outputKey = mediaOutputKey(sanitizePath(req.body.output)); } catch { outputKey = null; }
+    }
+    if (refuseOutputInProgress(res, projectId, outputKey)) return;
 
     const surface = req.body?.surface;
     if (surface !== 'image' && surface !== 'video' && surface !== 'audio' && surface !== 'model3d') {
@@ -543,10 +569,15 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
       let providerRequestSummary:
         | (ImageGenerationRequestSummary & { providerId: string })
         | null = null;
+      if (refuseOutputInProgress(res, projectId, outputKey)) {
+        releaseUnsentBudgetCharge();
+        return;
+      }
       task = createMediaTask(taskId, projectId, {
         surface: body?.surface,
         model: body?.model,
         runId: options.grant?.runId,
+        ...(outputKey ? { outputKey } : {}),
       });
       const requestedProviderId = mediaProviderId(model);
       const diagnosticContext = {

@@ -257,6 +257,7 @@ import {
 } from './runtimes/auth.js';
 import { readOpenCodeServiceFailure } from './runtimes/opencode-log.js';
 import { applyOpenCodeEventPlugin } from './runtimes/opencode-event-plugin.js';
+import { applyOpenCodeReadOnlyGuard, OPENCODE_READ_ONLY_NO_SHELL_MESSAGE } from './runtimes/opencode-read-only-guard.js';
 import { subscribe as subscribeFileEvents } from './project-watchers.js';
 import { createChatRunService } from './runtimes/runs.js';
 import { reapLeftoverAgentProcesses, spawnAgentProcess } from './runtimes/agent-process.js';
@@ -2718,6 +2719,7 @@ export async function startServer({
     hasCloudSession: () => openPixoAccount.hasSession(),
     mediaTasks: mediaTaskStore.mediaTasks,
     createMediaTask: mediaTaskStore.createMediaTask,
+    liveTaskWritingOutput: mediaTaskStore.liveTaskWritingOutput,
     persistMediaTask: mediaTaskStore.persistMediaTask,
     appendTaskProgress: mediaTaskStore.appendTaskProgress,
     notifyTaskWaiters: mediaTaskStore.notifyTaskWaiters,
@@ -6309,14 +6311,26 @@ export async function startServer({
         ...(extensionPlan?.env ?? {}),
       }, agentLaunch);
       if (def.id === 'opencode' || usesBundledOpenCode(def.id)) {
+        let openCodeVersion: string | undefined;
         try {
           const versions = await ensureDetectedRuntimeVersions('opencode', configuredAgentEnv);
+          openCodeVersion = versions?.agentCliVersion;
           if (!versions?.agentCliVersion) {
             console.info('[opencode] optional tool previews disabled: CLI version unavailable; later launches retry detection after the short cache expires');
           }
           await applyOpenCodeEventPlugin(env, RUNTIME_DATA_DIR, versions?.agentCliVersion, agentSpawnEnv.OPENCODE_CONFIG_CONTENT);
         } catch (error) {
           console.warn('[opencode] optional tool previews unavailable:', error instanceof Error ? error.message : String(error));
+        }
+        // A read-only turn's config denies OpenCode's shell; only the guard puts it back, checked.
+        // Without the guard the turn still runs, with no shell rather than an unchecked one.
+        if (readOnlyTurn) {
+          const guarded = await applyOpenCodeReadOnlyGuard(env, RUNTIME_DATA_DIR, openCodeVersion, agentSpawnEnv.OPENCODE_CONFIG_CONTENT)
+            .catch((error) => {
+              console.warn('[opencode] read-only guard unavailable:', error instanceof Error ? error.message : String(error));
+              return false;
+            });
+          if (!guarded) send('agent', { type: 'status', label: 'warning', detail: OPENCODE_READ_ONLY_NO_SHELL_MESSAGE });
         }
       }
       // Version detection and plugin staging above can yield while a cancel
