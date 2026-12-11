@@ -16,8 +16,14 @@ interface IsoPartCommon {
 }
 export interface IsoBoxPart extends IsoPartCommon { box: IsoBox }
 export interface IsoCylinderPart extends IsoPartCommon {
-  /** Upright cylinder: centre `at: [x, z]`, radius `r`, from `y[0]` to `y[1]`; `sides` defaults to 40. */
-  cylinder: { at: [number, number]; r: number; y: [number, number]; sides?: number };
+  /**
+   * Cylinder, upright by default: centre `at: [x, z]`, radius `r`, from `y[0]` to `y[1]`. Lying down
+   * (`axis: "x"` with `x: [from, to]` and `at: [z, y]`, or `axis: "z"` with `z: [from, to]` and `at: [x, y]`):
+   * wheels, logs, pipes. `top` is the radius at the far end (`y[1]`, `x[1]` or `z[1]`), so 0 makes a cone
+   * (a tower roof, a tree) and anything else a tapered pot or pillar. `sides` defaults to 40.
+   */
+  cylinder: { at: [number, number]; r: number; axis?: 'x' | 'y' | 'z'; y?: [number, number]; x?: [number, number]; z?: [number, number];
+    top?: number; sides?: number };
 }
 export interface IsoArchPart extends IsoPartCommon {
   /**
@@ -26,7 +32,23 @@ export interface IsoArchPart extends IsoPartCommon {
    */
   arch: { x?: [number, number]; z?: [number, number]; at: [number, number]; r: number; sides?: number };
 }
-export type IsoPart = IsoBoxPart | IsoCylinderPart | IsoArchPart;
+export interface IsoArchwayPart extends IsoPartCommon {
+  /**
+   * Hollow half ring standing upright, open underneath: the stone arch over a doorway, a forge or a
+   * mine entrance. `z: [from, to]` is its thickness for an opening facing ±z, with `at: [x, y]` the centre
+   * of the opening's round top; `x: [from, to]` with `at: [z, y]` faces ±x. `r` is the outer radius and
+   * `inner` the opening's; stand it on two boxes for the sides. `sides` (stones) defaults to 9.
+   */
+  archway: { x?: [number, number]; z?: [number, number]; at: [number, number]; r: number; inner: number; sides?: number };
+}
+export interface IsoRoofPart extends IsoPartCommon {
+  /**
+   * Gable roof over the rectangle `x` × `z`, eaves at `y[0]` and the ridge at `y[1]`, the ridge running
+   * along `ridge` ("x" or "z"). Its two slopes are judged like round faces: their lines run any way.
+   */
+  roof: { x: [number, number]; z: [number, number]; y: [number, number]; ridge: 'x' | 'z' };
+}
+export type IsoPart = IsoBoxPart | IsoCylinderPart | IsoArchPart | IsoArchwayPart | IsoRoofPart;
 
 /** How `iso cut` takes a piece's pixels from the painting. */
 export type IsoCutMode =
@@ -64,6 +86,7 @@ export interface IsoScene {
   pieces: IsoScenePiece[];
 }
 
+/** Which way a box face looks; every face of a round or sloped shape (cylinder, arch, archway, roof slope) is `curved`. */
 export type IsoFacing = 'top' | 'left' | 'right' | 'curved' | 'back';
 
 /** `blockout.json`, written by `iso blockout` and read by `iso cut`. */
@@ -75,8 +98,14 @@ export interface IsoBlockoutMeta {
   /** File names next to this JSON. */
   files: { blockout: string; idMap: string };
   pieces: IsoBlockoutPiece[];
-  /** Every visible face in draw order (later covers earlier), canvas pixels. */
-  faces: Array<{ piece: number; facing: IsoFacing; points: Array<[number, number]> }>;
+  /** Every face turned toward the camera, canvas pixels, with its depth plane; at each pixel the nearest shows (on a tie, the later). */
+  faces: Array<{ piece: number; facing: IsoFacing; points: Array<[number, number]>;
+    /** Nearness at a canvas pixel centre: `a·x + b·y + c` (larger is nearer); the nearest face shows. */
+    plane: [number, number, number];
+    /** Part of a marker shape: the painting replaces it, so its lines are not judged. */
+    marker?: true;
+    /** One of the narrow faces of a round surface: the seams between them are not edges. */
+    round?: true }>;
 }
 
 export interface IsoBlockoutPiece {
@@ -86,7 +115,7 @@ export interface IsoBlockoutPiece {
   cut: IsoCutMode;
   run?: string;
   front?: string;
-  /** Every part is a box: outline and inner lines must run at ±0.5 or straight up. */
+  /** Every part is an exact box (no marker, nothing round): its outline must run at ±0.5 or straight up. */
   boxOnly: boolean;
   origin: [number, number];
   anchor: [number, number, number];
@@ -125,7 +154,7 @@ export interface IsoCutPieceReport {
   /** Kept painting's size over the blockout shape's size (largest of width and height ratios). */
   sizeRatio: number;
   outline: IsoLineStats;
-  /** Lines inside the piece, by the facing of the blockout face under them. */
+  /** Lines inside the piece, by the facing of the blockout face under them; marker shapes are left out. */
   faces: Partial<Record<IsoFacing, IsoLineStats>>;
   sprite: { file: string; w: number; h: number; anchor: [number, number] } | null;
   issues: string[];

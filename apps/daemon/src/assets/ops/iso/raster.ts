@@ -28,6 +28,21 @@ export function fillPolygon(points: readonly Point[], width: number, height: num
   }
 }
 
+/** Depth (larger is nearer) of a plane at a pixel's centre. */
+export const depthAt = (plane: readonly [number, number, number], x: number, y: number) => plane[0] * (x + 0.5) + plane[1] * (y + 0.5) + plane[2];
+
+/**
+ * Fills a polygon through a depth buffer: a pixel is drawn where the polygon's plane is at least as near
+ * as what is there (a tie goes to the later polygon), so parts that cut into each other show correctly.
+ */
+export function fillPolygonDepth(points: readonly Point[], plane: readonly [number, number, number], width: number, height: number,
+  depth: Float32Array, put: (x: number, y: number) => void): void {
+  fillPolygon(points, width, height, (x, y) => {
+    const i = y * width + x, d = depthAt(plane, x, y);
+    if (d >= depth[i]! - 1e-4) { depth[i] = d; put(x, y); }
+  });
+}
+
 /** A one-pixel line between two points (DDA), clipped to the canvas. */
 export function drawLine(a: Point, b: Point, width: number, height: number, put: (x: number, y: number) => void): void {
   const steps = Math.max(1, Math.ceil(Math.max(Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1]))));

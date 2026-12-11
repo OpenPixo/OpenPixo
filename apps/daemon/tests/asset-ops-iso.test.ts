@@ -8,7 +8,7 @@ import { runAssetOp } from '../src/assets/ops/index.js';
 import { renderBlockout } from '../src/assets/ops/iso/blockout.js';
 import { findLines, lineStats } from '../src/assets/ops/iso/lines.js';
 import { drawLine, fillPolygon } from '../src/assets/ops/iso/raster.js';
-import { drawOrder, layOutScene, nearer, project } from '../src/assets/ops/iso/scene.js';
+import { drawOrder, layOutScene, nearer, project, shade } from '../src/assets/ops/iso/scene.js';
 
 const PROPS: IsoScene = {
   B: 300,
@@ -66,6 +66,62 @@ describe('isometric blockout geometry', () => {
     expect(() => layOutScene({ B: 300, pieces: [{ name: 'bad', parts: [{ box: [1, 0, 0, 1, 0, 1] }] }] })).toThrow(/smaller to the larger/);
     expect(() => layOutScene({ B: 300, pieces: [{ name: 'w1', run: 'r', at: [100, 500], parts: [{ box: [0, 1, 0, 1, 0, 0.3] }] },
       { name: 'w2', run: 'r', at: [101, 500], parts: [{ box: [1, 2, 0, 1, 0, 0.3] }] }] })).toThrow(/share one "at"/);
+  });
+
+  it('draws an archway as a ring of stones that stays open underneath', () => {
+    const laid = layOutScene({ B: 300, pieces: [{ name: 'gate', at: [700, 700], parts: [
+      { box: [0, 0.3, 0, 0.6, 0, 0.4] }, { box: [0.9, 1.2, 0, 0.6, 0, 0.4] },
+      { archway: { z: [0, 0.4], at: [0.6, 0.6], r: 0.6, inner: 0.3, sides: 7 } },
+    ] }] });
+    const { ids } = renderBlockout(laid);
+    const id = (p: [number, number, number]) => { const [x, y] = project(p, [700, 700], 300).map(Math.round); return ids[(y! * 1536 + x!) * 3]; };
+    expect(id([0.75, 0.75, 0.4])).toBe(0); // inside the opening, under the round top: the view goes straight through
+    expect(id([0.6, 1.05, 0.4])).toBe(1); // a stone at the top of the ring
+    // Seven stone fronts, each its own face (so the joints show), counted as round: their joints run any way.
+    expect(laid.meta.faces.filter(face => face.facing === 'curved' && !face.round).length).toBe(7);
+    expect(laid.meta.faces.filter(face => face.facing === 'left')).toHaveLength(2); // the posts' fronts
+    expect(laid.meta.pieces[0]!.boxOnly).toBe(false);
+    expect(() => layOutScene({ B: 300, pieces: [{ name: 'bad', parts: [{ archway: { z: [0, 0.4], at: [0, 0], r: 0.3, inner: 0.4 } }] }] })).toThrow(/0 < inner < r/);
+  });
+
+  it('marks marker faces so their painting is not judged, and only exact boxes count as box-only', () => {
+    const { meta } = layOutScene({ B: 200, pieces: [
+      { name: 'rock', parts: [{ box: [0, 0.8, -0.15, 0, 0, 0.8] }, { box: [0.2, 0.6, 0, 0.8, 0.2, 0.6], marker: true }] },
+      { name: 'crate', parts: [{ box: [0, 0.6, 0, 0.6, 0, 0.6] }] },
+    ] });
+    expect(meta.pieces.map(piece => [piece.name, piece.cut, piece.boxOnly])).toEqual([['rock', 'whole', false], ['crate', 'grown', true]]);
+    const rockFaces = meta.faces.filter(face => face.piece === 1);
+    expect(rockFaces.filter(face => face.marker)).toHaveLength(3);
+    expect(rockFaces.filter(face => !face.marker)).toHaveLength(3);
+  });
+
+  it('shows a part set into another where it sticks out, whatever the order (depth buffer)', () => {
+    // A door slab set into the front of a round tower: the tower's box centre is nearer, but the door's face is.
+    const laid = layOutScene({ B: 200, pieces: [{ name: 'tower', at: [700, 800], parts: [
+      { box: [0.7, 1.1, 0, 0.8, 1.55, 1.62] }, { cylinder: { at: [0.9, 0.9], r: 0.7, y: [0, 2.6] } },
+    ] }] });
+    const { grey } = renderBlockout(laid);
+    const [x, y] = project([0.9, 0.4, 1.62], [700, 800], 200).map(Math.round);
+    expect(grey[(y! * 1536 + x!) * 3]).toBe(shade([0, 0, 1]));
+  });
+
+  it('draws gable roofs, lying cylinders and cones', () => {
+    const { meta } = layOutScene({ B: 200, pieces: [
+      { name: 'hut', parts: [{ box: [0, 1, 0, 0.8, 0, 1] }, { roof: { x: [0, 1], z: [0, 1], y: [0.8, 1.3], ridge: 'x' } }] },
+      { name: 'wheel', parts: [{ cylinder: { axis: 'z', at: [0.3, 0.3], r: 0.3, z: [0, 0.1] } }] },
+      { name: 'spire', parts: [{ cylinder: { at: [0.3, 0.3], r: 0.3, y: [0, 1], top: 0, sides: 6 } }] },
+    ] });
+    const faces = (id: number) => meta.faces.filter(face => face.piece === id);
+    // The hut: its box's top is hidden under the roof only on screen, both still face the camera; the near slope and gable show.
+    expect(faces(1).filter(face => face.facing === 'curved')).toHaveLength(1);
+    expect(faces(1).some(face => face.facing === 'right' && face.points.length === 3)).toBe(true);
+    expect(meta.pieces[0]!.boxOnly).toBe(false);
+    // The wheel faces +z: its front disc is one face of 40 corners.
+    expect(faces(2).some(face => face.points.length === 40)).toBe(true);
+    // A six-sided cone has triangles for sides and no top.
+    expect(faces(3).every(face => face.points.length === 3 || face.points.length === 6)).toBe(true);
+    expect(faces(3).some(face => face.points.length === 6)).toBe(false);
+    expect(() => layOutScene({ B: 200, pieces: [{ name: 'x', parts: [{ cylinder: { axis: 'x', at: [0, 0], r: 0.2, y: [0, 1] } }] }] })).toThrow(/cylinder\.x/);
   });
 
   it('writes exact flat ID colours and no anti-aliasing', () => {

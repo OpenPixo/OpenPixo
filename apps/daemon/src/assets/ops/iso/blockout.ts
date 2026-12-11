@@ -4,7 +4,7 @@ import sharp from 'sharp';
 import type { IsoBlockoutDetail, IsoBlockoutMeta } from '@openpixo/contracts';
 import { writeNew } from '../files.js';
 import type { OpPlan } from '../images.js';
-import { drawLine, fillPolygon } from './raster.js';
+import { depthAt, drawLine, fillPolygonDepth } from './raster.js';
 import { layOutScene } from './scene.js';
 
 /** Outline grey of every blockout face. */
@@ -23,14 +23,22 @@ export function renderBlockout(scene: ReturnType<typeof layOutScene>): { grey: B
   const grey = Buffer.alloc(width * height * 3);
   for (let i = 0; i < width * height; i++) { grey[i * 3] = br; grey[i * 3 + 1] = bg; grey[i * 3 + 2] = bb; }
   const ids = Buffer.alloc(width * height * 3);
+  const depth = new Float32Array(width * height).fill(Number.NEGATIVE_INFINITY);
   for (const polygon of scene.polygons) {
     const g = polygon.grey, idLow = polygon.id & 255, idHigh = polygon.id >> 8;
-    fillPolygon(polygon.points, width, height, (x, y) => {
+    fillPolygonDepth(polygon.points, polygon.plane, width, height, depth, (x, y) => {
       const i = (y * width + x) * 3;
       grey[i] = g; grey[i + 1] = g; grey[i + 2] = g;
       ids[i] = idLow; ids[i + 1] = idHigh; ids[i + 2] = 0;
     });
-    const outline = (x: number, y: number) => { const i = (y * width + x) * 3; grey[i] = OUTLINE; grey[i + 1] = OUTLINE; grey[i + 2] = OUTLINE; };
+  }
+  // Outlines last, only where their face is the nearest thing (edges hidden behind other parts stay hidden).
+  const slack = 4 / scene.meta.B;
+  for (const polygon of scene.polygons) {
+    const outline = (x: number, y: number) => {
+      if (depthAt(polygon.plane, x, y) < depth[y * width + x]! - slack) return;
+      const i = (y * width + x) * 3; grey[i] = OUTLINE; grey[i + 1] = OUTLINE; grey[i + 2] = OUTLINE;
+    };
     polygon.points.forEach((point, k) => drawLine(point, polygon.points[(k + 1) % polygon.points.length]!, width, height, outline));
   }
   return { grey, ids };

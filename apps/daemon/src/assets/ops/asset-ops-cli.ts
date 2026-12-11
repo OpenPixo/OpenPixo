@@ -39,7 +39,10 @@ const USAGE = `${PRODUCT_CLI_NAME} asset <op> <inputs...> [--project <id>] [--ou
                   blockout to paint over, its ID map and <scene>-blockout.json (pieces, anchors, faces).
                   Scene: { "B": 300, "pieces": [{ "name": "chest", "parts": [{ "box": [x0,x1,y0,y1,z0,z1] },
                   { "arch": { "x": [0,1], "at": [z,y], "r": 0.3 } }] }, { "name": "barrel", "parts": [{ "cylinder":
-                  { "at": [x,z], "r": 0.32, "y": [0,0.75] } }] }] }; per piece optional "run", "anchor": [x,y,z], "at": [sx,sy],
+                  { "at": [x,z], "r": 0.32, "y": [0,0.75] } }] }] }; a doorway's open stone ring is { "archway": { "z": [z0,z1],
+                  "at": [x,y], "r": 0.55, "inner": 0.25 } } on two boxes; a gable roof { "roof": { "x": [..], "z": [..], "y": [eave,ridge],
+                  "ridge": "x" } }; a cylinder lies down with "axis": "x" ("x": [from,to], "at": [z,y]) and tapers with "top": 0 (a cone);
+                  per piece optional "run", "anchor": [x,y,z], "at": [sx,sy],
                   "front", "cut"; per part optional "marker": true. Cells; nearer parts always cover farther ones.
   iso cut         <painted.png> --blockout <scene-blockout.json> [--grow <px, default 16>] [--background <RRGGBB>]
                   Cuts the painting into one sprite per piece by the ID map, writes sprites.json (w, h, foot anchor, B)

@@ -7,7 +7,7 @@ import { assetPath, integerParam, writeNew } from '../files.js';
 import { imagePath, type OpPlan } from '../images.js';
 import { hexRgb } from './blockout.js';
 import { findLines, lineStats, thinEdges } from './lines.js';
-import { boundsOf, close, count, fillHoles, fillPolygon, grow, keepTouching, nearestLabel, shrink, softAlpha, windowAround, type Window } from './raster.js';
+import { boundsOf, close, count, fillHoles, fillPolygonDepth, grow, keepTouching, nearestLabel, shrink, softAlpha, windowAround, type Window } from './raster.js';
 
 /** A pixel is painting where its colour differs from the background by more than this (sum over RGB). */
 const PAINTED = 30;
@@ -27,6 +27,7 @@ function readMeta(text: string): IsoBlockoutMeta {
   const ok = meta && meta.version === 1 && typeof meta.B === 'number' && Array.isArray(meta.canvas) && meta.canvas.length === 2
     && meta.canvas.every(v => Number.isInteger(v) && v > 0 && v <= 4096) && typeof meta.background === 'string'
     && meta.files && typeof meta.files.idMap === 'string' && Array.isArray(meta.pieces) && meta.pieces.length > 0 && Array.isArray(meta.faces)
+    && meta.faces.every(face => face && Array.isArray(face.points) && Array.isArray(face.plane) && face.plane.length === 3)
     && meta.pieces.every(piece => piece && typeof piece.name === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(piece.name) && Number.isInteger(piece.id)
       && ['grown', 'whole', 'nearest'].includes(piece.cut) && Array.isArray(piece.anchorPx) && piece.rect && typeof piece.rect.left === 'number');
   if (!ok) throw new Error('--blockout must name a blockout JSON written by `iso blockout`');
@@ -43,12 +44,15 @@ const and = (a: Uint8Array, b: Uint8Array) => a.map((v, i) => v & b[i]!);
 const round = (v: number, places = 3) => Math.round(v * 10 ** places) / 10 ** places;
 const percent = (share: number | null) => `${Math.round((share ?? 0) * 100)}%`;
 /**
- * Slanted lines that stray from 0.5: a median off by more than 0.05, or less than 60% of their length
- * on the grid. Judged only with at least three lines' worth of slanted length.
+ * Slanted lines that stray from 0.5: a median off by more than 0.05, or less than 35% of their length
+ * on the grid. Judged only with at least three lines' worth of slanted length. Measured 2026-12-12:
+ * bookcases painted over plain boxes had 17–29% on the grid; well-aligned chunky, bevelled stones
+ * 42–57%, a clean bookcase 85–96%. Painted content that is meant to run another way (a crate's
+ * diagonal braces, rough rock) also trips it, so the issue asks for a look at the overlay.
  */
 function offGrid(stats: IsoLineStats, minLength: number): boolean {
   if (stats.medianSlope === null || stats.onGrid === null || stats.length * (1 - stats.vertical) < 3 * minLength) return false;
-  return Math.abs(stats.medianSlope - 0.5) > 0.05 || stats.onGrid < 0.6;
+  return Math.abs(stats.medianSlope - 0.5) > 0.05 || stats.onGrid < 0.35;
 }
 
 /**
@@ -91,9 +95,11 @@ export async function planIsoCut(root: string, source: string, file: string, par
   // Which blockout face shows at each pixel (nearer faces drawn last), and which way it looks.
   const facing = new Uint8Array(n);
   const shown = new Uint32Array(n);
+  const depth = new Float32Array(n).fill(Number.NEGATIVE_INFINITY);
   meta.faces.forEach((face, index) => {
-    const code = FACINGS.indexOf(face.facing) + 1;
-    fillPolygon(face.points, width, height, (x, y) => { facing[y * width + x] = code; shown[y * width + x] = index + 1; });
+    // Marker shapes are replaced by whatever the model paints there: no direction to judge.
+    const code = face.marker ? 0 : FACINGS.indexOf(face.facing) + 1;
+    fillPolygonDepth(face.points, face.plane, width, height, depth, (x, y) => { facing[y * width + x] = code; shown[y * width + x] = index + 1; });
   });
   const edges = thinEdges(lum, width, height);
   const minLength = Math.max(16, Math.round(meta.B / 10));
@@ -173,7 +179,7 @@ export async function planIsoCut(root: string, source: string, file: string, par
     if (a === b) return false;
     if (!a || !b) return true;
     const fa = meta.faces[a - 1]!, fb = meta.faces[b - 1]!;
-    return !(fa.facing === 'curved' && fb.facing === 'curved' && fa.piece === fb.piece);
+    return !(fa.round && fb.round && fa.piece === fb.piece);
   };
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
     const i = y * width + x;
@@ -259,14 +265,13 @@ function measurePiece(piece: IsoBlockoutPiece, w: Window, kept: Uint8Array, alph
     if (piece.cut === 'whole' && sizeRatio > 1.5) {
       issues.push(`${piece.name}: painted ${round(sizeRatio, 2)} times the size of its blockout (the prompt asks for at most 1.5); check it next to its wall in the game before keeping it.`);
     }
-    if (piece.boxOnly) {
-      if (offGrid(outline, whole.minLength)) {
-        issues.push(`${piece.name}: its outline runs at slope ${outline.medianSlope} (${percent(outline.onGrid)} at 0.5); it was painted at another angle.`);
-      }
-      for (const [name, stats] of Object.entries(faces)) {
-        if (name === 'back' || name === 'curved' || !stats || !offGrid(stats, whole.minLength)) continue;
-        issues.push(`${piece.name}: lines inside its ${name} face run at slope ${stats.medianSlope} (${percent(stats.onGrid)} at 0.5, want nearly all); its inside looks skewed. Block out the inner parts (boards, doors, drawers) and paint it again.`);
-      }
+    if (piece.boxOnly && offGrid(outline, whole.minLength)) {
+      issues.push(`${piece.name}: its outline runs at slope ${outline.medianSlope} (${percent(outline.onGrid)} at 0.5); it was painted at another angle.`);
+    }
+    // Box faces only: round shapes and markers have no grid direction.
+    for (const [name, stats] of Object.entries(faces)) {
+      if (name === 'back' || name === 'curved' || !stats || !offGrid(stats, whole.minLength)) continue;
+      issues.push(`${piece.name}: lines inside its ${name} face run at slope ${stats.medianSlope} (${percent(stats.onGrid)} at 0.5). Check it on overlay.png: if its inside looks skewed, block out the inner parts (boards, doors, drawers) and paint it again.`);
     }
   }
   return { name: piece.name, cut: piece.cut, iou: round(iou), coverage: round(coverage), sizeRatio: round(sizeRatio), outline, faces, sprite, issues };

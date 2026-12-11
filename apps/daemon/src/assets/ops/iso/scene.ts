@@ -1,4 +1,4 @@
-import type { IsoBlockoutMeta, IsoBlockoutPiece, IsoBox, IsoCutMode, IsoFacing, IsoPart, IsoScene, IsoScenePiece } from '@openpixo/contracts';
+import type { IsoArchwayPart, IsoRoofPart, IsoBlockoutMeta, IsoBlockoutPiece, IsoBox, IsoCutMode, IsoFacing, IsoPart, IsoScene, IsoScenePiece } from '@openpixo/contracts';
 
 /**
  * Isometric blockout geometry (skills/game-art-set/references/isometric-kit.md, "Paint over a grey
@@ -11,6 +11,25 @@ export type Point = [number, number];
 
 /** Direction from the scene to the camera: 30° down, turned 45°, from the near corner. */
 export const CAMERA: Vec3 = [0.612, 0.5, 0.612];
+/** The exact direction `project` flattens (x = z, y = x / (2 · 0.61)), unit length: depth along it orders what covers what. */
+const VIEW: Vec3 = (() => { const v: Vec3 = [1, 1 / 1.22, 1]; const len = Math.hypot(...v); return [v[0] / len, v[1] / len, v[2] / len]; })();
+
+/** Depth plane `a·sx + b·sy + c` of a face from its projected corners (larger is nearer). */
+export function depthPlane(points: readonly Point[], world: readonly Vec3[]): [number, number, number] {
+  const d = world.map(p => dot(p, VIEW));
+  const [x0, y0] = points[0]!;
+  // The two corners spanning the largest triangle with the first one, for a stable solve.
+  let best = 0, j = 1, k = 2;
+  for (let p = 1; p < points.length; p++) for (let q = p + 1; q < points.length; q++) {
+    const area = Math.abs((points[p]![0] - x0) * (points[q]![1] - y0) - (points[q]![0] - x0) * (points[p]![1] - y0));
+    if (area > best) { best = area; j = p; k = q; }
+  }
+  if (best < 1e-9) { const mean = d.reduce((s, v) => s + v, 0) / d.length; return [0, 0, mean]; }
+  const ax = points[j]![0] - x0, ay = points[j]![1] - y0, bx = points[k]![0] - x0, by = points[k]![1] - y0;
+  const dj = d[j]! - d[0]!, dk = d[k]! - d[0]!, det = ax * by - ay * bx;
+  const a = (dj * by - dk * ay) / det, b = (ax * dk - bx * dj) / det;
+  return [a, b, d[0]! - a * x0 - b * y0];
+}
 /** Light from the top left, as every painted piece of a game uses. */
 const LIGHT: Vec3 = [-0.5, 0.75, 0.45];
 export const DEFAULT_CANVAS: [number, number] = [1536, 1024];
@@ -35,11 +54,11 @@ export function shade(normal: Vec3): number {
   return Math.round(90 + 110 * Math.max(0, d));
 }
 
-export interface Face { points: Vec3[]; normal: Vec3; facing: IsoFacing }
+export interface Face { points: Vec3[]; normal: Vec3; facing: IsoFacing; round?: true }
 
-function facingOf(normal: Vec3, curved: boolean): IsoFacing {
+/** Which way a box face looks. */
+function facingOf(normal: Vec3): IsoFacing {
   if (normal[1] > 0.9) return 'top';
-  if (curved) return 'curved';
   if (normal[2] > 0.9) return 'left';
   if (normal[0] > 0.9) return 'right';
   return 'back';
@@ -54,19 +73,50 @@ export function boxFaces([x0, x1, y0, y1, z0, z1]: IsoBox): Face[] {
     [[[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]], [-1, 0, 0]],
     [[[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]], [0, -1, 0]],
   ];
-  return faces.map(([points, normal]) => ({ points, normal, facing: facingOf(normal, false) }));
+  return faces.map(([points, normal]) => ({ points, normal, facing: facingOf(normal) }));
 }
 
-export function cylinderFaces(cx: number, cz: number, r: number, y0: number, y1: number, sides: number): Face[] {
+/**
+ * Cylinder or cone frustum: built upright in a local frame (u, t, v) with radius `r` at t0 and `top` at t1,
+ * then turned so t runs along `axis` (`c` is [x, z] upright, [z, y] along x, [x, y] along z).
+ */
+export function cylinderFaces(c: [number, number], r: number, t0: number, t1: number, sides: number, axis: 'x' | 'y' | 'z' = 'y', top = r): Face[] {
+  const put = ([u, t, v]: Vec3): Vec3 => axis === 'y' ? [c[0] + u, t, c[1] + v] : axis === 'x' ? [t, c[1] + v, c[0] + u] : [c[0] + u, c[1] + v, t];
+  const turn = ([u, t, v]: Vec3): Vec3 => axis === 'y' ? [u, t, v] : axis === 'x' ? [t, v, u] : [u, v, t];
+  const at = (a: number, t: number, radius: number) => put([radius * Math.cos(a), t, radius * Math.sin(a)]);
   const faces: Face[] = [];
-  const at = (a: number, y: number): Vec3 => [cx + r * Math.cos(a), y, cz + r * Math.sin(a)];
+  const h = t1 - t0, slope = r - top;
   for (let i = 0; i < sides; i++) {
     const a0 = 2 * Math.PI * i / sides, a1 = 2 * Math.PI * (i + 1) / sides, am = (a0 + a1) / 2;
-    faces.push({ points: [at(a0, y0), at(a1, y0), at(a1, y1), at(a0, y1)], normal: [Math.cos(am), 0, Math.sin(am)], facing: 'curved' });
+    const n: Vec3 = [Math.cos(am) * h, slope, Math.sin(am) * h], len = Math.hypot(...n);
+    const points = top > 0 ? [at(a0, t0, r), at(a1, t0, r), at(a1, t1, top), at(a0, t1, top)] : [at(a0, t0, r), at(a1, t0, r), at(am, t1, 0)];
+    faces.push({ points, normal: turn([n[0] / len, n[1] / len, n[2] / len]), facing: 'curved', round: true });
   }
-  const ring = (y: number) => Array.from({ length: sides }, (_, i) => at(2 * Math.PI * i / sides, y));
-  faces.push({ points: ring(y1), normal: [0, 1, 0], facing: 'top' });
-  faces.push({ points: ring(y0), normal: [0, -1, 0], facing: 'back' });
+  const ring = (t: number, radius: number) => Array.from({ length: sides }, (_, i) => at(2 * Math.PI * i / sides, t, radius));
+  if (top > 0) faces.push({ points: ring(t1, top), normal: turn([0, 1, 0]), facing: 'curved' });
+  const bottom = turn([0, -1, 0]);
+  faces.push({ points: ring(t0, r), normal: bottom, facing: axis === 'y' ? 'back' : 'curved' });
+  return faces;
+}
+
+/** Gable roof over x × z, eaves at y0, ridge at y1 along `ridge`. */
+export function roofFaces([x0, x1]: [number, number], [z0, z1]: [number, number], [y0, y1]: [number, number], ridge: 'x' | 'z'): Face[] {
+  const faces: Face[] = [];
+  const add = (points: Vec3[], normal: Vec3, facing: IsoFacing) => { const len = Math.hypot(...normal); faces.push({ points, normal: [normal[0] / len, normal[1] / len, normal[2] / len], facing }); };
+  if (ridge === 'x') {
+    const zm = (z0 + z1) / 2, half = (z1 - z0) / 2, rise = y1 - y0;
+    add([[x0, y0, z1], [x1, y0, z1], [x1, y1, zm], [x0, y1, zm]], [0, half, rise], 'curved');
+    add([[x0, y0, z0], [x1, y0, z0], [x1, y1, zm], [x0, y1, zm]], [0, half, -rise], 'curved');
+    add([[x1, y0, z0], [x1, y0, z1], [x1, y1, zm]], [1, 0, 0], 'right');
+    add([[x0, y0, z0], [x0, y0, z1], [x0, y1, zm]], [-1, 0, 0], 'back');
+  } else {
+    const xm = (x0 + x1) / 2, half = (x1 - x0) / 2, rise = y1 - y0;
+    add([[x1, y0, z0], [x1, y0, z1], [xm, y1, z1], [xm, y1, z0]], [rise, half, 0], 'curved');
+    add([[x0, y0, z0], [x0, y0, z1], [xm, y1, z1], [xm, y1, z0]], [-rise, half, 0], 'curved');
+    add([[x0, y0, z1], [x1, y0, z1], [xm, y1, z1]], [0, 0, 1], 'left');
+    add([[x0, y0, z0], [x1, y0, z0], [xm, y1, z0]], [0, 0, -1], 'back');
+  }
+  add([[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]], [0, -1, 0], 'back');
   return faces;
 }
 
@@ -80,12 +130,35 @@ export function archFaces(axis: 'x' | 'z', from: number, to: number, c: number, 
   for (let i = 0; i < sides; i++) {
     const a0 = Math.PI * i / sides, a1 = Math.PI * (i + 1) / sides, am = (a0 + a1) / 2;
     const normal = turn([0, Math.sin(am), Math.cos(am)]);
-    faces.push({ points: [at(from, a0), at(to, a0), at(to, a1), at(from, a1)], normal, facing: 'curved' });
+    faces.push({ points: [at(from, a0), at(to, a0), at(to, a1), at(from, a1)], normal, facing: 'curved', round: true });
   }
   const end = (along: number) => Array.from({ length: sides + 1 }, (_, i) => at(along, Math.PI * i / sides));
   const endNormal = (sign: number) => turn([sign, 0, 0]);
-  faces.push({ points: end(to), normal: endNormal(1), facing: facingOf(endNormal(1), false) });
+  faces.push({ points: end(to), normal: endNormal(1), facing: 'curved' });
   faces.push({ points: end(from).reverse(), normal: endNormal(-1), facing: 'back' });
+  return faces;
+}
+
+/**
+ * Upright half ring, open underneath, made of `sides` wedge stones; built facing ±z (across x, `at` = [x, y]),
+ * then turned for an opening facing ±x. The faces shared by two stones are left out: they never show.
+ */
+export function archwayFaces(axis: 'x' | 'z', from: number, to: number, c: number, cy: number, r: number, inner: number, sides: number): Face[] {
+  const put = (across: number, y: number, along: number): Vec3 => axis === 'z' ? [across, y, along] : [along, y, across];
+  const turn = (n: Vec3): Vec3 => axis === 'z' ? n : [n[2], n[1], n[0]];
+  const ring = (radius: number, a: number, along: number) => put(c + radius * Math.cos(a), cy + radius * Math.sin(a), along);
+  const faces: Face[] = [];
+  const add = (points: Vec3[], normal: Vec3, round = false) => faces.push({ points, normal, facing: normal[1] < -0.9 ? 'back' : 'curved', ...(round ? { round: true as const } : {}) });
+  for (let i = 0; i < sides; i++) {
+    const a0 = Math.PI * i / sides, a1 = Math.PI * (i + 1) / sides, am = (a0 + a1) / 2;
+    add([ring(inner, a0, to), ring(r, a0, to), ring(r, a1, to), ring(inner, a1, to)], turn([0, 0, 1]));
+    add([ring(inner, a1, from), ring(r, a1, from), ring(r, a0, from), ring(inner, a0, from)], turn([0, 0, -1]));
+    add([ring(r, a0, from), ring(r, a0, to), ring(r, a1, to), ring(r, a1, from)], turn([Math.cos(am), Math.sin(am), 0]), true);
+    add([ring(inner, a1, from), ring(inner, a1, to), ring(inner, a0, to), ring(inner, a0, from)], turn([-Math.cos(am), -Math.sin(am), 0]), true);
+  }
+  // The two feet, standing on the side posts.
+  add([ring(inner, 0, from), ring(r, 0, from), ring(r, 0, to), ring(inner, 0, to)], [0, -1, 0]);
+  add([ring(inner, Math.PI, to), ring(r, Math.PI, to), ring(r, Math.PI, from), ring(inner, Math.PI, from)], [0, -1, 0]);
   return faces;
 }
 
@@ -101,7 +174,7 @@ function pair(value: unknown, what: string): [number, number] {
 }
 function sidesOf(value: unknown, fallback: number, what: string): number {
   if (value === undefined) return fallback;
-  if (!Number.isInteger(value) || (value as number) < 8 || (value as number) > 128) throw new Error(`${what}.sides must be a whole number from 8 to 128`);
+  if (!Number.isInteger(value) || (value as number) < 3 || (value as number) > 128) throw new Error(`${what}.sides must be a whole number from 3 to 128`);
   return value as number;
 }
 function ordered([a, b]: [number, number], what: string): [number, number] {
@@ -111,8 +184,8 @@ function ordered([a, b]: [number, number], what: string): [number, number] {
 
 export function solvePart(part: IsoPart, what: string): SolvedPart {
   if (!part || typeof part !== 'object') throw new Error(`${what} must be an object with box, cylinder or arch`);
-  const shapes = ['box', 'cylinder', 'arch'].filter(key => key in part);
-  if (shapes.length !== 1) throw new Error(`${what} must have exactly one of box, cylinder or arch`);
+  const shapes = ['box', 'cylinder', 'arch', 'archway', 'roof'].filter(key => key in part);
+  if (shapes.length !== 1) throw new Error(`${what} must have exactly one of box, cylinder, arch, archway or roof`);
   if ((part as { marker?: unknown }).marker !== undefined && typeof (part as { marker?: unknown }).marker !== 'boolean') throw new Error(`${what}.marker must be true or false`);
   const marker = part.marker === true;
   if ('box' in part) {
@@ -127,12 +200,40 @@ export function solvePart(part: IsoPart, what: string): SolvedPart {
   if ('cylinder' in part) {
     const c = part.cylinder;
     if (!c || typeof c !== 'object') throw new Error(`${what}.cylinder must be an object`);
-    const [cx, cz] = pair(c.at, `${what}.cylinder.at`);
+    const axis = c.axis ?? 'y';
+    if (!['x', 'y', 'z'].includes(axis)) throw new Error(`${what}.cylinder.axis must be x, y or z`);
+    const at = pair(c.at, `${what}.cylinder.at`);
     const r = finite(c.r, `${what}.cylinder.r`);
     if (!(r > 0)) throw new Error(`${what}.cylinder.r must be above 0`);
-    const [y0, y1] = ordered(pair(c.y, `${what}.cylinder.y`), `${what}.cylinder.y`);
-    return { faces: cylinderFaces(cx, cz, r, y0, y1, sidesOf(c.sides, 40, `${what}.cylinder`)),
-      bounds: [cx - r, cx + r, y0, y1, cz - r, cz + r], marker, box: false };
+    const top = c.top === undefined ? r : finite(c.top, `${what}.cylinder.top`);
+    if (top < 0) throw new Error(`${what}.cylinder.top must be 0 or more`);
+    const [t0, t1] = ordered(pair(c[axis], `${what}.cylinder.${axis} (its length along the axis)`), `${what}.cylinder.${axis}`);
+    const m = Math.max(r, top);
+    const bounds: IsoBox = axis === 'y' ? [at[0] - m, at[0] + m, t0, t1, at[1] - m, at[1] + m]
+      : axis === 'x' ? [t0, t1, at[1] - m, at[1] + m, at[0] - m, at[0] + m] : [at[0] - m, at[0] + m, at[1] - m, at[1] + m, t0, t1];
+    return { faces: cylinderFaces(at, r, t0, t1, sidesOf(c.sides, 40, `${what}.cylinder`), axis, top), bounds, marker, box: false };
+  }
+  if ('roof' in part) {
+    const f = (part as IsoRoofPart).roof;
+    if (!f || typeof f !== 'object') throw new Error(`${what}.roof must be an object`);
+    if (f.ridge !== 'x' && f.ridge !== 'z') throw new Error(`${what}.roof.ridge must be x or z`);
+    const x = ordered(pair(f.x, `${what}.roof.x`), `${what}.roof.x`), z = ordered(pair(f.z, `${what}.roof.z`), `${what}.roof.z`);
+    const y = ordered(pair(f.y, `${what}.roof.y`), `${what}.roof.y`);
+    return { faces: roofFaces(x, z, y, f.ridge), bounds: [x[0], x[1], y[0], y[1], z[0], z[1]], marker, box: false };
+  }
+  if ('archway' in part) {
+    const w = (part as IsoArchwayPart).archway;
+    if (!w || typeof w !== 'object') throw new Error(`${what}.archway must be an object`);
+    if ((w.x === undefined) === (w.z === undefined)) throw new Error(`${what}.archway needs exactly one of x: [from, to] or z: [from, to]`);
+    const axis = w.z !== undefined ? 'z' : 'x';
+    const [from, to] = ordered(pair(w.z ?? w.x, `${what}.archway.${axis}`), `${what}.archway.${axis}`);
+    const [c, cy] = pair(w.at, `${what}.archway.at`);
+    const r = finite(w.r, `${what}.archway.r`), inner = finite(w.inner, `${what}.archway.inner`);
+    if (!(inner > 0 && r > inner)) throw new Error(`${what}.archway needs 0 < inner < r`);
+    const sides = w.sides === undefined ? 9 : w.sides;
+    if (!Number.isInteger(sides) || sides < 3 || sides > 64) throw new Error(`${what}.archway.sides must be a whole number from 3 to 64`);
+    const bounds: IsoBox = axis === 'z' ? [c - r, c + r, cy, cy + r, from, to] : [from, to, cy, cy + r, c - r, c + r];
+    return { faces: archwayFaces(axis, from, to, c, cy, r, inner, sides), bounds, marker, box: false };
   }
   const a = part.arch;
   if (!a || typeof a !== 'object') throw new Error(`${what}.arch must be an object`);
@@ -200,7 +301,7 @@ export function drawOrder<T extends { bounds: IsoBox; screen: Rect }>(items: rea
 export interface LaidOutScene {
   meta: Omit<IsoBlockoutMeta, 'files'>;
   /** Faces to fill, back to front, with their grey and piece id. */
-  polygons: Array<{ points: Point[]; grey: number; id: number; facing: IsoFacing }>;
+  polygons: Array<{ points: Point[]; plane: [number, number, number]; grey: number; id: number; facing: IsoFacing }>;
 }
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
@@ -253,7 +354,7 @@ export function layOutScene(input: unknown): LaidOutScene {
       anchor = piece.anchor.map(v => finite(v, `${piece.name}.anchor`)) as Vec3;
     }
     const cut: IsoCutMode = piece.cut ?? (piece.run ? 'nearest' : marker ? 'whole' : 'grown');
-    return { piece, id: index + 1, parts, marker, at, anchor, cut, boxOnly: parts.every(part => part.box) };
+    return { piece, id: index + 1, parts, marker, at, anchor, cut, boxOnly: parts.every(part => part.box && !part.marker) };
   });
 
   // Groups that stand together: a run's pieces share one placement; any other piece stands alone.
@@ -322,8 +423,11 @@ export function layOutScene(input: unknown): LaidOutScene {
       // Faces of one convex part never overlap once the hidden ones are gone; far to near anyway.
       const sorted = [...item.shown].sort((a, b) => centreDepth(a.face) - centreDepth(b.face));
       for (const { face, points } of sorted) {
-        polygons.push({ points, grey: shade(face.normal), id: item.member.id, facing: face.facing });
-        faces.push({ piece: item.member.id, facing: face.facing, points: points.map(([px, py]) => [round2(px), round2(py)]) });
+        const plane = depthPlane(points, face.points);
+        polygons.push({ points, plane, grey: shade(face.normal), id: item.member.id, facing: face.facing });
+        faces.push({ piece: item.member.id, facing: face.facing, points: points.map(([px, py]) => [round2(px), round2(py)]),
+          plane: [round6(plane[0]), round6(plane[1]), round6(plane[2])],
+          ...(item.part.marker ? { marker: true as const } : {}), ...(face.round ? { round: true as const } : {}) });
       }
     }
     for (const member of group.members) {
@@ -342,6 +446,7 @@ export function layOutScene(input: unknown): LaidOutScene {
 }
 
 const round2 = (v: number) => Math.round(v * 100) / 100;
+const round6 = (v: number) => Math.round(v * 1e6) / 1e6;
 function centreDepth(face: Face): number {
   const c: Vec3 = [0, 0, 0];
   for (const p of face.points) { c[0] += p[0]; c[1] += p[1]; c[2] += p[2]; }
