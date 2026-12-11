@@ -147,7 +147,7 @@ describe('澄清卡每题副标题已从提示词整条链路下线', () => {
      * **一个不删**」—— 唯一消费者不可达,但删键会让休眠件编译不过,
      * 等于把「留着随时能找回」变成谎话。同一条理由在这里逐字成立。
      */
-    const src = read('apps/web/src/artifacts/question-form.ts');
+    const src = read('packages/contracts/src/artifacts/question-form.ts');
     expect(src, '删掉 FormQuestion.help 会让「副标题不渲染」那两个测试编译不过')
       .toMatch(/help\?:\s*string;/);
     expect(src, '解析器不再容忍 help 这个键 —— 旧格式表单的解析形状被这次下线改掉了')

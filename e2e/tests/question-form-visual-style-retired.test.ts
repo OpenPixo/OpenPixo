@@ -177,7 +177,7 @@ describe('设计风格选择题已从提示词整题下线', () => {
      * 记住的旧格式都可能发来 `direction-cards`。渲染路径必须继续认它,
      * 否则那道题会变成一块什么都没有的空白。产品原话也是「后续可能要找回」。
      */
-    const src = read('apps/web/src/artifacts/question-form.ts');
+    const src = read('packages/contracts/src/artifacts/question-form.ts');
     const union = /export type QuestionType =([\s\S]*?);/.exec(src);
     expect(union, 'QuestionType 联合类型抽不出来 —— 抽取逻辑坏了').toBeTruthy();
     expect(union![1], '渲染器把 direction-cards 也删了 —— 休眠件失去安全网')

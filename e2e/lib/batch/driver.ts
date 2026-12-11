@@ -2,6 +2,8 @@
 // the `pixo` CLI call. Nothing here touches the renderer.
 import { randomUUID } from 'node:crypto';
 
+import { splitOnQuestionForms, type QuestionForm } from '@openpixo/contracts';
+
 export class ApiError extends Error {
   constructor(readonly status: number, readonly code: string | null, message: string) { super(message); }
 }
@@ -84,24 +86,9 @@ export async function messages(base: string, game: { projectId: string; conversa
   return body.messages;
 }
 
-export type QuestionForm = { id: string; questions: Array<{ id: string; label: string; options?: unknown[] }> };
-
-/** The `<question-form>` blocks of an agent message (canonical JSON body only). */
+/** The `<question-form>` blocks of an agent message, parsed as the chat parses them. */
 export function questionForms(text: string): QuestionForm[] {
-  const forms: QuestionForm[] = [];
-  for (const match of text.matchAll(/<question-form\b([^>]*)>([\s\S]*?)<\/question-form>/g)) {
-    const id = /\bid="([^"]+)"/.exec(match[1] ?? '')?.[1] ?? 'form';
-    try {
-      const body = JSON.parse(match[2] ?? '') as { questions?: QuestionForm['questions'] };
-      forms.push({ id, questions: body.questions ?? [] });
-    } catch { forms.push({ id, questions: [] }); }
-  }
-  return forms;
-}
-
-/** Same text the web's formatFormAnswers sends (apps/web/src/artifacts/question-form.ts). */
-export function formatFormAnswers(form: QuestionForm, answers: Record<string, string>): string {
-  return [`[form answers — ${form.id}]`, ...form.questions.map(q => `- ${q.label}: ${answers[q.id]?.trim() || '(skipped)'}`)].join('\n');
+  return splitOnQuestionForms(text).flatMap(segment => (segment.kind === 'form' ? [segment.form] : []));
 }
 
 /** The plan bar's approve. Unsigned, so the daemon takes it for the user only while no run is active. */

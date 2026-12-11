@@ -81,6 +81,7 @@ export * from './artifacts/pixo-card.js';
 export * from './artifacts/chat-protocol-context.js';
 export * from './artifacts/artifact-transcript.js';
 export * from './artifacts/history-question-form.js';
+export * from './artifacts/question-form.js';
 export {
   computeSkipRanges,
   rangeContains,

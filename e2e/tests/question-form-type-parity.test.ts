@@ -59,7 +59,7 @@ const DORMANT_TYPES = new Set(['direction-cards']);
 
 /** 事实源:web 渲染器认得的那些类型。提示词不能承诺渲染器做不到的事。 */
 function supportedTypes(): Set<string> {
-  const src = read('apps/web/src/artifacts/question-form.ts');
+  const src = read('packages/contracts/src/artifacts/question-form.ts');
   const union = /export type QuestionType =([\s\S]*?);/.exec(src);
   if (!union) throw new Error('QuestionType union not found');
   return new Set([...union[1]!.matchAll(/'([a-z-]+)'/g)].map((m) => m[1]!));

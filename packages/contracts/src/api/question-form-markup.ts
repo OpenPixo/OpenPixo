@@ -2,8 +2,8 @@
 //
 // Canonical open tag is `<question-form>`; `<ask-question>` is an accepted
 // alias models drift to. This mirrors the open-tag set, body contract AND
-// nested-open recovery of the web parser (`apps/web/src/artifacts/question-form.ts`,
-// `splitOnQuestionForms`), which is a renderer and therefore cannot live here.
+// nested-open recovery of the web parser (`packages/contracts/src/artifacts/question-form.ts`,
+// `splitOnQuestionForms`, the parser the chat renders from and `pixo chat answer` reads).
 // Keep the two in sync; the shared corpus that pins them lives in
 // `e2e/tests/question-form-parity.test.ts`, the only layer allowed to import
 // both parsers.

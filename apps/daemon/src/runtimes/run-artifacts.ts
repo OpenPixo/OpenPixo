@@ -205,7 +205,7 @@ export function countWrittenFiles(events: readonly RunEventLike[]): number {
 //
 // Clarification now surfaces as a `<question-form>` artifact in the
 // assistant's streamed text (the AskUserQuestion tool was retired in favor of
-// the unified question-form flow; see `apps/web/src/artifacts/question-form.ts`
+// the unified question-form flow; see `packages/contracts/src/artifacts/question-form.ts`
 // and the `awaiting_input` detection in `apps/daemon/src/db.ts`). Assistant
 // text arrives as `text_delta` chunks, so the marker can straddle a chunk
 // boundary — concatenate the run's text before testing for it.

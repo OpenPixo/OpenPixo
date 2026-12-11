@@ -1429,7 +1429,7 @@ process.stdin.on('end', () => {
   });
   it('does not fail plugin authoring when the clarifying form uses the <ask-question> alias', async () => {
     // `<ask-question>` is the alias the web form parser accepts alongside
-    // the canonical `<question-form>` (apps/web/src/artifacts/question-form.ts).
+    // the canonical `<question-form>` (packages/contracts/src/artifacts/question-form.ts).
     // Models sometimes drift to it; the UI still renders a valid brief form,
     // so the daemon's missing-artifacts guard must recognize the alias too —
     // otherwise the same "ended before generating…" regression returns for a

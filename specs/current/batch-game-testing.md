@@ -2,7 +2,7 @@
 
 Status: proposal, 2026-12-12. Prototype on branch `claude/brave-colden-04b5af`
 (`e2e/lib/batch/`, `e2e/scripts/batch-run.ts`, `e2e/scripts/batch-extract-replay.ts`), replays only.
-Nothing beyond the prototype is built; section 7 lists what needs the owner's decision.
+The CLI gaps in section 3 are built on the same branch; section 7 lists what still needs the owner's decision.
 
 ## 1. Why
 
@@ -80,23 +80,31 @@ investigated here.
 | Onboarding choices | clicked | `PUT /api/app-config` | `pixo config set <key> --value-json` |
 | New game from the dialog | clicked | `POST /api/projects/game-from-template` | `pixo project create-game` |
 | Send a message | Lexical paste | `POST /api/runs` + `conversationId` | `pixo run start --conversation` |
-| Wait for the turn | busy-text poll | `GET /api/runs/:id/events` until `end` | `pixo run watch`, `run start --follow` |
-| Read the reply | scrape chat | `GET …/conversations/:cid/messages` | **missing** |
-| Answer a `<question-form>` | click by label | send `[form answers — id]` text | **missing** (no parser or formatter outside `apps/web`) |
+| Wait for the turn | busy-text poll | `GET /api/runs/:id/events` until `end` | `pixo run wait` (new), `run watch`, `run start --follow` |
+| Read the reply | scrape chat | `GET …/conversations/:cid/messages` | `pixo conversation messages` (new) |
+| Answer a `<question-form>` | click by label | send `[form answers — id]` text | `pixo chat answer` (new) |
 | Approve the plan | plan bar | `POST …/game-plan/approve` | `pixo game plan approve` |
 | Next stage, new conversation | button | `POST …/next-stage-conversation` | `pixo game plan next-stage` |
 | Codex permission requests | click | `/api/runs/:id/approvals` | `pixo run approvals`, `run approve` |
 | Play the game | ad-hoc Playwright | game verify / playtest routes | `pixo game verify --screenshot`, `pixo game playtest` |
 
-Missing, and safe to add:
+Built (2026-12-12), each over the endpoints the chat already calls:
 
-- `pixo conversation messages <cid> --json`: read-only, over the existing route.
-- Move the pure `<question-form>` parse and `formatFormAnswers` from
-  `apps/web/src/artifacts/question-form.ts` into `packages/contracts`, then
-  `pixo chat answer --conversation <cid> --form <id> --pick recommended|<label>`.
-  Answering is the user's step ("each step confirmed by the user"), so this command
-  must refuse an agent's token, as `next-stage-conversation` already does.
-- `pixo run wait <runId> --json`: one summary line instead of the ND-JSON stream.
+- `pixo conversation messages <cid> --project <id> [--last <n>] [--json]`: the
+  conversation without run events; `--json` adds, for each agent reply, the
+  question forms it asks.
+- The web's `<question-form>` parser and `formatFormAnswers` moved to
+  `packages/contracts/src/artifacts/question-form.ts` (the web file re-exports them),
+  so the CLI reads forms and writes answers exactly as the chat does.
+  `pixo chat answer --project <id> --conversation <cid> [--form <id>] [--pick recommended|first] [--answer <q>=<label>]… [--answers-json <json>] [--dry-run] [--follow] [--json]`
+  answers the newest reply's form; questions not given take the option marked
+  "(recommended)", else the first. It refuses inside an agent run (`PIXO_TOOL_TOKEN`
+  set): answering is the user's step. That is a guard rail, not the plan gate: an
+  agent's shell can already reach `POST /api/runs`, and planning ends only through the
+  user-only approve route, which is unchanged. Like `pixo run start`, it sends the new
+  message only, not the web's full transcript.
+- `pixo run wait <runId> [--timeout <s>] [--json]`: one summary when the run ends;
+  exit 0 only when it succeeded.
 
 User-only routes stay as they are. The approve route takes an unsigned request for
 the user only while no run is active on that daemon; with one game per daemon the
@@ -184,8 +192,7 @@ on that instance's `PATH` only.
 
 ## 7. Open decisions
 
-1. Build the CLI gaps in section 3 (`conversation messages`, contracts-owned form
-   helpers with `chat answer`, `run wait`) as one product change with UI parity notes?
+1. (Done: the CLI gaps in section 3.)
 2. Real mode in the runner: which first batch (for example the isometric test, 2 games),
    and how Codex logins should be shared across parallel instances.
 3. Where bundles and batch reports live: `.tmp/replays/` here, or `openpixo-internal`.

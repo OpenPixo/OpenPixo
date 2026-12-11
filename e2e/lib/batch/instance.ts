@@ -69,12 +69,25 @@ export function realAgentClisOnPath(path: string, allowedDir: string): string[] 
   return found;
 }
 
-function toolchainBins(): string[] {
-  // The checkout's pinned toolchain (AGENTS.md "Windows"); this process's own node otherwise.
+/** The checkout's pinned toolchain (AGENTS.md "Windows"), or the main checkout's for a worktree. */
+function toolchainRoot(): string | null {
   const toolchain = join(REPO_ROOT, '.cache', 'toolchain', 'node_modules');
   const mainToolchain = resolve(REPO_ROOT, '..', '..', '..', '.cache', 'toolchain', 'node_modules');
   const base = existsSync(toolchain) ? toolchain : mainToolchain;
-  return existsSync(base) ? [join(base, 'node', 'bin'), join(base, '.bin')] : [dirname(process.execPath)];
+  return existsSync(base) ? base : null;
+}
+
+function toolchainBins(): string[] {
+  const base = toolchainRoot();
+  return base ? [join(base, 'node', 'bin'), join(base, '.bin')] : [dirname(process.execPath)];
+}
+
+/** tools-dev rebuilds stale workspace packages through pnpm; point it at the pinned one. */
+function pnpmExecPath(): string | null {
+  const base = toolchainRoot();
+  const cjs = base ? join(base, 'pnpm', 'bin', 'pnpm.cjs') : null;
+  if (cjs && existsSync(cjs)) return cjs;
+  return process.env.npm_execpath ?? null;
 }
 
 export async function startInstance(options: InstanceOptions): Promise<Instance> {
@@ -111,6 +124,9 @@ export async function startInstance(options: InstanceOptions): Promise<Instance>
     CODEX_HOME: join(home, '.codex'),
     CODEX_BIN: codexBin,
   });
+  const pnpm = pnpmExecPath();
+  if (pnpm) env.npm_execpath = pnpm;
+  if (process.env.npm_config_store_dir) env.npm_config_store_dir = process.env.npm_config_store_dir;
 
   const port = await freePort();
   const toolsDev = join(REPO_ROOT, 'tools', 'dev', 'bin', 'tools-dev.mjs');

@@ -5825,6 +5825,10 @@ async function runRun(args) {
                [--byok-api-version <version>] [--byok-key-env <env>] [--byok-keyless]
                [--follow] [--json]
   ${PRODUCT_CLI_NAME} run watch  <runId>                     ND-JSON event stream on stdout.
+  ${PRODUCT_CLI_NAME} run wait   <runId> [--timeout <seconds>] [--json]
+                                            Block until the run ends, then print
+                                            one summary (status, wait time, event
+                                            counts). Exits 0 only when it succeeded.
   ${PRODUCT_CLI_NAME} run cancel <runId>                     Request cancellation.
   ${PRODUCT_CLI_NAME} run approvals <runId> [--json]        List pending Codex permission requests.
   ${PRODUCT_CLI_NAME} run approve <runId> <requestId> <accept|decline|cancel> [--json]
@@ -5865,7 +5869,9 @@ Common options:
   const sub = args[0];
   const rest = args.slice(1);
   const flags = parseFlags(rest, {
-    string: sub === 'start' || sub === 'continue' ? RUN_START_STRING_FLAGS : PROJECT_RESOURCE_STRING_FLAGS,
+    string: sub === 'start' || sub === 'continue'
+      ? RUN_START_STRING_FLAGS
+      : sub === 'wait' ? new Set([...PROJECT_RESOURCE_STRING_FLAGS, 'timeout']) : PROJECT_RESOURCE_STRING_FLAGS,
     boolean: sub === 'start' || sub === 'continue' ? RUN_START_BOOLEAN_FLAGS : PROJECT_BOOLEAN_FLAGS,
   });
   const base = (await projectDaemonUrl(flags)).replace(/\/$/, '');
@@ -6065,6 +6071,29 @@ Common options:
         process.exit(2);
       }
       await streamRunEvents(base, id, requestHeaders);
+      return;
+    }
+    case 'wait': {
+      const { RUN_WAIT_USAGE, RunWaitTimeout, waitForRunEnd } = await import('./run-wait-cli.js');
+      const id = positionalArgs(rest, new Set([...PROJECT_RESOURCE_STRING_FLAGS, 'timeout']))[0];
+      const timeoutSeconds = flags.timeout === undefined ? undefined : Number(flags.timeout);
+      if (!id || (timeoutSeconds !== undefined && !(timeoutSeconds > 0))) {
+        console.error(`Usage: ${RUN_WAIT_USAGE}`);
+        process.exit(2);
+      }
+      let result;
+      try {
+        result = await waitForRunEnd({ base, runId: id, ...(timeoutSeconds ? { timeoutMs: timeoutSeconds * 1000 } : {}) });
+      } catch (error) {
+        const code = error instanceof RunWaitTimeout ? 'timeout' : 'wait-failed';
+        const payload = { error: { code, message: error instanceof Error ? error.message : String(error) } };
+        if (flags.json) process.stdout.write(JSON.stringify(payload, null, 2) + '\n');
+        else console.error(payload.error.message);
+        process.exit(1);
+      }
+      if (flags.json) process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+      else console.log(`[run] ${result.runId} ${result.status} after ${(result.waitedMs / 1000).toFixed(1)} s`);
+      if (result.status !== 'succeeded') process.exitCode = 1;
       return;
     }
     case 'start': {
@@ -6920,6 +6949,12 @@ async function runConversation(args) {
                                            source message.
   ${PRODUCT_CLI_NAME} conversation list <projectId>           List conversations in a project.
   ${PRODUCT_CLI_NAME} conversation info <conversationId>      Print one conversation.
+  ${PRODUCT_CLI_NAME} conversation messages <conversationId> --project <id> [--last <n>] [--json]
+                                           Print the conversation as the chat shows
+                                           it. --json lists id, role, content, run
+                                           status and, for an agent reply, the
+                                           question forms it asks (parsed as the
+                                           chat parses them). Run events are left out.
   ${PRODUCT_CLI_NAME} conversation rewind <conversationId> --project <id> --message <messageId> [--keep-files]
                                            Take a conversation back to just before
                                            one of your messages: it and every later
@@ -6944,7 +6979,7 @@ Common options:
   const conversationStringFlags =
     sub === 'new' || sub === 'list'
       ? PROJECT_RESOURCE_STRING_FLAGS
-      : PROJECT_STRING_FLAGS;
+      : sub === 'messages' ? new Set([...PROJECT_STRING_FLAGS, 'last']) : PROJECT_STRING_FLAGS;
   const flags = parseFlags(rest, {
     string: conversationStringFlags,
     boolean: sub === 'rewind' ? new Set([...PROJECT_BOOLEAN_FLAGS, 'keep-files']) : PROJECT_BOOLEAN_FLAGS,
@@ -7013,6 +7048,29 @@ Common options:
       if (!resp.ok) return structuredHttpFailure(resp);
       const data = await resp.json();
       process.stdout.write(JSON.stringify(data, null, 2) + '\n');
+      return;
+    }
+    case 'messages': {
+      const { CONVERSATION_MESSAGES_USAGE, listConversationMessages, renderMessages } = await import('./conversation-forms-cli.js');
+      const [cid] = positionalArgs(rest, conversationStringFlags);
+      const projectId = typeof flags.project === 'string' ? flags.project : '';
+      const last = flags.last === undefined ? undefined : Number(flags.last);
+      if (!cid || !projectId || (last !== undefined && !(Number.isInteger(last) && last > 0))) {
+        console.error(`Usage: ${CONVERSATION_MESSAGES_USAGE}`);
+        process.exit(2);
+      }
+      let messages;
+      try {
+        messages = await listConversationMessages({ base, projectId, conversationId: cid });
+      } catch (error) {
+        const payload = { error: { code: 'messages-failed', message: error instanceof Error ? error.message : String(error) } };
+        if (flags.json) process.stdout.write(JSON.stringify(payload, null, 2) + '\n');
+        else console.error(payload.error.message);
+        process.exit(1);
+      }
+      const shown = last ? messages.slice(-last) : messages;
+      if (flags.json) return process.stdout.write(JSON.stringify({ messages: shown }, null, 2) + '\n');
+      console.log(renderMessages(shown));
       return;
     }
     case 'rewind': {
@@ -7094,6 +7152,20 @@ async function runChat(args) {
                                            context (--seed-from). Use
                                            --fork-after to stop at one source
                                            message.
+  ${PRODUCT_CLI_NAME} chat answer --project <id> --conversation <cid> [--form <id>]
+                    [--pick recommended|first] [--answer <questionId>=<option label or value>]...
+                    [--answers-json <json>] [--agent <id>] [--model <id>] [--dry-run] [--follow] [--json]
+                                           Answer the question form in the newest
+                                           agent reply, as clicking it in the chat
+                                           does: the same "[form answers — <id>]"
+                                           message, sent as the next turn. Questions
+                                           not given take the option marked
+                                           "(recommended)", else the first option
+                                           (--pick first skips the mark). A repeated
+                                           --answer for one question picks several.
+                                           --dry-run prints the message only.
+                                           Refused inside an agent run: answering is
+                                           the user's step.
 
 Common options:
   --daemon-url <url>         OpenPixo daemon HTTP base.
@@ -7103,12 +7175,59 @@ Common options:
   const sub = args[0];
   const rest = args.slice(1);
   const flags = parseFlags(rest, {
-    string: PROJECT_RESOURCE_STRING_FLAGS,
-    boolean: PROJECT_BOOLEAN_FLAGS,
+    string: sub === 'answer'
+      ? new Set([...PROJECT_RESOURCE_STRING_FLAGS, 'form', 'pick', 'answer', 'answers-json'])
+      : PROJECT_RESOURCE_STRING_FLAGS,
+    boolean: sub === 'answer' ? new Set([...PROJECT_BOOLEAN_FLAGS, 'dry-run']) : PROJECT_BOOLEAN_FLAGS,
   });
   const base = (await projectDaemonUrl(flags)).replace(/\/$/, '');
   const requestHeaders = {};
   switch (sub) {
+    case 'answer': {
+      const forms = await import('./conversation-forms-cli.js');
+      // An agent's shell carries its tool token. Answering its own form would be the
+      // agent confirming a step for the user, which the plan walk forbids.
+      if (process.env.PIXO_TOOL_TOKEN) {
+        return exitWithStructuredError({ code: 'user-only', message: 'Answering a question form is the user\'s step; it is refused inside an agent run.' });
+      }
+      const projectId = typeof flags.project === 'string' ? flags.project : '';
+      const conversationId = typeof flags.conversation === 'string' ? flags.conversation : '';
+      const pick = flags.pick === undefined ? 'recommended' : flags.pick;
+      if (!projectId || !conversationId || (pick !== 'recommended' && pick !== 'first')) {
+        console.error(`Usage: ${forms.CHAT_ANSWER_USAGE}`);
+        process.exit(2);
+      }
+      let plan;
+      try {
+        const given = {
+          ...(typeof flags['answers-json'] === 'string' ? forms.answersFromJson(flags['answers-json']) : {}),
+          ...forms.answersFromArgv(rest),
+        };
+        const messages = await forms.listConversationMessages({ base, projectId, conversationId });
+        plan = forms.planFormAnswer(messages, { ...(typeof flags.form === 'string' ? { formId: flags.form } : {}), pick, given });
+      } catch (error) {
+        const code = error instanceof forms.FormAnswerError ? error.code : 'answer-failed';
+        return exitWithStructuredError({ code, message: error instanceof Error ? error.message : String(error) });
+      }
+      const summary = { formId: plan.form.id, messageId: plan.messageId, answers: plan.answers, message: plan.message };
+      if (flags['dry-run']) {
+        if (flags.json) return process.stdout.write(JSON.stringify(summary, null, 2) + '\n');
+        console.log(plan.message);
+        return;
+      }
+      let started;
+      try {
+        started = await forms.startFormAnswerRun({ base, projectId, conversationId, plan,
+          agentId: typeof flags.agent === 'string' ? flags.agent : undefined,
+          model: typeof flags.model === 'string' ? flags.model : undefined });
+      } catch (error) {
+        return exitWithStructuredError({ code: 'answer-failed', message: error instanceof Error ? error.message : String(error) });
+      }
+      if (flags.json && !flags.follow) return process.stdout.write(JSON.stringify({ runId: started.runId, ...summary }, null, 2) + '\n');
+      console.log(`[chat] answered ${plan.form.id}; run ${started.runId}`);
+      if (flags.follow) await streamRunEvents(base, started.runId, requestHeaders);
+      return;
+    }
     case 'new': {
       // Accept --project for parity with the rest of the project-scoped CLI,
       // or a bare positional id for convenience.
