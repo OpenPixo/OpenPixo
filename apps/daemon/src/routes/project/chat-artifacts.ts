@@ -10,9 +10,12 @@
 // the daemon resolves the key internally and never reveals it.
 //
 // SAFETY: only image / video / audio bytes are served inline. Anything else —
-// SVG and any future HTML source snapshot included — is forced to
+// any future HTML source snapshot included — is forced to
 // `application/octet-stream` with an attachment disposition, so a snapshot can
-// never execute script in the app's own origin.
+// never execute script in the app's own origin. SVG is an image the chat shows
+// in an <img> (agents write blockout guides as SVG), so it is served inline
+// too, but only under `SVG_SNAPSHOT_CSP`: an <img> never runs an SVG's script,
+// and the sandbox keeps it inert when the URL is opened as a page.
 
 import type { Express, Request, Response } from 'express';
 
@@ -39,6 +42,10 @@ export interface RegisterProjectChatArtifactRoutesDeps
 
 /** Mime types safe to hand a browser inline from the app's own origin. */
 const INLINE_SAFE_MIME = /^(?:image\/(?:png|jpeg|gif|webp|avif)|video\/[a-z0-9.+-]+|audio\/[a-z0-9.+-]+)$/iu;
+
+/** SVG is markup: inline only with no script, no loads, and an opaque origin. */
+const SVG_MIME = /^image\/svg\+xml$/iu;
+const SVG_SNAPSHOT_CSP = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox";
 
 export function registerProjectChatArtifactRoutes(
   app: Express,
@@ -225,12 +232,14 @@ export function registerProjectChatArtifactRoutes(
     }
 
     const declared = blob.mime ?? snapshot.mime ?? '';
-    const inline = INLINE_SAFE_MIME.test(declared);
+    const svg = SVG_MIME.test(declared);
+    const inline = svg || INLINE_SAFE_MIME.test(declared);
     res.set('ETag', etag);
     res.set('Cache-Control', 'private, max-age=31536000, immutable');
     res.set('X-Content-Type-Options', 'nosniff');
     res.set('Content-Type', inline ? declared : 'application/octet-stream');
     res.set('Content-Length', String(blob.byteSize));
+    if (svg) res.set('Content-Security-Policy', SVG_SNAPSHOT_CSP);
     if (!inline) {
       // Never let a snapshot render as a document in the app's own origin.
       res.set('Content-Disposition', `attachment; filename="${safeFilename(snapshot)}"`);
