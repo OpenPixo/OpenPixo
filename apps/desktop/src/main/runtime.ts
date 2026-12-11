@@ -52,6 +52,7 @@ import {
   splashPixelScanScript,
 } from "./splash-pixel-scan.js";
 import { RendererCrashLoopBreaker } from "./renderer-crash-loop.js";
+import { resolveRendererRecoveryUrl } from "./renderer-recovery-url.js";
 import {
   allowChildWindow,
   decideMainWindowNavigation,
@@ -2270,6 +2271,10 @@ export async function createDesktopRuntime(options: DesktopRuntimeOptions): Prom
   // Set when the main-frame load fails or the renderer process is gone. The
   // poll loop reloads the current URL to recover instead of leaving a blank app.
   let rendererFailed = false;
+  // The page the renderer was showing when it crashed. The next recovery load
+  // returns there once (see `resolveRendererRecoveryUrl`) instead of the app
+  // root, so a crash mid-run does not throw the user out of their conversation.
+  let rendererRecoveryLocation: string | null = null;
   // True while a `tick()` is mid-flight, so load failures do not schedule two
   // independent polling loops.
   let ticking = false;
@@ -2480,7 +2485,9 @@ export async function createDesktopRuntime(options: DesktopRuntimeOptions): Prom
       return;
     }
     // A crash / OOM / OS kill of a backgrounded renderer leaves the window
-    // blank, so flag it for the poll loop to reload the app.
+    // blank, so flag it for the poll loop to reload the app, back on the page
+    // the user was looking at.
+    rendererRecoveryLocation = window.webContents.getURL();
     markRendererFailed();
   });
   // A failed main-frame navigation parks the renderer on chrome-error:// (blank
@@ -2972,6 +2979,9 @@ export async function createDesktopRuntime(options: DesktopRuntimeOptions): Prom
     // (after re-arm) is treated as a fresh navigation.
     currentUrl = null;
     pendingUrl = null;
+    // A crash loop may be caused by the page itself, so the recovery after the
+    // cooldown starts from the app root.
+    rendererRecoveryLocation = null;
     void window
       .loadURL(
         createRendererCrashHtml({
@@ -3052,11 +3062,16 @@ export async function createDesktopRuntime(options: DesktopRuntimeOptions): Prom
         // detected mid-load. A rejecting `loadURL` re-flags via
         // `did-fail-load`, so net-error behavior is unchanged.
         rendererFailed = false;
+        // After a renderer crash, return to the page it was showing. The saved
+        // location is used once: if that load fails too, the next recovery
+        // loads the app root.
+        const loadTarget = resolveRendererRecoveryUrl(url, rendererRecoveryLocation);
+        rendererRecoveryLocation = null;
         // Load the web app into the still-hidden main window as soon as it is
         // discovered; it mounts behind the splash so the swap is instant.
-        console.info("[openpixo desktop] main window loadURL start", { currentUrl, url });
-        await window.loadURL(url);
-        console.info("[openpixo desktop] main window loadURL success", { url });
+        console.info("[openpixo desktop] main window loadURL start", { currentUrl, url, loadTarget });
+        await window.loadURL(loadTarget);
+        console.info("[openpixo desktop] main window loadURL success", { url: loadTarget });
         currentUrl = url;
         pendingUrl = null;
         if (!revealed) {
