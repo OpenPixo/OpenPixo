@@ -18,6 +18,11 @@ export interface ImageOutputPlan {
   pixelArt: boolean;
   /** The flat color non-native providers were asked to paint behind the subject. */
   keyColor: RgbColor;
+  /**
+   * The provider was asked to paint the margins an opaque crop cuts as bars in `keyColor`
+   * (`letterboxInstruction`), so the crop follows the bars it finds. Codex only.
+   */
+  letterbox?: boolean | undefined;
 }
 
 export type RgbColor = readonly [number, number, number];
@@ -34,6 +39,8 @@ export interface ShapedImage {
   transparent: boolean;
   /** How alpha was obtained: provider alpha, a host cutout, or none requested. */
   alpha: 'native' | 'keyed' | 'none';
+  /** Painted letterbox bars were found and cut away, instead of a fixed centred crop. */
+  letterboxed?: true;
   warnings: string[];
 }
 
@@ -116,6 +123,63 @@ export function cropSafeAreaInstruction(render: PixelSize, final: PixelSize, can
     `Framing: ${canvasName} draws this on a ${render.width}x${render.height} canvas, and the host crops it to the final shape, cutting ${trim.each}px off the ${trim.edges} edges.`,
     `Keep all text, HUD, buttons, panels and the main subject inside the centred ${box.width}x${box.height} area; only background may run into the cut edges.`,
   ].join(' ');
+}
+
+/**
+ * Prompt text that asks the generator to paint the margins an opaque crop will cut as flat bars
+ * in the key colour, like a letterboxed film. Asked only to keep the HUD inside the centred area,
+ * Codex still drew landscape top bars at the canvas edge and lost them to the cut (2026-12-11);
+ * bars are a framing it knows, and the host can find them (`findPaintedBars`). Undefined when
+ * nothing notable is cut.
+ */
+export function letterboxInstruction(render: PixelSize, final: PixelSize, color: RgbColor, canvasName = 'the generator'): string | undefined {
+  const trim = coverCropTrim(render, final);
+  if (!trim) return undefined;
+  const box = coverCropBox(render, final);
+  const bars = trim.edges === 'top and bottom' ? 'letterbox bars across the top and bottom' : 'pillarbox bars down the left and right sides';
+  return [
+    `Framing: ${canvasName} draws this on a ${render.width}x${render.height} canvas, and the final image is ${final.width}x${final.height}.`,
+    `Compose the whole picture inside the centred ${box.width}x${box.height} area, and paint the ${trim.each}px on each of the ${trim.edges} edges as solid flat ${hexColor(color)} ${bars}, with nothing else in them; the host cuts the bars off.`,
+    'All text, HUD, buttons, panels and the main subject stay inside the centred area.',
+  ].join(' ');
+}
+
+/** A line along a cut edge counts as painted bar when this share of its pixels is the bar colour. */
+const BAR_LINE_MATCH = 0.97;
+/** Bars are believed only when, together, they are at least this share of the cut asked for. */
+const BAR_MIN_SHARE = 0.5;
+/** Lines just inside a bar that may still carry its blended edge. */
+const BAR_EDGE_BLEED = 2;
+
+/**
+ * The picture between painted bars on the two edges a crop cuts, or null when the render has no
+ * such bars (the generator ignored the request). Bars are counted in from each edge while whole
+ * lines are the bar colour, so thicker or thinner bars than asked are followed.
+ */
+export function findPaintedBars(
+  data: Buffer, width: number, height: number, color: RgbColor,
+  edges: 'left and right' | 'top and bottom', expectedEach: number,
+): CropBox | null {
+  const rows = edges === 'top and bottom';
+  const lines = rows ? height : width;
+  const span = rows ? width : height;
+  const isBar = (line: number) => {
+    let matching = 0;
+    for (let k = 0; k < span; k++) {
+      const offset = rows ? (line * width + k) * 4 : (k * width + line) * 4;
+      if (distance(data, offset, color) <= KEY_TOLERANCE) matching++;
+    }
+    return matching >= span * BAR_LINE_MATCH;
+  };
+  let start = 0;
+  while (start < lines / 2 && isBar(start)) start++;
+  let end = lines;
+  while (end > lines / 2 && isBar(end - 1)) end--;
+  if (start + (lines - end) < expectedEach * 2 * BAR_MIN_SHARE) return null;
+  if (start > 0) start += BAR_EDGE_BLEED;
+  if (end < lines) end -= BAR_EDGE_BLEED;
+  if (end - start < lines / 2) return null;
+  return rows ? { left: 0, top: start, width, height: end - start } : { left: start, top: 0, width: end - start, height };
 }
 
 export function planImageOutput(input: {
@@ -265,9 +329,21 @@ export async function shapeImageOutput(bytes: Buffer, plan: ImageOutputPlan): Pr
       pipeline = sharp(await pipeline.extract(bounds).png().toBuffer());
     }
   }
+  let letterboxed = false;
   if (plan.size && !plan.transparent) {
-    // An opaque render loses exactly the margins the generator was told about.
-    pipeline = pipeline.extract(coverCropBox({ width, height }, plan.size));
+    // An opaque render loses exactly the margins the generator was told about, or, when it
+    // painted them as bars, exactly the bars, and then only what the picture between them has
+    // beyond the final shape.
+    const render = { width, height };
+    let box = coverCropBox(render, plan.size);
+    const trim = plan.letterbox ? coverCropTrim(render, plan.size) : null;
+    const content = trim ? findPaintedBars(data, width, height, plan.keyColor, trim.edges, trim.each) : null;
+    if (content) {
+      const inner = coverCropBox(content, plan.size);
+      box = { left: content.left + inner.left, top: content.top + inner.top, width: inner.width, height: inner.height };
+      letterboxed = true;
+    }
+    pipeline = pipeline.extract(box);
   }
   if (plan.size) {
     pipeline = pipeline.resize(plan.size.width, plan.size.height, {
@@ -289,6 +365,7 @@ export async function shapeImageOutput(bytes: Buffer, plan: ImageOutputPlan): Pr
     sourceHeight: height,
     transparent: plan.transparent,
     alpha,
+    ...(letterboxed ? { letterboxed: true as const } : {}),
     warnings,
   };
 }

@@ -127,6 +127,25 @@ describe('Codex image_gen instruction', () => {
     expect(codexImageInstruction({ dataRoot: '.', prompt: 'x', resolution: '1024x1024' })).toContain('Size hint: 1024x1024.');
   });
 
+  it('asks for flat key-colour bars on the edges the crop will cut', () => {
+    const wide = codexImageInstruction({ dataRoot: '.', prompt: 'A battle HUD', aspect: '16:9', keyColor: [255, 0, 255],
+      finalSize: { width: 1536, height: 864, aspect: '16:9', warnings: [] } });
+    expect(wide).toContain('1536x1024 canvas');
+    expect(wide).toContain('letterbox bars across the top and bottom');
+    expect(wide).toContain('80px');
+    expect(wide).toContain('#FF00FF');
+    expect(wide).toContain('inside the centred 1536x864 area');
+    const tall = codexImageInstruction({ dataRoot: '.', prompt: 'An inventory screen', aspect: '9:16', keyColor: [0, 255, 0],
+      finalSize: { width: 864, height: 1536, aspect: '9:16', warnings: [] } });
+    expect(tall).toContain('pillarbox bars down the left and right sides');
+    expect(tall).toContain('#00FF00');
+    // A square needs no bars; a transparent subject is fitted whole.
+    expect(codexImageInstruction({ dataRoot: '.', prompt: 'x', keyColor: [255, 0, 255], finalSize: { width: 1024, height: 1024, aspect: '1:1', warnings: [] } }))
+      .not.toContain('bars');
+    expect(codexImageInstruction({ dataRoot: '.', prompt: 'x', background: 'transparent', keyColor: [255, 0, 255],
+      finalSize: { width: 1536, height: 864, aspect: '16:9', warnings: [] } })).not.toContain('letterbox');
+  });
+
   it('keeps UI inside the part of the canvas that survives the crop to the final shape', () => {
     // image_gen draws 9:16 on a 2:3 canvas; a real 背包 screen lost "第4关", "28/40" and
     // the end nav buttons to the crop (2026-12-11).

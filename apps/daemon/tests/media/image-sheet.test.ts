@@ -167,6 +167,9 @@ describe('the tool facts note', () => {
       .toBe('rendered 1024x1536, left and right edges trimmed 80px each to fit 576x1024.');
     expect(imageGenerationNote({ renderedWidth: 1536, renderedHeight: 1024, width: 1536, height: 864 }))
       .toBe('rendered 1536x1024, top and bottom edges trimmed 80px each to fit 1536x864.');
+    // Painted letterbox bars were cut away, so nothing of the picture was lost.
+    expect(imageGenerationNote({ renderedWidth: 1536, renderedHeight: 1024, width: 1536, height: 864, letterboxed: true }))
+      .toBe('rendered 1536x1024, letterbox bars removed to fit 1536x864.');
     // A transparent subject is fitted whole, never cut.
     expect(imageGenerationNote({ renderedWidth: 1024, renderedHeight: 1536, width: 864, height: 1536, transparent: true }))
       .toBe('rendered 1024x1536, resized to 864x1536.');

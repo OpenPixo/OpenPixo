@@ -620,7 +620,8 @@ async function generateMediaFile(args: {
       output: safeOut, prompt: prompt ?? '', negativePrompt: args.negativePrompt, background: args.background,
       aspect: effectiveAspect, resolution, count: args.count, signal: args.signal, references: imageRefs,
       finalSize: imagePlan?.size ?? undefined, keyColor: imagePlan?.keyColor,
-      shape: imagePlan && planNeedsShaping(imagePlan) ? (bytes: Buffer) => shapeImageOutput(bytes, imagePlan) : undefined,
+      // Codex is asked to paint the margins a crop cuts as bars (`letterboxInstruction`).
+      shape: imagePlan && planNeedsShaping(imagePlan) ? (bytes: Buffer) => shapeImageOutput(bytes, { ...imagePlan, letterbox: true }) : undefined,
       onBytesWritten: args.onBytesWritten, onProgress: args.onProgress });
   }
   if (def.provider === 'openpixo') {

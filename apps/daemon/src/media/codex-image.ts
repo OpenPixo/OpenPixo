@@ -8,7 +8,7 @@ import type { CodexImageReasonCode, GeneratedProjectAssetFile, ImageOutputSize, 
 import { kindFor, mimeFor, resolveProjectWritePath } from '../projects.js';
 import { clampCodexReasoning } from '../runtimes/defs/shared.js';
 import { codexImageDataRoot, resolveCodexImageRuntime, type CodexImageRuntime } from './codex-image-runtime.js';
-import { cropSafeAreaInstruction, finalSizeInstruction, keyedBackgroundInstruction, type PixelSize, type RgbColor, type ShapedImage } from './image-output.js';
+import { cropSafeAreaInstruction, finalSizeInstruction, keyedBackgroundInstruction, letterboxInstruction, type PixelSize, type RgbColor, type ShapedImage } from './image-output.js';
 
 const DEFAULT_TIMEOUT_MS = 15 * 60 * 1000;
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
@@ -160,9 +160,12 @@ export function codexImageCanvas(final: PixelSize): PixelSize {
 
 export function codexImageInstruction(options: CodexImageOptions): string {
   const sizeHint = codexSizeHint(options);
-  // An opaque image is cropped from the canvas to the final shape; a transparent subject is fitted whole.
+  // An opaque image is cropped from the canvas to the final shape; a transparent subject is fitted
+  // whole. With a key colour the cut margins are painted as bars the host can find and cut exactly.
   const framing = options.finalSize && options.background !== 'transparent'
-    ? cropSafeAreaInstruction(codexImageCanvas(options.finalSize), options.finalSize, 'image_gen')
+    ? options.keyColor
+      ? letterboxInstruction(codexImageCanvas(options.finalSize), options.finalSize, options.keyColor, 'image_gen')
+      : cropSafeAreaInstruction(codexImageCanvas(options.finalSize), options.finalSize, 'image_gen')
     : undefined;
   return [
     `Use your built-in image_gen tool to generate exactly ${options.count ?? 1} image(s).`,
@@ -363,6 +366,7 @@ export async function generateCodexImageFiles(options: CodexImageFilesOptions) {
       ...(shaped?.width ? { width: shaped.width } : {}), ...(shaped?.height ? { height: shaped.height } : {}),
       ...(shaped?.sourceWidth && shaped.sourceHeight ? { renderedWidth: shaped.sourceWidth, renderedHeight: shaped.sourceHeight } : {}),
       ...(shaped?.transparent ? { transparent: true } : {}),
+      ...(shaped?.letterboxed ? { letterboxed: true } : {}),
       assetProvenance: {
         contentHash: createHash('sha256').update(output.bytes).digest('hex'), provider: 'codex-cli', model: 'codex-image',
         promptText: options.prompt,
