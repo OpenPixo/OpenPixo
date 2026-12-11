@@ -268,9 +268,10 @@ function measurePiece(piece: IsoBlockoutPiece, w: Window, kept: Uint8Array, alph
     if (piece.boxOnly && offGrid(outline, whole.minLength)) {
       issues.push(`${piece.name}: its outline runs at slope ${outline.medianSlope} (${percent(outline.onGrid)} at 0.5); it was painted at another angle.`);
     }
-    // Box faces only: round shapes and markers have no grid direction.
+    // Box side faces only. Round shapes and markers have no grid direction, and a top face often carries
+    // ground (grass, cobbles, flowers) that has none either: its numbers are reported, not judged.
     for (const [name, stats] of Object.entries(faces)) {
-      if (name === 'back' || name === 'curved' || !stats || !offGrid(stats, whole.minLength)) continue;
+      if ((name !== 'left' && name !== 'right') || !stats || !offGrid(stats, whole.minLength)) continue;
       issues.push(`${piece.name}: lines inside its ${name} face run at slope ${stats.medianSlope} (${percent(stats.onGrid)} at 0.5). Check it on overlay.png: if its inside looks skewed, block out the inner parts (boards, doors, drawers) and paint it again.`);
     }
   }
