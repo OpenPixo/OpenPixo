@@ -47,6 +47,7 @@ Keep the light direction the same in every image. A mirrored piece has its light
 - **Modules per cell edge.** A wall piece covers one cell edge. The far edges run in two screen directions, so there are two kinds (along x and along z), each painted with the game's light. Corner posts and end posts cover the joints.
 - **Paint a run, then cut it.** Ask for one connected wall run (for example four cells along each direction, meeting at a corner post) in one image, then cut it per cell with `pixo asset edit <projectId> <run.png> --crop x,y,w,h --out <name>`. Single wall pieces painted one at a time never line up. Keep the cuts that carry a sliver of a neighbouring post out of the random pools.
 - **Doors and arches** are wall modules of the same height and thickness.
+- **One fixed room** may use its whole back-wall run as one image. Scale it evenly (never a different width and height factor), place it so its foot line meets the floor's far edges, and keep its top inside the screen.
 
 ## Props
 
@@ -69,6 +70,7 @@ Painted blocks keep about 85–95 % of the blockout's silhouette; characters 40�
 
 - Make walking characters with the 8-direction recipes from the media section. In an isometric game the four diagonal facings (down-right, down-left, up-right, up-left) follow the grid, so a corridor is walked on a diagonal: check those four first.
 - **One generation per character.** All frames and directions of a character come from one sheet or one recipe run. Frames taken from separate images changed size by 6–27 % in testing, and the walk visibly pulsed. Do the same for every monster, not only the hero.
+- **When one sheet cannot hold them all** (a sheet holds 16 frames; eight directions of idle and walk are 64), lock the scale across sheets. Make the first sheet, then pass it as an extra `--image` to every other sheet of that character with the same `--size`, and say "the same character at exactly the same size as in image <n>". Then align all the sheets' frames in one call, `asset frames align <every frame of every sheet> --match-height`, and check them together with `asset frames check`. Idle and walk in the same direction must match in height within about 3 %; in testing, one walk sheet came out 14 % smaller than the idle and the character shrank each time it started walking.
 - **The whole body faces the direction.** Head, chest, hips and feet face the same way, and the legs step along the facing. A model that turns only the head makes the character look like it is strafing; say it in the prompt and check every row.
 - **Scale from the heights row:** a 1.05-cell player is about `0.64 × W` tall plus the head's overhang; set `--size` so every character of the game shares one pixels-per-cell scale.
 
@@ -89,5 +91,5 @@ Painted blocks keep about 85–95 % of the blockout's silhouette; characters 40�
 | Each wall piece painted alone | One painted run, cut per cell |
 | Walls on all four sides of a room | Walls on the far edges only; near edges cut away so nothing hides the player |
 | A bridge or stairs as one sprite | Cut at floor level into a ground layer and an object layer |
-| A character's frames from several images | One sheet or one recipe run per character |
+| A character's frames from several images | One sheet or one recipe run per character; when it needs several sheets, the first sheet as a reference for the rest and one `frames align --match-height` across all of them |
 | Changing `W` or the camera after art exists | Fix both before the first piece |
