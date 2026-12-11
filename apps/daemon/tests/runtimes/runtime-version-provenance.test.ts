@@ -32,6 +32,41 @@ function executable(name: string, version: string): string {
   return bin;
 }
 
+/**
+ * A CLI whose `--version` prints the contents of `versionFile` and counts its calls in `countFile`.
+ * With `slowFirstCall`, the first call outlasts the 3 s probe limit before answering.
+ */
+function versionFromFile(name: string, options: { slowFirstCall?: boolean } = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'pixo-runtime-version-file-'));
+  roots.push(root);
+  const versionFile = join(root, 'version');
+  const countFile = join(root, 'probes');
+  writeFileSync(versionFile, '');
+  writeFileSync(countFile, '');
+  const path = join(root, process.platform === 'win32' ? `${name}.cmd` : name);
+  writeFileSync(path, process.platform === 'win32'
+    ? [
+      '@echo off',
+      'if not "%1"=="--version" exit /b 0',
+      `for %%A in ("${countFile}") do set size=%%~zA`,
+      `echo x>>"${countFile}"`,
+      ...(options.slowFirstCall ? ['if "%size%"=="0" ping -n 5 127.0.0.1 >nul'] : []),
+      `type "${versionFile}"`,
+      '',
+    ].join('\r\n')
+    : [
+      '#!/bin/sh',
+      '[ "$1" = "--version" ] || exit 0',
+      `size=$(wc -c < '${countFile}')`,
+      `printf 'x\\n' >> '${countFile}'`,
+      ...(options.slowFirstCall ? ['[ "$size" -eq 0 ] && sleep 4'] : []),
+      `cat '${versionFile}'`,
+      '',
+    ].join('\n'), 'utf8');
+  chmodSync(path, 0o755);
+  return { path, versionFile, countFile };
+}
+
 describe('runtime version provenance', () => {
   it.runIf(process.platform !== 'win32').each(['selected', 'picker'] as const)(
     'recovers a missing version cached by %s detection without a manual rescan', async (source) => {
@@ -98,6 +133,34 @@ describe('runtime version provenance', () => {
     await expect(ensureDetectedRuntimeVersions('claude', { CLAUDE_BIN: second }))
       .resolves.toEqual({ invocable: true, agentCliVersion: 'claude 2.0.0' });
   });
+
+  // A probe that ran but read no version (a slow start while the agent list probes every CLI at
+  // once) says nothing new about a binary whose version is already known. Replacing the known
+  // version with "none" made a planning turn that started in the next five seconds drop
+  // OpenCode's read-only guard, and with it the shell.
+  it('keeps a known version when a later probe of the same binary reads none', async () => {
+    const bin = versionFromFile('opencode');
+    writeFileSync(bin.versionFile, '1.18.35\n');
+    const env = { OPENCODE_BIN: bin.path };
+    await expect(ensureDetectedRuntimeVersions('opencode', env))
+      .resolves.toEqual({ invocable: true, agentCliVersion: '1.18.35' });
+
+    writeFileSync(bin.versionFile, '');
+    await detectAgent(AGENT_DEFS.find(def => def.id === 'opencode')!, env);
+
+    expect(getDetectedRuntimeVersions('opencode')).toEqual({ invocable: true, agentCliVersion: '1.18.35' });
+    await expect(ensureDetectedRuntimeVersions('opencode', env))
+      .resolves.toEqual({ invocable: true, agentCliVersion: '1.18.35' });
+  });
+
+  it('asks a slow binary again with more time instead of starting the run without its version', async () => {
+    const bin = versionFromFile('opencode', { slowFirstCall: true });
+    writeFileSync(bin.versionFile, '1.18.35\n');
+
+    await expect(ensureDetectedRuntimeVersions('opencode', { OPENCODE_BIN: bin.path }))
+      .resolves.toEqual({ invocable: true, agentCliVersion: '1.18.35' });
+    expect(readFileSync(bin.countFile, 'utf8').split(/\r?\n/).filter(Boolean)).toHaveLength(2);
+  }, 20_000);
 
   it('retains invocability when version output is unavailable', async () => {
     const root = mkdtempSync(join(tmpdir(), 'pixo-runtime-version-null-'));
