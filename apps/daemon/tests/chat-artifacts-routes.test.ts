@@ -175,6 +175,52 @@ describe('chat artifact snapshot routes', () => {
     expect(JSON.stringify(body)).not.toContain(process.env.PIXO_DATA_DIR!);
   });
 
+  // An agent's blockout guide is an `.svg` the chat shows in an <img>. Served
+  // as an octet-stream attachment under `nosniff`, the browser refused it and
+  // every SVG tile read 「加载失败」. It has to arrive as an image — and since
+  // the agent wrote it, under a CSP that keeps any script in it inert even when
+  // the URL is opened as a page.
+  it('serves an SVG snapshot inline as an image, sandboxed so its script cannot run', async () => {
+    const dataDir = process.env.PIXO_DATA_DIR!;
+    const db = openDatabase(dataDir, { dataDir });
+    const svg = bytes('<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><script>alert(1)</script><rect width="4" height="4"/></svg>');
+    const captured = await captureChatArtifactSnapshotFromBytes(
+      { db, blobs: createChatArtifactBlobStore({ dataDir }) },
+      { projectId, projectRelativePath: 'art/blockout/guide.svg', kind: 'sketch', mime: 'image/svg+xml', bytes: svg },
+    );
+    expect(captured.state).toBe('ready');
+
+    const res = await fetch(
+      `${baseUrl}/api/projects/${projectId}/chat-artifact-snapshots/${captured.snapshotId}/content`,
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe('image/svg+xml');
+    expect(res.headers.get('content-disposition')).toBeNull();
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+    const csp = res.headers.get('content-security-policy') ?? '';
+    expect(csp).toContain("default-src 'none'");
+    expect(csp).toMatch(/(?:^|;\s*)sandbox(?:;|$)/u);
+    expect(Buffer.from(await res.arrayBuffer())).toEqual(svg);
+  });
+
+  it('still forces anything that is not an image, video or audio to download', async () => {
+    const dataDir = process.env.PIXO_DATA_DIR!;
+    const db = openDatabase(dataDir, { dataDir });
+    const html = bytes('<!doctype html><script>alert(1)</script>');
+    const captured = await captureChatArtifactSnapshotFromBytes(
+      { db, blobs: createChatArtifactBlobStore({ dataDir }) },
+      { projectId, projectRelativePath: 'sketch-page.html', kind: 'sketch', mime: 'text/html', bytes: html },
+    );
+    expect(captured.state).toBe('ready');
+
+    const res = await fetch(
+      `${baseUrl}/api/projects/${projectId}/chat-artifact-snapshots/${captured.snapshotId}/content`,
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe('application/octet-stream');
+    expect(res.headers.get('content-disposition')).toMatch(/^attachment;/u);
+  });
+
   it('404s an unknown snapshot id', async () => {
     const res = await fetch(
       `${baseUrl}/api/projects/${projectId}/chat-artifact-snapshots/00000000-0000-4000-8000-000000000000`,
