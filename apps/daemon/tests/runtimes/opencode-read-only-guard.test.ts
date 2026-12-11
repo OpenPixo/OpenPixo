@@ -10,7 +10,13 @@ import {
   OPEN_CODE_READ_ONLY_GUARD_SOURCE,
 } from '../../src/runtimes/opencode-read-only-guard.js';
 import { applyOpenCodeEventPlugin } from '../../src/runtimes/opencode-event-plugin.js';
-import { openCodeReadOnlyBashRules, readOnlyTurnOpenCodeConfig, READ_ONLY_TURN_MESSAGE } from '../../src/runtimes/read-only-turn.js';
+import {
+  OPENCODE_READ_PROBES,
+  openCodeReadOnlyBashRules,
+  readOnlyShellRefusalMessage,
+  readOnlyTurnOpenCodeConfig,
+  READ_ONLY_TURN_MESSAGE,
+} from '../../src/runtimes/read-only-turn.js';
 
 type Hooks = {
   config: (config: Record<string, unknown>) => Promise<void>;
@@ -44,7 +50,7 @@ async function loadGuard(options: {
   );
   const verdict = async (command: unknown, tool = 'bash') => {
     try { await run(command, tool); return 'run'; } catch (error) {
-      expect((error as Error).message).toBe(READ_ONLY_TURN_MESSAGE);
+      expect((error as Error).message).toBe(tool === 'bash' ? readOnlyShellRefusalMessage(OPENCODE_READ_PROBES) : READ_ONLY_TURN_MESSAGE);
       return 'refused';
     }
   };
@@ -94,6 +100,29 @@ describe('the OpenCode read-only guard plugin', () => {
       'git status',
       'git log --oneline -5',
     ]) expect(await verdict(command), command).toBe('run');
+  });
+
+  // 2026-12-11, hosted Flash planning 蒸汽卡牌: both of its first two looks around were refused, and
+  // the old refusal ("keeps this project read-only … Do not try another way") read as if every
+  // command was blocked, so it described its art styles in words instead of making samples.
+  it('runs PowerShell\'s own read commands, and tells a refused command that concept art still works', async () => {
+    const { verdict } = await loadGuard();
+    for (const command of [
+      'Get-ChildItem concept',
+      'Get-ChildItem -Force',
+      'Get-Content concept/style-1.prompt.txt',
+      'Test-Path $env:PIXO_BIN',
+    ]) expect(await verdict(command), command).toBe('run');
+    for (const command of [
+      'Test-Path $env:PIXO_BIN; $env:PIXO_PROJECT_ID; Get-ChildItem -Force',
+      'Get-ChildItem "$env:USERPROFILE\\references" | Select-Object Name,Length',
+      'Get-Content a.txt > b.txt',
+    ]) expect(await verdict(command), command).toBe('refused');
+    const message = readOnlyShellRefusalMessage(OPENCODE_READ_PROBES);
+    expect(message).toMatch(/media generate/);
+    expect(message).toMatch(/still work/);
+    expect(message).toMatch(/Get-ChildItem/);
+    expect(message).not.toMatch(/Do not try another way/);
   });
 
   it('refuses everything else a planning turn could try in PowerShell', async () => {
