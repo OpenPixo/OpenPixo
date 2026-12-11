@@ -35,36 +35,40 @@ true isometric 2:1 projection like an isometric tile engine: camera 30 degrees d
 
 Keep the light direction the same in every image. A mirrored piece has its light flipped, so paint both wall directions instead of mirroring one; mirroring is fine for characters and small round props.
 
+Words set the look, not the angles. In a real run every prompt carried these words and the model still drew a floor block at 1.64:1 (edges sloping 0.61 instead of 0.50) and bookcases turned about 12° off the grid with an end facing the camera head-on; in the game everything looked skewed. The same model painting over a blockout kept every edge on it. So every box-shaped piece is painted over a blockout.
+
+## Paint over a grey blockout
+
+Required for every box-shaped piece: floor blocks, walls, posts, doors, furniture, crates, buildings. Characters and loose round props (a book, a barrel) use their own sheets. The style key image sets the look; its geometry may be off, so never copy angles from it.
+
+1. **Draw the blockout as SVG.** Plain grey boxes, one per piece, laid out on a 1536 × 1024 canvas with room between them, on a flat background (`#212e3b`). Project each box corner `(x, y, z)` in cells with `sx = ox + (x − z) · W/2`, `sy = oy + (x + z) · W/4 − y · 0.61 W` (here `W` is the blockout's own tile width, for example 300 px) and draw three polygons per box: the top in light grey, the lower-left face (`z = z1`) mid grey, the lower-right face (`x = x1`) dark grey, each with a thin dark outline. Say in your notes which face of each piece is its front (the open side of a bookcase, the door side of a cabinet).
+2. **Rasterize it** with `pixo asset resize art/blockout/<name>.svg --width 1536 --json`; the PNG is written under `derived/resize/`.
+3. **Paint it** in one image at the blockout's size (no `--sheet`, no `--size` smaller than the blockout), the blockout as image 1 and the style anchor as image 2: "Image 1 is a grey blockout in a true isometric 2:1 game camera. PAINT EACH GREY SHAPE IN PLACE, keeping the exact canvas, position, size, silhouette and every edge angle: 1) <piece, which face is its front, features> 2) … Use Image 2 only for rendering style, lighting and colours. Keep the flat background colour #212e3b, nothing around the objects, no text. <style line>".
+4. **Check the overlay.** Lay the blockout's outlines over the painted image (a short script, or both in an image editor at the same size): every painted edge sits on a blockout edge, and each piece's front faces the way the notes say. A piece that drifted is remade, not cropped to fit.
+5. **Cut** each piece by its own rectangle from the SVG (`pixo asset edit <projectId> <painted.png> --crop x,y,w,h --out <name>`), key out the background, and take each piece's foot point from its box in the SVG. If the painted image came back at another size, scale the rectangles by the same factor.
+
+Painted blocks keep about 85–95 % of the blockout's silhouette. Measure the painted result, not the blockout.
+
 ## Ground blocks
 
 - **Blocks, not textures.** Each walkable kind is a 1 × 1 block: a flat diamond top and the two near side faces below it, about 0.6 cells deep. The engine draws them far to near, so each block hides its neighbour's inner sides, and the floor's outer edges show solid sides. A seamless flat texture on a diamond reads as a printed map and was dropped in testing.
 - **One footprint, one top height** for every walkable kind; variants differ only in what is painted on them (cracks, moss, cobbles). A liquid such as lava or water is a block whose top sits about 0.25 cells lower, with its animated surface as a separate overlay.
-- **One sheet for the set**, so the light and detail match: `--sheet 3x2 --names stone_a,stone_b,stone_c,moss_a,cobble_a,lava --transparent --image <anchor>`, with the prompt "Six isometric floor blocks for <game>, each a single 1x1 block: a flat diamond top twice as wide as tall and its two near side faces, <depth> deep. The same block shape and size in every cell, only the surface differs: <each one and its features>. <camera words> <style line>".
+- **One blockout for the set**, so the light, detail and shape match: six identical block boxes (`y` from −0.6 to 0) in one blockout, painted in one image as "<stone a>, <stone b>, <moss>, <cobbles>, …", then cut per block.
 - **Variants by cell.** Pick each cell's variant with a hash of its coordinates, so a map looks the same every time it loads and no pattern repeats in rows.
 
 ## Walls and edges
 
 - **Modules per cell edge.** A wall piece covers one cell edge. The far edges run in two screen directions, so there are two kinds (along x and along z), each painted with the game's light. Corner posts and end posts cover the joints.
-- **Paint a run, then cut it.** Ask for one connected wall run (for example four cells along each direction, meeting at a corner post) in one image, then cut it per cell with `pixo asset edit <projectId> <run.png> --crop x,y,w,h --out <name>`. Single wall pieces painted one at a time never line up. Keep the cuts that carry a sliver of a neighbouring post out of the random pools.
+- **Paint a run, then cut it.** Block out one connected wall run (for example four cells along each direction, meeting at a corner post), paint it in one image, then cut it per cell with `pixo asset edit <projectId> <run.png> --crop x,y,w,h --out <name>`. Single wall pieces painted one at a time never line up. Keep the cuts that carry a sliver of a neighbouring post out of the random pools.
 - **Doors and arches** are wall modules of the same height and thickness.
 - **One fixed room** may use its whole back-wall run as one image. Scale it evenly (never a different width and height factor), place it so its foot line meets the floor's far edges, and keep its top inside the screen.
 
 ## Props
 
 - **Say the footprint.** "Standing on one floor cell" or "two cells long along the down-right diagonal". The engine sorts by that footprint, so a prop that spills over its cells covers things wrongly.
-- **Small props on one sheet** (`--sheet`, each piece whole and standing on an invisible floor cell); tall or multi-cell props on their own.
+- **Box-shaped props in one blockout** (bookcases, crates, tables, cabinets), painted and cut as above. Only loose round props that have no edges to line up (a book lying flat, a barrel, a plant) may use `--sheet`, each whole and standing on an invisible floor cell.
 - **Split what goes below the floor.** A bridge, a pit or stairs down is cut at floor level: the part below the floor joins the ground pass, the part above is an object. Paint the whole thing once, then crop it into the two layers, so the light matches.
 - **The foot point** is the centre of the cell (or cells) the prop stands on. In the sprite it sits at the horizontal centre, above the lowest opaque pixel by half the base's screen depth: `W/4` for a base that fills its cell, about `W/8` for a barrel. Record it as the sprite's anchor (see [isometric-world.md](isometric-world.md)).
-
-## A grey blockout, when the fit must be exact
-
-For a set of ten or more pieces, wall runs or multi-cell props, draw a grey blockout first and have the model paint over it in place. This locks each piece's angle, size and position, so the foot points are known before painting.
-
-1. Render plain grey boxes and cylinders, one per piece, with the game's camera on a flat background. A Three.js project renders it with its own `OrthographicCamera`; any project can use a small Three.js page. Lay the pieces out on a grid with room between them and note each one's rectangle and foot point.
-2. Generate one image at the blockout's size (no `--sheet`) with the blockout as image 1 and the style anchor as image 2: "Image 1 is a grey blockout. Paint each grey shape in place as <piece and features>, keeping the exact canvas, position, size and silhouette. Use Image 2 only for rendering style. Plain flat background, no text. <camera words> <style line>".
-3. Cut by the rectangles you noted (`pixo asset edit … --crop`), and key out the background.
-
-Painted blocks keep about 85–95 % of the blockout's silhouette; characters 40–70 %, because models paint weapons and shields larger. Measure the result, not the blockout.
 
 ## Characters and monsters
 
@@ -77,7 +81,7 @@ Painted blocks keep about 85–95 % of the blockout's silhouette; characters 40�
 ## Check in the game
 
 1. Put every new piece on a test map next to approved pieces, with a one-cell grid drawn over the floor, and take a screenshot (`pixo game verify --steps check,build,run --screenshot --json`).
-2. The floor diamonds meet the grid lines; each prop's base sits on its cell; nothing floats or sinks.
+2. The floor diamonds meet the grid lines; each prop's base sits on its cell; nothing floats or sinks. Every edge of a box-shaped piece runs along a grid line or straight up: a horizontal edge, a face seen head-on or an edge steeper or flatter than the grid means the piece was painted without a blockout or drifted from it.
 3. Measure, don't eyeball: from the anchor and the scale, compute where each sprite's box should land on screen and compare it with its opaque bounds. More than about 5 % off is a wrong anchor or a wrong size; fix the anchor, or remake the piece with one prompt change.
 4. Walk the player behind and in front of each tall prop and along each wall in a playtest; it should be hidden only by things nearer the camera.
 
@@ -86,6 +90,8 @@ Painted blocks keep about 85–95 % of the blockout's silhouette; characters 40�
 | Wrong | Right |
 | --- | --- |
 | "Isometric" as the only camera word | The full camera words: 2:1, 30° and 45°, parallel edges, no vanishing point |
+| Camera words alone for blocks, walls and furniture | A grey SVG blockout painted in place; words never hold the angles |
+| Copying a prop's angle from the style key image | The key image sets the look; the blockout sets the geometry |
 | A seamless flat texture on each floor diamond | Blocks with a top and two sides, overlaid far to near |
 | Floor kinds with different block heights | One footprint and one top height; only the paint differs |
 | Each wall piece painted alone | One painted run, cut per cell |
