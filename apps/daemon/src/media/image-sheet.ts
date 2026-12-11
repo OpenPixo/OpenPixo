@@ -92,6 +92,7 @@ export async function writeImageSheetPieces(input: {
 export function imageGenerationNote(file: {
   width?: number | undefined; height?: number | undefined; renderedWidth?: number | undefined; renderedHeight?: number | undefined;
   transparent?: boolean | undefined; creditsCharged?: number | undefined; pieces?: readonly MediaSheetPiece[] | undefined; sheet?: MediaSheetResult | undefined;
+  letterboxed?: boolean | undefined;
 }): string | undefined {
   const rendered = file.renderedWidth && file.renderedHeight ? `${file.renderedWidth}x${file.renderedHeight}` : null;
   const final = file.width && file.height ? `${file.width}x${file.height}` : null;
@@ -107,12 +108,13 @@ export function imageGenerationNote(file: {
   }
   if (!rendered && !cost) return undefined;
   // An opaque image of another shape lost edges to the crop; the agent should know which.
-  const trim = final && rendered && !file.transparent
+  const trim = final && rendered && !file.transparent && !file.letterboxed
     ? coverCropTrim({ width: file.renderedWidth!, height: file.renderedHeight! }, { width: file.width!, height: file.height! })
     : null;
   const parts = [
     ...(rendered ? [`rendered ${rendered}`] : []),
-    ...(trim ? [`${trim.edges} edges trimmed ${trim.each}px each to fit ${final}`]
+    ...(final && rendered && file.letterboxed ? [`letterbox bars removed to fit ${final}`]
+      : trim ? [`${trim.edges} edges trimmed ${trim.each}px each to fit ${final}`]
       : final && rendered && final !== rendered ? [`resized to ${final}`] : []),
     ...(cost ? [cost] : []),
   ];

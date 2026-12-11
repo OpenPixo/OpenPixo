@@ -96,6 +96,53 @@ describe('image output shaping', () => {
     }
   });
 
+  // 2026-12-11, hosted Flash on three landscape games: asked to keep the HUD inside the centred
+  // 16:9 band, Codex still drew its top bar at the canvas edge, and the crop sliced it off. Bars
+  // in a flat key colour on the edges that get cut tell the host where the picture really is.
+  describe('a render with painted letterbox bars', () => {
+    const MAGENTA = [255, 0, 255] as const;
+    /** A 1536x1024 render: `bar`px of magenta top and bottom, a 6px HUD line right under the top bar. */
+    async function letterboxed(bar: number) {
+      const scene = await sharp({ create: { width: 1536, height: 1024 - 2 * bar, channels: 3, background: { r: 20, g: 40, b: 90 } } })
+        .composite([{ input: await sharp({ create: { width: 1536, height: 6, channels: 3, background: { r: 250, g: 210, b: 30 } } }).png().toBuffer(), left: 0, top: 0 }])
+        .png().toBuffer();
+      return sharp({ create: { width: 1536, height: 1024, channels: 3, background: { r: 255, g: 0, b: 255 } } })
+        .composite([{ input: scene, left: 0, top: bar }]).png().toBuffer();
+    }
+    const plan = (letterbox: boolean) => ({ ...planImageOutput({ width: 1536, height: 864, prompt: 'a battle' }), ...(letterbox ? { letterbox: true } : {}) });
+
+    it('cuts exactly the bars away, so a HUD drawn right under them survives', async () => {
+      const shaped = await shapeImageOutput(await letterboxed(80), plan(true));
+      expect(shaped).toMatchObject({ width: 1536, height: 864, letterboxed: true });
+      expect((await pixel(shaped.bytes, 768, 0)).rgba).toEqual([250, 210, 30, 255]);
+      expect((await pixel(shaped.bytes, 768, 863)).rgba).toEqual([20, 40, 90, 255]);
+    });
+
+    it('follows bars thicker than asked for, leaving no bar colour in the picture', async () => {
+      // The fixed 80px cut would keep 20 rows of each 100px bar.
+      const shaped = await shapeImageOutput(await letterboxed(100), plan(true));
+      expect(shaped).toMatchObject({ width: 1536, height: 864, letterboxed: true });
+      expect((await pixel(shaped.bytes, 768, 0)).rgba).toEqual([250, 210, 30, 255]);
+      for (const y of [0, 863]) expect((await pixel(shaped.bytes, 0, y)).rgba).not.toEqual([...MAGENTA, 255]);
+    });
+
+    it('removes thinner bars too; the picture between them is then cut to shape as before', async () => {
+      const shaped = await shapeImageOutput(await letterboxed(40), plan(true));
+      expect(shaped).toMatchObject({ width: 1536, height: 864, letterboxed: true });
+      for (const y of [0, 863]) expect((await pixel(shaped.bytes, 768, y)).rgba).not.toEqual([...MAGENTA, 255]);
+    });
+
+    it('keeps the centred cut when no bars were painted, and for providers never asked to paint them', async () => {
+      const plain = await sharp({ create: { width: 1536, height: 1024, channels: 3, background: { r: 20, g: 40, b: 90 } } }).png().toBuffer();
+      const unbarred = await shapeImageOutput(plain, plan(true));
+      expect(unbarred).toMatchObject({ width: 1536, height: 864 });
+      expect(unbarred.letterboxed).toBeUndefined();
+      const other = await shapeImageOutput(await letterboxed(40), plan(false));
+      expect(other.letterboxed).toBeUndefined();
+      expect((await pixel(other.bytes, 768, 0)).rgba).not.toEqual([250, 210, 30, 255]);
+    });
+  });
+
   it('clamps oversized requests and resamples pixel art with nearest neighbour', async () => {
     const oversized = await shapeImageOutput(await subjectOn([0, 0, 0], 64), planImageOutput({ width: 4000, height: 4000 }));
     expect(oversized).toMatchObject({ width: 1536, height: 1536 });
