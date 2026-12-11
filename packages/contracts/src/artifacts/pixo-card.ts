@@ -1,7 +1,7 @@
 // Pure parser + payload types for inline <pixo-card>…</pixo-card> blocks.
 //
 // `<pixo-card>` is the display-only sibling of `<question-form>` (see
-// apps/web/src/artifacts/question-form.ts). Where a question-form COLLECTS
+// packages/contracts/src/artifacts/question-form.ts). Where a question-form COLLECTS
 // input and round-trips an answer as the next user message, an pixo-card just
 // RENDERS a structured card inline in the transcript so the user can SEE how
 // memory shaped the turn. The agent emits these around the harness work:
