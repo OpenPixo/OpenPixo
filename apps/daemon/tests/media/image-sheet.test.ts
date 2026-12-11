@@ -159,4 +159,16 @@ describe('the tool facts note', () => {
       .toBe('rendered 1536x1024 as one sheet, cut into 2 pieces of 64x64, 4 credits for all 2.');
     expect(imageGenerationNote({})).toBeUndefined();
   });
+
+  it('says when the render lost its edges to fit the final shape', () => {
+    expect(imageGenerationNote({ renderedWidth: 1024, renderedHeight: 1536, width: 864, height: 1536 }))
+      .toBe('rendered 1024x1536, left and right edges trimmed 80px each to fit 864x1536.');
+    expect(imageGenerationNote({ renderedWidth: 1024, renderedHeight: 1536, width: 576, height: 1024 }))
+      .toBe('rendered 1024x1536, left and right edges trimmed 80px each to fit 576x1024.');
+    expect(imageGenerationNote({ renderedWidth: 1536, renderedHeight: 1024, width: 1536, height: 864 }))
+      .toBe('rendered 1536x1024, top and bottom edges trimmed 80px each to fit 1536x864.');
+    // A transparent subject is fitted whole, never cut.
+    expect(imageGenerationNote({ renderedWidth: 1024, renderedHeight: 1536, width: 864, height: 1536, transparent: true }))
+      .toBe('rendered 1024x1536, resized to 864x1536.');
+  });
 });

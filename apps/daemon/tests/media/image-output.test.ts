@@ -2,6 +2,7 @@ import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
 
 import {
+  coverCropBox,
   keyColorForPrompt,
   keyedBackgroundInstruction,
   planImageOutput,
@@ -77,6 +78,22 @@ describe('image output shaping', () => {
     expect(shaped).toMatchObject({ width: 1536, height: 864, transparent: false });
     expect((await sharp(shaped.bytes).metadata()).hasAlpha).toBe(false);
     expect((await pixel(shaped.bytes, 0, 0)).rgba).toEqual([20, 40, 90, 255]);
+  });
+
+  it('crops a 2:3 portrait render to 9:16 exactly where the generator was told to keep clear', async () => {
+    // Side margins the generator leaves to background, and the 9:16 area it keeps UI in.
+    const green = await sharp({ create: { width: 864, height: 1536, channels: 3, background: { r: 30, g: 160, b: 60 } } }).png().toBuffer();
+    const render = await sharp({ create: { width: 1024, height: 1536, channels: 3, background: { r: 220, g: 20, b: 20 } } })
+      .composite([{ input: green, left: 80, top: 0 }]).png().toBuffer();
+    expect(coverCropBox({ width: 1024, height: 1536 }, { width: 864, height: 1536 })).toEqual({ left: 80, top: 0, width: 864, height: 1536 });
+    expect(coverCropBox({ width: 1024, height: 1536 }, { width: 576, height: 1024 })).toEqual({ left: 80, top: 0, width: 864, height: 1536 });
+    expect(coverCropBox({ width: 1536, height: 1024 }, { width: 1536, height: 864 })).toEqual({ left: 0, top: 80, width: 1536, height: 864 });
+    expect(coverCropBox({ width: 1024, height: 1024 }, { width: 64, height: 64 })).toEqual({ left: 0, top: 0, width: 1024, height: 1024 });
+    const shaped = await shapeImageOutput(render, planImageOutput({ width: 864, height: 1536 }));
+    expect(shaped).toMatchObject({ width: 864, height: 1536, sourceWidth: 1024, sourceHeight: 1536 });
+    for (const x of [0, 431, 863]) for (const y of [0, 768, 1535]) {
+      expect((await pixel(shaped.bytes, x, y)).rgba).toEqual([30, 160, 60, 255]);
+    }
   });
 
   it('clamps oversized requests and resamples pixel art with nearest neighbour', async () => {

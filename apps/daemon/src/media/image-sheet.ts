@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { ImageOutputSize, MediaSheetPiece, MediaSheetResult, ProjectMetadata } from '@openpixo/contracts';
 import { resolveProjectWritePath } from '../projects.js';
 import { alignFrames, cropRgba, encodePng, fitPiece, measureFrame, readRgba, sheetCells, type Rgba } from '../assets/ops/frames.js';
+import { coverCropTrim } from './image-output.js';
 
 /** What the route resolved for a sheet before generation; the render itself carries no size. */
 export interface ImageSheetPlan {
@@ -90,7 +91,7 @@ export async function writeImageSheetPieces(input: {
  */
 export function imageGenerationNote(file: {
   width?: number | undefined; height?: number | undefined; renderedWidth?: number | undefined; renderedHeight?: number | undefined;
-  creditsCharged?: number | undefined; pieces?: readonly MediaSheetPiece[] | undefined; sheet?: MediaSheetResult | undefined;
+  transparent?: boolean | undefined; creditsCharged?: number | undefined; pieces?: readonly MediaSheetPiece[] | undefined; sheet?: MediaSheetResult | undefined;
 }): string | undefined {
   const rendered = file.renderedWidth && file.renderedHeight ? `${file.renderedWidth}x${file.renderedHeight}` : null;
   const final = file.width && file.height ? `${file.width}x${file.height}` : null;
@@ -105,9 +106,14 @@ export function imageGenerationNote(file: {
     return `${parts.join(', ')}.`;
   }
   if (!rendered && !cost) return undefined;
+  // An opaque image of another shape lost edges to the crop; the agent should know which.
+  const trim = final && rendered && !file.transparent
+    ? coverCropTrim({ width: file.renderedWidth!, height: file.renderedHeight! }, { width: file.width!, height: file.height! })
+    : null;
   const parts = [
     ...(rendered ? [`rendered ${rendered}`] : []),
-    ...(final && rendered && final !== rendered ? [`resized to ${final}`] : []),
+    ...(trim ? [`${trim.edges} edges trimmed ${trim.each}px each to fit ${final}`]
+      : final && rendered && final !== rendered ? [`resized to ${final}`] : []),
     ...(cost ? [cost] : []),
   ];
   const small = file.width && file.height && Math.max(file.width, file.height) <= 256 && rendered && final !== rendered;
