@@ -59,6 +59,7 @@ A row describes the genres in its title. A neighbouring genre takes a row's zone
 
 **Isometric action roguelike**
 - **Room:** one room with 6–12 enemies of 2–3 kinds, red ground warnings and a hazard, the hero mid-dash, and an exit visible.
+- **Walls:** walls only along the room's far sides; the near sides are cut away and show the floor's edge, so nothing hides the hero.
 - **HUD:** health and ability icons bottom left, currency top right.
 
 **Vertical shooter or danmaku**

@@ -41,6 +41,8 @@ Apply the relevant section; a local fix does not require new scenes, an input se
 
 Commands assume `PIXO_PROJECT_ID`; otherwise add `--project <id>`.
 
+An isometric game built from painted 2D sprites places, orders and lights them by the game-art-set skill's `references/isometric-world.md` (foot anchors, draw order, walls from the floor, light): read it before writing that renderer.
+
 ## Choose the owner
 
 | Need | Phaser 3 anchor | Lifecycle concern |
