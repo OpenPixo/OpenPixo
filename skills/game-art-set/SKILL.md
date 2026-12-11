@@ -16,6 +16,8 @@ triggers:
   - 生成角色图
   - 生成道具
   - 风格参考图
+  - isometric art
+  - 等角美术
 license: Apache-2.0
 pixo:
   mode: utility
@@ -43,6 +45,15 @@ The media section of the system prompt owns how to call the tools: sizes, `--she
 4. **Make the first image of each family, check it, then the rest.** A wrong first image is cheaper to fix than a wrong set.
 5. **Check every result** against the review list. Regenerate a failure with one change to the prompt; after two failed retries, stop and tell the user what is wrong.
 6. **Wire the art in and see it in the game** next to the existing art (`pixo game verify --steps check,build,run --screenshot --json`, and a playtest for anything that moves).
+
+## Focused design jobs
+
+When the task is one of these, also read the file named here before making or placing art. It adds the method for that job; the game's style reference, the style sheet and the confirmed plan still decide the look.
+
+| Job | Read |
+| --- | --- |
+| Isometric (2:1) art: camera words, ground blocks, wall runs, props, characters at one scale | [references/isometric-kit.md](references/isometric-kit.md) |
+| Putting isometric sprites in the engine: foot anchors, draw order, walls from the floor, light, facing | [references/isometric-world.md](references/isometric-world.md) |
 
 ## The style sheet
 
@@ -84,7 +95,7 @@ Fill `<…>`, keep the rest as written. `<style line>` and `<avoid>` come from t
 | Character state | `The same character as image 2, <state>: frame 1 <pose>, frame 2 <pose>, … Same proportions, colours and outline in every frame. <style line>` | `--sheet 3x2 --frames --image <anchor> --image <design> --transparent --size <sheet size>` |
 | Small set (pickups, icons, small props) | `<what the set is>: <piece 1 + features>, <piece 2 + features>, … Each one whole, centered, <view>, bold readable silhouette. Use Image 1 ONLY for rendering style. <style line> No text.` | `--sheet <grid> --names <a,b,…> --image <anchor> --transparent --size <piece size>` |
 | Single prop | `<subject>, <features>. Single object, whole object visible, centered, <view>. Use Image 1 ONLY for rendering style. <style line> Plain flat background, no shadow, no text.` | `--image <anchor> --transparent` |
-| Tile / texture | `<surface>, <features>. Seamless tileable texture, top-down, flat even lighting, no perspective, no objects cut off at the edges. Use Image 1 ONLY for rendering style. <style line>` | `--image <anchor> --size <tile size>`, then `pixo asset seamless-check` |
+| Tile / texture | `<surface>, <features>. Seamless tileable texture, top-down, flat even lighting, no perspective, no objects cut off at the edges. Use Image 1 ONLY for rendering style. <style line>` | `--image <anchor> --size <tile size>`, then `pixo asset seamless-check`  An isometric game uses floor blocks instead ([references/isometric-kit.md](references/isometric-kit.md)). |
 | Background layer | `<place>, <features>. <far / middle> layer only, wide view, no characters, nothing in the foreground. <style line>` | `--image <anchor> --background scene`; nearer layers `--transparent` |
 | 3D concept | `<subject>, <features>. Front view, A-pose with arms 40 degrees from the body, legs slightly apart, whole body visible, plain light-grey background, even lighting, no shadow. <style line>` | `--image <anchor>`, then `--surface model3d --model openpixo-model3d --image <concept>` (`openpixo-model3d-draft` only if user asks for a fast draft) |
 

@@ -37,6 +37,8 @@ Use for 3D gameplay, `.glb` asset integration, camera/lighting readability, in-c
 4. Draw title, HUD, pause and results into an in-canvas `1280×720` `CanvasTexture` pass (`>= 18 px` CJK, `>= 20 px` body)—never add HTML `<button>` or `<div>` overlays around the canvas.
 5. Run `"$PIXO_NODE_BIN" "$PIXO_BIN" game verify --steps check,build,run --screenshot --json` and `game playtest`, inspecting screenshots and `playtest.overview.path` with `pixo look` (text-only runs; otherwise open the image yourself).
 
+An isometric game built from painted 2D sprites places, orders and lights them by the game-art-set skill's `references/isometric-world.md` (foot anchors, draw order, walls from the floor, light): read it before writing that renderer.
+
 ## 1. Renderer, clamped loop & spatial readability
 
 Unclamped `time` jumps when a browser tab resumes, launching physics into space. Clamp `dt <= 0.05` seconds, cap `devicePixelRatio` at `2`, and always give the floor visual scale cues:

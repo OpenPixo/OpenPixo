@@ -40,6 +40,8 @@ The user's choices and existing project conventions, architecture and engine ver
 
 Commands inherit `PIXO_PROJECT_ID`; otherwise add `--project <id>`. In a host that exposes executable paths, PowerShell invokes the CLI with `& $env:PIXO_NODE_BIN $env:PIXO_BIN` in place of `pixo`.
 
+An isometric game built from painted 2D sprites places, orders and lights them by the game-art-set skill's `references/isometric-world.md` (foot anchors, draw order, walls from the floor, light): read it before writing that renderer.
+
 ## Godot 3 → 4 pitfalls
 
 | Wrong version or habit | Right: Godot 4 anchor |
