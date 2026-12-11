@@ -55,6 +55,11 @@ describe('isometric blockout geometry', () => {
     expect(lamp!.cut).toBe('whole');
     expect(b!.rect.left - (a!.rect.left + a!.rect.width)).toBeGreaterThanOrEqual(40);
     expect(lamp!.rect.left - (b!.rect.left + b!.rect.width)).toBeGreaterThanOrEqual(60);
+    // A plain piece after a marker item keeps the marker's 60 px too, across rows as well.
+    expect(() => layOutScene({ B: 200, pieces: [
+      ...Array.from({ length: 9 }, (_, k) => ({ name: `lamp${k}`, parts: [{ box: [0, 0.4, 0, 0.6, 0, 0.4] as [number, number, number, number, number, number], marker: true }] })),
+      ...Array.from({ length: 9 }, (_, k) => ({ name: `crate${k}`, parts: [{ box: [0, 0.4, 0, 0.4, 0, 0.4] as [number, number, number, number, number, number] }] })),
+    ] })).not.toThrow();
     expect(() => layOutScene({ B: 300, pieces: [{ name: 'a', at: [300, 500], parts: [{ box: [0, 1, 0, 1, 0, 1] }] }, { name: 'b', at: [520, 500], parts: [{ box: [0, 1, 0, 1, 0, 1] }] }] }))
       .toThrow(/px apart; separate pieces need 40 px/);
     expect(() => layOutScene({ B: 2000, pieces: [{ name: 'huge', parts: [{ box: [0, 1, 0, 1, 0, 1] }] }] })).toThrow(/does not fit/);

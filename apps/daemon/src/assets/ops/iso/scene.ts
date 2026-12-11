@@ -277,16 +277,21 @@ export function layOutScene(input: unknown): LaidOutScene {
     return { members, box, at: ats[0], gap };
   });
   // Auto layout: left to right in rows, each group `gap` px from the canvas edge and its neighbours.
-  let x = 0, y = 0, rowBottom = 0;
+  // The space between two neighbours is the larger of their two gaps.
+  let x = 0, y = 0, rowBottom = 0, leftGap = 0, rowGap = 0, aboveGap = 0;
   for (const group of groupBoxes) {
     if (group.at) continue;
     const w = group.box.right - group.box.left;
-    let left = Math.max(x, 0) + group.gap;
-    if (left + w + group.gap > width && x > 0) { x = 0; y = rowBottom; left = group.gap; }
-    const top = y + group.gap;
+    let left = x + Math.max(leftGap, group.gap);
+    if (left + w + group.gap > width && x > 0) {
+      x = 0; y = rowBottom; aboveGap = rowGap; rowGap = 0; leftGap = 0;
+      left = group.gap;
+    }
+    const top = y + Math.max(aboveGap, group.gap);
     // Whole pixels, rounded away from the neighbours, so no gap ends up a pixel short.
     group.at = [Math.ceil(left - group.box.left), Math.ceil(top - group.box.top)];
-    x = group.box.right + group.at[0]; rowBottom = Math.max(rowBottom, group.box.bottom + group.at[1]);
+    x = group.box.right + group.at[0]; leftGap = group.gap; rowGap = Math.max(rowGap, group.gap);
+    rowBottom = Math.max(rowBottom, group.box.bottom + group.at[1]);
   }
   const placed = groupBoxes.map(group => {
     const at = group.at!;
