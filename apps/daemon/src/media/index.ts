@@ -106,6 +106,7 @@ import {
   resolveHyperFramesCliPath,
   resolveHyperFramesNodeBin,
 } from './hyperframes-runtime.js';
+import { ISO_FILES, ISO_REF, isoRefFile, isoWorkDir } from '../assets/ops/iso/store.js';
 import { prepareHyperFramesAudio, hyperFramesAudioEncodingArgs, type HyperFramesAudioTrack } from './hyperframes-audio.js';
 
 import {
@@ -254,18 +255,28 @@ function stubsAllowed() {
  * Multi-image support: the `image` param is the primary reference and `images`
  * add style/content references, deduplicated by file. Hosted quotes resolve
  * references through this too, so the order a user was quoted is the order sent.
+ *
+ * `workDir` is the project's isometric kit folder in the daemon's data root (`isoWorkDir`): with it,
+ * a `ref:` handle from `pixo asset iso layout` names that layout's image, which never sits in the
+ * project. Without it a handle is refused like any missing file.
  */
-export async function resolveProjectImageRefs(image: unknown, images: unknown, projectDir: string): Promise<ImageRef[]> {
+export async function resolveProjectImageRefs(image: unknown, images: unknown, projectDir: string, workDir?: string): Promise<ImageRef[]> {
   const refs: ImageRef[] = [];
   for (const rel of [image, ...(Array.isArray(images) ? images : [])]) {
-    const ref = await resolveProjectImage(rel, projectDir);
+    const ref = await resolveProjectImage(rel, projectDir, workDir);
     if (ref && !refs.some((r) => r.abs === ref.abs)) refs.push(ref);
   }
   return refs;
 }
 
-async function resolveProjectImage(rel: unknown, projectDir: string): Promise<ImageRef | null> {
+async function resolveProjectImage(rel: unknown, projectDir: string, workDir?: string): Promise<ImageRef | null> {
   if (typeof rel !== 'string' || !rel.trim()) return null;
+  if (rel.trim().startsWith('ref:')) {
+    if (!workDir || !ISO_REF.test(rel.trim())) throw new Error(`--image not found: ${rel}`);
+    const file = await isoRefFile(workDir, rel.trim(), ISO_FILES.image).catch(() => { throw new Error(`--image not found: ${rel}`); });
+    const bytes = await readFile(file);
+    return { path: rel.trim(), abs: file, mime: 'image/png', size: bytes.length, dataUrl: `data:image/png;base64,${bytes.toString('base64')}` };
+  }
   const projectRootResolved = path.resolve(projectDir);
   const abs = path.resolve(projectRootResolved, rel.trim());
   if (
@@ -602,7 +613,7 @@ async function generateMediaFile(args: {
   // stays inside the project, and turn it into a base64 data URL the
   // upstream APIs accept directly. Renderers consume `ctx.imageRef`
   // and decide how to splice the data URL into their request.
-  const imageRefs = await resolveProjectImageRefs(image, args.images, dir);
+  const imageRefs = await resolveProjectImageRefs(image, args.images, dir, args.runtimeDataDir ? isoWorkDir(args.runtimeDataDir, projectId) : undefined);
   const imageRef = imageRefs[0] ?? null;
 
   // Resolve any user-configured model alias BEFORE we hand the id to a

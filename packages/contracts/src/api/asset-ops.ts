@@ -18,13 +18,26 @@ export const ASSET_OP_NAMES = [
   'audio-trim',
   'audio-loop',
   'audio-convert',
+  'iso-layout',
+  'iso-cut',
 ] as const;
 export type AssetOpName = (typeof ASSET_OP_NAMES)[number];
+
+/**
+ * Ops only agents run, through `pixo asset` (the isometric kit tools, `api/iso-kit.ts`): their inputs
+ * are a scene or a painting plus a layout handle, so they are left out of the files panel's
+ * processing dialog and out of recipe postprocessing.
+ */
+export const AGENT_ONLY_ASSET_OP_NAMES = ['iso-layout', 'iso-cut'] as const satisfies readonly AssetOpName[];
+export type PanelAssetOpName = Exclude<AssetOpName, (typeof AGENT_ONLY_ASSET_OP_NAMES)[number]>;
+/** The ops a person picks in the files panel and a recipe may postprocess with. */
+export const PANEL_ASSET_OP_NAMES = ASSET_OP_NAMES.filter((op): op is PanelAssetOpName =>
+  !(AGENT_ONLY_ASSET_OP_NAMES as readonly string[]).includes(op)) as [PanelAssetOpName, ...PanelAssetOpName[]];
 
 /** POST /api/projects/:id/asset-ops */
 export interface AssetOpRequest {
   op: AssetOpName;
-  /** Project-relative input paths (POSIX separators). */
+  /** Project-relative input paths (POSIX separators). `iso-layout` may take none and its scene as `params.scene` instead. */
   inputs: string[];
   /** Op-specific parameters, e.g. `{ width: 64, filter: 'nearest' }` or `{ grid: '6x8' }`. */
   params?: Record<string, unknown>;
@@ -66,10 +79,11 @@ export interface AssetOpReport {
   results: AssetOpItemResult[];
   /** True when every original hashed identically before and after the batch. */
   originalsPreserved: boolean;
-  /** Project-relative report file, absent for dry runs. */
+  /** Project-relative report file, absent for dry runs and the isometric kit ops. */
   reportPath?: string;
   counts: Record<AssetOpItemStatus, number>;
-  /** Facts about the inputs as one set; `frames-check` and `frames-align` report `FramesCheckSummary`. */
+  /** Facts about the inputs as one set; `frames-check` and `frames-align` report `FramesCheckSummary`.
+   * `iso-layout` and `iso-cut` put theirs in the result's `detail` (`IsoLayoutDetail`, `IsoCutDetail`). */
   summary?: FramesCheckSummary;
 }
 

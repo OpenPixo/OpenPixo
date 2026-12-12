@@ -88,7 +88,7 @@ Bodies are English, like SKILL.md bodies: they are agent-facing. The user sees o
 | `enemy-ai-state-machines` | `references/boss-intros.md` | Boss entrance, name card, phases, defeat |
 | `game-feel-juice` | `references/reward-moments.md` | Pickups, counters, level-ups, chests |
 | `game-design-doc` | `references/first-minute.md` | The "one minute of play" in planning, onboarding |
-| `game-art-set` | `references/isometric-kit.md` | Isometric 2:1 art: a required grey SVG blockout, camera words, ground blocks, wall runs, props, one scale per character (2026-12-12, from a hand-painted isometric dungeon prototype) |
+| `game-art-set` | `references/isometric-kit.md` | Isometric 2:1 art: the agent-only `pixo asset iso layout` / `iso cut` kit (its images stay in daemon data, out of the project), camera words, ground blocks, wall runs, props, one scale per character |
 | `game-art-set` | `references/isometric-world.md` | Isometric sprites in the engine: foot anchors, draw order, walls from the floor, light, facing; pointed to from the Three.js, Phaser and Godot skills |
 | `game-design-doc` | `references/design-lenses.md` | Optional twists in the gameplay step, a game that feels flat |
 

@@ -50,6 +50,8 @@ export interface AgentHostedRequestInput {
   projectId: string;
   metadata: ProjectMetadata | undefined;
   projectDir: string;
+  /** The project's isometric kit folder (`isoWorkDir`), so a `ref:` layout handle resolves as a reference. */
+  workDir?: string | undefined;
   service: string;
   /** Absent means an image, as every request was before audio and 3D. */
   surface?: string | undefined;
@@ -170,7 +172,7 @@ export interface HostedRequestPlan {
   warnings: string[];
 }
 
-export type HostedRequestPlanInput = Pick<AgentHostedRequestInput, 'service' | 'surface' | 'prompt' | 'pixelArt' | 'body' | 'projectDir'> & {
+export type HostedRequestPlanInput = Pick<AgentHostedRequestInput, 'service' | 'surface' | 'prompt' | 'pixelArt' | 'body' | 'projectDir' | 'workDir'> & {
   hosted: Pick<OpenPixoHostedMedia, 'services'>;
 };
 
@@ -209,14 +211,14 @@ export async function planHostedRequest(input: HostedRequestPlanInput):
     } else if (cutout) {
       // Background removal reads only its one picture: a fixed prompt, no shape, no size, no style.
       if (input.surface !== 'image') return refuse(400, 'GENERATION_PARAMS_INVALID', `${service} makes images.`);
-      const refs = await resolveProjectImageRefs(body.image, body.images, input.projectDir);
+      const refs = await resolveProjectImageRefs(body.image, body.images, input.projectDir, input.workDir);
       if (refs.length !== 1) return refuse(400, 'GENERATION_PARAMS_INVALID', 'Background removal takes exactly one picture.');
       references = refs.map(ref => ({ bytes: Buffer.from(ref.dataUrl.slice(ref.dataUrl.indexOf(',') + 1), 'base64'), mime: ref.mime }));
       prompt = OPENPIXO_REMOVE_BG_PROMPT;
     } else if (video) {
       // A walk clip animates one picture with the prompt as written; its length, size and loop
       // belong to the service, so nothing else is sent or priced.
-      const refs = await resolveProjectImageRefs(body.image, body.images, input.projectDir);
+      const refs = await resolveProjectImageRefs(body.image, body.images, input.projectDir, input.workDir);
       if (refs.length !== 1) return refuse(400, 'GENERATION_PARAMS_INVALID', 'A walk animation takes exactly one picture to animate.');
       references = refs.map(ref => ({ bytes: Buffer.from(ref.dataUrl.slice(ref.dataUrl.indexOf(',') + 1), 'base64'), mime: ref.mime }));
       prompt = input.prompt as string;
@@ -225,7 +227,7 @@ export async function planHostedRequest(input: HostedRequestPlanInput):
       if (entry && length > entry.maxPromptChars) return refuse(400, 'GENERATION_PARAMS_INVALID', `This prompt is ${length} characters and ${service} takes at most ${entry.maxPromptChars}.`);
     } else {
       // The same validation the quote route uses, so a reference stays inside the project.
-      const refs = await resolveProjectImageRefs(body.image, body.images, input.projectDir);
+      const refs = await resolveProjectImageRefs(body.image, body.images, input.projectDir, input.workDir);
       references = refs.map(ref => ({ bytes: Buffer.from(ref.dataUrl.slice(ref.dataUrl.indexOf(',') + 1), 'base64'), mime: ref.mime }));
       const plan = model3d ? null : planImageOutput({ width: body.width, height: body.height, aspect: body.aspect, background: body.background, pixelArt: input.pixelArt, prompt: input.prompt as string });
       // Size, cutout and shape belong to images; a 3D model is priced from its reference alone.

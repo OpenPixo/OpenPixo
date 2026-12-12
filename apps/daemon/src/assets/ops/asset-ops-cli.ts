@@ -1,10 +1,11 @@
 import { PRODUCT_CLI_NAME } from '@openpixo/contracts';
 import { parseArgs } from 'node:util';
-import { ASSET_OP_NAMES, type AssetOpName, type AssetOpReport, type AssetOpRequest } from '@openpixo/contracts';
+import { readFile } from 'node:fs/promises';
+import { ASSET_OP_NAMES, type AssetOpName, type AssetOpReport, type AssetOpRequest, type IsoCutDetail, type IsoLayoutDetail } from '@openpixo/contracts';
 import { resolveDaemonUrl } from '../../daemon-url.js';
 
 /** First argv tokens of `pixo asset ...` this module handles (e.g. `resize`, `slice`, `audio`). */
-export const ASSET_OP_COMMANDS: ReadonlySet<string> = new Set(['resize', 'trim', 'slice', 'pack', 'export-spritesheet', 'pixelate', 'palette', 'seamless-check', 'remove-bg', 'frames', 'video-frames', 'audio']);
+export const ASSET_OP_COMMANDS: ReadonlySet<string> = new Set(['resize', 'trim', 'slice', 'pack', 'export-spritesheet', 'pixelate', 'palette', 'seamless-check', 'remove-bg', 'frames', 'video-frames', 'audio', 'iso']);
 
 const USAGE = `${PRODUCT_CLI_NAME} asset <op> <inputs...> [--project <id>] [--out <rel-dir>] [--json] [--dry-run]
   resize          --width/--height <px> | --scale <factor> [--filter nearest|lanczos]
@@ -34,6 +35,10 @@ const USAGE = `${PRODUCT_CLI_NAME} asset <op> <inputs...> [--project <id>] [--ou
   video-frames    <video.mp4> [--count N] [--fps N] [--drop-repeated-end]
                   One PNG per frame in time order. --count keeps N spread evenly; --drop-repeated-end drops a last
                   frame that repeats the first (a clip that loops back to its start image).
+  iso layout      <scene.json> | --scene-file <path|->   Agents' isometric kit (skills/game-art-set/references/isometric-kit.md):
+                  prints a ref: handle and the pieces. Writes nothing into the project.
+  iso cut         <painted.png> --layout <ref:...> [--grow <px>] [--background <RRGGBB>]   Writes one sprite per piece
+                  and sprites.json, and reports the fit per piece with a check image.
   audio normalize --lufs <target>
   audio trim      --silence-threshold <dB>
   audio loop      --crossfade-ms <ms>
@@ -41,14 +46,14 @@ const USAGE = `${PRODUCT_CLI_NAME} asset <op> <inputs...> [--project <id>] [--ou
 Outputs default to derived/<op>/<original-relative-path> (PNG/WAV unless specified).
 Dry runs plan outputs without writing. Existing outputs are skipped.`;
 
-const NUMERIC_FLAGS = new Set(['width', 'height', 'scale', 'padding', 'margin', 'spacing', 'max-size', 'size', 'pixel-size', 'frame-columns', 'colors', 'tolerance', 'lufs', 'crossfade-ms', 'sample-rate', 'columns', 'fps', 'count', 'softness', 'loop-seconds']);
-const STRING_FLAGS = ['filter', 'grid', 'cell', 'format', 'palette', 'dither', 'mode', 'color', 'model', 'silence-threshold', 'name', 'animations', 'canvas', 'order', 'sample'];
+const NUMERIC_FLAGS = new Set(['width', 'height', 'scale', 'padding', 'margin', 'spacing', 'max-size', 'size', 'pixel-size', 'frame-columns', 'colors', 'tolerance', 'lufs', 'crossfade-ms', 'sample-rate', 'columns', 'fps', 'count', 'softness', 'loop-seconds', 'grow']);
+const STRING_FLAGS = ['filter', 'grid', 'cell', 'format', 'palette', 'dither', 'mode', 'color', 'model', 'silence-threshold', 'name', 'animations', 'canvas', 'order', 'sample', 'layout', 'background', 'scene-file'];
 
 export async function runAssetOpCli(args: string[]): Promise<void> {
   let json = args.includes('--json');
   try {
     if (!args.length || args.includes('--help') || args.includes('-h')) { console.log(USAGE); return; }
-    const grouped = args[0] === 'audio' || args[0] === 'frames';
+    const grouped = args[0] === 'audio' || args[0] === 'frames' || args[0] === 'iso';
     const op = (grouped ? `${args[0]}-${args[1]}` : args[0]) as AssetOpName;
     if (!ASSET_OP_NAMES.includes(op)) throw new Error(`Unknown asset operation. ${USAGE}`);
     const rest = args.slice(grouped ? 2 : 1);
@@ -68,7 +73,9 @@ export async function runAssetOpCli(args: string[]): Promise<void> {
     json = values.json === true;
     const projectId = values.project ?? process.env.PIXO_PROJECT_ID;
     if (!projectId) throw new Error('Pass --project <id> or set PIXO_PROJECT_ID');
-    if (!positionals.length) throw new Error('At least one project-relative input is required');
+    const sceneFile = (values as Record<string, string | boolean | undefined>)['scene-file'];
+    if (sceneFile !== undefined && op !== 'iso-layout') throw new Error('--scene-file is for iso layout only');
+    if (!positionals.length && sceneFile === undefined) throw new Error('At least one project-relative input is required');
     const params: Record<string, unknown> = {};
     if (values.apply) params.apply = true;
     if (values['no-loop']) params.loop = false;
@@ -77,9 +84,11 @@ export async function runAssetOpCli(args: string[]): Promise<void> {
     if (values['drop-repeated-end']) params.dropRepeatedEnd = true;
     if (values.small) params.enlarge = false;
     if (values['from-edges']) params.fromEdges = true;
+    // The scene travels in the request, so it never has to be saved into the project.
+    if (sceneFile !== undefined) params.scene = sceneFile === '-' ? await readStdin() : await readFile(String(sceneFile), 'utf8');
     for (const flag of [...NUMERIC_FLAGS, ...STRING_FLAGS]) {
       const value = (values as Record<string, string | boolean | undefined>)[flag];
-      if (value === undefined) continue;
+      if (value === undefined || flag === 'scene-file') continue;
       const key = flag.replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase());
       params[key] = NUMERIC_FLAGS.has(flag) ? Number(value) : value;
       if (NUMERIC_FLAGS.has(flag) && !Number.isFinite(params[key])) throw new Error(`--${flag} must be numeric`);
@@ -101,6 +110,7 @@ export async function runAssetOpCli(args: string[]): Promise<void> {
         for (const issue of summary.issues) console.log(`- ${issue}`);
         if (summary.ok) console.log('The frames hold steady.');
       }
+      for (const item of report.results) if (item.detail && report.op.startsWith('iso-')) printIsoDetail(report.op, item.detail);
       if (report.reportPath) console.log(`Report: ${report.reportPath}`);
     }
     if (report.counts.failed > 0 || !report.originalsPreserved) process.exitCode = 1;
@@ -110,4 +120,31 @@ export async function runAssetOpCli(args: string[]): Promise<void> {
     else process.stderr.write(`${message}\n`);
     process.exitCode = 1;
   }
+}
+
+function printIsoDetail(op: AssetOpName, detail: Record<string, unknown>): void {
+  if (op === 'iso-layout') {
+    const layout = detail as unknown as IsoLayoutDetail;
+    if (layout.ref) console.log(`Layout: ${layout.ref}\nImage: ${layout.image}`);
+    for (const piece of layout.pieces) console.log(`  ${piece.id}\t${piece.name}\t${piece.guide ?? 'exact'}\t${piece.cut}\trect ${piece.rect.left},${piece.rect.top} ${piece.rect.width}x${piece.rect.height}\tanchor ${piece.anchorPx.join(',')}`);
+    return;
+  }
+  const cut = detail as unknown as IsoCutDetail;
+  for (const piece of cut.pieces) {
+    const inner = Object.entries(piece.faces).filter(([, stats]) => stats?.medianSlope != null).map(([face, stats]) => `${face} ${stats!.medianSlope}`).join(', ');
+    if (piece.guide !== 'exact') {
+      console.log(`  ${piece.name}\t${piece.guide}\tsize ${piece.sizeRatio}\tbase ${piece.base ? piece.base.join(',') : '-'}\tgrid x ${piece.grid.x.medianSlope ?? '-'} z ${piece.grid.z.medianSlope ?? '-'}`);
+      continue;
+    }
+    console.log(`  ${piece.name}\t${piece.cut}\tIoU ${piece.iou}\tcoverage ${piece.coverage}\toutline ${piece.outline.medianSlope ?? '-'}\tinside ${inner || '-'}\tgrid x ${piece.grid.x.medianSlope ?? '-'} z ${piece.grid.z.medianSlope ?? '-'}`);
+  }
+  for (const issue of cut.issues) console.log(`- ${issue}`);
+  if (cut.ok) console.log('Every piece fits its layout.');
+  if (cut.check) console.log(`Check image: ${cut.check}`);
+}
+
+async function readStdin(): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk as Buffer));
+  return Buffer.concat(chunks).toString('utf8');
 }

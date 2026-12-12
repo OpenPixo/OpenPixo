@@ -1,0 +1,326 @@
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import sharp from 'sharp';
+import type { IsoLayoutMeta, IsoLayoutPiece, IsoCutDetail, IsoCutPieceReport, IsoFacing, IsoGuide, IsoLineStats, IsoSpritesFile } from '@openpixo/contracts';
+import { integerParam, writeNew } from '../files.js';
+import { imagePath, type OpPlan } from '../images.js';
+import { hexRgb } from './layout.js';
+import { ISO_FILES, isoRefFile } from './store.js';
+import { findLines, lineStats, thinEdges } from './lines.js';
+import { boundsOf, close, count, fillHoles, fillPolygonDepth, grow, keepTouching, nearestLabel, shrink, softAlpha, windowAround, type Window } from './raster.js';
+
+/** A pixel is painting where its colour differs from the background by more than this (sum over RGB). */
+const PAINTED = 30;
+/** Pixels a run's painting may reach past its shape, and how far each run piece reaches into its neighbours. */
+const RUN_REACH = 22;
+const RUN_OVERLAP = 2;
+/** Outline width kept out of the inner-line measurement. */
+const INNER_INSET = 4;
+const CHECK_EDGE: [number, number, number] = [0, 255, 120];
+const FACINGS: readonly IsoFacing[] = ['top', 'left', 'right', 'curved', 'back'];
+
+interface Canvas { width: number; height: number }
+
+function readMeta(text: string): IsoLayoutMeta {
+  let meta: IsoLayoutMeta;
+  try { meta = JSON.parse(text) as IsoLayoutMeta; } catch { throw new Error('The layout is damaged; run iso layout again'); }
+  const ok = meta && meta.version === 1 && typeof meta.B === 'number' && Array.isArray(meta.canvas) && meta.canvas.length === 2
+    && meta.canvas.every(v => Number.isInteger(v) && v > 0 && v <= 4096) && typeof meta.background === 'string'
+    && Array.isArray(meta.pieces) && meta.pieces.length > 0 && Array.isArray(meta.faces)
+    && meta.faces.every(face => face && Array.isArray(face.points) && Array.isArray(face.plane) && face.plane.length === 3)
+    && meta.pieces.every(piece => piece && typeof piece.name === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(piece.name) && Number.isInteger(piece.id)
+      && ['grown', 'whole', 'nearest'].includes(piece.cut) && (piece.guide === undefined || ['exact', 'box', 'axis'].includes(piece.guide)) && Array.isArray(piece.anchorPx) && piece.rect && typeof piece.rect.left === 'number');
+  if (!ok) throw new Error('The layout is damaged; run iso layout again');
+  return meta;
+}
+
+/** Copies a window of a whole-canvas array. */
+function sub<T extends Uint8Array | Uint16Array>(values: T, canvas: Canvas, w: Window, make: (n: number) => T): T {
+  const out = make(w.width * w.height);
+  for (let y = 0; y < w.height; y++) out.set(values.subarray((w.top + y) * canvas.width + w.left, (w.top + y) * canvas.width + w.left + w.width), y * w.width);
+  return out;
+}
+const and = (a: Uint8Array, b: Uint8Array) => a.map((v, i) => v & b[i]!);
+/**
+ * A loose guide (box, axis) is judged by size and where the painting stands. LOOSE_SIZE: painted size over
+ * the guide's space; LOOSE_BASE: how far its bottom centre may sit from the space's, in tiles (B). Measured
+ * 2026-12-12 over 27 axis- and box-guided pieces (buildings, trees, props): sizes 0.88–1.26; buildings stood
+ * within 0.2 B, small props up to 0.27 B low (the model lines them up with the axis top and lets the bottom
+ * run long), so a loose piece's sprite anchor follows its painted base and only a larger miss is reported.
+ */
+const LOOSE_SIZE: [number, number] = [0.7, 1.3];
+/**
+ * The ground-direction check: straight edges at least GRID_LINE · B long with |slope| 0.2–0.8 (roof hips and
+ * stair strings near 1, verticals and flat signs left out), judged per direction once they add up to
+ * GRID_EVIDENCE · B px, their median wanted within GRID_TOLERANCE of 0.5. Measured 2026-12-12 on 76 painted
+ * pieces: correct buildings, walls and props 0.46–0.56; buildings the model turned or drew flat 0.37–0.43
+ * (2,000–7,500 px of such edges), words-only gates and walls 0.25–0.33. Windmill sails, pine branches and hex
+ * roofs run at other angles legitimately but carry under 8 B of such edges.
+ */
+const GRID_LINE = 0.3;
+const GRID_EVIDENCE = 8;
+const GRID_TOLERANCE = 0.06;
+const LOOSE_BASE = 0.5;
+const round = (v: number, places = 3) => Math.round(v * 10 ** places) / 10 ** places;
+const percent = (share: number | null) => `${Math.round((share ?? 0) * 100)}%`;
+/**
+ * Slanted lines that stray from 0.5: a median off by more than 0.05, or less than 35% of their length
+ * on the grid. Judged only with at least three lines' worth of slanted length. Measured 2026-12-12:
+ * bookcases painted over plain boxes had 17–29% on the grid; well-aligned chunky, bevelled stones
+ * 42–57%, a clean bookcase 85–96%. Painted content that is meant to run another way (a crate's
+ * diagonal braces, rough rock) also trips it, so the issue asks for a look at the check image.
+ */
+function offGrid(stats: IsoLineStats, minLength: number): boolean {
+  if (stats.medianSlope === null || stats.onGrid === null || stats.length * (1 - stats.vertical) < 3 * minLength) return false;
+  return Math.abs(stats.medianSlope - 0.5) > 0.05 || stats.onGrid < 0.35;
+}
+
+/**
+ * `iso-cut`: a painting made over an `iso-layout` image → one sprite per piece, cut by the layout's
+ * ID map (grown mask, whole painting for marker items, nearest piece for runs), `sprites.json` with
+ * each sprite's foot anchor and `B` (the project outputs), a check image with every layout edge drawn
+ * over the painting (`check`, stored beside the layout by the caller), and per piece the fit.
+ */
+export async function planIsoCut(source: string, file: string, params: Record<string, unknown>, out: string, workDir: string): Promise<OpPlan & { check: Buffer }> {
+  if (typeof params.layout !== 'string' || !params.layout) throw new Error('iso cut needs --layout <the ref: handle iso layout printed>');
+  const meta = readMeta(await readFile(await isoRefFile(workDir, params.layout, ISO_FILES.data), 'utf8'));
+  const growBy = integerParam(params, 'grow', 16, 0, 64);
+  const background = params.background === undefined ? meta.background : String(params.background);
+  if (!/^#?[0-9a-fA-F]{6}$/.test(background)) throw new Error('background must be a colour like #212e3b');
+  const [width, height] = meta.canvas;
+  const canvas: Canvas = { width, height };
+  const n = width * height;
+
+  const idFile = await isoRefFile(workDir, params.layout, ISO_FILES.map);
+  const idRaw = await sharp(imagePath(idFile)).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  if (idRaw.info.width !== width || idRaw.info.height !== height) throw new Error('The layout is damaged; run iso layout again');
+  const ids = new Uint16Array(n);
+  for (let i = 0; i < n; i++) ids[i] = idRaw.data[i * 3]! + 256 * idRaw.data[i * 3 + 1]!;
+
+  const painted = sharp(imagePath(file), { limitInputPixels: 64 * 1024 * 1024 }).toColourspace('srgb');
+  const info = await painted.metadata();
+  if (!info.width || !info.height) throw new Error('The painting cannot be read');
+  const scaledFrom: [number, number] | null = info.width === width && info.height === height ? null : [info.width, info.height];
+  const paint = await (scaledFrom ? painted.resize(width, height, { fit: 'fill', kernel: 'lanczos3' }) : painted).ensureAlpha().raw().toBuffer();
+  const [br, bg, bb] = hexRgb(background);
+  const fg = new Uint8Array(n);
+  const lum = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const r = paint[i * 4]!, g = paint[i * 4 + 1]!, b = paint[i * 4 + 2]!, a = paint[i * 4 + 3]!;
+    fg[i] = a >= 128 && Math.abs(r - br) + Math.abs(g - bg) + Math.abs(b - bb) > PAINTED ? 1 : 0;
+    lum[i] = 0.299 * r + 0.587 * g + 0.114 * b;
+  }
+  // Which layout face shows at each pixel (nearer faces drawn last), and which way it looks.
+  const facing = new Uint8Array(n);
+  const shown = new Uint32Array(n);
+  const depth = new Float32Array(n).fill(Number.NEGATIVE_INFINITY);
+  meta.faces.forEach((face, index) => {
+    // Marker shapes are replaced by whatever the model paints there: no direction to judge.
+    const code = face.marker ? 0 : FACINGS.indexOf(face.facing) + 1;
+    fillPolygonDepth(face.points, face.plane, width, height, depth, (x, y) => { facing[y * width + x] = code; shown[y * width + x] = index + 1; });
+  });
+  const edges = thinEdges(lum, width, height);
+  const minLength = Math.max(16, Math.round(meta.B / 10));
+
+  const issues: string[] = [];
+  if (scaledFrom && Math.abs(scaledFrom[0] / scaledFrom[1] - width / height) > 0.02 * (width / height)) {
+    issues.push(`The painting is ${scaledFrom[0]}×${scaledFrom[1]}, not the layout's ${width}×${height} shape; paint at the layout's size.`);
+  }
+  const runCache = new Map<string, { window: Window; fgRun: Uint8Array; nearest: Uint16Array; alpha: Uint8Array }>();
+  const reports: IsoCutPieceReport[] = [];
+  const sprites: Array<{ name: string; png: Promise<Buffer> }> = [];
+  const spriteFile: IsoSpritesFile = { B: meta.B, sprites: {} };
+  const stem = path.posix.basename(source, path.posix.extname(source));
+  const dir = path.posix.join(out, stem);
+
+  for (const piece of meta.pieces) {
+    let w: Window;
+    let kept: Uint8Array;
+    let alpha: Uint8Array;
+    if (piece.cut === 'nearest') {
+      const members = meta.pieces.filter(other => piece.run ? other.run === piece.run : other.id === piece.id);
+      const key = piece.run ?? `#${piece.id}`;
+      let run = runCache.get(key);
+      if (!run) {
+        const union = members.reduce((r, m) => ({ left: Math.min(r.left, m.rect.left), top: Math.min(r.top, m.rect.top),
+          right: Math.max(r.right, m.rect.left + m.rect.width), bottom: Math.max(r.bottom, m.rect.top + m.rect.height) }),
+        { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity });
+        const window = windowAround({ left: union.left, top: union.top, width: union.right - union.left, height: union.bottom - union.top }, RUN_REACH + 8, width, height);
+        const mine = new Set(members.map(m => m.id));
+        const wIds = sub(ids, canvas, window, size => new Uint16Array(size));
+        const runIds = wIds.map(id => mine.has(id) ? id : 0);
+        const unionMask = Uint8Array.from(runIds, id => id ? 1 : 0);
+        const others = Uint8Array.from(wIds, id => id && !mine.has(id) ? 1 : 0);
+        let fgRun: Uint8Array = and(grow(unionMask, window.width, window.height, RUN_REACH), sub(fg, canvas, window, size => new Uint8Array(size)));
+        fgRun = fgRun.map((v, i) => v & (others[i]! ^ 1));
+        fgRun = fillHoles(close(fgRun, window.width, window.height, 2), window.width, window.height);
+        fgRun = keepTouching(fgRun, unionMask, window.width);
+        run = { window, fgRun, nearest: nearestLabel(runIds, window.width, window.height), alpha: softAlpha(fgRun, window.width, window.height) };
+        runCache.set(key, run);
+      }
+      w = run.window;
+      const own = Uint8Array.from(run.nearest, id => id === piece.id ? 1 : 0);
+      const reach = grow(own, w.width, w.height, RUN_OVERLAP);
+      kept = and(run.fgRun, reach);
+      const runAlpha = run.alpha;
+      alpha = kept.map((v, i) => v ? runAlpha[i]! : 0);
+    } else {
+      const margin = piece.cut === 'whole' ? Math.max(piece.rect.width, piece.rect.height) : growBy + 8;
+      w = windowAround(piece.rect, margin, width, height);
+      const wIds = sub(ids, canvas, w, size => new Uint16Array(size));
+      const m = Uint8Array.from(wIds, id => id === piece.id ? 1 : 0);
+      const free = Uint8Array.from(wIds, id => id === 0 || id === piece.id ? 1 : 0);
+      const wFg = sub(fg, canvas, w, size => new Uint8Array(size));
+      if (piece.cut === 'grown') {
+        // Never another piece's pixels; models paint a little past the edges; stray paint elsewhere is dropped.
+        kept = and(and(grow(m, w.width, w.height, growBy), wFg), free);
+      } else {
+        // A marker item: its whole connected painting, but no pixel nearer another piece.
+        const nearest = nearestLabel(wIds, w.width, w.height);
+        kept = and(wFg, free).map((v, i) => v && nearest[i] === piece.id ? 1 : 0);
+      }
+      kept = fillHoles(close(kept, w.width, w.height, 2), w.width, w.height);
+      kept = keepTouching(kept, and(kept, m), w.width);
+      alpha = softAlpha(kept, w.width, w.height);
+    }
+    reports.push(measurePiece(piece, w, kept, alpha, { B: meta.B, ids, fg, facing, edges, minLength, paint, canvas }, dir, spriteFile, sprites));
+  }
+  for (const report of reports) issues.push(...report.issues);
+
+  // Every layout edge, inner ones included, over the painting.
+  const overlay = Buffer.alloc(n * 3);
+  for (let i = 0; i < n; i++) { overlay[i * 3] = paint[i * 4]!; overlay[i * 3 + 1] = paint[i * 4 + 1]!; overlay[i * 3 + 2] = paint[i * 4 + 2]!; }
+  const mark = (x: number, y: number) => { const i = (y * width + x) * 3; overlay[i] = CHECK_EDGE[0]; overlay[i + 1] = CHECK_EDGE[1]; overlay[i + 2] = CHECK_EDGE[2]; };
+  // Only the edges that show: where one visible face meets another or the background. The narrow
+  // faces of one round surface are one surface, so the seams between them are left out.
+  const seam = (a: number, b: number) => {
+    if (a === b) return false;
+    if (!a || !b) return true;
+    const fa = meta.faces[a - 1]!, fb = meta.faces[b - 1]!;
+    return !(fa.round && fb.round && fa.piece === fb.piece);
+  };
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const i = y * width + x;
+    if ((x + 1 < width && seam(shown[i]!, shown[i + 1]!)) || (y + 1 < height && seam(shown[i]!, shown[i + width]!))) mark(x, y);
+  }
+  const overlayPng = sharp(overlay, { raw: { width, height, channels: 3 } }).png().toBuffer();
+
+  const detail: IsoCutDetail = { B: meta.B, canvas: meta.canvas, scaledFrom, pieces: reports, issues, ok: issues.length === 0, check: null };
+  const spritePngs = await Promise.all(sprites.map(sprite => sprite.png));
+  const outputs = [path.posix.join(dir, 'sprites.json'), ...sprites.map(sprite => path.posix.join(dir, `${sprite.name}.png`))];
+  return {
+    outputs,
+    detail: detail as unknown as Record<string, unknown>,
+    check: await overlayPng,
+    produce: async ([jsonFile, ...spriteFiles]) => {
+      await writeNew(jsonFile!, `${JSON.stringify(spriteFile, null, 1)}\n`);
+      for (let i = 0; i < spriteFiles.length; i++) await writeNew(spriteFiles[i]!, spritePngs[i]!);
+    },
+  };
+}
+
+interface Whole { B: number; ids: Uint16Array; fg: Uint8Array; facing: Uint8Array; edges: Uint8Array; minLength: number; paint: Buffer; canvas: Canvas }
+
+function measurePiece(piece: IsoLayoutPiece, w: Window, kept: Uint8Array, alpha: Uint8Array, whole: Whole, dir: string,
+  spriteFile: IsoSpritesFile, sprites: Array<{ name: string; png: Promise<Buffer> }>): IsoCutPieceReport {
+  const { canvas } = whole;
+  const m = Uint8Array.from(sub(whole.ids, canvas, w, size => new Uint16Array(size)), id => id === piece.id ? 1 : 0);
+  const wFg = sub(whole.fg, canvas, w, size => new Uint8Array(size));
+  const area = count(m);
+  const inter = count(and(kept, m));
+  const union = count(kept.map((v, i) => v | m[i]!));
+  const iou = union ? inter / union : 0;
+  const coverage = area ? count(and(wFg, m)) / area : 0;
+  const keptBox = boundsOf(kept, w.width), shapeBox = boundsOf(m, w.width);
+  const sizeRatio = keptBox && shapeBox ? Math.max(keptBox.width / shapeBox.width, keptBox.height / shapeBox.height) : 0;
+  const base: [number, number] | null = keptBox && shapeBox
+    ? [round(keptBox.left + keptBox.width / 2 - (shapeBox.left + shapeBox.width / 2), 1), keptBox.top + keptBox.height - (shapeBox.top + shapeBox.height)]
+    : null;
+  const guide: IsoGuide = piece.guide ?? 'exact';
+
+  // The outline: straight runs along the kept painting's own edge.
+  const core = shrink(kept, w.width, w.height, 1);
+  const rim: Array<[number, number]> = [];
+  for (let i = 0; i < kept.length; i++) if (kept[i] && !core[i]) rim.push([i % w.width, Math.floor(i / w.width)]);
+  const outline = lineStats(findLines(rim, whole.minLength));
+  // Inside: the painting's straight lines over the layout shape, away from its outline, by face direction.
+  const inside = and(shrink(m, w.width, w.height, INNER_INSET), kept);
+  const byFacing = new Map<number, Array<[number, number]>>();
+  for (let i = 0; i < inside.length; i++) {
+    if (!inside[i]) continue;
+    const x = i % w.width, y = Math.floor(i / w.width), c = (w.top + y) * canvas.width + w.left + x;
+    if (!whole.edges[c]) continue;
+    const code = whole.facing[c]!;
+    if (!code) continue;
+    let list = byFacing.get(code);
+    if (!list) byFacing.set(code, list = []);
+    list.push([x, y]);
+  }
+  const faces: Partial<Record<IsoFacing, IsoLineStats>> = {};
+  for (const [code, points] of [...byFacing].sort((a, b) => a[0] - b[0])) {
+    const found = findLines(points, whole.minLength);
+    const stats = lineStats(found);
+    if (stats.lines) faces[FACINGS[code - 1]!] = stats;
+  }
+
+  // The ground directions: long edges anywhere in the painting, away from its cut edge.
+  const keptCore = shrink(kept, w.width, w.height, 3);
+  const corePoints: Array<[number, number]> = [];
+  for (let i = 0; i < keptCore.length; i++) {
+    if (!keptCore[i]) continue;
+    const x = i % w.width, y = Math.floor(i / w.width);
+    if (whole.edges[(w.top + y) * canvas.width + w.left + x]) corePoints.push([x, y]);
+  }
+  const long = findLines(corePoints, Math.max(16, Math.round(GRID_LINE * whole.B)))
+    .filter(line => Number.isFinite(line.slope) && Math.abs(line.slope) > 0.2 && Math.abs(line.slope) < 0.8);
+  const grid = { x: lineStats(long.filter(line => line.slope > 0)), z: lineStats(long.filter(line => line.slope < 0)) };
+
+  let sprite: IsoCutPieceReport['sprite'] = null;
+  const issues: string[] = [];
+  const box = boundsOf(alpha.map(v => v > 4 ? 1 : 0), w.width);
+  if (!box || !keptBox) {
+    issues.push(`${piece.name}: nothing is painted on it; paint it in place.`);
+  } else {
+    const rgba = Buffer.alloc(box.width * box.height * 4);
+    for (let y = 0; y < box.height; y++) for (let x = 0; x < box.width; x++) {
+      const wi = (box.top + y) * w.width + box.left + x;
+      const ci = ((w.top + box.top + y) * canvas.width + w.left + box.left + x) * 4;
+      const o = (y * box.width + x) * 4;
+      rgba[o] = whole.paint[ci]!; rgba[o + 1] = whole.paint[ci + 1]!; rgba[o + 2] = whole.paint[ci + 2]!; rgba[o + 3] = alpha[wi]!;
+    }
+    const left = w.left + box.left, top = w.top + box.top;
+    // A loose piece's shape is the model's own: its foot moves with where its painting stands.
+    const shift = guide !== 'exact' && base ? base : [0, 0];
+    const anchor: [number, number] = [round(piece.anchorPx[0] + shift[0]! - left, 2), round(piece.anchorPx[1] + shift[1]! - top, 2)];
+    sprite = { file: path.posix.join(dir, `${piece.name}.png`), w: box.width, h: box.height, anchor };
+    spriteFile.sprites[piece.name] = { file: `${piece.name}.png`, w: box.width, h: box.height, anchor };
+    sprites.push({ name: piece.name, png: sharp(rgba, { raw: { width: box.width, height: box.height, channels: 4 } }).png().toBuffer() });
+    if (guide === 'exact' && piece.cut === 'grown' && iou < 0.8) issues.push(`${piece.name}: its painting overlaps its shape by only ${round(iou, 2)} (IoU; want 0.85–0.95). It drifted: remake it, do not crop it to fit.`);
+    if (piece.cut === 'nearest' && coverage < 0.99) issues.push(`${piece.name}: ${round(coverage * 100, 1)}% of its area is painted (want at least 99% in a run).`);
+    if (guide !== 'exact') {
+      const space = guide === 'box' ? 'its box' : 'the space its footprint and axis mark';
+      if (sizeRatio > LOOSE_SIZE[1]) issues.push(`${piece.name}: painted ${round(sizeRatio, 2)} times the size of ${space} (want ${LOOSE_SIZE[0]}–${LOOSE_SIZE[1]}); remake it to fit, do not scale it down.`);
+      if (sizeRatio < LOOSE_SIZE[0]) issues.push(`${piece.name}: painted only ${round(sizeRatio, 2)} times the size of ${space} (want ${LOOSE_SIZE[0]}–${LOOSE_SIZE[1]}); remake it to fill it.`);
+      if (base && Math.hypot(base[0], base[1]) > LOOSE_BASE * whole.B) {
+        issues.push(`${piece.name}: it stands ${Math.round(base[0])}, ${Math.round(base[1])} px off its footprint (bottom centre, want within ${Math.round(LOOSE_BASE * whole.B)} px); its sprite anchor follows the painting, but check it stands on its cell in the game, or remake it on its spot.`);
+      }
+    } else if (piece.cut === 'whole' && sizeRatio > 1.5) {
+      issues.push(`${piece.name}: painted ${round(sizeRatio, 2)} times the size of its shape (the prompt asks for at most 1.5); check it next to its wall in the game before keeping it.`);
+    }
+    if (piece.boxOnly && offGrid(outline, whole.minLength)) {
+      issues.push(`${piece.name}: its outline runs at slope ${outline.medianSlope} (${percent(outline.onGrid)} at 0.5); it was painted at another angle.`);
+    }
+    for (const axis of ['x', 'z'] as const) {
+      const stats = grid[axis];
+      if (stats.medianSlope === null || stats.length < GRID_EVIDENCE * whole.B || Math.abs(stats.medianSlope - 0.5) <= GRID_TOLERANCE) continue;
+      issues.push(`${piece.name}: its long edges along ${axis} (eaves, floors, walls) run at slope ${stats.medianSlope}, not 0.5: it is turned or drawn ${stats.medianSlope < 0.5 ? 'flatter' : 'steeper'} than the grid even if its base fits. Paint it again${guide === 'exact' ? ', with its walls, floors and roofs as parts' : ' with a stricter guide (box, then exact)'}.`);
+    }
+    // Box side faces only. Round shapes and markers have no grid direction, and a top face often carries
+    // ground (grass, cobbles, flowers) that has none either: its numbers are reported, not judged.
+    for (const [name, stats] of Object.entries(faces)) {
+      if ((name !== 'left' && name !== 'right') || !stats || !offGrid(stats, whole.minLength)) continue;
+      issues.push(`${piece.name}: lines inside its ${name} face run at slope ${stats.medianSlope} (${percent(stats.onGrid)} at 0.5). Check it on the check image: if its inside looks skewed, add the inner parts (boards, doors, drawers) to the scene and paint it again.`);
+    }
+  }
+  return { name: piece.name, cut: piece.cut, guide, iou: round(iou), coverage: round(coverage), sizeRatio: round(sizeRatio), base, outline, grid, faces, sprite, issues };
+}

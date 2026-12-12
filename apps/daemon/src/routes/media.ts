@@ -23,6 +23,7 @@ import { AccountError } from '../account/errors.js';
 import { CLOUD_REQUEST_ID } from '../account/cloud-media.js';
 import { accountError } from '../account/errors.js';
 import { resolveProjectImageRefs } from '../media/index.js';
+import { isoWorkDir } from '../assets/ops/iso/store.js';
 import type { OpenPixoHostedMedia } from '../media/openpixo-hosted.js';
 import { prepareAgentHostedRequest, type AgentHostedRequest } from '../game/art-budget-spend.js';
 import { hostedImageModelForReferences, referenceImageCount, styleReferenceRefusal, type HostedImageModelChoice } from '../media/hosted-image-service.js';
@@ -548,7 +549,8 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
     if (hostedModel && options.grant) {
       const decision = await prepareAgentHostedRequest({
         ledger: ctx.media.artBudget, hosted: ctx.media.openpixoHosted, grant: options.grant, projectId, metadata: project.metadata,
-        projectDir: resolveProjectDir(PROJECTS_DIR, projectId, project.metadata), service: model, surface, prompt: imageRequest?.prompt ?? body?.prompt,
+        projectDir: resolveProjectDir(PROJECTS_DIR, projectId, project.metadata), workDir: isoWorkDir(RUNTIME_DATA_DIR, projectId),
+        service: model, surface, prompt: imageRequest?.prompt ?? body?.prompt,
         pixelArt, body: body,
       });
       if (!decision.ok) return sendApiError(res, decision.status, decision.code, decision.message);

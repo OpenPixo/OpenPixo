@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OPENPIXO_AGENT_IMAGE_VIEWER_MODEL, type OpenPixoAgentUsageEvent } from '@openpixo/contracts';
 import { closeDatabase, insertProject, openDatabase } from '../../src/db.js';
 import { gameVerifyArtifactDir } from '../../src/game/verify-store.js';
+import { isoWorkDir } from '../../src/assets/ops/iso/store.js';
 import { sendApiError } from '../../src/http/api-errors.js';
 import { OpenPixoAgentGateway, type AgentCloud } from '../../src/openpixo-agent/gateway.js';
 import { runLookCli } from '../../src/openpixo-agent/look-cli.js';
@@ -53,7 +54,7 @@ beforeEach(async () => {
   const app = express();
   app.use(express.json({ limit: '4mb' }));
   registerImageLookRoutes(app, {
-    db, http: { sendApiError } as any, paths: { PROJECTS_DIR: root, ARTIFACTS_DIR: artifactsDir },
+    db, http: { sendApiError } as any, paths: { PROJECTS_DIR: root, ARTIFACTS_DIR: artifactsDir, RUNTIME_DATA_DIR: path.join(root, 'data') },
     authorizeProjectToolRequest: async (_res, projectId) => ({ projectId }), gateway,
     recipeCandidateFile: async () => candidateFile,
   });
@@ -130,6 +131,22 @@ describe('pixo look', () => {
     await writeFile(candidateFile, await png(16, 16));
     expect((await look(token, { path: path.join(root, 'recipe-runs', 'x', 'staged.png'), question: 'Is the sprite centred?' })).status).toBe(200);
     expect(sent).toHaveLength(4);
+
+    // The isometric kit's layout and check images of this project, by the absolute path its report printed.
+    candidateFile = null;
+    const kit = path.join(isoWorkDir(path.join(root, 'data'), 'game'), '0123456789ab');
+    await mkdir(kit, { recursive: true });
+    for (const name of ['image.png', 'check-0a1b2c3d.png', 'map.png']) await writeFile(path.join(kit, name), await png(16, 16));
+    expect((await look(token, { path: path.join(kit, 'image.png'), question: 'Are the shapes grey?' })).status).toBe(200);
+    expect((await look(token, { path: path.join(kit, 'check-0a1b2c3d.png'), question: 'Do the edges sit on the green lines?' })).status).toBe(200);
+    expect(sent).toHaveLength(6);
+    // Not its other files, nor another project's.
+    expect((await look(token, { path: path.join(kit, 'map.png'), question: 'What is this?' })).status).toBe(403);
+    const other = path.join(isoWorkDir(path.join(root, 'data'), 'other'), '0123456789ab');
+    await mkdir(other, { recursive: true });
+    await writeFile(path.join(other, 'image.png'), await png(16, 16));
+    expect((await look(token, { path: path.join(other, 'image.png'), question: 'What is this?' })).status).toBe(403);
+    expect(sent).toHaveLength(6);
   });
 
   it('refuses without a token, outside a hosted run, outside the project, for a non-image or an empty question, and never calls the cloud', async () => {

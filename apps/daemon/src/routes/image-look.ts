@@ -1,4 +1,4 @@
-import { readFile, realpath, stat } from 'node:fs/promises';
+import { lstat, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { Express } from 'express';
 import {
@@ -6,6 +6,7 @@ import {
   type CloudToolCloudRequest, type CloudToolInfo, type CloudToolResponse, type ImageLookResponse,
 } from '@openpixo/contracts';
 import { record } from '../account/supabase.js';
+import { isoViewableFile, isoWorkDir } from '../assets/ops/iso/store.js';
 import { getProject } from '../db.js';
 import { gameVerifyArtifact, gameVerifyArtifactDir } from '../game/verify-store.js';
 import { createToolRequestAuth } from '../http/tool-request-auth.js';
@@ -16,7 +17,8 @@ import type { RouteDeps } from '../server-context.js';
 import { CLOUD_TOOL_ENDPOINT, IMAGE_LOOK_TOOL_ENDPOINT, toolTokenRegistry } from '../tool-tokens.js';
 
 export interface RegisterImageLookRoutesDeps extends RouteDeps<'db' | 'http' | 'authorizeProjectToolRequest'> {
-  paths: { PROJECTS_DIR: string; ARTIFACTS_DIR: string };
+  /** `RUNTIME_DATA_DIR` lets a look open the isometric kit's layout and check images of this project. */
+  paths: { PROJECTS_DIR: string; ARTIFACTS_DIR: string; RUNTIME_DATA_DIR?: string };
   gateway: Pick<OpenPixoAgentGateway, 'hasRun' | 'sideRequest' | 'toolRequest'>;
   /** The cloud tools a hosted run may call; `look` among them means the cloud holds the look prompt. */
   cloudTools?: (() => Promise<readonly CloudToolInfo[]>) | undefined;
@@ -38,7 +40,8 @@ const isInside = (root: string, target: string) => {
 
 /**
  * The file a look reads: a project file through the project's own symlink-aware boundary, a
- * verification image of this project, or a staged recipe candidate of this game. Anything else
+ * verification image of this project, a staged recipe candidate of this game, or a layout or check
+ * image the isometric kit printed for this project. Anything else
  * is refused, traversal and links out included.
  */
 async function resolveLookFile(ctx: RegisterImageLookRoutesDeps, projectId: string, metadata: unknown, requested: string): Promise<string> {
@@ -54,6 +57,12 @@ async function resolveLookFile(ctx: RegisterImageLookRoutesDeps, projectId: stri
     }
     const candidate = await ctx.recipeCandidateFile?.(projectId, absolute).catch(() => null);
     if (candidate) return candidate;
+    const kitImage = ctx.paths.RUNTIME_DATA_DIR ? isoViewableFile(isoWorkDir(ctx.paths.RUNTIME_DATA_DIR, projectId), absolute) : null;
+    if (kitImage) {
+      const info = await lstat(kitImage).catch(() => null);
+      if (!info?.isFile() || info.isSymbolicLink()) throw new ImageLookError(404, 'FILE_NOT_FOUND', `No image at ${requested}.`);
+      return kitImage;
+    }
     const projectDir = resolveProjectDir(ctx.paths.PROJECTS_DIR, projectId, metadata);
     const roots = [projectDir, await realpath(projectDir).catch(() => projectDir)];
     const root = roots.find((dir) => isInside(dir, absolute));

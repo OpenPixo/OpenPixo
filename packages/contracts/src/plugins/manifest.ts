@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ASSET_OP_NAMES } from '../api/asset-ops.js';
+import { PANEL_ASSET_OP_NAMES } from '../api/asset-ops.js';
 
 // `pixo.json` schema (v1). Mirrors docs/schemas/openpixo.plugin.v1.json
 // with one addition: this Zod schema is permissive on the top level so adapter
@@ -155,7 +155,7 @@ export const RecipeSchema = z.object({
    * `keep: false` passes a step's files on to the next step without staging them, so a
    * result does not carry every intermediate frame into the game when it is saved.
    */
-  postprocess: z.array(z.object({ op: z.enum(ASSET_OP_NAMES), params: z.record(z.unknown()).optional(), optional: z.boolean().optional(), keep: z.boolean().optional() })).optional(),
+  postprocess: z.array(z.object({ op: z.enum(PANEL_ASSET_OP_NAMES), params: z.record(z.unknown()).optional(), optional: z.boolean().optional(), keep: z.boolean().optional() })).optional(),
   checks: z.array(RecipeCheckSchema).optional(),
   output: z.object({
     dir: z.string().refine(isRecipeRelativePath, 'output.dir must be relative and contain no ..'),

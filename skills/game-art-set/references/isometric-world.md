@@ -13,7 +13,7 @@ Part of the game-art-set skill; read its SKILL.md and [isometric-kit.md](isometr
 | --- | --- |
 | World axes | `x` and `z` on the ground in cells, `y` up. Larger `x + z` is nearer the camera. |
 | Screen position | `sx = (x − z) · W/2`, `sy = (x + z) · W/4 − y · 0.61 W`, with `W` the tile width from the style sheet |
-| Sprite data | Per sprite: `w`, `h`, the foot pixel `anchor: [ax, ay]` and the pixels per cell of its sheet, in one JSON next to the images |
+| Sprite data | Per sprite: `w`, `h`, the foot pixel `anchor: [ax, ay]` and the pixels per cell of its sheet, in one JSON next to the images (`pixo asset iso cut` writes it as `sprites.json`, with the sheet's scale as `B`) |
 | Sorting box | Per object: a 3D box `x0..x1, z0..z1, y0..y1` that matches what is drawn |
 | Passes | Ground, then contact shadows, then objects |
 
