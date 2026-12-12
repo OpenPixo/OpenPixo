@@ -1,7 +1,10 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { GAME_RECIPES_PROMPT_LIMIT, isLocalRecipe, PluginManifestSchema, resolveLocalizedText, type GameRecipePromptEntry, type Recipe, type RecipeDetail, type RecipeSummary } from '@openpixo/contracts';
+import {
+  GAME_RECIPES_PROMPT_LIMIT, gameGenreId, gameTemplateMatchesSetup, isLocalRecipe, PluginManifestSchema, resolveLocalizedText,
+  type GameArchitecture, type GamePerspective, type GameRecipePromptEntry, type ProjectMetadata, type Recipe, type RecipeDetail, type RecipeSummary,
+} from '@openpixo/contracts';
 
 export interface RecipeFilter { surface?: string; category?: string; engine?: string;
   /** Only the Tools page's (工具) tools. */
@@ -111,16 +114,69 @@ export function findRecipe(recipes: RecipeDetail[], id: string): RecipeDetail {
 const promptRank = (recipe: RecipeDetail) => recipe.surface === 'code' ? 3 : recipe.local || recipe.category === 'action' ? 2 : recipe.category === 'plain' ? 1 : 0;
 const is3dOnlyPreset = (recipe: RecipeDetail) => recipe.category === '3d' || recipe.id === 'pbr-texture' || recipe.id === 'skybox';
 
-export function gameRecipePromptEntries(bundledPluginsDir: string, engine?: string, locale?: string): GameRecipePromptEntry[] {
+type StarterContext = Pick<ProjectMetadata, 'templateId' | 'gamePlan' | 'gameSetup'>;
+
+// Match the stored setup value, never a word in the pitch or the latest message.
+// A kit already owns its loop. These briefs target only the two plain 2D starters.
+function starterReferences(project: StarterContext | null | undefined, engine?: string): string[] {
+  if (project?.gamePlan?.status !== 'approved' || !project.gameSetup?.genre) return [];
+  if (!(engine === 'phaser' && project.templateId === 'phaser3-vite') &&
+      !(engine === 'godot' && project.templateId === 'godot4-2d')) return [];
+  const setup = project.gameSetup;
+  // Tile-based briefs can use an angled grid. Both flat arenas assume top-down movement.
+  const tiles = ['top-down-2d', 'isometric-2d'] as const;
+  const board = ['ui-2d', 'top-down-2d'] as const;
+  const match = (id: string, perspectives: readonly GamePerspective[], architecture: GameArchitecture) =>
+    gameTemplateMatchesSetup({ perspectives, architecture }, setup) ? [id] : [];
+  switch (gameGenreId(setup.genre)) {
+    case 'platformer':
+      // One side-scrolling level, optionally with stompable enemies.
+      if (setup.architecture?.world) return [];
+      return match('starter-platformer', ['side-2d'], {
+        combat: setup.architecture?.combat === 'none' ? 'none' : 'active', progression: 'none',
+      });
+    case 'shooter':
+      return match('starter-topdown-shooter', ['top-down-2d'], { world: 'arena', combat: 'active', progression: 'none' });
+    case 'survivors':
+      return match('starter-survivors', ['top-down-2d'], { world: 'arena', combat: 'auto', progression: 'run-upgrades' });
+    case 'roguelike':
+      // This grid crawler supports both real-time and turn-based bump attacks.
+      return match('starter-roguelike-dungeon', tiles, {
+        world: 'dungeon', combat: setup.architecture?.combat === 'active' ? 'active' : 'turn-based', progression: 'none',
+      });
+    case 'tower-defense':
+      return match('starter-tower-defense', tiles, { world: 'board', combat: 'auto', progression: 'run-upgrades' });
+    case 'life-sim':
+      return match('starter-cozy-farm', tiles, { world: 'board', combat: 'none', progression: 'persistent' });
+    case 'deckbuilder':
+      return [
+        ...match('starter-card-battler', board, { world: 'board', combat: 'turn-based',
+          progression: setup.architecture?.progression === 'none' ? 'none' : 'run-upgrades' }),
+        ...match('starter-deckbuilder-roguelite', board, { world: 'board', combat: 'none', progression: 'run-upgrades' }),
+      ];
+    case 'idle':
+      return match('starter-idle-incremental', board, { world: 'board', combat: 'none', progression: 'persistent' });
+    case 'puzzle':
+      return match('starter-match3', board, { world: 'board', combat: 'none', progression: 'none' });
+    default: return [];
+  }
+}
+
+export function gameRecipePromptEntries(bundledPluginsDir: string, engine?: string, locale?: string, project?: StarterContext | null): GameRecipePromptEntry[] {
   const twoDimensionalEngine = engine === 'phaser';
-  return discoverRecipes(bundledPluginsDir)
-    .filter(recipe => recipe.engines.includes('any') || recipe.engines.includes(engine ?? 'unknown'))
+  const compatible = discoverRecipes(bundledPluginsDir)
+    .filter(recipe => recipe.engines.includes('any') || recipe.engines.includes(engine ?? 'unknown'));
+  const ids = starterReferences(project, engine);
+  const starters = compatible.filter(recipe => recipe.category === 'starter' && recipe.surface === 'code'
+    && ids.includes(recipe.id) && recipe.manifest.tags?.includes(`template:${project?.templateId}`));
+  return compatible.filter(recipe => recipe.category !== 'starter')
     // Presets first (verified ahead of unverified, 2D ahead of 3D on 2D engines), then plain recipes, then actions/tools, then code.
     .sort((a, b) => promptRank(a) - promptRank(b)
       || Number(Boolean(b.verified)) - Number(Boolean(a.verified))
       || (twoDimensionalEngine ? Number(is3dOnlyPreset(a)) - Number(is3dOnlyPreset(b)) : 0)
       || a.id.localeCompare(b.id))
-    .slice(0, GAME_RECIPES_PROMPT_LIMIT)
+    .slice(0, GAME_RECIPES_PROMPT_LIMIT - starters.length)
+    .concat(starters)
     .map(recipe => ({ id: recipe.manifest.name, title: resolveLocalizedText(recipe.manifest.title_i18n, locale) || recipe.title, surface: recipe.surface, category: recipe.category,
       verified: recipe.verified ?? false }));
 }

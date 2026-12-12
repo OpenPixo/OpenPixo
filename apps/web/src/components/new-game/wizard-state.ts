@@ -3,11 +3,16 @@
 // requires, what each screen suggests from the earlier answers, the draft that
 // survives closing the dialog, and the GameProjectSetup the daemon stores.
 import {
+  GAME_GENRE_VALUES,
   GAME_PERSPECTIVES,
   GAME_SETUP_LIMITS,
   GAME_SETUP_SUGGESTED_FIELDS,
   gameFolderNameProblem,
+  gameGenreId,
   gamePlatformsForStores,
+  gameTemplateMatchesGenre,
+  gameTemplateMatchesSetup,
+  type GameArchitecture,
   type GameArtSource,
   type GameControlScheme,
   type GameEngineOption,
@@ -80,16 +85,7 @@ export function isFeaturedGenre(genre: WizardDraft['genre']): boolean {
 }
 
 /** English genre words stored in the setup, so the agent reads the same value in every UI locale. */
-export const GENRE_VALUES: Record<GenrePreset, string> = {
-  platformer: 'platformer', metroidvania: 'metroidvania', shooter: 'shooter', survivors: 'survivors-like (bullet heaven)',
-  'hack-slash': 'hack and slash', fighting: 'fighting',
-  'action-rpg': 'action RPG', 'turn-based-rpg': 'turn-based RPG', roguelike: 'roguelike', deckbuilder: 'deckbuilder',
-  'tower-defense': 'tower defense', tactics: 'turn-based tactics', rts: 'real-time strategy', 'auto-battler': 'auto battler',
-  'life-sim': 'farming and life sim', management: 'management', 'city-builder': 'city builder',
-  'survival-craft': 'survival and crafting', automation: 'automation', idle: 'idle / incremental clicker',
-  'visual-novel': 'visual novel', 'point-and-click': 'point-and-click adventure', puzzle: 'puzzle', horror: 'horror',
-  racing: 'racing', rhythm: 'rhythm', sports: 'sports',
-};
+export const GENRE_VALUES: Record<GenrePreset, string> = GAME_GENRE_VALUES;
 
 export const PIXEL_SIZES = [8, 16, 32, 48, 64] as const;
 
@@ -119,6 +115,8 @@ export interface WizardDraft {
   genre: GenrePreset | 'custom' | '';
   genreCustom: string;
   perspective: GamePerspective | '';
+  /** The player's choices only. A starter's defaults are shown separately. */
+  architecture?: GameArchitecture;
   pitch: string;
   /** Similar games as typed, split when the setup is stored. */
   comparables: string;
@@ -227,7 +225,7 @@ export interface StepContext {
   allowedTemplateIds?: readonly string[];
 }
 
-/** A first-timer making a new game: only 2D, and only the Phaser and Godot starters. */
+/** A first-timer making a new game gets suggestions without losing any engine choices. */
 export function isBeginner(context: Pick<StepContext, 'mode' | 'experience'>): boolean {
   return context.mode === 'create' && context.experience === 'first';
 }
@@ -262,8 +260,11 @@ export const BEGINNER_ENGINES = ['phaser', 'godot'] as const;
 
 /** Whether a starter is a kit for the chosen genre: one that already has that genre's systems built. */
 export function isKitFor(template: GameTemplateSummary, genre: WizardDraft['genre'] | undefined): boolean {
-  return Boolean(genre && template.genres?.includes(genre));
+  return Boolean(genre && template.genres?.length && gameTemplateMatchesGenre(template, genre));
 }
+
+type StarterChoices = Pick<WizardDraft, 'perspective' | 'templateId' | 'architecture'> & { genre?: WizardDraft['genre'] };
+type StarterPreferences = StarterChoices & Pick<WizardDraft, 'stores' | 'steamLater' | 'scope'>;
 
 /**
  * The starters that fit the chosen perspective. The sample is a finished game,
@@ -272,15 +273,15 @@ export function isKitFor(template: GameTemplateSummary, genre: WizardDraft['genr
  * longer hidden from 3D or Three.js starters.
  */
 export function startersFor(
-  draft: Pick<WizardDraft, 'perspective' | 'templateId'> & { genre?: WizardDraft['genre'] },
+  draft: StarterChoices,
   templates: readonly GameTemplateSummary[],
   _beginner = false,
 ): GameTemplateSummary[] {
-  const dimension = perspectiveDimension(draft.perspective);
+  const setup = { perspective: draft.perspective || undefined, architecture: draft.architecture };
   return templates.filter(template => {
     if (template.id === SAMPLE_TEMPLATE_ID) return template.id === draft.templateId;
     if (template.genres?.length && !isKitFor(template, draft.genre)) return false;
-    return !dimension || dimension === 'both' || templateDimension(template) === dimension;
+    return gameTemplateMatchesSetup(template, setup);
   });
 }
 
@@ -298,7 +299,7 @@ function wantsNativeBuild(draft: Pick<WizardDraft, 'stores' | 'steamLater' | 'sc
  * exports. Either way a starter this machine can run comes before one it cannot.
  */
 export function recommendedStarter(
-  draft: Pick<WizardDraft, 'stores' | 'steamLater' | 'scope' | 'perspective' | 'templateId'> & { genre?: WizardDraft['genre'] },
+  draft: StarterPreferences,
   templates: readonly GameTemplateSummary[],
   engines: readonly GameEngineOption[] | undefined,
   beginner = false,
@@ -350,7 +351,7 @@ export function engineInstallHelp(option: Pick<GameEngineOption, 'missingTools'>
 
 /** The starter to offer instead of one this computer cannot run: the recommended one when it runs here. */
 export function runnableAlternative(
-  draft: Pick<WizardDraft, 'stores' | 'steamLater' | 'scope' | 'perspective' | 'templateId'> & { genre?: WizardDraft['genre'] },
+  draft: StarterPreferences,
   templates: readonly GameTemplateSummary[],
   engines: readonly GameEngineOption[] | undefined,
   beginner = false,
@@ -486,6 +487,7 @@ export function draftToSetup(draft: WizardDraft, references: readonly string[] =
     ...(draft.studio.trim() ? { studio: draft.studio.trim() } : {}),
     ...(genreValue(draft) ? { genre: genreValue(draft) } : {}),
     ...(draft.perspective ? { perspective: draft.perspective } : {}),
+    ...(draft.architecture && Object.keys(draft.architecture).length ? { architecture: draft.architecture } : {}),
     ...(draft.pitch.trim() ? { pitch: draft.pitch.trim() } : {}),
     ...(comparables.length ? { comparables } : {}),
     ...(draft.players.length ? { players: draft.players } : {}),
@@ -526,7 +528,7 @@ function suggestedFields(draft: WizardDraft, present: Record<GameSetupSuggestedF
 export function setupToDraft(setup: GameProjectSetup | null | undefined): WizardDraft {
   const draft = emptyDraft();
   if (!setup) return draft;
-  const preset = (Object.keys(GENRE_VALUES) as GenrePreset[]).find(id => GENRE_VALUES[id] === setup.genre);
+  const preset = gameGenreId(setup.genre);
   const resolution = setup.display
     ? RESOLUTION_PRESETS.find(item => item.width === setup.display!.width && item.height === setup.display!.height)?.id ?? 'custom'
     : '';
@@ -540,6 +542,7 @@ export function setupToDraft(setup: GameProjectSetup | null | undefined): Wizard
     genre: preset ?? (setup.genre ? 'custom' : ''),
     genreCustom: preset ? '' : setup.genre ?? '',
     perspective: setup.perspective ?? '',
+    ...(setup.architecture ? { architecture: setup.architecture } : {}),
     pitch: setup.pitch ?? '',
     comparables: setup.comparables?.join(', ') ?? '',
     stores: release?.stores ?? [],
@@ -605,7 +608,7 @@ export function suggestedSetup(draft: WizardDraft): Pick<WizardDraft, 'resolutio
   const controls: GameControlScheme[] = [];
   if (!mobileOnly(draft)) {
     controls.push('keyboard');
-    if (['ui-2d', 'isometric-2d', 'first-person-3d', 'top-down-3d'].includes(draft.perspective)) controls.push('mouse');
+    if (['ui-2d', 'isometric-2d', 'isometric-3d', 'first-person-3d', 'top-down-3d'].includes(draft.perspective)) controls.push('mouse');
   }
   const steam = draft.stores.includes('steam') || (draft.scope === 'long' && draft.steamLater);
   if (steam && draft.perspective !== 'ui-2d') controls.push('gamepad');

@@ -24,9 +24,10 @@
   <a href="#架构">架构</a> ·
   <a href="#pixo-命令行">命令行</a> ·
   <a href="#扩展-openpixo">扩展</a> ·
-  <a href="#开发">开发</a> ·
-  <a href="README.md">English</a>
+  <a href="#开发">开发</a>
 </p>
+
+<p align="center"><a href="README.md">English</a> · <b>简体中文</b></p>
 
 <p align="center"><img src="docs/readme/openpixo-hero.webp" alt="OpenPixo 桌面应用：左边是试玩反馈和 Codex 第 4 阶段的修复，右边是正在运行的 Phaser 游戏，上次验证通过" width="100%"></p>
 <p align="center"><sub>《Sakura Nightfall》是 Codex 在 OpenPixo 里分五个阶段做出来的 Phaser 游戏。用户玩一个阶段、说出问题，agent 修好，<code>pixo game verify</code> 通过后这一轮才算完成。</sub></p>
@@ -54,7 +55,7 @@
 - `pixo game export` 把网页游戏打包成一个可离线游玩的 HTML 文件。
 
 **素材**
-- 30 个配方：13 个素材配方（8 方向行走动画、角色三视图、无缝地块、图标集、特效序列、视差背景、天空盒、九宫格界面、PBR 贴图、音效包、循环音乐、角色配音、图片转 3D），10 个游戏起步模板，7 个功能配方（存档、设置、对话、背包、手柄、多语言、成就）。
+- 素材配方覆盖角色动画、地块、界面、特效、配乐、配音和 3D 模型。另有 10 个游戏起步配方和 7 个功能配方，为 agent 提供开发说明。
 - 配方结果先作为候选暂存，由你或 agent 明确采用；每个采用的文件都记录来源：配方、模型、提示词和种子。
 - 面向引擎的确定性图片处理：裁切、去边、补齐到 2 的幂、最近邻缩放、翻转和旋转。
 
@@ -94,8 +95,14 @@ pnpm tools-dev                 # 启动 daemon、网页界面和桌面应用，�
 ## 快速上手
 
 1. **开始一个游戏。** 点 **新建游戏** 描述它，或者打开一个已经有游戏的文件夹。
-2. **商量好计划。** agent 和你确认玩法、画风和引擎，给你看画风小样，然后提出 3–6 个阶段。你批准之前它不会写任何文件。
+2. **商量好计划。** agent 和你确认玩法、画风和引擎，给你看画风小样，然后提出 3–6 个阶段。你批准计划后，智能体才会开始修改项目。
 3. **边做边玩。** 它每轮做一个阶段，验证并试玩，再告诉你怎么试。用游戏面板里的 **运行**、**试玩** 和 **调参**，或者直接告诉它哪里感觉不对。
+
+**选择起点。** 在 **新建游戏 → 更多设定** 中选择类型和视角。还可以指定地图结构、战斗方式和成长方式，没想好的保留 **不限** 即可。例如，选择 **2D 斜视角（等距）** 可以使用 Phaser 或 Godot 2D 项目，选择 **3D 斜俯视（等距）** 则会使用 3D 模板。没有匹配的套件时，OpenPixo 会推荐兼容的基础模板。你批准计划后，智能体再按选定的玩法搭建系统。
+
+Phaser 和 Three.js 的[网页基础模板](game-templates/README.md#web-starter-setup)会按选定的 2D 或 3D 视角启动。比如，选择房间闯关、主动战斗和装备掉落，新项目会带上可编辑的地图、战斗和装备模块。你仍然可以决定怎样开门、技能如何结算、装备改变什么属性。已有游戏的文件保持不变。
+
+选择 **割草生存** 和 **2D 俯视**，即可使用[《星落果园》](game-templates/phaser3-survivors/files/README.md)。用 WASD、方向键或触控移动，拾取宝石，选择升级，撑过六波敌人。选择 **互动故事** 可使用 Phaser 或 Godot 剧情套件。也可以手动选择基础模板。
 
 ## 支持的 agent
 
@@ -111,8 +118,8 @@ pnpm tools-dev                 # 启动 daemon、网页界面和桌面应用，�
 
 | 引擎 | 识别依据 | 检查 / 构建 / 运行 | 脚本化试玩 | 起步模板 |
 | --- | --- | --- | --- | --- |
-| Godot 4 | `project.godot` | 无界面导入；设置了导出预设时导出；运行 | ✓（MovieMaker 录制） | 10 |
-| Phaser、three.js、普通网页 | `package.json`、`index.html` | 项目自己的 `check`、`build`、`dev`（或 `preview`）脚本 | ✓（应用内浏览器） | 10（Phaser） |
+| Godot 4 | `project.godot` | 无界面导入、按预设导出、运行 | 仅 MovieMaker 录制 | 2D、3D、剧情套件 |
+| Phaser、three.js、普通网页 | `package.json`、`index.html` | 项目自己的 `check`、`build`、`dev`（或 `preview`）脚本 | ✓（应用内浏览器） | Phaser 2D、平台跳跃示例、剧情和割草生存套件、Three.js 3D |
 | Unity | `ProjectSettings/ProjectVersion.txt` | 批处理模式检查；项目有编辑器构建方法时构建 | — | — |
 | Bevy | `Cargo.toml` | `cargo check`、`cargo run` | — | — |
 | Cocos Creator 3 | `project.json` | 命令行构建 | — | — |
@@ -142,6 +149,10 @@ flowchart TB
 ## `pixo` 命令行
 
 ```powershell
+pixo project game-templates --json
+pixo project game-templates --genre survivors --perspective isometric-2d --world rooms --combat active --progression loot --json
+pixo project create-game --template phaser3-survivors --dir "$HOME\Games" --name orchard --create-parent --json
+pixo project create-game --template phaser3-vite --dir "$HOME\Games" --name adventure --create-parent --genre action-rpg --perspective isometric-2d --world rooms --combat active --progression loot --json
 pixo game verify --steps check,build,run --screenshot --json
 pixo game playtest --preset runJump --json
 pixo game playtest --preset monkey --seed 42 --duration 15
@@ -165,8 +176,8 @@ pixo --help
 
 | 扩展 | 位置 | 格式 |
 | --- | --- | --- |
-| 技能（31） | [`skills/`](skills/) | 带 frontmatter 的 `SKILL.md`：触发词、引擎、模式。只在任务需要时读取。[协议](docs/skills-protocol.md) |
-| 配方（30） | [`plugins/_official/recipes/`](plugins/_official/recipes/) | `pixo.json`（`urn:openpixo:plugin:v1`），声明带类型的输入、目标引擎、后处理和检查 |
+| 技能 | [`skills/`](skills/) | 带 frontmatter 的 `SKILL.md`：触发词、引擎、模式。只在任务需要时读取。[协议](docs/skills-protocol.md) |
+| 配方 | [`plugins/_official/recipes/`](plugins/_official/recipes/) | `pixo.json`（`urn:openpixo:plugin:v1`），声明带类型的输入、目标引擎、后处理和检查 |
 | 画风（20） | [`plugins/_official/styles/`](plugins/_official/styles/) | 纯数据的画风片段、调色板和约束，项目可以固定一个 |
 | 插件 | [`plugins/`](plugins/README.zh-CN.md) | 带市场元数据的可安装包。[规范](docs/plugins-spec.zh-CN.md) · [发布](docs/publishing-a-plugin.zh-CN.md) |
 | MCP 服务 | 设置、`pixo mcp add` | 每次运行时传给 agent 的外部工具 |

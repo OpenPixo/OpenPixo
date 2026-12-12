@@ -40,10 +40,12 @@ For gameplay, input, animation, physics, camera or interaction changes, choose a
 
 ### What "playable" means
 
-A stage or a game is playable only when a playtest in this run drove its core loop with real input and the game answered. A fix or a change to one part needs only the playtest of the part it changed, not this whole loop. For the loop this stage has, that means: the player moves or acts under the keys, mouse or touch the game uses; the goal can be reached (a win, a score, a cleared level, a finished round); and the way to lose happens (health reaches zero, time runs out, an enemy gets through). Startup, a menu, a title screen or a still screenshot is not playable.
+A stage or a game is playable only when a playtest in this run drove its core loop with real input and the game answered. A fix or a change to one part needs only the playtest of the part it changed, not this whole loop. Startup, a menu, a title screen or a still screenshot is not playable.
 
-- End every build stage with that playtest: script inputs that move, win and lose. A quick setup is fine for reaching the end (start next to the goal, one enemy with one hit point) when it goes through the game's own code; remove it afterwards.
+- End every build stage with that playtest. From the confirmed first minute and this stage's goals, pick actions and expected results the player can see. Use the game's own controls. A temporary shortcut to a late moment is fine if it still exercises the game's rules. Remove it afterwards.
+- Exercise both success and failure when the stage has them. Examples include a platformer (move, win and lose) and horde survival (upgrade, die, restart and reach the time goal if present). Never invent a win or loss to pass a check.
+- In a branching story, verify that different choices lead to different branches. In an open-ended game, complete a cycle and check its effect (plant, sleep, harvest, sell and check the balance). Where progress should persist, save and reload with isolated test data and check what survived.
 - Read the frames and errors, fix what fails, and run it again.
 - In the reply, say in plain words what you tried and what happened, for example "pressed → and Space: the fox runs and jumps; reached the flag: the win screen shows; fell into the pit: game over".
-- When the host cannot send input (Unity, Godot's movie capture) or the playtest is unavailable, say the stage is not playtested yet and what the user should try first. Never call it playable."
+- A passing capture alone cannot prove the loop works. If real input or its outcome could not be verified, say the stage is not playtested yet and what the user should try first. Never call it playable."
 `;

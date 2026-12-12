@@ -3,7 +3,7 @@
 // then built one stage per turn. The state lives on `metadata.gamePlan`, is
 // daemon-owned, and is absent on projects that never needed planning (an
 // imported game, a project from before the rule).
-import type { GameEngineId } from './game-project.js';
+import type { GameEngineId, GameTemplateSummary } from './game-project.js';
 import type { Project, ProjectMetadata } from './projects.js';
 
 export const GAME_PLAN_STATUSES = ['planning', 'approved'] as const;
@@ -76,7 +76,7 @@ export interface GameEngineOption {
   engine: GameEngineId;
   name: string;
   /** Starter templates in `pixo game scaffold`; empty when the engine has none. */
-  templates: Array<{ id: string; name: string; genres?: string[] }>;
+  templates: Array<Pick<GameTemplateSummary, 'id' | 'name' | 'genres' | 'perspectives' | 'architecture'>>;
   /** False when a tool the engine needs was not found on this machine. */
   available: boolean;
   /** Tools the host could not find. */

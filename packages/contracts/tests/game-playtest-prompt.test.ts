@@ -37,14 +37,26 @@ it('opens one overview per playtest and a single frame only for a detail', () =>
 });
 
 // Startup or a still screenshot used to count as done; a stage now ends with its loop driven by input.
-it('defines playable as the core loop driven with real input: move, win, lose', () => {
+it('requires real player input and evidence of the outcome even when capture succeeds', () => {
   const block = renderGameVerificationBlock();
   expect(block).toContain('### What "playable" means');
   expect(block).toContain('drove its core loop with real input and the game answered');
   expect(block).toContain('Startup, a menu, a title screen or a still screenshot is not playable.');
-  expect(block).toContain('End every build stage with that playtest: script inputs that move, win and lose.');
+  expect(block).toContain('End every build stage with that playtest');
+  expect(block).toContain('A passing capture alone');
+  expect(block).toContain('the stage is not playtested yet');
   expect(block).toContain('say in plain words what you tried and what happened');
   expect(block).toContain('Never call it playable.');
+});
+
+it('checks the promised first minute and tests only outcomes the game actually has', () => {
+  const block = renderGameVerificationBlock();
+  expect(block).toContain('confirmed first minute');
+  expect(block).toContain('move, win and lose');
+  expect(block).toContain('Never invent a win or loss');
+  expect(block).toContain('different choices lead to different branches');
+  expect(block).toContain('save and reload');
+  expect(block).not.toContain('script inputs that move, win and lose.');
 });
 
 it('sizes the checking to the request: one verify and one look for a small change, then reply', () => {

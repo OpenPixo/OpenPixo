@@ -112,7 +112,12 @@ export async function gameEngineOptions(
       available,
       missingTools: available || !needs ? [] : [needs.report],
     };
-    option.templates.push({ id: template.id, name: template.name, ...(template.genres ? { genres: template.genres } : {}) });
+    option.templates.push({
+      id: template.id, name: template.name,
+      ...(template.genres && { genres: template.genres }),
+      ...(template.perspectives && { perspectives: template.perspectives }),
+      ...(template.architecture && { architecture: template.architecture }),
+    });
     options.set(template.engine, option);
   }
   for (const { engine, tool } of INSTALLED_ONLY_ENGINES) {

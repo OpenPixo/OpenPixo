@@ -95,8 +95,18 @@ describe('the plan state at the daemon HTTP boundary', () => {
 
     it('plans a template project from the wizard, but not the finished sample', async () => {
       const parent = await folder('template-parent');
-      const created = await (await post('/api/projects/game-from-template', { templateId: 'phaser3-vite', parentDir: parent, name: 'new-one', setup: { genre: 'platformer' } })).json() as CreateGameFromTemplateResponse;
+      const setup = {
+        genre: 'action RPG', perspective: 'isometric-2d',
+        architecture: { world: 'rooms', combat: 'active', progression: 'loot' },
+      };
+      const templateId = 'phaser3-vite';
+      const response = await post('/api/projects/game-from-template', { templateId, parentDir: parent, name: 'new-one', setup });
+      expect(response.status, await response.clone().text()).toBe(200);
+      const created = await response.json() as CreateGameFromTemplateResponse;
       expect(created.project.metadata?.gamePlan?.status).toBe('planning');
+      expect((await project(created.project.id)).metadata).toMatchObject({
+        templateId, gamePlan: { status: 'planning' }, gameSetup: setup,
+      });
       const sample = await (await post('/api/projects/game-from-template', { templateId: GAME_SAMPLE_TEMPLATE_ID, parentDir: parent, name: 'sample-one' })).json() as CreateGameFromTemplateResponse;
       expect(sample.project.metadata?.gamePlan).toBeUndefined();
     });
@@ -354,6 +364,28 @@ describe('the plan state at the daemon HTTP boundary', () => {
       expect(context).toMatchObject({ projectDir: dir, profile: { engine: 'phaser' } });
     });
 
+    it('checks the approved setup before scaffolding and records the compatible plain starter', async () => {
+      const dir = await folder('IsoScaffold');
+      const id = await create();
+      expect((await post(`/api/projects/${id}/working-dir`, { baseDir: dir })).status).toBe(200);
+      const setup = { perspective: 'isometric-2d', architecture: { world: 'rooms', combat: 'active', progression: 'loot' } };
+      const saved = await fetch(`${base}/api/projects/${id}/game-setup`, {
+        method: 'PUT', headers: { ...json, Origin: base }, body: JSON.stringify({ setup }),
+      });
+      expect(saved.status).toBe(200);
+      expect((await post(`/api/projects/${id}/game-plan/approve`)).status).toBe(200);
+      const scaffold = (templateId: string) => post(`/api/projects/${id}/game/scaffold`, { templateId });
+      const mismatch = await scaffold('phaser3-survivors');
+      expect(mismatch.status).toBe(400);
+      expect((await mismatch.json() as ApiErrorResponse).error.code).toBe('INVALID_REQUEST');
+      expect(await folderHoldsExistingWork(dir)).toBe(false);
+      const done = await scaffold('phaser3-vite');
+      expect(done.status, await done.clone().text()).toBe(200);
+      expect((await project(id)).metadata).toMatchObject({ templateId: 'phaser3-vite', gameSetup: setup });
+      expect(JSON.parse(await readFile(path.join(dir, 'src/openpixo-view.json'), 'utf8')))
+        .toEqual({ perspective: 'isometric-2d', modules: ['map', 'combat', 'equipment'] });
+    });
+
     it('never scaffolds over existing work and rejects an unknown starter', async () => {
       const dir = await folder('Occupied');
       const id = await create();
@@ -558,8 +590,12 @@ describe('engine options offered while planning', () => {
     const options = await gameEngineOptions(root, id => id === 'npm' ? 'C:\\tools\\npm.cmd' : null);
     const byEngine = new Map(options.map(option => [option.engine, option]));
     expect(byEngine.get('phaser')).toMatchObject({ available: true, missingTools: [] });
-    // The Phaser story kit (2026-11-20) is a second Phaser starter.
-    expect(byEngine.get('phaser')?.templates.map(template => template.id)).toEqual(['phaser3-story', 'phaser3-vite']);
+    expect(byEngine.get('phaser')?.templates).toMatchObject([
+      { id: 'phaser3-story', genres: ['visual-novel'] },
+      { id: 'phaser3-survivors', genres: ['survivors'], perspectives: ['top-down-2d'],
+        architecture: { world: 'arena', combat: 'auto', progression: 'run-upgrades' } },
+      { id: 'phaser3-vite', perspectives: expect.arrayContaining(['isometric-2d']) },
+    ]);
     expect(byEngine.get('threejs')?.available).toBe(true);
     expect(byEngine.get('godot')).toMatchObject({ available: false, missingTools: ['godot'] });
     expect(byEngine.has('unity')).toBe(false);
@@ -577,7 +613,7 @@ describe('engine options offered while planning', () => {
 describe('starter pages are games, not webpages', () => {
   it('leaves the whole window to the canvas', async () => {
     const root = path.resolve(__dirname, '../../../../game-templates');
-    for (const id of ['phaser3-vite', 'threejs-vite', GAME_SAMPLE_TEMPLATE_ID]) {
+    for (const id of ['phaser3-vite', 'phaser3-story', 'phaser3-survivors', 'threejs-vite', GAME_SAMPLE_TEMPLATE_ID]) {
       const html = await readFile(path.join(root, id, 'files', 'index.html'), 'utf8');
       expect(html, id).toMatch(/margin:\s*0/);
       expect(html, id).toMatch(/overflow:\s*hidden/);

@@ -1,16 +1,25 @@
 # Game templates
 
 Each `<id>/template.json` contains `id`, `name`, `engine` (a game engine id from
-the shared contracts), and `description`. Its `files/` tree is copied verbatim
-into a new, previously nonexistent project directory. The manifest is catalog
+the shared contracts), and `description`. The daemon copies its `files/` tree
+into the project directory and applies the web starter setup described below. The manifest is catalog
 metadata and is not copied. `files/` never includes dependencies or build output.
 Optional `nameZhCN` and `descriptionZhCN` fields provide Simplified Chinese catalog
 copy; `name` and `description` remain the English fallback for API and CLI clients.
 
 An optional `genres` array marks the template as a kit: a starter that already has
-one genre's systems built. Its values are new-game genre preset ids (`visual-novel`);
-the setup dialog offers and recommends the kit only for those genres, and the agent's
-starter list labels it as a kit.
+one genre's systems built. Its values are new-game genre preset ids such as
+`visual-novel` or `survivors`. The launcher recommends a matching kit within
+the current view and pack preferences. A manual choice takes precedence while
+it remains visible. The agent's starter list labels the kit with its genre.
+
+Declare supported camera ids in a nonempty `perspectives` array without duplicates.
+An optional `architecture` object describes which gameplay systems the kit provides.
+For instance, `phaser3-survivors` supports `top-down-2d` and provides
+`{"world":"arena","combat":"auto","progression":"run-upgrades"}`. Each declared field
+must match any corresponding choice in the project setup. An omitted field leaves
+the choice open. A value of `none` explicitly excludes combat or progression.
+See [game-setup.ts](../packages/contracts/src/api/game-setup.ts) for the allowed values.
 
 An optional `<id>/cover.webp` (or `cover.png`) is the catalog cover: an original,
 in-game-style screenshot at 2:1, kept under about 250 KB. It sits beside `files/`,
@@ -32,13 +41,43 @@ the installer about 0.3 MB.
 
 The Vite starters use exact dependency versions and TypeScript only. In a copied
 project, run `pnpm install`, then `pnpm dev` to play or `pnpm build` to build.
-Phaser uses the arrow keys; Three.js displays a lit, rotating cube.
 The `phaser3-sample-platformer` is a complete playable learning sample with local
 pixel art and synthesized sounds. It needs no media generation key. Its
 `generate-assets.ts` regenerates the six original PNG/WAV files using only Node
 built-ins: run `node game-templates/phaser3-sample-platformer/generate-assets.ts`
 from the repository root. The generator stays outside `files/`, so it is not
 copied into new projects.
+
+## Web starter setup
+
+When creating a project or scaffolding a starter, OpenPixo writes the selected
+`perspective` to `src/openpixo-view.json` in two basic web starters.
+
+| Starter | Views |
+| --- | --- |
+| `phaser3-vite` | `side-2d`, `top-down-2d`, `isometric-2d`, `ui-2d` |
+| `threejs-vite` | `first-person-3d`, `third-person-3d`, `top-down-3d`, `isometric-3d` |
+
+Both accept `hd-2d` as a basic starting point. The project still needs its
+sprite planes, scenery and lighting.
+
+The optional `modules` array lists the TypeScript helpers copied from
+[game-sdk/openpixo-gameplay](../game-sdk/openpixo-gameplay/) to `src/openpixo/`.
+Only explicit setup choices add helpers.
+
+| Setup field | Values | Helper |
+| --- | --- | --- |
+| `world` | `rooms`, `dungeon`, `board` | `map` |
+| `combat` | `active`, `auto`, `turn-based` | `combat` |
+| `progression` | `loot` | `equipment` |
+| `progression` | `run-upgrades` | `progression` |
+
+Import the helpers into the game and connect them to input, rules and rendering.
+Changing the list by hand does not copy files. This setup applies only when
+installing these two starters. Editing a project's setup later leaves its code
+intact. Godot projects and dedicated kits keep their own starter files.
+
+## Godot starters and playable kits
 
 Open either Godot starter's `project.godot` in Godot 4 and press F5. No editor plugin
 or C# toolchain is needed. Both open on a title screen and ship what a game sold on
@@ -73,7 +112,14 @@ title, settings and pause screens. `pnpm run check` typechecks and runs
 `scripts/check-story.ts`, which Node 24 runs without an install, so the story check
 also runs in `pixo game verify`.
 
-Both kits ship an `AGENTS.md`: the project notes Codex and OpenCode load into an
+`phaser3-survivors` is a playable horde survival kit with six waves, three enemy
+behaviours and seven upgrades. `src/model.ts` runs fixed simulation steps with a
+seed, independently of Phaser. Run `node src/rules-check.ts` without installing
+dependencies. The same checks run on check and build. `src/tuning.json` exposes
+seven controls in Tune. See the [kit guide](phaser3-survivors/files/README.md)
+for controls and a playtest.
+
+The kits ship an `AGENTS.md`: the project notes Codex and OpenCode load into an
 agent's instructions on their own (see `renderProjectNotesRule`), so an agent starts
 with the kit's map instead of reading the project. Keep it under about 60 lines; the
 agent updates it as the game grows. The README is the full manual.

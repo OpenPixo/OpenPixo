@@ -115,6 +115,12 @@ beforeEach(() => {
       { id: 'phaser3-vite', name: 'Phaser 3 · 2D', engine: 'phaser', description: 'Starter' },
       { id: 'threejs-vite', name: 'Three.js · 3D', engine: 'threejs', description: 'Cube' },
       { id: 'godot4-2d', name: 'Godot 4 · 2D', engine: 'godot', description: 'Godot 2D' },
+      { id: 'phaser3-story', name: 'Phaser story · 2D', engine: 'phaser', genres: ['visual-novel'], description: 'Story' },
+      { id: 'godot4-story', name: 'Godot story · 2D', engine: 'godot', genres: ['visual-novel'], description: 'Story' },
+      { id: 'phaser3-survivors', name: 'Phaser survivors · 2D', engine: 'phaser', genres: ['survivors'], description: 'Survivors',
+        perspectives: ['top-down-2d'], architecture: { world: 'arena', combat: 'auto', progression: 'run-upgrades' } },
+      { id: 'test-multi-genre', name: 'Custom kit · 2D', engine: 'phaser', genres: ['action-rpg', 'hack-slash', 'roguelike'], description: 'Custom kit',
+        perspectives: ['isometric-2d'], architecture: { world: 'rooms', combat: 'active', progression: 'loot' } },
       sampleTemplate,
     ],
     defaultParentDir: 'C:\\Games',
@@ -170,6 +176,171 @@ describe('NewGameDialog (1-screen launcher)', () => {
     }));
     expect(sessionStorage.getItem('pixo:auto-send-prompt:game-id')).toBe('A 3D cozy floating-island builder');
     expect(sessionStorage.getItem('pixo:game-setup-closed:game-id')).toBe('1');
+  });
+
+  describe('genre kits', () => {
+    function selectedStarter() {
+      const engines = screen.getByRole('radiogroup', { name: en['game.launcher.engineLabel'] });
+      return within(engines).getByRole('radio', { checked: true }).getAttribute('aria-label');
+    }
+
+    async function openSettings(initialPack?: StoreCatalogItem) {
+      render(<NewGameDialog onClose={vi.fn()} onCreated={vi.fn()} initialPack={initialPack} />);
+      await screen.findByRole('radio', { name: 'Phaser 3 · 2D' });
+      fireEvent.click(screen.getByRole('button', { name: en['game.launcher.moreSettings'] }));
+      return screen.getByLabelText(en['game.launcher.optionalGenre']);
+    }
+
+    it('follows the matching kit until the user chooses a starter', async () => {
+      const genre = await openSettings();
+      fireEvent.change(genre, { target: { value: 'visual-novel' } });
+      expect(selectedStarter()).toBe('Phaser story · 2D');
+      fireEvent.change(genre, { target: { value: 'survivors' } });
+      expect(selectedStarter()).toBe('Phaser survivors · 2D');
+      fireEvent.change(genre, { target: { value: '' } });
+      expect(selectedStarter()).toBe('Phaser 3 · 2D');
+    });
+
+    it('does not offer a flat arena to an isometric game even after an explicit kit choice', async () => {
+      const genre = await openSettings();
+      expect(screen.queryByText(/requires/)).toBeNull();
+      fireEvent.change(genre, { target: { value: 'survivors' } });
+      fireEvent.click(screen.getByRole('radio', { name: 'Phaser survivors · 2D' }));
+      const view = screen.getByLabelText(en['game.launcher.optionalPerspective']);
+      fireEvent.change(view, { target: { value: 'isometric-2d' } });
+      expect(screen.queryByRole('radio', { name: 'Phaser survivors · 2D' })).toBeNull();
+      expect(selectedStarter()).toBe('Phaser 3 · 2D');
+      expect(screen.getByText(/Phaser survivors · 2D requires Perspective \(2D top-down\)/)).toBeTruthy();
+      fireEvent.change(genre, { target: { value: 'roguelike' } });
+      expect(selectedStarter()).toBe('Custom kit · 2D');
+      expect(screen.queryByText(/Phaser survivors · 2D requires/)).toBeNull();
+      fireEvent.change(view, { target: { value: 'isometric-3d' } });
+      expect(selectedStarter()).toBe('Three.js · 3D');
+      fireEvent.change(view, { target: { value: 'top-down-2d' } });
+      fireEvent.change(genre, { target: { value: 'survivors' } });
+      expect(selectedStarter()).toBe('Phaser survivors · 2D');
+    });
+
+    it('previews only the code modules the chosen starter will include', async () => {
+      const genre = await openSettings();
+      const set = (field: 'world' | 'combat' | 'progression', value: string) =>
+        fireEvent.change(screen.getByLabelText(en[`game.launcher.architecture.${field}`]), { target: { value } });
+      fireEvent.change(genre, { target: { value: 'puzzle' } });
+      expect(screen.queryByText(/Includes code modules/)).toBeNull();
+      set('world', 'rooms');
+      set('combat', 'active');
+      set('progression', 'loot');
+      expect(screen.getByText('Includes code modules for maps, combat, and equipment.')).toBeTruthy();
+      fireEvent.click(screen.getByRole('radio', { name: 'Godot 4 · 2D' }));
+      expect(screen.queryByText(/Includes code modules/)).toBeNull();
+      fireEvent.click(screen.getByRole('radio', { name: 'Three.js · 3D' }));
+      expect(screen.getByText('Includes code modules for maps, combat, and equipment.')).toBeTruthy();
+      set('world', '');
+      set('combat', '');
+      set('progression', 'run-upgrades');
+      expect(screen.getByText('Includes code modules for progression.')).toBeTruthy();
+      set('progression', 'persistent');
+      expect(screen.queryByText(/Includes code modules/)).toBeNull();
+      set('progression', 'run-upgrades');
+      fireEvent.change(genre, { target: { value: 'survivors' } });
+      fireEvent.click(screen.getByRole('radio', { name: 'Phaser survivors · 2D' }));
+      expect(screen.queryByText(/Includes code modules/)).toBeNull();
+    });
+
+    it('applies world, combat and progression independently and submits only explicit preferences', async () => {
+      vi.mocked(createGameFromTemplate).mockResolvedValue(created);
+      const genre = await openSettings();
+      fireEvent.change(genre, { target: { value: 'action-rpg' } });
+      expect(selectedStarter()).toBe('Custom kit · 2D');
+      const world = screen.getByLabelText(en['game.launcher.architecture.world']);
+      const combat = screen.getByLabelText(en['game.launcher.architecture.combat']);
+      const progression = screen.getByLabelText(en['game.launcher.architecture.progression']);
+      for (const [field, incompatible, compatible] of [
+        [world, 'dungeon', 'rooms'], [combat, 'turn-based', 'active'], [progression, 'persistent', 'loot'],
+      ] as const) {
+        fireEvent.change(field, { target: { value: incompatible } });
+        expect(selectedStarter()).toBe('Phaser 3 · 2D');
+        expect(screen.queryByRole('radio', { name: 'Custom kit · 2D' })).toBeNull();
+        expect(screen.getByText(en['game.launcher.architecture.plain'])).toBeTruthy();
+        expect(screen.getByText(/Custom kit · 2D requires/).textContent).toContain(field.querySelector(`option[value="${compatible}"]`)!.textContent);
+        fireEvent.change(field, { target: { value: compatible } });
+        expect(selectedStarter()).toBe('Custom kit · 2D');
+        expect(screen.queryByText(/Custom kit · 2D requires/)).toBeNull();
+      }
+      fireEvent.change(combat, { target: { value: '' } });
+      fireEvent.click(screen.getByTestId('new-game-submit'));
+      await waitFor(() => expect(createGameFromTemplate).toHaveBeenCalledOnce());
+      const input = vi.mocked(createGameFromTemplate).mock.calls[0]![0];
+      expect(input.templateId).toBe('test-multi-genre');
+      expect(input.setup?.architecture).toStrictEqual({ world: 'rooms', progression: 'loot' });
+      expect(input.setup?.perspective).toBeUndefined();
+    });
+
+    it('explains the chosen kit in Chinese and keeps an unsupported combination on a plain starter', async () => {
+      localeState.locale = 'zh-CN';
+      vi.mocked(createGameFromTemplate).mockResolvedValue(created);
+      render(<NewGameDialog onClose={vi.fn()} onCreated={vi.fn()} />);
+      await screen.findByRole('radio', { name: 'Phaser 3 · 2D' });
+      fireEvent.click(screen.getByRole('button', { name: zhCN['game.launcher.moreSettings'] }));
+      fireEvent.change(screen.getByLabelText(zhCN['game.launcher.optionalGenre']), { target: { value: 'action-rpg' } });
+      const features = [
+        zhCN['game.wizard.perspective.isometric-2d'], zhCN['game.launcher.architecture.world.rooms'],
+        zhCN['game.launcher.architecture.combat.active'], zhCN['game.launcher.architecture.progression.loot'],
+      ].join(' · ');
+      expect(screen.getByText(translate('game.launcher.architecture.kit', { features }))).toBeTruthy();
+      fireEvent.click(screen.getByRole('radio', { name: 'Custom kit · 2D' }));
+      fireEvent.change(screen.getByLabelText(zhCN['game.launcher.optionalPerspective']), { target: { value: 'isometric-3d' } });
+      fireEvent.change(screen.getByLabelText(zhCN['game.launcher.architecture.world']), { target: { value: 'rooms' } });
+      expect(screen.getByText('项目将附带地图模块的代码。')).toBeTruthy();
+      fireEvent.change(screen.getByLabelText(zhCN['game.launcher.architecture.world']), { target: { value: 'dungeon' } });
+      expect(screen.getByText(zhCN['game.launcher.architecture.plain'])).toBeTruthy();
+      const combat = screen.getByLabelText(zhCN['game.launcher.architecture.combat']);
+      fireEvent.change(combat, { target: { value: 'none' } });
+      const explanation = screen.getByText(/Custom kit · 2D 仅支持/).textContent;
+      expect(explanation).toContain(zhCN['game.wizard.perspective.isometric-2d']);
+      expect(explanation).toContain(zhCN['game.launcher.architecture.world.rooms']);
+      expect(explanation).not.toContain(zhCN['game.launcher.architecture.combat.active']);
+      fireEvent.change(combat, { target: { value: '' } });
+      fireEvent.click(screen.getByTestId('new-game-submit'));
+      await waitFor(() => expect(createGameFromTemplate).toHaveBeenCalledOnce());
+      const input = vi.mocked(createGameFromTemplate).mock.calls[0]![0];
+      expect(input).toMatchObject({
+        templateId: 'threejs-vite', setup: { genre: 'action RPG', perspective: 'isometric-3d', controls: ['keyboard', 'mouse'] },
+      });
+      expect(input.setup?.architecture).toStrictEqual({ world: 'dungeon' });
+    });
+
+    it('submits the visible fallback when a genre change hides the chosen story kit', async () => {
+      vi.mocked(createGameFromTemplate).mockResolvedValue(created);
+      const genre = await openSettings();
+      fireEvent.change(genre, { target: { value: 'visual-novel' } });
+      fireEvent.click(screen.getByRole('radio', { name: 'Phaser story · 2D' }));
+      fireEvent.change(genre, { target: { value: 'platformer' } });
+      expect(screen.queryByRole('radio', { name: 'Phaser story · 2D' })).toBeNull();
+      fireEvent.click(screen.getByTestId('new-game-submit'));
+      await waitFor(() => expect(createGameFromTemplate).toHaveBeenCalled());
+      expect(vi.mocked(createGameFromTemplate).mock.calls[0]?.[0]).toMatchObject({
+        templateId: 'phaser3-vite', setup: { genre: 'platformer' },
+      });
+    });
+
+    it('keeps an explicit choice across genres and only offers kits in a fitting perspective', async () => {
+      const genre = await openSettings();
+      fireEvent.click(screen.getByRole('radio', { name: 'Godot 4 · 2D' }));
+      fireEvent.change(genre, { target: { value: 'survivors' } });
+      expect(selectedStarter()).toBe('Godot 4 · 2D');
+      fireEvent.change(screen.getByLabelText(en['game.launcher.optionalPerspective']), { target: { value: 'first-person-3d' } });
+      expect(screen.queryByRole('radio', { name: 'Phaser survivors · 2D' })).toBeNull();
+      expect(selectedStarter()).toBe('Three.js · 3D');
+    });
+
+    it('prefers a compatible kit for a Workshop pack and updates when the pack is removed', async () => {
+      const genre = await openSettings({ ...cityNightPack, engines: ['godot'] });
+      fireEvent.change(genre, { target: { value: 'visual-novel' } });
+      expect(selectedStarter()).toBe('Godot story · 2D');
+      fireEvent.click(screen.getByRole('button', { name: en['game.launcher.packRemove'] }));
+      expect(selectedStarter()).toBe('Phaser story · 2D');
+    });
   });
 
   it('starts from a Workshop asset pack and Pixo Motion characters, auto-installing both and noting them in kickoff', async () => {

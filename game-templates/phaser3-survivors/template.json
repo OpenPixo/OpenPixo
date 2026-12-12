@@ -1,0 +1,11 @@
+{
+  "id": "phaser3-survivors",
+  "name": "Phaser 3 horde survival kit · 2D",
+  "nameZhCN": "Phaser 3 割草生存套件 · 2D",
+  "engine": "phaser",
+  "perspectives": ["top-down-2d"],
+  "architecture": {"world": "arena", "combat": "auto", "progression": "run-upgrades"},
+  "genres": ["survivors"],
+  "description": "A playable arena with automatic attacks, six waves, three enemy types, gem pickups and seven upgrades. Tune the pace and test the rules without a browser.",
+  "descriptionZhCN": "开箱即玩的生存游戏，含自动攻击、六波敌人、三种怪物、宝石拾取和七种升级。可调节节奏，无需浏览器也能检查规则。"
+}

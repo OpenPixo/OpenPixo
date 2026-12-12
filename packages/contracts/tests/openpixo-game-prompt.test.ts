@@ -47,6 +47,19 @@ const PIXEL_STYLE: ProjectArtStylePromptInput = {
 };
 
 describe('OpenPixo imported game project prompt', () => {
+  it('presents a matching starter only as an optional, read-only reference for an approved build', () => {
+    const recipes = [{ id: 'openpixo/starter-survivors', title: 'Horde survival', surface: 'code', category: 'starter', verified: false }];
+    const prompt = composeOpenPixoGamePrompt({ recipes, gamePlan: { status: 'approved' } });
+    expect(prompt).toContain('recipe show openpixo/starter-survivors --json');
+    expect(prompt).toContain('read-only reference');
+    expect(prompt).toContain('approved plan');
+    expect(prompt).toContain('Never run a starter');
+    expect(prompt).not.toContain('recipe run openpixo/starter-survivors');
+    expect(renderGameRecipesBlock(recipes)).toContain('unverified');
+    expect(composeOpenPixoGamePrompt({ recipes, gamePlan: { status: 'planning' } })).not.toContain('openpixo/starter-survivors');
+    expect(composeOpenPixoGamePrompt({ recipes, streamFormat: 'plain' })).not.toContain('openpixo/starter-survivors');
+  });
+
   it('omits the art style block when the project has no style', () => {
     const prompt = composeOpenPixoGamePrompt({});
     expect(prompt).not.toContain(GAME_ART_STYLE_BLOCK_HEADING);

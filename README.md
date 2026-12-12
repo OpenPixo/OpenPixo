@@ -24,9 +24,10 @@
   <a href="#architecture">Architecture</a> ·
   <a href="#the-pixo-cli">CLI</a> ·
   <a href="#extending-openpixo">Extending</a> ·
-  <a href="#development">Development</a> ·
-  <a href="README.zh-CN.md">简体中文</a>
+  <a href="#development">Development</a>
 </p>
+
+<p align="center"><b>English</b> · <a href="README.zh-CN.md">简体中文</a></p>
 
 <p align="center"><img src="docs/readme/openpixo-hero.webp" alt="OpenPixo desktop app: a playtest note and Codex's stage 4 fix on the left, the Phaser game running on the right, last verification passed" width="100%"></p>
 <p align="center"><sub><i>Sakura Nightfall</i>, a Phaser game Codex built in five stages inside OpenPixo. The user plays a stage and says what's wrong, the agent fixes it, and <code>pixo game verify</code> must pass before the turn ends.</sub></p>
@@ -54,7 +55,7 @@ General coding agents can write a game's code, but they can't see the game: they
 - `pixo game export` packs a web game into one HTML file that plays offline.
 
 **Assets**
-- 30 recipes: 13 asset recipes (8-direction walk cycles, character turnarounds, seamless tilesets, icon sets, VFX sequences, parallax layers, skyboxes, nine-slice UI, PBR textures, SFX packs, music loops, voice lines, image-to-3D), 10 game starters and 7 feature recipes (saves, settings, dialogue, inventory, gamepad, localization, achievements).
+- Asset recipes cover animated sprites, tiles, UI, effects, music, voices and 3D models. Ten starter recipes and seven feature recipes give an agent implementation briefs.
 - Recipe output is staged as candidates. You or the agent adopt them explicitly, and every adopted file keeps its provenance: recipe, model, prompt and seed.
 - Deterministic image edits for engines: crop, trim, pad to a power of two, nearest-neighbor resize, flip and rotate.
 
@@ -94,8 +95,14 @@ pnpm tools-dev                 # daemon + web UI + desktop app, ports picked for
 ## Quick start
 
 1. **Start a game.** Click **New game** and describe it, or open a folder that already contains a game.
-2. **Agree on the plan.** The agent confirms gameplay, art style and engine with you, shows style samples, and proposes 3–6 stages. Nothing is written until you approve.
+2. **Agree on the plan.** The agent confirms gameplay, art style and engine with you, shows style samples, and proposes 3–6 stages. The agent waits for your approval before editing the project.
 3. **Build and play.** It builds one stage per turn, verifies and playtests it, and tells you how to try it. Use **Run**, **Playtest** and **Tune** in the game panel, or tell it what feels off.
+
+**Choose a starting point.** In **New game → More settings**, choose a genre and view. You can also specify world layout, combat and progression. Leave any undecided settings open. For example, **2D angled (isometric)** can start from a Phaser or Godot 2D project. **3D isometric** uses a 3D starter. If no kit fits, the launcher recommends a compatible basic starter. After approval the agent connects the systems and implements your rules.
+
+The basic Phaser and Three.js [web starters](game-templates/README.md#web-starter-setup) open with the selected 2D or 3D view. For example, choosing connected rooms, player-controlled combat and gear adds editable TypeScript helpers for maps, combat and equipment. These are building blocks. You still decide how a room opens, how actions resolve and what a drop changes. Existing games keep their files.
+
+**Horde survival** with **2D top-down** offers [Starfall Orchard](game-templates/phaser3-survivors/files/README.md). Move with WASD, arrows or touch, collect gems and choose upgrades through six waves. **Interactive story** offers story kits in Phaser and Godot. You can also select a plain starter.
 
 ## Supported agents
 
@@ -111,8 +118,8 @@ Each runtime is a declarative definition in [`apps/daemon/src/runtimes/defs/`](a
 
 | Engine | Detected from | Check / build / run | Scripted playtest | Starters |
 | --- | --- | --- | --- | --- |
-| Godot 4 | `project.godot` | Headless import; export when a preset is set; run | ✓ (MovieMaker capture) | 10 |
-| Phaser, three.js, plain web | `package.json`, `index.html` | The project's `check`, `build` and `dev` (or `preview`) scripts | ✓ (in-app browser) | 10 (Phaser) |
+| Godot 4 | `project.godot` | Headless import, export with a preset, run | MovieMaker capture only | 2D, 3D, story kit |
+| Phaser, three.js, plain web | `package.json`, `index.html` | The project's `check`, `build` and `dev` (or `preview`) scripts | ✓ (in-app browser) | Phaser 2D, platformer sample, story and horde survival kits, Three.js 3D |
 | Unity | `ProjectSettings/ProjectVersion.txt` | Batch-mode check; build when the project has an editor build method | — | — |
 | Bevy | `Cargo.toml` | `cargo check`, `cargo run` | — | — |
 | Cocos Creator 3 | `project.json` | CLI build | — | — |
@@ -142,6 +149,10 @@ More: [Architecture](docs/architecture.md) · [Prompt composition](docs/prompt-c
 ## The `pixo` CLI
 
 ```powershell
+pixo project game-templates --json
+pixo project game-templates --genre survivors --perspective isometric-2d --world rooms --combat active --progression loot --json
+pixo project create-game --template phaser3-survivors --dir "$HOME\Games" --name orchard --create-parent --json
+pixo project create-game --template phaser3-vite --dir "$HOME\Games" --name adventure --create-parent --genre action-rpg --perspective isometric-2d --world rooms --combat active --progression loot --json
 pixo game verify --steps check,build,run --screenshot --json
 pixo game playtest --preset runJump --json
 pixo game playtest --preset monkey --seed 42 --duration 15
@@ -165,8 +176,8 @@ Extensions are plain folders. The daemon also scans a user-writable root, so you
 
 | Extension | Where | Format |
 | --- | --- | --- |
-| Skills (31) | [`skills/`](skills/) | `SKILL.md` with frontmatter: triggers, engines, mode. Loaded only when a task needs it. [Protocol](docs/skills-protocol.md) |
-| Recipes (30) | [`plugins/_official/recipes/`](plugins/_official/recipes/) | `pixo.json` (`urn:openpixo:plugin:v1`) declaring typed inputs, target engines, post-processing and checks |
+| Skills | [`skills/`](skills/) | `SKILL.md` with frontmatter: triggers, engines, mode. Loaded only when a task needs it. [Protocol](docs/skills-protocol.md) |
+| Recipes | [`plugins/_official/recipes/`](plugins/_official/recipes/) | `pixo.json` (`urn:openpixo:plugin:v1`) declaring typed inputs, target engines, post-processing and checks |
 | Art styles (20) | [`plugins/_official/styles/`](plugins/_official/styles/) | Data-only style fragments, palette and constraints that a project pins |
 | Plugins | [`plugins/`](plugins/README.md) | Installable bundles with marketplace metadata. [Spec](docs/plugins-spec.md) · [Publishing](docs/publishing-a-plugin.md) |
 | MCP servers | Settings, `pixo mcp add` | External tools passed to the agent per run |

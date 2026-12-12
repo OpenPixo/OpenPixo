@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import { tuning } from './tuning';
+import rawView from './openpixo-view.json?raw';
+import { createCamera, groundAt, parsePerspective, resizeCamera } from './view';
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color('#182230');
-const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 100);
-camera.position.set(3, 2.4, 4.2);
-camera.lookAt(0, 0.5, 0);
+const view = parsePerspective(rawView);
+const camera = createCamera(view);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -20,6 +21,7 @@ const cube = new THREE.Mesh(
   new THREE.MeshStandardMaterial({ color: '#6ee7b7', roughness: 0.35 }),
 );
 cube.position.y = 0.5;
+if (view === 'first-person-3d') cube.position.z = -4;
 scene.add(cube);
 scene.add(new THREE.AmbientLight(0xffffff, 0.6));
 const light = new THREE.DirectionalLight(0xffffff, 3);
@@ -27,12 +29,28 @@ light.position.set(3, 5, 4);
 scene.add(light);
 
 function resize(): void {
-  camera.aspect = window.innerWidth / window.innerHeight;
-  camera.updateProjectionMatrix();
+  resizeCamera(camera, window.innerWidth, window.innerHeight);
   renderer.setSize(window.innerWidth, window.innerHeight);
 }
 window.addEventListener('resize', resize);
 resize();
+
+// A small debug marker demonstrates picking. Game code can consume the same world hit.
+if (view && view !== 'hd-2d') {
+  const marker = new THREE.Mesh(
+    new THREE.RingGeometry(0.13, 0.18, 32),
+    new THREE.MeshBasicMaterial({ color: '#ffcd72' }),
+  );
+  marker.rotation.x = -Math.PI / 2;
+  marker.visible = false;
+  scene.add(marker);
+  const canvas = renderer.domElement;
+  canvas.addEventListener('pointerdown', event => {
+    const hit = groundAt(camera, canvas.getBoundingClientRect(), event.clientX, event.clientY);
+    marker.visible = !!hit;
+    if (hit) marker.position.set(hit.x, 0.01, hit.z);
+  });
+}
 
 let lastTime = 0;
 renderer.setAnimationLoop((time: number) => {

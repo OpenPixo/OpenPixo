@@ -1,13 +1,18 @@
 import { initializeProjectGit, runProjectGit, type ProjectGitRunner } from '../projects/git.js';
 import { execFile } from 'node:child_process';
-import { cp, mkdir, readFile, readdir, realpath, stat } from 'node:fs/promises';
+import { cp, mkdir, readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import {
   GAME_ENGINE_IDS,
+  GAME_PERSPECTIVES,
+  GameArchitectureSchema,
   gameFolderNameProblem,
+  gameStarterModules,
+  gameTemplateConflicts,
   type CreateGameFromTemplateRequest,
+  type GameProjectSetup,
   type GameTemplateSummary,
   type GameCreationReasonCode,
   type GameTemplateGitResult,
@@ -89,6 +94,10 @@ export async function listGameTemplates(templatesRoot: string): Promise<GameTemp
         (manifest.descriptionZhCN !== undefined && (typeof manifest.descriptionZhCN !== 'string' || !manifest.descriptionZhCN.trim())) ||
         (manifest.genres !== undefined && (!Array.isArray(manifest.genres) || !manifest.genres.length ||
           !manifest.genres.every(genre => typeof genre === 'string' && /^[a-z0-9-]+$/.test(genre)))) ||
+        (manifest.perspectives !== undefined && (!Array.isArray(manifest.perspectives) || !manifest.perspectives.length ||
+          new Set(manifest.perspectives).size !== manifest.perspectives.length ||
+          !manifest.perspectives.every(view => GAME_PERSPECTIVES.includes(view)))) ||
+        (manifest.architecture !== undefined && !GameArchitectureSchema.safeParse(manifest.architecture).success) ||
         !(await stat(path.join(templatesRoot, entry.name, 'files'))).isDirectory()) {
       throw new Error(`Invalid game template: ${entry.name}`);
     }
@@ -97,10 +106,25 @@ export async function listGameTemplates(templatesRoot: string): Promise<GameTemp
       ...(manifest.nameZhCN !== undefined ? { nameZhCN: manifest.nameZhCN } : {}),
       ...(manifest.descriptionZhCN !== undefined ? { descriptionZhCN: manifest.descriptionZhCN } : {}),
       ...(manifest.genres !== undefined ? { genres: [...manifest.genres] } : {}),
+      ...(manifest.perspectives && { perspectives: [...manifest.perspectives] }),
+      ...(manifest.architecture && { architecture: { ...manifest.architecture } }),
       ...(await resolveGameTemplateCover(templatesRoot, manifest.id) ? { coverUrl: `/api/game-templates/${manifest.id}/cover` } : {}),
     });
   }
   return templates;
+}
+
+/** Reject a conflicting camera or built-in system before spending a picker token or writing files. */
+export function requireGameTemplate(templates: GameTemplateSummary[], id: string, setup?: GameProjectSetup): GameTemplateSummary {
+  const template = templates.find(item => item.id === id);
+  if (!template) throw new GameTemplateError('TEMPLATE_NOT_FOUND', 'Unknown game template');
+  const conflicts = gameTemplateConflicts(template, setup);
+  if (conflicts.length) {
+    const conflict = conflicts.map(({ field, requested, supported }) =>
+      `${field} ${requested} (supports ${supported.join(', ')})`).join(', ');
+    throw new GameTemplateError('INVALID_REQUEST', `Template ${id} conflicts with ${conflict}. Choose a compatible starter or change the setup.`);
+  }
+  return template;
 }
 
 /** Resolve the chosen parent once; a project name can only name one child. */
@@ -139,13 +163,15 @@ export async function copyGameTemplate(
   templatesRoot: string,
   input: CreateGameFromTemplateRequest,
   validateTarget?: (target: string) => Promise<void>,
+  catalog?: GameTemplateSummary[],
+  sdkRoot?: string,
 ): Promise<string> {
+  const template = requireGameTemplate(catalog ?? await listGameTemplates(templatesRoot), input.templateId, input.setup);
   const target = await resolveGameTemplateTarget(input.parentDir, input.name, input.createParent === true);
-  const template = (await listGameTemplates(templatesRoot)).find(item => item.id === input.templateId);
-  if (!template) throw new GameTemplateError('TEMPLATE_NOT_FOUND', 'Unknown game template');
   // Import policy runs before the first write, including data-root and
   // credential-directory rejection. The directory is then claimed exclusively.
   await validateTarget?.(target);
+  const starter = await prepareStarter(templatesRoot, template, input.setup, sdkRoot);
   if (input.createParent === true) {
     const parent = path.dirname(target);
     await mkdir(parent, { recursive: true });
@@ -158,12 +184,7 @@ export async function copyGameTemplate(
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new GameTemplateError('TARGET_EXISTS', 'Target already exists');
     throw error;
   }
-  const files = path.join(templatesRoot, template.id, 'files');
-  for (const entry of await readdir(files)) {
-    await cp(path.join(files, entry), path.join(target, entry), {
-      recursive: true, force: false, errorOnExist: true,
-    });
-  }
+  await copyStarterFiles(starter, target);
   return target;
 }
 
@@ -171,13 +192,50 @@ export async function copyGameTemplate(
  * Copy a starter into a project folder that already exists (the folder the user
  * chose, or a managed project). Never overwrites; the caller checks it is empty.
  */
-export async function copyGameTemplateInto(templatesRoot: string, templateId: string, target: string): Promise<string[]> {
-  const template = (await listGameTemplates(templatesRoot)).find(item => item.id === templateId);
-  if (!template) throw new GameTemplateError('TEMPLATE_NOT_FOUND', 'Unknown game template');
+export async function copyGameTemplateInto(
+  templatesRoot: string, template: GameTemplateSummary, target: string, setup?: GameProjectSetup, sdkRoot?: string,
+): Promise<string[]> {
+  return copyStarterFiles(await prepareStarter(templatesRoot, template, setup, sdkRoot), target);
+}
+
+// Resolve the SDK before claiming the project directory. Only framework-selected
+// module ids become filenames. No pitch, notes or external paths enter the starter.
+async function prepareStarter(
+  templatesRoot: string, template: GameTemplateSummary, setup?: GameProjectSetup,
+  sdkRoot = path.resolve(templatesRoot, '../game-sdk'),
+) {
+  if (!TEMPLATE_ID.test(template.id)) throw new GameTemplateError('TEMPLATE_NOT_FOUND', 'Unknown game template');
   const files = path.join(templatesRoot, template.id, 'files');
   const entries = await readdir(files);
+  const web = template.id === 'phaser3-vite' || template.id === 'threejs-vite';
+  const modules = gameStarterModules(template.id, setup);
+  const config = web && (setup?.perspective || modules.length)
+    ? { perspective: setup?.perspective ?? null, modules } : null;
+  const sources = await Promise.all(modules.map(async id => ({
+    id, contents: await readFile(path.join(sdkRoot, 'openpixo-gameplay', id + '.ts')),
+  })));
+  return { files, entries, config, sources };
+}
+
+async function copyStarterFiles(starter: Awaited<ReturnType<typeof prepareStarter>>, target: string) {
+  const { files, entries, config, sources } = starter;
+  const viewConfig = path.join('src', 'openpixo-view.json');
+  const defaultView = path.join(files, viewConfig);
   for (const entry of entries) {
-    await cp(path.join(files, entry), path.join(target, entry), { recursive: true, force: false, errorOnExist: true });
+    await cp(path.join(files, entry), path.join(target, entry), {
+      recursive: true, force: false, errorOnExist: true,
+      ...(config && { filter: (source: string) => source !== defaultView }),
+    });
+  }
+  if (config) {
+    await writeFile(path.join(target, viewConfig), JSON.stringify(config, null, 2) + '\n', { flag: 'wx' });
+  }
+  if (sources.length) {
+    const destination = path.join(target, 'src', 'openpixo');
+    await mkdir(destination);
+    for (const { id, contents } of sources) {
+      await writeFile(path.join(destination, id + '.ts'), contents, { flag: 'wx' });
+    }
   }
   return entries;
 }

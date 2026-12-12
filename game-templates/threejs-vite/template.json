@@ -2,6 +2,7 @@
   "id": "threejs-vite",
   "name": "Three.js · 3D",
   "engine": "threejs",
+  "perspectives": ["first-person-3d", "third-person-3d", "top-down-3d", "isometric-3d", "hd-2d"],
   "description": "Minimal 3D starter: camera, light and a spinning cube.",
   "nameZhCN": "Three.js · 3D",
   "descriptionZhCN": "最简 3D 起步项目：相机、灯光和一个旋转方块。"

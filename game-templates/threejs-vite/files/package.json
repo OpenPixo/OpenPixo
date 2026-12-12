@@ -4,9 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "tsc --noEmit",
+    "check": "tsc --noEmit && node checks/view.ts",
     "dev": "vite --configLoader native --host 127.0.0.1",
-    "build": "tsc --noEmit && vite build --configLoader native",
+    "build": "tsc --noEmit && node checks/view.ts && vite build --configLoader native",
     "preview": "vite preview --configLoader native --host 127.0.0.1"
   },
   "dependencies": { "three": "0.180.0" },

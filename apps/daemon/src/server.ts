@@ -2800,6 +2800,7 @@ export async function startServer({
   const gameTemplatesRoot = resolveDaemonResourceDir(
     DAEMON_RESOURCE_ROOT, 'game-templates', path.join(PROJECT_ROOT, 'game-templates'),
   );
+  const gameSdkRoot = resolveDaemonResourceDir(DAEMON_RESOURCE_ROOT, 'game-sdk', path.join(PROJECT_ROOT, 'game-sdk'));
   const stopGameRuns = registerGameRunRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, templatesRoot: gameTemplatesRoot });
   registerGameTuningRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest });
   const publishService = registerPublishRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, account: openPixoAccount });
@@ -2925,6 +2926,7 @@ export async function startServer({
     folderImporter,
     artStyleExists: styleId => Boolean(getArtStyle(db, styleId)),
     templatesRoot: gameTemplatesRoot,
+    sdkRoot: gameSdkRoot,
     // Engine paths are app config (Settings -> Game engines) in the daemon data root, as for verify and run.
     engineOptions: async () => gameEngineOptions(gameTemplatesRoot, gameToolResolver((await readAppConfig(RUNTIME_DATA_DIR)).gameEnginePaths ?? {})),
   });
@@ -2945,6 +2947,7 @@ export async function startServer({
   registerGamePlanRoutes(app, {
     db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, gameFunnel,
     templatesRoot: gameTemplatesRoot,
+    sdkRoot: gameSdkRoot,
     isProjectBusy: checkpointProjectBusyReader(design.runs),
     artBudget: artBudgetDeps,
   });
@@ -3996,7 +3999,7 @@ export async function startServer({
         return style ? { ...style, advisory: projectHasUserArtDirection(metadata) } : null;
       })(),
       agentId, skillBody, skillName,
-      recipes: gameRecipePromptEntries(BUNDLED_PLUGINS_DIR, metadata?.engineProfile?.engine, typeof locale === 'string' ? locale : undefined),
+      recipes: gameRecipePromptEntries(BUNDLED_PLUGINS_DIR, planEngineProfile?.engine, typeof locale === 'string' ? locale : undefined, metadata),
       characters: await characterFacts.promptFacts(projectId),
       motion: await motionFacts.promptFacts(projectId),
       locale: typeof locale === 'string' ? locale : undefined,

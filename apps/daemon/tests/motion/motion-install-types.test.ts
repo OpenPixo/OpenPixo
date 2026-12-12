@@ -75,7 +75,7 @@ async function install(dir: string): Promise<Awaited<ReturnType<typeof installMo
 }
 
 describe('a moving character in a TypeScript game', () => {
-  it.each(['phaser3-vite', 'phaser3-story', 'phaser3-sample-platformer'])('keeps %s type-checking', async name => {
+  it.each(['phaser3-vite', 'phaser3-story', 'phaser3-survivors', 'phaser3-sample-platformer'])('keeps %s type-checking', async name => {
     const dir = await template(name), installed = await install(dir);
     expect(installed.engine).toBe('phaser');
     expect(await typecheck(dir, PHASER_PROBE)).toBe('');

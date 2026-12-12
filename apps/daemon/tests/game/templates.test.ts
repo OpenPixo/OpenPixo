@@ -1,11 +1,51 @@
+import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, readdir, realpath, rm, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { afterEach, expect, it } from 'vitest';
 import { copyGameTemplate, listGameTemplates, resolveGameTemplateCover } from '../../src/game/templates.js';
+import { discoverGameTuning, setGameTuningValue } from '../../src/game/tuning.js';
 
 const templatesRoot = fileURLToPath(new URL('../../../../game-templates/', import.meta.url));
+
+it.each([
+  ['phaser3-vite', 'isometric-2d'],
+  ['threejs-vite', 'isometric-3d'],
+] as const)('configures the %s camera and copies only requested gameplay helpers', async (templateId, perspective) => {
+  const dir = await copyGameTemplate(templatesRoot, {
+    parentDir: await parent(), name: 'configured', templateId,
+    setup: { perspective, notes: 'private design notes', architecture: { world: 'rooms', combat: 'active', progression: 'loot' } },
+  });
+  const config = JSON.parse(await readFile(path.join(dir, 'src/openpixo-view.json'), 'utf8'));
+  expect(config).toEqual({ perspective, modules: ['map', 'combat', 'equipment'] });
+  const helpers = path.join(dir, 'src/openpixo');
+  expect((await readdir(helpers)).sort()).toEqual(['combat.ts', 'equipment.ts', 'map.ts']);
+  for (const name of ['map', 'combat', 'equipment']) {
+    expect(await readFile(path.join(helpers, name + '.ts'), 'utf8'))
+      .toBe(await readFile(path.join(templatesRoot, '../game-sdk/openpixo-gameplay', name + '.ts'), 'utf8'));
+  }
+});
+
+it('leaves no target behind when the SDK cannot supply a requested module', async () => {
+  const parentDir = await parent();
+  await expect(copyGameTemplate(templatesRoot, {
+    parentDir, name: 'unavailable', templateId: 'phaser3-vite',
+    setup: { architecture: { world: 'rooms' } },
+  }, undefined, undefined, path.join(parentDir, 'missing-sdk'))).rejects.toMatchObject({ code: 'ENOENT' });
+  expect(await readdir(parentDir)).toEqual([]);
+});
+
+it('allows a noncombat project to request only progression without inventing a camera', async () => {
+  const dir = await copyGameTemplate(templatesRoot, {
+    parentDir: await parent(), name: 'progression', templateId: 'phaser3-vite',
+    setup: { architecture: { combat: 'none', progression: 'run-upgrades' } },
+  });
+  expect(JSON.parse(await readFile(path.join(dir, 'src/openpixo-view.json'), 'utf8')))
+    .toEqual({ perspective: null, modules: ['progression'] });
+  expect(await readdir(path.join(dir, 'src/openpixo'))).toEqual(['progression.ts']);
+});
 const scratch: string[] = [];
 async function parent() {
   const dir = await mkdtemp(path.join(tmpdir(), 'openpixo-template-'));
@@ -16,7 +56,7 @@ afterEach(async () => {
   for (const dir of scratch.splice(0)) await rm(dir, { recursive: true, force: true });
 });
 
-it('lists the seven shipped templates with English and Chinese metadata', async () => {
+it('lists the shipped templates with English and Chinese metadata', async () => {
   const templates = await listGameTemplates(templatesRoot);
   expect(templates.map(({ id, engine }) => ({ id, engine }))).toEqual([
     { id: 'godot4-2d', engine: 'godot' },
@@ -24,6 +64,7 @@ it('lists the seven shipped templates with English and Chinese metadata', async 
     { id: 'godot4-story', engine: 'godot' },
     { id: 'phaser3-sample-platformer', engine: 'phaser' },
     { id: 'phaser3-story', engine: 'phaser' },
+    { id: 'phaser3-survivors', engine: 'phaser' },
     { id: 'phaser3-vite', engine: 'phaser' },
     { id: 'threejs-vite', engine: 'threejs' },
   ]);
@@ -32,6 +73,7 @@ it('lists the seven shipped templates with English and Chinese metadata', async 
       expect(template[field]?.trim(), `${template.id}.${field}`).toBeTruthy();
     }
     expect(template.coverUrl, `${template.id}.coverUrl`).toBe(`/api/game-templates/${template.id}/cover`);
+    expect(template.perspectives?.length, `${template.id}.perspectives`).toBeGreaterThan(0);
   }
   expect(templates.find(template => template.id === 'phaser3-sample-platformer')).toMatchObject({
     name: 'Sample: pixel platformer', nameZhCN: '示例：像素平台跳跃',
@@ -52,6 +94,45 @@ it('lists the genres a kit is for, and refuses a manifest with malformed genres'
     await write('kit', genres);
     await expect(listGameTemplates(root), JSON.stringify(genres)).rejects.toThrow('Invalid game template: kit');
   }
+});
+
+it('validates perspective and architecture declarations, allowing older manifests to omit them', async () => {
+  const root = await parent();
+  await mkdir(path.join(root, 'kit', 'files'), { recursive: true });
+  const write = (extra: object) => writeFile(path.join(root, 'kit', 'template.json'), JSON.stringify({
+    id: 'kit', name: 'A kit', engine: 'godot', description: 'A starter', ...extra,
+  }));
+  await write({});
+  expect((await listGameTemplates(root))[0]).not.toHaveProperty('perspectives');
+  const profile = { perspectives: ['isometric-3d'], architecture: { world: 'rooms', combat: 'active', progression: 'loot' } };
+  await write(profile);
+  expect((await listGameTemplates(root))[0]).toMatchObject(profile);
+  for (const extra of [
+    { perspectives: [] }, { perspectives: 'side-2d' }, { perspectives: ['unknown'] },
+    { perspectives: ['side-2d', 'side-2d'] }, { architecture: { world: 'bogus' } },
+    { architecture: { unknown: true } }, { architecture: null },
+  ]) {
+    await write(extra);
+    await expect(listGameTemplates(root), JSON.stringify(extra)).rejects.toThrow('Invalid game template: kit');
+  }
+});
+
+it('refuses conflicts before creating even the parent directory', async () => {
+  const root = await parent();
+  await mkdir(path.join(root, 'kit', 'files'), { recursive: true });
+  await writeFile(path.join(root, 'kit', 'template.json'), JSON.stringify({
+    id: 'kit', name: 'Arena', engine: 'phaser', description: 'A starter', perspectives: ['top-down-2d'],
+    architecture: { world: 'arena', combat: 'auto', progression: 'run-upgrades' },
+  }));
+  const dir = await parent();
+  const input = { parentDir: path.join(dir, 'games'), name: 'wrong', templateId: 'kit', createParent: true };
+  for (const setup of [
+    { perspective: 'isometric-2d' }, { architecture: { world: 'rooms' } },
+    { architecture: { combat: 'active' } }, { architecture: { progression: 'loot' } },
+  ] as const) {
+    await expect(copyGameTemplate(root, { ...input, setup })).rejects.toMatchObject({ reasonCode: 'INVALID_REQUEST' });
+  }
+  expect(await readdir(dir)).toEqual([]);
 });
 
 it('lists coverUrl only for a template that ships a cover beside files/', async () => {
@@ -80,6 +161,21 @@ it('copies only project files into a new child directory', async () => {
   expect(JSON.parse(await readFile(path.join(target, 'package.json'), 'utf8')).dependencies.phaser).toBe('3.90.0');
   expect(await readdir(target)).not.toContain('template.json');
   expect(await readFile(path.join(target, 'src/main.ts'), 'utf8')).toContain('createCursorKeys');
+});
+
+it('lets a copied horde survival kit be tuned and checked before installing Phaser', async () => {
+  const project = await copyGameTemplate(templatesRoot, { parentDir: await parent(), name: 'orchard', templateId: 'phaser3-survivors' });
+  const { parameters, warnings } = await discoverGameTuning(project);
+  expect(warnings).toEqual([]);
+  const speed = parameters.find(parameter => parameter.key === 'moveSpeed');
+  expect(speed).toMatchObject({ source: 'web-json', filePath: 'src/tuning.json' });
+  await setGameTuningValue(project, { id: speed!.id, fileHash: speed!.fileHash, value: 260 }, { beforeWrite: async () => {} });
+  expect(JSON.parse(await readFile(path.join(project, 'src/tuning.json'), 'utf8')).moveSpeed.value).toBe(260);
+
+  const manifest = JSON.parse(await readFile(path.join(project, 'package.json'), 'utf8'));
+  expect(manifest.scripts.check).toContain('node src/rules-check.ts');
+  const { stdout } = await promisify(execFile)(process.execPath, ['src/rules-check.ts'], { cwd: project, windowsHide: true });
+  expect(stdout).toContain('SURVIVORS CHECK passed');
 });
 
 it('refuses an existing directory without overwriting it', async () => {
@@ -117,7 +213,8 @@ it('runs import policy before creating any files', async () => {
  * `--configLoader native` built in the same sandbox.
  */
 it('starts every Vite starter with the native config loader', async () => {
-  for (const id of ['phaser3-vite', 'phaser3-sample-platformer', 'threejs-vite']) {
+  for (const { id, engine } of await listGameTemplates(templatesRoot)) {
+    if (engine !== 'phaser' && engine !== 'threejs') continue;
     const manifest = JSON.parse(await readFile(path.join(templatesRoot, id, 'files', 'package.json'), 'utf8')) as { scripts: Record<string, string> };
     for (const name of ['dev', 'build', 'preview']) {
       expect(manifest.scripts[name], `${id} ${name}`).toMatch(/\bvite\b[^&]*--configLoader native/);

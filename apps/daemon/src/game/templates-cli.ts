@@ -33,7 +33,19 @@ export async function runGameTemplateProjectCli(
     let input: CreateGameFromTemplateRequest | CheckGameTargetRequest | undefined;
     let endpoint = '/api/game-templates';
     const headers: Record<string, string> = { ...deps.requestHeaders };
-    if (command === 'create-game') {
+    if (command === 'game-templates') {
+      // A setup file can include private project notes and paths. Only the
+      // matching criteria belong in the URL and any request logs.
+      const setup = await gameSetupFromCliFlags(flags);
+      const query = new URLSearchParams();
+      if (setup?.genre) query.set('genre', setup.genre);
+      if (setup?.perspective) query.set('perspective', setup.perspective);
+      for (const field of ['world', 'combat', 'progression'] as const) {
+        const value = setup?.architecture?.[field];
+        if (value) query.set(field, value);
+      }
+      if (query.size) endpoint += `?${query}`;
+    } else if (command === 'create-game') {
       if (!flags.template || !flags.dir || !flags.name) {
         throw new Error(`Usage: ${PRODUCT_CLI_NAME} project create-game --template <id> --dir <absolute parent> --name <name> [--create-parent] [setup flags] [--json]
 
@@ -70,9 +82,30 @@ ${GAME_SETUP_CLI_USAGE}`);
     if (flags.json) {
       process.stdout.write(`${JSON.stringify(body, null, 2)}\n`);
     } else if (command === 'game-templates') {
-      for (const template of (body as GameTemplatesResponse).templates) {
-        console.log(`${template.id}\t${template.name}\t${template.description}`);
+      const { templates, excluded } = body as GameTemplatesResponse;
+      for (const template of templates) {
+        const { perspectives, architecture } = template;
+        const compatibility = [
+          perspectives?.length && `perspective=${perspectives.join(',')}`,
+          architecture?.world && `world=${architecture.world}`,
+          architecture?.combat && `combat=${architecture.combat}`,
+          architecture?.progression && `progression=${architecture.progression}`,
+          template.includedModules?.length && `modules=${template.includedModules.join(',')}`,
+        ].filter(Boolean).join(' ');
+        console.log(`${template.id}\t${template.name}\t${template.description}${compatibility ? '\t' + compatibility : ''}`);
       }
+      for (const { id, conflicts } of excluded ?? []) {
+        const reasons = conflicts.map(({ field, requested, supported }) =>
+          `${field}=${requested} (supports ${supported.join(', ')})`);
+        console.log(`Excluded\t${id}\t${reasons.join(' · ')}`);
+      }
+      const { artPlan, playtestChecks } = body as GameTemplatesResponse;
+      if (artPlan) {
+        for (const item of artPlan.assets) console.log(`Asset\t${item}`);
+        for (const item of artPlan.animations) console.log(`Motion\t${item}`);
+        for (const item of artPlan.checks) console.log(`Art check\t${item}`);
+      }
+      for (const item of playtestChecks ?? []) console.log(`Playtest plan\t${item}`);
     } else if (command === 'check-game') {
       const result = body as CheckGameTargetResponse;
       const detail = result.nameProblem ?? result.message;

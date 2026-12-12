@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import {
   GAME_ART_SOURCES,
+  GAME_COMBATS,
   GAME_CONTROL_SCHEMES,
   GAME_LANGUAGES,
   GAME_MILESTONES,
@@ -10,12 +11,14 @@ import {
   GAME_PLAYER_MODES,
   GAME_PLAYTIMES,
   GAME_PRICE_TIERS,
+  GAME_PROGRESSIONS,
   GAME_SCALING_MODES,
   GAME_SCOPES,
   GAME_SETUP_LIMITS,
   GAME_STEAM_FEATURES,
   GAME_STORES,
   GAME_TARGET_PLATFORMS,
+  GAME_WORLDS,
   PRODUCT_CLI_NAME,
   gamePlatformsForStores,
   parseGameProjectSetup,
@@ -28,7 +31,8 @@ import { resolveDaemonUrl } from '../daemon-url.js';
 
 /** String flags shared by `project create-game` and `project game-setup`. */
 export const GAME_SETUP_CLI_FLAGS = [
-  'title', 'studio', 'genre', 'pitch', 'perspective', 'comparable', 'players', 'scope', 'steam-later',
+  'title', 'studio', 'genre', 'pitch', 'perspective', 'world', 'combat', 'progression',
+  'comparable', 'players', 'scope', 'steam-later',
   'store', 'os', 'steam-app-id', 'steam-features', 'milestone', 'playtime', 'price', 'language',
   'platform', 'style', 'art-direction', 'art-source', 'palette', 'pixel-size',
   'reference', 'resolution', 'scaling', 'controls', 'notes', 'setup-file',
@@ -40,6 +44,9 @@ export const GAME_SETUP_CLI_USAGE = `Setup flags (the new-project wizard's answe
   --genre <text>             e.g. "metroidvania"
   --pitch <text>             One-line concept.
   --perspective <id>         ${GAME_PERSPECTIVES.join('|')}
+  --world <id>               ${GAME_WORLDS.join('|')}
+  --combat <id>              ${GAME_COMBATS.join('|')}
+  --progression <id>         ${GAME_PROGRESSIONS.join('|')}
   --comparable <list>        Up to ${GAME_SETUP_LIMITS.comparables} similar games, comma-separated.
   --players <list>           ${GAME_PLAYER_MODES.join(',')}
   --scope <id>               ${GAME_SCOPES.join('|')}: a game playable in 2-4 hours of work, 3-15 days, or a month or more.
@@ -99,6 +106,14 @@ export async function gameSetupFromCliFlags(flags: SetupFlags, base?: GameProjec
   if (str('title') !== undefined) setup.title = str('title');
   if (str('studio') !== undefined) setup.studio = str('studio');
   if (str('perspective') !== undefined) setup.perspective = str('perspective') || undefined;
+  for (const field of ['world', 'combat', 'progression'] as const) {
+    const value = str(field);
+    if (value === undefined) continue;
+    const current = setup.architecture;
+    // Leave malformed file values intact for the shared setup validator.
+    if (current !== undefined && (!current || typeof current !== 'object' || Array.isArray(current))) break;
+    setup.architecture = { ...current, [field]: value || undefined };
+  }
   if (str('comparable') !== undefined) setup.comparables = list(str('comparable')!);
   if (str('players') !== undefined) setup.players = list(str('players')!);
   if (str('store') !== undefined) {
@@ -160,6 +175,9 @@ export function formatGameSetup(result: GameProjectSetupResponse): string {
   row('studio', setup.studio);
   row('genre', setup.genre);
   row('perspective', setup.perspective);
+  row('world', setup.architecture?.world);
+  row('combat', setup.architecture?.combat);
+  row('progression', setup.architecture?.progression);
   row('pitch', setup.pitch);
   row('comparables', setup.comparables?.join(','));
   row('players', setup.players?.join(','));

@@ -3,6 +3,8 @@
   "name": "Godot 4 story kit · 2D",
   "nameZhCN": "Godot 4 故事套件 · 2D",
   "engine": "godot",
+  "perspectives": ["ui-2d"],
+  "architecture": {"world": "scenes", "combat": "none", "progression": "story"},
   "genres": [
     "visual-novel"
   ],

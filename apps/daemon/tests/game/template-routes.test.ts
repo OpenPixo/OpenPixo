@@ -16,6 +16,7 @@ import { signDesktopImportToken, verifyDesktopImportToken } from '../../src/desk
 import { sendApiError } from '../../src/http/api-errors.js';
 import { registerImportRoutes } from '../../src/import-export-routes.js';
 import { registerGameTemplateRoutes } from '../../src/routes/game-templates.js';
+import { listGameTemplates } from '../../src/game/templates.js';
 
 it('uses folder import authorization and registration, rejecting before copying', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'openpixo-template-route-'));
@@ -77,6 +78,13 @@ it('uses folder import authorization and registration, rejecting before copying'
     expect(await check({ parentDir: root, name: 'game' }, auth))
       .toEqual({ status: 'available', target: path.join(await realpath(root), 'game') });
     expect((await readdir(root)).sort()).toEqual(['data']);
+    // An incompatible plan is a setup error. The same picker token can be used for a corrected request.
+    const conflict = await post('/api/projects/game-from-template', {
+      ...input, templateId: 'phaser3-survivors', setup: { perspective: 'isometric-2d' },
+    }, auth);
+    expect(conflict.status).toBe(400);
+    expect((await conflict.json() as ApiErrorResponse).error.details).toMatchObject({ reasonCode: 'INVALID_REQUEST' });
+    expect((await readdir(root)).sort()).toEqual(['data']);
     const created = await post('/api/projects/game-from-template', input, auth);
     expect(created.status).toBe(200);
     const body = await created.json() as CreateGameFromTemplateResponse;
@@ -123,7 +131,10 @@ it('uses folder import authorization and registration, rejecting before copying'
     expect((await deniedParent.json() as ApiErrorResponse).error.details).toMatchObject({ reasonCode: 'TARGET_REJECTED' });
     expect(fs.existsSync(path.join(data, 'missing'))).toBe(false);
     const templates = (await (await fetch(base + '/api/game-templates')).json() as GameTemplatesResponse).templates;
-    expect(templates).toHaveLength(7);
+    expect(templates).toContainEqual(expect.objectContaining({
+      id: 'phaser3-survivors', engine: 'phaser', genres: ['survivors'], perspectives: ['top-down-2d'],
+      architecture: { world: 'arena', combat: 'auto', progression: 'run-upgrades' },
+    }));
     expect(templates).toContainEqual(expect.objectContaining({
       id: 'phaser3-sample-platformer', name: 'Sample: pixel platformer', nameZhCN: '示例：像素平台跳跃',
       descriptionZhCN: expect.stringContaining('无需配置生成密钥'),
@@ -153,10 +164,12 @@ it('says what this machine can run, and a failed check leaves the template list 
     return body;
   };
   const godot: GameEngineOption = { engine: 'godot', name: 'Godot', templates: [], available: false, missingTools: ['godot'] };
-  expect((await listen(async () => [godot])).engines).toEqual([godot]);
+  const available = await listen(async () => [godot]);
+  expect(available.engines).toEqual([godot]);
+  expect(available.templates).toEqual(await listGameTemplates(shipped));
   const failed = await listen(async () => { throw new Error('tool lookup failed'); });
   expect(failed.engines).toBeUndefined();
-  expect(failed.templates).toHaveLength(7);
+  expect(failed.templates).toEqual(available.templates);
 });
 
 it('serves a listed template cover and 404s for unknown, invalid or cover-less ids', async () => {
@@ -238,7 +251,32 @@ it('mounts template listing and creation on the daemon', async () => {
     server = started.server;
     const listed = await fetch(started.url + '/api/game-templates');
     expect(listed.status).toBe(200);
-    expect((await listed.json() as GameTemplatesResponse).templates).toHaveLength(7);
+    const shipped = fileURLToPath(new URL('../../../../game-templates/', import.meta.url));
+    const original = await listed.json() as GameTemplatesResponse;
+    expect(original.templates).toEqual(await listGameTemplates(shipped));
+    expect(original).not.toHaveProperty('excluded');
+    const preview = await fetch(started.url + '/api/game-templates?genre=survivors&perspective=isometric-2d&world=rooms&combat=active&progression=loot');
+    expect(preview.status).toBe(200);
+    const matches = await preview.json() as GameTemplatesResponse;
+    expect(matches.templates.map(template => template.id)).toEqual(['godot4-2d', 'phaser3-vite']);
+    expect(matches.templates.map(template => template.includedModules)).toEqual([[], ['map', 'combat', 'equipment']]);
+    expect(matches.artPlan?.assets.join(' ')).toMatch(/diamond/i);
+    expect(matches.playtestChecks?.join(' ')).toMatch(/equip/i);
+    expect(matches.engines?.flatMap(engine => engine.templates).map(template => template.id).sort())
+      .toEqual(['godot4-2d', 'phaser3-vite']);
+    expect(matches.excluded?.find(item => item.id === 'phaser3-survivors')?.conflicts).toEqual([
+      { field: 'perspective', requested: 'isometric-2d', supported: ['top-down-2d'] },
+      { field: 'world', requested: 'rooms', supported: ['arena'] },
+      { field: 'combat', requested: 'active', supported: ['auto'] },
+      { field: 'progression', requested: 'loot', supported: ['run-upgrades'] },
+    ]);
+    expect(matches.excluded?.some(item => item.id.endsWith('-story'))).toBe(false);
+    for (const query of ['combat=maybe', 'world=rooms&world=board', 'perspective=unknown']) {
+      expect((await fetch(started.url + '/api/game-templates?' + query)).status).toBe(400);
+    }
+    const three = await (await fetch(started.url + '/api/game-templates?genre=action-rpg&perspective=isometric-3d')).json() as GameTemplatesResponse;
+    expect(three.templates.map(item => item.id)).toEqual(['godot4-3d', 'threejs-vite']);
+    expect(await readdir(parent)).toEqual([]);
     const response = await fetch(started.url + '/api/projects/game-from-template', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Origin: started.url },
@@ -282,7 +320,7 @@ it('offers an engine whose path is set in Settings to the setup dialog', async (
 
 // Phaser centres its canvas with a margin that collapses through unstyled parents, so
 // the page overflows its frame and shows both scrollbars. A game page never scrolls.
-it.each(['phaser3-sample-platformer', 'phaser3-vite', 'threejs-vite'])('%s fills its page without overflowing', async (id) => {
+it.each(['phaser3-sample-platformer', 'phaser3-story', 'phaser3-survivors', 'phaser3-vite', 'threejs-vite'])('%s fills its page without overflowing', async (id) => {
   const html = await readFile(fileURLToPath(new URL(`../../../../game-templates/${id}/files/index.html`, import.meta.url)), 'utf8');
   expect(html).toMatch(/html, body \{[^}]*overflow: hidden/);
   if (id !== 'threejs-vite') expect(html).toMatch(/#game \{[^}]*height: 100%[^}]*overflow: hidden/);

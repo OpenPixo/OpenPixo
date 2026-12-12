@@ -23,7 +23,7 @@ import { randomUUID } from 'node:crypto';
 import { getConversation, getProject, insertConversation, listMessages, updateProject } from '../db.js';
 import { detectEngineProfile } from '../game/engine-detect.js';
 import { approvedPlanText, folderHoldsExistingWork } from '../game/plan.js';
-import { copyGameTemplateInto, GameTemplateError, gameTemplateErrorCode } from '../game/templates.js';
+import { copyGameTemplateInto, GameTemplateError, gameTemplateErrorCode, listGameTemplates, requireGameTemplate } from '../game/templates.js';
 import { bearerTokenFromRequest, isAgentToken } from '../http/tool-request-auth.js';
 import { requireUserApproval } from '../http/user-approval.js';
 import { resolveProjectDir } from '../projects.js';
@@ -68,6 +68,7 @@ export interface RegisterGamePlanRoutesDeps extends RouteDeps<'db' | 'http' | 'p
   /** Counts approved plans, with the user's consent; absent in tests. */
   gameFunnel?: GameFunnelRecorder;
   templatesRoot: string;
+  sdkRoot?: string;
   /** True while the project has an active run; an agent's shell only exists during one. */
   isProjectBusy: (projectId: string) => boolean;
   /** Defaults to the project table; route tests stub it. */
@@ -206,16 +207,17 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
       return http.sendApiError(res, 409, GAME_PLAN_NOT_APPROVED, 'The user has not approved the plan yet');
     }
     try {
+      const template = requireGameTemplate(await listGameTemplates(ctx.templatesRoot), templateId, project.metadata?.gameSetup);
       const projectDir = resolveProjectDir(ctx.paths.PROJECTS_DIR, id, project.metadata);
       await mkdir(projectDir, { recursive: true });
       if (await folderHoldsExistingWork(projectDir)) {
         return http.sendApiError(res, 409, 'PROJECT_NOT_EMPTY', 'This project already holds files, so a starter would overwrite them');
       }
-      const files = await copyGameTemplateInto(ctx.templatesRoot, templateId, projectDir);
+      const files = await copyGameTemplateInto(ctx.templatesRoot, template, projectDir, project.metadata?.gameSetup, ctx.sdkRoot);
       const config = await readAppConfig(ctx.paths.RUNTIME_DATA_DIR);
       const profile = detectEngineProfile(projectDir, { enginePaths: config.gameEnginePaths ?? {} });
       const latest = store.get(id);
-      if (latest?.metadata) store.update(id, { metadata: { ...latest.metadata, engineProfile: profile } });
+      if (latest?.metadata) store.update(id, { metadata: { ...latest.metadata, templateId, engineProfile: profile } });
       const body: GameScaffoldResponse = { templateId, engine: profile.engine, projectDir, files };
       return res.json(body);
     } catch (error) {

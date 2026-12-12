@@ -25,6 +25,8 @@ import {
   GAME_SCOPES,
   GAME_SETUP_LIMITS,
   gameFolderNameProblem,
+  gameStarterModules,
+  gameTemplateConflicts,
   type CheckGameTargetResponse,
   type GameEngineOption,
   type GameFolderNameProblem,
@@ -65,6 +67,7 @@ import styles from './NewGameDialog.module.css';
 import { createGameFromTemplate } from './NewGameDialog.api';
 import { gameCreationErrorKey, rememberedGameParent, rememberGameParent } from './NewGameDialog.errors';
 import { MoreSettings, ToggleRow } from './new-game/WizardSteps';
+import { ArchitectureFields, architectureLabels, kitRequirements } from './new-game/ArchitectureFields';
 import { saveGameSetup, uploadReferences } from './new-game/game-setup-api';
 import { useReleaseReferenceUrls } from './new-game/reference-urls';
 import { closeSetupGate } from './new-game/setup-routing';
@@ -80,6 +83,7 @@ import {
   emptyDraft,
   engineInstallHelp,
   folderNameFromTitle,
+  isKitFor,
   recommendedStarter,
   referencesFromFiles,
   rememberScope,
@@ -174,25 +178,6 @@ function createInitialDraft(initialTemplateId: string, initialPrompt: string): W
   };
 }
 
-function pickPackStarter(
-  pack: StoreCatalogItem | null,
-  draft: WizardDraft,
-  templates: readonly GameTemplateSummary[],
-  engines: readonly GameEngineOption[] | undefined,
-): string {
-  const starters = startersFor(draft, templates, false).filter(item => item.id !== SAMPLE_TEMPLATE_ID);
-  if (pack) {
-    const specificEngines = pack.engines.filter(e => e !== 'any');
-    if (specificEngines.length) {
-      const runnable = (item: GameTemplateSummary) => engines?.find(e => e.engine === item.engine)?.available !== false;
-      const match = starters.find(item => specificEngines.includes(item.engine) && runnable(item))
-        ?? starters.find(item => specificEngines.includes(item.engine));
-      if (match) return match.id;
-    }
-  }
-  return recommendedStarter(draft, templates, engines, false);
-}
-
 const ALL_GENRES: readonly GenrePreset[] = GENRE_GROUPS.flatMap(group => group.genres);
 
 export function NewGameDialog({
@@ -264,10 +249,6 @@ export function NewGameDialog({
   const userEditedParent = useRef(Boolean(parentPath));
   const defaultParent = useRef('');
   const hostVouchedDefault = useRef<string | null>(null);
-  const selectedPackRef = useRef(selectedPack);
-  selectedPackRef.current = selectedPack;
-
-  const templateId = draft.templateId;
   const name = draft.name;
   const packTitle = selectedPack ? itemTitle(selectedPack, locale) : '';
   const derivedTitle = draft.title.trim() || (packTitle ? packTitle.slice(0, 32) : '');
@@ -310,7 +291,7 @@ export function NewGameDialog({
 
   const requestClose = useCallback(() => setClosing(true), []);
 
-  // Load templates & machine engines, auto-selecting the best runnable starter immediately.
+  // Load templates and machine engines. The current setup determines the suggestion.
   useEffect(() => {
     const controller = new AbortController();
     void fetchGameTemplates(controller.signal).then(({ templates: items, engines: machine, defaultParentDir }) => {
@@ -318,12 +299,6 @@ export function NewGameDialog({
       defaultParent.current = defaultParentDir ?? '';
       setTemplates(items);
       setEngines(machine);
-      setDraftState(current => {
-        const keepCurrent = Boolean(current.templateId && items.some(item => item.id === current.templateId));
-        if (keepCurrent) return current;
-        const suggested = pickPackStarter(selectedPackRef.current, current, items, machine);
-        return { ...current, templateId: suggested };
-      });
       if (defaultParentDir && !userEditedParent.current) setParentPath(defaultParentDir);
     }).catch(err => {
       if (!controller.signal.aborted) setError(localizedError(err, 'game.loadFailed'));
@@ -459,10 +434,27 @@ export function NewGameDialog({
     : parentAbsolute ? previewGameTarget(trimmedParent, trimmedName) : null;
 
   const templateLabel = (template: GameTemplateSummary) => locale === 'zh-CN' ? template.nameZhCN || template.name : template.name;
-  const starters = startersFor(draft, templates, false);
-  const recommended = recommendedStarter(draft, templates, engines, false);
+  const starters = startersFor(draft, templates);
+  const packStarters = starters.filter(item => item.id !== SAMPLE_TEMPLATE_ID && selectedPack?.engines.includes(item.engine));
+  const recommended = recommendedStarter(draft, packStarters.length ? packStarters : starters, engines);
+  // Store only deliberate choices. Display and submit the same visible starter even
+  // when changing the genre or perspective hides a previously selected kit.
+  const starter = starters.find(item => item.id === draft.templateId) ?? starters.find(item => item.id === recommended);
+  const templateId = starter?.id ?? '';
+  const starterModules = templateId ? gameStarterModules(templateId, draft) : [];
+  const kitFeatures = starter?.genres?.length ? [
+    ...(starter.perspectives?.length === 1 ? [t(`game.wizard.perspective.${starter.perspectives[0]!}`)] : []),
+    ...architectureLabels(t, starter.architecture),
+  ] : [];
+  // Explain only an actual mismatch, never a choice between compatible starters.
+  const excludedKit = starter && !isSampleFallback && draft.genre && !starters.some(item => isKitFor(item, draft.genre))
+    ? templates.find(item => isKitFor(item, draft.genre))
+    : undefined;
+  const requirements = excludedKit ? kitRequirements(t, gameTemplateConflicts(excludedKit, {
+    perspective: draft.perspective || undefined, architecture: draft.architecture,
+  })) : '';
   const missingEngine = starterEngineMissing(templateId, templates, engines);
-  const alternative = missingEngine ? runnableAlternative(draft, templates, engines, false) : null;
+  const alternative = missingEngine ? runnableAlternative({ ...draft, templateId }, starters, engines) : null;
 
   const moreNeedsAttention = Boolean(nameMessage || locationMessage || moreOpenOverride || (isSampleFallback && error));
 
@@ -1198,11 +1190,7 @@ export function NewGameDialog({
                       disabled={busy}
                       onChange={event => {
                         const perspective = event.target.value as GamePerspective | '';
-                        setDraftState(current => {
-                          const next = { ...current, perspective };
-                          const valid = startersFor(next, templates, false).some(item => item.id === next.templateId);
-                          return valid ? next : { ...next, templateId: pickPackStarter(selectedPack, next, templates, engines) };
-                        });
+                        setDraftState(current => ({ ...current, perspective }));
                       }}
                     >
                       <option value="">{t('game.launcher.optionalPerspectiveAny')}</option>
@@ -1221,6 +1209,29 @@ export function NewGameDialog({
                       disabled={busy}
                       onChange={event => setDraftState(current => ({ ...current, direction: event.target.value }))}
                     />
+                  </div>
+                  <ArchitectureFields
+                    value={draft.architecture}
+                    disabled={busy}
+                    onChange={architecture => setDraftState(current => ({ ...current, architecture }))}
+                  />
+                  <div className={styles.starterHint} aria-live="polite">
+                    {starter && (draft.genre || draft.perspective || draft.architecture) ? (
+                      <>
+                        <strong>{templateLabel(starter)}</strong>{' '}
+                        <span>{kitFeatures.length
+                          ? t('game.launcher.architecture.kit', { features: kitFeatures.join(' · ') })
+                          : starter.genres?.length ? engineDescription(starter) : t('game.launcher.architecture.plain')}</span>
+                        {excludedKit && requirements && (
+                          <span>{' '}{t('game.launcher.architecture.excluded', { kit: templateLabel(excludedKit), requirements })}</span>
+                        )}
+                        {starterModules.length > 0 && (
+                          <div>{t('game.launcher.modules.included', {
+                            modules: new Intl.ListFormat(locale).format(starterModules.map(id => t(`game.launcher.modules.${id}`))),
+                          })}</div>
+                        )}
+                      </>
+                    ) : null}
                   </div>
                 </div>
               ) : null}

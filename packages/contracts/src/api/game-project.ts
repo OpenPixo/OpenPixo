@@ -1,7 +1,9 @@
 // OpenPixo game projects: engine profile, verify loop, templates.
 // Spec: specs/current/openpixo-phase1-game-harness.md
-import type { GameProjectSetup } from './game-setup.js';
+import type { GameArchitecture, GamePerspective, GameProjectSetup, GameTemplateConflict } from './game-setup.js';
 import type { GameEngineOption } from './game-plan.js';
+import type { GameArtPlan } from './game-art-plan.js';
+import type { GameModuleId } from './game-composition.js';
 import { parseGameViewport, type GameViewport } from './game-viewport.js';
 
 export const GAME_ENGINE_IDS = [
@@ -218,6 +220,12 @@ export interface GameTemplateSummary {
    * offer it only for those genres. Absent on a general engine starter.
    */
   genres?: string[];
+  /** Supported cameras, independent of the engine and genre. Absent for legacy manifests. */
+  perspectives?: GamePerspective[];
+  /** Systems built into this starter. Omit for a blank engine project. */
+  architecture?: GameArchitecture;
+  /** Only on a setup preview. Source modules that creation would copy into this starter. */
+  includedModules?: GameModuleId[];
   /**
    * Daemon-relative URL of the template's catalog cover, an in-game screenshot
    * (`GET /api/game-templates/:id/cover`). Absent when the template ships no
@@ -229,6 +237,11 @@ export interface GameTemplateSummary {
 /** GET /api/game-templates */
 export interface GameTemplatesResponse {
   templates: GameTemplateSummary[];
+  /** When previewing a setup, explain why otherwise relevant starters were left out. */
+  excluded?: Array<{ id: string; conflicts: GameTemplateConflict[] }>;
+  /** Planning suggestions only. No media jobs or playtests run during preview. */
+  artPlan?: GameArtPlan;
+  playtestChecks?: string[];
   /** What this machine can run, by engine. Absent when the check failed. */
   engines?: GameEngineOption[];
   /** User workspace default, resolved by the host OS; not a daemon data path. */

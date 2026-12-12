@@ -1,11 +1,10 @@
-import { execFile } from 'node:child_process';
 import { copyFile, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
 import { copyGameTemplate, listGameTemplates } from '../../src/game/templates.js';
+import { godotSmokeRunner } from './godot-smoke.js';
 
 const templatesRoot = fileURLToPath(new URL('../../../../game-templates/', import.meta.url));
 const smokeDriver = fileURLToPath(new URL('./fixtures/godot-story-smoke.gd', import.meta.url));
@@ -18,7 +17,6 @@ const BASE = 'godot4-2d';
  * table only drops the 2D game's rows and adds the story's.
  */
 const OWN_FILES = /^(project\.godot|README\.md|AGENTS\.md|game\/.+|story\/.+|checks\/.+|addons\/.+|autoload\/settings\.gd|i18n\/strings\.csv)$/;
-const exec = promisify(execFile);
 const scratch: string[] = [];
 
 afterEach(async () => {
@@ -134,10 +132,7 @@ describe.skipIf(!godot)('the story kit in a real Godot', () => {
     const parentDir = await mkdtemp(path.join(tmpdir(), 'openpixo-story-run-'));
     scratch.push(parentDir);
     const project = await copyGameTemplate(templatesRoot, { parentDir, name: 'story', templateId: KIT });
-    const data = path.join(parentDir, 'user-data');
-    const env = { ...process.env, APPDATA: data, XDG_DATA_HOME: data };
-    const run = (args: string[], extra: NodeJS.ProcessEnv = {}) =>
-      exec(godot!, ['--headless', '--path', project, ...args], { env: { ...env, ...extra }, timeout: 120_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true });
+    const run = await godotSmokeRunner(godot!, parentDir, project);
 
     await run(['--import', '--quit']);
     const check = await run(['--script', 'checks/story_check.gd']);

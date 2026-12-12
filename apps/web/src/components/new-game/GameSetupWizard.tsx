@@ -5,6 +5,7 @@ import type { ArtStyle, GameExperience } from '@openpixo/contracts';
 import { X } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import { listArtStyles } from '../../providers/styles';
+import { ArchitectureFields } from './ArchitectureFields';
 import {
   ArtStep, ConceptStep, ExperienceStep, NotesField, PROBLEM_KEYS, ReviewSummary, SetupStep, SizeStep, ViewStep,
   stepLabelKey, type SummaryContext,
@@ -222,7 +223,12 @@ export function GameSetupWizard(props: GameSetupWizardProps) {
                 ) : null}
                 {stepId === 'size' ? <SizeStep draft={draft} update={update} showProblems={showProblems} /> : null}
                 {stepId === 'concept' ? <ConceptStep draft={draft} update={update} showProblems={showProblems} isNew={context.mode === 'create'} beginner={beginner} /> : null}
-                {stepId === 'view' ? <ViewStep draft={draft} update={update} showProblems={showProblems} beginner={beginner} isNew={context.mode === 'create'} /> : null}
+                {stepId === 'view' ? (
+                  <>
+                    <ViewStep draft={draft} update={update} showProblems={showProblems} beginner={beginner} isNew={context.mode === 'create'} />
+                    <ArchitectureFields value={draft.architecture} onChange={architecture => update({ architecture })} />
+                  </>
+                ) : null}
                 {stepId === 'art' ? (
                   <ArtStep draft={draft} update={update} showProblems={showProblems} styleList={orderedStyles} stylesLoading={stylesLoading}
                     stylesFailed={stylesFailed} onRetryStyles={() => setStylesAttempt(attempt => attempt + 1)}

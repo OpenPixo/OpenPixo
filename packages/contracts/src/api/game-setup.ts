@@ -16,9 +16,96 @@ export type GameScalingMode = (typeof GAME_SCALING_MODES)[number];
 /** How the player sees the game. Decides 2D or 3D, and so the styles and starters on offer. */
 export const GAME_PERSPECTIVES = [
   'side-2d', 'top-down-2d', 'isometric-2d', 'ui-2d',
-  'hd-2d', 'first-person-3d', 'third-person-3d', 'top-down-3d',
+  'hd-2d', 'first-person-3d', 'third-person-3d', 'top-down-3d', 'isometric-3d',
 ] as const;
 export type GamePerspective = (typeof GAME_PERSPECTIVES)[number];
+
+/** Stable preset ids and the values already saved by the setup wizard in any locale. */
+export const GAME_GENRE_VALUES = {
+  platformer: 'platformer', metroidvania: 'metroidvania', shooter: 'shooter', survivors: 'survivors-like (bullet heaven)',
+  'hack-slash': 'hack and slash', fighting: 'fighting',
+  'action-rpg': 'action RPG', 'turn-based-rpg': 'turn-based RPG', roguelike: 'roguelike', deckbuilder: 'deckbuilder',
+  'tower-defense': 'tower defense', tactics: 'turn-based tactics', rts: 'real-time strategy', 'auto-battler': 'auto battler',
+  'life-sim': 'farming and life sim', management: 'management', 'city-builder': 'city builder',
+  'survival-craft': 'survival and crafting', automation: 'automation', idle: 'idle / incremental clicker',
+  'visual-novel': 'visual novel', 'point-and-click': 'point-and-click adventure', puzzle: 'puzzle', horror: 'horror',
+  racing: 'racing', rhythm: 'rhythm', sports: 'sports',
+} as const;
+
+export function gameGenreId(genre?: string): keyof typeof GAME_GENRE_VALUES | undefined {
+  const key = genre?.trim().toLowerCase();
+  return (Object.keys(GAME_GENRE_VALUES) as (keyof typeof GAME_GENRE_VALUES)[])
+    .find(id => id === key || GAME_GENRE_VALUES[id].toLowerCase() === key);
+}
+
+export const GAME_WORLDS = ['arena', 'rooms', 'dungeon', 'open-world', 'board', 'scenes'] as const;
+export const GAME_COMBATS = ['auto', 'active', 'turn-based', 'none'] as const;
+export const GAME_PROGRESSIONS = ['run-upgrades', 'loot', 'persistent', 'story', 'none'] as const;
+export type GameWorld = (typeof GAME_WORLDS)[number];
+export type GameCombat = (typeof GAME_COMBATS)[number];
+export type GameProgression = (typeof GAME_PROGRESSIONS)[number];
+
+/** Unspecified axes are flexible. "none" is an explicit design decision. */
+export const GameArchitectureSchema = z.object({
+  world: z.enum(GAME_WORLDS).optional(),
+  combat: z.enum(GAME_COMBATS).optional(),
+  progression: z.enum(GAME_PROGRESSIONS).optional(),
+}).strict();
+export type GameArchitecture = z.infer<typeof GameArchitectureSchema>;
+
+/** Machine-readable reasons. UI and CLI format the same decisions for different audiences. */
+export interface GameTemplateConflict {
+  field: 'perspective' | keyof GameArchitecture;
+  requested: string;
+  supported: readonly string[];
+}
+
+type TemplateCapabilities = {
+  name?: string;
+  engine?: string;
+  perspectives?: readonly GamePerspective[];
+  architecture?: GameArchitecture;
+};
+
+type SetupChoices = Pick<GameProjectSetup, 'perspective' | 'architecture'>;
+
+/** Only older manifests need a dimension inferred from the engine or display name. */
+function supportedViews(template: TemplateCapabilities): readonly GamePerspective[] | undefined {
+  if (template.perspectives) return template.perspectives;
+  const dimension = template.engine === 'phaser' ? '2d' : template.engine === 'threejs' ? '3d'
+    : /\b([23]d)\b/i.exec(template.name ?? '')?.[1]?.toLowerCase();
+  if (!dimension) return undefined;
+  return GAME_PERSPECTIVES.filter(view => view === 'hd-2d' || view.endsWith('-' + dimension));
+}
+
+/** Omission means the template is flexible. A preset genre is only a discovery hint. */
+export function gameTemplateConflicts(template: TemplateCapabilities, setup?: SetupChoices | null): GameTemplateConflict[] {
+  const conflicts: GameTemplateConflict[] = [];
+  if (setup?.perspective) {
+    const views = supportedViews(template);
+    if (views && !views.includes(setup.perspective)) {
+      conflicts.push({ field: 'perspective', requested: setup.perspective, supported: views });
+    }
+  }
+  for (const field of ['world', 'combat', 'progression'] as const) {
+    const requested = setup?.architecture?.[field];
+    const builtIn = template.architecture?.[field];
+    if (requested && builtIn && requested !== builtIn) {
+      conflicts.push({ field, requested, supported: [builtIn] });
+    }
+  }
+  return conflicts;
+}
+
+export function gameTemplateMatchesSetup(template: TemplateCapabilities, setup?: SetupChoices | null): boolean {
+  return gameTemplateConflicts(template, setup).length === 0;
+}
+
+export function gameTemplateMatchesGenre(template: { genres?: readonly string[] }, genre?: string): boolean {
+  if (!template.genres?.length || !genre) return true;
+  const preset = gameGenreId(genre);
+  return !!preset && template.genres.includes(preset);
+}
 
 /** Where the game will be sold or played. `steam` and `itch` mean a desktop build. */
 export const GAME_STORES = ['steam', 'itch', 'web', 'mobile'] as const;
@@ -136,6 +223,7 @@ export const GameProjectSetupSchema = z.object({
   genre: text(GAME_SETUP_LIMITS.genre).optional(),
   pitch: text(GAME_SETUP_LIMITS.pitch).optional(),
   perspective: z.enum(GAME_PERSPECTIVES).optional(),
+  architecture: GameArchitectureSchema.optional(),
   /** Existing games this one should feel like, in the user's words. */
   comparables: z.array(text(GAME_SETUP_LIMITS.comparable)).max(GAME_SETUP_LIMITS.comparables).optional(),
   players: z.array(z.enum(GAME_PLAYER_MODES)).max(GAME_PLAYER_MODES.length).optional(),

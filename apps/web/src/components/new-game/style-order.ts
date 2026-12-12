@@ -1,5 +1,5 @@
 // Which installed art styles the setup dialog offers, and in what order.
-import type { ArtStyle } from '@openpixo/contracts';
+import type { ArtStyle, GamePerspective } from '@openpixo/contracts';
 import type { GenrePreset } from './wizard-state';
 
 /** The 2D looks, most common first. `sprite-diorama` is 2D and 3D and keeps this place whenever 2D shows. */
@@ -36,14 +36,14 @@ export const WIZARD_GENRE_STYLES: Partial<Record<GenrePreset, readonly string[]>
  *   the daemon listed them;
  * - the hidden styles never, unless `chosenStyleId` is one of them (an older
  *   project being edited), which then comes last so the user still sees it;
- * - before all of them, the styles made for the chosen genre (`WIZARD_GENRE_STYLES`)
- *   that fit the view, hidden or not.
+ * - before all of them, styles matching the selected camera and the genre.
  */
 export function wizardStyleList(
   styles: readonly ArtStyle[],
   dimension: '2d' | '3d' | 'both' | null,
   chosenStyleId = '',
   genre: GenrePreset | 'custom' | '' | null = null,
+  perspective: GamePerspective | '' = '',
 ): ArtStyle[] {
   const fitting = dimension === '2d' || dimension === '3d' ? styles.filter(style => style.dimension.includes(dimension)) : [...styles];
   const offered = fitting.length ? fitting : [...styles];
@@ -57,7 +57,9 @@ export function wizardStyleList(
   };
   // Array.prototype.sort is stable, so styles outside the curated list keep the daemon's order.
   const forGenre: readonly string[] = genre && genre !== 'custom' ? WIZARD_GENRE_STYLES[genre] ?? [] : [];
-  const first = forGenre.flatMap(id => fitting.filter(style => style.id === id));
+  const preferred = perspective === 'isometric-2d' ? ['isometric-pixel'] :
+    forGenre.filter(id => id !== 'horde-topdown' || !perspective || perspective === 'top-down-2d');
+  const first = preferred.flatMap(id => fitting.filter(style => style.id === id));
   const rest = offered.filter(style => !first.includes(style));
   const visible = rest.filter(style => !hidden.includes(style.id)).sort((a, b) => rank(a) - rank(b));
   const kept = rest.filter(style => hidden.includes(style.id) && style.id === chosenStyleId);

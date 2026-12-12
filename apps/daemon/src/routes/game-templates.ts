@@ -1,7 +1,13 @@
 import { lstat } from 'node:fs/promises';
 import path from 'node:path';
 import {
+  GAME_SAMPLE_TEMPLATE_ID,
   gameFolderNameProblem,
+  gameStarterModules,
+  gameTemplateConflicts,
+  gameTemplateMatchesGenre,
+  planGameArt,
+  planGameComposition,
   parseGameProjectSetup,
   type CheckGameTargetRequest,
   type CheckGameTargetResponse,
@@ -10,13 +16,14 @@ import {
   type GameTemplatesResponse,
 } from '@openpixo/contracts';
 import type { Express } from 'express';
-import { copyGameTemplate, defaultGameParentDir, GameTemplateError, gameTemplateErrorCode, initializeGameTemplateGit, listGameTemplates, resolveGameTemplateCover, resolveGameTemplateParent } from '../game/templates.js';
+import { copyGameTemplate, defaultGameParentDir, GameTemplateError, gameTemplateErrorCode, initializeGameTemplateGit, listGameTemplates, requireGameTemplate, resolveGameTemplateCover, resolveGameTemplateParent } from '../game/templates.js';
 import { sendValidatedFile } from '../http/send-file.js';
 import type { FolderImporter } from '../services/folder-import.js';
 import type { RouteDeps } from '../server-context.js';
 
 export interface RegisterGameTemplateRoutesDeps extends RouteDeps<'http'> {
   templatesRoot: string;
+  sdkRoot?: string;
   folderImporter: FolderImporter;
   /** Whether a wizard-chosen art style is installed; required only when a setup names one. */
   artStyleExists?: (styleId: string) => boolean;
@@ -27,12 +34,30 @@ export interface RegisterGameTemplateRoutesDeps extends RouteDeps<'http'> {
 export function registerGameTemplateRoutes(app: Express, ctx: RegisterGameTemplateRoutesDeps): void {
   const { sendApiError } = ctx.http;
   let defaultParent: Promise<string> | undefined;
-  app.get('/api/game-templates', async (_req, res) => {
+  app.get('/api/game-templates', async (req, res) => {
     try {
+      const { genre, perspective, world, combat, progression } = req.query;
+      const parsed = parseGameProjectSetup({ genre, perspective, architecture: { world, combat, progression } });
+      if (!parsed.ok) return sendApiError(res, 400, 'BAD_REQUEST', parsed.message, { details: { reasonCode: 'INVALID_REQUEST' } });
+      const setup = parsed.setup;
+      const preview = Boolean(setup.genre || setup.perspective || setup.architecture);
+      const catalog = await listGameTemplates(ctx.templatesRoot);
+      const excluded: NonNullable<GameTemplatesResponse['excluded']> = [];
+      const templates = !preview ? catalog : catalog.filter(template => {
+        if (template.id === GAME_SAMPLE_TEMPLATE_ID || !gameTemplateMatchesGenre(template, setup.genre)) return false;
+        const conflicts = gameTemplateConflicts(template, setup);
+        if (conflicts.length) excluded.push({ id: template.id, conflicts });
+        return conflicts.length === 0;
+      }).map(template => ({ ...template, includedModules: gameStarterModules(template.id, setup) }));
       // A failed tool check must not take the template list down with it.
-      const engines = await ctx.engineOptions?.().catch(() => undefined);
+      let engines = await ctx.engineOptions?.().catch(() => undefined);
+      if (engines && preview) {
+        const included = new Set(templates.map(template => template.id));
+        engines = engines.map(engine => ({ ...engine, templates: engine.templates.filter(item => included.has(item.id)) }));
+      }
       const body: GameTemplatesResponse = {
-        templates: await listGameTemplates(ctx.templatesRoot),
+        templates,
+        ...(preview ? { excluded, artPlan: planGameArt(setup), playtestChecks: planGameComposition(setup).checks } : {}),
         ...(engines ? { engines } : {}),
         defaultParentDir: await (defaultParent ??= defaultGameParentDir()),
       };
@@ -106,12 +131,14 @@ export function registerGameTemplateRoutes(app: Express, ctx: RegisterGameTempla
       if (styleId && !ctx.artStyleExists?.(styleId)) {
         return sendApiError(res, 400, 'BAD_REQUEST', 'Art style is not installed', { details: { reasonCode: 'INVALID_REQUEST' } });
       }
+      const catalog = await listGameTemplates(ctx.templatesRoot);
+      requireGameTemplate(catalog, input.templateId, setup?.setup);
       const authorized = await ctx.folderImporter.authorize(req, res, input.parentDir);
       if (!authorized) return;
       const baseDir = await copyGameTemplate(ctx.templatesRoot, input, async target => {
         const reason = await ctx.folderImporter.rootRejectionReason(target, authorized.trustedPickerImport);
         if (reason) throw new GameTemplateError('TARGET_REJECTED', reason);
-      });
+      }, catalog, ctx.sdkRoot);
       const git = await initializeGameTemplateGit(baseDir, input.templateId);
       // Folder registration owns its response; this creation route adds only its own result.
       const json = res.json;

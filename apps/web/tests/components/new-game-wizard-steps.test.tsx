@@ -5,7 +5,8 @@ import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ArtStyle } from '@openpixo/contracts';
 
-import { ArtStep, ConceptStep, SetupStep, ViewStep } from '../../src/components/new-game/WizardSteps';
+import { ArtStep, ConceptStep, ReviewSummary, SetupStep, ViewStep } from '../../src/components/new-game/WizardSteps';
+import { ArchitectureFields } from '../../src/components/new-game/ArchitectureFields';
 import { FEATURED_GENRES, emptyDraft, withSuggestedSetup, type WizardDraft } from '../../src/components/new-game/wizard-state';
 import { I18nProvider } from '../../src/i18n';
 import { en } from '../../src/i18n/locales/en';
@@ -177,6 +178,26 @@ describe('view screen', () => {
     const side = screen.getByRole('radio', { name: en['game.wizard.perspective.side-2d'] });
     expect(side.textContent).toContain(en['game.wizard.perspectiveHint.side-2d']);
     expect(side.getAttribute('title')).toBeNull();
+  });
+
+  it('can edit an angled 3D game and clear its last optional preference independently', () => {
+    const seen = withDraft({ ...emptyDraft(), architecture: { progression: 'loot' } }, (draft, update) => (
+      <>
+        <ViewStep draft={draft} update={update} showProblems={false} beginner={false} isNew={false} />
+        <ArchitectureFields value={draft.architecture} onChange={architecture => update({ architecture })} />
+        <ReviewSummary draft={draft} context={{ referenceCount: 0 }} steps={['view']} onEdit={vi.fn()} />
+      </>
+    ));
+    const view = screen.getByRole('radio', { name: en['game.wizard.perspective.isometric-3d'] });
+    expect(view.textContent).toContain(en['game.wizard.perspectiveHint.isometric-3d']);
+    fireEvent.click(view);
+    expect(seen.draft.perspective).toBe('isometric-3d');
+    expect(screen.getByText([en['game.wizard.perspective.isometric-3d'], en['game.launcher.architecture.progression.loot']].join(' · '))).toBeTruthy();
+    const progression = screen.getByLabelText(en['game.launcher.architecture.progression']);
+    expect((progression as HTMLSelectElement).value).toBe('loot');
+    fireEvent.change(progression, { target: { value: '' } });
+    expect(seen.draft.architecture).toBeUndefined();
+    expect(seen.draft.perspective).toBe('isometric-3d');
   });
 });
 

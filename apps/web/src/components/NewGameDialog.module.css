@@ -1051,6 +1051,16 @@
   color: var(--text-strong);
 }
 
+.starterHint {
+  grid-column: 1 / -1;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.starterHint:empty { display: none; }
+.starterHint strong { color: var(--text-strong); }
+
 /* ---------- sticky footer ---------- */
 
 .launcherFooter {

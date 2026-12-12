@@ -39,6 +39,7 @@ import {
   type WizardStepId,
 } from './wizard-state';
 import { onRadioGroupKeyDown, radioTabIndex } from './radio-keys';
+import { architectureLabels } from './ArchitectureFields';
 import styles from './GameSetupWizard.module.css';
 
 type Update = (patch: Partial<WizardDraft>) => void;
@@ -391,6 +392,7 @@ function PerspectiveGlyph({ id }: { id: GamePerspective }) {
     'first-person-3d': <><path d="M3 3l15 11M41 3 26 14M3 27l15-9M41 27 26 18" opacity=".5" /><rect x="18" y="12" width="8" height="7" /><path d="M31 27l3-8 4 2-2 6" /></>,
     'third-person-3d': <><path d="M4 27 16 11h12l12 16Z" opacity=".5" /><circle cx="22" cy="10" r="2.5" fill="currentColor" stroke="none" /><path d="M22 13v9M18 17h8M22 22l-3 5M22 22l3 5" /></>,
     'top-down-3d': <><path d="M4 22 22 12l18 10-18 7Z" opacity=".5" /><path d="M22 4l8 4v6l-8 4-8-4V8ZM14 8l8 4 8-4M22 12v6" /></>,
+    'isometric-3d': <><path d="M3 18 22 8l19 10-19 10Z" opacity=".5" /><path d="M10 9 20 4l10 5v9l-10 5-10-5ZM10 9l10 5 10-5M20 14v9" /><path d="m24 16 6-3 6 3v5l-6 3-6-3Zm0 0 6 3 6-3m-6 3v5" fill="currentColor" fillOpacity=".25" /></>,
   };
   return <svg width="56" height="38" viewBox="0 0 44 30" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{art[id]}</svg>;
 }
@@ -734,7 +736,9 @@ export function ReviewSummary({ draft, context, onEdit, steps, beginner = false 
       ? join([`${t(`game.wizard.scope.${draft.scope}` as keyof Dict)} (${t(`game.wizard.scopeTime.${draft.scope}` as keyof Dict)})`,
         draft.scope === 'long' && draft.steamLater && t('game.wizard.summarySteamLater')]) : '—' },
     { step: 'concept', label: t('game.wizard.summaryGame'), value: join([draft.title.trim(), genreLabel(t, draft), players]) || '—' },
-    { step: 'view', label: t('game.wizard.perspective'), value: draft.perspective ? t(`game.wizard.perspective.${draft.perspective}` as keyof Dict) : '—' },
+    { step: 'view', label: t('game.wizard.perspective'), value: join([
+      draft.perspective && t(`game.wizard.perspective.${draft.perspective}`), ...architectureLabels(t, draft.architecture),
+    ]) || '—' },
     { step: 'art', label: t('game.wizard.style'), value: join([draft.styleId === 'custom' ? t('game.wizard.styleCustom') : context.styleTitle ?? draft.styleId,
       context.referenceCount > 0 && t('game.wizard.summaryReferences', { count: String(context.referenceCount) })]) || '—' },
     { step: 'setup', label: t(context.templateName ? 'game.wizard.summaryStarter' : 'game.wizard.resolution'),

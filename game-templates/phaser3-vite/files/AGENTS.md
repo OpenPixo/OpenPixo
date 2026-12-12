@@ -11,5 +11,5 @@ Phaser 3 + TypeScript + Vite 2D browser game starter.
 
 ## Check, run, playtest
 
-- `pnpm run check` (`tsc --noEmit`), `pnpm run build` (`tsc --noEmit && vite build --configLoader native`), `pnpm dev`. Keep `--configLoader native` on every Vite script.
-- Starter input: WASD or Arrow keys move the player. Update this section when menus or new controls are added so playtest scripts reach active gameplay.
+- `pnpm run check` (`tsc --noEmit && node checks/view.ts`), `pnpm run build` (`tsc --noEmit && node checks/view.ts && vite build --configLoader native`), `pnpm dev`. Keep `--configLoader native` on every Vite script.
+- Read `src/openpixo-view.json` and the controls table in `README.md`. Keep the simulation in world units. Use `src/view.ts` to map clicks and render positions. The UI board selects cells, side view supports jumps, and the other views allow free movement. Update this section when menus or new controls are added so playtest scripts reach active gameplay.

@@ -8,8 +8,13 @@ import type { CloudToolInfo } from '../api/cloud-skills.js';
 import type { ChatSessionMode } from '../api/chat.js';
 import type { EngineCommand, EngineProfile, GameEngineId } from '../api/game-project.js';
 import type { ProjectArtStylePromptInput } from '../api/styles.js';
+import { gameTemplateMatchesGenre, gameTemplateMatchesSetup } from '../api/game-setup.js';
+import { planGameArt } from '../api/game-art-plan.js';
+import { planGameComposition } from '../api/game-composition.js';
 import type {
+  GameArchitecture,
   GameArtSource,
+  GameCombat,
   GameLanguage,
   GameMilestone,
   GameOsTarget,
@@ -17,10 +22,12 @@ import type {
   GamePlayerMode,
   GamePlaytime,
   GamePriceTier,
+  GameProgression,
   GameProjectSetup,
   GameScope,
   GameSteamFeature,
   GameStore,
+  GameWorld,
 } from '../api/game-setup.js';
 import { GAME_PLAN_APPROVE_LABELS, type GameEngineOption, type GamePlanPromptInput } from '../api/game-plan.js';
 
@@ -252,7 +259,7 @@ export function renderEngineProfileBlock(profile?: EngineProfile | null | undefi
  * key presses and screen capture (2026-11-16). The host side is `game/playtest.ts`.
  */
 const ENGINE_PLAYTEST_FACTS: Partial<Record<GameEngineId, string>> = {
-  godot: `\`${PRODUCT_CLI_NAME} game playtest\` cannot send input to Godot: it records the game in Godot's movie mode for \`--duration\` seconds, and \`--script\` or \`--preset\` come back \`SCRIPT_UNSUPPORTED\`. Do not try them, and do not work around it with a real window, system key presses or screen capture. To check the core loop, add a small autotest autoload that does nothing unless \`OS.has_feature("movie")\` is true (only during this capture): on a timer it presses the game's input actions from code (\`Input.action_press\` / \`Input.action_release\`) so the player moves, reaches the goal and loses, and calls \`push_error("AUTOTEST: <what did not happen>")\` when the game does not answer, which fails the playtest with that line in \`playtest.pageErrors\`. Then run \`${PRODUCT_CLI_NAME} game playtest --duration <seconds> --json\` and read the frames. Report it as an autotest driven from code, and tell the user what to try by hand.`,
+  godot: `\`${PRODUCT_CLI_NAME} game playtest\` cannot send input to Godot: it records the game in Godot's movie mode for \`--duration\` seconds, and \`--script\` or \`--preset\` come back \`SCRIPT_UNSUPPORTED\`. Do not try them, and do not work around it with a real window, system key presses or screen capture. To check the core loop, add a small autotest autoload that does nothing unless \`OS.has_feature("movie")\` is true (only during this capture): on a timer it presses the game's input actions from code (\`Input.action_press\` / \`Input.action_release\`) to exercise this stage's core loop as Verification defines it, and calls \`push_error("AUTOTEST: <what did not happen>")\` when the game does not answer, which fails the playtest with that line in \`playtest.pageErrors\`. Then run \`${PRODUCT_CLI_NAME} game playtest --duration <seconds> --json\` and read the frames. Report it as an autotest driven from code, and tell the user what to try by hand.`,
   unity: `\`${PRODUCT_CLI_NAME} game playtest\` is not available for Unity (\`UNSUPPORTED_ENGINE\`); do not try it or work around it with screen capture. Use \`game verify\` and tell the user what to try in the editor.`,
   unreal: `\`${PRODUCT_CLI_NAME} game playtest\` is not available for Unreal Engine (\`UNSUPPORTED_ENGINE\`); do not try it or work around it with screen capture. Use \`game verify\` and tell the user what to try in the editor.`,
   bevy: `\`${PRODUCT_CLI_NAME} game playtest\` is not available for Bevy (\`UNSUPPORTED_ENGINE\`); do not try it or work around it with screen capture. Use \`game verify\` and the project's own tests, and tell the user what to try.`,
@@ -282,6 +289,9 @@ export function renderGameRecipesBlock(
   if (entries.length === 0) return '';
   const shown = entries.slice(0, Math.max(1, limit));
   const lines = shown.map((recipe) => {
+    if (recipe.surface === 'code' && recipe.category === 'starter') {
+      return `- ${recipe.title}${recipe.verified ? '' : ' (unverified)'} — optional read-only reference: \`${HOST_CLI} recipe show ${recipe.id} --json\`. Use only rules and checks that fit the approved plan. Never run a starter inside a run.`;
+    }
     const kind = recipe.category ? `${recipe.surface}/${recipe.category}` : recipe.surface;
     const verification = recipe.verified ? '' : ' (unverified: not yet accepted against a real provider; inspect output before adopting)';
     return `- \`${recipe.id}\` (${kind}): ${recipe.title}${verification}`;
@@ -407,12 +417,14 @@ For gameplay, input, animation, physics, camera or interaction changes, choose a
 
 ### What "playable" means
 
-A stage or a game is playable only when a playtest in this run drove its core loop with real input and the game answered. A fix or a change to one part needs only the playtest of the part it changed, not this whole loop. For the loop this stage has, that means: the player moves or acts under the keys, mouse or touch the game uses; the goal can be reached (a win, a score, a cleared level, a finished round); and the way to lose happens (health reaches zero, time runs out, an enemy gets through). Startup, a menu, a title screen or a still screenshot is not playable.
+A stage or a game is playable only when a playtest in this run drove its core loop with real input and the game answered. A fix or a change to one part needs only the playtest of the part it changed, not this whole loop. Startup, a menu, a title screen or a still screenshot is not playable.
 
-- End every build stage with that playtest: script inputs that move, win and lose. A quick setup is fine for reaching the end (start next to the goal, one enemy with one hit point) when it goes through the game's own code; remove it afterwards.
+- End every build stage with that playtest. From the confirmed first minute and this stage's goals, pick actions and expected results the player can see. Use the game's own controls. A temporary shortcut to a late moment is fine if it still exercises the game's rules. Remove it afterwards.
+- Exercise both success and failure when the stage has them. Examples include a platformer (move, win and lose) and horde survival (upgrade, die, restart and reach the time goal if present). Never invent a win or loss to pass a check.
+- In a branching story, verify that different choices lead to different branches. In an open-ended game, complete a cycle and check its effect (plant, sleep, harvest, sell and check the balance). Where progress should persist, save and reload with isolated test data and check what survived.
 - Read the frames and errors, fix what fails, and run it again.
 - In the reply, say in plain words what you tried and what happened, for example "pressed → and Space: the fox runs and jumps; reached the flag: the win screen shows; fell into the pit: game over".
-- When the host cannot send input (Unity, Godot's movie capture) or the playtest is unavailable, say the stage is not playtested yet and what the user should try first. Never call it playable.`;
+- A passing capture alone cannot prove the loop works. If real input or its outcome could not be verified, say the stage is not playtested yet and what the user should try first. Never call it playable.`;
 }
 
 export const GAME_ART_STYLE_BLOCK_HEADING = '## Project art style';
@@ -469,7 +481,61 @@ const PERSPECTIVE_NAMES: Record<GamePerspective, string> = {
   'side-2d': '2D side view', 'top-down-2d': '2D top-down', 'isometric-2d': '2D isometric',
   'ui-2d': '2D, played through the interface (cards, menus, text)', 'hd-2d': '2.5D (2D sprites in a 3D scene)',
   'first-person-3d': '3D first person', 'third-person-3d': '3D third person', 'top-down-3d': '3D top-down or strategy camera',
+  'isometric-3d': '3D isometric (angled camera over a 3D world)',
 };
+const WORLD_NAMES: Record<GameWorld, string> = {
+  arena: 'arena', rooms: 'connected rooms', dungeon: 'dungeon', 'open-world': 'open world', board: 'board', scenes: 'scenes',
+};
+const COMBAT_NAMES: Record<GameCombat, string> = {
+  auto: 'automatic', active: 'active, player-triggered actions', 'turn-based': 'turn-based', none: 'none',
+};
+const PROGRESSION_NAMES: Record<GameProgression, string> = {
+  'run-upgrades': 'upgrades within each run', loot: 'loot and equipment', persistent: 'persistent progress', story: 'story', none: 'none',
+};
+
+function architectureFacts(architecture?: GameArchitecture): string[] {
+  const facts: string[] = [];
+  if (architecture?.world) facts.push(`World: ${WORLD_NAMES[architecture.world]}`);
+  if (architecture?.combat) facts.push(`Combat: ${COMBAT_NAMES[architecture.combat]}`);
+  if (architecture?.progression) facts.push(`Progression: ${PROGRESSION_NAMES[architecture.progression]}`);
+  return facts;
+}
+
+function architectureGuidance(setup: GameProjectSetup, planning: boolean, canRunTools: boolean): string[] {
+  const view = setup.perspective;
+  const systems = setup.architecture;
+  const art = planGameArt(setup);
+  const artNotes = [
+    ...(art.assets.length ? ['Assets to consider: ' + art.assets.join(' ')] : []),
+    ...(art.animations.length ? ['Motion to consider: ' + art.animations.join(' ')] : []),
+    ...art.checks,
+  ];
+  if (artNotes.length) artNotes.unshift('Design suggestions for the confirmed scope only. They do not authorize generation or spending.');
+  if (!view && !systems) return artNotes;
+  if (planning) {
+    return ['', 'In the first minute of play, show how the selected view and systems work together through a player action and its result. Keep the confirmed camera angle across art samples. Let the user correct the setup, and carry their choices into the plan even when a genre or kit usually plays differently.', ...artNotes];
+  }
+  const rules = [...artNotes];
+  const board = systems?.world === 'board';
+  if (view === 'isometric-2d') {
+    rules.push(board
+      ? 'Keep board rules in grid coordinates. Project cells to diamond tiles for drawing and use the inverse projection to select a cell.'
+      : 'Keep movement, collision and range in world coordinates. Project to diamond tiles for drawing, sort by projected foot position and use the inverse projection for pointer targets. Match sprite angles and ground contact to the tiles.');
+  } else if (view === 'isometric-3d') {
+    rules.push(board
+      ? 'Use an angled orthographic camera. Intersect a camera ray with the board to select a cell and keep the rules in grid coordinates.'
+      : 'Use an angled orthographic camera over a 3D world. Keep movement and collision in world coordinates. Map pointer targets with a camera ray against walkable surfaces and check occlusion from the play angle.');
+  }
+  if (canRunTools) {
+    const { modules, checks } = planGameComposition(setup);
+    if (modules.length) {
+      rules.push('For web starters, inspect src/openpixo-view.json and src/openpixo/ if present. Reuse compatible helpers for ' +
+        modules.join(', ') + ' before adding code. Connect only the approved stage to actual player input and state. A helper test does not prove a playable loop.');
+    }
+    if (checks.length) rules.push(`For the parts in this stage, use real input to ${checks.join(', then ')}. Report any untested part.`);
+  }
+  return rules.length ? ['', ...rules] : [];
+}
 const STORE_NAMES: Record<GameStore, string> = { steam: 'Steam', itch: 'itch.io', web: 'public web link', mobile: 'mobile app stores' };
 const OS_NAMES: Record<GameOsTarget, string> = { windows: 'Windows', macos: 'macOS', linux: 'Linux', 'steam-deck': 'Steam Deck' };
 const STEAM_FEATURE_NAMES: Record<GameSteamFeature, string> = {
@@ -524,6 +590,7 @@ export function renderGameSetupBlock(setup: GameProjectSetup | null | undefined,
   else if (setup.studio) lines.push(`- Developer: ${setup.studio}`);
   if (setup.genre) lines.push(`- Genre: ${setup.genre}`);
   if (setup.perspective) lines.push(`- Perspective: ${PERSPECTIVE_NAMES[setup.perspective]}`);
+  for (const fact of architectureFacts(setup.architecture)) lines.push(`- ${fact}`);
   if (setup.pitch) lines.push(`- Pitch: ${setup.pitch}`);
   if (setup.comparables?.length) lines.push(`- Similar games, as a reference for feel and scope and never to copy: ${setup.comparables.join(', ')}`);
   if (setup.players?.length) lines.push(`- Players: ${setup.players.map(id => PLAYER_NAMES[id]).join(', ')}`);
@@ -570,6 +637,7 @@ export function renderGameSetupBlock(setup: GameProjectSetup | null | undefined,
     '',
     ...lines,
     ...(defaults.length ? ['', SUGGESTED_DEFAULTS_NOTE, ...defaults] : []),
+    ...architectureGuidance(setup, planning, canRunTools),
     ...renderReleaseRequirements(setup, canRunTools),
   ].join('\n');
 }
@@ -617,9 +685,27 @@ function engineIsKnown(profile: EngineProfile | null | undefined): profile is En
   return Boolean(profile) && profile!.engine !== 'unknown' && profile!.confidence !== 'unknown';
 }
 
+/** Keep installed engines without any starters, but drop starters that the setup rules out. */
+function compatibleEngineOptions(options: readonly GameEngineOption[], setup?: GameProjectSetup | null) {
+  if (!setup) return options;
+  return options.flatMap(option => {
+    if (!option.templates.length) return [option];
+    const templates = option.templates.filter(template =>
+      gameTemplateMatchesGenre(template, setup.genre) &&
+      gameTemplateMatchesSetup({ ...template, engine: option.engine }, setup));
+    return templates.length ? [{ ...option, templates }] : [];
+  });
+}
+
+const NO_MATCHING_STARTER = 'No compatible starter matches this setup. Explain the mismatch and ask the user how to proceed. Never silently change the camera, systems or engine.';
+
 function renderEngineOption(option: GameEngineOption, canRunTools: boolean): string {
   const templates = option.templates.map(template => {
-    const kit = template.genres?.length ? `a kit for ${template.genres.map(genre => genre.replaceAll('-', ' ')).join(' or ')} games` : '';
+    const kit = template.genres?.length ? [
+      `a kit for ${template.genres.map(genre => genre.replaceAll('-', ' ')).join(' or ')} games`,
+      ...(template.perspectives ?? []).map(view => PERSPECTIVE_NAMES[view]),
+      ...architectureFacts(template.architecture),
+    ].join(', ') : '';
     if (canRunTools) return `\`${template.id}\` (${template.name}${kit ? `, ${kit}` : ''})`;
     return kit ? `${template.name} (${kit})` : template.name;
   }).join(', ');
@@ -711,7 +797,7 @@ export function renderGamePlanBlock(
 ): string {
   if (!plan) return '';
   const engineChosen = engineIsKnown(engineProfile);
-  const options = plan.engineOptions ?? [];
+  const options = compatibleEngineOptions(plan.engineOptions ?? [], setup);
   const quick = setup?.scope === 'quick';
   if (plan.status === 'approved') return renderApprovedPlanBlock(plan, engineChosen, options, canRunTools, quick);
 
@@ -740,7 +826,7 @@ export function renderGamePlanBlock(
     '- The first message after Game setup is wording the app wrote for the user. When it calls the setup answers decided, confirm them briefly instead of asking them again; when it names a shorter route (one form, a plan of a few lines), still follow these steps.',
     ...(quick ? ['- This is a quick game (Size in Game setup): something playable, and shareable as a link, after 2 to 4 hours of work. Keep every step short, usually one turn and one small form each, with 2 style samples and 3 stages, but still confirm each step with the user.'] : []),
     '',
-    '1. **Gameplay** (玩法), as many turns as it takes. Cover what the player does second to second, the goal, how they win and lose, the controls, what makes it fun or different, and how big the first version is. Ask with concrete examples to pick from (for a platformer: "stomp enemies to beat them" or "dodge enemies and collect stars"), not abstract questions. When the user leaves the gameplay to you, propose the usual loop of that genre with what its players expect to see on screen (the farmer walking the farm, rival karts on the track, the horde closing in), kept small in content, never small by removing what makes the genre: keep its cheap signature pieces too (a day count and a field of a dozen tiles on a farm, levels and a goal in match-3, a minimap in a race, height on a tactics map). When the genre is its scale (a football match, a city, a real-time battle) and the size the user chose cannot hold it, say in one line what the first version is instead (这一版是射门挑战，不是完整比赛) and offer the full-scale version as the other option. When it is clear, write a short "one minute of play" (玩一分钟是这样的): what the player sees and does in their first minute, in plain words. Ask the user to confirm it or correct it, and revise until they confirm. When the user picks a bigger first version than the one you recommended (more content, more systems), tell them plainly what that means: more stages, more time and more credits before they can play it, and more that can go wrong. Then recommend starting with the small version and adding the rest as later stages, and ask once which they want. Say it once; if they still want the bigger version, plan for it without arguing.',
+    '1. **Gameplay** (玩法), as many turns as it takes. Cover what the player does second to second, the goal or signs of progress, any win or loss conditions, the controls, what makes it fun or different, and how big the first version is. Ask with concrete examples to pick from (for a platformer: "stomp enemies to beat them" or "dodge enemies and collect stars"), not abstract questions. When the user leaves the gameplay to you, propose the usual loop of that genre with what its players expect to see on screen (the farmer walking the farm, rival karts on the track, the horde closing in), kept small in content, never small by removing what makes the genre: keep its cheap signature pieces too (a day count and a field of a dozen tiles on a farm, levels and a goal in match-3, a minimap in a race, height on a tactics map). When the genre is its scale (a football match, a city, a real-time battle) and the size the user chose cannot hold it, say in one line what the first version is instead (这一版是射门挑战，不是完整比赛) and offer the full-scale version as the other option. When it is clear, write a short "one minute of play" (玩一分钟是这样的): what the player sees and does in their first minute, in plain words. Ask the user to confirm it or correct it, and revise until they confirm. When the user picks a bigger first version than the one you recommended (more content, more systems), tell them plainly what that means: more stages, more time and more credits before they can play it, and more that can go wrong. Then recommend starting with the small version and adding the rest as later stages, and ask once which they want. Say it once; if they still want the bigger version, plan for it without arguing.',
     ...(canRunTools ? ['   Before your first gameplay form, when the `game-design-doc` skill is listed, read `references/design-lenses.md` in the folder of the `SKILL.md` path the skill list gives (open that path directly; a file search does not see that folder), and offer the optional twists it describes as options in that form, with keeping the game as it is among them. The step label still appears once, at the very start of your reply: a line you write before reading the file is that start, so do not repeat the label after it.'] : []),
   ];
 
@@ -761,10 +847,17 @@ export function renderGamePlanBlock(
       ];
 
   const beginner = experience === 'first' ? ' Say it in a sentence a beginner understands, with no engine jargon.' : '';
+  const canUsePhaser = options.some(option => option.engine === 'phaser' && option.available);
+  const godot = options.find(option => option.engine === 'godot');
+  const engineHint = quick && canUsePhaser
+    ? ` For a quick game, preselect Phaser when it fits the confirmed view and systems. It runs here and is easy to share as a link.${godot ? ` Godot is fine when the user asks for it${godot.available ? '' : ', needs installing first'} and exports desktop games.` : ''}`
+    : '';
   const engine = !engineChosen
     ? [
-        `3. **Engine and tech** (引擎与技术): ask which engine to build in. Recommend one that is ready on this machine and say why in a line${quick ? '. For a quick game, preselect Phaser when it is ready (it runs right away here and is the easiest to share as a link); Godot is fine when the user asks for it, and needs installing first and exports desktop games' : ': for most 2D games a ready web engine is quickest to run and test here'}.${beginner} Offer only these:`,
-        ...(options.length ? options.map(option => renderEngineOption(option, canRunTools)) : ['   - Ask what the user has installed; the host could not list engines in this run.']),
+        `3. **Engine and tech** (引擎与技术): ask which engine to build in.${options.some(option => option.available) ? ' Recommend one that is ready on this machine and fits the confirmed game. Say why in a line.' : ''}${engineHint}${beginner}`,
+        ...(options.length
+          ? ['   Offer only these:', ...options.map(option => renderEngineOption(option, canRunTools))]
+          : [plan.engineOptions?.length ? NO_MATCHING_STARTER : '   - Ask what the user has installed; the host could not list engines in this run.']),
         '   If the user picks one that is not on this machine, say plainly that it has to be installed before anything can be built or run here, and ask them to install it or pick one that is ready. Do not plan around an engine that cannot run here without saying so.',
       ]
     : missingTools.length
@@ -808,18 +901,20 @@ function renderApprovedPlanBlock(
     '',
     `Build it in stages (阶段), one stage per turn${quick ? ', keeping each one short' : ''}:`,
     `- Start every build reply with the stage label in the user's language, for example ${STAGE_LABEL_EXAMPLE}. Take the current stage from your last stage label in this conversation. A conversation the user opened for the next stage starts with their message naming it: build that stage, treat the earlier ones as built and confirmed, and read the project notes and files for what they hold. Otherwise the first build turn is stage 1. If the plan has no stages, open the first build turn by listing ${quick ? '3' : '3 to 6'} in a few lines (stage 1 is the smallest playable version of the core loop), then build stage 1.`,
-    '- When the project has a README.md at its root, read it before your first change: a starter\'s or kit\'s README maps where things are and what already works. Build on that instead of rewriting it; a kit already has its genre\'s systems, so its stages mostly fill in content.',
+    '- When the project has a README.md at its root, read it before your first change. Reuse the systems that fit the approved plan. The confirmed camera and gameplay take priority over kit defaults.',
     '- Before writing your first scene, controller, enemy, UI or level in a stage, read the matching skill in "Project skills" (the engine skill plus the 1 or 2 gameplay, art or UI skills this stage touches) and follow its code patterns rather than improvising.',
     ...(canRunTools ? [`- Before you write a screen the style reference does not show (a character, bag, shop or upgrade screen, a map, a menu hub), make its layout image from the style reference with this stage's art (the \`game-key-image\` skill, step 6), drawn as a real screenshot of that screen in the layout this genre's commercial games use, floating panels over the dimmed game scene included. Build the screen to match it, check it beside it with \`${HOST_CLI} game verify --screenshot --compare <image>\`, and name each screen's image in the project notes.`] : []),
     '- Your to-do or plan tool holds only this stage\'s own steps, never the later stages: the host shows anything left open there as unfinished work and offers to continue it, and the next stage waits for the user.',
-    `- Build only the current stage. Then ${canRunTools ? 'run it and playtest its loop with real input until it is playable as Verification defines it (move, win, lose), and say what you tried and what happened' : 'check it as well as you can and say it has not been playtested'}, and tell the user in plain words what is done and exactly how to try it: what to open or press, and which keys or clicks do what.`,
+    `- Build only the current stage. Then ${canRunTools ? 'run it and playtest its loop with real input as Verification defines it, and say what you tried and what happened' : 'check it as well as you can and say it has not been playtested'}, and tell the user in plain words what is done and exactly how to try it: what to open or press, and which keys or clicks do what.`,
     '- End the turn with a <question-form>: go on to the next stage (name it), or what to change first. Never start the next stage until the user says so. Apply the changes they ask for before moving on, and ask again.',
     '- Before generating any art, list what you will make (what, how many, the animation states of each character that moves, and about how many credits when it is paid from the art budget) and wait for the user\'s OK, unless they already approved that exact list in this stage. When it is paid from the art budget and the project asks before spending, that list is the art card ("Asking before spending" in the media section); when the turn note says the project spends without asking, list it and go ahead. Keep new art matching the style reference the plan names.',
     '- Change the plan only when the user asks. Do not run the planning conversation again.',
     '- After the last stage, say what the finished game has and ask what the user wants next.',
   ];
   if (!engineChosen && canRunTools && options.some(option => option.templates.length > 0)) {
-    lines.push('', `This project has no engine yet. Begin from the starter for the chosen engine, not hand-rolled files: \`${HOST_CLI} game scaffold --template <id> --json\` copies it into this folder and records the engine for verification. When a starter is a kit for the approved game's genre, begin from it: that genre's systems are already built. Then install its dependencies with \`${HOST_CLI} game install-deps --json\`. When the approved engine is not on this machine, do not scaffold or build around it: tell the user plainly and ask them to install it or switch engine first. Starters:`, ...options.map(option => renderEngineOption(option, true).trimStart()));
+    lines.push('', `This project has no engine yet. Begin from the starter for the chosen engine, not hand-rolled files: \`${HOST_CLI} game scaffold --template <id> --json\` copies it into this folder and records the engine for verification. When a starter is a kit for the approved game's genre, begin from it only if the camera and systems also fit the approved plan. Otherwise use a compatible plain starter. Then install its dependencies with \`${HOST_CLI} game install-deps --json\`. When the approved engine is not on this machine, do not scaffold or build around it: tell the user plainly and ask them to install it or switch engine first. Starters:`, ...options.map(option => renderEngineOption(option, true).trimStart()));
+  } else if (!engineChosen && !options.length && plan.engineOptions?.length) {
+    lines.push('', NO_MATCHING_STARTER);
   }
   return lines.join('\n');
 }
@@ -838,7 +933,7 @@ export function renderGamePlanTurnNote(status: GamePlanPromptInput['status'] | n
     : 'in the user\'s language';
   return status === 'planning'
     ? `New game, planning: start your reply with the label of the step you are on (for example ${stepLabelExample(1)}), stay on that one step until the user confirms it, and write everything the user reads ${language}.`
-    : `New game, building: start your reply with the label of the stage you are on (for example ${STAGE_LABEL_EXAMPLE}), build only that stage, playtest it with real input (move, win, lose) and say what you tried, tell the user how to try it, end with a <question-form> asking to go on or change something first, and write everything the user reads ${language}.`;
+    : `New game, building: start your reply with the label of the stage you are on (for example ${STAGE_LABEL_EXAMPLE}), build only that stage, playtest its loop with real input as Verification defines it and say what happened, tell the user how to try it, end with a <question-form> asking to go on or change something first, and write everything the user reads ${language}.`;
 }
 
 /** What a game is in this product; a website is what the owner rejected. */

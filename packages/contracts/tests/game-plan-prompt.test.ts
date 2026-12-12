@@ -76,7 +76,7 @@ describe('a new game is planned before it is built', () => {
   });
 
   it('settles gameplay with concrete examples and a one-minute description the user confirms', () => {
-    expect(block).toMatch(/what the player does second to second, the goal, how they win and lose, the controls, what makes it fun or different, and how big the first version is/);
+    expect(block).toMatch(/what the player does second to second, the goal or signs of progress, any win or loss conditions, the controls, what makes it fun or different, and how big the first version is/);
     expect(block).toContain('玩一分钟是这样的');
     expect(block).toMatch(/Ask the user to confirm it or correct it/);
   });
@@ -265,6 +265,108 @@ describe('a new game is planned before it is built', () => {
   });
 });
 
+describe('the view and gameplay systems travel from setup through approval', () => {
+  const options: GameEngineOption[] = [
+    { ...engineOptions[0]!, templates: [
+      { id: 'flat', name: 'Arena', genres: ['roguelike'], perspectives: ['top-down-2d'] },
+      { id: 'auto', name: 'Passive arena', genres: ['roguelike'], perspectives: ['isometric-2d'], architecture: { combat: 'auto' } },
+      { id: 'vault', name: 'Vault', genres: ['action-rpg', 'roguelike'], perspectives: ['isometric-2d'],
+        architecture: { world: 'rooms', combat: 'active', progression: 'loot' } },
+      { id: 'plain', name: '2D', perspectives: ['isometric-2d', 'top-down-2d'] },
+    ] },
+    { ...engineOptions[1]!, templates: [{ id: 'depth', name: '3D', perspectives: ['isometric-3d'] }] },
+  ];
+  const setup = { genre: 'roguelike', perspective: 'isometric-2d',
+    architecture: { world: 'rooms', combat: 'active', progression: 'loot' } } as const;
+
+  it.each(['planning', 'approved'] as const)('only offers matching kits and plain starters while %s', status => {
+    const prompt = composeOpenPixoGamePrompt({ gamePlan: { status, engineOptions: options }, gameSetup: setup });
+    const facts = blockOf(prompt, GAME_SETUP_BLOCK_HEADING);
+    expect(facts).toContain('Perspective: 2D isometric');
+    expect(facts).toContain('World: connected rooms');
+    expect(facts).toContain('Combat: active');
+    expect(facts).toContain('Progression: loot');
+    const plan = blockOf(prompt, GAME_PLAN_BLOCK_HEADING);
+    expect(plan).toContain('`vault`');
+    expect(plan).toContain('`plain`');
+    expect(plan).not.toMatch(/`(?:flat|auto|depth)`/);
+    if (status === 'planning') {
+      expect(facts).toContain('first minute');
+      expect(facts).toContain('camera angle');
+      expect(facts).not.toContain('inverse projection');
+    } else {
+      expect(facts).toContain('world coordinates');
+      expect(facts).toContain('inverse projection');
+      expect(facts).toContain('real input');
+      expect(facts).toContain('equip');
+    }
+  });
+
+  it('matches saved genre names and distinguishes kit capabilities from the user’s answers', () => {
+    const kits: GameEngineOption[] = [{ ...engineOptions[0]!, templates: [
+      { id: 'swarm', name: 'Swarm', genres: ['survivors'], perspectives: ['top-down-2d'], architecture: { combat: 'auto' } },
+      ...options[0]!.templates,
+    ] }];
+    const gamePlan = { status: 'approved', engineOptions: kits } as const;
+    const prompt = composeOpenPixoGamePrompt({ gamePlan, gameSetup: { genre: 'survivors-like (bullet heaven)' } });
+    expect(blockOf(prompt, GAME_SETUP_BLOCK_HEADING)).not.toContain('Combat:');
+    const plan = blockOf(prompt, GAME_PLAN_BLOCK_HEADING);
+    expect(plan).toContain('`swarm` (Swarm, a kit for survivors games, 2D top-down, Combat: automatic)');
+    expect(plan).not.toMatch(/`(?:flat|auto|vault)`/);
+    const arpg = blockOf(composeOpenPixoGamePrompt({ gamePlan, gameSetup: { genre: 'action RPG' } }), GAME_PLAN_BLOCK_HEADING);
+    expect(arpg).toContain('`vault`');
+    expect(arpg).not.toContain('`swarm`');
+    expect(kits[0]!.templates).toHaveLength(5);
+  });
+
+  it('keeps a quick 3D project off 2D defaults, including when its only matching engine is missing', () => {
+    const gameSetup = { scope: 'quick', perspective: 'isometric-3d' } as const;
+    const prompt = composeOpenPixoGamePrompt({ gamePlan: { ...planning, engineOptions: options }, gameSetup });
+    expect(blockOf(prompt, GAME_SETUP_BLOCK_HEADING)).toContain('Perspective: 3D isometric');
+    const plan = blockOf(prompt, GAME_PLAN_BLOCK_HEADING);
+    expect(plan).toContain('`depth`');
+    expect(plan).toMatch(/Godot.*not found on this machine/);
+    expect(plan).not.toMatch(/Phaser|\b2D games\b/);
+    const build = blockOf(composeOpenPixoGamePrompt({ gamePlan: { status: 'approved' }, gameSetup }), GAME_SETUP_BLOCK_HEADING);
+    expect(build).toContain('camera ray');
+    expect(build).not.toMatch(/inverse projection|equip/);
+  });
+
+  it.each(['planning', 'approved'] as const)('excludes legacy 2D starters from 3D projects while %s', status => {
+    const gameSetup = { scope: 'quick', perspective: 'isometric-3d' } as const;
+    const plan = blockOf(composeOpenPixoGamePrompt({ gamePlan: { ...planning, status }, gameSetup }), GAME_PLAN_BLOCK_HEADING);
+    expect(plan).not.toMatch(/preselect Phaser|phaser3-vite|godot4-2d/);
+    expect(plan).toMatch(/no compatible starter/i);
+  });
+
+  it.each(['isometric-2d', 'isometric-3d'] as const)('supports %s board selection without assuming a walking character or combat', perspective => {
+    const gameSetup = { perspective, architecture: { world: 'board', combat: 'none' } } as const;
+    const facts = blockOf(composeOpenPixoGamePrompt({ gameSetup }), GAME_SETUP_BLOCK_HEADING);
+    expect(facts).toContain(perspective === 'isometric-3d' ? 'camera ray' : 'inverse projection');
+    expect(facts).toContain('select');
+    expect(facts).not.toMatch(/walkable|foot position|reach a visible target|equip|trigger an action/);
+  });
+
+  it('reports incompatible starters separately from an absent catalogue and avoids a silent fallback', () => {
+    const gameSetup = { perspective: 'first-person-3d' } as const;
+    for (const status of ['planning', 'approved'] as const) {
+      const prompt = composeOpenPixoGamePrompt({ gamePlan: { status, engineOptions: options }, gameSetup });
+      const plan = blockOf(prompt, GAME_PLAN_BLOCK_HEADING);
+      expect(plan).toMatch(/no compatible starter/i);
+      expect(plan).not.toMatch(/game scaffold|could not list engines|preselect Phaser/);
+    }
+  });
+
+  it('leaves unselected systems open, respects non-combat games and keeps text-only runs honest', () => {
+    const setupOnly = blockOf(composeOpenPixoGamePrompt({ gameSetup: { architecture: { combat: 'none' } } }), GAME_SETUP_BLOCK_HEADING);
+    expect(setupOnly).toContain('Combat: none');
+    expect(setupOnly).not.toMatch(/World:|Progression:|Perspective:/);
+    const textOnly = blockOf(composeOpenPixoGamePrompt({ streamFormat: 'plain', gameSetup: setup }), GAME_SETUP_BLOCK_HEADING);
+    expect(textOnly).toContain('Progression: loot');
+    expect(textOnly).not.toMatch(/real input|game playtest/);
+  });
+});
+
 describe('a quick game keeps every step, each one short', () => {
   const quick = (extra: Parameters<typeof composeOpenPixoGamePrompt>[0] = {}) => blockOf(
     composeOpenPixoGamePrompt({ gamePlan: planning, gameSetup: { genre: 'puzzle', scope: 'quick' }, ...extra }), GAME_PLAN_BLOCK_HEADING);
@@ -337,7 +439,7 @@ describe('after approval, and for games that already exist', () => {
     expect(block).toMatch(/Take the current stage from your last stage label in this conversation\./);
     expect(block).toMatch(/A conversation the user opened for the next stage starts with their message naming it: build that stage/);
     expect(block).toMatch(/Otherwise the first build turn is stage 1/);
-    expect(block).toMatch(/Build only the current stage\. Then run it and playtest its loop with real input until it is playable as Verification defines it \(move, win, lose\), and say what you tried and what happened/);
+    expect(block).toMatch(/Build only the current stage\. Then run it and playtest its loop with real input as Verification defines it, and say what you tried and what happened/);
     expect(block).toMatch(/exactly how to try it/);
     expect(block).toMatch(/End the turn with a <question-form>: go on to the next stage \(name it\), or what to change first/);
     expect(block).toMatch(/Never start the next stage until the user says so/);
@@ -477,6 +579,8 @@ describe('the user reads their own language, at their own level', () => {
     const buildingNote = renderGamePlanTurnNote('approved', 'en');
     expect(buildingNote).toMatch(/label of the stage you are on/);
     expect(buildingNote).toMatch(/build only that stage/);
+    expect(buildingNote).toContain('playtest its loop with real input');
+    expect(buildingNote).not.toContain('(move, win, lose)');
     expect(buildingNote).toContain('in the user\'s language');
     expect(renderGamePlanTurnNote(undefined, 'zh-CN')).toBe('');
     // Not part of the composed (cached) prompt.

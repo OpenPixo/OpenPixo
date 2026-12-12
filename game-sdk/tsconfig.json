@@ -14,5 +14,5 @@
     "types": [],
     "skipLibCheck": true
   },
-  "include": ["openpixo-rooms/*.ts", "openpixo-online/*.ts", "openpixo-character/web/*.ts"]
+  "include": ["openpixo-rooms/*.ts", "openpixo-online/*.ts", "openpixo-character/web/*.ts", "openpixo-gameplay/*.ts"]
 }

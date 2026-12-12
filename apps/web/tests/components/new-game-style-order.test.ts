@@ -49,6 +49,17 @@ describe('wizardStyleList', () => {
     expect(offered).not.toContain('horde-topdown');
   });
 
+  it('prioritizes the selected camera over the genre while preserving an old art choice', () => {
+    const offered = ids(wizardStyleList(installed, '2d', '', 'survivors', 'isometric-2d'));
+    expect(offered[0]).toBe('isometric-pixel');
+    expect(offered).not.toContain('horde-topdown');
+    expect(new Set(offered).size).toBe(offered.length);
+    expect(ids(wizardStyleList(installed, '2d', '', 'action-rpg', 'isometric-2d'))[0]).toBe('isometric-pixel');
+    expect(ids(wizardStyleList(installed, '2d', '', 'survivors', 'top-down-2d'))[0]).toBe('horde-topdown');
+    expect(ids(wizardStyleList(installed, '2d', '', 'survivors', 'side-2d'))).not.toContain('horde-topdown');
+    expect(ids(wizardStyleList(installed, '2d', 'horde-topdown', 'survivors', 'isometric-2d')).at(-1)).toBe('horde-topdown');
+  });
+
   it('offers the style made for the chosen genre first, even a hidden one', () => {
     const offered = ids(wizardStyleList(installed, '2d', '', 'survivors'));
     expect(offered[0]).toBe('horde-topdown');

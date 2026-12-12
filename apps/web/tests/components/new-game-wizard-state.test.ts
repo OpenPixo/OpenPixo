@@ -102,10 +102,44 @@ describe('wizard gating', () => {
     expect(stepProblems({ ...emptyDraft(), perspective: 'third-person-3d' }, 'view', beginner)).toEqual([]);
     expect(stepProblems({ ...emptyDraft(), perspective: 'hd-2d' }, 'view', beginner)).toEqual([]);
     expect(stepProblems({ ...emptyDraft(), perspective: 'top-down-2d' }, 'view', beginner)).toEqual([]);
-    expect(perspectivesFor(true)).toHaveLength(8);
-    expect(perspectivesFor(false)).toHaveLength(8);
+    expect(perspectivesFor(true)).toHaveLength(9);
+    expect(perspectivesFor(false)).toEqual(perspectivesFor(true));
+    expect(perspectivesFor(true)).toContain('isometric-3d');
     expect(isBeginner({ mode: 'edit', experience: 'first' })).toBe(false);
     expect(stepProblems({ ...emptyDraft(), perspective: '' }, 'view', { mode: 'edit' })).toEqual([]);
+  });
+
+  it('round-trips architecture separately from perspective and suggests mouse input for an angled 3D camera', () => {
+    const architecture = { world: 'rooms', combat: 'active', progression: 'loot' } as const;
+    const draft = setupToDraft({ genre: 'action RPG', perspective: 'isometric-3d', architecture });
+    expect(draft.architecture).toEqual(architecture);
+    expect(draft.genre).toBe('action-rpg');
+    const suggested = withSuggestedSetup(draft);
+    expect(suggested.controls).toEqual(['keyboard', 'mouse']);
+    expect(recommendedStarter(suggested, templates, undefined)).toBe('threejs-vite');
+    saveDraft(suggested, 'view');
+    const restored = loadDraft()!.draft;
+    expect(draftToSetup(restored)).toMatchObject({ architecture, perspective: 'isometric-3d' });
+    expect(draftToSetup({ ...restored, architecture: {} })).not.toHaveProperty('architecture');
+    expect(draftToSetup(setupToDraft({ genre: 'roguelike' }))).not.toHaveProperty('architecture');
+  });
+
+  it('restores CLI preset ids as kit genres and keeps custom descriptions intact', () => {
+    const kit: GameTemplateSummary = {
+      ...template('test-multi-genre', 'Custom kit · 2D', 'phaser'),
+      genres: ['action-rpg', 'hack-slash', 'roguelike'], perspectives: ['isometric-2d'],
+      architecture: { world: 'rooms', combat: 'active', progression: 'loot' },
+    };
+    const available = [...templates, kit];
+    for (const genre of ['action-rpg', 'hack-slash', 'roguelike'] as const) {
+      const draft = setupToDraft({ genre, perspective: 'isometric-2d', architecture: { combat: 'active' } });
+      expect(draft.genre).toBe(genre);
+      expect(recommendedStarter(draft, available, undefined)).toBe(kit.id);
+      expect(recommendedStarter({ ...draft, perspective: 'top-down-2d' }, available, undefined)).toBe('phaser3-vite');
+      expect(draftToSetup(draft).genre).toBe(GENRE_VALUES[genre]);
+    }
+    const custom = 'a city-building action RPG';
+    expect(setupToDraft({ genre: custom })).toMatchObject({ genre: 'custom', genreCustom: custom });
   });
 
   it('blocks art and tech until answered, and an engine is only asked of a new game', () => {

@@ -1,18 +1,16 @@
-import { execFile } from 'node:child_process';
 import { copyFile, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
 import { copyGameTemplate } from '../../src/game/templates.js';
+import { godotSmokeRunner } from './godot-smoke.js';
 
 const templatesRoot = fileURLToPath(new URL('../../../../game-templates/', import.meta.url));
 const smokeDriver = fileURLToPath(new URL('./fixtures/godot-starter-smoke.gd', import.meta.url));
 const STARTERS = ['godot4-2d', 'godot4-3d'] as const;
 /** The one part of a Godot starter that differs by design; everything else is shared. */
 const OWN_FILES = /^(project\.godot|game\/.+)$/;
-const exec = promisify(execFile);
 const scratch: string[] = [];
 
 afterEach(async () => {
@@ -159,10 +157,7 @@ describe.skipIf(!godot).each(STARTERS)('%s in a real Godot', id => {
     const project = await copyGameTemplate(templatesRoot, { parentDir, name: 'game', templateId: id });
     await copyFile(smokeDriver, path.join(project, 'smoke.gd'));
     await writeFile(path.join(project, 'override.cfg'), '[autoload]\nSmoke="*res://smoke.gd"\n');
-    const data = path.join(parentDir, 'user-data');
-    const env = { ...process.env, APPDATA: data, XDG_DATA_HOME: data };
-    const run = (args: string[], extra: NodeJS.ProcessEnv = {}) =>
-      exec(godot!, ['--headless', '--path', project, ...args], { env: { ...env, ...extra }, timeout: 120_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true });
+    const run = await godotSmokeRunner(godot!, parentDir, project);
 
     await run(['--import', '--quit']);
     for (const pass of ['first', 'second', 'quit-game', 'quit-title']) {

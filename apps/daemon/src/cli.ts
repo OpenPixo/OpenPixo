@@ -5310,8 +5310,11 @@ async function runProject(args) {
                     A new game plans in chat first; --skip-plan opts out for scripted use.
   ${PRODUCT_CLI_NAME} project duplicate <id> [--name "<title>"] [--json]
                     Duplicate a project and copy its project files.
-  ${PRODUCT_CLI_NAME} project game-templates [--json]       List game starters.
+  ${PRODUCT_CLI_NAME} project game-templates [--genre <text>] [--perspective <id>] [--world <id>]
+                    [--combat <id>] [--progression <id>] [--setup-file <path|->] [--json]
+                    List game starters or preview matches and conflicts before creating a project.
   ${PRODUCT_CLI_NAME} project create-game --template <id> --dir <absolute parent> --name <name> [--create-parent]
+                    [--perspective <id>] [--world <id>] [--combat <id>] [--progression <id>]
                     [--genre <text>] [--platform <list>] [--style <id>] [--art-direction <text>]
                     [--palette <hex,...>] [--pixel-size <n>] [--resolution <WxH>] [--scaling <mode>]
                     [--controls <list>] [--notes <text>] [--setup-file <path|->] [--json]

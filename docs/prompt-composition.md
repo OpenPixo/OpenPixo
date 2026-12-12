@@ -30,6 +30,14 @@ Each asset recipe entry includes its catalogue verification state. Recipes witho
 a passing real-provider evaluation carry an unverified note asking the agent to
 inspect the output before adopting it.
 
+On an approved game built from the plain Phaser or Godot 2D starter, the daemon
+reserves up to two of the 22 recipe entries for compatible genre briefs. It
+matches the stored genre, perspective, template and engine, then checks any
+world layout, combat and progression choices against the brief. It never infers
+the genre from the latest message. Kits already supply their own systems. A
+matching brief is optional reading via `pixo recipe show` for rules and checks
+that fit the approved plan. Running a starter would start a separate agent run.
+
 `apps/daemon/src/game/prompt.ts` adds only daemon facts: the engine profile with its
 tools resolved for this run, the resolved project art style, the model catalogue from `game/media-contract.ts`, and the evidence-backed plan-tool note from
 `runtimes/plan-tool-note.ts`. The catalogue is filtered to what can run in this run: connected
@@ -159,6 +167,7 @@ and focus markers remain outside that cached prefix in the per-turn host protoco
 
 `GameProjectPromptInput.gameSetup` is the explicit optional `GameProjectSetup`
 from `packages/contracts/src/api/game-setup.ts`: title and studio, genre, perspective,
+optional world, combat and progression choices (`architecture`),
 pitch, similar games, player modes, the game's size (`scope`: quick, crafted or long),
 release answers, target platforms,
 art direction (who makes the art, installed style id, written direction, palette, pixel grid,
@@ -169,6 +178,30 @@ project game-setup`) store it as `metadata.gameSetup`; the daemon passes it
 through `gamePromptProjectInputs` in `apps/daemon/src/game/prompt.ts`. The
 composer does no lookup and renders only answered fields. An absent setup omits
 the block.
+
+World, combat and progression are independent choices. Unset fields stay open.
+[planGameArt](../packages/contracts/src/api/game-art-plan.ts) suggests assets,
+animations and visual checks for the chosen view and systems. For example, a
+2D isometric view needs matching tile angles and ground contacts, while a
+3D isometric view needs consistent mesh footprints and checks for occlusion.
+The suggestions start no generation jobs and authorize no spending.
+
+[planGameComposition](../packages/contracts/src/api/game-composition.ts) derives
+helper ids and observable checks independently. A persistent progression choice
+calls for saving and reloading test progress even when no helper is copied.
+Use the checks for the current stage and report what the input changed.
+If the host cannot drive real input or the outcome is unknown, report the loop
+as untested and give a manual check. A screenshot alone cannot prove playability.
+
+The gameplay discussion illustrates the confirmed combination in the first minute
+and the art samples keep its camera angle. In a 2D isometric build, simulation
+uses world coordinates and screen input uses the inverse of the drawing projection.
+A 3D isometric build uses an angled orthographic camera and a ray to pick a
+surface. An isometric board game keeps its rules in grid coordinates. The
+playtest selects cells at opposite edges and checks which cell responds.
+For a stage that implements these features, tool-capable runs check targeting and
+depth with input, trigger an active ability, or verify the effect of an equipped
+item or a temporary upgrade, as applicable.
 
 Owner decision (2026-11-09): the new-game dialog no longer asks where a game is sold.
 A new setup's release answers are only `languages` (the UI language plus English by
@@ -218,7 +251,7 @@ user's language ("第 2 步 / 共 5 步：画风"). A step may take several turn
 `<question-form>` of concrete, recommended options; every step ends with the user's confirmation,
 and two steps never share a form. A step is never skipped because Game setup answers it.
 
-- Gameplay covers the second-to-second actions, goal, win and loss, controls, what makes it fun
+- Gameplay covers the second-to-second actions, goal or signs of progress, any win or loss conditions, controls, what makes it fun
   and the first version's size, and ends with a "one minute of play" the user confirms. A run that
   can read files is told to read `game-design-doc`'s `references/design-lenses.md` before its first
   gameplay form and offer its optional twists there (2026-12-02: linked only from the skill, Flash
@@ -233,7 +266,8 @@ and two steps never share a form. A step is never skipped because Game setup ans
   many rounds as they like, and paid ones are bounded by their art budget.
 - Engine and tech is one confirming sentence when the engine is chosen and ready. A missing
   tool is raised and the user asked to install it or switch; an unchosen engine is recommended
-  only from the ready ones (Phaser preselected for a quick game).
+  only from the ready ones. A quick game prefers Phaser when a ready Phaser
+  starter fits the confirmed view and gameplay.
 - The plan, short and in plain words, lists 3-6 build stages: stage 1 is the smallest playable
   core loop, and each says what the user can try at its end, which screens it adds and which art it
   needs. Every screen the style reference does not show gets its own layout image, counted in the
@@ -270,8 +304,14 @@ style reference does not show, it makes that screen's layout image with the stag
 (`game-key-image` step 6), builds the screen to match it, checks it with `game verify --screenshot
 --compare <image>` and names the image in the project notes. Before generating art it lists
 what it will make (and the credits, when budget-paid) and waits for the user's OK. The starters
-follow while no engine exists; a starter whose `template.json` lists `genres` is labelled as a kit
-for them, and the agent is told to begin from it when it fits. The block also says to read a root
+follow while no engine exists. Both planning and building use the same catalogue
+filter. The composer matches the saved genre with `gameGenreId` and checks view and
+systems with `gameTemplateMatchesSetup`. Engines whose starters all conflict drop
+out of the list. Installed engines without a starter keep their explicit label.
+If there are no compatible choices, the agent explains the mismatch and asks how
+to proceed. A starter whose `template.json` lists `genres` is labelled as a kit
+with its view and systems. The approved plan and later changes from the user take
+priority over the kit defaults. The block also says to read a root
 `README.md` before the first change, because starters and kits map what they already have there. The status and the recorded plan are stable inputs attributed to
 the `project` section, so approval resends the instructions to a resumed session.
 
@@ -427,7 +467,7 @@ Speed, 2026-11-16. A Flash step's own model time is often one or two seconds, so
 - A screenshot run or a playtest restarts the game and takes 30 to 60 s. The verification block says
   so, says a playtest confirms a change and is not how to read the code (Flash had run three playtests
   to measure enemy speed before changing anything), asks for a duration no longer than the script,
-  and keeps the whole move-win-lose loop for a stage or a game, not for every fix. The hosted agent
+  and reserves the full gameplay loop for a stage or a game. Fixes need only the affected part. The hosted agent
   prompt repeats it in one line.
 - Every bundled OpenCode run caps one tool call's output at 400 lines or 16 KB
   (`OPENCODE_TOOL_OUTPUT_LIMITS`, OpenCode's `tool_output`; its own cap is 2,000 lines or 50 KB).
@@ -541,7 +581,9 @@ The verification block also says to run each check as its own plain command and 
 
 Playtesting reuses verification artifacts. The desktop host only drives a loopback page; agent project commands stay in the CLI child and use the existing verification context/capture/register endpoints. UI and normal CLI callers use `POST /api/projects/:id/game/playtest`. An unavailable renderer or engine is reported explicitly, and does not count as a passing check.
 
-The Verification block defines "playable" (2026-11-11): a playtest in this run drove the core loop with real input (move, reach the goal, lose) and the game answered; startup, a menu or a still screenshot is not playable. Every build stage ends with that playtest and the reply says what was tried and what happened; where the host cannot send input (Unity, Godot movie capture) or playtest is unavailable, the stage is reported as not playtested. The build-stage rule and `renderGamePlanTurnNote` point at it. The capture host is the desktop sidecar: a web-only `tools-dev run web` has none and reports `SCREENSHOT_HOST_UNAVAILABLE`; the packaged app and a full `tools-dev` run have it.
+The Verification block defines a playable stage as one whose core loop responded to real input during this run. The agent takes the player actions and expected results from the confirmed first minute of play and the current stage. It checks win and loss when those exist, distinct branches in a story, or a complete cycle and its effect on resources in a simulation. Persistent progress also needs a save and reload check using test data. Each stage ends with a report of what the agent tried and observed. If input or its outcome could not be verified, the agent says the stage is still untested and gives a manual check. A successful capture alone cannot establish playability. Both the build-stage rule and `renderGamePlanTurnNote` point at this definition.
+
+The desktop sidecar hosts capture. A web-only `tools-dev run web` reports `SCREENSHOT_HOST_UNAVAILABLE`. The packaged app and a full `tools-dev` run include the capture host.
 
 ## Validation
 
