@@ -502,7 +502,13 @@ describe('the art budget', () => {
       const body = { output: 'sprites/slime.png' };
       expect((await agentGenerate(bearer, 'a pixel slime', body)).status).toBe(202);
       await reachedCloud(1);
-      expect((await agentGenerate(bearer, 'a pixel slime', body)).status).toBe(202);
+      // The output is locked while the job is active. A different destination
+      // still requests the same paid generation and must reuse its charge.
+      const busyOutput = await agentGenerate(bearer, 'a pixel slime', body);
+      expect(busyOutput.status).toBe(409);
+      expect((await errorOf(busyOutput)).code).toBe('OUTPUT_IN_PROGRESS');
+      expect(cloud.submits).toHaveLength(1);
+      expect((await agentGenerate(bearer, 'a pixel slime', { output: 'sprites/retry.png' })).status).toBe(202);
       await reachedCloud(2);
       expect(cloud.quotes).toHaveLength(1);
       expect(cloud.submits[1]!.idempotencyKey).toBe(cloud.submits[0]!.idempotencyKey);
@@ -1156,7 +1162,11 @@ describe('the art budget', () => {
       const bearer = token(id, 'run-3d');
       expect((await agentModel(bearer)).status).toBe(202);
       await reachedCloud(1);
-      expect((await agentModel(bearer)).status).toBe(202);
+      const busyOutput = await agentModel(bearer);
+      expect(busyOutput.status).toBe(409);
+      expect((await errorOf(busyOutput)).code).toBe('OUTPUT_IN_PROGRESS');
+      expect(cloud.submits).toHaveLength(1);
+      expect((await agentModel(bearer, { output: 'models/retry.glb' })).status).toBe(202);
       await reachedCloud(2);
       expect(new Set(cloud.submits.map(submit => submit.idempotencyKey)).size).toBe(1);
       expect(cloud.charged).toBe(4);

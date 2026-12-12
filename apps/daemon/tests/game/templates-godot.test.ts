@@ -9,8 +9,8 @@ import { godotSmokeRunner } from './godot-smoke.js';
 const templatesRoot = fileURLToPath(new URL('../../../../game-templates/', import.meta.url));
 const smokeDriver = fileURLToPath(new URL('./fixtures/godot-starter-smoke.gd', import.meta.url));
 const STARTERS = ['godot4-2d', 'godot4-3d'] as const;
-/** The one part of a Godot starter that differs by design; everything else is shared. */
-const OWN_FILES = /^(project\.godot|game\/.+)$/;
+/** Gameplay, its agent instructions and the project name depend on the starter's dimension. */
+const OWN_FILES = /^(project\.godot|AGENTS\.md|game\/.+)$/;
 const scratch: string[] = [];
 
 afterEach(async () => {
@@ -134,7 +134,11 @@ describe.each(STARTERS)('%s starter', id => {
   });
 });
 
-it('shares every file between the 2D and 3D Godot starters except the game itself', async () => {
+it('shares Godot infrastructure and gives each starter instructions for its own dimension', async () => {
+  for (const id of STARTERS) {
+    const dimension = id === 'godot4-2d' ? '2D' : '3D';
+    expect(await read(id, 'AGENTS.md'), id).toContain(`A ${dimension} game`);
+  }
   const [flat, spatial] = await Promise.all(STARTERS.map(starterFiles));
   const shared = flat!.filter(file => !OWN_FILES.test(file));
   expect(spatial!.filter(file => !OWN_FILES.test(file))).toEqual(shared);
