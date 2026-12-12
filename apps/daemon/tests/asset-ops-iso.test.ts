@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
@@ -379,6 +379,37 @@ describe('iso-layout and iso-cut ops', () => {
     await expect(resolveProjectImageRefs(ref.ref, [], root)).rejects.toThrow(/--image not found/);
     await expect(resolveProjectImageRefs(ref.ref, [], root, path.join(root, 'data', 'asset-work', 'other'))).rejects.toThrow(/--image not found/);
     await expect(resolveProjectImageRefs('ref:../../art/style', [], root, workDir)).rejects.toThrow(/--image not found/);
+  });
+
+  it('rejects linked layout directories for cuts and media references', async () => {
+    const other = path.join(root, 'data', 'asset-work', 'other');
+    const report = await runAssetOp({ projectRoot: root, workDir: other }, { op: 'iso-layout', inputs: [], params: { scene: JSON.stringify(PROPS) } });
+    const { ref, image } = report.results[0]!.detail as unknown as IsoLayoutDetail;
+    await mkdir(workDir, { recursive: true });
+    await symlink(isoRefDir(other, ref), isoRefDir(workDir, ref), process.platform === 'win32' ? 'junction' : 'dir');
+    await writeFile(path.join(root, 'art/painted.png'), await readFile(image!));
+    const cut = await runAssetOp(ctx(), { op: 'iso-cut', inputs: ['art/painted.png'], params: { layout: ref } });
+    expect(cut.counts.failed).toBe(1);
+    await expect(resolveProjectImageRefs(ref, [], root, workDir)).rejects.toThrow(/--image not found/);
+  });
+
+  it('rejects linked project work directories when storing a layout', async () => {
+    const other = path.join(root, 'data', 'asset-work', 'other');
+    await mkdir(other, { recursive: true });
+    await symlink(other, workDir, process.platform === 'win32' ? 'junction' : 'dir');
+    const report = await runAssetOp(ctx(), { op: 'iso-layout', inputs: [], params: { scene: JSON.stringify(PROPS) } });
+    expect(report.counts.failed).toBe(1);
+    expect(await readdir(other)).toEqual([]);
+  });
+
+  it('applies the media image size limit to a layout handle', async () => {
+    const ref = 'ref:0123456789ab';
+    const dir = isoRefDir(workDir, ref);
+    await mkdir(dir, { recursive: true });
+    const file = path.join(dir, ISO_FILES.image);
+    await writeFile(file, '');
+    await truncate(file, 16 * 1024 * 1024 + 1);
+    await expect(resolveProjectImageRefs(ref, [], root, workDir).then(refs => refs.length)).rejects.toThrow(/--image too large/);
   });
 
   it('refuses a cut without a layout handle, a handle of another project, and a layout from a non-JSON file', async () => {

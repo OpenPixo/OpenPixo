@@ -271,21 +271,16 @@ export async function resolveProjectImageRefs(image: unknown, images: unknown, p
 
 async function resolveProjectImage(rel: unknown, projectDir: string, workDir?: string): Promise<ImageRef | null> {
   if (typeof rel !== 'string' || !rel.trim()) return null;
+  let abs: string;
   if (rel.trim().startsWith('ref:')) {
     if (!workDir || !ISO_REF.test(rel.trim())) throw new Error(`--image not found: ${rel}`);
-    const file = await isoRefFile(workDir, rel.trim(), ISO_FILES.image).catch(() => { throw new Error(`--image not found: ${rel}`); });
-    const bytes = await readFile(file);
-    return { path: rel.trim(), abs: file, mime: 'image/png', size: bytes.length, dataUrl: `data:image/png;base64,${bytes.toString('base64')}` };
-  }
-  const projectRootResolved = path.resolve(projectDir);
-  const abs = path.resolve(projectRootResolved, rel.trim());
-  if (
-    abs !== projectRootResolved &&
-    !abs.startsWith(projectRootResolved + path.sep)
-  ) {
-    throw new Error(
-      `--image path "${rel}" resolves outside the project directory.`,
-    );
+    abs = await isoRefFile(workDir, rel.trim(), ISO_FILES.image).catch(() => { throw new Error(`--image not found: ${rel}`); });
+  } else {
+    const projectRootResolved = path.resolve(projectDir);
+    abs = path.resolve(projectRootResolved, rel.trim());
+    if (abs !== projectRootResolved && !abs.startsWith(projectRootResolved + path.sep)) {
+      throw new Error(`--image path "${rel}" resolves outside the project directory.`);
+    }
   }
   let info;
   try {

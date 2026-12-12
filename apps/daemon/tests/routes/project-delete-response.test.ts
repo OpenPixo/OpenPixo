@@ -1,5 +1,10 @@
 import type { Express, Request, RequestHandler, Response } from 'express';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { isoWorkDir } from '../../src/assets/ops/iso/store.js';
+import { stageProjectDirsForDelete } from '../../src/projects.js';
 import { registerProjectRoutes } from '../../src/routes/project/index.js';
 function deferred() {
   let resolve!: () => void;
@@ -9,7 +14,7 @@ function deferred() {
 function proxy(overrides: Record<string, unknown> = {}) {
   return new Proxy(overrides, { get: (target, key) => key in target ? target[key as string] : vi.fn() });
 }
-function fixture(options: { deleteFails?: boolean; stageFails?: boolean | string; order?: string[] } = {}) {
+function fixture(options: { deleteFails?: boolean; stageFails?: boolean | string; order?: string[]; dataRoot?: string } = {}) {
   let handler!: RequestHandler;
   const app = proxy({ delete: (route: string | RegExp, callback: RequestHandler) => {
     if (route === '/api/projects/:id') handler = callback;
@@ -18,7 +23,8 @@ function fixture(options: { deleteFails?: boolean; stageFails?: boolean | string
   const finished = deferred();
   const cleanup = vi.fn(async () => { entered.resolve(); await finished.promise; });
   const rollback = vi.fn(async () => {});
-  const stage = vi.fn(async () => {
+  const stage = vi.fn(async (root: string, ids: string[], batch: string) => {
+    if (root !== 'managed-projects') return stageProjectDirsForDelete(root, ids, batch);
     options.order?.push('stage');
     if (typeof options.stageFails === 'string') throw Object.assign(new Error('held'), { code: options.stageFails });
     if (options.stageFails) throw new Error('folder is locked');
@@ -30,7 +36,7 @@ function fixture(options: { deleteFails?: boolean; stageFails?: boolean | string
     db: {}, design: { runs: { list: () => [] } },
     http: { sendApiError },
     projectHolds: { release: async () => { options.order?.push('release holds'); } },
-    paths: { PROJECTS_DIR: 'managed-projects', SKILLS_DIR: '' },
+    paths: { PROJECTS_DIR: 'managed-projects', SKILLS_DIR: '', RUNTIME_DATA_DIR: options.dataRoot },
     projectStore: proxy({ getProject: () => ({ id: 'project-a', metadata: { baseDir: 'external-user-folder' } }),
       dbDeleteProject: deleteRow, stageProjectDirsForDelete: stage, removeProjectDir: cleanup }),
     projectFiles: proxy(), conversations: proxy(), templates: proxy(), status: proxy(), events: proxy(),
@@ -44,6 +50,29 @@ function fixture(options: { deleteFails?: boolean; stageFails?: boolean | string
   return { invoke, json, status, entered, finished, cleanup, rollback, stage, deleteRow, sendApiError };
 }
 describe('DELETE project response', () => {
+  it.each([false, true])('detaches only this project’s guides and restores them on rollback (deleteFails=%s)', async (deleteFails) => {
+    const dataRoot = mkdtempSync(path.join(tmpdir(), 'pixo-delete-guides-'));
+    const work = isoWorkDir(dataRoot, 'project-a');
+    const other = isoWorkDir(dataRoot, 'project-b');
+    const f = fixture({ dataRoot, deleteFails });
+    try {
+      mkdirSync(work, { recursive: true });
+      mkdirSync(other, { recursive: true });
+      writeFileSync(path.join(work, 'guide.png'), 'original');
+      await f.invoke();
+      expect(existsSync(path.join(work, 'guide.png'))).toBe(deleteFails);
+      expect(existsSync(other)).toBe(true);
+      if (!deleteFails) {
+        mkdirSync(work);
+        f.finished.resolve();
+        await vi.waitFor(() => expect(existsSync(path.join(path.dirname(work), '.delete-staging', 'delete-batch'))).toBe(false));
+        expect(existsSync(work)).toBe(true);
+      }
+    } finally {
+      f.finished.resolve();
+      rmSync(dataRoot, { recursive: true, force: true });
+    }
+  });
   it('answers while recursive cleanup is still pending', async () => {
     const f = fixture(); const request = f.invoke();
     try {

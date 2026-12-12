@@ -1,4 +1,4 @@
-import { lstat, readFile, realpath, stat } from 'node:fs/promises';
+import { readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { Express } from 'express';
 import {
@@ -57,11 +57,10 @@ async function resolveLookFile(ctx: RegisterImageLookRoutesDeps, projectId: stri
     }
     const candidate = await ctx.recipeCandidateFile?.(projectId, absolute).catch(() => null);
     if (candidate) return candidate;
-    const kitImage = ctx.paths.RUNTIME_DATA_DIR ? isoViewableFile(isoWorkDir(ctx.paths.RUNTIME_DATA_DIR, projectId), absolute) : null;
-    if (kitImage) {
-      const info = await lstat(kitImage).catch(() => null);
-      if (!info?.isFile() || info.isSymbolicLink()) throw new ImageLookError(404, 'FILE_NOT_FOUND', `No image at ${requested}.`);
-      return kitImage;
+    if (ctx.paths.RUNTIME_DATA_DIR) {
+      const kitImage = await isoViewableFile(isoWorkDir(ctx.paths.RUNTIME_DATA_DIR, projectId), absolute)
+        .catch(() => { throw new ImageLookError(404, 'FILE_NOT_FOUND', `No image at ${requested}.`); });
+      if (kitImage) return kitImage;
     }
     const projectDir = resolveProjectDir(ctx.paths.PROJECTS_DIR, projectId, metadata);
     const roots = [projectDir, await realpath(projectDir).catch(() => projectDir)];

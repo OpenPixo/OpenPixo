@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdir, readFile, stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
 import type { AssetOpItemResult, AssetOpReport, AssetOpRequest, IsoCutDetail, IsoLayoutDetail } from '@openpixo/contracts';
@@ -7,7 +7,7 @@ import { assetRelPath } from '../../paths.js';
 import { assetPath, hashFile, OccupiedOutputError, occupied, publishFiles, writeNew } from '../files.js';
 import { planIsoCut } from './cut.js';
 import { planIsoLayout } from './layout.js';
-import { ISO_FILES, isoRefDir, newIsoRef } from './store.js';
+import { checkedIsoRefDir, ISO_FILES, newIsoRef } from './store.js';
 
 export interface IsoOpContext {
   /** Absolute project root: the scene and painting are read from it, sprites written to it. */
@@ -74,7 +74,7 @@ export async function runIsoOp(ctx: IsoOpContext, request: AssetOpRequest): Prom
         const hashes = await publishFiles(root, plan.outputs, plan.produce);
         result.outputHashes = hashes;
         result.outputSha256 = hashes[plan.outputs[0]!]!;
-        const check = path.join(isoRefDir(ctx.workDir, params.layout), `check-${randomBytes(4).toString('hex')}.png`);
+        const check = path.join(await checkedIsoRefDir(ctx.workDir, params.layout), `check-${randomBytes(4).toString('hex')}.png`);
         await writeNew(check, plan.check);
         detail.check = check;
       }
@@ -103,8 +103,7 @@ async function storeLayout(workDir: string, text: string, dryRun: boolean, resul
   const detail: IsoLayoutDetail = { ref: null, image: null, B: plan.meta.B, canvas: plan.meta.canvas, pieces: plan.pieces };
   if (!dryRun) {
     const { ref } = newIsoRef();
-    const dir = isoRefDir(workDir, ref);
-    await mkdir(dir, { recursive: true });
+    const dir = await checkedIsoRefDir(workDir, ref, true);
     await writeNew(path.join(dir, ISO_FILES.data), `${JSON.stringify(plan.meta)}\n`);
     await writeNew(path.join(dir, ISO_FILES.map), plan.map);
     await writeNew(path.join(dir, ISO_FILES.image), plan.image);

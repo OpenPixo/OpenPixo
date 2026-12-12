@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { lstat, rm } from 'node:fs/promises';
+import { lstat, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 
 /**
@@ -11,10 +11,6 @@ import path from 'node:path';
  */
 export function isoWorkDir(dataRoot: string, projectId: string): string {
   return path.resolve(dataRoot, 'asset-work', createHash('sha256').update(projectId).digest('hex'));
-}
-
-export async function removeIsoWork(dataRoot: string, projectId: string): Promise<void> {
-  await rm(isoWorkDir(dataRoot, projectId), { recursive: true, force: true });
 }
 
 /** A layout's handle as agents pass it: `ref:` and 12 hex digits. */
@@ -37,9 +33,21 @@ export function isoRefDir(workDir: string, ref: unknown): string {
   return path.join(workDir, match[1]!);
 }
 
+/** Agents can write in the work folder. Check every directory below the data root,
+ * including Windows junctions, before following a handle or creating files. */
+export async function checkedIsoRefDir(workDir: string, ref: unknown, create = false): Promise<string> {
+  const dir = isoRefDir(workDir, ref);
+  for (const parent of [path.dirname(workDir), workDir, dir]) {
+    if (create) await mkdir(parent, { recursive: parent !== dir });
+    const info = await lstat(parent).catch(() => null);
+    if (!info?.isDirectory() || info.isSymbolicLink()) throw new Error(`No layout ${String(ref)} in this project; run iso layout again`);
+  }
+  return dir;
+}
+
 /** A regular file of a layout, never a link; throws ENOENT-like errors as plain messages. */
 export async function isoRefFile(workDir: string, ref: unknown, name: string): Promise<string> {
-  const file = path.join(isoRefDir(workDir, ref), name);
+  const file = path.join(await checkedIsoRefDir(workDir, ref), name);
   let info;
   try { info = await lstat(file); } catch { throw new Error(`No layout ${String(ref)} in this project; run iso layout again`); }
   if (!info.isFile() || info.isSymbolicLink()) throw new Error(`No layout ${String(ref)} in this project; run iso layout again`);
@@ -50,10 +58,10 @@ export async function isoRefFile(workDir: string, ref: unknown, name: string): P
  * An image path an agent may open from a project's work folder: a layout image or a check image,
  * given as the absolute path a report printed. Null for anything else.
  */
-export function isoViewableFile(workDir: string, absolute: string): string | null {
+export async function isoViewableFile(workDir: string, absolute: string): Promise<string | null> {
   const relative = path.relative(workDir, path.resolve(absolute));
   const parts = relative.split(path.sep);
   if (parts.length !== 2 || !/^[0-9a-f]{12}$/u.test(parts[0]!)) return null;
   if (parts[1] !== ISO_FILES.image && !ISO_CHECK_FILE.test(parts[1]!)) return null;
-  return path.join(workDir, parts[0]!, parts[1]!);
+  return isoRefFile(workDir, `ref:${parts[0]}`, parts[1]!);
 }

@@ -1,5 +1,6 @@
 
 import { removeCheckpointStore } from '../../projects/checkpoint-store.js';
+import { isoWorkDir } from '../../assets/ops/iso/store.js';
 import { createCoalescedScan } from '../../projects/coalesced-scan.js';
 import { type ProjectMutations } from '../../projects/mutations.js';
 
@@ -10,7 +11,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { ProjectDeleteResponse, ProjectLocationRefusal } from '@openpixo/contracts';
 import { publicFileMutationHandler } from '../public-file-mutation-handler.js';
 
-import { rm } from 'node:fs/promises';
+import { lstat, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { load } from 'cheerio';
 import {
@@ -1005,6 +1006,22 @@ function cloneProjectMetadataForDuplicate(sourceProject: any): Record<string, un
     sourceProjectId: sourceProject.id,
     sourceProjectName: sourceProject.name,
   };
+}
+
+// Only stage a project's guides under the daemon-owned work root. A missing
+// directory is normal for projects that never used an isometric layout.
+async function hasGuideDirectory(work: string): Promise<boolean> {
+  const root = path.dirname(work);
+  for (const dir of [root, work, path.join(root, '.delete-staging')]) {
+    try {
+      if (!(await lstat(dir)).isDirectory()) return false;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      // The staging parent is created on first deletion.
+      return dir !== root && dir !== work;
+    }
+  }
+  return true;
 }
 
 export function registerProjectRoutes(app: Express, ctx: RegisterProjectRoutesDeps) {
@@ -2403,20 +2420,28 @@ export function registerProjectRoutes(app: Express, ctx: RegisterProjectRoutesDe
       try {
         await releaseProjectHolds(project.id);
         // A page still open on the project can reopen a hold between attempts.
-        const staged = await stageProjectDirsForDelete(PROJECTS_DIR, [project.id], randomId(), {
+        const batch = randomId();
+        const staged = await stageProjectDirsForDelete(PROJECTS_DIR, [project.id], batch, {
           beforeRetry: () => releaseProjectHolds(project.id),
         });
+        let guides;
         try {
+          // Detach before deleting the row so an immediately reused project ID
+          // can never lose its new guides to the asynchronous cleanup.
+          const work = ctx.paths.RUNTIME_DATA_DIR && isoWorkDir(ctx.paths.RUNTIME_DATA_DIR, project.id);
+          if (work && await hasGuideDirectory(work)) {
+            guides = await stageProjectDirsForDelete(path.dirname(work), [path.basename(work)], batch);
+          }
           dbDeleteProject(db, project.id);
         } catch (error) {
-          await staged.rollback();
+          await Promise.all([staged.rollback(), guides?.rollback()]);
           throw error;
         }
         const body: ProjectDeleteResponse = { ok: true };
         res.json(body);
         // The directory is detached before acknowledging deletion; walking its
         // contents must not delay the response or hold the mutation queue.
-        void staged.commit().catch((error: unknown) => {
+        void Promise.all([staged.commit(), guides?.commit()]).catch((error: unknown) => {
           console.warn('Failed to remove staged project directory', project.id, error);
         });
       } finally {

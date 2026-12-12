@@ -1,7 +1,7 @@
 import express from 'express';
 import sharp from 'sharp';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -147,6 +147,19 @@ describe('pixo look', () => {
     await writeFile(path.join(other, 'image.png'), await png(16, 16));
     expect((await look(token, { path: path.join(other, 'image.png'), question: 'What is this?' })).status).toBe(403);
     expect(sent).toHaveLength(6);
+  });
+
+  it('rejects linked layout directories before sending an image to the viewer', async () => {
+    const work = isoWorkDir(path.join(root, 'data'), 'game');
+    const other = path.join(isoWorkDir(path.join(root, 'data'), 'other'), '0123456789ab');
+    const linked = path.join(work, '0123456789ab');
+    await mkdir(other, { recursive: true });
+    await mkdir(work, { recursive: true });
+    await writeFile(path.join(other, 'image.png'), await png(16, 16));
+    await symlink(other, linked, process.platform === 'win32' ? 'junction' : 'dir');
+    const response = await look(hostedRunToken(), { path: path.join(linked, 'image.png'), question: 'Are the shapes grey?' });
+    expect(response.status).toBe(404);
+    expect(sent).toHaveLength(0);
   });
 
   it('refuses without a token, outside a hosted run, outside the project, for a non-image or an empty question, and never calls the cloud', async () => {
