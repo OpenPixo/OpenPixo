@@ -10,8 +10,7 @@ import { image, planImageOp, type OpPlan } from './images.js';
 import { planPack, type PackInput } from './pack.js';
 import { planSpritesheet } from './export-spritesheet.js';
 import { planVideoFrames } from './video.js';
-import { planIsoBlockout } from './iso/blockout.js';
-import { planIsoCut } from './iso/cut.js';
+import { runIsoOp } from './iso/run.js';
 import { alignFrames, encodePng, measureFrame, readRgba, summarizeFrames, type FrameMeasure } from './frames.js';
 import { outputStem } from './images.js';
 import { detectEngineProfile } from '../../game/engine-detect.js';
@@ -19,10 +18,19 @@ import { detectEngineProfile } from '../../game/engine-detect.js';
 export interface AssetOpContext {
   /** Absolute project root the inputs and outputs resolve against. */
   projectRoot: string;
+  /** The project's work folder in the daemon's data root (`isoWorkDir`); the isometric kit ops need it. */
+  workDir?: string;
 }
 
 /** Runs one bounded op over project files and returns the per-input report. Callers own provenance writes. */
 export async function runAssetOp(ctx: AssetOpContext, request: AssetOpRequest): Promise<AssetOpReport> {
+  if (request && (request.op === 'iso-layout' || request.op === 'iso-cut')) {
+    if (!Array.isArray(request.inputs) || request.inputs.length > 512 || request.inputs.some(input => typeof input !== 'string')
+      || (request.params !== undefined && (!request.params || typeof request.params !== 'object' || Array.isArray(request.params)))
+      || (request.dryRun !== undefined && typeof request.dryRun !== 'boolean')) throw new Error('Invalid asset operation request');
+    if (!ctx.workDir) throw new Error(`${request.op} is not available here`);
+    return runIsoOp({ projectRoot: await realpath(ctx.projectRoot), workDir: ctx.workDir }, request);
+  }
   if (!request || !ASSET_OP_NAMES.includes(request.op) || !Array.isArray(request.inputs) || request.inputs.length < 1 || request.inputs.length > 512
     || request.inputs.some(input => typeof input !== 'string')
     || (request.params !== undefined && (!request.params || typeof request.params !== 'object' || Array.isArray(request.params)))
@@ -116,8 +124,6 @@ export async function runAssetOp(ctx: AssetOpContext, request: AssetOpRequest): 
     for (const { result, source, file } of sources) {
       try {
         const plan = request.op === 'video-frames' ? await planVideoFrames(source, file, params, out)
-          : request.op === 'iso-blockout' ? await planIsoBlockout(source, file, out)
-          : request.op === 'iso-cut' ? await planIsoCut(root, source, file, params, out)
           : audio ? planAudioOp(source, file, request.op, params, out) : await planImageOp(root, source, file, request.op, params, out);
         await execute(plan, [result], [result.sourceSha256!]);
       } catch (error) { result.error = message(error); }

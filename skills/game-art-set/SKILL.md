@@ -52,7 +52,7 @@ When the task is one of these, also read the file named here before making or pl
 
 | Job | Read |
 | --- | --- |
-| Isometric (2:1) art: a grey blockout under every block, wall and piece of furniture, ground blocks, wall runs, props, characters at one scale | [references/isometric-kit.md](references/isometric-kit.md) |
+| Isometric (2:1) art: the `pixo asset iso` kit for blocks, walls and furniture, ground blocks, wall runs, props, characters at one scale | [references/isometric-kit.md](references/isometric-kit.md) |
 | Putting isometric sprites in the engine: foot anchors, draw order, walls from the floor, light, facing | [references/isometric-world.md](references/isometric-world.md) |
 
 ## The style sheet

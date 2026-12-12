@@ -1,8 +1,7 @@
-import type { IsoArchwayPart, IsoRoofPart, IsoBlockoutMeta, IsoBlockoutPiece, IsoBox, IsoCutMode, IsoFacing, IsoGuide, IsoPart, IsoScene, IsoScenePiece } from '@openpixo/contracts';
+import type { IsoArchwayPart, IsoRoofPart, IsoLayoutMeta, IsoLayoutPiece, IsoBox, IsoCutMode, IsoFacing, IsoGuide, IsoPart, IsoScene, IsoScenePiece } from '@openpixo/contracts';
 
 /**
- * Isometric blockout geometry (skills/game-art-set/references/isometric-kit.md, "Paint over a grey
- * blockout"): the game's 2:1 projection, parts as faces, a draw order in which a nearer part always
+ * Isometric layout geometry (the kit in skills/game-art-set/references/isometric-kit.md): the game's 2:1 projection, parts as faces, a draw order in which a nearer part always
  * covers a farther one, and the layout of pieces on the canvas. Pure; rasterizing is `raster.ts`.
  */
 
@@ -299,10 +298,10 @@ export function drawOrder<T extends { bounds: IsoBox; screen: Rect }>(items: rea
 }
 
 export interface LaidOutScene {
-  meta: Omit<IsoBlockoutMeta, 'files'>;
+  meta: IsoLayoutMeta;
   /** Faces to fill, back to front, with their grey and piece id; `idOnly` faces (axis guides) go into the ID map alone. */
   polygons: Array<{ points: Point[]; plane: [number, number, number]; grey: number; id: number; facing: IsoFacing; idOnly?: true }>;
-  /** Guide lines drawn over the blockout last (axis guides). */
+  /** Guide lines drawn over the layout last (axis guides). */
   lines: GuideLine[];
 }
 
@@ -345,7 +344,7 @@ export function layOutScene(input: unknown): LaidOutScene {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('The scene must be a JSON object with B and pieces');
   const scene = input as IsoScene;
   const B = scene.B;
-  if (typeof B !== 'number' || !Number.isFinite(B) || B < 16 || B > 2048) throw new Error('B (the blockout tile width in pixels) must be a number from 16 to 2048');
+  if (typeof B !== 'number' || !Number.isFinite(B) || B < 16 || B > 2048) throw new Error('B (the tile width in pixels) must be a number from 16 to 2048');
   const canvas = scene.canvas === undefined ? DEFAULT_CANVAS : scene.canvas;
   if (!Array.isArray(canvas) || canvas.length !== 2 || !canvas.every(v => Number.isInteger(v) && v >= 64 && v <= MAX_CANVAS)) throw new Error(`canvas must be [width, height], 64–${MAX_CANVAS} px each`);
   const [width, height] = canvas as [number, number];
@@ -435,7 +434,7 @@ export function layOutScene(input: unknown): LaidOutScene {
     const at = group.at!;
     const rect = { left: group.box.left + at[0], top: group.box.top + at[1], right: group.box.right + at[0], bottom: group.box.bottom + at[1] };
     if (rect.left < 0 || rect.top < 0 || rect.right > width || rect.bottom > height) {
-      throw new Error(`${group.members.map(m => m.piece.name).join(', ')} does not fit the ${width}×${height} canvas; use fewer pieces per blockout, a smaller B, or move "at"`);
+      throw new Error(`${group.members.map(m => m.piece.name).join(', ')} does not fit the ${width}×${height} canvas; use fewer pieces per layout, a smaller B, or move "at"`);
     }
     return { ...group, at, rect };
   });
@@ -449,8 +448,8 @@ export function layOutScene(input: unknown): LaidOutScene {
 
   const polygons: LaidOutScene['polygons'] = [];
   const lines: GuideLine[] = [];
-  const faces: IsoBlockoutMeta['faces'] = [];
-  const pieces: IsoBlockoutPiece[] = [];
+  const faces: IsoLayoutMeta['faces'] = [];
+  const pieces: IsoLayoutPiece[] = [];
   for (const group of placed) {
     const items = group.members.flatMap(member => member.parts.map(part => {
       const shown = visible(part).map(face => ({ face, points: face.points.map(p => project(p, group.at, B)) }));

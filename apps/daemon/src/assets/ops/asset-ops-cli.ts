@@ -1,6 +1,7 @@
 import { PRODUCT_CLI_NAME } from '@openpixo/contracts';
 import { parseArgs } from 'node:util';
-import { ASSET_OP_NAMES, type AssetOpName, type AssetOpReport, type AssetOpRequest, type IsoBlockoutDetail, type IsoCutDetail } from '@openpixo/contracts';
+import { readFile } from 'node:fs/promises';
+import { ASSET_OP_NAMES, type AssetOpName, type AssetOpReport, type AssetOpRequest, type IsoCutDetail, type IsoLayoutDetail } from '@openpixo/contracts';
 import { resolveDaemonUrl } from '../../daemon-url.js';
 
 /** First argv tokens of `pixo asset ...` this module handles (e.g. `resize`, `slice`, `audio`). */
@@ -34,24 +35,10 @@ const USAGE = `${PRODUCT_CLI_NAME} asset <op> <inputs...> [--project <id>] [--ou
   video-frames    <video.mp4> [--count N] [--fps N] [--drop-repeated-end]
                   One PNG per frame in time order. --count keeps N spread evenly; --drop-repeated-end drops a last
                   frame that repeats the first (a clip that loops back to its start image).
-  iso blockout    <scene.json> [--out <dir>]
-                  Isometric kit (skills/game-art-set/references/isometric-kit.md): draws the scene's exact grey
-                  blockout to paint over, its ID map and <scene>-blockout.json (pieces, anchors, faces).
-                  Scene: { "B": 300, "pieces": [{ "name": "chest", "parts": [{ "box": [x0,x1,y0,y1,z0,z1] },
-                  { "arch": { "x": [0,1], "at": [z,y], "r": 0.3 } }] }, { "name": "barrel", "parts": [{ "cylinder":
-                  { "at": [x,z], "r": 0.32, "y": [0,0.75] } }] }] }; a doorway's open stone ring is { "archway": { "z": [z0,z1],
-                  "at": [x,y], "r": 0.55, "inner": 0.25 } } on two boxes; a gable roof { "roof": { "x": [..], "z": [..], "y": [eave,ridge],
-                  "ridge": "x" } }; a cylinder lies down with "axis": "x" ("x": [from,to], "at": [z,y]) and tapers with "top": 0 (a cone);
-                  per piece optional "run", "anchor": [x,y,z], "at": [sx,sy],
-                  "front", "cut", "guide"; per part optional "marker": true. Cells; nearer parts always cover farther ones.
-                  "guide" (per piece, or for the scene) sets how strictly it guides the painting: "exact" (default,
-                  every part), "box" (one box, the parts' bounds: build the thing inside it) or "axis" (only the
-                  floor footprint as a tile grid and a vertical axis to the top: build it standing there).
-  iso cut         <painted.png> --blockout <scene-blockout.json> [--grow <px, default 16>] [--background <RRGGBB>]
-                  Cuts the painting into one sprite per piece by the ID map, writes sprites.json (w, h, foot anchor, B)
-                  and overlay.png (blockout edges over the painting), and reports per piece IoU, coverage,
-                  outline and inner line slopes (exact pieces) or size and base offset (box and axis pieces), the slope of
-                  every piece's long edges along x and z (a turned building), and plain issues.
+  iso layout      <scene.json> | --scene-file <path|->   Agents' isometric kit (skills/game-art-set/references/isometric-kit.md):
+                  prints a ref: handle and the pieces. Writes nothing into the project.
+  iso cut         <painted.png> --layout <ref:...> [--grow <px>] [--background <RRGGBB>]   Writes one sprite per piece
+                  and sprites.json, and reports the fit per piece with a check image.
   audio normalize --lufs <target>
   audio trim      --silence-threshold <dB>
   audio loop      --crossfade-ms <ms>
@@ -60,7 +47,7 @@ Outputs default to derived/<op>/<original-relative-path> (PNG/WAV unless specifi
 Dry runs plan outputs without writing. Existing outputs are skipped.`;
 
 const NUMERIC_FLAGS = new Set(['width', 'height', 'scale', 'padding', 'margin', 'spacing', 'max-size', 'size', 'pixel-size', 'frame-columns', 'colors', 'tolerance', 'lufs', 'crossfade-ms', 'sample-rate', 'columns', 'fps', 'count', 'softness', 'loop-seconds', 'grow']);
-const STRING_FLAGS = ['filter', 'grid', 'cell', 'format', 'palette', 'dither', 'mode', 'color', 'model', 'silence-threshold', 'name', 'animations', 'canvas', 'order', 'sample', 'blockout', 'background'];
+const STRING_FLAGS = ['filter', 'grid', 'cell', 'format', 'palette', 'dither', 'mode', 'color', 'model', 'silence-threshold', 'name', 'animations', 'canvas', 'order', 'sample', 'layout', 'background', 'scene-file'];
 
 export async function runAssetOpCli(args: string[]): Promise<void> {
   let json = args.includes('--json');
@@ -86,7 +73,9 @@ export async function runAssetOpCli(args: string[]): Promise<void> {
     json = values.json === true;
     const projectId = values.project ?? process.env.PIXO_PROJECT_ID;
     if (!projectId) throw new Error('Pass --project <id> or set PIXO_PROJECT_ID');
-    if (!positionals.length) throw new Error('At least one project-relative input is required');
+    const sceneFile = (values as Record<string, string | boolean | undefined>)['scene-file'];
+    if (sceneFile !== undefined && op !== 'iso-layout') throw new Error('--scene-file is for iso layout only');
+    if (!positionals.length && sceneFile === undefined) throw new Error('At least one project-relative input is required');
     const params: Record<string, unknown> = {};
     if (values.apply) params.apply = true;
     if (values['no-loop']) params.loop = false;
@@ -95,9 +84,11 @@ export async function runAssetOpCli(args: string[]): Promise<void> {
     if (values['drop-repeated-end']) params.dropRepeatedEnd = true;
     if (values.small) params.enlarge = false;
     if (values['from-edges']) params.fromEdges = true;
+    // The scene travels in the request, so it never has to be saved into the project.
+    if (sceneFile !== undefined) params.scene = sceneFile === '-' ? await readStdin() : await readFile(String(sceneFile), 'utf8');
     for (const flag of [...NUMERIC_FLAGS, ...STRING_FLAGS]) {
       const value = (values as Record<string, string | boolean | undefined>)[flag];
-      if (value === undefined) continue;
+      if (value === undefined || flag === 'scene-file') continue;
       const key = flag.replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase());
       params[key] = NUMERIC_FLAGS.has(flag) ? Number(value) : value;
       if (NUMERIC_FLAGS.has(flag) && !Number.isFinite(params[key])) throw new Error(`--${flag} must be numeric`);
@@ -132,9 +123,10 @@ export async function runAssetOpCli(args: string[]): Promise<void> {
 }
 
 function printIsoDetail(op: AssetOpName, detail: Record<string, unknown>): void {
-  if (op === 'iso-blockout') {
-    const blockout = detail as unknown as IsoBlockoutDetail;
-    for (const piece of blockout.pieces) console.log(`  ${piece.id}\t${piece.name}\t${piece.guide ?? 'exact'}\t${piece.cut}\trect ${piece.rect.left},${piece.rect.top} ${piece.rect.width}x${piece.rect.height}\tanchor ${piece.anchorPx.join(',')}`);
+  if (op === 'iso-layout') {
+    const layout = detail as unknown as IsoLayoutDetail;
+    if (layout.ref) console.log(`Layout: ${layout.ref}\nImage: ${layout.image}`);
+    for (const piece of layout.pieces) console.log(`  ${piece.id}\t${piece.name}\t${piece.guide ?? 'exact'}\t${piece.cut}\trect ${piece.rect.left},${piece.rect.top} ${piece.rect.width}x${piece.rect.height}\tanchor ${piece.anchorPx.join(',')}`);
     return;
   }
   const cut = detail as unknown as IsoCutDetail;
@@ -147,5 +139,12 @@ function printIsoDetail(op: AssetOpName, detail: Record<string, unknown>): void 
     console.log(`  ${piece.name}\t${piece.cut}\tIoU ${piece.iou}\tcoverage ${piece.coverage}\toutline ${piece.outline.medianSlope ?? '-'}\tinside ${inner || '-'}\tgrid x ${piece.grid.x.medianSlope ?? '-'} z ${piece.grid.z.medianSlope ?? '-'}`);
   }
   for (const issue of cut.issues) console.log(`- ${issue}`);
-  if (cut.ok) console.log('Every piece fits its blockout.');
+  if (cut.ok) console.log('Every piece fits its layout.');
+  if (cut.check) console.log(`Check image: ${cut.check}`);
+}
+
+async function readStdin(): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk as Buffer));
+  return Buffer.concat(chunks).toString('utf8');
 }

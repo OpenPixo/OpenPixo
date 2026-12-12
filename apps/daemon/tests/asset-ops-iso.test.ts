@@ -1,11 +1,13 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { IsoBlockoutMeta, IsoCutDetail, IsoScene, IsoSpritesFile } from '@openpixo/contracts';
+import type { IsoCutDetail, IsoLayoutDetail, IsoLayoutMeta, IsoScene, IsoSpritesFile } from '@openpixo/contracts';
 import { runAssetOp } from '../src/assets/ops/index.js';
-import { renderBlockout } from '../src/assets/ops/iso/blockout.js';
+import { resolveProjectImageRefs } from '../src/media/index.js';
+import { renderLayout } from '../src/assets/ops/iso/layout.js';
+import { ISO_FILES, isoRefDir } from '../src/assets/ops/iso/store.js';
 import { findLines, lineStats } from '../src/assets/ops/iso/lines.js';
 import { drawLine, fillPolygon } from '../src/assets/ops/iso/raster.js';
 import { drawOrder, layOutScene, nearer, project, shade } from '../src/assets/ops/iso/scene.js';
@@ -18,7 +20,7 @@ const PROPS: IsoScene = {
   ],
 };
 
-describe('isometric blockout geometry', () => {
+describe('isometric layout geometry', () => {
   it('projects with the game camera and places pieces where the prototype did', () => {
     expect(project([1, 0, 0], [0, 0], 300)).toEqual([150, 75]);
     expect(project([0, 0, 1], [0, 0], 300)).toEqual([-150, 75]);
@@ -73,7 +75,7 @@ describe('isometric blockout geometry', () => {
       { box: [0, 0.3, 0, 0.6, 0, 0.4] }, { box: [0.9, 1.2, 0, 0.6, 0, 0.4] },
       { archway: { z: [0, 0.4], at: [0.6, 0.6], r: 0.6, inner: 0.3, sides: 7 } },
     ] }] });
-    const { ids } = renderBlockout(laid);
+    const { ids } = renderLayout(laid);
     const id = (p: [number, number, number]) => { const [x, y] = project(p, [700, 700], 300).map(Math.round); return ids[(y! * 1536 + x!) * 3]; };
     expect(id([0.75, 0.75, 0.4])).toBe(0); // inside the opening, under the round top: the view goes straight through
     expect(id([0.6, 1.05, 0.4])).toBe(1); // a stone at the top of the ring
@@ -100,7 +102,7 @@ describe('isometric blockout geometry', () => {
     const laid = layOutScene({ B: 200, pieces: [{ name: 'tower', at: [700, 800], parts: [
       { box: [0.7, 1.1, 0, 0.8, 1.55, 1.62] }, { cylinder: { at: [0.9, 0.9], r: 0.7, y: [0, 2.6] } },
     ] }] });
-    const { grey } = renderBlockout(laid);
+    const { grey } = renderLayout(laid);
     const [x, y] = project([0.9, 0.4, 1.62], [700, 800], 200).map(Math.round);
     expect(grey[(y! * 1536 + x!) * 3]).toBe(shade([0, 0, 1]));
   });
@@ -139,7 +141,7 @@ describe('isometric blockout geometry', () => {
     expect(faces(2)).toHaveLength(3);
     expect(faces(2).every(face => face.marker)).toBe(true);
     expect(meta.pieces[1]!.rect.height).toBe(meta.pieces[2]!.rect.height);
-    const { grey, ids } = renderBlockout(laid);
+    const { grey, ids } = renderLayout(laid);
     const at = (p: [number, number]) => (Math.round(p[1]) * 1536 + Math.round(p[0])) * 3;
     // The box is grey and in the ID map; the axis piece is only lines on the background, but its space is in the ID map.
     const inside = (origin: [number, number]) => at(project([0.25, 1.5, 0.75], origin, 120));
@@ -154,7 +156,7 @@ describe('isometric blockout geometry', () => {
 
   it('writes exact flat ID colours and no anti-aliasing', () => {
     const laid = layOutScene(PROPS);
-    const { ids } = renderBlockout(laid);
+    const { ids } = renderLayout(laid);
     const seen = new Set<string>();
     for (let i = 0; i < ids.length; i += 3) seen.add(`${ids[i]},${ids[i + 1]},${ids[i + 2]}`);
     expect([...seen].sort()).toEqual(['0,0,0', '1,0,0', '2,0,0']);
@@ -179,60 +181,84 @@ describe('line measurement', () => {
   });
 });
 
-describe('iso-blockout and iso-cut ops', () => {
-  let root: string;
-  beforeEach(async () => { root = await mkdtemp(path.join(tmpdir(), 'asset-ops-iso-')); await mkdir(path.join(root, 'art')); });
+describe('iso-layout and iso-cut ops', () => {
+  let root: string, workDir: string;
+  beforeEach(async () => {
+    root = await mkdtemp(path.join(tmpdir(), 'asset-ops-iso-')); await mkdir(path.join(root, 'art'));
+    workDir = path.join(root, 'data', 'asset-work', 'project');
+  });
   afterEach(async () => {
     if (!root.startsWith(path.join(tmpdir(), 'asset-ops-iso-'))) throw new Error('Unsafe cleanup target');
     await rm(root, { recursive: true, force: true });
   });
 
-  /** A "painting" made from the blockout itself, optionally with marks drawn on it. */
-  async function paintFromBlockout(blockoutRel: string, out: string, mark?: (rgb: Buffer, meta: IsoBlockoutMeta) => void) {
-    const meta = JSON.parse(await readFile(path.join(root, blockoutRel), 'utf8')) as IsoBlockoutMeta;
-    const grey = await sharp(path.join(root, path.posix.dirname(blockoutRel), meta.files.blockout)).removeAlpha().raw().toBuffer();
+  const ctx = () => ({ projectRoot: root, workDir });
+  /** Lays out a scene file of the project and returns its handle. */
+  async function layout(scene: string): Promise<string> {
+    const report = await runAssetOp(ctx(), { op: 'iso-layout', inputs: [scene] });
+    expect(report.results[0]).toMatchObject({ status: 'succeeded', output: null });
+    return (report.results[0]!.detail as unknown as IsoLayoutDetail).ref!;
+  }
+  const layoutMeta = async (ref: string) => JSON.parse(await readFile(path.join(isoRefDir(workDir, ref), ISO_FILES.data), 'utf8')) as IsoLayoutMeta;
+  const idMapOf = (ref: string) => sharp(path.join(isoRefDir(workDir, ref), ISO_FILES.map)).removeAlpha().raw().toBuffer();
+  /** A "painting" made from the layout image itself, optionally with marks drawn on it. */
+  async function paintFromLayout(ref: string, out: string, mark?: (rgb: Buffer, meta: IsoLayoutMeta) => void) {
+    const meta = await layoutMeta(ref);
+    const grey = await sharp(path.join(isoRefDir(workDir, ref), ISO_FILES.image)).removeAlpha().raw().toBuffer();
     mark?.(grey, meta);
     await writeFile(path.join(root, out), await sharp(grey, { raw: { width: meta.canvas[0], height: meta.canvas[1], channels: 3 } }).png().toBuffer());
   }
 
-  it('draws a scene, cuts a painting of it into anchored sprites, and never overwrites', async () => {
-    await writeFile(path.join(root, 'art/props.json'), JSON.stringify(PROPS));
-    const blockout = await runAssetOp({ projectRoot: root }, { op: 'iso-blockout', inputs: ['art/props.json'], out: 'art/blockout' });
-    expect(blockout.results[0]).toMatchObject({ status: 'succeeded', output: 'art/blockout/props-blockout.json',
-      extraOutputs: ['art/blockout/props-blockout.png', 'art/blockout/props-id.png'] });
-    await paintFromBlockout('art/blockout/props-blockout.json', 'art/painted.png');
-    const cut = await runAssetOp({ projectRoot: root }, { op: 'iso-cut', inputs: ['art/painted.png'], params: { blockout: 'art/blockout/props-blockout.json' } });
+  it('lays out a scene outside the project, cuts a painting of it into anchored sprites, and never overwrites', async () => {
+    const inline = await runAssetOp(ctx(), { op: 'iso-layout', inputs: [], params: { scene: JSON.stringify(PROPS) } });
+    expect(inline).toMatchObject({ params: {}, counts: { succeeded: 1, failed: 0, skipped: 0 } });
+    expect(inline.reportPath).toBeUndefined();
+    const layoutDetail = inline.results[0]!.detail as unknown as IsoLayoutDetail;
+    expect(layoutDetail.ref).toMatch(/^ref:[0-9a-f]{12}$/);
+    expect(layoutDetail.image).toBe(path.join(isoRefDir(workDir, layoutDetail.ref!), ISO_FILES.image));
+    expect(layoutDetail.pieces.map(piece => piece.name)).toEqual(['chest', 'barrel']);
+    // Nothing of the layout lands in the project.
+    expect(await readdir(root)).toEqual(['art', 'data']);
+    expect(await readdir(path.join(root, 'art'))).toEqual([]);
+    const ref = layoutDetail.ref!;
+    await paintFromLayout(ref, 'art/painted.png');
+    const cut = await runAssetOp(ctx(), { op: 'iso-cut', inputs: ['art/painted.png'], params: { layout: ref } });
     const result = cut.results[0]!;
     expect(result.status).toBe('succeeded');
+    expect(cut.reportPath).toBeUndefined();
     expect(result.output).toBe('derived/iso-cut/painted/sprites.json');
-    expect(result.extraOutputs).toEqual(['derived/iso-cut/painted/overlay.png', 'derived/iso-cut/painted/chest.png', 'derived/iso-cut/painted/barrel.png']);
+    expect(result.extraOutputs).toEqual(['derived/iso-cut/painted/chest.png', 'derived/iso-cut/painted/barrel.png']);
+    expect((await readdir(path.join(root, 'derived/iso-cut/painted'))).sort()).toEqual(['barrel.png', 'chest.png', 'sprites.json']);
     const detail = result.detail as unknown as IsoCutDetail;
     expect(detail.ok).toBe(true);
+    expect(path.dirname(detail.check!)).toBe(isoRefDir(workDir, ref));
+    expect((await sharp(detail.check!).metadata()).width).toBe(1536);
     for (const piece of detail.pieces) { expect(piece.iou).toBeGreaterThan(0.97); expect(piece.coverage).toBeGreaterThan(0.97); }
     const sprites = JSON.parse(await readFile(path.join(root, result.output!), 'utf8')) as IsoSpritesFile;
     expect(sprites.B).toBe(300);
     const chest = sprites.sprites.chest!;
     const png = await sharp(path.join(root, 'derived/iso-cut/painted/chest.png')).metadata();
     expect([png.width, png.height]).toEqual([chest.w, chest.h]);
-    // The anchor is the foot point (280, 620) minus the crop's corner, a few pixels outside the blockout's 160, 440.
+    // The anchor is the foot point (280, 620) minus the crop's corner, a few pixels outside the layout's 160, 440.
     expect(chest.anchor[0]).toBeGreaterThan(118); expect(chest.anchor[0]).toBeLessThan(124);
     expect(chest.anchor[1]).toBeGreaterThan(178); expect(chest.anchor[1]).toBeLessThan(184);
-    const again = await runAssetOp({ projectRoot: root }, { op: 'iso-blockout', inputs: ['art/props.json'], out: 'art/blockout' });
+    expect(Object.keys(chest)).toEqual(['file', 'w', 'h', 'anchor']);
+    const again = await runAssetOp(ctx(), { op: 'iso-cut', inputs: ['art/painted.png'], params: { layout: ref } });
     expect(again.results[0]!.status).toBe('skipped');
   });
 
   it('cuts a connected run by nearest piece, each sprite reaching 2 px into its neighbours', async () => {
     const scene: IsoScene = { B: 200, pieces: [0, 1, 2].map(k => ({ name: `wall_${k}`, run: 'back', parts: [{ box: [k, k + 1, 0, 1.8, 0, 0.35] }] })) };
     await writeFile(path.join(root, 'art/walls.json'), JSON.stringify(scene));
-    const blockout = await runAssetOp({ projectRoot: root }, { op: 'iso-blockout', inputs: ['art/walls.json'] });
-    await paintFromBlockout(blockout.results[0]!.output!, 'art/walls.png');
-    const cut = await runAssetOp({ projectRoot: root }, { op: 'iso-cut', inputs: ['art/walls.png'], params: { blockout: blockout.results[0]!.output } });
+    const ref = await layout('art/walls.json');
+    await paintFromLayout(ref, 'art/walls.png');
+    const cut = await runAssetOp(ctx(), { op: 'iso-cut', inputs: ['art/walls.png'], params: { layout: ref } });
     const detail = cut.results[0]!.detail as unknown as IsoCutDetail;
     expect(detail.pieces.map(piece => piece.cut)).toEqual(['nearest', 'nearest', 'nearest']);
     expect(detail.pieces.every(piece => piece.coverage > 0.99)).toBe(true);
     expect(detail.issues).toEqual([]);
     // Joined pieces overlap: the middle one starts before the first one ends.
-    const meta = JSON.parse(await readFile(path.join(root, blockout.results[0]!.output!), 'utf8')) as IsoBlockoutMeta;
+    const meta = await layoutMeta(ref);
     const left = (name: string) => { const piece = meta.pieces.find(p => p.name === name)!; const s = detail.pieces.find(p => p.name === name)!.sprite!; return piece.anchorPx[0] - s.anchor[0]; };
     const first = detail.pieces[0]!.sprite!;
     expect(left('wall_1')).toBeLessThan(left('wall_0') + first.w);
@@ -241,8 +267,8 @@ describe('iso-blockout and iso-cut ops', () => {
   it('reports a piece whose inside runs off the grid', async () => {
     const scene: IsoScene = { B: 300, pieces: [{ name: 'case', at: [768, 700], parts: [{ box: [-0.45, 0.45, 0, 1.6, -0.45, 0.45] }] }] };
     await writeFile(path.join(root, 'art/case.json'), JSON.stringify(scene));
-    const blockout = await runAssetOp({ projectRoot: root }, { op: 'iso-blockout', inputs: ['art/case.json'] });
-    const shelves = (slope: number) => (rgb: Buffer, meta: IsoBlockoutMeta) => {
+    const ref = await layout('art/case.json');
+    const shelves = (slope: number) => (rgb: Buffer, meta: IsoLayoutMeta) => {
       const [width, height] = meta.canvas;
       const left = meta.faces.find(face => face.facing === 'left')!;
       const inLeft = new Uint8Array(width * height);
@@ -257,10 +283,10 @@ describe('iso-blockout and iso-cut ops', () => {
         });
       }
     };
-    await paintFromBlockout(blockout.results[0]!.output!, 'art/straight.png', shelves(0.5));
-    await paintFromBlockout(blockout.results[0]!.output!, 'art/skewed.png', shelves(0.36));
-    const straight = await runAssetOp({ projectRoot: root }, { op: 'iso-cut', inputs: ['art/straight.png'], params: { blockout: blockout.results[0]!.output } });
-    const skewed = await runAssetOp({ projectRoot: root }, { op: 'iso-cut', inputs: ['art/skewed.png'], params: { blockout: blockout.results[0]!.output } });
+    await paintFromLayout(ref, 'art/straight.png', shelves(0.5));
+    await paintFromLayout(ref, 'art/skewed.png', shelves(0.36));
+    const straight = await runAssetOp(ctx(), { op: 'iso-cut', inputs: ['art/straight.png'], params: { layout: ref } });
+    const skewed = await runAssetOp(ctx(), { op: 'iso-cut', inputs: ['art/skewed.png'], params: { layout: ref } });
     const good = straight.results[0]!.detail as unknown as IsoCutDetail, bad = skewed.results[0]!.detail as unknown as IsoCutDetail;
     expect(good.pieces[0]!.faces.left?.medianSlope).toBeCloseTo(0.5, 1);
     expect(good.issues).toEqual([]);
@@ -274,10 +300,9 @@ describe('iso-blockout and iso-cut ops', () => {
       { name: 'tower', guide: 'box', at: [900, 600], parts: [{ cylinder: { at: [0.5, 0.5], r: 0.5, y: [0, 3] } }] },
     ] };
     await writeFile(path.join(root, 'art/levels.json'), JSON.stringify(scene));
-    const blockout = await runAssetOp({ projectRoot: root }, { op: 'iso-blockout', inputs: ['art/levels.json'] });
-    const metaRel = blockout.results[0]!.output!;
-    const meta = JSON.parse(await readFile(path.join(root, metaRel), 'utf8')) as IsoBlockoutMeta;
-    const idMap = await sharp(path.join(root, path.posix.dirname(metaRel), meta.files.idMap)).removeAlpha().raw().toBuffer();
+    const ref = await layout('art/levels.json');
+    const meta = await layoutMeta(ref);
+    const idMap = await idMapOf(ref);
     // A "building" filling each space, moved by `shift` px and scaled by `scale` about its bottom centre.
     const paint = async (out: string, shift: number, scale: number) => {
       const [width, height] = meta.canvas;
@@ -293,7 +318,7 @@ describe('iso-blockout and iso-cut ops', () => {
       }
       await writeFile(path.join(root, out), await sharp(rgb, { raw: { width, height, channels: 3 } }).png().toBuffer());
     };
-    const cut = async (file: string) => (await runAssetOp({ projectRoot: root }, { op: 'iso-cut', inputs: [file], params: { blockout: metaRel } })).results[0]!.detail as unknown as IsoCutDetail;
+    const cut = async (file: string) => (await runAssetOp(ctx(), { op: 'iso-cut', inputs: [file], params: { layout: ref } })).results[0]!.detail as unknown as IsoCutDetail;
     await paint('art/fits.png', 0, 1);
     await paint('art/moved.png', 80, 1);
     await paint('art/big.png', 0, 1.5);
@@ -313,10 +338,9 @@ describe('iso-blockout and iso-cut ops', () => {
   it('flags a building whose long edges run off the grid, whatever its guide', async () => {
     const scene: IsoScene = { B: 120, guide: 'axis', pieces: [{ name: 'shop', at: [700, 500], parts: [{ box: [0, 3, 0, 2, 0, 2] }] }] };
     await writeFile(path.join(root, 'art/shop.json'), JSON.stringify(scene));
-    const blockout = await runAssetOp({ projectRoot: root }, { op: 'iso-blockout', inputs: ['art/shop.json'] });
-    const metaRel = blockout.results[0]!.output!;
-    const meta = JSON.parse(await readFile(path.join(root, metaRel), 'utf8')) as IsoBlockoutMeta;
-    const idMap = await sharp(path.join(root, path.posix.dirname(metaRel), meta.files.idMap)).removeAlpha().raw().toBuffer();
+    const ref = await layout('art/shop.json');
+    const meta = await layoutMeta(ref);
+    const idMap = await idMapOf(ref);
     // The building's space filled pale, with eaves and floor bands along x drawn at `slope`.
     const paint = async (out: string, slope: number) => {
       const [width, height] = meta.canvas;
@@ -337,7 +361,7 @@ describe('iso-blockout and iso-cut ops', () => {
     };
     await paint('art/square.png', 0.5);
     await paint('art/turned.png', 0.38);
-    const cut = async (file: string) => (await runAssetOp({ projectRoot: root }, { op: 'iso-cut', inputs: [file], params: { blockout: metaRel } })).results[0]!.detail as unknown as IsoCutDetail;
+    const cut = async (file: string) => (await runAssetOp(ctx(), { op: 'iso-cut', inputs: [file], params: { layout: ref } })).results[0]!.detail as unknown as IsoCutDetail;
     const square = await cut('art/square.png'), turned = await cut('art/turned.png');
     expect(square.pieces[0]!.grid.x.medianSlope).toBeCloseTo(0.5, 1);
     expect(square.issues).toEqual([]);
@@ -346,11 +370,27 @@ describe('iso-blockout and iso-cut ops', () => {
     expect(turned.issues.join(' ')).toMatch(/stricter guide \(box, then exact\)/);
   });
 
-  it('refuses a cut without its blockout and a blockout from a non-JSON file', async () => {
+  it('hands a layout image to media generation by its handle, only within its own project', async () => {
+    await writeFile(path.join(root, 'art/style.png'), await sharp({ create: { width: 4, height: 4, channels: 3, background: '#ff0000' } }).png().toBuffer());
+    const ref = (await runAssetOp(ctx(), { op: 'iso-layout', inputs: [], params: { scene: JSON.stringify(PROPS) } })).results[0]!.detail as unknown as IsoLayoutDetail;
+    const refs = await resolveProjectImageRefs(ref.ref, ['art/style.png'], root, workDir);
+    expect(refs.map(item => [item.path, item.mime])).toEqual([[ref.ref, 'image/png'], ['art/style.png', 'image/png']]);
+    expect(Buffer.from(refs[0]!.dataUrl.split(',')[1]!, 'base64').equals(await readFile(ref.image!))).toBe(true);
+    await expect(resolveProjectImageRefs(ref.ref, [], root)).rejects.toThrow(/--image not found/);
+    await expect(resolveProjectImageRefs(ref.ref, [], root, path.join(root, 'data', 'asset-work', 'other'))).rejects.toThrow(/--image not found/);
+    await expect(resolveProjectImageRefs('ref:../../art/style', [], root, workDir)).rejects.toThrow(/--image not found/);
+  });
+
+  it('refuses a cut without a layout handle, a handle of another project, and a layout from a non-JSON file', async () => {
     await writeFile(path.join(root, 'art/painted.png'), await sharp({ create: { width: 8, height: 8, channels: 3, background: '#212e3b' } }).png().toBuffer());
-    const cut = await runAssetOp({ projectRoot: root }, { op: 'iso-cut', inputs: ['art/painted.png'] });
-    expect(cut.results[0]).toMatchObject({ status: 'failed', error: expect.stringMatching(/--blockout/) });
-    const blockout = await runAssetOp({ projectRoot: root }, { op: 'iso-blockout', inputs: ['art/painted.png'] });
-    expect(blockout.results[0]).toMatchObject({ status: 'failed', error: expect.stringMatching(/scene \.json/) });
+    const cut = await runAssetOp(ctx(), { op: 'iso-cut', inputs: ['art/painted.png'] });
+    expect(cut.results[0]).toMatchObject({ status: 'failed', error: expect.stringMatching(/--layout/) });
+    for (const layout of ['art/painted.png', 'ref:../../x', 'ref:0123456789ab']) {
+      const wrong = await runAssetOp(ctx(), { op: 'iso-cut', inputs: ['art/painted.png'], params: { layout } });
+      expect(wrong.results[0]).toMatchObject({ status: 'failed', error: expect.stringMatching(/layout/) });
+    }
+    const bad = await runAssetOp(ctx(), { op: 'iso-layout', inputs: ['art/painted.png'] });
+    expect(bad.results[0]).toMatchObject({ status: 'failed', error: expect.stringMatching(/scene \.json/) });
+    await expect(runAssetOp({ projectRoot: root }, { op: 'iso-layout', inputs: [], params: { scene: '{}' } })).rejects.toThrow(/not available/);
   });
 });

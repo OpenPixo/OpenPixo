@@ -1,13 +1,9 @@
-import { readFile } from 'node:fs/promises';
-import path from 'node:path';
 import sharp from 'sharp';
-import type { IsoBlockoutDetail, IsoBlockoutMeta } from '@openpixo/contracts';
-import { writeNew } from '../files.js';
-import type { OpPlan } from '../images.js';
+import type { IsoLayoutDetail, IsoLayoutMeta } from '@openpixo/contracts';
 import { depthAt, drawLine, fillPolygonDepth } from './raster.js';
 import { layOutScene } from './scene.js';
 
-/** Outline grey of every blockout face. */
+/** Outline grey of every layout face. */
 const OUTLINE = 40;
 const MAX_SCENE_BYTES = 4 * 1024 * 1024;
 
@@ -16,8 +12,8 @@ export function hexRgb(hex: string): [number, number, number] {
   return [(value >> 16) & 255, (value >> 8) & 255, value & 255];
 }
 
-/** The grey blockout (RGB) and the ID map (R = id % 256, G = floor(id / 256)) of a laid-out scene. */
-export function renderBlockout(scene: ReturnType<typeof layOutScene>): { grey: Buffer; ids: Buffer } {
+/** The grey layout image (RGB) and the ID map (R = id % 256, G = floor(id / 256)) of a laid-out scene. */
+export function renderLayout(scene: ReturnType<typeof layOutScene>): { grey: Buffer; ids: Buffer } {
   const [width, height] = scene.meta.canvas;
   const [br, bg, bb] = hexRgb(scene.meta.background);
   const grey = Buffer.alloc(width * height * 3);
@@ -56,34 +52,25 @@ export function renderBlockout(scene: ReturnType<typeof layOutScene>): { grey: B
   return { grey, ids };
 }
 
-/**
- * `iso-blockout`: a scene JSON (`IsoScene`) → `<stem>-blockout.png` (grey, to paint over),
- * `<stem>-id.png` (exact flat colours) and `<stem>-blockout.json` (`IsoBlockoutMeta`, read by `iso-cut`).
- */
-export async function planIsoBlockout(source: string, file: string, out: string): Promise<OpPlan> {
-  if (path.posix.extname(source).toLowerCase() !== '.json') throw new Error('iso blockout takes a scene .json file');
-  const text = await readFile(file, 'utf8');
-  if (Buffer.byteLength(text) > MAX_SCENE_BYTES) throw new Error('The scene file is too large');
+/** A laid-out scene ready to store: its data, the layout image (grey shapes, RGB PNG) and its ID map. */
+export interface IsoLayoutPlan {
+  meta: IsoLayoutMeta;
+  image: Buffer;
+  map: Buffer;
+  pieces: IsoLayoutDetail['pieces'];
+}
+
+/** Parses a scene (`IsoScene` as JSON text) and renders it; throws a plain message on a bad scene. */
+export async function planIsoLayout(text: string): Promise<IsoLayoutPlan> {
+  if (Buffer.byteLength(text) > MAX_SCENE_BYTES) throw new Error('The scene is too large');
   let scene: unknown;
-  try { scene = JSON.parse(text.replace(/^﻿/, '')); } catch (error) { throw new Error(`The scene is not valid JSON: ${error instanceof Error ? error.message : String(error)}`); }
+  try { scene = JSON.parse(text.replace(/^\uFEFF/, '')); } catch (error) { throw new Error(`The scene is not valid JSON: ${error instanceof Error ? error.message : String(error)}`); }
   const laid = layOutScene(scene);
-  const stem = path.posix.basename(source, path.posix.extname(source));
-  const names = { blockout: `${stem}-blockout.png`, idMap: `${stem}-id.png`, meta: `${stem}-blockout.json` };
-  const meta: IsoBlockoutMeta = { version: 1, B: laid.meta.B, canvas: laid.meta.canvas, background: laid.meta.background,
-    files: { blockout: names.blockout, idMap: names.idMap }, pieces: laid.meta.pieces, faces: laid.meta.faces };
-  const { grey, ids } = renderBlockout(laid);
-  const [width, height] = laid.meta.canvas;
+  const meta: IsoLayoutMeta = laid.meta;
+  const { grey, ids } = renderLayout(laid);
+  const [width, height] = meta.canvas;
   const raw = { raw: { width, height, channels: 3 as const } };
-  const [greyPng, idPng] = await Promise.all([sharp(grey, raw).png().toBuffer(), sharp(ids, raw).png({ palette: false }).toBuffer()]);
-  const detail: IsoBlockoutDetail = { B: meta.B, canvas: meta.canvas,
+  const [image, map] = await Promise.all([sharp(grey, raw).png().toBuffer(), sharp(ids, raw).png({ palette: false }).toBuffer()]);
+  return { meta, image, map,
     pieces: meta.pieces.map(({ name, id, cut, guide, rect, anchorPx }) => ({ name, id, cut, guide: guide ?? 'exact', rect, anchorPx })) };
-  return {
-    outputs: [path.posix.join(out, names.meta), path.posix.join(out, names.blockout), path.posix.join(out, names.idMap)],
-    detail: detail as unknown as Record<string, unknown>,
-    produce: async ([metaFile, greyFile, idFile]) => {
-      await writeNew(metaFile!, `${JSON.stringify(meta, null, 1)}\n`);
-      await writeNew(greyFile!, greyPng);
-      await writeNew(idFile!, idPng);
-    },
-  };
 }

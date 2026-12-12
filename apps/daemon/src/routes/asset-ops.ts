@@ -3,6 +3,7 @@ import type { AssetOpRequest } from '@openpixo/contracts';
 import { getProject } from '../db.js';
 import { runAssetOp } from '../assets/ops/index.js';
 import { assetPath, hashFile } from '../assets/ops/files.js';
+import { isoWorkDir } from '../assets/ops/iso/store.js';
 import { recordAssetProvenance } from '../assets/provenance-store.js';
 import { bearerTokenFromRequest, createToolRequestAuth } from '../http/tool-request-auth.js';
 import { resolveProjectDir } from '../projects.js';
@@ -35,7 +36,7 @@ export function registerAssetOpRoutes(app: Express, ctx: RegisterAssetOpRoutesDe
       }
       const root = resolveProjectDir(ctx.paths.PROJECTS_DIR, id, project.metadata);
       // shortcut: synchronous bounded batches; long-task taskId/wait integration is deferred.
-      const report = await runAssetOp({ projectRoot: root }, req.body as AssetOpRequest);
+      const report = await runAssetOp({ projectRoot: root, workDir: isoWorkDir(ctx.paths.RUNTIME_DATA_DIR, id) }, req.body as AssetOpRequest);
       if (!report.dryRun) {
         const recorded = new Set<string>();
         for (const result of report.results) {

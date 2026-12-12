@@ -4,6 +4,7 @@ import path from 'node:path';
 import { renderResearchCommandContract } from '../research/prompt-contract.js';
 import { gameVerifyArtifactDir } from '../game/verify-store.js';
 import { gamePackageCacheRoot } from '../game/package-caches.js';
+import { isoWorkDir } from '../assets/ops/iso/store.js';
 import {
   describeChangedStableSections,
   type StableChangedSection,
@@ -134,8 +135,9 @@ export function resolveResearchCommandContract(
  * `game verify` and `game playtest` keep logs and screenshots under the
  * project's verify folder in daemon data (and Godot's own user folders, see
  * `game/godot-home.ts`), and `game install-deps` keeps the
- * package manager's store and cache in the shared package cache, so they never
- * land in the game folder. Created up front, because a sandbox can only grant a
+ * package manager's store and cache in the shared package cache, and the isometric
+ * kit (`pixo asset iso`) keeps its layout and check images in the project's work
+ * folder (`isoWorkDir`), so they never land in the game folder. Created up front, because a sandbox can only grant a
  * folder that exists; a folder that cannot be created is left out.
  */
 export async function chatToolOutputDirs(
@@ -144,7 +146,7 @@ export async function chatToolOutputDirs(
 ): Promise<string[]> {
   if (typeof projectId !== 'string' || !projectId) return [];
   const dirs: string[] = [];
-  for (const dir of [gameVerifyArtifactDir(artifactsDir, projectId), gamePackageCacheRoot(runtimeDataDir)]) {
+  for (const dir of [gameVerifyArtifactDir(artifactsDir, projectId), gamePackageCacheRoot(runtimeDataDir), isoWorkDir(runtimeDataDir, projectId)]) {
     try {
       await fs.promises.mkdir(dir, { recursive: true });
       dirs.push(dir);
