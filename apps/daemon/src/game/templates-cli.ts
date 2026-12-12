@@ -40,6 +40,7 @@ export async function runGameTemplateProjectCli(
       const query = new URLSearchParams();
       if (setup?.genre) query.set('genre', setup.genre);
       if (setup?.perspective) query.set('perspective', setup.perspective);
+      if (setup?.modules?.length) query.set('modules', setup.modules.join(','));
       for (const field of ['world', 'combat', 'progression'] as const) {
         const value = setup?.architecture?.[field];
         if (value) query.set(field, value);

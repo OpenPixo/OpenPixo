@@ -33,7 +33,7 @@ export const READ_ONLY_TURN_CLAUDE_SETTINGS = JSON.stringify({
 
 /** What an agent's tool token may do on a read-only turn: read, look at images, and make concept art. */
 export const READ_ONLY_TURN_TOOL_OPERATIONS = [
-  'approvals:request', 'project:next-steps:read', 'game:tuning:read', 'checkpoint:read',
+  'approvals:request', 'project:next-steps:read', 'game:tuning:read', 'game:content:read', 'checkpoint:read',
   'style:read', 'style:write', 'asset:read', 'image:look', 'cloud:tool', 'media:generate', 'deliverable-syntax:check',
 ] as const;
 
@@ -47,6 +47,7 @@ export const HOST_CLI_SUBCOMMANDS = [
   'media generate', 'media wait',
   'style list', 'style info', 'style set', 'style get', 'style reference',
   'recipe list', 'recipe show',
+  'game content list', 'game content show',
   'project game-setup',
   'look',
 ] as const;

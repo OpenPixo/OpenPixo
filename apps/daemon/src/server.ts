@@ -452,6 +452,7 @@ import { registerOnlineRoutes } from './routes/online.js';
 import { registerLocalOnlineEmulator } from './routes/online-local.js';
 import { OnlineEmulator } from './online/emulator.js';
 import { registerGameTuningRoutes } from './routes/game-tuning.js';
+import { registerGameContentRoutes } from './routes/game-content.js';
 import { registerProjectNextStepsRoutes } from './routes/project-next-steps.js';
 import { registerProjectCheckpointRoutes } from './routes/project-checkpoints.js';
 import { registerConversationRewindRoutes } from './routes/project/conversation-rewind.js';
@@ -2803,6 +2804,7 @@ export async function startServer({
   const gameSdkRoot = resolveDaemonResourceDir(DAEMON_RESOURCE_ROOT, 'game-sdk', path.join(PROJECT_ROOT, 'game-sdk'));
   const stopGameRuns = registerGameRunRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, templatesRoot: gameTemplatesRoot });
   registerGameTuningRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest });
+  registerGameContentRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, publicFileMutations });
   const publishService = registerPublishRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, account: openPixoAccount });
   registerPublishedGamesRoutes(app, { http: httpDeps, publish: publishService });
   registerGameExportRoutes(app, { db, http: httpDeps, authorizeProjectRequest, authorizeProjectToolRequest, publish: publishService });

@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { Button, Input, Tag, Textarea } from '@openpixo/components';
-import { GAME_VIEWPORT_DEFAULT, gameViewportText, isGamePlaytestSeed, parseGamePlaytestRequest, type GamePlaytestPresetId,
-  type GamePlaytestResult, type GameViewport } from '@openpixo/contracts';
+import { Button, Input, Select, Tag, Textarea } from '@openpixo/components';
+import { GAME_ASSERTION_GENRES, gameAssertionsFor, gameStarterPlaytest, GAME_VIEWPORT_DEFAULT, gameViewportText, isGamePlaytestSeed,
+  parseGamePlaytestRequest, type GamePlaytestPresetId, type GamePlaytestResult, type GameViewport } from '@openpixo/contracts';
 import { useT } from '../../i18n';
 import { GAME_PLAYTEST_PRESETS, PLAYTEST_INPUT_COPY, PLAYTEST_PRESET_COPY, gamePlaytestPreset, gamePlaytestPresetInfo,
   randomGamePlaytestSeed } from './playtest-presets';
@@ -16,7 +16,7 @@ const STATUS_KEYS = { passed: 'gameVerify.status.passed', failed: 'gameVerify.st
 /** Which preset (and seed) produced the script in the editor. Editing the script by hand clears it,
  * so the request never claims a provenance the daemon would reject or a report would misstate. */
 type PlaytestSource = { preset: GamePlaytestPresetId; seed?: number };
-interface PlaytestDraft { script: string; duration: string; source: PlaytestSource | null }
+interface PlaytestDraft { script: string; duration: string; source: PlaytestSource | null; genre?: string; rules?: string }
 
 export type GamePlaytestController = ReturnType<typeof useGamePlaytest>;
 
@@ -35,8 +35,18 @@ export function useGamePlaytest({ projectId, enabled = true }: { projectId: stri
   const copiedTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(copiedTimer.current), []);
   const [invalid, setInvalid] = useState(false);
+  const [genre, setGenre] = useState('');
+  const [rules, setRules] = useState(DEFAULT_RULES);
+  const chooseGenre = (value: string) => {
+    setGenre(value); setInvalid(false);
+    if (value) setSource(null);
+  };
+  const fillInputs = (starter: NonNullable<ReturnType<typeof gameStarterPlaytest>>) => {
+    setScript(JSON.stringify(starter.script, null, 2));
+    setSource(null); setDuration(String(starter.durationMs / 1000)); setInvalid(false);
+  };
   const [error, setError] = useState<ReturnType<typeof gameRequestError> | null>(null);
-  const [state, setState] = useState<{ result: GamePlaytestResult; completedAt: number } | null>(null);
+  const [state, setState] = useState<{ result: GamePlaytestResult; completedAt: number; missingChecks: boolean } | null>(null);
   const [selected, setSelected] = useState(0);
   /** Screen size for playtests and Run + screenshot; script points are in this space. */
   const [viewport, setViewport] = useState<GameViewport>({ ...GAME_VIEWPORT_DEFAULT });
@@ -52,7 +62,7 @@ export function useGamePlaytest({ projectId, enabled = true }: { projectId: stri
     const draft: PlaytestDraft = { script: JSON.stringify(value.script, null, 2), duration: String(value.durationMs / 1000),
       source: info.seeded ? { preset, seed: presetSeed } : { preset } };
     if (info.seeded) { setSeed(presetSeed); setSeedText(String(presetSeed)); }
-    setScript(draft.script); setDuration(draft.duration); setSource(draft.source); setInvalid(false);
+    setGenre(''); setScript(draft.script); setDuration(draft.duration); setSource(draft.source); setInvalid(false);
     return draft;
   };
   /** A preset in the editor is expanded again for the new size; a hand-written script is kept as written. */
@@ -80,6 +90,7 @@ export function useGamePlaytest({ projectId, enabled = true }: { projectId: stri
     try {
       const size = viewportRef.current;
       request = parseGamePlaytestRequest({ script: JSON.parse(draft.script), durationMs: Number(draft.duration) * 1000, ...draft.source,
+        ...(draft.genre === 'custom' ? { assertions: JSON.parse(draft.rules ?? '') } : draft.genre ? { assertGenre: draft.genre } : {}),
         ...(sendsViewport(size) ? { viewport: size } : {}) });
     } catch { setInvalid(true); return false; }
     setBusy(true);
@@ -90,7 +101,8 @@ export function useGamePlaytest({ projectId, enabled = true }: { projectId: stri
         });
         const value = await readGameResponse<GamePlaytestResult>(response);
         if (!value.playtest) throw new Error();
-        setState({ result: value, completedAt: Date.now() });
+        const missingChecks = !!draft.genre && value.playtest.completed && !value.playtest.assertions;
+        setState({ result: value, completedAt: Date.now(), missingChecks });
         // The first frame is often taken before the game's first paint; open on the final state.
         setSelected(Math.max(0, value.playtest.frames.length - 1));
       } catch (cause) { setError(gameRequestError(cause)); }
@@ -100,12 +112,78 @@ export function useGamePlaytest({ projectId, enabled = true }: { projectId: stri
   };
   /** 试玩 ▾ preset: a seeded preset gets a fresh seed, recorded in the report for replay. */
   const runPreset = (preset: GamePlaytestPresetId) => run(applyPreset(preset, randomGamePlaytestSeed()));
-  const runDraft = () => run({ script, duration, source });
+  const runDraft = () => run({ script, duration, source, genre, rules });
   return {
     enabled, busy, script, setScript, duration, setDuration, source, setSource, seed, seedText, seeded, seedValid, copied, viewport, changeViewport,
     invalid, error, result: state?.result ?? null, completedAt: state?.completedAt, selected, setSelected, artifactBase,
     applyPreset, changeSeed, copySeed, run, runPreset, runDraft,
+    genre, chooseGenre, rules, setRules, fillInputs, missingChecks: state?.missingChecks,
   };
+}
+
+const DEFAULT_RULES = JSON.stringify([{ step: 'finish', path: 'score', op: 'gt', value: 0 }], null, 2);
+
+function GameplayChecks({ playtest }: { playtest: GamePlaytestController }) {
+  const t = useT(), id = useId();
+  const { genre, rules, busy, setRules, chooseGenre } = playtest;
+  const checks = gameAssertionsFor(genre);
+  const starter = gameStarterPlaytest(genre);
+  const steps = [...new Set(checks.map(check => check.step))];
+  return <div className={styles.checks}>
+    <label htmlFor={id}>{t('gamePlaytest.stateChecks')}
+      <Select id={id} value={genre} disabled={busy} onChange={event => chooseGenre(event.target.value)}>
+        <option value="">{t('gamePlaytest.stateOff')}</option>
+        {GAME_ASSERTION_GENRES.map(name => <option key={name} value={name}>{t(`gamePlaytest.stateGenre.${name}`)}</option>)}
+        <option value="custom">{t('gamePlaytest.stateCustom')}</option>
+      </Select>
+    </label>
+    {genre === 'custom' ? <>
+      <p className={styles.hint}>{t('gamePlaytest.stateCustomGuide')}</p>
+      <label className={styles.script} htmlFor={id + '-custom'}>{t('gamePlaytest.stateRules')}
+        <Textarea id={id + '-custom'} value={rules} rows={6} maxLength={32768} disabled={busy} spellCheck={false}
+          onChange={event => setRules(event.target.value)} />
+      </label>
+    </> : null}
+    {steps.length ? <>
+      <p className={styles.hint}>{t('gamePlaytest.stateGuide')}</p>
+      <code className={styles.labels}>{steps.join(' → ')}</code>
+      <details className={styles.advanced}>
+        <summary>{t('gamePlaytest.stateRules')}</summary>
+        <pre className={styles.log}>{JSON.stringify(checks, null, 2)}</pre>
+      </details>
+      {starter ? <div className={styles.fillRow}>
+        <Button size="sm" variant="secondary" disabled={busy} onClick={() => playtest.fillInputs(starter)}>
+          {t('gamePlaytest.stateDemo')}
+        </Button>
+        <span className={styles.hint}>{t('gamePlaytest.stateDemoHint')}</span>
+      </div> : null}
+    </> : null}
+  </div>;
+}
+
+function GameplayReport({ report }: { report: GamePlaytestResult['playtest'] }) {
+  const t = useT();
+  const { assertions, snapshots } = report;
+  if (!assertions) return null;
+  const failed = assertions.checks.filter(check => !check.ok);
+  const passed = assertions.checks.length - failed.length;
+  return <div className={styles.checks}>
+    <h3>{t(assertions.ok ? 'gamePlaytest.statePassed' : 'gamePlaytest.stateFailed')}</h3>
+    <span>{t('gamePlaytest.stateCount', { passed, total: assertions.checks.length })}</span>
+    {failed.map((check, i) => <div key={i} className={styles.alert}>
+      <code>{check.step} · {check.path}</code>{' '}
+      {check.message === 'Missing snapshot.' ? t('gamePlaytest.stateNoData') : t('gamePlaytest.stateProblem')}
+    </div>)}
+    <details className={styles.advanced}>
+      <summary>{t('gamePlaytest.stateDetails')}</summary>
+      <pre className={styles.log}>{assertions.checks.map(check =>
+        [check.ok ? '✓' : '✕', check.step, check.path, check.message].join(' ')).join('\n')}</pre>
+    </details>
+    {snapshots?.length ? <details className={styles.advanced}>
+      <summary>{t('gamePlaytest.stateSnapshots')}</summary>
+      <pre className={styles.log}>{snapshots.map(snapshot => JSON.stringify(snapshot)).join('\n')}</pre>
+    </details> : null}
+  </div>;
 }
 
 function CopiedStatus({ playtest, where }: { playtest: GamePlaytestController; where: 'form' | 'result' }) {
@@ -158,7 +236,8 @@ export function GamePlaytestEditor({ playtest, disabled, onStarted }: {
           <p id={id + '-seed-hint'} className={styles.hint}>{seedValid ? t('gamePlaytest.seedHint') : t('gamePlaytest.seedInvalid')}</p>
         </div>
       </div>
-      <details className={styles.advanced}>
+      <GameplayChecks playtest={playtest} />
+      <details className={styles.advanced} open={!!playtest.genre || undefined}>
         <summary>{t('gamePlaytest.advanced')}</summary>
         <label className={styles.script} htmlFor={id + '-script'}>{t('gamePlaytest.script')}
           <Textarea id={id + '-script'} value={playtest.script} rows={5} maxLength={32768} disabled={busy} spellCheck={false}
@@ -176,7 +255,7 @@ export function GamePlaytestEditor({ playtest, disabled, onStarted }: {
       </label>
       <p id={id + '-viewport-hint'} className={styles.viewportHint}>{t('gameViewport.hint')}</p>
     </div>
-    {playtest.invalid ? <p role="alert" className={styles.alert}>{t('gamePlaytest.invalid')}</p> : null}
+    {playtest.invalid ? <p role="alert" className={styles.alert}>{t(playtest.genre ? 'gamePlaytest.stateInvalid' : 'gamePlaytest.invalid')}</p> : null}
     <div className={styles.footer}>
       <Button size="sm" variant="primary" disabled={busy || disabled || (seeded && !seedValid)}
         onClick={() => { void playtest.runDraft().then(sent => { if (sent) onStarted?.(); }); }}>{t('gamePlaytest.start')}</Button>
@@ -220,6 +299,7 @@ export function GamePlaytestSummary({ playtest, disabled, now }: { playtest: Gam
   }, [result]);
   const report = result?.playtest;
   if (!result || !report) return null;
+  const status = result.status === 'passed' && (playtest.missingChecks || report.assertions?.ok === false) ? 'failed' : result.status;
   const frame = report.frames[selected];
   const reportSeed = report.preset !== undefined && report.seed !== undefined ? { preset: report.preset, seed: report.seed } : null;
   const meta = [
@@ -228,10 +308,10 @@ export function GamePlaytestSummary({ playtest, disabled, now }: { playtest: Gam
     report.viewport ? gameViewportText(report.viewport) : null,
     t('panel.game.frameCount', { n: report.frames.length }),
   ].filter(Boolean).join(' · ');
-  return <GameSummaryRow label={t('panel.game.lastPlaytest')} status={result.status} meta={<span className={styles.metaText}>{meta}</span>}
+  return <GameSummaryRow label={t('panel.game.lastPlaytest')} status={status} meta={<span className={styles.metaText}>{meta}</span>}
     completedAt={playtest.completedAt} now={now} expanded={expanded} busy={busy} onToggle={() => setExpanded(open => !open)} testId="game-playtest-summary">
     <section className={styles.result} aria-busy={busy}>
-      <p role="status"><strong>{t(STATUS_KEYS[result.status])}</strong>
+      <p role="status"><strong>{t(STATUS_KEYS[status])}</strong>
         {' · '}{t('gamePlaytest.durationResult', { ms: Math.round(report.durationMs) })}</p>
       {report.preset ? <div className={styles.provenance}>
         <span>{t('gamePlaytest.resultPreset', { name: t(PLAYTEST_PRESET_COPY[report.preset].name) })}</span>
@@ -248,7 +328,9 @@ export function GamePlaytestSummary({ playtest, disabled, now }: { playtest: Gam
             }}>{t('gamePlaytest.replaySeed')}</Button>
         </> : null}
       </div> : null}
-      {result.status === 'failed' ? <p>{t('gamePlaytest.failedHint')}</p> : null}
+      {playtest.missingChecks ? <p className={styles.alert}>{t('gamePlaytest.stateReportMissing')}</p> : null}
+      <GameplayReport report={report} />
+      {result.status === 'failed' && !report.assertions ? <p>{t('gamePlaytest.failedHint')}</p> : null}
       <p>{t('gamePlaytest.consoleSummary', { errors: report.console.filter(message => message.level === 'error').length,
         warnings: report.console.filter(message => message.level === 'warning').length })}</p>
       {report.frames.length ? <>
@@ -264,7 +346,7 @@ export function GamePlaytestSummary({ playtest, disabled, now }: { playtest: Gam
       </> : null}
       {report.fps ? <p>{t('gamePlaytest.fps', { avg: report.fps.avg.toFixed(1), min: report.fps.min.toFixed(1), n: report.fps.samples })}</p>
         : report.completed ? <p>{t('gamePlaytest.fpsUnavailable')}</p> : null}
-      {report.frames.length && !report.inputSupported ? <p>{t('gamePlaytest.movieHint')}</p> : null}
+      {report.frames.length > 0 && (!report.inputSupported || result.steps.some(step => step.argv.includes('--write-movie'))) ? <p>{t('gamePlaytest.movieHint')}</p> : null}
       <h3>{t('gamePlaytest.errors')}</h3>
       {report.pageErrors.length ? <pre className={styles.log}>{report.pageErrors.join('\n')}</pre> : <p>{t('gamePlaytest.noErrors')}</p>}
       <h3>{t('gamePlaytest.console')}</h3>

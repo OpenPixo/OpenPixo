@@ -11,6 +11,15 @@ it('teaches the bounded playtest command while retaining evidence and screenshot
   expect(block).toContain('playtest.console');
   expect(block).toContain('playtest.fps');
   expect(block).toContain('playtest.frames');
+  expect(block).toContain('--assert-genre <id>');
+  expect(block).toContain('--assertions-file <path|->');
+  expect(block).toContain('window.openpixoState()');
+  expect(block).toContain('current_scene.openpixo_state() -> Dictionary');
+  expect(block).toContain('synchronous');
+  expect(block).toContain('Missing state');
+  expect(block).toContain('30 fps');
+  expect(block).toContain('playtest.fps` is null');
+  expect(block).not.toContain('without an input script');
   expect(block).toMatchSnapshot();
 });
 

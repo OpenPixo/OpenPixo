@@ -10,12 +10,15 @@ import {
   gameFolderNameProblem,
   gameGenreId,
   gamePlatformsForStores,
+  gameStarterKit,
+  isGameHelperId,
   gameTemplateMatchesGenre,
   gameTemplateMatchesSetup,
   type GameArchitecture,
   type GameArtSource,
   type GameControlScheme,
   type GameEngineOption,
+  type GameHelperId,
   type GameExperience,
   type GameLanguage,
   type GameMilestone,
@@ -117,6 +120,8 @@ export interface WizardDraft {
   perspective: GamePerspective | '';
   /** The player's choices only. A starter's defaults are shown separately. */
   architecture?: GameArchitecture;
+  /** Extra helpers only. Dependencies are resolved from the current starter and choices. */
+  modules?: GameHelperId[];
   pitch: string;
   /** Similar games as typed, split when the setup is stored. */
   comparables: string;
@@ -263,8 +268,18 @@ export function isKitFor(template: GameTemplateSummary, genre: WizardDraft['genr
   return Boolean(genre && template.genres?.length && gameTemplateMatchesGenre(template, genre));
 }
 
-type StarterChoices = Pick<WizardDraft, 'perspective' | 'templateId' | 'architecture'> & { genre?: WizardDraft['genre'] };
+type StarterChoices = Pick<WizardDraft, 'perspective' | 'templateId' | 'architecture' | 'modules'> & Partial<Pick<WizardDraft, 'genre' | 'genreCustom'>>;
 type StarterPreferences = StarterChoices & Pick<WizardDraft, 'stores' | 'steamLater' | 'scope'>;
+
+/** Keep the launcher preview aligned with saved setup, including a typed genre. */
+export function starterSetup(draft: StarterChoices): GameProjectSetup {
+  return {
+    genre: draft.genre === 'custom' ? draft.genreCustom?.trim() : draft.genre || undefined,
+    perspective: draft.perspective || undefined,
+    architecture: draft.architecture,
+    ...(draft.modules?.length ? { modules: draft.modules } : {}),
+  };
+}
 
 /**
  * The starters that fit the chosen perspective. The sample is a finished game,
@@ -277,7 +292,7 @@ export function startersFor(
   templates: readonly GameTemplateSummary[],
   _beginner = false,
 ): GameTemplateSummary[] {
-  const setup = { perspective: draft.perspective || undefined, architecture: draft.architecture };
+  const setup = starterSetup(draft);
   return templates.filter(template => {
     if (template.id === SAMPLE_TEMPLATE_ID) return template.id === draft.templateId;
     if (template.genres?.length && !isKitFor(template, draft.genre)) return false;
@@ -315,7 +330,10 @@ export function recommendedStarter(
     const web = ordered.find(template => template.engine !== 'godot' && runnable(template));
     return wantsNativeBuild(draft) ? native ?? web : web ?? native;
   };
-  return (pick(starters.filter(template => isKitFor(template, draft.genre))) ?? pick(starters))?.id ?? starters[0]?.id ?? '';
+  const setup = starterSetup(draft);
+  const dedicated = pick(starters.filter(template => isKitFor(template, draft.genre)));
+  const modular = pick(starters.filter(template => gameStarterKit(template.id, setup)));
+  return (dedicated ?? modular ?? pick(starters))?.id ?? starters[0]?.id ?? '';
 }
 
 /**
@@ -488,6 +506,7 @@ export function draftToSetup(draft: WizardDraft, references: readonly string[] =
     ...(genreValue(draft) ? { genre: genreValue(draft) } : {}),
     ...(draft.perspective ? { perspective: draft.perspective } : {}),
     ...(draft.architecture && Object.keys(draft.architecture).length ? { architecture: draft.architecture } : {}),
+    ...(draft.modules?.length ? { modules: [...draft.modules] } : {}),
     ...(draft.pitch.trim() ? { pitch: draft.pitch.trim() } : {}),
     ...(comparables.length ? { comparables } : {}),
     ...(draft.players.length ? { players: draft.players } : {}),
@@ -543,6 +562,7 @@ export function setupToDraft(setup: GameProjectSetup | null | undefined): Wizard
     genreCustom: preset ? '' : setup.genre ?? '',
     perspective: setup.perspective ?? '',
     ...(setup.architecture ? { architecture: setup.architecture } : {}),
+    ...(setup.modules?.length ? { modules: [...setup.modules] } : {}),
     pitch: setup.pitch ?? '',
     comparables: setup.comparables?.join(', ') ?? '',
     stores: release?.stores ?? [],
@@ -654,6 +674,10 @@ export function loadDraft(): StoredDraft | null {
     const parsed = JSON.parse(raw) as Partial<WizardDraft>;
     if (!parsed || typeof parsed !== 'object') return null;
     const draft = { ...emptyDraft(), ...parsed };
+    if (draft.modules !== undefined) {
+      if (!Array.isArray(draft.modules)) delete draft.modules;
+      else draft.modules = [...new Set(draft.modules.filter(isGameHelperId))];
+    }
     const step = localStorage.getItem(STEP_KEY) ?? '';
     return { draft, step: (WIZARD_STEP_IDS as readonly string[]).includes(step) ? step as WizardStepId : 'size' };
   } catch {

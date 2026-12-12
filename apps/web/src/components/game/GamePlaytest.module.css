@@ -73,3 +73,7 @@
 @media (prefers-reduced-motion: reduce) {
   .form .preset, .copied { transition: none; }
 }
+
+.checks { grid-column: 1 / -1; display: grid; min-width: 0; gap: 8px; overflow-wrap: anywhere; font-size: 14px; }
+.labels { font: 13px/1.5 var(--mono); color: var(--text-strong); }
+.fillRow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

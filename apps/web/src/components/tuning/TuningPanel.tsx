@@ -6,6 +6,7 @@ import { Icon } from '../Icon';
 import { readTuningGameRun, tuningPreviewUrl } from './tuning-api';
 import { useTuning } from './useTuning';
 import { TuningParameter } from './TuningParameter';
+import { GameContentPanel } from './GameContentPanel';
 import styles from './TuningPanel.module.css';
 
 function useRunningPreview(projectId: string, active: boolean) {
@@ -45,6 +46,7 @@ export function TuningPanel({ projectId, viewerOnly, active = true, onOpenFile, 
   const tuning = useTuning(projectId, onRefreshFiles, active);
   const url = useRunningPreview(projectId, active);
   const [applying, setApplying] = useState(false);
+  const [contentProject, setContentProject] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState(false);
   const groups = new Map<string, GameTuningParameter[]>();
   for (const parameter of tuning.parameters) groups.set(parameter.group, [...(groups.get(parameter.group) ?? []), parameter]);
@@ -73,11 +75,15 @@ export function TuningPanel({ projectId, viewerOnly, active = true, onOpenFile, 
       {showStatus ? <p role="status" className={styles.status}>
         {t(tuning.saving ? 'gameTuning.saving' : tuning.dirty ? 'gameTuning.pending' : 'gameTuning.saved')}
       </p> : null}
+      <Button size="sm" variant="secondary" disabled={viewerOnly || tuning.saving || tuning.dirty || applying}
+        onClick={() => setContentProject(projectId)}>{t('game.content.title')}</Button>
       <Button size="icon" variant="ghost" className={styles.iconAction} aria-label={t('gameTuning.rescan')} title={t('gameTuning.rescan')}
         disabled={tuning.loading || tuning.saving || tuning.dirty || applying} onClick={tuning.refresh}>
         <Icon name="refresh" size={14} />
       </Button>
     </header>
+    {contentProject === projectId && !viewerOnly && <GameContentPanel key={projectId} projectId={projectId}
+      onClose={() => setContentProject(null)} onSaved={onRefreshFiles} />}
     {viewerOnly ? <p className={styles.hint}>{t('gameTuning.readOnly')}</p> : null}
     {tuning.error ? <p className={styles.error} role="alert">{t(errorKey)}</p> : null}
     {tuning.warnings.map(warning => <p className={styles.hint} key={`${warning.code}:${warning.filePath}`}>

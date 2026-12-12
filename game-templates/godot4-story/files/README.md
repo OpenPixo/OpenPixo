@@ -100,5 +100,25 @@ machine, and a machine without them shows empty boxes.
 
 `game/story/` holds the parser, the runner and the file lookup. They name no
 autoload, so `checks/story_check.gd` can use them from a `--script` run; keep it
-that way. A Movie Maker capture (`--write-movie`) skips the title screen, so it
-records the story from the start.
+that way. A Movie Maker capture (`--write-movie`) skips the first title screen.
+Returning to the title then allows Continue.
+
+## Test a saved branch
+
+From the project root, replace `<project-id>` with the OpenPixo project ID
+and run the sample script. Update the inputs when you change the story.
+
+```sh
+pixo game playtest --project <project-id> --script checks/playtest.json --duration 7.3 --assert-genre visual-novel --json
+```
+
+The `visual-novel` playtest reads `openpixo_state()` on the game scene. The
+latest choice in the log and the current label's position in story order are
+one-based (`choice` and `branch`). Both are zero before a choice. Only a
+successful Continue increments `reloads`. The ending card sets `ended`.
+
+For the sample story, hold Ctrl to reach the first question, release it, and
+press Enter. Capture `choose`, `branch` and `save` after that choice saves.
+Press Escape, Down twice and Enter to quit to the title. Press Enter to
+Continue and capture `reload` when the same line appears. Skip to the next
+question, choose again and skip to the ending card for `ending`.

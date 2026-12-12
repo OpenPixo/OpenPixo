@@ -41,10 +41,10 @@ Use the external Spine, DragonBones, Godot `Skeleton2D` or Unity `2D Animation` 
 1. Check `pixo character sample|mine --json` and `pixo motion list --json` first; otherwise inspect the project's existing Spine, DragonBones or `.psb` source files.
 2. Verify runtime compatibility before wiring clips; keep physics shapes on the unscaled root and rig visuals on a child node.
 3. Run `pixo game verify --steps check --json` (Godot), `--steps check,build` (Unity) or `--steps check,build,run --screenshot --json` (web).
-4. Run `pixo game playtest --duration 8 --json` where supported (using `if OS.has_feature("movie"):` in Godot to exercise clips) and inspect `playtest.overview.path` with `pixo look` (text-only runs; otherwise open the image yourself).
+4. Run `pixo game playtest --duration 8 --json` where supported (add `--script -` to trigger clips through game controls on Godot 4 or web) and inspect `playtest.overview.path` with `pixo look` (text-only runs; otherwise open the image yourself).
 
 Commands assume `PIXO_PROJECT_ID`; otherwise add `--project <id>`.
-Godot capture observes only; browser automation does not imply native-runtime support; Unity has no capture, so test in the Editor or a player.
+Use `--script -` for Godot 4 or web keyboard and pointer controls. Test Unity in the Editor or a player.
 
 ## Choose a compatible path
 

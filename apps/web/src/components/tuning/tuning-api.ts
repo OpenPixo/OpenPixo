@@ -1,4 +1,4 @@
-import type { GameRunStatus, GameTuningListResponse, GameTuningSetRequest, GameTuningSetResponse } from '@openpixo/contracts';
+import type { GameContentRequest, GameContentResponse, GameRunStatus, GameTuningListResponse, GameTuningSetRequest, GameTuningSetResponse } from '@openpixo/contracts';
 
 export class TuningRequestError extends Error {
   constructor(readonly code: string) { super(code); }
@@ -12,6 +12,10 @@ export async function tuningRequest<T>(url: string, init?: RequestInit): Promise
   return response.json() as Promise<T>;
 }
 const base = (projectId: string) => `/api/projects/${encodeURIComponent(projectId)}/game`;
+export const requestGameContent = (projectId: string, signal: AbortSignal, request?: GameContentRequest) =>
+  tuningRequest<GameContentResponse>(`${base(projectId)}/content`, request
+    ? { method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request) }
+    : { signal });
 export const listGameTuning = (projectId: string, signal: AbortSignal) => tuningRequest<GameTuningListResponse>(`${base(projectId)}/tuning`, { signal });
 export const updateGameTuning = (projectId: string, request: GameTuningSetRequest, signal: AbortSignal) =>
   tuningRequest<GameTuningSetResponse>(`${base(projectId)}/tuning`, { method: 'PATCH', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request) });

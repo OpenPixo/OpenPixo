@@ -4,6 +4,7 @@ import {
   GAME_ART_SOURCES,
   GAME_COMBATS,
   GAME_CONTROL_SCHEMES,
+  GAME_HELPER_IDS,
   GAME_LANGUAGES,
   GAME_MILESTONES,
   GAME_OS_TARGETS,
@@ -31,7 +32,7 @@ import { resolveDaemonUrl } from '../daemon-url.js';
 
 /** String flags shared by `project create-game` and `project game-setup`. */
 export const GAME_SETUP_CLI_FLAGS = [
-  'title', 'studio', 'genre', 'pitch', 'perspective', 'world', 'combat', 'progression',
+  'title', 'studio', 'genre', 'pitch', 'perspective', 'world', 'combat', 'progression', 'modules',
   'comparable', 'players', 'scope', 'steam-later',
   'store', 'os', 'steam-app-id', 'steam-features', 'milestone', 'playtime', 'price', 'language',
   'platform', 'style', 'art-direction', 'art-source', 'palette', 'pixel-size',
@@ -47,6 +48,8 @@ export const GAME_SETUP_CLI_USAGE = `Setup flags (the new-project wizard's answe
   --world <id>               ${GAME_WORLDS.join('|')}
   --combat <id>              ${GAME_COMBATS.join('|')}
   --progression <id>         ${GAME_PROGRESSIONS.join('|')}
+  --modules <list>           Extra helpers for phaser3-vite or threejs-vite. Use --modules= to clear.
+                             ${GAME_HELPER_IDS.join(',')}
   --comparable <list>        Up to ${GAME_SETUP_LIMITS.comparables} similar games, comma-separated.
   --players <list>           ${GAME_PLAYER_MODES.join(',')}
   --scope <id>               ${GAME_SCOPES.join('|')}: a game playable in 2-4 hours of work, 3-15 days, or a month or more.
@@ -106,6 +109,8 @@ export async function gameSetupFromCliFlags(flags: SetupFlags, base?: GameProjec
   if (str('title') !== undefined) setup.title = str('title');
   if (str('studio') !== undefined) setup.studio = str('studio');
   if (str('perspective') !== undefined) setup.perspective = str('perspective') || undefined;
+  const modules = str('modules');
+  if (modules !== undefined) setup.modules = modules === '' ? undefined : modules.split(',').map(id => id.trim());
   for (const field of ['world', 'combat', 'progression'] as const) {
     const value = str(field);
     if (value === undefined) continue;
@@ -178,6 +183,7 @@ export function formatGameSetup(result: GameProjectSetupResponse): string {
   row('world', setup.architecture?.world);
   row('combat', setup.architecture?.combat);
   row('progression', setup.architecture?.progression);
+  row('modules', setup.modules?.join(','));
   row('pitch', setup.pitch);
   row('comparables', setup.comparables?.join(','));
   row('players', setup.players?.join(','));

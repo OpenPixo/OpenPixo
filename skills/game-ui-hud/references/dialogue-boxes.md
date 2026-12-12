@@ -60,7 +60,7 @@ After the parent's `pixo game verify` step, start a conversation, press during t
 ]
 ```
 
-Use the game's interact binding. Check: the first press completes rather than skips, the longest line fits in three lines at the smallest target resolution, choices work by keyboard and controller, the player cannot move during a conversation, and a restart mid-conversation leaves no box behind. Godot capture injects no input and Unity has no capture; play those by hand.
+Use the game's interact binding. Check: the first press completes rather than skips, the longest line fits in three lines at the smallest target resolution, choices work by keyboard and controller, the player cannot move during a conversation, and a restart mid-conversation leaves no box behind. Replay the script on Godot 4 or web. Test Unity by hand.
 
 ## Common mistakes
 

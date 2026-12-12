@@ -124,4 +124,4 @@ function seededRandom(seed: number): () => number {
 - [ ] The changed source, schema and values before and after are identified; old saves retain IDs and their meanings or have a deliberate migration.
 - [ ] Relevant conversion, exact-case and seeded comparisons are reproducible with recorded commands and assumptions.
 - [ ] Verification above passes and gameplay observations support the target metric, or disagreement is documented.
-- [ ] `pixo game playtest --duration 10 --json` may provide supported local capture; it injects no Godot input and cannot establish campaign balance.
+- [ ] Use `pixo game playtest --script - --duration 10 --json` to replay a short encounter on Godot 4 or web. Check campaign balance separately.

@@ -22,9 +22,11 @@ import {
 } from '@openpixo/components';
 import {
   GAME_PERSPECTIVES,
+  GAME_HELPER_IDS,
   GAME_SCOPES,
   GAME_SETUP_LIMITS,
   gameFolderNameProblem,
+  gameStarterKit,
   gameStarterModules,
   gameTemplateConflicts,
   type CheckGameTargetResponse,
@@ -92,6 +94,7 @@ import {
   rememberedStudio,
   runnableAlternative,
   starterEngineMissing,
+  starterSetup,
   startersFor,
   suggestedLanguages,
   templateDimension,
@@ -441,8 +444,14 @@ export function NewGameDialog({
   // when changing the genre or perspective hides a previously selected kit.
   const starter = starters.find(item => item.id === draft.templateId) ?? starters.find(item => item.id === recommended);
   const templateId = starter?.id ?? '';
-  const starterModules = templateId ? gameStarterModules(templateId, draft) : [];
-  const kitFeatures = starter?.genres?.length ? [
+  const supportsModules = templateId === 'phaser3-vite' || templateId === 'threejs-vite';
+  const previewSetup = starterSetup(draft);
+  const starterModules = gameStarterModules(templateId, previewSetup);
+  const playable = gameStarterKit(templateId, previewSetup);
+  const kitFeatures = playable ? [
+    t(`game.launcher.modules.${playable}`),
+    ...(playable === 'action-rpg' && starterModules.includes('runs') ? [t('game.launcher.modules.runs')] : []),
+  ] : starter?.genres?.length ? [
     ...(starter.perspectives?.length === 1 ? [t(`game.wizard.perspective.${starter.perspectives[0]!}`)] : []),
     ...architectureLabels(t, starter.architecture),
   ] : [];
@@ -594,6 +603,7 @@ export function NewGameDialog({
     setError(null);
     try {
       const enrichedDraft = withSuggestedSetup({ ...draft, scope: draft.scope || 'crafted' }, templateId);
+      if (!supportsModules) delete enrichedDraft.modules;
       const setup = draftToSetup(enrichedDraft);
       const created = await createGameFromTemplate(
         {
@@ -1215,8 +1225,32 @@ export function NewGameDialog({
                     disabled={busy}
                     onChange={architecture => setDraftState(current => ({ ...current, architecture }))}
                   />
+                  {supportsModules && (
+                    <details className={styles.modulePicker}>
+                      <summary>{t('game.launcher.modules.customize')}</summary>
+                      <p id={id + '-modules-help'}>{t('game.launcher.modules.help')}</p>
+                      <div className={styles.moduleGrid} role="group" aria-label={t('game.launcher.modules.customize')}
+                        aria-describedby={id + '-modules-help'}>
+                        {GAME_HELPER_IDS.map(moduleId => {
+                          const included = starterModules.includes(moduleId);
+                          const automatic = included && !draft.modules?.includes(moduleId);
+                          return (
+                            <label key={moduleId} data-automatic={automatic} title={automatic ? t('game.launcher.modules.required') : undefined}>
+                              <input type="checkbox" checked={included} disabled={busy || automatic}
+                                onChange={() => setDraftState(current => {
+                                  const selected = current.modules ?? [];
+                                  return { ...current, modules: selected.includes(moduleId)
+                                    ? selected.filter(value => value !== moduleId) : [...selected, moduleId] };
+                                })} />
+                              {t(`game.launcher.modules.${moduleId}`)}
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </details>
+                  )}
                   <div className={styles.starterHint} aria-live="polite">
-                    {starter && (draft.genre || draft.perspective || draft.architecture) ? (
+                    {starter && (draft.genre || draft.perspective || draft.architecture || starterModules.length) ? (
                       <>
                         <strong>{templateLabel(starter)}</strong>{' '}
                         <span>{kitFeatures.length

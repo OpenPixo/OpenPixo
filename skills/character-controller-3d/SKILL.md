@@ -36,7 +36,7 @@ The project's engine and version, input backend, physics architecture and the us
 2. Reproduce the requested behavior on a flat surface, ledge, ramp or wall that exposes it.
 3. Change the existing owner. Keep movement in physics; keep view and presentation in their existing update paths.
 4. Discover exposed values with `pixo game tuning list --json` if tuning is relevant; use returned IDs with `pixo game tuning set <id> <value> --json`.
-5. Verify Godot with `pixo game verify --steps check --json`, Unity with `--steps check,build` or web with `--steps build`, then play the affected cases: on web with `pixo game playtest --script - --json` (or `--preset wasd`); Godot only from code, as its playtest note says; Unity not at all, so list the cases for the user to try in the Editor.
+5. Verify Godot with `pixo game verify --steps check --json`, Unity with `--steps check,build` or web with `--steps build`, then play the affected cases. On Godot 4 or web use `pixo game playtest --script - --json` or `--preset wasd` if the controls match. List the Unity cases to try in the Editor.
 
 Add `--project <id>` to these commands when `PIXO_PROJECT_ID` is absent. OpenPixo tuning edits supported Godot sources and tuning JSON sources; it is not a live Unity inspector.
 
@@ -240,4 +240,4 @@ function step(dt: number, wish: THREE.Vector3, jumpPressed: boolean): void {
 - [ ] Relevant checks pass: diagonal and analog speed, jump edges, ceiling, slope boundary, platform departure, respawn, pause and focus loss.
 - [ ] Camera and lock-on checks cover only requested features; targets can disappear safely.
 - [ ] Compare different render rates at the same physics tick; record changed tunables and observations.
-- [ ] Verification logs are clean or limitations are explicit. A web playtest can send keys and clicks; Godot capture injects no input and Unity has none, so say what the user should try.
+- [ ] Verification logs are clean or limitations are explicit. Godot 4 and web playtests can replay keys and pointer actions. List any untested controls, including gamepads.

@@ -10,7 +10,8 @@ import type { EngineCommand, EngineProfile, GameEngineId } from '../api/game-pro
 import type { ProjectArtStylePromptInput } from '../api/styles.js';
 import { gameTemplateMatchesGenre, gameTemplateMatchesSetup } from '../api/game-setup.js';
 import { planGameArt } from '../api/game-art-plan.js';
-import { planGameComposition } from '../api/game-composition.js';
+import { gameStarterKit, gameStarterModules, planGameComposition } from '../api/game-composition.js';
+import { GAME_CONTENT_PATH } from '../api/game-content.js';
 import type {
   GameArchitecture,
   GameArtSource,
@@ -218,7 +219,7 @@ const IMPORT_METADATA_RULES: Record<EngineProfile['importMetadata'], string> = {
 };
 
 /** Block 2: what the host detected about the engine, or an instruction to find out. */
-export function renderEngineProfileBlock(profile?: EngineProfile | null | undefined): string {
+export function renderEngineProfileBlock(profile?: EngineProfile | null | undefined, includePlaytest = true): string {
   if (!profile || profile.engine === 'unknown' || profile.confidence === 'unknown') {
     return [
       GAME_ENGINE_BLOCK_HEADING,
@@ -243,7 +244,7 @@ export function renderEngineProfileBlock(profile?: EngineProfile | null | undefi
     ? `- Commands \`${PRODUCT_CLI_NAME} game verify\` runs (the first word is a tool id the host resolves):\n${commands.join('\n')}`
     : '- Commands: none known for this engine. Verification will be limited; use the project\'s own scripts where they exist.');
   const playtest = ENGINE_PLAYTEST_FACTS[profile.engine];
-  if (playtest) lines.push(`- Playtest: ${playtest}`);
+  if (includePlaytest && playtest) lines.push(`- Playtest: ${playtest}`);
   const missing = missingEngineTools(profile).map((id) => `\`${id}\``);
   if (missing.length > 0) {
     lines.push(`- Not found on this machine: ${missing.join(', ')}. Steps that need them come back \`unavailable\` until the user installs them or sets the path in Settings.`);
@@ -252,14 +253,9 @@ export function renderEngineProfileBlock(profile?: EngineProfile | null | undefi
   return `${GAME_ENGINE_BLOCK_HEADING}\n\n${lines.join('\n')}`;
 }
 
-/**
- * What `pixo game playtest` can do for an engine, stated with its profile so the
- * agent does not learn it by trying. A Godot build agent found out only from
- * `SCRIPT_UNSUPPORTED` and then spent about 18 requests on a real window, system
- * key presses and screen capture (2026-11-16). The host side is `game/playtest.ts`.
- */
+/** State supported playtest inputs up front so agents stay inside the capture host. */
 const ENGINE_PLAYTEST_FACTS: Partial<Record<GameEngineId, string>> = {
-  godot: `\`${PRODUCT_CLI_NAME} game playtest\` cannot send input to Godot: it records the game in Godot's movie mode for \`--duration\` seconds, and \`--script\` or \`--preset\` come back \`SCRIPT_UNSUPPORTED\`. Do not try them, and do not work around it with a real window, system key presses or screen capture. To check the core loop, add a small autotest autoload that does nothing unless \`OS.has_feature("movie")\` is true (only during this capture): on a timer it presses the game's input actions from code (\`Input.action_press\` / \`Input.action_release\`) to exercise this stage's core loop as Verification defines it, and calls \`push_error("AUTOTEST: <what did not happen>")\` when the game does not answer, which fails the playtest with that line in \`playtest.pageErrors\`. Then run \`${PRODUCT_CLI_NAME} game playtest --duration <seconds> --json\` and read the frames. Report it as an autotest driven from code, and tell the user what to try by hand.`,
+  godot: `\`${PRODUCT_CLI_NAME} game playtest\` replays \`--script\` or \`--preset\` in a private copy of the Godot 4 project at a fixed 30 fps. Use the project's window size. Keep the input driver out of the game and never use system key presses or desktop screen capture.`,
   unity: `\`${PRODUCT_CLI_NAME} game playtest\` is not available for Unity (\`UNSUPPORTED_ENGINE\`); do not try it or work around it with screen capture. Use \`game verify\` and tell the user what to try in the editor.`,
   unreal: `\`${PRODUCT_CLI_NAME} game playtest\` is not available for Unreal Engine (\`UNSUPPORTED_ENGINE\`); do not try it or work around it with screen capture. Use \`game verify\` and tell the user what to try in the editor.`,
   bevy: `\`${PRODUCT_CLI_NAME} game playtest\` is not available for Bevy (\`UNSUPPORTED_ENGINE\`); do not try it or work around it with screen capture. Use \`game verify\` and the project's own tests, and tell the user what to try.`,
@@ -411,7 +407,8 @@ For gameplay, input, animation, physics, camera or interaction changes, choose a
 - \`--script <file|->\` reads a file or stdin; \`--duration\` is seconds, up to 30. Steps support wait (milliseconds), key down/up or press with holdMs, click [x,y], move [x,y] (hover/aim), mouseDown [x,y], mouseUp [x,y], drag {from:[x,y],to:[x,y],durationMs:300}, and named capture. Pointer coordinates use the chosen viewport (default 1280x720), and presets scale to it. Pair mouseDown with mouseUp; drag presses, moves smoothly and releases the left button. For example: \`[{"move":[200,200]},{"mouseDown":[200,200]},{"move":[300,200]},{"mouseUp":[300,200]},{"drag":{"from":[440,660],"to":[640,320],"durationMs":300}},{"capture":"after-drag"}]\`. There are at most 128 steps and 24 frames; the host also samples frames periodically.
 - \`--list-presets\` lists observe, runJump, wasd, clickGrid, drag, random and monkey. Use \`--preset <id>\` instead of \`--script\`; random and monkey accept \`--seed <n>\` (0–4294967295). Their report records the chosen seed, including an automatically chosen one, so replay with the same preset and seed to reproduce inputs. Choose or customize a script that actually exercises the changed behavior.
 - Read \`playtest.completed\`, \`playtest.console\`, \`playtest.pageErrors\` and \`playtest.fps\` (measured min/avg, not a target FPS). Console errors or page exceptions fail the playtest. Open \`playtest.overview.path\`: one image with every frame as a tile numbered and labelled like the frames, and confirm the intended behavior, not merely a nonblank canvas. Open a single \`playtest.frames[].path\` only when the overview is too small to judge a detail. Every image you open stays in this conversation and is sent again with every later request, so open each one once. Report when frames were not inspected.
-- Web playtests require the desktop capture host. Godot 4 supports \`--duration\` without an input script, using a minimized movie-capture window; SCRIPT ERROR output fails it. Godot movie FPS is fixed simulation time, so \`playtest.fps\` is null and is not a performance result. Report missing tools, renderer/display failures or unsupported engine/input capture as unavailable.
+- For state checks, add \`--assert-genre <id>\` or a custom JSON array via \`--assertions-file <path|->\` to \`--script\`. Only one file can use stdin. Match each step with a unique labeled capture in order, e.g. \`{"capture":"harvest"}\` for \`[{"step":"harvest","path":"harvested","op":"gt","value":0}]\`. At each label the host reads live state from synchronous \`window.openpixoState()\` on web or \`current_scene.openpixo_state() -> Dictionary\` in Godot. Missing state or a missing field fails the check. Never supply canned results.
+- Web playtests require the desktop capture host. Godot 4 replays input in a private copy at a fixed 30 fps in movie mode. SCRIPT ERROR output fails it. Its \`playtest.fps\` is null because simulation time cannot measure performance. Report missing tools, renderer/display failures or unsupported engine/input capture as unavailable.
 - A web run step exit 0 records the completed readiness/capture operation; the dev server is deliberately stopped after capture. Do not claim the server exited normally or infer that the whole game is correct. Verify and playtest CLI exit 1 means failed and exit 2 means unavailable. Cocos Creator 3 build steps retain its documented success exit code 36; report that code explicitly and never call it exit 0.
 - In the summary, list what passed, what failed, and what did not run.
 
@@ -501,7 +498,7 @@ function architectureFacts(architecture?: GameArchitecture): string[] {
   return facts;
 }
 
-function architectureGuidance(setup: GameProjectSetup, planning: boolean, canRunTools: boolean): string[] {
+function architectureGuidance(setup: GameProjectSetup, planning: boolean, canRunTools: boolean, engine?: GameEngineId): string[] {
   const view = setup.perspective;
   const systems = setup.architecture;
   const art = planGameArt(setup);
@@ -511,7 +508,7 @@ function architectureGuidance(setup: GameProjectSetup, planning: boolean, canRun
     ...art.checks,
   ];
   if (artNotes.length) artNotes.unshift('Design suggestions for the confirmed scope only. They do not authorize generation or spending.');
-  if (!view && !systems) return artNotes;
+  if (!view && !systems && !setup.modules?.length && (!setup.genre || planning || !canRunTools)) return artNotes;
   if (planning) {
     return ['', 'In the first minute of play, show how the selected view and systems work together through a player action and its result. Keep the confirmed camera angle across art samples. Let the user correct the setup, and carry their choices into the plan even when a genre or kit usually plays differently.', ...artNotes];
   }
@@ -527,10 +524,22 @@ function architectureGuidance(setup: GameProjectSetup, planning: boolean, canRun
       : 'Use an angled orthographic camera over a 3D world. Keep movement and collision in world coordinates. Map pointer targets with a camera ray against walkable surfaces and check occlusion from the play angle.');
   }
   if (canRunTools) {
-    const { modules, checks } = planGameComposition(setup);
+    const composition = planGameComposition(setup);
+    const { checks } = composition;
+    const template = engine === 'phaser' ? 'phaser3-vite' : engine === 'threejs' ? 'threejs-vite' : undefined;
+    const modules = template ? gameStarterModules(template, setup)
+      : !engine || engine === 'unknown' || engine === 'web-generic' ? composition.modules : [];
     if (modules.length) {
       rules.push('For web starters, inspect src/openpixo-view.json and src/openpixo/ if present. Reuse compatible helpers for ' +
         modules.join(', ') + ' before adding code. Connect only the approved stage to actual player input and state. A helper test does not prove a playable loop.');
+    }
+    const phaserKit = gameStarterKit('phaser3-vite', setup);
+    if (phaserKit && modules.includes(phaserKit)) {
+      if (phaserKit === 'action-rpg' && engine === 'phaser') {
+        const replay = modules.includes('runs') ? 'roguelike' : 'action-rpg';
+        rules.push(`If the project still uses the default action kit controls and rules, run \`${HOST_CLI} game playtest --starter-inputs ${replay} --json\` from a fresh run. For changed controls or extra helpers, write a script that exercises the actual actions and checks their results.`);
+      }
+      rules.push(`For a Phaser kit that reads ${GAME_CONTENT_PATH}, inspect \`${HOST_CLI} game content list --json\`. Preview rows with \`game content generate <kind> --seed <n> --json\`, check them with \`game content validate --prompt-file <path|-> --json\` and estimate balance with \`game content simulate <kind> --prompt-file <path|-> --json\`. Save only approved changes via \`game content replace --prompt-file <path|-> --json\` with the original fileHash. Verify the result in play.`);
     }
     if (checks.length) rules.push(`For the parts in this stage, use real input to ${checks.join(', then ')}. Report any untested part.`);
   }
@@ -579,7 +588,7 @@ const SCALING_NOTES = {
  */
 const SUGGESTED_DEFAULTS_NOTE = "OpenPixo filled these in as defaults; the user never saw or changed them. Use them quietly where the build needs a value, never present them as the user's choice, and do not plan work for them (translations, gamepad support) unless the user asks:";
 
-export function renderGameSetupBlock(setup: GameProjectSetup | null | undefined, canRunTools = true, planning = false): string {
+export function renderGameSetupBlock(setup: GameProjectSetup | null | undefined, canRunTools = true, planning = false, engine?: GameEngineId): string {
   if (!setup) return '';
   const lines: string[] = [];
   // Answers OpenPixo filled in that the user never saw or changed, listed apart.
@@ -591,6 +600,7 @@ export function renderGameSetupBlock(setup: GameProjectSetup | null | undefined,
   if (setup.genre) lines.push(`- Genre: ${setup.genre}`);
   if (setup.perspective) lines.push(`- Perspective: ${PERSPECTIVE_NAMES[setup.perspective]}`);
   for (const fact of architectureFacts(setup.architecture)) lines.push(`- ${fact}`);
+  if (setup.modules?.length) lines.push(`- Requested gameplay helpers: ${setup.modules.join(', ')}`);
   if (setup.pitch) lines.push(`- Pitch: ${setup.pitch}`);
   if (setup.comparables?.length) lines.push(`- Similar games, as a reference for feel and scope and never to copy: ${setup.comparables.join(', ')}`);
   if (setup.players?.length) lines.push(`- Players: ${setup.players.map(id => PLAYER_NAMES[id]).join(', ')}`);
@@ -637,7 +647,7 @@ export function renderGameSetupBlock(setup: GameProjectSetup | null | undefined,
     '',
     ...lines,
     ...(defaults.length ? ['', SUGGESTED_DEFAULTS_NOTE, ...defaults] : []),
-    ...architectureGuidance(setup, planning, canRunTools),
+    ...architectureGuidance(setup, planning, canRunTools, engine),
     ...renderReleaseRequirements(setup, canRunTools),
   ].join('\n');
 }
@@ -1029,14 +1039,14 @@ export function composeOpenPixoGamePrompt(input: GameProjectPromptInput): string
   parts.push(QUESTION_FORM_CONTRACT);
   // Project extension skills can be appended by the host after composition.
   if (input.streamFormat !== 'plain') parts.push(SKILL_WRITE_BOUNDARY);
-  // A new project has no engine to inspect; the plan block asks for one instead.
-  if (!planning || engineIsKnown(input.engineProfile)) parts.push(renderEngineProfileBlock(input.engineProfile));
   // A text-only provider has no shell, so dispatcher and verify commands would
   // only contradict the limitation stated in the base rules.
   const canRunTools = input.streamFormat !== 'plain';
+  // A new project has no engine to inspect; the plan block asks for one instead.
+  if (!planning || engineIsKnown(input.engineProfile)) parts.push(renderEngineProfileBlock(input.engineProfile, canRunTools && !planning));
   const artStyleBlock = renderGameArtStyleBlock(input.artStyle, canRunTools);
   if (artStyleBlock) parts.push(artStyleBlock);
-  const setupBlock = renderGameSetupBlock(input.gameSetup, canRunTools, planning);
+  const setupBlock = renderGameSetupBlock(input.gameSetup, canRunTools, planning, input.engineProfile?.engine);
   if (setupBlock) parts.push(setupBlock);
   const experienceBlock = renderGameExperienceBlock(input.gameExperience);
   if (experienceBlock) parts.push(experienceBlock);

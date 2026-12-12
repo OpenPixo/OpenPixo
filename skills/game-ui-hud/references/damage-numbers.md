@@ -58,7 +58,7 @@ After the parent's `pixo game verify` step, cause a burst of hits on one target 
 ]
 ```
 
-Use the game's own attack binding. Check that numbers do not overlap into a smear, the cap holds in the busiest wave, the `cleared` frame has none left, and they read at the smallest target resolution. Godot capture injects no input and Unity has no capture; play those by hand and watch the pool size in a log.
+Use the game's own attack binding. Check that numbers do not overlap into a smear, the cap holds in the busiest wave, the `cleared` frame has none left, and they read at the smallest target resolution. Replay the script on Godot 4 or web and log the pool size. Test Unity by hand.
 
 ## Common mistakes
 

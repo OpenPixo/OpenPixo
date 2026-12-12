@@ -13,7 +13,35 @@ import {
   GAME_VERIFICATION_BLOCK_HEADING,
   renderGameRecipesBlock,
   renderGameArtStyleBlock,
+  renderGameSetupBlock,
 } from '../src/prompts/openpixo-game.js';
+
+it('carries explicit helpers into planning and resolves their dependencies only for web builds', () => {
+  const setup = { modules: ['crafting' as const] };
+  const web = renderGameSetupBlock(setup, true, false, 'phaser');
+  expect(web).toContain('Requested gameplay helpers: crafting');
+  expect(web).toContain('inventory, crafting');
+  expect(web).toContain('verify the materials consumed');
+  for (const block of [
+    renderGameSetupBlock(setup, false, false, 'phaser'),
+    renderGameSetupBlock(setup, true, true, 'phaser'),
+    renderGameSetupBlock(setup, true, false, 'godot'),
+  ]) {
+    expect(block).toContain('Requested gameplay helpers: crafting');
+    expect(block).not.toMatch(/src\/openpixo-view|--starter-inputs/);
+  }
+});
+
+it('offers the matching default Phaser replay for an action kit and its optional run loop', () => {
+  const setup = { genre: 'action RPG' };
+  expect(renderGameSetupBlock(setup, true, false, 'phaser')).toContain('--starter-inputs action-rpg');
+  expect(renderGameSetupBlock({ ...setup, modules: ['runs'] }, true, false, 'phaser')).toContain('--starter-inputs roguelike');
+  expect(renderGameSetupBlock({ genre: 'roguelike' }, true, false, 'phaser')).toContain('--starter-inputs roguelike');
+  expect(renderGameSetupBlock({ ...setup, architecture: { combat: 'none' } }, true, false, 'phaser')).not.toContain('--starter-inputs');
+  expect(renderGameSetupBlock(setup, true, false, 'threejs')).not.toContain('--starter-inputs');
+  expect(renderGameSetupBlock(setup, true, false, 'godot')).not.toContain('--starter-inputs');
+  expect(renderGameSetupBlock(setup, true, true, 'phaser')).not.toContain('--starter-inputs');
+});
 
 const PHASER_PROFILE: EngineProfile = {
   detectorVersion: 1,
@@ -224,17 +252,39 @@ describe('OpenPixo imported game project prompt', () => {
     expect(prompt).toContain('media models --json');
   });
 
-  it('says with the Godot profile that playtests cannot send input, and what to do instead', () => {
+  it('uses isolated Godot input replay without asking the agent to modify the project or drive the desktop', () => {
     const godot = composeOpenPixoGamePrompt({ baseDir: '/g', engineProfile: { ...PHASER_PROFILE, engine: 'godot', importMetadata: 'godot-import' } });
     const engineBlock = godot.slice(godot.indexOf(GAME_ENGINE_BLOCK_HEADING), godot.indexOf('\n## ', godot.indexOf(GAME_ENGINE_BLOCK_HEADING) + 1));
-    expect(engineBlock).toContain('game playtest` cannot send input to Godot');
-    expect(engineBlock).toContain('SCRIPT_UNSUPPORTED');
-    expect(engineBlock).toContain('do not work around it with a real window, system key presses or screen capture');
-    expect(engineBlock).toContain('OS.has_feature("movie")');
-    expect(engineBlock).toContain('push_error("AUTOTEST:');
-    // Web engines can send input, so their profile carries no such line.
+    expect(engineBlock).toContain('game playtest');
+    expect(engineBlock).toContain('--script');
+    expect(engineBlock).toContain('--preset');
+    expect(engineBlock).toContain('private copy');
+    expect(engineBlock).toContain('30 fps');
+    expect(engineBlock).toContain('system key presses');
+    expect(godot).not.toMatch(/cannot send input to Godot|SCRIPT_UNSUPPORTED|autotest autoload|OS\.has_feature\("movie"\)/);
+    // Web engines use the desktop capture host instead.
     const phaser = composeOpenPixoGamePrompt({ baseDir: '/g', engineProfile: PHASER_PROFILE });
     expect(phaser).not.toContain('- Playtest:');
+  });
+
+  it('suggests starter data only for matching tool-enabled builds, even with only a genre', () => {
+    const setup = { gameSetup: { genre: 'farming' }, engineProfile: PHASER_PROFILE };
+    const prompt = composeOpenPixoGamePrompt(setup);
+    expect(prompt).toContain('Reuse compatible helpers for farming');
+    expect(prompt).toContain('src/openpixo-content.json');
+    for (const action of ['list', 'generate', 'validate', 'simulate', 'replace']) {
+      expect(prompt).toContain(`game content ${action}`);
+    }
+    expect(prompt).toContain('original fileHash');
+    const godot = { ...setup, engineProfile: { ...PHASER_PROFILE, engine: 'godot' as const } };
+    expect(composeOpenPixoGamePrompt(godot)).not.toMatch(/game content list|src\/openpixo-view/);
+    for (const input of [setup, godot]) {
+      for (const restricted of [{ streamFormat: 'plain' as const }, { gamePlan: { status: 'planning' as const } }]) {
+        expect(composeOpenPixoGamePrompt({ ...input, ...restricted })).not.toMatch(/game content list|src\/openpixo-view|--assert-genre|- Playtest:/);
+      }
+    }
+    expect(composeOpenPixoGamePrompt({ ...setup, gameSetup: { genre: 'racing' } })).not.toContain('game content list');
+    expect(composeOpenPixoGamePrompt({ ...setup, gameSetup: { genre: 'farming', architecture: { combat: 'auto' } } })).not.toContain('game content list');
   });
 
   it('states import sidecar rules per engine', () => {

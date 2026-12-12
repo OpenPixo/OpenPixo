@@ -33,6 +33,16 @@ it('keeps architecture choices optional, precise and independent of the genre', 
   }
 });
 
+it('accepts additive game helpers and rejects raw starter names and paths', () => {
+  expect(parseGameProjectSetup({ modules: [] })).toEqual({ ok: true, setup: {} });
+  expect(parseGameProjectSetup({ modules: ['loot', 'inventory', 'loot'] })).toEqual({
+    ok: true, setup: { modules: ['loot', 'inventory'] },
+  });
+  for (const modules of ['abilities', ['rpg'], ['action-rpg'], ['../controller'], ['__proto__'], ['combat', 1]]) {
+    expect(parseGameProjectSetup({ modules }).ok).toBe(false);
+  }
+});
+
 it('rejects a wrong camera or gameplay system, keeping plain starters and partial setups usable', () => {
   const kit = { perspectives: ['isometric-2d'], architecture: { world: 'rooms', combat: 'active', progression: 'loot' } } as const;
   expect(gameTemplateMatchesSetup(kit, { perspective: 'top-down-2d' })).toBe(false);
@@ -45,12 +55,16 @@ it('rejects a wrong camera or gameplay system, keeping plain starters and partia
   expect(gameTemplateMatchesSetup({}, { perspective: 'ui-2d', architecture: { world: 'board' } })).toBe(true);
 });
 
-it('recognizes only exact preset ids and saved values, without interpreting the pitch', () => {
+it('recognizes exact preset ids, saved values and whole genre names, without interpreting the pitch', () => {
   for (const [id, value] of Object.entries(GAME_GENRE_VALUES)) {
     expect(gameGenreId(value)).toBe(id);
     expect(gameGenreId(id)).toBe(id);
   }
   expect(gameGenreId('  action RPG ')).toBe('action-rpg');
+  expect(gameGenreId(' Farming simulator ')).toBe('life-sim');
+  expect(gameGenreId('tactical RPG')).toBe('tactics');
+  expect(gameGenreId('Management Simulator')).toBe('management');
+  expect(gameGenreId('turn based RPG')).toBe('turn-based-rpg');
   expect(gameGenreId('action RPG with farming')).toBeUndefined();
   expect(gameGenreId('constructor')).toBeUndefined();
 });

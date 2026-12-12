@@ -88,7 +88,10 @@ export function GameView({
   const shareAvailable = useShareAvailable(projectId, runEnabled && !viewerOnly, refreshKey ?? 0);
   const [shareOpen, setShareOpen] = useState(false);
   const now = useClock(verify.completedAt !== undefined || playtest.completedAt !== undefined);
-  const hasTuning = useHasTuningParameters(projectId, held, refreshKey ?? 0);
+  // Editable projects can start a data table before the first tunable parameter exists.
+  const canEditContent = runEnabled && !viewerOnly;
+  const hasParameters = useHasTuningParameters(projectId, held || canEditContent, refreshKey ?? 0);
+  const hasTuning = canEditContent || hasParameters;
   const [tuningOpen, setTuningOpen] = useState(false);
   const [logsOpen, setLogsOpen] = useState(false);
   const [stageReload, setStageReload] = useState(0);
@@ -324,10 +327,7 @@ function Disclosure({ label, testId, open, onToggle, children }: {
   );
 }
 
-/**
- * Whether the engine reports tunable parameters. The disclosure is absent
- * otherwise (spec §4: "no instruction page"); a failed read counts as none.
- */
+/** Only probe for parameters when game data alone doesn't warrant the disclosure. */
 function useHasTuningParameters(projectId: string, held: boolean, refreshKey: number): boolean {
   const [state, setState] = useState<{ projectId: string; has: boolean }>({ projectId, has: false });
   useEffect(() => {
@@ -344,5 +344,5 @@ function useHasTuningParameters(projectId: string, held: boolean, refreshKey: nu
     );
     return () => controller.abort();
   }, [projectId, held, refreshKey]);
-  return state.projectId === projectId && state.has;
+  return !held && state.projectId === projectId && state.has;
 }

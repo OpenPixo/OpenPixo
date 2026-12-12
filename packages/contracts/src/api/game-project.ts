@@ -3,6 +3,10 @@
 import type { GameArchitecture, GamePerspective, GameProjectSetup, GameTemplateConflict } from './game-setup.js';
 import type { GameEngineOption } from './game-plan.js';
 import type { GameArtPlan } from './game-art-plan.js';
+import {
+  GAME_ASSERTION_LIMITS, gameAssertionsFor, isGameAssertion,
+  type GameAssertion, type GameAssertionReport, type GameSnapshot,
+} from './game-assertions.js';
 import type { GameModuleId } from './game-composition.js';
 import { parseGameViewport, type GameViewport } from './game-viewport.js';
 
@@ -364,18 +368,22 @@ export function isGamePlaytestSeed(value: unknown): value is number {
 export interface GamePlaytestRequest {
   script?: GamePlaytestStep[]; durationMs?: number; captureIntervalMs?: number;
   preset?: GamePlaytestPresetId; seed?: number;
+  /** Opt in to state capture at named script steps with either a genre or custom checks. */
+  assertGenre?: string;
+  assertions?: GameAssertion[];
   /** Web capture window size; pointer steps must lie inside it. Absent means 1280x720. */
   viewport?: GameViewport;
 }
-export interface ParsedGamePlaytestRequest {
+export interface ParsedGamePlaytestRequest extends GamePlaytestRequest {
   script: GamePlaytestStep[]; durationMs: number; captureIntervalMs: number;
-  preset?: GamePlaytestPresetId; seed?: number; viewport?: GameViewport;
 }
 export interface GamePlaytestFps { min: number; avg: number; samples: number }
 export interface GamePlaytestConsole { level: 'debug' | 'info' | 'log' | 'warning' | 'error'; text: string; atMs: number }
 export interface GameWebPlaytestFrame { pngBase64: string; width: number; height: number; atMs: number; label?: string }
 export interface GameWebPlaytestCapture {
   completed: boolean; durationMs: number; frames: GameWebPlaytestFrame[];
+  /** Only for asserted scripts. Each step is the matching capture label. */
+  snapshots?: GameSnapshot[];
   console: GamePlaytestConsole[]; pageErrors: string[];
   /** Measured rAF timing. MovieMaker's fixed FPS is never a performance measurement. */
   fps: GamePlaytestFps | null;
@@ -385,6 +393,8 @@ export type GamePlaytestReason = 'UNSUPPORTED_ENGINE' | 'RUN_COMMAND_UNAVAILABLE
 export interface GamePlaytestFrame extends GameVerifyScreenshot { atMs: number; label?: string }
 export interface GamePlaytestReport extends Omit<GameWebPlaytestCapture, 'frames'> {
   frames: GamePlaytestFrame[]; inputSupported: boolean; reasonCode?: GamePlaytestReason;
+  /** Evaluated by the daemon from the observed snapshots. */
+  assertions?: GameAssertionReport;
   /** One image with every frame as a numbered, labelled tile: what an agent opens first. */
   overview?: GameVerifyScreenshot;
   /** Provenance copied from the request: replaying `preset` with `seed` reproduces the exact input script. */
@@ -414,13 +424,53 @@ export function gamePlaytestDefaultCaptureInterval(durationMs: unknown): number 
   return typeof durationMs === 'number' && Number.isFinite(durationMs) ? Math.max(1000, Math.ceil(durationMs / 6)) : 1000;
 }
 
+function parsePlaytestAssertions(value: Record<string, unknown>, script: GamePlaytestStep[]): Pick<GamePlaytestRequest, 'assertGenre' | 'assertions'> {
+  const { assertGenre, assertions } = value;
+  if (assertGenre === undefined && assertions === undefined) return {};
+  if (assertGenre !== undefined && assertions !== undefined) throw new Error('Choose either assertGenre or assertions.');
+
+  const checks: GameAssertion[] = [];
+  if (assertGenre !== undefined) {
+    if (typeof assertGenre !== 'string' || assertGenre.length > GAME_ASSERTION_LIMITS.step) throw new Error('Invalid playtest genre.');
+    checks.push(...gameAssertionsFor(assertGenre));
+    if (!checks.length) throw new Error('Unknown playtest genre.');
+  } else {
+    if (!Array.isArray(assertions) || !assertions.length || assertions.length > GAME_ASSERTION_LIMITS.assertions) {
+      throw new Error('Provide between 1 and ' + GAME_ASSERTION_LIMITS.assertions + ' playtest assertions.');
+    }
+    for (const check of assertions) {
+      if (!isGameAssertion(check)) throw new Error('Invalid playtest assertion at index ' + checks.length + '.');
+      checks.push({ ...check });
+    }
+  }
+
+  // Reject scripts that cannot produce the requested evidence before launching the engine.
+  const labels = new Map<string, number>();
+  for (const step of script) {
+    if (!('capture' in step)) continue;
+    if (labels.has(step.capture)) throw new Error('Duplicate playtest capture ' + step.capture + '.');
+    labels.set(step.capture, labels.size);
+  }
+  let last = -1;
+  for (const check of checks) {
+    const index = labels.get(check.step);
+    if (index === undefined) throw new Error('Missing playtest capture ' + check.step + '.');
+    if (index < last) throw new Error('Playtest capture ' + check.step + ' is out of order.');
+    if (check.from && (labels.get(check.from) ?? index) >= index) {
+      throw new Error('Capture ' + check.from + ' before ' + check.step + '.');
+    }
+    last = index;
+  }
+  return assertGenre === undefined ? { assertions: checks } : { assertGenre: assertGenre.trim() };
+}
+
 /** Pure validation shared by CLI, HTTP and the privileged capture host.
  * The pointer is one left button: mouseDown/mouseUp alternate, and click/drag need it released. */
 export function parseGamePlaytestRequest(input: unknown): ParsedGamePlaytestRequest {
   const fail = (): never => { throw new Error('Invalid game playtest input script or limits'); };
   if (!input || typeof input !== 'object' || Array.isArray(input)) return fail();
   const value = input as Record<string, unknown>;
-  if (Object.keys(value).some(key => !['script', 'durationMs', 'captureIntervalMs', 'preset', 'seed', 'viewport'].includes(key))) return fail();
+  if (Object.keys(value).some(key => !['script', 'durationMs', 'captureIntervalMs', 'preset', 'seed', 'viewport', 'assertGenre', 'assertions'].includes(key))) return fail();
   const viewport = parseGameViewport(value.viewport);
   const durationMs = value.durationMs ?? 5000;
   const captureIntervalMs = value.captureIntervalMs ?? gamePlaytestDefaultCaptureInterval(durationMs);
@@ -469,6 +519,7 @@ export function parseGamePlaytestRequest(input: unknown): ParsedGamePlaytestRequ
   });
   if (elapsed > (durationMs as number) || captures >= GAME_PLAYTEST_LIMITS.frames) return fail();
   return { durationMs: durationMs as number, captureIntervalMs: captureIntervalMs as number, script,
+    ...parsePlaytestAssertions(value, script),
     ...(preset !== undefined ? { preset } : {}), ...(seeded ? { seed: seed as number } : {}),
     ...(value.viewport !== undefined ? { viewport } : {}) };
 }

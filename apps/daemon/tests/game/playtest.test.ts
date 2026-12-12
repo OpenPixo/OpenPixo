@@ -46,6 +46,43 @@ it('drives a fake run command through the capture host, stores frames, and stops
   expect(registered.playtest?.overview).toEqual(result.playtest.overview);
 });
 
+it.each(['pass', 'wrong value', 'missing'] as const)('evaluates actual labeled state and keeps it in the registered report: %s', async mode => {
+  const result = await playtestGame({
+    profile: profile(['node', '-e', "console.log('http://localhost:5199/');setInterval(()=>{},1000)"]),
+    projectDir, artifactDir, resolveTool: () => process.execPath,
+    request: { durationMs: 100, script: [{ capture: 'before' }, { capture: 'after' }],
+      assertions: [{ step: 'after', path: 'coins', op: 'increased', from: 'before' }] },
+    captureWeb: async () => {
+      const capture = await captured();
+      if (capture.status !== 'passed' || !capture.playtest) throw new Error('Invalid fixture');
+      const frame = capture.playtest.frames[0]!;
+      capture.playtest.frames = [{ ...frame, label: 'before' }, { ...frame, label: 'after' }];
+      if (mode !== 'missing') capture.playtest.snapshots = [
+        { step: 'before', state: { coins: 2 } },
+        { step: 'after', state: { coins: mode === 'pass' ? 3 : 1 } },
+      ];
+      return capture;
+    },
+  });
+  expect(result.status).toBe(mode === 'pass' ? 'passed' : 'failed');
+  expect(result.playtest.assertions).toMatchObject({ ok: mode === 'pass', checks: [{ step: 'after', path: 'coins', ok: mode === 'pass' }] });
+  const registered = await registerGameVerifyResult(artifactDir, result, 'agent');
+  expect(registered.playtest?.assertions).toEqual(result.playtest.assertions);
+  expect(registered.playtest?.snapshots).toEqual(result.playtest.snapshots);
+  if (mode === 'wrong value') {
+    await expect(registerGameVerifyResult(artifactDir, { ...result, status: 'passed' }, 'agent')).rejects.toThrow();
+  }
+});
+
+it('rejects oversized or duplicate state and conflicting assertion summaries during registration', () => {
+  const snapshot = { step: 'finish', state: { coins: 2 } };
+  const report = { completed: true, durationMs: 100, inputSupported: true, frames: [], console: [], pageErrors: [], fps: null,
+    snapshots: [snapshot], assertions: { ok: true, checks: [{ step: 'finish', path: 'coins', message: '', ok: true }] } };
+  expect(() => normalizeGamePlaytestReport({ ...report, snapshots: [snapshot, snapshot] }, [])).toThrow();
+  expect(() => normalizeGamePlaytestReport({ ...report, snapshots: [{ step: 'finish', state: { data: 'a'.repeat(17000) } }] }, [])).toThrow();
+  expect(() => normalizeGamePlaytestReport({ ...report, assertions: { ...report.assertions, ok: false } }, [])).toThrow();
+});
+
 it('refuses a registered overview that is not one of its own saved images', async () => {
   const result = await playtestGame({ profile: profile(['node', '-e', "console.log('http://localhost:5199/');setInterval(()=>{},1000)"]),
     projectDir, artifactDir, request: { durationMs: 100 }, resolveTool: () => process.execPath, captureWeb: async () => captured() });
@@ -176,12 +213,35 @@ it('refuses a script that does not match its declared preset and seed before spa
   expect(() => assertGamePlaytestProvenance(parseGamePlaytestRequest(gamePlaytestPreset('drag')))).not.toThrow();
 });
 
-it('keeps Godot honest: pointer scripts are reported as unsupported input instead of silently ignored', async () => {
-  const resolveTool = vi.fn(() => process.execPath);
-  const result = await playtestGame({ profile: profile(['godot', '--path', '.'], 'godot'), projectDir, artifactDir, resolveTool,
-    request: gamePlaytestPreset('clickGrid') });
-  expect(result).toMatchObject({ status: 'unavailable', playtest: { inputSupported: false, reasonCode: 'SCRIPT_UNSUPPORTED', preset: 'clickGrid' } });
-  expect(resolveTool).not.toHaveBeenCalled();
+it.each([[true, '.'], [false, '.'], [true, 'client']] as const)('isolates Godot input and requires evidence of complete playback (ack=%s, cwd=%s)', async (ack, cwd) => {
+  const game = path.join(projectDir, cwd);
+  await mkdir(game, { recursive: true });
+  const project = 'config_version=5\n[autoload]\nExisting="*res://keep.gd"\n';
+  const fixture = path.join(root, 'driver.cts');
+  await writeFile(path.join(game, 'project.godot'), project);
+  await writeFile(path.join(game, 'override.cfg'), '[application]\nconfig/name="test"\n');
+  await writeFile(fixture, `
+    const fs = require('node:fs'), assert = require('node:assert');
+    assert.notEqual(process.cwd(), ${JSON.stringify(game)});
+    assert.match(fs.readFileSync('project.godot','utf8'), /Existing/);
+    assert.match(fs.readFileSync('override.cfg','utf8'), /config\\/name="test"/);
+    const schedule = fs.readdirSync('.').find(name => /^pixo_input_.*[.]json$/.test(name));
+    assert(schedule);
+    assert(JSON.parse(fs.readFileSync(schedule)).events.length > 1);
+    const movie = process.argv[process.argv.indexOf('--write-movie')+1];
+    for(let i=0; i<30; i++) fs.writeFileSync(movie.replace('.png', i+'.png'), Buffer.from('${png}','base64'));
+    if (${ack}) fs.writeFileSync(schedule.replace('.json','.done'), 'ok');
+  `);
+  const engine = profile(['node', fixture], 'godot');
+  engine.commands.run!.cwd = cwd;
+  const result = await playtestGame({ profile: engine, projectDir, artifactDir, resolveTool: () => process.execPath,
+    request: { durationMs: 1000, script: [{ click: [25, 30] }, { wait: 200 }, { capture: 'clicked' }] } });
+  expect(result).toMatchObject({ status: ack ? 'passed' : 'failed', playtest: { inputSupported: true, completed: ack, fps: null } });
+  if (ack) expect(result.playtest.frames).toContainEqual(expect.objectContaining({ label: 'clicked', atMs: 200 }));
+  else expect(result.steps[0]!.message).toMatch(/playback/i);
+  expect(await readFile(path.join(game, 'project.godot'), 'utf8')).toBe(project);
+  expect((await readdir(game)).sort()).toEqual(['override.cfg', 'project.godot']);
+  expect((await readdir(artifactDir)).every(file => file.includes('.') || file === GODOT_HOME_DIRNAME)).toBe(true);
 });
 
 // C20 (2026-11-21): Godot wrote its user folder in the profile, outside Codex's sandbox, so

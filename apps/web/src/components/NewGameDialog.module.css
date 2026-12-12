@@ -1051,6 +1051,41 @@
   color: var(--text-strong);
 }
 
+.modulePicker {
+  grid-column: 1 / -1;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.modulePicker summary {
+  color: var(--text-strong);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.modulePicker p {
+  margin: 6px 0 10px;
+  color: var(--text-muted);
+}
+
+.moduleGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  gap: 8px 12px;
+}
+
+.moduleGrid label {
+  display: flex;
+  gap: 7px;
+  cursor: pointer;
+}
+
+.moduleGrid label[data-automatic='true'] {
+  color: var(--text-muted);
+  cursor: default;
+}
+
 .starterHint {
   grid-column: 1 / -1;
   color: var(--text-muted);

@@ -54,7 +54,7 @@ After the parent's `pixo game verify` step, walk to the first prompt, perform th
 ]
 ```
 
-Check: the prompt appears where it applies and goes on success, a restart of a completed save does not show it again, keyboard and controller glyphs swap, and the longest translation fits. Godot capture injects no input and Unity has no capture; play those by hand.
+Check: the prompt appears where it applies and goes on success, a restart of a completed save does not show it again, keyboard and controller glyphs swap, and the longest translation fits. Replay the script on Godot 4 or web. Test Unity by hand.
 
 ## Common mistakes
 

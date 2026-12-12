@@ -4,7 +4,7 @@
 // the 上次试玩 row.
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { GAME_PLAYTEST_PRESETS, gamePlaytestPreset, parseGamePlaytestRequest } from '@openpixo/contracts';
+import { GAME_PLAYTEST_PRESETS, gamePlaytestPreset, gameStarterPlaytest, parseGamePlaytestRequest } from '@openpixo/contracts';
 import { callsTo, gameToolbar, renderGameView, routeFetch } from './game/game-view-harness';
 
 vi.mock('../../src/components/tuning/tuning-api', () => ({ listGameTuning: vi.fn(async () => ({ parameters: [], warnings: [] })) }));
@@ -27,6 +27,18 @@ function openEditor(open = 'Playtest', edit = 'Edit script…') {
 async function start(name = 'Start playtest') {
   await act(async () => { fireEvent.click(screen.getByRole('button', { name })); });
 }
+
+it('explains the fixed movie clock even when Godot replayed inputs', async () => {
+  vi.stubGlobal('fetch', playtestFetch(() => Response.json({
+    status: 'passed', steps: [{ name: 'run', argv: ['godot', '--write-movie', 'frame.png'] }], screenshots: [], missingTools: [],
+    playtest: report({ frames: [{ ref: 'frame', width: 1280, height: 720, atMs: 100, label: 'jump' }] }),
+  })));
+  renderGameView({ projectId: 'my game' });
+  openEditor();
+  await start();
+  expect(await screen.findByText(/Godot records at a fixed simulation rate/)).toBeInTheDocument();
+  expect(screen.queryByText(/observation-only movie capture/)).not.toBeInTheDocument();
+});
 
 it('opens the script editor as a sheet, sends a bounded script, then reports frames, errors and fps inline', async () => {
   const request = playtestFetch(() => Response.json({ status: 'failed', steps: [], screenshots: [], missingTools: [],
@@ -268,4 +280,83 @@ it('lets the user select filmstrip frames, shows the pick on the stage, and show
   expect(screen.getAllByAltText('Playtest frame 2')[0]?.getAttribute('src')).toContain('last.png');
   expect(within(summary).getByText('Console: 0 errors, 1 warnings')).toBeTruthy();
   expect(within(summary).getByText(/60.0/)).toBeTruthy();
+});
+
+it.each([
+  ['life-sim', ['plant', 'sleep', 'harvest', 'sell', 'reload']],
+  ['deckbuilder', ['draw', 'play', 'discard', 'purchase', 'next-round']],
+  ['tower-defense', ['build', 'target', 'clear']],
+  ['turn-based-rpg', ['encounter', 'ability', 'victory']],
+  ['action-rpg', ['move', 'cast', 'collect', 'equip', 'exit']],
+  ['roguelike', ['move', 'cast', 'collect', 'equip', 'exit', 'upgrade']],
+  ['tactics', ['start', 'move', 'enemy-turn', 'resolve']],
+  ['management', ['produce', 'sell', 'reinvest']],
+] as const)('prefills the %s starter interactions in order and clears checks on a quick playtest', async (genre, labels) => {
+  const request = playtestFetch(body => Response.json({ status: 'passed', steps: [], screenshots: [], missingTools: [],
+    playtest: report(body.assertGenre ? { assertions: { ok: true, checks: [{ step: labels[0], path: 'value', ok: true, message: '' }] } } : {}) }));
+  vi.stubGlobal('fetch', request);
+  renderGameView();
+  const sheet = openEditor();
+  fireEvent.change(within(sheet).getByLabelText('Gameplay checks'), { target: { value: genre } });
+  fireEvent.click(within(sheet).getByRole('button', { name: 'Use starter inputs' }));
+  await start();
+  const body = bodies(request)[0]!;
+  expect(body).toEqual(parseGamePlaytestRequest({ ...gameStarterPlaytest(genre), assertGenre: genre }));
+  expect(body).not.toHaveProperty('assertions');
+  expect(body).not.toHaveProperty('preset');
+  const script = body.script as Body[];
+  expect(script.filter(step => step.capture).map(step => step.capture)).toEqual(labels);
+  expect(script.filter(step => step.key === 'Enter' && step.press)).toHaveLength(labels.length);
+  expect(await screen.findByText('Gameplay checks passed')).toBeTruthy();
+  openMenu();
+  await act(async () => { fireEvent.click(menuItem('Observe for 5 seconds')); });
+  expect(bodies(request)[1]).not.toHaveProperty('assertGenre');
+});
+
+it('keeps invalid custom checks in the editor and shows the missing capture for a valid request', async () => {
+  const request = playtestFetch(() => Response.json({ status: 'failed', steps: [], screenshots: [], missingTools: [],
+    playtest: report({ snapshots: [], assertions: { ok: false,
+      checks: [{ step: 'finish', path: 'gold', ok: false, message: 'Missing snapshot.' }] } }) }));
+  vi.stubGlobal('fetch', request);
+  renderGameView({}, 'zh-CN');
+  const sheet = openEditor('试玩', '编辑脚本…');
+  fireEvent.change(within(sheet).getByLabelText('玩法检查'), { target: { value: 'custom' } });
+  const rules = within(sheet).getByLabelText('检查规则（JSON）');
+  fireEvent.change(rules, { target: { value: '[{}]' } });
+  await start('开始试玩');
+  expect(within(sheet).getByRole('alert')).toHaveTextContent('检查规则');
+  expect(bodies(request)).toEqual([]);
+  const assertions = [{ step: 'finish', path: 'gold', op: 'gt', value: 0 }];
+  fireEvent.change(rules, { target: { value: JSON.stringify(assertions) } });
+  fireEvent.change(within(sheet).getByLabelText('输入脚本（JSON）'), { target: { value: '[{"capture":"finish"}]' } });
+  await start('开始试玩');
+  expect(bodies(request)[0]).toMatchObject({ assertions });
+  expect(bodies(request)[0]).not.toHaveProperty('assertGenre');
+  const summary = await screen.findByTestId('game-playtest-summary');
+  expect(within(summary).getByText('玩法检查未通过')).toBeTruthy();
+  expect(summary).toHaveTextContent('finish');
+  expect(summary).toHaveTextContent('gold');
+  expect(summary).toHaveTextContent('缺少状态数据');
+});
+
+it('requires a matching script and flags an omitted report instead of claiming success', async () => {
+  const request = playtestFetch(() => Response.json({ status: 'passed', steps: [], screenshots: [], missingTools: [],
+    playtest: report() }));
+  vi.stubGlobal('fetch', request);
+  renderGameView();
+  const sheet = openEditor();
+  fireEvent.change(within(sheet).getByLabelText('Gameplay checks'), { target: { value: 'exploration' } });
+  expect(sheet).toHaveTextContent('move → interact');
+  expect(within(sheet).queryByRole('button', { name: 'Use starter inputs' })).toBeNull();
+  await start();
+  expect(bodies(request)).toEqual([]);
+  expect(within(sheet).getByRole('alert')).toHaveTextContent('capture labels');
+  fireEvent.change(within(sheet).getByLabelText('Input script (JSON)'), {
+    target: { value: JSON.stringify([{ capture: 'move' }, { capture: 'interact' }]) },
+  });
+  await start();
+  expect(bodies(request)[0]?.assertGenre).toBe('exploration');
+  const summary = await screen.findByTestId('game-playtest-summary');
+  expect(summary).toHaveTextContent('The runner returned no gameplay checks.');
+  expect(within(summary).getByRole('status')).toHaveTextContent('Failed');
 });

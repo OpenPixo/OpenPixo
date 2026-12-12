@@ -20,9 +20,12 @@ import {
   type CreatedGame,
 } from './driver.ts';
 import type { ReplayBundle } from './extract-replay.ts';
+import { assessGame, type QualityEvidence } from './quality.ts';
+import { captureQuality, type QualityPlan } from './quality-live.ts';
 
 export type RealGameSpec = {
   name: string;
+  quality?: QualityPlan;
   /** Bundle whose template, setup and first message start the game. */
   replay: string;
   /** Build stages to finish after the plan is approved. */
@@ -45,6 +48,7 @@ export type RealTurnReport = {
 };
 
 export type RealGameReport = {
+  quality?: QualityEvidence;
   name: string; ok: boolean; error: string | null; startMs: number; totalMs: number; agentMs: number; planMs: number;
   stageMs: number[]; projectId: string | null; conversationId: string | null; baseDir: string | null; dataDir: string | null; turns: RealTurnReport[];
 };
@@ -141,6 +145,20 @@ export async function runRealGame(spec: RealGameSpec, outRoot: string, index: nu
     ? { ...previous, ok: false, error: null, stageMs: [], conversationId: previous.conversationId ?? null }
     : { name: spec.name, ok: false, error: null, startMs: 0, totalMs: 0, agentMs: 0, planMs: 0, stageMs: [], projectId: null, conversationId: null, baseDir: null, dataDir: null, turns: [] };
   const began = Date.now() - (previous?.totalMs ?? 0);
+  // Never reuse final observations from before an edit. A resumed trial cannot
+  // reconstruct a first build from the current state of the project.
+  delete report.quality;
+  if (spec.quality) {
+    const { brief, genre, loopChecks, saveChecks, modificationChecks } = spec.quality;
+    const template = bundle.source.templateId ?? 'unknown';
+    report.quality = {
+      brief, genre, agent: `codex/${spec.model}`,
+      engine: template.startsWith('godot') ? 'godot' : template.startsWith('phaser') ? 'phaser' : template.startsWith('threejs') ? 'threejs' : template,
+      ...(loopChecks && { loopChecks }), ...(saveChecks && { saveChecks }), ...(modificationChecks && { modificationChecks }),
+    };
+    const prior = previous?.quality;
+    if (prior?.brief === brief && prior.genre === genre && prior.firstPlayable !== undefined) report.quality.firstPlayable = prior.firstPlayable;
+  }
   mkdirSync(root, { recursive: true });
   const log = (line: string) => appendFileSync(join(root, 'progress.log'), `${new Date().toISOString()} ${line}\n`);
   let instance: Instance | null = null;
@@ -229,8 +247,21 @@ export async function runRealGame(spec: RealGameSpec, outRoot: string, index: nu
         if (offered !== null && offered - 1 > stagesDone) {
           stagesDone = offered - 1;
           report.stageMs.push(outcome.ms);
+          if (spec.quality && report.quality && !previous && report.stageMs.length === 1) {
+            await captureQuality(base, game.projectId, spec.quality, report.quality, 'first');
+          }
         }
-        if (stagesDone >= spec.stages) { report.ok = true; break; }
+        if (stagesDone >= spec.stages) {
+          if (spec.quality && report.quality) {
+            await captureQuality(base, game.projectId, spec.quality, report.quality, 'final');
+            const { outcomes, failures } = assessGame(report.quality);
+            if (outcomes.coreLoop !== true || outcomes.saveReload === false || outcomes.modification === false) {
+              throw new Error(failures.join(' / ') || 'Gameplay evidence is missing');
+            }
+          }
+          report.ok = true;
+          break;
+        }
       }
       const planNow = await gamePlan(base, game.projectId);
       const asksApproval = phase === 'plan' && forms.length === 0
@@ -259,6 +290,7 @@ export async function runRealGame(spec: RealGameSpec, outRoot: string, index: nu
     log(`error ${report.error}`);
   } finally {
     report.totalMs = Date.now() - began;
+    if (report.quality) report.quality.elapsedMs = report.totalMs;
     if (instance) await instance.stop();
     writeFileSync(join(root, 'report.json'), JSON.stringify(report, null, 1));
   }

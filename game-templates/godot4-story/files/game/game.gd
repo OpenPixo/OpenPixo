@@ -33,6 +33,7 @@ var _skip_left := 0.0
 var _wait_left := 0.0
 var _music_name := ""
 var _started := false
+var _restored := false
 
 
 func _ready() -> void:
@@ -42,7 +43,11 @@ func _ready() -> void:
 	runner = Runner.new(Library.load_book(language))
 	for problem: String in runner.book.errors:
 		push_error(problem)
-	if not runner.from_save(SaveGame.data.get("story")):
+	_restored = runner.from_save(SaveGame.data.get("story"))
+	if _restored:
+		get_tree().set_meta("story_reloads", int(get_tree().get_meta("story_reloads", 0)) + 1)
+	else:
+		get_tree().set_meta("story_reloads", 0)
 		runner.start()
 	%LogButton.pressed.connect(open_log)
 	%AutoButton.toggled.connect(_on_auto_toggled)
@@ -50,6 +55,16 @@ func _ready() -> void:
 	%BackToTitle.pressed.connect(get_tree().change_scene_to_file.bind(TITLE_SCENE))
 	_show(runner.step())
 	_started = true
+
+
+## A named capture reports only the current position and successful Continue actions.
+func openpixo_state() -> Dictionary:
+	var state := runner.playtest_position()
+	state.screen = "ending" if %EndCard.visible else "story"
+	state.ended = %EndCard.visible
+	state.restored = _restored
+	state.reloads = get_tree().get_meta("story_reloads", 0)
+	return state
 
 
 func save_state() -> void:

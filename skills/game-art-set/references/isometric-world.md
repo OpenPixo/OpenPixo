@@ -76,7 +76,7 @@ Sorting by the foot's screen `y` alone (y-sort) works only while every object fi
 
 ## Verify in a playtest
 
-After the parent's `pixo game verify` step, run a `pixo game playtest --script` that walks the player behind and in front of a tall prop, along a wall, across a bridge and into a dark corner, with a `capture` step at each. In the frames the player is hidden only by things nearer the camera, never draws over a pillar it stands behind, and the light follows it. Check the frame rate on the largest map the game makes. Godot capture injects no input, so on Godot walk the route in code for the capture.
+After the parent's `pixo game verify` step, run a `pixo game playtest --script` that walks the player behind and in front of a tall prop, along a wall, across a bridge and into a dark corner, with a `capture` step at each. In the frames the player is hidden only by things nearer the camera, never draws over a pillar it stands behind, and the light follows it. Replay the route on Godot 4 or web. Profile the largest map in an interactive run because Godot movies record at a fixed rate.
 
 ## Common mistakes: wrong → right
 

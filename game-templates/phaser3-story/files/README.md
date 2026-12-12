@@ -99,3 +99,21 @@ so two games on one site do not share saves.
 `window.storyKit.state()` returns what each screen shows (the line, the speaker,
 the choices, the variables, the ending), for playtest scripts. It never changes
 the game.
+
+### Verify the sample with OpenPixo
+
+With a fresh save slot, the script in `scripts/playtest.json` starts the game,
+chooses the first answer, pauses, quits to the title, continues from the save
+and plays to the **Morning Train** ending. Run it from the project folder.
+
+```sh
+pixo game playtest --project <project-id> --script scripts/playtest.json --duration 7 --assert-genre visual-novel --json
+```
+
+The Playtest panel accepts the same script with a seven-second duration and
+the visual novel checks. Adjust the inputs and waits when you change the story.
+`window.openpixoState()` returns a compact snapshot. Once a choice is made,
+`choice` is its one-based option number in the log and `branch` is the current
+label's one-based position in the book. Inspect `label` for its name.
+`reloads` counts successful Continue actions since New game. The ending card
+sets `ended` to true and exposes the ending ID as `ending`.

@@ -7,8 +7,9 @@ const SETTINGS_SCREEN := preload("res://ui/settings_screen.tscn")
 
 
 func _ready() -> void:
-	# A Movie Maker capture has no input, so it records the game, not this menu.
-	if OS.has_feature("movie"):
+	# Start a capture in the game. A scripted return to the title can then use Continue.
+	if OS.has_feature("movie") and not get_tree().has_meta("movie_started"):
+		get_tree().set_meta("movie_started", true)
 		_start_game.call_deferred()
 		return
 	%Title.text = ProjectSettings.get_setting("application/config/name")

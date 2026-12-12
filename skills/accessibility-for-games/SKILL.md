@@ -136,4 +136,4 @@ Replace `PlayerPrefs` with the project's settings owner, and reload at startup w
 - [ ] Settings remain reachable, survive restart and handle absent or older keys with defaults.
 - [ ] Applicable verification above passes; inspect logs and identify checks that were skipped or could not run.
 - [ ] Report observed interactions and remaining barriers; claim player feedback only if actually obtained.
-- [ ] For layout evidence, use `pixo game playtest --duration 10 --json` on supported Godot or web output. Godot capture does not inject input and Unity capture is unsupported, so check Unity layouts in the Game view at target resolutions.
+- [ ] For layout evidence, use `pixo game playtest --duration 10 --json` on supported Godot or web output. Add `--script -` for keyboard or pointer navigation. Check Unity layouts in the Game view at target resolutions.

@@ -228,6 +228,19 @@ describe('starters', () => {
 
   const base = () => ({ perspective: 'side-2d' as const, templateId: '', stores: [] as WizardDraft['stores'], scope: 'quick' as const, steamLater: false });
 
+  it('ranks runnable dedicated kits first, then compatible modular kits, and keeps the ordinary fallback', () => {
+    const ready = [engine('godot', true), engine('phaser', true), engine('threejs', true)];
+    const open = { ...base(), perspective: '' as const };
+    expect(recommendedStarter({ ...open, genre: 'racing' }, templates, ready)).toBe('threejs-vite');
+    expect(recommendedStarter({ ...open, genre: 'horror' }, templates, ready)).toBe('threejs-vite');
+    expect(recommendedStarter({ ...open, genre: 'racing' }, templates, [engine('threejs', false)])).toBe('phaser3-vite');
+    const native = { ...open, scope: 'long' as const, steamLater: true, genre: 'tower-defense' as const };
+    expect(recommendedStarter(native, templates, ready)).toBe('phaser3-vite');
+    expect(recommendedStarter({ ...native, architecture: { combat: 'none' } }, templates, ready)).toBe('godot4-2d');
+    const dedicated = { ...template('tower-kit', 'Tower · 2D', 'godot'), genres: ['tower-defense'] };
+    expect(recommendedStarter({ ...open, genre: 'tower-defense' }, [...templates, dedicated], ready)).toBe('tower-kit');
+  });
+
   it('recommends a web engine first, and native exports for a long project meant for Steam', () => {
     const ready = [engine('godot', true), engine('phaser', true)];
     expect(recommendedStarter(base(), templates, ready)).toBe('phaser3-vite');

@@ -1,4 +1,5 @@
 import type { WebContents } from 'electron';
+import { GAME_ASSERTION_LIMITS, isGameSnapshot, type GameSnapshot } from '@openpixo/contracts';
 import { GAME_PLAYTEST_LIMITS, gamePlaytestFps, type GamePlaytestConsole, type GamePlaytestPoint, type ParsedGamePlaytestRequest,
   type GameWebCaptureResult, type GameWebPlaytestFrame } from '@openpixo/contracts';
 
@@ -11,6 +12,18 @@ export const PLAYTEST_FRAME_PROBE = 'window.__openpixoPlaytest = {active:false,t
  */
 export const PLAYTEST_FRAME_PROBE_RESUME = 'if (window.__openpixoPlaytest) window.__openpixoPlaytest.active = true;';
 const PROBE = PLAYTEST_FRAME_PROBE;
+// This runs in the game's own isolated renderer. No step label, path or user
+// expression ever becomes JavaScript. Return data by value before the next input.
+const STATE_PROBE = `(() => {
+  if (typeof window.openpixoState !== 'function') return null;
+  const state = window.openpixoState();
+  if (!state || typeof state !== 'object' || Array.isArray(state) || typeof state.then === 'function')
+    throw new Error('openpixoState() must return a synchronous JSON object');
+  const json = JSON.stringify(state);
+  if (typeof json !== 'string' || new TextEncoder().encode(json).byteLength > ${GAME_ASSERTION_LIMITS.snapshotBytes})
+    throw new Error('Invalid or oversized playtest snapshot');
+  return json;
+})()`;
 const KEY_CODES: Record<string, number> = { ArrowLeft: 37, ArrowRight: 39, ArrowUp: 38, ArrowDown: 40, Space: 32,
   Enter: 13, Escape: 27, Tab: 9, Backspace: 8, Shift: 16, Control: 17, Alt: 18 };
 
@@ -51,6 +64,7 @@ function delay(ms: number, signal?: AbortSignal): Promise<void> {
 export async function captureGamePlaytest(contents: WebContents, request: ParsedGamePlaytestRequest,
   load: () => Promise<void>): Promise<GameWebCaptureResult> {
   const consoleMessages: GamePlaytestConsole[] = [], pageErrors: string[] = [], frames: GameWebPlaytestFrame[] = [];
+  const snapshots: GameSnapshot[] | undefined = request.assertGenre || request.assertions ? [] : undefined;
   let started = Date.now(), encodedBytes = 0;
   const atMs = () => Math.min(request.durationMs, Math.max(0, Date.now() - started));
   const debuggerApi = contents.debugger;
@@ -79,7 +93,9 @@ export async function captureGamePlaytest(contents: WebContents, request: Parsed
     if (down) held.add(name); else held.delete(name);
     const modifiers = (held.has('Alt') ? 1 : 0) | (held.has('Control') ? 2 : 0) | (held.has('Shift') ? 8 : 0);
     const value = name === 'Space' ? ' ' : name;
-    const code = name.length === 1 ? (/\d/.test(name) ? 'Digit' : 'Key') + name.toUpperCase() : name;
+    // CDP needs a physical code for modifier keys. A bare "Control" yields an empty event.code.
+    const code = name.length === 1 ? (/\d/.test(name) ? 'Digit' : 'Key') + name.toUpperCase()
+      : name === 'Shift' || name === 'Control' || name === 'Alt' ? name + 'Left' : name;
     await debuggerApi.sendCommand('Input.dispatchKeyEvent', { type: down ? 'keyDown' : 'keyUp', key: value, code, modifiers,
       windowsVirtualKeyCode: KEY_CODES[name] ?? name.toUpperCase().charCodeAt(0),
       ...(down && value.length === 1 && !held.has('Control') && !held.has('Alt') ? { text: value } : {}) });
@@ -156,7 +172,18 @@ export async function captureGamePlaytest(contents: WebContents, request: Parsed
         else if ('mouseDown' in step) { await mouse('mouseMoved', step.mouseDown); await mouse('mousePressed', step.mouseDown); }
         else if ('mouseUp' in step) { await mouse('mouseMoved', step.mouseUp); await mouse('mouseReleased', step.mouseUp); }
         else if ('drag' in step) await drag(step.drag);
-        else await capture(step.capture, true);
+        else {
+          if (snapshots) {
+            const json: unknown = await contents.executeJavaScript(STATE_PROBE);
+            if (json !== null) {
+              if (typeof json !== 'string' || Buffer.byteLength(json) > GAME_ASSERTION_LIMITS.snapshotBytes) throw new Error('Invalid playtest snapshot');
+              const snapshot: unknown = { step: step.capture, state: JSON.parse(json) };
+              if (!isGameSnapshot(snapshot)) throw new Error('Invalid playtest snapshot');
+              snapshots.push(snapshot);
+            }
+          }
+          await capture(step.capture, true);
+        }
       }
       await delay(Math.max(0, request.durationMs - (Date.now() - started)));
     };
@@ -167,7 +194,8 @@ export async function captureGamePlaytest(contents: WebContents, request: Parsed
     const first = frames[0];
     if (!first) throw new Error('No playtest frames captured');
     return { status: 'passed', pngBase64: first.pngBase64, width: first.width, height: first.height,
-      playtest: { completed: true, durationMs: Math.max(0, Date.now() - started), frames, console: consoleMessages, pageErrors, fps } };
+      playtest: { completed: true, durationMs: Math.max(0, Date.now() - started), frames, console: consoleMessages, pageErrors, fps,
+        ...(snapshots ? { snapshots } : {}) } };
   } finally {
     periodicAbort.abort(); await periodic?.catch(() => {});
     for (const name of [...held]) await key(name, false).catch(() => {});

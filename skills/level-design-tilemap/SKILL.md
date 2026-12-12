@@ -189,4 +189,4 @@ Inspect the installed loader first. For conversion, retain the authored LDtk sou
 - [ ] Required routes reach the goal from spawn with intended controls; retries restore entities and checkpoints correctly.
 - [ ] Collision and camera edges match the route. Doors and gaps provide the intended clearance; new assets import and load.
 - [ ] Record changed map paths and observed behavior for challenges and recovery; screenshots support layout rather than proving reachability.
-- [ ] Applicable verify command above passes. For web input smoke tests, discover `pixo game playtest --list-presets --json` before choosing `pixo game playtest --preset <id> --json`; Godot capture does not support injected input and Unity capture is unsupported.
+- [ ] Applicable verify command above passes. For Godot 4 and web input smoke tests, use `pixo game playtest --list-presets --json` before choosing `pixo game playtest --preset <id> --json`. Test Unity in the Editor.

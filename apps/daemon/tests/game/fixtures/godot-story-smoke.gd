@@ -38,6 +38,7 @@ func _first_pass() -> void:
 	await _frames(5)
 	var game := get_tree().current_scene
 	_check(game.name == "Game", "New game opens the story")
+	_check(game.openpixo_state().choice == 0 and game.openpixo_state().reloads == 0, "a new game has no choices or reloads yet")
 	_check(_find(game, "TextBox").visible, "the text box shows the first line")
 	var body: RichTextLabel = _find(game, "Body")
 	_check(body.text.begins_with("The last train"), "the first line comes from story/en")
@@ -62,6 +63,7 @@ func _first_pass() -> void:
 	await _joy(JOY_BUTTON_A)
 	_check(game.runner.variables.get("trust") == 1.0, "the second option runs its @add")
 	_check(FileAccess.file_exists(SaveGame.PATH), "a choice saves the game")
+	_check(game.openpixo_state().choice == 2 and game.openpixo_state().branch > 0, "a playtest sees the chosen option and branch")
 
 	# Holding skip runs to the next choice, and the option that needs trust is offered.
 	Input.parse_input_event(_key_event(KEY_CTRL, true))
@@ -106,6 +108,7 @@ func _second_pass() -> void:
 	var choices: Control = _find(game, "Choices")
 	_check(game.name == "Game" and choices.visible and choices.get_child_count() == 3, "Continue returns to the same choice")
 	_check(game.runner.variables.get("trust") == 1.0, "the variables come back with the save")
+	_check(game.openpixo_state().choice == 2 and game.openpixo_state().reloads == 1, "Continue restores the last choice and records a reload")
 	_check(game.runner.cast.has("ren") and game.runner.cast.has("iko"), "the cast on stage comes back with the save")
 
 	# Auto play reads to the ending with no more input.
@@ -119,6 +122,7 @@ func _second_pass() -> void:
 	_check(_find(game, "EndingTitle").text == "The Keeper's Stove", "the ending shows its title")
 	_check(_find(game, "EndingsFound").text == "Endings found: 1 of 3", "the ending card counts the endings found")
 	_check(not FileAccess.file_exists(SaveGame.PATH), "finishing the story removes the save")
+	_check(game.openpixo_state().ended, "a playtest sees the ending card")
 	var endings: Variant = JSON.parse_string(FileAccess.get_file_as_string(game.ENDINGS_PATH))
 	_check(endings is Array and "keeper" in endings, "the ending is remembered apart from the save")
 	await _frames(2)

@@ -3,6 +3,7 @@
 // GET/PUT /api/projects/:id/game-setup and `pixo project game-setup`, and
 // rendered into the shared game prompt as an explicit input.
 import { z } from 'zod';
+import { GAME_HELPER_IDS } from './game-module-registry.js';
 
 export const GAME_TARGET_PLATFORMS = ['desktop', 'web', 'mobile'] as const;
 export type GameTargetPlatform = (typeof GAME_TARGET_PLATFORMS)[number];
@@ -32,9 +33,18 @@ export const GAME_GENRE_VALUES = {
   racing: 'racing', rhythm: 'rhythm', sports: 'sports',
 } as const;
 
+// A typed setup or CLI invocation can use the familiar genre name instead
+// of the wizard label. Only whole names count, never a phrase in a pitch.
+const genreAliases = new Map<string, keyof typeof GAME_GENRE_VALUES>([
+  ['farming', 'life-sim'], ['farming simulator', 'life-sim'], ['farming-simulator', 'life-sim'],
+  ['tactical rpg', 'tactics'], ['tactical-rpg', 'tactics'], ['turn based rpg', 'turn-based-rpg'],
+  ['management simulator', 'management'], ['management-simulator', 'management'],
+]);
+
 export function gameGenreId(genre?: string): keyof typeof GAME_GENRE_VALUES | undefined {
   const key = genre?.trim().toLowerCase();
-  return (Object.keys(GAME_GENRE_VALUES) as (keyof typeof GAME_GENRE_VALUES)[])
+  if (!key) return undefined;
+  return genreAliases.get(key) ?? (Object.keys(GAME_GENRE_VALUES) as (keyof typeof GAME_GENRE_VALUES)[])
     .find(id => id === key || GAME_GENRE_VALUES[id].toLowerCase() === key);
 }
 
@@ -217,6 +227,8 @@ export const GAME_SETUP_SUGGESTED_FIELDS = ['languages', 'display', 'controls'] 
 export type GameSetupSuggestedField = (typeof GAME_SETUP_SUGGESTED_FIELDS)[number];
 
 export const GameProjectSetupSchema = z.object({
+  /** User-selected helpers. Compatible starter kits and dependencies are computed at installation. */
+  modules: z.array(z.enum(GAME_HELPER_IDS)).max(GAME_HELPER_IDS.length).optional(),
   /** The game's public title; the folder name is a separate, file-safe thing. */
   title: text(GAME_SETUP_LIMITS.title).optional(),
   studio: text(GAME_SETUP_LIMITS.studio).optional(),

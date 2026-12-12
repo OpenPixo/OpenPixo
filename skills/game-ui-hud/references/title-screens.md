@@ -69,7 +69,7 @@ After the parent's `pixo game verify` step, capture the very first frames, the s
 ]
 ```
 
-Check: no blank first frame, the logo is the largest element, the selection is visible and moves, the art covers the frame at 16:9 and a narrow window, and with and without a save the Continue item is right. Then compare the settled frame with the composition you wrote down; if it could pass for a website's hero section, it is not done. Godot capture injects no input and Unity has no capture; play those by hand.
+Check: no blank first frame, the logo is the largest element, the selection is visible and moves, the art covers the frame at 16:9 and a narrow window, and with and without a save the Continue item is right. Then compare the settled frame with the composition you wrote down; if it could pass for a website's hero section, it is not done. Replay the script on Godot 4 or web. Test Unity by hand.
 
 ## Common mistakes
 

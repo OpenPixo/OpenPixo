@@ -11,8 +11,8 @@ covered by [prompt-composition.md](prompt-composition.md#new-game-plan).
 - Under More settings, choose a genre and optionally a perspective, world layout, combat and progression. The last three are independent choices in `gameSetup.architecture`. Unset fields leave the choice open. The CLI accepts `--perspective`, `--world`, `--combat` and `--progression` on `pixo project create-game` and when setting up a project with `pixo project game-setup`.
 - A project with `isometric-2d`, `rooms`, `active` and `loot` can start from a plain Phaser or Godot 2D project. Selecting `isometric-3d` instead offers compatible 3D starters. Horde survival offers a top-down Phaser kit and visual novels offer Phaser and Godot story kits. The launcher considers installed engines and the Workshop pack, and prefers a compatible basic starter when no kit fits. A manual choice takes priority while it stays visible. If a setting hides that choice, the launcher displays and submits the new recommendation.
 - The daemon checks declared camera and gameplay constraints before creating the project or copying a starter into it. An explicit conflict returns `INVALID_REQUEST`. Starting with a kit keeps the usual planning and approval steps.
-- Preview the same constraints without creating a project with `pixo project game-templates --genre survivors --perspective isometric-2d --world rooms --combat active --progression loot --json`. This read-only call uses `GET /api/game-templates`. The five optional query fields are `genre`, `perspective`, `world`, `combat` and `progression`. When a genre is supplied the response skips unrelated kits. It lists compatible starters in `templates` and conflicts for excluded starters in `excluded`, with the requested and supported values for each field. A plain starter can accommodate a choice without implementing it yet. The unfiltered catalogue keeps its original response shape.
-- For the [two basic web starters](../game-templates/README.md#web-starter-setup), creation and scaffolding configure the chosen view and copy helpers for explicit gameplay choices. With `rooms`, `active` and `loot`, for example, the project receives `map`, `combat` and `equipment`. The agent still needs approval to connect them to the game. A change to saved setup alone never rewrites an existing game.
+- Preview the same constraints without creating a project with `pixo project game-templates --genre survivors --perspective isometric-2d --world rooms --combat active --progression loot --json`. This read-only call uses `GET /api/game-templates`. The optional query fields are `genre`, `perspective`, `world`, `combat`, `progression` and `modules`. When a genre is supplied the response skips unrelated kits. It lists compatible starters in `templates` and conflicts for excluded starters in `excluded`, with the requested and supported values for each field. A plain starter can accommodate a choice without implementing it yet. The unfiltered catalogue keeps its original response shape.
+- The launcher can recommend a dedicated kit, a basic web starter with a playable module, or a plain starter. The [web starter setup](../game-templates/README.md#web-starter-setup) uses the selected genre, view and architecture. For example, a top-down tactics project with a board and turn-based combat gets the Phaser tactics loop plus the `map` and `combat` helpers. Explicitly choosing active combat leaves the tactics module out. The agent still needs plan approval to implement project-specific rules. Editing saved setup does not rewrite an existing game.
 - Launching a new game from the Workshop ("Start a new game with this pack") opens `NewGameDialog` pre-bound to that asset pack, auto-installs the pack (and any selected Pixo Motion assets) immediately after project creation, and includes their installed location in the kickoff message so the agent builds with real art from turn 1.
 - There is no release screen: no stores, systems, Steam features, price or milestone.
 - New questions must change what gets built and stay few. `apps/web/src/components/new-game/setup-routing.ts` holds the routing rules.
@@ -21,6 +21,52 @@ covered by [prompt-composition.md](prompt-composition.md#new-game-plan).
 - The finished sample stays one click, and an imported game with work in it is never interrupted.
 - An engine counts as installed when Settings names it, it is on PATH, or, for Godot on Windows, it sits where the zip, Steam, Scoop or winget put it (`apps/daemon/src/game/godot-locate.ts`). A Godot path in Settings may be the folder Godot was unpacked into. The "open the project folder" link is hidden beside the missing-engine panel, and importing Godot's own program folder is refused with `ENGINE_INSTALL_FOLDER`, because it would skip setup and make the engine's folder the game.
 - The required answers in `wizard-state.ts` still power in-project `GameSetupDialog` editing; older setups' release answers are kept and still become build requirements in `renderReleaseRequirements`; Steam is otherwise mentioned only when `steamLater` is set.
+
+### Planning a combination of modules
+
+For the Phaser and Three.js web starters, choose optional helpers in More
+settings. The [registry](../packages/contracts/src/api/game-module-registry.ts)
+defines which helpers the game can request. OpenPixo selects a playable kit
+from the genre and compatible settings, then resolves the dependencies of
+the kit and the requested helpers. Each helper appears only once.
+
+For example, preview an isometric action RPG with quests and crafting.
+
+```sh
+pixo project game-templates --genre action-rpg --perspective isometric-2d --world rooms --combat active --progression loot --modules quests,crafting --json
+```
+
+Look for `action-rpg`, `quests` and `crafting` in the Phaser starter's
+`includedModules`. It also lists dependencies such as `inventory`. In the
+setup JSON, record just the requested helpers in `modules`.
+
+```json
+{
+  "genre": "action-rpg",
+  "perspective": "isometric-2d",
+  "architecture": { "world": "rooms", "combat": "active", "progression": "loot" },
+  "modules": ["quests", "crafting"]
+}
+```
+
+Save the JSON as `action.json`. Pass the absolute path to an existing parent
+folder in place of `<parent>` and choose a new project name.
+
+```sh
+pixo project create-game --template phaser3-vite --dir "<parent>" --name MyGame --setup-file action.json --json
+```
+
+The `--modules` flag overrides the extra helper list in a setup file.
+To change a saved setup, use `pixo project game-setup <id> --modules quests,crafting --json`.
+Use `--modules=` to clear the extra helpers. Updating setup preserves existing
+project files.
+
+When the starter is installed, inspect `src/openpixo-view.json` for the
+resolved list and `src/openpixo/` for the copied files. The action kit
+already plays through an encounter. Plan how to connect the additional
+helpers to the game. For example, accept a quest, collect a material,
+craft a requested item and claim the reward exactly once. Include those
+steps in the project's own playtest.
 
 ## The five steps in chat
 
@@ -49,6 +95,86 @@ covered by [prompt-composition.md](prompt-composition.md#new-game-plan).
 - A game is the whole window, not a webpage with a game in it (`renderGameShapeBlock`).
 - The folder picked on Home becomes the project's `metadata.baseDir` through the existing working-dir handoff, not a `linkedDirs` reference.
 - `pixo game verify`, `playtest`, run and engine detection work on every project, managed or not.
+
+## Checking a planned loop
+
+During planning, agree on observable changes for the first minute of play.
+For a workshop, producing creates stock, selling reduces stock and increases
+coins, and reinvesting spends coins to expand capacity. After approval, test
+those changes with a script that captures each step by name.
+
+The [assertion presets](../packages/contracts/src/api/game-assertions.ts)
+define the ordered labels and state fields to expose. A web game can return a
+plain snapshot synchronously from `window.openpixoState()`. A Godot project
+can implement `openpixo_state()` on the current scene and return a Dictionary.
+Keep each snapshot under 16 KiB. The farming and visual novel presets require
+a numeric `reloads` counter. Include it at `sell` or `save`, then increment
+it only after restoring the saved state. The `reload` capture must show the
+increase and the saved coins or branch. This catches a skipped load even
+when the displayed values never changed.
+
+For a fresh Phaser action RPG, select the gameplay check in Playtest and
+use the starter inputs, or run the equivalent CLI command.
+
+```sh
+pixo game playtest --project <id> --starter-inputs action-rpg --json
+```
+
+This supplies the script and the checks together. Captures follow
+`move → cast → collect → equip → exit`. The checks include a power increase
+after equipping the drop and a room change at the exit. For an action kit
+with `runs`, use `--starter-inputs roguelike` instead. It also checks the
+currency earned at the exit and the transition from choosing an upgrade
+to playing the next floor. If you changed the controls, timing or balance,
+provide an input script that matches your game.
+
+For example, the default Phaser management module accepts Enter for each
+suggested action. Save this script as `workshop.json` and start from a fresh run.
+
+```json
+[
+  {"wait":1000},
+  {"key":"Enter","press":true}, {"wait":250}, {"capture":"produce"},
+  {"key":"Enter","press":true}, {"wait":250}, {"capture":"sell"},
+  {"key":"Enter","press":true}, {"wait":250}, {"capture":"reinvest"}
+]
+```
+
+```sh
+pixo game playtest --project <id> --assert-genre management --script workshop.json --json
+```
+
+For custom rules, use `--assertions-file <path|->` in place of the preset.
+Supply a JSON array of checks. For example,
+`[{"step":"sell","path":"coins","op":"increased","from":"produce"}]`
+compares the same field at two observations. Missing fields and out-of-order
+steps fail the check. A passing report only covers the recorded state and
+rules. Inspect screenshots and interactions separately.
+
+## Editing content after approval
+
+The content editor in Tune and `pixo game content` share the project's
+`src/openpixo-content.json`. Its tables cover items, enemies, skills, loot,
+cards, encounters, waves, towers, crops and production. Try a seeded preview
+before saving a batch.
+
+```sh
+pixo game content generate enemies --project <id> --count 20 --seed 7 --json > draft.json
+pixo game content validate --project <id> --prompt-file draft.json --json
+pixo game content simulate enemies --project <id> --prompt-file draft.json --trials 100 --seed 7 --json
+```
+
+Review the rows, then run `pixo game content replace --project <id> --prompt-file draft.json --json`
+to save the document. Keep its original `fileHash`. If the file changed, reload
+with `pixo game content list --project <id> --json` and reconcile edits first.
+The daemon takes a project checkpoint before a changed write when Git is
+available. Without Git, keep a separate backup.
+
+The balance simulation estimates outcomes using table values. Verify the
+result in the game too. The Phaser starter maps selected rows into its
+[action](../game-templates/phaser3-vite/files/README.md#action-rpg-and-roguelike)
+and [board](../game-templates/phaser3-vite/files/README.md#turn-and-board-kits)
+rules. Other projects need their own table reader.
 
 ## Asking the user questions
 

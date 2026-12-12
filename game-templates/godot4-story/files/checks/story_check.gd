@@ -159,7 +159,12 @@ func _play_everything(book: Dictionary) -> int:
 					var branch := Runner.new(book)
 					branch.from_save(runner.to_save())
 					branch.choose(option.index)
-					stack.append(branch.to_save())
+					var restored := Runner.new(book)
+					var saved := branch.to_save()
+					var position := branch.playtest_position()
+					if position.choice != option.index + 1 or not restored.from_save(saved) or restored.playtest_position() != position:
+						_problems.append("%s:%d: a saved choice did not restore its branch" % [current.file, current.line])
+					stack.append(saved)
 			"end":
 				reached[current.id] = true
 	for where: String in stuck:

@@ -221,6 +221,37 @@ describe('NewGameDialog (1-screen launcher)', () => {
       expect(selectedStarter()).toBe('Phaser survivors · 2D');
     });
 
+    it('resolves shared dependencies in the preview and submits just the selected helpers', async () => {
+      vi.mocked(createGameFromTemplate).mockResolvedValue(created);
+      await openSettings();
+      fireEvent.click(screen.getByText(en['game.launcher.modules.customize']));
+      const toggle = (name: string) => screen.getByRole('checkbox', { name }) as HTMLInputElement;
+      fireEvent.click(toggle('loot'));
+      expect(toggle('inventory').checked).toBe(true);
+      expect(toggle('inventory').disabled).toBe(true);
+      expect(toggle('equipment').disabled).toBe(true);
+      fireEvent.click(toggle('crafting'));
+      fireEvent.click(toggle('loot'));
+      expect(toggle('equipment').checked).toBe(false);
+      expect(toggle('inventory').checked).toBe(true);
+      fireEvent.click(screen.getByTestId('new-game-submit'));
+      await waitFor(() => expect(createGameFromTemplate).toHaveBeenCalled());
+      expect(vi.mocked(createGameFromTemplate).mock.calls[0]?.[0].setup?.modules).toEqual(['crafting']);
+    });
+
+    it('omits hidden helpers when the chosen starter cannot install them', async () => {
+      vi.mocked(createGameFromTemplate).mockResolvedValue(created);
+      const genre = await openSettings();
+      fireEvent.click(screen.getByText(en['game.launcher.modules.customize']));
+      fireEvent.click(screen.getByRole('checkbox', { name: 'loot' }));
+      fireEvent.change(genre, { target: { value: 'visual-novel' } });
+      expect(selectedStarter()).toBe('Phaser story · 2D');
+      expect(screen.queryByText(en['game.launcher.modules.customize'])).toBeNull();
+      fireEvent.click(screen.getByTestId('new-game-submit'));
+      await waitFor(() => expect(createGameFromTemplate).toHaveBeenCalled());
+      expect(vi.mocked(createGameFromTemplate).mock.calls[0]?.[0].setup?.modules).toBeUndefined();
+    });
+
     it('previews only the code modules the chosen starter will include', async () => {
       const genre = await openSettings();
       const set = (field: 'world' | 'combat' | 'progression', value: string) =>
@@ -261,7 +292,9 @@ describe('NewGameDialog (1-screen launcher)', () => {
         fireEvent.change(field, { target: { value: incompatible } });
         expect(selectedStarter()).toBe('Phaser 3 · 2D');
         expect(screen.queryByRole('radio', { name: 'Custom kit · 2D' })).toBeNull();
-        expect(screen.getByText(en['game.launcher.architecture.plain'])).toBeTruthy();
+        const description = incompatible === 'turn-based' ? en['game.launcher.architecture.plain']
+          : translate('game.launcher.architecture.kit', { features: en['game.launcher.modules.action-rpg'] });
+        expect(screen.getByText(description)).toBeTruthy();
         expect(screen.getByText(/Custom kit · 2D requires/).textContent).toContain(field.querySelector(`option[value="${compatible}"]`)!.textContent);
         fireEvent.change(field, { target: { value: compatible } });
         expect(selectedStarter()).toBe('Custom kit · 2D');

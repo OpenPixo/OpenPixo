@@ -3,6 +3,7 @@ import path from 'node:path';
 import {
   GAME_SAMPLE_TEMPLATE_ID,
   gameFolderNameProblem,
+  gameStarterKit,
   gameStarterModules,
   gameTemplateConflicts,
   gameTemplateMatchesGenre,
@@ -36,11 +37,17 @@ export function registerGameTemplateRoutes(app: Express, ctx: RegisterGameTempla
   let defaultParent: Promise<string> | undefined;
   app.get('/api/game-templates', async (req, res) => {
     try {
-      const { genre, perspective, world, combat, progression } = req.query;
-      const parsed = parseGameProjectSetup({ genre, perspective, architecture: { world, combat, progression } });
+      const { genre, perspective, world, combat, progression, modules } = req.query;
+      if (modules !== undefined && typeof modules !== 'string') {
+        return sendApiError(res, 400, 'BAD_REQUEST', 'Expected one comma-separated modules list', { details: { reasonCode: 'INVALID_REQUEST' } });
+      }
+      const parsed = parseGameProjectSetup({
+        genre, perspective, architecture: { world, combat, progression },
+        modules: modules ? modules.split(',').map(id => id.trim()) : undefined,
+      });
       if (!parsed.ok) return sendApiError(res, 400, 'BAD_REQUEST', parsed.message, { details: { reasonCode: 'INVALID_REQUEST' } });
       const setup = parsed.setup;
-      const preview = Boolean(setup.genre || setup.perspective || setup.architecture);
+      const preview = Boolean(setup.genre || setup.perspective || setup.architecture || setup.modules?.length);
       const catalog = await listGameTemplates(ctx.templatesRoot);
       const excluded: NonNullable<GameTemplatesResponse['excluded']> = [];
       const templates = !preview ? catalog : catalog.filter(template => {
@@ -51,6 +58,17 @@ export function registerGameTemplateRoutes(app: Express, ctx: RegisterGameTempla
       }).map(template => ({ ...template, includedModules: gameStarterModules(template.id, setup) }));
       // A failed tool check must not take the template list down with it.
       let engines = await ctx.engineOptions?.().catch(() => undefined);
+      if (preview) {
+        // The CLI consumes this order directly. Keep the unfiltered catalogue
+        // and the relative order of equally suitable starters unchanged.
+        const priority = (template: GameTemplatesResponse['templates'][number]) => {
+          if (setup.modules?.length && !template.includedModules?.length) return 3;
+          if (engines?.some(engine => engine.engine === template.engine && !engine.available)) return 2;
+          if (setup.genre && template.genres?.length) return 0;
+          return gameStarterKit(template.id, setup) ? 1 : 2;
+        };
+        templates.sort((left, right) => priority(left) - priority(right));
+      }
       if (engines && preview) {
         const included = new Set(templates.map(template => template.id));
         engines = engines.map(engine => ({ ...engine, templates: engine.templates.filter(item => included.has(item.id)) }));

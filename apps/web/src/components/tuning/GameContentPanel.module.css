@@ -1,0 +1,100 @@
+.dialog {
+  width: min(1050px, calc(100vw - 40px));
+  max-width: calc(100vw - 40px);
+  font-variant-numeric: tabular-nums;
+}
+.path, .status, .hint, .pager {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.path { margin-left: auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.status { margin-right: auto; }
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+.tools, .pair, .tools label, .pager {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tools {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+  gap: 8px 16px;
+  flex-flow: row wrap;
+  justify-content: space-between;
+}
+.tools label { color: var(--text-muted); font-size: 12px; }
+.dialog .tools select { min-width: 158px; width: auto; }
+.dialog .tools input { width: 84px; min-width: 0; }
+.dialog .tools input[aria-invalid=true] { border-color: var(--danger); }
+.hint, .error { margin: 0; line-height: 1.5; }
+.report {
+  padding: 8px 12px;
+  border-left: 3px solid var(--accent);
+  background: var(--bg-fill-secondary);
+  color: var(--text-strong);
+  font-size: 13px;
+}
+.grid {
+  min-height: 128px;
+  max-height: min(46vh, 490px);
+  overflow: auto;
+  border-radius: var(--shell-radius);
+  border: 1px solid var(--line);
+}
+.grid table { border-spacing: 0; width: 100%; }
+.grid th, .grid td {
+  padding: 0;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.grid th:last-child, .grid td:last-child { border-right: 0; }
+.grid th {
+  padding: 8px;
+  color: var(--text-muted);
+  text-align: left;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.grid thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg-fill-tertiary);
+  color: var(--text-strong);
+}
+.grid th:first-child { text-align: right; width: 40px; }
+.grid td:last-child { width: 36px; text-align: center; }
+.grid tbody tr:focus-within { background: var(--bg-fill-secondary); }
+.dialog .grid input:not([type=checkbox]), .dialog .grid select {
+  width: 100%;
+  min-width: 100px;
+  height: 34px;
+  border-radius: 0;
+  border: 0;
+  padding-block: 4px;
+  font-size: 13px;
+  background-color: transparent;
+  box-shadow: none;
+  font-variant-numeric: tabular-nums;
+}
+.dialog .grid input[type=text] { min-width: 155px; }
+.grid td:focus-within { box-shadow: inset 0 0 0 2px var(--accent); }
+.grid td:has([aria-invalid=true]) { box-shadow: inset 0 0 0 1px var(--danger); }
+.pager span { margin-left: auto; }
+.empty { padding: 22px; text-align: center; color: var(--text-muted); font-size: 13px; }
+.issues, .error { font-size: 12px; color: var(--danger); }
+.issues { max-height: 112px; overflow: auto; }
+.issues strong { display: block; }
+.issues button { display: block; color: inherit; white-space: normal; text-align: left; height: auto; }
+@media (max-width: 660px) {
+  .path { display: none; }
+  .dialog .tools select { width: 100%; }
+}

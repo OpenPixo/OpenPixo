@@ -346,4 +346,4 @@ Turn on Run In Background, or the unfocused peer stops simulating and looks like
 - [ ] Applicable verify command passes and two-peer evidence covers requested actions and failure cases.
 - [ ] Decisions about authority, transport and protocol match the implementation. Launch instructions are reproducible.
 - [ ] Report untested WAN, relay, account and external-service cases explicitly rather than claiming them from local success.
-- [ ] Use `pixo game playtest --duration 10 --json` to capture one supported Godot or web instance when useful. It injects no Godot inputs, has no Unity capture and does not test peer orchestration, packet loss or Steam authentication.
+- [ ] Use `pixo game playtest --duration 10 --json` to capture one supported Godot or web instance when useful. Add `--script -` for local keyboard and pointer input. Test Unity, peer orchestration, packet loss and Steam authentication separately.

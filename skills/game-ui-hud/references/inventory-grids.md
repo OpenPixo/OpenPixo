@@ -61,7 +61,7 @@ After the parent's `pixo game verify` step, open the inventory, move the selecti
 ]
 ```
 
-Use the game's own bindings. Check: selection visible in every frame, details panel matches the selected item, full and empty inventory, a removed last item, mixed mouse and keyboard, restart. Godot capture injects no input and Unity has no capture; play those by hand.
+Use the game's own bindings. Check: selection visible in every frame, details panel matches the selected item, full and empty inventory, a removed last item, mixed mouse and keyboard, restart. Replay the script on Godot 4 or web. Test Unity by hand.
 
 ## Common mistakes
 

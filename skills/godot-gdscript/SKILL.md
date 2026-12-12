@@ -36,7 +36,7 @@ The user's choices and existing project conventions, architecture and engine ver
 2. Make the requested change within the existing owner; use the pitfalls table for Godot 3 habits.
 3. Add only necessary actions and resources. Preserve tracked references and import metadata.
 4. Run `pixo game verify --steps check --json`; inspect parse, script and resource errors in logs even if the process exits zero.
-5. For visible changes, `pixo game playtest --duration 10 --json` records Godot's movie mode, with no player input from the host. To check a loop, use the movie-only autotest autoload the host's Godot playtest note describes, call it an autotest driven from code, and end with what to try by hand.
+5. For visible changes, use `pixo game playtest --script - --duration 10 --json` with keyboard and pointer steps on stdin, or choose a matching preset from `pixo game playtest --list-presets --json`. Scripted runs use a temporary copy of the game.
 
 Commands inherit `PIXO_PROJECT_ID`; otherwise add `--project <id>`. In a host that exposes executable paths, PowerShell invokes the CLI with `& $env:PIXO_NODE_BIN $env:PIXO_BIN` in place of `pixo`.
 
@@ -133,14 +133,20 @@ func load_game() -> Dictionary:
 
 - Prefer `pixo asset export-spritesheet <frames...> --out art/sprites/fox.png --format godot --fps 10 --json` (add `--no-loop` for one-shot attacks/deaths) to produce an atlas PNG and ready-to-use `SpriteFrames` `.tres`.
 - When generating art via `pixo recipe run <id>`, follow the project's Art Card budget and pass the style anchor (`ref_image=<anchor>` or `--image <anchor>`) before adopting candidates and re-running `pixo game verify --steps check --json` so Godot imports the new files.
-- Because `pixo game playtest --duration 8 --json` runs Godot's `--write-movie` recorder without host keyboard injection, drive automated gameplay checks from a movie-only hook and inspect `playtest.overview.path` with `pixo look` (text-only runs; otherwise open the image yourself):
+- Run `pixo game playtest --script - --duration 8 --json` with the following JSON on stdin. Adapt the keys and waits to the game's input map and opening screen. The example starts a game and checks movement through two labeled frames.
 
-```gdscript
-# Inside game/game.gd _ready() or a movie-only autoload:
-if OS.has_feature("movie"):
-	# Bypass title screen or simulate Input.action_press(&"move_right") over a short sequence
-	Input.action_press(&"move_right")
+```json
+[
+  { "wait": 500 },
+  { "key": "Enter", "press": true, "holdMs": 100 },
+  { "wait": 750 },
+  { "capture": "before" },
+  { "key": "ArrowRight", "press": true, "holdMs": 650 },
+  { "capture": "after" }
+]
 ```
+
+Compare the two frames in `playtest.overview.path`. A successful replay alone cannot prove that the player moved. Use project-specific tests for hidden state and test controllers by hand. Movie capture needs a working renderer and runs at a fixed simulation rate. Measure FPS in an interactive run.
 
 ## Pixel art display and readable text
 
@@ -158,4 +164,4 @@ Put HUD and menus in a `CanvasLayer` of Control nodes (`texture_filter = CanvasI
 
 - [ ] `pixo game verify --steps check --json` passes with zero GDScript/resource parse warnings, and every `Input.is_action_*` key exists in `project.godot`.
 - [ ] Signals connect once, physics callbacks use `set_deferred`/`call_deferred`, and saves use `SaveGame` / `user://`.
-- [ ] `pixo game playtest --duration 8 --json` runs cleanly and `playtest.overview.path` is verified via `pixo look` (text-only runs; otherwise open the image yourself).
+- [ ] `pixo game playtest --script - --duration 8 --json` runs cleanly and the expected states appear in `playtest.overview.path`. Inspect the image directly or use `pixo look` (text-only runs only).

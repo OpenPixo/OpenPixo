@@ -29,4 +29,4 @@ Run `node src/rules-check.ts` without dependencies to check the simulation. It u
 
 Play a real round after changing the rules. Move right to the first gem, then back past the starting point to the left gem. Pick an upgrade, check that its effect appears, pause and resume. Start a new run and stand still to check defeat. Retry and confirm that the level and health reset. To check victory quickly, lower night length in Tune, keep moving around the arena and survive until dawn. Restore your settings when finished.
 
-For a browser test, `window.orchard.state()` returns a snapshot of the current phase, time, position, health, wave, kills, enemies, level, XP, upgrades and offers. Reading it does not advance the game.
+For a browser test, `window.openpixoState()` and `window.orchard.state()` return a snapshot of the current phase, time, position, health, wave, kills, enemies, level, XP, upgrades and offers. Reading it does not advance the game. For the `survivors` playtest checks, label the captures `start`, `kill`, `upgrade` and `next-wave` in that order. Set a short night in Tune to reach a later wave within the capture duration.

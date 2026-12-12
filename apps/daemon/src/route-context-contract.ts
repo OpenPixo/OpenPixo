@@ -8,6 +8,7 @@ import type { RegisterImportRoutesDeps, RegisterProjectExportRoutesDeps } from '
 import type { RegisterHostToolsRoutesDeps } from './routes/host-tools.js';
 import type { RegisterGameVerifyRoutesDeps } from './routes/game-verify.js';
 import type { RegisterGameTuningRoutesDeps } from './routes/game-tuning.js';
+import type { RegisterGameContentRoutesDeps } from './routes/game-content.js';
 import type { RegisterMcpRoutesDeps } from './mcp-routes.js';
 import type { RegisterMediaRoutesDeps } from './routes/media.js';
 import type { RegisterProjectChatArtifactRoutesDeps } from './routes/project/chat-artifacts.js';
@@ -27,6 +28,7 @@ type AllRegisteredRouteDeps =
   & RegisterHostToolsRoutesDeps
   & RegisterGameVerifyRoutesDeps
   & RegisterGameTuningRoutesDeps
+  & RegisterGameContentRoutesDeps
   & RegisterImportRoutesDeps
   & RegisterMcpRoutesDeps
   & RegisterMediaRoutesDeps

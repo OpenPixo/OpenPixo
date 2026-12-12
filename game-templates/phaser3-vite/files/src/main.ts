@@ -2,8 +2,12 @@ import Phaser from 'phaser';
 import { tuning } from './tuning';
 import config from './openpixo-view.json?raw';
 import { createView, readPerspective, type Point } from './view';
+import { kitScene } from './kit-scene';
+import { actionScene } from './action-scene';
 
-const mode = readPerspective(JSON.parse(config).perspective);
+const setup = JSON.parse(config);
+const mode = readPerspective(setup.perspective);
+const action = actionScene(setup.modules, mode);
 const drawGrid = (lines: Phaser.GameObjects.Graphics, view: ReturnType<typeof createView>, step: number) => {
   const { project, limit } = view;
   function segment(a: Point, b: Point) {
@@ -124,7 +128,8 @@ class MainScene extends Phaser.Scene {
 }
 
 new Phaser.Game({
-  type: Phaser.AUTO,
+  // The action scene paints into a canvas texture every tick. Avoid uploading it to the GPU.
+  type: action ? Phaser.CANVAS : Phaser.AUTO,
   parent: 'game',
   width: 1280,
   height: 720,
@@ -132,5 +137,5 @@ new Phaser.Game({
   backgroundColor: '#182230',
   physics: { default: 'arcade', arcade: { gravity: { x: 0, y: 0 }, debug: false } },
   scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
-  scene: MainScene,
+  scene: action ?? kitScene(setup.modules, mode) ?? MainScene,
 });

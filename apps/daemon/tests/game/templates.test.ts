@@ -5,10 +5,30 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { afterEach, expect, it } from 'vitest';
-import { copyGameTemplate, listGameTemplates, resolveGameTemplateCover } from '../../src/game/templates.js';
+import { copyGameTemplate, copyGameTemplateInto, listGameTemplates, resolveGameTemplateCover } from '../../src/game/templates.js';
 import { discoverGameTuning, setGameTuningValue } from '../../src/game/tuning.js';
 
 const templatesRoot = fileURLToPath(new URL('../../../../game-templates/', import.meta.url));
+
+it.each(['action-rpg', 'roguelike'])('ships the resolved %s dependencies and requested helpers exactly once', async genre => {
+  const dir = await copyGameTemplate(templatesRoot, {
+    parentDir: await parent(), name: 'kit', templateId: 'phaser3-vite',
+    setup: { perspective: 'isometric-2d', genre, modules: ['quests', 'crafting'] },
+  });
+  const { modules } = JSON.parse(await readFile(path.join(dir, 'src/openpixo-view.json'), 'utf8')) as { modules: string[] };
+  expect(modules).toContain('action-rpg');
+  expect(modules).toEqual(expect.arrayContaining(['map', 'controller', 'inventory', 'loot', 'abilities', 'enemy-ai', 'persistence', 'quests', 'crafting']));
+  expect(modules.includes('runs')).toBe(genre === 'roguelike');
+  expect(modules.includes('dungeon')).toBe(genre === 'roguelike');
+  expect(await readdir(path.join(dir, 'src/openpixo')).then(files => files.sort())).toEqual(modules.map(id => id + '.ts').sort());
+});
+
+it('rejects unsupported helper requests before copying a scaffold into an empty project', async () => {
+  const dir = await parent();
+  const template = (await listGameTemplates(templatesRoot)).find(item => item.id === 'phaser3-story')!;
+  await expect(copyGameTemplateInto(templatesRoot, template, dir, { modules: ['loot'] })).rejects.toThrow(/phaser3-vite/);
+  expect(await readdir(dir)).toEqual([]);
+});
 
 it.each([
   ['phaser3-vite', 'isometric-2d'],
@@ -26,6 +46,40 @@ it.each([
     expect(await readFile(path.join(helpers, name + '.ts'), 'utf8'))
       .toBe(await readFile(path.join(templatesRoot, '../game-sdk/openpixo-gameplay', name + '.ts'), 'utf8'));
   }
+});
+
+it.each([
+  ['phaser3-vite', 'deckbuilder', 'ui-2d', 'deckbuilder'],
+  ['phaser3-vite', 'tower defense', 'top-down-2d', 'tower-defense'],
+  ['phaser3-vite', 'farming and life sim', 'isometric-2d', 'farming'],
+  ['phaser3-vite', 'turn-based RPG', 'ui-2d', 'rpg'],
+  ['phaser3-vite', 'turn-based tactics', 'isometric-2d', 'tactics'],
+  ['phaser3-vite', 'management simulator', 'ui-2d', 'management'],
+  ['threejs-vite', 'horror', 'first-person-3d', 'exploration'],
+  ['threejs-vite', 'exploration', 'third-person-3d', 'exploration'],
+  ['threejs-vite', 'racing', 'third-person-3d', 'racing'],
+] as const)('configures %s for %s with only its matching kit', async (templateId, genre, perspective, module) => {
+  const target = await copyGameTemplate(templatesRoot, {
+    parentDir: await parent(), name: 'kit', templateId, setup: { genre, perspective, pitch: 'private text' },
+  });
+  expect(JSON.parse(await readFile(path.join(target, 'src/openpixo-view.json'), 'utf8')))
+    .toEqual({ perspective, modules: [module] });
+  expect(await readdir(path.join(target, 'src/openpixo'))).toEqual([module + '.ts']);
+  expect(await readFile(path.join(target, 'src/openpixo', module + '.ts'), 'utf8'))
+    .toBe(await readFile(path.join(templatesRoot, '../game-sdk/openpixo-gameplay', module + '.ts'), 'utf8'));
+});
+
+it('scaffolds into an empty project using the same selection as the template preview', async () => {
+  const target = await parent();
+  const template = (await listGameTemplates(templatesRoot)).find(item => item.id === 'phaser3-vite')!;
+  await copyGameTemplateInto(templatesRoot, template, target, {
+    genre: 'tower-defense', perspective: 'top-down-2d',
+    architecture: { world: 'board', combat: 'auto', progression: 'run-upgrades' },
+  });
+  const modules = ['map', 'combat', 'progression', 'tower-defense'];
+  expect(JSON.parse(await readFile(path.join(target, 'src/openpixo-view.json'), 'utf8')))
+    .toEqual({ perspective: 'top-down-2d', modules });
+  expect((await readdir(path.join(target, 'src/openpixo'))).sort()).toEqual(modules.map(id => id + '.ts').sort());
 });
 
 it('leaves no target behind when the SDK cannot supply a requested module', async () => {
@@ -250,3 +304,12 @@ it('starts the plain Phaser starter at 1280x720 or more, scaled to the window', 
   // Spawn and movement bounds follow the game size instead of the old 800x600 numbers.
   expect(source).not.toMatch(/\b(?:784|584)\b/);
 });
+
+// An implicit GET /favicon.ico returns a 404 on the local renderer. The capture
+// host correctly treats a failed resource as a broken game even if inputs worked.
+it.each(['phaser3-vite', 'threejs-vite', 'phaser3-survivors', 'phaser3-story'])(
+  '%s has a self-contained icon for its first playtest', async id => {
+    const html = await readFile(path.join(templatesRoot, id, 'files', 'index.html'), 'utf8');
+    expect(html).toMatch(/<link\s+rel="icon"\s+href="data:/);
+  },
+);

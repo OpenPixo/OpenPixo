@@ -1,0 +1,124 @@
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { expect, it } from 'vitest';
+import { parseGamePlaytestRequest } from '@openpixo/contracts';
+import { godotInputTimeline, godotMovieSamples, prepareGodotPlayback } from '../../src/game/playtest-godot-input.js';
+import { godotSmokeRunner } from './godot-smoke.js';
+
+it('places holds, labels, drags and releases on simulation frames and retains every named capture', () => {
+  const request = parseGamePlaytestRequest({ durationMs: 30000, captureIntervalMs: 100, script: [
+    { key: 'Enter', press: true, holdMs: 100 }, { capture: 'entered' },
+    { drag: { from: [1, 1], to: [31, 61], durationMs: 100 } }, { capture: 'dragged' },
+    { wait: 29800 }, { capture: 'last' },
+  ] });
+  const timeline = godotInputTimeline(request);
+  expect(timeline.events).toContainEqual({ frame: 0, key: 'Enter', down: true });
+  expect(timeline.events).toContainEqual({ frame: 3, key: 'Enter', down: false });
+  expect(timeline.events).toContainEqual({ frame: 4, kind: 'move', point: [11, 21] });
+  expect(timeline.events.at(-1)).toEqual({ frame: 6, kind: 'up', point: [31, 61] });
+  const frames = godotMovieSamples(Array.from({ length: 900 }, (_, i) => String(i)), request);
+  expect(frames).toHaveLength(24);
+  expect(frames.filter(row => row.label).map(row => [row.file, row.label])).toEqual([['3', 'entered'], ['6', 'dragged'], ['899', 'last']]);
+});
+
+it('refuses a project-external working directory before copying any files', async () => {
+  const scratch = await mkdtemp(path.join(tmpdir(), 'pixo-input-cwd-'));
+  try {
+    const game = path.join(scratch, 'original');
+    await mkdir(game);
+    await expect(prepareGodotPlayback(game, scratch, parseGamePlaytestRequest({}), '..')).rejects.toThrow(/outside the project/);
+    expect(await readdir(scratch)).toEqual(['original']);
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
+it('collects only requested captures and refuses damaged or excessive Godot state files', async () => {
+  const scratch = await mkdtemp(path.join(tmpdir(), 'pixo-input-state-'));
+  try {
+    const game = path.join(scratch, 'original');
+    await mkdir(game);
+    await writeFile(path.join(game, 'project.godot'), 'config_version=5\n');
+    const request = parseGamePlaytestRequest({ script: [{ capture: 'start' }, { capture: 'after' }] });
+    expect(godotInputTimeline(request).events).toEqual([]);
+    const copy = await prepareGodotPlayback(game, scratch, { ...request, assertGenre: 'farming' });
+    const script = (await readdir(copy.projectDir)).find(name => name.endsWith('.gd'))!;
+    const state = path.join(copy.projectDir, script.replace('.gd', '.state-1.json'));
+    expect(await copy.snapshots()).toEqual([]);
+    await writeFile(state, '{"score":4}');
+    expect(await copy.snapshots()).toEqual([{ step: 'after', state: { score: 4 } }]);
+    for (const bad of ['null', '[1]', 'invalid', JSON.stringify({ text: 'x'.repeat(16384) })]) {
+      await writeFile(state, bad);
+      await expect(copy.snapshots()).rejects.toThrow(/Godot state/);
+    }
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
+it.runIf(process.env.PIXO_TEST_GODOT)('replays real Godot input, including a drag and pause, without patching the game', { timeout: 120_000 }, async () => {
+  const scratch = await mkdtemp(path.join(tmpdir(), 'pixo-input-'));
+  try {
+    const game = path.join(scratch, 'original');
+    const movie = path.join(scratch, 'recording');
+    await Promise.all([mkdir(game), mkdir(movie)]);
+    const config = 'config_version=5\n[application]\nrun/main_scene="res://main.tscn"\n[display]\nwindow/size/viewport_width=1280\nwindow/size/viewport_height=720\n[autoload]\nKeep="*res://keep.gd"\n';
+    await writeFile(path.join(game, 'project.godot'), config);
+    await writeFile(path.join(game, 'keep.gd'), 'extends Node\nfunc _ready():\n    print("existing autoload")\n');
+    await writeFile(path.join(game, 'main.tscn'), '[gd_scene load_steps=2 format=3]\n[ext_resource type="Script" path="res://main.gd" id="1"]\n[node name="Main" type="Node"]\nscript = ExtResource("1")\n');
+    await writeFile(path.join(game, 'main.gd'), `extends Node
+
+var clicks := 0
+
+func openpixo_state() -> Dictionary:
+    return {"clicks": clicks, "paused": get_tree().paused}
+
+func _ready():
+    process_mode = Node.PROCESS_MODE_ALWAYS
+    get_tree().paused = true
+
+func _process(_delta):
+    if Input.is_action_pressed("ui_left"):
+        print("left polled")
+
+func _input(event):
+    if event is InputEventKey:
+        print("key ", event.keycode, " ", event.pressed)
+        if event.keycode == KEY_LEFT and event.pressed:
+            get_tree().paused = false
+    if event is InputEventMouseButton:
+        if event.pressed:
+            clicks += 1
+        print("mouse ", event.pressed)
+    if event is InputEventMouseMotion and event.button_mask == MOUSE_BUTTON_MASK_LEFT:
+        print("dragged")
+`);
+    const request = parseGamePlaytestRequest({ durationMs: 1000, script: [
+      { capture: 'start' }, { wait: 100 }, { key: 'ArrowLeft', press: true, holdMs: 100 },
+      { click: [20, 40] }, { move: [90, 60] }, { drag: { from: [10, 20], to: [30, 60] } },
+      { key: 'Control', down: true }, { key: 'a', press: true }, { key: 'Control', down: false },
+      { mouseDown: [75, 20] }, { wait: 50 }, { mouseUp: [95, 20] }, { capture: 'after' },
+    ] });
+    const copy = await prepareGodotPlayback(game, movie, { ...request, assertions: [{ step: 'after', path: 'clicks', op: 'eq', value: 3 }] });
+    const run = await godotSmokeRunner(process.env.PIXO_TEST_GODOT!, scratch, copy.projectDir);
+    const { stdout, stderr } = await run(['--fixed-fps', '30', '--quit-after', '30']);
+    expect(stdout + stderr).not.toMatch(/SCRIPT ERROR|Unknown playtest key/);
+    expect(stdout).toContain('existing autoload');
+    expect(stdout).toContain('left polled');
+    expect(stdout).toContain('key 65 true');
+    expect(stdout).toContain('key 65 false');
+    expect(stdout.match(/mouse true/g)).toHaveLength(3);
+    expect(stdout.match(/mouse false/g)).toHaveLength(3);
+    expect(stdout).toContain('dragged');
+    expect(await copy.completed()).toBe(true);
+    expect(await copy.snapshots()).toEqual([
+      { step: 'start', state: { clicks: 0, paused: true } },
+      { step: 'after', state: { clicks: 3, paused: false } },
+    ]);
+    expect(await readFile(path.join(game, 'project.godot'), 'utf8')).toBe(config);
+    expect((await readdir(game)).sort()).toEqual(['keep.gd', 'main.gd', 'main.tscn', 'project.godot']);
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+});

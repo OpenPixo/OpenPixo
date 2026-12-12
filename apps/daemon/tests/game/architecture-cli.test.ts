@@ -37,6 +37,24 @@ it('sends camera and independent gameplay choices through create-game and return
   expect(output()).toEqual(result);
 });
 
+it('previews, creates and clears requested helpers without persisting their implicit dependencies', async () => {
+  const modules = 'quests, crafting,quests';
+  fetchMock.mockResolvedValueOnce(Response.json({ templates: [] }));
+  await runGameTemplateProjectCli('game-templates', { modules, json: true }, deps);
+  expect(new URL(String(fetchMock.mock.calls[0]?.[0])).searchParams.get('modules')).toBe('quests,crafting');
+  fetchMock.mockResolvedValueOnce(Response.json({ project: { id: 'p1' } }));
+  await runGameTemplateProjectCli('create-game', { template: 'phaser3-vite', modules, dir: tmpdir(), name: 'inventory', json: true }, deps);
+  expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body)).setup).toEqual({ modules: ['quests', 'crafting'] });
+  const setup = { architecture, modules: ['quests', 'crafting'] as ('quests' | 'crafting')[] };
+  expect(formatGameSetup({ setup, missingSteps: [] })).toContain('modules\tquests,crafting');
+  fetchMock.mockResolvedValueOnce(Response.json({ setup })).mockResolvedValueOnce(Response.json({ setup: { architecture } }));
+  await runProjectGameSetupCli(['p1', '--modules=', '--json']);
+  expect(JSON.parse(String(fetchMock.mock.calls[3]?.[1]?.body))).toEqual({ setup: { architecture } });
+  for (const invalid of ['action-rpg', '../escape', 'quests,,crafting']) {
+    await expect(gameSetupFromCliFlags({ modules: invalid })).rejects.toThrow(/modules/);
+  }
+});
+
 it('updates only the requested choices in game-setup, keeping other answers and displaying them', async () => {
   const result = { setup: { perspective: 'isometric-3d' as const, architecture }, missingSteps: [] };
   fetchMock.mockResolvedValueOnce(Response.json({ setup: { architecture: { ...architecture, world: 'arena' } } }))

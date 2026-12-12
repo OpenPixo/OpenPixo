@@ -51,7 +51,7 @@ After the parent's `pixo game verify` step, collect a run of small pickups and o
 ]
 ```
 
-Check: the item reacts on touch, the counter changes when the flight lands, a fast streak does not spawn one pop per item, a big reward returns control within its budget, and the counter's final value equals the gameplay value. Listen for the rising pitch by playing it. Godot capture injects no input and Unity has no capture; play those by hand.
+Check: the item reacts on touch, the counter changes when the flight lands, a fast streak does not spawn one pop per item, a big reward returns control within its budget, and the counter's final value equals the gameplay value. Listen for the rising pitch by playing it. Replay the script on Godot 4 or web. Test Unity by hand.
 
 ## Common mistakes
 

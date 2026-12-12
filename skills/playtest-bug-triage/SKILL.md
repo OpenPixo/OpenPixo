@@ -69,7 +69,7 @@ pixo game playtest --script - --duration 4 --json
 - **Start past the Title screen:** if the game boots into a `Title` menu, put `{"wait": 400}, {"key": "Enter", "press": true}, {"wait": 400}` at the start of the stdin `--script -` JSON so gameplay inputs actually reach the `Game` scene!
 - Choose presets by bindings: `runJump` uses `ArrowRight` and `Space`, `wasd` uses `WASD`. `--seed` applies only to `random` or `monkey` (`0..4294967295`).
 - Mouse coordinates are in the `1280 × 720` capture viewport: for a `Phaser.Scale.FIT` game of logical size `(gw, gh)`, compute `scale = Math.min(1280 / gw, 720 / gh)` and map logical `(lx, ly)` to `[Math.round((1280 - gw * scale) / 2 + lx * scale), Math.round((720 - gh * scale) / 2 + ly * scale)]`.
-- On Godot 4, `pixo game playtest --duration 8 --json` runs `--write-movie` without host key injection: drive automated repro steps inside `if OS.has_feature("movie"):`, then inspect `playtest.overview.path` with `pixo look` (text-only runs; otherwise open the image yourself).
+- On Godot 4, run `pixo game playtest --script - --duration 8 --json` with the reproduction steps on stdin. Inspect `playtest.overview.path` directly or use `pixo look` (text-only runs only). A renderer is required. Measure performance in a separate interactive run.
 
 Example `repro.json` for hover, hold, release and drag; replace points to match the defect:
 

@@ -66,7 +66,7 @@ After the parent's `pixo game verify` step, enter the arena from the checkpoint 
 ]
 ```
 
-Then play the fight: check each threshold triggers once, a big hit cannot skip a phase, a death respawns near the arena with a short intro, and the arena opens on defeat. Log phase changes with health values. Godot capture injects no input and Unity has no capture; play those by hand.
+Then play the fight: check each threshold triggers once, a big hit cannot skip a phase, a death respawns near the arena with a short intro, and the arena opens on defeat. Log phase changes with health values. Replay the script on Godot 4 or web. Test Unity by hand.
 
 ## Common mistakes
 

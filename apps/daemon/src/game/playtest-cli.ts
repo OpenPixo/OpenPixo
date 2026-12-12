@@ -1,7 +1,7 @@
 import { open } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
-import { PRODUCT_CLI_NAME, GAME_PLAYTEST_LIMITS, GAME_PLAYTEST_PRESET_IDS, GAME_PLAYTEST_PRESETS, gamePlaytestPreset,
-  gamePlaytestPresetInfo, gameViewportText, isGamePlaytestPresetId, isGamePlaytestSeed, parseGamePlaytestRequest, parseGameViewportText,
+import { PRODUCT_CLI_NAME, GAME_ASSERTION_GENRES, GAME_PLAYTEST_LIMITS, GAME_PLAYTEST_PRESET_IDS, GAME_PLAYTEST_PRESETS, gamePlaytestPreset,
+  gamePlaytestPresetInfo, gameStarterPlaytest, gameViewportText, isGamePlaytestPresetId, isGamePlaytestSeed, parseGamePlaytestRequest, parseGameViewportText,
   randomGamePlaytestSeed, type GamePlaytestReport, type GameViewport, type GameVerifyContext, type GamePlaytestResult, type GameWebCaptureResult } from '@openpixo/contracts';
 import { resolveDaemonUrl } from '../daemon-url.js';
 import { decodeAgentTextBytes } from '../text-file-decoding.js';
@@ -9,9 +9,13 @@ import { gameToolResolver } from './verify.js';
 import { playtestGame } from './playtest.js';
 import { gameReportPathFromArgs, writeGameErrorReport, writeGameReport } from './cli-report.js';
 
-export const GAME_PLAYTEST_USAGE = PRODUCT_CLI_NAME + ' game playtest [--project <id>] [--script <file|-> | --preset <'
+const starterGenres = GAME_ASSERTION_GENRES.filter(genre => gameStarterPlaytest(genre)).join(', ');
+export const GAME_PLAYTEST_USAGE = PRODUCT_CLI_NAME + ' game playtest [--project <id>] [--starter-inputs <genre> | --script <file|-> [--assert-genre <genre> | --assertions-file <file|->] | --preset <'
   + GAME_PLAYTEST_PRESET_IDS.join('|') + '> [--seed <0..4294967295>]] [--duration <seconds: 0.1..30>] [--viewport <WIDTHxHEIGHT, default 1280x720>] [--json] [--report <file>]\n'
-  + PRODUCT_CLI_NAME + ' game playtest --list-presets [--json]';
+  + PRODUCT_CLI_NAME + ' game playtest --list-presets [--json]\n'
+  + '    --starter-inputs runs the default Phaser controls and gameplay checks for ' + starterGenres + '.\n'
+  + '    Use named capture steps in --script for gameplay checks. Supported genres include ' + GAME_ASSERTION_GENRES.join(', ') + '.\n'
+  + '    --assertions-file accepts a JSON array such as [{"step":"harvest","path":"harvested","op":"gt","value":0}].';
 
 /** Expand --preset/--seed through the same pure preset functions the UI uses. A seeded preset without
  * --seed draws a fresh seed; the report records it so the run can be replayed with --seed. */
@@ -41,25 +45,27 @@ function gamePlaytestReplayHint(report: GamePlaytestReport): string | null {
     + (report.viewport ? ' --viewport ' + gameViewportText(report.viewport) : '') : '');
 }
 /** A script written from PowerShell carries a byte order mark; see `decodeAgentTextBytes`. */
-export async function readGamePlaytestScript(file: string): Promise<unknown> {
+export async function readGamePlaytestScript(file: string, kind: 'script' | 'assertions' = 'script'): Promise<unknown> {
+  const limit = kind === 'script' ? GAME_PLAYTEST_LIMITS.scriptBytes : 512 * 1024;
+  const tooLarge = () => new Error('Playtest ' + kind + ' exceeds ' + limit / 1024 + ' KiB');
   if (file === '-') {
     const chunks: Buffer[] = [];
     let size = 0;
     for await (const chunk of process.stdin) {
       const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8');
       size += bytes.length;
-      if (size > GAME_PLAYTEST_LIMITS.scriptBytes) throw new Error('Playtest script exceeds 32 KiB');
+      if (size > limit) throw tooLarge();
       chunks.push(bytes);
     }
     return JSON.parse(decodeAgentTextBytes(Buffer.concat(chunks)));
   }
   const handle = await open(file, 'r');
   try {
-    if ((await handle.stat()).size > GAME_PLAYTEST_LIMITS.scriptBytes) throw new Error('Playtest script exceeds 32 KiB');
+    if ((await handle.stat()).size > limit) throw tooLarge();
     // Bound the read even if another writer grows the file after stat.
-    const bytes = Buffer.alloc(GAME_PLAYTEST_LIMITS.scriptBytes + 1);
+    const bytes = Buffer.alloc(limit + 1);
     const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0);
-    if (bytesRead > GAME_PLAYTEST_LIMITS.scriptBytes) throw new Error('Playtest script exceeds 32 KiB');
+    if (bytesRead > limit) throw tooLarge();
     return JSON.parse(decodeAgentTextBytes(bytes.subarray(0, bytesRead)));
   } finally { await handle.close(); }
 }
@@ -70,9 +76,22 @@ export async function runGamePlaytestCli(args: string[]): Promise<void> {
     if (args.includes('--help') || args.includes('-h')) { console.log(GAME_PLAYTEST_USAGE); return; }
     const { values } = parseArgs({ args: args.slice(1), options: {
       project: { type: 'string' }, script: { type: 'string' }, duration: { type: 'string' },
+      'assert-genre': { type: 'string' }, 'assertions-file': { type: 'string' }, 'starter-inputs': { type: 'string' },
       preset: { type: 'string' }, seed: { type: 'string' }, 'list-presets': { type: 'boolean' }, viewport: { type: 'string' },
       json: { type: 'boolean' }, report: { type: 'string' }, 'daemon-url': { type: 'string' },
     } });
+    const starter = values['starter-inputs'];
+    if (starter !== undefined && (values.script !== undefined || values.preset !== undefined || values.seed !== undefined
+      || values['list-presets'] || values['assert-genre'] !== undefined || values['assertions-file'] !== undefined)) {
+      throw new Error('--starter-inputs supplies its own script and gameplay checks. Omit other input, preset and assertion flags.');
+    }
+    const inputs = starter === undefined ? undefined : gameStarterPlaytest(starter);
+    if (starter !== undefined && !inputs) throw new Error('No starter inputs for that genre. Choose one of ' + starterGenres + '.');
+    const assertGenre = starter ?? values['assert-genre'], assertionsFile = values['assertions-file'];
+    const checking = assertGenre !== undefined || assertionsFile !== undefined;
+    if (assertGenre !== undefined && assertionsFile !== undefined) throw new Error('Choose either --assert-genre or --assertions-file');
+    if (checking && !inputs && (!values.script || values['list-presets'])) throw new Error('Gameplay assertions require --script with named capture steps');
+    if (values.script === '-' && assertionsFile === '-') throw new Error('Only one of --script and --assertions-file can read stdin');
     if (values['list-presets']) { printGamePlaytestPresets(json); return; }
     if (values.preset !== undefined && values.script !== undefined) throw new Error('Use either --script or --preset, not both');
     if (values.seed !== undefined && values.preset === undefined) throw new Error('--seed needs a seeded --preset (random or monkey)');
@@ -80,9 +99,12 @@ export async function runGamePlaytestCli(args: string[]): Promise<void> {
     if (!projectId) throw new Error('Project id required. ' + GAME_PLAYTEST_USAGE);
     const viewport = values.viewport === undefined ? undefined : parseGameViewportText(values.viewport);
     const request = parseGamePlaytestRequest({
+      ...inputs,
       ...(values.preset !== undefined ? gamePlaytestPresetRequest(values.preset, values.seed, viewport) : {}),
       ...(viewport ? { viewport } : {}),
       ...(values.script ? { script: await readGamePlaytestScript(values.script) } : {}),
+      ...(assertGenre !== undefined ? { assertGenre } : {}),
+      ...(assertionsFile !== undefined ? { assertions: await readGamePlaytestScript(assertionsFile, 'assertions') } : {}),
       ...(values.duration !== undefined ? { durationMs: Number(values.duration) * 1000 } : {}),
     });
     const base = (await resolveDaemonUrl({ flagUrl: values['daemon-url'] ?? null })).replace(/\/$/, '');
@@ -103,6 +125,9 @@ export async function runGamePlaytestCli(args: string[]): Promise<void> {
         ...(context.webCaptureAvailable ? { captureWeb: input => api<GameWebCaptureResult>('verify/capture', input) } : {}) });
       result = await api<GamePlaytestResult>('verify/register', { result: local, runId: context.runId ?? process.env.PIXO_RUN_ID });
     } else result = await api<GamePlaytestResult>('playtest', request);
+    const assertions = result.playtest.assertions;
+    if (checking && result.status === 'passed' && !assertions?.checks.length) throw new Error('No gameplay assertion results returned');
+    if (result.status === 'passed' && assertions?.ok === false) result = { ...result, status: 'failed' };
     const saved = await writeGameReport(values.report, result);
     if (json) process.stdout.write(JSON.stringify(result, null, 2) + '\n');
     else {
@@ -111,6 +136,11 @@ export async function runGamePlaytestCli(args: string[]): Promise<void> {
       const replay = gamePlaytestReplayHint(result.playtest);
       if (replay) console.log(replay);
       if (result.playtest.reasonCode) console.log(result.playtest.reasonCode);
+      if (assertions) {
+        const failures = assertions.checks.filter(check => !check.ok);
+        console.log('Gameplay checks passed ' + (assertions.checks.length - failures.length) + '/' + assertions.checks.length);
+        for (const check of failures) console.log('  ' + check.step + ' · ' + check.path + ' — ' + check.message);
+      }
       for (const guidance of result.missingToolGuidance ?? []) console.log(guidance.hint);
       if (result.playtest.fps) console.log('FPS avg/min: ' + result.playtest.fps.avg.toFixed(1) + '/' + result.playtest.fps.min.toFixed(1));
       if (result.playtest.overview) console.log('Overview (every frame in one image): ' + result.playtest.overview.path);

@@ -567,6 +567,21 @@ useful progress and for planning a new game. The canonical contract includes con
 localized labels and option values; retired style surveys and annotation context
 are absent. Do not duplicate that text in another composer.
 
+## Reusable starter modules and editable content
+
+In tool-enabled builds, a compatible game setup prompts the agent to inspect
+`src/openpixo-view.json` and the installed helpers in `src/openpixo/` before
+adding new systems. A genre alone can select a kit. Explicit view and gameplay
+choices still take precedence. Planning and text-only prompts omit these commands.
+
+For Phaser kits that consume `src/openpixo-content.json`, inspect
+`pixo game content list --json`. Preview generated rows with
+`pixo game content generate <kind> --seed <n> --json`. Use
+`validate --prompt-file <path|->` and `simulate <kind> --prompt-file <path|->`
+on the proposed document. For an approved edit, pass the edited list response
+with its original `fileHash` to `pixo game content replace --prompt-file <path|-> --json`.
+Check that the running game uses the data. A simulation alone cannot establish playability.
+
 ## Scripted playtesting
 
 The verification block teaches `pixo game playtest --script <file|-> --duration <seconds> --json` for gameplay and interaction changes. The shared `GamePlaytestRequest` accepts bounded wait/key/click/move/mouseDown/mouseUp/drag/capture steps, a duration of at most 30 seconds, and a capture interval; at most 24 frames are retained. Pointer coordinates use the chosen viewport (default 1280×720). `move` hovers or aims, paired `mouseDown`/`mouseUp` steps hold and release the left button, and `drag` specifies `from`, `to` and optional `durationMs` for a smooth left-button gesture.
@@ -575,7 +590,11 @@ The verification block teaches `pixo game playtest --script <file|-> --duration 
 
 `--compare <path>` on `pixo game verify --screenshot` (HTTP `compare`, a project-relative PNG, JPEG or WebP checked by `parseGameCompareTarget` and resolved inside the project folder before the game starts) puts that target picture and the first screenshot side by side at one height in one JPEG, returned as `comparison: { target, image }` and kept through registration. The block tells the agent to add it when a screen has a target picture and to judge the layout against it before any detail; the game view's 上次验证 row shows the comparison and its Run + screenshot keeps comparing with the same target. A target the CLI names must exist (a typo stops before the game starts); the target the game view sends again only rides along, so once that image is renamed or deleted the screenshot still runs and the result carries `comparisonSkipped: { target, reason: 'missing' }` instead of a comparison, which ends the carry-over (2026-12-11: a deleted layout image blocked every later screenshot from the view). 2026-12-06: an agent that put a thumbnail of the concept in a grid of eight screenshots called web-like screens "consistent".
 
-`pixo game playtest --list-presets --json` lists observe, runJump, wasd, clickGrid, drag, random and monkey. `pixo game playtest --preset <id> [--seed <n>] --json` expands a shared preset instead of reading `--script`. Random and monkey accept a seed from 0 to 4294967295; the report records even an automatically chosen seed so the same preset and seed replay the same inputs. Agents select or customize inputs to exercise the changed behavior, then inspect frames, console/page errors and measured rAF min/average FPS before reporting results. Godot movie capture has no input replay and reports no measured FPS. The engine profile says so up front (`ENGINE_PLAYTEST_FACTS` in `openpixo-game.ts`, a `- Playtest:` line for Godot, Unity, Unreal and Bevy), so the agent does not learn it from `SCRIPT_UNSUPPORTED`: for Godot it adds an autotest autoload that acts only under `OS.has_feature("movie")`, presses input actions from code and reports a miss with `push_error`, which the host's Godot error scan turns into a failed playtest. That scan ignores the .NET build's own `.NET` startup errors (a missing .NET SDK) for a project without C# (`playtest-diagnostics.ts`), in `game verify` and `game playtest` alike.
+`pixo game playtest --list-presets --json` lists observe, runJump, wasd, clickGrid, drag, random and monkey. Use `--preset <id> [--seed <n>]` or `--script <file|->`. Random and monkey accept a seed from 0 to 4294967295. The report records the seed for replay even when the host chose it. Inspect the frames and errors, plus measured minimum and average frame rates on web.
+
+The Godot 4 engine profile explains that the host replays scripted or preset input in a private copy of the project. Movie capture advances at a fixed 30 fps, so `playtest.fps` is null. Keep the input driver out of the user's project and avoid desktop input or screen capture. Script errors fail the playtest. For a project without C#, `playtest-diagnostics.ts` ignores missing .NET SDK startup errors in both verify and playtest.
+
+For live state checks, add `--assert-genre <id>` or `--assertions-file <path|->` to a script. Only one file can come from stdin. Each named capture must match a unique step in order. For example, `{"capture":"harvest"}` lets the custom assertion array `[{"step":"harvest","path":"harvested","op":"gt","value":0}]` check the result of harvesting. At that instant the game exposes its actual state synchronously through `window.openpixoState()` on web or `current_scene.openpixo_state() -> Dictionary` in Godot. A missing required step, state or field fails the check.
 
 The verification block also says to run each check as its own plain command and to keep its JSON with `--report <file>`, never by chaining, piping, redirecting or assigning it (C20, 2026-11-21: Codex wrapped each Godot check in a new shell shape, so every one asked the user for approval). The cause of those approvals is fixed in the host, not the prompt: a Godot check or playtest gets its own editor-settings, log and `user://` folders under the game's verification artifacts (`apps/daemon/src/game/godot-home.ts`), which the agent's sandbox may write, instead of the user profile, which it may not.
 

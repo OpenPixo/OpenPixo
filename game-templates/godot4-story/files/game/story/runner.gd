@@ -153,6 +153,20 @@ func command_at(entry: Array) -> Dictionary:
 	return commands[entry[1]] if entry[1] < commands.size() else {}
 
 
+## One-based indexes keep zero available until a choice appears in the log.
+func playtest_position() -> Dictionary:
+	var choice := 0
+	for i in range(history.size() - 1, -1, -1):
+		if history[i].size() > 2:
+			choice = int(history[i][2]) + 1
+			break
+	var order: Array = book.order
+	return {
+		"label": label, "index": index, "choice": choice,
+		"branch": order.find(label) + 1 if choice > 0 else 0,
+	}
+
+
 func to_save() -> Dictionary:
 	return {
 		"label": label, "index": index, "variables": variables.duplicate(true), "background": background,

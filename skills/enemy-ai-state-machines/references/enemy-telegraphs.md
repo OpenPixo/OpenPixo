@@ -57,7 +57,7 @@ After the parent's `pixo game verify` step, stand still in range and capture dur
 ]
 ```
 
-Adjust waits to the attack's row. Check: the wind-up frame differs in silhouette, the area marker matches the hit area, damage arrives only after the tell, and a stun during wind-up cancels everything. Log state entry times to compare with the table. Then play it: the player should avoid each attack after seeing it once or twice. Godot capture injects no input and Unity has no capture; play those by hand.
+Adjust waits to the attack's row. Check: the wind-up frame differs in silhouette, the area marker matches the hit area, damage arrives only after the tell, and a stun during wind-up cancels everything. Log state entry times to compare with the table. Then play it: the player should avoid each attack after seeing it once or twice. Replay the script on Godot 4 or web. Test Unity by hand.
 
 ## Common mistakes
 

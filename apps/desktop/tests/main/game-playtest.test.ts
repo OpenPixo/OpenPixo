@@ -23,7 +23,9 @@ it('replays trusted keyboard/mouse input, captures labels, records early console
     } }; });
   const promise = captureGamePage({ url: 'http://localhost:5199/', timeoutMs: 1000, waitMs: 0,
     playtest: { durationMs: 100, script: [{ key: 'ArrowRight', down: true }, { wait: 20 }, { key: 'Space', press: true, holdMs: 10 },
-      { click: [10, 20] }, { capture: 'jump' }] } });
+      { click: [10, 20] }, { capture: 'jump' },
+      { key: 'Control', press: true, holdMs: 10 }, { key: 'Alt', press: true, holdMs: 10 },
+      { key: 'Shift', press: true, holdMs: 10 }] } });
   await vi.runAllTimersAsync();
   const result = await promise;
   expect(events).toEqual(['about:blank', 'renderer-ready', 'attach', 'http://localhost:5199/']);
@@ -33,6 +35,12 @@ it('replays trusted keyboard/mouse input, captures labels, records early console
     console: [{ level: 'warning', text: 'fixture warning' }], pageErrors: ['Uncaught fixture error'],
     frames: expect.arrayContaining([expect.objectContaining({ label: 'jump' })]) } });
   expect(debuggerApi.sendCommand).toHaveBeenCalledWith('Input.dispatchKeyEvent', expect.objectContaining({ type: 'keyDown', key: 'ArrowRight' }));
+  for (const key of ['Control', 'Shift', 'Alt']) {
+    for (const type of ['keyDown', 'keyUp']) {
+      expect(debuggerApi.sendCommand).toHaveBeenCalledWith('Input.dispatchKeyEvent',
+        expect.objectContaining({ type, key, code: key + 'Left' }));
+    }
+  }
   expect(debuggerApi.sendCommand).toHaveBeenCalledWith('Input.dispatchKeyEvent', expect.objectContaining({ type: 'keyUp', key: 'ArrowRight' }));
   expect(debuggerApi.sendCommand).toHaveBeenCalledWith('Input.dispatchMouseEvent', expect.objectContaining({ type: 'mousePressed', x: 10, y: 20 }));
   expect(destroy).toHaveBeenCalledOnce(); expect(debuggerApi.detach).toHaveBeenCalledOnce();

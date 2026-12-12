@@ -43,12 +43,13 @@ class Orchard extends Phaser.Scene {
     this.registerInput();
     this.renderWorld(0, false);
     // Read-only values for playtests. No test shortcut changes the live simulation.
-    Object.assign(window, { orchard: { state: () => {
+    const state = () => {
       const r = this.run;
       return { phase: this.screen, x: r.x, y: r.y, hp: r.hp, level: r.level, xp: r.xp,
         kills: r.kills, elapsed: r.elapsed, duration: r.duration, wave: r.wave, muted: this.muted,
         offers: [...r.offers], ranks: { ...r.ranks }, enemies: r.enemies.filter(e => e.active).length };
-    } } });
+    };
+    Object.assign(window, { orchard: { state }, openpixoState: state });
   }
 
   private registerInput() {

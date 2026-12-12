@@ -57,7 +57,7 @@ export async function registerGameVerifyResult(dir: string, input: unknown, runI
     if (overviewRef !== undefined && (typeof overviewRef !== 'string' || value.screenshots.some(shot => shot.ref === overviewRef))) throw new Error('Invalid playtest overview');
     const overview = overviewRef === undefined ? undefined : await gameVerifyImage(dir, overviewRef);
     result.playtest = normalizeGamePlaytestReport(value.playtest, result.screenshots, overview);
-    if (result.status === 'passed' && (!result.playtest.completed || !result.playtest.frames.length
+    if (result.status === 'passed' && (!result.playtest.completed || !result.playtest.frames.length || result.playtest.assertions?.ok === false
       || result.playtest.pageErrors.length || result.playtest.console.some(message => message.level === 'error'))) throw new Error('Invalid passing playtest result');
   }
   if (value.comparison !== undefined) {

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { afterEach, expect, it } from 'vitest';
+import { parseGamePlaytestRequest } from '@openpixo/contracts';
 import { copyGameTemplate, listGameTemplates } from '../../src/game/templates.js';
 
 const templatesRoot = fileURLToPath(new URL('../../../../game-templates/', import.meta.url));
@@ -65,6 +66,13 @@ it('gives both story kits short project notes that agents load on their own', as
     expect(notes, id).toMatch(/^# Project notes/);
     expect(notes, id).toContain('story/<language>/*.story');
   }
+});
+
+it('ships a playable visual novel script with a visit to the title between save and reload', async () => {
+  const script: unknown = JSON.parse(await read(KIT, 'scripts/playtest.json'));
+  const request = parseGamePlaytestRequest({ script, durationMs: 7000, assertGenre: 'visual-novel' });
+  expect(request.script.flatMap(step => 'capture' in step ? [step.capture] : []))
+    .toEqual(['choose', 'branch', 'save', 'title', 'reload', 'ending']);
 });
 
 it('checks its story with Node alone, naming the file and line of a broken translation', async () => {

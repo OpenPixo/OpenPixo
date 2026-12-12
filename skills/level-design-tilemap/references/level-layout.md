@@ -46,7 +46,7 @@ Measure every required jump against the movement budget from the parent skill, w
 
 ## Verify in a playtest
 
-After the parent's `pixo game verify` step, play the critical path from the real spawn, die on purpose in each test section, and check the respawn. On a web build, a long hold captures the opening and the first section:
+After the parent's `pixo game verify` step, play the critical path from the real spawn, die on purpose in each test section, and check the respawn. On Godot 4 or web, a long hold captures the opening and the first section.
 
 ```json
 [
@@ -61,7 +61,7 @@ After the parent's `pixo game verify` step, play the critical path from the real
 ]
 ```
 
-Check against the beat sheet: the first frame shows the direction, each section introduces only its one element, every required jump fits the budget, the respawn after each test is close and safe, and decoration never reads as ground. Godot capture injects no input and Unity has no capture; play the route by hand in both directions.
+Check against the beat sheet: the first frame shows the direction, each section introduces only its one element, every required jump fits the budget, the respawn after each test is close and safe, and decoration never reads as ground. Replay the route in both directions on Godot 4 or web. Test Unity by hand.
 
 ## Common mistakes
 

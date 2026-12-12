@@ -61,9 +61,55 @@ When creating a project or scaffolding a starter, OpenPixo writes the selected
 Both accept `hd-2d` as a basic starting point. The project still needs its
 sprite planes, scenery and lighting.
 
-The optional `modules` array lists the TypeScript helpers copied from
+In **New game → More settings**, choose a genre, a view and any extra helpers.
+OpenPixo selects at most one playable kit for the starter and adds the helpers
+requested by the genre, architecture, kit and user. In project setup, `modules`
+contains only the extra helper IDs. In the generated `src/openpixo-view.json`,
+`modules` lists all installed files, including the kit and its dependencies.
+Each ID maps to a TypeScript file copied from
 [game-sdk/openpixo-gameplay](../game-sdk/openpixo-gameplay/) to `src/openpixo/`.
-Only explicit setup choices add helpers.
+
+### Playable modules
+
+Check a combination before creating a project with these read-only commands.
+Inspect `includedModules` on each returned template.
+
+```sh
+pixo project game-templates --genre tactics --perspective top-down-2d --world board --combat turn-based --json
+pixo project game-templates --genre action-rpg --perspective isometric-2d --world rooms --combat active --progression loot --modules quests,crafting --json
+```
+
+| Starter | Setup genre | Module | Example loop |
+| --- | --- | --- | --- |
+| Phaser | `deckbuilder` | `deckbuilder` | Draw, play, discard, buy a card and start another round |
+| Phaser | `tower-defense` | `tower-defense` | Build, acquire a target and clear a wave |
+| Phaser | `life-sim` | `farming` | Plant, sleep, harvest, sell and reload |
+| Phaser | `turn-based-rpg` | `rpg` | Enter an encounter, apply a status effect and earn XP |
+| Phaser | `tactics` | `tactics` | Move into cover, let the opponent move and resolve the turn |
+| Phaser | `management` | `management` | Produce, sell and expand capacity |
+| Phaser | `action-rpg`, `hack-slash` | `action-rpg` | Move, cast, collect a drop, equip it and leave the room |
+| Phaser | `roguelike` | `action-rpg` with `runs` | Clear a seeded floor and choose an upgrade |
+| Three.js | `horror` or exploration | `exploration` | Move through the scene and interact with objects |
+| Three.js | `racing` | `racing` | Cross checkpoints in order, finish a lap and chase a ghost |
+
+The six turn and board kits accept UI, top-down and isometric 2D views.
+The action kit accepts top-down or isometric 2D, active combat, an arena,
+rooms or a dungeon, and loot, run upgrades or persistent progression.
+Add the `runs` helper to an action RPG to enable the roguelike loop.
+Exploration supports first and third person. Racing accepts the four 3D
+views listed above. A first- or third-person view can also select exploration
+when no more specific genre module applies. The
+[selection rules](../packages/contracts/src/api/game-composition.ts) use
+structured choices and allow omitted fields. An incompatible choice can
+leave a basic starter available without the genre module. For example,
+choosing real-time combat skips the turn-based tactics loop.
+
+See the [Phaser project guide](phaser3-vite/files/README.md) and
+[Three.js project guide](threejs-vite/files/README.md) for controls, editable
+data, artwork and local checks. A module supplies a starting loop. The
+project still needs its own content, presentation and any additional rules.
+
+### Shared helpers
 
 | Setup field | Values | Helper |
 | --- | --- | --- |
@@ -72,10 +118,22 @@ Only explicit setup choices add helpers.
 | `progression` | `loot` | `equipment` |
 | `progression` | `run-upgrades` | `progression` |
 
-Import the helpers into the game and connect them to input, rules and rendering.
-Changing the list by hand does not copy files. This setup applies only when
-installing these two starters. Editing a project's setup later leaves its code
-intact. Godot projects and dedicated kits keep their own starter files.
+The [module registry](../packages/contracts/src/api/game-module-registry.ts)
+lists the available helpers and their dependencies. For example, selecting
+`crafting` and `quests` also installs `inventory` and `events`. The resolver
+places dependencies first and installs each file once. A path or playable kit
+ID in the extra helper list fails validation.
+
+Some genres supply helpers for a custom game. Survival crafting adds
+`crafting`, `building`, `world` and `persistence`. City building combines
+`building`, `economy`, `world` and `persistence`. Automation combines
+`crafting`, `building`, `economy` and `world`. Idle games start with
+`economy`, `world` and `persistence`. Import the helpers in the game and
+connect them to its rules and controls. Adding a helper alone creates no UI.
+
+These files are copied when installing the two web starters. Editing the
+setup or JSON list later leaves the installed files intact. Godot projects
+and dedicated kits keep their own starter files.
 
 ## Godot starters and playable kits
 
@@ -93,8 +151,8 @@ Steam needs from its first scene, so a project extends them instead of rewriting
   CSV as it is, so an edit needs no import step and the file is exported as written.
 
 They carry no Steamworks code and no App ID; the `steam-release` skill adds those when
-a project calls for it. Everything except `project.godot`'s name and `game/` is
-identical in both starters, so change them together. Each starter's `README.md`
+a project calls for it. The project name, gameplay and `AGENTS.md` vary by
+dimension. Keep the shared infrastructure in sync. Each starter's `README.md`
 explains how to extend it. `godot --headless --path . --import --quit` validates
 import for either. `--script` runs before autoloads exist, so `--check-only` works
 only on a script that does not name one, such as `game/player.gd`.

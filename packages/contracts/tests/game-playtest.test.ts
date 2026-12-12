@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseGamePlaytestRequest, gamePlaytestFps } from '../src/api/game-project.js';
+import { GAME_ASSERTION_GENRES, GAME_ASSERTION_LIMITS, gameAssertionsFor } from '../src/api/game-assertions.js';
 
 describe('bounded game playtest input', () => {
   it('accepts the documented script and normalizes defaults', () => {
@@ -56,5 +57,47 @@ describe('bounded game playtest input', () => {
     expect(gamePlaytestFps([0, 10, 30, 50])).toEqual({ min: 50, avg: 60, samples: 3 });
     expect(gamePlaytestFps([])).toBeNull();
     expect(gamePlaytestFps([0, NaN, -2])).toBeNull();
+  });
+});
+
+describe('state assertions in playtest requests', () => {
+  const captures = (...steps: string[]) => steps.map(capture => ({ capture }));
+  const check = { step: 'buy', path: 'wallet.coins', op: 'decreased', from: 'start' };
+  const script = captures('start', 'buy');
+
+  it.each([...GAME_ASSERTION_GENRES, 'farming', 'farming and life sim', 'online-coop'])('preserves %s and checks all its capture labels', assertGenre => {
+    const names = [...new Set(gameAssertionsFor(assertGenre).map(rule => rule.step))];
+    const request = { assertGenre, script: captures(...names) };
+    const parsed = parseGamePlaytestRequest(request);
+    expect(parsed).toMatchObject(request);
+    expect(parsed).not.toHaveProperty('assertions');
+    expect(parseGamePlaytestRequest(parsed)).toEqual(parsed);
+    expect(() => parseGamePlaytestRequest({ ...request, script: request.script.slice(1) })).toThrow(/Missing playtest capture/);
+    expect(() => parseGamePlaytestRequest({ ...request, script: [...request.script].reverse() })).toThrow();
+  });
+
+  it('preserves custom checks across host validation, including multiple assertions per capture', () => {
+    const assertions = [check, { step: 'buy', path: 'inventory.0.id', op: 'eq', value: 'key' }];
+    const request = { script: [{ capture: 'start' }, { click: [10, 20] }, { capture: 'buy' }], assertions };
+    const parsed = parseGamePlaytestRequest(request);
+    expect(parsed).toMatchObject(request);
+    expect(parsed).not.toHaveProperty('assertGenre');
+    expect(parseGamePlaytestRequest(parsed)).toEqual(parsed);
+    expect(parseGamePlaytestRequest({ script, assertions: Array(GAME_ASSERTION_LIMITS.assertions).fill(check) }).assertions)
+      .toHaveLength(GAME_ASSERTION_LIMITS.assertions);
+  });
+
+  it('leaves ordinary scripts alone and rejects ambiguous requests and unobservable assertions', () => {
+    const repeated = captures('start', 'buy', 'buy');
+    expect(parseGamePlaytestRequest({ script: repeated }).script).toEqual(repeated);
+    for (const input of [
+      { assertGenre: 'farming' }, { assertGenre: '' }, { assertGenre: 'unknown', script }, { assertGenre: 42, script },
+      { assertGenre: 'racing', assertions: [check], script }, { assertions: [check] }, { assertions: null, script },
+      { assertions: [], script }, { assertions: [null], script }, { assertions: [check], script: repeated },
+      { assertions: [check], script: captures('buy') }, { assertions: [check], script: captures('buy', 'start') },
+      { assertions: [{ ...check, extra: true }], script }, { assertions: [{ ...check, op: 'anything' }], script },
+      { assertions: Array(GAME_ASSERTION_LIMITS.assertions + 1).fill(check), script },
+      { snapshots: [], script }, { assertions: [check], script, snapshots: [] },
+    ]) expect(() => parseGamePlaytestRequest(input)).toThrow();
   });
 });

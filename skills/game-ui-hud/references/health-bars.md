@@ -41,7 +41,7 @@ The bar observes the health owner's change event (`current`, `max`, `delta`) and
 
 ## Verify in a playtest
 
-After the parent's `pixo game verify` step, drive damage through the real route, not a debug setter. On web, a script that walks into the first enemy and captures twice shows both the instant drop and the trail:
+After the parent's `pixo game verify` step, drive damage through the real route. On Godot 4 or web, walk into the first enemy and capture twice to see the instant drop and the trail.
 
 ```json
 [
@@ -53,7 +53,7 @@ After the parent's `pixo game verify` step, drive damage through the real route,
 ]
 ```
 
-Adapt keys and timing to the game; points are in the 1280 × 720 capture viewport. Godot capture injects no input and Unity has no capture, so play those by hand. Check: full, low, zero and a raised maximum; ten enemy bars at once; the smallest target resolution; restart resets the bar without a drain animation.
+Adapt keys and timing to the game; points are in the 1280 × 720 capture viewport. Replay on Godot 4 or web. Test Unity by hand. Check: full, low, zero and a raised maximum; ten enemy bars at once; the smallest target resolution; restart resets the bar without a drain animation.
 
 ## Common mistakes
 

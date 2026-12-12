@@ -67,7 +67,7 @@ After the parent's `pixo game verify` step, capture the map in three places: at 
 ]
 ```
 
-Check that the player marker moved the right amount and direction, the objective arrow points the right way, nothing decorative is drawn, and the map reads at the smallest target resolution. For a full map, check open, pan, legend and Back with keyboard and controller. For a run map, capture before and after one pick: the highlight moved to the next step and the taken path dimmed. Godot capture injects no input and Unity has no capture; play those by hand.
+Check that the player marker moved the right amount and direction, the objective arrow points the right way, nothing decorative is drawn, and the map reads at the smallest target resolution. For a full map, check open, pan, legend and Back with keyboard and controller. For a run map, capture before and after one pick: the highlight moved to the next step and the taken path dimmed. Replay the script on Godot 4 or web. Test Unity by hand.
 
 ## Common mistakes
 

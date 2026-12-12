@@ -1,10 +1,72 @@
 // Node 24 runs these checks before the browser or Phaser is installed.
 import { strict as assert } from 'node:assert';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createView, readPerspective, type Point } from '../src/view.ts';
+import { commands, selectedKit, type Rules } from '../src/kit.ts';
+import { kitConfig } from '../src/kit-data.ts';
+import { roomView } from '../src/action-board.ts';
 
 const config = JSON.parse(readFileSync(new URL('../src/openpixo-view.json', import.meta.url), 'utf8'));
 readPerspective(config.perspective);
+const kit = selectedKit(config.modules);
+const json = (file: string) => {
+  const url = new URL(`../src/${file}.json`, import.meta.url);
+  return existsSync(url) ? JSON.parse(readFileSync(url, 'utf8')) : undefined;
+};
+if (Array.isArray(config.modules) && config.modules.includes('action-rpg')) {
+  const modules = Object.fromEntries(await Promise.all(config.modules.map(async (id: string) => {
+    assert.match(id, /^[a-z][a-z0-9-]*$/);
+    return [id, await import(`../src/openpixo/${id}.ts`)];
+  })));
+  const { createActionKit } = modules['action-rpg'];
+  const options = kitConfig('action-rpg', json('kit-data'), json('openpixo-content'));
+  const project = createActionKit(modules, options);
+  const restored = createActionKit(modules, options);
+  project.act('next');
+  project.tick(1 / 60);
+  restored.load(project.save());
+  assert.deepEqual(restored.state(), project.state(), 'Action save should restore progress');
+
+  const run = createActionKit(modules);
+  for (const mode of ['top-down-2d', 'isometric-2d'] as const) {
+    const map = roomView(createView(mode, 1280, 720), run.state().rows);
+    for (const p of [run.state().player, run.state().enemy, run.state().exit]) same(map.unproject(map.project(p)), p);
+    const right = map.direction({ x: 1, y: 0 });
+    const origin = map.project({ x: 0, y: 0 }), moved = map.project(right);
+    assert.ok(moved.x > origin.x && Math.abs(moved.y - origin.y) < 1e-7);
+  }
+  const room = run.state().room;
+  for (const step of ['move', 'cast', 'collect', 'equip', 'exit', ...(modules.runs ? ['power'] : [])]) {
+    assert.equal(run.state().next, step);
+    assert.ok(run.act('next'), 'Missing action ' + step);
+    for (let i = 0; i < (step === 'move' ? 30 : 15); i++) run.tick(1 / 60);
+  }
+  assert.ok(run.state().room > room && run.state().phase === 'playing', 'Reach the next room');
+  console.log('Action checks passed');
+} else if (kit) {
+  const rules: Rules = await import(`../src/openpixo/${kit}.ts`);
+  const data = kitConfig(kit, json('kit-data'), json('openpixo-content'));
+  const project = rules.createKit(data);
+  const restored = rules.createKit(data);
+  assert.ok(project.actions().length, 'There should be a legal first action');
+  project.act(project.actions()[0].id);
+  restored.load(project.save());
+  assert.deepEqual(restored.state(), project.state(), 'The project rules must round-trip through a save');
+
+  // Exercise the reference loop separately so rebalancing a campaign can change its winning route.
+  const run = rules.createKit();
+  for (const step of rules.demoSteps) {
+    const [action] = commands(run, step);
+    assert.equal(action?.id, step, `Missing action ${step}`);
+    const before = run.state();
+    run.act(step);
+    assert.notDeepEqual(run.state(), before, `No progress after ${step}`);
+    const fresh = rules.createKit();
+    fresh.load(run.save());
+    assert.deepEqual(fresh.state(), run.state(), `Bad save after ${step}`);
+  }
+  console.log(`${kit} checks passed`);
+}
 assert.equal(readPerspective(null), 'top-down-2d');
 assert.equal(readPerspective('hd-2d'), 'top-down-2d');
 assert.throws(() => readPerspective('isometric-3d'));

@@ -1,5 +1,34 @@
-import { GAME_PLAYTEST_LIMITS, GAME_PLAYTEST_SEEDED_PRESETS, isGamePlaytestPresetId, isGamePlaytestSeed, parseGameViewport,
+import { GAME_ASSERTION_LIMITS, GAME_PLAYTEST_LIMITS, GAME_PLAYTEST_SEEDED_PRESETS, isGamePlaytestPresetId, isGamePlaytestSeed, isGameSnapshot, parseGameViewport,
+  type GameAssertionReport, type GameSnapshot,
   type GamePlaytestReport, type GameVerifyScreenshot } from '@openpixo/contracts';
+
+/** Only explicitly labelled captures can carry a bounded JSON state. */
+export function checkedSnapshots(input: unknown): GameSnapshot[] {
+  if (!Array.isArray(input) || input.length >= GAME_PLAYTEST_LIMITS.frames) throw new Error('Invalid playtest snapshots');
+  const seen = new Set<string>();
+  return input.map(snapshot => {
+    if (!isGameSnapshot(snapshot) || !/^[\w-]{1,64}$/.test(snapshot.step) || seen.has(snapshot.step)
+      || Buffer.byteLength(JSON.stringify(snapshot.state)) > GAME_ASSERTION_LIMITS.snapshotBytes) {
+      throw new Error('Invalid playtest snapshot');
+    }
+    seen.add(snapshot.step);
+    return { step: snapshot.step, state: snapshot.state };
+  });
+}
+
+function checkedAssertions(report: GameAssertionReport, snapshots: GameSnapshot[]): GameAssertionReport {
+  if (!report || typeof report.ok !== 'boolean' || !Array.isArray(report.checks) || !report.checks.length
+    || report.checks.length > GAME_ASSERTION_LIMITS.assertions) throw new Error('Invalid gameplay checks');
+  const checks = report.checks.map(check => {
+    if (!check || typeof check.step !== 'string' || !/^[\w-]{1,64}$/.test(check.step)
+      || typeof check.path !== 'string' || !check.path || check.path.length > GAME_ASSERTION_LIMITS.path
+      || typeof check.ok !== 'boolean' || typeof check.message !== 'string' || check.message.length > GAME_PLAYTEST_LIMITS.messageLength
+      || (check.ok && !snapshots.some(snapshot => snapshot.step === check.step))) throw new Error('Invalid gameplay check');
+    return { step: check.step, path: check.path, ok: check.ok, message: check.message };
+  });
+  if (checks.every(check => check.ok) !== report.ok) throw new Error('Inconsistent gameplay checks');
+  return { ok: report.ok, checks };
+}
 
 /** Rebuild report frames (and the overview) from validated on-disk artifacts; ignore all client-supplied paths. */
 export function normalizeGamePlaytestReport(value: GamePlaytestReport, shots: GameVerifyScreenshot[], overview?: GameVerifyScreenshot): GamePlaytestReport {
@@ -33,7 +62,10 @@ export function normalizeGamePlaytestReport(value: GamePlaytestReport, shots: Ga
   if (seeded ? !isGamePlaytestSeed(value.seed) : value.seed !== undefined) return invalid();
   let viewport;
   try { viewport = value.viewport === undefined ? undefined : parseGameViewport(value.viewport); } catch { return invalid(); }
+  if ((value.snapshots === undefined) !== (value.assertions === undefined)) return invalid();
+  const snapshots = checkedSnapshots(value.snapshots ?? []);
   return { completed: value.completed, inputSupported: value.inputSupported, durationMs: value.durationMs,
+    ...(value.assertions !== undefined ? { snapshots, assertions: checkedAssertions(value.assertions, snapshots) } : {}),
     frames, console: messages, pageErrors: value.pageErrors, fps: fps ? { min: fps.min, avg: fps.avg, samples: fps.samples } : null,
     ...(value.reasonCode ? { reasonCode: value.reasonCode } : {}), ...(overview ? { overview } : {}),
     ...(value.preset !== undefined ? { preset: value.preset } : {}), ...(seeded ? { seed: value.seed! } : {}),

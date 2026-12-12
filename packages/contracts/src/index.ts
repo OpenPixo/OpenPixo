@@ -120,3 +120,5 @@ export * from './observability/index.js';
 export * from './api/nativeCodexProvider.js';
 
 export * from './artifacts/legacy-control-markup.js';
+export * from './api/game-content.js';
+export * from './api/game-assertions.js';

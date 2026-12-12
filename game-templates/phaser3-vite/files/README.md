@@ -2,7 +2,62 @@
 
 Use Node 24 and pnpm 10.33.2. Run `pnpm install` in the copied project, then `pnpm dev` to start Vite on loopback. `pnpm run check` checks types and view math. `pnpm run build` also bundles into `dist/`.
 
-OpenPixo writes the chosen perspective to `src/openpixo-view.json` when starting a project. Reload after changing it. Keep other fields intact.
+OpenPixo writes the chosen perspective and installed module IDs to `src/openpixo-view.json` when starting a project. Reload after changing the perspective. Keep the module list intact. Each ID corresponds to a file in `src/openpixo/`. Import additional helpers in your own code to use them in play.
+
+## Action RPG and roguelike
+
+If the list contains `action-rpg`, play in top-down or isometric 2D. With `runs` installed too, play through seeded dungeon floors, choose an upgrade between floors and keep earned currency across attempts.
+
+| Action | Controls |
+| --- | --- |
+| Move | Hold WASD or arrows, or click or tap a destination |
+| Cast or dodge | Space to cast, Shift to dodge |
+| Collect a drop and equip it | E, then Q |
+| Exit the room | F |
+| Choose a roguelike upgrade | 1 for power or 2 for vitality |
+| Save or restore in this browser | K to save, L to load |
+| Restart | R after a win or defeat |
+
+For a quick check with default rules, press **Enter** once per suggested action. Wait for the character to move, then cast, collect, equip and exit. With `runs`, press Enter again to choose power. Check `window.openpixoState()` to see the effect of each input. In OpenPixo, select the **Action RPG** or **Roguelike** gameplay check and use the starter inputs to replay this sequence.
+
+Edit `src/kit-data.json` to change `seed`, `cooldown`, `enemyHp`, `enemyAttack` or `startingPower`. The optional `src/openpixo-content.json` supplies enemy HP and attack from the selected enemy and starting power from a positive item power. By default, the first row of each table supplies these values. To pin specific rows, use IDs from your data editor. For example, if both rows exist, use
+
+```json
+{ "seed": 42, "contentRows": { "enemies": "slime", "items": "ring" } }
+```
+
+Reload after editing. Stronger enemies may require additional casts. Recheck the input sequence and try a fresh run if an older save is incompatible.
+
+Replace the fallback art with transparent PNGs in `src/kit-art/`. Use `hero.png`, `enemy.png`, `loot.png` and `portal.png`. See `src/action-scene.ts` for controls and `src/openpixo/action-rpg.ts` for the game rules.
+
+## Turn and board kits
+
+When `modules` contains one of the kits below, the game starts on its board. Select any available action by clicking, tapping or pressing **1–9**. Use the arrow buttons or Left and Right to change pages. **Enter** plays the first suggested action. **S** saves in browser storage, **L** restores and **R** starts over. Restarting leaves the save intact.
+
+| Rules in `src/openpixo/` | First loop | Replaceable images |
+| --- | --- | --- |
+| `deckbuilder.ts` | Draw, play, discard, buy and start the next round | `card`, or a card ID |
+| `tower-defense.ts` | Build, choose a target and resolve a wave | `tower`, `enemy` |
+| `farming.ts` | Plant, sleep, harvest, sell and restore the last sale | `crop`, or a crop ID |
+| `rpg.ts` | Enter a battle, ignite and finish the encounter | `player`, `enemy`, `tower` |
+| `tactics.ts` | Start, move into cover, take an enemy turn and counterattack | `player`, `enemy` |
+| `management.ts` | Produce goods, sell and reinvest | `supplies`, `stock`, `sold` |
+
+Each module exports its default rules, the ordered `demoSteps` for a reference playthrough and a `createKit` function. Edit `src/kit-data.json` to override any defaults for this project. For example, a farming project can set `{"plots":5,"daysPerSeason":9}`. Reload after editing. Changes to the rules may invalidate older saves.
+
+If the project has `src/openpixo-content.json`, its matching tables take priority. Deckbuilding uses all cards and encounters. Farming uses all crops. The other kits use one row per supported table, defaulting to the first row. To keep the same starting values when rows move, set `contentRows` in `src/kit-data.json` to the exact IDs from the game data editor. For example, an RPG with an enemy called `slime` and a skill called `spark` can use
+
+```json
+{ "contentRows": { "enemies": "slime", "skills": "spark" } }
+```
+
+RPG supports `enemies`, `skills` and `items`. Tactics supports `enemies` and `items`. Tower defense supports `waves` and `towers`. Management supports `production`. Omit a table to keep its default. Run `node checks/view.ts` after renaming or deleting rows to catch missing IDs. See `src/kit-data.ts` to extend these mappings.
+
+Add a transparent square PNG to `src/kit-art/` with a name from the table, for instance `src/kit-art/player.png`. To replace the board backdrop, add `background.png` at 790 × 535 px. The fallback illustrations and board are in `src/kit-board.ts`. All controls live in `src/kit-scene.ts`.
+
+Use `window.openpixoState()` for an independent snapshot of the running board. Starting fresh with default data, press Enter once per listed step to reproduce its reference loop. `node checks/view.ts` also exercises these rule transitions and verifies a save round-trip with your project's current data.
+
+## Plain starter
 
 | Perspective | World coordinates | Controls |
 | --- | --- | --- |

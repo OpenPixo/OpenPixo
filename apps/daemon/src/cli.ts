@@ -324,11 +324,12 @@ const SUBCOMMAND_MAP = {
   tool: async (args) => (await import('./openpixo-agent/cloud-tool-cli.js')).runToolCli(args),
   'cloud-skills': async (args) => (await import('./cloud-skills/cli.js')).runCloudSkillsCli(args),
   game: async (args) => {
-    const [{ runGameTuningDispatch }, { runGameCli }] = await Promise.all([
+    const [{ runGameContentDispatch }, { runGameTuningDispatch }, { runGameCli }] = await Promise.all([
+      import('./game/content-cli.js'),
       import('./game/tuning-cli.js'),
       import('./game/install-deps-cli.js'),
     ]);
-    return runGameTuningDispatch(args, runGameCli);
+    return runGameContentDispatch(args, rest => runGameTuningDispatch(rest, runGameCli));
   },
   extensions: async (args) => (await import('./services/project-extensions-cli.js')).runProjectExtensionsCli(args),
   agent: async (args) => {
@@ -5311,10 +5312,10 @@ async function runProject(args) {
   ${PRODUCT_CLI_NAME} project duplicate <id> [--name "<title>"] [--json]
                     Duplicate a project and copy its project files.
   ${PRODUCT_CLI_NAME} project game-templates [--genre <text>] [--perspective <id>] [--world <id>]
-                    [--combat <id>] [--progression <id>] [--setup-file <path|->] [--json]
+                    [--combat <id>] [--progression <id>] [--modules <list>] [--setup-file <path|->] [--json]
                     List game starters or preview matches and conflicts before creating a project.
   ${PRODUCT_CLI_NAME} project create-game --template <id> --dir <absolute parent> --name <name> [--create-parent]
-                    [--perspective <id>] [--world <id>] [--combat <id>] [--progression <id>]
+                    [--perspective <id>] [--world <id>] [--combat <id>] [--progression <id>] [--modules <list>]
                     [--genre <text>] [--platform <list>] [--style <id>] [--art-direction <text>]
                     [--palette <hex,...>] [--pixel-size <n>] [--resolution <WxH>] [--scaling <mode>]
                     [--controls <list>] [--notes <text>] [--setup-file <path|->] [--json]

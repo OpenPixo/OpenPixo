@@ -84,6 +84,11 @@ it('uses folder import authorization and registration, rejecting before copying'
     }, auth);
     expect(conflict.status).toBe(400);
     expect((await conflict.json() as ApiErrorResponse).error.details).toMatchObject({ reasonCode: 'INVALID_REQUEST' });
+    const noModules = await post('/api/projects/game-from-template', {
+      ...input, templateId: 'godot4-2d', setup: { modules: ['inventory'] },
+    }, auth);
+    expect(noModules.status).toBe(400);
+    expect((await noModules.json() as ApiErrorResponse).error.message).toContain('phaser3-vite');
     expect((await readdir(root)).sort()).toEqual(['data']);
     const created = await post('/api/projects/game-from-template', input, auth);
     expect(created.status).toBe(200);
@@ -271,11 +276,22 @@ it('mounts template listing and creation on the daemon', async () => {
       { field: 'progression', requested: 'loot', supported: ['run-upgrades'] },
     ]);
     expect(matches.excluded?.some(item => item.id.endsWith('-story'))).toBe(false);
-    for (const query of ['combat=maybe', 'world=rooms&world=board', 'perspective=unknown']) {
+    const helpers = await (await fetch(started.url + '/api/game-templates?modules=loot,crafting')).json() as GameTemplatesResponse;
+    expect(helpers.templates[0]?.includedModules).toEqual(['inventory', 'equipment', 'loot', 'crafting']);
+    expect(helpers.templates.find(item => item.id === 'godot4-2d')?.includedModules).toEqual([]);
+    for (const query of ['combat=maybe', 'world=rooms&world=board', 'perspective=unknown',
+      'modules=unknown', 'modules=inventory&modules=crafting', 'modules=loot,,quests', 'modules=action-rpg']) {
       expect((await fetch(started.url + '/api/game-templates?' + query)).status).toBe(400);
     }
     const three = await (await fetch(started.url + '/api/game-templates?genre=action-rpg&perspective=isometric-3d')).json() as GameTemplatesResponse;
     expect(three.templates.map(item => item.id)).toEqual(['godot4-3d', 'threejs-vite']);
+    const race = await (await fetch(started.url + '/api/game-templates?genre=racing')).json() as GameTemplatesResponse;
+    expect(race.templates[0]).toMatchObject({ id: 'threejs-vite', includedModules: ['racing'] });
+    const farm = await (await fetch(started.url + '/api/game-templates?genre=farming&world=board')).json() as GameTemplatesResponse;
+    expect(farm.templates[0]).toMatchObject({ id: 'phaser3-vite', includedModules: ['map', 'farming'] });
+    expect(farm.playtestChecks?.join(' ')).toMatch(/plant.*sleep.*harvest.*sell.*reload/);
+    const survivors = await (await fetch(started.url + '/api/game-templates?genre=survivors')).json() as GameTemplatesResponse;
+    expect(survivors.templates[0]?.id).toBe('phaser3-survivors');
     expect(await readdir(parent)).toEqual([]);
     const response = await fetch(started.url + '/api/projects/game-from-template', {
       method: 'POST',

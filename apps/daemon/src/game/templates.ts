@@ -114,10 +114,20 @@ export async function listGameTemplates(templatesRoot: string): Promise<GameTemp
   return templates;
 }
 
+/** Only the two web starters load the view configuration and copied helper files. */
+function checkWebStarter(id: string, setup?: GameProjectSetup): boolean {
+  const web = id === 'phaser3-vite' || id === 'threejs-vite';
+  if (!web && setup?.modules?.length) {
+    throw new GameTemplateError('INVALID_REQUEST', 'Choose phaser3-vite or threejs-vite to install extra gameplay modules.');
+  }
+  return web;
+}
+
 /** Reject a conflicting camera or built-in system before spending a picker token or writing files. */
 export function requireGameTemplate(templates: GameTemplateSummary[], id: string, setup?: GameProjectSetup): GameTemplateSummary {
   const template = templates.find(item => item.id === id);
   if (!template) throw new GameTemplateError('TEMPLATE_NOT_FOUND', 'Unknown game template');
+  checkWebStarter(id, setup);
   const conflicts = gameTemplateConflicts(template, setup);
   if (conflicts.length) {
     const conflict = conflicts.map(({ field, requested, supported }) =>
@@ -205,9 +215,9 @@ async function prepareStarter(
   sdkRoot = path.resolve(templatesRoot, '../game-sdk'),
 ) {
   if (!TEMPLATE_ID.test(template.id)) throw new GameTemplateError('TEMPLATE_NOT_FOUND', 'Unknown game template');
+  const web = checkWebStarter(template.id, setup);
   const files = path.join(templatesRoot, template.id, 'files');
   const entries = await readdir(files);
-  const web = template.id === 'phaser3-vite' || template.id === 'threejs-vite';
   const modules = gameStarterModules(template.id, setup);
   const config = web && (setup?.perspective || modules.length)
     ? { perspective: setup?.perspective ?? null, modules } : null;

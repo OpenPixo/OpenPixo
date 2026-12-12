@@ -30,3 +30,12 @@ pnpm build
 ```
 
 Gameplay numbers live in `src/tuning.json` (`src/TUNING.md`) so OpenPixo's **Tune** tab can adjust them live.
+
+## Optional playable kits
+
+The project setup selects a module in `src/openpixo-view.json` and installs it under `src/openpixo/`. A project with neither module keeps the cube and the ground picking marker. To return to that reference scene, remove the kit name from the `modules` array.
+
+- **Exploration** uses first or third person. Walk with WASD, turn with the left and right arrows or drag, and use E near an object. Take the amber key, unlock the gate and reach the teal exit. R restarts. The third-person camera shortens its reach near walls. Edit collision footprints, placement and movement in `src/openpixo/exploration.ts`.
+- **Racing** uses an assisted circuit. Hold W to accelerate, S to brake and A or D to select a lane. Shoulder contact slows the car. Pass every gate to advance a lap and chase the fastest lap's ghost. R restarts the race. Edit track and vehicle values in `src/openpixo/racing.ts`.
+
+Replace visual meshes in `src/kit-art.ts`. Keep the origin on the ground with local forward along −Z. The controls, camera, HUD and sound cues are in `src/kit.ts`. During play, `window.openpixoState()` reads a snapshot for automated checks. Exploration exposes `distance`, `interactions` and `escaped`. Racing exposes completed laps in `lap`, cumulative `checkpoints`, `best` in seconds and `finished`.

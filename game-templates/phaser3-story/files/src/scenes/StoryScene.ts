@@ -46,6 +46,7 @@ export class StoryScene extends Phaser.Scene {
   private skipLeft = 0;
   private waitLeft = 0;
   private ended = false;
+  private reloads = 0;
 
   constructor() {
     super('Story');
@@ -55,7 +56,8 @@ export class StoryScene extends Phaser.Scene {
     this.language = this.pickLanguage();
     this.runner = new Runner(loadBook(this.language));
     for (const problem of this.runner.book.errors) console.error(problem);
-    if (!(data.continue && this.runner.fromSave(loadGame()))) this.runner.start();
+    if (data.continue && this.runner.fromSave(loadGame())) this.reloads++;
+    else { this.reloads = 0; this.runner.start(); }
     this.ended = false;
     this.auto = false;
     this.skipToggle = false;
@@ -358,8 +360,13 @@ export class StoryScene extends Phaser.Scene {
   }
 
   private inspect(): Record<string, unknown> {
+    let choice = 0;
+    for (const entry of this.runner.history) if (entry[2] !== undefined) choice = entry[2] + 1;
     return {
       language: this.language,
+      choice,
+      branch: choice ? this.runner.book.order.indexOf(this.runner.label) + 1 : 0,
+      reloads: this.reloads,
       label: this.runner.label,
       index: this.runner.index,
       variables: this.runner.variables,

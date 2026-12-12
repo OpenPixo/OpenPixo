@@ -1,0 +1,265 @@
+import { randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
+import { appendFile, copyFile, lstat, mkdir, open, readdir, realpath, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { GAME_ASSERTION_LIMITS, GAME_PLAYTEST_LIMITS, GAME_VIEWPORT_DEFAULT, isGameSnapshot,
+  type GamePlaytestPoint, type GameSnapshot, type ParsedGamePlaytestRequest } from '@openpixo/contracts';
+
+export const GODOT_MOVIE_FPS = 30;
+const frameAt = (ms: number) => Math.round(ms * GODOT_MOVIE_FPS / 1000);
+type PointerKind = 'move' | 'down' | 'up';
+type InputEvent = { frame: number; key: string; down: boolean } | { frame: number; kind: PointerKind; point: GamePlaytestPoint }
+  | { frame: number; snapshot: number };
+type Capture = { frame: number; label?: string };
+
+/** Translate the shared, validated script onto MovieMaker's simulation clock. No wall-clock sleeps. */
+export function godotInputTimeline(request: ParsedGamePlaytestRequest) {
+  const events: InputEvent[] = [], captures: Capture[] = [];
+  const end = Math.ceil(request.durationMs * GODOT_MOVIE_FPS / 1000) - 1;
+  let elapsed = 0;
+  const frame = () => Math.min(end, frameAt(elapsed));
+  const mouse = (kind: PointerKind, point: GamePlaytestPoint) => { events.push({ frame: frame(), kind, point }); };
+  const button = (kind: 'down' | 'up', point: GamePlaytestPoint) => {
+    mouse('move', point);
+    mouse(kind, point);
+  };
+  for (const step of request.script) {
+    if ('wait' in step) elapsed += step.wait;
+    else if ('capture' in step) {
+      if (request.assertGenre || request.assertions?.length) events.push({ frame: frame(), snapshot: captures.length });
+      captures.push({ frame: frame(), label: step.capture });
+    } else if ('key' in step) {
+      events.push({ frame: frame(), key: step.key, down: 'down' in step ? step.down : true });
+      if ('press' in step) {
+        elapsed += step.holdMs ?? 80;
+        events.push({ frame: frame(), key: step.key, down: false });
+      }
+    } else if ('move' in step) mouse('move', step.move);
+    else if ('mouseDown' in step) button('down', step.mouseDown);
+    else if ('mouseUp' in step) button('up', step.mouseUp);
+    else if ('click' in step) {
+      button('down', step.click);
+      mouse('up', step.click);
+    } else {
+      const { from, to, durationMs = 300 } = step.drag;
+      const first = frame();
+      button('down', from);
+      elapsed += durationMs;
+      const last = frame();
+      for (let i = first + 1; i < last; i++) {
+        const t = (i - first) / (last - first);
+        events.push({ frame: i, kind: 'move', point: [from[0] + t * (to[0] - from[0]), from[1] + t * (to[1] - from[1])] });
+      }
+      button('up', to);
+    }
+  }
+  return { events, captures, end, viewport: request.viewport ?? GAME_VIEWPORT_DEFAULT };
+}
+
+/** Named shots take priority over sampling. Repeated labels at the same instant each get an artifact. */
+export function godotMovieSamples(files: string[], request: ParsedGamePlaytestRequest) {
+  const { captures } = godotInputTimeline(request);
+  const last = files.length - 1;
+  const shots = captures.filter(shot => shot.frame <= last);
+  const occupied = new Set(shots.map(shot => shot.frame));
+  // Keep the last visible frame even if earlier periodic shots fill the limit.
+  const add = (frame: number) => {
+    if (occupied.has(frame) || shots.length >= GAME_PLAYTEST_LIMITS.frames) return;
+    occupied.add(frame);
+    shots.push({ frame });
+  };
+  add(last);
+  for (let at = 0; at < request.durationMs && frameAt(at) < last; at += request.captureIntervalMs) add(frameAt(at));
+  return shots.sort((a, b) => a.frame - b.frame).map(shot => ({
+    file: files[shot.frame]!, atMs: shot.frame * 1000 / GODOT_MOVIE_FPS, label: shot.label,
+  }));
+}
+
+// A scripted run is ephemeral. Preserve the project's autoloads, override.cfg, imported
+// assets and UID cache. Never hard-link a game file or follow links outside its tree.
+async function copyProject(source: string, destination: string) {
+  const ignored = new Set(['.git', '.hg', '.svn', 'node_modules', '.pixo-skills']);
+  let bytes = 0, entries = 0;
+  async function walk(from: string, to: string) {
+    await mkdir(to);
+    for (const entry of await readdir(from, { withFileTypes: true })) {
+      if (ignored.has(entry.name)) continue;
+      const src = path.join(from, entry.name), dest = path.join(to, entry.name);
+      if (++entries > 100_000) throw new Error('Too many files in the Godot playtest copy');
+      if (entry.isDirectory()) await walk(src, dest);
+      else if (entry.isFile()) {
+        bytes += (await lstat(src)).size;
+        if (bytes > 4 * 1024 ** 3) throw new Error('Godot playtest copy exceeds 4 GiB');
+        await copyFile(src, dest, constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL);
+      } else throw new Error('Scripted Godot playtests require regular project files without links');
+    }
+  }
+  const relative = path.relative(source, destination);
+  if (!relative || (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep))) {
+    throw new Error('Godot playtest scratch directory must be outside the game');
+  }
+  await walk(source, destination);
+}
+
+// A project can write arbitrary files into its copy. Limit reads even if a file changes
+// after inspecting its metadata and never use a label or game-supplied path as a filename.
+async function readPlaybackFile(dir: string, name: string, maxBytes: number): Promise<string | null> {
+  const file = path.join(dir, name);
+  const info = await lstat(file).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  });
+  if (!info) return null;
+  if (!info.isFile() || info.isSymbolicLink() || info.size > maxBytes || (await realpath(dir)) !== dir) {
+    throw new Error('Unsafe or oversized Godot state file');
+  }
+  const reader = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  try {
+    const buffer = Buffer.alloc(maxBytes + 1);
+    const { bytesRead } = await reader.read(buffer);
+    if (bytesRead !== info.size) throw new Error('Godot state changed during capture');
+    return buffer.toString('utf8', 0, bytesRead);
+  } finally { await reader.close(); }
+}
+
+export async function prepareGodotPlayback(projectDir: string, movieDir: string, request: ParsedGamePlaytestRequest, cwd = '.') {
+  const root = await realpath(projectDir);
+  const source = await realpath(path.resolve(root, cwd));
+  const relative = path.relative(root, source);
+  if (path.isAbsolute(cwd) || path.isAbsolute(relative) || relative === '..' || relative.startsWith('..' + path.sep)) {
+    throw new Error('Engine command cwd is outside the project');
+  }
+  const copy = path.join(await realpath(movieDir), 'game');
+  await copyProject(source, copy);
+  const config = path.join(copy, 'project.godot');
+  if (!(await lstat(config)).isFile()) throw new Error('Missing project.godot in playtest copy');
+  const id = randomUUID().replaceAll('-', '');
+  const name = 'pixo_input_' + id;
+  const { captures, ...schedule } = godotInputTimeline(request);
+  await writeFile(path.join(copy, name + '.json'), JSON.stringify({ ...schedule, snapshotBytes: GAME_ASSERTION_LIMITS.snapshotBytes }), { flag: 'wx' });
+  await writeFile(path.join(copy, name + '.gd'), GODOT_INPUT_DRIVER, { flag: 'wx' });
+  await appendFile(config, '\n[autoload]\nPixoInput' + id + '="*res://' + name + '.gd"\n');
+  return {
+    projectDir: copy,
+    completed: async () => (await readPlaybackFile(copy, name + '.done', 2)) === 'ok',
+    snapshots: async (): Promise<GameSnapshot[]> => {
+      const result: GameSnapshot[] = [];
+      if (!request.assertGenre && !request.assertions?.length) return result;
+      for (const [index, capture] of captures.entries()) {
+        const text = await readPlaybackFile(copy, name + '.state-' + index + '.json', GAME_ASSERTION_LIMITS.snapshotBytes);
+        if (text === null) continue;
+        let state: unknown;
+        try { state = JSON.parse(text); } catch { throw new Error('Invalid Godot state JSON'); }
+        const snapshot = { step: capture.label, state };
+        if (!isGameSnapshot(snapshot)) throw new Error('Invalid Godot state snapshot');
+        result.push(snapshot);
+      }
+      return result;
+    },
+  };
+}
+
+// Static driver. No request, project text or user-controlled path becomes executable GDScript.
+// Input.parse_input_event drives both InputMap polling and scene/UI event receivers.
+const GODOT_INPUT_DRIVER = `extends Node
+
+var schedule: Dictionary
+var tick := 0
+var cursor := 0
+var stem: String
+var held := {}
+var dragging := false
+var pointer := Vector2.ZERO
+
+func _ready() -> void:
+    process_mode = Node.PROCESS_MODE_ALWAYS
+    process_priority = -10000
+    stem = get_script().resource_path.get_basename()
+    schedule = JSON.parse_string(FileAccess.get_file_as_string(stem + ".json"))
+
+func _send(event: InputEventWithModifiers) -> void:
+    event.shift_pressed = held.has("Shift")
+    event.alt_pressed = held.has("Alt")
+    event.ctrl_pressed = held.has("Control")
+    Input.parse_input_event(event)
+    Input.flush_buffered_events()
+
+func _key(id: String, down: bool) -> void:
+    var key := InputEventKey.new()
+    var code := OS.find_keycode_from_string("Ctrl" if id == "Control" else id.trim_prefix("Arrow").to_upper())
+    if code == KEY_NONE:
+        push_error("Unknown playtest key " + id)
+        return
+    if down:
+        held[id] = true
+    else:
+        held.erase(id)
+    key.keycode = code
+    key.physical_keycode = code
+    key.pressed = down
+    if down and id.length() == 1:
+        key.unicode = (id.to_upper() if held.has("Shift") else id.to_lower()).unicode_at(0)
+    elif down and id == "Space":
+        key.unicode = 32
+    _send(key)
+
+func _mouse(kind: String, position: Vector2) -> void:
+    var event: InputEventMouse
+    if kind == "move":
+        var motion := InputEventMouseMotion.new()
+        motion.relative = position - pointer
+        event = motion
+    else:
+        dragging = kind == "down"
+        var button := InputEventMouseButton.new()
+        button.button_index = MOUSE_BUTTON_LEFT
+        button.pressed = dragging
+        event = button
+    pointer = position
+    event.position = pointer
+    event.global_position = pointer
+    event.button_mask = MOUSE_BUTTON_MASK_LEFT if dragging else 0
+    _send(event)
+
+# Optional project API: the current scene exposes openpixo_state() -> Dictionary.
+# Serialize immediately so later mutations cannot change a previous capture.
+func _snapshot(index: int) -> void:
+    var scene := get_tree().current_scene
+    if scene == null or not scene.has_method("openpixo_state"):
+        return
+    var state: Variant = scene.call("openpixo_state")
+    if not state is Dictionary:
+        push_error("openpixo_state() must return a Dictionary")
+        return
+    var text := JSON.stringify(state)
+    if text.to_utf8_buffer().size() > schedule.snapshotBytes:
+        push_error("Godot state exceeds the snapshot size limit")
+        return
+    var output := FileAccess.open(stem + ".state-" + str(index) + ".json", FileAccess.WRITE)
+    output.store_string(text)
+    output.close()
+
+func _process(_delta: float) -> void:
+    var events: Array = schedule.events
+    while cursor < events.size() and events[cursor].frame <= tick:
+        var item: Dictionary = events[cursor]
+        cursor += 1
+        if item.has("snapshot"):
+            _snapshot(int(item.snapshot))
+        elif item.has("key"):
+            _key(item.key, item.down)
+        else:
+            var screen := Vector2(get_window().size)
+            var source := Vector2(schedule.viewport.width, schedule.viewport.height)
+            _mouse(item.kind, Vector2(item.point[0], item.point[1]) * screen / source)
+    if tick >= schedule.end:
+        set_process(false)
+        for id in held.keys():
+            _key(id, false)
+        if dragging:
+            _mouse("up", pointer)
+        var done := FileAccess.open(stem + ".done", FileAccess.WRITE)
+        done.store_string("ok")
+        done.close()
+    tick += 1
+`;

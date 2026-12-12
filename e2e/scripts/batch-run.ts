@@ -14,6 +14,8 @@
 //
 // batch.json: { "parallel": 4, "games": [ { "name": "ricochet-1", "replay": "<bundle dir>", "turns": 7 } ] }
 // Make a bundle from a finished run with scripts/batch-extract-replay.ts.
+// --real --quality <plan.json> checks actual gameplay before the last daemon shuts down.
+// --assess <evidence.json> rescores captured trials offline. See docs/testing/batch-quality.md.
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
@@ -22,6 +24,8 @@ import { homedir } from 'node:os';
 
 import { pool, runBatch, type GameSpec } from '../lib/batch/runner.ts';
 import { realMarkdown, runRealGame } from '../lib/batch/real-runner.ts';
+import { assessBatch, qualityMarkdown } from '../lib/batch/quality.ts';
+import { parseQualityPlan } from '../lib/batch/quality-live.ts';
 
 function flag(name: string): string | undefined {
   const index = process.argv.indexOf(name);
@@ -29,6 +33,29 @@ function flag(name: string): string | undefined {
 }
 
 const out = resolve(flag('--out') ?? join(process.cwd(), '.tmp', `batch-${Date.now()}`));
+
+function jsonInput(option: string): unknown {
+  const file = flag(option);
+  if (!file || file.startsWith('--')) throw new Error(`${option} needs a JSON file`);
+  return JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+}
+
+function saveQuality(input: unknown, tag = '') {
+  const report = assessBatch(input);
+  mkdirSync(out, { recursive: true });
+  writeFileSync(join(out, `quality${tag}.json`), JSON.stringify(report, null, 2));
+  writeFileSync(join(out, `quality${tag}.md`), qualityMarkdown(report));
+  console.log(`Quality report saved to ${join(out, `quality${tag}.md`)}`);
+}
+
+if (process.argv.includes('--assess')) {
+  if (process.argv.includes('--real')) throw new Error('--assess is offline. Omit --real.');
+  saveQuality(jsonInput('--assess'));
+  process.exit(0);
+}
+
+const quality = process.argv.includes('--quality') ? parseQualityPlan(jsonInput('--quality')) : undefined;
+if (quality && !process.argv.includes('--real')) throw new Error('Use --assess for offline evidence. --quality requires a real run.');
 
 if (process.argv.includes('--real')) {
   const replay = flag('--replay');
@@ -38,6 +65,7 @@ if (process.argv.includes('--real')) {
   }
   const copies = Number(flag('--copies') ?? 1);
   const common = {
+    ...(quality ? { quality } : {}),
     replay: resolve(replay), stages: Number(flag('--stages') ?? 2),
     model: flag('--model') ?? 'gpt-6.1-sol', reasoning: flag('--reasoning') ?? 'high',
     codexCommand: flag('--codex') ?? join(process.env.APPDATA ?? join(homedir(), 'AppData', 'Roaming'), 'npm', 'codex.cmd'),
@@ -54,6 +82,11 @@ if (process.argv.includes('--real')) {
     (i) => runRealGame({ ...common, name: `game-${i + 1}` }, out, i));
   const meta = { mode: 'real', games: picked.length, ok: reports.filter(r => r.ok).length, wallMs: Date.now() - began, model: common.model, reasoning: common.reasoning, stages: common.stages };
   const tag = only ? `-${only.replace(/,/g, '+')}` : '';
+  if (quality && reports.length) {
+    const evidence = reports.map(r => r.quality);
+    writeFileSync(join(out, `evidence${tag}.json`), JSON.stringify(evidence, null, 2));
+    saveQuality(evidence, tag);
+  }
   writeFileSync(join(out, `report${tag}.json`), JSON.stringify({ meta, reports }, null, 1));
   writeFileSync(join(out, `report${tag}.md`), realMarkdown(reports, meta));
   console.log(JSON.stringify(meta));

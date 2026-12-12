@@ -103,7 +103,7 @@ toolbar: [▶ 运行 | ■ 停止]  [验证]  [试玩 ▾preset]          status
 └───────────────────────────────────────────────┘
 上次验证  ✓ 检查  ✓ 构建  ✓ 运行   · 3 分钟前      (expand → step logs)
 上次试玩  preset · seed · ✓/✗ · frames            (expand → frames)
-▸ 调参     only when /game/tuning reports parameters
+▸ 调参     game data for editable projects, plus any parameters from /game/tuning
 ▸ 日志     run log tail, install log
 ```
 
@@ -125,9 +125,10 @@ toolbar: [▶ 运行 | ■ 停止]  [验证]  [试玩 ▾preset]          status
 - **Starter requests** (`starterRunRequest` → `startRequest` nonces for
   verify / run-game) switch the panel to 游戏 and start the action. This is
   user-initiated, so it does not conflict with decision 2.
-- **Tuning** is the existing `TuningPanel`, mounted inside a disclosure. When
-  the engine reports no parameters, the disclosure is absent (no instruction
-  page). Each parameter is one line: label, control, then icon actions
+- **Tuning** mounts `TuningPanel` inside a disclosure. Editable projects can
+  open Game data here even when the engine exposes no parameters. Read-only
+  projects show the disclosure only when parameters exist. Each parameter
+  takes one line with its label, control and icon actions
   (reset to default, scene override badge, open in code).
 - **Split.** The view itself never scrolls. While 调参 or 日志 is open, a
   divider (`role="separator"`) between the stage and the bottom area sets
