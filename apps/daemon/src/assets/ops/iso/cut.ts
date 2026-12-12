@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
-import type { IsoBlockoutMeta, IsoBlockoutPiece, IsoCutDetail, IsoCutPieceReport, IsoFacing, IsoLineStats, IsoSpritesFile } from '@openpixo/contracts';
+import type { IsoBlockoutMeta, IsoBlockoutPiece, IsoCutDetail, IsoCutPieceReport, IsoFacing, IsoGuide, IsoLineStats, IsoSpritesFile } from '@openpixo/contracts';
 import { assetRelPath } from '../../paths.js';
 import { assetPath, integerParam, writeNew } from '../files.js';
 import { imagePath, type OpPlan } from '../images.js';
@@ -29,7 +29,7 @@ function readMeta(text: string): IsoBlockoutMeta {
     && meta.files && typeof meta.files.idMap === 'string' && Array.isArray(meta.pieces) && meta.pieces.length > 0 && Array.isArray(meta.faces)
     && meta.faces.every(face => face && Array.isArray(face.points) && Array.isArray(face.plane) && face.plane.length === 3)
     && meta.pieces.every(piece => piece && typeof piece.name === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(piece.name) && Number.isInteger(piece.id)
-      && ['grown', 'whole', 'nearest'].includes(piece.cut) && Array.isArray(piece.anchorPx) && piece.rect && typeof piece.rect.left === 'number');
+      && ['grown', 'whole', 'nearest'].includes(piece.cut) && (piece.guide === undefined || ['exact', 'box', 'axis'].includes(piece.guide)) && Array.isArray(piece.anchorPx) && piece.rect && typeof piece.rect.left === 'number');
   if (!ok) throw new Error('--blockout must name a blockout JSON written by `iso blockout`');
   return meta;
 }
@@ -41,6 +41,15 @@ function sub<T extends Uint8Array | Uint16Array>(values: T, canvas: Canvas, w: W
   return out;
 }
 const and = (a: Uint8Array, b: Uint8Array) => a.map((v, i) => v & b[i]!);
+/**
+ * A loose guide (box, axis) is judged by size and where the painting stands. LOOSE_SIZE: painted size over
+ * the guide's space; LOOSE_BASE: how far its bottom centre may sit from the space's, in tiles (B). Measured
+ * 2026-12-12 over 27 axis- and box-guided pieces (buildings, trees, props): sizes 0.88–1.26; buildings stood
+ * within 0.2 B, small props up to 0.27 B low (the model lines them up with the axis top and lets the bottom
+ * run long), so a loose piece's sprite anchor follows its painted base and only a larger miss is reported.
+ */
+const LOOSE_SIZE: [number, number] = [0.7, 1.3];
+const LOOSE_BASE = 0.5;
 const round = (v: number, places = 3) => Math.round(v * 10 ** places) / 10 ** places;
 const percent = (share: number | null) => `${Math.round((share ?? 0) * 100)}%`;
 /**
@@ -165,7 +174,7 @@ export async function planIsoCut(root: string, source: string, file: string, par
       kept = keepTouching(kept, and(kept, m), w.width);
       alpha = softAlpha(kept, w.width, w.height);
     }
-    reports.push(measurePiece(piece, w, kept, alpha, { ids, fg, facing, edges, minLength, paint, canvas }, dir, spriteFile, sprites));
+    reports.push(measurePiece(piece, w, kept, alpha, { B: meta.B, ids, fg, facing, edges, minLength, paint, canvas }, dir, spriteFile, sprites));
   }
   for (const report of reports) issues.push(...report.issues);
 
@@ -202,7 +211,7 @@ export async function planIsoCut(root: string, source: string, file: string, par
   };
 }
 
-interface Whole { ids: Uint16Array; fg: Uint8Array; facing: Uint8Array; edges: Uint8Array; minLength: number; paint: Buffer; canvas: Canvas }
+interface Whole { B: number; ids: Uint16Array; fg: Uint8Array; facing: Uint8Array; edges: Uint8Array; minLength: number; paint: Buffer; canvas: Canvas }
 
 function measurePiece(piece: IsoBlockoutPiece, w: Window, kept: Uint8Array, alpha: Uint8Array, whole: Whole, dir: string,
   spriteFile: IsoSpritesFile, sprites: Array<{ name: string; png: Promise<Buffer> }>): IsoCutPieceReport {
@@ -216,6 +225,10 @@ function measurePiece(piece: IsoBlockoutPiece, w: Window, kept: Uint8Array, alph
   const coverage = area ? count(and(wFg, m)) / area : 0;
   const keptBox = boundsOf(kept, w.width), shapeBox = boundsOf(m, w.width);
   const sizeRatio = keptBox && shapeBox ? Math.max(keptBox.width / shapeBox.width, keptBox.height / shapeBox.height) : 0;
+  const base: [number, number] | null = keptBox && shapeBox
+    ? [round(keptBox.left + keptBox.width / 2 - (shapeBox.left + shapeBox.width / 2), 1), keptBox.top + keptBox.height - (shapeBox.top + shapeBox.height)]
+    : null;
+  const guide: IsoGuide = piece.guide ?? 'exact';
 
   // The outline: straight runs along the kept painting's own edge.
   const core = shrink(kept, w.width, w.height, 1);
@@ -256,13 +269,22 @@ function measurePiece(piece: IsoBlockoutPiece, w: Window, kept: Uint8Array, alph
       rgba[o] = whole.paint[ci]!; rgba[o + 1] = whole.paint[ci + 1]!; rgba[o + 2] = whole.paint[ci + 2]!; rgba[o + 3] = alpha[wi]!;
     }
     const left = w.left + box.left, top = w.top + box.top;
-    const anchor: [number, number] = [round(piece.anchorPx[0] - left, 2), round(piece.anchorPx[1] - top, 2)];
+    // A loose piece's shape is the model's own: its foot moves with where its painting stands.
+    const shift = guide !== 'exact' && base ? base : [0, 0];
+    const anchor: [number, number] = [round(piece.anchorPx[0] + shift[0]! - left, 2), round(piece.anchorPx[1] + shift[1]! - top, 2)];
     sprite = { file: path.posix.join(dir, `${piece.name}.png`), w: box.width, h: box.height, anchor };
     spriteFile.sprites[piece.name] = { file: `${piece.name}.png`, w: box.width, h: box.height, anchor, cut: piece.cut };
     sprites.push({ name: piece.name, png: sharp(rgba, { raw: { width: box.width, height: box.height, channels: 4 } }).png().toBuffer() });
-    if (piece.cut === 'grown' && iou < 0.8) issues.push(`${piece.name}: its painting overlaps its blockout shape by only ${round(iou, 2)} (IoU; want 0.85–0.95). It drifted: remake it, do not crop it to fit.`);
+    if (guide === 'exact' && piece.cut === 'grown' && iou < 0.8) issues.push(`${piece.name}: its painting overlaps its blockout shape by only ${round(iou, 2)} (IoU; want 0.85–0.95). It drifted: remake it, do not crop it to fit.`);
     if (piece.cut === 'nearest' && coverage < 0.99) issues.push(`${piece.name}: ${round(coverage * 100, 1)}% of its blockout area is painted (want at least 99% in a run).`);
-    if (piece.cut === 'whole' && sizeRatio > 1.5) {
+    if (guide !== 'exact') {
+      const space = guide === 'box' ? 'its box' : 'the space its footprint and axis mark';
+      if (sizeRatio > LOOSE_SIZE[1]) issues.push(`${piece.name}: painted ${round(sizeRatio, 2)} times the size of ${space} (want ${LOOSE_SIZE[0]}–${LOOSE_SIZE[1]}); remake it to fit, do not scale it down.`);
+      if (sizeRatio < LOOSE_SIZE[0]) issues.push(`${piece.name}: painted only ${round(sizeRatio, 2)} times the size of ${space} (want ${LOOSE_SIZE[0]}–${LOOSE_SIZE[1]}); remake it to fill it.`);
+      if (base && Math.hypot(base[0], base[1]) > LOOSE_BASE * whole.B) {
+        issues.push(`${piece.name}: it stands ${Math.round(base[0])}, ${Math.round(base[1])} px off its footprint (bottom centre, want within ${Math.round(LOOSE_BASE * whole.B)} px); its sprite anchor follows the painting, but check it stands on its cell in the game, or remake it on its spot.`);
+      }
+    } else if (piece.cut === 'whole' && sizeRatio > 1.5) {
       issues.push(`${piece.name}: painted ${round(sizeRatio, 2)} times the size of its blockout (the prompt asks for at most 1.5); check it next to its wall in the game before keeping it.`);
     }
     if (piece.boxOnly && offGrid(outline, whole.minLength)) {
@@ -275,5 +297,5 @@ function measurePiece(piece: IsoBlockoutPiece, w: Window, kept: Uint8Array, alph
       issues.push(`${piece.name}: lines inside its ${name} face run at slope ${stats.medianSlope} (${percent(stats.onGrid)} at 0.5). Check it on overlay.png: if its inside looks skewed, block out the inner parts (boards, doors, drawers) and paint it again.`);
     }
   }
-  return { name: piece.name, cut: piece.cut, iou: round(iou), coverage: round(coverage), sizeRatio: round(sizeRatio), outline, faces, sprite, issues };
+  return { name: piece.name, cut: piece.cut, guide, iou: round(iou), coverage: round(coverage), sizeRatio: round(sizeRatio), base, outline, faces, sprite, issues };
 }

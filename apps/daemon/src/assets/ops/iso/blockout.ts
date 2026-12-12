@@ -28,18 +28,30 @@ export function renderBlockout(scene: ReturnType<typeof layOutScene>): { grey: B
     const g = polygon.grey, idLow = polygon.id & 255, idHigh = polygon.id >> 8;
     fillPolygonDepth(polygon.points, polygon.plane, width, height, depth, (x, y) => {
       const i = (y * width + x) * 3;
-      grey[i] = g; grey[i + 1] = g; grey[i + 2] = g;
+      if (!polygon.idOnly) { grey[i] = g; grey[i + 1] = g; grey[i + 2] = g; }
       ids[i] = idLow; ids[i + 1] = idHigh; ids[i + 2] = 0;
     });
   }
   // Outlines last, only where their face is the nearest thing (edges hidden behind other parts stay hidden).
   const slack = 4 / scene.meta.B;
   for (const polygon of scene.polygons) {
+    if (polygon.idOnly) continue;
     const outline = (x: number, y: number) => {
       if (depthAt(polygon.plane, x, y) < depth[y * width + x]! - slack) return;
       const i = (y * width + x) * 3; grey[i] = OUTLINE; grey[i + 1] = OUTLINE; grey[i + 2] = OUTLINE;
     };
     polygon.points.forEach((point, k) => drawLine(point, polygon.points[(k + 1) % polygon.points.length]!, width, height, outline));
+  }
+  // Axis guides: lines only, over everything (they stand apart from other pieces).
+  for (const line of scene.lines) {
+    const [r, g, b] = line.rgb;
+    const put = (x: number, y: number) => { const i = (y * width + x) * 3; grey[i] = r; grey[i + 1] = g; grey[i + 2] = b; };
+    drawLine(line.from, line.to, width, height, put);
+    if (line.thick) {
+      const steep = Math.abs(line.to[1] - line.from[1]) > Math.abs(line.to[0] - line.from[0]);
+      const [dx, dy] = steep ? [1, 0] : [0, 1];
+      drawLine([line.from[0] + dx, line.from[1] + dy], [line.to[0] + dx, line.to[1] + dy], width, height, put);
+    }
   }
   return { grey, ids };
 }
@@ -64,7 +76,7 @@ export async function planIsoBlockout(source: string, file: string, out: string)
   const raw = { raw: { width, height, channels: 3 as const } };
   const [greyPng, idPng] = await Promise.all([sharp(grey, raw).png().toBuffer(), sharp(ids, raw).png({ palette: false }).toBuffer()]);
   const detail: IsoBlockoutDetail = { B: meta.B, canvas: meta.canvas,
-    pieces: meta.pieces.map(({ name, id, cut, rect, anchorPx }) => ({ name, id, cut, rect, anchorPx })) };
+    pieces: meta.pieces.map(({ name, id, cut, guide, rect, anchorPx }) => ({ name, id, cut, guide: guide ?? 'exact', rect, anchorPx })) };
   return {
     outputs: [path.posix.join(out, names.meta), path.posix.join(out, names.blockout), path.posix.join(out, names.idMap)],
     detail: detail as unknown as Record<string, unknown>,

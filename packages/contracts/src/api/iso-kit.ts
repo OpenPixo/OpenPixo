@@ -59,6 +59,15 @@ export type IsoCutMode =
   /** Pieces of one connected run: every painted pixel goes to its nearest piece, each reaching 2 px into its neighbours. */
   | 'nearest';
 
+/**
+ * How strictly the blockout guides the painting of a piece, from tightest to loosest:
+ * - `exact`: every part drawn in grey; the model paints each shape in place (cut `grown`, judged by IoU and line slopes).
+ * - `box`: one grey box, the bounds of the parts; the model builds the thing inside it (cut `whole`, judged by size and base).
+ * - `axis`: no volume, only the floor footprint as a tile grid and a vertical axis to the top of the bounds; the model
+ *   builds the thing standing on the footprint, as tall as the axis (cut `whole`, judged by size and base).
+ */
+export type IsoGuide = 'exact' | 'box' | 'axis';
+
 export interface IsoScenePiece {
   /** Sprite name: letters, digits, `_` and `-`. */
   name: string;
@@ -74,6 +83,8 @@ export interface IsoScenePiece {
   front?: string;
   /** Overrides the cut mode the scene implies. */
   cut?: IsoCutMode;
+  /** How strictly the blockout guides this piece; defaults to the scene's `guide`, then `exact`. Not with `run`. */
+  guide?: IsoGuide;
 }
 
 export interface IsoScene {
@@ -83,6 +94,8 @@ export interface IsoScene {
   canvas?: [number, number];
   /** Flat background colour; defaults to `#212e3b`. */
   background?: string;
+  /** Default `guide` of every piece. */
+  guide?: IsoGuide;
   pieces: IsoScenePiece[];
 }
 
@@ -113,6 +126,8 @@ export interface IsoBlockoutPiece {
   /** ID map colour `rgb(id % 256, floor(id / 256), 0)`. */
   id: number;
   cut: IsoCutMode;
+  /** Missing in files written before guide levels: `exact`. */
+  guide?: IsoGuide;
   run?: string;
   front?: string;
   /** Every part is an exact box (no marker, nothing round): its outline must run at ±0.5 or straight up. */
@@ -147,12 +162,19 @@ export interface IsoLineStats {
 export interface IsoCutPieceReport {
   name: string;
   cut: IsoCutMode;
+  guide: IsoGuide;
   /** Painted pixels kept for the piece over its blockout shape (intersection over union). */
   iou: number;
   /** Share of the piece's blockout area that is painted. */
   coverage: number;
   /** Kept painting's size over the blockout shape's size (largest of width and height ratios). */
   sizeRatio: number;
+  /**
+   * Where the painting stands against its blockout: its bottom centre minus the blockout shape's bottom
+   * centre, in pixels (positive is right and lower). Null when nothing is painted. A box or axis piece's
+   * sprite anchor is moved by it, so the painting stands where it was painted to stand.
+   */
+  base: [number, number] | null;
   outline: IsoLineStats;
   /** Lines inside the piece, by the facing of the blockout face under them; marker shapes are left out. */
   faces: Partial<Record<IsoFacing, IsoLineStats>>;
@@ -176,5 +198,5 @@ export interface IsoCutDetail {
 export interface IsoBlockoutDetail {
   B: number;
   canvas: [number, number];
-  pieces: Array<Pick<IsoBlockoutPiece, 'name' | 'id' | 'cut' | 'rect' | 'anchorPx'>>;
+  pieces: Array<Pick<IsoBlockoutPiece, 'name' | 'id' | 'cut' | 'guide' | 'rect' | 'anchorPx'>>;
 }

@@ -124,6 +124,34 @@ describe('isometric blockout geometry', () => {
     expect(() => layOutScene({ B: 200, pieces: [{ name: 'x', parts: [{ cylinder: { axis: 'x', at: [0, 0], r: 0.2, y: [0, 1] } }] }] })).toThrow(/cylinder\.x/);
   });
 
+  it('guides a piece exactly, by one box of its bounds, or by its footprint and axis alone', () => {
+    const tower = [{ box: [0, 1, 0, 0.5, 0, 1] }, { cylinder: { at: [0.5, 0.5], r: 0.3, y: [0.5, 2] } }] as IsoScene['pieces'][number]['parts'];
+    const laid = layOutScene({ B: 120, guide: 'axis', pieces: [
+      { name: 'exact', guide: 'exact', at: [200, 400], parts: tower },
+      { name: 'box', guide: 'box', at: [600, 400], parts: tower },
+      { name: 'axis', at: [1000, 400], parts: tower },
+    ] });
+    const { meta } = laid;
+    expect(meta.pieces.map(piece => [piece.name, piece.guide, piece.cut, piece.boxOnly])).toEqual([
+      ['exact', 'exact', 'grown', false], ['box', 'box', 'whole', false], ['axis', 'axis', 'whole', false]]);
+    const faces = (id: number) => meta.faces.filter(face => face.piece === id);
+    // Box and axis keep only the space (the bounds box), as a marker the painting replaces.
+    expect(faces(2)).toHaveLength(3);
+    expect(faces(2).every(face => face.marker)).toBe(true);
+    expect(meta.pieces[1]!.rect.height).toBe(meta.pieces[2]!.rect.height);
+    const { grey, ids } = renderBlockout(laid);
+    const at = (p: [number, number]) => (Math.round(p[1]) * 1536 + Math.round(p[0])) * 3;
+    // The box is grey and in the ID map; the axis piece is only lines on the background, but its space is in the ID map.
+    const inside = (origin: [number, number]) => at(project([0.25, 1.5, 0.75], origin, 120));
+    expect(grey[inside([600, 400])]).toBe(grey[inside([600, 400]) + 2]);
+    expect([...grey.subarray(inside([1000, 400]), inside([1000, 400]) + 3)]).toEqual([0x21, 0x2e, 0x3b]);
+    expect(ids[inside([1000, 400])]).toBe(3);
+    // The yellow axis runs up the middle of the footprint.
+    expect([...grey.subarray(at(project([0.5, 1, 0.5], [1000, 400], 120)), at(project([0.5, 1, 0.5], [1000, 400], 120)) + 3)]).toEqual([230, 200, 90]);
+    expect(() => layOutScene({ B: 120, pieces: [{ name: 'w', run: 'r', guide: 'box', parts: tower }] })).toThrow(/run/);
+    expect(() => layOutScene({ B: 120, guide: 'loose' as never, pieces: [{ name: 'w', parts: tower }] })).toThrow(/guide must be/);
+  });
+
   it('writes exact flat ID colours and no anti-aliasing', () => {
     const laid = layOutScene(PROPS);
     const { ids } = renderBlockout(laid);
@@ -238,6 +266,48 @@ describe('iso-blockout and iso-cut ops', () => {
     expect(good.issues).toEqual([]);
     expect(bad.pieces[0]!.faces.left?.medianSlope).toBeCloseTo(0.36, 1);
     expect(bad.issues.join(' ')).toMatch(/case: lines inside its left face run at slope 0\.3\d/);
+  });
+
+  it('judges box and axis pieces by their size and where they stand, not by overlap', async () => {
+    const scene: IsoScene = { B: 120, guide: 'axis', pieces: [
+      { name: 'hall', at: [300, 500], parts: [{ box: [0, 2, 0, 1.5, 0, 1.5] }] },
+      { name: 'tower', guide: 'box', at: [900, 600], parts: [{ cylinder: { at: [0.5, 0.5], r: 0.5, y: [0, 3] } }] },
+    ] };
+    await writeFile(path.join(root, 'art/levels.json'), JSON.stringify(scene));
+    const blockout = await runAssetOp({ projectRoot: root }, { op: 'iso-blockout', inputs: ['art/levels.json'] });
+    const metaRel = blockout.results[0]!.output!;
+    const meta = JSON.parse(await readFile(path.join(root, metaRel), 'utf8')) as IsoBlockoutMeta;
+    const idMap = await sharp(path.join(root, path.posix.dirname(metaRel), meta.files.idMap)).removeAlpha().raw().toBuffer();
+    // A "building" filling each space, moved by `shift` px and scaled by `scale` about its bottom centre.
+    const paint = async (out: string, shift: number, scale: number) => {
+      const [width, height] = meta.canvas;
+      const rgb = Buffer.alloc(width * height * 3);
+      for (let i = 0; i < width * height; i++) { rgb[i * 3] = 0x21; rgb[i * 3 + 1] = 0x2e; rgb[i * 3 + 2] = 0x3b; }
+      for (const piece of meta.pieces) {
+        const cx = piece.rect.left + piece.rect.width / 2, by = piece.rect.top + piece.rect.height;
+        for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+          const sx = Math.round(cx + (x - shift - cx) / scale), sy = Math.round(by + (y - by) / scale);
+          if (sx < 0 || sy < 0 || sx >= width || sy >= height || idMap[(sy * width + sx) * 3] !== piece.id) continue;
+          rgb[(y * width + x) * 3] = 180; rgb[(y * width + x) * 3 + 1] = 90; rgb[(y * width + x) * 3 + 2] = 60;
+        }
+      }
+      await writeFile(path.join(root, out), await sharp(rgb, { raw: { width, height, channels: 3 } }).png().toBuffer());
+    };
+    const cut = async (file: string) => (await runAssetOp({ projectRoot: root }, { op: 'iso-cut', inputs: [file], params: { blockout: metaRel } })).results[0]!.detail as unknown as IsoCutDetail;
+    await paint('art/fits.png', 0, 1);
+    await paint('art/moved.png', 80, 1);
+    await paint('art/big.png', 0, 1.5);
+    const fits = await cut('art/fits.png'), moved = await cut('art/moved.png'), big = await cut('art/big.png');
+    expect(fits.pieces.map(piece => [piece.name, piece.guide, piece.cut])).toEqual([['hall', 'axis', 'whole'], ['tower', 'box', 'whole']]);
+    expect(fits.issues).toEqual([]);
+    for (const piece of fits.pieces) { expect(piece.sizeRatio).toBeCloseTo(1, 1); expect(Math.abs(piece.base![0]) + Math.abs(piece.base![1])).toBeLessThan(3); }
+    expect(moved.pieces[0]!.base![0]).toBeCloseTo(80, -1);
+    expect(moved.issues.join(' ')).toMatch(/hall: it stands [78]\d, 0 px off its footprint/);
+    // Its foot anchor moved with it: the same point of the sprite as where it fits.
+    expect(moved.pieces[0]!.sprite!.anchor[0]).toBeCloseTo(fits.pieces[0]!.sprite!.anchor[0], 0);
+    expect(big.issues.join(' ')).toMatch(/hall: painted 1\.\d+ times the size of the space its footprint and axis mark/);
+    expect(big.issues.join(' ')).toMatch(/tower: painted 1\.\d+ times the size of its box/);
+    expect(big.issues.join(' ')).not.toMatch(/IoU/);
   });
 
   it('refuses a cut without its blockout and a blockout from a non-JSON file', async () => {

@@ -1,4 +1,4 @@
-import type { IsoArchwayPart, IsoRoofPart, IsoBlockoutMeta, IsoBlockoutPiece, IsoBox, IsoCutMode, IsoFacing, IsoPart, IsoScene, IsoScenePiece } from '@openpixo/contracts';
+import type { IsoArchwayPart, IsoRoofPart, IsoBlockoutMeta, IsoBlockoutPiece, IsoBox, IsoCutMode, IsoFacing, IsoGuide, IsoPart, IsoScene, IsoScenePiece } from '@openpixo/contracts';
 
 /**
  * Isometric blockout geometry (skills/game-art-set/references/isometric-kit.md, "Paint over a grey
@@ -300,8 +300,36 @@ export function drawOrder<T extends { bounds: IsoBox; screen: Rect }>(items: rea
 
 export interface LaidOutScene {
   meta: Omit<IsoBlockoutMeta, 'files'>;
-  /** Faces to fill, back to front, with their grey and piece id. */
-  polygons: Array<{ points: Point[]; plane: [number, number, number]; grey: number; id: number; facing: IsoFacing }>;
+  /** Faces to fill, back to front, with their grey and piece id; `idOnly` faces (axis guides) go into the ID map alone. */
+  polygons: Array<{ points: Point[]; plane: [number, number, number]; grey: number; id: number; facing: IsoFacing; idOnly?: true }>;
+  /** Guide lines drawn over the blockout last (axis guides). */
+  lines: GuideLine[];
+}
+
+export interface GuideLine { from: Point; to: Point; rgb: [number, number, number]; thick?: true }
+
+const GUIDES: readonly IsoGuide[] = ['exact', 'box', 'axis'];
+const GRID_RGB: [number, number, number] = [120, 140, 160];
+const FOOTPRINT_RGB: [number, number, number] = [200, 210, 220];
+const AXIS_RGB: [number, number, number] = [230, 200, 90];
+const X_RGB: [number, number, number] = [230, 120, 110];
+const Z_RGB: [number, number, number] = [110, 170, 230];
+
+/** An axis guide: the footprint as a tile grid at the base, a vertical axis from its centre to the top, a tick per cell of height and an x/z cross on top. */
+function axisLines([x0, x1, y0, y1, z0, z1]: IsoBox, at: Point, B: number): GuideLine[] {
+  const P = (x: number, y: number, z: number) => project([x, y, z], at, B);
+  const inner = (lo: number, hi: number) => { const out: number[] = []; for (let v = Math.floor(lo) + 1; v < hi - 1e-6; v++) if (v > lo + 1e-6) out.push(v); return out; };
+  const lines: GuideLine[] = [];
+  for (const x of inner(x0, x1)) lines.push({ from: P(x, y0, z0), to: P(x, y0, z1), rgb: GRID_RGB });
+  for (const z of inner(z0, z1)) lines.push({ from: P(x0, y0, z), to: P(x1, y0, z), rgb: GRID_RGB });
+  const corners = [P(x0, y0, z0), P(x1, y0, z0), P(x1, y0, z1), P(x0, y0, z1)];
+  corners.forEach((corner, k) => lines.push({ from: corner, to: corners[(k + 1) % 4]!, rgb: FOOTPRINT_RGB, thick: true }));
+  const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, tick = 0.08, arm = Math.min(0.3, (x1 - x0) / 2, (z1 - z0) / 2);
+  lines.push({ from: P(cx, y0, cz), to: P(cx, y1, cz), rgb: AXIS_RGB, thick: true });
+  for (let t = y0 + 1; t < y1 + 1e-6; t++) lines.push({ from: P(cx - tick, t, cz), to: P(cx + tick, t, cz), rgb: AXIS_RGB, thick: true });
+  lines.push({ from: P(cx - arm, y1, cz), to: P(cx + arm, y1, cz), rgb: X_RGB, thick: true });
+  lines.push({ from: P(cx, y1, cz - arm), to: P(cx, y1, cz + arm), rgb: Z_RGB, thick: true });
+  return lines;
 }
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
@@ -322,6 +350,7 @@ export function layOutScene(input: unknown): LaidOutScene {
   if (!Array.isArray(canvas) || canvas.length !== 2 || !canvas.every(v => Number.isInteger(v) && v >= 64 && v <= MAX_CANVAS)) throw new Error(`canvas must be [width, height], 64–${MAX_CANVAS} px each`);
   const [width, height] = canvas as [number, number];
   const background = parseColour(scene.background);
+  if (scene.guide !== undefined && !GUIDES.includes(scene.guide)) throw new Error('guide must be exact, box or axis');
   if (!Array.isArray(scene.pieces) || scene.pieces.length < 1 || scene.pieces.length > MAX_PIECES) throw new Error(`pieces must list 1–${MAX_PIECES} pieces`);
   const names = new Set<string>();
   let partCount = 0;
@@ -344,17 +373,25 @@ export function layOutScene(input: unknown): LaidOutScene {
       }
       at = [piece.at[0], piece.at[1]];
     }
-    const parts = piece.parts.map((part, p) => solvePart(part, `${piece.name}.parts[${p}]`));
-    const marker = parts.some(part => part.marker);
+    if (piece.guide !== undefined && !GUIDES.includes(piece.guide)) throw new Error(`${piece.name}.guide must be exact, box or axis`);
+    const guide: IsoGuide = piece.guide ?? scene.guide ?? 'exact';
+    if (guide !== 'exact' && piece.run) throw new Error(`${piece.name}: a run's pieces stand joined and are painted exactly; give it guide "exact"`);
+    let parts = piece.parts.map((part, p) => solvePart(part, `${piece.name}.parts[${p}]`));
     const lo = (k: number) => Math.min(...parts.map(part => part.bounds[k]!));
     const hi = (k: number) => Math.max(...parts.map(part => part.bounds[k]!));
+    // A loose guide keeps only the space the parts fill; the painting replaces it, like a marker.
+    if (guide !== 'exact') {
+      const bounds: IsoBox = [lo(0), hi(1), lo(2), hi(3), lo(4), hi(5)];
+      parts = [{ faces: boxFaces(bounds), bounds, marker: true, box: true }];
+    }
+    const marker = parts.some(part => part.marker);
     let anchor: Vec3 = [(lo(0) + hi(1)) / 2, lo(2), (lo(4) + hi(5)) / 2];
     if (piece.anchor !== undefined) {
       if (!Array.isArray(piece.anchor) || piece.anchor.length !== 3) throw new Error(`${piece.name}.anchor must be [x, y, z]`);
       anchor = piece.anchor.map(v => finite(v, `${piece.name}.anchor`)) as Vec3;
     }
     const cut: IsoCutMode = piece.cut ?? (piece.run ? 'nearest' : marker ? 'whole' : 'grown');
-    return { piece, id: index + 1, parts, marker, at, anchor, cut, boxOnly: parts.every(part => part.box && !part.marker) };
+    return { piece, id: index + 1, parts, marker, at, anchor, cut, guide, boxOnly: parts.every(part => part.box && !part.marker) };
   });
 
   // Groups that stand together: a run's pieces share one placement; any other piece stands alone.
@@ -411,6 +448,7 @@ export function layOutScene(input: unknown): LaidOutScene {
   }
 
   const polygons: LaidOutScene['polygons'] = [];
+  const lines: GuideLine[] = [];
   const faces: IsoBlockoutMeta['faces'] = [];
   const pieces: IsoBlockoutPiece[] = [];
   for (const group of placed) {
@@ -424,25 +462,26 @@ export function layOutScene(input: unknown): LaidOutScene {
       const sorted = [...item.shown].sort((a, b) => centreDepth(a.face) - centreDepth(b.face));
       for (const { face, points } of sorted) {
         const plane = depthPlane(points, face.points);
-        polygons.push({ points, plane, grey: shade(face.normal), id: item.member.id, facing: face.facing });
+        polygons.push({ points, plane, grey: shade(face.normal), id: item.member.id, facing: face.facing, ...(item.member.guide === 'axis' ? { idOnly: true as const } : {}) });
         faces.push({ piece: item.member.id, facing: face.facing, points: points.map(([px, py]) => [round2(px), round2(py)]),
           plane: [round6(plane[0]), round6(plane[1]), round6(plane[2])],
           ...(item.part.marker ? { marker: true as const } : {}), ...(face.round ? { round: true as const } : {}) });
       }
     }
     for (const member of group.members) {
+      if (member.guide === 'axis') lines.push(...axisLines(member.parts[0]!.bounds, group.at, B));
       const points = member.parts.flatMap(part => visible(part).flatMap(face => face.points.map(p => project(p, group.at, B))));
       const left = Math.floor(Math.min(...points.map(p => p[0]))), top = Math.floor(Math.min(...points.map(p => p[1])));
       const right = Math.ceil(Math.max(...points.map(p => p[0]))), bottom = Math.ceil(Math.max(...points.map(p => p[1])));
       const anchorPx = project(member.anchor, group.at, B);
-      pieces.push({ name: member.piece.name, id: member.id, cut: member.cut, ...(member.piece.run ? { run: member.piece.run } : {}),
+      pieces.push({ name: member.piece.name, id: member.id, cut: member.cut, guide: member.guide, ...(member.piece.run ? { run: member.piece.run } : {}),
         ...(member.piece.front ? { front: member.piece.front } : {}), boxOnly: member.boxOnly, origin: group.at,
         anchor: member.anchor, anchorPx: [round2(anchorPx[0]), round2(anchorPx[1])],
         rect: { left, top, width: right - left, height: bottom - top } });
     }
   }
   pieces.sort((a, b) => a.id - b.id);
-  return { meta: { version: 1, B, canvas: [width, height], background, pieces, faces }, polygons };
+  return { meta: { version: 1, B, canvas: [width, height], background, pieces, faces }, polygons, lines };
 }
 
 const round2 = (v: number) => Math.round(v * 100) / 100;

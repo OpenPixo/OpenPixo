@@ -43,11 +43,14 @@ const USAGE = `${PRODUCT_CLI_NAME} asset <op> <inputs...> [--project <id>] [--ou
                   "at": [x,y], "r": 0.55, "inner": 0.25 } } on two boxes; a gable roof { "roof": { "x": [..], "z": [..], "y": [eave,ridge],
                   "ridge": "x" } }; a cylinder lies down with "axis": "x" ("x": [from,to], "at": [z,y]) and tapers with "top": 0 (a cone);
                   per piece optional "run", "anchor": [x,y,z], "at": [sx,sy],
-                  "front", "cut"; per part optional "marker": true. Cells; nearer parts always cover farther ones.
+                  "front", "cut", "guide"; per part optional "marker": true. Cells; nearer parts always cover farther ones.
+                  "guide" (per piece, or for the scene) sets how strictly it guides the painting: "exact" (default,
+                  every part), "box" (one box, the parts' bounds: build the thing inside it) or "axis" (only the
+                  floor footprint as a tile grid and a vertical axis to the top: build it standing there).
   iso cut         <painted.png> --blockout <scene-blockout.json> [--grow <px, default 16>] [--background <RRGGBB>]
                   Cuts the painting into one sprite per piece by the ID map, writes sprites.json (w, h, foot anchor, B)
                   and overlay.png (blockout edges over the painting), and reports per piece IoU, coverage,
-                  outline and inner line slopes, and plain issues.
+                  outline and inner line slopes (exact pieces) or size and base offset (box and axis pieces), and plain issues.
   audio normalize --lufs <target>
   audio trim      --silence-threshold <dB>
   audio loop      --crossfade-ms <ms>
@@ -130,12 +133,16 @@ export async function runAssetOpCli(args: string[]): Promise<void> {
 function printIsoDetail(op: AssetOpName, detail: Record<string, unknown>): void {
   if (op === 'iso-blockout') {
     const blockout = detail as unknown as IsoBlockoutDetail;
-    for (const piece of blockout.pieces) console.log(`  ${piece.id}\t${piece.name}\t${piece.cut}\trect ${piece.rect.left},${piece.rect.top} ${piece.rect.width}x${piece.rect.height}\tanchor ${piece.anchorPx.join(',')}`);
+    for (const piece of blockout.pieces) console.log(`  ${piece.id}\t${piece.name}\t${piece.guide ?? 'exact'}\t${piece.cut}\trect ${piece.rect.left},${piece.rect.top} ${piece.rect.width}x${piece.rect.height}\tanchor ${piece.anchorPx.join(',')}`);
     return;
   }
   const cut = detail as unknown as IsoCutDetail;
   for (const piece of cut.pieces) {
     const inner = Object.entries(piece.faces).filter(([, stats]) => stats?.medianSlope != null).map(([face, stats]) => `${face} ${stats!.medianSlope}`).join(', ');
+    if (piece.guide !== 'exact') {
+      console.log(`  ${piece.name}\t${piece.guide}\tsize ${piece.sizeRatio}\tbase ${piece.base ? piece.base.join(',') : '-'}`);
+      continue;
+    }
     console.log(`  ${piece.name}\t${piece.cut}\tIoU ${piece.iou}\tcoverage ${piece.coverage}\toutline ${piece.outline.medianSlope ?? '-'}\tinside ${inner || '-'}`);
   }
   for (const issue of cut.issues) console.log(`- ${issue}`);
