@@ -50,7 +50,8 @@ const USAGE = `${PRODUCT_CLI_NAME} asset <op> <inputs...> [--project <id>] [--ou
   iso cut         <painted.png> --blockout <scene-blockout.json> [--grow <px, default 16>] [--background <RRGGBB>]
                   Cuts the painting into one sprite per piece by the ID map, writes sprites.json (w, h, foot anchor, B)
                   and overlay.png (blockout edges over the painting), and reports per piece IoU, coverage,
-                  outline and inner line slopes (exact pieces) or size and base offset (box and axis pieces), and plain issues.
+                  outline and inner line slopes (exact pieces) or size and base offset (box and axis pieces), the slope of
+                  every piece's long edges along x and z (a turned building), and plain issues.
   audio normalize --lufs <target>
   audio trim      --silence-threshold <dB>
   audio loop      --crossfade-ms <ms>
@@ -140,10 +141,10 @@ function printIsoDetail(op: AssetOpName, detail: Record<string, unknown>): void 
   for (const piece of cut.pieces) {
     const inner = Object.entries(piece.faces).filter(([, stats]) => stats?.medianSlope != null).map(([face, stats]) => `${face} ${stats!.medianSlope}`).join(', ');
     if (piece.guide !== 'exact') {
-      console.log(`  ${piece.name}\t${piece.guide}\tsize ${piece.sizeRatio}\tbase ${piece.base ? piece.base.join(',') : '-'}`);
+      console.log(`  ${piece.name}\t${piece.guide}\tsize ${piece.sizeRatio}\tbase ${piece.base ? piece.base.join(',') : '-'}\tgrid x ${piece.grid.x.medianSlope ?? '-'} z ${piece.grid.z.medianSlope ?? '-'}`);
       continue;
     }
-    console.log(`  ${piece.name}\t${piece.cut}\tIoU ${piece.iou}\tcoverage ${piece.coverage}\toutline ${piece.outline.medianSlope ?? '-'}\tinside ${inner || '-'}`);
+    console.log(`  ${piece.name}\t${piece.cut}\tIoU ${piece.iou}\tcoverage ${piece.coverage}\toutline ${piece.outline.medianSlope ?? '-'}\tinside ${inner || '-'}\tgrid x ${piece.grid.x.medianSlope ?? '-'} z ${piece.grid.z.medianSlope ?? '-'}`);
   }
   for (const issue of cut.issues) console.log(`- ${issue}`);
   if (cut.ok) console.log('Every piece fits its blockout.');

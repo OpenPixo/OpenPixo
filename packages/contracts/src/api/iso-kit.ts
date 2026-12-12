@@ -64,7 +64,8 @@ export type IsoCutMode =
  * - `exact`: every part drawn in grey; the model paints each shape in place (cut `grown`, judged by IoU and line slopes).
  * - `box`: one grey box, the bounds of the parts; the model builds the thing inside it (cut `whole`, judged by size and base).
  * - `axis`: no volume, only the floor footprint as a tile grid and a vertical axis to the top of the bounds; the model
- *   builds the thing standing on the footprint, as tall as the axis (cut `whole`, judged by size and base).
+ *   builds the thing standing on the footprint, as tall as the axis (cut `whole`, judged by size and base). For trees,
+ *   props and round or tall things: wide buildings with long walls often come out turned, so give them `box`.
  */
 export type IsoGuide = 'exact' | 'box' | 'axis';
 
@@ -176,6 +177,12 @@ export interface IsoCutPieceReport {
    */
   base: [number, number] | null;
   outline: IsoLineStats;
+  /**
+   * The painting's long straight edges along the two ground directions, whatever the guide: `x` runs down-right
+   * on screen (slope +0.5 on the grid), `z` up-right (−0.5). Eaves, floor bands, platform and wall edges; a
+   * building turned toward the camera or drawn flatter than the grid shows here even when its base is right.
+   */
+  grid: { x: IsoLineStats; z: IsoLineStats };
   /** Lines inside the piece, by the facing of the blockout face under them; marker shapes are left out. */
   faces: Partial<Record<IsoFacing, IsoLineStats>>;
   sprite: { file: string; w: number; h: number; anchor: [number, number] } | null;

@@ -310,6 +310,42 @@ describe('iso-blockout and iso-cut ops', () => {
     expect(big.issues.join(' ')).not.toMatch(/IoU/);
   });
 
+  it('flags a building whose long edges run off the grid, whatever its guide', async () => {
+    const scene: IsoScene = { B: 120, guide: 'axis', pieces: [{ name: 'shop', at: [700, 500], parts: [{ box: [0, 3, 0, 2, 0, 2] }] }] };
+    await writeFile(path.join(root, 'art/shop.json'), JSON.stringify(scene));
+    const blockout = await runAssetOp({ projectRoot: root }, { op: 'iso-blockout', inputs: ['art/shop.json'] });
+    const metaRel = blockout.results[0]!.output!;
+    const meta = JSON.parse(await readFile(path.join(root, metaRel), 'utf8')) as IsoBlockoutMeta;
+    const idMap = await sharp(path.join(root, path.posix.dirname(metaRel), meta.files.idMap)).removeAlpha().raw().toBuffer();
+    // The building's space filled pale, with eaves and floor bands along x drawn at `slope`.
+    const paint = async (out: string, slope: number) => {
+      const [width, height] = meta.canvas;
+      const rgb = Buffer.alloc(width * height * 3);
+      for (let i = 0; i < width * height; i++) {
+        const inside = idMap[i * 3] === 1;
+        rgb[i * 3] = inside ? 210 : 0x21; rgb[i * 3 + 1] = inside ? 190 : 0x2e; rgb[i * 3 + 2] = inside ? 160 : 0x3b;
+      }
+      const { rect } = meta.pieces[0]!;
+      for (let k = 0; k < 10; k++) for (let t = 0; t < 3; t++) {
+        const x0 = rect.left + 20, x1 = rect.left + 200, y0 = rect.top + 120 + k * 22 + t;
+        drawLine([x0, y0], [x1, y0 + slope * (x1 - x0)], width, height, (x, y) => {
+          if (idMap[(y * width + x) * 3] !== 1) return;
+          rgb[(y * width + x) * 3] = 60; rgb[(y * width + x) * 3 + 1] = 30; rgb[(y * width + x) * 3 + 2] = 20;
+        });
+      }
+      await writeFile(path.join(root, out), await sharp(rgb, { raw: { width, height, channels: 3 } }).png().toBuffer());
+    };
+    await paint('art/square.png', 0.5);
+    await paint('art/turned.png', 0.38);
+    const cut = async (file: string) => (await runAssetOp({ projectRoot: root }, { op: 'iso-cut', inputs: [file], params: { blockout: metaRel } })).results[0]!.detail as unknown as IsoCutDetail;
+    const square = await cut('art/square.png'), turned = await cut('art/turned.png');
+    expect(square.pieces[0]!.grid.x.medianSlope).toBeCloseTo(0.5, 1);
+    expect(square.issues).toEqual([]);
+    expect(turned.pieces[0]!.grid.x.medianSlope).toBeCloseTo(0.38, 1);
+    expect(turned.issues.join(' ')).toMatch(/shop: its long edges along x .* run at slope 0\.3\d, not 0\.5: it is turned or drawn flatter than the grid/);
+    expect(turned.issues.join(' ')).toMatch(/stricter guide \(box, then exact\)/);
+  });
+
   it('refuses a cut without its blockout and a blockout from a non-JSON file', async () => {
     await writeFile(path.join(root, 'art/painted.png'), await sharp({ create: { width: 8, height: 8, channels: 3, background: '#212e3b' } }).png().toBuffer());
     const cut = await runAssetOp({ projectRoot: root }, { op: 'iso-cut', inputs: ['art/painted.png'] });

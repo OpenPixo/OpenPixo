@@ -49,6 +49,17 @@ const and = (a: Uint8Array, b: Uint8Array) => a.map((v, i) => v & b[i]!);
  * run long), so a loose piece's sprite anchor follows its painted base and only a larger miss is reported.
  */
 const LOOSE_SIZE: [number, number] = [0.7, 1.3];
+/**
+ * The ground-direction check: straight edges at least GRID_LINE · B long with |slope| 0.2–0.8 (roof hips and
+ * stair strings near 1, verticals and flat signs left out), judged per direction once they add up to
+ * GRID_EVIDENCE · B px, their median wanted within GRID_TOLERANCE of 0.5. Measured 2026-12-12 on 76 painted
+ * pieces: correct buildings, walls and props 0.46–0.56; buildings the model turned or drew flat 0.37–0.43
+ * (2,000–7,500 px of such edges), words-only gates and walls 0.25–0.33. Windmill sails, pine branches and hex
+ * roofs run at other angles legitimately but carry under 8 B of such edges.
+ */
+const GRID_LINE = 0.3;
+const GRID_EVIDENCE = 8;
+const GRID_TOLERANCE = 0.06;
 const LOOSE_BASE = 0.5;
 const round = (v: number, places = 3) => Math.round(v * 10 ** places) / 10 ** places;
 const percent = (share: number | null) => `${Math.round((share ?? 0) * 100)}%`;
@@ -255,6 +266,18 @@ function measurePiece(piece: IsoBlockoutPiece, w: Window, kept: Uint8Array, alph
     if (stats.lines) faces[FACINGS[code - 1]!] = stats;
   }
 
+  // The ground directions: long edges anywhere in the painting, away from its cut edge.
+  const keptCore = shrink(kept, w.width, w.height, 3);
+  const corePoints: Array<[number, number]> = [];
+  for (let i = 0; i < keptCore.length; i++) {
+    if (!keptCore[i]) continue;
+    const x = i % w.width, y = Math.floor(i / w.width);
+    if (whole.edges[(w.top + y) * canvas.width + w.left + x]) corePoints.push([x, y]);
+  }
+  const long = findLines(corePoints, Math.max(16, Math.round(GRID_LINE * whole.B)))
+    .filter(line => Number.isFinite(line.slope) && Math.abs(line.slope) > 0.2 && Math.abs(line.slope) < 0.8);
+  const grid = { x: lineStats(long.filter(line => line.slope > 0)), z: lineStats(long.filter(line => line.slope < 0)) };
+
   let sprite: IsoCutPieceReport['sprite'] = null;
   const issues: string[] = [];
   const box = boundsOf(alpha.map(v => v > 4 ? 1 : 0), w.width);
@@ -290,6 +313,11 @@ function measurePiece(piece: IsoBlockoutPiece, w: Window, kept: Uint8Array, alph
     if (piece.boxOnly && offGrid(outline, whole.minLength)) {
       issues.push(`${piece.name}: its outline runs at slope ${outline.medianSlope} (${percent(outline.onGrid)} at 0.5); it was painted at another angle.`);
     }
+    for (const axis of ['x', 'z'] as const) {
+      const stats = grid[axis];
+      if (stats.medianSlope === null || stats.length < GRID_EVIDENCE * whole.B || Math.abs(stats.medianSlope - 0.5) <= GRID_TOLERANCE) continue;
+      issues.push(`${piece.name}: its long edges along ${axis} (eaves, floors, walls) run at slope ${stats.medianSlope}, not 0.5: it is turned or drawn ${stats.medianSlope < 0.5 ? 'flatter' : 'steeper'} than the grid even if its base fits. Paint it again${guide === 'exact' ? ', with its walls, floors and roofs as parts' : ' with a stricter guide (box, then exact)'}.`);
+    }
     // Box side faces only. Round shapes and markers have no grid direction, and a top face often carries
     // ground (grass, cobbles, flowers) that has none either: its numbers are reported, not judged.
     for (const [name, stats] of Object.entries(faces)) {
@@ -297,5 +325,5 @@ function measurePiece(piece: IsoBlockoutPiece, w: Window, kept: Uint8Array, alph
       issues.push(`${piece.name}: lines inside its ${name} face run at slope ${stats.medianSlope} (${percent(stats.onGrid)} at 0.5). Check it on overlay.png: if its inside looks skewed, block out the inner parts (boards, doors, drawers) and paint it again.`);
     }
   }
-  return { name: piece.name, cut: piece.cut, guide, iou: round(iou), coverage: round(coverage), sizeRatio: round(sizeRatio), base, outline, faces, sprite, issues };
+  return { name: piece.name, cut: piece.cut, guide, iou: round(iou), coverage: round(coverage), sizeRatio: round(sizeRatio), base, outline, grid, faces, sprite, issues };
 }
