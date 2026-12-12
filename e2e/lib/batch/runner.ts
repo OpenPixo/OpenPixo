@@ -8,7 +8,8 @@
 // into the next stage's conversation → check the files each turn wrote → stop the daemon.
 // The report holds per-turn timings, event counts and checks, as JSON and Markdown.
 //
-// Replays only. There is no option that reaches a real agent or hosted media.
+// Replays only; nothing here reaches a real agent or hosted media. Real Codex games are
+// real-runner.ts, behind batch-run.ts --real.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { cpus, freemem, totalmem } from 'node:os';

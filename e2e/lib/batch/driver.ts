@@ -21,10 +21,10 @@ export async function api<T>(base: string, path: string, init: { method?: string
 }
 
 /** What the onboarding screens set, in one call. */
-export async function configure(base: string, codexBin: string, codexHome: string): Promise<void> {
+export async function configure(base: string, codexBin: string, codexHome: string, model = { model: 'default', reasoning: 'low' }): Promise<void> {
   await api(base, '/api/app-config', { method: 'PUT', body: {
     agentId: 'codex', onboardingCompleted: true, privacyDecisionAt: Date.now(), skillId: null,
-    agentModels: { codex: { model: 'default', reasoning: 'low' } },
+    agentModels: { codex: { ...model, reasoningByModel: { [model.model]: model.reasoning } } },
     agentCliEnv: { codex: { CODEX_BIN: codexBin, CODEX_HOME: codexHome } },
     telemetry: { metrics: false, content: false, artifactManifest: false },
   } });
@@ -50,7 +50,7 @@ export async function startTurn(base: string, game: { projectId: string; convers
 export type RunOutcome = { runId: string; status: string; ms: number; events: Record<string, number> };
 
 /** Follows the run's SSE stream until `end`, then reads the final status. No polling of page text. */
-export async function waitForRun(base: string, runId: string, timeoutMs: number): Promise<RunOutcome> {
+export async function waitForRun(base: string, runId: string, timeoutMs: number, onTick?: () => Promise<void>): Promise<RunOutcome> {
   const started = Date.now();
   const counts: Record<string, number> = {};
   const response = await fetch(`${base}/api/runs/${encodeURIComponent(runId)}/events`, {
@@ -60,20 +60,30 @@ export async function waitForRun(base: string, runId: string, timeoutMs: number)
   const decoder = new TextDecoder();
   let buffer = '';
   let ended = false;
-  for await (const chunk of response.body) {
-    buffer += decoder.decode(chunk as Uint8Array, { stream: true });
-    let split: number;
-    while ((split = buffer.indexOf('\n\n')) >= 0) {
-      const frame = buffer.slice(0, split);
-      buffer = buffer.slice(split + 2);
-      const event = /^event: (.*)$/m.exec(frame)?.[1] ?? 'message';
-      const data = /^data: (.*)$/m.exec(frame)?.[1];
-      let type = event;
-      if (event === 'agent' && data) { try { type = `agent:${String(JSON.parse(data).type)}`; } catch { /* keep the SSE name */ } }
-      counts[type] = (counts[type] ?? 0) + 1;
-      if (event === 'end') ended = true;
+  let ticking = false;
+  const timer = onTick ? setInterval(() => {
+    if (ticking) return;
+    ticking = true;
+    onTick().catch(() => undefined).finally(() => { ticking = false; });
+  }, 3000) : null;
+  try {
+    for await (const chunk of response.body) {
+      buffer += decoder.decode(chunk as Uint8Array, { stream: true });
+      let split: number;
+      while ((split = buffer.indexOf('\n\n')) >= 0) {
+        const frame = buffer.slice(0, split);
+        buffer = buffer.slice(split + 2);
+        const event = /^event: (.*)$/m.exec(frame)?.[1] ?? 'message';
+        const data = /^data: (.*)$/m.exec(frame)?.[1];
+        let type = event;
+        if (event === 'agent' && data) { try { type = `agent:${String(JSON.parse(data).type)}`; } catch { /* keep the SSE name */ } }
+        counts[type] = (counts[type] ?? 0) + 1;
+        if (event === 'end') ended = true;
+      }
+      if (ended) break;
     }
-    if (ended) break;
+  } finally {
+    if (timer) clearInterval(timer);
   }
   const status = await api<{ status: string }>(base, `/api/runs/${encodeURIComponent(runId)}`);
   return { runId, status: status.status, ms: Date.now() - started, events: counts };
@@ -102,4 +112,22 @@ export async function nextStageConversation(base: string, projectId: string, fro
   const body = await api<{ conversation: { id: string }; firstMessage: string }>(
     base, `/api/projects/${projectId}/game-plan/next-stage-conversation`, { body: { fromConversationId, locale } });
   return { conversationId: body.conversation.id, firstMessage: body.firstMessage };
+}
+
+export type GamePlan = { status: string; approvedAt?: number } | null;
+
+export async function gamePlan(base: string, projectId: string): Promise<GamePlan> {
+  return (await api<{ plan: GamePlan }>(base, `/api/projects/${projectId}/game-plan`)).plan;
+}
+
+export type ApprovalRequest = { requestId: string; method: string; command: string | null; reason: string | null; cwd: string | null; paths?: string[]; status?: string };
+
+/** A running Codex turn's permission requests, as the chat's approval card lists them. */
+export async function pendingApprovals(base: string, runId: string): Promise<ApprovalRequest[]> {
+  const body = await api<{ approvals: ApprovalRequest[] }>(base, `/api/runs/${encodeURIComponent(runId)}/approvals`);
+  return body.approvals.filter(request => !request.status || request.status === 'pending');
+}
+
+export async function respondApproval(base: string, runId: string, requestId: string, decision: 'accept' | 'decline'): Promise<void> {
+  await api(base, `/api/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(requestId)}`, { body: { decision } });
 }

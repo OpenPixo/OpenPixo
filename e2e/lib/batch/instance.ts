@@ -3,8 +3,9 @@
 // Isolation is by construction, not by convention:
 // - its own tools-dev namespace and root, data dir, fake Windows profile and CODEX_HOME;
 // - an allowlisted environment (no FAL_KEY, PIXO_FAL_KEY, cloud keys or the caller's PATH);
-// - a PATH whose only agent CLI is this instance's replay shim, checked before start,
-//   so the daemon's automatic retry cannot fall back to a real Codex, Claude Code or OpenCode;
+// - a PATH whose only agent CLI is this instance's shim (a replay, or with `realCodex` the
+//   owner's Codex), checked before start, so the daemon's automatic retry cannot reach
+//   any other real Codex, Claude Code or OpenCode;
 // - the daemon alone: no web server, no desktop window.
 import { execFile, execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
@@ -26,7 +27,17 @@ export type InstanceOptions = {
   root: string;
   namespace: string;
   /** Replay bundle served by this instance's fake `codex`. */
-  replayBundle: string;
+  replayBundle?: string;
+  /**
+   * Real Codex instead of a replay: the owner's own `codex` command and ~/.codex login.
+   * Spends the owner's quota; only `batch-run.ts --real` sets it.
+   */
+  realCodex?: { command: string; codexHome: string };
+  /**
+   * Also start the web server and a hidden desktop window, which `pixo game playtest` needs to
+   * capture the game. Without them a real agent cannot check its own screen.
+   */
+  desktop?: boolean;
 };
 
 export type Instance = {
@@ -36,6 +47,7 @@ export type Instance = {
   daemonPid: number | null;
   gamesDir: string;
   codexBin: string;
+  codexHome: string;
   replayState: string;
   startMs: number;
   stop: () => Promise<void>;
@@ -101,8 +113,15 @@ export async function startInstance(options: InstanceOptions): Promise<Instance>
     mkdirSync(dir, { recursive: true });
   }
   const codexBin = join(codexBinDir, 'codex.cmd');
-  const replayScript = join(REPO_ROOT, 'e2e', 'lib', 'batch', 'replay-codex.ts');
-  writeFileSync(codexBin, `@echo off\r\n"${process.execPath}" "${replayScript}" --bundle "${resolve(options.replayBundle)}" --state "${replayState}" %*\r\n`);
+  const codexHome = options.realCodex ? options.realCodex.codexHome : join(home, '.codex');
+  if (options.realCodex) {
+    if (!existsSync(options.realCodex.command)) throw new Error(`real codex command not found: ${options.realCodex.command}`);
+    writeFileSync(codexBin, `@echo off\r\n@"${options.realCodex.command}" %*\r\n`);
+  } else {
+    if (!options.replayBundle) throw new Error('an instance needs a replay bundle or realCodex');
+    const replayScript = join(REPO_ROOT, 'e2e', 'lib', 'batch', 'replay-codex.ts');
+    writeFileSync(codexBin, `@echo off\r\n"${process.execPath}" "${replayScript}" --bundle "${resolve(options.replayBundle)}" --state "${replayState}" %*\r\n`);
+  }
 
   const sys = process.env.SystemRoot ?? 'C:\\Windows';
   const path = [codexBinDir, ...toolchainBins(), join(sys, 'System32'), sys, join(sys, 'System32', 'Wbem'),
@@ -121,7 +140,7 @@ export async function startInstance(options: InstanceOptions): Promise<Instance>
     PIXO_MEDIA_CONFIG_DIR: data,
     PIXO_AGENT_HOME: home,
     PIXO_RELEASE_CHANNEL: 'development',
-    CODEX_HOME: join(home, '.codex'),
+    CODEX_HOME: codexHome,
     CODEX_BIN: codexBin,
   });
   const pnpm = pnpmExecPath();
@@ -130,19 +149,23 @@ export async function startInstance(options: InstanceOptions): Promise<Instance>
 
   const port = await freePort();
   const toolsDev = join(REPO_ROOT, 'tools', 'dev', 'bin', 'tools-dev.mjs');
-  const common = ['--namespace', options.namespace, '--tools-dev-root', join(root, 'tools-dev'), '--json'];
+  // The web app's Next build folder must sit inside the workspace, so with the desktop the
+  // namespace lives under tools-dev's default root in this checkout's ignored .tmp/.
+  const common = ['--namespace', options.namespace, ...(options.desktop ? [] : ['--tools-dev-root', join(root, 'tools-dev')]), '--json'];
   const started = Date.now();
-  const { stdout } = await execFileAsync(process.execPath, [toolsDev, 'start', 'daemon', '--daemon-port', String(port), ...common],
-    { cwd: REPO_ROOT, env, timeout: 180_000, maxBuffer: 16 * 1024 * 1024 });
+  // --parent-pid: the apps stop with this runner, so a killed batch leaves no daemon behind.
+  const target = options.desktop ? ['--web-port', String(await freePort())] : ['daemon'];
+  const { stdout } = await execFileAsync(process.execPath, [toolsDev, 'start', ...target, '--daemon-port', String(port), '--parent-pid', String(process.pid), ...common],
+    { cwd: REPO_ROOT, env, timeout: options.desktop ? 600_000 : 180_000, maxBuffer: 16 * 1024 * 1024 });
   const startMs = Date.now() - started;
   const result = JSON.parse(stdout.slice(stdout.indexOf('{'))) as { daemon?: { pid?: number; status?: { url?: string; pid?: number } } };
   const baseUrl = (result.daemon?.status?.url ?? `http://127.0.0.1:${port}`).replace(/\/$/, '');
   const daemonPid = result.daemon?.status?.pid ?? result.daemon?.pid ?? null;
 
   return {
-    namespace: options.namespace, root, baseUrl, daemonPid, gamesDir, codexBin, replayState, startMs,
+    namespace: options.namespace, root, baseUrl, daemonPid, gamesDir, codexBin, codexHome, replayState, startMs,
     stop: async () => {
-      await execFileAsync(process.execPath, [toolsDev, 'stop', 'daemon', ...common], { cwd: REPO_ROOT, env, timeout: 60_000 }).catch(() => undefined);
+      await execFileAsync(process.execPath, [toolsDev, 'stop', ...(options.desktop ? [] : ['daemon']), ...common], { cwd: REPO_ROOT, env, timeout: 60_000 }).catch(() => undefined);
     },
     memoryMb: () => {
       if (!daemonPid) return null;

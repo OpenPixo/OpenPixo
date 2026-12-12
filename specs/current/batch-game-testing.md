@@ -190,11 +190,37 @@ Real mode needs the owner's go-ahead per batch, with the game count and a turn c
 stated up front, and runs with `CODEX_HOME` set to the owner's login and real `codex`
 on that instance's `PATH` only.
 
+### Real mode (built 2026-12-12)
+
+`batch-run.ts --real --replay <bundle> --copies N --stages S` runs N games with the
+owner's own Codex (`real-runner.ts`). The bundle gives only the template, setup and
+first message; after that the runner answers like a user who takes every
+recommendation: the option marked recommended, else the first that does not ask to
+adjust; approve when the plan message points at the approve button; in a build turn
+the option that names a later stage. A stage counts as finished only when the agent
+offers a later stage: agents also print the "阶段 1 / 共 3" header when a stage
+starts, with an art-list or method question. While a turn runs, a lone
+`pixo game verify|install-deps|playtest` permission request is accepted and anything
+else declined and listed. `--resume [--resume-message <text>]` continues a game in
+the same data folder after a stop.
+
+Each real game also starts the web server and a hidden desktop window (`--no-desktop`
+leaves them out): without the desktop, `pixo game playtest` cannot capture the game,
+and the agent then either stops to ask or reports the stage as unverified.
+
+First batch (the isometric guide test, 2 games, GPT-6.1-Sol high, plan + 2 stages):
+both games reached stage 2. Agent time per game: plan 7–8 min, stage 1 13–29 min,
+stage 2 8–12 min, about the same as the hand-driven run. Two Codex processes shared
+the owner's `~/.codex` login without trouble. No permission request came up in
+either game. Without a video model connected, both agents stopped in stage 1 to ask
+how to make the walk animation.
+
 ## 7. Open decisions
 
 1. (Done: the CLI gaps in section 3.)
-2. Real mode in the runner: which first batch (for example the isometric test, 2 games),
-   and how Codex logins should be shared across parallel instances.
+2. (Done: real mode, section 6. Still open: how far to trust the "take every
+   recommendation" policy, and whether real batches should score their games with
+   the eval judge.)
 3. Where bundles and batch reports live: `.tmp/replays/` here, or `openpixo-internal`.
 4. A CI lane that replays a few bundles on every PR (needs bundles CI may read; today
    they are private).
