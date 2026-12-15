@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { signedHeaders } from '../http/signed-request.js';
 import { startServer } from '../../src/server.js';
 import { resolveLegacyMediaRouteGrant } from '../../src/routes/media.js';
 
@@ -78,7 +79,7 @@ describe('run-scoped media policy routes', () => {
     });
   });
 
-  it('preserves no-token legacy media generation when run media execution is disabled', async () => {
+  it('refuses to treat an unsigned legacy request as the user during a disabled run', async () => {
     const capturePath = path.join(tempDir, 'legacy-no-token-disabled-response.json');
     await writeFakeAgent(
       capturePath,
@@ -109,7 +110,9 @@ describe('run-scoped media policy routes', () => {
     expect(createResponse.status).toBe(202);
 
     const captured = await waitForCapturedMediaResponse(capturePath);
-    expect(captured.status).toBe(202);
+    expect(captured.status).toBe(409);
+    expect(captured.body.error).toMatchObject({ code: 'RUN_ACTIVE' });
+    expect(captured.body.taskId).toBeUndefined();
     expect(captured.tokenAvailable).toBe(true);
     expect(captured.tokenAttached).toBe(false);
   });
@@ -381,9 +384,11 @@ describe('run-scoped media policy routes', () => {
     expect(runStatus.mediaExecution).toEqual({ mode: 'enabled' });
 
     const legacyConversationId = `legacy-${randomUUID()}`;
+    // The first request can still be resolving its missing runtime. A second
+    // launch during that window needs a genuine, project-scoped desktop proof.
     const chatResponse = await fetch(`${url}/api/chat`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...signedHeaders('agent-start', projectId) },
       body: JSON.stringify({
         agentId: `missing-agent-${randomUUID()}`,
         projectId,

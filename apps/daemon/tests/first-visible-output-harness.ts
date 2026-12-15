@@ -158,31 +158,34 @@ export async function startCaptureSink(): Promise<CaptureSink> {
 }
 
 /**
- * A fake `opencode` on the real json-event-stream spawn path. `body` is the
- * script that emits the turn; it runs with `emit()` and `finishTurn()` in
- * scope.
+ * Use Antigravity's streaming `text_delta` events for true chunk boundaries.
+ * OpenCode buffers completed text parts until the step ends, separating them
+ * with paragraph breaks. That format cannot model a word split across writes.
  */
-export async function writeFakeOpencode(
+export async function writeFakeStreamingAgent(
   dir: string,
   name: string,
   body: string,
 ): Promise<string> {
-  const bin = path.join(dir, name);
+  const bin = path.join(dir, process.platform === 'win32' ? `${name}.cjs` : name);
   await writeFile(
     bin,
     `#!/usr/bin/env node
 const SESSION = 'ses_first_visible_output_0001';
 const argv = process.argv.slice(2);
 if (argv.includes('--version')) { console.log('1.17.7'); process.exit(0); }
-if (argv.includes('--help')) { console.log('opencode run [message..]'); process.exit(0); }
-if (argv[0] === 'models') { console.log('anthropic/claude-sonnet-4-5'); process.exit(0); }
+if (argv.includes('--help')) { console.log('agy --output-format --settings'); process.exit(0); }
+if (argv[0] === 'models') process.exit(0);
 let stdin = '';
 let done = false;
 function emit(obj) {
-  console.log(JSON.stringify({ ...obj, sessionID: SESSION }));
+  console.log(JSON.stringify(obj));
+}
+function emitText(text_delta) {
+  emit({ event: 'step_update', step_update: { step_type: 'agent_response', text_delta } });
 }
 function finishTurn() {
-  emit({ type: 'step_finish', part: { type: 'step-finish', tokens: { input: 9, output: 4, reasoning: 0, cache: { read: 0, write: 0 } }, cost: 0 } });
+  emit({ event: 'result', result: { status: 'SUCCESS', usage: { input_tokens: 9, output_tokens: 4 } } });
   setTimeout(() => process.exit(0), 10);
 }
 function finish() {
@@ -190,7 +193,7 @@ function finish() {
   run();
 }
 function run() {
-  emit({ type: 'step_start', part: { type: 'step-start' } });
+  emit({ event: 'init', conversation_id: SESSION });
 ${body}
 }
 process.stdin.setEncoding('utf8');
@@ -201,6 +204,11 @@ setTimeout(finish, 1500);
 `,
     'utf8',
   );
+  if (process.platform === 'win32') {
+    const wrapper = path.join(dir, `${name}.cmd`);
+    await writeFile(wrapper, `@echo off\r\n"${process.execPath}" "${bin}" %*\r\n`);
+    return wrapper;
+  }
   await chmod(bin, 0o755);
   return bin;
 }
@@ -241,13 +249,13 @@ export async function putConfig(
     body: JSON.stringify(patch),
   });
   expect(response.status).toBe(200);
-  // Populates the runtime/agent inventory the OD Next admission gate reads.
+  // Populate the runtime inventory before admission.
   await fetch(`${url}/api/agents`);
 }
 
 export type Conversation = { projectId: string; conversationId: string };
 
-/** Ordinary chat project: the OD Next strategy has nothing to bind to. */
+/** Ordinary chat project. */
 export async function createChatProject(
   url: string,
   label: string,
@@ -306,7 +314,7 @@ export async function sendRunAndWait(
       userMessageId: `user_fvo_${randomUUID()}`,
       assistantMessageId: `assistant_fvo_${randomUUID()}`,
       clientRequestId: `client_fvo_${randomUUID()}`,
-      agentId: 'opencode',
+      agentId: 'antigravity',
       message,
       currentPrompt: message,
     }),

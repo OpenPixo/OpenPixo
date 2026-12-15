@@ -2,7 +2,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 
 import { describe, expect, test } from 'vitest';
 
@@ -54,10 +54,10 @@ const CAPTURE_ENV_KEYS = [
 
 describe('tools-dev sandbox mode smoke', () => {
   test('launches web/daemon with PIXO_SANDBOX_MODE=1 and a sandboxed agent spawn', async () => {
-    const suite = await createSmokeSuite('tools-dev-sandbox-mode');
+    const suite = await createSmokeSuite('tools-dev-sandbox-mode', { consent: 'sandbox' });
     const capturePath = join(suite.scratchDir, 'captures', 'opencode-run.json');
     const opencodeBin = await writeFakeOpenCodeBin(
-      join(suite.scratchDir, 'fake-opencode'),
+      join(suite.scratchDir, 'fake-opencode'), capturePath,
     );
 
     await suite.with.toolsDev(
@@ -110,6 +110,8 @@ describe('tools-dev sandbox mode smoke', () => {
             metadata: { kind: 'prototype' },
             name: 'Sandbox mode smoke',
             pendingPrompt: null,
+            // This exercises a build turn with an explicit tool bundle.
+            skipDiscoveryBrief: true,
             skillId: null,
           },
         });
@@ -147,7 +149,7 @@ describe('tools-dev sandbox mode smoke', () => {
         ) as CapturedOpenCodeRun;
         const roots = daemonStatus.sandbox?.roots ?? {};
         expect(capture.argv).toEqual(expect.arrayContaining(['run', '--format', 'json']));
-        expect(capture.cwd.startsWith(`${suite.dataDir}/projects/`)).toBe(true);
+        expect(capture.cwd).toBe(join(suite.dataDir, 'projects', project.project.id));
         expect(capture.hasToolToken).toBe(true);
         expect(capture.promptLength).toBeGreaterThan(0);
         expect(capture.env.PIXO_SANDBOX_MODE).toBe('1');
@@ -183,7 +185,6 @@ describe('tools-dev sandbox mode smoke', () => {
       },
       {
         env: {
-          PIXO_E2E_SANDBOX_CAPTURE_PATH: capturePath,
           PIXO_SANDBOX_MODE: '1',
         },
       },
@@ -191,15 +192,20 @@ describe('tools-dev sandbox mode smoke', () => {
   }, 180_000);
 });
 
-async function writeFakeOpenCodeBin(root: string): Promise<string> {
+async function writeFakeOpenCodeBin(root: string, capturePath: string): Promise<string> {
   await mkdir(root, { recursive: true });
   const bin = join(root, 'opencode-sandbox-smoke.cjs');
-  await writeFile(bin, renderFakeOpenCodeScript(), 'utf8');
+  await writeFile(bin, renderFakeOpenCodeScript(capturePath), 'utf8');
+  if (process.platform === 'win32') {
+    const shim = join(root, 'opencode-sandbox-smoke.cmd');
+    await writeFile(shim, '@echo off\r\n"' + process.execPath + '" "%~dp0%~n0.cjs" %*\r\n', 'utf8');
+    return shim;
+  }
   await chmod(bin, 0o755);
   return bin;
 }
 
-function renderFakeOpenCodeScript(): string {
+function renderFakeOpenCodeScript(capturePath: string): string {
   return `#!/usr/bin/env node
 const { mkdirSync, writeFileSync } = require('node:fs');
 const { dirname } = require('node:path');
@@ -237,25 +243,23 @@ setTimeout(() => emitRun(prompt), 500);
 function emitRun(promptText) {
   if (emitted) return;
   emitted = true;
-  const capturePath = process.env.PIXO_E2E_SANDBOX_CAPTURE_PATH;
-  if (capturePath && process.env.PIXO_TOOL_TOKEN) {
-    const env = {};
-    for (const key of captureEnvKeys) {
-      env[key] = typeof process.env[key] === 'string' ? process.env[key] : null;
-    }
-    mkdirSync(dirname(capturePath), { recursive: true });
-    writeFileSync(
-      capturePath,
-      JSON.stringify({
-        argv: args,
-        cwd: process.cwd(),
-        env,
-        hasToolToken: Boolean(process.env.PIXO_TOOL_TOKEN),
-        promptLength: promptText.length,
-      }, null, 2) + '\\n',
-      'utf8',
-    );
+  const capturePath = ${JSON.stringify(capturePath)};
+  const env = {};
+  for (const key of captureEnvKeys) {
+    env[key] = typeof process.env[key] === 'string' ? process.env[key] : null;
   }
+  mkdirSync(dirname(capturePath), { recursive: true });
+  writeFileSync(
+    capturePath,
+    JSON.stringify({
+      argv: args,
+      cwd: process.cwd(),
+      env,
+      hasToolToken: Boolean(process.env.PIXO_TOOL_TOKEN),
+      promptLength: promptText.length,
+    }, null, 2) + '\\n',
+    'utf8',
+  );
   const artifact = '<artifact identifier="sandbox-mode-smoke" type="text/html" title="Sandbox Mode Smoke"><!doctype html><html><body><main><h1>Sandbox Mode Smoke</h1></main></body></html></artifact>';
   writeJson({ type: 'step_start', sessionID: 'sandbox-smoke', part: { type: 'step-start' } });
   writeJson({ type: 'text', sessionID: 'sandbox-smoke', part: { type: 'text', text: artifact } });
@@ -279,7 +283,7 @@ function expectPathUnder(
   const actualPath = actual as string;
   const rootPath = root as string;
   expect(
-    actualPath === rootPath || actualPath.startsWith(`${rootPath}/`),
+    actualPath === rootPath || actualPath.startsWith(rootPath + sep),
     `${label}=${actualPath} should be under ${rootPath}`,
   ).toBe(true);
 }

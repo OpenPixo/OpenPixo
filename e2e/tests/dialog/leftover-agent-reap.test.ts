@@ -165,7 +165,7 @@ describe.skipIf(process.platform === 'win32')('leftover agent after a daemon abo
     } = { stdin: null, runningAfterDaemonDied: [], runningAtRestart: [], runningAfterRestart: [], run: null };
 
     try {
-      const first = await createSmokeSuite('leftover-agent-reap-first', { dataDir: sharedDataDir });
+      const first = await createSmokeSuite('leftover-agent-reap-first', { dataDir: sharedDataDir, consent: 'dialog' });
       await first.with.pathEntry(fakeBinDir, () => first.with.toolsDev(async ({ start, status }) => {
         const daemonUrl = start.daemon?.status.url;
         const daemonPid = status.apps?.daemon?.pid;

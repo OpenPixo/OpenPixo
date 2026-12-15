@@ -55,6 +55,7 @@ const rendererStylesheetPath = 'styles/export.css';
 const rendererImagePath = 'assets/hero.png';
 
 describe(`${PRODUCT_CLI_NAME} export run-scoped project authority`, () => {
+  let restartDefaultRenderer: () => Promise<void>;
   let daemonShutdown: () => Promise<void> | void;
   let daemonUrl = '';
   let lastRendererAssetUrl = '';
@@ -146,14 +147,21 @@ describe(`${PRODUCT_CLI_NAME} export run-scoped project authority`, () => {
         return { ok: true, slideFiles: [file], width: 1, height: 1, mode: 'page' };
       })();
     };
-    const started = await startServer({
-      port: 0,
-      returnServer: true,
-      desktopSlideRenderer: renderer,
-    }) as { url: string; shutdown: () => Promise<void> | void };
-    daemonUrl = started.url;
-    daemonShutdown = started.shutdown;
-    vi.stubEnv('PIXO_API_TOKEN', 'changed-after-server-start');
+    restartDefaultRenderer = async () => {
+      vi.stubEnv('PIXO_API_TOKEN', daemonApiToken);
+      const started = await startServer({
+        port: 0,
+        returnServer: true,
+        desktopSlideRenderer: renderer,
+      }) as { url: string; server: import('node:http').Server; shutdown: () => Promise<void> | void };
+      daemonUrl = started.url;
+      daemonShutdown = async () => {
+        await started.shutdown();
+        await new Promise<void>(resolve => started.server.close(() => resolve()));
+      };
+      vi.stubEnv('PIXO_API_TOKEN', 'changed-after-server-start');
+    };
+    await restartDefaultRenderer();
   });
 
   afterAll(async () => {
@@ -317,6 +325,9 @@ describe(`${PRODUCT_CLI_NAME} export run-scoped project authority`, () => {
   }, 30_000);
 
   it('loads relative assets through the desktopArtifactExporter fallback for an exact-project run token', async () => {
+    // The fallback requires the same project files with a different renderer.
+    // Release the default daemon's writer before starting the other one.
+    await daemonShutdown();
     // Given: a bound Workspace project and a daemon with only the supported image exporter fallback.
     const token = toolTokenRegistry.mint({
       projectId,
@@ -347,7 +358,7 @@ describe(`${PRODUCT_CLI_NAME} export run-scoped project authority`, () => {
       port: 0,
       returnServer: true,
       desktopArtifactExporter: exporter,
-    }) as { url: string; shutdown: () => Promise<void> | void };
+    }) as { url: string; server: import('node:http').Server; shutdown: () => Promise<void> | void };
 
     try {
       // When: the run token requests an image and the exporter follows bearerless relative URLs.
@@ -369,6 +380,8 @@ describe(`${PRODUCT_CLI_NAME} export run-scoped project authority`, () => {
       expect(revokedAssetResponse.status).toBe(404);
     } finally {
       await fallbackDaemon.shutdown();
+      await new Promise<void>(resolve => fallbackDaemon.server.close(() => resolve()));
+      await restartDefaultRenderer();
       await rm(fallbackArtifact, { force: true });
     }
   }, 30_000);

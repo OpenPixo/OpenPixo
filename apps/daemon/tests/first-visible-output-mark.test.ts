@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { startServer } from '../src/server.js';
-import { type CaptureSink, type Conversation, type RunTiming, type StartedServer, TEST_BUDGET_MS, clearTelemetryEnv, createChatProject, expectVisibleOutputNotBeforeFirstToken, putConfig, restoreEnv, sendRunAndWait, snapshotEnv, startCaptureSink, writeFakeOpencode } from './first-visible-output-harness.js';
+import { type CaptureSink, type Conversation, type RunTiming, type StartedServer, TEST_BUDGET_MS, clearTelemetryEnv, createChatProject, expectVisibleOutputNotBeforeFirstToken, putConfig, readAssistantMessage, restoreEnv, sendRunAndWait, snapshotEnv, startCaptureSink, writeFakeStreamingAgent } from './first-visible-output-harness.js';
 
 // `time_to_first_visible_output_ms` is supposed to answer "once the model
 // started producing, how long until the user could actually SEE something?".
@@ -14,27 +14,13 @@ import { type CaptureSink, type Conversation, type RunTiming, type StartedServer
 // every run ever recorded (205,795 `run_finished` events over 7 days, p50 =
 // p90 = p99 = max = 0).
 //
-// The daemon does NOT emit every token it decodes. Between "this is a token"
-// and "these bytes left the daemon" sit filters that can withhold output: the
-// `<pixo-title>` marker stripper, the fabricated-role-marker safety guard
-// (#3247), and — when the OD Next strategy is running the turn — the machine
-// marker filter, which buffers unterminated lines and strips reserved blocks.
-//
-// These tests drive the REAL wiring (`startServer` + a fake opencode CLI) and
-// read the two fields off the real PostHog `run_finished` payload, because the
-// bug was never in a helper — it was in which call site owns the mark.
-//
-// Every case names the OD Next rollout mode it runs under. Neither the
-// strategy-off nor the strategy-active coverage may rest on whatever
-// `PIXO_NEXT_STRATEGY_ROLLOUT` happens to default to: that default has already
-// been `active`, is expected to flip to disabled after 0.21.0, and is a
-// user-facing switch besides. A suite that inherited it would silently stop
-// covering the path it was written for the day the default moved.
+// A real daemon, fake streaming CLI and local usage-events sink exercise both
+// the decode clock and the point at which text clears the role-marker guard.
 describe('first_visible_output is stamped at emission, not at first token', () => {
   const originalEnv = snapshotEnv();
   let started: StartedServer | null = null;
   let binDir: string | null = null;
-  let posthog: CaptureSink | null = null;
+  let sink: CaptureSink | null = null;
 
   afterEach(async () => {
     await Promise.resolve(started?.shutdown?.());
@@ -42,8 +28,8 @@ describe('first_visible_output is stamped at emission, not at first token', () =
       await new Promise<void>((resolve) => started?.server.close(() => resolve()));
     }
     started = null;
-    if (posthog) await posthog.close();
-    posthog = null;
+    if (sink) await sink.close();
+    sink = null;
     if (binDir) await rm(binDir, { force: true, recursive: true });
     binDir = null;
     restoreEnv(originalEnv);
@@ -55,16 +41,17 @@ describe('first_visible_output is stamped at emission, not at first token', () =
     // chunk boundary. The role-marker guard cannot classify `## user` until it
     // sees the next character, so it withholds the whole chunk. The daemon has
     // its first token; the user still has nothing on screen.
-    const bin = await writeFakeOpencode(binDir, 'opencode-withheld', `
-  emit({ type: 'text', part: { type: 'text', text: '## user' } });
+    const bin = await writeFakeStreamingAgent(binDir, 'stream-withheld', `
+  emitText('## user');
   setTimeout(() => {
-    emit({ type: 'text', part: { type: 'text', text: 'names are listed below.' } });
+    emitText('names are listed below.');
     finishTurn();
   }, ${WITHHOLD_MS});`);
 
     const timing = await runOnceAndReadTiming({
       bin,
       label: 'guard-withheld',
+      expectedReply: '## usernames are listed below.',
     });
 
     expectVisibleOutputNotBeforeFirstToken(timing);
@@ -77,13 +64,14 @@ describe('first_visible_output is stamped at emission, not at first token', () =
 
   it('does not manufacture a gap when the first token is emitted straight through', async () => {
     binDir = await mkdtemp(path.join(os.tmpdir(), 'pixo-fvo-direct-'));
-    const bin = await writeFakeOpencode(binDir, 'opencode-direct', `
-  emit({ type: 'text', part: { type: 'text', text: 'Here is your answer.' } });
+    const bin = await writeFakeStreamingAgent(binDir, 'stream-direct', `
+  emitText('Here is your answer.');
   finishTurn();`);
 
     const timing = await runOnceAndReadTiming({
       bin,
       label: 'direct-text',
+      expectedReply: 'Here is your answer.',
     });
 
     // Never negative: the daemon cannot show bytes before it has the token they
@@ -105,13 +93,14 @@ describe('first_visible_output is stamped at emission, not at first token', () =
     // could release it, so nothing visible ever reaches the client. There is
     // no measurement to report, and the documented fallback keeps the field
     // pinned to the first token rather than dropping it.
-    const bin = await writeFakeOpencode(binDir, 'opencode-never', `
-  emit({ type: 'text', part: { type: 'text', text: '## user' } });
+    const bin = await writeFakeStreamingAgent(binDir, 'stream-never', `
+  emitText('## user');
   finishTurn();`);
 
     const timing = await runOnceAndReadTiming({
       bin,
       label: 'never-visible',
+      expectedReply: '',
     });
 
     expect(timing.time_to_first_token_ms).toBeTypeOf('number');
@@ -120,16 +109,17 @@ describe('first_visible_output is stamped at emission, not at first token', () =
     );
   }, TEST_BUDGET_MS);
 
-  async function runOnceAndReadTiming(options: { bin: string; label: string }): Promise<RunTiming> {
-    posthog = await startCaptureSink();
+  async function runOnceAndReadTiming(options: { bin: string; label: string; expectedReply: string }): Promise<RunTiming> {
+    sink = await startCaptureSink();
     clearTelemetryEnv();
-    process.env.PIXO_USAGE_EVENTS_URL = posthog.url;
+    process.env.PIXO_USAGE_EVENTS_URL = sink.url;
     started = (await startServer({ port: 0, returnServer: true })) as StartedServer;
-    await putConfig(started.url, { agentId: 'opencode', agentCliEnv: { opencode: { OPENCODE_BIN: options.bin } }, telemetry: { metrics: true, }, privacyDecisionAt: Date.now() });
+    await putConfig(started.url, { agentId: 'antigravity', agentCliEnv: { antigravity: { AGY_BIN: options.bin } }, telemetry: { metrics: true, }, privacyDecisionAt: Date.now() });
     const conversation: Conversation = await createChatProject(started.url, options.label);
-    const { run } = await sendRunAndWait(started.url, conversation, 'render '+options.label);
+    const { created, run } = await sendRunAndWait(started.url, conversation, 'render '+options.label);
     expect(run.status).toBe('succeeded');
-    return await posthog.waitForRunFinished(run.id, async () => { await Promise.resolve(started?.shutdown?.()); });
+    expect(await readAssistantMessage(started.url, conversation, created.assistantMessageId as string)).toBe(options.expectedReply);
+    return await sink.waitForRunFinished(run.id, async () => { await Promise.resolve(started?.shutdown?.()); });
   }
 });
 

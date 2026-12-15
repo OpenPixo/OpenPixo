@@ -1,8 +1,9 @@
 import { expect, test } from '@/playwright/suite';
 import type { Page } from '@playwright/test';
 
-import { gotoEntryHome, seedBrowserConfig } from '@/playwright/local-project';
-import { applyStandardMocks, routeAgents, routeSuccessfulRuns, suppressWhatsNew } from '@/playwright/mock-factory';
+import { gotoImageTaskHome, holdProjectCreate, sendFromHome } from '@/playwright/home-send';
+import { gotoEntryHome } from '@/playwright/local-project';
+import { applyStandardMocks, routeSuccessfulRuns, suppressWhatsNew } from '@/playwright/mock-factory';
 import { T } from '@/timeouts';
 
 /*
@@ -84,15 +85,6 @@ async function installPaintLog(page: Page): Promise<void> {
   }, SELECTORS);
 }
 
-async function sendFromHome(page: Page, prompt: string): Promise<void> {
-  const input = page.getByTestId('home-hero-input');
-  await expect(input).toBeVisible({ timeout: T.medium });
-  await input.fill(prompt);
-  const submit = page.getByTestId('home-hero-submit');
-  await expect(submit).toBeEnabled();
-  await submit.click();
-}
-
 async function expectSingleLoadingSequence(page: Page): Promise<void> {
   await expect(page.locator(SELECTORS.userMessage).first()).toBeVisible({ timeout: T.long });
   // Let the create answer before reading the log.
@@ -139,8 +131,26 @@ test.beforeEach(async ({ page }) => {
 
 test('[P0] a local-agent send from Home shows one loading state until the first turn is on screen', async ({ page }) => {
   await applyStandardMocks(page);
-  await routeSuccessfulRuns(page, { runId: 'home-single-loading-local' });
-  await gotoEntryHome(page);
+  const create = await holdProjectCreate(page);
+  const runs = await routeSuccessfulRuns(page, { runId: 'home-single-loading-local' });
+  await gotoImageTaskHome(page);
   await sendFromHome(page, 'Gamified habit app: draft the onboarding flow.');
+  await expect.poll(() => page.evaluate(() => window.__pixoPaintLog?.some(entry => entry.key === 'creationPending' && entry.present)), { timeout: T.medium }).toBe(true);
+  create.release();
+  await runs.expectCount(1, { timeout: T.long });
   await expectSingleLoadingSequence(page);
+});
+
+test('[P0] a plain Home game prompt goes to setup before creating a project or starting a run', async ({ page }) => {
+  await applyStandardMocks(page);
+  const runs = await routeSuccessfulRuns(page);
+  const create = await holdProjectCreate(page);
+  await gotoEntryHome(page);
+  const idea = 'Build a small game about collecting stars.';
+  await page.getByTestId('home-hero-input').fill(idea);
+  await page.getByTestId('home-hero-submit').click();
+  await expect(page.getByTestId('new-game-launcher')).toBeVisible();
+  await expect(page.getByTestId('new-game-idea')).toHaveValue(idea);
+  await runs.expectNone();
+  expect(create.requested()).toBe(false);
 });

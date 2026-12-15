@@ -1,3 +1,6 @@
+import { createHmac, randomBytes } from 'node:crypto';
+import { USER_APPROVAL_HEADER, userApprovalSigningText } from '@openpixo/contracts';
+import type { ConsentMode } from './consent-preload.ts';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { delimiter, dirname, join } from 'node:path';
@@ -33,6 +36,8 @@ export type SmokeSuite = {
 };
 
 export type SmokeSuiteOptions = {
+  /** OS dialog fixture for this isolated offline scenario only. */
+  consent?: ConsentMode;
   /** Reuse one explicit daemon data root across process-restart witnesses. */
   dataDir?: string;
 };
@@ -55,6 +60,8 @@ export type SmokeSuiteWith = {
 export type EnvPatch = Record<string, string | null | undefined>;
 
 export type ToolsDevSuiteContext = {
+  /** Simulate a desktop click when parallel runs require a signature. */
+  approveRun: (projectId: string) => Record<string, string>;
   check: () => Promise<ToolsDevCheckResult>;
   logs: () => Promise<Record<string, ToolsDevLogResult>>;
   runtime: ToolsDevPortAllocation;
@@ -122,7 +129,7 @@ export async function createSmokeSuite(
     with: {
       env: withEnv,
       pathEntry: (entry, run) => withEnv({ PATH: prependPathEntry(entry, process.env.PATH) }, run),
-      toolsDev: (run, options) => runToolsDevSuite(suite, run, options),
+      toolsDev: (run, runtimeOptions) => runToolsDevSuite(suite, run, runtimeOptions, options.consent),
     },
     writeScratchJson: (name, value) => writeJson(scratchDir, name, value),
     async finalize(result) {
@@ -244,8 +251,18 @@ async function runToolsDevSuite(
   suite: SmokeSuite,
   run: (context: ToolsDevSuiteContext) => Promise<void>,
   options: ToolsDevSuiteOptions = {},
+  consent?: ConsentMode,
 ): Promise<string> {
   const runtimeEnv = resolveVitestToolsDevEnv(options.env);
+  const key = consent === 'workspace' || consent === 'parallel-dialog' ? randomBytes(32) : null;
+  if (consent) {
+    runtimeEnv.NODE_OPTIONS = [runtimeEnv.NODE_OPTIONS ?? process.env.NODE_OPTIONS,
+      '--import=' + new URL('./consent-preload.ts', import.meta.url).href].filter(Boolean).join(' ');
+    runtimeEnv.PIXO_TEST_CONSENT_MODE = consent;
+    runtimeEnv.PIXO_TEST_CONSENT_ROOT = suite.scratchDir;
+    runtimeEnv.PIXO_TEST_CONSENT_DATA = suite.dataDir;
+    if (key) runtimeEnv.PIXO_TEST_RUN_KEY = key.toString('hex');
+  }
   const toolsDev = createToolsDevSuite({
     codexHomeDir: suite.codexHomeDir,
     dataDir: suite.dataDir,
@@ -267,6 +284,15 @@ async function runToolsDevSuite(
     assertToolsDevStatus(suite, status);
 
     context = {
+      approveRun: projectId => {
+        if (!key) throw new Error('This suite does not simulate desktop runs');
+        const nonce = randomBytes(16).toString('base64url');
+        const exp = new Date(Date.now() + 30_000).toISOString();
+        const purposeKey = createHmac('sha256', key).update('openpixo-approval-key-v2').digest();
+        const signature = createHmac('sha256', purposeKey)
+          .update(userApprovalSigningText('agent-start', projectId, nonce, exp)).digest('base64url');
+        return { [USER_APPROVAL_HEADER]: [nonce, exp, signature].join('~') };
+      },
       check: () => toolsDev.check(runtimeEnv),
       logs: () => toolsDev.logs(runtimeEnv),
       runtime,

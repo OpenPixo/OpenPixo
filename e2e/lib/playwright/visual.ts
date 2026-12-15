@@ -197,6 +197,7 @@ const VISUAL_PLUGINS = [
   }),
   makeVisualPlugin({
     id: 'visual-figma-importer',
+    trust: 'restricted',
     title: 'Figma Importer',
     description: 'Migrate a Figma frame into an editable OpenPixo project.',
     mode: 'prototype',
@@ -461,12 +462,22 @@ export async function configureVisualPage(page: Page, options: VisualPageOptions
     });
   });
 
-  await page.route('**/api/plugins/*/apply', async (route) => {
+  await page.route('**/api/plugins/*/{apply,apply-local}', async (route) => {
     if (route.request().method() !== 'POST') {
       await route.fallback();
       return;
     }
     const id = decodeURIComponent(new URL(route.request().url()).pathname.split('/').at(-2) ?? 'plugin');
+    const plugin = VISUAL_PLUGINS.find(candidate => candidate.id === id);
+    const exactSource = new URL(route.request().url()).pathname.endsWith('/apply-local');
+    if (!plugin || (exactSource && route.request().postDataJSON()?.source !== plugin.source)) {
+      await route.fulfill({ status: 404, json: { error: 'Plugin source not found' } });
+      return;
+    }
+    if (!plugin.capabilitiesGranted.includes('prompt:inject')) {
+      await route.fulfill({ status: 403, json: { error: 'Missing prompt capability' } });
+      return;
+    }
     await route.fulfill({
       json: {
         ok: true,
@@ -476,8 +487,8 @@ export async function configureVisualPage(page: Page, options: VisualPageOptions
         assets: [],
         mcpServers: [],
         projectMetadata: {},
-        trust: 'trusted',
-        capabilitiesGranted: ['prompt:inject'],
+        trust: plugin.trust,
+        capabilitiesGranted: plugin.capabilitiesGranted,
         capabilitiesRequired: ['prompt:inject'],
         appliedPlugin: {
           snapshotId: `visual-snapshot-${id}`,
@@ -486,7 +497,7 @@ export async function configureVisualPage(page: Page, options: VisualPageOptions
           manifestSourceDigest: 'a'.repeat(64),
           inputs: {},
           resolvedContext: { items: [] },
-          capabilitiesGranted: ['prompt:inject'],
+          capabilitiesGranted: plugin.capabilitiesGranted,
           capabilitiesRequired: ['prompt:inject'],
           assetsStaged: [],
           taskKind: 'new-generation',
@@ -950,15 +961,16 @@ function makeVisualPlugin(input: {
   tags?: string[];
   query?: string;
   previewEntry?: string;
+  trust?: 'trusted' | 'restricted';
 }) {
   return {
     id: input.id,
     title: input.title,
     version: '1.0.0',
-    trust: 'trusted',
+    trust: input.trust ?? 'trusted',
     sourceKind: 'local',
     source: `/tmp/${input.id}`,
-    capabilitiesGranted: ['prompt:inject'],
+    capabilitiesGranted: input.trust === 'restricted' ? [] : ['prompt:inject'],
     fsPath: `/tmp/${input.id}`,
     installedAt: 1_700_000_000_000,
     updatedAt: 1_700_000_000_000,

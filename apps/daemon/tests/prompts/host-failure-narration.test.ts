@@ -205,7 +205,7 @@ const REGISTRY: readonly Entry[] = [
   {
     file: 'packages/contracts/src/prompts/media-contract.ts',
     match: 'No image model can run right now',
-    chars: [697, 892],
+    chars: [697, 823],
     verdict: 'user-requested',
     why: 'The game needs art and no image source is connected on this machine, or (the '
       + 'second line) the signed-in user has not set an art budget yet. Either way it is '
@@ -267,13 +267,81 @@ const REGISTRY: readonly Entry[] = [
       + 'does not ask for host diagnostics or an invented outage explanation.',
   },
   {
-    file: 'skills/game-art-set/SKILL.md',
-    match: 'after two failed retries, stop and tell the user what is wrong',
-    chars: [166],
+    file: 'packages/contracts/src/prompts/media-contract.ts',
+    match: 'The first time you make an image, tell the user once',
+    chars: [323],
+    verdict: 'user-requested',
+    why: 'The user selected a model. Explain the necessary substitution once so the choice of generator and potential charges remain clear.',
+  },
+  {
+    file: 'packages/contracts/src/prompts/media-contract.ts',
+    match: 'Never resubmit a pending or uncertain charge',
+    chars: [228],
     verdict: 'self-report',
-    why: 'The failure is the model\'s own generated art failing its review against the '
-      + 'style reference, which the user asked for. Saying what is wrong with that art '
-      + 'reports the model\'s work; it narrates no host or infrastructure state.',
+    why: 'A failed sample cannot be shown as finished. The agent accounts for missing work without disclosing provider details or retrying a possible charge.',
+  },
+  {
+    file: 'packages/contracts/src/prompts/openpixo-game.ts',
+    match: 'You cannot order one.',
+    chars: [148],
+    verdict: 'user-requested',
+    why: 'Users alone can order a character. Directing them to their priced suggestion is the handoff for that choice.',
+  },
+  {
+    file: 'packages/contracts/src/prompts/openpixo-game.ts',
+    match: 'You cannot make or order one.',
+    chars: [136],
+    verdict: 'user-requested',
+    why: 'Only users can purchase a moving character. The instruction identifies where they can review a suggestion.',
+  },
+  {
+    file: 'packages/contracts/src/prompts/openpixo-game.ts',
+    match: 'Difficulty, balance, pacing and win rates',
+    chars: [714],
+    verdict: 'self-report',
+    why: 'The agent explains which gameplay behavior it measured with its own script to support the reported verification.',
+  },
+  {
+    file: 'packages/contracts/src/prompts/openpixo-game.ts',
+    match: 'already chosen: ${engineName}, so do not ask which engine again',
+    chars: [550],
+    verdict: 'user-requested',
+    why: 'The selected engine is unavailable. The user decides whether to install it or choose another engine before work continues.',
+  },
+  {
+    file: 'packages/contracts/src/prompts/openpixo-game.ts',
+    match: 'Keep the screen probe connected after replacing starter scenes',
+    chars: [711],
+    verdict: 'self-report',
+    why: 'A visual comparison and explicit acceptance are required before proceeding. The agent identifies missing verification evidence.',
+  },
+  {
+    file: 'apps/daemon/src/game/instant-server.ts',
+    match: 'reload = setTimeout(() => announce(\'changed\')',
+    chars: [64],
+    verdict: 'unrelated',
+    why: 'The preview reload timer emits a file-change notification. This code supplies no instructions to the agent.',
+  },
+  {
+    file: 'skills/enemy-ai-state-machines/references/enemy-telegraphs.md',
+    match: 'a `WindUp` state that starts the tell',
+    chars: [456],
+    verdict: 'unrelated',
+    why: 'The timeout is a game timer. A tell is an enemy attack cue in a state machine.',
+  },
+  {
+    file: 'skills/game-design-doc/SKILL.md',
+    match: '**Scope review** compares proposed work',
+    chars: [222],
+    verdict: 'self-report',
+    why: 'The requested review covers gaps between gameplay and screen flows and reports its findings.',
+  },
+  {
+    file: 'skills/prototype-spike/SKILL.md',
+    match: 'Explain the controls and give players a quick reset',
+    chars: [236],
+    verdict: 'unrelated',
+    why: 'The prototype lets players restart play on their target device. Its controls are part of the deliverable.',
   },
 
   // ---- Keyword coincidence. ----

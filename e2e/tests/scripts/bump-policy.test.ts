@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { eligibleIdentity, nextPatch, validationBlocker } from '../../../.github/scripts/release/bump-policy.ts';
 
 const policy = resolve(import.meta.dirname, '../../../.github/scripts/release/bump-policy.ts');
-function fixture(change: (dir: string) => void): { ok: boolean; output: string } {
+function fixture(change: (dir: string) => void, { executableManifest = false } = {}): { ok: boolean; output: string } {
   const dir = mkdtempSync(join(tmpdir(), 'bump-policy-'));
   const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
   const manifest = (version: string) => JSON.stringify({ name: 'fixture', version, scripts: { test: 'original' } }, null, 2) + '\n';
@@ -17,7 +17,13 @@ function fixture(change: (dir: string) => void): { ok: boolean; output: string }
     for (const path of ['package.json', 'apps/packaged/package.json']) writeFileSync(join(dir, path), manifest('0.25.0'));
     git('add', '.'); git('commit', '-qm', 'base'); const base = git('rev-parse', 'HEAD');
     for (const path of ['package.json', 'apps/packaged/package.json']) writeFileSync(join(dir, path), manifest('0.25.1'));
-    change(dir); git('add', '.'); git('commit', '-qm', 'candidate'); const head = git('rev-parse', 'HEAD');
+    change(dir);
+    git('add', '.');
+    // A later add would restore the working tree's mode when core.filemode is true.
+    if (executableManifest) git('update-index', '--chmod=+x', '--', 'package.json');
+    git('commit', '-qm', 'candidate');
+    const head = git('rev-parse', 'HEAD');
+    if (executableManifest) expect(git('ls-tree', head, '--', 'package.json')).toMatch(/^100755 blob /);
     try {
       const output = execFileSync(process.execPath, ['--input-type=module', '-e', `import {validateBumpTree} from ${JSON.stringify(pathToFileURL(policy).href)}; console.log(validateBumpTree('${base}','${head}','0.25.0'));`], { cwd: dir, encoding: 'utf8', stdio: 'pipe' });
       return { ok: true, output };
@@ -27,7 +33,12 @@ function fixture(change: (dir: string) => void): { ok: boolean; output: string }
 
 describe('pure version bump approval exemption', () => {
   it('accepts the full synchronized version-only tree', () => { const result = fixture(() => {}); expect(result.ok, result.output).toBe(true); });
-  it.each(['extra-file', 'extra-field', 'missing-bump', 'mode-change', 'wrong-version', 'duplicate-key'])('rejects %s', kind => {
+  it('[P0] rejects mode-change', () => {
+    const result = fixture(() => {}, { executableManifest: true });
+    expect(result.ok).toBe(false);
+    expect(result.output).toContain('Expected regular manifest');
+  });
+  it.each(['extra-file', 'extra-field', 'missing-bump', 'wrong-version', 'duplicate-key'])('rejects %s', kind => {
     expect(fixture(dir => {
       const path = join(dir, 'package.json');
       if (kind === 'extra-file') writeFileSync(join(dir, 'unexpected.ts'), 'throw 1');
@@ -35,7 +46,6 @@ describe('pure version bump approval exemption', () => {
       if (kind === 'missing-bump') writeFileSync(path, readFileSync(path, 'utf8').replace('0.25.1', '0.25.0'));
       if (kind === 'wrong-version') writeFileSync(path, readFileSync(path, 'utf8').replace('0.25.1', '0.26.0'));
       if (kind === 'duplicate-key') writeFileSync(path, readFileSync(path, 'utf8').replace('"version":', '"version":"9.9.9", "version":'));
-      if (kind === 'mode-change') execFileSync('git', ['update-index', '--chmod=+x', '--', 'package.json'], { cwd: dir });
     }).ok).toBe(false);
   });
   it('binds author, branch, repository, base and hold state', () => {

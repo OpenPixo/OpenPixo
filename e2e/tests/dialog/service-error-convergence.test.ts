@@ -18,7 +18,7 @@ type ProjectResponse = {
 
 describe('dialog service error convergence', () => {
   test('marks a normal agent 429 provider failure as RATE_LIMITED', { timeout: 180_000 }, async () => {
-    const suite = await createSmokeSuite('dialog-rate-limited-convergence');
+    const suite = await createSmokeSuite('dialog-rate-limited-convergence', { consent: 'dialog' });
 
     await suite.with.toolsDev(async ({ webUrl }) => {
       const fakeAgents = await createFakeAgentRuntimes({
@@ -75,7 +75,7 @@ describe('dialog service error convergence', () => {
   });
 
   test('marks a normal agent 503 provider failure as UPSTREAM_UNAVAILABLE', { timeout: 180_000 }, async () => {
-    const suite = await createSmokeSuite('dialog-upstream-unavailable-convergence');
+    const suite = await createSmokeSuite('dialog-upstream-unavailable-convergence', { consent: 'dialog' });
 
     await suite.with.toolsDev(async ({ webUrl }) => {
       const fakeAgents = await createFakeAgentRuntimes({
@@ -162,7 +162,7 @@ async function assertCodexFailureClassification(input: {
   expectedAction: 'retry' | 'switch_model';
   expectedMarker: string;
 }) {
-  const suite = await createSmokeSuite(input.suiteName);
+  const suite = await createSmokeSuite(input.suiteName, { consent: 'dialog' });
 
   await suite.with.toolsDev(async ({ webUrl }) => {
     const fakeAgents = await createFakeAgentRuntimes({

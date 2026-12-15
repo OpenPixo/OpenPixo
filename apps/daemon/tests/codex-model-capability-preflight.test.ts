@@ -122,7 +122,7 @@ describe('Codex configured-model capability preflight', () => {
     await expect(pathExists(spawnMarker)).resolves.toBe(false);
   });
 
-  it('continues to Codex exec at the known-compatible version without consulting a model catalog', async () => {
+  it('continues to Codex exec at the known-compatible version even when the model catalog omits it', async () => {
     tempDir = await mkdtemp(path.join(os.tmpdir(), 'pixo-codex-model-compatible-'));
     const codexHome = path.join(tempDir, 'codex-home');
     const spawnMarker = path.join(tempDir, 'codex-exec-spawned');
@@ -278,6 +278,11 @@ if (args.includes('--version')) {
     ? `fs.writeFileSync(${JSON.stringify(options.loginProbeMarker)}, '1');`
     : ''}
   console.log('Logged in using ChatGPT');
+  process.exit(0);
+} else if (args.length === 2 && args[0] === 'debug' && args[1] === 'models') {
+  // The runtime may refresh its list independently. Supply contradictory
+  // catalog visibility so only version compatibility can pass both cases.
+  console.log(JSON.stringify({ models: ${options.spawnSucceeds ? '[]' : '[{ slug: "gpt-5.6-terra", display_name: "Terra" }]'} }));
   process.exit(0);
 } else {
   fs.writeFileSync(${JSON.stringify(spawnMarker)}, JSON.stringify(args));

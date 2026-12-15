@@ -100,21 +100,22 @@ test('[P1] @critical captures CSS hotspot workspace, preview, and settings surfa
 });
 
 test('[P2] captures the topbar execution switcher surface', async ({ page }) => {
-  await configureVisualPage(page);
+  // The switcher lists supported local runtimes. Supply an installed fixture
+  // runtime with an explicit selection so the checked option is deterministic.
+  await configureVisualPage(page, {
+    agents: [VISUAL_CODEX_AGENT],
+    config: { agentId: 'codex', agentModels: { codex: { model: 'default' } } },
+  });
   await gotoVisualHome(page);
 
-  await page.getByTestId('inline-model-switcher-chip').click();
+  const chip = page.getByTestId('inline-model-switcher-chip');
+  await expect(chip).toHaveAttribute('aria-label', /Codex CLI/);
+  await chip.click();
   const popover = page.getByTestId('inline-model-switcher-popover');
   await expect(popover).toBeVisible();
-  // ef9c8cd8b made the home top-bar switcher `compact` (EntryShell passes the
-  // flag), which hides the mode segmented control: switching execution mode is
-  // configuration and lives in Settings → Execution. What the popover keeps is
-  // the active agent's model list plus the route to those settings, so assert
-  // that pair. `inline-model-switcher-mode-daemon` still exists in
-  // InlineModelSwitcher, but only in the non-compact shape the top bar no
-  // longer mounts — pin its absence so a regression that re-mounts the console
-  // here is still caught.
-  await expect(popover.getByTestId('inline-model-switcher-compact-model-default')).toBeVisible();
+  await expect(popover).toHaveAttribute('role', 'menu');
+  const local = popover.getByRole('group', { name: 'Codex CLI', exact: true });
+  await expect(local.getByRole('menuitemradio', { name: /Default/i, checked: true })).toBeVisible();
   await expect(popover.getByTestId('inline-model-switcher-mode-daemon')).toHaveCount(0);
   await expect(popover.getByTestId('inline-model-switcher-open-settings')).toBeVisible();
 
@@ -140,18 +141,12 @@ test('[P2] captures the topbar local CLI model list surface', async ({ page }) =
   await chip.click();
   const popover = page.getByTestId('inline-model-switcher-popover');
   await expect(popover).toBeVisible();
-  // ef9c8cd8b replaced the top bar's click-to-open searchable dropdown with an
-  // always-expanded radio list of the current agent's models; there is no
-  // `inline-model-switcher-agent-model` trigger and no search box in the
-  // compact shape. The searchable dropdown itself still ships — in
-  // Settings → Execution — and is captured in this same lane by
-  // visual-settings.test.ts's "settings local CLI model dropdown" case, so the
-  // capture kept here is the list a real multi-model catalog renders.
-  const modelList = popover.getByRole('radiogroup');
+  const modelList = popover.getByRole('group', { name: 'Claude Code', exact: true });
   await expect(modelList).toBeVisible();
-  await expect(popover.getByTestId('inline-model-switcher-compact-model-sonnet-alias')).toBeVisible();
+  await expect(modelList.getByRole('menuitemradio', { name: /Sonnet \(alias\)/i })).toBeVisible();
   await expect(popover.getByTestId('inline-model-switcher-agent-model')).toHaveCount(0);
-  await expect(modelList.locator('.inline-switcher__agent.is-active')).toHaveCount(1);
+  await expect(popover.getByRole('menuitemradio', { checked: true })).toHaveCount(1);
+  await expect(modelList.getByRole('menuitemradio', { checked: true })).toContainText(/Default/i);
 
   await captureVisual(page, 'visual-topbar-local-cli-model-list');
   await captureVisualTarget(page, 'visual-topbar-local-cli-model-list-popover', [chip, popover]);
@@ -196,28 +191,19 @@ test('[P2] captures the topbar BYOK execution switcher surface', async ({ page }
   await gotoVisualHome(page);
 
   const chip = page.getByTestId('inline-model-switcher-chip');
-  // BYOK identity reads off the compact chip now: the selected model's brand
-  // mark leads (the link glyph is only the fallback for a vendor without one)
-  // and the configured model name follows it. That is what the
-  // `aria-selected` mode tab used to prove.
-  await expect(chip.locator('.inline-switcher__chip-model-logo')).toBeVisible();
-  await expect(chip).toHaveAttribute('aria-label', /gpt-4o/);
+  // The key mark identifies the source. Its models are listed directly in the
+  // shared menu, while provider setup remains in Settings.
+  await expect(chip.locator('span[aria-hidden="true"] svg')).toBeVisible();
+  await expect(chip).toHaveAttribute('aria-label', /OpenAI.*gpt-4o/i);
   await chip.click();
   const popover = page.getByTestId('inline-model-switcher-popover');
   await expect(popover).toBeVisible();
-  // The compact popover body derives from the ACTIVE execution mode: with BYOK
-  // active it offers the provider's own model catalogue in place (#6515
-  // restored this after #6142 left BYOK with only a Settings hint — or, with a
-  // CLI agent installed, that agent's cloud models). Execution configuration
-  // stays folded into Settings → Execution: neither the mode segmented control
-  // nor the provider tabs mount in the top bar, and both remain captured in
-  // this same lane by visual-settings.test.ts ("settings BYOK" and "settings
-  // BYOK model dropdown").
   await expect(popover.getByTestId('inline-model-switcher-mode-api')).toHaveCount(0);
   await expect(popover.getByTestId('inline-model-switcher-provider-openai')).toHaveCount(0);
-  const modelPicker = popover.getByTestId('inline-model-switcher-api-model');
-  await expect(modelPicker).toBeVisible();
-  await expect(modelPicker).toContainText('gpt-4o');
+  const selected = popover.getByTestId('inline-model-switcher-api-model-gpt-4o');
+  await expect(selected).toBeVisible();
+  await expect(selected).toHaveAttribute('aria-checked', 'true');
+  await expect(selected).toContainText(/gpt-4o/i);
   await expect(popover.getByTestId('inline-model-switcher-open-settings')).toBeVisible();
 
   await captureVisual(page, 'visual-topbar-byok-switcher');
@@ -227,11 +213,12 @@ test('[P2] captures the topbar BYOK execution switcher surface', async ({ page }
     page.getByTestId('inline-model-switcher-popover'),
   );
 
-  // The catalogue is genuinely selectable, not a readout: the dropdown opens
-  // with the provider's models on offer.
-  await modelPicker.click();
-  const modelPopover = page.getByTestId('inline-model-switcher-api-model-popover');
-  await expect(modelPopover.getByRole('option', { name: 'gpt-4o-mini' })).toBeVisible();
+  const alternative = popover.getByTestId('inline-model-switcher-api-model-gpt-4o-mini');
+  await expect(alternative).toHaveAttribute('role', 'menuitemradio');
+  await expect(alternative).toBeEnabled();
+  await alternative.click();
+  await expect(chip).toHaveAttribute('aria-label', /gpt-4o-mini/i);
+  await expect(chip).toHaveAttribute('aria-expanded', 'false');
 });
 
 test('[P2] captures the avatar menu surface', async ({ page }) => {
@@ -247,11 +234,7 @@ test('[P2] captures the avatar menu surface', async ({ page }) => {
 
 test('[P2] captures the avatar reasoning selector surface', async ({ page }) => {
   await configureVisualPage(page, {
-    // AvatarMenu only draws the reasoning row for an agent that reports
-    // `reasoningOptions`, and the shared `VISUAL_CLI_AGENTS` codex entry
-    // declares models only. The real daemon does report them (apps/daemon/src/
-    // runtimes/defs/codex.ts), so declare them here rather than widening the
-    // shared fixture that the other captures in this file share.
+    // Only the reasoning fixture needs the CLI effort catalogue.
     agents: [
       { ...VISUAL_CODEX_AGENT, reasoningOptions: VISUAL_CODEX_REASONING_OPTIONS },
       ...VISUAL_CLI_AGENTS.filter((agent) => agent.id !== 'codex'),
@@ -264,14 +247,22 @@ test('[P2] captures the avatar reasoning selector surface', async ({ page }) => 
   await gotoVisualHome(page);
   await gotoVisualWorkspace(page);
 
-  const menu = await prepareVisualAvatarMenu(page);
-  const reasoningSelect = menu.getByRole('combobox', { name: 'Reasoning' });
-  await expect(reasoningSelect).toHaveCount(1);
-  await expect(reasoningSelect).toHaveValue('default');
-  await expect(reasoningSelect.locator('option')).toHaveText(['Default', 'Medium', 'High']);
+  await prepareVisualWorkspaceFileList(page);
+  const trigger = page.getByTestId('chat-composer').getByTestId('inline-model-switcher-reasoning');
+  await expect(trigger).toHaveCount(1);
+  await expect(trigger).toContainText('Default');
+  await trigger.click();
+  const menu = page.getByTestId('inline-model-switcher-reasoning-menu');
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole('menuitemradio')).toHaveText(['Default', 'Medium', 'High']);
+  await expect(menu.getByRole('menuitemradio', { checked: true })).toHaveText('Default');
 
   await captureVisual(page, 'visual-avatar-local-agent-list');
   await captureVisualTarget(page, 'visual-avatar-local-agent-list-panel', menu);
+
+  await menu.getByRole('menuitemradio', { name: 'High' }).click();
+  await expect(menu).toBeHidden();
+  await expect(trigger).toContainText('High');
 });
 
 test('[P2] captures the avatar local agent model list surface', async ({ page }) => {

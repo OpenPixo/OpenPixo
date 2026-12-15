@@ -1,14 +1,4 @@
-// End-to-end test for the spawn-time `.mcp.json` write path.
-//
-// Configures an external MCP server via the same `/api/mcp/servers` endpoint
-// the web UI uses, drives a chat run with a fake `claude` binary on PATH so
-// we don't need a real install, and asserts that the daemon writes the
-// project-cwd `.mcp.json` Claude Code auto-loads. Then disables the server
-// and verifies the stale file is removed on the next run.
-//
-// Mirrors the `withFakeAgent` pattern used by chat-route.test.ts so the
-// shape of the spawn (PATH override, fake exec, real /api/chat round-trip)
-// matches what the daemon does in production.
+// Capture exactly the per-run --mcp-config file read by the fake CLI before the daemon cleans up.
 
 import type http from 'node:http';
 import Database from 'better-sqlite3';
@@ -20,14 +10,30 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { insertConversation } from '../src/db.js';
 import { startServer } from '../src/server.js';
 
-async function withFakeClaude<T>(run: () => Promise<T>): Promise<T> {
+import { parseRunToolBundleForRequest, validateRunToolBundleForAgent } from '../src/run-tool-bundle.js';
+
+interface CapturedConfig {
+  file: string | null;
+  mcpServers: Record<string, unknown>;
+}
+
+async function withFakeClaude<T>(run: (capture: () => Promise<CapturedConfig>) => Promise<T>): Promise<T> {
   const dir = await fsp.mkdtemp(join(tmpdir(), 'pixo-mcp-spawn-bin-'));
   const oldPath = process.env.PATH;
   const oldClaudeBin = process.env.CLAUDE_BIN;
   const oldAgentHome = process.env.PIXO_AGENT_HOME;
   // Fake `claude` that prints stream-json the daemon understands and exits 0.
   // The single result frame is enough to drive the run to `succeeded`.
+  const captureFile = join(dir, 'captured.json');
   const script = `
+if (process.argv.includes('--version')) { console.log('claude-code 1.0.0'); process.exit(0); }
+if (process.argv.includes('--help')) { console.log('Usage: claude -p --mcp-config <file>'); process.exit(0); }
+if (!process.argv.includes('--output-format')) process.exit(0);
+const fs = require('node:fs');
+const i = process.argv.indexOf('--mcp-config');
+const file = i < 0 ? null : process.argv[i + 1];
+const config = file ? JSON.parse(fs.readFileSync(file, 'utf8')) : { mcpServers: {} };
+fs.writeFileSync(${JSON.stringify(captureFile)}, JSON.stringify({ file, ...config }));
 const out = {
   type: 'result',
   subtype: 'success',
@@ -56,7 +62,14 @@ process.exit(0);
     process.env.PATH = `${dir}${delimiter}${oldPath ?? ''}`;
     delete process.env.CLAUDE_BIN;
     process.env.PIXO_AGENT_HOME = dir;
-    return await run();
+    return await run(async () => {
+      const captured = JSON.parse(await fsp.readFile(captureFile, 'utf8')) as CapturedConfig;
+      if (captured.file) {
+        expect(captured.file).toMatch(/[\\/]runs[\\/][^\\/]+[\\/]extensions[\\/][^\\/]+[\\/]mcp\.json$/u);
+        await expect.poll(() => existsSync(captured.file!)).toBe(false);
+      }
+      return captured;
+    });
   } finally {
     process.env.PATH = oldPath;
     if (oldClaudeBin === undefined) delete process.env.CLAUDE_BIN;
@@ -84,7 +97,7 @@ async function waitForRunStatus(
   throw new Error('run did not finish within 5s of polling');
 }
 
-describe('spawn writes external MCP config for Claude Code', () => {
+describe('isolated MCP config for Claude Code', () => {
   let server: http.Server;
   let baseUrl: string;
   const projectsToClean: string[] = [];
@@ -123,7 +136,7 @@ describe('spawn writes external MCP config for Claude Code', () => {
     const r = await fetch(`${baseUrl}/api/projects`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ id, name: id }),
+      body: JSON.stringify({ id, name: id, skipDiscoveryBrief: true }),
     });
     expect(r.ok).toBe(true);
     const body = (await r.json()) as { conversationId: string };
@@ -176,8 +189,8 @@ describe('spawn writes external MCP config for Claude Code', () => {
     }
   }
 
-  it('writes .mcp.json into the per-project dir, then removes it when servers are cleared', async () => {
-    await withFakeClaude(async () => {
+  it('delivers enabled servers to Claude and drops them on the next run after clearing', async () => {
+    await withFakeClaude(async (capture) => {
       // Configure one enabled SSE server. URL gets normalized (trailing slash).
       const putRes = await fetch(`${baseUrl}/api/mcp/servers`, {
         method: 'PUT',
@@ -197,9 +210,6 @@ describe('spawn writes external MCP config for Claude Code', () => {
 
       const { id, dir } = await createProject();
 
-      // Drive a chat run. The fake `claude` exits 0 immediately; what we care
-      // about is the SIDE EFFECT — `.mcp.json` written to the project cwd
-      // before the spawn.
       const chatRes = await fetch(`${baseUrl}/api/runs`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -211,19 +221,19 @@ describe('spawn writes external MCP config for Claude Code', () => {
       });
       expect(chatRes.status).toBe(202);
       const { runId } = (await chatRes.json()) as { runId: string };
-      await waitForRunStatus(baseUrl, runId);
+      expect((await waitForRunStatus(baseUrl, runId)).status).toBe('succeeded');
 
       const target = join(dir, '.mcp.json');
-      expect(existsSync(target)).toBe(true);
-      const written = JSON.parse(await fsp.readFile(target, 'utf8'));
+      expect(existsSync(target)).toBe(false);
+      const written = await capture();
+      expect(written.file).toBeTruthy();
       expect(written.mcpServers).toBeDefined();
       expect(written.mcpServers.higgsfield).toMatchObject({
         type: 'sse',
         url: 'https://mcp.higgsfield.ai/',
       });
 
-      // Clear the MCP config and run again. The stale .mcp.json must be
-      // removed so a freshly-spawned agent doesn't see the old config.
+      // The following invocation must not inherit servers from this run.
       await fetch(`${baseUrl}/api/mcp/servers`, {
         method: 'PUT',
         headers: { 'content-type': 'application/json' },
@@ -241,7 +251,8 @@ describe('spawn writes external MCP config for Claude Code', () => {
       });
       expect(chat2.status).toBe(202);
       const { runId: runId2 } = (await chat2.json()) as { runId: string };
-      await waitForRunStatus(baseUrl, runId2);
+      expect((await waitForRunStatus(baseUrl, runId2)).status).toBe('succeeded');
+      expect(await capture()).toEqual({ file: null, mcpServers: {} });
 
       expect(existsSync(target)).toBe(false);
     });
@@ -366,7 +377,7 @@ describe('spawn writes external MCP config for Claude Code', () => {
   }, 30_000);
 
   it('injects run-scoped MCP servers without saving them to the persistent registry', async () => {
-    await withFakeClaude(async () => {
+    await withFakeClaude(async (capture) => {
       const { id, dir } = await createProject();
 
       const chatRes = await fetch(`${baseUrl}/api/runs`, {
@@ -410,8 +421,9 @@ describe('spawn writes external MCP config for Claude Code', () => {
       ]);
 
       const target = join(dir, '.mcp.json');
-      expect(existsSync(target)).toBe(true);
-      const written = JSON.parse(await fsp.readFile(target, 'utf8'));
+      expect(existsSync(target)).toBe(false);
+      const written = await capture();
+      expect(written.file).toBeTruthy();
       expect(written.mcpServers.run_local).toBeUndefined();
       expect(written.mcpServers['run-local']).toMatchObject({
         command: 'node',
@@ -431,64 +443,46 @@ describe('spawn writes external MCP config for Claude Code', () => {
     });
   }, 30_000);
 
-  it('rejects Claude run-scoped MCP bundles for imported-folder projects', async () => {
-    const { id, dir, externalDir, conversationId } = await importFolderProject();
-
-    const runsRes = await fetch(`${baseUrl}/api/runs`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        agentId: 'claude',
-        projectId: id,
-        message: 'imported run-scoped tools',
-        toolBundle: {
-          mcpServers: [
-            {
-              id: 'run-local',
-              transport: 'stdio',
-              command: 'node',
-            },
-          ],
-        },
-      }),
+  it('keeps Claude config out of imported folders on both run routes', async () => {
+    await withFakeClaude(async (capture) => {
+      const { id, dir, externalDir } = await importFolderProject();
+      const target = join(externalDir, '.mcp.json');
+      const original = '{"mcpServers":{}}';
+      await fsp.writeFile(target, original, { flag: 'wx' });
+      for (const route of ['runs', 'chat']) {
+        const serverId = `run-local-${route}`;
+        const response = await fetch(`${baseUrl}/api/${route}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            agentId: 'claude', projectId: id, message: 'imported run-scoped tools',
+            toolBundle: { mcpServers: [{ id: serverId, transport: 'stdio', command: 'node' }] },
+          }),
+        });
+        if (route === 'runs') {
+          expect(response.status).toBe(202);
+          const { runId } = await response.json() as { runId: string };
+          expect((await waitForRunStatus(baseUrl, runId)).status).toBe('succeeded');
+        } else {
+          expect(response.status).toBe(200);
+          expect(response.headers.get('content-type')).toContain('text/event-stream');
+          await response.text();
+        }
+        const written = await capture();
+        expect(written.mcpServers).toEqual({ [serverId]: expect.objectContaining({ command: 'node' }) });
+        expect(existsSync(join(dir, '.mcp.json'))).toBe(false);
+        expect(await fsp.readFile(target, 'utf8')).toBe(original);
+      }
     });
-    expect(runsRes.status).toBe(400);
-    const runsBody = (await runsRes.json()) as { error?: { message?: string } };
-    expect(runsBody.error?.message).toContain('toolBundle requires a daemon-managed project');
+  }, 30_000);
 
-    const chatRes = await fetch(`${baseUrl}/api/chat`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        agentId: 'claude',
-        projectId: id,
-        message: 'imported chat-scoped tools',
-        toolBundle: {
-          mcpServers: [
-            {
-              id: 'run-local-chat',
-              transport: 'stdio',
-              command: 'node',
-            },
-          ],
-        },
-      }),
-    });
-    expect(chatRes.status).toBe(400);
-    const chatBody = (await chatRes.json()) as { error?: { message?: string } };
-    expect(chatBody.error?.message).toContain('toolBundle requires a daemon-managed project');
-
-    expect(existsSync(join(dir, '.mcp.json'))).toBe(false);
-    expect(existsSync(join(externalDir, '.mcp.json'))).toBe(false);
-    const messagesRes = await fetch(
-      `${baseUrl}/api/projects/${id}/conversations/${conversationId}/messages`,
-    );
-    expect(messagesRes.ok).toBe(true);
-    const messagesBody = (await messagesRes.json()) as {
-      messages: Array<{ content: string }>;
-    };
-    expect(messagesBody.messages.some((msg) => msg.content === 'imported run-scoped tools')).toBe(false);
-    expect(messagesBody.messages.some((msg) => msg.content === 'imported chat-scoped tools')).toBe(false);
+  it('still rejects imported-folder bundles for legacy injectors that write in the project', () => {
+    const parsed = parseRunToolBundleForRequest({ mcpServers: [{ id: 'local', transport: 'stdio', command: 'node' }] });
+    if (!parsed.ok) throw new Error(parsed.message);
+    const result = validateRunToolBundleForAgent(parsed.bundle,
+      { id: 'claude', name: 'Claude', externalMcpInjection: 'claude-mcp-json' },
+      { deliveryTarget: 'external-project' });
+    expect(result).toMatchObject({ ok: false, message: expect.stringContaining('toolBundle requires a daemon-managed project') });
   });
 
   it('rejects malformed run-scoped MCP bundles before creating runs', async () => {

@@ -8,8 +8,9 @@ import { randomUUID } from 'node:crypto';
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { signedHeaders } from './http/signed-request.js';
 import { startServer } from '../src/server.js';
 
 type StartedServer = { url: string; server: Server; shutdown?: () => Promise<void> | void };
@@ -24,6 +25,7 @@ describe('run creation atomic assistant-message ownership (#6418)', () => {
       await new Promise<void>((resolve) => started?.server.close(() => resolve()));
     }
     started = null;
+    vi.unstubAllEnvs();
     if (binDir) await rm(binDir, { recursive: true, force: true });
     binDir = null;
   });
@@ -37,13 +39,15 @@ describe('run creation atomic assistant-message ownership (#6418)', () => {
     delete process.env.PIXO_TELEMETRY_RELAY_URL;
 
     binDir = await mkdtemp(path.join(os.tmpdir(), 'pixo-atomic-bin-'));
-    const bin = path.join(binDir, 'claude');
+    const bin = path.join(binDir, process.platform === 'win32' ? 'claude.cmd' : 'claude');
+    const script = process.platform === 'win32' ? path.join(binDir, 'fixture.cjs') : bin;
     const invocationPath = path.join(binDir, 'invocations.jsonl');
     await writeFile(
-      bin,
+      script,
       `#!/usr/bin/env node
 const fs = require('node:fs');
 const invocationPath = ${JSON.stringify(invocationPath)};
+if (process.argv[2] === 'auth' && process.argv[3] === 'status') { console.log('Logged in'); process.exit(0); }
 if (process.argv.includes('--version')) { console.log('claude-code 1.0.0'); process.exit(0); }
 if (process.argv.includes('--help')) { console.log('Usage: claude -p'); process.exit(0); }
 fs.appendFileSync(invocationPath, 'x\\n');
@@ -51,8 +55,14 @@ setInterval(() => {}, 1000);
 `,
       'utf8',
     );
-    await chmod(bin, 0o755);
+    if (process.platform === 'win32') {
+      await writeFile(bin, `@echo off\r\n"${process.execPath}" "${script}" %*\r\n`);
+    } else {
+      await chmod(bin, 0o755);
+    }
 
+    // Pin discovery and explicit launch to the same disposable CLI.
+    vi.stubEnv('CLAUDE_BIN', bin);
     started = (await startServer({ port: 0, returnServer: true })) as StartedServer;
     const response = await fetch(`${started.url}/api/app-config`, {
       method: 'PUT',
@@ -88,7 +98,7 @@ setInterval(() => {}, 1000);
   async function postRun(url: string, body: Record<string, unknown>) {
     return fetch(`${url}/api/runs`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...signedHeaders('agent-start', String(body.projectId)) },
       body: JSON.stringify(body),
     });
   }
@@ -117,7 +127,8 @@ setInterval(() => {}, 1000);
   }
 
   async function waitForInvocation(invocationPath: string): Promise<string> {
-    const deadline = Date.now() + 5_000;
+    // Windows prepares the project's Git checkpoint before launching the child.
+    const deadline = Date.now() + (process.platform === 'win32' ? 15_000 : 5_000);
     while (Date.now() < deadline) {
       try {
         const raw = await readFile(invocationPath, 'utf8');
@@ -127,7 +138,10 @@ setInterval(() => {}, 1000);
       }
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
-    throw new Error('winning run never spawned the agent CLI');
+    const response = await fetch(`${started?.url}/api/runs`);
+    const { runs } = await response.json() as { runs: Array<{ status: string; failureDetail?: string; failureCategory?: string; exitCode?: number }> };
+    const latest = runs[0];
+    throw new Error(`winning run never spawned the agent CLI (${latest?.status}, ${latest?.failureCategory}, ${latest?.failureDetail}, ${latest?.exitCode})`);
   }
 
   it('atomically lets only one of two concurrent runs claim the assistant message', async () => {

@@ -37,7 +37,7 @@ type ProjectFilesResponse = {
 
 describe('dialog main spec', () => {
   test('creates a project, runs the configured agent, streams events, and persists the generated artifact', async () => {
-    const suite = await createSmokeSuite('dialog-main');
+    const suite = await createSmokeSuite('dialog-main', { consent: 'dialog-artifact' });
 
     await suite.with.toolsDev(async ({ runtime, status, webUrl }) => {
       const fakeAgents = await createFakeAgentRuntimes({

@@ -41,7 +41,7 @@ type SseEvent = {
 
 describe('namespace isolation spec', () => {
   test('keeps namespace in lifecycle infrastructure while daemon clients use URL or an opaque sidecar capability', async () => {
-    const suite = await createSmokeSuite('namespace-isolation');
+    const suite = await createSmokeSuite('namespace-isolation', { consent: 'plugin' });
 
     await suite.with.toolsDev(async ({ runtime, status, webUrl }) => {
       expect(status.namespace).toBe(suite.namespace);

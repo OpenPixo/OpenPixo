@@ -337,7 +337,7 @@ describe(`${PRODUCT_CLI_NAME} project CLI`, () => {
       conversationMode: 'plan',
       pendingPrompt: 'Plan a top-down adventure game.\n',
     });
-    expect(JSON.parse(request!.body)).not.toHaveProperty('metadata');
+    expect(JSON.parse(request!.body).metadata).toEqual({ kind: 'other' });
     expect(JSON.parse(request!.body).pluginId).toBeUndefined();
     expect(JSON.parse(request!.body)).not.toHaveProperty('automaticStrategyTaskProfile');
   });

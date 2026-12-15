@@ -1,7 +1,7 @@
 import type http from 'node:http';
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
-import { chmod, mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { mkdtempSync, symlinkSync } from 'node:fs';
+import { chmod, mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import JSZip from 'jszip';
@@ -28,10 +28,10 @@ describe('POST /api/import/folder', () => {
     server = started.server;
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     resetDesktopAuthForTests();
     for (const dir of tempDirs.splice(0)) {
-      rmSync(dir, { recursive: true, force: true });
+      await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     }
   });
 
@@ -43,6 +43,18 @@ describe('POST /api/import/folder', () => {
     const d = mkdtempSync(path.join(tmpdir(), 'pixo-import-'));
     tempDirs.push(d);
     return d;
+  }
+
+  // A successful POST only accepts the run. Wait for our deliberately
+  // unavailable agent to finish before the next unsigned host action.
+  async function waitForRunToFinish(id: string | undefined) {
+    expect(id).toBeTruthy();
+    await vi.waitFor(async () => {
+      const response = await fetch(`${baseUrl}/api/runs/${id}`);
+      expect(response.status).toBe(200);
+      const { status } = await response.json() as { status: string };
+      expect(status).toBe('failed');
+    }, { timeout: 10_000 });
   }
 
   async function importFolder(body: unknown, headers: Record<string, string> = {}) {
@@ -322,6 +334,7 @@ describe('POST /api/import/folder', () => {
         });
         expect(runResp.status).toBe(202);
         const runBody = (await runResp.json()) as { runId?: string };
+        await waitForRunToFinish(runBody.runId);
         expect(runBody.runId).toBeTruthy();
 
         const resultPackageResp = await fetch(
@@ -474,6 +487,7 @@ describe('POST /api/import/folder', () => {
     });
     expect(runResp.status).toBe(202);
     const runBody = (await runResp.json()) as { runId?: string };
+    await waitForRunToFinish(runBody.runId);
     const statusResp = await fetch(`${baseUrl}/api/runs/${runBody.runId}`);
     expect(statusResp.status).toBe(200);
     const statusBody = (await statusResp.json()) as {
@@ -503,8 +517,9 @@ describe('POST /api/import/folder', () => {
     });
     expect(runResp.status).toBe(202);
     const runBody = (await runResp.json()) as { runId?: string };
+    await waitForRunToFinish(runBody.runId);
 
-    rmSync(folder, { recursive: true, force: true });
+    await rm(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     const resultPackageResp = await fetch(
       `${baseUrl}/api/runs/${runBody.runId}/result-package`,
     );
@@ -540,6 +555,7 @@ describe('POST /api/import/folder', () => {
     });
     expect(runResp.status).toBe(202);
     const runBody = (await runResp.json()) as { runId?: string };
+    await waitForRunToFinish(runBody.runId);
 
     const resultPackageResp = await fetch(
       `${baseUrl}/api/runs/${runBody.runId}/result-package`,
@@ -583,6 +599,7 @@ describe('POST /api/import/folder', () => {
     });
     expect(runResp.status).toBe(202);
     const runBody = (await runResp.json()) as { runId?: string };
+    await waitForRunToFinish(runBody.runId);
 
     const localFolder = makeFolder();
     await writeFile(path.join(localFolder, 'local-only.html'), '<!doctype html><p>local</p>');

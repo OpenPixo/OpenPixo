@@ -18,12 +18,14 @@
 const PACKAGED_APP_SHELL_PROBE = `
   (doc, ElementCtor) => {
     const home = doc.querySelector('[data-testid="entry-nav-home"]');
-    const onboardingShell = doc.querySelector('.entry-shell--onboarding, .entry-onboarding-modal');
-    const cloudSignIn = doc.querySelector('.onboarding-cloud__primary');
+    const onboardingShell = doc.querySelector('.entry-shell--onboarding');
+    const ownTools = doc.querySelector('[data-testid="onboarding-own-tools"]');
+    const cloudSignIn = doc.querySelector('[data-testid="onboarding-credits-choice"]');
     return {
-      cloudSignInVisible: cloudSignIn instanceof ElementCtor,
+      cloudSignInVisible: cloudSignIn instanceof ElementCtor && cloudSignIn.getClientRects().length > 0
+        && ownTools instanceof ElementCtor && ownTools.getClientRects().length > 0,
       homeVisible: home instanceof ElementCtor && home.getClientRects().length > 0,
-      onboardingVisible: onboardingShell instanceof ElementCtor,
+      onboardingVisible: onboardingShell instanceof ElementCtor && onboardingShell.getClientRects().length > 0,
       text: doc.body?.textContent?.trim().slice(0, 300) ?? '',
       title: doc.title,
     };
@@ -115,10 +117,8 @@ export function packagedAppRouteUrl(value: unknown): boolean {
  * neither — a blank window, a crashed renderer, a boot still on the loader, or
  * a half-rendered onboarding shell all fall through to `null`.
  *
- * The landing is recognised positively from the identity gate's sign-in CTA.
- * Local and BYOK are intentionally unavailable until identity completes, so a
- * bare `onboardingVisible` would degrade this into "anything that is not home"
- * and stop failing on a renderer that mounted the shell and then died.
+ * Wait for both choices on the welcome screen. A bare onboarding shell also
+ * appears while projects or the account are still loading.
  */
 export function packagedAppShellState(value: unknown): PackagedAppShellState | null {
   const snapshot = asPackagedAppShellSnapshot(value);
@@ -541,7 +541,7 @@ export function packagedAppShellFailureReason(
     return 'the packaged renderer stopped on the onboarding cloud sign-in landing, but this smoke profile has to drive the entry rail and needs home';
   }
   if (snapshot.onboardingVisible) {
-    return 'the onboarding shell mounted but its cloud sign-in landing did not render (no sign-in CTA, or fewer than two runtime links)';
+    return 'the onboarding shell mounted but its cloud sign-in landing did not render (missing sign-in or own-tools choice)';
   }
   return 'neither the home nav rail nor the onboarding cloud sign-in landing rendered';
 }

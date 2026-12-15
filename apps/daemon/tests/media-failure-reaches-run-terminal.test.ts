@@ -88,6 +88,10 @@ interface TurnPlan {
  */
 function agentScript(plan: TurnPlan): string {
   return `
+// Runtime discovery must not dispatch the turn or wait for its prompt.
+if (process.argv.includes('--version')) { console.log('1.18.35'); process.exit(0); }
+if (process.argv[2] === 'models') { console.log('default'); process.exit(0); }
+if (process.argv[2] !== 'run') process.exit(0);
 const chunks = [];
 process.stdin.on('data', (c) => chunks.push(c));
 process.stdin.on('error', () => {});
@@ -148,7 +152,7 @@ process.stdin.on('error', () => {});
   ${plan.emitDoneMarker ? `emit({ type: 'text', part: { text: '<pixo-done key="' + doneKey + '"/>' } });` : ''}
   ${plan.conclusion ? `emit({ type: 'text', part: { text: ${JSON.stringify(plan.conclusion)} } });` : ''}
   emit({ type: 'step_finish', part: { tokens: { input: 1, output: 1 } } });
-  ${plan.waitToBeCanceled ? 'await new Promise(() => {});' : 'process.exit(0);'}
+  ${plan.waitToBeCanceled ? 'setInterval(() => {}, 60_000);' : 'process.exit(0);'}
 })();
 `;
 }
@@ -491,10 +495,11 @@ describe('a media generation the host watched fail reaches its run terminal', ()
               .find((m) => m.id === assistantMessageId)?.runId ?? null,
           (id) => Boolean(id),
         ))!;
-        await waitFor(
+        const failures = await waitFor(
           async () => (await readRun(runId)).mediaTaskFailures ?? [],
           (failures) => failures.length > 0,
         );
+        expect(failures, 'cancel only after the fake provider failed').toHaveLength(1);
 
         const canceled = await fetch(`${baseUrl}/api/runs/${runId}/cancel`, { method: 'POST' });
         expect(canceled.ok).toBe(true);
@@ -508,7 +513,7 @@ describe('a media generation the host watched fail reaches its run terminal', ()
           terminal.endedWithUnfinishedWork,
           '用户取消的一轮被改判了 —— 反证的 succeeded 闸门没有生效',
         ).toBe(false);
-        expect((terminal.mediaTaskFailures ?? []).length).toBe(1);
+        expect(terminal.mediaTaskFailures).toEqual(failures);
         await chat;
       },
     );

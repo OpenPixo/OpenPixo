@@ -7,12 +7,17 @@ import { T } from '@/timeouts';
 const STORAGE_KEY = 'pixo:config';
 const OPEN_SETTINGS_LABEL = /Open settings|打开设置|開啟設定|Account & settings/i;
 const LOCAL_CLI_LABEL = /Local CLI|本机 CLI|本地 CLI/i;
-const MODEL_POPOVER_SELECTOR = '.model-select-searchable__popover';
+const MODEL_POPOVER_SELECTOR = '[data-testid="settings-byok-model-popover"]';
 
 test.describe.configure({ timeout: T.xlong });
 
 test.beforeEach(async ({ page }) => {
   await suppressWhatsNew(page);
+  // Tests that exercise model discovery install their own, more specific fixture.
+  // Keep every other synthetic API key inside the browser.
+  await page.route('**/api/provider/models', async (route) => {
+    await route.fulfill({ json: { ok: true, kind: 'success', latencyMs: 1, models: [] } });
+  });
 });
 
 async function waitForLoadingToClear(page: Page) {
@@ -57,7 +62,7 @@ async function openExecutionSettings(
   page: Page,
   config: Record<string, unknown>,
 ) {
-  let appConfig = { ...config };
+  let appConfig = { privacyDecisionAt: 1, ...config };
   await page.addInitScript(
     ({ key, value }) => {
       window.localStorage.setItem(key, JSON.stringify(value));
@@ -77,9 +82,11 @@ async function openExecutionSettings(
     await route.fulfill({ json: { config: appConfig } });
   });
 
+  // Settings requires a healthy local service even when no CLI is installed.
   await page.route('**/api/health', async (route) => {
-    await route.fulfill({ status: 503, body: 'offline' });
+    await route.fulfill({ json: { ok: true } });
   });
+  await routeAgents(page, []);
 
   await gotoEntryHome(page);
   await openSettingsDialogFromEntry(page);

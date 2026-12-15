@@ -64,7 +64,7 @@ describe('project run list survives daemon restart', () => {
     let askingRunId = '';
 
     try {
-      const first = await createSmokeSuite('run-list-restart-first', { dataDir: sharedDataDir });
+      const first = await createSmokeSuite('run-list-restart-first', { dataDir: sharedDataDir, consent: 'dialog' });
       await first.with.toolsDev(async ({ webUrl }) => {
         await requestJson<{ config: Record<string, unknown> }>(webUrl, '/api/app-config', {
           body: {

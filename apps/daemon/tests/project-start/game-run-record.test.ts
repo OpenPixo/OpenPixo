@@ -11,7 +11,11 @@ import { GameRunManager } from '../../src/game/run.js';
 import { recordProjectGameRun } from '../../src/project-start/game-run-record.js';
 
 const fakeProcess = vi.hoisted(() => ({ spawn: vi.fn() }));
-vi.mock('node:child_process', () => ({ spawn: fakeProcess.spawn }));
+// The supervisor still checks real ChildProcess identity for ownership records.
+vi.mock('node:child_process', async importOriginal => ({
+  ...await importOriginal<typeof import('node:child_process')>(),
+  spawn: fakeProcess.spawn,
+}));
 const roots: string[] = []; const databases: Database.Database[] = [];
 afterEach(async () => { vi.useRealTimers(); fakeProcess.spawn.mockReset(); for (const db of databases.splice(0)) db.close(); for (const dir of roots.splice(0)) await rm(dir, { recursive: true, force: true }); });
 function database() {
@@ -51,7 +55,9 @@ describe('observed successful game-run evidence', () => {
     try {
       expect((await f.runs.start('game', async () => f.prepared)).status).toBe('starting');
       expect(observed).not.toHaveBeenCalled(); expect(getProject(db, 'game')!.metadata.gameRunSucceededAt).toBeUndefined();
-      const args = fakeProcess.spawn.mock.calls[0]![1] as string[]; const port = args[args.indexOf('--port') + 1];
+      // Windows command wrappers can quote or combine argv. The web host receives PORT on every platform.
+      const port = fakeProcess.spawn.mock.calls[0]![2].env.PORT as string;
+      expect(port).toMatch(/^\d+$/u);
       f.child.stdout.write(`Local: http://127.0.0.1:${port}/\n`);
       expect(f.runs.status('game').status).toBe('running'); expect(observed).toHaveBeenCalledOnce();
       const recorded = getProject(db, 'game')!.metadata.gameRunSucceededAt;

@@ -64,7 +64,7 @@ const {
   restoreEnv,
   sendRunAndWait,
   snapshotEnv,
-  writeFakeOpencode,
+  writeFakeStreamingAgent,
 } = await import('./first-visible-output-harness.js');
 type StartedServer = import('./first-visible-output-harness.js').StartedServer;
 
@@ -90,17 +90,17 @@ describe('lifecycle instrumentation cannot cost the user their reply', () => {
     binDir = await mkdtemp(path.join(os.tmpdir(), 'pixo-fvo-fault-'));
     // Two deltas, so the assertion covers both the first event (which is what
     // carries the marks) and the ones after it.
-    const bin = await writeFakeOpencode(binDir, 'opencode-fault', `
-  emit({ type: 'text', part: { type: 'text', text: ${JSON.stringify(REPLY.slice(0, 21))} } });
-  emit({ type: 'text', part: { type: 'text', text: ${JSON.stringify(REPLY.slice(21))} } });
+    const bin = await writeFakeStreamingAgent(binDir, 'stream-fault', `
+  emitText(${JSON.stringify(REPLY.slice(0, 21))});
+  emitText(${JSON.stringify(REPLY.slice(21))});
   finishTurn();`);
 
     clearTelemetryEnv();
 
     started = (await startServer({ port: 0, returnServer: true })) as StartedServer;
     await putConfig(started.url, {
-      agentId: 'opencode',
-      agentCliEnv: { opencode: { OPENCODE_BIN: bin } },
+      agentId: 'antigravity',
+      agentCliEnv: { antigravity: { AGY_BIN: bin } },
       telemetry: { metrics: false, },
       privacyDecisionAt: Date.now(),
     });

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vitest';
 import { createOpenPixoCodex, createOpenPixoGame } from '@/openpixo-fixture';
@@ -13,17 +14,19 @@ import { createSmokeSuite } from '@/vitest/suite';
 type ImportedProject = { project: { id: string; metadata: { baseDir: string } }; conversationId: string };
 type Approval = { requestId: string; threadId: string; turnId: string; command: string };
 type FileList = { files: Array<{ name: string; localPath?: string }> };
-type Receipt = { event: string; pid: number; threadId: string; turnId: string; method?: string; params?: Record<string, unknown>; args?: string[]; scenario?: string; hasSkillCanary?: boolean };
+type Receipt = { event: string; pid: number; threadId: string; turnId: string; method?: string; params?: Record<string, unknown>; args?: string[]; scenario?: string; assetSkillListed?: boolean; assetSkillInlined?: boolean; hasSkillCanary?: boolean };
 type Extensions = { skills: Array<{ id: string; version: string; enabled: boolean }>; mcpServers: Array<{ id: string; enabled: boolean; dependency?: { status: string } }> };
 
 test('[P0] imported game keeps real assets while native Codex approvals and parallel sessions stay independent', async () => {
-  const suite = await createSmokeSuite('openpixo-game-workspace');
-  const game = await createOpenPixoGame(join(suite.scratchDir, 'game'));
-  const secondGame = await createOpenPixoGame(join(suite.scratchDir, 'second-game'));
+  const suite = await createSmokeSuite('openpixo-game-workspace', { consent: 'workspace' });
+  // Imported games live outside the hidden .tmp tree just like a user's selected workspace.
+  const imports = await mkdtemp(join(tmpdir(), suite.namespace + '-games-'));
+  const game = await createOpenPixoGame(join(imports, 'game'));
+  const secondGame = await createOpenPixoGame(join(imports, 'second-game'));
   const codex = await createOpenPixoCodex(join(suite.scratchDir, 'fake-codex'));
   const runIds: string[] = [];
 
-  await suite.with.toolsDev(async ({ runtime }) => {
+  await suite.with.toolsDev(async ({ runtime, approveRun }) => {
     const baseUrl = `http://127.0.0.1:${runtime.daemonPort}`;
     await requestJson(baseUrl, '/api/app-config', { method: 'PUT', body: {
       agentId: 'codex', agentCliEnv: { codex: { CODEX_BIN: codex.bin } },
@@ -45,11 +48,11 @@ test('[P0] imported game keeps real assets while native Codex approvals and para
       expect(response.headers.get('content-type')).toContain(mime);
       expect(Buffer.from(await response.arrayBuffer())).toEqual(bytes);
     }
-    await writeFile(join(suite.scratchDir, 'outside.txt'), 'must remain outside the project');
+    await writeFile(join(imports, 'outside.txt'), 'must remain outside the project');
     const escaped = await fetch(`${baseUrl}${projectPath}/raw/${encodeURIComponent('../outside.txt')}`);
     expect(escaped.ok, 'raw preview must reject traversal outside the imported game').toBe(false);
 
-    const skillSource = join(suite.scratchDir, 'asset-skill');
+    const skillSource = join(imports, 'asset-skill');
     await mkdir(skillSource, { recursive: true });
     const skillText = '---\nname: openpixo-asset-check\ndescription: Verify game assets without changing originals.\n---\nOPENPIXO_ASSET_SKILL_CANARY\nPreserve originals and put derived copies in assets/derived.\n';
     await writeFile(join(skillSource, 'SKILL.md'), skillText);
@@ -70,7 +73,7 @@ test('[P0] imported game keeps real assets while native Codex approvals and para
       const created = await startRun(baseUrl, {
         projectId: project.project.id, conversationId: project.conversationId, agentId: 'codex',
         assistantMessageId: randomUUID(), userMessageId: randomUUID(), clientRequestId: randomUUID(), message,
-      });
+      }, approveRun(project.project.id));
       runIds.push(created.runId);
       return created;
     };
@@ -143,16 +146,23 @@ test('[P0] imported game keeps real assets while native Codex approvals and para
     const interrupted = receipts.find(entry => entry.method === 'turn/interrupt');
     expect(interrupted?.params).toMatchObject({ threadId: expect.any(String), turnId: expect.any(String) });
     const approvedTurn = receipts.find(entry => entry.event === 'turn-scenario' && entry.scenario === 'approval');
-    expect(approvedTurn?.hasSkillCanary, 'enabled project skill must reach native Codex instructions').toBe(true);
+    expect(approvedTurn, 'Codex should find the enabled skill in the index and read its staged instructions')
+      .toMatchObject({ assetSkillListed: true, assetSkillInlined: false, hasSkillCanary: true });
     expect(receipts.find(entry => entry.pid === approvedTurn?.pid && (entry.method === 'thread/start' || entry.method === 'thread/resume'))?.params?.config).toMatchObject({
       mcp_servers: { 'openpixo_acceptance-ping': { enabled: true, command: process.execPath } },
     });
     const lastTurn = receipts.filter(entry => entry.event === 'turn-scenario').at(-1)!;
-    expect(lastTurn.hasSkillCanary, 'disabled skill must not be injected into later tasks').toBe(false);
+    expect(lastTurn, 'a disabled skill must disappear from later turns')
+      .toMatchObject({ assetSkillListed: false, assetSkillInlined: false, hasSkillCanary: false });
     expect(receipts.find(entry => entry.pid === lastTurn.pid && (entry.method === 'thread/start' || entry.method === 'thread/resume'))?.params?.config).not.toHaveProperty('mcp_servers.openpixo_acceptance-ping');
     await suite.report.json('game-workspace.json', { projectId: imported.project.id, heldRunId: held.runId, parallelRunId: parallel.runId, approvedRunId: approved.runId, files: finalFiles.files.map(file => file.name), receipts });
   }, {
-    env: { PIXO_CODEX_TRANSPORT: 'app-server', PIXO_AGENT_HOME: join(suite.scratchDir, 'agent-home') },
+    env: {
+      PIXO_TEST_GAME_ROOT: imports,
+      PIXO_SANDBOX_IMPORT_ALLOWED_ROOTS: [game.root, secondGame.root].join(delimiter),
+      PIXO_CODEX_TRANSPORT: 'app-server',
+      PIXO_AGENT_HOME: join(suite.scratchDir, 'agent-home'),
+    },
     onFailure: async ({ context }) => {
       if (!context) return;
       const url = `http://127.0.0.1:${context.runtime.daemonPort}`;
@@ -163,4 +173,5 @@ test('[P0] imported game keeps real assets while native Codex approvals and para
       })));
     },
   });
+  await rm(imports, { recursive: true, force: true });
 }, 180_000);

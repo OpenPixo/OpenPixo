@@ -4,10 +4,12 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
+import { SIDECAR_SOURCES } from "@openpixo/sidecar-proto";
 import { describe, expect, it } from "vitest";
 
+import { T } from "@/timeouts";
+
 const LAUNCHER_SCHEMA_VERSION = 1;
-const PACKAGED_SOURCE = "packaged";
 const UPDATE_DOWNLOADED = "downloaded";
 const HISTORICAL_OUTER_RELAY_URL = "https://relay.outer.example/v1";
 const PAYLOAD_RELAY_URL = "https://relay.payload.example/v2";
@@ -106,7 +108,7 @@ type PackagedSidecarsModule = {
       ipc: string;
       mode: "runtime";
       namespace: string;
-      source: "openpixo-packaged";
+      source: typeof SIDECAR_SOURCES.PACKAGED;
     },
     paths: PackagedPaths,
     options: {
@@ -181,11 +183,16 @@ const FAKE_SIDECAR_SOURCE = String.raw`
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { SidecarFactory } from ${JSON.stringify(new URL("../../packages/sidecar/dist/index.mjs", import.meta.url).href)};
+import { LaunchPeer, SidecarFactory } from ${JSON.stringify(new URL("../../packages/sidecar/dist/index.mjs", import.meta.url).href)};
 
+const peer = LaunchPeer.consume();
+const webUrl = "http://127.0.0.1:43102";
 const client = SidecarFactory.create({
+  statusPeer: peer,
   handlers: {
-    "register-web-url": () => ({ accepted: true }),
+    "register-web-url": frame => peer.receive("register-web-url", frame, input => ({
+      accepted: client.stamp.app === "daemon" && input.url === webUrl,
+    })),
   },
   lifecycle: {
     async start(resources) {
@@ -201,7 +208,7 @@ const client = SidecarFactory.create({
         pid: process.pid,
         state: "running",
         updatedAt: new Date().toISOString(),
-        url: app === "daemon" ? "http://127.0.0.1:43101" : "http://127.0.0.1:43102",
+        url: app === "daemon" ? "http://127.0.0.1:" + resources.port : webUrl,
       };
     },
     status(runtime) {
@@ -442,6 +449,8 @@ const platformCases: PlatformCase[] = [
 describe("packaged launcher payload update loop", () => {
   it.each(platformCases)(
     "[P2] bridges a full-package $channel install into $platform payload updates, bootstrap selection, confirmation, and fallback",
+    // Starts and retires two supervised Node processes, including Windows process discovery.
+    { timeout: T.long },
     async (testCase) => {
     const root = await mkdtemp(join(tmpdir(), "pixo-packaged-launcher-loop-"));
     const fixture = await createPayloadMetadataFixture(testCase);
@@ -484,7 +493,8 @@ describe("packaged launcher payload update loop", () => {
         launcherRuntimePath: initialRuntime.launcherPaths.runtimePath,
         namespace: config.namespace,
         platform: testCase.platform,
-        source: PACKAGED_SOURCE,
+        source: SIDECAR_SOURCES.PACKAGED,
+        fixture: true, // This test serves its feed on loopback.
       }, {
         extractLauncherPayloadArchive: async (input: { destinationRoot: string }) => testCase.writePayload(input.destinationRoot, testCase),
         launchAppAfterQuit: async (input: { appPid: number; launchPath: string; root: string }) => {
@@ -537,7 +547,7 @@ describe("packaged launcher payload update loop", () => {
         ipc: join(promoted.paths.runtimeRoot, "desktop.sock"),
         mode: "runtime",
         namespace: sidecarNamespace,
-        source: "openpixo-packaged",
+        source: SIDECAR_SOURCES.PACKAGED,
       }, promoted.paths, {
         appVersion: promoted.config.appVersion,
         amrProfile: promoted.config.amrProfile,
@@ -1049,7 +1059,8 @@ async function checkPackagedUpdate(scenario: FloorScenario): Promise<{
       launcherRuntimePath: runtime.launcherPaths.runtimePath,
       namespace: config.namespace,
       platform: target.platform,
-      source: PACKAGED_SOURCE,
+      source: SIDECAR_SOURCES.PACKAGED,
+      fixture: true, // This test serves its feed on loopback.
     }, {
       extractLauncherPayloadArchive: async (input: { destinationRoot: string }) =>
         target.writeExtractedPayload(input.destinationRoot),

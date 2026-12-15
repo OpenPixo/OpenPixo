@@ -104,24 +104,18 @@ async function captureSafetyTelemetry(page: Page): Promise<CapturedSafetyEvent[]
     await route.fulfill({
       json: {
         enabled: true,
+        available: true,
         env: 'e2e',
-        key: 'phc_e2e',
-        host: 'https://analytics.openpixo.test',
         installationId: 'e2e-installation',
       },
     });
   });
-  await page.route('https://analytics.openpixo.test/**', async (route) => {
-    const body = route.request().postData();
-    if (body) {
-      try {
-        events.push(JSON.parse(body) as CapturedSafetyEvent);
-      } catch {
-        // posthog-js can use non-JSON batch encodings; this witness owns only
-        // the direct JSON safety-telemetry transport.
-      }
-    }
-    await route.fulfill({ status: 200, json: { status: 1 } });
+  // Stability reports use a single event on the daemon's opt-in usage route.
+  // Other counters share the endpoint and arrive in a batch.
+  await page.route('**/api/analytics/events', async (route) => {
+    const body = route.request().postDataJSON();
+    if (typeof body?.event === 'string') events.push(body);
+    await route.fulfill({ status: 200, json: { ok: true } });
   });
   return events;
 }

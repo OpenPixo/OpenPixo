@@ -1,3 +1,4 @@
+import { signedHeaders } from './http/signed-request.js';
 import type { Server } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -36,14 +37,14 @@ describe('run request idempotency', () => {
     // Treat the first response as lost: the caller never consumes its body.
     const first = await fetch(`${started.url}/api/runs`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...signedHeaders('agent-start', request.projectId) },
       body: JSON.stringify(request),
     });
     expect(first.status).toBe(202);
 
     const retried = await fetch(`${started.url}/api/runs`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...signedHeaders('agent-start', request.projectId) },
       body: JSON.stringify(request),
     });
     expect(retried.status).toBe(202);
@@ -69,14 +70,14 @@ describe('run request idempotency', () => {
 
     const first = await fetch(`${started.url}/api/runs`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...signedHeaders('agent-start', request.projectId) },
       body: JSON.stringify(request),
     });
     expect(first.status).toBe(202);
 
     const conflict = await fetch(`${started.url}/api/runs`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...signedHeaders('agent-start', request.projectId) },
       body: JSON.stringify({ ...request, message: 'different task', currentPrompt: 'different task' }),
     });
     expect(conflict.status).toBe(409);
@@ -98,14 +99,14 @@ describe('run request idempotency', () => {
 
     const first = await fetch(`${started.url}/api/runs`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...signedHeaders('agent-start', request.projectId) },
       body: JSON.stringify(request),
     });
     expect(first.status).toBe(202);
 
     const conflict = await fetch(`${started.url}/api/runs`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...signedHeaders('agent-start', request.projectId) },
       body: JSON.stringify({
         ...request,
         systemPrompt: 'different execution policy',
@@ -384,7 +385,7 @@ async function writeSuccessfulClaude(
   bin: string;
   invocationPath: string;
 }> {
-  const bin = path.join(dir, 'claude');
+  const bin = path.join(dir, process.platform === 'win32' ? 'claude.cjs' : 'claude');
   const invocationPath = path.join(dir, 'invocations.jsonl');
   await writeFile(
     bin,
@@ -408,6 +409,11 @@ setTimeout(() => process.exit(0), 20);
 `,
     'utf8',
   );
+  if (process.platform === 'win32') {
+    const wrapper = path.join(dir, 'claude.cmd');
+    await writeFile(wrapper, `@echo off\r\n"${process.execPath}" "${bin}" %*\r\n`);
+    return { bin: wrapper, invocationPath };
+  }
   await chmod(bin, 0o755);
   return { bin, invocationPath };
 }

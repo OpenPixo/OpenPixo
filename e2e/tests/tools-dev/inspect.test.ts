@@ -49,7 +49,7 @@ type ProviderConnectionResponse = {
 
 describe('tools-dev pure inspect smoke', () => {
   test('runs a namespace-isolated web/daemon runtime with a mocked OpenAI provider and artifact file', async () => {
-    const suite = await createSmokeSuite('tools-dev-provider');
+    const suite = await createSmokeSuite('tools-dev-provider', { consent: 'inspect' });
     const mock = await createMockOpenAiServer({ model: 'e2e-smoke-model' });
 
     try {

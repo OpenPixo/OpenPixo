@@ -49,7 +49,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   }
   else if (frame.method === 'thread/archive') send({ id: frame.id, result: {} });
   else if (frame.method === 'turn/start') {
-    fs.writeFileSync(${JSON.stringify(receipt)}, JSON.stringify({ args, config: threadConfig, prompt: frame.params.input[0].text }));
+    fs.writeFileSync(${JSON.stringify(receipt)}, JSON.stringify({ args, cwd: process.cwd(), config: threadConfig, prompt: frame.params.input[0].text }));
     send({ id: frame.id, result: { turn: { id: 'startup-turn-1' } } });
     send({ method: 'mcpServer/startupStatus/updated', params: { threadId: null, name: 'openpixo_startup-mcp', status: 'starting', error: null, failureReason: null } });
     send({ method: 'mcpServer/startupStatus/updated', params: { threadId: 'startup-thread-1', name: 'openpixo_startup-mcp', status: 'failed', error: 'MCP startup failed: startup-mcp-env-secret; startup-http-header-secret', failureReason: null } });
@@ -99,8 +99,16 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   expect((await post(`/api/runs/${runId}/approvals/${pending.requestId}`, { decision: 'accept' })).status).toBe(200);
   const status = async () => (await fetch(`${started!.url}/api/runs/${runId}`)).json() as Promise<{ status: string; error: string | null }>;
   await expect.poll(async () => (await status()).status, { timeout: 10_000 }).toBe('succeeded');
-  const invocation = JSON.parse(await readFile(receipt, 'utf8')) as { args: string[]; prompt: string; config: Record<string, unknown> };
-  expect(invocation.prompt).toContain('OPENPIXO_STARTUP_SKILL_SENTINEL');
+  const invocation = JSON.parse(await readFile(receipt, 'utf8')) as { args: string[]; cwd: string; prompt: string; config: Record<string, unknown> };
+  // Project skills are indexed and read on demand. Check the invocation's
+  // reference and the exact body available in that run's working directory.
+  const entry = /"startup-project-skill"[^\n]*SKILL\.md: ("[^"]+")/.exec(invocation.prompt);
+  expect(entry).not.toBeNull();
+  const relativePath = JSON.parse(entry![1]!) as string;
+  expect(relativePath.replaceAll('\\', '/')).toMatch(/^\.pixo-skills\/startup-project-skill-[a-f0-9]+\/SKILL\.md$/);
+  const staged = await readFile(path.join(invocation.cwd, relativePath), 'utf8');
+  expect(staged).toContain('OPENPIXO_STARTUP_SKILL_SENTINEL');
+  expect(invocation.prompt).not.toContain('OPENPIXO_STARTUP_SKILL_SENTINEL');
   expect(invocation.args.join(' ')).not.toContain('mcp_servers');
   expect(invocation.args.join(' ')).not.toContain('startup-mcp-env-secret');
   expect(invocation.args.join(' ')).not.toContain('startup-http-header-secret');

@@ -35,7 +35,17 @@ describe('GET /api/projects/:id resolvedDir', () => {
     server = started.server;
   });
 
-  afterEach(() => {
+  // The pin assertions run before the background turn completes. Release
+  // that turn before another test sends an unsigned project mutation.
+  let pinnedRun: string | undefined;
+  afterEach(async () => {
+    if (pinnedRun) {
+      const runId = pinnedRun;
+      pinnedRun = undefined;
+      const response = await fetch(baseUrl + '/api/runs/' + encodeURIComponent(runId) + '/cancel', { method: 'POST' });
+      expect(response.status).toBe(200);
+      await response.arrayBuffer();
+    }
     for (const dir of tempDirs.splice(0)) {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -960,13 +970,14 @@ describe('GET /api/projects/:id resolvedDir', () => {
         projectId,
         conversationId,
         assistantMessageId,
-        agentId: 'codex',
+        agentId: 'missing-agent-pin-fixture',
         message: 'Use the active file as context.',
         sessionMode: 'plan',
         context: workspaceContext,
       }),
     });
     expect(runResp.status).toBe(202);
+    pinnedRun = (await runResp.clone().json() as { runId: string }).runId;
 
     const messagesResp = await fetch(`${baseUrl}/api/projects/${projectId}/conversations/${conversationId}/messages`);
     expect(messagesResp.status).toBe(200);
@@ -1010,11 +1021,12 @@ describe('GET /api/projects/:id resolvedDir', () => {
         projectId,
         conversationId,
         assistantMessageId,
-        agentId: 'codex',
+        agentId: 'missing-agent-pin-fixture',
         message: 'Inherit the conversation mode.',
       }),
     });
     expect(runResp.status).toBe(202);
+    pinnedRun = (await runResp.clone().json() as { runId: string }).runId;
 
     const messagesResp = await fetch(`${baseUrl}/api/projects/${projectId}/conversations/${conversationId}/messages`);
     expect(messagesResp.status).toBe(200);
@@ -1053,11 +1065,12 @@ describe('GET /api/projects/:id resolvedDir', () => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         projectId,
-        agentId: 'codex',
+        agentId: 'missing-agent-pin-fixture',
         message: 'Use the project default conversation.',
       }),
     });
     expect(runResp.status).toBe(202);
+    pinnedRun = (await runResp.clone().json() as { runId: string }).runId;
     const runBody = (await runResp.json()) as {
       conversationId?: string | null;
       assistantMessageId?: string | null;
@@ -1130,13 +1143,14 @@ describe('GET /api/projects/:id resolvedDir', () => {
         projectId,
         conversationId,
         assistantMessageId,
-        agentId: 'codex',
+        agentId: 'missing-agent-pin-fixture',
         message: 'Continue with this existing assistant row.',
         sessionMode: 'chat',
         context: workspaceContext,
       }),
     });
     expect(runResp.status).toBe(202);
+    pinnedRun = (await runResp.clone().json() as { runId: string }).runId;
 
     const messagesResp = await fetch(`${baseUrl}/api/projects/${projectId}/conversations/${conversationId}/messages`);
     expect(messagesResp.status).toBe(200);

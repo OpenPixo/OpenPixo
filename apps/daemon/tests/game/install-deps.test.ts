@@ -167,7 +167,11 @@ const inside = (parent: string, child: string) => {
   return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
 };
 const unsetPackageCacheEnv = () => {
-  for (const name of ['npm_config_store_dir', 'npm_config_cache_dir', 'npm_config_cache']) vi.stubEnv(name, undefined);
+  // The workspace setup exports both spellings. They are separate variables on Linux,
+  // and gamePackageCacheSetup intentionally respects a user override in either case.
+  for (const name of Object.keys(process.env)) {
+    if (/^npm_config_(?:store_dir|cache_dir|cache)$/iu.test(name)) vi.stubEnv(name, undefined);
+  }
 };
 
 /*
@@ -178,6 +182,8 @@ const unsetPackageCacheEnv = () => {
  * with `codex sandbox -c sandbox_mode="workspace-write" -- pnpm install`.
  */
 it('gives pnpm a store in daemon data, never in the game folder', async () => {
+  vi.stubEnv('NPM_CONFIG_STORE_DIR', path.join(root, 'runner-store'));
+  vi.stubEnv('npm_config_store_dir', path.join(root, 'runner-store'));
   unsetPackageCacheEnv();
   const data = path.join(root, 'data');
   const game = path.join(root, 'game'); await mkdir(game);
