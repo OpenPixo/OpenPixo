@@ -84,6 +84,8 @@ pixo project game-templates --genre action-rpg --perspective isometric-2d --worl
 | Phaser | `deckbuilder` | `deckbuilder` | Draw, play, discard, buy a card and start another round |
 | Phaser | `tower-defense` | `tower-defense` | Build, acquire a target and clear a wave |
 | Phaser | `life-sim` | `farming` | Plant, sleep, harvest, sell and reload |
+| Phaser | `survival-craft` | `survival-craft` | Gather wood, craft and place a shelter, eat and survive three nights |
+| Phaser | `platformer` | `platformer` | Chain strikes, jump gaps, dodge a boss and finish three passes |
 | Phaser | `turn-based-rpg` | `rpg` | Enter an encounter, apply a status effect and earn XP |
 | Phaser | `tactics` | `tactics` | Move into cover, let the opponent move and resolve the turn |
 | Phaser | `management` | `management` | Produce, sell and expand capacity |
@@ -92,7 +94,10 @@ pixo project game-templates --genre action-rpg --perspective isometric-2d --worl
 | Three.js | `horror` or exploration | `exploration` | Move through the scene and interact with objects |
 | Three.js | `racing` | `racing` | Cross checkpoints in order, finish a lap and chase a ghost |
 
-The six turn and board kits accept UI, top-down and isometric 2D views.
+The seven turn and board kits accept UI, top-down and isometric 2D views.
+The survival camp accepts a board or open world, no combat and persistent progress.
+The action platformer uses side 2D, active combat, rooms or scenes and optional
+persistent progress. The dedicated pixel platformer sample remains a separate game.
 The action kit accepts top-down or isometric 2D, active combat, an arena,
 rooms or a dungeon, and loot, run upgrades or persistent progression.
 Add the `runs` helper to an action RPG to enable the roguelike loop.
@@ -124,12 +129,18 @@ lists the available helpers and their dependencies. For example, selecting
 places dependencies first and installs each file once. A path or playable kit
 ID in the extra helper list fails validation.
 
-Some genres supply helpers for a custom game. Survival crafting adds
-`crafting`, `building`, `world` and `persistence`. City building combines
+The seven Phaser board kits automatically use selected `quests` and
+`persistence` helpers. Legal actions advance the visible quest through
+`events`. Finishing it awards one guild seal through `inventory`. Save and
+Load include the objective, reward and next suggested action. Selecting
+`persistence` adds versioned validation to the browser save.
+
+Some genres supply helpers for a custom game. Survival crafting still adds
+`crafting`, `building`, `world` and `persistence` when the camp kit does not fit. City building combines
 `building`, `economy`, `world` and `persistence`. Automation combines
 `crafting`, `building`, `economy` and `world`. Idle games start with
 `economy`, `world` and `persistence`. Import the helpers in the game and
-connect them to its rules and controls. Adding a helper alone creates no UI.
+connect them to its rules and controls when a starter provides no playable kit.
 
 These files are copied when installing the two web starters. Editing the
 setup or JSON list later leaves the installed files intact. Godot projects

@@ -4,6 +4,18 @@ User direction, 2026-10-25: use the Codex pattern of expandable projects with
 sessions underneath and a new-session action beside each project. The inherited
 OpenPixo project list and hidden history menu do not make this relationship clear.
 
+## Entry navigation
+
+The rail opens Home, My games, Asset studio and Workshop. New game and
+search remain direct actions. My games lists local games at both `/drafts` and
+`/projects`. Its Shared tab opens the existing public links at `/game-hub`.
+Asset studio opens Generate, with Tools and available Characters beside it.
+Motion opens from Tools. Detail URLs still work. Workshop keeps tool
+connections in its categories. Settings → Advanced opens the installed plugin
+catalogue.
+
+## Project sessions
+
 - The same project/session hierarchy appears on Home and inside a project.
 - Expanded projects load their conversations through the existing scoped HTTP API.
 - Selecting a session opens its existing deep link and highlights the selection.

@@ -19,4 +19,7 @@ A 3D browser game made from OpenPixo's Three.js starter (Three.js, TypeScript, V
 
 ## Check, build, playtest
 
-- Use Node 24. `pnpm check` typechecks and runs `checks/view.ts`. `pnpm build` also bundles into `dist/`. `pnpm dev` starts Vite.
+- Use Node 24. After `pnpm install`, `pnpm run check` typechecks and runs `checks/view.ts`. `pnpm build` also bundles into `dist/`. `pnpm dev` starts Vite.
+- Check `modules` in `src/openpixo-view.json`. Without a kit the cube rotates, and the four 3D presets show a ground marker when you click below the horizon.
+- For a kit, `src/kit.ts` connects input and the HUD to rules in `src/openpixo/`. Change meshes in `src/kit-art.ts`. Read `window.openpixoState()` to check progress.
+- In exploration, walk with WASD, turn with Left/Right or drag, and press E near objects. In racing, W accelerates, S brakes and A/D changes lanes. R restarts either kit.

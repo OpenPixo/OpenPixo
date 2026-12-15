@@ -83,7 +83,7 @@ describe('playing and changing the game', () => {
     at('play');
     const view = show({ run: 'installing' });
     // Over a minute on a computer without the packages: say what the wait is.
-    expect(card().textContent).toContain('Downloading what the game needs.');
+    expect(card().textContent).toContain('Installing the packages this sample game needs.');
     expect(card().getAttribute('data-tone')).toBe('working');
     view.rerender({ run: 'starting' });
     expect(card().textContent).toContain('The game is starting.');

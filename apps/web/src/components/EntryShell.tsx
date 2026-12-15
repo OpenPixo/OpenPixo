@@ -14,7 +14,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Dispatc
 import { type ChatSessionMode, type CreateProjectExampleReference, type RunContextSelection, type StoreCatalogItem } from '@openpixo/contracts';
 import type { OpenPixoHostProjectImportSuccess } from '@openpixo/host';
 import { useAnalytics } from '../analytics/provider';
-import { trackHomeNavClick, trackPageView } from '../analytics/events';
+import { trackHomeNavClick, trackPageView, trackProjectsListControlsClick } from '../analytics/events';
 import { useI18n } from '../i18n';
 import { navigate, useRoute } from '../router';
 import type {
@@ -27,20 +27,16 @@ import type {
   SkillSummary,
 } from '../types';
 import { CenteredLoader } from './Loading';
-import { ProjectsPanel } from './ProjectsPanel';
-import { EntryNavRail, type EntryView as EntryViewKind } from './EntryNavRail';
+import { useCharactersStatus } from '../providers/characters';
+import { EntryNavRail, isGamesView, isStudioView, type EntryView as EntryViewKind } from './EntryNavRail';
 import { GameHubView } from './game-hub/GameHubView';
-import {
-  buildProjectSearchCatalog,
-  ProjectSearchModal,
-} from './ProjectSearchModal';
+import { ProjectSearchModal } from './ProjectSearchModal';
 import { UpdaterPopup } from './UpdaterPopup';
 import { WhatsNewPopup } from './WhatsNewPopup';
 import { clearHomeComposerDraft, HomeView, selectHomeComposerDraft, type HomeComposerSubmit } from './HomeView';
 import { entryStrategyRoutingFields } from './entry-strategy-routing';
 import { homeWorkingDirCreateFields } from './home-working-dir';
-import { EntryBlankState } from './EntryBlankState';
-import { RecentProjectsStrip, type ProjectCollectionScope } from './RecentProjectsStrip';
+import { RecentProjectsStrip } from './RecentProjectsStrip';
 import {
   takeHomePromptHandoff,
   type HomePromptHandoff,
@@ -227,6 +223,26 @@ function inactiveViewProps(active: boolean) {
   };
 }
 
+function StudioNavigation({ view, onSelect }: { view: EntryViewKind; onSelect: (next: EntryViewKind) => void }) {
+  const { t } = useI18n();
+  const characters = useCharactersStatus();
+  return (
+    <nav className={[styles.sections, styles.studioSections].join(' ')} aria-label={t('entry.studio')}>
+      <Button variant="ghost" aria-current={view === 'generate' ? 'page' : undefined} onClick={() => onSelect('generate')}>
+        {t('generate.pageTitle')}
+      </Button>
+      <Button variant="ghost" aria-current={view === 'tools' || view === 'motion' ? 'page' : undefined} onClick={() => onSelect('tools')}>
+        {t('tools.title')}
+      </Button>
+      {characters?.available && (
+        <Button variant="ghost" aria-current={view === 'characters' ? 'page' : undefined} onClick={() => onSelect('characters')}>
+          {t('characters.title')}
+        </Button>
+      )}
+    </nav>
+  );
+}
+
 export function EntryShell({
   skills,
   projects,
@@ -275,20 +291,10 @@ export function EntryShell({
   const view: EntryViewKind = route.kind === 'home' ? route.view : 'home';
 
 
-  const homeProjectsList = projects;
-  const projectSearchProjects = buildProjectSearchCatalog(projects, []);
-  const [pullingProjectId, setPullingProjectId] = useState<string | null>(null);
-  // The 全部项目 page's collection tab (OPEND-3108). The legacy `all-projects`
-  // view is a deep link to the 团队项目 tab; every other entry keeps whatever
-  // tab the user last picked.
-  const [projectsCollection, setProjectsCollection] = useState<ProjectCollectionScope>('recent');
-  useEffect(() => {
-    // Entering the page from the rail opens 最近浏览过 (the Demo's strip
-    // remounts on every visit, so it never carries a tab over); the legacy
-    // `/all-projects` view is the one deep link that lands on 团队项目.
-    if (view === 'all-projects' || view === 'drafts') setProjectsCollection('recent');
-  }, [view]);
-  async function handleOpenAllProjects(id: string): Promise<boolean> {
+  const studio = isStudioView(view);
+  const games = isGamesView(view);
+  const localGames = games && view !== 'game-hub';
+  async function openLocalGame(id: string): Promise<boolean> {
     return (await onOpenProject(id)) !== false;
   }
 
@@ -615,6 +621,12 @@ export function EntryShell({
     );
   }
 
+  function startGameFromList() {
+    trackProjectsListControlsClick(analytics.track, { page_name: 'projects', area: 'list_controls', element: 'create_project' });
+    requestEntryNewGame();
+    changeView('home');
+  }
+
   const homeExecutionSwitcher = (
     <InlineModelSwitcher
       config={config}
@@ -634,7 +646,7 @@ export function EntryShell({
 
   // Home project creation uses the same handlers as the rest of the shell.
   const homeViewProps = {
-    projects: homeProjectsList,
+    projects,
     projectsLoading,
     onSubmit: handlePluginLoopSubmit,
     onOpenProject,
@@ -647,7 +659,7 @@ export function EntryShell({
     skillsLoading,
     onImportFolder,
     onImportFolderResponse,
-    onViewAllProjects: () => changeView('projects'),
+    onViewAllProjects: () => changeView('drafts'),
   };
 
   return (
@@ -687,8 +699,8 @@ export function EntryShell({
           /* Same catalog and same opener the 全部项目 grid uses below, so the
              rail's 最近浏览过 list and that view's 最近浏览过 tab are two views of
              ONE list rather than two sorts of two lists. */
-          recentProjects={projectSearchProjects}
-          onOpenRecentProject={handleOpenAllProjects}
+          recentProjects={projects}
+          onOpenRecentProject={openLocalGame}
           /* Same handlers the projects grid drives its own row menu with, so a
              rename or a delete from the rail lands in exactly one place. */
           onRenameRecentProject={onRenameProject}
@@ -701,29 +713,27 @@ export function EntryShell({
         />
         {projectSearchOpen ? (
           <ProjectSearchModal
-            // Search spans personal drafts plus the shared workspace catalog.
-            // The pull-first handler still opens not-yet-local shared projects.
-            projects={projectSearchProjects}
+            projects={projects}
 
-            onOpenProject={handleOpenAllProjects}
+            onOpenProject={openLocalGame}
             onAskAgent={onImportFolderResponse ? (text) => setHomeSetup({ prompt: text, files: [] }) : undefined}
             onClose={() => setProjectSearchOpen(false)}
           />
         ) : null}
         <main
-          className={`entry-main entry-main--scroll${view === 'home' ? ` ${styles.homeScroll}` : ''}${view === 'generate' || view === 'tools' || view === 'characters' || view === 'motion' ? ` ${styles.generateScroll}` : ''}`}
+          className={`entry-main entry-main--scroll${view === 'home' ? ` ${styles.homeScroll}` : ''}${studio ? ` ${styles.generateScroll}` : ''}`}
           ref={entryMainScrollRef}
         >
           {/* Navigation and search belong to the rail; the home content uses
               the full height while the updater stays in its floating host. */}
-          <WhatsNewPopup active={view === 'home' && true} />
+          <WhatsNewPopup active={view === 'home'} />
           {/* The campaign badge lives in EntryNavRail's top-right cluster so it
               stays beside the account module across every entry tab. */}
           <div
             className={[
               'entry-main__inner',
               view === 'home' ? '' : 'entry-main__inner--wide',
-              view === 'generate' || view === 'tools' || view === 'characters' || view === 'motion' ? styles.generateInner : '',
+              studio ? styles.generateInner : '',
             ].filter(Boolean).join(' ')}
           >
             <div className="entry-main__view-home" data-testid="entry-view-home" data-active={view === 'home' ? 'true' : 'false'} {...inactiveViewProps(view === 'home')}>
@@ -744,33 +754,33 @@ export function EntryShell({
                 ) : undefined}
               />
             </div>
-            <div data-testid="entry-view-projects" data-active={view === 'projects' ? 'true' : 'false'} {...inactiveViewProps(view === 'projects')}>
-              {projectsLoading || skillsLoading ? (
-                <CenteredLoader label={t('common.loading')} />
-              ) : (
-                <div className="entry-section">
-                  <header className="entry-section__head">
-                    <h1 className="entry-section__title">{t('entry.navDrafts')}</h1>
-                  </header>
-                  <ProjectsPanel
-                    projects={projects}
-                    skills={skills}
-                    onOpen={onOpenProject}
-                    onDelete={onDeleteProject}
-                    onDuplicate={onDuplicateProject}
-                    onRename={onRenameProject}
-                    onRefresh={onProjectsRefresh}
-                    isActive={view === 'projects'}
-                    onNewProject={() => {
-                      // The same game setup the sidebar's 新建游戏 opens.
-                      requestEntryNewGame();
-                      changeView('home');
-                    }}
-                  />
-                </div>
-              )}
-            </div>
-
+            {studio && <StudioNavigation view={view} onSelect={changeView} />}
+            {games && (
+              <div data-testid="entry-view-projects" className={styles.games}>
+                <nav className={styles.sections} aria-label={t('entry.navDrafts')}>
+                  <Button variant="ghost" aria-current={localGames ? 'page' : undefined} onClick={() => changeView('drafts')}>
+                    {t('entry.localGames')}
+                  </Button>
+                  <Button variant="ghost" aria-current={!localGames ? 'page' : undefined} onClick={() => changeView('game-hub')}>
+                    {t('gameHub.navLabel')}
+                  </Button>
+                </nav>
+                {!localGames ? (
+                  <GameHubView onOpenProject={onOpenProject} onOpenAccount={() => onOpenSettings('account')} />
+                ) : projectsLoading ? (
+                  <CenteredLoader label={t('common.loading')} />
+                ) : projectsLoadFailed && !projects.length ? (
+                  <div className={styles.projectListError} role="alert">
+                    <p>{t('entry.projectsLoadFailed')}</p>
+                    <Button onClick={() => void Promise.resolve(onProjectsRefresh?.()).catch(() => {})}>{t('preview.retry')}</Button>
+                  </div>
+                ) : (
+                  <RecentProjectsStrip projects={projects} heading={t('entry.navDrafts')} space="drafts"
+                    onOpen={openLocalGame} onDelete={onDeleteProject} onDuplicate={onDuplicateProject}
+                    onRename={onRenameProject} onRefresh={onProjectsRefresh} onNewProject={startGameFromList} />
+                )}
+              </div>
+            )}
             {view === 'generate' ? <GeneratePage routeProjectId={route.kind === 'home' ? route.generateProjectId : undefined} games={projects}
               gamesLoading={projectsLoading || projectsLoadFailed}
               onOpenAccount={() => onOpenSettings('account')} onOpenExtensions={() => changeView('store')} /> : null}
@@ -780,7 +790,6 @@ export function EntryShell({
               onOpenAccount={() => onOpenSettings('account')} onOpenProject={onOpenProject} /> : null}
             {view === 'motion' ? <MotionPage characterId={route.kind === 'home' ? route.motionId : undefined} games={projects}
               onOpenAccount={() => onOpenSettings('account')} onOpenProject={onOpenProject} /> : null}
-            {view === 'game-hub' ? <GameHubView onOpenProject={onOpenProject} onOpenAccount={() => onOpenSettings('account')} /> : null}
             {view === 'store' ? (
               <StoreProjectActions
                 itemName={route.kind === 'home' ? route.storeItemName : undefined}
@@ -791,8 +800,6 @@ export function EntryShell({
                 {...(onImportFolderResponse ? { onStartGameWithPack: (item: StoreCatalogItem) => setPackNewGame(item) } : {})}
               />
             ) : null}
-            {null}
-            {null}
             {view === 'integrations' ? (
               <IntegrationsView
                 config={config}
@@ -801,75 +808,6 @@ export function EntryShell({
                 onSkillsRefresh={onSkillsRefresh}
                 onSkillsChanged={onSkillsChanged}
               />
-            ) : null}
-            {/* Team destinations — the entry shell owns the nav frame only; each
-                view is provided by another lane (B = members/board, D = team
-                project spaces / workspace settings), rendered as a placeholder
-                until those land. */}
-            {view === 'drafts' || view === 'all-projects' ? (
-              // 全部项目 (OPEND-3108): ONE catalog — the same list the rail's
-              // 最近浏览过 shows — split by the strip's 最近浏览过 / 个人项目 /
-              // 团队项目 tabs. The legacy `all-projects` view (the
-              // `/all-projects` deep link) is this page opened on its 团队项目
-              // tab. The team half of the catalog comes from `teamProjects`,
-              // which has its own loading state and restarts from empty
-              // whenever the entry shell remounts (e.g. returning from a
-              // project); wait for BOTH reads before calling the page empty.
-              !projectsLoading && projectSearchProjects.length === 0 && (projectsLoadFailed || false) ? (
-                <div className="entry-section">
-                  <header className="entry-section__head">
-                    <h1 className="entry-section__title">{t('entry.navDrafts')}</h1>
-                  </header>
-                  <div className={styles.projectListError} role="alert">
-                    <p>{t('entry.projectsLoadFailed')}</p>
-                    <Button onClick={() => {
-
-                      void Promise.resolve(onProjectsRefresh?.()).catch(() => {});
-                    }}>{t('preview.retry')}</Button>
-                  </div>
-                </div>
-              ) : projectsLoading || (projectSearchProjects.length === 0 && false) ? (
-                <div className="entry-section">
-                  <CenteredLoader label={t('common.loading')} />
-                </div>
-              ) : projectSearchProjects.length === 0 ? (
-                <EntryBlankState
-                  heading={t('entry.navDrafts')}
-                  description={t('entry.blankDraftsDescription')}
-                  actionLabel={t('entry.blankCreate')}
-                  // The same game dialog the rail's plus and Home's New game open.
-                  onCreate={() => {
-                    requestEntryNewGame();
-                    changeView('home');
-                  }}
-                />
-              ) : (
-                <div className="entry-section">
-                  <RecentProjectsStrip
-                    projects={projectSearchProjects}
-                    limit={1000}
-                    heading={t('entry.navDrafts')}
-                    space="drafts"
-                    collection={projectsCollection}
-                    onCollectionChange={setProjectsCollection}
-
-
-                    openingProjectId={pullingProjectId}
-                    // Pull-first opener: a 团队项目 row that is not local yet
-                    // materializes before it opens, like the old team grid.
-                    onOpen={handleOpenAllProjects}
-                    onViewAll={() => {}}
-                    onDelete={onDeleteProject}
-                    onDuplicate={onDuplicateProject}
-                    onRename={onRenameProject}
-
-
-                  />
-                </div>
-              )
-            ) : null}
-            {view === 'board' ? (
-              null
             ) : null}
           </div>
         </main>

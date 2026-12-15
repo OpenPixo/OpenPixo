@@ -18,6 +18,12 @@ export interface ActionState extends Record<string, unknown> {
   room: number;
   level: number;
   meta: number;
+  legacyPower: number;
+  event: 'forge' | 'spring' | 'treasury' | null;
+  canInvest: boolean;
+  dodging: boolean;
+  enraged: boolean;
+  setActive: boolean;
   roguelike: boolean;
   phase: 'playing' | 'upgrade' | 'won' | 'defeated';
   next: string;
@@ -173,6 +179,8 @@ export function paintActors(ctx: Context, view: View, state: ActionState, art: A
     const radius = view.size * 1.25;
     oval(ctx, enemy.x, enemy.y, view.iso ? radius * Math.SQRT2 : radius, view.iso ? radius / Math.SQRT2 : radius, '#fa6f7455');
   }
+  if (state.dodging) oval(ctx, hero.x, hero.y - 22, 31, 36, '#7cfde794');
+  if (state.enraged) oval(ctx, enemy.x, enemy.y - 24, 31, 35, '#ff8f4d88');
   for (const [key, point] of actors.sort((a, b) => a[1].y - b[1].y)) sprite(ctx, art, key, point, time);
   if (state.enemyHp > 0) {
     ctx.fillStyle = '#351b36';

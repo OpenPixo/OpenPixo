@@ -73,7 +73,7 @@ export function StoreProjectActions({ itemName, initialTab, projects, onOpenProj
         <DialogFooter>
           <Button variant="ghost" disabled={busy} onClick={() => setPickerOpen(false)}>{t('store.action.cancel')}</Button>
           {selected ? <Button variant="primary" disabled={busy} onClick={() => { void apply(pending, selected.id); }}>{t('store.action.openProject')}</Button>
-            : <Button variant="primary" onClick={() => navigate({ kind: 'home', view: 'projects' })}>{t('store.action.openProjects')}</Button>}
+            : <Button variant="primary" onClick={() => navigate({ kind: 'home', view: 'drafts' })}>{t('store.action.openProjects')}</Button>}
         </DialogFooter>
       </div>
     </Dialog>}

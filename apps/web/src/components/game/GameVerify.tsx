@@ -56,8 +56,8 @@ export type GameVerifyController = ReturnType<typeof useGameVerify>;
  * session recorded. `completedAt` is known only for results produced here:
  * the stored result carries no timestamp.
  */
-export function useGameVerify({ projectId, enabled = true, startRequest = 0, viewport = GAME_VIEWPORT_DEFAULT }: {
-  projectId: string; enabled?: boolean; startRequest?: number;
+export function useGameVerify({ projectId, watch = false, enabled = true, startRequest = 0, viewport = GAME_VIEWPORT_DEFAULT }: {
+  projectId: string; enabled?: boolean; startRequest?: number; watch?: boolean;
   /** Screen size for Run + screenshot of a web game, shared with playtests. */
   viewport?: GameViewport;
 }) {
@@ -71,15 +71,26 @@ export function useGameVerify({ projectId, enabled = true, startRequest = 0, vie
   useEffect(() => {
     if (!enabled) return;
     const controller = new AbortController();
-    void fetch(`${base}/latest`, { signal: controller.signal })
-      .then(response => readGameResponse<GameVerifyResult | null>(response))
-      .then(latest => {
-        if (controller.signal.aborted || ranRef.current || !latest || !Array.isArray(latest.steps)) return;
-        setState({ result: { ...latest, screenshots: latest.screenshots ?? [], missingTools: latest.missingTools ?? [] }, fresh: false });
-      })
-      .catch(() => { /* No stored result to show; the view stays on its empty state. */ });
-    return () => controller.abort();
-  }, [base, enabled]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const refresh = async () => {
+      const started = ranRef.current;
+      try {
+        const response = await fetch(`${base}/latest`, { signal: controller.signal });
+        const latest = await readGameResponse<GameVerifyResult | null>(response);
+        if (controller.signal.aborted || started !== ranRef.current || !latest || !Array.isArray(latest.steps)) return;
+        const ref = latest.screenshots?.at(-1)?.ref;
+        if (ranRef.current && !ref) return;
+        setState(old => {
+          if (old && (!ref || old.result.screenshots.at(-1)?.ref === ref)) return old;
+          return { result: { ...latest, screenshots: latest.screenshots ?? [], missingTools: latest.missingTools ?? [] },
+            fresh: false, ...(old && ref ? { completedAt: Date.now() } : {}) };
+        });
+      } catch { /* A build can be between registrations. Keep the last visible frame. */ }
+      finally { if (watch && !controller.signal.aborted) timer = setTimeout(refresh, 2000); }
+    };
+    void refresh();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [base, enabled, watch]);
   const verify = async (screenshot = false) => {
     if (!enabled) return;
     ranRef.current = true;
@@ -87,7 +98,7 @@ export function useGameVerify({ projectId, enabled = true, startRequest = 0, vie
     try {
       // A screenshot compared with a screen's layout image (`--compare`) keeps being compared with it.
       // If that image is gone the daemon still screenshots and answers `comparisonSkipped`, which ends the carry-over.
-      const compare = state?.result.comparison?.target;
+      const compare = state?.result.visual ? undefined : state?.result.comparison?.target;
       const input: GameVerifyRequest = screenshot ? { steps: ['check', 'build', 'run'], screenshot: true,
         ...(sendsViewport(viewport) ? { viewport: { width: viewport.width, height: viewport.height } } : {}),
         ...(compare ? { compare } : {}) } : {};
@@ -146,7 +157,7 @@ export function GameVerifySummary({ verify, disabled, now }: { verify: GameVerif
   useEffect(() => {
     if (!result || shown.current === result) return;
     shown.current = result;
-    if (fresh && result.status !== 'passed') setExpanded(true);
+    if (result.visual || (fresh && result.status !== 'passed')) setExpanded(true);
   }, [result, fresh]);
   if (!result) return null;
   return <GameSummaryRow
@@ -161,6 +172,8 @@ export function GameVerifySummary({ verify, disabled, now }: { verify: GameVerif
     meta={result.steps.map(step => <GameStepPill key={step.logRef} status={stepStatus(step)} label={t(`gameVerify.step.${step.name}`)} />)}
   >
     <div className={styles.body} aria-busy={busy}>
+      {result.visual?.issues.length ? <ul>{result.visual.issues.map((issue, index) =>
+        <li key={index}>{issue}</li>)}</ul> : null}
       {result.steps.map(step => <StepLog key={step.logRef} step={step} url={`${base}/${step.logRef}`} headers={headers} />)}
       {result.screenshots.length ? <div className={styles.screenshots}>{result.screenshots.map((shot, index) =>
         <Screenshot key={shot.ref} index={index} url={`${base}/${shot.ref}`} headers={headers} />)}</div> : null}

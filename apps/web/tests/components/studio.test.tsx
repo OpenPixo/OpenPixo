@@ -1,17 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { PluginManifestSchema, type RecipeDetail, type RecipeRun, type RecipeSummary } from '@openpixo/contracts';
-import { StudioPanel } from '../../src/components/studio/StudioPanel';
+import { PluginManifestSchema, type RecipeDetail, type RecipeRun } from '@openpixo/contracts';
+import { RecipeRunner } from '../../src/components/studio/RecipeRunner';
+import { CharacterEditor } from '../../src/components/studio/CharacterEditor';
 import { resetStudioCacheForTests } from '../../src/components/studio/studio-cache';
 import { I18nProvider } from '../../src/i18n';
-
-vi.mock('../../src/components/studio/media-capabilities', async (importOriginal) => ({
-  ...await importOriginal<typeof import('../../src/components/studio/media-capabilities')>(),
-  getStudioMediaCapabilities: vi.fn(async () => ({
-    capabilities: { i2i: { configured: true, providers: ['test'] } },
-  })),
-}));
 
 const reason = 'No configured image model supports i2i.';
 function detail(id: string, title: string): RecipeDetail {
@@ -30,7 +24,6 @@ function detail(id: string, title: string): RecipeDetail {
 }
 const good = detail('good', 'Fox sprites');
 const blocked = detail('blocked', 'Unavailable recipe');
-const summaries = [good, blocked].map(({ manifest: _manifest, ...summary }) => summary);
 const ready: RecipeRun = {
   id: 'run-1', projectId: 'game', recipeId: 'good', recipeVersion: '1.0.0', inputs: {}, model: { provider: 'test', id: 'image-model' },
   status: 'ready', createdAt: 1, updatedAt: 2, candidates: [
@@ -44,77 +37,8 @@ beforeEach(resetStudioCacheForTests);
 afterEach(() => { cleanup(); sessionStorage.clear(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe('Studio', () => {
-  it.each([
-    ['en', 'Art', 'Audio'],
-    ['zh-CN', '美术', '音频'],
-  ] as const)('localizes the recipe groups (%s)', async (locale, art, audio) => {
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-      if (url === '/api/recipes') return json([
-        { ...summaries[0], requires: ['t2i', 'i2i'] },
-        { ...summaries[0], id: 'music', title: 'Loop', surface: 'audio', category: 'bgm', requires: ['music'] },
-      ]);
-      if (url.endsWith('/characters')) return json([]);
-      throw new Error(url);
-    }));
-    render(<I18nProvider initial={locale}><StudioPanel projectId="game" files={[]}
-      onRefreshFiles={vi.fn()} onOpenFile={vi.fn()} onOpenExtensions={vi.fn()} /></I18nProvider>);
-    await screen.findByRole('button', { name: /Fox sprites/ });
-    expect(screen.getByRole('button', { name: art }).getAttribute('aria-pressed')).toBe('true');
-    fireEvent.click(screen.getByRole('button', { name: audio }));
-    expect(screen.getByRole('button', { name: /Loop/ })).toBeTruthy();
-  });
-
-  it('uses manifest translations for recipe list names, descriptions and runner details', async () => {
-    const localized = {
-      ...good,
-      title_i18n: { en: good.title, 'zh-CN': '循环背景音乐' },
-      description_i18n: { en: good.description, 'zh-CN': '适合游戏场景的循环音乐。' },
-      manifest: { ...good.manifest,
-        title_i18n: { en: good.title, 'zh-CN': '循环背景音乐' },
-        description_i18n: { en: good.description, 'zh-CN': '适合游戏场景的循环音乐。' } },
-    };
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-      if (url === '/api/recipes') return json([localized]);
-      if (url === '/api/recipes/good') return json(localized);
-      if (url.endsWith('/characters')) return json([]);
-      throw new Error(url);
-    }));
-    render(<I18nProvider initial="zh-CN"><StudioPanel projectId="game" files={[]}
-      onRefreshFiles={vi.fn()} onOpenFile={vi.fn()} onOpenExtensions={vi.fn()} /></I18nProvider>);
-    const recipe = await screen.findByRole('button', { name: /循环背景音乐/ });
-    expect(within(recipe).getByText('适合游戏场景的循环音乐。')).toBeTruthy();
-    fireEvent.click(recipe);
-    const runner = await screen.findByRole('region', { name: '循环背景音乐' });
-    expect(within(runner).getByText('适合游戏场景的循环音乐。')).toBeTruthy();
-  });
-
-  it('keeps canonical English recipe copy when a manifest only supplies a Chinese translation', async () => {
-    const localized = { ...good,
-      title_i18n: { 'zh-CN': '循环背景音乐' }, description_i18n: { 'zh-CN': '适合游戏场景的循环音乐。' },
-      manifest: { ...good.manifest,
-        title_i18n: { 'zh-CN': '循环背景音乐' }, description_i18n: { 'zh-CN': '适合游戏场景的循环音乐。' } },
-    };
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-      if (url === '/api/recipes') return json([localized]);
-      if (url === '/api/recipes/good') return json(localized);
-      if (url.endsWith('/characters')) return json([]);
-      throw new Error(url);
-    }));
-    render(<I18nProvider initial="en"><StudioPanel projectId="game" files={[]}
-      onRefreshFiles={vi.fn()} onOpenFile={vi.fn()} onOpenExtensions={vi.fn()} /></I18nProvider>);
-    const recipe = await screen.findByRole('button', { name: /Fox sprites/ });
-    expect(within(recipe).getByText(good.description)).toBeTruthy();
-    fireEvent.click(recipe);
-    const runner = await screen.findByRole('region', { name: good.title });
-    expect(within(runner).getByText(good.description)).toBeTruthy();
-  });
-
-  it('loads the gallery, shows backend model rejection, submits inputs, polls, and adopts only selected candidates', async () => {
+  it('shows model rejection, submits inputs, polls, and adopts only selected candidates', async () => {
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-      if (url === '/api/recipes') return json(summaries);
-      if (url === '/api/projects/game/characters') return json(characters);
-      if (url === '/api/recipes/good') return json(good);
-      if (url === '/api/recipes/blocked') return json(blocked);
       if (url === '/api/generate/runs') {
         const body = JSON.parse(String(init?.body));
         return body.recipeId === 'blocked' ? json({ error: { code: 'RECIPE_NO_MODEL', message: reason } }, 409)
@@ -128,22 +52,23 @@ describe('Studio', () => {
     vi.stubGlobal('fetch', fetchMock);
     const refresh = vi.fn(async () => {});
     const openFile = vi.fn();
-    render(<I18nProvider initial="en"><StudioPanel projectId="game" files={[]}
-      referencePaths={['art/ref.png']} onRefreshFiles={refresh} onOpenFile={openFile} onOpenExtensions={vi.fn()} /></I18nProvider>);
-
-    fireEvent.click(await screen.findByRole('button', { name: /Unavailable recipe/ }));
+    const onUnavailable = vi.fn();
+    const runner = (recipe: RecipeDetail, unavailable?: string) => (
+      <I18nProvider initial="en">
+        <RecipeRunner key={recipe.id} projectId="game" files={[]} detail={recipe} characters={characters}
+          referencePaths={['art/ref.png']} onAdopted={refresh} onOpenFile={openFile} onOpenExtensions={vi.fn()}
+          onUnavailable={onUnavailable} {...(unavailable ? { unavailable } : {})} />
+      </I18nProvider>
+    );
+    const { rerender } = render(runner(blocked));
     fireEvent.change(await screen.findByLabelText(/Prompt/), { target: { value: 'fox' } });
     fireEvent.click(screen.getByRole('button', { name: 'Generate' }));
-    const blockedDetail = await screen.findByRole('region', { name: 'Unavailable recipe' });
-    await within(blockedDetail).findByText(/No model can run this recipe yet/);
-    expect(within(blockedDetail).queryByText(reason)).toBeNull();
-    expect(within(blockedDetail).queryByRole('button', { name: 'Generate' })).toBeNull();
-    expect(within(blockedDetail).getByRole('button', { name: 'Set up provider' })).toBeTruthy();
-
-    fireEvent.click(within(blockedDetail).getByRole('button', { name: 'Back to recipes' }));
-    expect(within(screen.getByRole('button', { name: /Unavailable recipe/ })).getByText('Needs a media tool')).toBeTruthy();
-
-    fireEvent.click(screen.getByRole('button', { name: /Fox sprites/ }));
+    await waitFor(() => expect(onUnavailable).toHaveBeenCalledOnce());
+    rerender(runner(blocked, onUnavailable.mock.calls[0]![0]));
+    expect(screen.queryByText(reason)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Generate' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Set up provider' })).toBeTruthy();
+    rerender(runner(good));
     fireEvent.change(await screen.findByLabelText(/Prompt/), { target: { value: 'A walking fox' } });
     fireEvent.change(screen.getByLabelText('Character'), { target: { value: 'fox' } });
     fireEvent.change(screen.getByLabelText('Variants'), { target: { value: '3' } });
@@ -172,15 +97,13 @@ describe('Studio', () => {
       manifest: PluginManifestSchema.parse({ specVersion: '1.0.0', name: 'test/code', version: '1.0.0',
         pixo: { kind: 'recipe', recipe: { surface: 'code', category: 'feature', inputs: [] }, useCase: { query: 'Add saves' } } }) };
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-      if (url === '/api/recipes') return json([code]);
-      if (url === '/api/recipes/code') return json(code);
-      if (url.endsWith('/characters')) return json([]);
       if (url.endsWith('/api/generate/runs')) return json({ status: 'missing-skills', query: 'Add saves', missingSkills: ['godot-gdscript'] }, 409);
       throw new Error(url);
     }));
     const extensions = vi.fn();
-    render(<I18nProvider initial="en"><StudioPanel projectId="game" files={[]} initialRecipeId="code"
-      onRefreshFiles={vi.fn()} onOpenFile={vi.fn()} onOpenExtensions={extensions} /></I18nProvider>);
+    render(<I18nProvider initial="en"><RecipeRunner projectId="game" files={[]} detail={code}
+      characters={[]} referencePaths={[]} onUnavailable={vi.fn()} onAdopted={vi.fn()}
+      onOpenFile={vi.fn()} onOpenExtensions={extensions} /></I18nProvider>);
     fireEvent.click(await screen.findByRole('button', { name: 'Generate' }));
     await screen.findByText('godot-gdscript');
     expect(screen.queryByRole('alert')).toBeNull();
@@ -190,18 +113,14 @@ describe('Studio', () => {
 
   it('creates and edits a character without sending its slug in the update body', async () => {
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-      if (url === '/api/recipes') return json([] satisfies RecipeSummary[]);
-      if (url.endsWith('/characters') && !init?.method) return json([]);
       if (init?.method === 'POST') return json(characters[0], 201);
       if (init?.method === 'PUT') return json({ ...characters[0], style: 'ink' });
       throw new Error(url);
     });
     vi.stubGlobal('fetch', fetchMock);
-    render(<I18nProvider initial="en"><StudioPanel projectId="game" files={[]}
-      onRefreshFiles={vi.fn()} onOpenFile={vi.fn()} onOpenExtensions={vi.fn()} /></I18nProvider>);
-    await screen.findByText('No recipes for this project yet.');
-    fireEvent.click(screen.getByRole('button', { name: 'Character cards 0 saved', expanded: false }));
-    fireEvent.click(screen.getByRole('button', { name: 'New character' }));
+    const onSaved = vi.fn();
+    const { unmount } = render(<I18nProvider initial="en"><CharacterEditor projectId="game"
+      onSaved={onSaved} onClose={vi.fn()} /></I18nProvider>);
     const dialog = within(screen.getByRole('dialog'));
     fireEvent.change(dialog.getByLabelText('Slug'), { target: { value: 'fox' } });
     fireEvent.change(dialog.getByLabelText('Name'), { target: { value: 'Fox' } });
@@ -209,12 +128,15 @@ describe('Studio', () => {
     fireEvent.change(dialog.getByLabelText(/Reference image paths/), { target: { value: 'art/ref.png' } });
     fireEvent.change(dialog.getByLabelText('Style'), { target: { value: 'pixel' } });
     fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit character: Fox' }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith(characters[0]));
+    unmount();
+    render(<I18nProvider initial="en"><CharacterEditor projectId="game" card={characters[0]!}
+      onSaved={onSaved} onClose={vi.fn()} /></I18nProvider>);
     const edit = within(screen.getByRole('dialog'));
     expect(edit.getByLabelText<HTMLInputElement>('Slug').disabled).toBe(true);
     fireEvent.change(edit.getByLabelText('Style'), { target: { value: 'ink' } });
     fireEvent.click(edit.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith({ ...characters[0], style: 'ink' }));
     expect(fetchMock).toHaveBeenCalledWith('/api/projects/game/characters', expect.objectContaining({ method: 'POST', body: JSON.stringify(characters[0]) }));
     const { slug: _slug, ...update } = { ...characters[0], style: 'ink' };
     expect(fetchMock).toHaveBeenCalledWith('/api/projects/game/characters/fox', expect.objectContaining({ method: 'PUT', body: JSON.stringify(update) }));

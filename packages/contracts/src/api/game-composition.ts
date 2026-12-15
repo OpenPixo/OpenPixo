@@ -62,7 +62,7 @@ const action: StarterKit = {
 
 type Genre = NonNullable<ReturnType<typeof gameGenreId>>;
 const genreHelpers: Partial<Record<Genre, readonly GameHelperId[]>> = {
-  'survival-craft': ['crafting', 'building', 'world', 'persistence'],
+  'survival-craft': GAME_MODULE_REGISTRY['survival-craft'].requires,
   'city-builder': ['building', 'economy', 'world', 'persistence'],
   automation: ['crafting', 'building', 'economy', 'world'],
   idle: ['economy', 'world', 'persistence'],
@@ -74,6 +74,8 @@ const kits: Partial<Record<Genre, StarterKit>> = {
   'action-rpg': action,
   'hack-slash': action,
   roguelike: action,
+  'survival-craft': { module: 'survival-craft', views: boardViews, worlds: ['board', 'open-world'], combat: ['none'], progression: ['persistent'] },
+  platformer: { module: 'platformer', views: ['side-2d'], worlds: ['rooms', 'scenes'], combat: ['active'], progression: ['none', 'persistent'] },
   deckbuilder: { module: 'deckbuilder', views: boardViews, worlds: ['board'], combat: ['turn-based', 'none'], progression: ['run-upgrades'] },
   'tower-defense': { module: 'tower-defense', views: boardViews, worlds: ['board'], combat: ['auto'], progression: ['run-upgrades'] },
   'life-sim': { module: 'farming', views: boardViews, worlds: ['board', 'open-world'], combat: ['none'], progression: ['persistent'] },

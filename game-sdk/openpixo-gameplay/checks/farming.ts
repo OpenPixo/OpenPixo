@@ -9,6 +9,25 @@ function rejects(run: () => unknown) {
 }
 
 const kit = createKit();
+const positioned = createKit();
+positioned.act('plant', 2);
+check(positioned.state().fields[0]!.slot === 2, 'plant on the selected plot');
+rejects(() => positioned.act('plant', 2));
+positioned.act('plant-berry', 1);
+positioned.act('sleep');
+positioned.act('harvest');
+const continued = createKit();
+continued.load(positioned.save());
+check(continued.state().fields[0]!.slot === 1, 'harvesting another plot must not move growing crops');
+const old = JSON.parse(continued.save());
+delete old.farm.fields[0].slot;
+continued.load(JSON.stringify(old));
+check(continued.state().fields[0]!.slot === 0, 'old saves use array order for positions');
+old.farm.fields[0].slot = 3;
+rejects(() => continued.load(JSON.stringify(old)));
+old.farm.fields[0].slot = 0;
+old.farm.fields.push({ ...old.farm.fields[0] });
+rejects(() => continued.load(JSON.stringify(old)));
 rejects(() => kit.act('harvest'));
 const snapshots = demoSteps.map(step => {
   kit.act(step);

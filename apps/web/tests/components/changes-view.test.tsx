@@ -29,7 +29,6 @@ vi.mock('../../src/components/FileViewer', () => ({
   FileViewer: ({ file }: { file: ProjectFile }) => <div data-testid="file-viewer">{file.name}</div>,
 }));
 vi.mock('../../src/components/GameAssetsPanel', () => ({ GameAssetsPanel: () => <div>Asset gallery</div> }));
-vi.mock('../../src/components/studio/StudioPanel', () => ({ StudioPanel: () => <div>Studio recipes</div> }));
 vi.mock('../../src/components/ProjectExtensionsPanel', () => ({ ProjectExtensionsPanel: () => <div>Extensions form</div> }));
 
 beforeAll(() => {

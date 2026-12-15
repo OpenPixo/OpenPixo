@@ -52,21 +52,6 @@ type SearchEntry =
   | { kind: 'project'; key: string; project: Project }
   | { kind: 'action'; key: string; action: SearchAction };
 
-/**
- * Search spans both personal drafts and the shared workspace catalog. Shared
- * cards win if a project temporarily appears in both lists because they carry
- * the authoritative workspace-facing title and metadata.
- */
-export function buildProjectSearchCatalog(
-  draftProjects: readonly Project[],
-  sharedProjects: readonly Project[],
-): Project[] {
-  const projectsById = new Map<string, Project>();
-  for (const project of draftProjects) projectsById.set(project.id, project);
-  for (const project of sharedProjects) projectsById.set(project.id, project);
-  return [...projectsById.values()];
-}
-
 function Kbd({ children }: { children: string }) {
   return <kbd className={styles.kbd}>{children}</kbd>;
 }

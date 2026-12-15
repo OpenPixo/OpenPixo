@@ -35,10 +35,10 @@ If reproduction remains uncertain, report attempts and add bounded diagnostics i
 
 ## Quick path
 
-1. Read the reported symptom, logs, screenshots and relevant source files first. When the root cause is clear in code, patch it directly without wasting a browser launch to re-screenshot an already-known bug; run a pre-fix `playtest` only when runtime logs or state traces are needed to pinpoint the cause.
+1. Identify the failing action, starting state, expected result and observed result. Use existing evidence when it captures the failure. Read the relevant source and reproduce the smallest failing case if the evidence is insufficient.
 2. Isolate one boundary involving state, physics, coordinates or lifecycle and patch its owner cleanly.
 3. Run `pixo game verify --steps check,build,run --screenshot --json` (or `--steps check` on Godot/Unity).
-4. Replay the exact input sequence and nearby boundary via `pixo game playtest --script - --duration 5 --json` on stdin (avoid leaving temporary `repro.json` files in the repo!), and inspect `playtest.overview.path` with `pixo look` (text-only runs; otherwise open the image yourself).
+4. On web or Godot 4, replay the failing input and a nearby boundary with `pixo game playtest --script - --duration 5 --json` on stdin. Adjust duration to the case. Compare the resulting state and visible feedback with the expected result. Inspect one relevant frame if needed, directly or with `pixo look` (text-only runs on OpenPixo credits only).
 
 Commands assume `PIXO_PROJECT_ID`; otherwise add `--project <id>`.
 Keep credentials and personal data out of copied diagnostics.
@@ -66,12 +66,12 @@ pixo game playtest --preset monkey --seed 42 --json
 pixo game playtest --script - --duration 4 --json
 ```
 
-- **Start past the Title screen:** if the game boots into a `Title` menu, put `{"wait": 400}, {"key": "Enter", "press": true}, {"wait": 400}` at the start of the stdin `--script -` JSON so gameplay inputs actually reach the `Game` scene!
+- Start where the game actually opens. If a title screen accepts Enter, a possible script prefix is `{"wait": 400}, {"key": "Enter", "press": true}, {"wait": 400}`. Use the real button coordinates for a touch-first menu. Confirm you reached the intended scene before testing the action.
 - Choose presets by bindings: `runJump` uses `ArrowRight` and `Space`, `wasd` uses `WASD`. `--seed` applies only to `random` or `monkey` (`0..4294967295`).
-- Mouse coordinates are in the `1280 × 720` capture viewport: for a `Phaser.Scale.FIT` game of logical size `(gw, gh)`, compute `scale = Math.min(1280 / gw, 720 / gh)` and map logical `(lx, ly)` to `[Math.round((1280 - gw * scale) / 2 + lx * scale), Math.round((720 - gh * scale) / 2 + ly * scale)]`.
-- On Godot 4, run `pixo game playtest --script - --duration 8 --json` with the reproduction steps on stdin. Inspect `playtest.overview.path` directly or use `pixo look` (text-only runs only). A renderer is required. Measure performance in a separate interactive run.
+- For web, use the same `--viewport <WIDTHxHEIGHT>` for screenshot and replay (default `1280x720`, portrait example `540x960`). Script points are in that viewport. For a centered `Phaser.Scale.FIT` canvas of logical size `(gw, gh)` in viewport `(W, H)`, compute `s = Math.min(W / gw, H / gh)` and map logical `(lx, ly)` to `[Math.round((W - gw * s) / 2 + lx * s), Math.round((H - gh * s) / 2 + ly * s)]`. For other layouts use the actual canvas bounds and transform.
+- Godot 4 uses the project's window size and requires a renderer. Measure performance in a separate interactive run.
 
-Example `repro.json` for hover, hold, release and drag; replace points to match the defect:
+Example stdin script for hover, hold, release and drag. Replace points to match the defect.
 
 ```json
 [
@@ -87,7 +87,7 @@ Example `repro.json` for hover, hold, release and drag; replace points to match 
 ```
 
 `mouseDown` and `mouseUp` alternate; `click` and `drag` require the button released.
-Inspect returned frames, `pageErrors`, console and step logs. Capture completion does not assert that score, collision or progression is correct.
+Check `pageErrors`, console and step logs. Where live state is exposed, use named captures and state assertions to verify the actual change. For a cross-screen defect, compare the same value at its source and on the affected screens after the action.
 
 ## Engine diagnosis anchors
 
@@ -190,7 +190,7 @@ Regression: duplicate delivery awards once; another coin still works; restart re
 
 - [ ] A pre-fix failing observation and post-fix outcome cover the same case.
 - [ ] A normal route and relevant boundary pass; original saves and useful evidence remain intact.
-- [ ] Repeat the applicable `pixo game playtest --script repro.json --duration 3 --json`, Unity test or interactive route; inspect state as well as frames.
+- [ ] The replay, Unity test or interactive check covers the affected state and player-visible result.
 - [ ] Report cause, changed owner, evidence and remaining uncertainty; remove noisy temporary diagnostics.
 - [ ] Do not leave background servers running (`pixo game verify` and `pixo game playtest` clean up their own sessions; `pixo game run` / `stop` are user-only).
-- [ ] Inspect `pixo game verify --steps check,build,run --screenshot --json`; read logs and identify steps that were skipped or unavailable.
+- [ ] Inspect the applicable verify logs from the quick path and identify skipped or unavailable steps.

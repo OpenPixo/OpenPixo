@@ -8,7 +8,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { EngineProfile, GameVerifyResult } from '@openpixo/contracts';
 import { gameToolResolver, verifyGame, VERIFY_LOG_LIMIT } from '../../src/game/verify.js';
 import { GODOT_HOME_DIRNAME } from '../../src/game/godot-home.js';
-import { gameVerifyArtifact, registerGameVerifyResult } from '../../src/game/verify-store.js';
+import { firstScreenReviewed, gameVerifyArtifact, registerGameVerifyResult } from '../../src/game/verify-store.js';
+import { pruneGameVerifyArtifacts } from '../../src/game/frame-store.js';
+import { playtestGame } from '../../src/game/playtest.js';
 import { registerGameVerifyRoutes, type RegisterGameVerifyRoutesDeps } from '../../src/routes/game-verify.js';
 import { toolTokenRegistry } from '../../src/tool-tokens.js';
 import { runGameCli } from '../../src/game/verify-cli.js';
@@ -167,6 +169,61 @@ it('checks a game that asks for pnpm with npm when pnpm is not installed', async
     projectDir, artifactDir, request: { steps: ['check'] }, resolveTool: () => null });
   expect(missing).toMatchObject({ status: 'unavailable', missingTools: ['pnpm'] });
 });
+
+it('keeps the approved first screen through pruning and rejects stale, missing or substituted evidence', async () => {
+  const target = 'concept.png';
+  const image = Buffer.from(png, 'base64');
+  await mkdir(path.join(projectDir, 'src'));
+  await mkdir(path.join(projectDir, 'public'));
+  await writeFile(path.join(projectDir, target), image);
+  const asset = path.join(projectDir, 'public/reef.png');
+  await writeFile(asset, image);
+  const manifest = path.join(projectDir, 'src/visuals.json');
+  const components = [{ id: 'background', bounds: [0, 0, 1280, 720], fit: 'cover', states: { normal: 'reef.png' } }];
+  const inventory = { version: 1, width: 1280, height: 720, screens: [{ id: 'combat', target, components }] };
+  await writeFile(manifest, JSON.stringify(inventory));
+  const capture = (screen?: string) => verifyGame({
+    profile: profile({ run: command('server') }, 'phaser'), projectDir, artifactDir, resolveTool: gameToolResolver(),
+    request: { steps: ['run'], screenshot: true }, visualTarget: target,
+    captureWeb: async () => ({ status: 'passed', pngBase64: png, width: 1, height: 1,
+      ...(screen ? { visualProbe: JSON.stringify({ screen, visible: ['background'], issues: [] }) } : {}) }),
+  });
+  const review = () => firstScreenReviewed(artifactDir, projectDir, target);
+  const missing = await capture();
+  expect(missing.status).toBe('failed');
+  expect(missing.screenshots).toHaveLength(1);
+  await registerGameVerifyResult(artifactDir, missing, undefined, target);
+  expect(await review()).toBe(false);
+  const result = await capture('combat');
+  expect(result.status).toBe('passed');
+  expect(result.comparison?.target).toBe(target);
+  await registerGameVerifyResult(artifactDir, result, undefined, target);
+  // A matching still cannot unlock a playable milestone by itself.
+  expect(await review()).toBe(false);
+  const replay = await playtestGame({
+    visualTarget: target,
+    profile: profile({ run: command('server') }, 'phaser'), projectDir, artifactDir, resolveTool: gameToolResolver(),
+    request: { script: [{ click: [12, 32] }] },
+    captureWeb: async () => ({ status: 'passed', pngBase64: png, width: 1, height: 1,
+      visualProbe: JSON.stringify({ screen: 'combat', visible: ['background'], issues: [] }),
+      playtest: { completed: true, durationMs: 1000, frames: [{ atMs: 1000, pngBase64: png, width: 1, height: 1 }],
+        fps: { min: 55, avg: 60, samples: 30 }, console: [], pageErrors: [] } }),
+  });
+  expect(replay.status).toBe('passed');
+  await registerGameVerifyResult(artifactDir, replay, undefined, target);
+  expect(await review()).toBe(true);
+  await registerGameVerifyResult(artifactDir, await run(profile({ check: command('ok') }), { steps: ['check'] }));
+  await pruneGameVerifyArtifacts(artifactDir, { keep: 0, graceMs: 0, now: Date.now() + 5000 });
+  expect(await review()).toBe(true);
+  inventory.screens.unshift({ id: 'reward', target, components });
+  await writeFile(manifest, JSON.stringify(inventory));
+  expect(await review()).toBe(false);
+  inventory.screens.shift();
+  await writeFile(manifest, JSON.stringify(inventory));
+  const { default: sharp } = await import('sharp');
+  await writeFile(asset, await sharp(image).negate().png().toBuffer());
+  expect(await review()).toBe(false);
+}, 30000);
 
 it('captures a web URL then stops the server, and reports an absent desktop as unavailable', async () => {
   const p = profile({ run: command('server') }, 'phaser');

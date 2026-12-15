@@ -1,6 +1,6 @@
-import { addItem, createInventory, exchangeItems, itemCount, removeItem } from '../inventory.ts';
+import { addItem, createInventory, exchangeItems, itemCount, moveStack, removeItem, useItem } from '../inventory.ts';
 import { rollEquipment, rollLoot } from '../loot.ts';
-import { equip, statValue } from '../equipment.ts';
+import { equip, statValue, unequip } from '../equipment.ts';
 
 function check(ok: unknown, label: string): asserts ok {
   if (!ok) throw new Error(label);
@@ -12,6 +12,15 @@ function rejects(run: () => unknown) {
 }
 
 const empty = createInventory(2, 3);
+const herbs = addItem(empty, 'herb', 3)!;
+const split = moveStack(herbs, 0, 1, 2)!;
+check(split.stacks[0]!.quantity === 1 && split.stacks[1]!.quantity === 2 && herbs.stacks.length === 1, 'split a stack');
+check(moveStack(split, 1, 0)!.stacks[0]!.quantity === 3 && !moveStack(split, 0, 2), 'merge within capacity');
+const mixed = addItem(herbs, 'tea')!;
+check(moveStack(mixed, 0, 1)?.stacks[0]?.itemId === 'tea' && !moveStack(mixed, 0, 1, 1), 'swap whole stacks');
+check(!useItem(mixed, 'tea', 10, () => null) && !useItem(mixed, 'soup', 2, () => 4), 'no wasted consumables');
+const healed = useItem(mixed, 'tea', 2, hp => hp + 2)!;
+check(healed.state === 4 && !itemCount(healed.bag, 'tea'), 'apply item effect once');
 const bag = addItem(empty, 'herb', 5);
 check(bag && bag.stacks[0]?.quantity === 3 && bag.stacks[1]?.quantity === 2, 'split stack');
 check(!empty.stacks.length, 'adding preserves original bag');
@@ -55,6 +64,13 @@ rejects(() => rollLoot(0, [{ ...tea, chance: 1.01 }]));
 rejects(() => rollLoot(0, [{ ...tea, chance: 1, quantity: 0 }]));
 
 const base = { id: 'pin-01', slot: 'pin', power: 2 };
+const triple = rollEquipment(12, base, { affixCount: 3 });
+check(new Set(triple.item.affixes).size === 3 && triple.item.affix === triple.item.affixes[0], 'three unique modifiers');
+check(triple.item.bonuses.speed === 1 && triple.item.bonuses.defense === 2, 'all rolled affixes contribute stats');
+rejects(() => rollEquipment(1, base, { affixCount: 4 }));
+const pair = equip(equip([], { ...triple.item, setId: 'fog' }), { id: 'ring', slot: 'finger', setId: 'fog', bonuses: {} });
+const sets = [{ setId: 'fog', pieces: 2, bonuses: { speed: 3 } }];
+check(statValue(5, 'speed', pair, sets) === 9 && statValue(5, 'speed', unequip(pair, 'finger'), sets) === 6, 'set breaks on removal');
 const rarity = { id: 'rare', weight: 1, bonuses: { power: 3 } };
 const custom = {
   rarities: [{ ...rarity, id: 'disabled', weight: 0 }, rarity],

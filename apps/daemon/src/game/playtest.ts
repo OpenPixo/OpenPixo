@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { GAME_PLAYTEST_LIMITS, evaluateGameAssertions, gameAssertionsFor, gamePlaytestPreset, parseGamePlaytestRequest, type EngineProfile, type GamePlaytestReason,
+import { GAME_PLAYTEST_LIMITS, GAME_VISUAL_TIMEOUT_MS, evaluateGameAssertions, gameAssertionsFor, gamePlaytestPreset, parseGamePlaytestRequest, type EngineProfile, type GamePlaytestReason,
   type GamePlaytestRequest, type ParsedGamePlaytestRequest, type GamePlaytestResult, type GameVerifyStep, type GameWebCaptureResult, type GameWebPlaytestCapture } from '@openpixo/contracts';
 import type { GameWebCapture } from './verify.js';
 import { missingGameToolGuidance } from './verify-tools.js';
@@ -14,6 +14,7 @@ import { godotHomeEnv } from './godot-home.js';
 export { godotMovieArgs } from './playtest-godot.js';
 import { createGodotErrorCollector, godotProjectUsesCSharp } from './playtest-diagnostics.js';
 import { checkedSnapshots } from './playtest-store.js';
+import { auditVisualScreen } from './visual-check.js';
 
 /** A request that names a preset (and seed) must be replayable: its script has to be exactly that
  * preset's output, otherwise the report's provenance would describe a run that never happened. */
@@ -26,7 +27,7 @@ export function assertGamePlaytestProvenance(request: ParsedGamePlaytestRequest)
 
 /** Agent project commands execute in the CLI child; the host only operates the browser. */
 export async function playtestGame(options: {
-  profile: EngineProfile; projectDir: string; artifactDir: string; request?: GamePlaytestRequest;
+  profile: EngineProfile; projectDir: string; artifactDir: string; request?: GamePlaytestRequest; visualTarget?: string;
   resolveTool: (id: string) => string | null | Promise<string | null>; captureWeb?: GameWebCapture;
 }): Promise<GamePlaytestResult> {
   const request = parseGamePlaytestRequest(options.request ?? {}), { profile, artifactDir } = options;
@@ -96,7 +97,7 @@ export async function playtestGame(options: {
       }
     }
     step.argv = argv;
-    const timeoutMs = Math.min(120_000, command.timeoutMs + request.durationMs + 5000);
+    const timeoutMs = Math.min(web ? GAME_VISUAL_TIMEOUT_MS : 120_000, command.timeoutMs + request.durationMs + 5000);
     const env = web ? {} : await godotHomeEnv(artifactDir);
     const outcome = await executeGameProcess<GameWebCaptureResult>({ projectDir: playback?.projectDir ?? options.projectDir, command: { ...command, cwd: playback ? '.' : command.cwd, timeoutMs }, argv, executable, output: append, env,
       ...(web ? { action: async ({ urlReady, remainingMs }) => {
@@ -111,6 +112,14 @@ export async function playtestGame(options: {
       }
       if (!capture.playtest) { step.status = 'unavailable'; return unavailable('CAPTURE_UNAVAILABLE'); }
       await saveFrames(capture.playtest);
+      if (profile.engine === 'phaser' && capture.visualProbe && request.script.some(input =>
+        'key' in input || 'click' in input || 'mouseDown' in input || 'drag' in input)) {
+        const visual = await auditVisualScreen(options.projectDir, capture.visualProbe, undefined, options.visualTarget);
+        if (visual) {
+          result.visual = visual;
+          if (visual.issues.length) throw new Error(visual.issues.join('\n'));
+        }
+      }
       if (!capture.playtest.completed || !capture.playtest.fps?.samples) throw new Error('Playtest did not complete or no animation frame timing was measured');
       // Zero describes a completed capture operation; the dev server is deliberately stopped afterward.
       step.exitCode = 0;

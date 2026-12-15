@@ -24,9 +24,34 @@ const verifyWith = (...responses: Array<() => Response>) => {
 };
 const passed: GameVerifyResult = { status: 'passed', missingTools: [], screenshots: [], steps: [] };
 
+it('refreshes a playable preview during a build, showing its issues without starting a process', async () => {
+  vi.useFakeTimers();
+  try {
+    let captures = 0;
+    const api = routeFetch(path => {
+      if (path.endsWith('/game/verify/latest') && ++captures > 1) return Response.json({
+        ...passed, status: 'failed', screenshots: [{ ref: 'battle', width: 1280, height: 720 }],
+        visual: { screen: 'fight', issues: ['card: text overflow'] },
+      });
+      return undefined;
+    });
+    vi.stubGlobal('fetch', api);
+    const view = renderGameView({ agentRunning: true });
+    await flush();
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(screen.getByTestId('panel-game-shot').getAttribute('src')).toContain('/battle');
+    expect(screen.getByText('card: text overflow')).toBeTruthy();
+    expect(callsTo(api, '/game/run', 'POST')).toHaveLength(0);
+    fireEvent.click(within(screen.getByTestId('panel-game-stage')).getByRole('button', { name: 'Run' }));
+    await flush();
+    expect(callsTo(api, '/game/run', 'POST')).toHaveLength(1);
+    view.unmount();
+  } finally { vi.useRealTimers(); }
+});
+
 it.each([
-  ['en', 'Verify', 'Game screenshots require the OpenPixo desktop app. Open the desktop app and retry Run + screenshot.', 'The build was verified successfully.'],
-  ['zh-CN', '验证', '游戏截图需要 OpenPixo 桌面应用。请打开桌面应用后重试运行并截图。', '构建已验证通过。'],
+  ['en', 'Verify', 'Open the OpenPixo desktop app or install Chrome or Edge for local game capture.', 'The build was verified successfully.'],
+  ['zh-CN', '验证', '请打开 OpenPixo 桌面应用，或安装 Chrome 或 Edge 后重试游戏截图。', '构建已验证通过。'],
 ] as const)('explains unavailable screenshots inline without losing the successful build (%s)', async (locale, verify, hint, build) => {
   vi.stubGlobal('fetch', verifyWith(() => Response.json({ status: 'unavailable', missingTools: [], screenshots: [], steps: [
     { name: 'build', status: 'passed', argv: [], exitCode: 0, durationMs: 1, logRef: 'build', timedOut: false },

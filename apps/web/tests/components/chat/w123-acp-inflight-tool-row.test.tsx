@@ -17,7 +17,7 @@
  * 「按 id 留最后一条」的语义:留第一条的话,行会永远停在没有命令的那一版。
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, render } from '@testing-library/react';
+import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import type { ReactElement } from 'react';
 
 import { AssistantMessage } from '../../../src/components/AssistantMessage';
@@ -287,8 +287,13 @@ describe('W123 · ACP 在途工具行(web)', () => {
       expect((kept[0] as { input: Record<string, unknown> }).input.command).toBe(COMMAND);
 
       const { container } = renderTurn(<AssistantMessage streaming={false} message={turn(events)} />);
-      expect(toolRows(container)).toHaveLength(1);
-      expect(container.textContent ?? '').toContain(COMMAND);
+      const rows = toolRows(container);
+      expect(rows).toHaveLength(1);
+      const command = rows[0]!;
+      expect(command.textContent).not.toContain(COMMAND);
+      fireEvent.click(command.querySelector('summary')!);
+      fireEvent(command, new Event('toggle'));
+      expect(command.textContent).toContain(COMMAND);
     });
 
     it('终态到了还是一行,而且带上结果', () => {

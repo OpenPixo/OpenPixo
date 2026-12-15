@@ -85,3 +85,32 @@ export function addItem(bag: Inventory, itemId: string, quantity = 1): Inventory
 export function removeItem(bag: Inventory, itemId: string, quantity = 1): Inventory | null {
   return exchangeItems(bag, [{ itemId, quantity }], []);
 }
+
+/** Drag to another stack or the first free slot. A full move may swap different items. */
+export function moveStack(bag: Inventory, from: number, to: number, quantity?: number): Inventory | null {
+  const stacks = [...exchangeItems(bag, [], [])!.stacks];
+  const source = stacks[from], target = stacks[to];
+  if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || !source || from === to
+    || to < 0 || to > stacks.length || to >= bag.capacity) return null;
+  const amount = quantity ?? source.quantity;
+  if (!positive(amount) || amount > source.quantity) return null;
+  if (target && target.itemId !== source.itemId) {
+    if (amount !== source.quantity) return null;
+    [stacks[from], stacks[to]] = [target, source];
+  } else {
+    const moved = Math.min(amount, bag.stackLimit - (target?.quantity ?? 0));
+    if (!moved) return null;
+    stacks[to] = { itemId: source.itemId, quantity: (target?.quantity ?? 0) + moved };
+    if (moved === source.quantity) stacks.splice(from, 1);
+    else stacks[from] = { ...source, quantity: source.quantity - moved };
+  }
+  return { ...bag, stacks };
+}
+
+/** A pure effect can refuse an item (for example at full health) without spending it. */
+export function useItem<T>(bag: Inventory, itemId: string, state: T, effect: (state: T) => T | null) {
+  const next = removeItem(bag, itemId);
+  if (!next) return null;
+  const result = effect(state);
+  return result === null ? null : { bag: next, state: result };
+}

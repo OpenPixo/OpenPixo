@@ -14,8 +14,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 
 
 import { Icon } from './Icon';
-import { useCharactersStatus } from '../providers/characters';
-
 
 import { RailHelpMenu } from './entry-nav-rail/RailHelpMenu';
 import { RailRecentRow } from './entry-nav-rail/RailRecentRow';
@@ -49,6 +47,15 @@ import styles from './EntryNavRail.module.css';
 // the router so `navigate({ kind: 'home', view })` type-checks for every item).
 export type EntryView = EntryHomeView;
 
+/** Old project links and all studio detail pages retain their own URL. */
+export function isGamesView(view: EntryView | null) {
+  return view === 'drafts' || view === 'projects' || view === 'all-projects' || view === 'game-hub';
+}
+
+export function isStudioView(view: EntryView | null) {
+  return view === 'generate' || view === 'tools' || view === 'motion' || view === 'characters';
+}
+
 interface Props {
   /** The entry view on screen; null inside a project, where no destination is
    *  current and the Recent tree marks the open project and session instead. */
@@ -80,39 +87,16 @@ interface Props {
   updaterSlot?: ReactNode;
   /** Optional notice shown above the footer controls. */
   footerNotice?: ReactNode;
-  /** Projects for the rail's 最近浏览过 section (per product: 在插件下边新增一个
-   *  类型). The SAME catalog and the SAME order 全部项目's 最近浏览过 tab shows —
-   *  EntryShell hands over the one it already feeds that grid, so the two can
-   *  never drift; this list only takes the head of it. Without a cloud
-   *  identity it is the local project list (OPEND-3140), so the local shell
-   *  lists its projects here too. Empty (or absent) hides the section
-   *  entirely. */
+  /** All local projects, most recently used first. */
   recentProjects?: Project[];
-  /** Row actions for the 最近项目 list's ⋮ menu (重命名 / 复制 / 转入团队空间 /
-   *  删除 — OPEND-2686, OPEND-2794). Omit one to drop its item. They are the
-   *  SAME handlers the project cards drive their menu with, so an action from
-   *  the rail lands in exactly one place. */
   onRenameRecentProject?: (id: string, name: string) => void;
   onDeleteRecentProject?: (id: string) => Promise<boolean | void> | boolean | void;
   onDuplicateRecentProject?: (id: string) => Promise<void> | void;
-  /** The one shared-state answer for a row (see `createSharedProjectPredicate`)
-   *  and the hub's projectId → sharing member map; together they decide which
-   *  rows the member may mutate and which are already in the team space. */
-
-
-  /** Optimistic shared-state markers for a 转入团队空间 from the rail — the
-   *  same callbacks EntryShell hands the project cards. */
-
-
-  /** Opens one of those projects — the pull-first opener, so a shared project
-   *  that is not local yet still lands. */
   onOpenRecentProject?: (id: string) => void | Promise<unknown>;
   /** The open project, session and file, highlighted in the Recent tree. */
   activeProjectId?: string | null;
   activeConversationId?: string | null;
   activeFileName?: string | null;
-  /** One-off targeted announcement coordination owned by the Home shell. */
-
 
 }
 
@@ -451,7 +435,6 @@ export function EntryNavRail({
 }: Props) {
 
   const { t } = useI18n();
-  const characters = useCharactersStatus();
   const analytics = useAnalytics();
   const analyticsPage = entryViewToTracking(view ?? 'project');
   // Portal target for the account module, which `EntryTopRightCluster` owns
@@ -594,28 +577,12 @@ export function EntryNavRail({
           >
             <Icon name="home" size={16} />
           </NavButton>
-          {/* 我的游戏 is the local project list (OPEND-3140): 草稿 folds to the
-              whole local catalog without a workspace. */}
-          <NavButton
-            active={view === 'drafts'}
-            ariaLabel={t('entry.navDrafts')}
-            label={t('workspaceSwitcher.draftsTooltip')}
-            onClick={() => selectView('drafts')}
-            testId="entry-nav-drafts"
-          >
-            <Icon name="file" size={16} />
-          </NavButton>
-          <NavButton active={view === 'generate'} ariaLabel={t('generate.pageTitle')} label={t('generate.pageTitle')}
-            onClick={() => selectView('generate')} testId="entry-nav-generate"><Icon name="sparkles" size={16} /></NavButton>
-          {/* 动态角色 (Pixo Motion) lives under 工具: its pages light this entry. */}
-          <NavButton active={view === 'tools' || view === 'motion'} ariaLabel={t('tools.title')} label={t('tools.title')}
-            onClick={() => selectView('tools')} testId="entry-nav-tools"><Icon name="hammer" size={16} /></NavButton>
-          {characters?.available ? <NavButton active={view === 'characters'} ariaLabel={t('characters.title')} label={t('characters.title')}
-            onClick={() => selectView('characters')} testId="entry-nav-characters"><Icon name="users" size={16} /></NavButton> : null}
+          <NavButton active={isGamesView(view)} ariaLabel={t('entry.navDrafts')} label={t('entry.navDrafts')}
+            onClick={() => selectView('drafts')} testId="entry-nav-drafts"><Icon name="folder" size={16} /></NavButton>
+          <NavButton active={isStudioView(view)} ariaLabel={t('entry.studio')} label={t('entry.studio')}
+            onClick={() => selectView('generate')} testId="entry-nav-studio"><Icon name="sparkles" size={16} /></NavButton>
           <NavButton active={view === 'store'} ariaLabel={t('store.title')} label={t('store.title')}
             onClick={() => selectView('store')} testId="entry-nav-store"><Icon name="blocks" size={16} /></NavButton>
-          <NavButton active={view === 'game-hub'} ariaLabel={t('gameHub.navLabel')} label={t('gameHub.navLabel')}
-            onClick={() => selectView('game-hub')} testId="entry-nav-game-hub"><Icon name="globe" size={16} /></NavButton>
         </div>
         {/* 最近 takes every pixel the rail has left and scrolls inside itself.
             The catalog EntryShell hands over IS the local project list, so the

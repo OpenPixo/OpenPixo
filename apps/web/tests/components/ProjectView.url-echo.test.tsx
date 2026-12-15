@@ -94,7 +94,6 @@ vi.mock('../../src/components/tuning/tuning-api', async () => ({
   listGameTuning: vi.fn(async () => ({ parameters: [], warnings: [] })),
 }));
 vi.mock('../../src/components/GameAssetsPanel', () => ({ GameAssetsPanel: () => <div>Asset gallery</div> }));
-vi.mock('../../src/components/studio/StudioPanel', () => ({ StudioPanel: () => <div>Studio</div> }));
 vi.mock('../../src/components/ProjectExtensionsPanel', () => ({ ProjectExtensionsPanel: () => <div>Extensions</div> }));
 
 const config: AppConfig = { mode: 'api', apiKey: '', baseUrl: '', model: '', agentId: null, skillId: null };

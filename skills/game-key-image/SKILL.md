@@ -32,7 +32,7 @@ The key image is a screenshot of the finished game, made before the game exists.
 
 Asked for "a game", an image model draws key art: a poster with a big hero, dramatic light and detail everywhere. A gameplay screen has a fixed game camera, characters at play size, a world built from repeated pieces, a clear play layer in front of a quieter background, and a HUD. This skill asks for "a real in-game screenshot, exactly what a player sees" with concrete content, and tests each result the way a player would see it. Keep the prompts short: a long list of rules and bans gives plainer pictures (blind test, 2026-12-11; see [prompt-templates.md](references/prompt-templates.md)).
 
-The user's words, the confirmed one minute of play and Game setup come first. The system prompt's media section owns tools, sizes and paying; the planning section owns how many images planning may make and how the pick is recorded.
+The user's words, the confirmed one minute of play, the actual rules and Game setup come first. The system prompt's media section owns tools, sizes and paying; the planning section owns how many images planning may make and how the pick is recorded.
 
 | File | Read it |
 | --- | --- |
@@ -47,24 +47,24 @@ The user's words, the confirmed one minute of play and Game setup come first. Th
 
 1. **Read the inputs:** the one minute of play, Game setup (perspective, display, controls, languages), the user's art words, any picture they attached and any game they named.
 
-2. **Read the brief and pick the candidates** ([looks.md](references/looks.md)). Most briefs are one line. The user pictures the screen most players know, at its busiest and most typical. Before any prompt, write down:
-   - the play area's shape (wide field, tall field, board, room, track, stage);
-   - what fills it at a full moment, in the genre's own unit (enemies, bullets, notes, buildings, terrain and hazards, cards, rivals), with counts;
-   - the three HUD items its players check most, or "almost none";
-   - for a named game or a look word, what a fan names first about its rendering: light, outline, colour, texture.
+2. **Read the brief and pick the candidates** ([looks.md](references/looks.md)). Use a representative moment the player can actually reach. Reuse any `game-flow-review` decisions. Identify the player's immediate task, what they need to see to act and what changes next. Include these details in the brief.
+   - the shape of the play area (wide field, tall field, board, room, track or stage)
+   - the visible pieces and counts at this moment (notes, buildings, terrain, hazards, cards, rivals)
+   - the readouts and actions the player needs now, with plausible values from the same game state. Some moments need no HUD.
+   - for a requested look, its defining light, outline, colour and texture
 
-   Say the reading in one line of the reply, so the user can correct the words rather than the picture. An attached picture is the strongest reference: take its camera, scale and rendering, never its characters or places.
+   Summarize the moment in one line when presenting the options. Use an attached picture for the traits the user requested, preserving the confirmed camera, controls and game rules.
 
    Then the candidates:
-   - Every candidate keeps what the user's words fix: 复古 stays retro, 水墨 stays ink wash, a named game keeps its look, and a named game's camera beats Game setup's.
+   - Keep the user's visual choices across all candidates. For example, 复古 stays retro and 水墨 stays ink wash. A named reference can guide the rendering without changing the perspective or adding mechanics.
    - They differ in rendering method (pixel, painted, cel, 3D) where the words allow. When the words fix the rendering, the second is the same look at another time of day or in other weather, lit by the scene's own lights, with every object keeping its colour; a scene with no sky shows another area instead. Never vary only the palette, pixel size or outline weight: the model draws those the same.
    - A genre-only brief gets the look most players picture for that genre, plus Game setup's style. A series whose look changed across eras offers its best-known eras.
    - When the words contradict Game setup's style, the words win and the reply says so.
 
 3. **Lay out the screen** ([screen-layouts.md](references/screen-layouts.md)). Pick the build method an engine would use, then the genre's screen zone by zone: what, where, how big. When combat has its own screen, the sample shows the screen Game setup's perspective describes, where the player spends most of the game; the other screen comes later from the master.
-   - **The moment** is the main verb under way, some way into a good session, when the screen is as full as this game gets.
-   - **Quantities are content, not mechanics:** show as many enemies, crops, buildings, rivals or notes as the genre's screen shows, and the readouts it always shows (level, clock, minimap, turn order). Leave out only a new kind of thing the plan lacks.
-   - **Invented gameplay keeps the genre's signature.** If you invented the one minute of play, it keeps what makes the genre recognisable (the avatar on the farm, the rivals in the race); if it lost that, fix the gameplay first.
+   - **The moment** shows the main action in progress. Show a busy scene when that pressure is part of play. Keep a quiet moment quiet.
+   - **Counts and controls** must agree with the rules. A board with two empty slots shows both gaps. Include a clock, minimap or currency only if it exists and matters here.
+   - **Original mechanics** stay visible. Use genre conventions to position content when the brief leaves room. If an essential rule is unsettled, resolve it in the existing gameplay step.
    - **Describe every actor** by visible features (build, hair or hat, clothes, colours).
 
    All candidates share this layout.
@@ -74,14 +74,14 @@ The user's words, the confirmed one minute of play and Game setup come first. Th
 5. **Make the key screens.**
    - **Generate:** fill template 1 with the shared layout and content and each DNA, matching Game setup's aspect (`--size 1536x864` for 16:9 landscape, `--size 864x1536` for 9:16 portrait, `--size 1024x1024` for square) with `--background scene` and `--style none` (plus `--no-reference` when replacing an already-saved style reference). Send each prompt on stdin with `--prompt-file -`, and save it as `concept/style-<n>.png`.
    - **Use only the user's pictures as `--image`:** never another candidate, or the user compares one look twice.
-   - **Test and retry:** inspect every candidate with `pixo look <path> --question "Does this read as an authentic in-game screenshot with consistent camera projection, gameplay-scale characters, walkable ground and zero garbled text, rather than a poster?"` (text-only runs; otherwise open the image yourself) against the screenshot test below. A defect gets one targeted prompt edit and one retry.
-   - **Show the candidates:** list them by path, one line each: the look, the released game it would pass for, and its weakest point; ask the user to pick via `<question-form>`. Recommend the one closest to what the user's words picture, never the one cheapest to build.
+   - **Test and retry:** inspect each candidate against the screenshot test below. Use `pixo look <path> --question "Can the player identify the action and read its cues at play size? Are the visible controls and counts consistent with the intended state?"` (text-only runs on OpenPixo credits only). Otherwise inspect it directly. For a defect, make one targeted edit and retry within the host's art and spending rules.
+   - **Show the candidates:** list each path with the look, how well the action reads and the weakest point. Mention a reference title only when the user requests that comparison. Recommend the closest fit to the brief and ask for the pick via `<question-form>`.
    - **Changes and the pick:** a requested change is an edit with the picked image as `--image`, saved as the next version. Record the pick as the planning section says.
 
 6. **Grow the set from the master** (after plan approval, proportional to each stage):
    - Write `art/style-bible.md` first, with the picked DNA word for word.
-   - **Every other screen gets a layout image before its code.** When a stage adds a screen the master does not show (character, inventory, shop, upgrade, map, results, a menu hub, a second mode), make one image per screen from the master: the master as `--image`, the game's aspect, `--background scene`, saved as `concept/screen-<name>.png`. Draw it as a real screenshot of that screen in the layout this genre's commercial games use, floating panels over the dimmed game scene included ([screen-layouts.md](references/screen-layouts.md#other-screens), template 3), and test it with the list there. List these images with the stage's art; the one the user accepts is that screen's target. Name each target in the game's notes (`AGENTS.md`: screen → image path) and build the screen to match it. A screen coded without one comes out as a webpage (暗影锻炉 run, 2026-12-06).
-   - When a stage adds styled menus, panels or HUD frames (and no Workshop UI pack in `assets/packs/` already covers it), generate only the UI groups that stage actually uses ([ui-kit.md](references/ui-kit.md) or `ui-nine-slice`). Each prompt passes the master as `--image`, is saved in `art/prompts/<id>.txt`, and is checked with `pixo look` (text-only runs; otherwise open the image yourself) before the next one.
+   - **Every other screen gets a layout image before its code.** When a stage adds a screen the master does not show (character, inventory, shop, upgrade, map, results, a menu hub, a second mode), make one image per screen from the master: the master as `--image`, the game's aspect, `--background scene`, saved as `concept/screen-<name>.png`. First identify what brought the player here, what they can decide from the available data and where each action leads. Draw that state as a real screenshot, using [screen-layouts.md](references/screen-layouts.md#other-screens) and template 3. Check it against that task. List these images with the stage's art; the one the user accepts is that screen's target. Name each target in the game's notes (`AGENTS.md`: screen → image path) and build the screen to match it.
+   - When a stage adds styled menus, panels or HUD frames (and no Workshop UI pack in `assets/packs/` already covers it), generate only the UI groups that stage actually uses ([ui-kit.md](references/ui-kit.md) or `ui-nine-slice`). Each prompt passes the master as `--image`, is saved in `art/prompts/<id>.txt`, and is checked with `pixo look` (text-only runs on OpenPixo credits only) or direct inspection before the next one.
    - Before a screen's code, lay the sliced pieces it will use over its backdrop once, as a still mock, and compare it with the screen's layout image. A piece the layout needs and the kit lacks (the screen's backdrop, a panel, a tab) is made then, not improvised in code.
    - These follow the art list and the art card; this skill adds no approval of its own.
 
@@ -106,15 +106,15 @@ The sizes are defaults; a genre that frames the player differently keeps its own
 
 ## The screenshot test
 
-Look at the image at the size it was made. It passes when every line holds:
+Check each applicable point at the intended play size:
 
-- [ ] Someone scrolling a store page would take it for a capture from a released game, and a fan of what the user named would say "that kind of look".
+- [ ] The result reads as a screenshot of this game in the requested style. A player can tell what to do next.
 - [ ] One camera, the table's, over the whole image: ground, buildings and characters share it, and nobody looks pasted on.
-- [ ] The player is the size this genre shows; other actors and doors are in proportion.
-- [ ] It is as full as the genre's screen at this moment, and the play area has the genre's shape.
-- [ ] The world is visibly built the way its method says (repeated tiles, layers, a stage, a kit of models), and it is clear where the player can walk.
-- [ ] The HUD and panels look like this genre's released games, in the game's own art style, and are not the loudest thing on screen.
-- [ ] Shrunk to a grey thumbnail, the player, the threats and the walkable surfaces are the clearest shapes; everything is sharp, with no photographic blur or lens vignette, and the screen is not a centred hero or a mirrored stage.
+- [ ] Actors, props and interactive targets keep their intended scale.
+- [ ] Counts, labels, available actions and disabled states could all occur together. No decorative icon promises an unavailable feature.
+- [ ] World scenes show their playable surfaces. On a board or menu, the relevant pieces, choice and feedback are easy to find.
+- [ ] The HUD and panels use the game's art style and leave the main action clear, including when that action happens inside the interface.
+- [ ] At thumbnail size in greyscale, the shapes needed for the current decision still stand out.
 - [ ] It is lit, not evenly grey: the play area is the brightest part, the background steps back, and large surfaces are calm while props and edges carry the detail. Evenly detailed texture everywhere is what users call "ugly" next to the game they named (鸦堡 run, 2026-11-20).
 - [ ] Only the text the prompt gave is readable; nothing else looks like garbled writing.
 
@@ -129,9 +129,9 @@ Images grown from the master also match it: colour, outline, material, light dir
 
 ## Rules
 
-- **Original work only.** From a named game, take its look and its genre's rules, never its characters, creatures, places, logo, title, terms or HUD copied element for element.
+- **Original work only.** Take visual traits from a named reference. Keep the game's own characters, creatures, places, logo, terminology, HUD and rules.
   - Prompts name a platform and era, never a title.
   - Moves, items, places and creatures get new names and designs of the user's own. Design each creature and character so a fan could not name the original it resembles: avoid the named game's usual recipe (a common animal in the series' colours, its signature body features), and give each an unexpected body plan, material or colour.
-  - Keep one visible thing that is the user's own, and say in the reply what differs from the original.
+  - When a comparison is requested, point out one visible feature unique to this game.
   - A style word (HD-2D, 吉卜力, 黏土) gives rendering only. A named game's signature mechanic is offered in the gameplay step, never put in silently.
 - **No faking.** A failed generation is reported as failed, with its prompt kept; nothing is faked with placeholders.

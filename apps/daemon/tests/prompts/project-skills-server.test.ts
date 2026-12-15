@@ -111,6 +111,10 @@ describe('default skills on a project nobody configured', () => {
     expect(prompt).not.toContain('Godot 4 platformer anchor');
     expect(argv.filter(value => value === '--add-dir').length).toBeLessThan(5);
 
+    const flow = /"game-flow-review"[^\n]*SKILL\.md: ("[^"]+")/.exec(prompt)?.[1];
+    expect(flow).toBeTruthy();
+    expect(await readFile(path.resolve(cwd, JSON.parse(flow!)), 'utf8')).toContain('name: game-flow-review');
+    expect(prompt).not.toContain('name: game-flow-review');
     const staged = /"godot-gdscript"[^\n]*SKILL\.md: ("[^"]+")/.exec(prompt)?.[1];
     expect(staged).toBeTruthy();
     expect(await readFile(path.resolve(cwd, JSON.parse(staged!)), 'utf8')).toContain('name: godot-gdscript');
@@ -125,14 +129,16 @@ describe('default skills on a project nobody configured', () => {
     const listed = await (await fetch(started!.url + '/api/projects/' + context.projectId + '/extensions')).json() as ProjectExtensionsResponse;
     const ids = listed.defaultSkills!.map(skill => skill.id);
     expect(ids).toContain('godot-gdscript');
+    expect(ids).toContain('game-flow-review');
     expect(ids).not.toContain('phaser-game-dev');
     expect(listed.skills).toEqual([]);
   }, 30_000);
 
   it('honors the Settings switch', async () => {
-    const context = await setup({ disabledSkills: ['godot-gdscript'] });
+    const context = await setup({ disabledSkills: ['godot-gdscript', 'game-flow-review'] });
     const { prompt } = await run(context);
     expect(prompt).not.toContain('"godot-gdscript"');
+    expect(prompt).not.toContain('"game-flow-review"');
     expect(prompt).toContain('"player-controller-2d"');
   }, 30_000);
 

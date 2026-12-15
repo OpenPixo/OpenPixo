@@ -38,7 +38,7 @@ Made with the owner, 2026-12-08:
    not "key").
 4. **Every paid step stays a visible click** (`asset-generator.md` decision 9). A
    multi-step tool shows its steps on one page; nothing chains two spends.
-5. **角色 and 动态立绘 keep their rail entries** and also show as cards on 工具.
+5. **Asset studio** groups 生成, 工具 and the available 角色 page. 工具 also opens 动态角色. Both character features keep their existing availability checks and detail links.
 
 ## 3. Which recipes are tools
 
@@ -142,7 +142,7 @@ One change, because the CLI flag, the manifest fields and the page land together
 2. Manifests: `tool` on the recipes in §3; `picture` + `oneOf` on the six character
    tools, with README and example updates.
 3. CLI `list --tools`.
-4. Web: rail entry, routes, gallery, tool page, `generatePresets` filter, both
+4. Web: Asset studio navigation, routes, gallery, tool page, `generatePresets` filter, both
    locales; 生成's own-model wording (§2.3).
 
 Tests: catalogue and manifest schema (`oneOf` rejects neither and both), executor

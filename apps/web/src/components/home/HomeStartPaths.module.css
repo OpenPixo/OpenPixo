@@ -1,18 +1,10 @@
-/* Start-path option tiles (Home first run, empty My Games). Neutral tiles;
-   the icon sits in a small nested box, the time cost is quiet meta. */
-.tiles {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 12px;
-}
-
 .tile {
   display: grid;
-  grid-template-columns: auto 1fr;
+  width: 100%;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   grid-template-areas:
-    'icon cost'
-    'title title'
-    'body body';
+    'icon title cost'
+    'icon body cost';
   align-items: center;
   gap: 4px 10px;
   min-width: 0;
@@ -55,7 +47,6 @@
   place-items: center;
   width: 32px;
   height: 32px;
-  margin-bottom: 6px;
   border: 1px solid var(--border-soft);
   border-radius: var(--radius-sm);
   background: var(--bg-subtle);
@@ -65,7 +56,6 @@
 .cost {
   grid-area: cost;
   justify-self: end;
-  align-self: start;
   color: var(--text-muted);
   font-size: var(--font-size-12);
   font-variant-numeric: tabular-nums;

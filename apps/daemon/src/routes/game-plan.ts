@@ -2,6 +2,7 @@ import { mkdir } from 'node:fs/promises';
 import type Database from 'better-sqlite3';
 import type { Express, NextFunction, Request, Response } from 'express';
 import {
+  approvedVisualTarget,
   gamePlanIsPending,
   nextGameStage,
   nextStageConversationTitle,
@@ -28,6 +29,8 @@ import { bearerTokenFromRequest, isAgentToken } from '../http/tool-request-auth.
 import { requireUserApproval } from '../http/user-approval.js';
 import { resolveProjectDir } from '../projects.js';
 import type { RouteDeps } from '../server-context.js';
+import { firstScreenReviewed, gameVerifyArtifactDir } from '../game/verify-store.js';
+import { seedVisualInventory } from '../game/visual-inventory.js';
 import { toolTokenRegistry } from '../tool-tokens.js';
 import { setArtBudgetForUser, type ArtBudgetDeps } from './art-budget.js';
 import { gamePlanApprovedProperties, type GameFunnelRecorder } from '../game/game-funnel.js';
@@ -145,7 +148,12 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
     }
     // Approval waits for the run to end, so the newest agent message is the one the user just read.
     const recorded = approvedPlanText(store.latestAgentMessage(id));
-    const approved = { ...plan, status: 'approved' as const, approvedAt: Date.now(), ...(recorded ? { approvedPlan: recorded } : {}) };
+    const visualTarget = approvedVisualTarget(recorded);
+    const approved = { ...plan, status: 'approved' as const, approvedAt: Date.now(), ...(recorded ? { approvedPlan: recorded } : {}),
+      ...(visualTarget ? { visualTarget } : {}) };
+    if (visualTarget && project.metadata?.templateId === 'phaser3-vite') {
+      await seedVisualInventory(resolveProjectDir(ctx.paths.PROJECTS_DIR, id, project.metadata), visualTarget, project.metadata.gameSetup);
+    }
     // Setting the budget awaited the cloud; write onto the metadata as it is now.
     const latest = store.get(id);
     if (!latest) return http.sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'project not found');
@@ -181,6 +189,14 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
     for (let index = replies.length - 1; index >= 0 && !latest; index -= 1) latest = parseGameStageLabel(replies[index]);
     const next = nextGameStage(latest, typeof locale === 'string' ? locale : null);
     if (!next) return http.sendApiError(res, 409, 'LAST_STAGE_DONE', 'The last stage of the plan is already built');
+    const target = project.metadata.gamePlan.visualTarget;
+    if (next.stage > 1 && target && project.metadata.templateId === 'phaser3-vite') {
+      const dir = resolveProjectDir(ctx.paths.PROJECTS_DIR, id, project.metadata);
+      if (!await firstScreenReviewed(gameVerifyArtifactDir(ctx.paths.ARTIFACTS_DIR, id), dir, target)) {
+        return http.sendApiError(res, 409, 'BAD_REQUEST', 'Compare the first playable screen against ' + target + ' and complete a short playtest with a click or keypress on that screen before continuing.');
+      }
+      if (ctx.isProjectBusy(id)) return http.sendApiError(res, 409, 'RUN_ACTIVE', 'Wait for the current run to finish');
+    }
     const conversation = store.createConversation(id, nextStageConversationTitle(next));
     const body: StartNextStageConversationResponse = { conversation, firstMessage: renderNextStageKickoff(next), stage: next.stage, total: next.total };
     return res.json(body);
@@ -214,6 +230,9 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
         return http.sendApiError(res, 409, 'PROJECT_NOT_EMPTY', 'This project already holds files, so a starter would overwrite them');
       }
       const files = await copyGameTemplateInto(ctx.templatesRoot, template, projectDir, project.metadata?.gameSetup, ctx.sdkRoot);
+      if (templateId === 'phaser3-vite' && project.metadata?.gamePlan?.visualTarget) {
+        await seedVisualInventory(projectDir, project.metadata.gamePlan.visualTarget, project.metadata.gameSetup);
+      }
       const config = await readAppConfig(ctx.paths.RUNTIME_DATA_DIR);
       const profile = detectEngineProfile(projectDir, { enginePaths: config.gameEnginePaths ?? {} });
       const latest = store.get(id);

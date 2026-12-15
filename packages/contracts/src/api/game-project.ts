@@ -139,6 +139,7 @@ export interface GameRunStatus {
 }
 
 export interface GameVerifyResult {
+  visual?: import('./game-visual.js').GameVisualReport;
   status: 'passed' | 'failed' | 'unavailable';
   steps: GameVerifyStep[];
   screenshots: GameVerifyScreenshot[];
@@ -180,6 +181,7 @@ export interface GameVerifyContext {
   /** Configured executable overrides; other tools resolve on the CLI's PATH. */
   toolPaths: Partial<Record<'godot' | 'unity' | 'cocosCreator', string>>;
   webCaptureAvailable: boolean;
+  visualTarget?: string;
   runId?: string;
 }
 
@@ -200,14 +202,14 @@ export interface GameWebCaptureRequest {
 }
 
 export type GameWebCaptureResult =
-  | { status: 'passed'; pngBase64: string; width: number; height: number; playtest?: GameWebPlaytestCapture }
+  | { status: 'passed'; pngBase64: string; width: number; height: number; playtest?: GameWebPlaytestCapture; visualProbe?: string }
   | { status: 'failed' | 'unavailable'; message: string; reasonCode?: 'SCREENSHOT_HOST_UNAVAILABLE' };
 
 /** Shared by direct verification, CLI registration and the desktop handoff. */
 export const GAME_SCREENSHOT_HOST_UNAVAILABLE = {
   status: 'unavailable',
   reasonCode: 'SCREENSHOT_HOST_UNAVAILABLE',
-  message: 'Game screenshots require the OpenPixo desktop app. Open the desktop app and retry Run + screenshot.',
+  message: 'Open the OpenPixo desktop app or install Chrome or Edge for local game capture.',
 } as const;
 
 export interface GameTemplateSummary {

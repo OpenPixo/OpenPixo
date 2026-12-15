@@ -921,8 +921,14 @@ export function FileWorkspace({
 
   const fileDeletePendingRef = useRef(false);
   const { confirm: askDelete, dialog: deleteDialog } = useConfirmDialog();
-  async function confirmFileDelete(_filePaths: readonly string[], message: string): Promise<boolean> {
-    return askDelete({ title: t('designs.deleteTitle'), body: message, confirmLabel: t('designs.menuDelete'), destructive: true });
+  function confirmFileDelete(filePaths: readonly string[], message: string): Promise<boolean> {
+    const confirmLabel = t('filesPanel.delete');
+    return askDelete({
+      title: filePaths.length > 1 ? t('filesPanel.deleteSelected', { n: filePaths.length }) : confirmLabel,
+      body: message,
+      confirmLabel,
+      destructive: true,
+    });
   }
 
   async function handleDelete(name: string) {

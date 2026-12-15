@@ -19,8 +19,9 @@ describe('pixo look in the game prompt', () => {
     expect(prompt).toContain('A look costs a fraction of a credit');
     // A cheap look is still a step: a Flash run spent 18 looks hunting for polish (2026-11-15).
     expect(prompt).toContain('Do not look again to find more things to improve.');
-    // The other blocks keep their wording; this block says how this run satisfies it.
-    expect(prompt).toContain('If you can view images, open every `screenshots[].path`');
+    // The same review applies through look, without inspecting a whole capture set.
+    expect(prompt).toContain('If you can view images, inspect the single comparison, or choose one frame from `screenshots[].path` when there is no target');
+    expect(prompt).not.toContain('open every `screenshots[].path`');
     expect(prompt).toContain('Wherever these instructions say "if you can view images"');
     // Stable text, after the game shape and before the media contract.
     const at = prompt.indexOf(GAME_IMAGE_LOOK_BLOCK_HEADING);

@@ -8,11 +8,12 @@
  * 手捏的话组件与数据层可能各自漂移,接起来才发现对不上。
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, render as rtlRender, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render as rtlRender, screen } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import type { PersistedAgentEvent } from '@openpixo/contracts';
 import { I18nProvider } from '../../../src/i18n';
 import { ExecutionShell } from '../../../src/components/chat/ExecutionShell';
+import { IN_FLIGHT_TOOL_OUTPUT_KEY } from '../../../src/runtime/tool-events';
 import { buildTurnBlocks } from '../../../src/runtime/chat/build-turn-blocks';
 import type { ExecutionShell as ShellData } from '../../../src/runtime/chat/contract';
 
@@ -55,6 +56,37 @@ const todo = (id: string, items: Array<[string, string]>): PersistedAgentEvent[]
 ]);
 
 describe('壳头', () => {
+  it('默认只显示命令摘要，展开后可以看到实时输出', () => {
+    const [shell] = shellsOf([{
+      kind: 'tool_use', id: 'build', name: 'bash', startedAt: 1_000,
+      input: { command: 'npm install', [IN_FLIGHT_TOOL_OUTPUT_KEY]: 'installing 123 packages' },
+    }], 'running');
+    const { container } = render(<ExecutionShell shell={shell!} />);
+    const command = container.querySelector<HTMLDetailsElement>('details details')!;
+    expect(command.open).toBe(false);
+    expect(command.textContent).not.toContain('npm install');
+    expect(container.textContent).not.toContain('installing 123 packages');
+    fireEvent.click(command.querySelector('summary')!);
+    fireEvent(command, new Event('toggle'));
+    expect(command.open).toBe(true);
+    expect(command.textContent).toContain('installing 123 packages');
+  });
+
+  it('命令出错时标明失败，详情保留报错原文', () => {
+    const [shell] = shellsOf([
+      { kind: 'tool_use', id: 'build', name: 'bash', input: { command: 'npm install' } },
+      { kind: 'tool_result', toolUseId: 'build', content: 'ELIFECYCLE 123', isError: true },
+    ], 'running');
+    const { container } = render(<ExecutionShell shell={shell!} />);
+    const command = container.querySelector<HTMLDetailsElement>('details details')!;
+    expect(command.open).toBe(false);
+    expect(command.querySelector('summary')?.textContent).toContain('失败');
+    expect(container.textContent).not.toContain('ELIFECYCLE');
+    fireEvent.click(command.querySelector('summary')!);
+    fireEvent(command, new Event('toggle'));
+    expect(command.textContent).toContain('ELIFECYCLE');
+  });
+
   it('运行中:会动的「进行中」+ 球,默认摊开', () => {
     const [shell] = shellsOf([{ kind: 'status', label: 'requesting' }, ...call('t1', 'Bash', { command: 'ls' })], 'running');
     render(<ExecutionShell shell={shell as ShellData} />);

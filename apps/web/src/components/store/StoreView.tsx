@@ -41,7 +41,6 @@ const ASSET_SHELVES: Array<{ kind: WorkshopKind; size: 'default' | 'feature' }> 
 ];
 const EXTENSION_SHELVES: Array<{ kind: WorkshopKind; size: 'default' | 'feature' }> = [
   { kind: 'skill', size: 'default' },
-  { kind: 'mcp', size: 'default' },
 ];
 
 export function StoreView({ itemName, projects = [], initialTab, onOpenAccount, ...actions }: StoreViewProps) {

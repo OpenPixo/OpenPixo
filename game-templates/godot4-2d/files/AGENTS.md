@@ -4,14 +4,18 @@ A 2D game made from OpenPixo's Godot 4 starter (`1280x720`, `canvas_items` stret
 
 ## Where things are
 
-- Scenes: `ui/title_screen.tscn` (entry), `game/game.tscn` (gameplay), `ui/pause_menu.tscn`, `ui/settings_menu.tscn`.
-- Autoloads: `Strings` (`autoload/strings.gd`), `Settings` (`autoload/settings.gd`, volume/language/rebinding in `user://settings.cfg`), `SaveGame` (`autoload/save_game.gd`, `user://save.json`, calls `save_state()` on nodes in group `"saved"`).
-- Text table: `i18n/strings.csv` (`importer="keep"`, loaded directly by `Strings`; add a row for every `tr("KEY")` in `en` and `zh_CN`). Theme & CJK font fallback: `ui/theme.tres`.
-- Tuning: `@export` numbers/booleans on scripts attached to `.tscn` nodes appear automatically in OpenPixo's Tune tab.
+- `ui/title_screen.tscn` opens `game/game.tscn`. Keep its pause menu (`ui/pause_menu.tscn`). Settings use `ui/settings_screen.tscn`.
+- `game/player.gd` handles movement. Use literal `@export` defaults for values you want to expose in OpenPixo's Tune tab.
+- `autoload/settings.gd` stores volume, language and bindings in `user://settings.cfg`. `autoload/save_game.gd` calls `save_state()` on nodes in the `saved` group and writes `user://save.json`. See `game/game.gd` for restoring progress.
+- `Strings` (`autoload/strings.gd`) reads `i18n/strings.csv` directly. Keep `importer="keep"` and supply `en` and `zh_CN` for each `tr("KEY")`. Add a CJK font to `ui/theme.tres` for machines without one.
 
 ## Input & scene rules
 
 - Defined `[input]` actions in `project.godot`: `ui_accept`, `ui_cancel`, `move_up`, `move_down`, `move_left`, `move_right`, `pause`. Add any new action (`jump`, `attack`, `dash`) to `project.godot` `[input]` (and `Settings.REBINDABLE` + `i18n/strings.csv` when rebindable) before calling `Input.is_action_*`.
 - Keep root viewport at `1280x720` so menus and CJK text stay crisp; zoom pixel-art worlds with `Camera2D.zoom` instead of shrinking `viewport_width`.
 - Build complex node trees in GDScript or keep `.tscn` files small (`<= 30` lines); never hand-write giant `sub_resource` blocks.
-- Automated `pixo game playtest` runs Godot `--write-movie`, which records frames without injecting desktop keys: drive automated smoke checks from a script gated by `if OS.has_feature("movie"):`.
+
+## Check and play
+
+- Check imports with `godot --headless --path . --import --quit`. In Godot, press F5 and Enter to start or continue. Move with WASD or arrows and pause with Esc.
+- In OpenPixo, `pixo game playtest --script <file.json> --json` replays keys and pointer input inside a temporary copy. Movie capture starts a new game and skips the first title screen.

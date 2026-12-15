@@ -48,8 +48,8 @@ describe('OPEND-3108 · 「项目」→「我的游戏」', () => {
     }
   }, 30_000);
 
-  it.each(LOCALES)('%s: the recent collection tab is translated', async (locale) => {
+  it.each(LOCALES)('%s: local and shared games have distinct names', async (locale) => {
     const dict = await loadDict(locale);
-    expect(dict['recentProjects.collectionRecent'], `${locale} recent`).toBeTruthy();
+    expect(dict['entry.localGames']).not.toBe(dict['gameHub.navLabel']);
   }, 30_000);
 });

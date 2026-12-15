@@ -1,14 +1,8 @@
-import { ConfirmDialog } from '@openpixo/components';
-import { DialogDescription } from '@openpixo/components';
-import { trackWorkspaceProjectActionResult } from '../analytics/events';
-// Horizontal "Recent projects" rail for the Home view.
-//
-// Mirrors the strip Lovart shows under its hero: a small set of
-// recent project cards with a "View all" link that switches to the
-// full Projects view. We keep the data shape narrow (Project[] +
-// onOpen / onViewAll) so the strip can be reused later by other
-// surfaces (e.g. an in-project quick-switcher pane).
-
+import { Button, ConfirmDialog, Dialog, DialogFooter, DialogTitle, Input } from '@openpixo/components';
+import { STATUS_LABEL_KEYS } from '../state/projectRunStatus';
+import { EntryBlankState } from './EntryBlankState';
+import { ProjectsNoMatch } from './ProjectsEmptyState';
+import styles from './RecentProjectsStrip.module.css';
 import type { CSSProperties } from 'react';
 import {
   useCallback,
@@ -19,8 +13,6 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Dialog, DialogFooter, DialogTitle } from '@openpixo/components';
-
 
 import { useT } from '../i18n';
 
@@ -35,7 +27,6 @@ import { useProjectDeleteFlow } from './project-actions/useProjectDeleteFlow';
 
 import { useProjectDuplicateFlow } from './project-actions/useProjectDuplicateFlow';
 
-
 import {
   THUMBNAIL_OVERSCAN_MARGIN,
   resumeThumbnailLoads,
@@ -48,10 +39,8 @@ import { useInView } from './plugins-home/useInView';
 
 import { mutedMotionCoverUrl } from '../lib/muted-motion-cover-url';
 import { useAnalytics } from '../analytics/provider';
-import { trackProjectCollectionClick } from '../analytics/events';
-import {
-  countBucket,
-} from '../analytics/workspace';
+import { trackProjectCollectionClick, trackWorkspaceProjectActionResult } from '../analytics/events';
+import { countBucket } from '../analytics/workspace';
 import type { ProjectCollectionClickProps } from '@openpixo/contracts/analytics';
 
 /** Compact Home strip or full-page local project grid. */
@@ -60,11 +49,7 @@ import { projectCoverUrl, type ProjectCoverOverride } from './project-cover';
 
 interface Props {
   projects: Project[];
-  /** Retained for call-site compatibility; the strip skips rendering
-   *  while the list is loading so we never need a loading state. */
-  loading?: boolean;
-  /** Full-page project grids render their own title + controls. The Home strip
-   *  omits this and keeps the compact "最近项目 / 查看全部" header. */
+  /** Title for the full-page game library. */
   heading?: string;
   description?: string;
   /** Return false when opening failed and the grid stayed mounted, so aborted
@@ -77,12 +62,10 @@ interface Props {
   limit?: number;
   /** Defaults to the compact Home strip. */
   space?: SpaceKind;
-  /** Controlled collection tab for the full-page grid. */
-  collection?: ProjectCollectionScope;
-  onCollectionChange?: (collection: ProjectCollectionScope) => void;
+  onRefresh?: () => Promise<void> | void;
+  onNewProject?: () => void;
   /** Project currently opening; repeated clicks wait for that attempt. */
   openingProjectId?: string | null;
-
 
   /** Whether this mounted strip is visible. EntryShell keeps Home mounted while
    * other views are active, so hidden strips must not occupy browser connection
@@ -95,15 +78,7 @@ type DictKey = Parameters<ReturnType<typeof useT>>[0];
 /** Filter live creation types; retired metadata falls back to Game. */
 type ProjectKindFilter = 'all' | ProjectKindFilterCategory;
 type ProjectSort = 'updatedDesc' | 'updatedAsc' | 'nameAsc';
-/** The local project's recently viewed collection. */
-export type ProjectCollectionScope = 'recent';
-
-
-type KindFilterOption =
-  | { id: ProjectKindFilter; labelKey: DictKey; label?: undefined }
-  | { id: ProjectKindFilter; label: string; labelKey?: undefined };
-
-const KIND_FILTER_OPTIONS: KindFilterOption[] = [
+const KIND_FILTER_OPTIONS: Array<{ id: ProjectKindFilter; labelKey: DictKey }> = [
   { id: 'all', labelKey: 'recentProjects.kindAll' },
   { id: 'prototype', labelKey: 'homeHero.chip.prototype' },
   { id: 'image', labelKey: 'homeHero.chip.image' },
@@ -113,15 +88,7 @@ const KIND_FILTER_OPTIONS: KindFilterOption[] = [
   { id: 'webgl', labelKey: 'homeHero.chip.webgl' },
 ];
 
-const COLLECTION_OPTIONS: Array<{ id: ProjectCollectionScope; labelKey: DictKey }> = [
-  { id: 'recent', labelKey: 'recentProjects.collectionRecent' },
-];
-
-function kindFilterLabel(option: KindFilterOption, t: ReturnType<typeof useT>): string {
-  return option.labelKey === undefined ? option.label : t(option.labelKey);
-}
-
-const SORT_OPTIONS: Array<{ id: ProjectSort; labelKey: Parameters<ReturnType<typeof useT>>[0] }> = [
+const SORT_OPTIONS: Array<{ id: ProjectSort; labelKey: DictKey }> = [
   { id: 'updatedDesc', labelKey: 'recentProjects.sortNewest' },
   { id: 'updatedAsc', labelKey: 'recentProjects.sortOldest' },
   { id: 'nameAsc', labelKey: 'recentProjects.sortName' },
@@ -131,7 +98,6 @@ const VIEW_OPTIONS: Array<{ id: 'grid' | 'list'; labelKey: DictKey }> = [
   { id: 'grid', labelKey: 'designs.viewGrid' },
   { id: 'list', labelKey: 'recentProjects.viewList' },
 ];
-
 
 const DEFAULT_RECENT_PROJECT_LIMIT = 6;
 const WIDE_RECENT_PROJECT_LIMIT = 7;
@@ -145,6 +111,10 @@ const PROJECT_MENU_VIEWPORT_MARGIN = 24;
 const MAX_BACKGROUND_COVER_REQUESTS = 2;
 // 7 * 180px cards + 6 * 12px gaps, matching recent-projects.css.
 const WIDE_RECENT_PROJECT_MIN_ROW_WIDTH = 1332;
+
+function coverKey(project: Project) {
+  return projectCoverSnapshotKey('local', project.id, project.updatedAt);
+}
 
 type BackgroundTask<T> = {
   controller: AbortController;
@@ -166,7 +136,6 @@ class BackgroundTaskQueue {
   schedule<T>(
     controller: AbortController,
     run: () => Promise<T>,
-    priority = false,
   ): Promise<T | undefined> {
     return new Promise<T | undefined>((resolve, reject) => {
       const task: BackgroundTask<T> = {
@@ -196,11 +165,7 @@ class BackgroundTaskQueue {
           controller.signal.removeEventListener('abort', abort);
         }
       };
-      if (priority) {
-        this.pending.unshift(task as BackgroundTask<unknown>);
-      } else {
-        this.pending.push(task as BackgroundTask<unknown>);
-      }
+      this.pending.push(task as BackgroundTask<unknown>);
       this.drain();
     });
   }
@@ -265,13 +230,11 @@ export function RecentProjectsStrip({
   onRename,
   limit,
 
-
   space = 'recent',
-  collection: controlledCollection,
-  onCollectionChange,
+  onRefresh,
+  onNewProject,
 
   openingProjectId = null,
-
 
   isActive = true,
 }: Props) {
@@ -293,49 +256,65 @@ export function RecentProjectsStrip({
     }, requestId ? { requestId } : undefined);
   }
 
-
   const [responsiveLimit, setResponsiveLimit] = useState(DEFAULT_RECENT_PROJECT_LIMIT);
-  const resolvedLimit = limit ?? responsiveLimit;
+  const resolvedLimit = limit ?? (space === 'drafts' ? projects.length : responsiveLimit);
   const hasRecentProjects = projects.length > 0;
   const fullPageGrid = heading !== undefined || description !== undefined || space !== 'recent';
 
-  const showCollectionTabs = space === 'drafts';
+  const [query, setQuery] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshFailed, setRefreshFailed] = useState(false);
+  const inFlight = useRef(false);
+  const refreshAction = useRef(onRefresh);
+  refreshAction.current = onRefresh;
+  const refresh = useCallback(async (manual: boolean) => {
+    if (!refreshAction.current || inFlight.current) return;
+    inFlight.current = true;
+    setRefreshing(true);
+    try {
+      await refreshAction.current();
+      setRefreshFailed(false);
+    } catch {
+      if (manual) setRefreshFailed(true);
+    } finally {
+      inFlight.current = false;
+      setRefreshing(false);
+    }
+  }, []);
+  const autoRefresh = Boolean(onRefresh) && isActive;
+  useEffect(() => {
+    if (!autoRefresh) return;
+    const refreshVisible = () => {
+      if (document.visibilityState === 'visible') void refresh(false);
+    };
+    refreshVisible();
+    const timer = window.setInterval(refreshVisible, 15_000);
+    window.addEventListener('focus', refreshVisible);
+    document.addEventListener('visibilitychange', refreshVisible);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refreshVisible);
+      document.removeEventListener('visibilitychange', refreshVisible);
+    };
+  }, [autoRefresh, refresh]);
 
-  const collectionOptions = COLLECTION_OPTIONS;
-  const [uncontrolledCollection, setUncontrolledCollection] =
-    useState<ProjectCollectionScope>('recent');
-  const collection = controlledCollection ?? uncontrolledCollection;
-  const selectCollection = (next: ProjectCollectionScope) => {
-    if (controlledCollection === undefined) setUncontrolledCollection(next);
-    onCollectionChange?.(next);
-  };
   const [view, setView] = useState<'grid' | 'list'>('grid');
   const [kindFilter, setKindFilter] = useState<ProjectKindFilter>('all');
+  const availableKinds = useMemo(() => new Set(projects.map(projectKindFilterCategory)), [projects]);
+  const kindOptions = KIND_FILTER_OPTIONS.filter(option => option.id === 'all' || availableKinds.has(option.id));
   const [sort, setSort] = useState<ProjectSort>('updatedDesc');
-  // recvqbipG9QDTt: this component mounts once per host view (Home, Drafts,
-  // All projects) and stays alive across EntryShell tab switches — Home's
-  // instance in particular is only ever hidden via `content-visibility`, not
-  // unmounted (see EntryShell's `inactiveViewProps`) — so a filter picked
-  // here keeps narrowing the grid on every later visit. The cue is the
-  // filter trigger itself, which prints the picked value (Image rather than
-  // Any type); resetting goes back through that menu. OPEND-3107 keeps the
-  // row at the Demo's three controls, so there is no separate clear chip.
-  const [openHeaderMenu, setOpenHeaderMenu] = useState<
-    'kind' | 'display' | null
-  >(null);
+  // The filter trigger shows the active selection across view changes.
+  const [openHeaderMenu, setOpenHeaderMenu] = useState<'kind' | 'display' | null>(null);
   const displayTriggerRef = useRef<HTMLButtonElement>(null);
 
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedProjectIds, setSelectedProjectIds] = useState<Set<string>>(() => new Set());
-  // Confirmation gates for the bulk bar. Batch move reuses the single-card
-  // 不再提示 opt-out; batch delete always confirms (it is irreversible and
-  // spans N projects), mirroring the projects grid's own batch delete.
-
-  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
-  const [bulkDeleteFailure, setBulkDeleteFailure] = useState<string | null>(null);
+  const [pendingSelection, setPendingSelection] = useState<string | null>(null);
+  const resultId = useRef(0);
+  const [bulkResult, setBulkResult] = useState<{ id: number; message: string; failed: boolean } | null>(null);
 
   useEffect(() => {
-    if (limit !== undefined) return;
+    if (limit !== undefined || space === 'drafts') return;
 
     const update = () => {
       const rowWidth = rowRef.current?.getBoundingClientRect().width;
@@ -362,7 +341,7 @@ export function RecentProjectsStrip({
 
     window.addEventListener('resize', update);
     return () => window.removeEventListener('resize', update);
-  }, [hasRecentProjects, limit]);
+  }, [hasRecentProjects, limit, space]);
 
   const sortedProjects = useMemo(
     () => [...projects].sort((a, b) => {
@@ -382,32 +361,54 @@ export function RecentProjectsStrip({
   // Delete confirm → request → settle, shared with the rail's 最近项目 rows
   // (OPEND-2797) so both entry points open the very same dialog. A failed
   // request keeps that dialog open with a visible reason (recvqbh189zBY6).
-  const deleteFlow = useProjectDeleteFlow({ onDelete, analyticsPage,  });
-  const duplicateFlow = useProjectDuplicateFlow({ onDuplicate, analyticsPage,  });
+  const deleteFlow = useProjectDeleteFlow({ onDelete, analyticsPage });
+  const duplicateFlow = useProjectDuplicateFlow({ onDuplicate, analyticsPage });
+  useEffect(() => {
+    if (kindFilter !== 'all' && (availableKinds.size < 2 || !availableKinds.has(kindFilter))) {
+      setKindFilter('all');
+    }
+    if (availableKinds.size < 2 && openHeaderMenu === 'kind') setOpenHeaderMenu(null);
+    if (!hasRecentProjects) {
+      setQuery('');
+      setSelectionMode(false);
+      setOpenHeaderMenu(null);
+      setMenuOpenId(null);
+      setRenameTarget(null);
+    }
+  }, [availableKinds, hasRecentProjects, kindFilter, openHeaderMenu]);
+
+  const normalizedQuery = query.trim().toLowerCase();
   const visibleProjects = useMemo(
     () => sortedProjects
+      .filter(project => project.name.toLowerCase().includes(normalizedQuery))
       .filter(project => kindFilter === 'all' || projectKindFilterCategory(project) === kindFilter)
       .slice(0, resolvedLimit),
-    [kindFilter, resolvedLimit, sortedProjects],
+    [kindFilter, normalizedQuery, resolvedLimit, sortedProjects],
   );
-
 
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const renameTitleId = useId();
 
-
-
-
   const actionsAvailable = Boolean(onDelete || onDuplicate || onRename);
 
-  // Bulk deletion uses the same confirmation flow as each card.
-  const selectedProjects = visibleProjects.filter(project => selectedProjectIds.has(project.id));
-  const selectedCount = selectedProjectIds.size;
-
-  const bulkMutationDisabled = selectedCount === 0;
-  const bulkMutationTitle = selectedProjects.map(project => project.name).join('、') || undefined;
-
+  const selectedProjects = selectedProjectIds.size
+    ? visibleProjects.filter(project => selectedProjectIds.has(project.id))
+    : [];
+  const selectedCount = selectedProjects.length;
+  const imported = selectedProjects.filter(project => project.metadata?.baseDir);
+  const managed = selectedProjects.filter(project => !project.metadata?.baseDir);
+  const bulkAction = t(!imported.length ? 'designs.deleteSelected'
+    : managed.length ? 'designs.deleteAndRemove' : 'designs.removeSelected');
+  // Background refresh may reorder or update games while the dialog is open.
+  // Require renewed confirmation only when a target or its file location changes.
+  const selectionKey = JSON.stringify(selectedProjects
+    .map(({ id, name, metadata }) => ({ id, name, baseDir: metadata?.baseDir }))
+    .sort((a, b) => a.id.localeCompare(b.id)));
+  const bulkDeleteOpen = selectedCount > 0 && pendingSelection === selectionKey;
+  useEffect(() => {
+    if (pendingSelection !== null && !bulkDeleteOpen) setPendingSelection(null);
+  }, [bulkDeleteOpen, pendingSelection]);
 
   useEffect(() => {
     setSelectedProjectIds((current) => {
@@ -471,23 +472,11 @@ export function RecentProjectsStrip({
     };
   }, [menuOpenId]);
 
-  // Cover fetching must key off the *set of project ids and their readiness*, not the
-  // `visibleProjects` array reference. That reference changes on every render
-  // (upstream props/derived lists are recreated, and a 2s poll re-renders the
-  // shell), and depending on it re-ran this effect — and re-fetched every
-  // project's files — on every render (observed ~23× per project in a trace).
-  // A catalog placeholder can materialize without changing id or updatedAt,
-  // though, so include that one transition to start its first real scan.
-  const coverFetchKey = visibleProjects
-    .map(project =>
-      project.id,
-    )
-    .join('|');
+  // Polling recreates the project list. Only membership and version changes
+  // require reconciling cover probes.
+  const coverFetchKey = JSON.stringify(visibleProjects.map(coverKey));
   const visibleProjectsRef = useRef(new Map<string, Project>());
-  visibleProjectsRef.current = new Map(
-    visibleProjects.map(project => [project.id, project]),
-  );
-  const coverGenerationRef = useRef(new Map<string, number>());
+  visibleProjectsRef.current = new Map(visibleProjects.map(project => [project.id, project]));
   const activeRef = useRef(isActive);
   activeRef.current = isActive;
   const coverQueueRef = useRef<BackgroundTaskQueue | null>(null);
@@ -495,122 +484,57 @@ export function RecentProjectsStrip({
     coverQueueRef.current = new BackgroundTaskQueue(MAX_BACKGROUND_COVER_REQUESTS);
   }
   const coverQueue = coverQueueRef.current;
-  const coverInFlightRef = useRef(
-    new Map<string, {
-      controller: AbortController;
-      generation: number;
-      promise: Promise<void>;
-    }>(),
-  );
-  // The decision itself lives in `lib/project-cover-pipeline`
-  // (`resolveProjectCover`), shared with the rail's hover preview
-  // (OPEND-2766); this wrapper only keeps the grid's call sites stable.
-  const loadProjectCover = useCallback(async (
-    project: Project,
-    signal: AbortSignal,
-    freshFiles = false,
-  ): Promise<ProjectCoverOverride | null | undefined> =>
-    resolveProjectCover(project, signal, freshFiles), []);
+  const coverRequests = useRef(new Map<string, { version: number; controller?: AbortController }>());
+  const coverSentinelSeenRef = useRef(new Set<string>());
 
-  const requestProjectCover = useCallback((
-    project: Project,
-    options: { force?: boolean } = {},
-  ): Promise<void> => {
-    if (!activeRef.current) return Promise.resolve();
-    const snapshotKey = projectCoverSnapshotKey(
-      "local",
-      project.id,
-      project.updatedAt,
-    );
-    if (!options.force) {
-      // Serve the last successful decision for this exact workspace/project/
-      // version instead of re-running the files scan + probe on every
-      // remount. Stale versions miss the key; content-ready events
-      // invalidate explicitly (Batch A §4.2).
-      const snapshot = getProjectCoverSnapshot(snapshotKey);
-      if (snapshot !== undefined) {
-        if (visibleProjectsRef.current.has(project.id)) {
-          setCoverByProject((current) =>
-            current[project.id] === snapshot.cover
-              ? current
-              : { ...current, [project.id]: snapshot.cover },
-          );
-        }
-        return Promise.resolve();
-      }
+  const requestProjectCover = useCallback((project: Project) => {
+    if (!activeRef.current) return;
+    const { id, updatedAt } = project;
+    const requests = coverRequests.current;
+    const previous = requests.get(id);
+    if (previous?.controller && previous.version === updatedAt) return;
+    previous?.controller?.abort();
+    const key = coverKey(project);
+    const showCover = (cover: ProjectCoverOverride | null) => {
+      if (visibleProjectsRef.current.get(id)?.updatedAt !== updatedAt) return;
+      setCoverByProject(current => current[key] === cover ? current : { ...current, [key]: cover });
+    };
+    const snapshot = getProjectCoverSnapshot(key);
+    if (snapshot !== undefined) {
+      requests.set(id, { version: updatedAt });
+      showCover(snapshot.cover);
+      return;
     }
-    const existing = coverInFlightRef.current.get(project.id);
-    if (existing && !options.force) return existing.promise;
-    const generation = (coverGenerationRef.current.get(project.id) ?? 0) + 1;
-    coverGenerationRef.current.set(project.id, generation);
+
+    // A changed game can still have a previous version in the file-list cache.
+    const fresh = previous !== undefined && previous.version !== updatedAt;
     const controller = new AbortController();
-    const promise = coverQueue.schedule(
-      controller,
-      () => loadProjectCover(
-        project,
-        controller.signal,
-        options.force === true,
-      ),
-      options.force,
-    )
-      .then((cover) => {
-        if (controller.signal.aborted) return;
-        if (cover === undefined) return;
-        if (coverGenerationRef.current.get(project.id) !== generation) return;
-        setProjectCoverSnapshot(snapshotKey, cover);
-        if (!visibleProjectsRef.current.has(project.id)) return;
-        setCoverByProject((current) => ({ ...current, [project.id]: cover }));
+    requests.set(id, { version: updatedAt, controller });
+    void coverQueue.schedule(controller, () => resolveProjectCover(project, controller.signal, fresh))
+      .then(cover => {
+        if (controller.signal.aborted || cover === undefined) return;
+        setProjectCoverSnapshot(key, cover);
+        showCover(cover);
       })
       .finally(() => {
-        // Generation values can be reused after a StrictMode synthetic cleanup
-        // clears the maps. Only the exact request that installed this entry may
-        // remove it; otherwise late settlement from replay A can erase replay
-        // B, leaving the real unmount with no controller to abort.
-        if (coverInFlightRef.current.get(project.id)?.controller === controller) {
-          coverInFlightRef.current.delete(project.id);
-        }
+        // A late response must never clear a newer request for the same game.
+        if (requests.get(id)?.controller === controller) requests.set(id, { version: updatedAt });
       });
-    coverInFlightRef.current.set(project.id, { controller, generation, promise });
-    // Install the replacement first so a force-refresh enters the front of the
-    // queue before aborting its stale predecessor releases a slot.
-    existing?.controller.abort();
-    return promise;
-  }, [coverQueue, loadProjectCover]);
+  }, [coverQueue]);
 
   const abortBackgroundCoverRequests = useCallback(() => {
     coverQueue.withoutDraining(() => {
-      for (const request of coverInFlightRef.current.values()) {
-        request.controller.abort();
-      }
+      for (const request of coverRequests.current.values()) request.controller?.abort();
+      coverRequests.current.clear();
     });
-    coverInFlightRef.current.clear();
   }, [coverQueue]);
 
-  // Cards report themselves through a per-card viewport sentinel; only cards
-  // that have actually been near the viewport ever start cover work
-  // (Batch A §4.2). The set is per-mount on purpose: a fresh strip instance
-  // re-discovers visibility, while resolved decisions come from the snapshot
-  // cache.
-  const coverSentinelSeenRef = useRef(new Set<string>());
-  useEffect(() => {
-    abortBackgroundCoverRequests();
-    setCoverByProject({});
-
-    for (const project of visibleProjectsRef.current.values()) {
-      if (!coverSentinelSeenRef.current.has(project.id)) continue;
-      void requestProjectCover(project);
-    }
-  }, [
-    abortBackgroundCoverRequests,
-    requestProjectCover,
-    false,
-  ]);
   const handleCoverCardVisible = useCallback((projectId: string) => {
     if (coverSentinelSeenRef.current.has(projectId)) return;
     coverSentinelSeenRef.current.add(projectId);
     const project = visibleProjectsRef.current.get(projectId);
     if (!project) return;
-    void requestProjectCover(project);
+    requestProjectCover(project);
   }, [requestProjectCover]);
 
   const resumeBackgroundCoverRequests = useCallback(() => {
@@ -618,65 +542,37 @@ export function RecentProjectsStrip({
     resumeThumbnailLoads();
     for (const project of visibleProjectsRef.current.values()) {
       if (!coverSentinelSeenRef.current.has(project.id)) continue;
-      void requestProjectCover(project);
+      requestProjectCover(project);
     }
   }, [requestProjectCover]);
 
-  useEffect(() => {
-    return () => {
-      // Cover probes are background-only. Do not let them survive navigation
-      // away from Home and occupy the connections needed by the reopened
-      // project's file list and preview source.
-      abortBackgroundCoverRequests();
-      coverGenerationRef.current.clear();
-    };
-  }, [abortBackgroundCoverRequests]);
-
+  useEffect(() => abortBackgroundCoverRequests, [abortBackgroundCoverRequests]);
 
   useEffect(() => {
-    const visibleIds = new Set(visibleProjects.map(project => project.id));
+    const visible = visibleProjectsRef.current;
+    for (const id of coverSentinelSeenRef.current) {
+      if (!visible.has(id)) coverSentinelSeenRef.current.delete(id);
+    }
     if (!isActive) {
       abortBackgroundCoverRequests();
       return;
     }
-    const staleRequests = [...coverInFlightRef.current.entries()]
-      .filter(([projectId]) => !visibleIds.has(projectId));
     coverQueue.withoutDraining(() => {
-      for (const [projectId, request] of staleRequests) {
-        request.controller.abort();
-        coverInFlightRef.current.delete(projectId);
-        coverGenerationRef.current.delete(projectId);
+      for (const [id, request] of coverRequests.current) {
+        if (visible.has(id)) continue;
+        request.controller?.abort();
+        coverRequests.current.delete(id);
       }
     });
-    if (visibleProjects.length === 0) {
-      setCoverByProject({});
-      return;
-    }
-    setCoverByProject((current) => {
-      const entries = Object.entries(current).filter(([projectId]) => visibleIds.has(projectId));
-      return entries.length === Object.keys(current).length
-        ? current
-        : Object.fromEntries(entries);
+    const keys = new Set(Array.from(visible.values(), coverKey));
+    setCoverByProject(current => {
+      const entries = Object.entries(current).filter(([key]) => keys.has(key));
+      return entries.length === Object.keys(current).length ? current : Object.fromEntries(entries);
     });
-    for (const project of visibleProjects) {
-      if (!coverSentinelSeenRef.current.has(project.id)) continue;
-      void requestProjectCover(project);
+    for (const project of visible.values()) {
+      if (coverSentinelSeenRef.current.has(project.id)) requestProjectCover(project);
     }
-    // Intentionally keyed on the id set (coverFetchKey), not visibleProjects,
-    // so re-renders that don't change which projects are shown don't re-fetch.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [abortBackgroundCoverRequests, coverFetchKey, coverQueue, isActive, requestProjectCover]);
-
-  // First-run home shouldn't reserve space for an empty "Recent
-  // projects" rail — the dashed empty box just adds visual noise
-  // above the plugin gallery. We also skip rendering during the
-  // load window so the section doesn't pop in and then collapse;
-  // the prompt hero is enough chrome on its own.
-  // Home rail only: an empty rail is dropped entirely (dashed empty chrome is
-  // noise over the plugin gallery). The FULL-PAGE grids (drafts/all-projects)
-  // must keep their header + filter toolbar even when the current type
-  // filter matches nothing — collapsing them stranded the user with no way to
-  // change the filter back.
 
   function startRename(project: Project) {
     trackCollection('rename', {
@@ -738,89 +634,99 @@ export function RecentProjectsStrip({
     setSelectedProjectIds(new Set());
   }
 
-  /** Shared by the single-card and the bulk move confirmations so both spell
-   *  out the same consequence of crossing the team-space boundary. */
-
-
-  /** Batch form of the per-card 转入/移出团队空间 action: the very same
-   *  `moveWorkspaceProject` call, once per selected project. Failures are
-   *  reported per project and never abort the rest of the batch. */
-
-
   const bulkDeleteInFlightRef = useRef(false);
   if (visibleProjects.length === 0 && !fullPageGrid) return null;
-async function commitBulkDelete() {
 
-    if (bulkDeleteInFlightRef.current) return;
-  const ids = selectedProjects.map(project => project.id);
+  async function commitBulkDelete() {
+    if (!bulkDeleteOpen || bulkDeleteInFlightRef.current || !onDelete || !selectedCount) return;
     const startedAt = performance.now();
-    setBulkDeleteOpen(false);
+    setPendingSelection(null);
     exitSelectionMode();
-    if (!onDelete || ids.length === 0) return;
     bulkDeleteInFlightRef.current = true;
-    const deleted = await Promise.all(
-      ids.map(async (id) => {
+    const results = await Promise.all(
+      selectedProjects.map(async (project) => {
         try {
-          const result = await onDelete(id);
-          return result === false ? null : id;
+          const result = await onDelete(project.id);
+          return result === false ? null : project;
         } catch (err) {
           console.warn('[RecentProjectsStrip] bulk delete project failed:', err);
           return null;
         }
       }),
     ).finally(() => { bulkDeleteInFlightRef.current = false; });
-    const succeededCount = deleted.filter((id): id is string => id !== null).length;
-    const failedCount = ids.length - succeededCount;
-    if (failedCount > 0) {
-      setBulkDeleteFailure(t('designs.deleteSelectedPartial', { deleted: succeededCount, failed: failedCount }));
-    }
+    const succeeded = results.filter(project => project !== null);
+    const succeededCount = succeeded.length;
+    const failedCount = selectedCount - succeededCount;
+    const removed = succeeded.filter(project => project.metadata?.baseDir).length;
+    const deleted = succeededCount - removed;
+    setBulkResult({
+      id: ++resultId.current,
+      message: [
+        deleted && t('designs.deleteSelectedSuccess', { n: deleted }),
+        removed && t('designs.removeSelectedSuccess', { n: removed }),
+        failedCount && t('designs.selectedFailed', { n: failedCount }),
+      ].filter(Boolean).join(' '),
+      failed: failedCount > 0,
+    });
     trackWorkspaceProjectActionResult(analytics.track, {
       page_name: analyticsPage,
       area: 'project_collection',
       action: 'bulk_delete',
       result: failedCount === 0 ? 'success' : succeededCount > 0 ? 'partial_success' : 'failed',
-      requested_count: ids.length,
+      requested_count: selectedCount,
       succeeded_count: succeededCount,
       failed_count: failedCount,
       duration_ms: Math.round(performance.now() - startedAt),
       ...(failedCount > 0 ? { error_code: 'one_or_more_failed' } : {}),
     });
   }
-return (
+
+  const resultToast = bulkResult && (
+    <Toast
+      key={bulkResult.id}
+      message={bulkResult.message}
+      role={bulkResult.failed ? 'alert' : 'status'}
+      tone={bulkResult.failed ? 'error' : 'success'}
+      portalToBody
+      onDismiss={() => setBulkResult(null)}
+    />
+  );
+  // Keep the refresh listener and any final deletion result alive in an empty library.
+  if (space === 'drafts' && !hasRecentProjects && onNewProject) {
+    return (
+      <>
+        <EntryBlankState heading={heading ?? t('entry.navDrafts')} description={t('entry.blankDraftsDescription')}
+          actionLabel={t('entry.blankCreate')} onCreate={onNewProject} />
+        {resultToast}
+      </>
+    );
+  }
+
+  return (
     <section className="recent-projects" data-testid="recent-projects-strip">
       {fullPageGrid ? (
-        <header
-          className={`recent-projects__head${showCollectionTabs ? ' recent-projects__head--personal' : ''}`}
-        >
-          <div className="recent-projects__title-block">
+        <header className={styles.head}>
+          <div className={styles.titleRow}>
             <h2 className="recent-projects__heading">{heading ?? t('recentProjects.title')}</h2>
-            {description ? (
-              <p className="recent-projects__description">{description}</p>
-            ) : null}
+            {onNewProject && (
+              <Button size="sm" variant="primary" onClick={onNewProject} data-testid="designs-new-project">
+                <Icon name="plus" size={14} />{t('entry.navNewGame')}
+              </Button>
+            )}
           </div>
-          {showCollectionTabs ? (
-            <div
-              className="recent-projects__collection-switch"
-              role="radiogroup"
-              aria-label={heading ?? t('entry.navDrafts')}
-            >
-              {collectionOptions.map((option) => (
-                <button
-                  key={option.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={collection === option.id}
-                  className="recent-projects__collection-option"
-                  data-testid={`recent-projects-collection-${option.id}`}
-                  onClick={() => selectCollection(option.id)}
-                >
-                  {t(option.labelKey)}
-                </button>
-              ))}
-            </div>
-          ) : null}
+          {description && <p className="recent-projects__description">{description}</p>}
+          <div className={styles.search}>
+            <Input type="search" value={query} placeholder={t('designs.searchPlaceholder')}
+              aria-label={t('designs.filterAria')} onChange={event => setQuery(event.target.value)} />
+            {onRefresh && <Button variant="ghost" size="sm" disabled={refreshing} onClick={() => void refresh(true)}
+              aria-label={t(refreshing ? 'designs.statusRefreshing' : 'filesPanel.refresh')}
+              title={t(refreshing ? 'designs.statusRefreshing' : 'filesPanel.refresh')}>
+              <Icon name={refreshing ? 'spinner' : 'refresh'} size={15} />
+            </Button>}
+          </div>
           <div className="recent-projects__controls">
-            {<button
+            {onDelete && (
+              <button
                 type="button"
                 className={`recent-projects__select-toggle${selectionMode ? ' is-active' : ''}`}
                 aria-pressed={selectionMode}
@@ -834,44 +740,43 @@ return (
                 }}
               >
                 {t('recentProjects.multiSelect')}
-              </button>}
-            {null}
-            <div className="recent-projects__filter-wrap">
-              <button
-                type="button"
-                className="recent-projects__filter"
-                aria-haspopup="menu"
-                aria-expanded={openHeaderMenu === 'kind'}
-                onClick={() => setOpenHeaderMenu((current) => current === 'kind' ? null : 'kind')}
-              >
-                {kindFilterLabel(
-                  KIND_FILTER_OPTIONS.find((option) => option.id === kindFilter) ?? KIND_FILTER_OPTIONS[0]!,
-                  t,
-                )}
-                <Icon name="chevron-down" size={13} />
               </button>
-              {openHeaderMenu === 'kind' ? (
-                <div className="recent-projects__filter-menu" role="menu">
-                  {KIND_FILTER_OPTIONS.map((option) => (
-                    <button
-                      key={option.id}
-                      type="button"
-                      className={kindFilter === option.id ? 'is-active' : undefined}
-                      onClick={() => {
-                        trackCollection('filter', {
-                          filter_type: 'project_type',
-                          filter_value: option.id,
-                        });
-                        setKindFilter(option.id);
-                        setOpenHeaderMenu(null);
-                      }}
-                    >
-                      {kindFilterLabel(option, t)}
-                    </button>
-                  ))}
-                </div>
-              ) : null}
-            </div>
+            )}
+            {availableKinds.size > 1 && (
+              <div className="recent-projects__filter-wrap">
+                <button
+                  type="button"
+                  className="recent-projects__filter"
+                  aria-haspopup="menu"
+                  aria-expanded={openHeaderMenu === 'kind'}
+                  onClick={() => setOpenHeaderMenu((current) => current === 'kind' ? null : 'kind')}
+                >
+                  {t(kindOptions.find(option => option.id === kindFilter)?.labelKey ?? 'recentProjects.kindAll')}
+                  <Icon name="chevron-down" size={13} />
+                </button>
+                {openHeaderMenu === 'kind' ? (
+                  <div className="recent-projects__filter-menu" role="menu">
+                    {kindOptions.map((option) => (
+                      <button
+                        key={option.id}
+                        type="button"
+                        className={kindFilter === option.id ? 'is-active' : undefined}
+                        onClick={() => {
+                          trackCollection('filter', {
+                            filter_type: 'project_type',
+                            filter_value: option.id,
+                          });
+                          setKindFilter(option.id);
+                          setOpenHeaderMenu(null);
+                        }}
+                      >
+                        {t(option.labelKey)}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            )}
             <div
               className="recent-projects__filter-wrap"
               onKeyDown={(event) => {
@@ -996,22 +901,19 @@ return (
             {t('designs.selectedCount', { n: selectedCount })}
           </span>
           <div className="recent-projects__bulkbar-actions">
-            {null}
-            {null}
             {onDelete ? (
               <button
                 type="button"
                 className="danger"
-                disabled={bulkMutationDisabled}
-                title={bulkMutationTitle}
+                disabled={!selectedCount}
                 onClick={() => {
                   trackCollection('bulk_delete', {
                     selection_count_bucket: countBucket(selectedCount),
                   });
-                  setBulkDeleteOpen(true);
+                  setPendingSelection(selectionKey);
                 }}
               >
-                <Icon name="trash" size={14} /> {t('designs.deleteSelected')}
+                <Icon name="trash" size={14} /> {bulkAction}
               </button>
             ) : null}
             <button type="button" className="ghost" onClick={exitSelectionMode}>
@@ -1020,16 +922,17 @@ return (
           </div>
         </div>
       ) : null}
+      {refreshFailed && <p role="alert">{t('common.networkFailure')}</p>}
+      {normalizedQuery && !visibleProjects.length && (
+        <ProjectsNoMatch query={query} onClear={() => setQuery('')} />
+      )}
       <div
         ref={rowRef}
         className={`recent-projects__row${fullPageGrid ? ` recent-projects__row--${view}` : ''}${menuOpenId ? ' recent-projects__row--menu-open' : ''}${selectionMode ? ' is-selecting' : ''}`}
         role="list"
       >
         {visibleProjects.map(project => {
-          const cover = projectCover(
-            project,
-            coverByProject[project.id] ?? null
-          );
+          const cover = projectCover(project, coverByProject[coverKey(project)] ?? null);
           const selected = selectedProjectIds.has(project.id);
           const opening = openingProjectId === project.id;
           return (
@@ -1148,26 +1051,15 @@ return (
                   ) : (
                     <span className="recent-projects__card-glyph">{cover.initial}</span>
                   )}
-                  {null === project.id ? (
-                    <span
-                      aria-hidden
-                      style={{
-                        position: 'absolute',
-                        inset: 0,
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        background: 'rgba(255,255,255,0.55)',
-                        borderRadius: 'inherit',
-                      }}
-                    >
-                      <Icon name="spinner" size={18} />
-                    </span>
-                  ) : null}
                 </div>
                 <div className="recent-projects__card-meta">
                   <div className="recent-projects__card-name-row">
                     <span className="recent-projects__card-name">{project.name}</span>
+                    {project.status && project.status.value !== 'not_started' && (
+                      <span className={styles.status} data-status={project.status.value}>
+                        {t(STATUS_LABEL_KEYS[project.status.value])}
+                      </span>
+                    )}
                   </div>
                   <div className="recent-projects__card-footer">
                     <div className="recent-projects__card-time">
@@ -1176,9 +1068,7 @@ return (
                       </span>
                     </div>
                     <div className="design-card-tag-row">
-                      {(
-                        <ProjectTag category={projectCategory(project)} />
-                      )}
+                      <ProjectTag category={projectCategory(project)} />
                     </div>
                   </div>
                 </div>
@@ -1187,13 +1077,20 @@ return (
                 <div
                   className="recent-projects__card-menu-anchor"
                   ref={menuOpenId === project.id ? menuContainerRef : undefined}
+                  onKeyDown={event => {
+                    if (event.key !== 'Escape' || menuOpenId !== project.id) return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setMenuOpenId(null);
+                    event.currentTarget.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')?.focus();
+                  }}
                 >
                   <button
                     type="button"
-                  className="recent-projects__card-more"
-                  aria-label={t('designs.menuMore')}
-                  aria-haspopup="menu"
-                  aria-expanded={menuOpenId === project.id}
+                    className="recent-projects__card-more"
+                    aria-label={t('designs.menuMore')}
+                    aria-haspopup="menu"
+                    aria-expanded={menuOpenId === project.id}
                     onClick={(event) => {
                       event.stopPropagation();
                       trackCollection('more_menu', {
@@ -1245,7 +1142,7 @@ return (
                           onClick={() => requestDelete(project)}
                         >
                           <Icon name="close" size={14} />
-                          <span>{t('designs.menuDelete')}</span>
+                          <span>{t(project.metadata?.baseDir ? 'designs.removeAction' : 'designs.menuDelete')}</span>
                         </button>
                       ) : null}
                     </div>
@@ -1292,32 +1189,43 @@ return (
           </DialogFooter>
         </Dialog>
       ) : null}
-      {bulkDeleteFailure ? (
-        <Toast
-          message={bulkDeleteFailure}
-          role="alert"
-          tone="error"
-          portalToBody
-          onDismiss={() => setBulkDeleteFailure(null)}
-        />
-      ) : null}
+      {resultToast}
       <ProjectDeleteConfirmDialog
-          projectName={deleteFlow.target?.name ?? null}
-          keepsFolder={Boolean(deleteFlow.target?.metadata?.baseDir)}
-          pending={deleteFlow.pending}
-          failed={deleteFlow.failed}
-          errorCode={deleteFlow.errorCode}
-          onCancel={deleteFlow.cancel}
-          onConfirm={() => void deleteFlow.commit()}
-        />
-
-
-<ConfirmDialog open={bulkDeleteOpen} title={t('designs.deleteTitle')} destructive
-        onCancel={() => setBulkDeleteOpen(false)} onConfirm={() => void commitBulkDelete()}
-        confirmLabel={t('designs.deleteSelected')} cancelLabel={t('designs.renameCancel')}>
-        {t('designs.deleteSelectedConfirm', { n: selectedCount })}
+        projectName={deleteFlow.target?.name ?? null}
+        keepsFolder={Boolean(deleteFlow.target?.metadata?.baseDir)}
+        pending={deleteFlow.pending}
+        failed={deleteFlow.failed}
+        errorCode={deleteFlow.errorCode}
+        onCancel={deleteFlow.cancel}
+        onConfirm={() => void deleteFlow.commit()}
+      />
+      <ConfirmDialog
+        open={bulkDeleteOpen}
+        title={bulkAction}
+        destructive
+        onCancel={() => setPendingSelection(null)}
+        onConfirm={() => void commitBulkDelete()}
+        confirmLabel={bulkAction}
+        cancelLabel={t('designs.renameCancel')}
+      >
+        {managed.length > 0 && (
+          <>
+            <p>{t('designs.deleteSelectedConfirm')}</p>
+            <ul className={styles.bulkNames}>
+              {managed.map(project => <li key={project.id}>{project.name}</li>)}
+            </ul>
+          </>
+        )}
+        {imported.length > 0 && (
+          <>
+            <p>{t('designs.removeSelectedConfirm')}</p>
+            <ul className={styles.bulkNames}>
+              {imported.map(project => <li key={project.id}>{project.name}</li>)}
+            </ul>
+          </>
+        )}
       </ConfirmDialog>
-</section>
+    </section>
   );
 }
 

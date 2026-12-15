@@ -69,7 +69,7 @@ import {
   clearHomeComposerAttachments,
   stashHomeComposerAttachments,
 } from './state/home-composer-stash';
-import { daemonIsLive, fetchAppVersionInfo, fetchAgentsStream, fetchDesignTemplates, fetchPromptTemplates, fetchSkills, openExternalUrl, uploadProjectFiles, replaceProjectWorkingDir } from './providers/registry';
+import { daemonIsLive, fetchAppVersionInfo, fetchAgentsStream, fetchSkills, openExternalUrl, uploadProjectFiles, replaceProjectWorkingDir } from './providers/registry';
 import { openFirstPartyExternalLinkFromClick } from './first-party-external-link';
 import { OPEN_MEDIA_SETTINGS_EVENT, OPEN_SKILLS_SETTINGS_EVENT } from './settings-navigation';
 
@@ -124,7 +124,6 @@ import type {
   PluginShareAction,
   PluginShareProjectOutcome,
 } from './state/projects';
-import { readProjectDisplaySnapshot, writeProjectDisplaySnapshot } from './state/project-display-cache';
 import { getOpenPixoHost, type OpenPixoHostProjectImportSuccess } from '@openpixo/host';
 import { useI18n } from './i18n';
 import type {
@@ -136,9 +135,7 @@ import type {
   ChatAttachment,
   Project,
   ProjectMetadata,
-  ProjectTemplate,
   ProviderModelOption,
-  PromptTemplateSummary,
   SkillSummary,
 } from './types';
 
@@ -247,13 +244,6 @@ export function shouldRouteToFirstRunOnboarding(
   return true;
 }
 
-function workspaceProjectListViewForRoute(route: Route): 'all' | 'recent' | 'drafts' {
-  if (route.kind === 'home' && route.view === 'all-projects') return 'all';
-  if (route.kind === 'home' && route.view === 'drafts') return 'drafts';
-  if (route.kind === 'project') return 'all';
-  return 'recent';
-}
-
 export function shouldSyncMediaProvidersOnSave(
   mediaProviders: AppConfig['mediaProviders'],
   options?: { force?: boolean },
@@ -320,15 +310,9 @@ export function resetExecutionConfigAfterSignOut(config: AppConfig): AppConfig {
 type ProjectListRequest = {
   generation: number;
   mutationVersion: number;
-  accountGeneration: number;
-  scopeKey: string;
-  displayKey: string;
-
 };
 
 type PendingProjectNameProjection = {
-  accountGeneration: number;
-  scopeKey: string;
   project: Project;
   mutationVersion: number;
   confirmed: boolean;
@@ -341,21 +325,7 @@ type QueuedProjectRenameState = {
   tail: Promise<void>;
 };
 
-/**
- * The scope key for a caller with NO resolved workspace identity — either the
- * context has not landed yet (every fresh boot passes through this) or the
- * daemon has no workspace plane at all. It is deliberately NOT treated as "a
- * workspace you left": a boot that lists projects before the context resolves
- * did not read another workspace's data, so promoting `local` → `ws:member`
- * must not discard the list it just loaded.
- */
-const UNRESOLVED_PROJECT_LIST_SCOPE = 'local';
-
-function projectListScopeKey(): string {
-  return UNRESOLVED_PROJECT_LIST_SCOPE;
-}
-
-export function projectViewAuthorizationLifetimeKey(projectId: string): string { return projectId; }
+const LOCAL_PROJECT_SCOPE = 'local';
 
 export function buildPersistedConfig(next: AppConfig, current: AppConfig): AppConfig {
   const stalePrivacySnapshot =
@@ -470,7 +440,6 @@ export type ProjectRouteSurfaceState =
 
 interface SettingsReturnTarget {
   route: Route;
-  accountGeneration: number;
   identityScopeKey: string;
 }
 
@@ -486,14 +455,14 @@ export function settingsReturnTargetFor(
 ): SettingsReturnTarget | null {
   if (identityScopeKey === null) return null;
   if (route.kind === 'home' && route.view === 'settings') return null;
-  return { route: { ...route }, accountGeneration: 0, identityScopeKey };
+  return { route: { ...route }, identityScopeKey };
 }
 
 export function settingsCloseRoute(
   target: SettingsReturnTarget | null,
   identityScopeKey: string | null,
 ): Route {
-  return target && target.accountGeneration === 0 && target.identityScopeKey === identityScopeKey
+  return target && target.identityScopeKey === identityScopeKey
     ? target.route
     : { kind: 'home', view: 'home' };
 }
@@ -578,23 +547,6 @@ function AppInner() {
   useModalWindowDragGuard();
 
 
-  // Catalog display state is account-scoped in addition to Workspace-scoped.
-  // During an unseeded identity transition the hook intentionally retains the
-  // previous context while the replacement account is resolved; a pending
-  // sentinel makes that retained context unusable for display immediately.
-
-
-  const listCurrentWorkspaceProjects = useCallback(
-    (options?: { throwOnError?: boolean;  }) => {
-      const context = null;
-      return listProjects({
-        ...options,
-
-
-      });
-    },
-    [],
-  );
   useEffect(() => {
     const onFirstPartyExternalLink = (event: MouseEvent) => openFirstPartyExternalLinkFromClick(
       event,
@@ -717,29 +669,12 @@ function AppInner() {
   >({});
   // Functional skills (capabilities the agent invokes mid-task) — stays
   // small and lives under the Settings → Skills surface.
-  const [workspaceSkills, setWorkspaceSkills] = useState<{
-    identity: string;
-    items: SkillSummary[];
-    ready: boolean;
-  }>(() => ({
-    identity: "local",
+  const [skillCatalog, setSkillCatalog] = useState<{ items: SkillSummary[]; ready: boolean }>({
     items: [],
     ready: false,
-  }));
-  // A workspace-scoped response is safe to render only under the exact
-  // identity it was fetched for. The replacement read starts in an effect, so
-  // clearing in that effect would still paint one frame of A's skills under B.
-  // Derive the visible catalog during render instead: an identity mismatch is
-  // a fail-closed empty list until B's own response commits.
-  const skills =
-    workspaceSkills.identity === "local"
-      ? workspaceSkills.items
-      : [];
-  // Design templates (rendering catalogue: decks, prototypes, image/video/
-  // audio templates) — sourced from /api/design-templates and shown in the
-  // EntryView Templates tab. See specs/current/skills-and-design-templates.md.
-  const [designTemplates, setDesignTemplates] = useState<SkillSummary[]>([]);
-  const skillsRequestGenerationRef = useRef<Map<string, number>>(new Map());
+  });
+  const skills = skillCatalog.items;
+  const skillsRequestGenerationRef = useRef(0);
   const [projects, setProjects] = useState<Project[]>([]);
   const [pendingProjectCreation, setPendingProjectCreation] =
     useState<PendingProjectCreation | null>(null);
@@ -747,15 +682,8 @@ function AppInner() {
   // A ref, not the record: the record may already be cleared or replaced by a
   // newer send when a slow create finally goes out.
   const pendingProjectConversationIdsRef = useRef(new Map<string, string>());
-  // Hard block from the Home pre-run balance gate. Hosted here, not in
-  // EntryShell: the gate answers behind the optimistic pending frame, where
-  // EntryShell is already unmounted (OPEND-2614).
-
   const [appliedProjectListWitness, setAppliedProjectListWitness] = useState<{
-    displayKey: string;
-    scopeKey: string;
     generation: number;
-
     projectIds: ReadonlySet<string>;
   } | null>(null);
   const projectsRef = useRef<Project[]>(projects);
@@ -770,22 +698,6 @@ function AppInner() {
     );
   }, []);
   const pendingLocalProjectIdsRef = useRef<Set<string>>(new Set());
-  const currentProjectListScope = projectListScopeKey();
-  const currentPendingLocalProjectScope = [
-    0,
-    currentProjectListScope,
-  ].join(':');
-  const pendingLocalProjectScopeRef = useRef(currentPendingLocalProjectScope);
-  const projectAuthorizationScopeRef = useRef(currentProjectListScope);
-  const projectAuthorizationGenerationRef = useRef(0);
-  if (projectAuthorizationScopeRef.current !== currentProjectListScope) {
-    projectAuthorizationScopeRef.current = currentProjectListScope;
-    projectAuthorizationGenerationRef.current += 1;
-  }
-  if (pendingLocalProjectScopeRef.current !== currentPendingLocalProjectScope) {
-    pendingLocalProjectScopeRef.current = currentPendingLocalProjectScope;
-    pendingLocalProjectIdsRef.current.clear();
-  }
   const locallyDeletedProjectIdsRef = useRef<Map<string, number>>(new Map());
   const projectListMutationVersionRef = useRef(0);
   const projectRenameStatesRef = useRef<Map<string, QueuedProjectRenameState>>(new Map());
@@ -794,10 +706,6 @@ function AppInner() {
   );
   const projectListRequestGenerationRef = useRef(0);
   const latestAppliedProjectListGenerationRef = useRef(0);
-  const [templates, setTemplates] = useState<ProjectTemplate[]>([]);
-  const [promptTemplates, setPromptTemplates] = useState<
-    PromptTemplateSummary[]
-  >([]);
   const [appVersionInfo, setAppVersionInfo] = useState<AppVersionInfo | null>(
     null,
   );
@@ -818,28 +726,8 @@ function AppInner() {
   const [agentsLoading, setAgentsLoading] = useState(true);
   const [agentsReady, setAgentsReady] = useState(false);
   const [skillsLoading, setSkillsLoading] = useState(true);
-  // Functional skills and design templates are two independent registry reads
-  // that gate ONE loader: the EntryView must not stop spinning until both have
-  // answered, or whichever tab the user is on renders an incomplete catalog as
-  // if it were final. They are now read from two different places (the boot pass
-  // reads templates; the workspace-keyed effect reads skills once the caller's
-  // identity is known), so the pair of flags lives here rather than inside one
-  // effect's closure.
-  const skillRegistriesReadyRef = useRef({ functional: false, templates: false });
-  const markSkillRegistryReady = useCallback((half: 'functional' | 'templates') => {
-    skillRegistriesReadyRef.current[half] = true;
-    const { functional, templates } = skillRegistriesReadyRef.current;
-    if (functional && templates) setSkillsLoading(false);
-  }, []);
-  const [dsLoading, setDsLoading] = useState(false);
   const [projectsLoading, setProjectsLoading] = useState(true);
-  const [projectListFailure, setProjectListFailure] = useState<{
-    displayKey: string;
-    generation: number;
-  } | null>(null);
-  const [promptTemplatesLoading, setPromptTemplatesLoading] = useState(true);
-  const [designTemplatesReady, setDesignTemplatesReady] = useState(false);
-  const [promptTemplatesReady, setPromptTemplatesReady] = useState(false);
+  const [failedProjectListGeneration, setFailedProjectListGeneration] = useState<number | null>(null);
   // Goes true once the daemon-persisted config (agentId/designSystemId/etc.)
   // has merged into local state. Auto-selection effects below wait on this
   // so they don't race ahead of the daemon-stored choice and overwrite it
@@ -861,92 +749,23 @@ function AppInner() {
   const routeRef = useRef(route);
   routeRef.current = route;
   const settingsReturnTargetRef = useRef<SettingsReturnTarget | null>(null);
-  const workspaceProjectView = workspaceProjectListViewForRoute(route);
-  // Read-only mirror for the boot effect. The boot pass needs to know which
-  // project list to seed, but it must NOT restart when that answer changes:
-  // see the "boot is a one-shot" note on the bootstrap effect below. A
-  // dedicated effect already re-lists projects whenever the view or the
-  // workspace changes, so nothing is lost by the boot pass not reacting.
-  const workspaceProjectViewRef = useRef(workspaceProjectView);
-  workspaceProjectViewRef.current = workspaceProjectView;
-  // `listCurrentWorkspaceProjects` already collapses `workspaceView` to
-  // `undefined` when there is no resolved `workspaceContext` (see its
-  // `context ? options?.workspaceView ?? 'recent' : undefined` above), so the
-  // request it sends never actually varies by home tab outside a workspace.
-  // But the raw route-derived `workspaceProjectView` still changes string
-  // value on every 最近/全部/草稿 tab switch, and that alone is enough to
-  // re-run the effect below (dependency arrays compare the value passed in,
-  // not what the callback does with it) — re-fetching the identical list on
-  // every click. Mirror the callback's own collapse here so the effect's
-  // dependency is stable outside a workspace, matching the fetch it triggers.
-  const effectiveWorkspaceProjectView = undefined;
-  const projectDisplayAccountGeneration = 0;
-  const currentProjectDisplayKey = "local";
+  // Home and the local game library share the same readiness criteria.
+  const projectListFailed = failedProjectListGeneration !== null;
+  const localDataReady = daemonAppConfigReady && !projectsLoading
+    && appliedProjectListWitness !== null && !projectListFailed
+    && agentsReady && !agentsLoading && !skillsLoading && skillCatalog.ready;
   useStartupReady({
     visible: route.kind === 'home' && daemonAppConfigReady,
-    interactive: route.kind === 'home' && daemonAppConfigReady && true
-      && true && !projectsLoading
-      && appliedProjectListWitness?.displayKey === currentProjectDisplayKey
-      && projectListFailure?.displayKey !== currentProjectDisplayKey
-      && agentsReady && !agentsLoading && !skillsLoading && !dsLoading && !promptTemplatesLoading
-      && designTemplatesReady && promptTemplatesReady
-      && workspaceSkills.ready
-      && workspaceSkills.identity === "local",
+    interactive: route.kind === 'home' && localDataReady,
   });
-  // Page timing shares the authoritative Home gates, including scoped data.
-  // Independent data-driven destinations report Ready in their own component.
-  const pageWithSharedData = route.kind === 'home' && ['home', 'onboarding', 'projects', 'drafts', 'all-projects', 'design-systems', 'brands', 'settings'].includes(route.view);
+  const pageWithSharedData = route.kind === 'home' && ['home', 'onboarding', 'projects', 'drafts', 'all-projects', 'settings'].includes(route.view);
   usePageNavigationReady({
     page: navigationPage(route),
     visible: pageWithSharedData && daemonAppConfigReady,
-    ready: pageWithSharedData && daemonAppConfigReady && true
-      && true && !projectsLoading
-      && appliedProjectListWitness?.displayKey === currentProjectDisplayKey
-      && projectListFailure?.displayKey !== currentProjectDisplayKey
-      && agentsReady && !agentsLoading && !skillsLoading && !dsLoading && !promptTemplatesLoading
-      && designTemplatesReady && promptTemplatesReady
-      && workspaceSkills.ready
-      && workspaceSkills.identity === "local",
-    failure: pageWithSharedData && projectListFailure?.displayKey === currentProjectDisplayKey,
-    scopeKey: currentProjectDisplayKey,
+    ready: pageWithSharedData && localDataReady,
+    failure: pageWithSharedData && projectListFailed,
+    scopeKey: LOCAL_PROJECT_SCOPE,
   });
-  // Display snapshots are deliberately separate from authorization. They may
-  // prevent a warm view from flashing a loader, but every network read and
-  // mutation still carries the current request's independently verified
-  // Workspace context. An exact account/workspace/member+view hit is safe to
-  // render while it revalidates; any other identity is cleared before paint.
-  const projectListScopeRef = useRef(currentProjectListScope);
-  const projectDisplayKeyRef = useRef(currentProjectDisplayKey);
-  if (projectDisplayKeyRef.current !== currentProjectDisplayKey) {
-    const leftAResolvedWorkspace =
-      projectListScopeRef.current !== UNRESOLVED_PROJECT_LIST_SCOPE;
-    const snapshot = readProjectDisplaySnapshot();
-    // A create/import is immediately projected into `projects`, but opening
-    // that project changes the list projection from Home's `recent` to `all`.
-    // An older exact-scope `all` snapshot must not erase the pending local row:
-    // ProjectView can keep rendering from its route snapshot, while later
-    // rename callbacks then have no list row to update and Back restores the
-    // stale Home cards. Personal creates belong to recent/all/drafts; Team is
-    // intentionally excluded until the share mutation is authoritative.
-    const pendingProjects = effectiveWorkspaceProjectView === 'team'
-      ? []
-      : projects.filter((project) =>
-          pendingLocalProjectScopeRef.current === currentPendingLocalProjectScope
-          && pendingLocalProjectIdsRef.current.has(project.id)
-        );
-    projectListScopeRef.current = currentProjectListScope;
-    projectDisplayKeyRef.current = currentProjectDisplayKey;
-    if (snapshot) {
-      const snapshotIds = new Set(snapshot.projects.map((project) => project.id));
-      const preserved = pendingProjects.filter((project) => !snapshotIds.has(project.id));
-      setProjects(preserved.length > 0 ? [...preserved, ...snapshot.projects] : snapshot.projects);
-      setProjectsLoading(false);
-    } else if (leftAResolvedWorkspace) {
-      setProjects(pendingProjects);
-      setProjectsLoading(true);
-    }
-  }
-  const projectScopeRefreshMountedRef = useRef(false);
   const analytics = useAnalytics();
 
   // Single-flight guard for `/api/agents?stream=1`: beginning a new request
@@ -968,21 +787,11 @@ function AppInner() {
     return agentStreamRequestSeqRef.current === requestId;
   }, []);
 
-
-  // v2 schema removed the standalone `app_launch` event; the initial
-  // page_view fires from each top-level page surface (home / projects /
-  // plugins / integrations) instead.
-  // `detectClientType` still feeds analytics identity via the provider.
-  void detectClientType;
-
   const rememberLocalProject = useCallback((projectId: string) => {
     pendingLocalProjectIdsRef.current.add(projectId);
     locallyDeletedProjectIdsRef.current.delete(projectId);
     projectListMutationVersionRef.current += 1;
-    const context = null;
-
   }, []);
-
 
   const clearLocalProject = useCallback((projectId: string, options?: { deleted?: boolean }) => {
     pendingLocalProjectIdsRef.current.delete(projectId);
@@ -995,47 +804,20 @@ function AppInner() {
     }
   }, []);
 
-  const beginProjectListRequest = useCallback((
-    workspaceView: 'all' | 'recent' | 'drafts' | undefined,
-  ): ProjectListRequest => {
-    projectListRequestGenerationRef.current += 1;
-    const issuedContext = null;
-    const accountGeneration = 0;
-    const effectiveView = undefined;
-    return {
-      generation: projectListRequestGenerationRef.current,
-      mutationVersion: projectListMutationVersionRef.current,
-      accountGeneration,
-      scopeKey: projectListScopeKey(),
-      displayKey: "local",
-
-    };
-  }, []);
+  const beginProjectListRequest = useCallback((): ProjectListRequest => ({
+    generation: ++projectListRequestGenerationRef.current,
+    mutationVersion: projectListMutationVersionRef.current,
+  }), []);
 
   const recordProjectListFailure = useCallback((request: ProjectListRequest) => {
-    if (
-      request.generation === projectListRequestGenerationRef.current
-      && request.accountGeneration === 0
-      && request.scopeKey === projectListScopeKey()
-    ) {
-      setProjectListFailure({ displayKey: request.displayKey, generation: request.generation });
+    if (request.generation === projectListRequestGenerationRef.current) {
+      setFailedProjectListGeneration(request.generation);
     }
   }, []);
 
   const reconcileFetchedProjects = useCallback((list: Project[], request: ProjectListRequest) => {
-    if (
-      request.accountGeneration !== 0
-      || request.scopeKey !== projectListScopeKey()
-    ) {
-      return false;
-    }
     const projectedList = list.map((project) => {
-      const key = JSON.stringify([
-        request.accountGeneration,
-        request.scopeKey,
-        project.id,
-      ]);
-      const pending = pendingProjectNameProjectionsRef.current.get(key);
+      const pending = pendingProjectNameProjectionsRef.current.get(project.id);
       if (!pending) return project;
       if (
         pending.confirmed
@@ -1046,7 +828,7 @@ function AppInner() {
         // only protects requests that were already in flight when the local
         // optimistic rename began; keeping it past the first post-write read
         // would permanently hide later remote renames.
-        pendingProjectNameProjectionsRef.current.delete(key);
+        pendingProjectNameProjectionsRef.current.delete(project.id);
         return project;
       }
       return {
@@ -1097,17 +879,9 @@ function AppInner() {
       return true;
     }
     latestAppliedProjectListGenerationRef.current = request.generation;
-    setProjectListFailure((failure) =>
-      failure?.displayKey === request.displayKey && request.generation >= failure.generation
-        ? null
-        : failure);
-    setAppliedProjectListWitness({
-      displayKey: request.displayKey,
-      scopeKey: request.scopeKey,
-      generation: request.generation,
-
-      projectIds: fetchedIds,
-    });
+    setFailedProjectListGeneration(failure =>
+      failure !== null && request.generation >= failure ? null : failure);
+    setAppliedProjectListWitness({ generation: request.generation, projectIds: fetchedIds });
     for (const id of fetchedIds) pendingLocalProjectIds.delete(id);
     for (const [id, deletedAtMutationVersion] of locallyDeletedProjectIds) {
       if (
@@ -1126,7 +900,6 @@ function AppInner() {
       activeDeletedProjectIds.size > 0
         ? new Set(visibleList.map((project) => project.id))
         : fetchedIds;
-    writeProjectDisplaySnapshot(visibleList);
     setProjects((current) => {
       const preserved = current.filter(
         (project) =>
@@ -1157,8 +930,6 @@ function AppInner() {
     if (config.telemetry?.metrics !== true) return;
     analytics.setIdentity(config.installationId ?? null);
   }, [analytics.setIdentity, config.installationId, config.telemetry?.metrics]);
-
-  const identityScopeKey = "local";
 
   // v2 analytics requires every event to carry the configure-state
   // triplet (has_available_configure_cli / configure_type /
@@ -1283,9 +1054,7 @@ function AppInner() {
   // rewrites the merged config back to localStorage + the daemon. Re-running it
   // on navigation replays both: a user is re-judged against a config read that
   // may lag their own completion, and gets bounced into the first-run flow they
-  // already finished. Anything route- or workspace-derived that boot needs must
-  // be read through a ref (see `workspaceProjectViewRef`), and anything that
-  // must react to those changes belongs in its own effect.
+  // already finished.
   useEffect(() => {
     let cancelled = false;
     let effectAgentStreamAbort: AbortController | null = null;
@@ -1299,9 +1068,7 @@ function AppInner() {
         // instead of the entry view sitting on indefinite spinners.
         setAgentsLoading(false);
         setSkillsLoading(false);
-        setDsLoading(false);
         setProjectsLoading(false);
-        setPromptTemplatesLoading(false);
         setDaemonConfigLoaded(true);
         setDaemonAppConfigReady(false);
         return;
@@ -1341,16 +1108,8 @@ function AppInner() {
           setAgentsLoading(false);
         });
 
-      // The retired template registry requires no startup read. Functional
-      // skills load independently through refreshSkills.
-      setDesignTemplatesReady(true);
-      markSkillRegistryReady('templates');
-
-      const request = beginProjectListRequest(workspaceProjectViewRef.current);
-      void listCurrentWorkspaceProjects({
-        throwOnError: true,
-
-      }).then((list) => {
+      const request = beginProjectListRequest();
+      void listProjects({ throwOnError: true }).then((list) => {
         if (!cancelled) reconcileFetchedProjects(list, request);
       }).catch(() => {
         if (!cancelled) recordProjectListFailure(request);
@@ -1358,14 +1117,6 @@ function AppInner() {
         if (!cancelled) setProjectsLoading(false);
       });
 
-
-      let promptsReady = true;
-      void fetchPromptTemplates({ onReadResult: ready => { promptsReady = ready; } }).then((list) => {
-        if (cancelled) return;
-        setPromptTemplatesReady(promptsReady);
-        setPromptTemplates(list);
-        setPromptTemplatesLoading(false);
-      });
 
       void fetchAppVersionInfo().then((info) => {
         if (cancelled) return;
@@ -1448,32 +1199,13 @@ function AppInner() {
       cancelled = true;
       effectAgentStreamAbort?.abort();
     };
-    // `workspaceProjectView` is intentionally absent: it is route-derived, and
-    // depending on it would turn this one-shot boot pass into a per-navigation
-    // one. It is read through `workspaceProjectViewRef` instead.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     beginAgentStreamRequest,
     beginProjectListRequest,
     isCurrentAgentStreamRequest,
-    listCurrentWorkspaceProjects,
     reconcileFetchedProjects,
     recordProjectListFailure,
-  ]);
-
-  // Keep the active projection's last-good display in sync with optimistic
-  // local mutations (rename/delete/create). Related projections are marked
-  // dirty by the mutation helpers and still revalidate when selected.
-  useEffect(() => {
-    if (projectsLoading) return;
-    writeProjectDisplaySnapshot(projects);
-  }, [
-    currentProjectDisplayKey,
-    effectiveWorkspaceProjectView,
-    projectDisplayAccountGeneration,
-    projects,
-    projectsLoading,
-    null,
   ]);
 
   // Auto-pick the first available agent once both the daemon-stored config
@@ -1505,118 +1237,33 @@ function AppInner() {
   ]);
 
   const refreshProjectsStrict = useCallback(async () => {
-    const request = beginProjectListRequest(workspaceProjectView);
+    const request = beginProjectListRequest();
     try {
-      const list = await listCurrentWorkspaceProjects({
-        throwOnError: true,
-
-      });
+      const list = await listProjects({ throwOnError: true });
       reconcileFetchedProjects(list, request);
     } catch (error) {
       recordProjectListFailure(request);
       throw error;
     }
-  }, [beginProjectListRequest, listCurrentWorkspaceProjects, reconcileFetchedProjects, recordProjectListFailure, workspaceProjectView]);
+  }, [beginProjectListRequest, reconcileFetchedProjects, recordProjectListFailure]);
 
   const refreshProjects = useCallback(
     () => refreshProjectsStrict().catch(() => {}),
     [refreshProjectsStrict],
   );
 
-  useEffect(() => {
-    // Bootstrap already reads this exact scope on mount. Only re-list after
-    // the resolved workspace identity or a workspace-specific route changes;
-    // local navigation does not alter the unscoped project catalogue.
-    if (!projectScopeRefreshMountedRef.current) {
-      projectScopeRefreshMountedRef.current = true;
-      return;
-    }
-    let cancelled = false;
-    const request = beginProjectListRequest(effectiveWorkspaceProjectView);
-    const snapshot = readProjectDisplaySnapshot();
-    if (snapshot) {
-      setProjects(snapshot.projects);
-      setProjectsLoading(false);
-    } else {
-      setProjectsLoading(true);
-    }
-    (async () => {
-      for (let attempt = 0; attempt < 2; attempt++) {
-        try {
-          const list = await listCurrentWorkspaceProjects({
-            throwOnError: true,
-
-          });
-          if (!cancelled) reconcileFetchedProjects(list, request);
-          return;
-        } catch (err) {
-          if (cancelled) return;
-          if (attempt === 0) {
-            // Switching into a team workspace can race the daemon's remote
-            // team-project-catalog session warming up for it (recvqaeREM6pdv:
-            // a transient 502 here used to be silently downgraded to an empty
-            // list, which HomeView cannot tell apart from a genuinely empty
-            // workspace and renders as the first-run empty state). Retry once
-            // before giving up instead of reconciling a failure as "no
-            // projects".
-            await new Promise((resolve) => setTimeout(resolve, 1200));
-            continue;
-          }
-          recordProjectListFailure(request);
-          console.error('[projects] failed to refresh after workspace switch', err);
-        }
-      }
-    })().finally(() => {
-      if (!cancelled) setProjectsLoading(false);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    undefined,
-    beginProjectListRequest,
-    currentProjectDisplayKey,
-    effectiveWorkspaceProjectView,
-    listCurrentWorkspaceProjects,
-    reconcileFetchedProjects,
-    recordProjectListFailure,
-  ]);
-
   const refreshSkills = useCallback(async () => {
-    const issuedCatalogIdentity = 'local';
-    const requestGeneration =
-      (skillsRequestGenerationRef.current.get(issuedCatalogIdentity) ?? 0) + 1;
-    skillsRequestGenerationRef.current.set(issuedCatalogIdentity, requestGeneration);
+    const generation = ++skillsRequestGenerationRef.current;
     let ready = true;
-    const list = await fetchSkills({ onReadResult: success => { ready = success; } });
-    // Only the latest refresh may replace the local catalog.
-    if (
-      skillsRequestGenerationRef.current.get(issuedCatalogIdentity) !== requestGeneration
-    ) return;
-    setWorkspaceSkills({
-      identity: issuedCatalogIdentity,
-      items: list,
-      ready,
-    });
-    markSkillRegistryReady('functional');
-  }, [markSkillRegistryReady]);
+    const items = await fetchSkills({ onReadResult: success => { ready = success; } });
+    if (skillsRequestGenerationRef.current !== generation) return;
+    setSkillCatalog({ items, ready });
+    setSkillsLoading(false);
+  }, []);
 
-  const skillsReadIdentity = "local";
-  const skillsReadIdentityRef = useRef<string | null>(null);
   useEffect(() => {
-
-    if (skillsReadIdentityRef.current === skillsReadIdentity) return;
-    skillsReadIdentityRef.current = skillsReadIdentity;
-
-    void refreshSkills();
-  }, [
-    false,
-    false,
-    skillsReadIdentity,
-    refreshSkills,
-    undefined,
-  ]);
-
+    if (skillsRequestGenerationRef.current === 0) void refreshSkills();
+  }, [refreshSkills]);
 
   const reloadMediaProvidersFromDaemon = useCallback(async () => {
     const result = await fetchMediaProvidersFromDaemon();
@@ -1954,11 +1601,6 @@ function AppInner() {
       const stagedFiles = Array.isArray(input.pendingFiles)
         ? input.pendingFiles.filter((file): file is File => file instanceof File)
         : [];
-      // PRODUCT INVARIANT: ordinary project creation is local. Reuse a
-      // current in-memory Workspace snapshot for `personal` + `local_only`
-      // attribution when available, but never start identity discovery or
-      // block creation on Workspace availability.
-      const createWorkspaceState = null;
       const optimisticProjectId = randomUUID();
       const optimisticConversationId = randomUUID();
       const now = Date.now();
@@ -1973,7 +1615,6 @@ function AppInner() {
         ...(input.appliedPluginSnapshotId
           ? { appliedPluginSnapshotId: input.appliedPluginSnapshotId }
           : {}),
-        ...({}),
       };
       rememberLocalProject(optimisticProjectId);
       holdProjectRunStatusReads(optimisticProjectId);
@@ -2035,13 +1676,6 @@ function AppInner() {
         ? input.pendingFiles.filter((file): file is File => file instanceof File)
         : [];
       try {
-        // PRODUCT INVARIANT: ordinary project creation is local. Reuse a
-        // current in-memory Workspace snapshot for `personal` + `local_only`
-        // attribution when available, but never start identity discovery or
-        // block creation on Workspace availability. Remote share/sync/move
-        // operations retain their authoritative gates.
-        const createWorkspaceState = null;
-
         // An auto-send create that did not come through Home's composer opens
         // its frame here; Home's own sends arrive with the frame already up.
         if (input.autoSendFirstMessage && !optimisticProjectId) {
@@ -2064,7 +1698,6 @@ function AppInner() {
             ? { appliedPluginSnapshotId: input.appliedPluginSnapshotId }
             : {}),
           ...(input.pluginInputs ? { pluginInputs: input.pluginInputs } : {}),
-          ...({}),
           ...(input.exampleReference
             ? { exampleReference: input.exampleReference }
             : {}),
@@ -2461,7 +2094,6 @@ function AppInner() {
   // through the normal daemon API.
   const handleImportFolderResponse = useCallback(async (result: OpenPixoHostProjectImportSuccess) => {
     rememberLocalProject(result.projectId);
-    const importedProjectContext = null;
     const project = await getProject(result.projectId);
     if (project != null) {
       setProjects((curr) => [project, ...curr.filter((p) => p.id !== project.id)]);
@@ -2482,16 +2114,14 @@ function AppInner() {
         updatedAt: Date.now(),
       };
       setProjects((curr) => [stub, ...curr.filter((p) => p.id !== stub.id)]);
-      const request = beginProjectListRequest(workspaceProjectView);
-      const list = await listCurrentWorkspaceProjects({  });
-      reconcileFetchedProjects(list, request);
+      await refreshProjects();
     }
     navigate({
       kind: 'project',
       projectId: result.projectId,
       fileName: null,
     });
-  }, [beginProjectListRequest, listCurrentWorkspaceProjects, rememberLocalProject, reconcileFetchedProjects, workspaceProjectView]);
+  }, [refreshProjects, rememberLocalProject]);
 
   const openProjectForNavigation = useCallback(async (
     id: string,
@@ -2499,8 +2129,6 @@ function AppInner() {
     projectTitleHint?: ProjectTitleHint,
   ): Promise<boolean> => {
     const routeFileName = fileName ?? null;
-    const openingAuthorizationGeneration = projectAuthorizationGenerationRef.current;
-    const openingScopeIsCurrent = () => projectAuthorizationGenerationRef.current === openingAuthorizationGeneration;
     const navigateToOpenedProject = () => {
       navigate({ kind: 'project', projectId: id, fileName: routeFileName });
       return true;
@@ -2508,19 +2136,12 @@ function AppInner() {
     if (projectsRef.current.some((project) => project.id === id)) return navigateToOpenedProject();
     try {
       const project = await getProject(id);
-      if (!openingScopeIsCurrent()) return false;
       if (project) {
-        setProjects((curr) => openingScopeIsCurrent()
-          ? [
-              project,
-              ...curr.filter((candidate) => candidate.id !== project.id),
-            ]
-          : curr);
+        setProjects(curr => [project, ...curr.filter(candidate => candidate.id !== project.id)]);
         return navigateToOpenedProject();
       }
-      const request = beginProjectListRequest('all');
-      const list = await listCurrentWorkspaceProjects({  });
-      if (!openingScopeIsCurrent()) return false;
+      const request = beginProjectListRequest();
+      const list = await listProjects({ throwOnError: true });
       reconcileFetchedProjects(list, request);
       const fetchedProject = locallyDeletedProjectIdsRef.current.has(id)
         ? undefined
@@ -2529,16 +2150,13 @@ function AppInner() {
         return navigateToOpenedProject();
       }
     } catch {
-      // Fall through to the same visible missing-project state. The daemon can
-      // return 404 or transiently fail while reconciling a deleted backing
-      // project; either way the user needs feedback instead of a silent bounce.
+      setProjectOpenError(t('entry.projectsLoadFailed'));
+      return false;
     }
-    if (!openingScopeIsCurrent()) return false;
     setProjectOpenError(t('project.missing'));
     return false;
   }, [
     beginProjectListRequest,
-    listCurrentWorkspaceProjects,
     reconcileFetchedProjects,
     t,
   ]);
@@ -2554,18 +2172,11 @@ function AppInner() {
       observeNavigation(() => navigationTiming.cancel('superseded'));
       return openProjectForNavigation(id, fileName, projectTitleHint);
     }
-    const openingAccountGeneration = 0;
-    const openingAuthorizationGeneration = projectAuthorizationGenerationRef.current;
     const navigationId = observeNavigation(() => navigationTiming.begin(source, { projectId: id }));
     try {
       const opened = await openProjectForNavigation(id, fileName, projectTitleHint);
-      if (!opened) {
-        if (0 !== openingAccountGeneration
-          || projectAuthorizationGenerationRef.current !== openingAuthorizationGeneration) {
-          if (navigationId) observeNavigation(() => navigationTiming.finish(navigationId, 'cancelled', 'scope_changed'));
-        } else {
-          if (navigationId) observeNavigation(() => navigationTiming.finish(navigationId, 'failed', 'open_unavailable'));
-        }
+      if (!opened && navigationId) {
+        observeNavigation(() => navigationTiming.finish(navigationId, 'failed', 'open_unavailable'));
       }
       return opened;
     } catch (error) {
@@ -2575,12 +2186,6 @@ function AppInner() {
   }, [openProjectForNavigation]);
 
   const handleDeleteProject = useCallback(async (id: string) => {
-    // Carry the active workspace identity so the daemon's cross-workspace
-    // ownership check actually runs — see deleteProject's docblock
-    // (recvq5ecTkar91: a leaked-in project was really deletable, not just
-    // visible, because this call sent no workspace headers at all).
-    const mutationContext = null;
-    const mutationAccountGeneration = 0;
     await deleteProjectApi(id);
 
     clearLocalProject(id, { deleted: true });
@@ -2597,15 +2202,7 @@ function AppInner() {
     const trimmed = name.trim();
     if (!trimmed) return;
     const previous = projectsRef.current.find((project) => project.id === id) ?? null;
-    const renameContext = null;
-    const renameAccountGeneration = 0;
-    const renameScopeKey = projectListScopeKey();
-    const renameProjectionKey = JSON.stringify([
-      renameAccountGeneration,
-      renameScopeKey,
-      id,
-    ]);
-    let renameState = projectRenameStatesRef.current.get(renameProjectionKey);
+    let renameState = projectRenameStatesRef.current.get(id);
     if (!renameState || renameState.pending === 0) {
       if (!previous) return;
       renameState = {
@@ -2614,16 +2211,14 @@ function AppInner() {
         pending: 0,
         tail: Promise.resolve(),
       };
-      projectRenameStatesRef.current.set(renameProjectionKey, renameState);
+      projectRenameStatesRef.current.set(id, renameState);
     }
     const renameGeneration = ++renameState.generation;
     renameState.pending += 1;
     projectListMutationVersionRef.current += 1;
     const renameMutationVersion = projectListMutationVersionRef.current;
     const optimistic = { ...(previous ?? renameState.confirmed), name: trimmed };
-    pendingProjectNameProjectionsRef.current.set(renameProjectionKey, {
-      accountGeneration: renameAccountGeneration,
-      scopeKey: renameScopeKey,
+    pendingProjectNameProjectionsRef.current.set(id, {
       project: optimistic,
       mutationVersion: renameMutationVersion,
       confirmed: false,
@@ -2636,20 +2231,16 @@ function AppInner() {
       const persisted = await patchProject(id, { name: trimmed });
       if (persisted) renameState.confirmed = persisted;
       const isLatestQueuedRename =
-        projectRenameStatesRef.current.get(renameProjectionKey) === renameState
+        projectRenameStatesRef.current.get(id) === renameState
         && renameState.generation === renameGeneration;
       if (!isLatestQueuedRename) return;
       const nextProject = persisted ?? renameState.confirmed;
-      const pendingProjection = pendingProjectNameProjectionsRef.current.get(renameProjectionKey);
+      const pendingProjection = pendingProjectNameProjectionsRef.current.get(id);
       if (pendingProjection?.mutationVersion === renameMutationVersion) {
         pendingProjection.project = nextProject;
         pendingProjection.confirmed = true;
       }
 
-      const isCurrentScope =
-        0 === renameAccountGeneration
-        && projectListScopeKey() === renameScopeKey;
-      if (!isCurrentScope) return;
       if (!persisted) {
         setProjects((current) => current.map((project) =>
           project.id === id && project.name === trimmed
@@ -2684,9 +2275,9 @@ function AppInner() {
       renameState.pending -= 1;
       if (
         renameState.pending === 0
-        && projectRenameStatesRef.current.get(renameProjectionKey) === renameState
+        && projectRenameStatesRef.current.get(id) === renameState
       ) {
-        projectRenameStatesRef.current.delete(renameProjectionKey);
+        projectRenameStatesRef.current.delete(id);
       }
     });
     await queued;
@@ -2713,8 +2304,6 @@ function AppInner() {
         p.id === projectId ? { ...p, pendingPrompt: undefined } : p,
       ),
     );
-    const mutationContext = null;
-
     void patchProject(projectId, { pendingPrompt: null });
   }, [route]);
 
@@ -2725,21 +2314,11 @@ function AppInner() {
     setProjects((curr) =>
       curr.map((p) => (p.id === projectId ? { ...p, updatedAt } : p)),
     );
-    const mutationContext = null;
-
     void patchProject(projectId, { updatedAt });
   }, [route]);
 
   const handleProjectChange = useCallback((updated: Project) => {
-    // ProjectView is pinned to the opened project's persisted Workspace, which
-    // can differ from the shell's ambient selection while a switch settles.
-    // Patch every list projection for that exact principal so an inline rename
-    // cannot restore an old title when the user next opens Personal or Team.
-    const projectContext = null;
-    const accountGeneration = 0;
-    // A cold deep link can mount from this route-owned snapshot before the
-    // ambient project list resolves. Keep that independent row current too,
-    // but only under the exact account + Workspace principal that opened it.
+    // Keep a deep link's snapshot current even before the initial list arrives.
     const routeSnapshot = routeProjectSnapshotRef.current;
     const routeSnapshotMatches = routeRef.current.kind === 'project'
       && routeRef.current.projectId === updated.id
@@ -2770,28 +2349,13 @@ function AppInner() {
   const handleProjectRenameStarted = useCallback((
     optimistic: Project,
   ): ProjectRenameFenceToken => {
-    const context = null;
-    const accountGeneration = 0;
-    const scopeKey = projectListScopeKey();
-    projectListMutationVersionRef.current += 1;
-    const mutationVersion = projectListMutationVersionRef.current;
-    const key = JSON.stringify([accountGeneration, scopeKey, optimistic.id]);
-    pendingProjectNameProjectionsRef.current.set(
-      key,
-      {
-        accountGeneration,
-        scopeKey,
-        project: optimistic,
-        mutationVersion,
-        confirmed: false,
-      },
-    );
-    return {
-      accountGeneration,
-      scopeKey,
-      projectId: optimistic.id,
+    const mutationVersion = ++projectListMutationVersionRef.current;
+    pendingProjectNameProjectionsRef.current.set(optimistic.id, {
+      project: optimistic,
       mutationVersion,
-    };
+      confirmed: false,
+    });
+    return { projectId: optimistic.id, mutationVersion };
   }, []);
 
   const handleProjectRenameSettled = useCallback((
@@ -2799,8 +2363,7 @@ function AppInner() {
     confirmed: Project,
   ) => {
     if (!token || token.projectId !== confirmed.id) return;
-    const key = JSON.stringify([token.accountGeneration, token.scopeKey, token.projectId]);
-    const pending = pendingProjectNameProjectionsRef.current.get(key);
+    const pending = pendingProjectNameProjectionsRef.current.get(token.projectId);
     if (!pending || pending.mutationVersion !== token.mutationVersion) return;
     pending.project = confirmed;
     pending.confirmed = true;
@@ -2858,12 +2421,7 @@ function AppInner() {
   } else {
     routeProjectSnapshotRef.current = null;
   }
-  // Never mount ProjectView around the synthetic "Untitled" placeholder. Its
-  // effects immediately fan out project-owned reads, but before the project
-  // list lands there is no persisted Workspace id with which to scope them.
-  // Waiting for the real row is the authorization gate that turns the cold
-  // start from two headerless 400 waves plus a scoped retry into one scoped
-  // wave. Unbound local projects still mount as soon as their real row lands.
+  // Wait for a real record before ProjectView starts project-owned reads.
   const activeProject = loadedActiveProject;
 
 
@@ -2904,13 +2462,7 @@ function AppInner() {
     }),
     [projects, activeProject, route],
   );
-  const activeProjectAuthorizationKey =
-    route.kind === 'project'
-      ? projectViewAuthorizationLifetimeKey(route.projectId)
-      : null;
 
-  // A full-page refresh/deep link does not pass through EntryShell's card
-  // click, and the local list may already contain a stale shared-project row.
   // Fetch a deep-linked local project that was absent from the initial list.
   const routeProjectListed = route.kind === 'project' && projects.some((p) => p.id === route.projectId);
   useEffect(() => {
@@ -2979,11 +2531,11 @@ function AppInner() {
       setSettingsOpen(true);
       return;
     }
-    settingsReturnTargetRef.current = settingsReturnTargetFor(currentRoute, identityScopeKey);
+    settingsReturnTargetRef.current = settingsReturnTargetFor(currentRoute, LOCAL_PROJECT_SCOPE);
     setSettingsWelcome(false);
     setSettingsInitialSection(section);
     navigate({ kind: 'home', view: 'settings' });
-  }, [identityScopeKey]);
+  }, []);
 
   useEffect(() => {
     const handleOpenMediaSettings = () => openSettings('media');
@@ -3035,35 +2587,6 @@ function AppInner() {
     return () => window.removeEventListener('keydown', onKeyDown, { capture: true });
   }, [openSettings]);
 
-  // When the user lands on the entry view (route.kind === 'home'), pull
-  // a fresh template list. The template store is global — if they just
-  // saved a template inside a project, returning home should reflect it
-  // immediately in the From-template tab without forcing a page reload.
-  // Same rationale for design systems: a brand extraction (or any in-project
-  // design-system creation) registers a `user:<id>` system out of band, so the
-  // Design systems tab must re-fetch to show it — and the brand-ready prompt
-  // relies on the new system being present so it can preselect it.
-
-  // Existing card grids (ProjectsPanel, ProjectView), pickers (NewProjectPanel,
-  // ChatComposer mention) all look skills up by id without caring whether
-  // the id resolves to a functional skill or a design template. Pass them
-  // the union so the post-split refactor stays invisible to those callers.
-  const allSkillSummaries = useMemo(
-    () => [...skills, ...designTemplates],
-    [skills, designTemplates],
-  );
-  const enabledSkills = useMemo(
-    () =>
-      allSkillSummaries.filter(
-        (s) => !(config.disabledSkills ?? []).includes(s.id),
-      ),
-    [allSkillSummaries, config.disabledSkills],
-  );
-  // Functional-skills-only enabled subset — what ProjectView's chat
-  // composer @-picker should see. Without this, a skill the user has
-  // disabled in Settings still appears in an existing project's @-mention
-  // popover and can ride along to the daemon via skillIds, breaking the
-  // Library toggle for projects opened on the post-split branch.
   const enabledFunctionalSkills = useMemo(
     () =>
       skills.filter(
@@ -3071,17 +2594,6 @@ function AppInner() {
       ),
     [skills, config.disabledSkills],
   );
-  // Templates-only enabled subset — what the EntryView Templates gallery
-  // actually renders. Filtering in App keeps the EntryView prop surface
-  // narrow ("here are the templates the user has not disabled").
-  const enabledDesignTemplates = useMemo(
-    () =>
-      designTemplates.filter(
-        (s) => !(config.disabledSkills ?? []).includes(s.id),
-      ),
-    [designTemplates, config.disabledSkills],
-  );
-
   const handleCloseSettings = () => {
     // Closing Settings is still the canonical "I'm done" gesture now that
     // there is no global Save button. The same close path is shared by the
@@ -3102,7 +2614,7 @@ function AppInner() {
     if (route.kind === 'home' && route.view === 'settings') {
       const returnTarget = settingsReturnTargetRef.current;
       settingsReturnTargetRef.current = null;
-      navigate(settingsCloseRoute(returnTarget, identityScopeKey));
+      navigate(settingsCloseRoute(returnTarget, LOCAL_PROJECT_SCOPE));
     }
   };
 
@@ -3154,6 +2666,10 @@ function AppInner() {
       providerModelsCache={providerModelsCache}
       onProviderModelsCacheChange={setProviderModelsCache}
       onOpenIntegrations={() => openSettings('mcpClient')}
+      onOpenMarketplace={presentation === 'page' ? () => {
+        setSettingsInitialSection('advanced');
+        navigate({ kind: 'marketplace' });
+      } : undefined}
     />
     </Suspense>
   );
@@ -3218,9 +2734,6 @@ function AppInner() {
           ? deepLinkResolutionFailure.failure
           : undefined,
     });
-    const signedOutObservedShare = null;
-    const signedOutShareFallback = null;
-    const localObservedShare = null;
     // A Home send's project is ProjectView from the click (OPEND-3334): the
     // view mounts on the optimistic row, holds every project read until the
     // create answers, and stays the same instance through the first turn.
@@ -3267,10 +2780,8 @@ function AppInner() {
         <div className="app">
         <Suspense fallback={null}>
         <ProjectView
-          key={projectViewAuthorizationLifetimeKey(activeProject.id)}
+          key={activeProject.id}
           project={activeProject}
-
-
           initialProjectDetail={
             routeProjectSnapshotRef.current?.project.id === activeProject.id
             && routeProjectSnapshotRef.current.resolvedDir !== undefined
@@ -3281,11 +2792,7 @@ function AppInner() {
               : undefined
           }
 
-          projectAuthorizationKey={
-            activeProjectAuthorizationKey ?? activeProject.id
-          }
-
-
+          projectAuthorizationKey={activeProject.id}
           routeFileName={route.fileName}
           routeConversationId={route.conversationId ?? null}
           pendingAgentSelection={pendingAgentSelection}
@@ -3293,7 +2800,6 @@ function AppInner() {
           config={config}
           agents={agents}
           skills={enabledFunctionalSkills}
-          designTemplates={designTemplates}
           daemonLive={daemonLive}
           onModeChange={handleModeChange}
           onAgentChange={handleAgentChange}
@@ -3335,7 +2841,7 @@ function AppInner() {
       <EntryView
         onBeginProjectCreation={beginOptimisticProjectCreation}
 
-        skills={enabledSkills}
+        skills={enabledFunctionalSkills}
         projects={projects}
         agents={agents}
         agentsLoading={agentsLoading}
@@ -3358,12 +2864,9 @@ function AppInner() {
         onSkillsRefresh={refreshSkills}
         onSkillsChanged={handleSkillsChanged}
         onRefreshAgents={refreshAgents}
-        skillsLoading={
-          workspaceSkills.identity !== "local" || skillsLoading
-        }
+        skillsLoading={skillsLoading}
         projectsLoading={projectsLoading}
-        projectsLoadFailed={projectListFailure?.displayKey === currentProjectDisplayKey}
-        promptTemplatesLoading={promptTemplatesLoading}
+        projectsLoadFailed={projectListFailed}
         onCreateProject={handleCreateProject}
         onCreatePluginShareProject={handleCreatePluginShareProject}
         onImportFolder={handleImportFolder}

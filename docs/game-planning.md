@@ -79,6 +79,21 @@ steps in the project's own playtest.
 - Approval records the newest agent message as `metadata.gamePlan.approvedPlan`, so build turns see the plan whatever the transcript keeps.
 - The user can build the next stage in a fresh conversation of the project (`POST /api/projects/:id/game-plan/next-stage-conversation`, `pixo game plan next-stage`). Its first message names the stage, read from the last stage label, so stages stay without daemon state.
 
+### Reviewing player flow
+
+Use [game-flow-review](../skills/game-flow-review/SKILL.md) within these steps.
+For a new game, identify the player's decision and its visible consequence in the first
+minute. Derive each screen's information, actions and state changes before planning
+the artwork. Compare styles using the same playable moment. Keep later systems in
+their planned stages.
+
+For an existing game, start from the current controls, code and observed behavior.
+Follow only the affected path for a local change. For example, if a player can leave
+a repair unfinished, check that closing preserves the material and lets them return.
+On confirmation, check the changed object and inventory together. Use a second
+valid balance to catch numbers baked into artwork. This review adds no planning
+step, required document or approval.
+
 ## Plan state and the gate
 
 - The state is daemon-owned `metadata.gamePlan`, stamped at creation: `POST /api/projects` for kinds that can be a game, game-from-template except the finished sample, and an import of an empty folder. No stamp means no gate. `skipDiscoveryBrief` (`pixo project create --skip-plan`) opts out for scripted use.
@@ -96,6 +111,26 @@ steps in the project's own playtest.
 - The folder picked on Home becomes the project's `metadata.baseDir` through the existing working-dir handoff, not a `linkedDirs` reference.
 - `pixo game verify`, `playtest`, run and engine detection work on every project, managed or not.
 
+## Reviewing the first screen
+
+Put the selected gameplay image path first in the plan. Approval records that project-relative
+target. The Phaser starter seeds an editable `src/visuals.json` when the plan is approved
+or the starter is copied, whichever happens last. The agent checks placement, states and
+scaling against the picture before coding. See the [Phaser visual kit](../game-templates/phaser3-vite/files/VISUALS.md).
+
+First preview the setting and actors, then the HUD with one illustrated action, then that
+action in play. Keep rewards, maps and other screens for later stages. The game panel shows
+the captured frame during a run and lets the user launch it. One comparison against the
+active screen's target and a short input replay should fit into 60–90 seconds.
+
+For a Phaser starter with a recorded target, opening the next stage in a fresh conversation
+requires a successful live screenshot comparison and a passing input replay on the same
+revision. The kit records the visible components at the first click or keypress before
+an action can change scenes. The daemon rechecks the first screen's
+inventory, images and target against that evidence. Projects without a selected image keep
+their existing workflow. The agent asks for visual acceptance before advancing in chat.
+The player decides whether the result matches the reference.
+
 ## Checking a planned loop
 
 During planning, agree on observable changes for the first minute of play.
@@ -107,11 +142,18 @@ The [assertion presets](../packages/contracts/src/api/game-assertions.ts)
 define the ordered labels and state fields to expose. A web game can return a
 plain snapshot synchronously from `window.openpixoState()`. A Godot project
 can implement `openpixo_state()` on the current scene and return a Dictionary.
-Keep each snapshot under 16 KiB. The farming and visual novel presets require
-a numeric `reloads` counter. Include it at `sell` or `save`, then increment
-it only after restoring the saved state. The `reload` capture must show the
-increase and the saved coins or branch. This catches a skipped load even
-when the displayed values never changed.
+Keep each snapshot under 16 KiB. The visual novel preset checks the chosen
+branch and an increase in `reloads` after a successful restore.
+
+For a fresh Phaser farming game, use `--starter-inputs life-sim` or choose
+the farming check and **Use starter inputs** in Playtest. Press Enter four
+times to plant, sleep, harvest and sell, then S to save, R to restart and L
+to load. Keep numeric `saves` and `loads` counters outside the saved game.
+Increment each only after the operation succeeds. Restart must move the
+calendar back. The loaded day, coins, harvested quantity, inventory and
+plots must match the sale and save. The separate last-sale undo has its
+own `reloads` counter. For existing projects with different state hooks,
+update the hook and script together or provide custom checks.
 
 For a fresh Phaser action RPG, select the gameplay check in Playtest and
 use the starter inputs, or run the equivalent CLI command.
@@ -127,6 +169,19 @@ with `runs`, use `--starter-inputs roguelike` instead. It also checks the
 currency earned at the exit and the transition from choosing an upgrade
 to playing the next floor. If you changed the controls, timing or balance,
 provide an input script that matches your game.
+
+The Phaser survival camp and action platformer have separate starter inputs.
+Select the matching gameplay check in Playtest or run one of these commands
+on a fresh project with its original controls.
+
+```sh
+pixo game playtest --project <id> --starter-inputs survival-craft --json
+pixo game playtest --project <id> --starter-inputs platformer --json
+```
+
+The camp checks gathering, crafting, construction, foraging, eating and
+surviving the first night. The platformer checks two strikes, a jump and
+horizontal movement. Verify later nights and the final boss separately.
 
 For example, the default Phaser management module accepts Enter for each
 suggested action. Save this script as `workshop.json` and start from a fresh run.

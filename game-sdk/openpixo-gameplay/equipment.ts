@@ -2,6 +2,7 @@
 export interface EquipmentItem {
   readonly id: string;
   readonly slot: string;
+  readonly setId?: string;
   readonly bonuses: Readonly<Record<string, number>>;
 }
 
@@ -23,11 +24,22 @@ export function unequip(items: readonly EquipmentItem[], slot: string): Equipmen
   return items.filter(item => item.slot !== slot);
 }
 
-/** Recompute from the base value to avoid cumulative bonuses when swapping gear. */
-export function statValue(base: number, stat: string, items: readonly EquipmentItem[]): number {
+export interface SetBonus {
+  readonly setId: string;
+  readonly pieces: number;
+  readonly bonuses: Readonly<Record<string, number>>;
+}
+
+/** Recompute from the base value so unequipping a piece also removes its set bonuses. */
+export function statValue(base: number, stat: string, items: readonly EquipmentItem[], sets: readonly SetBonus[] = []): number {
   let value = finite(base);
   for (const { bonuses } of items) {
     if (Object.hasOwn(bonuses, stat)) value = finite(value + finite(bonuses[stat]!));
+  }
+  for (const { setId, pieces, bonuses } of sets) {
+    if (!setId.trim() || !Number.isSafeInteger(pieces) || pieces < 1) throw new RangeError('Invalid equipment set');
+    const equipped = new Set(items.filter(item => item.setId === setId).map(item => item.slot));
+    if (equipped.size >= pieces && Object.hasOwn(bonuses, stat)) value = finite(value + finite(bonuses[stat]!));
   }
   return value;
 }

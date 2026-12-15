@@ -14,6 +14,8 @@ export interface LootModifier {
 export interface EquipmentRollOptions {
   readonly rarities?: readonly LootModifier[];
   readonly affixes?: readonly LootModifier[];
+  /** Weighted sampling without replacement. Defaults to one, preserving earlier seed sequences. */
+  readonly affixCount?: number;
 }
 
 const rarities: LootModifier[] = [
@@ -75,11 +77,20 @@ export function rollEquipment(seed: number, base: { id: string; slot: string; po
   checkSeed(seed);
   if (!validId(base.id) || !validId(base.slot) || !Number.isFinite(base.power)) throw new RangeError('Invalid base equipment');
   const raritySeed = next(seed);
-  const affixSeed = next(raritySeed);
   const rarity = pick(raritySeed, options.rarities ?? rarities);
-  const affix = pick(affixSeed, options.affixes ?? affixes);
+  const count = options.affixCount ?? 1;
+  const pool = [...(options.affixes ?? affixes)];
+  if (!Number.isSafeInteger(count) || count < 1 || count > pool.length
+    || new Set(pool.map(mod => mod.id)).size !== pool.length) throw new RangeError('Invalid affix count or duplicate ID');
+  const rolled: LootModifier[] = [];
+  seed = raritySeed;
+  for (let i = 0; i < count; i++) {
+    const selected = pick(seed = next(seed), pool);
+    rolled.push(selected);
+    pool.splice(pool.indexOf(selected), 1);
+  }
   const stats = new Map([['power', base.power]]);
-  for (const modifier of [rarity, affix]) {
+  for (const modifier of [rarity, ...rolled]) {
     for (const [stat, value] of Object.entries(modifier.bonuses)) {
       const sum = (stats.get(stat) ?? 0) + value;
       if (!Number.isFinite(sum)) throw new RangeError('Equipment bonus overflow');
@@ -87,5 +98,6 @@ export function rollEquipment(seed: number, base: { id: string; slot: string; po
     }
   }
   const bonuses: Record<string, number> & { power: number } = { ...Object.fromEntries(stats), power: stats.get('power')! };
-  return { seed: affixSeed, item: { id: base.id, slot: base.slot, rarity: rarity.id, affix: affix.id, bonuses } };
+  return { seed, item: { id: base.id, slot: base.slot, rarity: rarity.id,
+    affix: rolled[0]!.id, affixes: rolled.map(mod => mod.id), bonuses } };
 }

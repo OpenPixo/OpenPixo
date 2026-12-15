@@ -6,7 +6,6 @@ import { projectCoverUrl, selectProjectFileCover, type ProjectCoverOverride } fr
 import { fetchProjectFiles } from '../providers/registry';
 import type { Project } from '../types';
 
-
 /**
  * Resolves one project's cover decision. Returns:
  * - a cover override when the project has a renderable cover,
@@ -24,7 +23,7 @@ export async function resolveProjectCover(
   try {
     files = await fetchProjectFiles(project.id, {
       signal,
-
+      requireAuthoritative: true,
       ...(freshFiles ? { fresh: true } : {}),
     });
   } catch {
@@ -46,7 +45,6 @@ export async function resolveProjectCover(
       method: 'HEAD',
       cache: 'no-store',
       signal,
-      ...({}),
     });
     if (signal.aborted) return undefined;
     if (response.ok || response.status === 304) return cover;

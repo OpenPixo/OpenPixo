@@ -83,7 +83,7 @@ export function GameView({
   const run = useGameRunController({ projectId, enabled: runEnabled, startRequest: start?.kind === 'run-game' ? start.nonce : 0, agentRunning: agentRunning === true });
   // Playtests own the chosen screen size; Run + screenshot uses the same one.
   const playtest = useGamePlaytest({ projectId, enabled: verifyEnabled });
-  const verify = useGameVerify({ projectId, enabled: verifyEnabled, startRequest: start?.kind === 'verify' ? start.nonce : 0, viewport: playtest.viewport });
+  const verify = useGameVerify({ projectId, watch: !!agentRunning && !hidden, enabled: verifyEnabled, startRequest: start?.kind === 'verify' ? start.nonce : 0, viewport: playtest.viewport });
   const [editorOpen, setEditorOpen] = useState(false);
   const shareAvailable = useShareAvailable(projectId, runEnabled && !viewerOnly, refreshKey ?? 0);
   const [shareOpen, setShareOpen] = useState(false);

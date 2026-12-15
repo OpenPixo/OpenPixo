@@ -393,7 +393,7 @@ describe('EntryNavRail 最近浏览过 section', () => {
     // until the dialog's own red 删除 is pressed.
     let dialog = openDelete();
     expect(onDelete).not.toHaveBeenCalled();
-    await within(dialog).findByText('Delete "Project p1"?');
+    await within(dialog).findByText("Permanently delete \"Project p1\" and all its files? This can't be undone.");
     expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeTruthy();
     vi.useFakeTimers();
     fireEvent.keyDown(document, { key: 'Escape' });
@@ -403,7 +403,7 @@ describe('EntryNavRail 最近浏览过 section', () => {
     expect(onDelete).not.toHaveBeenCalled();
 
     dialog = openDelete();
-    await within(dialog).findByText('Delete "Project p1"?');
+    await within(dialog).findByText("Permanently delete \"Project p1\" and all its files? This can't be undone.");
     vi.useFakeTimers();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     act(() => vi.advanceTimersByTime(140));
@@ -411,7 +411,7 @@ describe('EntryNavRail 最近浏览过 section', () => {
     expect(screen.queryByRole('alertdialog')).toBeNull();
 
     dialog = openDelete();
-    await within(dialog).findByText('Delete "Project p1"?');
+    await within(dialog).findByText("Permanently delete \"Project p1\" and all its files? This can't be undone.");
     const confirm = within(dialog).getByRole('button', { name: 'Delete' });
     fireEvent.click(confirm);
     fireEvent.click(confirm);
@@ -437,7 +437,7 @@ describe('EntryNavRail 最近浏览过 section', () => {
     fireEvent.click(screen.getAllByTestId('entry-nav-recent-more')[0]!);
     fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Delete' }));
     const dialog = screen.getByRole('alertdialog');
-    await within(dialog).findByText('Delete "Project p1"?');
+    await within(dialog).findByText("Permanently delete \"Project p1\" and all its files? This can't be undone.");
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
     await waitFor(() => {
       expect(onDelete).toHaveBeenCalledWith('p1');

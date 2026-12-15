@@ -34,12 +34,41 @@ it('shows the dependency install prompt inline, without a dialog, and localizes 
     message: 'Project dependencies are missing. Install them before running the game.', installCommand: 'pnpm install' })));
   renderGameView(runOnly, 'zh-CN');
   await flush();
-  expect(screen.getByRole('button', { name: '安装依赖并运行' })).toBeTruthy();
-  expect(screen.getByRole('button', { name: '安装依赖' })).toBeTruthy();
+  expect(screen.getByText('游戏还缺少运行所需的软件包。')).toBeTruthy();
+  expect(screen.getByRole('button', { name: '安装并运行' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '仅安装' })).toBeTruthy();
   expect(runButton('运行')).toBeTruthy();
   expect(screen.queryByText('Project dependencies are missing. Install them before running the game.')).toBeNull();
-  expect(gameStatus()).toBe('运行失败');
+  expect(gameStatus()).toBe('需要安装软件包');
   expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it.each([
+  ['安装并运行', '安装完成后，游戏会自动启动。'],
+  ['仅安装', '安装完成后，点击「运行」启动游戏。'],
+] as const)('explains the next step for %s while polling, with the project command in the details', async (action, next) => {
+  const fetchMock = vi.fn().mockResolvedValueOnce(result({ status: 'failed', reasonCode: 'DEPENDENCIES_MISSING',
+    installCommand: 'pnpm install --ignore-workspace' }))
+    .mockResolvedValueOnce(Response.json({ status: 'installing' }))
+    .mockResolvedValueOnce(Response.json({ status: 'installing', logTail: 'Resolving packages' }));
+  vi.stubGlobal('fetch', fetchMock);
+  renderGameView(runOnly, 'zh-CN');
+  await flush();
+  fireEvent.click(screen.getByRole('button', { name: action }));
+  await flush();
+  expect(gameStatus()).toBe('正在安装游戏所需的软件包…');
+  expect(screen.getByTestId('panel-game-stage').textContent).toContain(gameStatus());
+  await act(async () => vi.advanceTimersByTimeAsync(750));
+  const notice = screen.getByTestId('game-run-notice');
+  expect(notice.textContent).toContain(next);
+  if (action === '仅安装') expect(notice.textContent).not.toContain('自动启动');
+  const command = screen.getByText('pnpm install --ignore-workspace').closest('details');
+  expect(command?.open).toBe(false);
+  fireEvent.click(screen.getByText('安装命令'));
+  expect(command?.open).toBe(true);
+  expect(command?.textContent).toContain('package.json');
+  expect(screen.getByText('Resolving packages').closest('details')?.open).toBe(false);
+  expect(callsTo(fetchMock, '/game/run', 'POST')).toHaveLength(0);
 });
 
 it('installs dependencies and starts only after installation succeeds', async () => {
@@ -52,7 +81,8 @@ it('installs dependencies and starts only after installation succeeds', async ()
   fireEvent.click(screen.getByRole('button', { name: 'Install and run' }));
   expect(fetchMock).toHaveBeenCalledTimes(2);
   expect(fetchMock.mock.calls[1]).toEqual(['/api/projects/game/game/install-deps', expect.objectContaining({ method: 'POST' })]);
-  expect(gameStatus()).toBe('Installing dependencies…');
+  expect(gameStatus()).toBe('Installing packages for the game…');
+  expect(screen.getByText(/The game will start automatically/)).toBeTruthy();
   await act(async () => installed.resolve(Response.json({ status: 'installed', packageManager: 'pnpm', logTail: 'done' })));
   expect(fetchMock.mock.calls[2]).toEqual(['/api/projects/game/game/run', expect.objectContaining({ method: 'POST' })]);
 });
@@ -73,10 +103,11 @@ it.each(['toolbar', 'checklist'] as const)('auto-installs dependencies once and 
   expect(fetchMock.mock.calls.map(([url, init]) => [url, init?.method ?? 'GET'])).toEqual([
     ['/api/projects/game/game/run', 'GET'], ['/api/projects/game/game/run', 'POST'], ['/api/projects/game/game/install-deps', 'POST'],
   ]);
-  expect(gameStatus()).toBe('Installing dependencies…');
-  expect(screen.queryByText('Project dependencies are missing.')).toBeNull();
+  expect(gameStatus()).toBe('Installing packages for the game…');
+  expect(screen.getByText(/The game will start automatically/)).toBeTruthy();
+  expect(screen.queryByText('Some packages the game needs are missing.')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Install and run' })).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Install dependencies' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Install only' })).toBeNull();
   expect(screen.getByText('pnpm install')).toBeTruthy();
   expect(screen.getByText('Resolving packages')).toBeTruthy();
   await act(async () => vi.advanceTimersByTimeAsync(750));
@@ -87,6 +118,7 @@ it.each(['toolbar', 'checklist'] as const)('auto-installs dependencies once and 
     ['/api/projects/game/game/install-deps', 'GET'], ['/api/projects/game/game/run', 'POST'],
   ]);
   expect(gameStatus()).toBe('Running');
+  expect(screen.queryByText(/The game will start automatically/)).toBeNull();
   expect(screen.getByTestId('panel-game-frame').getAttribute('src')).toBe('http://127.0.0.1:5173/');
   await act(async () => vi.advanceTimersByTimeAsync(3_000));
   expect(callsTo(fetchMock, '/game/install-deps', 'POST')).toHaveLength(1);
@@ -108,8 +140,10 @@ it('does not loop when the automatic install fails', async () => {
   expect(callsTo(fetchMock, '/game/install-deps', 'POST')).toHaveLength(1);
   expect(callsTo(fetchMock, '/game/run', 'POST')).toHaveLength(1);
   expect(screen.getByRole('button', { name: 'Install and run' }).hasAttribute('disabled')).toBe(false);
-  expect(screen.getByRole('button', { name: 'Install dependencies' }).hasAttribute('disabled')).toBe(false);
-  expect(screen.getByRole('alert').textContent).toContain('Dependencies could not be installed');
+  expect(screen.getByRole('button', { name: 'Install only' }).hasAttribute('disabled')).toBe(false);
+  expect(gameStatus()).toBe('Installation failed');
+  expect(screen.getByRole('alert').textContent).toContain('Could not install the game packages');
+  expect(screen.queryByText(/The game will start automatically/)).toBeNull();
   expect(screen.getByText('registry unavailable').closest('details')?.open).toBe(true);
 });
 
@@ -122,7 +156,7 @@ it('does not auto-install a DEPENDENCIES_MISSING run that was not started by thi
   expect(callsTo(fetchMock, '/game/install-deps', 'POST')).toHaveLength(0);
   expect(callsTo(fetchMock, '/game/run', 'POST')).toHaveLength(0);
   expect(screen.getByRole('button', { name: 'Install and run' })).toBeTruthy();
-  expect(screen.getByRole('button', { name: 'Install dependencies' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Install only' })).toBeTruthy();
 });
 
 it('keeps the install log and manual retry when dependencies are still missing after the automatic install', async () => {
@@ -139,8 +173,8 @@ it('keeps the install log and manual retry when dependencies are still missing a
   expect(callsTo(fetchMock, '/game/install-deps', 'POST')).toHaveLength(1);
   expect(callsTo(fetchMock, '/game/run', 'POST')).toHaveLength(2);
   expect(screen.getByRole('button', { name: 'Install and run' }).hasAttribute('disabled')).toBe(false);
-  expect(screen.getByRole('button', { name: 'Install dependencies' }).hasAttribute('disabled')).toBe(false);
-  expect(screen.getByText('Project dependencies are missing.')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Install only' }).hasAttribute('disabled')).toBe(false);
+  expect(screen.getByText('Some packages the game needs are missing.')).toBeTruthy();
   expect(screen.getByText('Already up to date').closest('details')?.open).toBe(true);
 });
 
@@ -202,7 +236,7 @@ it('captures installation failure without starting a game', async () => {
   renderGameView(runOnly);
   await flush();
   fireEvent.click(screen.getByRole('button', { name: 'Install and run' })); await flush();
-  expect(screen.getByRole('alert').textContent).toContain('Dependencies could not be installed');
+  expect(screen.getByRole('alert').textContent).toContain('Could not install the game packages');
   expect(screen.getByText('registry unavailable').closest('details')?.open).toBe(true);
   expect(callsTo(fetchMock, '/game/run', 'POST')).toHaveLength(0);
 });
@@ -213,7 +247,7 @@ it('localizes installation authorization errors and collapses backend details', 
   vi.stubGlobal('fetch', fetchMock);
   renderGameView(runOnly, 'zh-CN');
   await flush();
-  fireEvent.click(screen.getByRole('button', { name: '安装依赖' })); await flush();
+  fireEvent.click(screen.getByRole('button', { name: '仅安装' })); await flush();
   expect(screen.getByRole('alert').textContent).toContain('请在本机 OpenPixo 中操作，并确认有权修改这个项目。');
   expect(screen.getByText('local origin required').closest('details')?.open).toBe(false);
 });
@@ -224,8 +258,8 @@ it('installs dependencies without running when the user chooses install only', a
   vi.stubGlobal('fetch', fetchMock);
   renderGameView(runOnly);
   await flush();
-  fireEvent.click(screen.getByRole('button', { name: 'Install dependencies' })); await flush();
-  expect(gameStatus()).toBe('Dependencies installed. Your game is ready to run.');
+  fireEvent.click(screen.getByRole('button', { name: 'Install only' })); await flush();
+  expect(gameStatus()).toBe('Packages installed. Select Run to start the game.');
   expect(screen.queryByRole('button', { name: 'Install and run' })).toBeNull();
   expect(fetchMock).toHaveBeenCalledTimes(2);
 });
@@ -309,8 +343,8 @@ it('shows dependency fix and tool settings guidance inline', async () => {
     missingToolGuidance: [{ tool: 'godot', name: 'Godot', configuration: 'engine-settings', hint: 'CLI hint', installUrl: 'https://godotengine.org/download' }] })));
   renderGameView({ ...runOnly, onOpenEngineSettings: configure });
   await flush();
-  expect(gameStatus()).toBe('Run failed');
-  expect(screen.getByText('Project dependencies are missing.')).toBeTruthy();
+  expect(gameStatus()).toBe('Packages required');
+  expect(screen.getByText('Some packages the game needs are missing.')).toBeTruthy();
   expect(screen.getByText('npm install')).toBeTruthy();
   expect(screen.getByRole('link', { name: 'Download Godot' }).getAttribute('href')).toBe('https://godotengine.org/download');
   fireEvent.click(screen.getByRole('button', { name: 'Open game engine settings' }));

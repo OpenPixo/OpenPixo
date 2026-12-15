@@ -136,12 +136,6 @@ export function parseRoute(pathname: string): Route {
   if (parts[0] === 'drafts' && !parts[1]) {
     return { kind: 'home', view: 'drafts' };
   }
-  if (parts[0] === 'all-projects' && !parts[1]) {
-    return { kind: 'home', view: 'all-projects' };
-  }
-  if (parts[0] === 'board' && !parts[1]) {
-    return { kind: 'home', view: 'board' };
-  }
   // Phase 2B / spec §11.6 — marketplace deep UI routes. Two paths:
   //   /marketplace            → catalog grid (MarketplaceView)
   //   /marketplace/<pluginId> → detail page (PluginDetailView)

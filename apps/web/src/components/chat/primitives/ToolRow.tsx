@@ -76,6 +76,8 @@ export interface ToolRowProps {
   onShowFailure?: (row: ToolRowData) => void;
   /** Static mirrors can keep collapsed command bodies in the emitted HTML. */
   deferBody?: boolean;
+  /** In the automatic progress view the summary alone is visible until clicked. */
+  compactCommands?: boolean;
   /**
    * 这一轮还在跑吗 —— 只决定**没回来的调用**画成哪一档标记。
    * 默认 false:轮次停了还转圈是新 bug,拿不到上下文时宁可画中性灰。
@@ -89,6 +91,7 @@ export function ToolRow({
   fileScope,
   onShowFailure,
   deferBody = true,
+  compactCommands = false,
   running = false,
 }: ToolRowProps): ReactElement {
   const t = useT();
@@ -111,35 +114,9 @@ export function ToolRow({
     ? <span className={styles.meta}>{elapsed}</span>
     : row.pending ? <span className={styles.meta} /> : null;
 
-  /**
-   * 这一行该不该**自动**摊开 —— 只回答生命周期那一半。
-   *
-   * 「自动」的对家是**用户自己掀的**:那一半归 `Foldable` 的 `userToggled` 闩,
-   * 一旦用户动过手,下面这个值就再也拨不动它。
-   *
-   * 两条各有各的理由,而且**判据不同**:
-   *
-   *  · **此刻真的在跑** → 摊开。输出正一行行长出来,收着就等于让用户对着一行静止的
-   *    字干等几十秒(稿子 `body-components.html:1010` 的 `<details class="fold" open>`)。
-   *
-   *    判据是 `row.pending && running`,**两个都要**。`row.pending` 的定义是
-   *    `result == null` —— 「这次调用**从来没有回来过**」,不是「它此刻还在跑」。
-   *    用户按停止时那条在飞的调用永远等不到 `tool_result`,`pending` 就永远为真;
-   *    只看它,那一行会**永远摊着**,而且以后每次重载这条老会话都还摊着(装依赖那种
-   *    几百行输出的,一条顶掉整屏)。`running` 才是「此刻」——
-   *    `ExecutionShell:78` 的 `shell.status === 'running' && !shell.stopped`。
-   *
-   *    ⚠️ 别改成「轮次终止时把 `row.pending` 清掉」:行首那一格靠它分档
-   *    (见上面 `icon`),清掉就等于给一次没跑完的调用画上跑完的工具图标 ——
-   *    `build-turn-blocks` 的 `closeRunningSegments` 把这条规矩写在 todo 那一半上,
-   *    逐字是「标成完成是替 agent 说了它没说过的话」。工具行同理。
-   *
-   *  · **失败** → 摊开。报错原文是这时候唯一要读的东西(稿子 `:1018` 的
-   *    `fold is-fail open`)。这一条和轮次跑没跑**无关**:失败是结算过的终态。
-   *
-   * 判据钉在 `tests/components/chat/stopped-run-row-collapse.test.tsx`。
-   */
-  const lifecycleOpen = (row.pending && running) || row.failed;
+  // A stopped run can still have a pending tool with no result. Never
+  // auto-open that stale command. A manual choice always wins in Foldable.
+  const lifecycleOpen = !(compactCommands && row.command) && ((row.pending && running) || row.failed);
 
   /**
    * 这次失败**有没有原文可给**。
@@ -188,18 +165,18 @@ export function ToolRow({
   /*
    * OpenPixo 自己的动作(用户 2026-11-04):标题是产品动词,不是 `$env:PIXO_BIN …`。
    * 形态照「跑命令 · 有人话标题」那一支(组件 11),只是人话由我们给:
-   * 展开仍是原命令与输出,开合规则共用 `lifecycleOpen`,失败照样摊开给原文。
+   * 展开后显示原命令与输出。
    */
   if (row.action && row.command) {
     return (
       <Foldable
-        summary={<>{icon}<span className={styles.name}>{actionLabel(row.action, t, skillNames)}</span>{failButton}</>}
+        summary={<>{icon}<span className={styles.name}>{actionLabel(row.action, t, skillNames, !row.pending && !row.failed && !row.stopped)}</span>{failButton}</>}
         elapsed={elapsed ?? (row.pending ? '' : undefined)}
         lifecycleOpen={lifecycleOpen}
         deferBody={deferBody}
         className={row.failed ? styles.fail : undefined}
       >
-        <CommandBody command={row.command} terminal={row.terminal} toolName={row.name} />
+        <CommandBody command={row.command} terminal={row.terminal ?? failText} toolName={row.name} />
       </Foldable>
     );
   }
@@ -289,10 +266,9 @@ export function ToolRow({
    * 没有人话标题的命令、读不懂的搜索模式:这一行说人话,原文收进折叠块(D58,
    * 产品 2026-11-05:给游戏开发者看的执行记录不该摆 `Get-ChildItem -Force | …`)。
    * 目标是多文件 / glob / 动态变量时同样不伪造可点文件,只是不再把命令摘要摆出来。
-   * 折叠规则共用 `lifecycleOpen`:跑着摊开看输出,跑完收起,用户手动开合优先。
-   * 失败的命令不走这里,仍落到下面的失败写法。
+   * 命令失败时也保留摘要和输出，失败标记始终可见。
    */
-  const plainWords = !row.failed && !row.action
+  const plainWords = !row.action && (!row.failed || row.command)
     ? row.command && row.rawTitle
       ? plainCommandWords(row.command, row.pattern)
       : row.tool === 'search' && row.pattern && !row.command
@@ -310,8 +286,9 @@ export function ToolRow({
         elapsed={hits ?? elapsed ?? (row.pending ? '' : undefined)}
         lifecycleOpen={lifecycleOpen}
         deferBody={deferBody}
+        className={row.failed ? styles.fail : undefined}
       >
-        <CommandBody command={row.command ?? row.pattern} terminal={row.terminal} toolName={row.name} />
+        <CommandBody command={row.command ?? row.pattern} terminal={row.terminal ?? failText} toolName={row.name} />
       </Foldable>
     );
   }
@@ -391,22 +368,7 @@ export function ToolRow({
   }
 
   /*
-   * 跑命令 · 有人话标题:折叠块(组件 11)。
-   *
-   * 默认状态逐字照稿子(`docs/design/chat-panel/src/body-components.html:1002-1021`
-   * 的 `cmp-meta`):「**执行中展开 → 完成收起**」。三格样例各自是:
-   *   · `:1010-1011` 执行中 —— `<details class="fold" open>`,正文是命令 + 实时输出
-   *   · `:1014-1015` 成功   —— `<details class="fold">`,不带 `open`
-   *   · `:1018-1019` 失败   —— `<details class="fold is-fail" open>`,报错原文是这时候唯一要读的东西
-   *
-   * ⚠️ 这里原来是 `defaultOpen={row.failed}` —— **只有失败展开,执行中漏了**。
-   * 叠上 `deferBody`(收起的折叠块连 body 都不挂载),后果是一条跑了 57 秒的命令,
-   * 这 57 秒里 DOM 上一个字的输出都没有 —— 哪怕在途输出此刻已经躺在 `row.terminal` 里
-   * (`build-turn-blocks.ts` 的 `inFlightOutputOf`)。用户看到的就是「跑了一分钟什么都没有」。
-   *
-   * 而且 `defaultOpen` **修不了「跑完收起」**:它只是初始值,状态翻面时没人再看它一眼
-   * (同 `Foldable` 的 `lifecycleOpen` 那段)。所以走 `lifecycleOpen` —— 它还顺带
-   * 保住了用户的手:跑的时候手动收起的,跑完不许替他打开;手动展开的,不许替他收走。
+   * 有标题的命令也保留输出，展示规则与其他命令一致。
    */
   if (row.command && !row.rawTitle) {
     return (
@@ -423,7 +385,7 @@ export function ToolRow({
          */
         className={row.failed ? styles.fail : undefined}
       >
-        <CommandBody command={row.command} terminal={row.terminal} toolName={row.name} />
+        <CommandBody command={row.command} terminal={row.terminal ?? failText} toolName={row.name} />
       </Foldable>
     );
   }
@@ -461,10 +423,10 @@ function FilePreview({ row, scope, onOpen }: { row: ToolRowData; scope: RecordFi
 type Translate = ReturnType<typeof useT>;
 
 /** 「验证游戏 · 检查、构建」「使用技能 · godot-gdscript」「运行测试 · dash_test.gd」 */
-function actionLabel(action: HostAction, t: Translate, skillNames: (ids: readonly string[]) => string[]): string {
+function actionLabel(action: HostAction, t: Translate, skillNames: (ids: readonly string[]) => string[], completed: boolean): string {
   const join = (parts: string[]): string => parts.join(t('chat.record.listJoin'));
   const [verb, detail] = action.kind === 'verify'
-    ? [t('chat.record.action.verify'), join(action.steps.map((step) => t(`gameVerify.step.${step}`)))]
+    ? [t(completed ? 'chat.record.action.verify' : 'projectStart.action.verify'), join(action.steps.map((step) => t(`gameVerify.step.${step}`)))]
     : action.kind === 'skill'
       ? [t('chat.record.action.skill'), join(skillNames(action.names))]
       : [t('chat.record.action.test'), action.script];

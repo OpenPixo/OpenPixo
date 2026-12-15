@@ -28,9 +28,10 @@ export function registerGamePlaytestRoutes(app: Express, ctx: RegisterGameVerify
       const config = await readAppConfig(ctx.paths.RUNTIME_DATA_DIR);
       const artifactDir = gameVerifyArtifactDir(ctx.paths.ARTIFACTS_DIR, id);
       const profile = detectEngineProfile(projectDir, config.gameEnginePaths ? { enginePaths: config.gameEnginePaths } : {});
-      const result = await playtestGame({ projectDir, artifactDir, request, profile,
+      const firstTarget = project.metadata?.templateId === 'phaser3-vite' ? project.metadata.gamePlan?.visualTarget : undefined;
+      const result = await playtestGame({ projectDir, artifactDir, request, profile, ...(firstTarget ? { visualTarget: firstTarget } : {}),
         resolveTool: gameToolResolver({ ...config.gameEnginePaths }), ...(ctx.captureGameWeb ? { captureWeb: ctx.captureGameWeb } : {}) });
-      const registered = await registerGameVerifyResult(artifactDir, result);
+      const registered = await registerGameVerifyResult(artifactDir, result, undefined, firstTarget);
       ctx.gameFunnel?.record(req, 'game_verified', gameVerifiedProperties({ result: registered, engine: profile.engine, actor: 'user', mode: 'playtest' }));
       res.json(registered);
     } catch (error) { sendApiError(res, 400, 'BAD_REQUEST', error instanceof Error ? error.message : String(error)); }

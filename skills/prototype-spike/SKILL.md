@@ -29,13 +29,16 @@ Run a spike only when the user asks for one. A new game's planning steps and bui
 
 ## Quick path (two-turn spike loop)
 
-1. **Turn 1 — Build & expose for play:** write the falsifiable question and success criterion in `prototypes/<name>/README.md` alongside the original entry scene/config.
-2. Build only what answers the question inside `prototypes/<name>/`, include a concise on-screen control legend + `R` instant reset, and expose key feel numbers in `src/tuning.json` / `@export` so the user can tweak them in OpenPixo's **Tune** tab.
-3. Point the game's entry at the spike (or add a one-key shortcut from Title), run `pixo game verify --steps check,build,run --screenshot --json` (or `--steps check` on Godot/Unity) and `pixo game playtest`, checking the frame with `pixo look` (text-only runs; otherwise open the image yourself).
-4. **Keep the spike active so the user can click Run and play it!** End Turn 1 with a `<question-form>` asking for their verdict (`PROCEED`, `PIVOT`, or `KILL`).
-5. **Turn 2 — Conclude & restore:** once the user replies, record their verdict and findings in `prototypes/<name>/README.md`, and **restore the original entry** so the main game boots normally again.
+1. On **Turn 1**, use `prototypes/<name>/` or, in Unity, `Assets/Prototypes/<name>/`. Record the question, success criterion and original entry in that folder's `README.md`.
+2. Build only what answers the question inside the prototype folder. Explain the controls and give players a quick reset they can use on the target device, such as `R` on keyboard or a touch button. Keep tunable values inside the spike.
+3. Make the spike reachable and use the matching engine checks below. Exercise the action in the question and record what happened.
+4. **Keep the spike available for play.** Explain how to start it on that engine. End Turn 1 with a `<question-form>` asking for the user's verdict (`PROCEED`, `PIVOT`, or `KILL`).
+5. On **Turn 2**, record the user's verdict and findings in the same README. Restore any entry you changed so the main game boots normally again.
 
-Add `--project <id>` when `PIXO_PROJECT_ID` is absent. Tell the user to click Run in the Game tab to try it interactively (`pixo game run` is user-only).
+Add `--project <id>` when `PIXO_PROJECT_ID` is absent.
+
+- **Web and Godot 4** — Use `pixo game verify --steps check,build,run --screenshot --json` for web or `pixo game verify --steps check --json` for Godot. Exercise the spike with `pixo game playtest --script - --json`. If visual evidence is needed, inspect one frame directly or with `pixo look` (text-only runs on OpenPixo credits only). The user can click Run in the Game tab.
+- **Unity** — Use `pixo game verify --steps check --json`. Add `,build` when a player build is in scope and configured. Use existing PlayMode tests and give the scene path and Editor Play steps. Unity does not support `pixo game playtest` or Game tab Run.
 
 ## Frame one question
 
@@ -52,7 +55,7 @@ If the question grows while building, stop and narrow it. Two small prototypes a
 - Allowed: hardcoded values, globals, copy-paste, debug output, placeholder art and sound, no menus or game over unless they are the question.
 - Required: everything lives under the prototype folder. Production code never imports from it and it modifies nothing outside it, except the single entry switch.
 - The entry switch is Godot `run/main_scene` in `project.godot`, the Phaser scene list or start scene, or the Unity build scene list. Record the original value in the README and restore it when the spike ends, even on KILL.
-- In Unity, the folder is `Assets/Prototypes/<name>/`, because nothing outside `Assets/` is imported. Give it a scene and its own `.asmdef`, so production code cannot reference it and it references production only on purpose. A compile error anywhere still stops Play and the batch check, so delete a broken spike rather than leaving it. Play in the Editor runs the open scene, so the entry switch only matters for builds. Use `--steps check,build` in step 4: Unity has no `run` step or `pixo game run`, so the user plays it in the Editor. Deleting the folder needs its `.meta` removed too.
+- In Unity, use `Assets/Prototypes/<name>/` with its own scene and `.asmdef`. Keep the main game independent of the spike. Resolve compile errors because they block Play and batch checks. Editor Play runs the open scene, so change the build scene list only for a requested player build.
 - Expose the numbers under test as a few named constants at the top of one file so the user can retune them between plays.
 - Keep it to one short turn of work. If the engine fights the build, stop, reframe the question or test it a cheaper way, such as a paper or spreadsheet model for economy questions.
 - A local build cannot show how a networked mechanic feels under latency. It can show the mechanic is interesting; feel needs real peers or simulated delay.
@@ -92,6 +95,6 @@ Next question: does a dash that refunds on a perfect dodge keep players engaged?
 
 ## Done when
 
-- [ ] `prototypes/<name>/README.md` records the question, success criterion, original entry, and (`NOT ASSESSED` on Turn 1 → user's verdict on Turn 2).
-- [ ] `pixo game verify` and `pixo game playtest` pass and screenshots are checked with `pixo look` (text-only runs; otherwise open the image yourself).
-- [ ] Turn 1 leaves the spike runnable with a `<question-form>` for the user's verdict; Turn 2 restores the original entry with nothing outside `prototypes/<name>/` altered.
+- [ ] The prototype README records the question, success criterion, original entry and verdict (`NOT ASSESSED` on Turn 1 → user's verdict on Turn 2).
+- [ ] Record the applicable engine checks and observed outcome. Keep the verdict at `NOT ASSESSED` when the question could not be tried.
+- [ ] Turn 1 leaves the spike runnable with a `<question-form>` for the user's verdict. Turn 2 restores the original entry with nothing outside the prototype folder altered.

@@ -45,7 +45,8 @@ A small schema fix needs the affected fixtures, not a new persistence framework.
 3. Define the needed load outcomes below and make migrations pure, ordered data transformations.
 4. Validate before touching live state; preserve old bytes before replacing a migrated save.
 5. Run focused pure-codec checks (for example `node --test` on TypeScript codec fixtures), then `pixo game verify --steps check,build,run --screenshot --json` (or `--steps check` on Godot/Unity).
-6. In `pixo game playtest`, test the round trip within one session (play → trigger save → quit to Title → choose **Continue** → verify progress and settings survived; `playtest` does not reload the browser tab). For web cloud saves across devices, pair this local codec with `pixo online` (`multiplayer-networking`).
+6. Follow the game's actual save and resume path using isolated test data. For an in-session check (e.g. save → Title → Continue), use `pixo game playtest` on web or Godot 4, or the Editor or a player build on Unity. Compare the restored progress and settings with the saved values.
+7. When progress should survive closing the game, reload the browser tab or relaunch the game with the same test storage and verify restoration separately. Web `playtest` does not reload the tab. For web cloud saves across devices, pair this local codec with `pixo online` (`multiplayer-networking`).
 
 Commands assume `PIXO_PROJECT_ID`; otherwise add `--project <id>`.
 These are game save paths; follow the project's storage convention rather than OpenPixo daemon data paths.
@@ -224,6 +225,6 @@ Queue one write at a time and snapshot immutable data so an older completion can
 
 - [ ] Applicable fixtures for old, current, missing, corrupt, future and unavailable saves behave as specified.
 - [ ] Original bytes survive failed loads; migrated data is validated before live-state changes.
-- [ ] Saving, reloading, Continue, New Game and settings retention work with honest failure feedback.
-- [ ] Use `pixo game playtest` (or list the manual round trip in the Game tab / Unity player build for the user) for the persistence round trip; report actual results and unresolved storage limitations.
-- [ ] Inspect `pixo game verify --steps check,build --json`; name skipped checks separately from fixture coverage.
+- [ ] Supported save, resume and reset actions preserve the intended progress and settings and report failures honestly.
+- [ ] Distinguish in-session results from verified persistence after restart. Give a manual check for any untested restoration path.
+- [ ] Inspect the applicable verify logs and name skipped checks separately from fixture coverage.

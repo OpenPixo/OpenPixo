@@ -124,8 +124,8 @@ Playwright 资源场景现在支持显式 contract：
 
 - rename persistence
 - search recovery
-- grid / kanban view persistence
-- kanban open flow integrity
+- grid and list views at both local game URLs
+- opening games from list view and showing run status on cards
 
 ### 6. Entry configuration 与 keyboard workflows
 

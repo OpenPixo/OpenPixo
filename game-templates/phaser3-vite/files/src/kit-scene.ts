@@ -1,12 +1,12 @@
 /// <reference types="vite/client" />
 import Phaser from 'phaser';
-import { commands, selectedKit, type Action, type GameKit, type Rules, type State } from './kit';
+import { createBoardSession, selectedKit, type Action, type Rules, type State } from './kit';
 import { kitConfig } from './kit-data';
 import { drawBoard } from './kit-board';
 import type { Perspective } from './view';
 
 // Vite resolves only the modules and optional artwork copied into this particular project.
-const modules = import.meta.glob<Rules>('./openpixo/*.ts', { eager: true });
+const sources = import.meta.glob('./openpixo/*.ts', { eager: true });
 const art = import.meta.glob<string>('./kit-art/*.png', { eager: true, import: 'default' });
 const data = import.meta.glob('./*.json', { eager: true, import: 'default' });
 
@@ -16,18 +16,17 @@ declare global {
 
 export function kitScene(installed: unknown, mode: Perspective) {
   const id = selectedKit(installed);
-  if (!id) return;
-  const rules = modules[`./openpixo/${id}.ts`];
+  if (!id || !Array.isArray(installed)) return;
+  const modules = Object.fromEntries(installed.map(name => [name, sources['./openpixo/' + name + '.ts']]));
+  const rules = modules[id] as Rules;
   if (!rules?.createKit) throw new Error(`Missing gameplay module: ${id}`);
   const saveKey = `openpixo:${location.pathname}:${id}:v1`;
   const pageSize = 9;
   const artKeys = Object.entries(art).map(([file, url]) => [file.split('/').pop()!.slice(0, -4), url]);
   return class KitScene extends Phaser.Scene {
-    private gameKit!: GameKit;
-    private config!: State;
+    private gameKit!: ReturnType<typeof createBoardSession>;
     private actions: Action[] = [];
     private page = 0;
-    private step = 0;
     private message = '';
     private targets: { contains: (x: number, y: number) => boolean; run: () => void }[] = [];
     private surface!: Phaser.Textures.CanvasTexture;
@@ -38,9 +37,9 @@ export function kitScene(installed: unknown, mode: Perspective) {
 
     create(): void {
       try {
-        this.config = kitConfig(id!, data['./kit-data.json'] as State | undefined,
+        const config = kitConfig(id!, data['./kit-data.json'] as State | undefined,
           data['./openpixo-content.json'] as Parameters<typeof kitConfig>[2]);
-        this.gameKit = rules.createKit(this.config);
+        this.gameKit = createBoardSession(rules, config, modules);
       } catch (error) {
         // Valid individual rows can still make a campaign impossible, e.g. an unaffordable first tower.
         this.add.text(54, 72, 'Check your game data', { fontSize: '34px', color: '#ffd17a' });
@@ -81,20 +80,13 @@ export function kitScene(installed: unknown, mode: Perspective) {
     private system(key: string) {
       try {
         if (key === 's') {
-          localStorage.setItem(saveKey, JSON.stringify({ save: this.gameKit.save(), step: this.step }));
+          this.gameKit.save(localStorage, saveKey);
           this.message = 'Progress saved';
         } else if (key === 'l') {
-          const item = localStorage.getItem(saveKey);
-          if (!item) throw new Error('Save a game first');
-          const { save, step } = JSON.parse(item);
-          const restored = rules.createKit(this.config);
-          restored.load(save);
-          this.gameKit = restored;
-          this.step = Number.isSafeInteger(step) ? step : 0;
+          this.gameKit.load(localStorage, saveKey);
           this.message = 'Progress restored';
         } else {
-          this.gameKit = rules.createKit(this.config);
-          this.step = 0;
+          this.gameKit.restart();
           this.message = 'New game';
         }
       } catch (error) {
@@ -104,12 +96,10 @@ export function kitScene(installed: unknown, mode: Perspective) {
       this.redraw();
     }
 
-    private execute(action?: Action) {
+    private execute(action?: Action, slot?: number) {
       if (!action) return;
-      this.gameKit.act(action.id);
+      this.gameKit.act(action.id, slot);
       this.message = action.label;
-      if (action.id === 'restart') this.step = 0;
-      else if (action.id === rules.demoSteps[this.step]) this.step++;
       this.page = 0;
       this.redraw();
     }
@@ -124,7 +114,7 @@ export function kitScene(installed: unknown, mode: Perspective) {
     private redraw() {
       const ctx = this.surface.getContext();
       const state = this.gameKit.state();
-      this.actions = commands(this.gameKit, rules.demoSteps[this.step]);
+      this.actions = this.gameKit.actions();
       this.targets = [];
       const label = (text: string, x: number, y: number, size: number, color: string, width: number) => {
         ctx.font = `bold ${size}px "Trebuchet MS", sans-serif`;
@@ -143,18 +133,24 @@ export function kitScene(installed: unknown, mode: Perspective) {
       };
       ctx.fillStyle = '#132136';
       ctx.fillRect(0, 0, 1280, 720);
-      label(this.gameKit.title, 40, 46, 34, '#f8efda', 640);
+      label(this.gameKit.title, 40, 46, 34, '#f8efda', state.quest ? 300 : 640);
+      if (state.quest) {
+        const { progress, total, claimed, next, seals } = state.quest;
+        const goal = this.actions.find(action => action.id === next)?.label ?? next?.replaceAll('-', ' ');
+        label(claimed ? `Quest complete   ·   Guild seal ×${seals}` : `Quest ${progress}/${total}   ·   ${goal}`,
+          360, 46, 21, claimed ? '#f3cb7b' : '#9de7c6', 450);
+      }
       ['S   Save', 'L   Load', 'R   Restart'].forEach((name, i) => {
         button(835 + i * 140, 23, 130, 44, name, () => this.system(name[0].toLowerCase()));
       });
       drawBoard(ctx, id!, mode, state, key => this.textures.exists(key)
         ? this.textures.get(key).getSourceImage() as CanvasImageSource : undefined,
-        (command, contains) => {
+        (command, contains, slot) => {
           const action = this.actions.find(a => typeof command === 'number' ? a.cell === command : a.id === command);
           if (!action) return false;
           this.targets.push({
             contains: (x, y) => contains(x - 36, y - 92),
-            run: () => this.execute(action),
+            run: () => this.execute(action, slot),
           });
           return true;
         });

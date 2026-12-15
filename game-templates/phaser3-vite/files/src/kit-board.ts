@@ -5,6 +5,7 @@ import type { Perspective } from './view';
 const stats: Record<KitId, string[]> = {
   deckbuilder: ['round', 'score', 'goal', 'coins', 'lives'],
   farming: ['season', 'day', 'coins', 'ready', 'harvested'],
+  'survival-craft': ['hp', 'satiety', 'wood', 'kits', 'food'],
   'tower-defense': ['wave', 'hp', 'gold', 'kills', 'towers'],
   tactics: ['turn', 'hp', 'enemyHp', 'actions', 'distance'],
   management: ['day', 'coins', 'target', 'price', 'demand'],
@@ -24,7 +25,7 @@ const sprites = {
 export function drawBoard(
   ctx: CanvasRenderingContext2D, id: KitId, mode: Perspective, s: State,
   art: (key: string) => CanvasImageSource | undefined,
-  bind: (command: string | number, contains: (x: number, y: number) => boolean) => boolean,
+  bind: (command: string | number, contains: (x: number, y: number) => boolean, slot?: number) => boolean,
 ) {
   ctx.save();
   ctx.translate(36, 92);
@@ -51,8 +52,8 @@ export function drawBoard(
     ctx.fillStyle = color;
     ctx.fill();
   };
-  const area = (command: string, left: number, top: number, width: number, height: number) =>
-    bind(command, (x, y) => x >= left && x < left + width && y >= top && y < top + height);
+  const area = (command: string, left: number, top: number, width: number, height: number, slot?: number) =>
+    bind(command, (x, y) => x >= left && x < left + width && y >= top && y < top + height, slot);
   const sprite = (kind: keyof typeof sprites, x: number, y: number, size: number, tint: string, key = String(kind)) => {
     const image = art(key) ?? art(kind);
     if (image) {
@@ -130,19 +131,81 @@ export function drawBoard(
     }
     detail = tower ? `Wave ${s.wave} of ${s.waves}    /    ${s.targets} targets`
       : `${s.inCover ? 'In cover' : 'Open ground'}    /    + cover      •      dark tiles block movement`;
+  } else if (id === 'survival-craft') {
+    const iso = mode === 'isometric-2d';
+    const occupied = s.occupied as number[], blocked = s.blocked as number[], sites = s.buildable as number[];
+    const tiles = Array.from({ length: 15 }, (_, i) => {
+      const a = i % 5 - 2, b = Math.floor(i / 5) - 1;
+      return { i, x: 395 + (iso ? (a - b) * 68 : a * 119), y: 299 + (iso ? (a + b) * 34 : b * 83) };
+    }).sort((a, b) => a.y - b.y);
+    if (!s.daylight) box(0, 80, 790, 376, '#05123399', 0);
+    for (const { i, x, y } of tiles) {
+      const build = sites.includes(i);
+      const tint = occupied.includes(i) ? '#aa7346' : build ? '#75bf93' : i % 2 ? '#387060' : '#427f6b';
+      if (iso) {
+        for (const dy of [10, 0]) shape([[x, y - 33 + dy], [x + 66, y + dy], [x, y + 33 + dy],
+          [x - 66, y + dy]], dy ? '#22424a' : tint);
+      } else {
+        box(x - 57, y - 32, 114, 84, '#283f41');
+        box(x - 57, y - 36, 114, 78, tint);
+      }
+      const contains = (px: number, py: number) => iso ? Math.abs(px - x) + 2 * Math.abs(py - y) < 68
+        : Math.abs(px - x) <= 58 && Math.abs(py - y) < 41;
+      if (blocked.includes(i)) {
+        bind(i === 0 ? 'gather' : 'forage', contains);
+        if (i === 0) {
+          box(x - 5, y - 25, 10, 36, '#75482d');
+          for (const dy of [0, -12, -24]) shape([[x - 26, y - 4 + dy], [x, y - 36 + dy], [x + 26, y - 4 + dy]],
+            dy === 0 ? '#1c4746' : dy === -12 ? '#256056' : '#83cf8b');
+        } else sprite('crop', x, y + 17, 62, coral, 'berries');
+      } else if (occupied.includes(i)) {
+        // Draw the single shelter after both footprint tiles, even when their depth order changes.
+        box(x - 21, y - 3, 42, 6, '#c59153');
+      } else if (build && bind('build', contains, i)) text(s.rotation ? (iso ? '↙' : '↓') : (iso ? '↘' : '→'), x, y, 28, ink);
+      else {
+        box(x - 19, y + 5, 4, 8, '#afe29399');
+        box(x - 12, y + 1, 3, 10, '#afe29399');
+      }
+    }
+    if (occupied.length) {
+      const [home, hearth] = occupied.map(index => tiles.find(tile => tile.i === index)!);
+      const { x, y } = home;
+      const image = art(s.insulated ? 'cabin' : 'tent');
+      if (image) ctx.drawImage(image, x - 38, y - 60, 76, 76);
+      else if (s.insulated) {
+        box(x - 31, y - 36, 62, 52, '#74423d');
+        shape([[x - 44, y - 30], [x, y - 65], [x + 44, y - 30]], coral);
+        box(x - 19, y - 18, 17, 34, ink);
+        box(x + 6, y - 18, 15, 15, gold);
+      } else {
+        shape([[x - 38, y + 12], [x, y - 51], [x + 38, y + 12]], gold);
+        shape([[x - 18, y + 12], [x, y - 29], [x + 18, y + 12]], '#834636');
+      }
+      box(hearth.x - 23, hearth.y + 4, 46, 10, '#583d35', 4);
+      if (s.fire) {
+        shape([[hearth.x - 19, hearth.y + 5], [hearth.x, hearth.y - 40], [hearth.x + 19, hearth.y + 5]], coral);
+        shape([[hearth.x - 11, hearth.y + 6], [hearth.x, hearth.y - 20], [hearth.x + 11, hearth.y + 6]], gold);
+      }
+    }
+    box(168, 93, 608, 38, ink, 16);
+    text(`Nights ${s.nights}/${s.target}     ·     ${s.hour}:00     ·     ${s.weather}     ·     Fire ${s.fire ? 'lit' : 'out'}`, 472, 112, 19);
+    detail = s.phase === 'won' ? 'Rescue arrived. Your camp survived!' : s.phase === 'defeated' ? 'Expedition lost. Keep a shelter and eat before night.'
+      : sites.length ? 'Pick a green tile to pitch the tent in the arrow direction.'
+      : !s.shelters ? 'Gather wood, craft a kit and build a shelter before nightfall.'
+      : 'Eat before sleeping. A fire protects against the cold for one night.';
   } else if (id === 'farming') {
-    const fields = s.fields as { daysLeft: number; id: string }[];
+    const fields = s.fields as { daysLeft: number; id: string; slot: number }[];
     const plots = Math.min(8, Number(s.plots));
     const size = Math.min(196, 720 / plots);
     for (let i = 0; i < plots; i++) {
       const x = 395 + (i - (plots - 1) / 2) * size;
-      const plot = fields[i];
+      const plot = fields.find(field => field.slot === i);
       const w = size * 0.92;
       box(x - w / 2, 327, w, 76, '#513840');
       if (mode === 'isometric-2d') shape([[x - w / 2, 329], [x, 329 - w / 4], [x + w / 2, 329], [x, 329 + w / 4]], '#aa6852');
       else box(x - w / 2, 295, w, 66, '#aa6852');
       if (plot) sprite('crop', x, 327, size * (plot.daysLeft ? 0.36 : 0.66), plot.daysLeft ? mint : '#ade552', plot.id);
-      const active = area(plot ? (plot.daysLeft ? 'sleep' : 'harvest') : 'plant', x - w / 2, 230, w, 173);
+      const active = area(plot ? (plot.daysLeft ? 'sleep' : 'harvest') : 'plant', x - w / 2, 230, w, 173, plot ? undefined : i);
       const label = plot ? `${plot.id} · ${plot.daysLeft ? plot.daysLeft + 'd' : 'ready'}` : active ? 'Plant here' : 'Empty';
       text(label, x, 384, 21, cream, w - 7);
     }

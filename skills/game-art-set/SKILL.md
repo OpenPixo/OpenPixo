@@ -41,9 +41,9 @@ The media section of the system prompt owns how to call the tools: sizes, `--she
 
 1. **Find the anchor.** `pixo style get "$PIXO_PROJECT_ID"` shows the project's style reference; otherwise use the path named in the approved plan (usually under `concept/`). If there is none, ask the user to pick one existing image or make key images first with `game-key-image`; do not invent a style. Record the one they pick with `pixo style reference "$PIXO_PROJECT_ID" <path>`.
 2. **Write or reuse `art/style-sheet.md`** (format below). Write it once per game; later stages read it and add only new families.
-3. **Write the asset list:** one row per image or sheet with id, family, concrete features, final size and output path. A new area or a changed look starts with its key image (`game-key-image`), listed first and made first; the area's tiles, props and characters are then made to add up to that screen. Every screen the player sees in the stage (map, shop, event, rest, chest, results) gets a focal picture, such as a merchant portrait or an event illustration, or the note "text only, by design"; a screen with neither reads as a debug menu. A full-screen background is listed at the game's size in Game setup; when that exceeds the 1536 px long-edge cap, note that it renders at the cap and is upscaled with `pixo asset resize`. Show and confirm it exactly as the build rules in the system prompt say (art list, or the art card when it spends credits); this skill adds no approval step of its own.
+3. **Write the asset list:** one row per image or sheet with id, family, concrete features, final size and output path. A new area or a changed look starts with its key image (`game-key-image`), listed first and made first; the area's tiles, props and characters are then made to add up to that screen. Choose the focal element for each screen from the player's current task. Reuse the game scene or an existing asset when it already tells the story. Request new art only where the current stage needs it. Keep changing values and interaction states out of the flattened artwork. A full-screen background is listed at the game's size in Game setup; when that exceeds the 1536 px long-edge cap, note that it renders at the cap and is upscaled with `pixo asset resize`. Show and confirm it exactly as the build rules in the system prompt say (art list, or the art card when it spends credits); this skill adds no approval step of its own.
 4. **Make the first image of each family, check it, then the rest.** A wrong first image is cheaper to fix than a wrong set.
-5. **Check every result** against the review list. Regenerate a failure with one change to the prompt; after two failed retries, stop and tell the user what is wrong.
+5. **Check every result** against the review list. Retry only within the approved scope and host spending rules. Change one part of the prompt at a time and report persistent failures.
 6. **Wire the art in and see it in the game** next to the existing art (`pixo game verify --steps check,build,run --screenshot --json`, and a playtest for anything that moves).
 
 ## Focused design jobs
@@ -116,13 +116,13 @@ pixo media generate --surface image --model <id-from-system-prompt-Models> --pro
 
 ## Recipes and character cards
 
-- **Environment & 3D recipes:** `tileset-seamless`, `parallax-layers`, `ui-nine-slice`, `vfx-sequence`, `character-turnaround`, `model-from-image`, `pbr-texture`, `skybox`. Read `pixo recipe show <id> --json` first, pass `"style=<style line>"` (and `ref_image=<anchor>` where supported), inspect staged candidates with `pixo look` (text-only runs; otherwise open the image yourself), then `pixo recipe adopt <runId> --candidate <id> --json`.
+- **Environment & 3D recipes:** `tileset-seamless`, `parallax-layers`, `ui-nine-slice`, `vfx-sequence`, `character-turnaround`, `model-from-image`, `pbr-texture`, `skybox`. Read `pixo recipe show <id> --json` first, pass `"style=<style line>"` (and `ref_image=<anchor>` where supported), inspect staged candidates with `pixo look` (text-only runs on OpenPixo credits only, otherwise inspect the image directly), then `pixo recipe adopt <runId> --candidate <id> --json`.
 - **Two-step animated sprite recipes:** save an approved character design first with `pixo character create <slug> --name "<name>" --description "<features>" --reference <approved-design.png>`, then run `sprite-walk-8dir`, `sprite-idle-8dir`, `sprite-attack-8dir`, `sprite-cast-8dir`, `sprite-hit-8dir`, `sprite-death-8dir` (top-down/iso) or `sprite-walk-side`, `sprite-idle-side`, `sprite-jump-side`, `sprite-attack-side` (side-view).
-- **Neural cutout (`act-cutout`, 1 credit):** when an approved sprite or prop has intricate hair, smoke or semi-transparent edges that `--transparent` chroma keying clips, run `pixo recipe run act-cutout --input image=<path> --wait --json` and adopt the clean cutout.
+- **Neural cutout (`act-cutout`):** when an approved sprite or prop has intricate hair, smoke or semi-transparent edges that `--transparent` chroma keying clips, follow the host’s current budget and approval rules, then run `pixo recipe run act-cutout --input image=<path> --wait --json` and adopt the clean cutout.
 
 ## Review every result
 
-Inspect every generated sheet or candidate with `pixo look <path> --question "Does this match the style anchor's outline/lighting, is the whole subject centered without cropped edges, and is alpha clean with no background halo or text?"` (text-only runs; otherwise open the image yourself):
+Inspect every generated sheet or candidate with `pixo look <path> --question "Does this match the style anchor's outline/lighting, is the whole subject centered without cropped edges, and is alpha clean with no background halo or text?"` (text-only runs on OpenPixo credits only, otherwise inspect the image directly):
 
 - [ ] Next to the anchor and the other approved images, it looks like the same game: light direction, outline, texture and detail level.
 - [ ] The whole subject is visible and centred in the sheet's view; no piece is marked `touchesEdge` or `empty` in `file.pieces`.
@@ -131,7 +131,7 @@ Inspect every generated sheet or candidate with `pixo look <path> --question "Do
 - [ ] Every feature in the row is visible.
 - [ ] Animation frames: `pixo asset frames check <frames in order...> --json` reports `ok`, or its issues are deliberate (a crouch is meant to be shorter).
 
-If it fails, change one thing in the prompt (usually a missing feature or a stronger "no …") and regenerate. Do not paint over or crop a bad image to save it; `frames align` is for frames that are right but placed unevenly.
+If it fails, change one thing in the prompt (usually a missing feature or a stronger "no …") and follow the same approval rules for any regeneration. Do not paint over or crop a bad image to save it; `frames align` is for frames that are right but placed unevenly.
 
 ## Pitfalls: wrong → right
 
@@ -149,6 +149,6 @@ If it fails, change one thing in the prompt (usually a missing feature or a stro
 ## Done when
 
 - [ ] `art/style-sheet.md` exists and every new prompt in `art/prompts/` uses its style line.
-- [ ] Everything on the approved list was generated, reviewed and placed at its path; anything that failed review twice is named for the user.
+- [ ] Everything on the approved list was generated, reviewed and placed at its path; anything that did not pass review is named for the user.
 - [ ] The art is wired into the game; a screenshot shows it next to the existing art, and anything that moves was watched in a playtest.
 - [ ] The reply says what was made, how many credits it used and what is still missing.

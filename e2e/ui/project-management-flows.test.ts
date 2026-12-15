@@ -17,21 +17,6 @@ import {
   waitForAppConfigWrite,
 } from '../lib/playwright/local-project.js';
 
-// The `/projects` view in `EntryShell` renders a `CenteredLoader` until
-// `projectsLoading || skillsLoading || designSystemsLoading` all clear
-// (`apps/web/src/components/EntryShell.tsx`). Tests that land on `/projects`
-// should stub the catalog endpoints that are unrelated to the project-list
-// behavior under test; otherwise a large registry response can keep the first
-// assertion gated on daemon/catalog timing instead of the UI contract.
-async function stubCatalogsEmpty(page: Page): Promise<void> {
-  await page.route('**/api/design-templates', async (route) => {
-    await route.fulfill({ json: { designTemplates: [] } });
-  });
-  await page.route('**/api/design-systems', async (route) => {
-    await route.fulfill({ json: { } });
-  });
-}
-
 const STORAGE_KEY = 'pixo:config';
 function projectDesignSystemTrigger(page: Page): Locator {
   return page
@@ -96,8 +81,8 @@ const DESIGN_SYSTEMS = [
 async function openNewProjectFromEmptyProjects(page: Page): Promise<void> {
   await page.goto('/projects', { waitUntil: 'domcontentloaded' });
   await expect(page.getByText('Loading OpenPixo…')).toHaveCount(0, { timeout: 15_000 });
-  await expect(page.locator('.designs-empty-state')).toBeVisible();
-  await page.getByTestId('designs-empty-new-project').click();
+  const projects = page.getByTestId('entry-view-projects');
+  await projects.getByRole('button', { name: 'New game' }).click();
 }
 
 const TAB_SKILLS = [
@@ -214,11 +199,9 @@ test('[P0] projects empty state create action opens the game setup', async ({ pa
     await route.fallback();
   });
 
-  await stubCatalogsEmpty(page);
   await openNewProjectFromEmptyProjects(page);
 
-  // The same game setup the rail's New game opens; the media-project form is gone.
-  await expect(page.getByRole('dialog').filter({ hasText: /Step 1 of/ })).toBeVisible();
+  await expect(page.getByTestId('new-game-launcher')).toBeVisible();
   await expect(page.getByTestId('new-project-modal')).toHaveCount(0);
 });
 
@@ -1911,7 +1894,7 @@ test('[P1] home design card deletion supports cancel and confirm flows', async (
   await designCard.hover();
   await designCard.getByRole('button', { name: /more actions/i }).click();
   await page.getByRole('menuitem', { name: /^delete$/i }).click();
-  const confirmDialog = page.locator('.modal-confirm');
+  const confirmDialog = page.getByRole('alertdialog');
   await expect(confirmDialog).toBeVisible();
   await expect(confirmDialog).toContainText(projectName);
   await confirmDialog.getByRole('button', { name: /^cancel$/i }).click();
@@ -1922,7 +1905,7 @@ test('[P1] home design card deletion supports cancel and confirm flows', async (
   await designCard.hover();
   await designCard.getByRole('button', { name: /more actions/i }).click();
   await page.getByRole('menuitem', { name: /^delete$/i }).click();
-  const confirmDialog2 = page.locator('.modal-confirm');
+  const confirmDialog2 = page.getByRole('alertdialog');
   await expect(confirmDialog2).toBeVisible();
   await expect(confirmDialog2).toContainText(projectName);
   await confirmDialog2.getByRole('button', { name: /^delete$/i }).click();
@@ -1932,37 +1915,38 @@ test('[P1] home design card deletion supports cancel and confirm flows', async (
   expect(response.status()).toBe(404);
 });
 
-test('[P2] home designs view toggle switches between grid and kanban and persists', async ({ page }) => {
-  const projectName = `Home view toggle flow ${Date.now()}`;
-  await page.goto('/');
-  await createProject(page, projectName);
-  await expectWorkspaceReady(page);
-  const { projectId } = getProjectContextFromUrl(page);
+test('[P1] local games, sharing and asset studio keep their own routes', async ({ page }) => {
+  await page.route('**/api/projects', route => route.fulfill({ json: { projects: [] } }));
+  await page.goto('/drafts');
+  const games = page.getByTestId('entry-view-projects');
+  await games.getByRole('button', { name: 'Shared', exact: true }).click();
+  await expect(page.getByTestId('game-hub-view')).toBeVisible();
+  await games.getByRole('button', { name: 'Local games' }).click();
+  await expect(games.getByRole('button', { name: 'New game' })).toBeVisible();
+  await ensureRailOpen(page);
+  await page.getByTestId('entry-nav-studio').click();
+  await expect(page.getByTestId('generate-page')).toBeVisible();
+  const studio = page.getByRole('navigation', { name: 'Asset studio' });
+  await studio.getByRole('button', { name: 'Tools' }).click();
+  await expect(page.getByTestId('tools-page')).toBeVisible();
+  await page.goBack();
+  await expect(page.getByTestId('generate-page')).toBeVisible();
+});
 
-  await page.goto('/projects');
-  await expectDesignsView(page);
-  await expect(homeDesignCard(page, projectName)).toBeVisible();
-  await expect(page.locator('.design-grid')).toBeVisible();
-  await expect(page.locator('.design-kanban-board')).toHaveCount(0);
-  await expect(page.getByTestId('designs-view-grid')).toHaveAttribute('aria-pressed', 'true');
-
-  await page.getByTestId('designs-view-kanban').click();
-  await expect(page.locator('.design-kanban-board')).toBeVisible();
-  await expect(page.locator('.design-grid')).toHaveCount(0);
-  await expect(page.getByTestId('designs-view-kanban')).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.locator('.design-kanban-card', { hasText: projectName })).toBeVisible();
-
-  await page.reload();
-  await expectDesignsView(page);
-  await expect(page.locator('.design-kanban-board')).toBeVisible();
-  await expect(page.getByTestId('designs-view-kanban')).toHaveAttribute('aria-pressed', 'true');
-  const projectsAfterReload = await listProjectsFromApi(page);
-  expect(projectsAfterReload.some((project) => project.id === projectId && project.name === projectName)).toBe(true);
-
-  await page.getByTestId('designs-view-grid').click();
-  await expect(page.locator('.design-grid')).toBeVisible();
-  await expect(homeDesignCard(page, projectName)).toBeVisible();
-  await expect(page.getByTestId('designs-view-grid')).toHaveAttribute('aria-pressed', 'true');
+test('[P2] My games switches between grid and list on both local URLs', async ({ page }) => {
+  const projectName = 'Grid and list';
+  const game = makeProjectsTabProject({ id: 'view-switch', name: projectName, createdAt: 1, updatedAt: 2 });
+  await page.route('**/api/projects', route => route.fulfill({ json: { projects: [game] } }));
+  for (const path of ['/projects', '/drafts']) {
+    await page.goto(path);
+    const projects = page.getByTestId('entry-view-projects');
+    await expect(homeDesignCard(page, projectName)).toBeVisible();
+    await expect(projects.locator('.recent-projects__row--grid')).toBeVisible();
+    await projects.getByRole('button', { name: /Sort projects/ }).click();
+    await projects.getByRole('menuitemradio', { name: 'List view' }).click();
+    await expect(projects.locator('.recent-projects__row--list')).toBeVisible();
+    await expect(homeDesignCard(page, projectName)).toBeVisible();
+  }
 });
 
 test('[P1] home designs search filters projects and recovers from no results', async ({ page }) => {
@@ -1987,7 +1971,7 @@ test('[P1] home designs search filters projects and recovers from no results', a
   await expect(homeDesignCard(page, alphaName)).toBeVisible();
   await expect(homeDesignCard(page, betaName)).toBeVisible();
 
-  const search = page.locator('.tab-panel-toolbar .toolbar-search input');
+  const search = page.getByTestId('entry-view-projects').getByRole('searchbox');
   await search.fill('alpha');
   await expect(homeDesignCard(page, alphaName)).toBeVisible();
   await expect(homeDesignCard(page, betaName)).toHaveCount(0);
@@ -1995,7 +1979,7 @@ test('[P1] home designs search filters projects and recovers from no results', a
   await search.fill(`missing-${stamp}`);
   await expect(homeDesignCard(page, alphaName)).toHaveCount(0);
   await expect(homeDesignCard(page, betaName)).toHaveCount(0);
-  await expect(page.locator('.tab-empty')).toBeVisible();
+  await expect(page.getByTestId('designs-clear-search')).toBeVisible();
 
   await search.fill('');
   await expect(homeDesignCard(page, alphaName)).toBeVisible();
@@ -2009,7 +1993,7 @@ test('[P1] home designs search filters projects and recovers from no results', a
   );
 });
 
-test('[P2] projects sub tabs switch between Recent and Your projects ordering', async ({ page }) => {
+test('[P2] My games offers date and name sorting', async ({ page }) => {
   const now = Date.now();
   const projects = [
     makeProjectsTabProject({
@@ -2043,30 +2027,15 @@ test('[P2] projects sub tabs switch between Recent and Your projects ordering', 
     await route.fulfill({ json: { liveArtifacts: [] } });
   });
 
-  await stubCatalogsEmpty(page);
   await page.goto('/projects');
   await expectDesignsView(page);
 
-  await expect(page.locator('.design-grid .design-card .design-card-name').nth(0)).toContainText(
-    'Sort Alpha',
-  );
-  await expect(page.locator('.design-grid .design-card .design-card-name').nth(1)).toContainText(
-    'Sort Gamma',
-  );
-  await expect(page.locator('.design-grid .design-card .design-card-name').nth(2)).toContainText(
-    'Sort Beta',
-  );
-
-  await page.getByRole('button', { name: 'Your games' }).click();
-  await expect(page.locator('.design-grid .design-card .design-card-name').nth(0)).toContainText(
-    'Sort Beta',
-  );
-  await expect(page.locator('.design-grid .design-card .design-card-name').nth(1)).toContainText(
-    'Sort Gamma',
-  );
-  await expect(page.locator('.design-grid .design-card .design-card-name').nth(2)).toContainText(
-    'Sort Alpha',
-  );
+  const pane = page.getByTestId('entry-view-projects');
+  const titles = pane.locator('.recent-projects__card-name');
+  await expect(titles).toHaveText(['Sort Alpha', 'Sort Gamma', 'Sort Beta']);
+  await pane.getByRole('button', { name: /Sort projects/ }).click();
+  await pane.getByRole('menuitemradio', { name: 'Name' }).click();
+  await expect(titles).toHaveText(['Sort Alpha', 'Sort Beta', 'Sort Gamma']);
 });
 
 test('[P1] projects grid card rename updates the card title and persists after reload', async ({ page }) => {
@@ -2119,14 +2088,14 @@ test('[P1] projects select mode supports multi-select delete with cancel and con
   await page.goto('/projects');
   await expectDesignsView(page);
 
-  await page.locator('.designs-select-toggle').click();
+  await page.locator('.recent-projects__select-toggle').click();
   await homeDesignCard(page, firstName).click();
   await homeDesignCard(page, secondName).click();
-  await expect(page.locator('.designs-select-bar')).toBeVisible();
-  await expect(page.locator('.design-card.is-selected')).toHaveCount(2);
+  await expect(page.locator('.recent-projects__bulkbar')).toBeVisible();
+  await expect(page.locator('.recent-projects__card.is-selected')).toHaveCount(2);
 
   await page.getByRole('button', { name: /Delete selected/i }).click();
-  const confirmDialog = page.locator('.modal-confirm');
+  const confirmDialog = page.getByRole('alertdialog');
   await expect(confirmDialog).toBeVisible();
   await confirmDialog.getByRole('button', { name: /^cancel$/i }).click();
   await expect(confirmDialog).toHaveCount(0);
@@ -2134,12 +2103,12 @@ test('[P1] projects select mode supports multi-select delete with cancel and con
   await expect(homeDesignCard(page, secondName)).toBeVisible();
 
   await page.getByRole('button', { name: /Delete selected/i }).click();
-  const confirmDialog2 = page.locator('.modal-confirm');
+  const confirmDialog2 = page.getByRole('alertdialog');
   await expect(confirmDialog2).toBeVisible();
   await confirmDialog2.getByRole('button', { name: /^delete/i }).click();
   await expect(homeDesignCard(page, firstName)).toHaveCount(0);
   await expect(homeDesignCard(page, secondName)).toHaveCount(0);
-  await expect(page.locator('.designs-select-bar')).toHaveCount(0);
+  await expect(page.locator('.recent-projects__bulkbar')).toHaveCount(0);
 
   const firstResponse = await page.request.get(`/api/projects/${firstProjectId}`);
   const secondResponse = await page.request.get(`/api/projects/${secondProjectId}`);
@@ -2147,8 +2116,8 @@ test('[P1] projects select mode supports multi-select delete with cancel and con
   expect(secondResponse.status()).toBe(404);
 });
 
-test('[P1] projects kanban cards open projects and support delete cancel and confirm', async ({ page }) => {
-  const projectName = `Kanban flow ${Date.now()}`;
+test('[P1] My games opens a game from list view', async ({ page }) => {
+  const projectName = `List view ${Date.now()}`;
   await page.goto('/');
   await createProject(page, projectName);
   await expectWorkspaceReady(page);
@@ -2157,37 +2126,14 @@ test('[P1] projects kanban cards open projects and support delete cancel and con
   await page.goto('/projects');
   await expectDesignsView(page);
 
-  await page.getByTestId('designs-view-kanban').click();
-  await expect(page.locator('.design-kanban-board')).toBeVisible();
-
-  const kanbanCard = page.locator('.design-kanban-card', { hasText: projectName });
-  await expect(kanbanCard).toBeVisible();
-
-  await kanbanCard.click();
+  const pane = page.getByTestId('entry-view-projects');
+  await pane.getByRole('button', { name: /Sort projects/ }).click();
+  await pane.getByRole('menuitemradio', { name: 'List view' }).click();
+  await homeDesignCard(page, projectName).locator('.recent-projects__card-main').click();
   await expect(page).toHaveURL(new RegExp(`/projects/${projectId}(/conversations/[^/]+)?$`));
   await expect(page.getByTestId('workspace-tabs-dropdown-trigger')).toContainText(projectName);
   const openedProject = await fetchCurrentProject(page);
   expect(openedProject.name).toBe(projectName);
-
-  await page.goto('/projects');
-  await expectDesignsView(page);
-  await expect(page.locator('.design-kanban-board')).toBeVisible();
-
-  const kanbanCardAgain = page.locator('.design-kanban-card', { hasText: projectName });
-  await kanbanCardAgain.locator('.design-card-close').click();
-  const confirmDialog = page.locator('.modal-confirm');
-  await expect(confirmDialog).toBeVisible();
-  await confirmDialog.getByRole('button', { name: /^cancel$/i }).click();
-  await expect(kanbanCardAgain).toBeVisible();
-
-  await kanbanCardAgain.locator('.design-card-close').click();
-  const confirmDialog2 = page.locator('.modal-confirm');
-  await expect(confirmDialog2).toBeVisible();
-  await confirmDialog2.getByRole('button', { name: /^delete/i }).click();
-  await expect(page.locator('.design-kanban-card', { hasText: projectName })).toHaveCount(0);
-
-  const response = await page.request.get(`/api/projects/${projectId}`);
-  expect(response.status()).toBe(404);
 });
 
 test('[P2] projects page shows the empty state when there are no projects', async ({ page }) => {
@@ -2199,13 +2145,51 @@ test('[P2] projects page shows the empty state when there are no projects', asyn
     await route.continue();
   });
 
-  await stubCatalogsEmpty(page);
   await page.goto('/projects');
   await expect(page).toHaveURL(/\/projects$/);
-  await expect(page.locator('.tab-empty')).toBeVisible();
-  await expect(page.locator('.tab-empty')).toContainText('No projects yet');
-  await expect(page.locator('.design-grid')).toHaveCount(0);
-  await expect(page.locator('.design-kanban-board')).toHaveCount(0);
+  const pane = page.getByTestId('entry-view-projects');
+  await expect(pane.getByRole('button', { name: 'New game' })).toBeVisible();
+  await expect(pane.getByRole('searchbox')).toHaveCount(0);
+});
+
+test('[P1] an empty library picks up a newly created game on focus', async ({ page }) => {
+  const game = makeProjectsTabProject({ id: 'created-elsewhere', name: 'New local game', createdAt: 1, updatedAt: 2 });
+  let created = false;
+  await page.route('**/api/projects', route => route.fulfill({ json: { projects: created ? [game] : [] } }));
+  await page.goto('/drafts');
+  const library = page.getByTestId('entry-view-projects');
+  await expect(library.getByRole('button', { name: 'New game' })).toBeVisible();
+  await expect(library.getByRole('searchbox')).toHaveCount(0);
+  created = true;
+  await expect(async () => {
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(homeDesignCard(page, game.name)).toBeVisible({ timeout: 1000 });
+  }).toPass({ timeout: 5_000 });
+  await expect(library.getByRole('searchbox')).toBeVisible();
+  await expect(library.getByRole('button', { name: 'Any type' })).toHaveCount(0);
+});
+
+test('[P1] mixed selection separates permanent deletion from removing imported games', async ({ page }) => {
+  const local = makeProjectsTabProject({ id: 'managed', name: 'Managed game', createdAt: 1, updatedAt: 1 });
+  const imported = makeProjectsTabProject({
+    id: 'external', name: 'Imported game', createdAt: 1, updatedAt: 2,
+    metadata: { kind: 'prototype', baseDir: '/fixtures/user-folder' },
+  });
+  await page.route('**/api/projects', route => route.fulfill({ json: { projects: [local, imported] } }));
+  await page.goto('/projects');
+  const library = page.getByTestId('entry-view-projects');
+  await library.getByRole('button', { name: 'Multi-select' }).click();
+  await homeDesignCard(page, imported.name).getByRole('button', { name: imported.name, exact: true }).click();
+  await expect(library.getByRole('button', { name: 'Remove selected' })).toBeEnabled();
+  await homeDesignCard(page, local.name).getByRole('button', { name: local.name, exact: true }).click();
+  await library.getByRole('button', { name: 'Delete and remove' }).click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog).toContainText('permanently deleted');
+  await expect(dialog).toContainText('stay on disk');
+  await expect(dialog.getByRole('listitem')).toHaveText([local.name, imported.name]);
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(library.getByRole('listitem')).toHaveCount(2);
 });
 
 test('[P2] projects page shows the no-results state and recovers when search is cleared', async ({ page }) => {
@@ -2229,15 +2213,14 @@ test('[P2] projects page shows the no-results state and recovers when search is 
     await route.fulfill({ json: { liveArtifacts: [] } });
   });
 
-  await stubCatalogsEmpty(page);
   await page.goto('/projects');
   await expectDesignsView(page);
   await expect(homeDesignCard(page, 'Searchable Prototype')).toBeVisible();
 
-  const search = page.locator('.tab-panel-toolbar .toolbar-search input');
+  const search = page.getByTestId('entry-view-projects').getByRole('searchbox');
   await search.fill('does-not-exist');
-  await expect(page.locator('.tab-empty')).toBeVisible();
-  await expect(page.locator('.tab-empty')).toContainText('No projects match your search');
+  await expect(page.getByTestId('designs-clear-search')).toBeVisible();
+  await expect(page.getByText('No projects match your search.')).toBeVisible();
   await expect(homeDesignCard(page, 'Searchable Prototype')).toHaveCount(0);
 
   await search.fill('');
@@ -2265,17 +2248,16 @@ test('[P2] projects grid overflow menu closes on outside click and Escape', asyn
     await route.fulfill({ json: { liveArtifacts: [] } });
   });
 
-  await stubCatalogsEmpty(page);
   await page.goto('/projects');
   await expectDesignsView(page);
 
   const card = homeDesignCard(page, 'Menu Close Project');
   await card.hover();
   await card.getByRole('button', { name: /more actions/i }).click();
-  const menu = page.locator('.design-card-menu');
+  const menu = page.locator('.recent-projects__card-menu');
   await expect(menu).toBeVisible();
 
-  await page.locator('.tab-panel-toolbar').click({ position: { x: 8, y: 8 } });
+  await page.getByTestId('entry-view-projects').getByRole('searchbox').click();
   await expect(menu).toHaveCount(0);
 
   await card.hover();
@@ -2283,9 +2265,10 @@ test('[P2] projects grid overflow menu closes on outside click and Escape', asyn
   await expect(menu).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
+  await expect(card.getByRole('button', { name: /more actions/i })).toBeFocused();
 });
 
-test('[P2] projects kanban view groups cards into status columns', async ({ page }) => {
+test('[P2] My games shows run status directly on cards', async ({ page }) => {
   const now = Date.now();
   const projects = [
     makeProjectsTabProject({
@@ -2336,34 +2319,12 @@ test('[P2] projects kanban view groups cards into status columns', async ({ page
     await route.fulfill({ json: { liveArtifacts: [] } });
   });
 
-  await stubCatalogsEmpty(page);
   await page.goto('/projects');
   await expectDesignsView(page);
-  await page.getByTestId('designs-view-kanban').click();
-  await expect(page.locator('.design-kanban-board')).toBeVisible();
-
-  await expect(page.locator('.design-kanban-card.status-not_started')).toHaveCount(1);
-  await expect(page.locator('.design-kanban-card.status-running')).toHaveCount(1);
-  await expect(page.locator('.design-kanban-card.status-awaiting_input')).toHaveCount(1);
-  await expect(page.locator('.design-kanban-card.status-succeeded')).toHaveCount(1);
-  await expect(page.locator('.design-kanban-card.status-failed')).toHaveCount(1);
-  const kanbanColumns = page.locator('.design-kanban-col');
-  await expect(kanbanColumns).toHaveCount(7);
-  await expect(
-    kanbanColumns.filter({ hasText: 'Incomplete' }).locator('.design-kanban-empty'),
-  ).toHaveCount(1);
-  await expect(
-    kanbanColumns.filter({ hasText: 'Canceled' }).locator('.design-kanban-empty'),
-  ).toHaveCount(1);
-  await expect(page.locator('.design-kanban-empty')).toHaveCount(2);
-
-  await expect(page.locator('.design-kanban-card.status-running')).toContainText('Running Card');
-  await expect(page.locator('.design-kanban-card.status-awaiting_input')).toContainText(
-    'Awaiting Input Card',
-  );
-  await expect(page.locator('.design-kanban-card.status-succeeded')).toContainText(
-    'Succeeded Card',
-  );
+  await expect(homeDesignCard(page, 'Not Started Card').locator('[data-status]')).toHaveCount(0);
+  for (const project of projects.slice(1)) {
+    await expect(homeDesignCard(page, project.name).locator('[data-status="' + project.status!.value + '"]')).toBeVisible();
+  }
 });
 
 test('[P2] General settings updates the custom companion draft', async ({ page }) => {
@@ -2812,7 +2773,7 @@ async function expectDesignsView(page: Page) {
     await page.goto('/projects', { waitUntil: 'domcontentloaded' });
   }
   await expect(page).toHaveURL(/\/projects$/);
-  await expect(page.locator('.design-grid, .design-kanban-board')).toBeVisible();
+  await expect(page.getByTestId('entry-view-projects').getByRole('searchbox')).toBeVisible();
 }
 
 /**
@@ -3040,8 +3001,8 @@ function menuByFileName(page: Page, name: string): Locator {
 }
 
 function homeDesignCard(page: Page, name: string): Locator {
-  return page.locator('.design-card', {
-    has: page.locator('.design-card-name', {
+  return page.getByTestId('entry-view-projects').locator('.recent-projects__card', {
+    has: page.locator('.recent-projects__card-name', {
       hasText: new RegExp(`^${escapeRegExp(name)}$`),
     }),
   });

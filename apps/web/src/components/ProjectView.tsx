@@ -535,17 +535,11 @@ interface Props {
   routeConversationId?: string | null;
   config: AppConfig;
   agents: AgentInfo[];
-  // Mentionable functional skills — already filtered by config.disabledSkills
-  // upstream, so this drives only the chat composer's @-picker scope. For
-  // resolving an existing project's `skillId` (which can also point at a
-  // design template after the skills/design-templates split), use
-  // `designTemplates` as a fallback in the skill-name / skill-mode lookups
-  // below.
+  // Functional skills are filtered upstream for the composer's mention picker.
   skills: SkillSummary[];
-  // All known design templates (unfiltered). Required so projects created
-  // from the Templates surface keep composing the template body in API
-  // mode even when the user later disables the template in Settings.
-  designTemplates: SkillSummary[];
+  // Callers that already have legacy template metadata can include it in the
+  // prompt-context signature without loading the catalogue on every startup.
+  designTemplates?: SkillSummary[];
   daemonLive: boolean;
   onModeChange: (mode: AppConfig['mode']) => void;
   onAgentChange: (id: string) => void;
@@ -610,8 +604,6 @@ interface Props {
 }
 
 export type ProjectRenameFenceToken = Readonly<{
-  accountGeneration: number;
-  scopeKey: string;
   projectId: string;
   mutationVersion: number;
 }>;
@@ -3600,7 +3592,7 @@ export function ProjectView({
   const activePromptContextSignature = useMemo(() => {
     const skill = project.skillId
       ? (skills.find((s) => s.id === project.skillId) ??
-        designTemplates.find((s) => s.id === project.skillId))
+        designTemplates?.find((s) => s.id === project.skillId))
       : null;
     return JSON.stringify({
       skill: skill

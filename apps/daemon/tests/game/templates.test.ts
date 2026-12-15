@@ -10,6 +10,19 @@ import { discoverGameTuning, setGameTuningValue } from '../../src/game/tuning.js
 
 const templatesRoot = fileURLToPath(new URL('../../../../game-templates/', import.meta.url));
 
+it.each([
+  ['platformer', 'side-2d'], ['survival-craft', 'isometric-2d'],
+] as const)('plays the copied %s rules using just the selected SDK sources', async (genre, perspective) => {
+  const target = await copyGameTemplate(templatesRoot, {
+    parentDir: await parent(), name: 'new-kit', templateId: 'phaser3-vite',
+    setup: { genre, perspective, modules: genre === 'survival-craft' ? ['quests'] : [] },
+  });
+  const { modules } = JSON.parse(await readFile(path.join(target, 'src/openpixo-view.json'), 'utf8'));
+  expect(modules).toContain(genre);
+  const { stdout } = await promisify(execFile)(process.execPath, ['checks/view.ts'], { cwd: target });
+  expect(stdout).toContain('Phaser view checks passed');
+});
+
 it.each(['action-rpg', 'roguelike'])('ships the resolved %s dependencies and requested helpers exactly once', async genre => {
   const dir = await copyGameTemplate(templatesRoot, {
     parentDir: await parent(), name: 'kit', templateId: 'phaser3-vite',

@@ -28,6 +28,8 @@ export interface GamePlanState {
   status: GamePlanStatus;
   startedAt: number;
   approvedAt?: number;
+  /** The chosen concept for plans approved with the visual review workflow. */
+  visualTarget?: string;
   /** Concept images counted while planning. No longer written or read (no cap since 2026-11-20); older projects may still hold it. */
   conceptImages?: number;
   /**

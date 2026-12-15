@@ -26,9 +26,11 @@ illustrates a successful farm loop and a failed price-change request.
     "snapshots": [
       { "step": "plant", "state": { "planted": 1, "day": 1 } },
       { "step": "sleep", "state": { "day": 2 } },
-      { "step": "harvest", "state": { "harvested": 1, "coins": 2 } },
-      { "step": "sell", "state": { "coins": 5, "reloads": 0 } },
-      { "step": "reload", "state": { "coins": 5, "reloads": 1 } }
+      { "step": "harvest", "state": { "harvested": 2, "coins": 2 } },
+      { "step": "sell", "state": { "day": 2, "coins": 5, "harvested": 1, "inventory": [{"id":"herb","harvest":1,"goods":0}], "fields": [], "saves": 0 } },
+      { "step": "save", "state": { "day": 2, "coins": 5, "harvested": 1, "inventory": [{"id":"herb","harvest":1,"goods":0}], "fields": [], "saves": 1, "loads": 0 } },
+      { "step": "reset", "state": { "day": 1, "loads": 0 } },
+      { "step": "reload", "state": { "day": 2, "coins": 5, "harvested": 1, "inventory": [{"id":"herb","harvest":1,"goods":0}], "fields": [], "loads": 1 } }
     ],
     "modificationChecks": [{ "step": "sell", "path": "coins", "op": "eq", "value": 7 }]
   }
@@ -97,10 +99,13 @@ charges only. Elapsed time covers the run including quality probes.
 The script labels must match the [built-in genre rules](../../packages/contracts/src/api/game-assertions.ts)
 and the game's state hook. Use optional `loopChecks` to replace the preset.
 Provide `saveChecks` for custom persistence rules and `modificationChecks`
-for the requested change. Each uses the same assertion format. The built-in
-farm and story presets compare the `reloads` counter before and after
-loading. Increment it only after a successful restore. The story score also
-checks that the saved branch matches the selected branch. Unsupported input,
+for the requested change. A custom loop without explicit `saveChecks`
+leaves persistence unmeasured, even if it contains a step named `reload`.
+The farm preset checks successful writes and reads, a restart that changes
+the day, and restoration of the sold farm including plots and inventory.
+Use `same` for whole JSON arrays or records. Array order matters and object
+key order may differ. The story preset checks the saved branch against the
+selected branch and requires `reloads` to increase after loading. Unsupported input,
 page exceptions and console errors invalidate the final gameplay scores.
 The offline command can re-evaluate collected evidence after adding the
 human ratings.

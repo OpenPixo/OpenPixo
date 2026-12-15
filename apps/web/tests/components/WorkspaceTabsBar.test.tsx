@@ -197,6 +197,48 @@ describe('WorkspaceTabsBar navigation semantics', () => {
     });
   });
 
+  it('reuses the marketplace tab when reopening it from Settings', () => {
+    const settings = <WorkspaceTabsBar route={{ kind: 'home', view: 'settings' }} projects={[]} />;
+    const marketplace = <WorkspaceTabsBar route={{ kind: 'marketplace' }} projects={[]} />;
+    const { rerender } = render(settings);
+    rerender(marketplace);
+    const firstVisit = screen.getByRole('tab', { selected: true });
+    rerender(settings);
+    rerender(marketplace);
+
+    expect(screen.getAllByRole('tab')).toHaveLength(2);
+    expect(screen.getByRole('tab', { selected: true })).toBe(firstVisit);
+  });
+
+  it('restores only one copy of the plugin list without losing an open game', () => {
+    window.localStorage.setItem('pixo:workspace-tabs:v1', JSON.stringify({
+      activeTabId: 'market:2',
+      tabs: [
+        { id: 'market:1', kind: 'marketplace', pluginId: null, createdAt: 1 },
+        { id: 'market:2', kind: 'marketplace', pluginId: null, createdAt: 2 },
+        { id: 'game', kind: 'project', projectId: project.id, createdAt: 3 },
+      ],
+    }));
+    render(<WorkspaceTabsBar route={{ kind: 'marketplace' }} projects={[project]} />);
+
+    expect(screen.getAllByRole('tab')).toHaveLength(3);
+    expect(screen.getByRole('tab', { selected: true })).toHaveAttribute('data-workspace-tab-id', 'market:2');
+    expect(screen.getByText(project.name)).toBeTruthy();
+  });
+
+  it.each(['drafts', 'tools'] as const)('keeps %s on the entry shortcut after reopening a game', (view) => {
+    const game = <WorkspaceTabsBar route={projectRoute} projects={[project]} />;
+    const { rerender, unmount } = render(
+      <WorkspaceTabsBar route={{ kind: 'home', view }} projects={[project]} />,
+    );
+    rerender(game);
+    unmount();
+
+    render(game);
+    fireEvent.keyDown(document, { ctrlKey: true, key: '1' });
+    expect(navigate).toHaveBeenCalledWith({ kind: 'home', view });
+  });
+
   it('closes the dock dropdown when its route-owned dock is removed', async () => {
     const firstDock = document.createElement('div');
     const secondDock = document.createElement('div');
@@ -1192,6 +1234,17 @@ describe('WorkspaceTabsBar dock dropdown project actions', () => {
   
 
   
+
+  it('labels an imported game as Remove in both the dock and its confirmation', async () => {
+    const imported: Project = { ...project, metadata: { kind: 'other', baseDir: '/games/imported' } };
+    const remove = vi.fn();
+    render(<WorkspaceTabsBar route={projectRoute} projects={[imported]} onDeleteProject={remove} />);
+
+    fireEvent.click(within(await openRowMenu()).getByRole('menuitem', { name: 'designs.removeAction' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByRole('button', { name: 'designs.removeAction' })).toBeTruthy();
+    expect(remove).not.toHaveBeenCalled();
+  });
 
   it('deletes only through the shared confirmation dialog', async () => {
     const remove = vi.fn().mockResolvedValue(true);

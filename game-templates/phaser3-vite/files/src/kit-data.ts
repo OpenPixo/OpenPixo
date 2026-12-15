@@ -4,7 +4,7 @@ type Row = Record<string, string | number | boolean>;
 type Content = { version: number; tables: { kind: string; rows: Row[] }[] };
 
 /** The editor owns its tables. A project can also supply a partial rules object in kit-data.json. */
-export function kitConfig(id: KitId | 'action-rpg', overrides: State = {}, content?: Content): State {
+export function kitConfig(id: KitId | 'action-rpg' | 'platformer', overrides: State = {}, content?: Content): State {
   const { contentRows = {}, ...result } = overrides;
   if (!contentRows || typeof contentRows !== 'object' || Array.isArray(contentRows)) {
     throw new Error('kit-data.json contentRows must map table names to row IDs');

@@ -220,7 +220,7 @@ async function prepareStarter(
   const entries = await readdir(files);
   const modules = gameStarterModules(template.id, setup);
   const config = web && (setup?.perspective || modules.length)
-    ? { perspective: setup?.perspective ?? null, modules } : null;
+    ? { perspective: setup?.perspective ?? (modules.includes('platformer') ? 'side-2d' : null), modules } : null;
   const sources = await Promise.all(modules.map(async id => ({
     id, contents: await readFile(path.join(sdkRoot, 'openpixo-gameplay', id + '.ts')),
   })));

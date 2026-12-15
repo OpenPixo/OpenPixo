@@ -65,6 +65,6 @@ describe('我的游戏 new button', () => {
     fireEvent.click(button);
 
     expect(screen.queryByTestId('new-project-modal')).toBeNull();
-    expect(await screen.findByText(/Step 1 of/)).toBeTruthy();
+    expect(await screen.findByTestId('new-game-launcher')).toBeTruthy();
   });
 });

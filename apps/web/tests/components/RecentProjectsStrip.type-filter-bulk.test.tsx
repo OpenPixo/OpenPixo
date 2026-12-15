@@ -13,24 +13,7 @@ import {
 } from '../../src/components/RecentProjectsStrip';
 import type { Project } from '../../src/types';
 
-
-
-// Typed on the argument the component actually passes, so `.mock.calls`
-// destructures instead of widening to the empty tuple.
-interface MoveCall { projectId: string; visibility: string }
-
-const moveWorkspaceProject = vi.fn(async (input: MoveCall) => null);
-
-vi.mock('../../src/state/projects', async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  moveWorkspaceProject: (...args: unknown[]) => moveWorkspaceProject(args[0] as MoveCall),
-}));
-
-let shareReadContext: null | null = null;
-
-
 vi.mock('../../src/providers/registry', () => ({
-  fetchProjectFileText: vi.fn(async () => null),
   fetchProjectFiles: vi.fn(async () => []),
   projectFileUrl: (projectId: string, fileName: string) =>
     `/api/projects/${projectId}/files/${fileName}`,
@@ -38,19 +21,8 @@ vi.mock('../../src/providers/registry', () => ({
 
 afterEach(() => {
   cleanup();
-  moveWorkspaceProject.mockClear();
-  shareReadContext = null;
   vi.restoreAllMocks();
 });
-
-function provideVerifiedZeroShareCount() {
-  shareReadContext = null;
-  vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
-    const match = String(url).match(/^\/api\/projects\/([^/]+)\/share-state$/);
-    if (!match) return new Response('', { status: 200 });
-    return Response.json({ projectId: decodeURIComponent(match[1]!), bindingExists: false, hasEverShared: false, publications: [] });
-  });
-}
 
 function project(overrides: Partial<Project>): Project {
   return {
@@ -155,9 +127,7 @@ function renderGrid(props: Partial<React.ComponentProps<typeof RecentProjectsStr
     <RecentProjectsStrip
       heading="All projects"
       projects={ALL_PROJECTS}
-      // The strip caps at 6 cards by default; the fixtures outgrew that, and
-      // the page mode this mirrors passes an effectively unbounded limit too.
-      limit={ALL_PROJECTS.length}
+      space="drafts"
       onOpen={() => {}}
       {...props}
     />,
@@ -165,9 +135,7 @@ function renderGrid(props: Partial<React.ComponentProps<typeof RecentProjectsStr
 }
 
 function openKindMenu(container: HTMLElement): HTMLElement {
-  const filters = container.querySelectorAll('.recent-projects__filter');
-  // [0] is the owner filter, [1] the type filter.
-    fireEvent.click(filters[0]!);
+  fireEvent.click(container.querySelector('.recent-projects__filter')!);
   return container.querySelectorAll('.recent-projects__filter-menu')[0] as HTMLElement;
 }
 
@@ -195,7 +163,6 @@ describe('projectCardCategory', () => {
     }
   });
 
-
 });
 
 describe('projectKindFilterCategory (OPEND-3107)', () => {
@@ -214,7 +181,6 @@ describe('projectKindFilterCategory (OPEND-3107)', () => {
     expect(projectKindFilterCategory(WEBGL)).toBe('webgl');
   });
 
-
   it('lets the creation intent outrank the storage kind', () => {
     // HyperFrames is stored as a video project and WebGL as a prototype; the
     // intent is what the user picked on Home, so it names the bucket.
@@ -223,7 +189,6 @@ describe('projectKindFilterCategory (OPEND-3107)', () => {
     expect(projectCardCategory(WEBGL)).toBe('prototype');
     expect(projectKindFilterCategory(WEBGL)).toBe('webgl');
   });
-
 
 });
 
@@ -277,10 +242,8 @@ describe('RecentProjectsStrip type filter (#77)', () => {
     fireEvent.click(within(openKindMenu(container)).getByText('Audio'));
     expect(cardNames(container)).toEqual(['Audio project']);
 
-
     fireEvent.click(within(openKindMenu(container)).getByText('WebGL'));
     expect(cardNames(container)).toEqual(['WebGL project']);
-
 
     // Retired saved kinds stay browseable under the generic Game label.
     fireEvent.click(within(openKindMenu(container)).getByText('Game'));
@@ -303,11 +266,7 @@ describe('RecentProjectsStrip bulk selection bar (#75)', () => {
   }
 
   it('renders the batch actions next to the selected count', () => {
-    const { container } = renderGrid({
-
-
-      onDelete: () => true,
-    });
+    const { container } = renderGrid({ onDelete: () => true });
 
     const bar = enterSelectionMode(container, ['Deck project']);
 
@@ -323,31 +282,15 @@ describe('RecentProjectsStrip bulk selection bar (#75)', () => {
     ]);
   });
 
-  it('only offers batch actions backed by a real capability', () => {
-    // No delete handler and no collaboration: the bar keeps its exit affordance
-    // rather than showing buttons that would do nothing.
-    const { container } = renderGrid({
-
-
-    });
-
-    const bar = enterSelectionMode(container, ['Deck project']);
-    const actions = [...bar.querySelectorAll('.recent-projects__bulkbar-actions button')].map(
-      (node) => node.textContent?.trim(),
-    );
-    expect(actions).toEqual(['Cancel']);
+  it('hides multi-select when there are no batch actions', () => {
+    const { container } = renderGrid({});
+    expect(container.querySelector('.recent-projects__select-toggle')).toBeNull();
+    expect(container.querySelector('.recent-projects__bulkbar')).toBeNull();
   });
 
-  it('preserves the main no-share batch dialog DOM and cancel does not delete', async () => {
-    provideVerifiedZeroShareCount();
-    // Production markup/copy verified byte-identical to main 8e372744dda5
-    // before recording; do not regenerate this baseline for share warnings.
+  it('keeps all selected games when the user cancels the confirmation', async () => {
     const onDelete = vi.fn();
-    const { container } = renderGrid({
-
-
-      onDelete,
-    });
+    const { container } = renderGrid({ onDelete });
     const bar = enterSelectionMode(container, ['Deck project', 'Media project']);
     fireEvent.click(within(bar).getByText('Delete selected'));
     const dialog = screen.getByRole('alertdialog');
@@ -361,19 +304,16 @@ describe('RecentProjectsStrip bulk selection bar (#75)', () => {
   });
 
   it('confirms before deleting the whole selection', async () => {
-    provideVerifiedZeroShareCount();
     const onDelete = vi.fn((_id: string) => true);
-    const { container } = renderGrid({
-
-
-      onDelete,
-    });
+    const { container } = renderGrid({ onDelete });
 
     const bar = enterSelectionMode(container, ['Deck project', 'Media project']);
     fireEvent.click(within(bar).getByText('Delete selected'));
 
     const dialog = screen.getByRole('alertdialog');
-    expect(within(dialog).getByText('Delete 2 project(s)?')).toBeTruthy();
+    expect(dialog.textContent).toContain('permanently deleted');
+    expect(within(dialog).getByText('Deck project')).toBeTruthy();
+    expect(within(dialog).getByText('Media project')).toBeTruthy();
     expect(onDelete).not.toHaveBeenCalled();
     await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Delete selected' })).toBeEnabled());
 
@@ -384,21 +324,14 @@ describe('RecentProjectsStrip bulk selection bar (#75)', () => {
     });
   });
 
-
-
   it('cancel leaves selection mode without touching anything', () => {
     const onDelete = vi.fn((_id: string) => true);
-    const { container } = renderGrid({
-
-
-      onDelete,
-    });
+    const { container } = renderGrid({ onDelete });
 
     const bar = enterSelectionMode(container, ['Deck project']);
     fireEvent.click(within(bar).getByText('Cancel'));
 
     expect(container.querySelector('.recent-projects__bulkbar')).toBeNull();
     expect(onDelete).not.toHaveBeenCalled();
-    expect(moveWorkspaceProject).not.toHaveBeenCalled();
   });
 });

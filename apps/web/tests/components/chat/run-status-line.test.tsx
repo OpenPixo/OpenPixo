@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PersistedAgentEvent } from '@openpixo/contracts';
 import { ChatPane } from '../../../src/components/ChatPane';
 import { RunStatusLine } from '../../../src/components/chat/RunStatusLine';
+import { I18nProvider } from '../../../src/i18n';
 import type { ChatMessage } from '../../../src/types';
 
 let originalResizeObserver: typeof ResizeObserver | undefined;
@@ -33,6 +34,11 @@ function line() {
 }
 
 describe('RunStatusLine', () => {
+  it('describes package installation without promising to launch a game', () => {
+    render(<I18nProvider initial="zh-CN"><RunStatusLine status={{ activity: 'installing', tone: 'busy' }} /></I18nProvider>);
+    expect(within(line()).getByRole('status').textContent).toBe('正在安装项目所需的软件包');
+  });
+
   it('says the activity in plain words and exposes it as a status', () => {
     render(<RunStatusLine status={{ activity: 'coding', tone: 'busy' }} />);
     expect(line().getAttribute('data-activity')).toBe('coding');

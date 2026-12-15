@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { PluginManifestSchema, type ArtStyle, type RecipeDetail, type RecipeRun } from '@openpixo/contracts';
 import { RecipeRunner } from '../../src/components/studio/RecipeRunner';
-import { StudioPanel } from '../../src/components/studio/StudioPanel';
 import { resetStudioCacheForTests } from '../../src/components/studio/studio-cache';
 import { I18nProvider } from '../../src/i18n';
 
@@ -95,42 +94,6 @@ afterEach(() => {
 });
 
 describe('Studio art styles', () => {
-  it.each([
-    ['en', 'Art styles', 'Recipes', 'Characters', 'Art style', 'Character cards', 'Project style: 16-bit pixel'],
-    ['zh-CN', '美术风格', '配方', '角色卡', '美术风格', '角色卡', '项目风格：16-bit pixel'],
-  ] as const)('keeps recipes open and folds styles and characters under summaries (%s)', async (locale, styles, recipes, characters, stylesSummary, charactersSummary, current) => {
-    mockStyleApi(pixelStyle);
-    render(<I18nProvider initial={locale}><StudioPanel projectId="game" files={[]}
-      onRefreshFiles={vi.fn(async () => {})} onOpenFile={vi.fn()} onOpenExtensions={vi.fn()} /></I18nProvider>);
-
-    expect(await screen.findByRole('heading', { name: recipes })).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: characters })).not.toBeInTheDocument();
-    expect(await screen.findByRole('button', { name: `${stylesSummary} ${current}`, expanded: false })).toBeInTheDocument();
-    await openSection(stylesSummary);
-    await openSection(charactersSummary);
-    expect(await screen.findByRole('heading', { name: styles })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: recipes })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: characters })).toBeInTheDocument();
-    expect(await screen.findByRole('heading', { name: pixelStyle.title })).toBeInTheDocument();
-  });
-
-  it('sets a gallery preset as the project style and marks the saved default', async () => {
-    const fetchMock = mockStyleApi();
-    render(<I18nProvider initial="en"><StudioPanel projectId="game" files={[]}
-      onRefreshFiles={vi.fn(async () => {})} onOpenFile={vi.fn()} onOpenExtensions={vi.fn()} /></I18nProvider>);
-    await openSection('Art style');
-    const gallery = within(screen.getByRole('region', { name: 'Art styles' }));
-    const setStyle = await gallery.findByRole('button', { name: 'Set as project style' });
-    await waitFor(() => expect(setStyle).toBeEnabled());
-    expect(gallery.queryByText('Project default')).not.toBeInTheDocument();
-    fireEvent.click(setStyle);
-
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/projects/game/art-style', expect.objectContaining({
-      method: 'PUT', body: JSON.stringify({ styleId: pixelStyle.id }),
-    })));
-    expect(await gallery.findByRole('button', { name: 'Project default' })).toBeDisabled();
-  });
-
   it('puts Project default first and sends an explicitly selected style with an image run', async () => {
     const fetchMock = mockStyleApi();
     const { onBrowseStyles } = renderRecipe();

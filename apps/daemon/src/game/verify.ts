@@ -9,6 +9,8 @@ import { missingGameToolGuidance } from './verify-tools.js';
 import { resolveGameCommandTool } from './install-deps.js';
 import { executeGameProcess, GameCommandTimeout, VERIFY_LOG_LIMIT } from './verify-process.js';
 import sharp from 'sharp';
+import { GAME_VISUAL_TIMEOUT_MS } from '@openpixo/contracts';
+import { auditVisualScreen } from './visual-check.js';
 import { saveGameComparison, saveGameFrame } from './frame-store.js';
 import { godotMovieArgs } from './playtest-godot.js';
 import { godotHomeEnv } from './godot-home.js';
@@ -92,9 +94,12 @@ export async function verifyGame(options: {
   resolveTool: (id: string) => string | null | Promise<string | null>; captureWeb?: GameWebCapture;
   /** What a `compare` target that is not in the project does: stop before anything runs (default), or skip the comparison. */
   whenCompareMissing?: 'fail' | 'skip';
+  visualTarget?: string;
 }): Promise<GameVerifyResult> {
   const { profile, artifactDir, resolveTool } = options;
   const request = options.request ?? {};
+  const web = ['phaser', 'threejs', 'web-generic'].includes(profile.engine);
+  const deadline = web && request.screenshot ? Date.now() + GAME_VISUAL_TIMEOUT_MS : Infinity;
   const requested = request.steps ?? ['check', ...(profile.commands.build ? ['build' as const] : []), ...(request.screenshot ? ['run' as const] : [])];
   const names = (['check', 'build', 'run'] as const).filter(name => requested.includes(name));
   const result: GameVerifyResult = { status: 'unavailable', steps: [], screenshots: [], missingTools: [], ...(request.runId ? { runId: request.runId } : {}) };
@@ -128,7 +133,7 @@ export async function verifyGame(options: {
     try {
       if (!command) { step.message = profile.unavailableReasons?.[name] ?? 'No command in the engine profile';
         if (profile.unavailableReasons?.[name]) { step.status = 'unavailable'; unavailable = true; } continue; }
-      const web = ['phaser', 'threejs', 'web-generic'].includes(profile.engine);
+      if (Date.now() >= deadline) throw new GameCommandTimeout();
       if (name === 'run' && (['unity', 'bevy'].includes(profile.engine) || (request.screenshot && !web && profile.engine !== 'godot'))) {
         step.message = 'Run capture is not supported for this engine'; continue;
       }
@@ -142,7 +147,8 @@ export async function verifyGame(options: {
         argv = godotMovieArgs(argv, path.join(movieDir, 'frame.png'), 1000);
       }
       step.argv = argv; executed = true;
-      const outcome = await executeGameProcess<GameWebCaptureResult | undefined>({ projectDir: options.projectDir, command, argv,
+      const bounded = { ...command, timeoutMs: Math.min(command.timeoutMs, Math.max(1, deadline - Date.now())) };
+      const outcome = await executeGameProcess<GameWebCaptureResult | undefined>({ projectDir: options.projectDir, command: bounded, argv,
         executable: tool.executable, output: append, env: engineEnv,
         ...(name === 'run' && web ? { action: async ({ urlReady, remainingMs }) => {
           const url = await urlReady;
@@ -158,6 +164,17 @@ export async function verifyGame(options: {
         step.status = (command.successExitCodes ?? [0]).includes(step.exitCode!) ? 'passed' : 'failed';
         if (outcome.value?.status === 'passed') {
           result.screenshots.push(await saveGameFrame(artifactDir, Buffer.from(outcome.value.pngBase64, 'base64')));
+          if (profile.engine === 'phaser') {
+            const visual = await auditVisualScreen(options.projectDir, outcome.value.visualProbe,
+              comparisonSkipped ? undefined : request.compare, options.visualTarget);
+            if (visual) {
+              result.visual = visual;
+              if (visual.issues.length) {
+                step.status = 'failed';
+                step.message = visual.issues.join('\n');
+              }
+            }
+          }
         }
       }
       if (movieDir && request.screenshot && step.status === 'passed') {
@@ -176,13 +193,15 @@ export async function verifyGame(options: {
       await writeFile(path.join(artifactDir, logRef + '.log'), log);
       if (movieDir) await rm(movieDir, { recursive: true, force: true });
     }
-    if (step.status === 'failed') { result.status = 'failed'; return result; }
+    if (step.status === 'failed' && !result.visual) { result.status = 'failed'; return result; }
   }
-  result.status = executed && !unavailable ? 'passed' : 'unavailable';
+  result.status = result.visual?.issues.length ? 'failed' : executed && !unavailable ? 'passed' : 'unavailable';
   const shot = result.screenshots[0];
-  if (compareFile && shot) {
-    const target = parseGameCompareTarget(request.compare);
-    result.comparison = { target, image: await saveGameComparison(artifactDir, compareFile, target, shot) };
+  if (shot && !comparisonSkipped && (compareFile || result.visual?.target)) {
+    const target = parseGameCompareTarget(request.compare ?? result.visual?.target);
+    const file = compareFile ?? (await gameCompareFile(options.projectDir, target, 'skip')).file;
+    if (file) result.comparison = { target, image: await saveGameComparison(artifactDir, file, target, shot) };
+    else result.comparisonSkipped = { target, reason: 'missing' };
   }
   return result;
 }

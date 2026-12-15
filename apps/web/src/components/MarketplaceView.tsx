@@ -1,3 +1,4 @@
+import { Button } from '@openpixo/components';
 import { PRODUCT_CLI_NAME } from '@openpixo/contracts';
 import { readCachedVisiblePlugins } from '../state/projects';
 import { usePageNavigationReady } from '../observability/navigation-timing';
@@ -9,8 +10,7 @@ import { usePageNavigationReady } from '../observability/navigation-timing';
 // user can register / refresh / remove without leaving the page.
 //
 // Click a card → navigate to /marketplace/:id (PluginDetailView).
-// This is the deep-browsing surface; the inline rail (§8) stays the
-// primary daily-driver flow.
+// The installed catalogue is reached from Advanced settings.
 
 import { useEffect, useState } from 'react';
 import type { InstalledPluginRecord } from '@openpixo/contracts';
@@ -59,6 +59,9 @@ export function MarketplaceView() {
   return (
     <div className="marketplace-view" data-testid="marketplace-view">
       <header className="marketplace-view__header">
+        <Button size="sm" variant="ghost" onClick={() => navigate({ kind: 'home', view: 'settings' })}>
+          <span aria-hidden="true">←</span> {t('settings.title')}
+        </Button>
         <h1>{t('marketplace.title')}</h1>
         <div className="marketplace-view__filters">
           <button

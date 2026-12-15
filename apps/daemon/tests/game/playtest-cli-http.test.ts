@@ -68,7 +68,7 @@ it.each(['file', 'stdin'])('forwards custom JSON checks from %s and describes th
   expect(process.exitCode).toBe(1);
 });
 
-it.each(['action-rpg', 'roguelike', 'farming'])('expands --starter-inputs %s with shared captures and assertions', async genre => {
+it.each(['action-rpg', 'roguelike', 'farming', 'survival-craft', 'platformer'])('expands --starter-inputs %s with shared captures and assertions', async genre => {
   vi.stubEnv('PIXO_TOOL_TOKEN', '');
   const assertions = { ok: true, checks: [{ step: 'move', path: 'distance', ok: true, message: '' }] };
   const request = vi.fn<typeof fetch>(async () => Response.json({ status: 'passed', steps: [], playtest: { ...report, assertions } }));

@@ -289,11 +289,13 @@ function reviveTab(value: unknown): WorkspaceChromeTab | null {
     if (
       view === 'home'
       || view === 'projects'
+      || view === 'drafts'
       || view === 'plugins'
       || view === 'community'
       || view === 'store'
       || view === 'game-hub'
       || view === 'generate'
+      || view === 'tools'
       || view === 'characters'
       || view === 'motion'
       || view === 'integrations'
@@ -357,19 +359,16 @@ function normalizeTabsState(state: WorkspaceTabsState): WorkspaceTabsState {
     );
   }
 
-  // Coalesce duplicate project tabs (one-project/one-tab invariant): a
-  // workspace restored from localStorage can already hold several tabs for the
-  // same projectId if the user hit the duplicate-tab bug before upgrading.
-  // Keep one canonical tab per projectId — the active match, else the newest —
-  // and drop the rest. This runs on every normalize, so it repairs persisted
-  // state as well as preventing new corruption. See issue #2641.
-  const projectTabs = sourceTabs.filter((tab) => tab.kind === 'project');
-  if (projectTabs.length > 0) {
-    const canonicalByProject = new Map<string, WorkspaceChromeTab>();
-    for (const tab of projectTabs) {
-      const existing = canonicalByProject.get(tab.projectId);
+  // Repair saved duplicates by project (#2641) or marketplace destination.
+  // Keep distinct plugin details, preferring the active or newest copy of each.
+  const contentTabs = sourceTabs.filter((tab) => tab.kind !== 'entry');
+  if (contentTabs.length > 1) {
+    const canonicalByDestination = new Map<string, WorkspaceChromeTab>();
+    for (const tab of contentTabs) {
+      const key = tab.kind === 'project' ? `project:${tab.projectId}` : `marketplace:${tab.pluginId ?? ''}`;
+      const existing = canonicalByDestination.get(key);
       if (!existing) {
-        canonicalByProject.set(tab.projectId, tab);
+        canonicalByDestination.set(key, tab);
         continue;
       }
       // Prefer the currently active tab; otherwise keep the most recently used.
@@ -378,13 +377,11 @@ function normalizeTabsState(state: WorkspaceTabsState): WorkspaceTabsState {
       const keepTab =
         (tabIsActive && !existingIsActive) ||
         (!existingIsActive && tab.lastActiveAt > existing.lastActiveAt);
-      if (keepTab) canonicalByProject.set(tab.projectId, tab);
+      if (keepTab) canonicalByDestination.set(key, tab);
     }
-    const canonicalProjectIds = new Set(
-      Array.from(canonicalByProject.values()).map((tab) => tab.id),
-    );
+    const canonicalTabs = new Set(canonicalByDestination.values());
     sourceTabs = sourceTabs.filter(
-      (tab) => tab.kind !== 'project' || canonicalProjectIds.has(tab.id),
+      (tab) => tab.kind === 'entry' || canonicalTabs.has(tab),
     );
   }
 
@@ -601,7 +598,14 @@ function syncStateToRoute(state: WorkspaceTabsState, route: Route): WorkspaceTab
     }
   }
 
-  if (!currentActive) {
+  // Reopening the catalog from Settings keeps the pinned entry and any game
+  // tabs intact. The catalog and its details navigate in the same tab.
+  const target = route.kind === 'project'
+    ? currentActive
+    : current.tabs.find((tab) => tab.kind === 'marketplace' &&
+        tab.pluginId === (route.kind === 'marketplace-detail' ? route.pluginId : null))
+      ?? (currentActive?.kind === 'marketplace' ? currentActive : null);
+  if (!target) {
     const nextTab = tabFromRoute(route, timestamp);
     return normalizeTabsState({
       tabs: [...current.tabs, nextTab],
@@ -610,12 +614,12 @@ function syncStateToRoute(state: WorkspaceTabsState, route: Route): WorkspaceTab
   }
 
   const replacement = {
-    ...tabFromRoute(route, currentActive.createdAt),
-    id: currentActive.id,
+    ...tabFromRoute(route, target.createdAt),
+    id: target.id,
     lastActiveAt: timestamp,
   };
   const nextTabs = current.tabs.map((tab) =>
-    tab.id === currentActive.id ? replacement : tab,
+    tab.id === target.id ? replacement : tab,
   );
   return normalizeTabsState({ tabs: nextTabs, activeTabId: replacement.id });
 }
@@ -1789,7 +1793,7 @@ export function WorkspaceTabsBar({
                     }}
                   >
                     <DeleteMark />
-                    <span>{t('designs.menuDelete')}</span>
+                    <span>{t(dockActionsProject.metadata?.baseDir ? 'designs.removeAction' : 'designs.menuDelete')}</span>
                   </button>
                 ) : null}
               </div>,

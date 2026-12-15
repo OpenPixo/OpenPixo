@@ -2,7 +2,7 @@
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { cleanup, fireEvent, render, screen, waitFor, } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -20,6 +20,7 @@ import {
   projectSplitStyle,
 } from '../../src/components/ProjectView';
 import {
+  deleteProjectFile,
   fetchProjectFileText,
   uploadProjectFiles,
   writeProjectTextFile,
@@ -39,7 +40,6 @@ vi.mock('../../src/components/tuning/tuning-api', async () => ({
   listGameTuning: vi.fn(async () => ({ parameters: [], warnings: [] })),
 }));
 vi.mock('../../src/components/GameAssetsPanel', () => ({ GameAssetsPanel: () => <div>Asset gallery</div> }));
-vi.mock('../../src/components/studio/StudioPanel', () => ({ StudioPanel: () => <div>Studio</div> }));
 vi.mock('../../src/components/ProjectExtensionsPanel', () => ({ ProjectExtensionsPanel: () => <div>Extensions</div> }));
 
 vi.mock('../../src/providers/registry', async () => {
@@ -48,6 +48,7 @@ vi.mock('../../src/providers/registry', async () => {
   );
   return {
     ...actual,
+    deleteProjectFile: vi.fn().mockResolvedValue(true),
     fetchProjectFileText: vi.fn(),
     uploadProjectFiles: vi.fn(),
     writeProjectBase64File: vi.fn(),
@@ -444,6 +445,51 @@ function unreadableDropDataTransfer(fallbackFiles: File[] = []) {
     ],
   };
 }
+
+describe('FileWorkspace file deletion', () => {
+  function renderFileList() {
+    render(
+      <FileWorkspace
+        projectId="project-1"
+        projectKind="prototype"
+        files={['hero.txt', 'map.txt', 'keep.txt'].map(workspaceFile)}
+        onRefreshFiles={vi.fn()}
+        tabsState={{ tabs: [], active: null }}
+        onTabsStateChange={vi.fn()}
+      />,
+    );
+  }
+
+  it('names the file in the row deletion dialog and respects cancellation', async () => {
+    renderFileList();
+    fireEvent.contextMenu(screen.getByTestId('design-file-row-hero.txt'));
+    fireEvent.click(screen.getByTestId('design-file-delete-hero.txt'));
+
+    const dialog = screen.getByRole('alertdialog');
+    expect(dialog).toHaveAccessibleName('Delete');
+    expect(dialog).toHaveTextContent('Delete "hero.txt" from the project folder?');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(deleteProjectFile).not.toHaveBeenCalled();
+  });
+
+  it('shows the file count and deletes only the confirmed selection', async () => {
+    renderFileList();
+    for (const name of ['hero.txt', 'map.txt']) {
+      fireEvent.click(screen.getByTestId(`design-file-row-${name}`).querySelector('.df-row-check')!);
+    }
+    fireEvent.click(screen.getByTestId('file-list-batch-delete'));
+
+    const dialog = screen.getByRole('alertdialog');
+    expect(dialog).toHaveAccessibleName('Delete 2');
+    expect(dialog).toHaveTextContent('Delete 2 selected file(s) from the project folder?');
+    expect(deleteProjectFile).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(deleteProjectFile).toHaveBeenCalledTimes(2));
+    expect(deleteProjectFile).toHaveBeenCalledWith('project-1', 'hero.txt');
+    expect(deleteProjectFile).toHaveBeenCalledWith('project-1', 'map.txt');
+  });
+});
 
 describe('FileWorkspace upload input', () => {
   it('keeps the Files picker aligned with drag-and-drop file support', () => {

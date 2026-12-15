@@ -69,7 +69,7 @@ it('uses localized unavailability guidance and keeps raw backend errors out of C
   renderGameView({}, 'zh-CN');
   openEditor('试玩', '编辑脚本…');
   await start('开始试玩');
-  expect(await within(screen.getByTestId('game-playtest-notice')).findByText('网页试玩需要 OpenPixo 桌面应用。请打开桌面应用后重试。')).toBeTruthy();
+  expect(await within(screen.getByTestId('game-playtest-notice')).findByText('请打开 OpenPixo 桌面应用，或安装 Chrome 或 Edge 后重试网页试玩。')).toBeTruthy();
   expect(screen.queryByText('raw backend error')).toBeNull();
 });
 
@@ -283,7 +283,7 @@ it('lets the user select filmstrip frames, shows the pick on the stage, and show
 });
 
 it.each([
-  ['life-sim', ['plant', 'sleep', 'harvest', 'sell', 'reload']],
+  ['life-sim', ['plant', 'sleep', 'harvest', 'sell', 'save', 'reset', 'reload']],
   ['deckbuilder', ['draw', 'play', 'discard', 'purchase', 'next-round']],
   ['tower-defense', ['build', 'target', 'clear']],
   ['turn-based-rpg', ['encounter', 'ability', 'victory']],
@@ -306,7 +306,8 @@ it.each([
   expect(body).not.toHaveProperty('preset');
   const script = body.script as Body[];
   expect(script.filter(step => step.capture).map(step => step.capture)).toEqual(labels);
-  expect(script.filter(step => step.key === 'Enter' && step.press)).toHaveLength(labels.length);
+  expect(script.filter(step => step.press).map(step => step.key)).toEqual(
+    genre === 'life-sim' ? ['Enter', 'Enter', 'Enter', 'Enter', 's', 'r', 'l'] : labels.map(() => 'Enter'));
   expect(await screen.findByText('Gameplay checks passed')).toBeTruthy();
   openMenu();
   await act(async () => { fireEvent.click(menuItem('Observe for 5 seconds')); });

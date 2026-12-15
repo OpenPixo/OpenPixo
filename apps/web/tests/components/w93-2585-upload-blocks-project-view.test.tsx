@@ -45,7 +45,6 @@ import {
 } from '../../src/state/projects';
 
 import { resetCoalescedGet } from '../../src/lib/coalesced-get';
-import { resetProjectDisplaySnapshots } from '../../src/state/project-display-cache';
 
 /** 视频里那一批的规模:六个文件一起挑,一起传。 */
 const STAGED_FILE_COUNT = 6;
@@ -268,7 +267,6 @@ describe('OPEND-2585 · 首帧不等上传', () => {
     resetCoalescedGet();
 
 
-    resetProjectDisplaySnapshots();
     window.history.replaceState(null, '', '/');
     window.sessionStorage.clear();
     mockedDaemonIsLive.mockResolvedValue(true);
@@ -306,7 +304,6 @@ describe('OPEND-2585 · 首帧不等上传', () => {
     vi.clearAllMocks();
 
 
-    resetProjectDisplaySnapshots();
     resetCoalescedGet();
   });
 

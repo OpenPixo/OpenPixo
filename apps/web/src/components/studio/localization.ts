@@ -36,7 +36,7 @@ export function localizedRecipeInputs(fields: InputField[], locale: string): Inp
   });
 }
 
-type ProviderKind = keyof ReturnType<typeof studioCopy>['needsProvider'];
+type ProviderKind = keyof ReturnType<typeof studioCopy>['recipeNeeds'];
 
 const CAPABILITY_PROVIDER_KINDS: Record<string, ProviderKind> = {
   t2i: 'image',
@@ -58,11 +58,6 @@ function providerKind(capabilities: string[]): ProviderKind {
   )));
   const [only] = kinds;
   return kinds.size === 1 && only ? only : 'generic';
-}
-
-/** The quiet hint on a recipe's row. */
-export function missingProviderCopy(capabilities: string[], locale: string): string {
-  return studioCopy(locale).needsProvider[providerKind(capabilities)];
 }
 
 /**

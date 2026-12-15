@@ -34,6 +34,13 @@
   object-fit: contain;
 }
 
+.playShot {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  gap: 6px;
+}
+
 .native {
   position: absolute;
   inset: auto 12px 12px;
