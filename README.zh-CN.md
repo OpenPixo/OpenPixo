@@ -6,8 +6,8 @@
 
 <p align="center">
   <b>把编程 agent 变成游戏开发者的开源工作台。</b><br>
-  OpenPixo 在你的游戏项目上运行 Codex、Claude Code 或 OpenCode，补上编程 agent 做游戏时缺的工具：<br>
-  懂引擎的构建和运行、脚本化试玩、素材管线、游戏开发技能，以及先定计划再动手的流程。
+  OpenPixo 为 Codex、Claude Code、OpenCode 和 Antigravity 提供开发游戏所需的工具。<br>
+  先定计划，再制作素材，用你的引擎构建游戏并运行脚本化试玩。
 </p>
 
 <p align="center">
@@ -41,9 +41,9 @@
 ## 功能
 
 **Agent 运行框架**
-- 运行你自己安装和订阅的 **Codex**、**Claude Code** 或 **OpenCode**，也可以用 OpenCode 加你自己的 API key（BYOK）。
+- 运行你自己安装的 **Codex**、**Claude Code**、**OpenCode** 或 **Antigravity**，也可以用 OpenCode 加你自己的 API key（BYOK）。
 - 每一轮都实时显示在执行记录里：用了哪些技能、计划步骤、工具调用、改了哪些文件、生成了哪些素材、上下文用量。
-- 可以在一轮运行中途引导它，撤销一轮的文件改动，并跨轮次续接 agent 原生会话。
+- 可以在 Codex app-server 运行中途引导它，撤销一轮的文件改动，并跨轮次续接 agent 原生会话。
 
 <p align="center"><img src="docs/readme/openpixo-execution-record.webp" alt="Codex 一轮任务的执行记录：用到的技能、三步计划、验证和 WASD 试玩、改动的文件" width="68%"></p>
 
@@ -60,7 +60,7 @@
 - 面向引擎的确定性图片处理：裁切、去边、补齐到 2 的幂、最近邻缩放、翻转和旋转。
 
 **安全边界**
-- 新游戏先规划再制作。规划期间每种运行时都是只读的：Codex 用 `read-only` 沙箱，Claude Code 去掉编辑工具，OpenCode 加上拒绝规则。只有用户能批准计划，批准接口会拒绝 agent 的令牌。
+- 新游戏先规划再制作。规划期间，daemon 对所有运行时强制执行只读限制。只有用户能批准计划，批准接口会拒绝 agent 的令牌。
 - 每个媒体请求都由 daemon 自己定价，并从只有用户能设定的美术预算里预留。
 
 **自动化**
@@ -74,7 +74,7 @@
 
 1. 到 **[openpixo.com 下载页](https://openpixo.com/download.zh)**下载安装包（Windows 10 或 11，x64）。
 2. 运行安装包。之后更新会自动安装。
-3. 第一次打开时接入一个 AI：你已登录的 Codex、Claude Code 或 OpenCode 命令行，或者你自己的 API key。OpenPixo 账号（用于托管模型）是可选的。
+3. 首次打开时，连接已登录的 Codex、Claude Code、OpenCode 或 Antigravity 命令行，也可以使用自己的 API key。OpenPixo 账号（用于托管模型）是可选的。
 
 > [!NOTE]
 > 安装包暂未代码签名，Windows SmartScreen 会提示“未知发布者”。请用 PowerShell 的 `Get-FileHash` 核对文件 SHA256 与[下载页](https://openpixo.com/download.zh)上的数值一致，再选择 **更多信息 → 仍要运行**。
@@ -109,8 +109,9 @@ Phaser 和 Three.js 的[网页基础模板](game-templates/README.md#web-starter
 | 运行时 | OpenPixo 怎么驱动它 | 说明 |
 | --- | --- | --- |
 | Codex | `codex app-server`，通过 stdio 的 JSON-RPC | 会话跨轮次续接；用你的 ChatGPT 登录生图 |
-| Claude Code | `claude -p`，输入输出都是 stream-json | stdin 保持打开，运行中途可以引导 |
-| OpenCode | OpenCode JSON 事件 | 内置的 OpenCode 也用来跑 BYOK 服务商 |
+| Claude Code | `claude -p`，输入输出都是 stream-json | 中途要调整方向时，选择「停止并发送」 |
+| OpenCode | OpenCode JSON 事件 | 内置的 OpenCode 也用来跑 BYOK 和 OpenPixo 托管模型 |
+| Antigravity | `agy` 输出 stream-json | 通过原生会话 ID 续接对话 |
 
 每种运行时都是 [`apps/daemon/src/runtimes/defs/`](apps/daemon/src/runtimes/defs/) 里的一个声明式定义。解析器用真实 CLI 的录制会话测试，[`mocks/`](mocks/README.md) 把这些录制回放成可直接替换的假 CLI。详见 [docs/agent-adapters.md](docs/agent-adapters.md)。
 
@@ -134,7 +135,7 @@ flowchart TB
   UI["桌面应用<br/>Electron + Next.js"] -- "HTTP + SSE" --> D
   CLI["pixo 命令行"] -- "同一套 /api/*" --> D
   MCP["pixo mcp<br/>（stdio MCP 服务）"] -- HTTP --> D
-  D["Daemon（Express）<br/>项目 · SQLite · 提示词 · 游戏工具 · 配方"] -- "启动进程、转发事件流" --> A["Codex · Claude Code · OpenCode"]
+  D["Daemon（Express）<br/>项目 · SQLite · 提示词 · 游戏工具 · 配方"] -- "启动进程、转发事件流" --> A["Codex · Claude Code · OpenCode · Antigravity"]
   A -- "修改文件" --> P[("你的游戏文件夹")]
   A -. "任务中途调用 pixo" .-> CLI
   D -- "构建 · 运行 · 截图" --> P
@@ -202,7 +203,7 @@ skills/  plugins/  mocks/  e2e/
 ```powershell
 pnpm guard                              # 仓库规则检查
 pnpm typecheck
-pnpm --filter @openpixo/daemon test     # 测试按包运行
+pnpm --filter @openpixo/daemon test tests/game/templates.test.ts
 pnpm tools-pack win build --to nsis     # 构建 Windows 安装包
 ```
 

@@ -1,66 +1,53 @@
-# skills
+# Functional game skills
 
-This directory holds **functional skills** — capabilities the agent
-invokes mid-task to do work on user input. Each skill is a folder with a
-`SKILL.md` (frontmatter + body) and any side files (`assets/`,
-`references/`, scripts, …) the workflow needs.
-
-The built-in catalogue contains focused skills for game implementation,
-browser validation and game asset workflows. Keep additions within these game-workbench capabilities.
-
-If the entry primarily *renders* an image, video, audio or real-time
-GPU artifact, it belongs under `../design-templates/` instead. See
-`specs/current/skills-and-design-templates.md` for the full split.
-
-## Daemon plumbing
-
-- Listed under `/api/skills` (functional only). User-imported skills
-  shadow built-in entries with the same frontmatter `name`.
-- Asset routes (`/api/skills/:id/example`, `/api/skills/:id/assets/*`)
-  span both functional skills and design templates so existing
-  `srcdoc`-rewritten URLs keep resolving after the split.
-- Functional skills and renderable templates remain separate registries;
-  consumers select the registry appropriate to the capability.
+Use this directory for workflows an agent can follow while building, testing
+or shipping a game, including browser validation, shaders and asset processing.
+Put reusable media renders in [design-templates](../design-templates/AGENTS.md).
+Keep the [game catalogue scope](../docs/coordination/PHASE1-CATALOG-REVIEW.md).
+Do not restore general design, website, marketing or office workflows by bulk import.
 
 ## Adding a skill
 
-1. Create `skills/<my-skill>/SKILL.md` with `name`, `description`,
-   `triggers`, and `pixo.mode: utility` frontmatter.
-   If the workflow only applies to some engines, list them under `pixo.engines`
-   (ids from `GAME_ENGINE_IDS`). The agent is told about every `utility` skill that
-   fits the project's engine without anyone enabling it, so a wrong list hides a
-   skill from a project or wastes prompt on one. No field means any engine.
-2. Drop any side files alongside; reference them from the body using
-   the relative-from-skill-root paths the daemon advertises in the
-   skill preamble.
-3. The daemon's lazy scanner picks the entry up on the next
-   `/api/skills` request — no rebuild required during local dev.
+1. Create `skills/<id>/SKILL.md`. Use a unique lowercase kebab-case `name`,
+   an English `description`, specific `triggers` and `pixo.mode: utility`.
+   Follow the [skills protocol](../docs/skills-protocol.md) for localized copy.
+2. List applicable [engine ids](../packages/contracts/src/api/game-project.ts)
+   under `pixo.engines` only for engine-specific work. An omitted list fits all
+   engines. An unknown project engine rules nothing out.
+3. Give concrete steps, dependencies and checks. An upstream link alone cannot
+   supply the workflow. Keep assets and references relative to the skill root
+   so the staged copy works. Agents with vision inspect images directly.
+   Qualify each mention of `pixo look` (text-only runs on OpenPixo credits only)
+   as shown here.
+
+## Discovery and prompts
+
+- Refresh `GET /api/skills` after edits. The daemon rescans on request and
+  user entries shadow bundled entries by `name`. Keep ids distinct from design
+  templates because project lookup, example and asset routes span both registries.
+- The [default selector](../apps/daemon/src/game/default-skills.ts) respects
+  Settings and project choices. Built-ins need utility mode and successful
+  staging to enter the default index. During planning the built-in list narrows
+  to `PLANNING_DEFAULT_SKILL_IDS`. User skills have separate rules.
+  Keep external CLI integrations such as `agent-browser` out of the defaults.
+- Triggers help agents choose what to read. Explicitly selected workflows
+  enter the prompt in full. Plain text providers get a bounded fallback for
+  enabled skills and no default index. See [prompt composition](../docs/prompt-composition.md#project-skills-and-progressive-disclosure).
 
 ## Sub-skills for focused design jobs
 
-A focused job inside a broad skill (health bars inside `game-ui-hud`, boss
-intros inside `enemy-ai-state-machines`) is a sub-skill, not a new top-level
-skill: every top-level skill costs an index line on every model request.
+Keep narrow jobs such as [health bars](game-ui-hud/references/health-bars.md)
+under the parent to save prompt space. Link every `references/*.md` directly
+from `SKILL.md`. For a [sub-skill](../specs/current/secondary-skills.md),
+use only `en_name` and `zh_name` in frontmatter and link `references/<topic>.md`
+in a table row under `## Focused design jobs`.
+Add a parent trigger only if needed for discovery. Cover layout, timing,
+readability and which decisions need confirmation. Preserve the approved
+plan, style reference and parent’s visual rules.
 
-- Write it as `skills/<parent>/references/<topic>.md` with only `en_name` and
-  `zh_name` frontmatter, and link it from a row of the parent's
-  "Focused design jobs" table.
-- It decides layout, timing and readability, never the look: the game's style
-  reference, the confirmed plan and the parent's look rules do. It says what the
-  agent decides itself and what it must ask first.
-- Add a parent trigger only when the job's name would not otherwise lead an
-  agent to the parent; triggers enter the prompt index.
-- Shape, rationale and next steps: `specs/current/secondary-skills.md`.
-  `apps/daemon/tests/game/skill-references.test.ts` fails on a broken or
-  unlinked reference.
+## Focused checks
 
-## Resource scope
-
-- Keep game-engine workflows, asset generation and processing, media
-  providers, 3D/shader tooling, and the browser validation integration.
-- General website, presentation, business-document, marketing, brand,
-  Figma and designer-brief workflows are outside the built-in catalogue.
-  Do not restore removed resources through a bulk catalogue seed.
-- Every retained skill must contain an actionable method. A catalogue shell
-  that only links to an upstream bundle is not shippable; catalogue discovery
-  does not install missing workflows or dependencies.
+```sh
+pnpm --filter @openpixo/daemon test tests/game/default-skills.test.ts tests/game/skill-references.test.ts
+pnpm --filter @openpixo/e2e test tests/localized-content.test.ts
+```

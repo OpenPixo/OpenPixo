@@ -1,208 +1,147 @@
-# e2e/AGENTS.md
+# E2E test guide
 
-Follow the root `AGENTS.md` first. This package owns user-level end-to-end smoke tests and Playwright UI automation only.
+Read the [root guide](../AGENTS.md) and [test efficiency rules](../docs/testing/test-efficiency.zh-CN.md)
+first. Use the [coverage index](../docs/testing/e2e-coverage/README.md) to locate
+existing checks. Historical coverage snapshots do not define current CI.
+Paths here are relative to `e2e/`.
 
-For maintained coverage matrices and intentional gaps, see [the coverage index](../docs/testing/e2e-coverage/README.md).
+## Before running a suite
+
+The harness inherits the caller's environment. For offline tests clear
+`FAL_KEY` and `PIXO_FAL_KEY`, disable live gates and exclude real agent CLIs
+from the daemon's `PATH` and `*_BIN` settings. A fake first choice alone leaves
+automatic retries able to reach a real CLI. Use temporary server mocks and
+fixtures. Never use real provider accounts, keys, or a hands-on installation.
+
+Live provider tests and real-agent captures spend quota. They require explicit
+user approval **for that run**. Check the per-provider gates in
+`tests/openpixo/live-codex.test.ts` and the [batch guide](../docs/testing/batch-quality.md)
+as applicable. Report offline, replay and live evidence separately.
 
 ## Directory layout
 
-- `specs/`: highest-ROI, long-running core business capability regressions suitable for PR or release gating. Each spec should describe one nearly orthogonal product capability chain, such as main dialog generation or packaged runtime. Keep this layer small and expand it only when a core capability deserves always-on signal.
-- `tests/`: broader user-level end-to-end coverage and local hotspot checks that intentionally span app/package/resource boundaries. Prefer adding tests here when a repeated or high-risk local capability naturally falls out of a core spec. Do not build a speculative coverage matrix before the core spec needs it.
-- `tests/scripts/`: behavior-contract coverage for root operational scripts whose regressions affect install, CI, or release flows. Keep fixtures hermetic and runnable through e2e Vitest; do not put `*.test.ts` siblings directly under root `scripts/`.
-- `ui/`: flat Playwright UI automation test files only. Keep helpers, resources, and non-Playwright harnesses out of this directory.
-- `resources/`: declarative resources for e2e suites, such as Playwright UI scenario lists.
-- `lib/fake-agents.ts`: shared fake local agent CLI harness used by UI and pure-inspect daemon specs.
-- `lib/timeouts.ts`: CI-scaled timeout constants (`T.short`, `T.medium`, `T.long`, `T.xlong`). Import as `{ T }` from `@/timeouts`. Use these instead of hardcoded millisecond values in UI tests.
-- `lib/tools-dev/`: framework-neutral tools-dev runtime lifecycle. It owns namespace/path construction, port reservation, `tools-dev ... --json` execution, status/log/check reads, URL construction, and start/stop semantics. It must not import Vitest or Playwright.
-- `lib/playwright/suite.ts`: Playwright-only suite assembly. It provides the worker-scoped tools-dev fixture, dynamic `baseURL`, and failure attachments. UI tests import `test`/`expect` from `@/playwright/suite`.
-- `lib/vitest/suite.ts`: Vitest-only suite assembly. It composes the neutral tools-dev runtime with report creation, scratch preservation, and Vitest assertions for non-UI smoke suites.
-- `lib/playwright/mock-factory.ts`: shared Playwright mock helpers. `applyStandardMocks(page)` seeds localStorage and intercepts `/api/agents` and `/api/app-config` with standard daemon/mock-agent fixtures. Use in `beforeEach` for tests that do not need a custom agent or protocol setup.
-- `lib/vitest/`: Vitest-specific atomic helpers only. Helpers describe actions such as mock servers, HTTP calls, and reports; tools-dev lifecycle belongs in `lib/tools-dev/` and is only composed through `lib/vitest/suite.ts`.
-- `lib/vitest/report.ts`: the report boundary. Specs save curated output through `report.save(<relpath>, <blob>)` or `report.json(<relpath>, value)`; release workflows should consume only the final report path, not its internal file layout.
-- `createSmokeSuite(...).with.*`: suite-owned lifecycle composition from `@/vitest/suite`. Prefer this shape for namespace-bound resources such as `suite.with.toolsDev(...)` so specs keep business workflow code in the foreground.
-- Temporary e2e Vitest env/PATH mutations and packaged smoke default namespaces belong behind `@/vitest/suite` helpers such as `suite.with.env(...)`, `suite.with.pathEntry(...)`, and `resolvePackagedSmokeNamespace(...)`. Do not hand-roll save/restore blocks or fixed localhost ports in individual specs.
-- `lib/playwright/`: Playwright-specific fixtures, resource accessors, route helpers, and UI actions.
-- `scripts/playwright.ts`: Playwright auxiliary subcommands such as artifact cleanup; it must not wrap `playwright test`.
+| Location | Ownership |
+| --- | --- |
+| `specs/**/*.spec.ts` | Small set of long-running, independent core capability chains such as `specs/dialog/main.spec.ts`. |
+| `tests/**/*.test.ts` | Focused cross-app, cross-runtime and repository resource checks, including harness behavior. Root script and workflow helper contracts go in `tests/scripts/`. |
+| `ui/*.test.ts` | Flat Playwright files only. Keep visual captures in `visual-*.test.ts`. |
+| `resources/*.ts` | Flat declarative fixtures and scenario lists. |
+| `lib/` | TypeScript helpers. The e2e-local alias `@/*` maps here. |
+| `scripts/` | Approved package entrypoints. The root `scripts/guard.ts` enforces layout and script allowlists. |
 
 ## Spec and test model
 
-- Start from `specs/`: define orthogonal long-form core capabilities first, then let supporting `tests/` and `lib/` grow from those chains.
-- `specs/` should read as business/system workflows, for example `dialog/main.spec.ts`.
-- `tests/` should pin reusable local hotspots, such as `tools-dev/inspect.test.ts`, provider mocks, report lifecycle, artifact file shape, or namespace cleanup.
-- High-confidence infrastructure checks may be added to `tests/` before a full core spec exists, but most tests should be extracted only after a spec proves the local hotspot matters.
-- Treat `tests/` as maintainable support material, not permanent coverage inventory. Merge, split, shrink, or delete tests as product capabilities evolve.
-- Keep new non-UI e2e smoke chains pure inspect by default. Do not use Playwright for these chains; use daemon/web APIs, sidecar IPC, tools-dev/tools-pack inspect, logs, reports, and screenshots when available.
-- External service dependencies must use temporary server-level mocks. Do not rely on real API keys, real provider accounts, or UI-level route patching for core e2e smoke.
-- Every atomic suite must run in an isolated namespace. Successful suites should keep only curated reports and high-value artifacts, then clean process/runtime scratch. Failed suites should preserve runtime scratch, logs, mock requests, screenshots, and report pointers for diagnosis.
+Start with the core workflow and extract repeated or high-risk behavior into
+focused tests. A well-defined infrastructure contract can be tested directly.
+Prefer inspection through HTTP, sidecar IPC, tools-dev/tools-pack, logs, reports
+and captures for non-UI chains. Mock external services at the server boundary.
+Keep browser route stubs out of these chains.
 
-## UI test stability rules
-
-These invariants complement the coverage posture in
-[`docs/testing/e2e-coverage/status.md`](../docs/testing/e2e-coverage/README.md);
-this section is the source of truth for how a UI test must be written to stay
-green under the sharded full pool.
-
-The `ui-extended-main` full pool (the prerelease gate at its resolved build
-commit, or `workflow_dispatch` with `suite=full`)
-executes every non-visual functional shade in one generically sharded matrix
-(`visual-*.test.ts` is excluded by the config's `testIgnore` and runs in its
-own lane): arbitrary P0/P1/P2 interleavings, contiguous shard slices that
-start mid-file, an isolated tools-dev runtime per Playwright worker
-(`nproc / 2`, so two on the `ui_hot` runner) with
-`PIXO_PLAYWRIGHT_FULLY_PARALLEL=1`, and slow CI runners. It is the only lane
-that runs the whole non-visual `ui` suite together — every P1/P2 shade, plus
-any P0 case whose file has not been enrolled in `uiP0Groups` or the
-`playwright_critical` file matrix. A `[P0]`/`@critical` tag alone does not
-enroll a new file, so topology validation and the prerelease full pool are both
-required backstops. Two order hazards then hide from
-narrower runs: within-file interleaving (the tests of one file racing under
-fully-parallel workers) and cross-file carry-over (the worker-scoped tools-dev
-runtime — `suite.ts`, `scope: 'worker'` — retaining daemon/config/project
-state between the files a worker runs in sequence). Merge lanes touch each in
-part — `playwright_critical` runs fully-parallel, `ui_p0`'s single-worker
-multi-file groups accumulate carry-over — but only the full pool exercises the
-whole suite interleaved with mid-file shards, so treat it as the acceptance
-gate. New and repaired UI tests must hold the following invariants.
-
-The merge-gated `workspace-restoration` group also runs fully-parallel across
-its two worker-isolated tools-dev runtimes. Its cases must remain independent
-within the file as well as across files.
-
-- **Keep browser witnesses at cross-layer boundaries.** Before adding a UI
-  case, identify which assertions already belong to component or runtime tests
-  and which transition uniquely requires the running browser product. Extend
-  an existing browser workflow when it already owns the same project,
-  conversation, file, or retry setup; do not repeat that full setup only to
-  reassert a lower-layer state invariant. Retain one browser witness for each
-  distinct cross-layer transition, and keep its narrower ownership tests
-  explicit enough that future consolidation does not weaken coverage.
-- **Order independence is the contract.** Each test performs its own complete
-  setup — whatever that file's model requires — and never relies on a
-  predecessor's side effects; any contiguous subset of the suite must pass
-  with the rest absent. There is no universal setup list, and the axis that
-  matters is test-scoped browser mocks versus worker-scoped daemon state: the
-  daemon/data root is shared across a worker's tests (`suite.ts`), while
-  localStorage seeds and `applyStandardMocks` route interception are per-test.
-  Real-daemon specs reset config and create real projects; entry-surface
-  specs route-mock the same endpoints and may also create real daemon
-  projects. Match the file's existing model rather than adding route stubs a
-  core smoke chain forbids. Do not add
-  `test.describe.configure({ mode: 'serial' })`: a serial group is atomic
-  within one shard (it cannot be split across the matrix) and adds
-  skip-after-failure, which floors the pool's wall time. Running a file's
-  standalone halves — `--shard=1/2` and `--shard=2/2` with
-  `PIXO_PLAYWRIGHT_FULLY_PARALLEL=1` — checks within-file split-independence, but
-  each is a fresh process, so it cannot expose the cross-file, same-worker
-  carry-over above; run the whole `ui` folder (one worker runtime spans the
-  files) to surface that, or the full pool, which additionally stresses it
-  with fully-parallel mid-file shards.
-- **Treat a retry-only pass as a signal, not flake.** CI retries a failed
-  functional test once (the visual config sets `retries: 0`), and the retry
-  runs after the Playwright worker restarts with a fresh tools-dev runtime — so a first attempt that failed on a dirty
-  predecessor state can pass on the clean retry and leave the run green. A
-  test that only ever fails on its first attempt is telling you something: it
-  may be carried-over predecessor state, worker-startup instability, or an
-  in-test async-readiness race (the settle and readiness rules below). Don't
-  wave it through — reproduce it locally (CI keeps only the failed roots' paths
-  and the retry's trace, not the failed attempt's runtime) and fix the
-  actual cause.
-- **Settle async surfaces before interacting.** Late-resolving fetches
-  re-render the home surface and a remount silently resets transient UI
-  state: the projects list can remount the templates reveal container. Arm a
-  best-effort response waiter before the navigation or reload that triggers the
-  fetch; the shared `gotoEntryHome` (`lib/playwright/local-project.ts`) only
-  waits for the loading state to clear, and the many same-named local helpers
-  in `ui/` do not arm a waiter either. A waiter only narrows the race. The
-  load-bearing half is requiring the observed state to survive a settle window
-  rather than trusting the first observation: re-check it after the settle
-  window and retry when it regressed.
-- **An enabled control is not a ready control.** A precondition that arrives
-  over a stream is a distinct gate from a remount reset. Agents load through an
-  incremental `/api/agents` SSE stream, and a BYOK-OpenCode run checks that
-  agent's availability before it will POST: until the stream publishes,
-  `ProjectView` rejects the submit with a visible unavailable error instead of
-  creating a run — even though `chat-send` already reports enabled and the fake
-  runtime env makes availability possible. This pre-POST check is
-  BYOK-OpenCode-specific, not a universal composer invariant, but the pattern
-  generalizes: when a control's readiness depends on a streamed precondition,
-  wait for that signal — ideally a side-effect-free one — rather than for
-  `toBeEnabled`. The BYOK spec in `ui/real-daemon-run.test.ts` instead retries
-  the submit itself until the stream catches up (its `sendPrompt` reports
-  whether a create-run request was issued at all); that is safe only because
-  its oracle tolerates the repeated rejected attempts, and a submit that
-  persisted state on each try would need an idempotent oracle or a
-  non-mutating readiness wait.
-- **Never force-click into gated containers.** An `inert` container swallows
-  force-clicks with no error, and `isVisible()` is true for content inside a
-  collapsed reveal container. Route gallery interactions through the
-  reveal-aware helpers and treat actionability (hit-target), not visibility,
-  as the readiness signal.
-- **Hermetic dependencies only.** CI runners have no host binaries and no
-  provider accounts, so agent availability must come from the harness, by one
-  of two mechanisms. Route-mocked specs intercept `/api/agents` with
-  `routeAgents` / `fulfillAgentsRoute` (via `applyStandardMocks`); that mock
-  must serve both the JSON and the `?stream=1` SSE shape including the
-  terminal `done` event — without it the streamed availability lands
-  transiently and is then cleared when the client rejects the incomplete
-  stream.
-  Real-daemon specs instead run a fake CLI through `createFakeAgentRuntimes` +
-  `agentCliEnv` — and daemon detection resolves `byok-opencode` through the
-  `opencode` agent's env. A spec that only passes where a real CLI happens to
-  be installed is broken.
-- **Oracles assert the running product's observable behavior.** When a spec
-  goes stale, realign it against the current product, not the spec's own
-  history. A merged product PR is not proof its oracle is verified: what runs
-  on the merge path is governed by registration, not priority tag — the
-  `ui_p0` group files and the `@merge-extra` P1 subset (`playwright_critical`
-  is a mutually-exclusive PR fallback — `run_playwright_critical` is
-  `&& !runUiP0` — so `@critical` does not add coverage on the merge queue). A
-  non-visual P1 case outside those also runs in the manual `p0p1` lane; a
-  non-visual P2 case, or a P0 case in a file no group lists, runs only in the
-  full pool (visual tests have their own lane). Confirm a realigned oracle in
-  the lane that actually executes it, not by the PR merging.
-- **Name your failure causes.** A long wait should fail with a diagnosis, not
-  an opaque timeout. `sendPrompt` in `ui/real-daemon-run.test.ts` tracks
-  whether the create-run request was ever issued, so its failure separates "no
-  request left the page" (a composer/overlay gate) from "no accepted response
-  arrived" — enough to point at the right layer in a CI-only reproduction.
-  Assert gate preconditions explicitly for the same reason. A hang is usually a
-  missing gate, not a too-short budget — diagnose the state the wait targets
-  before raising it.
+Use a browser only for transitions that require the running UI. Extend an
+existing flow when it already creates the project, conversation or retry
+state. Keep one browser check per distinct cross-layer transition and assert
+component details in `apps/web/tests/` at the repository root. Put reusable
+logic in a pure package or test helpers in `lib/`. Never borrow another app's
+private implementation as a shared helper.
 
 ## Naming and tools
 
-- `specs/` files must be `*.spec.ts`; `tests/` files must be `*.test.ts`.
-- Prefer directory hierarchy over long file names. Basenames should normally be three words or fewer, such as `main.spec.ts`, `run.spec.ts`, `inspect.test.ts`, or `report.test.ts`.
-- `ui/` files must be flat `*.test.ts` Playwright tests. Do not add subdirectories, TSX, Vitest, jsdom, Testing Library, or React harness tests under `ui/`.
-- `ui/` tests must import runtime-bound `test`/`expect` from `@/playwright/suite`; use `@playwright/test` only for type imports or low-level helper modules that do not own test lifecycle.
-- E2E Vitest tests use Node APIs; do not add JSX/TSX, jsdom, or browser-component tests under `specs/` or `tests/`.
-- Web component/runtime tests belong in `apps/web/tests/`, not `e2e/ui/`.
-- E2E tests may validate cross-app/resource consistency, but must not treat one app's private implementation as a shared helper for another app. Keep test-only helpers local to `e2e/lib/` or promote reusable logic to a pure package such as `packages/contracts`.
-- E2E imports may use `@/*` for `lib/*`; keep this alias local to the e2e package.
+- Prefix test names with `[P0]`, `[P1]` or `[P2]`. Prefer short basenames
+  (usually three words or fewer) and use folders where allowed. Vitest runs
+  `specs/` and `tests/` in Node. Keep JSX, TSX, jsdom, React harnesses and
+  Testing Library out of e2e.
+- `lib/tools-dev/` alone owns namespace and path construction, port allocation,
+  lifecycle, URLs and JSON status, log and check calls. Keep it free of test
+  frameworks. Never hand-spawn tools-dev or hardcode ports. Isolate both the
+  namespace and [daemon data](../docs/daemon-data-directory.md).
+- In Vitest, await `createSmokeSuite(...)` from `@/vitest/suite`. Use
+  `suite.with.toolsDev(...)`, `suite.with.env(...)`, `suite.with.pathEntry(...)`
+  and `resolvePackagedSmokeNamespace(...)` for scoped resources. Keep Vitest
+  helpers in `lib/vitest/`. Write curated output via `suite.report.save(...)`
+  or `suite.report.json(...)`. Consumers use the final report path.
+- In UI tests import `test` and `expect` from `@/playwright/suite`. Direct
+  `@playwright/test` imports are for types and low-level helpers. The suite
+  provides a dynamic `baseURL`, failure attachments and an isolated daemon,
+  web runtime and data root per worker. Use `clusterTest` only when the spec
+  manages its own isolated runtimes. CI and callers own workspace prebuilds.
+- Release resources in reverse order, even after partial startup. Stop only
+  owned processes. On success remove scratch and keep curated reports. On
+  failure preserve scratch, logs, mock requests, screenshots and report pointers
+  for diagnosis. Do not commit local artifacts.
+
+## UI test stability rules
+
+1. **Set up each test independently.** Browser storage and routes are per test.
+   Daemon config and projects can survive across files on one worker. Reset
+   config and create independent projects. Unless testing entry or creation,
+   seed config, create via API and navigate directly. Any shard must work
+   without predecessors. Do not hide dependencies with serial groups.
+2. **Match the file's mocking model.** For mocked entry flows use
+   `applyStandardMocks(page)` from `@/playwright/mock-factory` in `beforeEach`
+   or its individual helpers. `routeAgents` and `fulfillAgentsRoute` serve
+   JSON and `?stream=1` SSE including terminal `done`. In real-daemon flows
+   use `createFakeAgentRuntimes` from `@/fake-agents` with `agentCliEnv`.
+   BYOK OpenCode detection uses the `opencode` entry. The fake Codex CLI
+   exercises `exec-json`, so report app-server coverage separately.
+3. **Wait for the required state.** Arm response waiters before triggering
+   actions. Check method, path and success before dependent reloads. A late
+   fetch can remount Home after `gotoEntryHome` returns, so check that transient
+   state survives the update. Use reveal helpers and check actionability.
+   Never force-click inside an inert or collapsed container.
+4. **Diagnose missing signals.** An enabled send button can precede streamed
+   agent availability. Prefer a non-mutating readiness check. Retry a submit
+   only when repeated attempts cannot duplicate writes. Distinguish a missing
+   POST from an unaccepted response as `sendPrompt` in `ui/real-daemon-run.test.ts`
+   does. Use `T.short`, `T.medium`, `T.long` or `T.xlong` from `@/timeouts`.
+   Investigate the missing condition before increasing a timeout.
+5. **Investigate first-attempt failures.** Functional CI retries once with
+   a fresh worker. A clean retry can mask leftover state, startup problems or
+   a readiness race. Capture initial diagnostics and reproduce with the same
+   file grouping and worker settings. Visual tests have zero retries.
+
+## CI coverage
+
+[ci.yml](../.github/workflows/ci.yml) runs selected files and filters. Even
+manual `ci_mode=full` selects workloads, without guaranteeing every UI test runs.
+Verify the files and titles actually selected for the change.
+
+- `ui_p0` runs registered `[P0]` groups in `lib/playwright/suites.ts`.
+  `project-runtime` also runs `critical-extras` for `@merge-extra` cases.
+  Respect group worker settings, including fully parallel `workspace-restoration`.
+- `playwright_critical` normally runs as a fallback when UI critical coverage
+  is required and P0 groups are disabled. Only its matrix files with
+  `@critical` qualify. Tags alone never enroll a file.
+- Functional config excludes `visual-*.test.ts`. The `playwright_visual` job
+  uses `playwright.visual.config.ts` and the visual matrix in
+  [scopes.json](../.github/config/scopes.json). Check registration, coverage
+  lists and topology tests in `tests/packaged-smoke-workflow.test.ts` and
+  `tests/scripts/scopes.test.ts` when changing groups.
 
 ## Commands
 
-Run commands from this directory:
+From **e2e/**, choose only the relevant checks. Use file paths for single
+cases. Do not add root aliases or one-off package scripts.
 
-```bash
-pnpm test specs/mac.spec.ts
-pnpm test tests/tools-dev/inspect.test.ts
-pnpm test specs
-pnpm test tests
-pnpm test:p0
-pnpm test:p0p1
-pnpm test:ui:p0
-pnpm test:ui:p0p1
+```sh
 pnpm typecheck
-pnpm exec tsx scripts/playwright.ts clean
-pnpm exec playwright test -c playwright.config.ts --list
-pnpm exec playwright test -c playwright.config.ts
+pnpm test tests/tools-dev/vitest-suite-env.test.ts
+pnpm test tests/tools-dev/inspect.test.ts
+pnpm exec tsx scripts/playwright.ts list-ui-groups --json
+pnpm exec playwright test -c playwright.config.ts ui/app-restoration.test.ts --list
+pnpm exec playwright test -c playwright.visual.config.ts --list
 ```
 
-Use a specific file path when validating a single case. Do not add root e2e aliases or extra package scripts for individual cases.
+For browser execution, ensure Chromium and the needed workspace outputs are
+ready. CI builds `@openpixo/desktop` (`build`) and `@openpixo/web` (`build:sidecar`)
+before Playwright. Remove `--list` and specify the affected file to run it.
+CI uses `pnpm exec tsx scripts/playwright.ts run-ui-group workspace-restoration`
+for that group. The helper's `clean` command deletes local UI reports and runtime
+artifacts, so save failure evidence first.
 
-Case-level priority tags use test-name prefixes: `[P0]`, `[P1]`, `[P2]`.
-
-Playwright UI runs use one tools-dev daemon/web/data root per Playwright worker. The single-worker fallback is `--workers=1` (or `PIXO_PLAYWRIGHT_WORKERS=1`); do not reintroduce a shared daemon/web runtime mode.
-
-Suites that need a tools-dev daemon/web runtime go through the shared harness in `lib/tools-dev/` and the suite adapters (`lib/playwright/suite.ts`, `lib/vitest/suite.ts`); do not hand-spawn `tools-dev` from test cases or duplicate lifecycle helpers under framework-specific folders. Playwright suite code must not own workspace prebuild policy: CI and callers keep the existing prebuild steps, and `tools-dev` daemon freshness checks are only a fallback guard.
+Reproduce carry-over by running the suspect files together with `--workers=1`
+or `PIXO_PLAYWRIGHT_WORKERS=1`. For split independence set
+`PIXO_PLAYWRIGHT_FULLY_PARALLEL=1` and run each half with `--shard=1/2` and
+`--shard=2/2`. Separate processes cannot reproduce same-worker carry-over.
+For wider checks, `test:p0` and `test:p0p1` filter Vitest, while
+`test:ui:p0` and `test:ui:p0p1` filter functional Playwright. Use Playwright's
+`--list` to confirm browser selection.

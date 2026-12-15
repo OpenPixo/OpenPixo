@@ -6,8 +6,8 @@
 
 <p align="center">
   <b>An open-source workbench that turns coding agents into game developers.</b><br>
-  OpenPixo runs Codex, Claude Code or OpenCode on your game project and gives them the tools a coding agent lacks for games:<br>
-  engine-aware build and run, scripted playtests, asset pipelines, game-dev skills and a plan-first workflow.
+  OpenPixo gives Codex, Claude Code, OpenCode and Antigravity the tools to work on your game.<br>
+  Plan the game, create assets, build with your engine and run scripted playtests.
 </p>
 
 <p align="center">
@@ -41,9 +41,9 @@ General coding agents can write a game's code, but they can't see the game: they
 ## Features
 
 **Agent harness**
-- Runs **Codex**, **Claude Code** or **OpenCode** from your own install and subscription, or OpenCode with your own API key (BYOK).
+- Use **Codex**, **Claude Code**, **OpenCode** or **Antigravity** from your own installation, or use OpenCode with your own API key (BYOK).
 - Streams every turn into an execution record: skills used, plan steps, tool calls, files changed, media generated, context usage.
-- Steer a running turn, undo a turn's file changes, and resume native agent sessions across turns.
+- Steer a running Codex app-server turn, undo a turn's file changes, and resume native agent sessions across turns.
 
 <p align="center"><img src="docs/readme/openpixo-execution-record.webp" alt="Execution record of one Codex turn: skills used, a three-step plan, verify and WASD playtest, and the changed file" width="68%"></p>
 
@@ -60,7 +60,7 @@ General coding agents can write a game's code, but they can't see the game: they
 - Deterministic image edits for engines: crop, trim, pad to a power of two, nearest-neighbor resize, flip and rotate.
 
 **Guardrails**
-- New games are planned before they're built. During planning every runtime is read-only: Codex runs in its `read-only` sandbox, Claude Code loses its edit tools, and OpenCode gets deny rules. Only the user can approve the plan; the route refuses the agent's token.
+- New games are planned before they're built. The daemon enforces read-only planning on every runtime. Only the user can approve the plan. The approval route rejects agent tokens.
 - The daemon prices every media request itself and reserves it against an art budget only the user sets.
 
 **Automation**
@@ -74,7 +74,7 @@ General coding agents can write a game's code, but they can't see the game: they
 
 1. Download the installer from **[openpixo.com/download](https://openpixo.com/download)** (Windows 10 or 11, x64).
 2. Run it. Updates install themselves after that.
-3. On first launch, connect an AI: a Codex, Claude Code or OpenCode CLI you're signed in to, or your own API key. An OpenPixo account for hosted models is optional.
+3. On first launch, connect a signed-in Codex, Claude Code, OpenCode or Antigravity CLI, or use your own API key. An OpenPixo account for hosted models is optional.
 
 > [!NOTE]
 > The installer isn't code-signed yet, so Windows SmartScreen shows "Unknown publisher". Compare the file's SHA256 (`Get-FileHash` in PowerShell) with the value on the [download page](https://openpixo.com/download), then choose **More info → Run anyway**.
@@ -109,8 +109,9 @@ The basic Phaser and Three.js [web starters](game-templates/README.md#web-starte
 | Runtime | How OpenPixo drives it | Notes |
 | --- | --- | --- |
 | Codex | `codex app-server`, JSON-RPC over stdio | Sessions resume across turns; image generation through your ChatGPT sign-in |
-| Claude Code | `claude -p` with stream-json input and output | Stdin stays open, so you can steer a running turn |
-| OpenCode | OpenCode JSON events | A bundled OpenCode also runs BYOK providers |
+| Claude Code | `claude -p` with stream-json input and output | To change course mid-turn, stop and send a new message |
+| OpenCode | OpenCode JSON events | Bundled OpenCode also runs BYOK and OpenPixo-hosted models |
+| Antigravity | `agy` with stream-json output | Resumes with the native conversation ID |
 
 Each runtime is a declarative definition in [`apps/daemon/src/runtimes/defs/`](apps/daemon/src/runtimes/defs/). Parsers are tested against recorded sessions from the real CLIs, and [`mocks/`](mocks/README.md) replays those recordings as drop-in fake CLIs. Details: [docs/agent-adapters.md](docs/agent-adapters.md).
 
@@ -134,7 +135,7 @@ flowchart TB
   UI["Desktop app<br/>Electron + Next.js"] -- "HTTP + SSE" --> D
   CLI["pixo CLI"] -- "same /api/*" --> D
   MCP["pixo mcp<br/>(stdio MCP server)"] -- HTTP --> D
-  D["Daemon (Express)<br/>projects · SQLite · prompts · game tools · recipes"] -- "spawn, stream events" --> A["Codex · Claude Code · OpenCode"]
+  D["Daemon (Express)<br/>projects · SQLite · prompts · game tools · recipes"] -- "spawn, stream events" --> A["Codex · Claude Code · OpenCode · Antigravity"]
   A -- "edits files" --> P[("Your game folder")]
   A -. "calls pixo mid-task" .-> CLI
   D -- "build · run · capture" --> P
@@ -202,7 +203,7 @@ skills/  plugins/  mocks/  e2e/
 ```powershell
 pnpm guard                              # repository rules
 pnpm typecheck
-pnpm --filter @openpixo/daemon test     # tests are package-scoped
+pnpm --filter @openpixo/daemon test tests/game/templates.test.ts
 pnpm tools-pack win build --to nsis     # build the Windows installer
 ```
 

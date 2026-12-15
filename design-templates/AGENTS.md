@@ -1,41 +1,34 @@
-# design-templates
+# Game media templates
 
-This directory holds reusable **design templates** for game image, video
-and audio production. The retained inventory and consumer evidence live in
-[`PHASE1-CATALOG-REVIEW.md`](../docs/coordination/PHASE1-CATALOG-REVIEW.md).
-Each entry contains a `SKILL.md` (same shape as functional skills) plus rendering side files
-(`example.html`, `assets/`, `references/`, …).
-
-If the entry primarily *does work* on user input — game implementation,
-asset processing or validation — it belongs under `../skills/` instead.
-See `specs/current/skills-and-design-templates.md` for the full split.
-
-## Daemon plumbing
-
-- Listed under `/api/design-templates`. The shape mirrors `/api/skills`
-  (same `SkillSummary`/`SkillDetail` types) so the web client can
-  reuse a single `SkillSummary[]` consumer for both surfaces.
-- Asset and example routes (`/api/skills/:id/example`,
-  `/api/skills/:id/assets/*`) intentionally span both registries — the
-  example HTML rewrites to `/api/skills/<id>/...` regardless of which
-  root owns the folder, so URLs keep resolving after the split.
-- Functional skills and renderable templates remain separate registries;
-  consumers select the registry appropriate to the capability.
+Keep reusable image, video and audio workflows with a current game or asset
+production use. Check the [catalogue rules](../docs/coordination/PHASE1-CATALOG-REVIEW.md)
+before adding a family. A visual style alone, generic layouts and standalone
+WebGL showcases fall outside this catalogue. Game implementation, asset
+processing and validation belong in [skills](../skills/AGENTS.md).
 
 ## Adding a design template
 
-1. Create `design-templates/<my-template>/SKILL.md` with `name`,
-   `description`, `triggers`, and an explicit `pixo.mode` (one of
-   `image`, `video`, `audio`, or `prototype` for a real-time GPU artifact).
-2. Ship a baked `example.html` (and any side files) so the shared example and
-   asset routes have preview content to serve.
-3. Optionally drop additional baked samples under `examples/<key>.html`
-   to surface them as derived `<parent>:<key>` cards.
+1. Follow the [authoring checklist](../docs/skills-contributing.md). Create
+   `design-templates/<id>/SKILL.md` with a unique lowercase kebab-case `name`,
+   English `description` and `pixo.example_prompt`, specific `triggers` and
+   explicit `pixo.mode`. Use `image`, `video`, `audio` or, for a real-time
+   game GPU artifact, `prototype`. Include the workflow and output checks.
+2. Ship a finished `example.html` that opens from disk. Keep licensed assets
+   in the bundle and use relative `./assets/` URLs. Preserve attribution.
+3. Optional `examples/<key>.html` files become `<id>:<key>` cards sharing
+   the parent workflow. Bake each sample into a single HTML file. The scanner
+   skips nested source folders.
 
-## Resource scope
+## Verify discovery and preview
 
-Keep game media-production workflows with current consumers. General
-website, presentation, business, marketing and brand layout presets,
-including standalone WebGL hero showcases, are outside the built-in
-catalogue. A visual style alone does not establish a game or
-asset-production capability.
+- Refresh `GET /api/design-templates` and check the `designTemplates` array.
+  Fetch the body at `GET /api/design-templates/:id`. A user's template
+  shadows a bundled one of the same name.
+- Keep ids distinct across both registries. The [shared routes](../apps/daemon/src/routes/static-resource.ts)
+  serve `/api/skills/:id/example` and `/api/skills/:id/assets/*` for both.
+  Verify the rendered sample and its assets through those URLs.
+
+```sh
+pnpm --filter @openpixo/daemon test tests/routes/skill-asset-rewrite.test.ts
+pnpm --filter @openpixo/e2e test tests/localized-content.test.ts
+```

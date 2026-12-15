@@ -1,110 +1,94 @@
 # GitHub automation guide
 
-OpenPixo keeps the PR validation system from the hard fork (ADR 0006).
-Upstream organization releases, publishing, notifications, contributor bots,
-and repository maintenance workflows have been removed.
-
-## Retained workflows
-
-- `ci.yml` owns PR, merge-queue, and manual validation. Its Linux planning
-  jobs resolve runners, scopes, and reusable workload results; `Validate workspace`
-  is the application merge gate.
-- `comment.atom.yml`, `autofix.atom.yml`, and `report.atom.yml` consume typed
-  handoffs from completed CI runs for comments, same-repository patches, and
-  reports.
-- `convergence.atom.yml` publishes successful reusable workload results.
-- `rerun.atom.yml` requests one retry for CI jobs lost to infrastructure
-  cancellation, using `scripts/rerun_infra_cancel.py`.
-- `catalog-validate.yml` remains independent of the merge gate; its long-term
-  OpenPixo role is undecided. The inherited critique conformance workflow was
-  removed with the scoring UI.
-- `openpixo-release.yml` is a release workflow that has not been used so far;
-  releases are made from a maintainer's machine following the maintainers'
-  release runbook. Channel identity rules are in `tools/pack/AGENTS.md`.
-
-The PR template and generic bug/feature issue forms remain. There is no
-upstream CODEOWNERS or automatic approval of fork PR workflows.
-
-Linux validation defaults to GitHub-hosted Ubuntu; Windows uses the hosted
-Windows profile. Optional Blacksmith and explicitly labeled preseeded/persistent
-runners remain selectable. No upstream runner fleet is selected.
-
-Trusted writer atoms require a nonempty repository variable `PIXO_REPOSITORY`
-that exactly matches `github.repository`; without it they remain disabled.
-The isolated convergence publisher passes that same value into its helper.
-Bot tokens are limited to the current owner/repository. Do not broaden writer
-permissions or replace explicit authorization with event data alone.
-
-Convergence uses the product protocol and declaration schema 12. Previous
-product receipts/config versions are not accepted. Scope confidence, routing
-and omission policy are unchanged. Release-only helpers have no repository
-or bot identity default; configure the selected repository and
-`PIXO_RELEASE_BOT_LOGIN` explicitly before using them.
+Read the [root guide](../AGENTS.md) first. Paths below are relative to
+`.github/`. Keep PR validation decisions in [ci.yml](workflows/ci.yml) and
+trusted writes in the existing atoms. Use typed handoffs for new consumers.
+Do not restore upstream publishing, contributor bots, automatic fork approvals,
+or business-specific follow-on workflows ([ADR 0006](../docs/adr/0006-full-hard-fork.md)).
 
 ## Read before editing
 
-- `workflows/ci.yml` and any affected atom or composite action.
-- `scripts/handoff.py`, which owns artifact names, layout, and validation.
-- `config/runners.json`, `config/scopes.json`, `config/convergence.json`,
-  `config/postinstall.json`, and their Python helpers when changing planning
-  or setup.
-- `specs/current/ci.md` before changing scope routing, confidence, or omission
-  policy; `docs/ci/workload-products.md` before changing reusable products.
-- `e2e/tests/packaged-smoke-workflow.test.ts` and the relevant cases under
-  `e2e/tests/scripts/` or `e2e/tests/actions-cache-workflows.test.ts`.
+Read `workflows/ci.yml`, the affected workflow or composite action in `actions/`,
+and the matching tests under [e2e/tests](../e2e/tests/).
+
+| Change | Source of truth |
+| --- | --- |
+| Artifact names, layout, metadata, validation | `scripts/handoff.py` |
+| Runner placement and setup | `config/runners.json`, `scripts/runners.py`, `config/postinstall.json`, `scripts/postinstall.py` |
+| Scope, confidence, routing or omission | [CI contract](../specs/current/ci.md), `config/scopes.json`, `scripts/scopes.py` |
+| Reusable results and products | [Workload products](../docs/ci/workload-products.md), `config/convergence.json`, `scripts/convergence.py` |
+| Delivery text | `templates/` and `scripts/template.py`. Keep templates non-executable. |
+
+## Retained workflows
+
+- `ci.yml` handles PRs, merge groups and manual runs. **Validate workspace**
+  checks the plan and required jobs. Manual `ci_mode` accepts `hot` or `full`.
+  A nonempty `workloads` input produces **[validate] Selected workloads**, which
+  cannot establish merge readiness.
+- `catalog-validate.yml` runs independently of the merge gate and does not
+  publish. Its long-term scope is undecided.
+- `openpixo-release.yml` is a separate manual workflow. Releases follow the
+  maintainer runbook. See [packaging](../tools/pack/AGENTS.md) for channel
+  identity. Release helpers that require a repository and bot have no defaults.
+  Supply `GITHUB_REPOSITORY` and `PIXO_RELEASE_BOT_LOGIN` explicitly.
 
 ## Boundaries and safety
 
-Business decisions belong in `ci.yml`; reusable trusted writes belong in the
-existing atoms. Do not add domain-specific follow-on workflows when a typed
-handoff can use an existing atom.
+All writer atoms require a nonempty `vars.PIXO_REPOSITORY` exactly matching
+`github.repository`. Pass that value to the isolated publisher too. Preserve
+least privilege and restrict bot tokens to the current owner and repository.
+Event data alone cannot authorize a write. Trusted `workflow_run` consumers
+execute only trusted default-branch or verified base code. Treat PR artifacts
+and head files as untrusted data. Validate provenance and applicable live PR
+state before publishing or applying changes.
 
-- `comment.atom.yml` consumes final text only. It does not install dependencies,
-  access storage, or execute PR code.
-- `autofix.atom.yml` applies only declared paths after live PR, head, and base
-  checks. Fork, closed, draft, and stale PRs skip.
-- `report.atom.yml` may materialize reports and publish comments, but must
-  check out trusted base/default code and treat PR artifacts as untrusted data.
-- Trusted `workflow_run` consumers must never execute PR-head code. Validate
-  provenance and live PR state before using credentials or writing.
-- Use file-backed JSON payloads (`jq -n --rawfile`, `gh api --input`) for
-  comments. Keep handoff names and schemas centralized in `handoff.py`.
+| Atom in `workflows/` | Contract |
+| --- | --- |
+| `comment.atom.yml` | Accept final text only. No installs or storage credentials. Bind merge-group notices to the producing run ID and live PR head because the queue SHA is synthetic and the base can move. For ordinary PRs also verify head and base SHAs. |
+| `autofix.atom.yml` | Apply only declared paths. Reject forks, drafts, closed or stale PRs. Check head and base, then recheck the fetched head. Never execute the checkout. |
+| `report.atom.yml` | Validate capture manifests and live PR state. Build the report with trusted base code and recheck freshness before commenting. |
+| `convergence.atom.yml` | Publish immutable results for independently successful workloads after validation, even if a different workload failed. The isolated manual path requires the default branch. |
+| `rerun.atom.yml` | Delegate to `scripts/rerun_infra_cancel.py` for at most one retry of jobs lost to infrastructure cancellation. Keep rerun permissions out of `ci.yml`. |
 
-Planning is Linux-only and Python-stdlib-only. Runner placement, changed-file
-scope, convergence, and workload commands stay independent. The planner alone
-authorizes omission; unknown or uncertain inputs retain conservative coverage.
-Removing workflow paths from scope tables must not change confidence tiers or
-the routing of surviving files.
+Use file-backed JSON for comments (`jq -n --rawfile`, `gh api --input`).
 
-Convergence identities bind declared inputs, execution class, products, policy,
-and schema version. Hashing or declaration changes require a schema bump.
-Only trusted atoms publish immutable results; low-privilege CI only reads them
-and emits validated handoffs. Postinstall planning and convergence must share
-the canonical resolver in `scripts/lib/postinstall_plan.py`.
+## Planning and reuse
 
-## Directory ownership
-
-- `workflows/`: workflow entrypoints.
-- `actions/`: shared composite setup actions.
-- `scripts/` and `config/`: workflow helpers and declarative contracts.
-- `templates/`: non-executable delivery text rendered by `scripts/template.py`.
-
-Legacy helpers still consumed by local tools or tests remain. Before removing
-one, search repository-wide references, including imports with relative paths
-or emitted `.js` extensions. Do not delete shared CI helpers because their
-release callers disappeared. Root `scripts/` remains for developer commands
-and repository policy; it is test-free.
+- Plan on Linux with Python's standard library. Keep runner placement, changed-file
+  scope, result reuse and workload commands independent. Hosted Ubuntu and
+  Windows are the defaults. Fork PRs use `economic`. Blacksmith is opt-in.
+  Cache labels recognized by setup actions do not select a runner.
+- Only the planner authorizes omission. Preserve conservative coverage for
+  unknown paths, low confidence and unresolved merge-group comparisons. Include
+  both sides of renames. Removing a workflow must preserve the confidence
+  tiers and routing of surviving files.
+- CI can read reusable results and emit handoffs. Only the trusted publisher
+  writes results. Identity covers declared inputs, execution class, products,
+  policy and schema. Bump the declaration version in config and helper when
+  hashing or declaration semantics change. The declaration version (12) and
+  storage receipt version (1) are distinct. Reject incompatible versions.
+- Postinstall and convergence must use `scripts/lib/postinstall_plan.py`.
+  Before removing any helper, search local tools, tests, relative imports
+  and emitted `.js` references. A removed release caller does not prove disuse.
 
 ## Validation
 
-Run focused helper and topology tests after changing cross-workflow behavior.
-Useful local checks are:
+Run relevant checks from the **repository root**. The direct Python 3 checks
+can use `python` or `py -3` on Windows. Vitest planner tests spawn `python3`
+by name, and workflow tests also use Bash and `jq`. For workflow edits, parse
+the YAML and use `actionlint -color` when available.
 
-- `python3 .github/scripts/handoff.py self-check`
-- `python3 .github/scripts/scopes.py validate`
-- `python3 .github/scripts/convergence.py validate`
-- `actionlint -color` when available, plus YAML parsing of remaining workflows
-- `pnpm guard`, `pnpm typecheck`, and `git diff --check`
+```sh
+python3 .github/scripts/handoff.py self-check
+python3 .github/scripts/scopes.py validate
+python3 .github/scripts/convergence.py validate
+python3 .github/scripts/postinstall.py validate
+python3 .github/scripts/rerun_infra_cancel.py self-check
+pnpm -C e2e test tests/packaged-smoke-workflow.test.ts
+pnpm -C e2e test tests/actions-cache-workflows.test.ts
+pnpm -C e2e test tests/scripts/scopes.test.ts tests/scripts/convergence.test.ts
+```
 
-Tests belong under `e2e/tests/`, not beside workflow helpers. Do not start local
-development or packaged runtimes merely to validate workflow cleanup.
+Keep workflow and helper tests in [e2e](../e2e/AGENTS.md). Root `scripts/`
+stays test-free. Run the root checks and `git diff --check`. Workflow cleanup
+alone does not require launching development or packaged runtimes.

@@ -22,6 +22,7 @@ of truth for the shipped registry:
 | `defs/claude.ts` | Claude Code | Claude stream-json |
 | `defs/opencode.ts` | OpenCode | OpenCode JSON events |
 | `defs/byok-opencode.ts` | BYOK OpenCode | OpenCode JSON events |
+| `defs/openpixo-agent.ts` | OpenPixo credits | Bundled OpenCode JSON events |
 | `defs/antigravity.ts` | Antigravity (`agy`) | agy stream-json events |
 
 `agents.ts` is a public re-export barrel. `detection.ts`, `executables.ts`,
@@ -92,6 +93,13 @@ filesystem operations and tool execution. DeepSeek, OpenRouter and other
 configured API providers remain available through this path. They are provider
 choices, not additional CLI runtimes. See [headless BYOK](headless-byok.md).
 
+`openpixo-agent` uses bundled OpenCode and the signed-in account through
+the daemon's local gateway. For project memory, see the [project notes
+contract](prompt-composition.md#host-contracts-that-remain). The daemon
+snapshots the first available `AGENTS.md`, `CLAUDE.md` or `CONTEXT.md` in the
+project folder. Resuming a session keeps the snapshot and flags changed notes
+in the per-turn prompt. Never load contributor notes from a parent directory.
+
 Permission behavior and unsupported approval capabilities are declared by the
 runtime; the UI must report those facts rather than imply uniform sandboxing.
 The project cwd is the execution root, and explicitly allowed external
@@ -106,7 +114,7 @@ OpenCode. agy reports its own `conversation_id` on `init`; the daemon captures
 it and continues later turns with `--conversation <id>`. Models come from
 `agy models` (they depend on the signed-in Google account) and go out with
 `--model`; reasoning goes out with `--effort`. Windows installs `agy.exe` under
-`%LOCALAPPDATA%gyin`, which detection searches; `AGY_BIN` overrides it.
+`%LOCALAPPDATA%\agy\bin`. Detection searches this directory. `AGY_BIN` overrides it.
 
 Headless agy cannot ask for a permission, so it refuses shell commands and MCP
 calls that nothing allows. A normal turn passes `--dangerously-skip-permissions`
