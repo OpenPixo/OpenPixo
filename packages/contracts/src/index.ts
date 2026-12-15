@@ -35,6 +35,7 @@ export * from './api/files.js';
 export { PROJECT_ASSET_KINDS, projectAssetKind, filterProjectAssets } from './api/game-assets.js';
 export * from './api/project-assets.js';
 export * from './api/game-project.js';
+export * from './api/game-visual.js';
 export * from './api/game-setup.js';
 export * from './api/game-art-plan.js';
 export * from './api/game-composition.js';

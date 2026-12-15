@@ -10,7 +10,7 @@ const art = import.meta.glob<string>('./kit-art/*.png', { eager: true, import: '
 const data = import.meta.glob('./*.json', { eager: true, import: 'default' });
 const keys = {
   ' ': 'cast', shift: 'dodge', e: 'collect', q: 'equip', f: 'exit', enter: 'next',
-  '1': 'power', '2': 'vitality', r: 'restart', k: 'save', l: 'load',
+  '1': 'power', '2': 'vitality', '3': 'event', i: 'invest', r: 'restart', k: 'save', l: 'load',
 } as const;
 type Command = (typeof keys)[keyof typeof keys];
 interface ActionKit {
@@ -179,7 +179,7 @@ function drawHud(ctx: CanvasRenderingContext2D, s: ActionState, message: string)
   text('Room ' + s.room, 30, 55, 23);
   meter('HP', 185, 32, s.hp, s.maxHp, '#fa9297');
   meter('MP', 372, 32, s.mana, s.maxMana, '#7ce4e3');
-  text('Level ' + s.level + '    Power ' + s.power, 570, 32, 20);
+  text('Level ' + s.level + '    Power ' + s.power + (s.setActive ? '    Set +2' : ''), 570, 32, 20);
   text(s.gear || s.bag || (s.roguelike ? 'Legacy ' + s.meta : 'No gear equipped'), 570, 54, 16, '#ffc474', 285);
   button('save', 'K   Save', 870, 13, 112);
   button('load', 'L   Load', 994, 13, 112);
@@ -193,9 +193,17 @@ function drawHud(ctx: CanvasRenderingContext2D, s: ActionState, message: string)
     text(upgrade ? 'Choose an upgrade' : s.phase === 'won' ? 'Expedition complete' : 'Defeated', 640, 300, 38);
     ctx.textAlign = 'left';
     if (upgrade) {
-      button('power', '1   Power', 438, 340, 192, true);
-      button('vitality', '2   Vitality', 650, 340, 192);
-    } else button('restart', 'R   Restart', 532, 340, 216, true);
+      button('power', '1   +2 Power', 251, 340, 202, true);
+      button('vitality', '2   +6 Max HP', 466, 340, 202);
+      const events = { spring: 'Spring   +9 Max HP', forge: 'Forge   +3 Power', treasury: 'Treasury   +2 Legacy' };
+      if (s.event) button('event', '3   ' + events[s.event], 681, 340, 348);
+    } else {
+      button('restart', 'R   Restart', 532, 340, 216, true);
+      if (s.roguelike) {
+        text(`Legacy left   ${s.meta}      ·      Permanent power   +${s.legacyPower} / 5`, 457, 426, 20, '#ffc474');
+        if (s.canInvest) button('invest', 'I   Spend 2 Legacy for +1 permanent power', 413, 452, 454);
+      }
+    }
   }
 
   ctx.fillStyle = '#0b1422';

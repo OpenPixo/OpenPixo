@@ -1,13 +1,13 @@
 # Shell guide
 
-Follow the root `AGENTS.md` first. Shells are product carriers and user-entry adapters. They may depend on public package contracts, but must not import app-private source or redefine distribution and generation semantics.
+Read the [root guide](../AGENTS.md) first. Shells provide the carrier, installation layout and user entry point for an exact distribution.
 
 ## Active shells
 
-- `shells/terminal`: exact official Node carrier and terminal lifecycle entrypoint. It owns shell identity, repository configuration, and CLI presentation. `packages/standalone` owns verification and state transitions; `apps/closure` owns Closure content.
+Read the [Terminal guide](terminal/AGENTS.md) before editing `shells/terminal/`. Terminal supplies a pinned official Node runtime and owns shell identity, repository configuration and CLI presentation.
 
 ## Boundary rules
 
-- A shell must not import `apps/**`.
-- Shell-specific environment variables, workflow contexts, and storage credentials must not enter package contracts.
-- Tests live in `shells/<name>/tests`, sibling to `src`.
+- Use public package APIs. [Standalone](../packages/standalone/AGENTS.md) owns content verification, generation state and lifecycle policy. [Closure](../apps/closure/AGENTS.md) owns the content. Accept built artifacts through explicit inputs. Never import `apps/**`.
+- Keep shell-specific environment variables, workflow context and storage credentials out of package contracts.
+- Put tests in `shells/<name>/tests/`. Terminal has no `src/` directory.

@@ -1,121 +1,53 @@
-# chat 组件维护规约
+# Chat 组件维护规约
 
-本目录是 chat 面板的组件所有者。技术设计与决策依据见 `specs/current/chat-panel-next.md`;
-本文只讲**怎么写、怎么改、怎么验**。改本目录任何文件前先读完。
+先读[仓库总则](../../../../../AGENTS.md)、[应用分工](../../../../AGENTS.md)和 [Web 规约](../../../AGENTS.md#chat-ui-conventions)。Plan 胶囊、自动滚动、运行状态、上下文、素材和改动列表的行为以 Web 规约为准。下文路径相对 `apps/web/`。
 
-当前界面元素(Plan 胶囊、运行状态行、上下文指示器、素材与改动列表)的规则在 `apps/web/AGENTS.md` 的「Chat UI conventions」一节,改之前一并读。
+## 0. 界面文案
 
-## 0. 界面上的字一律走 i18n
+沿用已确认的设计文案。执行记录复用 `chat.record.*`。新增可见文字和无障碍标签都要补齐 `src/i18n/types.ts`、`src/i18n/locales/en.ts` 和 `src/i18n/locales/zh-CN.ts`。
 
-执行记录的动词与状态词(读取 / 新建 / 改写 / 搜索 / 执行 / 失败 / 进行中 / 思考中 /
-已完成 / 运行失败 / N 处 / 执行计划 · N 步)已经建成 `chat.record.*` 这一组 key,
-`en`、`zh-CN` 与 `types.ts` 都补齐了。**新增任何用户可见的字,同样要补齐这三个文件** ——
-`types.ts` 里没有的 key 过不了 typecheck,这是这条规约的强制点。
+## 1. 分层
 
-措辞以 wangchenglong 交付稿为准,不自己改写(产品的文案逐字照用)。
+按以下顺序确定归属。
 
-## 1. 分层:东西该放哪
+1. 脱离 chat 仍通用的基础控件放在 `packages/components/`，产品布局和业务流程留在应用内。
+2. 至少三个 chat 业务组件共用的控件放在 `src/components/chat/primitives/`。先查已有的 `Foldable`、`StatusMark` 和 `ToolRow`。
+3. 纯数据处理放在 `src/runtime/chat/`，保持无 JSX、无 DOM。
+4. 其余业务组件放在 `src/components/chat/`，样式与组件同名共置。
 
-```
-packages/components/           通用 primitive(脱离 chat 语义仍通用)
-apps/web/src/components/chat/
-  primitives/                  chat 原子(跨 ≥3 个业务组件复用)
-  <Component>.tsx              业务组件 + 共置 <Component>.module.css
-apps/web/src/runtime/chat/     纯函数领域逻辑(无 JSX、无 DOM)
-```
+## 1b. 执行记录共用一个 CSS Module
 
-判断顺序:
+`primitives/record.module.css` 统一管理 `Foldable`、`ToolRow`、`StatusMark`、`SayText` 和 `FileButton`。层级缩进、工具行外边距和竖线起点依赖同一套父子选择器。增行或改缩进在这个文件完成，不拆散，也不把无关样式放进来。
 
-1. 这东西**离开 chat 还通用吗**?→ 是,进 `packages/components`
-2. 它**被 3 个以上 chat 业务组件用**吗?→ 是,进 `chat/primitives/`
-3. 它**不碰 DOM、可纯函数测试**吗?→ 是,进 `runtime/chat/`
-4. 否则就是业务组件,平铺在 `chat/` 下
+## 2. 主题与样式
 
-**禁止**把产品布局或业务工作流上提到 `packages/components`。
+- 组件颜色只用 `--chat-*` 语义变量，例如 `var(--chat-bg-panel)` 和 `var(--chat-text)`。禁止直接引用全局颜色、硬编码色值或在组件里写 `[data-theme]` 分支。
+- `src/state/appearance.ts` 当前强制亮色。每个新变量仍要在 `ChatRoot.module.css` 的亮暗两个作用域定义，暂时同值也要写全。
+- 通用按钮和隐藏文字用 `@openpixo/components` 的 `Button` 和 `VisuallyHidden`。不要新增旧式全局控件类，也不要把组件样式写进 `src/index.css` 或 `src/styles/chat.css`。
+- 设计稿用于划分区域的虚线框不属于界面，见决策 D31。
 
-## 1b. 执行记录这一族共用一个 CSS Module(别拆)
+## 3. 缺少事件时的显示
 
-`primitives/record.module.css` 一个文件同时拥有 `Foldable` / `ToolRow` / `StatusMark` /
-`SayText` / `FileButton` 的样式。**这是刻意的**,不是偷懒:
+按本轮实际事件渲染，所有运行时和历史回放共用同一判断。不要按代理名称推测能力，也不要用空字符串、`0s` 或破折号补数据。
 
-设计稿里这几个的尺寸是**互相咬合**的 —— 缩进量由嵌套层数决定(壳 → todo → 子项,
-一层 11px、两层 33px)、工具行要抵掉壳自己的 `-7px` 外边距、竖线的起点按各自的 0 点
-各算各的。拆成五个文件就得靠 `:global` 或者互相传 `className` 打洞,cascade 一动就错位;
-仓库规约本来也要求「CSS 重构必须保住 cascade 语义」。
+| 情况 | 应有表现 |
+| --- | --- |
+| 没有任务清单 | 执行记录平铺，隐藏 Plan 胶囊，别借用上一轮的清单。 |
+| 没有工具调用 | 保留已有的思考和正文。由 `build-turn-blocks.ts` 决定记录结构，不凭空加工具行。 |
+| 没有思考内容 | 不补思考正文。首个输出前，运行中的空记录达到 `ExecutionShell.tsx` 的等待阈值后可显示「思考中」。 |
+| 没有耗时或上下文上限 | 省略对应耗时或上下文指示器。 |
+| 终端输出缺失或被遮蔽 | 保留可用的命令和折叠行为，只显示实际收到的输出或遮蔽标记。 |
 
-所以:**加行、改缩进,改的是这一个文件**。要新起一个 Module,先确认它跟这几个没有
-父子选择器关系。
+## 4. 修改后核对
 
-## 2. 样式:只认 `--chat-*`
+检查文案、主题映射和缺失事件。涉及执行记录时对照实时流和恢复后的同一轮，确认没有重复历史内容。涉及底部浮层时覆盖贴底、向上滚动和发送队列展开。
 
-组件 CSS Module 里**只能**消费 `--chat-*` 语义变量:
+## 5. 测试
 
-```css
-/* ✅ */ .row { background: var(--chat-surface); color: var(--chat-text); }
-/* ❌ */ .row { background: var(--bg-panel); }        /* 直连全局 token */
-/* ❌ */ .row { background: #fafafa; }                 /* 硬编码色值 */
-/* ❌ */ [data-theme="dark"] .row { … }                /* 组件内写主题分支 */
-```
+- 测试放在 `apps/web/tests/`。纯函数用不启动 jsdom 的单测，DOM 测试文件首行写 `// @vitest-environment jsdom`。
+- 断言可观察行为、角色、ARIA 或稳定的 `data-testid`。禁止断言 CSS 类名和具体声明。
+- 从仓库根运行 `pnpm --filter @openpixo/web typecheck` 和相关测试。例子见 [Web 命令](../../../AGENTS.md#commands)。首个输出和续做分别看 `tests/components/chat/waiting-first-output.test.tsx` 与 `tests/components/ChatPane.continue-owner.test.tsx`。
 
-理由:`--chat-*` 是唯一的主题接缝。产品当前**强制亮色**(`FORCED_APP_THEME`),
-暗色方案到位时只改 chat 根 Module 里那一段映射,各组件零改动。
-组件里写死主题分支 = 把接缝散布到全域,等于没有接缝。
+## 6. 设计稿冲突
 
-新增 `--chat-*` 变量必须在 chat 根 Module 的**亮暗两个作用域都定义**,即使暂时同值。
-
-其他硬约束(继承自 `apps/web/AGENTS.md`):
-
-- 不新增裸 primitive 类(`primary` / `ghost` / `subtle` / `icon-btn` / `sr-only`)
-- 按钮用 `@openpixo/components` 的 `Button`,隐藏文本用 `VisuallyHidden`
-- 不往 `apps/web/src/index.css` 加选择器,它是 import-only 入口
-- 不在 `styles/chat.css` 里给新组件加样式;新组件一律共置 Module
-
-**设计稿里的虚线边框一律不实现**(D31):那些虚线是稿子用来划分区域的,不是真实 UI。看到 `border: 1px dashed` 先查它是不是稿子的分区框。
-
-## 3. 降级是一等公民,不是异常分支
-
-当前运行时只保留 Codex、Claude Code 和 OpenCode（含 BYOK）。各运行时或某一轮
-可能缺少工具、thinking 或耗时事件；组件必须按实际收到的数据降级。
-
-因此每个消费 agent 事件的组件必须回答:数据缺席时长什么样?
-
-| 缺什么 | 必须的形态 |
-|---|---|
-| 无 TodoWrite | 执行记录单段平铺(设计稿「一整块」) |
-| 无工具事件 | 只渲染正文,不出执行记录 |
-| 无 thinking | 不渲染该段,不占位 |
-| 无耗时 | 不显示耗时,不显示 `--` 占位 |
-| 终端输出被打码 | 命令行仍可折叠,内容区说明「输出不可见」 |
-
-**禁止**用空字符串、`0s`、`—` 之类的假值填补缺席数据。
-
-## 4. 新增/修改组件检查清单
-
-- [ ] 分层判断走过 §1 四步
-- [ ] CSS Module 共置,只用 `--chat-*`
-- [ ] 新 `--chat-*` 在亮暗两个作用域都定义
-- [ ] 复用了 `Foldable` / `StatusMark` / `ToolRow` 等已有原子,没有另造一个
-- [ ] 每条缺席数据都有明确形态(§3)
-- [ ] 文案走 i18n:先加 `i18n/types.ts`,再补齐 `en`、`zh-CN` 两个 locale
-- [ ] 测试断言行为 / ARIA / `data-testid`,**不断言 CSS 类名**
-- [ ] `pnpm --filter @openpixo/web typecheck` 与相关测试通过
-
-## 5. 测试规约
-
-- 位置 `apps/web/tests/`,不放 `src/`
-- 需要 DOM 的文件首行 `// @vitest-environment jsdom`
-- **不要断言 CSS 类名或具体声明**。历史 chat 测试大量绑定全局 selector
-  (如 `.chat-queued-send-strip`),这类断言会让 CSS Module 化寸步难行。
-  新测试一律断言可观察行为、role/ARIA、或稳定的 `data-testid`
-- 纯函数(`runtime/chat/*`)必须有不启 jsdom 的单元测试
-
-## 6. 改动设计稿覆盖范围时
-
-以下两处是历史设计稿的**稿内不一致**记录(标题文案落后于 DOM),不定义当前产品能力:
-
-- 组件 14 状态标题写「其余收进「⋯」」,实际是三个动作全摆卡面 —— 以 DOM + 说明文字为准
-- 组件 14 非 HTML 态 DOM 里 `product-card.md` 仍渲染了「发布」按钮 —— 当时以说明文字为准(非 HTML 无发布);发布能力现已移除
-
-遇到新的稿内矛盾:**以说明文字(`cmp-ops` 段)为准**,它记录的是设计意图;
-状态标题是随手写的,历史上多次没跟上改动。矛盾要回写进
-`specs/current/chat-panel-next.md` 的待决表,不要在代码里默默选一个。
+同一版设计稿的状态标题、示例 DOM 和说明不一致时，以 `cmp-ops` 的说明文字为准。把新冲突记入[技术设计](../../../../../specs/current/chat-panel-next.md)的待决表。历史交付稿不改变当前产品范围。

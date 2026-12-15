@@ -86,3 +86,42 @@ export function claimQuest(quest: Quest, state: QuestState, bag: Inventory, exch
   onClaim?.(quest.id);
   return { state: { ...state, claimed: true }, bag: paid };
 }
+
+/** An optional first quest for a board starter. Each game owns its listeners and reward bag. */
+export function createBoardQuest(milestones: readonly string[], modules: Record<string, unknown>, saved?: unknown) {
+  const events = modules.events as typeof import('./events.js');
+  const inventory = modules.inventory as typeof import('./inventory.js');
+  if (!events || !inventory) throw new Error('Board quests require events and inventory');
+  const bus = events.createEventBus<{ action: string }>();
+  const quest: Quest = {
+    id: milestones.join('/'), milestones,
+    dialogue: [{ id: 'start', speaker: 'Guild', text: 'Complete the objectives to earn a guild seal.', replies: [] }],
+    rewards: [{ itemId: 'guild-seal', quantity: 1 }],
+  };
+  let state = startQuest(quest);
+  let bag = inventory.createInventory(1, 1);
+  function advance(action: string) {
+    const next = milestones[state.progress];
+    // A different crop, tower cell or card still counts for the corresponding objective.
+    if (!next || (action !== next && !action.startsWith(next + '-'))) return;
+    state = advanceQuest(quest, state, next);
+    const reward = claimQuest(quest, state, bag, inventory.exchangeItems);
+    if (reward) ({ state, bag } = reward);
+  }
+  const seals = () => inventory.itemCount(bag, 'guild-seal');
+  if (saved !== undefined) {
+    const data = saved as { questId: string; progress: number; seals: number };
+    if (data?.questId !== quest.id || !Number.isSafeInteger(data.progress) || data.progress < 0
+      || data.progress > milestones.length) throw new RangeError('Invalid quest progress');
+    // Reconstruct the deterministic reward in a fresh bag before accepting the save.
+    for (const action of milestones.slice(0, data.progress)) advance(action);
+    if (data.seals !== seals()) throw new RangeError('Invalid quest reward');
+  }
+  bus.on('action', advance);
+  return {
+    act: (action: string) => bus.emit('action', action),
+    state: () => ({ progress: state.progress, total: milestones.length, next: milestones[state.progress] ?? null,
+      claimed: state.claimed, seals: seals() }),
+    save: () => ({ questId: quest.id, progress: state.progress, seals: seals() }),
+  };
+}

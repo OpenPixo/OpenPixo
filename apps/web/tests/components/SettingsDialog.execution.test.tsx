@@ -209,6 +209,7 @@ function renderSettingsDialog(
     daemonLive?: boolean;
     onRefreshAgents?: OnRefreshAgents;
     initialSection?: SettingsSection;
+    onOpenMarketplace?: () => void;
     locale?: Parameters<typeof I18nProvider>[0]['initial'];
     appVersionInfo?: AppVersionInfo | null;
     providerModelsCache?: Record<string, ProviderModelOption[]>;
@@ -229,6 +230,7 @@ function renderSettingsDialog(
   const dialog = (
     <SettingsDialog
       initial={{ ...baseConfig, ...initial }}
+      onOpenMarketplace={options.onOpenMarketplace}
       agents={options.agents ?? availableAgents}
       daemonLive={options.daemonLive ?? true}
       appVersionInfo={options.appVersionInfo ?? null}
@@ -2939,18 +2941,16 @@ describe('SettingsDialog media providers interactions', () => {
     expect(pills[2]?.querySelector('.media-provider-chip-status.is-connected')).toBeFalsy();
   });
 
-  it('renders non-integrated providers in the coming-soon section without input fields', () => {
+  it('shows only usable media integrations', () => {
     renderSettingsDialog(
       { mode: 'daemon', agentId: 'codex' },
       { initialSection: 'media' },
     );
 
-    // Non-integrated providers (e.g. Black Forest Labs) are shown in
-    // a separate "Coming soon" disclosure without editable inputs.
     expect(screen.queryByLabelText('Black Forest Labs API key')).toBeNull();
     expect(screen.queryByLabelText('Black Forest Labs Base URL')).toBeNull();
-    expect(document.querySelector('.media-provider-coming-soon')).toBeTruthy();
-    expect(screen.getByText('ComfyUI')).toBeTruthy();
+    expect(screen.queryByText('Coming soon')).toBeNull();
+    expect(screen.queryByText('ComfyUI')).toBeNull();
   });
 
   it('renders ElevenLabs as an integrated media provider with enabled inputs', () => {
@@ -3968,6 +3968,13 @@ describe('SettingsDialog about interactions', () => {
       expect(download).toHaveBeenCalledWith({ payload: { source: 'settings-about' } });
     });
     expect(screen.getByText('Version 1.2.3-beta.4 is ready to install.')).toBeTruthy();
+  });
+
+  it('opens the installed plugin catalogue from Advanced', () => {
+    const onOpenMarketplace = vi.fn();
+    renderSettingsDialog({}, { initialSection: 'advanced', onOpenMarketplace });
+    fireEvent.click(screen.getByRole('button', { name: 'Browse plugins' }));
+    expect(onOpenMarketplace).toHaveBeenCalledOnce();
   });
 
   it('clears the updater cache from the advanced page after inline confirmation', async () => {

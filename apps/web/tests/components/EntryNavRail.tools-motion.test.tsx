@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
 // 动态角色 (Pixo Motion) lives under 工具: the rail has no entry of its own for it, even when the
-// service is available, and its pages light the 工具 entry.
+// service is available, and its pages light the Asset studio entry.
 
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -42,12 +42,12 @@ function rail(view: 'tools' | 'motion' | 'home') {
 }
 
 describe('the rail and 动态角色', () => {
-  it('has no 动态角色 entry; its pages light 工具', () => {
+  it('has no 动态角色 entry; its pages light Asset studio', () => {
     rail('motion');
     expect(screen.queryByTestId('entry-nav-motion')).toBeNull();
-    expect(screen.getByTestId('entry-nav-tools').classList.contains('is-active')).toBe(true);
+    expect(screen.getByTestId('entry-nav-studio').getAttribute('aria-current')).toBe('page');
     cleanup();
     rail('home');
-    expect(screen.getByTestId('entry-nav-tools').classList.contains('is-active')).toBe(false);
+    expect(screen.getByTestId('entry-nav-studio').hasAttribute('aria-current')).toBe(false);
   });
 });

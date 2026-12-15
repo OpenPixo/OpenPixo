@@ -79,7 +79,7 @@ it.each(['action-rpg', 'hack-slash', 'roguelike'] as const)('installs a compatib
 });
 
 it.each([
-  ['survival-craft', 'crafting'], ['city-builder', 'building'], ['automation', 'crafting'], ['idle', 'economy'],
+  ['city-builder', 'building'], ['automation', 'crafting'], ['idle', 'economy'],
 ] as const)('provides %s helpers on either web engine without forcing a kit', (genre, helper) => {
   const setup = { genre: GAME_GENRE_VALUES[genre] };
   const { modules } = planGameComposition(setup);
@@ -108,6 +108,24 @@ it('composes explicit systems in stable order and checks each observable outcome
   expect(plan.modules).toEqual(['map', 'combat', 'equipment']);
   expect(plan.checks.join(' ')).toMatch(/depth.*room.*trigger an action.*equip a drop/);
   expect(planGameComposition(setup)).toEqual(plan);
+});
+
+it('selects the camp board or side action only when the requested architecture fits', () => {
+  const camp = { genre: GAME_GENRE_VALUES['survival-craft'], perspective: 'isometric-2d' } as const;
+  const side = { genre: 'platformer', perspective: 'side-2d' } as const;
+  const helpers = ['inventory', 'crafting', 'map', 'building', 'world', 'persistence'];
+  expect(gameStarterModules('phaser3-vite', camp)).toEqual([...helpers, 'survival-craft']);
+  expect(gameStarterModules('threejs-vite', { genre: 'survival-craft' })).toEqual(helpers);
+  expect(gameStarterModules('phaser3-vite', { ...camp, perspective: 'side-2d' })).toEqual(helpers);
+  expect(gameStarterKit('phaser3-vite', { ...camp, architecture: { combat: 'active' } })).toBeUndefined();
+  expect(gameStarterModules('phaser3-vite', side)).toEqual(['controller', 'combat', 'map', 'enemy-ai', 'persistence', 'platformer']);
+  expect(gameStarterKit('phaser3-vite', { ...side, architecture: { combat: 'none' } })).toBeUndefined();
+  expect(gameStarterKit('phaser3-vite', { ...side, perspective: 'top-down-2d' })).toBeUndefined();
+  for (const setup of [camp, side]) {
+    expect(planGameComposition(setup).modules).toEqual(gameStarterModules('phaser3-vite', setup));
+    expect(gameStarterKit('threejs-vite', setup)).toBeUndefined();
+    expect(gameStarterKit('godot4-2d', setup)).toBeUndefined();
+  }
 });
 
 it('ignores free text and leaves unspecified gameplay systems open', () => {
@@ -178,7 +196,7 @@ it('leaves contradicting genre helpers out and preserves the requested architect
 it('uses the same ordered state checkpoints as the assertion runner and never suggests a conflicting loop', () => {
   const farm = planGameComposition({ genre: 'farming simulator' });
   expect(farm.modules).toEqual(['farming']);
-  expect(farm.checks).toEqual(['verify the gameplay sequence plant → sleep → harvest → sell → reload']);
+  expect(farm.checks).toEqual(['verify the gameplay sequence plant → sleep → harvest → sell → save → reset → reload']);
   const tactics = planGameComposition({ genre: 'tactics', architecture: { combat: 'none', world: 'board' } });
   expect(tactics.checks.join(' ')).not.toMatch(/turn|enemy/);
 });

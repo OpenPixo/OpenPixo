@@ -1,5 +1,5 @@
 // Node 24. Verify a cast, a timed effect and a saved fight without starting an engine.
-import { castAbility, unlockSkill } from '../abilities.ts';
+import { abilityTargets, castAbility, resetSkills, unlockSkill } from '../abilities.ts';
 import { applyStatus, statusBonus, tickStatuses } from '../status.ts';
 
 function check(ok: boolean, label: string) {
@@ -12,9 +12,23 @@ function rejects(run: () => unknown) {
 }
 
 const node = { id: 'ember', cost: 2, requires: ['spark'] };
+const origin = { x: 0, y: 0 };
+const foes = [{ id: 'c', x: 5, y: 0 }, { id: 'b', x: 3, y: 0 }, { id: 'a', x: 1, y: 0 }];
+check(abilityTargets(origin, foes, 3).map(t => t.id).join() === 'a,b', 'area includes perimeter');
+check(abilityTargets(origin, foes, 1, { chainRange: 2 }).map(t => t.id).join() === 'a,b,c', 'bounce from each previous hit');
+check(abilityTargets(origin, foes, 1, { chainRange: 2, visible: (_, target) => target.id !== 'b' }).length === 1, 'blocked chain');
+check(abilityTargets(origin, foes, 5, { limit: 1 })[0]?.id === 'a', 'closest first');
+rejects(() => abilityTargets(origin, [...foes, foes[0]!], 3));
+rejects(() => abilityTargets(origin, foes, NaN));
 const spell = { cost: 3, cooldown: 2, requires: [node.id] };
 check(!unlockSkill(node, [], 4).unlocked && !unlockSkill(node, ['spark'], 1).unlocked, 'prerequisite and point gates');
 const tree = unlockSkill(node, ['spark'], 3);
+const catalogue = [node, { id: 'spark', cost: 1 }, { id: 'ice', cost: 3 }];
+const reset = resetSkills(catalogue, [...tree.learned, 'ice'], tree.points, 'spark');
+check(reset.points === 4 && reset.learned.join() === 'ice', 'refund dependent skills only');
+check(resetSkills(catalogue, reset.learned, reset.points, 'spark').points === 4, 'no duplicate refund');
+check(resetSkills(catalogue, reset.learned, reset.points).points === 7, 'reset the remaining tree');
+rejects(() => resetSkills(catalogue, ['spark', 'spark'], 0));
 check(tree.unlocked && tree.points === 1 && tree.learned.join() === 'spark,ember', 'unlock and spend once');
 check(unlockSkill(node, tree.learned, 4).points === 4, 'duplicate unlock costs nothing');
 check(castAbility(spell, 1, 0, 8).reason === 'locked', 'cannot use a locked skill');

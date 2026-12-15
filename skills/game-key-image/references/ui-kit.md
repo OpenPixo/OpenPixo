@@ -4,7 +4,7 @@ A game whose HUD is plain rectangles and system text reads as a debug overlay, w
 
 ## Groups
 
-One group is one sheet (one image call), 4–12 pieces. Generate only the groups the current stage's screens actually render (Stage 1 gameplay prototypes rarely need more than `hud-icons` or `bars`, and `ui-nine-slice` or an installed Workshop UI pack can cover panels/buttons cleanly):
+Each group below is a sheet example. Choose only pieces and states this stage actually renders. Use a smaller group or a single component for a short list. Check installed Workshop UI packs and `ui-nine-slice` before requesting new art.
 
 | Group | Pieces | Tier | Grid |
 | --- | --- | --- | --- |

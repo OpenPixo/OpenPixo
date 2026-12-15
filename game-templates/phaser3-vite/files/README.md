@@ -4,6 +4,12 @@ Use Node 24 and pnpm 10.33.2. Run `pnpm install` in the copied project, then `pn
 
 OpenPixo writes the chosen perspective and installed module IDs to `src/openpixo-view.json` when starting a project. Reload after changing the perspective. Keep the module list intact. Each ID corresponds to a file in `src/openpixo/`. Import additional helpers in your own code to use them in play.
 
+## Action platformer
+
+The `platformer` module starts **Ember Ridge** in side view. Use A/D or Left/Right to move and Space, W or Up to jump. Tap J twice near the first guardian. Hits within 0.75 seconds build a three-hit combo. Roll with Shift when the warning appears. Defeat the guardian on each pass and cross the gaps to the flag. The last guardian attacks faster at half health. The on-screen buttons also support touch.
+
+Press P to pause, K to save, L to load or R to restart. Change `speed`, `gravity`, `jumpSpeed` and `maxHp` in `src/kit-data.json`. Retest every gap after physics changes. The three ledge layouts are in `src/openpixo/platformer.ts`. The scene accepts `hero.png`, `enemy.png`, `boss.png` and `background.png` in `src/kit-art/`. The starter inputs test two strikes, a jump and horizontal movement.
+
 ## Action RPG and roguelike
 
 If the list contains `action-rpg`, play in top-down or isometric 2D. With `runs` installed too, play through seeded dungeon floors, choose an upgrade between floors and keep earned currency across attempts.
@@ -14,7 +20,8 @@ If the list contains `action-rpg`, play in top-down or isometric 2D. With `runs`
 | Cast or dodge | Space to cast, Shift to dodge |
 | Collect a drop and equip it | E, then Q |
 | Exit the room | F |
-| Choose a roguelike upgrade | 1 for power or 2 for vitality |
+| Choose a roguelike upgrade | 1 for power, 2 for vitality or 3 for the seeded event |
+| Invest after victory or defeat | I spends two Legacy for one permanent power, up to five times |
 | Save or restore in this browser | K to save, L to load |
 | Restart | R after a win or defeat |
 
@@ -30,6 +37,8 @@ Reload after editing. Stronger enemies may require additional casts. Recheck the
 
 Replace the fallback art with transparent PNGs in `src/kit-art/`. Use `hero.png`, `enemy.png`, `loot.png` and `portal.png`. See `src/action-scene.ts` for controls and `src/openpixo/action-rpg.ts` for the game rules.
 
+Dodging prevents hits for 0.24 seconds. Later relics roll two distinct affixes. Equipping a second Dawn relic adds two power. The last enemy enters a faster attack stage at half HP. A forge grants three power, a spring grants nine maximum HP and a treasury grants two Legacy. Only unspent Legacy and permanent power carry over on restart. Use K after investing to keep the change across browser reloads.
+
 ## Turn and board kits
 
 When `modules` contains one of the kits below, the game starts on its board. Select any available action by clicking, tapping or pressing **1–9**. Use the arrow buttons or Left and Right to change pages. **Enter** plays the first suggested action. **S** saves in browser storage, **L** restores and **R** starts over. Restarting leaves the save intact.
@@ -39,6 +48,7 @@ When `modules` contains one of the kits below, the game starts on its board. Sel
 | `deckbuilder.ts` | Draw, play, discard, buy and start the next round | `card`, or a card ID |
 | `tower-defense.ts` | Build, choose a target and resolve a wave | `tower`, `enemy` |
 | `farming.ts` | Plant, sleep, harvest, sell and restore the last sale | `crop`, or a crop ID |
+| `survival-craft.ts` | Gather, craft, pitch a shelter, forage, eat and sleep | `tent`, `cabin`, `berries` |
 | `rpg.ts` | Enter a battle, ignite and finish the encounter | `player`, `enemy`, `tower` |
 | `tactics.ts` | Start, move into cover, take an enemy turn and counterattack | `player`, `enemy` |
 | `management.ts` | Produce goods, sell and reinvest | `supplies`, `stock`, `sold` |
@@ -55,7 +65,15 @@ RPG supports `enemies`, `skills` and `items`. Tactics supports `enemies` and `it
 
 Add a transparent square PNG to `src/kit-art/` with a name from the table, for instance `src/kit-art/player.png`. To replace the board backdrop, add `background.png` at 790 × 535 px. The fallback illustrations and board are in `src/kit-board.ts`. All controls live in `src/kit-scene.ts`.
 
-Use `window.openpixoState()` for an independent snapshot of the running board. Starting fresh with default data, press Enter once per listed step to reproduce its reference loop. `node checks/view.ts` also exercises these rule transitions and verifies a save round-trip with your project's current data.
+Use `window.openpixoState()` for an independent snapshot of the running board. With default data, press Enter once per listed action. For farming, use four Enter presses followed by **S**, **R**, **L** to test browser storage. A fifth Enter restores the last sale in memory. Click an empty plot to choose where to plant. On large farms the snapshot omits empty inventory rows after the first, while the save retains all stock.
+
+Selecting `quests` adds a guided objective to the board. Its steps come from the kit's `demoSteps`, excluding the sale undo. Completing them earns a single guild seal. Check `window.openpixoState().quest` for progress and the reward. Selecting `persistence` stores the game, next action and optional quest together in a versioned save. Older board saves start with an empty quest. Run `node checks/view.ts` to test restoring a fresh session with your project's installed helpers and data.
+
+### Survival camp
+
+Survive three nights with a shelter in **Pinewatch**. One work action takes two hours. Gathering yields three wood. Craft a kit for two, then spend the last wood to pitch it. Rotate for free and choose a highlighted starting tile, or use the suggested placement. Forage and eat before sleeping. A fire costs two wood and protects you for one night. Insulate the shelter for three wood to reduce cold damage on all later nights. Hunger and sleeping outside cost health.
+
+Set `seed` and `nights` (1–30) in `src/kit-data.json`. Press Enter six times from a fresh camp to play the first day. The survival starter inputs check materials, construction, eating and surviving the night. Use S, R and L to check progress and placement after a restart.
 
 ## Plain starter
 

@@ -62,6 +62,7 @@ describe('the walkthrough from Home', () => {
   it('takes the sample tile\u2019s place for someone with no games, and starts in a new sample', async () => {
     publishFirstRunGuide(null);
     const { onImportFolderResponse } = dashboard([]);
+    expect(screen.queryByRole('button', { name: /Describe your idea/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /Play the sample game/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /Show me around/ }));
     await waitFor(() => expect(onImportFolderResponse).toHaveBeenCalledOnce());

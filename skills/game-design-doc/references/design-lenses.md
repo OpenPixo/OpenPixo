@@ -13,7 +13,7 @@ Part of the game-design-doc skill; read its SKILL.md first. This file is for two
 | --- | --- |
 | Gameplay step, once the kind of game and its theme are clear | Offer up to three twists next to the one minute of play |
 | The user leaves the gameplay to you | Propose the genre's usual loop first; then offer up to two twists as extras |
-| The user says the game is boring, flat, samey or missing something | Look for the cause with the lenses; propose up to three changes |
+| The user says the game is boring, flat or samey | Check that the intended actions and outcomes work first. If the loop works but feels repetitive, propose up to three changes |
 | The user asks for ideas between build stages | Offer up to three twists that fit the next stage |
 | The gameplay is fully specified and the user asked for nothing more | Do not use it |
 | A quick game | At most one twist, in one line |

@@ -60,9 +60,20 @@ for (const modules of [action, { ...action, dungeon }, rogue]) {
   restored.load(game.save());
   check(restored.act('restart') && restored.state().equipped === 0 && restored.state().hp === start.hp, 'restart after victory');
   if (modules === rogue) check(restored.state().meta === 3 && restored.state().attempts === 2, 'persistent run currency');
+  if (modules === rogue) {
+    check(game.state().canInvest && game.act('invest') && !game.act('invest'), 'pay once');
+    restored.load(game.save());
+    check(restored.act('restart') && restored.state().power === start.power + 1 && restored.state().meta === 1, 'legacy upgrade after reload');
+  }
 }
 
 const defeat = createActionKit(rogue, { enemyAttack: 50 });
+const dodge = createActionKit(action, { enemyHp: 100 });
+dodge.act('move');
+dodge.tick(0.5);
+check(dodge.state().enemyPhase === 'windup' && dodge.act('dodge') && dodge.state().dodging, 'timed evasion');
+dodge.tick(0.3);
+check(!dodge.state().dodging && dodge.state().hp === dodge.state().maxHp, 'evasion expires');
 defeat.tick(0.1, { x: 1, y: 0 });
 defeat.tick(2);
 check(defeat.state().phase === 'defeated' && !defeat.act('cast'), 'enemy attack ends a run');

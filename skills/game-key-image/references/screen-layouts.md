@@ -5,9 +5,9 @@ Write each zone concretely: what is in it, where, how big. "A normal HUD" gives 
 ## HUD rules
 
 - **Space.** The play area, where the main verb happens, is 70–85% of the screen. The HUD covers about 10–15% of it, except where the genre's frame has its own panel (a vertical shooter's side panel, at most a third of the width). A genre that shows almost no HUD (precision platformer, horror, exploration) gets "none" or one element.
-- **Like this genre's released games.** Name each HUD item, where it sits and the text it shows; its framing follows what released games of this genre and platform do (an action game's bare bars and icons, a mobile game's framed top bar and bottom navigation), in the game's own art style.
-  - Numbers appear only where players read one (gold, a timer, a turn-based HP total). An action game's health is a bar with no "72/100".
-  - Ability icons carry no key labels. The only key text is one context prompt beside the thing it acts on ("[E] Fish").
+- **HUD content.** Start with the decision the player faces. Name each needed readout, where it sits and the text it shows. A framed top bar or bottom navigation fits only when those controls are available here.
+  - Show exact numbers when a threshold matters. For a quick sense of remaining health a bar can be enough.
+  - Use the current device's bindings when the player needs a prompt. Keep a context prompt close to its target, e.g. "[E] Fish".
 - **Placement.** Items go by corner, sized against the player or a tile. Never use a pixel rectangle: the model draws a box that size.
 
 ## Build it the way the engine would
@@ -23,7 +23,7 @@ A screen reads as a game when its world is put together the way an engine would 
 | **3D kit** | stylised 3D adventure, racing, survival | a real 3D camera; the world assembled from a small kit of repeated models on a visibly tiled ground; a frame rendered by a real-time engine (volumes, cast shadows, depth), never a drawing of a 3D place |
 | **UI screen** | card hand, rhythm lanes, management, idle, puzzle board | the interface is the play area: a board, lanes, a hand or a grid fills most of the screen, in front of a scene (a stage, a character, a place) that fills the rest |
 
-Composition holds for every method:
+Use these composition cues for open world views. A bounded puzzle board, fixed room or symmetrical playfield keeps its actual edges, spacing and centre.
 
 - **A window, not a diorama.** A play screen looks onto a bigger level: the level runs off at least two edges. Nothing is mirrored, no landmark sits dead centre, and no part of the screen is left empty.
 - **Uneven positions.** Give positions off-centre and uneven (a ledge from 8% to 52%).
@@ -36,7 +36,7 @@ Composition holds for every method:
 
 ## Gameplay screens
 
-A row describes the genres in its title. A neighbouring genre takes a row's zones but not its counts or HUD items, and a genre with no row is drawn from the reading in step 2.
+These are placement examples. Take counts, readouts and available controls from the confirmed moment or actual game state. Skip any element the current design lacks.
 
 **Top-down adventure, RPG, stealth or life sim**
 - **Area and moment:** a walkable area bounded by repeated edges, with buildings showing their front walls and doors. An RPG shows exploration: the player facing an NPC mid-conversation, 2–4 other people, signs and doors, and a dialogue box (name plate, one short sentence). Combat is a separate screen.
@@ -108,29 +108,29 @@ A row describes the genres in its title. A neighbouring genre takes a row's zone
 
 ## Other screens
 
-Made after approval, one image per screen, with the master as image 1 (SKILL.md step 6, template 3); art style, panel material, buttons, fonts and the top bar match the master. Each image is that screen's build target.
+For each planned screen missing from the master, follow step 6 and template 3 after approval. Reuse the master's art style, panel material, buttons and fonts. Each image is that screen's build target.
 
-**Draw the screen the way commercial games of this genre draw it.** What decides it, in this order: what the user said or showed for this screen, then how released games of this genre and platform lay it out (a mobile RPG's panels over the dimmed game scene, a retro RPG's command list, a minimal puzzle game's flat panels, a sci-fi terminal). Write that as the Layout line in one phrase and put the effort into the Content line.
+**Start with the player's decision.** Use the brief and the current game's rules to select content. For example, a results screen may show why a run ended and one retry action. Include rewards only when the player earned them.
 
-Until 2026-12-11 every screen had to be a place in the game's world (a list inside a chest or satchel, bookmark tabs, no floating panels). In the blind test on 暗影锻炉 the usual floating-panel layout won on layout 3 to 1 against it, with overall a tie, so that rule is gone.
+Choose the layout that exposes this information at the target size. A panel over the dimmed game, a retro command list or a compact puzzle overlay can all work. Describe the layout in one phrase, then specify its actual content.
 
-Content defaults, when nothing above says otherwise:
+Use these layout ideas only for supported features.
 
-- **One subject stands out:** the selected item, the hero or the rival is the largest thing on the screen.
-- **Fill the panel:** a grid filled to its edges, no large empty area.
-- **Costs and gains on the button**, as icon + number badges ("🪙1,200 💎3/8", "+128").
-- **Details float beside the selected item** as a small card, not a new screen or a full-screen form.
+- **Emphasis.** Make the selected item, comparison, decision or result the first thing the eye finds.
+- **Capacity.** Show empty slots when they tell the player how much space remains. Preserve useful open space.
+- **Costs and gains.** Show the real cost or gain near its action and distinguish it from the amount owned.
+- **Details.** Place them beside the selected item if space permits, or in a compact panel with a clear way back.
 
 | Screen | The usual layout (in this game's own setting) |
 | --- | --- |
-| Title | a scene from the game's world, the logo upper centre, 3–4 menu entries below |
-| Pause | the game screen dimmed, a centred panel with 4 entries |
+| Title | a scene from the game's world, the logo upper centre, a start action or the available menu entries below |
+| Pause | game scene dimmed, resume and any supported actions on a centred panel |
 | Character or loadout | the hero large in the middle, equipment slots on both sides, power and key stats below |
 | Inventory | one large panel over the dimmed game scene: a grid of item slots in quality colours with levels, category tabs along its top or side, a detail card beside the selected item, the capacity and a bulk action at the bottom |
 | Shop | the goods grid in the middle, category tabs in a column on the left, currencies top right, each item with icon, name and a price badge |
-| Upgrade, forge or crafting | the item large with the before → after numbers, the success rate, its costs and one big action button; tabs for the other actions; a strip of items to choose from below |
+| Upgrade, forge or crafting | selected item, before and after values, cost and main action. Show odds only for a chance-based rule |
 | Arena, map or level select | rivals with their power and a challenge button, or nodes on a map |
-| Results | a large banner, rewards in a row of frames, continue and retry |
+| Results | a banner showing the outcome, earned rewards if any, and the available next actions |
 | Battle (when separate) | as the turn-based battle row, in the master's look |
 
-**Redo the image when it looks like a website rather than a game:** plain text links or unstyled buttons, previous / next buttons with a page count, the subject small, a large empty area, or an art style, panel material or font that differs from the master.
+**Review the target.** Check that counts and actions fit the chosen state, including empty or locked cases. Correct generic web controls, confusing hierarchy or inconsistent styling. Keep intentional gaps and sparse screens when they help the player.

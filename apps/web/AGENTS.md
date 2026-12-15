@@ -1,83 +1,77 @@
-# apps/web/AGENTS.md
+# Web app
 
-Follow the root `AGENTS.md` and `apps/AGENTS.md` first. This file holds the web app's rules: styles, shared components, i18n, motion, file previews and the chat panel. Before editing `src/components/chat/`, also read `src/components/chat/AGENTS.md` (layering, `--chat-*` style seams, degraded states, test rules).
+Read the [root guide](../../AGENTS.md) and [app boundaries](../AGENTS.md) first. Paths below are relative to `apps/web/`. For edits under `src/components/chat/` also read the [chat component guide](src/components/chat/AGENTS.md).
 
 ## Web CSS ownership
 
-- `src/index.css` is an import-only cascade entrypoint. Do not add selectors or declarations there; add imports only when a truly global stylesheet is needed, and keep import order intentional.
-- Shared global styles belong in `src/styles/`: design tokens, base/reset rules, primitives, app-shell layout, and legacy cross-component selectors that cannot safely be scoped yet. Keep domain-level global files grouped by owner (for example `styles/viewer/` and `styles/workspace/`) instead of adding more large files directly under `styles/`.
-- New component-owned UI styles default to CSS Modules next to the component (`Component.module.css`) instead of expanding global stylesheets.
-- When touching an existing component with nearby global styles, prefer migrating that component's local selectors to a CSS Module as part of the change if it is small and testable. Do not mix a large mechanical move with behavior/styling changes in the same patch.
-- Keep global class names only for deliberate shared contracts: reusable primitives, theme hooks, third-party/content styling, cross-component layout, or selectors that rely on global cascade/specificity. Document any new global selector group with its owning feature.
-- CSS refactors must preserve cascade semantics. For mechanical splits, verify expanded import content/order matches the previous stylesheet; for CSS Module migrations, validate the affected UI path with `pnpm --filter @openpixo/web typecheck` and a focused build/test or visual check when practical.
+- `src/index.css` contains ordered imports only. Keep tokens, resets, primitives, shell layout and deliberate global contracts in `src/styles/`. Group domain styles by owner, such as `viewer/` and `workspace/`. Document ownership of new global selectors for theme hooks, external content or cross-component layout.
+- Use a colocated `Component.module.css` for new UI. Migrate nearby legacy selectors when small and testable. Keep large mechanical moves separate from behavior or styling changes.
+- Preserve cascade order and specificity. Compare expanded imports before and after mechanical splits. For module migrations, typecheck and verify the affected path with a focused test, build or visual check.
 
 ## Web component reuse
 
-- New UI reuses shared primitives from `@openpixo/components` when one exists instead of styling plain HTML elements directly. For example, use `Button` for app buttons and `VisuallyHidden` for screen-reader-only text/status content.
-- Do not add new raw primitive classes such as `primary`, `primary-ghost`, `ghost`, `subtle`, `icon-btn`, or `sr-only` for new UI. Those classes are legacy compatibility surface for existing markup until it is migrated.
-- If a needed primitive is missing, prefer adding a small focused primitive to `packages/components` with colocated CSS Modules, then consume it from the app. Keep product-specific layout and workflow styling in the app, not in `packages/components`.
-- Keep semantic plain HTML when it is content markup or a specialized control that the shared package does not model yet.
-- `apps/web` transpiles `@openpixo/components` from source during dev, so component and CSS Module edits work through the normal web dev loop without rebuilding the package.
+Use `@openpixo/components` primitives such as `Button` and `VisuallyHidden`. Avoid new uses of legacy classes `primary`, `primary-ghost`, `ghost`, `subtle`, `icon-btn` and `sr-only`. Semantic HTML is appropriate for content and specialized controls. Add missing general primitives with CSS Modules to [packages/components](../../packages/components/) and keep product workflows and layout in the app. Next.js transpiles this package from source in development.
 
 ## i18n keys
 
-- `src/i18n/types.ts` defines `Dict` and the only UI locales, `en` and `zh-CN`. `LocaleDicts` is `Record<Locale, Dict>`: both dictionaries must be complete. Add each new key to `types.ts`, `locales/en.ts` and `locales/zh-CN.ts`; typecheck and `tests/i18n/locales.test.ts` enforce parity.
-- The picker offers English and 简体中文. Unsupported saved preferences fall through to supported desktop/browser language detection, then English; Chinese browser language tags use `zh-CN`. Plugin/skill manifest translations and content-language data are separate from the web dictionary and must not be pruned merely because a UI locale is unsupported.
-- A recipe's form text lives in its `pixo.json`, not in the web dictionary: `label_i18n`, `placeholder_i18n`, `optionLabels_i18n` and, for free text only, `default_i18n`. A recipe still receives the value in `options`; the schema refuses a translation that could change that. `e2e/tests/recipes/form-translations.test.ts` fails on any recipe that is not fully translated.
+- Add UI keys to `Dict` in `src/i18n/types.ts` and both complete dictionaries in `src/i18n/locales/` (`en.ts` and `zh-CN.ts`). Run the locale test below.
+- `src/i18n/index.tsx` resolves a supported manual choice, then desktop OS language, browser languages and finally English. Chinese language tags map to `zh-CN`. Keep content languages and plugin/skill translations independent of UI locales.
+- Recipe forms use `label_i18n`, `placeholder_i18n`, `optionLabels_i18n` and, for free text only, `default_i18n` in `pixo.json`. Preserve the original `options` values. Check [recipe translation coverage](../../e2e/tests/recipes/form-translations.test.ts).
 
 ## UI animation philosophy
 
-- Default ease-out for UI transitions: `cubic-bezier(0.23, 1, 0.32, 1)`. Built-in `ease` is too weak; `ease-in` is forbidden for UI elements because it feels sluggish.
-- Asymmetric durations: enter around 200ms, exit around 140ms. Exit reads as decisive because the user has already chosen to dismiss.
-- Accordion expand and collapse uses `grid-template-rows: 0fr -> 1fr` (modern auto height pattern), paired with an opacity fade and the easing above. The shared `.accordion-collapsible` + `.accordion-collapsible-inner` class pair is the canonical implementation; reuse it for new disclosure UI.
-- Start scale animations from `scale(0.9)` or higher with `opacity: 0`; never animate from `transform: scale(0)`.
-- For elements that show conditionally, keep them mounted and toggle a CSS class (e.g. `.chat-jump-btn-active`). React unmounts skip the exit transition entirely.
+- Default to `cubic-bezier(0.23, 1, 0.32, 1)` with roughly 200 ms for entry and 140 ms for exit. Avoid built-in `ease` and never use `ease-in` for UI. Start scale transitions at `scale(0.9)` or above with zero opacity.
+- Reuse `.accordion-collapsible` and `.accordion-collapsible-inner` with `.open` for disclosures (grid rows `0fr` to `1fr` plus an opacity fade). Keep transitioning elements mounted and toggle classes so exits can play.
 
 ## File previews
 
-- `src/components/file-viewer-render-mode.ts` decides URL-load vs srcDoc for plain HTML previews. URL-load is the default; inline assets, local forms, sandbox storage and focus/redirect guards can require srcDoc.
-- FileViewer retains both transports and switches visibility, keeping the active iframe ref aligned. Preview message handlers must verify the sending iframe and, for active-document signals, reject inactive transports.
-- Design editing, comments, slide navigation, palette and tweaks bridges have been removed.
+[The render-mode helpers](src/components/file-viewer-render-mode.ts) choose the HTML preview transport. Default to URL loading. Use `srcDoc` for forced inline rendering, project-root asset rewriting, local interactions or required storage, focus and redirect guards missing from the URL response. Keep powered preview detection separate.
+
+`FileViewer` keeps both transports available. Align visibility and the active iframe ref, verify every message sender and reject inactive frames for active-document signals. Keep the retired design, comments, slide navigation, palette and tweaks bridges out.
 
 ## Chat UI conventions
 
-Decisions and history behind these rules are in `specs/current/chat-panel-next.md` (baseline, task-progress spec, decision log, known pitfalls) and the delivery plan in `specs/current/chat-panel-next-plan.md`; read them before changing the chat render pipeline, tool-call display or execution record. Paths below are under `src/`.
+Before changing rendering, tool calls or execution records, read [the design and decision log](../../specs/current/chat-panel-next.md) and [the delivery plan](../../specs/current/chat-panel-next-plan.md). Treat their schedules and retired features as historical. Check current contracts in `src/runtime/chat/contract.ts` and `src/components/chat/primitives/contract.ts`. Paths in this section start at `src/`.
 
 ### Task list and Plan pill
 
-- TodoWrite has no pinned card above the composer. The task list appears in full exactly once, inside the turn's execution record, as `执行计划 · N 步` plus one drawer per step (`components/chat/ExecutionShell.tsx`, decisions D29 / B17). Do not reintroduce the removed `PinnedTodoSlot`.
-- What is pinned above the composer is the Plan pill (`components/chat/PlanPill.tsx`): a one-line `第 N / M 步` capsule, with the whole list in a hover-only popover that opens upward. `N` is which step is running now (not `{done}/{total}`), and the pill disappears once the run ends or nothing in the list is unfinished. Visibility, `N`/`M`, and the per-step mark live in the pure `runtime/chat/plan-pill.ts`; the component only draws.
-- `latestTodoWriteInputFromMessages` is the conversation-level discovery link (used by the pill); `unfinishedTodosFromEvents` (the daemon's own criterion) is untouched.
-- Snapshot tools replace the whole list on every call, and some agents reuse one tool id for every update. `isSnapshotTool` (`runtime/chat/tool-kind.ts`) names them; it delegates to the contracts' `isTodoWriteToolName`. `dedupeToolUsesById` (`runtime/tool-events.ts`) drops a replayed `tool_use` with an id it has already seen for every other tool but lets every snapshot call through, and `runtime/chat/build-turn-blocks.ts` applies each snapshot in place, so the latest list is what shows.
+- `components/chat/ExecutionShell.tsx` shows the full inline task list once per turn, with a drawer per step. Only this turn's content can expand. Keep the old `PinnedTodoSlot` out.
+- `runtime/tool-events.ts` deduplicates replayed tool uses by ID. Snapshot tools (`runtime/chat/tool-kind.ts` → `isTodoWriteToolName`) can reuse IDs. Pass every snapshot to `runtime/chat/build-turn-blocks.ts` to update the list in place.
+- `components/ChatPane.tsx` uses `todosDeclaredByLatestTurn` for both Plan and status. Never carry earlier checklists into a turn that declared none. Keep daemon unfinished-work detection separate.
+- `runtime/chat/plan-pill.ts` derives eligibility, marks and the one-based current step (explicit `in_progress`, otherwise first unfinished). Show progress for a running turn with unfinished steps, including an active run restored after refresh. `PlanPill` reveals the list above it on hover or focus.
 
 ### Pinned elements and auto-scroll
 
-- The pill sits outside the `.chat-log` scroll container, so it is wired into the same auto-scroll plumbing as `QueuedSendStrip`: it takes a `containerRef`, `ChatPane`'s `ResizeObserver` observes that element, and the pane-level `MutationObserver` re-attaches the observation whenever it mounts or unmounts. Any future pinned element there needs the same three pieces or new messages stop scrolling into view.
-- The pill renders before `QueuedSendStrip` in DOM order so a growing queue pushes it up instead of overlapping it.
+- `.chat-bottom-float-slot` holds one control. Show an eligible pill at the bottom. Away from the bottom, show Jump to latest unless the queue is expanded. Reserve scroll space by pill **eligibility**, independent of visibility, to avoid a scroll feedback loop.
+- Keep the floating pill out of auto-follow resize observation. For siblings that change available height, follow `QueuedSendStrip` and the composer slot. Track a ref with `ResizeObserver` and resync on mount/unmount via the pane's `MutationObserver`. Avoid per-character mutation tracking.
 
 ### Run status, assets and changes
 
-- The run status line (`components/chat/RunStatusLine.tsx`, derived by the pure `runtime/chat/run-status.ts`) sits directly above the composer inside `composerNode`, is always mounted at a fixed height, and says in plain words what the run is doing now. It does not repeat the pill's `N / M`.
-- Images, audio and video a turn made are shown outside the execution record by `components/chat/AssetGallery.tsx`; its detection rule is `runtime/chat/turn-assets.ts`. The files a turn changed are listed beside them by `components/chat/TurnChanges.tsx` (`runtime/chat/turn-changes.ts`). All of it is specified in `specs/current/chat-inline-assets-and-run-status.md`; new generation paths must match that rule.
+- Keep the fixed-height `RunStatusLine` above the composer in `composerNode`. `runtime/chat/run-status.ts` describes current activity without repeating the step number. A pending question can turn the line into a jump button while the composer still accepts typed answers.
+- `AssetGallery` and `TurnChanges` sit outside the execution record. Match new generation paths to `runtime/chat/turn-assets.ts` and `turn-changes.ts`. See [inline assets and status](../../specs/current/chat-inline-assets-and-run-status.md).
 
 ### Context indicator
 
-- The context indicator (`components/chat/ContextIndicator.tsx`, derived by the pure `runtime/chat/context-usage.ts`) sits at the right end of the run status line and shows only what a runtime reported through `context_usage` events: OpenCode's step totals against limits the daemon knows (`apps/daemon/src/runtimes/context-limits.ts`), Codex's last call against its stated window, Claude Code's last message against the window in its `result` frame. No limit means it is not mounted; nothing is estimated.
-- Its popover lists what the runtime said the last call was made of (`ContextUsageParts`), where it compacts, and how often this conversation has. Hosted models take their window per model from the cloud catalogue.
-- A `context_compacted` event leaves one line at the end of the turn. OpenCode marks a compaction only after the fact, with a synthetic `compaction_continue` text after the summary step, so `apps/daemon/src/runtimes/json-event-stream.ts` holds a turn-ending step's text until it knows that step was not the summary (recording: `apps/daemon/tests/fixtures/opencode-cli-recordings/`).
+`ContextIndicator` sits at the right of the status line. `runtime/chat/context-usage.ts` uses `context_usage` reports and can reuse a prior limit for the same agent. Hide it without usage or a known limit, on agent mismatch, and after compaction until a fresh reading. Never estimate. Show reported parts and thresholds, plus the conversation's compaction count.
+
+Preserve the single turn-end line for `context_compacted`. The daemon handles runtime timing, including OpenCode's delayed `compaction_continue` in [json-event-stream.ts](../daemon/src/runtimes/json-event-stream.ts). Hosted windows come from the cloud catalogue.
 
 ### Skills used and other signals
 
-- The skills a turn used are named at the top of the message by `components/chat/TurnSkills.tsx` (`runtime/chat/turn-skills.ts`): the daemon's `skills_loaded` event plus the skill files the agent read. Being listed in the prompt does not count as used. A read of a named sub-skill (`references/<topic>.md`, `specs/current/secondary-skills.md`) shows as "<skill> › <sub-skill>" in place of its parent.
-- Continuing a turn's remaining tasks (`onContinueRemainingTasks`) has no rendered home yet; `AssistantMessage` still accepts the prop.
-- MCP startup connection status (`mcp_connection` events) is not shown in chat, live or restored; run events and CLI diagnostics keep it (`specs/current/chat-panel-next.md`).
-- The plan bar (`GamePlanBar`), the art budget line and art cards (`<art-request>`) are web surfaces for approvals the daemon enforces; their rules are in `docs/game-planning.md` and `docs/hosted-media-and-art-budget.md`.
+- `TurnSkills` lists skills loaded through `skills_loaded` or actually read, excluding mere prompt listings. A [named sub-skill](../../specs/current/secondary-skills.md) replaces the parent with `parent › topic`. See `runtime/chat/turn-skills.ts`.
+- `AssistantMessage` offers Continue remaining tasks on the latest eligible run turn with continuable tasks and a callback. A pending complete question form takes priority. Later host notifications must not steal the action.
+- Keep `mcp_connection` diagnostics in run events and CLI output, out of live and restored chat.
+- `GamePlanBar`, `ArtBudgetLine` and `ArtRequestCard` present user decisions. Keep enforcement in the daemon. Read [game planning](../../docs/game-planning.md) and [art spending](../../docs/hosted-media-and-art-budget.md).
 
 ## Commands
 
+Run from the repository root. Choose the tests covering your change. Running the complete web suite requires an explicit request.
+
 ```bash
 pnpm --filter @openpixo/web typecheck
-pnpm --filter @openpixo/web test
+pnpm --filter @openpixo/web test tests/i18n/locales.test.ts
+pnpm --filter @openpixo/web test tests/runtime/chat/plan-pill.test.ts tests/components/chat/plan-pill.test.tsx
+pnpm --filter @openpixo/web test tests/components/chat-scroll-following.test.tsx
 pnpm --filter @openpixo/web build
-pnpm tools-dev run web --daemon-port <port> --web-port <port>
+pnpm tools-dev run web
 ```

@@ -9,7 +9,7 @@ Part of the game-design-doc skill; read its SKILL.md first. This file is for wri
 
 ## Write it as a timeline
 
-Six to ten lines, each with a time, what the player does and what the game shows back. Written from the player's side, in plain words the user can picture, in the user's language:
+Use a few beats in the player's language. At each beat, say what the player can tell, what they do and what changes. Estimate times where useful. A platformer might open like this.
 
 ```text
 0:00  The game opens on the forest; the fox is already standing on a log. Pressing → runs.
@@ -23,15 +23,15 @@ Six to ten lines, each with a time, what the player does and what the game shows
 
 You write and revise the timeline. Changes to it that alter the core loop, verbs or win and loss rules go back to the user via `<question-form>`, as the parent skill says.
 
-## Rules for a good first minute
+## Match the opening to the game
 
-- **Playing within five seconds.** No text screen, no menu after New Game, no cutscene longer than a few seconds before the first input matters.
-- **The core verb first.** The first thing the player does is the thing they will do most. Secondary verbs come once the first is comfortable.
+- **Make the first input matter.** In a quick action game aim to play within five seconds. In other games, taking a commission, choosing a reply or confirming a team role can be the first meaningful action. Show what that choice changes.
+- **Lead into the core action.** Keep the information needed to act. Remove steps that only delay it.
 - **One new thing at a time**, each introduced where failing costs nothing, then used where it matters (see `level-design-tilemap`'s `references/level-layout.md` for platformers, when listed).
-- **A reward in the first fifteen seconds**: a pickup, a satisfying hit, a door opening. Small and immediate.
+- **Early feedback.** In a fast game, a pickup or a door opening within fifteen seconds can demonstrate the rule. For a shared action, show what is pending and how the player knows it succeeded.
 - **Show the goal by the end of the minute**: the castle on the horizon, the timer and the first wave, the board with a target score.
-- **Failure is cheap at the start.** A death in the first minute restarts within seconds, close to where it happened.
-- **Teach by layout before text.** A prompt only for what the level cannot show; a word count of zero is the target for the first ten seconds.
+- **Keep early failure cheap** when retries are part of the game. Make the recovery action obvious.
+- **Teach through the scene** where possible. Keep text that carries the story or informs a decision.
 - **The first minute shows the game's identity**: the genre's hook should be visible by the end (the build choice, the drift, the combo, the twist).
 
 ## Genre notes
@@ -47,17 +47,17 @@ You write and revise the timeline. Changes to it that alter the core loop, verbs
 
 ## Check a built game against it
 
-After building the opening, play the first minute from New Game with a timer and compare it line by line with the timeline:
+After building the opening, compare the observed actions and feedback with the confirmed timeline.
 
-- On Godot 4 or web, run `pixo game playtest --script - --duration 30 --json` with a `capture` at each timeline event. Compare frames directly or use `pixo look` (text-only runs only). On Unity, play in the Editor and note times.
-- Mark each line as matched, late, missing or confusing. A line that is late by more than a few seconds or needs text the timeline did not have is a fix for the opening, not for the timeline.
+- On Godot 4 or web, `pixo game playtest --script - --duration 30 --json` covers up to 30 seconds per replay. Capture events within that window. Check later beats from a reachable checkpoint or by playing through manually. A fresh replay from the start cannot establish what happened in the second half. On Unity, use the Editor.
+- Inspect captured frames directly or use `pixo look` (text-only runs on OpenPixo credits only). Mark each beat as observed, different or untested. Separate timing differences from missing actions or unclear feedback.
 - Report the comparison to the user in the same plain words as the timeline.
 
 ## Common mistakes
 
 | Wrong | Right |
 | --- | --- |
-| A control-screen or story text before play | Playing within five seconds |
+| Instructions with no action to take | Teach the first relevant action in context |
 | All verbs introduced in the first room | Core verb first, others one at a time |
 | The first enemy can kill on contact | First threats are safe to learn on |
 | The minute described in features ("double jump, dash, combo system") | What the player does and sees, second by second |

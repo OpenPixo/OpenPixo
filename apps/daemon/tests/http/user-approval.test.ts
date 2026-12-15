@@ -15,8 +15,9 @@ import path from 'node:path';
 import express from 'express';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetDesktopAuthForTests, setDesktopAuthSecret } from '../../src/desktop-auth.js';
-import { closeDatabase, getProject, insertProject, openDatabase } from '../../src/db.js';
+import { closeDatabase, getProject, insertConversation, insertProject, openDatabase, upsertMessage } from '../../src/db.js';
 import { ArtBudgetLedger } from '../../src/game/art-budget.js';
+import * as visualInventory from '../../src/game/visual-inventory.js';
 import { requireLocalDaemonRequest } from '../../src/http/local-daemon-request.js';
 import { createToolRequestAuth } from '../../src/http/tool-request-auth.js';
 import { signUserApproval, verifyUserApproval } from '../../src/http/user-approval.js';
@@ -151,6 +152,30 @@ describe('user approvals', () => {
   const setBudget = (id: string, credits: number, headers: Record<string, string> = {}) => post(`/api/projects/${id}/art-budget`, { credits, mode: 'auto' }, headers);
   const quote = (id: string, headers: Record<string, string> = {}) => post(`/api/projects/${id}/media/openpixo-quote`, { service: 'openpixo-image', prompt: 'a slime' }, headers);
   const signed = (action: string, projectId: string | null, options?: Parameters<typeof sign>[3]) => ({ [HEADER]: sign(secret, action, projectId, options) });
+
+  it.each([
+    { desktop: true, sameProject: true, status: 409 },
+    { desktop: false, sameProject: false, status: 409 },
+    { desktop: true, sameProject: false, status: 200 },
+  ])('rechecks plan approval when a run starts during visual setup (desktop=$desktop, same project=$sameProject)', async ({ desktop, sameProject, status }) => {
+    const id = 'reef';
+    insertProject(db, { id, name: 'Reef', metadata: { kind: 'other', templateId: 'phaser3-vite',
+      gamePlan: { status: 'planning', startedAt: 1 } }, createdAt: 1, updatedAt: 1 });
+    insertConversation(db, { id: 'c1', projectId: id, createdAt: 1, updatedAt: 1 });
+    upsertMessage(db, 'c1', { id: 'm1', role: 'assistant', content: 'Step 4 of 5: Plan\nReef [concepts/reef.png]', createdAt: 2 });
+    const seed = vi.spyOn(visualInventory, 'seedVisualInventory').mockImplementationOnce(async () => {
+      busy.add(sameProject ? id : 'other');
+    });
+    try {
+      const response = await approvePlan(id, desktop ? signed('game-plan-approve', id) : {});
+      expect(seed).toHaveBeenCalledOnce();
+      expect(response.status).toBe(status);
+      if (status === 409) expect(await errorCode(response)).toBe('RUN_ACTIVE');
+      expect(planOf(id)).toBe(status === 409 ? 'planning' : 'approved');
+    } finally {
+      seed.mockRestore();
+    }
+  });
 
   describe('a token-less request while an agent runs in another project', () => {
     it('cannot approve that other project\'s plan', async () => {

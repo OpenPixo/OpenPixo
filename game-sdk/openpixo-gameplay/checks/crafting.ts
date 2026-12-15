@@ -1,5 +1,5 @@
-import { placeBuilding, placementCells } from '../building.ts';
-import { craft } from '../crafting.ts';
+import { placeBuilding, placementCells, upgradeBuilding } from '../building.ts';
+import { advanceCrafts, craft, queueCraft } from '../crafting.ts';
 import { createEventBus } from '../events.ts';
 import { addItem, createInventory, exchangeItems, itemCount } from '../inventory.ts';
 import { advanceQuest, chooseReply, claimQuest, readDialogue, startQuest, type Quest } from '../quests.ts';
@@ -14,6 +14,17 @@ function rejects(fn: () => unknown) {
 
 const bag = addItem(createInventory(1, 8), 'wood', 6)!;
 const recipe = { ingredients: [{ itemId: 'wood', quantity: 3 }], products: [{ itemId: 'plank', quantity: 1 }] };
+const job = queueCraft(bag, [], recipe, 500, exchangeItems)!;
+const stuck = advanceCrafts(job.bag, job.queue, 600, exchangeItems);
+check(stuck.blocked && stuck.queue[0]!.remainingMs === 0 && itemCount(stuck.bag, 'wood') === 3, 'defer delivery when full');
+const secondJob = queueCraft(stuck.bag, stuck.queue, recipe, 400, exchangeItems)!;
+check(!queueCraft(secondJob.bag, secondJob.queue, recipe, 400, exchangeItems), 'reserve ingredients once');
+const midway = advanceCrafts(secondJob.bag, JSON.parse(JSON.stringify(secondJob.queue)), 250, exchangeItems);
+check(!midway.blocked && midway.completed === 1 && midway.queue[0]!.remainingMs === 150, 'deliver after making space');
+const ready = advanceCrafts(midway.bag, midway.queue, 150, exchangeItems);
+check(ready.completed === 1 && !ready.queue.length && itemCount(ready.bag, 'plank') === 2, 'finish on deadline');
+rejects(() => advanceCrafts(bag, [], -1, exchangeItems));
+rejects(() => queueCraft(bag, [], recipe, 0, exchangeItems));
 check(!craft(bag, recipe, exchangeItems), 'a partial batch would need an extra slot');
 check(!craft(bag, recipe, exchangeItems, 3) && itemCount(bag, 'wood') === 6, 'missing materials preserve stock');
 rejects(() => craft(bag, recipe, exchangeItems, 0));
@@ -35,6 +46,9 @@ check(JSON.stringify(built.buildings[0]!.cells) === JSON.stringify([
   { x: 1, y: 3 }, { x: 1, y: 2 }, { x: 1, y: 1 }, { x: 2, y: 3 },
 ]), 'rotate around bounding box');
 check(!placeBuilding(built.bag, exchangeItems, grid, built.buildings, shed, origin, 3), 'occupied cells');
+const improved = upgradeBuilding(built.bag, exchangeItems, grid, built.buildings, 0, shed.id, { ...shed, id: 'workshop' });
+check(improved && improved.buildings[0]?.rotation === 3 && improved.bag.stacks.length === 0, 'upgrade keeps orientation and pays once');
+check(!upgradeBuilding(built.bag, exchangeItems, grid, improved.buildings, 0, shed.id, { ...shed, id: 'workshop' }), 'reject repeated upgrade');
 check(itemCount(built.bag, 'plank') === 1 && built.buildings.length === 1, 'overlap preserves materials and buildings');
 rejects(() => placementCells(grid, [], [...footprint, footprint[0]!], origin));
 rejects(() => placementCells(grid, [], footprint, origin, -1));

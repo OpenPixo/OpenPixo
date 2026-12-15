@@ -5,6 +5,7 @@ type Phase = 'playing' | 'upgrade' | 'won' | 'defeated';
 interface Run {
   seed: number; phase: Phase; floor: number; floors: number; power: number; vitality: number;
   meta: number; attempts: number;
+  legacyPower?: number; forge?: number; spring?: number; treasury?: number;
 }
 export interface ActionModules {
   controller: typeof import('./controller.js');
@@ -22,7 +23,9 @@ export interface ActionModules {
   dungeon?: { generateDungeon(seed: number, width: number, height: number): { rows: string[] } };
   runs?: {
     createRun(seed: number): Run;
-    advanceRun(run: Run, action: 'clear' | 'power' | 'vitality' | 'defeat' | 'restart'): Run;
+    advanceRun(run: Run, action: 'clear' | 'power' | 'vitality' | 'event' | 'invest' | 'defeat' | 'restart'): Run;
+    canInvest(run: Run): boolean;
+    runEvent(run: Run): 'forge' | 'spring' | 'treasury' | null;
     isRunState(value: unknown): boolean;
   };
 }
@@ -31,6 +34,7 @@ export const defaultConfig = { seed: 17, enemyHp: 6, enemyAttack: 3, startingPow
 export const demoSteps = ['move', 'cast', 'collect', 'equip', 'exit'];
 const levels = [10, 20, 30];
 const slots = ['charm', 'ring', 'crown'];
+const relicSet = [{ setId: 'dawn', pieces: 2, bonuses: { power: 2 } }];
 const burn = { id: 'burn', duration: 1, interval: 0.5, damage: 1, maxStacks: 2 };
 const dodgeCooldown = 0.6;
 const start = { x: 1.5, y: 1.5 };
@@ -48,7 +52,7 @@ export function createActionKit(m: ActionModules, config: Partial<typeof default
   }
   if (m.runs && !m.dungeon) throw new RangeError('A run requires the dungeon module');
   const events = m.events.createEventBus<{ defeatEnemy: number; collect: string; equip: string; enter: number }>();
-  const health = (run: Run | null) => 24 + (run?.vitality ?? 0) * 6;
+  const health = (run: Run | null) => 24 + (run?.vitality ?? 0) * 6 + (run?.spring ?? 0) * 9;
   const foeHealth = (floor: number) => enemyHp + (floor - 1) * 6;
   function layout(key: number) {
     return m.dungeon?.generateDungeon(key, 15, 9).rows ?? [
@@ -79,15 +83,22 @@ export function createActionKit(m: ActionModules, config: Partial<typeof default
   // The rolled item is stable across a reload or floor change and uses one distinct slot per encounter.
   function reward(floor: number, session = s) {
     const key = (seed + floor * 7919 + (session.run?.attempts ?? 1)) >>> 0;
-    return m.loot.rollEquipment(key, { id: 'relic-' + floor, slot: slots[floor - 1]!, power: floor }).item;
+    const rolled = m.loot.rollEquipment(key, { id: 'relic-' + floor, slot: slots[floor - 1]!, power: floor },
+      { affixCount: floor === 1 ? 1 : 2 });
+    return { ...rolled.item, setId: 'dawn' };
   }
   function gear() {
     let items: import('./equipment.js').EquipmentItem[] = [];
     for (let i = 1; i <= s.equipped; i++) items = m.equipment.equip(items, reward(i));
     return items;
   }
-  const power = () => m.equipment.statValue(startingPower + 2 * (s.run?.power ?? 0), 'power', gear());
-  const near = () => distance(s.player, s.enemy) <= 3 && (find(s.player, s.enemy)?.length ?? Infinity) <= 4;
+  const power = () => m.equipment.statValue(startingPower + 2 * (s.run?.power ?? 0)
+    + (s.run?.legacyPower ?? 0) + 3 * (s.run?.forge ?? 0), 'power', gear(), relicSet);
+  const near = () => m.abilities.abilityTargets(s.player, [{ ...s.enemy, id: 'foe' }], 3,
+    { visible: (a, b) => (find(a, b)?.length ?? Infinity) <= 4 }).length > 0;
+  const dodging = () => s.dodgeReady - s.now > dodgeCooldown - 0.24;
+  const enraged = () => s.floor === slots.length && s.enemyHp > 0
+    && m['enemy-ai'].bossStage(s.enemyHp, foeHealth(s.floor)) > 1;
   function next() {
     if (s.phase === 'upgrade') return 'power';
     if (s.phase !== 'playing') return 'restart';
@@ -99,12 +110,15 @@ export function createActionKit(m: ActionModules, config: Partial<typeof default
   function state() {
     const describe = (floor: number) => {
       const item = reward(floor);
-      return item.rarity + ' ' + item.affix + ' ' + item.slot;
+      return item.rarity + ' ' + item.affixes.join(' + ') + ' ' + item.slot;
     };
     return {
       rows: [...rows], player: { ...s.player }, enemy: { ...s.enemy }, exit: { ...s.enemy },
       hp: s.hp, maxHp: health(s.run), mana: s.mana, maxMana: 10, cooldown: Math.max(0, s.ready - s.now),
       enemyHp: s.enemyHp, enemyMaxHp: foeHealth(s.floor), enemyPhase: s.enemyPhase,
+      enraged: enraged(), dodging: dodging(), setActive: s.equipped >= 2,
+      event: s.run ? m.runs!.runEvent(s.run) : null, legacyPower: s.run?.legacyPower ?? 0,
+      canInvest: !!s.run && m.runs!.canInvest(s.run),
       phase: s.phase, next: next(), distance: s.distance, casts: s.casts, kills: s.kills, collected: s.collected,
       equipped: s.equipped, power: power(), room: s.floor + Number(s.phase === 'upgrade'),
       seed: s.run?.seed ?? seed, attempts: s.run?.attempts ?? 1, meta: s.run?.meta ?? 0, roguelike: !!s.run,
@@ -156,10 +170,11 @@ export function createActionKit(m: ActionModules, config: Partial<typeof default
     }
     if (!s.enemyHp || (!s.moved && s.enemyHp === foeHealth(s.floor))) return;
     const d = distance(s.player, s.enemy);
-    const ai = m['enemy-ai'].decideEnemy(d, s.elapsed += dt, s.enemyPhase);
+    const ai = m['enemy-ai'].decideEnemy(d, s.elapsed += dt, s.enemyPhase,
+      enraged() ? { windup: 0.28, recovery: 0.45 } : {});
     if (ai.phase !== s.enemyPhase) s.elapsed = 0;
     s.enemyPhase = ai.phase;
-    if (ai.hit) {
+    if (ai.hit && !dodging()) {
       s.hp = m.combat.applyDamage(s.hp, Math.max(1, enemyAttack - m.equipment.statValue(0, 'defense', gear())));
       if (!s.hp) {
         s.phase = 'defeated';
@@ -189,7 +204,11 @@ export function createActionKit(m: ActionModules, config: Partial<typeof default
       rows = layout(s.run?.seed ?? seed);
       return true;
     }
-    if (s.phase === 'upgrade' && s.run && (id === 'power' || id === 'vitality')) {
+    if (id === 'invest' && s.run && m.runs!.canInvest(s.run)) {
+      s.run = m.runs!.advanceRun(s.run, 'invest');
+      return true;
+    }
+    if (s.phase === 'upgrade' && s.run && (id === 'power' || id === 'vitality' || id === 'event')) {
       s.run = m.runs!.advanceRun(s.run, id);
       enter(s.run.floor);
       return true;

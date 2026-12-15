@@ -5,7 +5,7 @@ Each row maps a look to its installed style (its prompt and palette are in the s
 ## Choosing
 
 1. The user named a look: take that row.
-2. The user named a game: decide which era of it they mean, then the row closest to that screen. When a series looks different across eras, or a genre is often played in two cameras, the candidates differ by era or camera, or the art form asks, each option described as a screen.
+2. The user named a game: identify the requested visual traits and choose the closest row. Across eras, vary rendering within the confirmed perspective. Only ask about the camera if it is still undecided and materially changes play.
 3. The user attached a picture: read it into a custom row (colour as a player sees it, material and light, outline, UI motif, detail, camera).
 4. Only a genre: the look most players picture for it, plus Game setup's style.
 

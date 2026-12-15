@@ -22,7 +22,7 @@ export const defaultCrops: Crop[] = [
 ];
 export const demoSteps = ['plant', 'sleep', 'harvest', 'sell', 'reload'];
 
-interface Plot { crop: number; plantedOn: number }
+interface Plot { slot: number; crop: number; plantedOn: number }
 interface Farm {
   day: number;
   coins: number;
@@ -56,13 +56,15 @@ export function createKit(config: Record<string, unknown> = {}) {
   const season = () => seasons[Math.floor((farm.day - 1) / daysPerSeason) % seasons.length]!;
   const daysLeft = (p: Plot) => Math.max(0, crops[p.crop]!.days - (farm.day - p.plantedOn));
 
-  function state() {
+  function state(compact = false) {
+    const inventory = crops.map((crop, i) => ({ id: crop.id, harvest: farm.harvest[i]!, goods: farm.goods[i]! }));
     return {
       day: farm.day, season: season(), year: Math.floor((farm.day - 1) / daysPerSeason / seasons.length) + 1,
       coins: farm.coins, planted: farm.fields.length, plots, ready: farm.fields.filter(p => !daysLeft(p)).length,
       harvested: farm.harvest.reduce((a, b) => a + b, 0), crafted: farm.goods.reduce((a, b) => a + b, 0),
-      fields: farm.fields.map(p => ({ id: crops[p.crop]!.id, daysLeft: daysLeft(p) })),
-      inventory: crops.map((crop, i) => ({ id: crop.id, harvest: farm.harvest[i]!, goods: farm.goods[i]! })),
+      fields: farm.fields.map(p => ({ slot: p.slot, id: crops[p.crop]!.id, daysLeft: daysLeft(p) })),
+      // Large catalogues can exceed the host capture limit. Keep the first row and every held item.
+      inventory: compact && inventory.length > 100 ? inventory.filter((item, i) => !i || item.harvest || item.goods) : inventory,
       savedDay: checkpoint?.day ?? null, reloads,
     };
   }
@@ -75,7 +77,7 @@ export function createKit(config: Record<string, unknown> = {}) {
     });
   }
 
-  function choices() {
+  function choices(selected?: number) {
     const list: { id: string; label: string; apply: () => void }[] = [];
     function offer(action: string, key: string, label: string, apply: () => void) {
       const id = list.some(item => item.id === action) ? action + '-' + key : action;
@@ -93,8 +95,12 @@ export function createKit(config: Record<string, unknown> = {}) {
     crops.forEach((crop, i) => {
       if (farm.fields.length < plots && crop.seasons.includes(season()) && farm.coins >= crop.seedCost) {
         offer('plant', crop.id, `Plant ${crop.name} · ${crop.seedCost} coins · ${crop.days}d`, () => {
+          const occupied = new Set(farm.fields.map(plot => plot.slot));
+          let slot = selected ?? 0;
+          if (selected === undefined) while (occupied.has(slot)) slot++;
+          if (!count(slot) || slot >= plots || occupied.has(slot)) throw new RangeError('Unavailable plot');
           farm.coins -= crop.seedCost;
-          farm.fields.push({ crop: i, plantedOn: farm.day });
+          farm.fields.push({ slot, crop: i, plantedOn: farm.day });
         });
       }
       if (farm.harvest[i]! >= crop.recipe.amount) {
@@ -115,8 +121,14 @@ export function createKit(config: Record<string, unknown> = {}) {
   }
 
   function valid(f: Farm): boolean {
-    return !!f && count(f.day, 1) && count(f.coins)
-      && Array.isArray(f.fields) && f.fields.length <= plots
+    if (!f || !Array.isArray(f.fields) || f.fields.length > plots) return false;
+    // Older saves used array order as plot position, including in the sale checkpoint.
+    if (f.fields.every(p => p && typeof p === 'object' && p.slot === undefined)) {
+      f.fields.forEach((p, index) => { p.slot = index; });
+    }
+    return count(f.day, 1) && count(f.coins)
+      && f.fields.every(p => p && count(p.slot) && p.slot < plots)
+      && new Set(f.fields.map(p => p.slot)).size === f.fields.length
       && f.fields.every(p => p && count(p.crop) && p.crop < crops.length && count(p.plantedOn, 1) && p.plantedOn <= f.day)
       && [f.harvest, f.goods].every(stock => Array.isArray(stock) && stock.length === crops.length && stock.every(n => count(n)));
   }
@@ -134,8 +146,8 @@ export function createKit(config: Record<string, unknown> = {}) {
   return {
     title: 'Farming', state,
     actions: () => choices().map(({ id, label }) => ({ id, label })),
-    act(id: string) {
-      const action = choices().find(choice => choice.id === id);
+    act(id: string, slot?: number) {
+      const action = choices(slot).find(choice => choice.id === id);
       if (!action) throw new RangeError('Unavailable farming action ' + id);
       action.apply();
     },

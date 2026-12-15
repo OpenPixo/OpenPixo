@@ -47,11 +47,12 @@ describe('EntryNavRail structure', () => {
     expect(screen.getByTestId('entry-nav-new-game').hasAttribute('disabled')).toBe(true);
   });
 
-  it('lists only destinations, in the order 首页 / 我的游戏 / 生成 / 工具 / 工坊 / 游戏管理', () => {
+  it('lists only destinations, in the order 首页 / 我的游戏 / 素材工作室 / 工坊', () => {
     renderRail();
     const group = screen.getByTestId('entry-nav-destinations');
     expect(Array.from(group.querySelectorAll('[data-testid]')).map((el) => el.getAttribute('data-testid')))
-      .toEqual(['entry-nav-home', 'entry-nav-drafts', 'entry-nav-generate', 'entry-nav-tools', 'entry-nav-store', 'entry-nav-game-hub']);
+      .toEqual(['entry-nav-home', 'entry-nav-drafts', 'entry-nav-studio', 'entry-nav-store']);
+    expect(within(group).getByRole('button', { name: 'Asset studio' })).toBeTruthy();
     expect(within(group).queryByTestId('entry-settings-button')).toBeNull();
     expect(within(group).queryByRole('button', { name: 'Keyboard shortcuts' })).toBeNull();
   });

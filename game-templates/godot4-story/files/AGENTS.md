@@ -11,9 +11,10 @@ adding art; change code only for what the story needs. README.md has the full fo
 - Cast: `story/characters.json` (`name` per language, `color`).
 - Art and sound, by name, no code change: `art/backgrounds/<name>.png`,
   `art/characters/<id>_<expression>.png` (or `<id>.png`), `audio/music/<name>.ogg`,
-  `audio/sfx/<name>.ogg`. Moving `.pxmo` portraits (`pixo motion install --slug <id>`)
-  in `assets/characters/<id>.pxmo` animate automatically (`calm|smile|happy|angry|sad|surprised|shy`).
-  Until a file exists the game draws a placeholder.
+  `audio/sfx/<name>.ogg`. Missing pictures use placeholders.
+- Install an existing moving portrait with `pixo motion install <motion-id> --project <project-id> --slug <cast-id>`.
+  Match the slug to the character in `story/characters.json`. The game animates `assets/characters/<cast-id>.pxmo`
+  with expressions `calm|smile|happy|angry|sad|surprised|shy`.
 - Menu and button text: `i18n/strings.csv`. Game name: `config/name` in `project.godot`.
 - Text speeds: `@export` properties at the top of `game/game.gd` (OpenPixo's Tune tab edits them). Look: `game/game.tscn`, `ui/theme.tres`.
 - Story engine (names no autoload, so the check can use it): `game/story/parser.gd`,
@@ -40,7 +41,10 @@ changes. A label that runs out of lines goes on to the next label in file order.
   `godot --headless --path . --script checks/story_check.gd` after every story edit.
   It names file and line for broken labels, unknown characters, variables nothing sets,
   unreachable labels and endings, and translations that drifted.
-- Playtest: Enter, Space, A or a click advances; arrows and Enter pick a choice; Ctrl or
-  RB held skips; A key or X toggles auto; L, Y or the wheel opens the log; Esc or Start pauses.
+- In Godot press F5, then Enter to start. Enter, Space, a click or gamepad A advances. Arrows and Enter choose.
+  Hold Ctrl or RB to skip. Keyboard A or gamepad X toggles auto. L, Y or wheel up opens the log. Esc or Start pauses.
+- Movie capture skips the first title screen. Replay the sample with
+  `pixo game playtest --project <project-id> --script checks/playtest.json --duration 7.3 --assert-genre visual-novel --json`.
+  Adjust the inputs after story changes. `openpixo_state()` in `game/game.gd` supplies the game state.
 - Saves: `user://save.json` (removed when an ending is reached), endings found:
   `user://endings.json`, settings: `user://settings.cfg`.

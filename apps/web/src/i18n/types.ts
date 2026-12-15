@@ -95,12 +95,6 @@ export interface Dict {
   'guide.hint.art': string;
   'guide.hint.stage': string;
   'guide.hint.share': string;
-  "home.paths.label": string;
-  "home.paths.ideaTitle": string;
-  "home.paths.ideaBody": string;
-  "home.paths.ideaCost": string;
-  "home.paths.folderTitle": string;
-  "home.paths.folderBody": string;
   "home.paths.instant": string;
   'home.paths.guideTitle': string;
   'home.paths.guideBody': string;
@@ -118,37 +112,6 @@ export interface Dict {
   "home.continueVerified": string;
   "home.continueLoading": string;
   "home.continueGame": string;
-  "quest.eyebrow": string;
-  "quest.chapter.prototype": string;
-  "quest.chapter.art": string;
-  "quest.chapter.feel": string;
-  "quest.chapter.publish": string;
-  "quest.progressSteps": string;
-  "quest.progressLabel": string;
-  "quest.collapse": string;
-  "quest.expand": string;
-  "quest.summaryTitle": string;
-  "quest.newGame": string;
-  "quest.newGameHint": string;
-  "quest.complete": string;
-  "quest.completeHint": string;
-  "quest.loading": string;
-  "quest.loadError": string;
-  "quest.retry": string;
-  "quest.nextChapters": string;
-  "quest.blockedHint": string;
-  "quest.stepHint.environment": string;
-  "quest.stepHint.run-game": string;
-  "quest.stepHint.agent-task": string;
-  "quest.stepHint.media-assets": string;
-  "quest.stepHint.verify": string;
-  "achievement.eyebrow": string;
-  "achievement.environment": string;
-  "achievement.runGame": string;
-  "achievement.agentTask": string;
-  "achievement.mediaAssets": string;
-  "achievement.verify": string;
-  "achievement.xp": string;
   'imageEditor.title': string;
   'imageEditor.tools': string;
   'imageEditor.crop': string;
@@ -372,6 +335,8 @@ export interface Dict {
   'game.launcher.modules.economy': string;
   'game.launcher.modules.world': string;
   'game.launcher.modules.action-rpg': string;
+  'game.launcher.modules.survival-craft': string;
+  'game.launcher.modules.platformer': string;
   'game.launcher.modules.customize': string;
   'game.launcher.modules.help': string;
   'game.launcher.modules.required': string;
@@ -600,13 +565,6 @@ export interface Dict {
   'studio.sections.stylesEyebrow': string;
   'studio.sections.styles': string;
   'studio.sections.stylesDescription': string;
-  'studio.sections.recipes': string;
-  'studio.backToRecipes': string;
-  'studio.groups.art': string;
-  'studio.groups.audio': string;
-  'studio.groups.model3d': string;
-  'studio.groups.features': string;
-  'studio.groups.starters': string;
   'studio.recipeNeeds.image': string;
   'studio.recipeNeeds.audio': string;
   'studio.recipeNeeds.video': string;
@@ -617,8 +575,6 @@ export interface Dict {
   'studio.cloud.realPrice': string;
   'studio.cloud.notEnough': string;
   'studio.cloud.getCredits': string;
-  'studio.sections.characters': string;
-  'studio.sections.charactersDescription': string;
   'studio.style.setDefault': string;
   'studio.style.clearDefault': string;
   'studio.style.saveFailed': string;
@@ -648,11 +604,6 @@ export interface Dict {
   'studio.setupProviders': string;
   'studio.setupProvider': string;
   'studio.providerCheckError': string;
-  'studio.needsProvider.image': string;
-  'studio.needsProvider.audio': string;
-  'studio.needsProvider.video': string;
-  'studio.needsProvider.model3d': string;
-  'studio.needsProvider.generic': string;
   'studio.retry': string;
   'studio.loading': string;
   'studio.generate': string;
@@ -1607,7 +1558,6 @@ export interface Dict {
   'settings.mediaProviderReloadError': string;
   'settings.mediaProviderReloadSuccess': string;
   'settings.mediaProviderLoadError': string;
-  'settings.mediaProviderComingSoonHint': string;
   // #5517 media-providers redesign: provider pill selector + single detail
   // card (labeled Model field, docs callout, save-bar note, no-key panel).
   'settings.mediaProviderModelProviders': string;
@@ -1915,6 +1865,10 @@ export interface Dict {
   'entry.navPlugins': string;
   'entry.navIntegrations': string;
   'entry.navDrafts': string;
+  'entry.studio': string;
+  'entry.localGames': string;
+  'settings.pluginCatalogHint': string;
+  'settings.openPluginCatalog': string;
   'entry.navAllProjects': string;
   'entry.navBoard': string;
   'home.createFailed': string;
@@ -2026,7 +1980,6 @@ export interface Dict {
   'recentProjects.sortOldest': string;
   'recentProjects.sortName': string;
   /** Heading of the rail's recent-projects disclosure (最近浏览过). */
-  'recentProjects.collectionRecent': string;
   'recentProjects.viewList': string;
   'recentProjects.ownOnlyMutation': string;
   'recentProjects.duplicateInProgress': string;
@@ -2296,7 +2249,6 @@ export interface Dict {
   'useEverywhere.section.skills.snippet3': string;
   'useEverywhere.section.skills.snippet4': string;
   'useEverywhere.section.skills.footer': string;
-  'tasks.comingSoon': string;
   // Design systems manager tab (DesignSystemsTab)
   // Settings instructions + MCP forwarding banner
   'settings.instructionsTitle': string;
@@ -2321,18 +2273,14 @@ export interface Dict {
   'promptTemplates.retry': string;
 
   // Designs tab
-  'designs.subRecent': string;
-  'designs.subYours': string;
   'designs.filterAria': string;
   'designs.searchPlaceholder': string;
-  'designs.emptyNoProjects': string;
   'designs.emptyNoMatch': string;
   "designs.emptyNoMatchHint": string;
   "designs.clearSearch": string;
   'designs.deleteTitle': string;
   'designs.deleteConfirm': string;
   'designs.deleteFilesInUse': string;
-  'designs.cardFreeform': string;
   'designs.statusRefreshing': string;
   'designs.status.notStarted': string;
   'designs.status.queued': string;
@@ -2344,21 +2292,21 @@ export interface Dict {
   'designs.status.canceled': string;
   'designs.viewToggleAria': string;
   'designs.viewGrid': string;
-  'designs.viewKanban': string;
-  'designs.kanbanEmptyColumn': string;
-  'designs.deleteAria': string;
   'designs.menuMore': string;
   'designs.menuRename': string;
   'designs.menuDuplicate': string;
   'designs.menuDelete': string;
   'designs.renamePrompt': string;
-  'designs.selectMode': string;
   'designs.cancelSelect': string;
   'designs.deleteSelected': string;
   'designs.selectedCount': string;
+  'designs.removeSelected': string;
+  'designs.deleteAndRemove': string;
   'designs.deleteSelectedConfirm': string;
+  'designs.removeSelectedConfirm': string;
   'designs.deleteSelectedSuccess': string;
-  'designs.deleteSelectedPartial': string;
+  'designs.removeSelectedSuccess': string;
+  'designs.selectedFailed': string;
   'designs.tagPrototype': string;
   'designs.tagMedia': string;
   'designs.renameTitle': string;
@@ -3805,12 +3753,7 @@ export interface Dict {
   'filesPanel.noChatShort': string;
   'filesPanel.selectedCount': string;
   'studio.panel.styleSummary': string;
-  'studio.panel.styleCurrent': string;
-  'studio.panel.styleUnset': string;
-  'studio.panel.charactersSummary': string;
-  'studio.panel.charactersCount': string;
   'studio.panel.untestedNote': string;
-  'studio.panel.referencesReady': string;
   'filesPanel.dropTitle': string;
   'filesPanel.dropDesc': string;
   'filesPanel.upload.title': string;
@@ -5039,10 +4982,6 @@ export interface Dict {
   'game.setup.saveFailed': string;
   'game.setup.referencesFull': string;
   'game.setup.referencesFailed': string;
-  'game.setup.card.title': string;
-  'game.setup.card.body': string;
-  'game.setup.card.action': string;
-  'game.setup.card.later': string;
   'game.dialog.parentNotDirectory': string;
   'game.dialog.parentUnreadable': string;
   'game.dialog.targetRejected': string;
@@ -5052,10 +4991,15 @@ export interface Dict {
   'game.errorDetails': string;
   'gameRun.installAndRun': string;
   'gameRun.installOnly': string;
+  'gameRun.packagesRequired': string;
   'gameRun.installing': string;
+  'gameRun.installAndRunHint': string;
+  'gameRun.installOnlyHint': string;
   'gameRun.installed': string;
+  'gameRun.installFailed': string;
   'gameRun.installLog': string;
   'gameRun.installCommand': string;
+  'gameRun.installCommandHint': string;
   'gameRun.managerFallback': string;
   'gameRun.nodeGuide': string;
   'gameRun.nodeDownload': string;
@@ -5137,6 +5081,8 @@ export interface Dict {
   "gamePlaytest.stateGenre.exploration": string;
   "gamePlaytest.stateGenre.racing": string;
   "gamePlaytest.stateGenre.action-rpg": string;
+  "gamePlaytest.stateGenre.survival-craft": string;
+  "gamePlaytest.stateGenre.platformer": string;
   "gamePlaytest.stateGenre.roguelike": string;
   "gamePlaytest.script": string;
   "gamePlaytest.scriptHint": string;
@@ -5245,9 +5191,7 @@ export interface Dict {
   "extensions.skillCost.hint": string;
 
   // Onboarding, asset previews and Generate page
-  'studio.catalog.otherEngines': string;
   'studio.catalog.starterWarning': string;
-  'studio.catalog.engineUnknown': string;
   'studio.catalog.engineMismatch': string;
   'studio.styles.twoD': string;
   'studio.styles.threeD': string;

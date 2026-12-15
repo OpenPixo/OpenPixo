@@ -45,9 +45,9 @@ it('opens on Discover shelves and leaves Generate kinds out of the Workshop', as
   ]);
   render(<StoreView />);
   await screen.findByRole('heading', { name: /Skills for your Agent/ });
-  expect(tabLabels()).toEqual(['Discover', 'Asset packs 1', 'Skills 2', 'Project templates 1', 'MCP connections 1']);
+  expect(tabLabels()).toEqual(['Discover', 'Asset packs 1', 'Skills 2', 'Project templates 1', 'Tool connections 1']);
   expect(screen.getByText('WORKSHOP · 5 ITEMS')).toBeTruthy();
-  for (const shelf of [/^Asset packs/, /Skills for your Agent/, /Start from a template/, /Connect your tools/]) {
+  for (const shelf of [/^Asset packs/, /Skills for your Agent/, /Start from a template/]) {
     expect(screen.getByRole('heading', { level: 2, name: shelf })).toBeTruthy();
   }
   expect(screen.getByRole('region', { name: 'Featured in the Workshop' })).toBeTruthy();
@@ -56,14 +56,16 @@ it('opens on Discover shelves and leaves Generate kinds out of the Workshop', as
   expect(screen.queryByText('Hero character')).toBeNull();
 });
 
-it('switches a shelf\'s See all to its category grid', async () => {
+it('keeps tool connections available in their category without a discovery shelf', async () => {
   mockCatalog([item('Game feel'), item('Levels'), item('Godot connection', 'mcp'), item('Platformer template', 'project-template')]);
   render(<StoreView />);
-  fireEvent.click(await screen.findByRole('button', { name: 'See all Connect your tools' }));
+  const tools = await screen.findByRole('tab', { name: /Tool connections.*1/ });
+  expect(screen.queryByRole('heading', { name: /Connect your tools/ })).toBeNull();
+  fireEvent.click(tools);
   const selected = within(screen.getByRole('tablist', { name: 'Categories' })).getByRole('tab', { selected: true });
-  expect(selected.textContent).toBe('MCP connections 1');
+  expect(selected.textContent).toBe('Tool connections 1');
   const panel = within(screen.getByRole('tabpanel'));
-  expect(panel.getByRole('heading', { level: 2, name: 'MCP connections' })).toBeTruthy();
+  expect(panel.getByRole('heading', { level: 2, name: 'Tool connections' })).toBeTruthy();
   expect(panel.getByRole('button', { name: 'Godot connection' })).toBeTruthy();
   expect(panel.queryByRole('button', { name: 'Game feel' })).toBeNull();
   expect(screen.queryByRole('region', { name: 'Featured in the Workshop' })).toBeNull();
@@ -79,7 +81,7 @@ it('searches titles, translations and tags into one result grid with live tab co
   render(<StoreView />);
   const search = await screen.findByRole('searchbox', { name: 'Search Workshop' });
   fireEvent.change(search, { target: { value: '森林' } });
-  expect(tabLabels()).toEqual(['Discover', 'Asset packs 1', 'Skills 0', 'Project templates 0', 'MCP connections 0']);
+  expect(tabLabels()).toEqual(['Discover', 'Asset packs 1', 'Skills 0', 'Project templates 0', 'Tool connections 0']);
   const panel = within(screen.getByRole('tabpanel'));
   expect(panel.getByRole('heading', { name: 'Results' })).toBeTruthy();
   expect(panel.getByRole('button', { name: 'Forest pack' })).toBeTruthy();

@@ -10,9 +10,26 @@ export interface RunState {
   /** Persistent currency, earned once per cleared floor. */
   meta: number;
   attempts: number;
+  /** Optional fields allow pre-event saves. Only legacy power carries over. */
+  legacyPower?: number;
+  forge?: number;
+  spring?: number;
+  treasury?: number;
 }
 
-export type RunAction = 'clear' | 'power' | 'vitality' | 'defeat' | 'restart';
+export type RunAction = 'clear' | 'power' | 'vitality' | 'event' | 'defeat' | 'invest' | 'restart';
+
+/** Stable across reloads. Taking the event replaces the normal floor upgrade. */
+export function runEvent(run: RunState) {
+  if (run.phase !== 'upgrade') return null;
+  let key = Math.imul(run.seed ^ (run.seed >>> 16), 0x45d9f3b);
+  key = Math.imul(key ^ (key >>> 16), 0x45d9f3b);
+  return (['forge', 'spring', 'treasury'] as const)[(key >>> 0) % 3]!;
+}
+
+export function canInvest(run: RunState) {
+  return (run.phase === 'defeated' || run.phase === 'won') && run.meta >= 2 && (run.legacyPower ?? 0) < 5;
+}
 
 function whole(value: unknown, minimum = 0): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= minimum;
@@ -24,10 +41,17 @@ export function isRunState(value: unknown): value is RunState {
   const run = value as Partial<RunState>;
   if (!whole(run.seed) || run.seed > 0xffffffff || !whole(run.attempts, 1) || !whole(run.meta)
     || !whole(run.floor, 1) || !whole(run.floors, 1) || run.floor > run.floors
-    || !whole(run.power) || !whole(run.vitality) || run.power + run.vitality !== run.floor - 1) return false;
-  if (run.phase === 'upgrade') return run.floor < run.floors && run.meta >= run.floor;
-  if (run.phase === 'won') return run.floor === run.floors && run.meta >= run.floor;
-  return (run.phase === 'playing' || run.phase === 'defeated') && run.meta >= run.floor - 1;
+    || !whole(run.power) || !whole(run.vitality)) return false;
+  const { legacyPower = 0, forge = 0, spring = 0, treasury = 0 } = run;
+  if (![legacyPower, forge, spring, treasury].every(n => whole(n)) || legacyPower > 5
+    || run.power + run.vitality + forge + spring + treasury !== run.floor - 1) return false;
+  const earned = run.floor - 1 + treasury * 2;
+  // During play, no currency from this attempt can have been spent yet.
+  if (run.phase === 'upgrade') return run.floor < run.floors && run.meta >= earned + 1;
+  if (run.phase === 'playing') return run.meta >= earned;
+  const balance = run.meta + 2 * legacyPower;
+  if (run.phase === 'won') return run.floor === run.floors && balance >= earned + 1;
+  return run.phase === 'defeated' && balance >= earned;
 }
 
 export function createRun(seed: number, floors = 3, meta = 0): RunState {
@@ -50,12 +74,17 @@ export function advanceRun(run: RunState, action: RunAction): RunState {
       return { ...run, phase: run.floor === run.floors ? 'won' : 'upgrade', meta: run.meta + 1 };
     }
   } else if (run.phase === 'upgrade') {
-    if (action === 'power' || action === 'vitality') {
-      return { ...run, seed, phase: 'playing', floor: run.floor + 1, [action]: run[action] + 1 };
+    const choice = action === 'event' ? runEvent(run) : action;
+    if (choice === 'power' || choice === 'vitality' || choice === 'forge' || choice === 'spring' || choice === 'treasury') {
+      const meta = run.meta + (choice === 'treasury' ? 2 : 0);
+      if (!whole(meta)) throw new RangeError('Run currency overflow');
+      return { ...run, seed, meta, phase: 'playing', floor: run.floor + 1, [choice]: (run[choice] ?? 0) + 1 };
     }
+  } else if (action === 'invest' && canInvest(run)) {
+    return { ...run, meta: run.meta - 2, legacyPower: (run.legacyPower ?? 0) + 1 };
   } else if (action === 'restart') {
     if (run.attempts === Number.MAX_SAFE_INTEGER) throw new RangeError('Run count overflow');
-    return { ...createRun(seed, run.floors, run.meta), attempts: run.attempts + 1 };
+    return { ...createRun(seed, run.floors, run.meta), attempts: run.attempts + 1, legacyPower: run.legacyPower ?? 0 };
   }
   throw new RangeError('Unavailable run action ' + action);
 }

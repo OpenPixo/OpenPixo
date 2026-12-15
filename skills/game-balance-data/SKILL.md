@@ -25,15 +25,15 @@ pixo:
 
 # Game balance data and simulation
 
-The user's balance goal and the project's existing rules, engine, version and authoring source take precedence. A cooldown change may need one value and a playtest; a new economy may justify validation, simulation and curves.
+The user's balance goal and the project's existing rules, engine, version and authoring source take precedence. For a review, report findings and proposed values without changing the game. For a requested change, tune only the affected values.
 
 ## Quick path
 
 1. Choose the requested metric and inspect its runtime formula and data source: hits to kill, first-upgrade time, wave failure or resource exhaustion.
 2. Record the baseline and target range, including player strategy and units.
-3. For exposed source values, run `pixo game tuning list --json`; use a returned ID with `pixo game tuning set <id> <value> --json`. Otherwise edit the existing authoring source.
+3. Inspect exposed values with `pixo game tuning list --json`. When applying a change, use a returned ID with `pixo game tuning set <id> <value> --json` or edit the existing authoring source for unlisted values.
 4. Compare the baseline and candidate using the same scenarios and, for stochastic rules, the same seeds.
-5. Run `pixo game verify --steps check --json` for Godot or Unity, or `pixo game verify --steps build --json` for web, then play the changed encounter once and compare observed results with modelled results. A whole run is checked by the simulation, not by playing it.
+5. After edits, run `pixo game verify --steps check --json` for Godot or Unity, or `pixo game verify --steps build --json` for web. Play the affected interaction and compare the actual result with the prediction. For a changed price, check affordability, the amount charged and the balance after returning.
 
 Add `--project <id>` when `PIXO_PROJECT_ID` is absent. Tuning discovers supported Godot literals, scene values, `tuning.json` and `src/tuning.json`; it does not edit arbitrary CSV, curves or Unity ScriptableObjects. Re-list after structural edits. In Unity, edit the ScriptableObject's `.asset` or the serialized value on the prefab, and check that a scene override is not hiding the change.
 
@@ -44,7 +44,7 @@ Add `--project <id>` when `PIXO_PROJECT_ID` is absent. Tuning discovers supporte
 | One stat feels wrong | Change one owned value; measure the affected encounter |
 | A whole level range spikes | Plot values and marginal gains over the range plus boundary points |
 | Economy has random rewards | Paired seeded trials with several player strategies |
-| Difficulty or pacing over a whole run, several seeds or strategies | A rules-only simulation: the game's own formulas in a script with seeds and no rendering, hundreds of runs in seconds. Never replay the game in real time for this; one replay takes minutes |
+| Difficulty or pacing over a whole run, several seeds or strategies | Simulate many runs with the game's own formulas, seeds and no rendering. Check a representative case in the game |
 | Designers need spreadsheet editing | Add deterministic conversion into the existing runtime format |
 | Runtime and simulation disagree | Reconcile formulas, timing and rounding before tuning the numbers |
 | "Check the balance" of a whole system | Audit every owned value against its target, then the broken shapes below |
@@ -65,19 +65,19 @@ Compare each owned value with its stated target first: a design range, a cap or 
 
 Report each finding with the values, the formula and a scenario that shows it. Propose the smallest owned change, then rerun the same scenario and seeds after it.
 
-## Starting genre balance anchors
+## Optional action-game starting values
 
-When building a new game without authored numbers yet, start from proven playable anchors and wire key knobs into `src/tuning.json` (`src/tuning.ts` on web) or `@export` fields (Godot) so the user can fine-tune them in OpenPixo's **Tune** tab with zero tokens:
+Use these estimates only for mechanics already in the design and lacking authored targets. For OpenPixo's **Tune** tab, expose relevant values in the web game's `tuning.json` or `src/tuning.json`, or supported Godot `@export` fields. Confirm the game reads those values.
 
-| Metric | Healthy starting target | Why |
+| Metric | Example starting target | Why |
 | --- | --- | --- |
 | Fodder enemy TTK | `0.8–1.5 s` (`2–3` starter hits) | Snappy feedback; avoids spongy trash mobs |
 | Elite / bruiser TTK | `4–7 s` (`6–10` hits) |Forces dodging at least one telegraphed attack |
 | Boss TTK | `35–60 s` across `2–3` phases | Long enough to learn patterns without exhaustion |
 | Player survivability | Survives `4–6` common hits + `0.6–1.0 s` i-frames | Prevents unfair instant overlap deaths |
 | First upgrade / level-up | Within `25–40 s` of active play | Hooks the player in the opening minute |
-| Upgrade cost / XP curve | `Math.round(base * Math.pow(1.22, level))` | Steady progression without exponential walls |
-| Perceptible upgrade gain | `+20%–35%` per pick (never `+2%` micro-buffs) | Every choice noticeably changes play |
+| Upgrade cost / XP curve | `Math.round(base * Math.pow(1.22, level))` | Check this exponential cost against late-game income |
+| Perceptible upgrade gain | `+20%–35%` per pick | Try a visible change for infrequent upgrades |
 | Wave / stage pacing | Sawtooth: ramp 3 waves → brief breather/reward → boss | Constant linear escalation causes fatigue |
 
 ## Curve and timing formulas
@@ -121,7 +121,6 @@ function seededRandom(seed: number): () => number {
 
 ## Done when
 
-- [ ] The changed source, schema and values before and after are identified; old saves retain IDs and their meanings or have a deliberate migration.
+- [ ] A review identifies the evidence, proposed change and how to test it. For implementation, identify the source and before/after values. Preserve existing save IDs or plan a migration.
 - [ ] Relevant conversion, exact-case and seeded comparisons are reproducible with recorded commands and assumptions.
-- [ ] Verification above passes and gameplay observations support the target metric, or disagreement is documented.
-- [ ] Use `pixo game playtest --script - --duration 10 --json` to replay a short encounter on Godot 4 or web. Check campaign balance separately.
+- [ ] For implemented changes, separate simulated results from observed gameplay and label untested cases. Use `pixo game playtest --script - --duration 10 --json` for a short encounter on Godot 4 or web. Check campaign balance separately.

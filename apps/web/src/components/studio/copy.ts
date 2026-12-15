@@ -53,13 +53,6 @@ export function studioCopy(locale: string) {
       model3d: t('studio.recipeNeeds.model3d'),
       generic: t('studio.recipeNeeds.generic'),
     },
-    needsProvider: {
-      image: t('studio.needsProvider.image'),
-      audio: t('studio.needsProvider.audio'),
-      video: t('studio.needsProvider.video'),
-      model3d: t('studio.needsProvider.model3d'),
-      generic: t('studio.needsProvider.generic'),
-    },
     statuses: {
       queued: t('studio.statuses.queued'),
       generating: t('studio.statuses.generating'),

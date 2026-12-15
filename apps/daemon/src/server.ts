@@ -439,6 +439,7 @@ import { registerDaemonRoutes } from './routes/daemon.js';
 import { registerDoctorRoutes } from './routes/doctor.js';
 import { registerHostToolsRoutes } from './routes/host-tools.js';
 import { registerGameVerifyRoutes, type RegisterGameVerifyRoutesDeps } from './routes/game-verify.js';
+import { captureWithBrowserFallback } from './game/browser-capture.js';
 import { registerGamePlaytestRoutes } from './game/playtest-routes.js';
 import { registerGameRunRoutes } from './routes/game-run.js';
 import { registerCharacterRoutes } from './character/routes.js';
@@ -2795,7 +2796,7 @@ export async function startServer({
     projectFiles: projectFileDeps,
     authorizeProjectRequest,
   });
-  const gameVerifyRouteDeps = { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, captureGameWeb, gameFunnel };
+  const gameVerifyRouteDeps = { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, captureGameWeb: captureWithBrowserFallback(captureGameWeb), gameFunnel };
   registerGameVerifyRoutes(app, gameVerifyRouteDeps);
   registerGamePlaytestRoutes(app, gameVerifyRouteDeps);
   const gameTemplatesRoot = resolveDaemonResourceDir(

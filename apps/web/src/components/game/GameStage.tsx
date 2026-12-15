@@ -60,6 +60,8 @@ export function GameStage({ content, onRun, runDisabled, reloadKey = 0, starting
       <img className={styles.shot} src={content.kind === 'shot' ? content.shot.src : content.shot!.src}
         alt={content.kind === 'shot' ? content.shot.alt : content.shot!.alt} data-testid="panel-game-shot" />
     ) : null}
+    {content.kind === 'shot' && onRun && !startingLabel ? <Button size="sm" variant="primary" className={styles.playShot}
+      disabled={runDisabled} onClick={onRun}><Play size={13} aria-hidden="true" />{t('gameRun.run')}</Button> : null}
     {content.kind === 'native' ? <div className={styles.native} data-has-shot={content.shot ? true : undefined} role="status">
       <Icon name="external-link" size={16} className={styles.icon} />
       <p className={styles.title}>{t('panel.game.nativeWindow')}</p>

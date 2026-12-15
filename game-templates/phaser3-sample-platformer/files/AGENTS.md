@@ -11,5 +11,6 @@ Sample 2D pixel platformer built with Phaser 3, TypeScript and Vite.
 
 ## Check, run, playtest
 
-- `pnpm run check` (`tsc --noEmit`), `pnpm run build` (`tsc --noEmit && vite build --configLoader native`), `pnpm dev`.
-- Controls: Arrow keys or `A`/`D` move, `Up`/`W`/`Space` jump, `R` restarts, `Space`/`Enter`/click restarts after winning.
+- Use Node 24. After `pnpm install`, `pnpm run check` checks types, `pnpm run build` bundles with a relative base, and `pnpm dev` starts the game.
+- Move with Left/Right or A/D. Jump with Up, W or Space. Collect coins and reach the flag to win.
+- R restarts immediately. After winning, wait over 250 ms before a fresh jump press, Enter or a click. Reset round state in `create()` because restarts reuse the scene.

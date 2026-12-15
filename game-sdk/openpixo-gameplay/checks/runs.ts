@@ -1,6 +1,6 @@
 import { generateDungeon } from '../dungeon.ts';
 import { reachable, type Cell } from '../map.ts';
-import { advanceRun, createRun, isRunState } from '../runs.ts';
+import { advanceRun, canInvest, createRun, isRunState, runEvent } from '../runs.ts';
 
 function check(ok: boolean, label: string) {
   if (!ok) throw new Error(label);
@@ -64,6 +64,24 @@ check(third.floor === 3 && third.vitality === 1 && third.power === 1, 'mix upgra
 const won = advanceRun(third, 'clear');
 check(won.phase === 'won' && won.meta === 3 && advanceRun(won, 'restart').meta === 3, 'complete and restart');
 rejects(() => advanceRun(won, 'clear'));
+const picked = new Set<string>();
+for (let seed = 0; seed < 50; seed++) {
+  const between = advanceRun(createRun(seed), 'clear');
+  const offer = runEvent(between)!;
+  picked.add(offer);
+  check(offer === runEvent(JSON.parse(JSON.stringify(between))), 'reload cannot reroll an event');
+  const taken = advanceRun(between, 'event');
+  check(taken[offer] === 1 && isRunState(taken) && taken.meta === (offer === 'treasury' ? 3 : 1), 'event reward');
+  rejects(() => advanceRun(taken, 'event'));
+}
+check(picked.size === 3, 'varied event pool');
+rejects(() => advanceRun(cleared, 'invest'));
+rejects(() => advanceRun(defeat, 'invest'));
+const invested = advanceRun(won, 'invest');
+check(!canInvest(invested) && invested.meta === 1 && invested.legacyPower === 1 && isRunState(invested), 'spend after victory');
+const more = advanceRun(invested, 'restart');
+check(more.legacyPower === 1 && more.meta === 1 && more.power === 0, 'keep investment only');
+check(!isRunState({ ...more, forge: 1 }) && !isRunState({ ...more, legacyPower: 6 }), 'reject forged event or investment');
 rejects(() => createRun(1, 0));
 rejects(() => createRun(1, 1, -1));
 rejects(() => advanceRun(createRun(1, 1, Number.MAX_SAFE_INTEGER), 'clear'));

@@ -18,8 +18,10 @@ export interface DefaultProjectSkillInput {
   cloud?: readonly SkillInfo[];
 }
 
-/** Built-in skills relevant during read-only new-game planning (gameplay + style samples). */
-export const PLANNING_DEFAULT_SKILL_IDS: ReadonlySet<string> = new Set(['game-key-image', 'game-design-doc']);
+/** Built-ins that can inform gameplay, screen content and style samples before approval. */
+export const PLANNING_DEFAULT_SKILL_IDS: ReadonlySet<string> = new Set([
+  'game-design-doc', 'game-flow-review', 'game-key-image',
+]);
 
 /**
  * The skills a project's agent is told about without anyone enabling them.

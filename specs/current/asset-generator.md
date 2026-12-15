@@ -41,8 +41,8 @@ Made with the owner, 2026-11-14:
 5. A user's own click may spend credits on any recipe, image, audio or 3D,
    after a quote, the same way the hosted card does today.
 6. Code recipes (Features, Starters) leave 生成素材.
-7. The generator is **one top-level page, 生成**, beside 工坊 in the left rail
-   (2026-11-14, replacing "its own panel view"). It makes art for a game picked at
+7. **Generate** is the first page of Asset studio (素材工作室 → 生成).
+   It makes art for a game picked at
    the top of the page, or for **no game**; a no-game result is saved into any game
    later. The game's panel has no 生成 view.
 8. Results are downloaded to the user's machine and never saved or managed on
@@ -72,7 +72,7 @@ Still open (§12): the prices of the new hosted services, and default counts.
 | Hosted spend in recipes, `executor.ts:161` | Refused unless an agent grant with art budget, image only | §5 |
 | Hosted spend in media, `routes/media.ts:387` | Two authorities: a quote the user confirmed, or an agent grant with art budget | Recipe runs follow the same two |
 | Hosted card `components/studio/HostedImageCard.tsx` | Image, sfx, voice, music, 3D on credits; one result; saves to `images/…`, `audio/…`, `models/…` | Replaced by the generator |
-| Studio sheet `components/studio/StudioPanel.tsx` in `panel/LibraryView.tsx` | Hosted card + recipe list + art styles + characters | Becomes the generator (§6) |
+| Generate in Asset studio | Media generation, presets, art styles and characters | Uses the shared recipe runner |
 | Asset ops `packages/contracts/src/api/asset-ops.ts` | `resize trim slice pack export-spritesheet pixelate palette seamless-check remove-bg frames-* audio-normalize audio-trim audio-loop audio-convert`; `remove-bg` is chroma only (`model` mode deferred, `assets/ops/images.ts:90`) | Used as recipe post-processing and as result actions; hosted background removal fills the `model` gap |
 | Hosted services (cloud `generation-services.ts`) | `openpixo-image` (text to image), `openpixo-image-edit` (1–4 references), `openpixo-sfx` (length), `openpixo-voice` (voice list), `openpixo-music` (instrumental), `openpixo-model3d-draft/-/-high` (image to 3D only) | §10 adds background removal and upscale |
 | Agent prompt `renderGameRecipesBlock` (`packages/contracts/src/prompts/openpixo-game.ts:223`) | First 12 by surface then id, title only; `vfx-sequence` never fits; engine filter only | §8 |

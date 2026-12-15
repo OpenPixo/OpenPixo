@@ -49,7 +49,7 @@ function recordProbe(evidence: QualityEvidence, result: GamePlaytestResult, firs
     const observed = new Set(capture.snapshots.map(snapshot => snapshot.step));
     if (!rules.every(rule => observed.has(rule.step) && (!rule.from || observed.has(rule.from)))) return;
     const verification = evaluateGameAssertions(capture.snapshots, rules);
-    evidence.firstPlayable = rendered && result.status === 'passed' && verification.ok;
+    evidence.firstPlayable = rendered && result.status === 'passed' && capture.assertions?.ok !== false && verification.ok;
     return;
   }
   if (capture.seed !== undefined) evidence.seed = capture.seed;
@@ -61,6 +61,13 @@ function recordProbe(evidence: QualityEvidence, result: GamePlaytestResult, firs
     evidence.runtimeFailure = 'The game logged a console error during the playtest.';
   } else if (!rendered || (result.status === 'failed' && capture.assertions?.ok !== false)) {
     evidence.runtimeFailure = capture.pageErrors[0] || 'The scripted game run failed or produced no frames.';
+  } else if (capture.assertions?.ok === false) {
+    // A real failed loop can still have an independently working save. If the same checks
+    // pass locally, the contradictory recording cannot substantiate either outcome.
+    const rules = evidence.loopChecks ?? gameAssertionsFor(evidence.genre);
+    if (evaluateGameAssertions(evidence.snapshots, rules).ok) {
+      evidence.runtimeFailure = 'Host gameplay checks failed despite a passing local replay.';
+    }
   }
 }
 

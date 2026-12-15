@@ -11,10 +11,20 @@ const action = {
   equip: { equipped: 1, power: 6, room: 1 }, exit: { room: 2 },
 };
 
+const sold = { day: 3, coins: 8, harvested: 1, inventory: [{ id: 'herb', harvest: 1 }, { id: 'berry', harvest: 0 }], fields: [] };
 const recordings: Record<(typeof GAME_ASSERTION_GENRES)[number], Record<string, GameSnapshot['state']>> = {
+  'survival-craft': {
+    gather: { wood: 3 }, craft: { wood: 1, kits: 1 }, build: { kits: 0, shelters: 1 },
+    forage: { food: 2, satiety: 3 }, eat: { food: 1, satiety: 6 }, sleep: { nights: 1, hp: 10, shelters: 1 },
+  },
+  platformer: {
+    strike: { hits: 1, enemyHp: 2 }, combo: { hits: 2, enemyHp: 0, kills: 1 },
+    jump: { jumps: 1, grounded: false, x: 158 }, move: { x: 230 },
+  },
   'life-sim': {
-    plant: { day: 2, planted: 1 }, sleep: { day: 3 }, harvest: { harvested: 1, coins: 3 },
-    sell: { coins: 8, reloads: 0 }, reload: { coins: 8, reloads: 1 },
+    plant: { day: 2, planted: 1 }, sleep: { day: 3 }, harvest: { harvested: 2, coins: 3 },
+    sell: { ...sold, saves: 0 }, save: { ...sold, saves: 1, loads: 0 }, reset: { day: 1, loads: 0 },
+    reload: { ...structuredClone(sold), loads: 1 },
   },
   deckbuilder: {
     draw: { hand: 4 }, play: { hand: 3 }, discard: { discarded: 1, coins: 6 },
@@ -79,7 +89,11 @@ it('recognizes stored settings and returns independent copies for editing', () =
 
 it.each([
   ['life-sim', 'reload', 'coins', 3], ['deckbuilder', 'purchase', 'coins', 6],
-  ['life-sim', 'reload', 'reloads', 0], ['visual-novel', 'reload', 'reloads', 0],
+  ['life-sim', 'save', 'saves', 0], ['life-sim', 'reset', 'day', 3],
+  ['life-sim', 'reload', 'loads', 0], ['life-sim', 'reload', 'day', 99],
+  ['life-sim', 'reload', 'fields', [{ id: 'herb', daysLeft: 1 }]],
+  ['life-sim', 'reload', 'inventory', [{ id: 'herb', harvest: 1 }, { id: 'root', harvest: 0 }]],
+  ['visual-novel', 'reload', 'reloads', 0],
   ['tower-defense', 'clear', 'kills', 0], ['survivors', 'upgrade', 'level', 1],
   ['turn-based-rpg', 'ability', 'enemyHp', 20], ['tactics', 'enemy-turn', 'turn', 1],
   ['action-rpg', 'collect', 'collected', 0], ['action-rpg', 'equip', 'power', 4],
@@ -99,6 +113,7 @@ it.each([
 
 it.each([
   'life-sim', 'deckbuilder', 'tower-defense', 'turn-based-rpg', 'tactics', 'management', 'action-rpg', 'roguelike',
+  'survival-craft', 'platformer',
 ] as const)('replays the %s starter with one input per ordered capture within the request limits', genre => {
   const example = gameStarterPlaytest(genre);
   expect(example).toBeDefined();
@@ -106,7 +121,9 @@ it.each([
   const labels = Object.keys(recordings[genre]);
   expect(parsed.script.filter(s => 'capture' in s)).toEqual(labels.map(capture => ({ capture })));
   expect(parsed.script.filter(s => 'key' in s)).toHaveLength(labels.length);
-  expect(parsed.script.filter(s => 'key' in s).every(s => s.key === 'Enter' && 'press' in s && s.press)).toBe(true);
+  const keys = genre === 'life-sim' ? ['Enter', 'Enter', 'Enter', 'Enter', 's', 'r', 'l']
+    : genre === 'platformer' ? ['j', 'j', 'Space', 'd'] : labels.map(() => 'Enter');
+  expect(parsed.script.filter(s => 'key' in s)).toMatchObject(keys.map(key => ({ key, press: true })));
   example!.script.length = 0;
   expect(gameStarterPlaytest(genre)!.script.length).toBeGreaterThan(0);
 });
@@ -146,6 +163,18 @@ it('fails closed for absent anchors, malformed traces, duplicate or future obser
   expect(evaluateGameAssertions([before, after], Array(GAME_ASSERTION_LIMITS.assertions + 1).fill(changes[0])).ok).toBe(false);
   expect(evaluateGameAssertions(Array(GAME_ASSERTION_LIMITS.snapshots + 1).fill(after), changes).ok).toBe(false);
   expect(isGameSnapshot({ step: 'test', state: [] })).toBe(false);
+});
+
+it('compares nested JSON by value and fails closed for getters and cycles', () => {
+  const check = (a: unknown, b: unknown) => evaluateGameAssertions(snapshots({ a: { a }, b: { a: b } }),
+    [{ step: 'b', path: 'a', op: 'same', from: 'a' }]).ok;
+  expect(check([{ x: 1, y: 2 }], [{ y: 2, x: 1 }])).toBe(true);
+  expect(check([], {})).toBe(false);
+  const unsafe = { get item() { throw new Error('do not read'); } };
+  expect(check(unsafe, unsafe)).toBe(false);
+  const cyclic: unknown[] = [];
+  cyclic.push(cyclic);
+  expect(check(cyclic, cyclic)).toBe(false);
 });
 
 it('rejects invalid operands, inherited fields and accessor paths without running code', () => {

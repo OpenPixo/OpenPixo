@@ -6,6 +6,8 @@ import {
   resolveGameModules, type GameSnapshot,
 } from '@openpixo/contracts';
 import { createActionKit, type ActionModules } from '../../game-sdk/openpixo-gameplay/action-rpg.ts';
+import { createBoardSession, type Rules } from '../../game-templates/phaser3-vite/files/src/kit.ts';
+import type { PlatformModules } from '../../game-sdk/openpixo-gameplay/platformer.ts';
 
 const sdk = new URL('../../game-sdk/openpixo-gameplay/', import.meta.url);
 
@@ -33,6 +35,34 @@ it('[P0] installs only helpers on a Three.js board with no playable kit', () => 
   });
   expect([...ids].sort()).toEqual(['building', 'crafting', 'events', 'inventory', 'map', 'quests']);
   for (const id of ids) expect(GAME_HELPER_IDS).toContain(id);
+});
+
+it.each(['survival-craft', 'platformer'])('[P0] uses actual %s commands and rejects omitted inputs', async genre => {
+  const ids = gameStarterModules('phaser3-vite', { genre });
+  const modules = Object.fromEntries(await Promise.all(ids.map(async id =>
+    [id, await import(new URL(id + '.ts', sdk).href)] as const))) as Record<string, unknown>;
+  const script = parseGamePlaytestRequest({ ...gameStarterPlaytest(genre), assertGenre: genre }).script;
+  const rules = gameAssertionsFor(genre);
+  const platform = modules.platformer as typeof import('../../game-sdk/openpixo-gameplay/platformer.ts') | undefined;
+  const replay = (omit: number) => {
+    const side = platform?.createPlatformer(modules as unknown as PlatformModules);
+    const camp = !side && createBoardSession(modules[genre] as Rules, {}, modules);
+    const snapshots: GameSnapshot[] = [];
+    for (const [index, step] of script.entries()) {
+      if ('wait' in step) side?.tick(step.wait / 1000);
+      if ('capture' in step) snapshots.push({ step: step.capture, state: camp ? camp.state() : side!.state() });
+      if (!('key' in step && 'press' in step) || index === omit) continue;
+      if (camp && step.key === 'Enter') camp.act(camp.actions()[0]!.id);
+      else if (side) {
+        if (step.key === 'j') side.act('strike');
+        if (step.key === 'Space') side.act('jump');
+        side.tick((step.holdMs ?? 80) / 1000, step.key === 'd' ? 1 : 0);
+      } else throw new Error('Unexpected input ' + step.key);
+    }
+    return evaluateGameAssertions(snapshots, rules);
+  };
+  expect(replay(-1).ok).toBe(true);
+  for (const [i, step] of script.entries()) if ('key' in step) expect(replay(i).ok).toBe(false);
 });
 
 it.each(['action-rpg', 'roguelike'])('[P0] replays the %s starter using only its selected modules', async genre => {

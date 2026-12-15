@@ -101,8 +101,22 @@ describe('the shipped catalogue', () => {
     const catalog = [...await listSkills(['', SKILLS_ROOT]), skill('my-custom-skill', { source: 'user' })];
     expect(ids(selectDefaultProjectSkills({ catalog, engine: 'phaser', planning: true })).sort()).toEqual([
       'game-design-doc',
+      'game-flow-review',
       'game-key-image',
       'my-custom-skill',
     ]);
+  });
+
+  it('offers flow review before and after planning unless the user or project opted out', async () => {
+    const catalog = await listSkills(['', SKILLS_ROOT]);
+    const review = 'game-flow-review';
+    for (const planning of [true, false]) {
+      for (const engine of ['unknown', 'godot', 'phaser', 'threejs', 'unity']) {
+        const options = { catalog, engine, planning };
+        expect(ids(selectDefaultProjectSkills(options))).toContain(review);
+        expect(ids(selectDefaultProjectSkills({ ...options, disabledSkills: [review] }))).not.toContain(review);
+        expect(ids(selectDefaultProjectSkills({ ...options, excludeIds: [review] }))).not.toContain(review);
+      }
+    }
   });
 });

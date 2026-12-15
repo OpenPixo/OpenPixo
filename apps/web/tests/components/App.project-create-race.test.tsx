@@ -52,7 +52,6 @@ import {
 
 
 import { resetCoalescedGet } from '../../src/lib/coalesced-get';
-import { resetProjectDisplaySnapshots } from '../../src/state/project-display-cache';
 
 
 
@@ -721,7 +720,6 @@ describe('App project creation routing', () => {
     resetCoalescedGet();
 
 
-    resetProjectDisplaySnapshots();
     workspaceInvalidationHarness.handlers.length = 0;
     workspaceInvalidationHarness.onActive.length = 0;
     projectViewRenameFenceHarness.token = null;
@@ -789,7 +787,6 @@ describe('App project creation routing', () => {
     vi.clearAllMocks();
 
 
-    resetProjectDisplaySnapshots();
     resetCoalescedGet();
     workspaceInvalidationHarness.handlers.length = 0;
     workspaceInvalidationHarness.onActive.length = 0;
@@ -804,10 +801,12 @@ describe('App project creation routing', () => {
     try {
       render(<App />);
       await waitFor(() => expect(signal).toHaveBeenCalledWith(expect.objectContaining({ readiness_point: 'interactive_ready' })));
+      expect(mockedFetchPromptTemplates).not.toHaveBeenCalled();
+      expect(mockedFetchDesignTemplates).not.toHaveBeenCalled();
     } finally { restore(); }
   });
 
-  it.each(['projects', 'agents', 'config', 'skills', 'promptTemplates'] as const)('does not declare Home business Ready when required %s fail', async (resource) => {
+  it.each(['projects', 'agents', 'config', 'skills'] as const)('does not declare Home business Ready when required %s fail', async (resource) => {
     mockedListProjects.mockResolvedValue([]);
     if (resource === 'projects') mockedListProjects.mockRejectedValue(new Error('catalog unavailable'));
     else if (resource === 'agents') mockedFetchAgentsStream.mockRejectedValue(new Error('agents unavailable'));
@@ -816,9 +815,8 @@ describe('App project creation routing', () => {
       // Exercise the actual provider's failure semantics with the App readiness
       // gates; a mocked rejected promise misses providers that swallow failures.
       const actual = await vi.importActual<typeof import('../../src/providers/registry')>('../../src/providers/registry');
-      if (resource === 'skills') mockedFetchSkills.mockImplementation(actual.fetchSkills);
-      if (resource === 'promptTemplates') mockedFetchPromptTemplates.mockImplementation(actual.fetchPromptTemplates);
-      const endpoint = { skills: '/api/skills', designTemplates: '/api/design-templates', promptTemplates: '/api/prompt-templates' }[resource];
+      mockedFetchSkills.mockImplementation(actual.fetchSkills);
+      const endpoint = '/api/skills';
       vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => (
         new URL(String(input), 'http://d.local').pathname === endpoint
           ? new Response('', { status: 503 }) : Response.json({})
@@ -1667,6 +1665,43 @@ describe('App project creation routing', () => {
     });
 
     expect(screen.queryByTestId('entry-project-project-new')).toBeNull();
+  });
+
+  async function renderWithFailedListFallback() {
+    // The real list reader returns [] on HTTP errors unless asked to throw.
+    const actual = await vi.importActual<typeof import('../../src/state/projects')>('../../src/state/projects');
+    mockedListProjects
+      .mockResolvedValueOnce([existingProject])
+      .mockImplementationOnce(actual.listProjects);
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => (
+      new URL(String(input), 'http://d.local').pathname === '/api/projects'
+        ? new Response('', { status: 503 }) : Response.json({})
+    )));
+    render(<App />);
+    await screen.findByTestId('entry-project-project-existing');
+  }
+
+  it('keeps existing projects and opens the host import when the list fallback fails', async () => {
+    await renderWithFailedListFallback();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Host import folder' }));
+    await screen.findByTestId('project-view');
+    expect(window.location.pathname).toBe('/projects/project-new');
+    fireEvent.click(screen.getByRole('button', { name: 'Back to projects' }));
+
+    await screen.findByTestId('entry-project-project-new');
+    expect(screen.getByTestId('entry-project-project-existing')).toBeTruthy();
+  });
+
+  it('keeps existing projects and reports a load error when the open list fallback fails', async () => {
+    await renderWithFailedListFallback();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open missing project' }));
+    const alert = await screen.findByRole('alert');
+
+    expect(alert.textContent).toContain('Could not load projects. Please try again.');
+    expect(screen.getByTestId('entry-project-project-existing')).toBeTruthy();
+    expect(window.location.pathname).toBe('/');
   });
 
   it('keeps a host-imported project routable when getProject and the list lag behind', async () => {

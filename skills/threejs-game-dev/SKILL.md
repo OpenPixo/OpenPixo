@@ -34,8 +34,8 @@ Use for 3D gameplay, `.glb` asset integration, camera/lighting readability, in-c
 1. Inspect `package.json` (keep `--configLoader native` on every `vite` script!), `src/main.ts` and `src/tuning.json` (`src/tuning.ts`). Split growing games into focused modules (`world.ts`, `player.ts`, `enemies.ts`, `hud.ts`, each `<= 300` lines).
 2. Set up readable 3D space: `ACESFilmicToneMapping`, hemisphere + directional key light, patterned ground / `GridHelper`, and circular blob shadows under moving actors so jump height and depth read clearly.
 3. Normalize every loaded `.glb` with `THREE.Box3` to its target height in meters and snap feet to `y = 0` before attaching gameplay colliders.
-4. Draw title, HUD, pause and results into an in-canvas `1280×720` `CanvasTexture` pass (`>= 18 px` CJK, `>= 20 px` body)—never add HTML `<button>` or `<div>` overlays around the canvas.
-5. Run `"$PIXO_NODE_BIN" "$PIXO_BIN" game verify --steps check,build,run --screenshot --json` and `game playtest`, inspecting screenshots and `playtest.overview.path` with `pixo look` (text-only runs; otherwise open the image yourself).
+4. Draw the HUD and controls for the current screen into an in-canvas `CanvasTexture` pass. Keep the first playable review on the approved action and its outcome. Build other screens when their stage calls for them.
+5. For visible changes use `"$PIXO_NODE_BIN" "$PIXO_BIN" game verify --steps check,build,run --screenshot --json`, adding `--compare <path>` when a target exists. Replay the affected input with `pixo game playtest --script - --json` at the same target `--viewport`. Inspect the comparison or one relevant frame directly or with `pixo look` (text-only runs on OpenPixo credits only).
 
 An isometric game built from painted 2D sprites places, orders and lights them by the game-art-set skill's `references/isometric-world.md` (foot anchors, draw order, walls from the floor, light): read it before writing that renderer.
 
@@ -107,27 +107,28 @@ export function spawnActorInstance(template: THREE.Group): THREE.Object3D {
 }
 ```
 
-## 3. In-canvas `1280×720` 2D HUD & menus
+## 3. In-canvas 2D HUD & menus
 
-Render all HUD values, title menus and pause screens into an offscreen `1280×720` `<canvas>` displayed on an orthographic screen quad—never HTML `<button>` overlays:
+Use an offscreen canvas displayed on an orthographic screen quad. The example uses a landscape design size. Match the HUD and controls to the project's aspect ratio and readable text size. For portrait, reflow the layout before drawing.
 
 ```ts
 const hudCanvas = document.createElement('canvas');
-hudCanvas.width = 1280;
-hudCanvas.height = 720;
+const hudW = 1280, hudH = 720;
+hudCanvas.width = hudW;
+hudCanvas.height = hudH;
 const hudCtx = hudCanvas.getContext('2d')!;
 const hudTexture = new THREE.CanvasTexture(hudCanvas);
 hudTexture.colorSpace = THREE.SRGBColorSpace;
 
 const hudScene = new THREE.Scene();
-const hudCam = new THREE.OrthographicCamera(-640, 640, 360, -360, 0, 10);
+const hudCam = new THREE.OrthographicCamera(-hudW / 2, hudW / 2, hudH / 2, -hudH / 2, 0, 10);
 hudScene.add(new THREE.Mesh(
-  new THREE.PlaneGeometry(1280, 720),
+  new THREE.PlaneGeometry(hudW, hudH),
   new THREE.MeshBasicMaterial({ map: hudTexture, transparent: true, depthTest: false, depthWrite: false }),
 ));
 
 function drawHud(hp: number, maxHp: number, score: number): void {
-  hudCtx.clearRect(0, 0, 1280, 720);
+  hudCtx.clearRect(0, 0, hudW, hudH);
   hudCtx.fillStyle = 'rgba(15, 23, 42, 0.78)';
   hudCtx.fillRect(24, 24, 240, 22);
   hudCtx.fillStyle = '#34d399';
@@ -137,8 +138,8 @@ function drawHud(hp: number, maxHp: number, score: number): void {
   hudCtx.strokeStyle = '#090d16';
   hudCtx.fillStyle = '#f8fafc';
   hudCtx.textAlign = 'right';
-  hudCtx.strokeText(`${score}`, 1256, 44);
-  hudCtx.fillText(`${score}`, 1256, 44);
+  hudCtx.strokeText(`${score}`, hudW - 24, 44);
+  hudCtx.fillText(`${score}`, hudW - 24, 44);
   hudTexture.needsUpdate = true;
 }
 
@@ -149,11 +150,11 @@ function drawHud(hp: number, maxHp: number, score: number): void {
 // renderer.render(hudScene, hudCam);
 ```
 
-Redraw `hudCanvas` only when displayed values or menu selection change, and map pointer events into `1280×720` (`x = (e.clientX / window.innerWidth) * 1280`, `y = (e.clientY / window.innerHeight) * 720`).
+Redraw from live state on entry and when values, selection or layout change. Map pointer coordinates using the displayed HUD rectangle in CSS pixels. For a full-canvas HUD use `r = renderer.domElement.getBoundingClientRect()`, `x = (e.clientX - r.left) * hudW / r.width` and `y = (e.clientY - r.top) * hudH / r.height`. For letterboxing use the inner viewport rectangle and ignore clicks in the margins.
 
 ## 4. Camera controls, playtest & GPU cleanup
 
-- **Playtest-friendly camera:** `PointerLockControls` requires a real user gesture and mouse movement; always pair mouse yaw with `ArrowLeft` / `ArrowRight` keyboard yaw (`yaw += (Number(left) - Number(right)) * 2.2 * dt`) and open the in-canvas Pause menu on `pointerlockchange` when pointer lock exits.
+- **Pointer lock** requires a real user gesture. Clear held input when lock exits and follow the project's pause or resume behavior. If keyboard yaw is supported, `ArrowLeft` / `ArrowRight` can drive `yaw += (Number(left) - Number(right)) * 2.2 * dt`. Test pointer lock separately from keyboard input.
 - **Zero-token tuning:** keep speed, gravity, camera distance, spawn rates and enemy stats in `src/tuning.json` (`src/tuning.ts`) so OpenPixo's **Tune** tab edits them live.
 - **GPU disposal on restart:** `scene.remove(obj)` does **not** free WebGL memory! Traverse removed level trees to dispose geometries and materials:
 
@@ -182,5 +183,5 @@ export function disposeObject3D(root: THREE.Object3D): void {
 ## Done when
 
 - [ ] `.glb` models stand planted on the ground at coherent meter proportions, with blob shadows and readable lighting.
-- [ ] HUD, title and pause render crisply inside the canvas (`>= 18 px` CJK) with keyboard (`WASD` + `Arrows`) and pointer support.
-- [ ] `pixo game verify --steps check,build,run --screenshot --json` and `pixo game playtest` pass, with screenshots and `playtest.overview.path` verified via `pixo look` (text-only runs; otherwise open the image yourself).
+- [ ] The affected HUD or menu remains legible at the target size (`>= 18 px` CJK and `>= 20 px` body at 1280×720). Controls align with their hit areas after resizing.
+- [ ] Check the affected action with supported input and confirm the player-visible result matches game state. Report any untested devices or controls.

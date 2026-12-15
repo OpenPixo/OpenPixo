@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { approvedVisualTarget } from '../src/api/game-visual.js';
 import { ART_BUDGET_ESTIMATE_CREDITS } from '../src/api/art-budget.js';
 import {
   GAME_PLAN_APPROVE_LABELS,
@@ -154,7 +155,7 @@ describe('a new game is planned before it is built', () => {
     expect(block).toContain(`(about ${3 * ART_BUDGET_ESTIMATE_CREDITS.image} credits)`);
     expect(block).toContain(`<art-request credits="${3 * ART_BUDGET_ESTIMATE_CREDITS.image}">`);
     expect(block).toMatch(/without touching the game plan bar/);
-    expect(block).toMatch(/describe 2 or 3 candidate styles in words, each with one or two well-known games/);
+    expect(block).toMatch(/describe 2 or 3 candidate styles in words, using concrete differences in rendering, lighting and composition/);
     expect(block).toMatch(/replaces the media section's sentence about no image model/);
   });
 
@@ -210,8 +211,8 @@ describe('a new game is planned before it is built', () => {
   it('gives every screen beyond the style reference its own layout before it is built', () => {
     expect(block).toMatch(/Every screen the style reference does not show .* gets its own layout image before it is built; count those images in the art/);
     const textOnly = blockOf(composeOpenPixoGamePrompt({ gamePlan: { status: 'planning' }, streamFormat: 'plain' }), GAME_PLAN_BLOCK_HEADING);
-    // 2026-12-11 blind test: screens follow the genre's commercial layout, not "a place in the game's world".
-    expect(textOnly).toMatch(/gets a short written layout \(the layout this genre's commercial games use for it, its biggest thing, where the rest sits\)/);
+    expect(textOnly).toContain('what the player needs to see first, where the controls and supporting information sit');
+    expect(textOnly).not.toContain('well-known games');
     expect(textOnly).not.toMatch(/place in the game/);
     expect(textOnly).not.toMatch(/layout image/);
   });
@@ -367,6 +368,15 @@ describe('the view and gameplay systems travel from setup through approval', () 
   });
 });
 
+it('requires an inventory before art, a single playable screen and a bounded comparison', () => {
+  const prompt = composeOpenPixoGamePrompt({ gamePlan: { status: 'approved' }, engineProfile: phaser });
+  expect(prompt).toContain('src/visuals.json');
+  expect(prompt).toContain('one playable screen');
+  expect(prompt).toContain('90 seconds');
+  expect(prompt).toContain('one comparison');
+  expect(prompt).toContain('visual sign-off');
+});
+
 describe('a quick game keeps every step, each one short', () => {
   const quick = (extra: Parameters<typeof composeOpenPixoGamePrompt>[0] = {}) => blockOf(
     composeOpenPixoGamePrompt({ gamePlan: planning, gameSetup: { genre: 'puzzle', scope: 'quick' }, ...extra }), GAME_PLAN_BLOCK_HEADING);
@@ -449,8 +459,8 @@ describe('after approval, and for games that already exist', () => {
     const block = blockOf(composeOpenPixoGamePrompt({ gamePlan: { status: 'approved' } }), GAME_PLAN_BLOCK_HEADING);
     expect(block).toMatch(/Before you write a screen the style reference does not show .*make its layout image from the style reference with this stage's art \(the `game-key-image` skill, step 6\)/);
     expect(block).toMatch(/game verify --screenshot --compare <image>`, and name each screen's image in the project notes/);
-    // 2026-12-11 blind test: the floating-panel layout beat "a place in the game's world".
-    expect(block).toMatch(/drawn as a real screenshot of that screen in the layout this genre's commercial games use, floating panels over the dimmed game scene included/);
+    expect(block).toContain('real screenshot of the agreed state');
+    expect(block).toContain('floating panels over the dimmed game scene');
     expect(block).not.toMatch(/place in the game's world/);
   });
 
@@ -488,6 +498,25 @@ describe('after approval, and for games that already exist', () => {
 });
 
 describe('a game is a game, not a webpage', () => {
+  it('keeps screen content tied to the first minute and to the affected path in existing games', () => {
+    const fresh = composeOpenPixoGamePrompt({ gamePlan: planning });
+    const gameplay = blockOf(fresh, GAME_PLAN_BLOCK_HEADING).split('2. **Art**')[0]!;
+    expect(gameplay).toContain('`game-flow-review` is listed');
+    expect(gameplay).toContain('before settling the first minute');
+    expect(fresh).toContain('same player decision, information and available actions');
+    for (const gamePlan of [null, { status: 'approved' as const }]) {
+      const prompt = composeOpenPixoGamePrompt({ gamePlan });
+      expect(prompt).toContain('read `game-flow-review` if listed');
+      expect(prompt).toContain('Keep unrelated flows intact');
+      expect(prompt).toContain('second valid value in isolated test data');
+    }
+    for (const gamePlan of [planning, null, { status: 'approved' as const }]) {
+      const plain = composeOpenPixoGamePrompt({ gamePlan, streamFormat: 'plain' });
+      expect(plain).toContain('information and its source, available actions');
+      expect(plain).not.toContain('game-flow-review');
+      expect(plain).not.toContain('well-known games');
+    }
+  });
   const block = blockOf(composeOpenPixoGamePrompt({}), GAME_SHAPE_BLOCK_HEADING);
 
   it('makes a web game the whole window, drawn as in-game scenes', () => {
@@ -585,6 +614,14 @@ describe('the user reads their own language, at their own level', () => {
     expect(renderGamePlanTurnNote(undefined, 'zh-CN')).toBe('');
     // Not part of the composed (cached) prompt.
     expect(composeOpenPixoGamePrompt({ locale: 'zh-CN', gamePlan: planning })).not.toContain(planningNote);
+  });
+
+  it('recognizes the approved concept in localized and Markdown plans without accepting traversal', () => {
+    expect(approvedVisualTarget('目标：[玻璃](concepts/玻璃 礁.png)\nmap concept/shop.png')).toBe('concepts/玻璃 礁.png');
+    expect(approvedVisualTarget('Plan\n`concept/combat.webp`')).toBe('concept/combat.webp');
+    expect(approvedVisualTarget('Plan\n../concept/wrong.png')).toBeUndefined();
+    expect(approvedVisualTarget('Plan\nconcept/../../wrong.png')).toBeUndefined();
+    expect(approvedVisualTarget('Plan\nNo sample')).toBeUndefined();
   });
 
   it('labels each planning step in both UI languages', () => {

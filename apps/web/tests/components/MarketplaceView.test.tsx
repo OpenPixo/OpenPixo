@@ -2,8 +2,10 @@
 
 // Plan G4 — MarketplaceView jsdom smoke.
 
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MarketplaceView } from '../../src/components/MarketplaceView';
 
 const PLUGIN_ROW = {
@@ -47,6 +49,21 @@ afterEach(() => {
 });
 
 describe('MarketplaceView', () => {
+  it('lets the catalog scroll inside the fixed-height workspace', async () => {
+    const css = readFileSync(resolve(__dirname, '../../src/styles/home/marketplace.css'), 'utf8');
+    render(
+      <div className="workspace-shell__body">
+        <style>{css}</style>
+        <MarketplaceView />
+      </div>,
+    );
+    await screen.findByText('Example marketplace');
+    const catalog = getComputedStyle(screen.getByTestId('marketplace-view'));
+    expect(catalog.overflowY).toBe('auto');
+    expect(catalog.height).toBe('100%');
+    expect(catalog.boxSizing).toBe('border-box');
+  });
+
   it('renders the installed plugins as cards and the configured catalogs', async () => {
     render(<MarketplaceView />);
     await waitFor(() => screen.getByTestId('marketplace-grid'));
@@ -54,6 +71,14 @@ describe('MarketplaceView', () => {
     expect(screen.getByText('A fixture')).toBeTruthy();
     expect(screen.getByText('Example marketplace')).toBeTruthy();
     expect(screen.getByText(/1 plugin\(s\)/)).toBeTruthy();
+  });
+
+  it('returns to settings without needing browser controls', async () => {
+    window.history.replaceState(null, '', '/marketplace');
+    render(<MarketplaceView />);
+    await screen.findByText('Sample Plugin');
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    expect(window.location.pathname).toBe('/settings');
   });
 
   it('filters by trust tier when the user clicks Trusted', async () => {

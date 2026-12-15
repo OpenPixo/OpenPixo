@@ -19,33 +19,6 @@ const STARTER_PLUGIN = makeStarterPlugin({
   query: 'Make a {{topic}} brief.',
   inputs: [{ name: 'topic', type: 'string', default: 'design systems' }],
 });
-const DESIGN_SYSTEMS = [
-  {
-    id: 'agentic',
-    title: 'Agentic',
-    category: 'Productivity & SaaS',
-    summary: 'Conversational AI-first interface with minimal controls.',
-    surface: 'web',
-    swatches: ['#ff5a1f', '#111827'],
-  },
-  {
-    id: 'airbnb',
-    title: 'Airbnb',
-    category: 'E-Commerce & Retail',
-    summary: 'Travel marketplace with warm coral accents.',
-    surface: 'web',
-    swatches: ['#a3165b', '#ff385c'],
-  },
-  {
-    id: 'motion-poster',
-    title: 'Motion Poster',
-    category: 'Design & Creative',
-    summary: 'Motion-first visual system for video concepts.',
-    surface: 'video',
-    swatches: ['#111827', '#38bdf8'],
-  },
-] as const;
-
 test.describe.configure({ timeout: T.xlong });
 
 test.beforeEach(async ({ page }) => {
@@ -215,41 +188,20 @@ test('[P1] onboarding lands on the home composer without a recommended-start str
   });
 });
 
-test('[P1] entry top navigation matches the current home tab structure', async ({ page }) => {
+test('[P1] the entry rail keeps four destinations and separates creation, search and settings', async ({ page }) => {
   await gotoEntryHome(page);
   await ensureRailOpen(page);
-
-  // The rail is header-free: no logo, no in-rail search row — the column
-  // starts at the workspace switcher / 首页, and both search and folding live
-  // in the chrome row's cluster beside the tabs (#7635).
-  await expect(page.getByTestId('entry-nav-logo')).toHaveCount(0);
-  await expect(page.getByTestId('entry-nav-collapse')).toHaveCount(0);
-  await expect(page.locator('.entry-nav-rail').getByTestId('entry-nav-search')).toHaveCount(0);
-  await expect(page.locator('.workspace-tabs-rail-actions').getByTestId('entry-nav-search')).toBeVisible();
-  // OPEND-2685: the rail toggle is the cluster's FIRST control (right after
-  // the traffic-light space on macOS), the search second.
-  await expect(
-    page.locator('.workspace-tabs-rail-actions > [data-testid]').first(),
-  ).toHaveAttribute('data-testid', 'entry-rail-collapse');
-  await expect(page.getByTestId('entry-nav-home')).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByTestId('entry-nav-community')).toBeVisible();
-  await expect(page.locator('.entry-nav-rail__group').getByTestId('entry-nav-design-systems')).toBeVisible();
-  await expect(page.locator('.entry-nav-rail__group').getByTestId('entry-nav-plugins')).toBeVisible();
-  // #5517's rail dropped the "+ New project", Projects, Automations and
-  // Integrations destinations. New project is now the Projects view's own CTA;
-  // the removed destinations must not reappear as rail controls.
-  await expect(page.getByTestId('entry-nav-new-project')).toHaveCount(0);
-  await expect(page.getByTestId('entry-nav-projects')).toHaveCount(0);
-  await expect(page.getByTestId('entry-nav-tasks')).toHaveCount(0);
-  await expect(page.getByTestId('entry-nav-integrations')).toHaveCount(0);
-  // Signed-out settings is the nav group's own item right under 扩展 — #5517
-  // dropped the footer settings chip, so the footer carries no settings entry
-  // (nor any other nav destination, e.g. plugins).
-  await expect(page.locator('.entry-nav-rail__group').getByTestId('entry-settings-button')).toBeVisible();
-  await expect(page.locator('.entry-nav-rail__footer').getByTestId('entry-settings-button')).toHaveCount(0);
-  await expect(page.locator('.entry-nav-rail__footer').getByTestId('entry-nav-plugins')).toHaveCount(0);
-
-  await expect(page.getByTestId('home-hero-template-picker')).toBeVisible();
+  const destinations = page.getByTestId('entry-nav-destinations');
+  await expect(destinations.getByRole('button')).toHaveCount(4);
+  await expect(destinations.getByTestId('entry-nav-home')).toHaveAttribute('aria-current', 'page');
+  for (const id of ['entry-nav-drafts', 'entry-nav-studio', 'entry-nav-store']) {
+    await expect(destinations.getByTestId(id)).toBeVisible();
+  }
+  await expect(page.getByTestId('entry-nav-rail-toggle')).toBeVisible();
+  await expect(page.getByTestId('entry-nav-new-game')).toBeEnabled();
+  await expect(page.getByTestId('entry-nav-search-item')).toBeVisible();
+  await expect(page.getByTestId('entry-nav-local-account-dock').getByTestId('entry-settings-button')).toBeVisible();
+  await expect(page.getByTestId('home-hero-template-picker')).toHaveCount(0);
   // Nothing is applied on a fresh Home: no plugin chip, no template-driven
   // footer options or presets.
   await expect(page.getByTestId('home-hero-active-plugin')).toHaveCount(0);
@@ -257,7 +209,7 @@ test('[P1] entry top navigation matches the current home tab structure', async (
   await expect(page.getByTestId('home-hero-plugin-presets')).toHaveCount(0);
 });
 
-test('[P1] home view exposes the redesigned hero, rail recent projects, and the 项目 page', async ({ page }) => {
+test('[P1] Home keeps recent games in the rail and opens the full library', async ({ page }) => {
   await createProject(page, 'Home structure recent project');
   await gotoEntryHome(page);
 
@@ -266,7 +218,7 @@ test('[P1] home view exposes the redesigned hero, rail recent projects, and the 
   // either — the rail's 最近项目 section lists the catalogue.
   await expect(page.getByTestId('recent-projects-strip')).toHaveCount(0);
   await expect(home.locator('.recent-projects')).toHaveCount(0);
-  await expect(home.getByTestId('home-hero-template-picker')).toBeVisible();
+  await expect(home.getByTestId('home-hero-input')).toBeVisible();
   await expect(page.getByTestId('home-hero')).toBeVisible();
   await expect(page.getByTestId('entry-nav-home')).toHaveAttribute('aria-current', 'page');
   await ensureRailOpen(page);
@@ -739,7 +691,7 @@ test('[P1] Use everywhere guide uses daemon MCP install info and copies an agent
   await expect(page.getByTestId('integrations-tab-mcp')).toHaveAttribute('aria-selected', 'true');
 });
 
-test('[P2] home topbar overlays close on outside click, Escape, and Settings open', async ({ page }) => {
+test('[P2] Home model menu closes on outside click, Escape, and opening Settings', async ({ page }) => {
   await gotoEntryHome(page);
 
   const pill = page.getByTestId('inline-model-switcher-chip');
@@ -751,7 +703,7 @@ test('[P2] home topbar overlays close on outside click, Escape, and Settings ope
   // Settings is a rail nav item now, and the collapsed rail is `inert`.
   await ensureRailOpen(page);
   await page.getByTestId('entry-settings-button').click();
-  await expect(executionPopover).toHaveCount(0);
+  await expect(executionPopover).toBeHidden();
   await expect(settingsSurface(page)).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(settingsSurface(page)).toHaveCount(0);
@@ -760,27 +712,42 @@ test('[P2] home topbar overlays close on outside click, Escape, and Settings ope
   await expect(executionPopover).toBeVisible();
 
   await page.getByTestId('home-hero').click();
-  await expect(executionPopover).toHaveCount(0);
+  await expect(executionPopover).toBeHidden();
 
   await pill.click();
   await expect(executionPopover).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(executionPopover).toHaveCount(0);
+  await expect(executionPopover).toBeHidden();
 });
 
-// The execution pill is no longer entry-wide chrome: with the topbar gone
-// (#5517) `EntryShell` hands the switcher to `HomeView` only, so it renders
-// inside the Home composer footer and does not follow the user to secondary
-// entry pages. This spec now pins the rail's surviving destinations plus the
-// pill at its new, Home-only home.
-test('[P0] signed-out Local setup can navigate the surviving rail destinations', async ({ page }) => {
-  await routeDesignSystems(page);
+test('[P1] advanced settings opens a scrollable plugin catalog', async ({ page }) => {
+  const plugins = Array.from({ length: 40 }, (_, index) => makeStarterPlugin({
+    id: 'sample-' + index, title: 'Sample ' + index,
+  }));
+  await page.route('**/api/plugins', route => route.fulfill({ json: { plugins } }));
+  await page.route('**/api/marketplaces', route => route.fulfill({ json: { marketplaces: [] } }));
+  await gotoEntryHome(page);
+  await ensureRailOpen(page);
+  await page.getByTestId('entry-settings-button').click();
+  await page.getByTestId('settings-nav-advanced').click();
+  await page.getByRole('button', { name: 'Browse plugins' }).click();
+  await expect(page).toHaveURL(/\/marketplace$/);
+  const view = page.getByTestId('marketplace-view');
+  await expect(view.getByTestId('marketplace-grid').getByRole('button')).toHaveCount(plugins.length);
+  await view.hover();
+  await page.mouse.wheel(0, 3000);
+  await expect.poll(() => view.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+  await view.getByTestId('marketplace-catalogs').scrollIntoViewIfNeeded();
+  await expect(view.getByTestId('marketplace-catalogs')).toBeInViewport();
+});
+
+test('[P0] signed-out Local setup can navigate the rail and return to the Home model switcher', async ({ page }) => {
   await gotoEntryHome(page);
 
   const destinations = [
-    { nav: 'entry-nav-design-systems', url: /\/design-systems$/ },
-    { nav: 'entry-nav-plugins', url: /\/plugins$/ },
-    { nav: 'entry-nav-community', url: /\/community$/ },
+    { nav: 'entry-nav-drafts', url: /\/drafts$/ },
+    { nav: 'entry-nav-studio', url: /\/generate$/ },
+    { nav: 'entry-nav-store', url: /\/store$/ },
   ];
 
   for (const destination of destinations) {
@@ -799,7 +766,8 @@ test('[P0] signed-out Local setup can navigate the surviving rail destinations',
   await pill.click();
   await expect(page.getByTestId('inline-model-switcher-popover')).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(page.getByTestId('inline-model-switcher-popover')).toHaveCount(0);
+  await expect(pill).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByTestId('inline-model-switcher-popover')).toBeHidden();
 });
 
 test('[P0] @critical home working directory creates the project with linked dirs instead of importing files', async ({ page }) => {
@@ -1130,42 +1098,6 @@ async function createProject(page: Page, name: string) {
   return response.json() as Promise<{ project: { id: string; name: string } }>;
 }
 
-
-async function routeDesignSystems(page: Page) {
-  await page.route('**/api/design-systems', async (route) => {
-    if (route.request().method() === 'GET') {
-      await route.fulfill({ json: { } });
-      return;
-    }
-    await route.continue();
-  });
-  await page.route('**/api/design-systems/*/showcase', async (route) => {
-    const id = decodeURIComponent(new URL(route.request().url()).pathname.split('/').at(-2) ?? '');
-    await route.fulfill({
-      contentType: 'text/html',
-      body: `<!doctype html><html><body><main><h1>${id} showcase</h1></main></body></html>`,
-    });
-  });
-  await page.route('**/api/design-systems/*/preview', async (route) => {
-    const id = decodeURIComponent(new URL(route.request().url()).pathname.split('/').at(-2) ?? '');
-    await route.fulfill({
-      contentType: 'text/html',
-      body: `<!doctype html><html><body><main><h1>${id} tokens</h1></main></body></html>`,
-    });
-  });
-  await page.route('**/api/design-systems/*', async (route) => {
-    if (route.request().method() !== 'GET') {
-      await route.continue();
-      return;
-    }
-    const id = decodeURIComponent(new URL(route.request().url()).pathname.split('/').at(-1) ?? '');
-    const system = DESIGN_SYSTEMS.find((item) => item.id === id) ?? DESIGN_SYSTEMS[0];
-    await route.fulfill({
-      json: {
-      },
-    });
-  });
-}
 
 function isCreateRunRequest(request: Request): boolean {
   const url = new URL(request.url());

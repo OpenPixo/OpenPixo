@@ -57,3 +57,17 @@ export function placeBuilding(bag: Inventory, exchange: typeof exchangeItems, gr
   if (!paid) return null;
   return { bag: paid, buildings: [...buildings, { blueprint: blueprint.id, rotation, cells }] };
 }
+
+/** Replace a specified blueprint at its current origin. Only charge after its new footprint fits. */
+export function upgradeBuilding(bag: Inventory, exchange: typeof exchangeItems, grid: Grid, buildings: readonly Building[],
+  index: number, from: string, next: Blueprint): { bag: Inventory; buildings: Building[] } | null {
+  const old = buildings[index];
+  if (!Number.isSafeInteger(index) || !old || old.blueprint !== from || next.id === from || !old.cells.length) return null;
+  const origin = old.cells.reduce((p, cell) => ({ x: Math.min(p.x, cell.x), y: Math.min(p.y, cell.y) }));
+  const rest = buildings.filter((_, i) => i !== index);
+  const result = placeBuilding(bag, exchange, grid, rest, next, origin, old.rotation);
+  if (!result) return null;
+  const upgraded = [...buildings];
+  upgraded[index] = result.buildings.at(-1)!;
+  return { bag: result.bag, buildings: upgraded };
+}

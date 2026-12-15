@@ -1,8 +1,7 @@
 // Bounded LRU snapshot of resolved project-card cover decisions.
 //
-// Resolving one card's cover costs a `/files` read plus a HEAD probe (or a
-// deck document fetch). Returning to a home surface used to re-run that scan
-// for every card in the grid even though nothing changed
+// Resolving one card's cover costs a file-list read and sometimes an HTML
+// probe. Returning to Home used to re-run the scan for every project
 // (evidence/electron-project-waterfall-20260727). This cache remembers the
 // last successful decision per (workspace identity, project, version) so a remount
 // renders covers immediately and only re-probes what actually changed.
@@ -13,8 +12,6 @@
 //   misses the cache naturally, and covers never leak across workspaces.
 // - The stored value carries the preview file identity (name + mtime) inside
 //   `ProjectCoverOverride`.
-// - `team-project-content-ready` (owner pushed new content) explicitly
-//   invalidates the project's entries before the forced re-probe.
 // - The map is capped: least-recently-used entries fall out, so this never
 //   becomes an unbounded process-global cache.
 

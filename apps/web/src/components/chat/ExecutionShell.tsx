@@ -339,6 +339,9 @@ export function ExecutionShell({
             t, onOpenFile, fileScope,
             onRetryImage: runTerminal ? onRetryImage : undefined,
             imageSrc, thinkingNow, running,
+            // Leave logs closed in the automatic progress view. Opening the record
+            // explicitly shows live and failed output, unless the reader toggled a row.
+            compactCommands: !userToggled,
             thinkingTokens: shell.thinkingTokens ?? null,
             deferCollapsedBodies,
             liveTextIndex: liveTextIndexOf(items, running),
@@ -448,6 +451,7 @@ interface RenderCtx {
   thinkingTokens: ThinkingTokens | null;
   /** 这一轮还在跑吗 —— 抽屉里那一摞要自己算 `liveTextIndex`,得知道这件事 */
   running: boolean;
+  compactCommands: boolean;
   /** Whether initially collapsed historical bodies mount on first expansion. */
   deferCollapsedBodies: boolean;
   /**
@@ -538,6 +542,7 @@ function renderItem(item: GroupedShellItem, index: number, ctx: RenderCtx): Reac
            **同一行换状态**,不能先出一行 running 再新增一行 done(那就成了重复)。 */
         key={`tool-${item.id}-${index}`}
         row={item}
+        compactCommands={ctx.compactCommands}
         onOpenFile={ctx.onOpenFile}
         fileScope={ctx.fileScope}
         deferBody={ctx.deferCollapsedBodies}

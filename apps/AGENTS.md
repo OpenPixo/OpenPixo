@@ -1,59 +1,51 @@
-# apps/AGENTS.md
+# Applications
 
-Follow the root `AGENTS.md` first. This file only records module-level boundaries for `apps/`.
+Start with the [root guide](../AGENTS.md), then read the app guide below. Paths in this file are relative to `apps/` unless stated otherwise.
 
 ## Active apps
 
-- `apps/closure`: independently distributable OpenPixo Closure content. During the cold-start phase it owns only a Web/daemon-independent lifecycle fixture and component contribution; do not add shell, Store, channel, or generation policy here.
-- `apps/web`: Next.js 16 App Router + React 18 web runtime. Entrypoints live in `apps/web/app/`; the main client shell is `apps/web/src/App.tsx`. Web rules (CSS, shared components, i18n, motion, previews, chat panel) are in `apps/web/AGENTS.md`. During local `tools-dev` web runs, `apps/web/next.config.ts` rewrites `/api/*`, `/artifacts/*`, and `/frames/*` to `PIXO_PORT`.
-- `apps/daemon`: Express + SQLite local daemon and `pixo` bin. It owns REST/SSE APIs, agent CLI spawning, skills, artifact persistence, static serving, and daemon-managed data. Before describing or changing daemon data paths, read the **Daemon data directory contract** (`docs/daemon-data-directory.md`); it is mandatory and must not be restated here. Daemon code rules are in `apps/daemon/AGENTS.md`.
-- `apps/desktop`: Electron shell. Desktop does not guess the web port; it reads runtime status through sidecar IPC and opens the reported web URL.
-- `apps/packaged`: Thin packaged Electron runtime entry. It starts packaged daemon/web sidecars, registers the `openpixo://` entry protocol, and delegates desktop host behavior to `apps/desktop`.
+| App | Owns | Start here |
+| --- | --- | --- |
+| [Web](web/AGENTS.md) | Next.js App Router, React client, daemon transport and UI | `web/app/` and `web/src/App.tsx`. For the chat panel also read the [chat guide](web/src/components/chat/AGENTS.md). |
+| [Daemon](daemon/AGENTS.md) | Express REST/SSE, SQLite, `pixo`, agent processes, skills, artifacts and static serving | `daemon/src/server.ts` and `daemon/src/cli.ts`. Read the [data directory contract](../docs/daemon-data-directory.md) before changing or describing any daemon data path. |
+| Desktop | Electron shell, windows, preload and native host behavior | `desktop/src/main/index.ts`. Use `@openpixo/host` for the web/preload boundary. |
+| [Packaged](packaged/AGENTS.md) | Packaged sidecar startup, `openpixo://` protocol and desktop handoff | `packaged/src/index.ts`. Keep shell behavior in desktop. |
+| [Closure](closure/AGENTS.md) | Independently distributable lifecycle fixture and component contribution | Keep it independent of web and daemon. Keep shell, Store, channel and generation policy out. |
 
 ## Daemon layout
 
-- `apps/daemon/src/` contains only daemon app source.
-- `apps/daemon/tests/` contains daemon tests.
-- `apps/daemon/src/sidecar/` contains the daemon sidecar entry.
-- CLI/agent argument definition changes belong in `apps/daemon/src/runtimes/defs/`; stdout parser changes belong with the matching runtime helpers and parser tests.
+The web UI and CLI use the same daemon endpoints and `@openpixo/contracts` types. Keep agent CLI arguments in `daemon/src/runtimes/defs/` and stdout parsing with the matching runtime and its tests.
 
 ### Router layout
 
-- Existing daemon domain endpoints belong in the matching daemon route file; avoid adding route handlers directly to `apps/daemon/src/server.ts` unless the route is bootstrap-wide or has no clear domain owner.
-- New route registrars should be wired into the matching semantic section in `server.ts`; keep sections broad and reuse existing sections before adding a new one.
-- Bootstrap-wide routes describe daemon availability or startup metadata shared by every domain. `/api/health` and `/api/version` stay in `server.ts` because they only report process-level status.
-- Domain routes describe a product capability or data model. `/api/active` belongs in `apps/daemon/src/routes/active-context.ts` because transient UI focus is its own domain, while chat routes own persistent conversation and run state.
-- Add endpoints to an existing route file when they share the same domain language and dependency set. Split a new module under `apps/daemon/src/routes/` when the endpoint introduces a distinct domain or has little dependency overlap with existing route modules.
-
-## Test layout
-
-- App tests follow the root test-location rule (`tests/` sibling to `src/`; root `AGENTS.md` "Boundary constraints"); preserve source-relative subpaths inside `tests/` when useful.
-- `apps/web/tests/` contains web-owned Vitest tests and uses `*.test.ts` / `*.test.tsx`.
-- Playwright UI automation belongs in `e2e/ui/`; do not add Playwright suites or UI automation helper scripts under `apps/web`.
+- Add endpoints to the module that shares the domain and dependencies. Split distinct domains into `daemon/src/routes/` and register them in the closest existing section of `server.ts`.
+- Only bootstrap-wide handlers such as `/api/health` and `/api/version` belong directly in `server.ts`. For example, `routes/active-context.ts` owns transient focus (`/api/active`), while chat owns conversations and runs.
 
 ## Sidecar awareness
 
-- App business layers must not import sidecar packages or branch on `runtime.mode`, `namespace`, `ipc`, or `source`.
-- Keep sidecar awareness in `apps/<app>/sidecar` or the desktop sidecar entry wrapper.
+Keep sidecar imports and decisions about `runtime.mode`, namespace, IPC or source in the entry wrappers (`daemon/src/sidecar/`, `web/sidecar/`, desktop main and packaged startup). Business code stays independent of launch mode.
+
+- During `pnpm tools-dev`, `web/next.config.ts` rewrites `/api/*`, `/artifacts/*` and `/frames/*` to the daemon on `PIXO_PORT`. Desktop discovers the web URL from sidecar status. Never guess ports.
 
 ## Packaged runtime
 
-- Packaged web uses Next.js SSR through the web sidecar; do not put Next output under daemon `PIXO_RESOURCE_ROOT`.
-- Packaged `PIXO_RESOURCE_ROOT` is for daemon non-Next read-only resources. The authoritative bundled-tree list lives in `tools/pack/src/resources/index.ts` and currently includes skills, design templates, official and registry plugin data, frames, prompt templates, and baked plugin-preview metadata.
-- Packaged data/log/runtime/cache paths must be namespace-scoped and must not depend on daemon or web ports.
-- Daemon↔web packaged traffic still uses an HTTP origin/port because Next.js dev server and SSR proxy paths assume HTTP origins; switching to Unix sockets would require patching Next internals. The invariant is that data/log/runtime/cache paths never embed ports.
+- The packaged renderer opens `openpixo://app/`. Resolve the current web sidecar URL per request so a restarted sidecar stays reachable. Node-side requests use real HTTP origins. Ports never define packaged data, log, runtime or cache paths. Keep these namespace-scoped.
+- Packaged Next.js SSR runs in the web sidecar. The regular CLI build uses a static export. Keep Next.js output out of `PIXO_RESOURCE_ROOT`, reserved for the daemon's read-only resources. [BUNDLED_RESOURCE_TREES](../tools/pack/src/resources/index.ts) defines the bundle, including game templates and the SDK.
+
+## Test layout
+
+Place app-owned Vitest tests in `<app>/tests/` beside `src/`, mirroring the source path where useful. Use `*.test.ts` or `*.test.tsx`. Cross-app checks go in [e2e/tests](../e2e/tests/) and Playwright suites and UI helpers in [e2e/ui](../e2e/ui/).
 
 ## Common app commands
 
+From the repository root, select the owning package and pass specific test files relative to that package. Full web and daemon suites require an explicit request. Follow the root test isolation and spending rules.
+
 ```bash
-pnpm --filter @openpixo/web typecheck
-pnpm --filter @openpixo/web test
-pnpm --filter @openpixo/web build
-pnpm --filter @openpixo/daemon typecheck
-pnpm --filter @openpixo/daemon test
-pnpm --filter @openpixo/daemon build
+pnpm --filter @openpixo/daemon test tests/active-context-routes.test.ts
+pnpm --filter @openpixo/web test tests/i18n/locales.test.ts
+pnpm --filter @openpixo/desktop test tests/main/preload-host-boundary.test.ts
 pnpm --filter @openpixo/desktop typecheck
 pnpm --filter @openpixo/desktop build
-pnpm --filter @openpixo/packaged typecheck
-pnpm --filter @openpixo/packaged build
 ```
+
+All five app packages expose `typecheck` and `build`. Use `@openpixo/web`, `@openpixo/daemon`, `@openpixo/desktop`, `@openpixo/packaged` or `@openpixo/closure` as appropriate.

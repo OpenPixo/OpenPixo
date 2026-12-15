@@ -41,7 +41,7 @@ Reuse the current generator and traversal rules; a seed bug does not require rep
 3. Validate clearance at spawn and goal. Check reachability against actual traversal.
 4. Bound retries and record seed, generator version and parameters for failures.
 5. Replay known seeds plus a bounded sweep using the project's existing check runner.
-6. Run `pixo game verify --steps check --json` on Godot/Unity or `--steps check,build,run --screenshot --json` on web, then run `pixo game playtest` on representative accepted maps (inspecting `playtest.overview.path` with `pixo look` (text-only runs; otherwise open the image yourself)).
+6. Run `pixo game verify --steps check --json` on Godot/Unity or `--steps check,build,run --screenshot --json` on web. Traverse representative accepted maps with the real controller. Use `pixo game playtest` on Godot 4 or web, and the Editor or a player build on Unity. If needed, inspect a relevant frame directly or with `pixo look` (text-only runs on OpenPixo credits only).
 
 Commands assume `PIXO_PROJECT_ID`; otherwise add `--project <id>`.
 
@@ -215,5 +215,5 @@ public static class MapChecks
 - [ ] The same seed, version and configuration produce the same map data; previously failing seeds are covered.
 - [ ] Connectivity, clearance, progression, retry and fallback invariants pass for the recorded corpus.
 - [ ] Representative accepted maps are playable through the real controller, not just a grid validator.
-- [ ] Inspect `pixo game verify --steps check,build --json` logs; skipped check and build steps are stated.
+- [ ] Inspect the applicable verify logs and report skipped checks and untested routes.
 - [ ] For browser input stress, discover `pixo game playtest --list-presets --json`, then optionally run `pixo game playtest --preset monkey --seed 42 --json`; report input coverage separately from map-seed coverage.

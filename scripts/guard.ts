@@ -21,6 +21,8 @@ const allowedE2eScripts = new Set([
   // Explicit opt-in local batch replay runner and its bundle extractor; not part of hermetic CI test discovery.
   "e2e/scripts/batch-extract-replay.ts",
   "e2e/scripts/batch-run.ts",
+  // Local-only benchmark preparation, capture and blind scoring.
+  "e2e/scripts/benchmark.ts",
   "e2e/scripts/playwright.ts",
   "e2e/scripts/release-smoke.ts",
   // Explicit opt-in local daemon acceptance; not part of hermetic CI test discovery.

@@ -5,9 +5,9 @@ import { GameSetupWizard } from '../new-game/GameSetupWizard';
 import { saveGameSetup, uploadReferences } from '../new-game/game-setup-api';
 import { useReleaseReferenceUrls } from '../new-game/reference-urls';
 import { draftToSetup, furthestReachableStep, referencePath, setupToDraft, wizardSteps, type WizardDraft, type WizardReference, type WizardStepId } from '../new-game/wizard-state';
+import styles from './GameSetupDialog.module.css';
 
 const EDIT_STEPS = wizardSteps('edit');
-import styles from './GameSetupCard.module.css';
 
 interface Props {
   projectId: string;

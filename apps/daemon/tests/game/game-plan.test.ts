@@ -398,6 +398,28 @@ describe('the plan state at the daemon HTTP boundary', () => {
       await expect(readFile(path.join(dir, 'game.js'), 'utf8')).resolves.toBe('mine');
     });
 
+    it('seeds the first screen from the chosen concept and holds expansion without observed visual evidence', async () => {
+      const id = 'plan_' + randomUUID();
+      const created = await post('/api/projects', { id, name: 'Reef', metadata: { kind: 'other' } });
+      const { conversationId } = await created.json() as { conversationId: string };
+      const dir = await folder('ReefReview');
+      expect((await post(`/api/projects/${id}/working-dir`, { baseDir: dir })).status).toBe(200);
+      const put = (mid: string, content: string) => fetch(`${base}/api/projects/${id}/conversations/${conversationId}/messages/${mid}`, {
+        method: 'PUT', headers: { ...json, Origin: base }, body: JSON.stringify({ id: mid, role: 'assistant', content }),
+      });
+      expect((await put('plan', 'Step 4 of 5: Plan\nGlass Reef [concepts/glass-reef.png]\nStage 1 of 4: Combat')).ok).toBe(true);
+      const approved = await (await post(`/api/projects/${id}/game-plan/approve`)).json() as ApproveGamePlanResponse;
+      expect(approved.plan.visualTarget).toBe('concepts/glass-reef.png');
+      expect((await post(`/api/projects/${id}/game/scaffold`, { templateId: 'phaser3-vite' })).status).toBe(200);
+      expect(JSON.parse(await readFile(path.join(dir, 'src/visuals.json'), 'utf8')).screens[0]).toMatchObject({
+        target: 'concepts/glass-reef.png', components: expect.arrayContaining([expect.objectContaining({ id: 'background' })]),
+      });
+      expect((await put('built', 'Stage 1 of 4: Combat')).ok).toBe(true);
+      const held = await post(`/api/projects/${id}/game-plan/next-stage-conversation`, { fromConversationId: conversationId });
+      expect(held.status).toBe(409);
+      expect(await held.text()).toContain('first playable screen');
+    });
+
     it('still scaffolds when planning left concept art in the folder', async () => {
       const dir = await folder('WithConcepts', { 'hero-concept.png': 'png' });
       const id = await create();

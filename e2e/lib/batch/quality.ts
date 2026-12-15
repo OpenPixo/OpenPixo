@@ -69,9 +69,9 @@ export function assessGame(evidence: QualityEvidence) {
   assertEvidence(evidence);
   const failures: string[] = evidence.runtimeFailure ? [evidence.runtimeFailure] : [];
   const rules = evidence.loopChecks ?? gameAssertionsFor(evidence.genre);
-  // A reload of the wrong save can match it exactly. Check the write as well as the read.
-  const persistence = evidence.saveChecks ?? (rules.some(c => c.step === 'reload')
-    ? rules.filter(c => c.step === 'save' || c.step === 'reload') : undefined);
+  // Only built-in presets define what a save round trip means. Custom loops supply saveChecks.
+  const persistence = evidence.saveChecks ?? (!evidence.loopChecks && rules.some(c => c.step === 'reload' && c.from === 'save' && c.op === 'same')
+    ? rules.filter(c => c.step === 'save' || c.step === 'reset' || c.step === 'reload') : undefined);
   function check(name: string, checks?: readonly GameAssertion[]): boolean | null {
     if (!checks?.length) return null;
     if (evidence.runtimeFailure) return false;

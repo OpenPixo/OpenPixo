@@ -33,11 +33,11 @@ Apply the relevant section; a local fix does not require new scenes, an input se
 
 ## Quick path
 
-1. Locate the owning Scene, its transitions (`Boot` → `Title` → `Game` + parallel zoom-1 `Hud` / `Pause`, keeping each file `<= 300` lines), and existing loader, input and `src/tuning.json` keys.
-2. Confirm `physics: { default: 'arcade', arcade: { gravity: { x: 0, y: 900 } } }` is enabled in `Phaser.Types.Core.GameConfig` before calling `this.physics.add.*`.
+1. Locate the owning Scene, its actual entry and transitions, and existing loader, input and tuning keys. For the first playable review, start on the approved gameplay screen. In a starter with `VISUALS.md`, use its visual kit and preserve the screen probe. Add other scenes only in scope.
+2. Before calling `this.physics.add.*`, check that Arcade is enabled in `Phaser.Types.Core.GameConfig`. Match gravity to the movement rules. A platformer might use `physics: { default: 'arcade', arcade: { gravity: { x: 0, y: 900 } } }`.
 3. Patch that owner using installed Phaser types, portable asset URLs, and **unscaled texture pixels** for `setSize`/`setOffset`.
-4. Run `"$PIXO_NODE_BIN" "$PIXO_BIN" game verify --steps check,build --json` (PowerShell: `& $env:PIXO_NODE_BIN $env:PIXO_BIN`); inspect compiler and bundler output.
-5. Run `game playtest --preset <name> --json` (or `--script - --json`) and inspect the returned `playtest.overview.path` contact sheet with `pixo look` (text-only runs; otherwise open the image yourself) (`--question "Are sprites aligned to ground, HUD text crisp >= 18px, and framing clear?"`).
+4. Use `"$PIXO_NODE_BIN" "$PIXO_BIN" game verify --steps check,build --json` for build checks (PowerShell prefix `& $env:PIXO_NODE_BIN $env:PIXO_BIN`). For visible changes, include `run` in the steps and add `--screenshot` with `--compare <path>` when the screen has a target.
+5. Exercise the affected action or stage with `pixo game playtest --script - --json` or a matching preset. Use the same target `--viewport` for capture and replay. Inspect the comparison or one relevant frame directly or with `pixo look` (text-only runs on OpenPixo credits only). Check the action's effect in the game and any affected HUD or menu.
 
 Commands assume `PIXO_PROJECT_ID`; otherwise add `--project <id>`.
 
@@ -110,8 +110,8 @@ Fields assigned in `create()` can use definite assignment with an accurate type 
 - Tilemaps: `this.make.tilemap`, `addTilesetImage`, `createLayer`, `setCollisionByProperty({ collides: true })`, then a collider.
 - World and camera bounds are separate: `this.physics.world.setBounds` and `this.cameras.main.setBounds`.
 - Follow with `startFollow`; a HUD can use its own Scene or `setScrollFactor(0)`.
-- The game is the whole window: the page holds only the canvas mount, and title, HUD, pause, settings and level select are Scenes in that canvas, not HTML around it.
-- Canvas 1280x720 or more. `Phaser.Scale.FIT` preserves logical dimensions; `RESIZE` needs resize-aware layout. Use `this.scale.width/height`.
+- Keep the game full-window. Draw the HUD and any requested menus in the canvas. Read changing values and button availability from game state on entry and when it changes.
+- Match logical dimensions to the target orientation and visual inventory (for example `1280x720` landscape or `720x1280` portrait). `Phaser.Scale.FIT` preserves logical dimensions. With `RESIZE`, update layout and hit areas from `this.scale.width/height`.
 - Pixel art: zoom the world, keep the canvas large. Do not set `pixelArt: true` or `antialias: false` on the game: the browser then scales the whole canvas, text included, with hard edges, and text breaks apart at non-integer sizes and Windows display scaling. Filter the art textures instead, and keep HUD text on a camera at zoom 1.
 
 ```ts
@@ -161,7 +161,7 @@ this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => bgm.stop());
 
 - [ ] The affected Scene starts and restarts without duplicate handlers, BGM tracks, assets or animations.
 - [ ] Asset URLs, frame names and unscaled `setSize`/`setOffset` hitboxes match the real textures; saves validate every field.
-- [ ] Keyboard (WASD + Arrows) and first-gesture audio work in the browser.
-- [ ] `pixo game verify --steps check,build,run --screenshot --json` and `pixo game playtest` pass, with screenshots/contact sheets verified via `pixo look` (text-only runs; otherwise open the image yourself).
+- [ ] Check the project's supported controls and first-gesture audio where applicable. Confirm touch targets stay aligned after resizing.
+- [ ] Report what the affected input changed and what the player saw. Identify any checks or devices left untested.
 
 API reference: [Phaser 3.90](https://docs.phaser.io/api-documentation/3.90.0/namespace/phaser); the installed package's types remain authoritative.

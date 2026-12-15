@@ -61,6 +61,8 @@ export function registerGameVerifyRoutes(app: Express, ctx: RegisterGameVerifyRo
     const toolPaths = config.gameEnginePaths ?? {};
     return { profile: detectEngineProfile(projectDir, { enginePaths: toolPaths }), projectDir, runtimeDataDir: ctx.paths.RUNTIME_DATA_DIR,
       artifactDir: gameVerifyArtifactDir(ctx.paths.ARTIFACTS_DIR, id), toolPaths,
+      ...(project.metadata?.templateId === 'phaser3-vite' && project.metadata.gamePlan?.visualTarget
+        ? { visualTarget: project.metadata.gamePlan.visualTarget } : {}),
       webCaptureAvailable: typeof ctx.captureGameWeb === 'function', ...(grant ? { runId: grant.runId } : {}) };
   }
 
@@ -84,7 +86,7 @@ export function registerGameVerifyRoutes(app: Express, ctx: RegisterGameVerifyRo
       // result's target sent again, so an image renamed or deleted since must not block screenshots.
       const result = await verifyGame({ ...prepared, request, resolveTool: gameToolResolver(prepared.toolPaths), whenCompareMissing: 'skip',
         ...(ctx.captureGameWeb ? { captureWeb: ctx.captureGameWeb } : {}) });
-      const registered = await registerGameVerifyResult(prepared.artifactDir, result, request.runId);
+      const registered = await registerGameVerifyResult(prepared.artifactDir, result, request.runId, prepared.visualTarget);
       ctx.gameFunnel?.record(req, 'game_verified', gameVerifiedProperties({ result: registered, engine: prepared.profile.engine, actor: 'user', mode: 'verify' }));
       res.json(registered);
     } catch (caught) { error(res, caught); }
@@ -95,7 +97,9 @@ export function registerGameVerifyRoutes(app: Express, ctx: RegisterGameVerifyRo
       const request = parseRequest({ runId: req.body?.runId });
       if (auth.grant && request.runId && request.runId !== auth.grant.runId) throw new Error('runId must match the tool token');
       const dir = gameVerifyArtifactDir(ctx.paths.ARTIFACTS_DIR, String(req.params.id));
-      const registered = await registerGameVerifyResult(dir, req.body?.result, auth.grant?.runId ?? request.runId);
+      const meta = getProject(ctx.db, String(req.params.id))?.metadata;
+      const firstTarget = meta?.templateId === 'phaser3-vite' ? meta.gamePlan?.visualTarget : undefined;
+      const registered = await registerGameVerifyResult(dir, req.body?.result, auth.grant?.runId ?? request.runId, firstTarget);
       ctx.gameFunnel?.record(req, 'game_verified', gameVerifiedProperties({ result: registered, engine: registeredEngine(String(req.params.id)),
         actor: auth.grant ? 'agent' : 'user', mode: 'verify' }));
       res.json(registered);

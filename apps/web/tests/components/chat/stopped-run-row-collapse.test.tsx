@@ -45,7 +45,7 @@
  *   的实现也能让上面全绿。
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, render } from '@testing-library/react';
+import { cleanup, fireEvent, render } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import type { ChatMessage, PersistedAgentEvent } from '@openpixo/contracts';
 import { I18nProvider } from '../../../src/i18n';
@@ -125,10 +125,14 @@ describe('按停止之后:在飞的命令行收起来(真实触发路径)', () =
       expect(container.textContent).not.toContain('Packages: +37');
     });
 
-    /* 反向对照 —— 否则「一律收起」也能让上面两条绿 */
-    it(`${shape}:反向对照,轮次还在跑就照旧摊开、输出看得见`, () => {
+    it(`${shape}:运行时默认收起，展开后可以跟踪实时输出`, () => {
       const { container } = render(show(turn('running', withDescription)));
-      expect(commandFold(container).open, '在跑的照旧摊开(T47)').toBe(true);
+      const fold = commandFold(container);
+      expect(fold.open).toBe(false);
+      expect(container.textContent).not.toContain('Packages: +37');
+      fireEvent.click(fold.querySelector('summary')!);
+      fireEvent(fold, new Event('toggle'));
+      expect(fold.open).toBe(true);
       expect(container.textContent).toContain('Packages: +37');
     });
   }

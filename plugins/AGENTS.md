@@ -1,54 +1,55 @@
-# Plugin Directory Guide
-
-This directory owns OpenPixo plugin content and plugin authoring material.
+# OpenPixo plugins
 
 ## Boundaries
 
-- `plugins/_official/` contains bundled first-party plugins. The daemon boot walker scans only this subtree and registers it as `source_kind='bundled'`.
-- `plugins/spec/` is the portable plugin specification and authoring kit. It is documentation, starter material, and example source for contributors and external agents; it must not be treated as an installed first-party catalog.
-- Keep runnable plugin examples portable: every example should have a `SKILL.md`; add `pixo.json` only for OpenPixo metadata.
-- Keep `SKILL.md` bodies free of OpenPixo-only marketplace metadata. Put OpenPixo display, inputs, preview, pipeline, capabilities, and source information in `pixo.json`.
-- Do not import app-private code from plugin content. A plugin may reference assets, scripts, or MCP servers through the manifest.
+| Directory | Purpose |
+| --- | --- |
+| `_official/<tier>/<id>/` | First-party content that ships in the app. At startup the [daemon](../apps/daemon/src/plugins/bundled.ts) registers bundled plugins from `pixo.json` in this layout or `_official/<id>/`. |
+| `registry/` | [Marketplace manifests](../docs/schemas/openpixo.marketplace.v1.json) and Store artwork. Check the referenced ids, versions and assets when changing a listed entry. |
+| `spec/` | [Portable authoring kit](spec/README.md). Put new examples under `spec/examples/<id>/`. They stay outside the bundled catalogue. |
+| `openpixo/` | Claude plugin that exposes `pixo mcp` to external agents. |
+
+Keep bundled additions within the [game catalogue scope](../docs/coordination/PHASE1-CATALOG-REVIEW.md).
+The presence of a generic example in the authoring kit does not qualify it for bundling.
 
 ## Authoring Rules
 
-- New spec examples belong under `plugins/spec/examples/<plugin-id>/`.
-- New first-party bundled plugins belong under `plugins/_official/<tier>/<plugin-id>/` only when the product should auto-register them on daemon startup.
-- Use the v1 JSON schema at `docs/schemas/openpixo.plugin.v1.json`.
-- Contribution-facing spec docs are bilingual. When editing `README.md`, `SPEC.md`, `CONTRIBUTING.md`, `AGENT-DEVELOPMENT.md`, or example README files under `plugins/spec/`, update the matching `*.zh-CN.md` mirror in the same change.
-- Prefer TypeScript for project-owned scripts. Avoid adding new `.js`, `.mjs`, or `.cjs` files unless they are generated, vendored, or explicitly allowlisted by `scripts/guard.ts`.
-- Keep example plugins concise and agent-readable. Move long reference material to `references/` and tell the agent when to load it.
+- Give runnable examples a portable `SKILL.md` with clear steps and links to
+  longer material in `references/`. Keep display copy, inputs, pipelines,
+  previews, capabilities and provenance in the [v1 manifest](../docs/schemas/openpixo.plugin.v1.json).
+  The manifest is optional for portable examples and required for bundling.
+- Follow the appropriate tier. [Styles](_official/styles/README.md) use
+  `pixo.kind: "style"` with `pixo.style` and no runnable skill. Recipes
+  declare `pixo.recipe`. Preserve the [art budget rules](../docs/hosted-media-and-art-budget.md)
+  for generation and recipe changes.
+- Set a real ISO 8601 `publishedAt` for new bundled manifests. Avoid single
+  line breaks inside `description` and `description_i18n` paragraphs because
+  the composer preserves them.
+- Reference assets, scripts and MCP servers through the manifest. Keep
+  app-private imports out of plugins. Use TypeScript for project-owned scripts.
+- Update the matching `*.zh-CN.md` mirrors in the same change as contributor
+  docs under `spec/`, including example READMEs.
 
 ### HTML-backed preview contract
 
-- When a bundled example's `template.json` declares `format: "html"` or carries
-  `referenceHtml`, commit the real rendered sample as `example.html`. Do not use
-  a screenshot or placeholder image as the canonical preview for an HTML
-  artifact.
-- Point `pixo.preview` at that source with `type: "html"` and
-  `entry: "./example.html"`. Use `motion: "scroll"` for documents,
-  `motion: "deck"` for slide navigation, and `motion: "static"` only for a
-  fixed, non-scrolling surface.
-- Keep `pixo.useCase.exampleOutputs` and `pixo.context.assets` aligned with
-  `./example.html`. A poster such as `example.webp` may remain as a secondary or
-  derived asset, but it must not replace the HTML preview source.
-- When `referenceHtml` is present, materialize `example.html` from it (or from
-  the same deterministic generator) and keep their rendered source in sync.
-- Before submitting, verify `/api/plugins/<id>/preview` returns `200` with an
-  HTML content type. In preview-baker output, the plugin must render as
-  `+ <id>`, not `skip (status 404)`.
+For `_official/examples/` with `template.json` declaring `format: "html"` or
+`referenceHtml`, commit the real `example.html`. Keep it synchronized with
+`referenceHtml` when present. Posters are secondary.
+
+- Set `pixo.preview.type` to `html` and `entry` to `./example.html`. Use
+  `scroll` motion for documents, `deck` for slides and `static` only for fixed surfaces.
+- Include `./example.html` in `pixo.useCase.exampleOutputs[].path` and
+  `pixo.context.assets`. Check that `GET /api/plugins/<id>/preview` returns
+  HTTP 200 with HTML. A baker skip on 404 is a failed preview for this case.
 
 ## Validation
 
-For plugin content changes, run:
-
-```bash
+```sh
 pnpm guard
 pnpm --filter @openpixo/plugin-runtime typecheck
+pnpm --filter @openpixo/e2e test tests/plugin-published-at.test.ts tests/plugin-description-hardwrap.test.ts
 ```
 
-When the daemon CLI is built and available, also validate runnable plugin folders with:
-
-```bash
-pixo plugin validate ./plugins/spec/examples/<plugin-id>
-```
+With the built CLI, run `pixo plugin validate <folder> --json --no-daemon`
+on each changed plugin folder. Omit `--no-daemon` and target your isolated
+development daemon with `--daemon-url <url>` to check skill and atom references.

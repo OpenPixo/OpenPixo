@@ -55,10 +55,10 @@ Preserve the user's requested UI, project visual and input conventions, engine a
 
 ## Quick path
 
-1. Find the authoritative state and UI owner; initialize displays from current values, then subscribe to changes once.
-2. Lay out elements using the `1280×720` safe-margin zones and genre conventions below, keeping HUD cameras/layers at `zoom = 1` outside world zoom or camera shake.
-3. Give one owner responsibility for pause state, input consumption and focus restoration.
-4. Run `pixo game verify` (`--steps check` on Godot, `--steps check,build` on Unity, `--steps check,build,run --screenshot` on web) and `pixo game playtest`, inspecting screenshots and `playtest.overview.path` with `pixo look` (text-only runs; otherwise open the image yourself).
+1. Use the player's current goal and choices to select the readouts and actions. Find the authoritative state for each. Render changing values, labels and availability at runtime. Initialize from current values and subscribe once.
+2. Fit the controls to the game's viewport and input devices. Use the safe-margin zones below as examples. Keep HUD cameras/layers at `zoom = 1` outside world zoom or camera shake.
+3. Give one owner responsibility for pause, input consumption and focus restoration. The local pause examples below apply when play can stop. In an online session, follow the shared simulation's pause rules and keep updating live status while a local menu is open.
+4. Run `pixo game verify` (`--steps check` on Godot, `--steps check,build` on Unity, `--steps check,build,run --screenshot` on web). Exercise affected actions with `pixo game playtest` on supported engines or in the editor when available. Inspect frames directly or use `pixo look` (text-only runs on OpenPixo credits only).
 
 ## Focused design jobs
 
@@ -90,7 +90,7 @@ Keep a `24 px` safe margin around a `1280×720` logical canvas so nothing clips 
 
 - **Game HUD, not a web dashboard:** place `icon + number` or bars directly over the screen with a `2–3 px` dark stroke/shadow (`>= 4.5:1` contrast), never one bordered card per stat with verbose labels like `"Score:"` or `"Level 1"`. Reserve panels (`0.82–0.92` opacity) for modals, dialogue and inventory details.
 - **Crisp text at zoom 1:** at `1280×720`, minimum text size is `16 px` (`18 px` for CJK, `20–24 px` for body/menus). Even in pixel-art games, keep the HUD Scene / `CanvasLayer` at `zoom = 1` so CJK and Latin text never pixel-shatter; style panels with integer-scaled 9-slice art or Workshop UI packs (`assets/packs/`). On web, await `document.fonts.ready` before measuring custom fonts.
-- **Title screens** (details in `references/title-screens.md`): full-bleed cover art, stylized logo or display font, `3–5` unboxed text items with animated selection cursor/glow, and ambient motion—never a static web hero card.
+- **Title screens** ([title-screens.md](references/title-screens.md)) use full-bleed cover art, a stylized logo or display font and a clear entry action. Show only supported choices. Use a visible focus cue for directional navigation.
 
 ## Godot 4.3: pause and focus
 
@@ -157,6 +157,6 @@ Draw HUD, title and pause inside the canvas—never as HTML `<button>` or `<div>
 ## Done when
 
 - [ ] HUD values subscribe to authoritative gameplay state, stay fixed at `zoom = 1` inside safe margins, and pass `>= 18 px` CJK / `>= 4.5:1` contrast over busy gameplay.
-- [ ] Title, pause and settings support shared keyboard, pointer and gamepad selection without leaking input on resume or scene restart.
-- [ ] `pixo game verify` and `pixo game playtest` pass, and screenshots are checked with `pixo look` (text-only runs; otherwise open the image yourself) to confirm nothing overlaps or reads like a web dashboard.
-- [ ] Every menu screen matches its layout image side by side (`pixo game verify --screenshot --compare <image>`) and shows none of the webpage signs in [references/meta-screens.md](references/meta-screens.md).
+- [ ] Supported inputs reach the intended action without leaking input on return. Test an applicable cancel, retry or disabled state. On mobile, check touch targets and occlusion at phone size.
+- [ ] For a changed value shared across screens, test another valid value in an isolated run. Check the resulting display and action availability wherever that value is used, including after reopening a panel.
+- [ ] Inspect the relevant verification and playtest results. Compare changed menus side by side with their targets when available (`pixo game verify --screenshot --compare <image>`). Check [meta-screens.md](references/meta-screens.md) for menu guidance. Report any untested controls or missing comparisons.

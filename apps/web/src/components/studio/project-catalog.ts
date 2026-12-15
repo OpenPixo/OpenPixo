@@ -18,9 +18,6 @@ export function isStarterRecipe(recipe: Pick<RecipeSummary, 'surface' | 'categor
 
 export type RecipeGroup = 'art' | 'audio' | 'model3d' | 'features' | 'starters';
 
-/** The order the Recipes section offers them in. */
-export const RECIPE_GROUPS: readonly RecipeGroup[] = ['art', 'audio', 'model3d', 'features', 'starters'];
-
 /** Sorts a recipe by what the user is making, which is how they come looking for it. */
 export function recipeGroup(recipe: Pick<RecipeSummary, 'surface' | 'category' | 'id'>): RecipeGroup {
   if (isStarterRecipe(recipe)) return 'starters';
@@ -48,8 +45,4 @@ export function suggestedArtStyle(styles: ArtStyle[], assets: ProjectAsset[], di
   const pixelStyles = styles.filter(style => style.dimension.includes('2d') && (style.medium.some(value => /pixel/i.test(value)) || !!style.constraints?.pixelSize));
   return pixelStyles.find(style => style.id === preferred)?.id
     ?? pixelStyles.find(style => style.id === 'pixel-16-bit')?.id;
-}
-
-export function recipePreviewSource(recipe: Pick<RecipeSummary, 'preview'>) {
-  return recipe.preview && /^(?:\/(?:api|artifacts)\/|https?:\/\/)/i.test(recipe.preview) ? recipe.preview : undefined;
 }

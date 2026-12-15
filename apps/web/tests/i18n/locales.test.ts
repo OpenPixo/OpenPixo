@@ -64,7 +64,7 @@ describe('i18n locales', () => {
       'integrations.tabHint.useEverywhere', 'integrations.skillsTitle', 'integrations.skillsBody',
       'mcpClient.title', 'mcpClient.subtitle', 'mcpClient.addServer', 'mcpClient.emptyTitle',
       'mcpClient.emptyBody', 'mcpClient.saveChanges', 'mcpClient.storedAt', 'mcpClient.daemonError',
-      'mcpClient.saveFailed', 'tasks.comingSoon',
+      'mcpClient.saveFailed', 'entry.studio',
     ];
     for (const key of translatedKeys) expect(zhCN[key], `zh-CN.${key}`).not.toBe(en[key]);
   });

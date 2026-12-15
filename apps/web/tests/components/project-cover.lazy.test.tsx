@@ -2,7 +2,7 @@
 
 // Red-spec for the shared HTML project-cover frame (Batch A §4.2).
 //
-// `HtmlProjectCoverFrame` (used by the ProjectsPanel grid) HEAD-probes its cover
+// `HtmlProjectCoverFrame` HEAD-probes its cover
 // URL and mounts a preview iframe as soon as it mounts, regardless of whether
 // the card is anywhere near the viewport. On a large grid that is one probe
 // plus one document load per card, all at once. The contract under test: no

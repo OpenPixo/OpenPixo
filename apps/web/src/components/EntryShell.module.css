@@ -92,3 +92,24 @@
     transition: none;
   }
 }
+
+.games { display: grid; gap: 20px; min-width: 0; }
+.sections {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  border-bottom: 1px solid var(--border);
+  padding: 0 0 8px;
+}
+.sections button { font-size: 13px; color: var(--text-muted); }
+.sections button[aria-current="page"] { color: var(--text-strong); background: var(--bg-subtle); font-weight: 600; }
+.studioSections {
+  flex: none;
+  padding: 10px calc(16px + var(--pixo-window-controls-inset, 0px)) 10px clamp(16px, 2.4vw, 32px);
+  background: #100e19;
+  border-color: #ffffff1f;
+}
+.studioSections button { color: #c4bfda; }
+.studioSections button:hover { color: #fff; background: #ffffff14; }
+.studioSections button[aria-current="page"] { color: white; background: #ffffff20; }

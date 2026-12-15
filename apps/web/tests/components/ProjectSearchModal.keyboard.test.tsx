@@ -7,10 +7,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import {
-  buildProjectSearchCatalog,
-  ProjectSearchModal,
-} from '../../src/components/ProjectSearchModal';
+import { ProjectSearchModal } from '../../src/components/ProjectSearchModal';
 import { I18nProvider } from '../../src/i18n';
 import type { Project } from '../../src/types';
 
@@ -62,24 +59,14 @@ function activeName(): string | undefined {
 }
 
 describe('ProjectSearchModal keyboard navigation', () => {
-  it('searches personal drafts together with shared workspace projects', () => {
-    const personalProject = project('personal-white-shoes', '白色慢跑鞋棚拍商品图', 4_000);
-    const sharedProject = project('shared-blue-shoes', '共享蓝色跑鞋', 3_000);
-    const projects = buildProjectSearchCatalog([personalProject], [sharedProject]);
-
-    renderPalette(vi.fn(), vi.fn(), projects);
-    fireEvent.change(screen.getByTestId('project-search-input'), {
-      target: { value: '白色' },
-    });
-
-    expect(screen.getByTestId('project-search-item-personal-white-shoes')).toBeTruthy();
-  });
-
-  it('uses the shared catalog card when the same project appears twice', () => {
-    const localCard = project('shared-project', 'Stale local title', 1_000);
-    const sharedCard = project('shared-project', 'Current shared title', 2_000);
-
-    expect(buildProjectSearchCatalog([localCard], [sharedCard])).toEqual([sharedCard]);
+  it('finds a local game by a partial Chinese name', () => {
+    renderPalette(vi.fn(), vi.fn(), [
+      project('rpg', '星河冒险', 4_000),
+      project('racing', '城市赛车', 3_000),
+    ]);
+    fireEvent.change(screen.getByTestId('project-search-input'), { target: { value: '星河' } });
+    expect(screen.getByTestId('project-search-item-rpg')).toBeTruthy();
+    expect(screen.queryByTestId('project-search-item-racing')).toBeNull();
   });
 
   it('highlights the top match first and walks the list with the arrow keys', () => {

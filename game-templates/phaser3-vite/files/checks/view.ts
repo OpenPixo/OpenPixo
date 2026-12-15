@@ -2,7 +2,7 @@
 import { strict as assert } from 'node:assert';
 import { existsSync, readFileSync } from 'node:fs';
 import { createView, readPerspective, type Point } from '../src/view.ts';
-import { commands, selectedKit, type Rules } from '../src/kit.ts';
+import { createBoardSession, selectedKit, type Rules } from '../src/kit.ts';
 import { kitConfig } from '../src/kit-data.ts';
 import { roomView } from '../src/action-board.ts';
 
@@ -13,11 +13,25 @@ const json = (file: string) => {
   const url = new URL(`../src/${file}.json`, import.meta.url);
   return existsSync(url) ? JSON.parse(readFileSync(url, 'utf8')) : undefined;
 };
-if (Array.isArray(config.modules) && config.modules.includes('action-rpg')) {
-  const modules = Object.fromEntries(await Promise.all(config.modules.map(async (id: string) => {
-    assert.match(id, /^[a-z][a-z0-9-]*$/);
-    return [id, await import(`../src/openpixo/${id}.ts`)];
-  })));
+const modules = Object.fromEntries(await Promise.all((config.modules ?? []).map(async (id: string) => {
+  assert.match(id, /^[a-z][a-z0-9-]*$/);
+  return [id, await import(`../src/openpixo/${id}.ts`)];
+})));
+if (modules.platformer) {
+  const options = kitConfig('platformer', json('kit-data'), json('openpixo-content'));
+  const run = modules.platformer.createPlatformer(modules, options);
+  const restored = modules.platformer.createPlatformer(modules, options);
+  run.act('strike');
+  run.tick(0.25);
+  run.act('strike');
+  assert.equal(run.state().kills, 1);
+  run.act('jump');
+  run.tick(0.1, 1);
+  assert.equal(run.state().jumps, 1);
+  restored.load(run.save());
+  assert.deepEqual(restored.state(), run.state(), 'Restore the jump and combo');
+  console.log('Platformer checks passed');
+} else if (modules['action-rpg']) {
   const { createActionKit } = modules['action-rpg'];
   const options = kitConfig('action-rpg', json('kit-data'), json('openpixo-content'));
   const project = createActionKit(modules, options);
@@ -44,28 +58,34 @@ if (Array.isArray(config.modules) && config.modules.includes('action-rpg')) {
   assert.ok(run.state().room > room && run.state().phase === 'playing', 'Reach the next room');
   console.log('Action checks passed');
 } else if (kit) {
-  const rules: Rules = await import(`../src/openpixo/${kit}.ts`);
+  const rules: Rules = modules[kit];
   const data = kitConfig(kit, json('kit-data'), json('openpixo-content'));
-  const project = rules.createKit(data);
-  const restored = rules.createKit(data);
+  const project = createBoardSession(rules, data, modules);
+  function roundTrip(session: typeof project, config: Record<string, unknown>) {
+    let saved = '';
+    session.save({ setItem(_key, value) { saved = value; } }, 'test');
+    const restored = createBoardSession(rules, config, modules);
+    restored.load({ getItem: () => saved }, 'test');
+    const { saves, loads, ...expected } = session.state();
+    assert.deepEqual(restored.state(), { ...expected, saves: 0, loads: 1 }, 'Restore game and objectives in a new session');
+    assert.deepEqual(restored.actions(), session.actions(), 'Restore the next suggested action');
+  }
   assert.ok(project.actions().length, 'There should be a legal first action');
   project.act(project.actions()[0].id);
-  restored.load(project.save());
-  assert.deepEqual(restored.state(), project.state(), 'The project rules must round-trip through a save');
+  roundTrip(project, data);
 
   // Exercise the reference loop separately so rebalancing a campaign can change its winning route.
-  const run = rules.createKit();
+  const run = createBoardSession(rules, {}, modules);
   for (const step of rules.demoSteps) {
-    const [action] = commands(run, step);
+    const [action] = run.actions();
     assert.equal(action?.id, step, `Missing action ${step}`);
     const before = run.state();
     run.act(step);
     assert.notDeepEqual(run.state(), before, `No progress after ${step}`);
-    const fresh = rules.createKit();
-    fresh.load(run.save());
-    assert.deepEqual(fresh.state(), run.state(), `Bad save after ${step}`);
+    roundTrip(run, {});
   }
-  console.log(`${kit} checks passed`);
+  if (modules.quests) assert.equal(run.state().quest?.seals, 1, 'Earn the quest reward once');
+  console.log(`Starter ${kit} checks passed (rules only). Check the running scene with a playtest.`);
 }
 assert.equal(readPerspective(null), 'top-down-2d');
 assert.equal(readPerspective('hd-2d'), 'top-down-2d');

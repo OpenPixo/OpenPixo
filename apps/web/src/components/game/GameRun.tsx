@@ -127,6 +127,9 @@ function useGameRun(projectId: string, enabled: boolean, watchClosely: boolean) 
 
 export type GameRunController = ReturnType<typeof useGameRunController>;
 
+// The install endpoint reports progress, but only this view knows what to do next.
+type Installation = GameInstallDepsResult & { runAfter?: boolean };
+
 /**
  * Run state for the 游戏 view (specs/current/openpixo-game-panel.md §4): the
  * same `/game/run` polling, start/stop and `/game/install-deps` calls the Run
@@ -143,7 +146,7 @@ export function useGameRunController({ projectId, enabled = true, startRequest =
   const t = useT();
   const { run, busy, error, requestError, mutate } = useGameRun(projectId, enabled, agentRunning);
   const [openFailed, setOpenFailed] = useState(false);
-  const [installation, setInstallation] = useState<GameInstallDepsResult | null>(null);
+  const [installation, setInstallation] = useState<Installation | null>(null);
   const [installLogTail, setInstallLogTail] = useState('');
   const [installRequestError, setInstallRequestError] = useState<ReturnType<typeof gameRequestError> | null>(null);
   const installController = useRef<AbortController | null>(null);
@@ -166,14 +169,14 @@ export function useGameRunController({ projectId, enabled = true, startRequest =
     const controller = new AbortController(); installController.current = controller;
     setInstallRequestError(null);
     setInstallLogTail('');
-    setInstallation({ status: 'installing' });
+    setInstallation({ status: 'installing', runAfter });
     const endpoint = `/api/projects/${encodeURIComponent(projectId)}/game/install-deps`;
     try {
       let result = await readGameResponse<GameInstallDepsResult>(await fetch(endpoint, { method: 'POST', signal: controller.signal }));
       while (result.status === 'installing') {
         if (controller.signal.aborted) return;
         if (result.logTail) setInstallLogTail(result.logTail);
-        setInstallation(result);
+        setInstallation({ ...result, runAfter });
         await new Promise<void>(resolve => window.setTimeout(resolve, 750));
         if (controller.signal.aborted) return;
         result = await readGameResponse<GameInstallDepsResult>(await fetch(endpoint, { signal: controller.signal }));
@@ -221,10 +224,13 @@ export function useGameRunController({ projectId, enabled = true, startRequest =
     try { setOpenFailed(!await openExternalUrl(url)); } catch { setOpenFailed(true); }
   };
 
-  const statusLabel = installing ? t('gameRun.installing')
-    : installation?.status === 'installed' && !active ? t('gameRun.installed')
-      : run.status === 'idle' ? ''
-        : t(run.status === 'running' && run.engine === 'godot' ? 'gameRun.runningGodot' : `gameRun.status.${run.status}`);
+  let statusLabel = '';
+  if (installing) statusLabel = t('gameRun.installing');
+  else if (!active && installation?.status === 'installed') statusLabel = t('gameRun.installed');
+  else if (!active && installation?.status === 'failed') statusLabel = t('gameRun.installFailed');
+  else if (run.reasonCode === 'DEPENDENCIES_MISSING') statusLabel = t('gameRun.packagesRequired');
+  else if (run.status === 'running' && run.engine === 'godot') statusLabel = t('gameRun.runningGodot');
+  else if (run.status !== 'idle') statusLabel = t(`gameRun.status.${run.status}`);
   return {
     enabled, run, busy, error, requestError, installation, installLogTail, installRequestError, installing, active, url,
     openFailed, statusLabel, start, stop, installDependencies, openBrowser,
@@ -269,7 +275,7 @@ export function GameRunNotice({ controller, disabled, onOpenSettings }: {
     ?? (run.message && (run.reasonCode === 'START_FAILED' || gameRunErrorKey(run.reasonCode) === 'gameRun.unknownError') ? run.message : undefined);
   const reason = run.reasonCode && !installation ? t(gameRunErrorKey(run.reasonCode)) : null;
   const guidance = run.missingToolGuidance ?? [];
-  const content = error || reason || installation?.reasonCode || nodeMissing || (showInstallCommand && installCommand)
+  const content = error || reason || installing || installation?.reasonCode || nodeMissing || (showInstallCommand && installCommand)
     || detail || guidance.length || openFailed || needsDependencies || logTail;
   if (!content) return null;
   const tone = !installing && (error || run.status === 'failed' || installation?.status === 'failed') ? 'danger' : undefined;
@@ -278,7 +284,14 @@ export function GameRunNotice({ controller, disabled, onOpenSettings }: {
     {reason ? <p>{reason}</p> : null}
     {installation?.reasonCode ? <p role="alert">{t(gameRunErrorKey(installRequestError?.code ?? installation.reasonCode))}</p> : null}
     {nodeMissing ? <p>{t('gameRun.nodeGuide')}{' '}<a href="https://nodejs.org/en/download" target="_blank" rel="noreferrer">{t('gameRun.nodeDownload')}</a></p> : null}
-    {!nodeMissing && showInstallCommand && installCommand ? <div className={styles.block}><p>{t('gameRun.installCommand')}</p><code className={styles.command}>{installCommand}</code></div> : null}
+    {installing ? <p>{t(installation?.runAfter ? 'gameRun.installAndRunHint' : 'gameRun.installOnlyHint')}</p> : null}
+    {!nodeMissing && showInstallCommand && installCommand ? <details className={styles.details}>
+      <summary>{t('gameRun.installCommand')}</summary>
+      <div className={styles.block}>
+        <p className={styles.muted}>{t('gameRun.installCommandHint')}</p>
+        <code className={styles.command}>{installCommand}</code>
+      </div>
+    </details> : null}
     {showInstallCommand && dependencyInfo.fallback ? <p>{t('gameRun.managerFallback', { manager: dependencyInfo.requestedPackageManager ?? '' })}</p> : null}
     {guidance.map(item => <div key={item.tool} className={styles.block}>
       <p>{t('gameVerify.toolUnavailable', { name: item.name, tool: item.tool })}</p>

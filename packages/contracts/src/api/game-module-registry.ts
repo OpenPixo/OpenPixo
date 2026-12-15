@@ -9,6 +9,7 @@ export type GameHelperId = (typeof GAME_HELPER_IDS)[number];
 export const GAME_MODULE_IDS = [
   ...GAME_HELPER_IDS,
   'deckbuilder', 'tower-defense', 'farming', 'rpg', 'tactics', 'management', 'exploration', 'racing', 'action-rpg',
+  'survival-craft', 'platformer',
 ] as const;
 export type GameModuleId = (typeof GAME_MODULE_IDS)[number];
 export type GameKitId = Exclude<GameModuleId, GameHelperId>;
@@ -53,6 +54,8 @@ export const GAME_MODULE_REGISTRY: ModuleRegistry = {
   management: { requires: [], template: 'phaser3-vite' },
   exploration: { requires: [], template: 'threejs-vite' },
   racing: { requires: [], template: 'threejs-vite' },
+  'survival-craft': { requires: ['crafting', 'building', 'world', 'persistence'], template: 'phaser3-vite' },
+  platformer: { requires: ['controller', 'combat', 'enemy-ai', 'persistence'], template: 'phaser3-vite' },
   'action-rpg': {
     requires: ['controller', 'abilities', 'loot', 'enemy-ai', 'events', 'persistence', 'progression'],
     template: 'phaser3-vite',

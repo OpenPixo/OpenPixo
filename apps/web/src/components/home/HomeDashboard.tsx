@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { OpenPixoHostProjectImportSuccess } from '@openpixo/host';
-import { useI18n } from '../../i18n';
 import type { Project } from '../../types';
 import { NewGameDialog } from '../NewGameDialog';
 import { ENTRY_GUIDE_EVENT, ENTRY_NEW_GAME_EVENT, takeEntryGuideRequest, takeEntryNewGameRequest } from '../entryRailBridge';
@@ -13,7 +12,6 @@ import { useHomeTemplates } from './HomeTemplates';
 import { HomeContinue } from './HomeContinue';
 import { HomeGettingStarted } from './HomeGettingStarted';
 import { HomeStartPaths } from './HomeStartPaths';
-import { publishHomeStartActions } from './home-start-actions';
 import styles from './HomeDashboard.module.css';
 
 interface Props {
@@ -30,7 +28,6 @@ interface Props {
 
 export function HomeDashboard({ projects, projectsLoading, onOpenProject,
   onImportFolder, onImportFolderResponse, onViewAllProjects, onOpenDoctor, onOpenEngineSettings, children }: Props) {
-  const { t } = useI18n();
   const folderImport = useOpenFolderImport({ onImportFolder, onImportFolderResponse });
   // The finished sample is one click: made, then opened, with the new-game
   // dialog only as the fallback when making it fails.
@@ -83,19 +80,6 @@ export function HomeDashboard({ projects, projectsLoading, onOpenProject,
     window.addEventListener(ENTRY_GUIDE_EVENT, onRequest);
     return () => window.removeEventListener(ENTRY_GUIDE_EVENT, onRequest);
   }, [projectsLoading, canSample]);
-  // The empty My Games list offers these same flows (`home-start-actions`).
-  const folderError = folderImport.error?.message ?? null;
-  useEffect(() => {
-    publishHomeStartActions({
-      ...(canSample ? { startSample } : {}),
-      sampleBusy: sample.busy,
-      ...(folderImport.available ? { openFolder } : {}),
-      folderBusy: folderImport.importing,
-      folderError,
-    });
-  }, [canSample, startSample, sample.busy, folderImport.available, openFolder, folderImport.importing, folderError]);
-  useEffect(() => () => publishHomeStartActions(null), []);
-
   const state = projects.length > 0 ? 'returning' : projectsLoading ? 'loading' : 'first';
 
   return <div className={styles.dashboard}>
@@ -107,10 +91,9 @@ export function HomeDashboard({ projects, projectsLoading, onOpenProject,
     {state !== 'first' && <HomeContinue projects={projects} templates={templateState.templates} loading={projectsLoading}
       onOpenProject={onOpenProject} onViewAll={onViewAllProjects} />}
     <div className={styles.composer} ref={composerRef}>{children}</div>
-    {state === 'first' && <HomeStartPaths className={styles.paths} label={t('home.paths.label')}
-      onIdea={focusComposer}
-      {...(folderImport.available ? { onOpenFolder: openFolder, folderBusy: folderImport.importing } : {})}
-      {...(canSample ? { sampleBusy: sample.busy, ...(guide?.status === 'done' ? { onSample: startSample } : { onGuide: startGuide }) } : {})} />}
+    {state === 'first' && canSample && <HomeStartPaths className={styles.paths}
+      guide={guide?.status !== 'done'} busy={sample.busy}
+      onStart={guide?.status === 'done' ? startSample : startGuide} />}
     {state === 'returning' && <HomeGettingStarted projects={projects} guide={guide}
       {...(canSample ? { onStartGuide: startGuide, guideBusy: sample.busy } : {})}
       onStartGame={focusComposer} onOpenProject={onOpenProject} />}

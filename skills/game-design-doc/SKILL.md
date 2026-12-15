@@ -2,9 +2,9 @@
 name: game-design-doc
 en_name: One-page game design document
 zh_name: 单页游戏设计文档
-description: "Create or revise a concise project GDD with a testable core loop, player verbs, win rules, loss rules and a playable scope, when the user asks for a written design or a scope check of an existing game. Not for planning a new game (the planning steps settle gameplay with the user), and not a mandatory document for an already specified code tweak."
-en_description: "Create or revise a concise project GDD with a testable core loop, player verbs, win rules, loss rules and a playable scope, when the user asks for a written design or a scope check of an existing game. Not for planning a new game (the planning steps settle gameplay with the user), and not a mandatory document for an already specified code tweak."
-zh_description: "在用户要求书面设计或检查既有游戏范围时，创建或修订简明项目 GDD，明确可验证的核心循环、玩家动作、胜负规则与可试玩范围；不用于规划新游戏（规划步骤会与用户确定玩法），也不为已明确的代码小改动强制增加文档。"
+description: "Write a one-page game design document on request or review the scope of an existing game. During new-game planning, use the focused guidance on the first minute of play and optional gameplay twists in chat."
+en_description: "Write a one-page game design document on request or review the scope of an existing game. During new-game planning, use the focused guidance on the first minute of play and optional gameplay twists in chat."
+zh_description: "按需编写单页游戏设计文档，或评估已有游戏的范围。规划新游戏时，在对话中使用开局第一分钟和玩法亮点的专项指导。"
 triggers:
   - one-page GDD
   - game design document
@@ -30,17 +30,19 @@ pixo:
 
 # One-page game design document
 
-Use the user's scope, existing GDD, project conventions, engine and version. Revise the relevant section for a small design change; create a new page only when needed. A design step can support an already authorized implementation task without becoming a new approval gate.
+Use the user's scope, existing GDD, project conventions, engine and version.
 
-A new game is planned in chat, step by step with the user (gameplay, art, engine, plan), and built one approved stage at a time. Do not run this page as a second planning process beside those steps, and do not write it while planning. After approval the approved plan is the design: write a GDD only when the user asks for one, from the confirmed plan, and keep its slice equal to the plan's stages instead of re-planning them.
+- **New-game planning** stays read-only. Use the focused design jobs below within the existing gameplay step and its confirmation. After approval, follow the confirmed stages.
+- **Scope review** compares proposed work with the agreed game. Report findings in the reply. For a broken path between screens and gameplay, `game-flow-review` covers the player action and its consequences when available.
+- **Written design** follows the quick path when requested. Revise only the affected sections. Continue authorized implementation without introducing a separate approval step.
 
 ## Quick path
 
 1. Read existing design notes and inspect only the prototype files needed to distinguish current behavior from proposals.
 2. Identify the player fantasy, central decision and repeatable action → consequence loop.
-3. Make start, win, loss, retry and persistence rules consistent; resolve only ambiguities that change the game.
-4. Fit a first playable slice of at most seven items to the requested scope, riskiest first. Name the cut systems and observable acceptance cases.
-5. Save to the project's existing design path, or `docs/GDD.md` if none exists; reread the saved text against one success and one failure path.
+3. Define entry, progress, and any win, loss, retry or persistence rules. For open-ended play, describe what changes after a cycle.
+4. Fit a first playable slice to the agreed scope. Name the cut systems and observable acceptance cases.
+5. Save to the project's existing design path, or `docs/GDD.md` if none exists. Check one complete path and a relevant alternative or failure if present.
 
 If baseline behavior needs inspection, use `pixo game verify --steps check,build,run --screenshot --json` or `pixo game playtest` (`pixo game run` is user-only). A document-only task does not require a build or asset generation.
 
@@ -58,7 +60,7 @@ When the task is one of these, also read the file named here. It adds the method
 | Situation | Response |
 | --- | --- |
 | Clear single-rule change | Update that rule and its acceptance case |
-| Rough idea without a loop | Draft one concise page with explicit reversible assumptions |
+| Rough idea without a loop | Suggest a loop with explicit reversible assumptions in the current planning step or requested document |
 | Choice changes the core game, such as co-op vs solo | Ask for the essential decision in a short `<question-form>`; continue independent inspection |
 | Broad feature wish list | Select a playable slice and name scope cuts |
 | Existing implementation also requested | Use the GDD to guide that work; continue within the authorized request |
@@ -68,9 +70,9 @@ Avoid a genre interview for decisions the brief or prototype already answers. Ma
 
 ## Hold the slice small
 
-- List the first playable as at most seven items, each a playable outcome rather than a system name. With more than seven, propose which items the core loop works without and move them to the cut list.
+- For an unsettled scope, aim for seven or fewer playable outcomes. Propose cuts that leave the loop intact. Preserve any already approved scope and stage order.
 - Keep cuts on the page under their own heading. A written cut ends repeated debate; a deleted one returns as a fresh request.
-- Order the build riskiest first: the least proven mechanic or the hardest technical question, not menus or the easiest art. If that item fails, little else has been built on it.
+- When proposing a first playable, test the least proven mechanic or technical question early on the core screen.
 - When the user names a shipped reference game, record which part of it the slice keeps. It sets a target for feel, not a feature list to copy.
 - For a scope check, compare the current plan and recent work (`git log` when the project uses git) with the saved slice and cut list. Report each addition as an addition and propose a cut or an explicit scope change; do not enlarge the slice silently.
 
@@ -133,14 +135,14 @@ Keep the page as short as the decision permits; an arbitrary word count is not a
 | --- | --- |
 | “Fun and replayable” as the core loop | Name actions, decisions and consequences that can be played |
 | Feature list without win, loss or retry rules | State each transition and what resets and what persists |
-| A twelve-item first playable built menus first | Seven or fewer playable items, riskiest first; the rest go to the cut list |
+| A large first playable built menus first | Start with a playable core action and propose deferring unrelated features |
 | Treat a proposed coin gate as current behavior | Inspect the actual goal condition and label the change |
 | Prescribe autoloads or a framework rewrite in the GDD | Map responsibilities only as far as implementation needs |
 | Require fresh approval after designing an already requested feature | Continue the authorized implementation; ask only for unresolved material choices |
 
 ## Done when
 
-- [ ] The saved page is readable. Each verb has an outcome; success, failure and retry cases agree with the rules.
-- [ ] Baseline facts, proposals and open decisions are distinct; the slice has at most seven items in build order and the cuts are written down.
-- [ ] Report the saved path and next playable result; difficulty estimates are labelled as estimates.
+- [ ] Each verb has an outcome. The applicable progress, failure and retry cases agree with the rules.
+- [ ] Baseline facts, proposals and open decisions are distinct. Scope changes and difficulty estimates are labelled.
+- [ ] For a requested document, report the saved path and next playable result.
 - [ ] If implementation was included, run `pixo game verify --steps check --json` for Godot or Unity, or `pixo game verify --steps build --json` for web, and play the acceptance cases. Add `--project <id>` when `PIXO_PROJECT_ID` is absent.

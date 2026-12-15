@@ -88,9 +88,9 @@ not get them, and one that could not be copied is left out because the agent cou
 read it. They stay out of
 `activeSkillDirs`, which also becomes each runtime's extra read access.
 
-The index is about 3,500 tokens for all built-in utility skills, less once the engine is known,
-and trimmed to only the planning skills (`game-key-image`, `game-design-doc`) while a new game's plan is still unapproved.
-That is a cost on every model request, mostly cached, accepted by the owner on 2026-11-07.
+The built-in index is filtered by engine. During new-game planning it includes only
+`game-design-doc`, `game-flow-review` and `game-key-image` when available.
+The actual cost depends on the staged skills.
 
 A skill whose full text is in the prompt never gets read, so the daemon reports it:
 `skills_loaded` (`skillIds`) goes out once before the agent starts, for explicit
@@ -256,13 +256,19 @@ and two steps never share a form. A step is never skipped because Game setup ans
   can read files is told to read `game-design-doc`'s `references/design-lenses.md` before its first
   gameplay form and offer its optional twists there (2026-12-02: linked only from the skill, Flash
   never opened it in planning).
+- When listed, [game-flow-review](../skills/game-flow-review/SKILL.md) informs the
+  first minute, the content of style samples and the screen states in the plan.
+  The shared prompt covers existing games and approved stages too. It scopes the
+  review to the affected flow and checks shared values against the controls and
+  displays they drive. Tool-free prompts keep the screen-content guidance without
+  asking the model to read a skill file. See [reviewing player flow](game-planning.md#reviewing-player-flow).
 - Art makes 2-3 small style samples of the confirmed game (`concept/style-<n>.png`) and the user
   picks one or asks for changes; the pick is the style reference the plan names. Samples are free
   with an own key or Codex. With only budget-paid models they cost about
   `ART_BUDGET_ESTIMATE_CREDITS.image` each. With no image model the agent asks whether to make them
   with credits and points at the approve bar's budget field and its Save button, which only the
   user can use (see [Art budget](#art-budget)); otherwise it describes styles in words with
-  reference games. Planning images have no count (owner, 2026-11-20): the user may ask for as
+  concrete differences in rendering, lighting and composition. Planning images have no count (owner, 2026-11-20): the user may ask for as
   many rounds as they like, and paid ones are bounded by their art budget.
 - Engine and tech is one confirming sentence when the engine is chosen and ready. A missing
   tool is raised and the user asked to install it or switch; an unchosen engine is recommended
@@ -464,11 +470,11 @@ Speed, 2026-11-16. A Flash step's own model time is often one or two seconds, so
   records the whole working tree in a private git repository before and after each model step, about
   1.2 s each in a game folder with art, for its own undo and revert, which OpenPixo never calls. The
   same real-binary test runs 50 steps in 29 s instead of 99 s, and checks no snapshot store appears.
-- A screenshot run or a playtest restarts the game and takes 30 to 60 s. The verification block says
-  so, says a playtest confirms a change and is not how to read the code (Flash had run three playtests
-  to measure enemy speed before changing anything), asks for a duration no longer than the script,
-  and reserves the full gameplay loop for a stage or a game. Fixes need only the affected part. The hosted agent
-  prompt repeats it in one line.
+- Visual evaluation targets 60–90 seconds for one comparison and a short replay of the changed
+  interaction. The agent shows the playable preview first. The web capture and command deadlines
+  bound individual runs. The prompt discourages additional vision calls and asks the agent to
+  identify unverified work when time runs out. Web mode can use an installed Chrome, Edge or
+  Playwright Chromium in an isolated context when the desktop capture host is absent.
 - Every bundled OpenCode run caps one tool call's output at 400 lines or 16 KB
   (`OPENCODE_TOOL_OUTPUT_LIMITS`, OpenCode's `tool_output`; its own cap is 2,000 lines or 50 KB).
   Past the cap OpenCode keeps a command's end and saves the whole output to a file it names.

@@ -2,6 +2,10 @@
 
 Phaser 3 + TypeScript + Vite 2D browser game starter.
 
+## First screen
+
+Before scene code, fill `src/visuals.json` from the approved concept and follow `VISUALS.md`. Use `preloadVisuals` and `mountVisuals` in the actual scene. First render the setting and actors, then one complete illustrated control with live text, then one playable interaction. Show this comparison for review before adding another screen. A starter rules check cannot verify your rendered game.
+
 ## Where things are
 
 - Entry: `src/main.ts` (`1280x720`, `Phaser.Scale.FIT`, Arcade Physics enabled, `roundPixels: true`). Split multi-screen games into `src/scenes/` (`Boot`, `Title`, `Game`, zoom-1 `Hud`, `Pause`) keeping each file under ~300 lines.
@@ -11,5 +15,8 @@ Phaser 3 + TypeScript + Vite 2D browser game starter.
 
 ## Check, run, playtest
 
-- `pnpm run check` (`tsc --noEmit && node checks/view.ts`), `pnpm run build` (`tsc --noEmit && node checks/view.ts && vite build --configLoader native`), `pnpm dev`. Keep `--configLoader native` on every Vite script.
-- Read `src/openpixo-view.json` and the controls table in `README.md`. Keep the simulation in world units. Use `src/view.ts` to map clicks and render positions. The UI board selects cells, side view supports jumps, and the other views allow free movement. Update this section when menus or new controls are added so playtest scripts reach active gameplay.
+- Use Node 24. After `pnpm install`, `pnpm run check` checks types and runs `checks/view.ts`, `pnpm run build` also bundles, and `pnpm dev` starts Vite. Keep `--configLoader native` on Vite scripts.
+- Check `modules` and `perspective` in `src/openpixo-view.json` before changing a scene. `src/main.ts` selects `platform-scene.ts`, `action-scene.ts`, a board kit (`kit-scene.ts`) or the plain scene.
+- Follow the controls in `README.md`. Enter performs a suggested board or RPG action. For the platformer, use J twice, then Space and D. Inspect `window.openpixoState()` after each step. Rules live under `src/openpixo/`.
+- In the plain scene, WASD, arrows or clicks move or select a UI cell. In side view, W, Up or Space jumps. Keep simulation in world units and use `src/view.ts` for projection and picking.
+- Keep the playtest inputs current when adding menus or changing controls.

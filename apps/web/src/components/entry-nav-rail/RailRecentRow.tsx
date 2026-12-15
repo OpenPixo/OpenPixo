@@ -548,7 +548,7 @@ export function RailRecentRow({
               }}
             >
               <DeleteMark />
-              <span>{t('designs.menuDelete')}</span>
+              <span>{t(project.metadata?.baseDir ? 'designs.removeAction' : 'designs.menuDelete')}</span>
             </Button>
           ) : null}
         </div>,

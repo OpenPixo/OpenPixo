@@ -1,0 +1,169 @@
+import { setTimeout as delay } from 'node:timers/promises';
+import type { Browser, Page } from 'playwright-core';
+import { GAME_ASSERTION_LIMITS, GAME_PLAYTEST_LIMITS as limits, GAME_SCREENSHOT_HOST_UNAVAILABLE,
+  GAME_VISUAL_INPUT_PROBE, GAME_VISUAL_PROBE, GAME_VISUAL_TIMEOUT_MS, gamePlaytestFps, isGameSnapshot, parseGamePlaytestRequest,
+  parseGameViewport, sameGameViewport, type GamePlaytestConsole, type GameSnapshot, type GameWebPlaytestCapture,
+  type ParsedGamePlaytestRequest, type GameWebCaptureResult } from '@openpixo/contracts';
+import type { GameWebCapture } from './verify.js';
+import { gameLocalUrl } from './verify-process.js';
+
+export function captureWithBrowserFallback(desktop?: GameWebCapture | null, fallback: GameWebCapture = browserCapture): GameWebCapture {
+  return async input => {
+    if (!gameLocalUrl(input.url) || !Number.isInteger(input.timeoutMs) || input.timeoutMs < 1 || input.timeoutMs > 120_000
+      || !Number.isInteger(input.waitMs) || input.waitMs < 0 || input.waitMs > 5000) {
+      return { status: 'failed', message: 'Invalid local capture request' };
+    }
+    const timeoutMs = Math.min(GAME_VISUAL_TIMEOUT_MS, input.timeoutMs);
+    const end = Date.now() + timeoutMs;
+    if (desktop) {
+      const result = await desktop({ ...input, timeoutMs });
+      if (result.status !== 'unavailable' || result.reasonCode !== 'SCREENSHOT_HOST_UNAVAILABLE') return result;
+    }
+    const left = end - Date.now();
+    if (left < 1) return { status: 'failed', message: 'Game capture timed out' };
+    return fallback({ ...input, timeoutMs: left });
+  };
+}
+
+// Use an installed browser only. No downloads, project-supplied executables, shared user profiles or extensions.
+async function launch(end: number): Promise<Browser | undefined> {
+  const { chromium } = await import('playwright-core');
+  const channels = process.platform === 'win32' ? ['msedge', 'chrome', undefined] : ['chrome', 'msedge', undefined];
+  for (const channel of channels) {
+    if (Date.now() >= end) break;
+    try {
+      return await chromium.launch({ ...(channel ? { channel } : {}), headless: true, chromiumSandbox: true,
+        timeout: Math.max(1, Math.min(6000, end - Date.now())), args: ['--disable-extensions'] });
+    } catch { /* The channel may not be installed. */ }
+  }
+}
+
+const browserCapture: GameWebCapture = async input => {
+  const end = Date.now() + input.timeoutMs;
+  let browser: Browser | undefined, timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const script = input.playtest && parseGamePlaytestRequest(input.playtest);
+    const viewport = parseGameViewport(input.viewport ?? script?.viewport);
+    if (script && (script.durationMs >= input.timeoutMs || (script.viewport && !sameGameViewport(viewport, script.viewport)))) {
+      throw new Error('Playtest exceeds capture time or has a different viewport');
+    }
+    browser = await launch(end);
+    if (!browser) return GAME_SCREENSHOT_HOST_UNAVAILABLE;
+    const context = await browser.newContext({ viewport, serviceWorkers: 'block', acceptDownloads: false, permissions: [] });
+    const origin = new URL(input.url).origin;
+    await context.route('**/*', route => {
+      const url = new URL(route.request().url());
+      return url.origin === origin && !url.username && !url.password ? route.continue() : route.abort();
+    });
+    await context.routeWebSocket('**/*', socket => {
+      const url = new URL(socket.url());
+      if (url.protocol === 'ws:' && url.host === new URL(origin).host) socket.connectToServer();
+      else void socket.close();
+    });
+    const page = await context.newPage();
+    context.on('page', popup => { if (popup !== page) void popup.close().catch(() => {}); });
+    page.setDefaultTimeout(Math.max(1, end - Date.now()));
+    const capture = async (): Promise<GameWebCaptureResult> => {
+      if (script) {
+        const playtest = await replay(page, input.url, script);
+        const visualProbe: unknown = await page.evaluate(GAME_VISUAL_INPUT_PROBE);
+        return { ...playtest.frames[0]!, status: 'passed', playtest, ...(typeof visualProbe === 'string' ? { visualProbe } : {}) };
+      }
+      await page.goto(input.url);
+      await page.locator('canvas').first().waitFor({ state: 'attached' });
+      await delay(input.waitMs);
+      const visualProbe: unknown = await page.evaluate(GAME_VISUAL_PROBE);
+      const pngBase64 = (await page.screenshot({ timeout: Math.max(1, end - Date.now()) })).toString('base64');
+      return { status: 'passed', pngBase64, ...viewport, ...(typeof visualProbe === 'string' ? { visualProbe } : {}) };
+    };
+    return await Promise.race([capture(), new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('Game capture timed out')), Math.max(1, end - Date.now()));
+    })]);
+  } catch (error) {
+    return { status: 'failed', message: error instanceof Error ? error.message : String(error) };
+  } finally { clearTimeout(timer); await browser?.close().catch(() => {}); }
+};
+
+async function replay(page: Page, url: string, script: ParsedGamePlaytestRequest): Promise<GameWebPlaytestCapture> {
+  const messages: GamePlaytestConsole[] = [], pageErrors: string[] = [], snapshots: GameSnapshot[] = [];
+  const frames: GameWebPlaytestCapture['frames'] = [];
+  let start = Date.now(), bytes = 0, pending = 1 + script.script.filter(s => 'capture' in s).length;
+  const elapsed = () => Date.now() - start;
+  page.on('console', message => {
+    const kind = message.type();
+    const level = kind === 'error' || kind === 'assert' ? 'error' : kind === 'warning' ? 'warning' : 'log';
+    if (messages.length < limits.consoleMessages || level === 'error') {
+      messages[Math.min(messages.length, limits.consoleMessages - 1)] = { level, text: message.text().slice(0, limits.messageLength), atMs: elapsed() };
+    }
+  });
+  page.on('pageerror', error => { if (pageErrors.length < limits.pageErrors) pageErrors.push(error.message.slice(0, limits.messageLength)); });
+  await page.addInitScript('window.__pixoTimes=[]; requestAnimationFrame(function tick(t){if(window.__pixoTimes.length<10000)window.__pixoTimes.push(t);requestAnimationFrame(tick)})');
+  await page.goto(url);
+  await page.evaluate('window.__pixoTimes=[]');
+  start = Date.now();
+  const frame = async (label?: string) => {
+    if (!label && frames.length >= limits.frames - pending) return;
+    const pngBase64 = (await page.screenshot()).toString('base64');
+    if (label) pending--;
+    if (bytes + pngBase64.length * (label ? 1 : pending + 1) > 16 * 1024 * 1024) {
+      if (label) throw new Error('Labelled frames exceed the capture budget. Shorten the script.');
+      return;
+    }
+    bytes += pngBase64.length;
+    frames.push({ ...page.viewportSize()!, atMs: elapsed(), pngBase64, ...(label ? { label } : {}) });
+  };
+  let next = script.captureIntervalMs;
+  const wait = async (ms: number) => {
+    const until = Math.min(script.durationMs, elapsed() + ms);
+    while (next < until) {
+      await delay(Math.max(0, next - elapsed()));
+      await frame();
+      next = Math.max(next + script.captureIntervalMs, elapsed());
+    }
+    await delay(Math.max(0, until - elapsed()));
+  };
+  await frame();
+  for (const step of script.script) {
+    if ('wait' in step) await wait(step.wait);
+    else if ('key' in step) {
+      if ('down' in step) await page.keyboard[step.down ? 'down' : 'up'](step.key);
+      else { await page.keyboard.down(step.key); await wait(step.holdMs ?? 80); await page.keyboard.up(step.key); }
+    } else if ('click' in step) await page.mouse.click(...step.click);
+    else if ('move' in step) await page.mouse.move(...step.move);
+    else if ('mouseDown' in step) { await page.mouse.move(...step.mouseDown); await page.mouse.down(); }
+    else if ('mouseUp' in step) { await page.mouse.move(...step.mouseUp); await page.mouse.up(); }
+    else if ('drag' in step) {
+      const { from, to, durationMs = 300 } = step.drag;
+      await page.mouse.move(...from); await page.mouse.down();
+      const count = Math.max(1, Math.min(60, Math.round(durationMs / 16)));
+      for (let i = 1; i <= count; i++) {
+        await wait(durationMs / count);
+        await page.mouse.move(from[0] + (to[0] - from[0]) * i / count, from[1] + (to[1] - from[1]) * i / count);
+      }
+      await page.mouse.up();
+    } else {
+      if (script.assertions || script.assertGenre) {
+        const json: unknown = await page.evaluate(`(() => {
+          if (typeof window.openpixoState !== 'function') return null;
+          const state = window.openpixoState();
+          if (!state || typeof state.then === 'function') throw Error('Expected synchronous game state');
+          const text = JSON.stringify(state);
+          if (text.length > ${GAME_ASSERTION_LIMITS.snapshotBytes}) throw Error('Oversized game state');
+          return text;
+        })()`);
+        if (json !== null) {
+          if (typeof json !== 'string' || Buffer.byteLength(json) > GAME_ASSERTION_LIMITS.snapshotBytes) throw new Error('Invalid snapshot');
+          const snapshot: unknown = { step: step.capture, state: JSON.parse(json) };
+          if (!isGameSnapshot(snapshot)) throw new Error('Invalid snapshot');
+          snapshots.push(snapshot);
+        }
+      }
+      await frame(step.capture);
+    }
+  }
+  await wait(script.durationMs);
+  await frame('final');
+  const times: unknown = await page.evaluate('window.__pixoTimes.slice(0,10000)');
+  return { completed: true, frames, durationMs: elapsed(), fps: gamePlaytestFps(Array.isArray(times) ? times : []),
+    console: messages, pageErrors, ...(snapshots.length ? { snapshots } : {}) };
+}

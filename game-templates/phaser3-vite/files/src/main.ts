@@ -4,10 +4,11 @@ import config from './openpixo-view.json?raw';
 import { createView, readPerspective, type Point } from './view';
 import { kitScene } from './kit-scene';
 import { actionScene } from './action-scene';
+import { platformScene } from './platform-scene';
 
 const setup = JSON.parse(config);
 const mode = readPerspective(setup.perspective);
-const action = actionScene(setup.modules, mode);
+const action = platformScene(setup.modules) ?? actionScene(setup.modules, mode);
 const drawGrid = (lines: Phaser.GameObjects.Graphics, view: ReturnType<typeof createView>, step: number) => {
   const { project, limit } = view;
   function segment(a: Point, b: Point) {

@@ -195,7 +195,7 @@ describe('AMR 形态(rawTitle)在跑的时候:是折叠块、展开着、输出�
   it('summary 是人话 + 秒数,命令原文只在正文里(D58)', () => {
     render(<ToolRow running row={rawRunning()} />);
     const summary = fold().querySelector('summary');
-    expect(summary?.textContent).toContain('安装了依赖');
+    expect(summary?.textContent).toContain('安装项目所需的软件包');
     expect(summary?.textContent, '命令原文不上摘要').not.toContain('npm install');
     expect(summary?.textContent).toContain('4.1s');
   });
@@ -249,23 +249,23 @@ describe('反向对照:用户自己动过的,生命周期不许拨回去', () =>
   });
 });
 
-describe('反向对照:失败那一档行为不变', () => {
-  /*
-   * 失败的 rawTitle 命令**不走这一支**(条件里写死 `!row.failed`),它落到兜底那一行:
-   * `<code>{row.title}</code>` + 「失败」按钮。这次改动一个字都不许碰它。
-   */
-  it('失败的命令行仍然是单行,不是折叠块', () => {
-    render(<ToolRow row={rawSettled({ failed: true, failReason: 'exit 1' })} />);
-    expect(document.querySelector('details'), '失败那档不该被顺手改成折叠块').toBeNull();
+describe('手动查看失败命令的详情', () => {
+  it('摘要保留失败标记，原始命令和错误都能找到', () => {
+    render(<ToolRow row={rawSettled({ failed: true, failReason: 'exit 1', terminal: null })} />);
+    expect(fold().open).toBe(true);
     expect(screen.getByText('失败')).toBeTruthy();
-    expect(screen.getByText('npm install')).toBeTruthy();
+    expect(fold().querySelector('summary')?.textContent).not.toContain('npm install');
+    expect(fold().textContent).toContain('npm install');
+    expect(fold().textContent).toContain('exit 1');
   });
 
-  it('失败的命令行不显示终端输出(和修之前一样)', () => {
+  it('收起时隐藏失败输出，展开能查看原文', () => {
     const { container } = render(
-      <ToolRow row={rawSettled({ failed: true, terminal: 'ELIFECYCLE  Command failed.' })} />,
+      <ToolRow compactCommands row={rawSettled({ failed: true, terminal: 'ELIFECYCLE  Command failed.' })} />,
     );
     expect(container.textContent).not.toContain('ELIFECYCLE');
+    clickSummary(fold());
+    expect(container.textContent).toContain('ELIFECYCLE');
   });
 });
 

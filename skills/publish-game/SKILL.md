@@ -35,7 +35,7 @@ pixo:
 
 ## Quick path
 
-1. Confirm the game runs and builds: `pixo game verify --steps build --json`.
+1. Check that the web build succeeds with `pixo game verify --steps build --json`.
 2. Run `pixo publish --json`. It builds the game, uploads the output and waits. Publishing again updates the same link and keeps its URL.
 3. Report the link from `game.url`, plus the title if you set one. Tell the creator that anyone with the link can play it.
 

@@ -6,117 +6,24 @@ import { StrictMode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import {
-  RecentProjectsStrip,
-} from '../../src/components/RecentProjectsStrip';
-import {
-  fetchProjectFiles,
-  fetchProjectFileText,
-  invalidateProjectFilesCache,
-} from '../../src/providers/registry';
+import { RecentProjectsStrip } from '../../src/components/RecentProjectsStrip';
+import { fetchProjectFiles } from '../../src/providers/registry';
 import type { Project } from '../../src/types';
 
-const recentWorkspaceState = vi.hoisted(() => ({
-  context: {
-    
-    workspaceType: 'team',
-    workspaceMemberId: 'wm-1',
-    role: 'member',
-    memberStatus: 'active',
-    lifecycleState: 'active',
-    billingState: 'active',
-    providerMode: 'platform_credits',
-    planId: null,
-    seatSummary: { seatLimit: 5, usedSeats: 2, availableSeats: 3 },
-    permissions: {},
-    teamId: 'team-1',
-  },
-}));
-
-
-
 vi.mock('../../src/providers/registry', () => ({
-  fetchProjectFileText: vi.fn(async (projectId: string, name: string) => {
-    if (projectId === 'project-ds' && name === 'brand.json') {
-      return JSON.stringify({
-        logo: { primary: 'logos/favicon-1.png' },
-        imagery: { samples: [{ file: 'imagery/cover-0.png', kind: 'cover' }] },
-      });
-    }
-    if (projectId === 'project-ds-fallback' && name === 'brand.json') {
-      return JSON.stringify({
-        logo: {
-          primary: 'logos/favicon-1.png',
-          alternates: ['logos/wordmark.svg'],
-        },
-      });
-    }
-    return null;
-  }),
   fetchProjectFiles: vi.fn(async (projectId: string) => {
-    if (projectId === 'project-ds') {
-      return [
-        { name: 'favicon-1.png', path: 'logos/favicon-1.png', kind: 'image', mtime: 4, size: 0, mime: 'image/png' },
-        { name: 'cover-0.png', path: 'imagery/cover-0.png', kind: 'image', mtime: 3, size: 0, mime: 'image/png' },
-      ];
-    }
-    if (projectId === 'project-ds-fallback') {
-      return [
-        { name: 'favicon-1.png', path: 'logos/favicon-1.png', kind: 'image', mtime: 4, size: 0, mime: 'image/png' },
-        { name: 'wordmark.svg', path: 'logos/wordmark.svg', kind: 'image', mtime: 3, size: 0, mime: 'image/svg+xml' },
-      ];
-    }
-    if (projectId === 'project-html') {
-      return [{ name: 'index.html', kind: 'html', mtime: 200, size: 0, mime: 'text/html' }];
-    }
-    if (projectId === 'project-deck') {
-      return [{ name: 'index.html', kind: 'html', mtime: 400, size: 0, mime: 'text/html' }];
-    }
-    return [];
+    if (projectId !== 'project-html' && projectId !== 'project-deck') return [];
+    const mtime = projectId === 'project-html' ? 200 : 400;
+    return [{ name: 'index.html', kind: 'html', mtime, size: 0, mime: 'text/html' }];
   }),
-  invalidateProjectFilesCache: vi.fn(),
-  projectFileUrl: (
-    projectId: string,
-    fileName: string,
-    workspaceContext?: { workspaceId: string; workspaceMemberId: string } | null,
-  ) => {
-    const base = `/api/projects/${projectId}/files/${fileName}`;
-    return workspaceContext
-      ? `${base}?workspaceId=${workspaceContext.workspaceId}&workspaceMemberId=${workspaceContext.workspaceMemberId}`
-      : base;
-  },
+  projectFileUrl: (id: string, name: string) => '/api/projects/' + id + '/files/' + name,
 }));
 
 afterEach(() => {
   cleanup();
-  Object.assign(recentWorkspaceState.context, {
-    displayName: undefined,
-    avatarUrl: undefined,
-  });
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  vi.mocked(invalidateProjectFilesCache).mockClear();
-  vi.mocked(fetchProjectFiles).mockReset().mockImplementation(async (projectId: string) => {
-    if (projectId === 'project-ds') {
-      return [
-        { name: 'favicon-1.png', path: 'logos/favicon-1.png', kind: 'image', mtime: 4, size: 0, mime: 'image/png' },
-        { name: 'cover-0.png', path: 'imagery/cover-0.png', kind: 'image', mtime: 3, size: 0, mime: 'image/png' },
-      ];
-    }
-    if (projectId === 'project-ds-fallback') {
-      return [
-        { name: 'favicon-1.png', path: 'logos/favicon-1.png', kind: 'image', mtime: 4, size: 0, mime: 'image/png' },
-        { name: 'wordmark.svg', path: 'logos/wordmark.svg', kind: 'image', mtime: 3, size: 0, mime: 'image/svg+xml' },
-      ];
-    }
-    if (projectId === 'project-html') {
-      return [{ name: 'index.html', kind: 'html', mtime: 200, size: 0, mime: 'text/html' }];
-    }
-    if (projectId === 'project-deck') {
-      return [{ name: 'index.html', kind: 'html', mtime: 400, size: 0, mime: 'text/html' }];
-    }
-    return [];
-  });
+  vi.mocked(fetchProjectFiles).mockReset();
 });
 
 function project(overrides: Partial<Project>): Project {
@@ -141,48 +48,10 @@ function projects(count: number): Project[] {
   );
 }
 
-function stubCoverProbe(status = 200, statusText = 'OK', body = '<html><body>slide</body></html>') {
-  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-    return {
-    ok: status >= 200 && status < 300,
-    status,
-    statusText,
-    // Deck cards read the cover document (GET) to build their first-slide
-    // srcDoc; plain HTML cards only HEAD-probe it.
-    text: async () => body,
-    } as Response;
-  });
+function stubCoverProbe(status = 200, statusText = 'OK') {
+  const fetchMock = vi.fn(async () => new Response(null, { status, statusText }));
   vi.stubGlobal('fetch', fetchMock);
   return fetchMock;
-}
-
-type EventSourceListener = (event: unknown) => void;
-class MockWorkspaceEventSource {
-  static instances: MockWorkspaceEventSource[] = [];
-  onopen: (() => void) | null = null;
-  onerror: (() => void) | null = null;
-  listeners = new Map<string, Set<EventSourceListener>>();
-
-  constructor(readonly url: string) {
-    MockWorkspaceEventSource.instances.push(this);
-  }
-
-  addEventListener(name: string, listener: EventSourceListener): void {
-    if (!this.listeners.has(name)) this.listeners.set(name, new Set());
-    this.listeners.get(name)!.add(listener);
-  }
-
-  removeEventListener(name: string, listener: EventSourceListener): void {
-    this.listeners.get(name)?.delete(listener);
-  }
-
-  dispatch(name: string, data: unknown): void {
-    for (const listener of this.listeners.get(name) ?? []) {
-      listener({ data: JSON.stringify(data) });
-    }
-  }
-
-  close(): void {}
 }
 
 describe('RecentProjectsStrip', () => {
@@ -196,6 +65,34 @@ describe('RecentProjectsStrip', () => {
     )?.[1];
     expect(gridThumb).toContain('min-height: 0');
     expect(gridThumb).not.toContain('min-height: 108px');
+  });
+
+  it('rescans updated covers, skips unchanged versions and ignores late results', async () => {
+    const file = (name: string) => ({ name, kind: 'image' as const, mtime: 1, size: 10, mime: 'image/png' });
+    let finish!: (value: ReturnType<typeof file>[]) => void;
+    let firstSignal: AbortSignal | undefined;
+    const read = vi.mocked(fetchProjectFiles);
+    read.mockImplementationOnce((_id, options) => {
+      firstSignal = options?.signal;
+      return new Promise(resolve => { finish = resolve; });
+    }).mockResolvedValueOnce([file('current.png')]).mockResolvedValueOnce([file('latest.png')]);
+    const strip = (updatedAt: number) => (
+      <RecentProjectsStrip space="drafts" projects={[project({ id: 'cover', updatedAt })]} onOpen={vi.fn()} />
+    );
+    const { container, rerender } = render(strip(1));
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+    rerender(strip(1));
+    expect(read).toHaveBeenCalledTimes(1);
+    rerender(strip(2));
+    expect(firstSignal?.aborted).toBe(true);
+    const cover = () => container.querySelector('img')?.getAttribute('src');
+    await waitFor(() => expect(cover()).toContain('current.png'));
+    await act(async () => { finish([file('old.png')]); });
+    expect(cover()).toContain('current.png');
+    rerender(strip(3));
+    await waitFor(() => expect(cover()).toContain('latest.png'));
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(read).toHaveBeenLastCalledWith('cover', expect.objectContaining({ fresh: true, requireAuthoritative: true }));
   });
 
   it('aborts an unresolved background cover read when Home unmounts for a reopen', async () => {
@@ -266,7 +163,7 @@ describe('RecentProjectsStrip', () => {
     expect(fetchProjectFiles).toHaveBeenCalledTimes(2);
   });
 
-  it('resumes the bounded cover scan when a shared-project foreground open fails', async () => {
+  it('resumes the bounded cover scan when opening a project fails', async () => {
     const activeSignals = new Set<AbortSignal>();
     vi.mocked(fetchProjectFiles).mockImplementation((_projectId, options) => {
       const signal = options?.signal;
@@ -539,50 +436,29 @@ describe('RecentProjectsStrip', () => {
 });
 
 describe('recvqbipG9QDTt — a narrowing type filter stays visible and resettable', () => {
-  // RecentProjectsStrip mounts once per host view and stays alive across
-  // EntryShell tab switches — Home's instance in particular is only ever
-  // hidden via `content-visibility`, never unmounted — so kindFilter /
-  // ownerFilter state survives a round trip through another tab. The cue is
-  // the filter trigger printing the picked value, and the reset is picking
-  // "Any type" back; OPEND-3107 keeps the row at the Demo's three controls,
-  // so there is no separate clear chip to look for.
-  it('prints the picked type on the trigger once the filter hides every project, and Any type restores the grid', () => {
-    render(
-      <RecentProjectsStrip
-        projects={[project({ id: 'project-1', name: 'Only Project' })]}
-        onOpen={() => {}}
-        heading="All projects"
-      />,
-    );
-
-    // Every project here falls back to the 'prototype' filter bucket
-    // (projectKindFilterCategory's default), so filtering to Image leaves zero
-    // matches — exactly the "did my projects disappear?" scenario reported.
+  it('offers only types in this library and resets a filter when the last matching game disappears', () => {
+    const game = project({ id: 'solo', name: 'Only game' });
+    const image = project({ id: 'art', name: 'Cover art', metadata: { kind: 'image' } });
+    const video = project({ id: 'movie', name: 'Movie', metadata: { kind: 'video' } });
+    const strip = (projects: Project[]) => <RecentProjectsStrip projects={projects} onOpen={vi.fn()} space="drafts" />;
+    const { rerender } = render(strip([game]));
+    expect(screen.queryByRole('button', { name: 'Any type' })).toBeNull();
+    rerender(strip([game, image, video]));
     fireEvent.click(screen.getByRole('button', { name: 'Any type' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Image' }));
-
-    expect(screen.queryByText('Only Project')).toBeNull();
-    expect(screen.queryByTestId('recent-projects-clear-filters')).toBeNull();
-    const trigger = screen.getByRole('button', { name: 'Image' });
-    expect(trigger.classList.contains('recent-projects__filter')).toBe(true);
-
-    fireEvent.click(trigger);
-    fireEvent.click(screen.getByRole('button', { name: 'Any type' }));
-
-    expect(screen.getByText('Only Project')).toBeTruthy();
+    const menu = within(screen.getByRole('menu'));
+    expect(menu.queryByText('HyperFrames')).toBeNull();
+    fireEvent.click(menu.getByText('Image'));
+    expect(screen.getByText('Cover art')).toBeTruthy();
+    expect(screen.queryByText('Only game')).toBeNull();
+    rerender(strip([game, video]));
+    expect(screen.getByText('Only game')).toBeTruthy();
+    expect(screen.getByText('Movie')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Any type' })).toBeTruthy();
   });
 });
 
 describe('recvqaRqM0dv2x — per-card Duplicate menu item', () => {
-  // Duplicating a project you did not create always 403s (the daemon's
-  // canDuplicate mirrors canMutate: privileged-or-selfCreated only). The item
-  // used to render without the same ownedBySelf gate Rename/Delete already
-  // carry, so it stayed enabled on a foreign team-shared card and looked like
-  // a dead click when pressed.
-  
-
-  it('keeps Duplicate enabled and wired for a project the current member created', () => {
+  it('duplicates the chosen game', () => {
     const onDuplicate = vi.fn();
     render(
       <RecentProjectsStrip
@@ -601,21 +477,8 @@ describe('recvqaRqM0dv2x — per-card Duplicate menu item', () => {
   });
 });
 
-function stubUnsharedProjectDelete() {
-  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-    const projectId = String(input).match(/\/api\/projects\/([^/]+)\/share-state/)?.[1];
-    if (!projectId) throw new Error(`Unexpected fetch: ${String(input)}`);
-    return new Response(JSON.stringify({
-      projectId, hasEverShared: false, bindingExists: false, publications: [],
-    }), { headers: { 'Content-Type': 'application/json' } });
-  }));
-}
-
-describe('A5 — main no-share delete baseline', () => {
-  // Recorded before A5 implementation; production dialog and translations are
-  // byte-identical to main 8e372744dda55f3b2d090d5bcdfd6ceabdc119b5.
-  it('preserves the no-share dialog DOM and cancelling never deletes', async () => {
-    stubUnsharedProjectDelete();
+describe('Project deletion confirmation', () => {
+  it('names the game and keeps it when the user cancels', async () => {
     const onDelete = vi.fn();
     render(
       <RecentProjectsStrip
@@ -627,9 +490,7 @@ describe('A5 — main no-share delete baseline', () => {
     fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }));
     const dialog = screen.getByRole('alertdialog');
-    await within(dialog).findByText('Delete "My project"?');
-    // React useId depends on prior renders, not product state. Preserve every
-    // other byte, including the title/aria-labelledby relationship.
+    await within(dialog).findByText("Permanently delete \"My project\" and all its files? This can't be undone.");
     expect(dialog.getAttribute('aria-modal')).toBe('true');
     expect(within(dialog).getByRole('button', { name: /Delete/ })).toBeEnabled();
     expect(onDelete).not.toHaveBeenCalled();
@@ -644,7 +505,6 @@ describe('recvqbh189zBY6 — single-card delete confirmation', () => {
   // 403/network failure closed the confirm dialog exactly like a success —
   // the project stayed put with no signal anything had gone wrong.
   it('keeps the dialog open with a visible error when the delete request fails', async () => {
-    stubUnsharedProjectDelete();
     const onDelete = vi.fn(async () => false);
     render(
       <RecentProjectsStrip
@@ -658,7 +518,7 @@ describe('recvqbh189zBY6 — single-card delete confirmation', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }));
 
     const dialog = await screen.findByRole('alertdialog');
-    await within(dialog).findByText('Delete "My project"?');
+    await within(dialog).findByText("Permanently delete \"My project\" and all its files? This can't be undone.");
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
 
     await waitFor(() => {
@@ -670,7 +530,6 @@ describe('recvqbh189zBY6 — single-card delete confirmation', () => {
   });
 
   it('closes the dialog on a successful delete', async () => {
-    stubUnsharedProjectDelete();
     const onDelete = vi.fn(async () => true);
     render(
       <RecentProjectsStrip
@@ -684,7 +543,7 @@ describe('recvqbh189zBY6 — single-card delete confirmation', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }));
 
     const dialog = await screen.findByRole('alertdialog');
-    await within(dialog).findByText('Delete "My project"?');
+    await within(dialog).findByText("Permanently delete \"My project\" and all its files? This can't be undone.");
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
 
     await waitFor(() => {
@@ -694,7 +553,6 @@ describe('recvqbh189zBY6 — single-card delete confirmation', () => {
   });
 
   it('submits at most one delete while the request is pending', async () => {
-    stubUnsharedProjectDelete();
     let resolveDelete!: (value: true) => void;
     const pendingDelete = new Promise<true>((resolve) => {
       resolveDelete = resolve;
@@ -712,7 +570,7 @@ describe('recvqbh189zBY6 — single-card delete confirmation', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }));
 
     const dialog = await screen.findByRole('alertdialog');
-    await within(dialog).findByText('Delete "My project"?');
+    await within(dialog).findByText("Permanently delete \"My project\" and all its files? This can't be undone.");
     const deleteButton = within(dialog).getByRole('button', { name: 'Delete' });
     fireEvent.click(deleteButton);
     fireEvent.click(deleteButton);

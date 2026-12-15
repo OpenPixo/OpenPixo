@@ -3,14 +3,17 @@ import { assessBatch, assessGame, qualityMarkdown, type QualityEvidence } from '
 import { captureQuality, parseQualityPlan } from '../lib/batch/quality-live.ts';
 import * as driver from '../lib/batch/driver.ts';
 
+const sold = { day: 2, coins: 5, harvested: 1, inventory: [{ id: 'herb', harvest: 1, goods: 0 }], fields: [] };
 const farm: QualityEvidence = {
   brief: 'Harvest', genre: 'life-sim', agent: 'local A', engine: 'phaser', seed: 123, firstPlayable: true,
   snapshots: [
     { step: 'plant', state: { planted: 1, day: 1 } },
     { step: 'sleep', state: { day: 2 } },
-    { step: 'harvest', state: { harvested: 1, coins: 2 } },
-    { step: 'sell', state: { coins: 5, reloads: 0 } },
-    { step: 'reload', state: { coins: 5, reloads: 1 } },
+    { step: 'harvest', state: { harvested: 2, coins: 2 } },
+    { step: 'sell', state: { ...sold, saves: 0 } },
+    { step: 'save', state: { ...sold, saves: 1, loads: 0 } },
+    { step: 'reset', state: { day: 1, loads: 0 } },
+    { step: 'reload', state: { ...sold, loads: 1 } },
   ],
 };
 
@@ -23,6 +26,27 @@ const story: QualityEvidence = {
 };
 
 describe('genre quality from game evidence', () => {
+  it('does not certify the old in-memory sale rollback as a saved game', () => {
+    const rollback = [
+      ...farm.snapshots!.slice(0, 3),
+      { step: 'sell', state: { day: 2, coins: 5, harvested: 1, inventory: [{ id: 'herb', harvest: 1 }], reloads: 0 } },
+      { step: 'reload', state: { day: 99, coins: 5, harvested: 0, inventory: [], reloads: 1 } },
+    ];
+    const result = assessGame({ ...farm, snapshots: rollback });
+    expect(result.outcomes).toMatchObject({ coreLoop: false, saveReload: false });
+  });
+
+  it('does not infer persistence from an arbitrary capture named reload', () => {
+    const result = assessGame({ ...farm, loopChecks: [{ step: 'reload', path: 'coins', op: 'gt', value: 0 }] });
+    expect(result.outcomes.saveReload).toBeNull();
+  });
+
+  it.each([{ day: 99 }, { inventory: [] }, { inventory: [{ id: 'berry', harvest: 1, goods: 0 }] },
+    { fields: [{ id: 'herb', daysLeft: 1 }] }])('rejects a complete trace with a damaged farm %j', damage => {
+    const snapshots = farm.snapshots!.map(s => s.step === 'reload' ? { ...s, state: { ...s.state, ...damage } } : s);
+    expect(assessGame({ ...farm, snapshots }).outcomes).toMatchObject({ coreLoop: false, saveReload: false });
+  });
+
   const plan = {
     brief: farm.brief, genre: farm.genre,
     playtest: { durationMs: 5000, script: farm.snapshots!.map(s => ({ capture: s.step })) },
@@ -118,13 +142,14 @@ describe('genre quality from game evidence', () => {
   });
 
   it.each([farm, story])('requires a completed reload in $genre even when the values match', evidence => {
-    const snapshots = evidence.snapshots!.map(s => s.step === 'reload' ? { ...s, state: { ...s.state, reloads: 0 } } : s);
+    const snapshots = evidence.snapshots!.map(s => s.step === 'reload' ? { ...s, state: { ...s.state, reloads: 0, loads: 0 } } : s);
     expect(assessGame({ ...evidence, snapshots }).outcomes).toMatchObject({ coreLoop: false, saveReload: false });
   });
 
   it.each([
     { inputSupported: false, console: [], status: 'passed' },
     { inputSupported: true, console: [{ level: 'error', text: 'broken' }], status: 'failed' },
+    { inputSupported: true, console: [], status: 'failed' },
   ])('does not award gameplay metrics when the host failed a run ($status)', async ({ status, ...fields }) => {
     const row: QualityEvidence = { brief: farm.brief, genre: farm.genre, agent: farm.agent, engine: farm.engine };
     const request = vi.spyOn(driver, 'api')

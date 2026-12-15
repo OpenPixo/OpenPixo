@@ -30,11 +30,19 @@ These TypeScript modules run without a game engine or background timers. Your ga
 | `loot` | `rollLoot` accepts item IDs, chances and quantities. `rollEquipment` adds rarity and an affix. Use the returned seed for the next roll. |
 | `crafting` | Give `craft` a bag, recipe, `exchangeItems` and optional batch count. Replace the bag only on success. |
 | `building` | Preview the rotated footprint with `placementCells`. Use `placeBuilding` to check occupancy and pay for construction. |
-| `quests` | `startQuest` creates progress. Advance objectives with `advanceQuest` or `chooseReply`. Store the new state and inventory from a successful `claimQuest` to prevent duplicate rewards. |
+| `quests` | `startQuest` creates progress. Advance objectives with `advanceQuest` or `chooseReply`. Store the new state and inventory from a successful `claimQuest` to prevent duplicate rewards. Phaser boards use `createBoardQuest` to connect actions, events and an inventory reward when selected. |
 | `economy` | Use `quoteTrade` for the current price. Pass `exchangeItems` into `trade` and keep the returned inventory, coin balance and offer together. |
 | `world` | `worldAt` maps game minutes and a seed to calendar, daylight and weather. `offlineProduction` takes milliseconds and caps elapsed time. Save its new clock alongside the rewards. |
 | `events` | Subscribe with `createEventBus().on`. Call the returned unsubscribe function when the scene closes. |
 | `persistence` | Encode state keyed by module ID with `saveModules`. Pass the corresponding validators and version to `loadModules`. Replace live state only after all checks succeed. |
+
+### Extending a kit
+
+- `abilityTargets(origin, actors, range, { limit, chainRange, visible })` returns actors in nearest-first hit order. Omit `chainRange` for a single circular area. Each actor needs a unique ID and world coordinates. The optional visibility callback checks each hop. `resetSkills(nodes, learned, points, id)` refunds the chosen skill and its dependents. Omit the ID for a full refund.
+- `patrolAxis` reflects movement at both ends of a line. `bossStage` accepts descending fractions of maximum health. Use the returned stage to select attack timing.
+- `rollEquipment` accepts `affixCount` and returns distinct weighted `affixes`. The original `affix` field is the first roll. Give items a `setId` and pass a fourth argument to `statValue` with the bonuses and piece thresholds for each set.
+- `moveStack(bag, from, to, quantity?)` splits, merges or swaps stacks. Target the first free index to split into a new slot. `useItem(bag, id, state, effect)` returns both updated values or `null`. Make the effect pure and return `null` if the item would be wasted.
+- `queueCraft` reserves materials at enqueue time. Save the returned bag and queue together. Call `advanceCrafts` with elapsed milliseconds. A blocked job stays at zero until the output fits. `upgradeBuilding` checks the old blueprint, tests the rotated replacement at the same location and only then charges its cost.
 
 ## Turn and board games
 
@@ -44,10 +52,11 @@ Each file below exports `createKit(config?)`, `defaultConfig` and `demoSteps`. C
 | --- | --- |
 | `deckbuilder.ts` | Cards, initial deck, hand size, encounter goals and rewards |
 | `tower-defense.ts` | Waves, enemy movement, targeting, tower upgrades and spending |
-| `farming.ts` | Plots, seasons, crops, harvests, sales and crafting |
+| `farming.ts` | Plots, seasons, crops, harvests, sales and crafting. Pass a zero-based slot to `act('plant', slot)` to target a plot. `state(true)` gives a compact board snapshot for large catalogues. |
 | `rpg.ts` | HP, mana, ability damage, burn duration, encounters and XP rewards |
 | `tactics.ts` | Terrain rows, unit stats, cover and enemy movement around blocked cells |
 | `management.ts` | Supplies, production cost, prices, demand, capacity, rent and season goals |
+| `survival-craft.ts` | Camp seed and target nights. Pass the installed modules as the second argument to `createKit`. Optional `act('build', slot)` starts a two-cell shelter at a highlighted tile. |
 
 For example, in a Phaser tactics project this records the default sequence from a fresh run.
 
@@ -64,6 +73,8 @@ const snapshots = demoSteps.map(step => {
 Each tactics tile occupies one character of `state().board`, indexed by `y * width + x`. In the `terrain` configuration, `P` and `E` mark the initial unit positions, `#` blocks movement, `+` provides cover and `.` is open ground. For other renderers, map the same world cells through the active camera. After changing rules or data, check whether the default sequence is still legal and update the playtest accordingly.
 
 ## Real-time action and seeded runs
+
+Use `createPlatformer(modules, config?)` for the side-view starter. Pass elapsed seconds and a horizontal axis from −1 to 1 to `tick`. Send `jump`, `strike`, `roll` and `restart` on the input edge with `act`. The rules handle buffered jumps, grace after leaving a ledge, combos, timed evasion, patrols, falls and a final boss. The game can resume mid-jump with `save` and `load`.
 
 The [Phaser action scene](../../game-templates/phaser3-vite/files/src/action-scene.ts) supplies the installed module exports to `createActionKit` in `action-rpg.ts`. It converts screen input to world coordinates and renders the resulting state. With `runs` installed, the same scene uses a seeded dungeon and offers an upgrade between floors. Check the [Phaser controls](../../game-templates/phaser3-vite/files/README.md#action-rpg-and-roguelike) when adding new actions or changing the default encounter.
 
@@ -85,6 +96,8 @@ console.log(firstFloor.exit, secondFloor.entrance, next.floor, next.meta);
 
 Store the save string in the game's own storage. A game that allows mid-room saves also needs to keep actor positions, changed tiles, collected items and other live state. A seed reproduces the original layout.
 
+At an upgrade, `runEvent(run)` previews the seeded alternative to power or vitality. Choose `event` to take that reward. At victory or defeat, check `canInvest(run)` before calling `advanceRun(run, 'invest')`. Each purchase costs two currency and grants one permanent power up to five. A restart keeps unspent currency and permanent power, and clears floor bonuses.
+
 ## Real-time 3D
 
 Use `createExploration(map)` from `exploration.ts` with `defaultMap` as a starting point. The player can collect a key, open a locked passage and reach the exit. Use `createRace(options)` from `racing.ts` to configure a circuit based on `defaultTrack`. The race uses assisted steering, ordered checkpoints and a best-lap ghost. The [Three.js project](../../game-templates/threejs-vite/files/README.md) supplies the camera, input and rendering.
@@ -103,6 +116,7 @@ node game-sdk/openpixo-gameplay/checks/runtime.ts
 node game-sdk/openpixo-gameplay/checks/crafting.ts
 node game-sdk/openpixo-gameplay/checks/world.ts
 node game-sdk/openpixo-gameplay/checks/action-rpg.ts
+node game-sdk/openpixo-gameplay/checks/starter-loops.ts
 node game-sdk/openpixo-gameplay/checks/deckbuilder.ts
 node game-sdk/openpixo-gameplay/checks/tower-defense.ts
 node game-sdk/openpixo-gameplay/checks/farming.ts

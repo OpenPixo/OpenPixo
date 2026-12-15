@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { BrowserWindow } from 'electron';
+import { GAME_VISUAL_INPUT_PROBE, GAME_VISUAL_PROBE } from '@openpixo/contracts';
 import { parseGamePlaytestRequest, parseGameViewport, sameGameViewport, type GameViewport, type GameWebCaptureRequest,
   type GameWebCaptureResult } from '@openpixo/contracts';
 import { captureGamePlaytest } from './game-capture-playtest.js';
@@ -48,12 +49,17 @@ export async function captureGamePage(input: GameCaptureInput): Promise<GameWebC
       if (playtest) {
         // CDP commands wait for a renderer; a fresh webContents has none until its first navigation.
         await window.loadURL('about:blank');
-        return captureGamePlaytest(contents, playtest, async () => { await window.loadURL(url.href); });
+        const result = await captureGamePlaytest(contents, playtest, async () => { await window.loadURL(url.href); });
+        if (result.status !== 'passed') return result;
+        const visualProbe: unknown = await contents.executeJavaScript(GAME_VISUAL_INPUT_PROBE);
+        return typeof visualProbe === 'string' ? { ...result, visualProbe } : result;
       }
       await window.loadURL(url.href);
       await contents.executeJavaScript("new Promise((resolve, reject) => { let observer; const finish = () => { if (!document.querySelector('canvas')) return; observer?.disconnect(); clearTimeout(timeout); setTimeout(resolve, " + input.waitMs + "); }; const timeout = setTimeout(() => { observer?.disconnect(); reject(new Error('No canvas appeared')); }, " + input.timeoutMs + "); observer = new MutationObserver(finish); observer.observe(document.documentElement, { childList: true, subtree: true }); finish(); })");
       const image = await contents.capturePage(undefined, { stayHidden: true, stayAwake: true });
-      return { status: 'passed', pngBase64: image.toPNG().toString('base64'), ...image.getSize() };
+      const visualProbe: unknown = await contents.executeJavaScript(GAME_VISUAL_PROBE);
+      return { status: 'passed', pngBase64: image.toPNG().toString('base64'), ...image.getSize(),
+        ...(typeof visualProbe === 'string' ? { visualProbe } : {}) };
     };
     return await Promise.race([capture(), new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error('Game capture timed out')), input.timeoutMs); })]);
   } catch (error) { return { status: 'failed', message: error instanceof Error ? error.message : String(error) }; }

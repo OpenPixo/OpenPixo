@@ -13,49 +13,27 @@ test('[P2] captures the projects page surface', async ({ page }) => {
   await gotoVisualHome(page);
 
   await ensureRailOpen(page);
-  const legacyProjectsNav = page.getByTestId('entry-nav-projects');
-  if (await legacyProjectsNav.isVisible().catch(() => false)) {
-    await legacyProjectsNav.click();
-    await expect(page).toHaveURL(/\/projects$/);
-    const projects = page.getByTestId('entry-view-projects');
-    await expect(projects.getByRole('heading', { name: 'My games' })).toBeVisible();
-    await expect(projects.getByText('Launchpad dashboard').first()).toBeVisible();
-  } else {
-    // The 全部项目 destination (OPEND-3108): one page in every workspace,
-    // listing every local project on its opening 最近浏览过 tab.
-    await page.getByTestId('entry-nav-drafts').click();
-    await expect(page).toHaveURL(/\/drafts$/);
-    await expect(page.getByTestId('recent-projects-strip')).toBeVisible();
-    await expect(page.getByText('Launchpad dashboard').first()).toBeVisible();
-  }
+  await page.getByTestId('entry-nav-drafts').click();
+  await expect(page).toHaveURL(/\/drafts$/);
+  const projects = page.getByTestId('entry-view-projects');
+  await expect(projects.getByRole('heading', { name: 'My games' })).toBeVisible();
+  await expect(projects.getByText('Launchpad dashboard').first()).toBeVisible();
   await waitForVisualFonts(page);
 
   await captureVisual(page, 'visual-projects');
 });
 
-test('[P2] captures the projects kanban surface', async ({ page }) => {
+test('[P2] captures the games list view', async ({ page }) => {
   await configureVisualPage(page);
   await gotoVisualHome(page);
-
   await ensureRailOpen(page);
-  const legacyProjectsNav = page.getByTestId('entry-nav-projects');
-  if (await legacyProjectsNav.isVisible().catch(() => false)) {
-    await legacyProjectsNav.click();
-    const projects = page.getByTestId('entry-view-projects');
-    await projects.getByTestId('designs-view-kanban').click();
-    await expect(projects.getByTestId('designs-view-kanban')).toHaveAttribute('aria-pressed', 'true');
-    await expect(projects.getByText('Launchpad dashboard').first()).toBeVisible();
-  } else {
-    // The 全部项目 destination (OPEND-3108): one page in every workspace,
-    // listing every local project on its opening 最近浏览过 tab.
-    await page.getByTestId('entry-nav-drafts').click();
-    await expect(page).toHaveURL(/\/drafts$/);
-    await expect(page.getByTestId('recent-projects-strip')).toBeVisible();
-    await expect(page.getByText('Launchpad dashboard').first()).toBeVisible();
-  }
+  await page.getByTestId('entry-nav-drafts').click();
+  const projects = page.getByTestId('entry-view-projects');
+  await projects.getByRole('button', { name: /Sort projects/ }).click();
+  await projects.getByRole('menuitemradio', { name: 'List view' }).click();
+  await expect(projects.locator('.recent-projects__row--list')).toBeVisible();
   await waitForVisualFonts(page);
-
-  await captureVisual(page, 'visual-projects-kanban');
+  await captureVisual(page, 'visual-projects-list');
 });
 
 test('[P2] captures the design systems page surface', async ({ page }) => {

@@ -533,8 +533,7 @@ describe('EntryShell project reopen request priority', () => {
     const homeSignal = fileRequests[0]?.signal;
     expect(homeSignal).toBeDefined();
     expect(screen.getByTestId('recent-projects-strip')).toBeTruthy();
-    // ProjectsPanel is mounted under EntryShell's hidden Projects pane, but its
-    // own background files/live-artifact scans must remain dormant.
+    // Home must not start a second project list or scan live artifacts.
     expect(
       fetchMock.mock.calls.filter(([input]) =>
         String(input).includes('/api/live-artifacts?projectId=project-reopen'),
@@ -607,10 +606,7 @@ describe('EntryShell new project rail', () => {
         return jsonResponse({ templates: [], styles: [], locations: [] });
       });
     globalThis.fetch = fetchMock as typeof fetch;
-    // Start directly on the Projects view (/projects). The nav rail no longer
-    // has a single "Projects" button — the projects list is its own route,
-    // reachable via /projects or Home's "view all" — so drive the ProjectsPanel's
-    // own new-project CTA rather than a removed rail button.
+    // Old bookmarks use the same game launcher as My games.
     const props = renderHome({
       onImportFolderResponse: vi.fn(async () => {}),
       projects: [
@@ -628,7 +624,7 @@ describe('EntryShell new project rail', () => {
     fireEvent.click(screen.getByTestId('designs-new-project'));
 
     // The same game setup the sidebar's New game opens (the media-project form is gone).
-    expect(await screen.findByText(/Step 1 of/)).toBeTruthy();
+    expect(await screen.findByTestId('new-game-launcher')).toBeTruthy();
     expect(screen.queryByTestId('new-project-modal')).toBeNull();
     expect(props.onOpenProject).not.toHaveBeenCalled();
     expect(props.onCreateProject).not.toHaveBeenCalled();
@@ -683,8 +679,10 @@ describe('EntryShell Home submit handoff', () => {
     expect(submit.getAttribute('aria-busy')).toBe('false');
     expect(submit.getAttribute('aria-label')).toBe('Run');
 
-    resolveCreate(true);
-    await waitFor(() => expect(submit.disabled).toBe(false));
+    await act(async () => resolveCreate(true));
+    // A successful handoff clears the draft, so only a fresh prompt can be sent.
+    setHomeHeroPrompt('Build another game');
+    await waitFor(() => expect(screen.getByTestId('home-hero-submit')).toBeEnabled());
   });
 });
 

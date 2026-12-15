@@ -88,7 +88,11 @@ it('tests only the changed part and keeps one-off scripts and screenshots out of
 it('says what a playtest costs, confirms changes with it and diagnoses from the code', () => {
   const block = renderGameVerificationBlock();
   // Flash ran three 50-second playtests to measure enemy speed before changing anything (2026-11-16).
-  expect(block).toContain('takes 30 to 60 seconds that the user sits waiting, so plan for one per change.');
+  expect(block).toContain('60 to 90 seconds total');
+  expect(block).toContain('one short input replay');
+  expect(block).toContain('no comparison was reviewed');
+  expect(block).toContain('isolated local browser');
+  expect(block).not.toContain('require the desktop capture host');
   expect(block).toContain('A playtest confirms a change; it is not how you find out what the code does.');
   expect(block).toContain('do not playtest before you have changed anything unless only running the game can tell');
   expect(block).toContain('Keep `--duration` as short as the script needs.');

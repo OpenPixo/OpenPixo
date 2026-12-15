@@ -16,7 +16,7 @@ export interface GameAssertion {
   op: 'eq' | 'gt' | 'gte' | 'lt' | 'lte' | 'increased' | 'decreased' | 'same';
   /** Literal operand for eq, gt, gte, lt and lte. */
   value?: Scalar;
-  /** Earlier snapshot name for increased, decreased or same, comparing the same path. */
+  /** Earlier snapshot for the same path. 'same' also compares arrays and plain JSON objects. */
   from?: string;
 }
 
@@ -44,11 +44,30 @@ const actionLoop = [
 ];
 
 /** The steps and state fields a project should record for each built-in loop. */
+const farmFields = ['day', 'coins', 'harvested', 'inventory', 'fields'];
+const farmControls = new Map([['save', 's'], ['reset', 'r'], ['reload', 'l']]);
 const presets = {
+  'survival-craft': [
+    positive('gather', 'wood'), decreased('craft', 'wood', 'gather'), positive('craft', 'kits'),
+    decreased('build', 'kits', 'craft'), positive('build', 'shelters'), positive('forage', 'food'),
+    decreased('eat', 'food', 'forage'), increased('eat', 'satiety', 'forage'),
+    positive('sleep', 'nights'), positive('sleep', 'hp'), positive('sleep', 'shelters'),
+  ],
+  platformer: [
+    positive('strike', 'hits'), positive('strike', 'enemyHp'), increased('combo', 'hits', 'strike'),
+    equal('combo', 'enemyHp', 0), positive('combo', 'kills'), positive('jump', 'jumps'),
+    equal('jump', 'grounded', false), increased('move', 'x', 'jump'),
+  ],
   'life-sim': [
     positive('plant', 'planted'), nonnegative('plant', 'day'), increased('sleep', 'day', 'plant'),
     positive('harvest', 'harvested'), nonnegative('harvest', 'coins'), increased('sell', 'coins', 'harvest'),
-    same('reload', 'coins', 'sell'), increased('reload', 'reloads', 'sell'),
+    same('sell', 'day', 'sleep'), decreased('sell', 'harvested', 'harvest'), nonnegative('sell', 'harvested'),
+    nonnegative('sell', 'inventory.0.harvest'), nonnegative('sell', 'fields.length'), nonnegative('sell', 'saves'),
+    increased('save', 'saves', 'sell'), nonnegative('save', 'loads'),
+    ...farmFields.map(path => same('save', path, 'sell')),
+    // A sale checkpoint is an undo, not a storage read. Restart must disturb the saved game.
+    decreased('reset', 'day', 'save'), same('reset', 'loads', 'save'), increased('reload', 'loads', 'reset'),
+    ...farmFields.map(path => same('reload', path, 'save')),
   ],
   deckbuilder: [
     positive('draw', 'hand'), nonnegative('play', 'hand'), decreased('play', 'hand', 'draw'),
@@ -123,20 +142,30 @@ export function gameAssertionsFor(genre?: string): GameAssertion[] {
   return key ? presets[key].map(check => ({ ...check })) : [];
 }
 
-const enterStarters = new Set<keyof typeof presets>([
+const playableStarters = new Set<keyof typeof presets>([
+  'survival-craft', 'platformer',
   'life-sim', 'deckbuilder', 'tower-defense', 'turn-based-rpg', 'tactics', 'management', 'action-rpg', 'roguelike',
 ]);
 
 /** Optional input example for a fresh Phaser starter with its default rules and bindings. */
 export function gameStarterPlaytest(genre: string): { script: GamePlaytestStep[]; durationMs: number } | undefined {
   const key = assertionGenre(genre);
-  if (!key || !enterStarters.has(key)) return undefined;
+  if (!key || !playableStarters.has(key)) return undefined;
+  if (key === 'platformer') {
+    return { durationMs: 5000, script: [
+      { wait: 900 }, { key: 'j', press: true }, { wait: 180 }, { capture: 'strike' },
+      { key: 'j', press: true }, { wait: 120 }, { capture: 'combo' },
+      { key: 'Space', press: true }, { wait: 100 }, { capture: 'jump' },
+      { key: 'd', press: true, holdMs: 320 }, { capture: 'move' },
+    ] };
+  }
   const realtime = key === 'action-rpg' || key === 'roguelike';
   const script: GamePlaytestStep[] = [{ wait: realtime ? 1000 : 650 }];
   for (const capture of new Set(presets[key].map(check => check.step))) {
     // Allow real-time movement to finish before issuing the next action.
     const wait = realtime ? (capture === 'move' ? 500 : 250) : 140;
-    script.push({ key: 'Enter', press: true }, { wait }, { capture });
+    const control = key === 'life-sim' ? farmControls.get(capture) : undefined;
+    script.push({ key: control ?? 'Enter', press: true }, { wait }, { capture });
   }
   return { script, durationMs: 5000 };
 }
@@ -176,17 +205,37 @@ export function isGameAssertion(value: unknown): value is GameAssertion {
 }
 
 /** Only read data fields. Never evaluate project expressions or follow inherited properties. */
-function read(state: GameSnapshot['state'], path: string): Scalar | undefined {
+function read(state: GameSnapshot['state'], path: string): unknown {
   let current: unknown = state;
   for (const key of path.split('.')) {
     if (typeof current !== 'object' || current === null) return undefined;
     current = Object.getOwnPropertyDescriptor(current, key)?.value;
   }
-  return scalar(current) ? current : undefined;
+  return current;
 }
 
-function compare(actual: Scalar, op: GameAssertion['op'], expected: Scalar): boolean {
-  if (op === 'eq' || op === 'same') return actual === expected;
+// Compare bounded JSON data without invoking getters or toJSON on game objects.
+function sameData(actual: unknown, expected: unknown): boolean {
+  let remaining: number = GAME_ASSERTION_LIMITS.snapshotBytes;
+  function equalData(a: unknown, b: unknown, depth: number): boolean {
+    if (--remaining < 0 || depth > 32) return false;
+    if (scalar(a)) return a === b;
+    if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+    if (Array.isArray(a) || Array.isArray(b)) {
+      if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length || a.length > remaining) return false;
+      if (Object.keys(a).length !== a.length || Object.keys(b).length !== b.length) return false;
+    } else if (![a, b].every(item => [null, Object.prototype].includes(Object.getPrototypeOf(item)))) return false;
+    const keys = Object.keys(a);
+    return keys.length === Object.keys(b).length && keys.every(key =>
+      equalData(Object.getOwnPropertyDescriptor(a, key)?.value, Object.getOwnPropertyDescriptor(b, key)?.value, depth + 1));
+  }
+  return equalData(actual, expected, 0);
+}
+
+function compare(actual: unknown, op: GameAssertion['op'], expected: unknown): boolean {
+  if (op === 'same') return sameData(actual, expected);
+  if (!scalar(actual) || !scalar(expected)) return false;
+  if (op === 'eq') return actual === expected;
   if (typeof actual !== 'number' || typeof expected !== 'number') return false;
   switch (op) {
     case 'increased': case 'gt': return actual > expected;

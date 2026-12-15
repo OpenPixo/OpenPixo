@@ -1,0 +1,40 @@
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.titleRow {
+  display: flex;
+  flex: 1 0 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.search {
+  display: flex;
+  flex: 1 1 180px;
+  max-width: 340px;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+}
+.search input { min-width: 0; }
+.head :global(.recent-projects__controls) { flex-wrap: wrap; }
+.bulkNames {
+  max-height: 20vh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  margin: 4px 0 12px;
+  padding-inline-start: 20px;
+}
+.status {
+  flex: none;
+  color: var(--text-muted);
+  font-size: var(--font-size-12);
+  font-weight: 500;
+}
+.status[data-status='running'] { color: var(--violet); }
+.status[data-status='awaiting_input'] { color: var(--amber); }
+.status[data-status='failed'] { color: var(--red); }

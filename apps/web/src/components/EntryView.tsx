@@ -92,7 +92,6 @@ interface Props {
   skillsLoading?: boolean;
   projectsLoading?: boolean;
   projectsLoadFailed?: boolean;
-  promptTemplatesLoading?: boolean;
   onCreateProject: (input: EntryCreateProjectInput) => Promise<boolean> | boolean | void;
   /** Forwarded to EntryShell — see the prop docs there. */
   onBeginProjectCreation: (input: EntryCreateProjectInput) => OptimisticProjectCreationHandoff;
@@ -151,7 +150,6 @@ export function EntryView({
   skillsLoading = false,
   projectsLoading = false,
   projectsLoadFailed = false,
-  promptTemplatesLoading: _promptTemplatesLoading = false,
   onCreateProject,
   onBeginProjectCreation,
 

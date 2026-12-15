@@ -36,7 +36,7 @@ function project(overrides: Partial<Project>): Project {
 }
 
 const OLDEST = project({ id: 'p-oldest', name: 'Alpha oldest', updatedAt: 1 });
-const MIDDLE = project({ id: 'p-middle', name: 'Charlie middle', updatedAt: 2 });
+const MIDDLE = project({ id: 'p-middle', name: 'Charlie middle', updatedAt: 2, metadata: { kind: 'image' } });
 const NEWEST = project({ id: 'p-newest', name: 'Bravo newest', updatedAt: 3 });
 const PROJECTS = [OLDEST, MIDDLE, NEWEST];
 
@@ -52,7 +52,7 @@ function renderList(props: Partial<React.ComponentProps<typeof RecentProjectsStr
       projects={PROJECTS}
       limit={PROJECTS.length}
       onOpen={() => {}}
-      
+      onDelete={vi.fn()}
       {...props}
     />,
   );
@@ -98,16 +98,12 @@ describe('RecentProjectsStrip toolbar (OPEND-3107)', () => {
     expect(toolbarButtons(container)).toEqual(['Multi-select', 'Any type', DISPLAY_TRIGGER]);
   });
 
-  
-
   it('never renders a standalone clear-filters button; the type filter resets through Any type', () => {
     const { container } = renderList();
 
-    // Every fixture falls into the Prototype bucket, so Image empties the grid
-    // — the case the old clear chip was reserved for.
     fireEvent.click(screen.getByRole('button', { name: 'Any type' }));
     fireEvent.click(screen.getByRole('button', { name: 'Image' }));
-    expect(cardNames(container)).toEqual([]);
+    expect(cardNames(container)).toEqual(['Charlie middle']);
 
     expect(screen.queryByTestId('recent-projects-clear-filters')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Clear filters' })).toBeNull();

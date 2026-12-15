@@ -19,7 +19,7 @@
 | PM-004 | 项目标题重命名后刷新仍保留，空白标题不会覆盖原值 | `project-management-flows.test.ts` |
 | PM-005 | 取消删除项目文件时，文件行和已打开标签都会保留 | `project-management-flows.test.ts` |
 | PM-006 | 项目列表卡片删除同时覆盖取消和确认两种路径 | `project-management-flows.test.ts` |
-| PM-007 | 项目列表支持 grid/kanban 切换，并在刷新后保持 | `project-management-flows.test.ts` |
+| PM-007 | 从 /drafts 和 /projects 进入同一份游戏列表，支持网格和列表切换、排序及查看运行状态 | `project-management-flows.test.ts` |
 | PM-008 | 项目列表搜索会过滤项目卡片，并支持从无结果态恢复 | `project-management-flows.test.ts` |
 | PM-009 | General → Pets → Custom 可编辑名称、图形和问候语，并即时预览草稿 | `project-management-flows.test.ts` |
 
