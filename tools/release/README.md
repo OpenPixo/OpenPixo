@@ -36,13 +36,15 @@ JSON record with these fields.
 | `ciRun` | Numeric ID of a fresh successful full CI run on that SHA |
 | `metadataSha256` | SHA-256 of the exact bytes of metadata.json |
 | `artifacts` | Object mapping every artifact filename to its lowercase SHA-256 |
-| `checks` | Object mapping each [required acceptance check](src/openpixo/release-evidence.ts) to its observed result |
+| `checks` | Optional record of the complete [manual acceptance checklist](src/openpixo/release-evidence.ts) |
 
-Only record `passed` for completed checks. Keep the test logs and results
-with the build. Create the annotated tag after acceptance, using
+Omit `checks` for a release verified by CI and packaged smoke tests alone.
+An attached manual checklist must be complete and all checks must have passed.
+Keep actual test results and outstanding verification with the build.
+Create the annotated tag for the verified files using
 `git tag -a v<version> <commit> -F <record>`, then push that tag.
 The CLI verifies the tag, the job results and artifact bytes. A new build
-requires fresh acceptance. Never put credentials or local paths in a tag.
+requires fresh verification. Never put credentials or local paths in a tag.
 
 ## Channel Architecture Snapshot
 
