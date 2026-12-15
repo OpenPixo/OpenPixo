@@ -1,8 +1,10 @@
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { WIN_PREBUNDLE_RUNTIME_DEPENDENCIES } from "@/win/prebundle.js";
 import { assertPackagedSidecarRuntime, finalizeRuntimeManifest } from "@/resources/runtime-manifest.js";
 
 async function fixture() {
@@ -38,6 +40,12 @@ describe("runtime manifest finalization", () => {
       const builderRequire = createRequire(require.resolve("electron-builder"));
       const libRequire = createRequire(builderRequire.resolve("app-builder-lib"));
       const { getCollectorByPackageManager, PM } = libRequire("./node-module-collector/index.js");
+      const daemon = createRequire(join(process.cwd(), "../../apps/daemon/package.json"));
+      await cp(dirname(daemon.resolve("playwright-core/package.json")), join(f.app, "node_modules/playwright-core"), {recursive:true});
+      const playwrightVersion = WIN_PREBUNDLE_RUNTIME_DEPENDENCIES["playwright-core"];
+      await writeFile(join(f.app, "package.json"), JSON.stringify({
+        ...f.manifest, dependencies: { ...f.manifest.dependencies, "playwright-core": playwrightVersion },
+      }));
       const pty = join(f.app, "node_modules/node-pty");
       await mkdir(pty);
       await writeFile(join(pty, "package.json"), JSON.stringify({name:"node-pty",version:"1.1.0"}));
@@ -51,11 +59,17 @@ describe("runtime manifest finalization", () => {
       };
       expect(result.nodeModules.map(({name,version}) => ({name,version}))).toEqual([
         {name:"@openpixo/sidecar",version:"0.22.1"}, {name:"node-pty",version:"1.1.0"},
+        {name:"playwright-core",version:playwrightVersion},
       ]);
+      // Probe the isolated ESM import without launching or downloading a browser.
+      const probe = 'const {chromium} = await import("playwright-core"); console.log(typeof chromium.launch)';
+      expect(execFileSync(process.execPath, ["--input-type=module", "-e", probe], {
+        cwd: f.app, encoding: "utf8", windowsHide: true,
+      }).trim()).toBe("function");
     } finally { await rm(f.root, {recursive:true, force:true}); }
   });
 
-  it.each(["healthy", "supervisor", "platform", "entry", "manifest"])("validates collected runtime: %s", async (failure) => {
+  it.each(["healthy", "supervisor", "platform", "entry", "manifest", "playwright"])("validates collected runtime: %s", async (failure) => {
     const f = await fixture();
     try {
       await mkdir(join(f.pkg, "dist"));
@@ -67,6 +81,11 @@ describe("runtime manifest finalization", () => {
       await writeFile(join(platform, "package.json"), JSON.stringify({name:"@openpixo/platform",main:"index.mjs"}));
       await writeFile(join(platform, "index.mjs"), "export {};");
       await writeFile(join(f.app, "main.cjs"), "");
+      if (failure === "playwright") {
+        await writeFile(join(f.app, "package.json"), JSON.stringify({
+          ...f.manifest, dependencies: { ...f.manifest.dependencies, "playwright-core": "1.60.0" },
+        }));
+      }
       if (failure !== "manifest") await finalizeRuntimeManifest(f.app);
       if (failure === "supervisor") await rm(join(f.pkg, "dist/supervisor.mjs"));
       if (failure === "platform") await rm(join(platform, "index.mjs"));

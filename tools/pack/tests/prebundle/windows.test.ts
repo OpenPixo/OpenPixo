@@ -2,6 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { build } from "esbuild";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -23,6 +24,25 @@ describe("win standalone prebundle policy", () => {
   it("ships the same native dependency versions the daemon imports", async () => {
     const daemon = JSON.parse(await readFile(join(process.cwd(), "../../apps/daemon/package.json"), "utf8"));
     expect(daemon.dependencies).toMatchObject(WIN_PREBUNDLE_RUNTIME_DEPENDENCIES);
+  });
+
+  it("leaves the browser fallback as a package import without bundling Playwright internals", async () => {
+    const result = await build({
+      bundle: true,
+      external: [...WIN_PREBUNDLE_POLICIES.daemonSidecar.externals],
+      format: "esm",
+      logLevel: "silent",
+      metafile: true,
+      platform: "node",
+      stdin: {
+        contents: 'export const launch = async () => (await import("playwright-core")).chromium;',
+        resolveDir: join(process.cwd(), "../../apps/daemon"),
+      },
+      target: WIN_PREBUNDLE_ESBUILD_TARGET,
+      write: false,
+    });
+    expect(result.outputFiles[0]?.text).toContain('import("playwright-core")');
+    expect(Object.keys(result.metafile.inputs).some(path => path.includes("playwright-core"))).toBe(false);
   });
 
   it("is enabled only for standalone web output", () => {
@@ -82,6 +102,7 @@ describe("win standalone prebundle policy", () => {
       "hyperframes",
       "gsap",
       "node-pty",
+      "playwright-core",
     ]);
     expect(WIN_PREBUNDLE_POLICIES.daemonSidecar.externals).toEqual([
       "@ffmpeg-installer/ffmpeg",
@@ -91,6 +112,7 @@ describe("win standalone prebundle policy", () => {
       "hyperframes",
       "gsap",
       "node-pty",
+      "playwright-core",
     ]);
     expect(WIN_PREBUNDLE_POLICIES.webSidecar.externals).toEqual(["@openpixo/sidecar"]);
     expect(WIN_DAEMON_PREBUNDLE_ESM_REQUIRE_BANNER).toContain("createRequire");
@@ -104,6 +126,7 @@ describe("win standalone prebundle policy", () => {
       "hyperframes": "0.8.1",
       "gsap": "3.14.2",
       "node-pty": "1.1.0",
+      "playwright-core": "1.60.0",
       "sharp": "0.35.5",
     });
     expect(WIN_PREBUNDLED_DAEMON_CLI_RELATIVE_PATH).toBe("app/prebundled/daemon/daemon-cli.mjs");
