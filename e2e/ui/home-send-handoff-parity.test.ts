@@ -47,7 +47,8 @@ const FREEZE_CSS = `
   [data-testid="chat-send-hint"] { visibility: hidden !important; }
   /* The buttons become enabled after creation. Freeze only their interactive
      colours. Text, icons, sizes and positions still participate in the diff. */
-  [data-testid="panel-game-view"] button {
+  [data-testid="panel-game-view"] :is(button, [data-testid="game-viewport-select"]) {
+    box-shadow: none !important;
     color: black !important;
     background-color: white !important;
     border-color: gray !important;
@@ -225,6 +226,8 @@ test('[P0] the chat and workspace columns do not change across the Home → proj
   const game = page.getByTestId('panel-game-view');
   const run = game.getByTestId('game-run-start');
   await expect(run).toBeVisible();
+  const viewport = game.getByTestId('game-viewport-select');
+  await expect(viewport).toBeDisabled();
   await expect(run).toBeDisabled();
   await expect(game.locator('button:enabled')).toHaveCount(0);
   await expect(page.getByTestId('chat-send-hint')).toHaveCount(0);
@@ -245,6 +248,7 @@ test('[P0] the chat and workspace columns do not change across the Home → proj
   await runs.expectCount(1, { timeout: T.long });
   await expect(page.locator('[data-testid="chat-log"] .msg.user').first()).toBeVisible({ timeout: T.long });
   await page.waitForTimeout(600);
+  await expect(viewport).toBeEnabled();
   await expect(run).toBeEnabled();
   await expect(game.getByTestId('game-verify')).toBeEnabled();
   await expect(page.getByTestId('chat-send-hint')).toHaveCount(1);

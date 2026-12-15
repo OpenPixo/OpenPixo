@@ -852,8 +852,11 @@ test('[P0] @critical clearing the home working directory removes folder context 
   await page.getByTestId('working-dir-pick').click();
   await expect(page.getByTestId('working-dir-trigger')).toContainText('Dashboard-UI-Liquid-Glass');
 
-  await page.getByTestId('working-dir-trigger').click();
-  await page.getByTestId('working-dir-clear').click();
+  // The clear button replaces the folder icon while the trigger row is hovered.
+  await page.getByTestId('working-dir-trigger').hover();
+  const clear = page.getByTestId('working-dir-clear');
+  await expect(clear).toHaveCSS('pointer-events', 'auto');
+  await clear.click();
   await expect(page.getByTestId('working-dir-trigger')).toContainText('Working directory');
 
   const prompt = 'Create a premium dashboard without local folder context.';
