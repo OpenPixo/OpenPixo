@@ -12,6 +12,7 @@ import {
   validateNodePtyRuntime,
 } from "../node-pty-runtime.js";
 import { winResources } from "../resources/index.js";
+import { checkDistributionConfig } from "./distribution-files.js";
 import { electronBuilderVersionForAppVersion, versionCoreForAppVersion } from "../versioning/index.js";
 import {
   WIN_PREBUNDLED_DAEMON_CLI_RELATIVE_PATH,
@@ -71,7 +72,7 @@ import type {
 
 const execFileAsync = promisify(execFile);
 export const WIN_ARCHIVE_CACHE_VERSION = 6;
-const WIN_ELECTRON_BUILDER_DIR_CACHE_VERSION = 13;
+const WIN_ELECTRON_BUILDER_DIR_CACHE_VERSION = 14;
 const WIN_NSIS_BASE_PAYLOAD_INPUT_HASH_CACHE_VERSION = 3;
 
 async function hashWinNsisInstallerImplementation(config: ToolPackConfig): Promise<string> {
@@ -282,6 +283,9 @@ async function runElectronBuilderRaw(
     if (!retried) throw error;
     await build("electron-builder-raw:process-retry");
   }
+  await runSegment("electron-builder-raw:strip-private-config", () =>
+    checkDistributionConfig(join(paths.appBuilderOutputRoot, "win-unpacked"), "strip")
+  );
   // An unsigned build tells electron-builder not to edit the executable, which also leaves
   // Electron's icon on it. Builds started straight from the cache (`--to dir`) run this
   // executable, so it carries the app icon from the moment it is built.
@@ -590,8 +594,11 @@ export async function runElectronBuilder(
         join(entryRoot, "builder", "win-unpacked"),
       );
       if (validationError != null) return { reason: validationError };
-      try { await assertSidecarRuntime(join(entryRoot, "builder", "win-unpacked")); }
-      catch (error) { return { reason: String(error) }; }
+      try {
+        const unpacked = join(entryRoot, "builder", "win-unpacked");
+        await checkDistributionConfig(unpacked, "reject");
+        await assertSidecarRuntime(unpacked);
+      } catch (error) { return { reason: String(error) }; }
       return null;
     },
     build: async ({ entryRoot }: { entryRoot: string }): Promise<ElectronBuilderDirCacheMetadata> => {

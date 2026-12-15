@@ -12,6 +12,7 @@ import {
 import { hashJson, hashPath, type ToolPackCache } from "../cache/index.js";
 import type { ToolPackConfig } from "../config/index.js";
 import { winResources } from "../resources/index.js";
+import { checkDistributionConfig } from "./distribution-files.js";
 import { electronBuilderVersionForAppVersion } from "../versioning/index.js";
 import {
   resolveToolPackLauncherChannel,
@@ -328,6 +329,7 @@ export async function validateWinLauncherPayloadArchive(input: {
     await execFileAsync(winResources.sevenZipExe, ["x", payloadPath, `-o${extractRoot}`, "-y"], {
       windowsHide: true,
     });
+    await checkDistributionConfig(extractRoot, "reject");
     const manifest = JSON.parse(await readFile(join(extractRoot, "manifest.json"), "utf8")) as WinLauncherPayloadManifest;
     const expectedChannel = resolveToolPackLauncherChannel({
       appVersion: input.expectedVersion,

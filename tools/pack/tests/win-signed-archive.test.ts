@@ -7,11 +7,36 @@ import { promisify } from "node:util";
 import { expect, it, vi } from "vitest";
 
 import { winResources } from "@/resources/index.js";
+import { checkDistributionConfig } from "@/win/distribution-files.js";
 import { verifyWinPublisher } from "@/win/sign.js";
 import { verifyArchivedApp, verifyWinDistribution } from "@/win/signed-archive.js";
 import type { WinBuiltAppManifest, WinPaths } from "@/win/types.js";
 
 vi.mock("@/win/sign.js", () => ({ verifyWinPublisher: vi.fn() }));
+
+it.each([".env", ".ENV.production.local", ".npmrc"])("rejects %s even when a dependency ships it in both trees", async (name) => {
+  const root = await mkdtemp(join(tmpdir(), "pack-config-"));
+  try {
+    const unpackedRoot = join(root, "unpacked");
+    const dependency = join(unpackedRoot, "resources/app/node_modules/@fixture/tool");
+    const app = { executablePath: join(unpackedRoot, "OpenPixo.exe"), unpackedRoot } as WinBuiltAppManifest;
+    await mkdir(dependency, { recursive: true });
+    await writeFile(app.executablePath, "fixture");
+    await writeFile(join(dependency, name), "FIXTURE=unused");
+    const archiveRoot = join(root, "extracted");
+    await cp(unpackedRoot, archiveRoot, { recursive: true });
+    await expect(verifyArchivedApp(archiveRoot, app, false)).rejects.toThrow("Private configuration");
+    await expect(checkDistributionConfig(unpackedRoot, "reject")).rejects.toThrow("Private configuration");
+    expect(await readFile(join(dependency, name), "utf8")).toBe("FIXTURE=unused");
+    await writeFile(join(dependency, ".environment.js"), "keep");
+    await checkDistributionConfig(unpackedRoot, "strip");
+    await expect(readFile(join(dependency, name))).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await readFile(join(dependency, ".environment.js"), "utf8")).toBe("keep");
+    await expect(checkDistributionConfig(unpackedRoot, "reject")).resolves.toBeUndefined();
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 it.runIf(process.platform === "win32")("compares full archive contents and recovers opt-in signed overlay bytes on cold and warm reads", async () => {
   const root = await mkdtemp(join(tmpdir(), "pack-archive-"));

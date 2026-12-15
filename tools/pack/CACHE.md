@@ -241,7 +241,10 @@ resedit materialization path; signed builds retain the upstream default. The
 policy witness changes signing mode and verifies the key changes, while a
 materialized prerelease counter change keeps the key stable.
 
-The Windows electron-builder directory cache schema is version 13. Resources
+The Windows electron-builder directory cache schema is version 14. The raw
+build removes dependency and build-time configuration files (`.env`, `.env.*`
+and `.npmrc`) after assembly. Reuse checks reject a tree containing any of
+these files. Archive validation also checks the extracted files. Resources
 use `openpixo`, `openpixo-web-standalone`, and `openpixo-config.json`. The
 Windows archive recipe is version 6, the NSIS base input-hash recipe is version
 3, and both launcher payload cache recipes are version 5. The unsigned NSIS

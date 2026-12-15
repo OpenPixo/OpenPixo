@@ -243,6 +243,17 @@ describe("tools-pack Windows launcher payload archives", () => {
         payloadPath: paths.launcherPayloadPath,
         workspaceRoot: root,
       })).rejects.toThrow("launcher payload manifest version expected");
+      // Standalone validation must also cover entries beside the payload folder.
+      await writeFile(join(root, ".env.local"), "FIXTURE=unused");
+      await promisify(execFile)(winResources.sevenZipExe, ["a", paths.launcherPayloadPath, ".env.local"], {
+        cwd: root, windowsHide: true,
+      });
+      await expect(validateWinLauncherPayloadArchive({
+        expectedVersion: version,
+        namespace,
+        payloadPath: paths.launcherPayloadPath,
+        workspaceRoot: root,
+      })).rejects.toThrow("Private configuration");
     } finally {
       await rm(root, { force: true, recursive: true });
     }
