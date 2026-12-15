@@ -69,10 +69,10 @@ describe('PluginDetailsModal layering', () => {
       }),
     );
 
-    const backdrop = document.body.querySelector('.ds-modal-backdrop');
+    const backdrop = document.body.querySelector('.ds-modal')?.closest('.modal-backdrop');
     expect(backdrop).toBeTruthy();
     expect(backdrop?.parentElement).toBe(document.body);
-    expect(host.querySelector('.ds-modal-backdrop')).toBeNull();
+    expect(host.querySelector('.modal-backdrop')).toBeNull();
   });
 
   it('portals fallback scenario details through the same top-level layer', () => {
@@ -80,7 +80,7 @@ describe('PluginDetailsModal layering', () => {
 
     const backdrop = document.body.querySelector('.plugin-details-modal-backdrop');
     expect(backdrop).toBeTruthy();
-    expect(backdrop?.className).toBe('plugin-details-modal-backdrop');
+    expect(backdrop?.classList.contains('modal-backdrop')).toBe(true);
     expect(backdrop?.parentElement).toBe(document.body);
     expect(host.querySelector('.plugin-details-modal-backdrop')).toBeNull();
   });

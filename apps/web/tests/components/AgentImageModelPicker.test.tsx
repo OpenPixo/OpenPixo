@@ -3,6 +3,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { AgentImageModelsResponse } from '@openpixo/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fetchAgentImageModels } from '../../src/components/agent-image-model/agent-image-model';
 import { AgentImageModelChip, AgentImageModelSetting } from '../../src/components/agent-image-model/AgentImageModelPicker';
 
 const LIST: AgentImageModelsResponse = {
@@ -105,5 +106,16 @@ describe('the image model the AI uses', () => {
     fireEvent.click(trigger);
     expect(screen.getByTestId('agent-image-model-chip-picker-grok-imagine-image').textContent)
       .toBe('grok-imagine-imagexAI Grok Imagine · not available now');
+  });
+
+  it.each([
+    {},
+    { ...LIST, selectedUnavailable: 'unexpected' },
+    { selected: null, automatic: null, options: [null] },
+    { selected: {}, automatic: null, options: [] },
+    { selected: null, automatic: null, options: [{ id: 'example', label: {} }] },
+  ])('keeps a malformed model list out of Settings and chat (%#)', async (response) => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(response)));
+    await expect(fetchAgentImageModels()).resolves.toBeNull();
   });
 });

@@ -17,7 +17,6 @@ vi.mock('@openpixo/host', async importOriginal => ({
 vi.mock('../../src/components/useOpenFolderImport', () => ({
   useOpenFolderImport: () => ({ available: true, importing: false, error: null, openFolder: vi.fn() }),
 }));
-vi.mock('../../src/components/HomeView', () => ({ HomeView: () => null }));
 vi.mock('../../src/components/NewGameDialog', () => ({
   NewGameDialog: ({ initialTemplateId }: { initialTemplateId?: string }) =>
     <div role="dialog" aria-label="New game">{initialTemplateId}</div>,
@@ -224,8 +223,11 @@ describe('one-click sample', () => {
   it('starts the walkthrough in the sample from onboarding, saved before the project opens', async () => {
     network();
     const onCreated = onboarding();
+    onCreated.mockImplementation(() => readFirstRunGuide());
     fireEvent.click(screen.getByRole('button', { name: 'Show me around' }));
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith(opened));
+    expect(onCreated).toHaveBeenCalledOnce();
+    expect(onCreated).toHaveReturnedWith({ status: 'active', step: 'play', projectId: 'sample-project' });
     expect(readFirstRunGuide()).toEqual({ status: 'active', step: 'play', projectId: 'sample-project' });
   });
 

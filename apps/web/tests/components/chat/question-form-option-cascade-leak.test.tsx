@@ -160,11 +160,11 @@ function desc(chip: Element): Element {
 
 /* ── 稿子的原值(light,`8015870095` 的 `.opt` 一族) ─────────────────── */
 
-const OPT_INK = '#494949'; // `.opt { color: var(--text) }`         静息标题
-const OPT_INK_ON = '#353535'; // `.opt.is-on { color: var(--select-ink) }` 选中标题
-const DESC_INK = '#5c5c5c'; // `.qf-chip-desc { color: var(--text-muted) }`(说明是产品自己加的一行)
-const FAINT = '#bdbdbd'; // `primitives.css` 的 `button:disabled { color: var(--text-faint) }`
-const BOX_HOVER = '#848484'; // `.opt:hover .box { border-color: var(--text-soft) }`
+const OPT_INK = '#26262B'; // `.opt { color: var(--text) }`         静息标题
+const OPT_INK_ON = '#6C4BFF'; // `.opt.is-on { color: var(--select-ink) }` 选中标题
+const DESC_INK = '#5C5C66'; // `.qf-chip-desc { color: var(--text-muted) }`(说明是产品自己加的一行)
+const FAINT = '#6E6E78'; // `primitives.css` 的 `button:disabled { color: var(--text-faint) }`
+const BOX_HOVER = '#5C5C66'; // `.opt:hover .box { border-color: var(--text-soft) }`
 
 describe('① 禁用选项的文字层级:标题不该比它自己的说明还淡', () => {
   it('防真空:解析器确实看得见全局原语那条 `button:disabled` 在给 color', () => {
@@ -176,17 +176,17 @@ describe('① 禁用选项的文字层级:标题不该比它自己的说明还�
     fireEvent.click(all[1]!);
     const maxed = options(container)[2]!;
     expect(maxed.disabled).toBe(true);
-    expect(CSS.declaring(maxed, 'color').map((r) => r.selector)).toContain('button:disabled');
+    expect(CSS.declaring(maxed, 'color').map((r) => r.selector)).toContain(':where(button:disabled)');
   });
 
-  it('防真空:说明那一行确实是 `#5c5c5c`(比较的另一端不是空读数)', () => {
+  it('防真空:说明那一行确实是辅助文字色(比较的另一端不是空读数)', () => {
     const container = mount(CAPPED);
     const pickable = options(container)[0]!;
     expect(pickable.disabled).toBe(false);
     expect(CSS.resolved(desc(pickable)).color).toBe(DESC_INK);
   });
 
-  it('选不了的那一项:标题照稿子的 `.opt` 静息色,不是全局原语刷的 `#bdbdbd`', () => {
+  it('选不了的那一项:标题照稿子的 `.opt` 静息色,不被全局禁用色覆盖', () => {
     const container = mount(CAPPED);
     const all = options(container);
     fireEvent.click(all[0]!);

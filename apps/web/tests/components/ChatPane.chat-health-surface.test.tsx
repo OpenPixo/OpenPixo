@@ -196,16 +196,25 @@ describe('ChatPane — chat-health surface lifecycle', () => {
   });
 
   it('reports the same virtualization verdict the renderer used', () => {
-    // Reverse anchor for the case above. The threshold lives in one predicate
-    // now; if telemetry ever grew its own copy this pair would stay green
-    // while the two drifted, so both sides of the threshold are pinned.
-    const many = Array.from({ length: 90 }, (_, i) => userMessage(`m${i}`));
-    render(chatPane({ messages: many, activeConversationId: 'conv-1' }));
+    // Only the latest ten turns are visible on open. Keep all 90 rows inside them.
+    const many = Array.from({ length: 90 }, (_, i) =>
+      i % 9 === 0 ? userMessage(`m${i}`) : assistantMessage(`m${i}`, 0));
+    const { getByTestId } = render(chatPane({ messages: many, activeConversationId: 'conv-1' }));
+    expect(getByTestId('chat-virtual-spacer')).toBeTruthy();
 
     const paints = safetyEvents('client_chat_first_paint');
     expect(paints).toHaveLength(1);
     expect(paints[0]?.virtualized).toBe(true);
     expect(paints[0]?.message_count).toBe(90);
+  });
+
+  it('does not count folded turns toward the virtualization threshold', () => {
+    const many = Array.from({ length: 90 }, (_, i) => userMessage(`m${i}`));
+    const { queryByTestId } = render(chatPane({ messages: many, activeConversationId: 'conv-1' }));
+    expect(queryByTestId('chat-virtual-spacer')).toBeNull();
+    const paints = safetyEvents('client_chat_first_paint');
+    expect(paints).toHaveLength(1);
+    expect(paints[0]).toMatchObject({ virtualized: false, message_count: 90 });
   });
 
   it('re-opens on a conversation switch even though React keeps the same node', () => {

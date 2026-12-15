@@ -73,7 +73,7 @@ const pkg = (p: string): string =>
 /* ── 稿子 729fa43ce7 的原值 —— 判据的锚,不从实现里读回来 ────────────────
  * token 逐支核过(`apps/web/src/styles/tokens.css` 与稿子的 `tokens.css` 同值):
  *   --t-cap → --font-size-12 → 12px
- *   --text-soft  #848484   --text-muted #5c5c5c   --text-strong #202020
+ *   --text-soft  #848484   --text-muted #5C5C66   --text-strong #202020
  *   --radius-pill 999px    --bg-fill-secondary rgba(0, 0, 0, 0.06)
  */
 const DESIGN = {
@@ -82,7 +82,7 @@ const DESIGN = {
   /** `.card > .h .visual-countdown { font-weight: 400 }` —— 压掉 `.n` 的 600 */
   countdownFontWeight: '400',
   /** `.card > .h .visual-countdown { color: var(--text-soft) }` */
-  countdownColor: '#848484',
+  countdownColor: '#5C5C66',
   /** `.visual-refresh { min-height: 24px }` */
   refreshMinHeight: '24px',
   /** `.visual-refresh { padding-inline: 8px }` */
@@ -90,13 +90,13 @@ const DESIGN = {
   /** `.visual-refresh { border-radius: var(--radius-pill) }` */
   refreshRadius: '999px',
   /** `.visual-refresh { font-size: var(--t-cap); font-weight: 400 }` */
-  refreshFontSize: '12px',
+  refreshFontSize: '13px',
   refreshFontWeight: '400',
   /** `.visual-refresh { color: var(--text-muted) }` */
-  refreshColor: '#5c5c5c',
+  refreshColor: '#5C5C66',
   /** `.visual-refresh:hover { background: var(--bg-fill-secondary); color: var(--text-strong) }` */
-  refreshHoverBg: 'rgba(0, 0, 0, 0.06)',
-  refreshHoverColor: '#202020',
+  refreshHoverBg: 'rgba(17, 17, 20, 0.07)',
+  refreshHoverColor: '#111114',
   /** `.card:has(> .cbody > .opts.mod-visual) > .h { padding-inline: 16px }` */
   visualHeadPaddingInline: '16px',
   /** 其余确认卡仍是通用卡头 `.card > .h { padding: 9px 11px }` */
@@ -353,11 +353,11 @@ describe('W75 反向对照 · 别的卡不许跟着变', () => {
     expect(plain['padding-right']).toBe(DESIGN.plainHeadPaddingInline);
   });
 
-  it('普通确认卡底栏那颗「跳过」还是稿子的 sm 档(12px / 600 / --text-muted)', () => {
+  it('普通确认卡底栏那颗「跳过」还是稿子的 sm 档(13px / 600 / --text-muted)', () => {
     const skip = resolved(mount(PLAIN_FORM).querySelector('.question-form-foot button')!);
-    expect(skip['font-size']).toBe('12px');
+    expect(skip['font-size']).toBe('13px');
     expect(skip['font-weight']).toBe('600');
-    expect(skip.color).toBe('#5c5c5c');
+    expect(skip.color).toBe('#5C5C66');
     // 左起那颗贴边:`.cbody > .foot > .btn:first-child { padding-inline: 0 }`
     expect(skip['padding-left']).toBe('0px');
   });

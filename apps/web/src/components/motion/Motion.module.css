@@ -274,7 +274,7 @@ button.card:hover .cardStage, button.card:focus-visible .cardStage { box-shadow:
 .figure[data-mode='full']::after { height: 32px; }
 .checks { display: flex; flex-direction: column; gap: 9px; margin: 0; padding: 0; list-style: none; color: #3A3B3F; font-size: 13px; line-height: 1.45; }
 .checks li { display: flex; gap: 8px; }
-.checks li::before { content: '✓'; flex: none; color: var(--ink); font-weight: 800; }
+.checks li::before { content: '✓'; flex: none; color: var(--ink); font-weight: 700; }
 .grow { flex: 1; }
 .costs { display: flex; flex-direction: column; gap: 6px; margin: 0; font-size: 13px; }
 .costs div { display: flex; justify-content: space-between; gap: 12px; }

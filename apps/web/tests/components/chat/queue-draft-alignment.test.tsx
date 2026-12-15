@@ -75,12 +75,12 @@ const CHAT_PANE_TSX = read('src/components/ChatPane.tsx');
  * (产品强制亮色,见 `wsteam` 那条裁决),以及 components.css:106-116 的字号阶梯。
  * 写死字面值而不是写 `var(--text-soft)`:验收标准是「算出来的值和稿子逐字节相同」。 */
 const DRAFT = {
-  text: '#494949', //            --text        components.css:2896 `.q { color }`
-  textStrong: '#202020', //      --text-strong components.css:2935 `.qops button:hover`
-  textMuted: '#5c5c5c', //       --text-muted  components.css:2909 `.grip:hover`
-  textSoft: '#848484', //        --text-soft   components.css:2911 `.ix`、:2930 `.qops button`
-  textFaint: '#bdbdbd', //       --text-faint  components.css:2907 `.grip`
-  fillSecondary: 'rgba(0, 0, 0, 0.06)', // --bg-fill-secondary  :2935
+  text: '#26262B', //            --text        components.css:2896 `.q { color }`
+  textStrong: '#111114', //      --text-strong components.css:2935 `.qops button:hover`
+  textMuted: '#5C5C66', //       --text-muted  components.css:2909 `.grip:hover`
+  textSoft: '#5C5C66', //        --text-soft   components.css:2911 `.ix`、:2930 `.qops button`
+  textFaint: '#6E6E78', //       --text-faint  components.css:2907 `.grip`
+  fillSecondary: 'rgba(17, 17, 20, 0.07)', // --bg-fill-secondary  :2935
   mono: '"JiduMono Pro", ui-monospace, "SFMono-Regular", monospace', // --mono  :2911
   tMini: '13px', //              --t-mini = --font-size-13   :2896
   tCap: '13px', //               --t-cap  = --font-size-13   :2911

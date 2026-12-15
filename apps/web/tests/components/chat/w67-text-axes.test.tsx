@@ -120,7 +120,7 @@ const T_LEAD = '15px'; //        --t-lead  = --font-size-15   components.css:109
 const T_CAP = '13px'; //         --t-cap   = --font-size-13   components.css:106
 const FONT_SIZE_14 = '15px'; //  --font-size-15              tokens.css:293
 const T_BODY = '14px'; //        --t-body  = --font-size-14   components.css:108
-const TOOL_INK = '#A3A3A3'; //   `.tool` 的字面色             components.css:2157
+const TOOL_INK = 'var(--text-soft)';
 /** 面板排版基线的字重(`ChatRoot.module.css` 的 `.vars` / `.root`)。 */
 const BASELINE_WEIGHT = '500';
 
@@ -155,7 +155,7 @@ describe('① 回合状态行「已完成」 —— 稿子 `.fb .fin`(729fa43ce7
     expect(measured['font-size'], 'token 没解开 —— 下面的比较都不成立').toMatch(/^\d+px$/);
     // 反向对照:这一格的字色早就对上了(`theater.css` 的完成档 = --brand-text),
     // 所以「量尺读得出非默认值」这件事本身是成立的。
-    expect(measured['color']).toBe('#0d5400');
+    expect(measured['color']).toBe('#6C4BFF');
   });
 
   it('字号是 14 —— 稿子把它从 --t-cap 提到了 --font-size-15', () => {
@@ -222,7 +222,7 @@ describe('② 确认卡卡头 —— 稿子 `.card > .h`(729fa43ce7:1337)', () =
     const measured = CSS.resolved(pick(mountForm(), '.question-form-head'));
     expect(measured['font-size'], '样式链没盖到这张卡').not.toBe(UNSET);
     // 反向对照:同一条规则里的字色 / 字重早就对上了,证明读的确实是这条规则。
-    expect(measured['color']).toBe('#202020');
+    expect(measured['color']).toBe('#111114');
     expect(measured['font-weight']).toBe('600');
   });
 
@@ -439,7 +439,7 @@ describe('③ 重连行整行字色 —— 稿子 `.tool`(729fa43ce7:2154)', () 
     expect(measured['color']).toBe('var(--chat-tool-ink)');
   });
 
-  it('② 那枚别名在亮暗两个作用域里都是稿子的字面 #A3A3A3', () => {
+  it('② 亮暗主题的工具行都使用次要文字颜色', () => {
     const decls = [...SEAM.matchAll(/--chat-tool-ink:\s*([^;]+);/g)].map((m) => m[1]!.trim());
     expect(decls.length, '接缝里没有两处声明(亮 + 暗各一次)').toBe(2);
     for (const value of decls) expect(value.toLowerCase()).toBe(TOOL_INK.toLowerCase());

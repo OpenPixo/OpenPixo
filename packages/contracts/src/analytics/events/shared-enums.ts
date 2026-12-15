@@ -53,6 +53,7 @@ export type TrackingCliProviderId =
   | 'opencode'
   | 'byok_opencode'
   | 'openpixo_agent'
+  | 'antigravity'
   | 'other';
 
 export type TrackingFeedbackProviderId =

@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { OPENPIXO_HOST_GLOBAL } from '@openpixo/host';
-import { createMockOpenPixoHost } from '@openpixo/host/testing';
+import { installMockOpenPixoHost } from '@openpixo/host/testing';
 import {
   attachProjectFilesToChat,
   projectFileMenuEntries,
@@ -32,10 +31,13 @@ function input(extra: Partial<ProjectFileMenuInput> = {}): ProjectFileMenuInput 
   };
 }
 
-const scope = globalThis as unknown as Record<string, unknown>;
+let restoreHost: (() => void) | undefined;
 
-beforeEach(() => { delete scope[OPENPIXO_HOST_GLOBAL]; });
-afterEach(() => { delete scope[OPENPIXO_HOST_GLOBAL]; vi.restoreAllMocks(); });
+afterEach(() => {
+  restoreHost?.();
+  restoreHost = undefined;
+  vi.restoreAllMocks();
+});
 
 describe('projectFileMenuEntries', () => {
   it('gives an image open, copy image, save, attach and copy in the browser', () => {
@@ -46,10 +48,10 @@ describe('projectFileMenuEntries', () => {
 
   it('adds Show in Explorer only inside the desktop app', async () => {
     const showItemInFolder = vi.fn(async () => ({ ok: true as const }));
-    scope[OPENPIXO_HOST_GLOBAL] = createMockOpenPixoHost({
+    restoreHost = installMockOpenPixoHost({ host: {
       client: { type: 'desktop', platform: 'win32' },
       shell: { openExternal: vi.fn(), openPath: vi.fn(), showItemInFolder },
-    });
+    } });
     const entries = projectFileMenuEntries(input({ absolutePath: 'C:\\games\\hero\\art\\hero.png' }));
     expect(ids(entries).slice(-3)).toEqual(['copy[copy-name,copy-relative-path,copy-absolute-path]', 'sep-reveal', 'reveal']);
     const reveal = entries.at(-1);

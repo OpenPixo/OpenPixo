@@ -2,10 +2,8 @@
 /**
  * 用户气泡与它下面那排静音动作(PR #7170 `components.css`)。
  *
- * 稿子改了两件事:气泡底压到 `#121212` / 正文 medium;时间戳、复制、反馈、fork
- * 统一收进 `#a3a3a3` 这一档,而且**hover 只换底、不换字色**。稿子自己写得很明白:
- * 「消息辅助信息专用色,不联动全局次级文字或已选中的反馈状态」——
- * 也就是说它是一枚**专用 token**,不是把 `--text-soft` 调一调。
+ * 消息文字、附件和截断渐变共用当前主题的浅色表面。
+ * 时间戳、复制和分叉说明跟随主题的辅助文字色，选中反馈保留自己的语义色。
  *
  * ## 为什么断言的是「最终落在元素上的那条声明」
  *
@@ -56,13 +54,13 @@ function mount(): void {
 }
 
 describe('用户气泡', () => {
-  it('底色走一枚专用 token,值是稿子的 #121212', () => {
+  it('亮色主题的截断渐变与消息表面一致', () => {
     mount();
     const bubble = document.getElementById('bubble')!;
     // 气泡底、hover 底、以及折行时盖住半个字的那道渐变必须永远同色,
     // 所以只留一个出处 —— 断言的就是那个出处最终算出来的值。
     expect(getComputedStyle(bubble).getPropertyValue('--chat-user-bubble-ground').trim())
-      .toBe('#121212');
+      .toBe('var(--chat-bg-subtle)');
     expect(getComputedStyle(bubble).getPropertyValue('--bub-bg').trim())
       .toBe('var(--chat-user-bubble-ground)');
   });
@@ -97,7 +95,7 @@ describe('消息旁的静音动作层', () => {
     expect(getComputedStyle(time).color).toBe('var(--chat-message-muted-ink)');
     expect(getComputedStyle(copy).color).toBe('var(--chat-message-muted-ink)');
     expect(getComputedStyle(time).getPropertyValue('--chat-message-muted-ink').trim())
-      .toBe('#a3a3a3');
+      .toBe('var(--text-soft)');
   });
 
   it('fork 脚注也在这一档 —— 稿子把 token 定义在 `.msg-act, .fb, .fork-note` 上', () => {
@@ -105,7 +103,7 @@ describe('消息旁的静音动作层', () => {
     const fork = document.getElementById('fork')!;
     expect(getComputedStyle(fork).color).toBe('var(--chat-message-muted-ink)');
     expect(getComputedStyle(fork).getPropertyValue('--chat-message-muted-ink').trim())
-      .toBe('#a3a3a3');
+      .toBe('var(--text-soft)');
   });
 
   it('hover 只换底,不换字色 —— 换了就不是「一档静音色」了', () => {

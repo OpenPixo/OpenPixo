@@ -706,7 +706,7 @@ export function ImageCanvas({
         ) : null}
 
         {failed ? (
-          <div className={styles.empty}>{t('fileViewer.imageViewer.loadFailed')}</div>
+          <div className={styles.empty} role="status">{t('fileViewer.imageViewer.loadFailed')}</div>
         ) : (
           <div
             className={[styles.stageBox, stageBoxStyle ? '' : styles.pending].filter(Boolean).join(' ')}

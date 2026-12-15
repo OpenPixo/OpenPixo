@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
-const switcherCss = readFileSync(new URL('../../src/components/InlineModelSwitcher.module.css', import.meta.url), 'utf8');
+const switcherCss = readFileSync(new URL('../../src/components/InlineModelSwitcher.module.css', import.meta.url), 'utf8')
+  .replace(/\/\*[\s\S]*?\*\//g, '');
 
 function cssDeclarations(selector: string): string {
   const blocks: string[] = [];

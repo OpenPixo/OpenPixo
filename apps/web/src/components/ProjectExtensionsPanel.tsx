@@ -53,6 +53,7 @@ const COPY = {
     invalidJson: 'Enter a JSON object for the MCP server.',
     sourceRequired: 'Enter a source path or URL.',
     failed: 'Could not load project extensions.',
+    symbolicLinks: 'Skill symbolic links are not supported',
     saving: 'Saving…',
   },
   zh: {
@@ -95,6 +96,7 @@ const COPY = {
     invalidJson: '请输入 MCP 服务器的 JSON 对象。',
     sourceRequired: '请输入来源路径或地址。',
     failed: '无法加载项目扩展。',
+    symbolicLinks: '技能文件夹中包含符号链接。请选择不含符号链接的文件夹。',
     saving: '正在保存…',
   },
 } as const;
@@ -270,6 +272,12 @@ function ExtensionManager({ projectId, locale, embedded }: { projectId: string; 
   const [serverJson, setServerJson] = useState('');
   const baseUrl = `/api/projects/${encodeURIComponent(projectId)}/extensions`;
 
+  function failureText(cause: unknown) {
+    if (!(cause instanceof Error)) return labels.failed;
+    if (cause.message === COPY.en.symbolicLinks) return labels.symbolicLinks;
+    return isChinese ? labels.failed : cause.message;
+  }
+
   async function load() {
     const current = ++revision.current;
     setPending(true);
@@ -278,7 +286,7 @@ function ExtensionManager({ projectId, locale, embedded }: { projectId: string; 
       const result = await requestExtensions(baseUrl, labels.failed);
       if (current === revision.current) setData(result);
     } catch (cause) {
-      if (current === revision.current) setError(isChinese ? labels.failed : cause instanceof Error ? cause.message : labels.failed);
+      if (current === revision.current) setError(failureText(cause));
     } finally {
       if (current === revision.current) setPending(false);
     }
@@ -303,7 +311,7 @@ function ExtensionManager({ projectId, locale, embedded }: { projectId: string; 
       if (current === revision.current) setData(result);
       return current === revision.current;
     } catch (cause) {
-      if (current === revision.current) setError(isChinese ? labels.failed : cause instanceof Error ? cause.message : labels.failed);
+      if (current === revision.current) setError(failureText(cause));
       return false;
     } finally {
       if (current === revision.current) setPending(false);

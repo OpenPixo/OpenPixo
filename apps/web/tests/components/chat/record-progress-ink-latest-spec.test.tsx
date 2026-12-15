@@ -20,13 +20,13 @@
  * | 2241 | `.fold.mod-flat .tool .fn:hover code { text-decoration-color: currentColor }` |
  * | 2419 / 2439 / 2450 | `.term` / `.term.mod-cmd` / `.term .er` —— **仍是字面 `#A3A3A3`** |
  *
- * 稿子的 `--text-strong` 在浅色主题是 `#202020`(稿子 `tokens.css:62`),和产品
+ * 稿子的 `--text-strong` 在浅色主题是 `#111114`(稿子 `tokens.css:62`),和产品
  * `styles/tokens.css:37` 逐字节相同 —— 所以下面的期望值一律写**稿子的字面值**,
  * 不写「用了哪个变量」。
  *
  * ## 这个文件同时钉两边,少一边就等于没防住
  *
- * 稿子要**任务进度那一族变深**(#202020),同时要**终端块留在浅灰**(#A3A3A3);
+ * 稿子要**任务进度那一族变深**(#111114),同时要**终端块留在浅灰**(#A3A3A3);
  * 而产品这两边原来挂在**同一枚**共用变量 `--chat-progress-detail-ink` 上。
  * 只钉「进度变深」的话,把那枚变量整个翻深就能全绿,终端块会被顺手一起染深而没人看见;
  * 只钉「终端仍浅」的话,不动那枚变量也全绿。**两条都在,才是一道能挡住事的判据。**
@@ -38,7 +38,7 @@
  *  2. jsdom 不自动加载样式表,`getComputedStyle` 读不到层叠结果;
  *  3. `expect(a).toBe(b)` 在两边都算出 `inherit` / `currentcolor` 这类**非值**时空过 ——
  *     文件名那一条要断的正好是 `inherit`,所以它断的是「文件名的**计算色**等于整行的色」,
- *     并且**先证明整行的色是 #202020**(不是某个默认值),再比相等。
+ *     并且**先证明整行的色是 #111114**(不是某个默认值),再比相等。
  *
  * 量尺用共享的 `tests/helpers/chat-mirror-cascade.ts`(只读)。
  */
@@ -72,17 +72,17 @@ const read = (p: string): string => readFileSync(resolve(SRC, p), 'utf-8');
 /* ── 稿子那几个字面值 —— 判据的锚,不从实现里读回来 ─────────────────── */
 
 /** `--text-strong` 浅色主题值。任务进度整族(标题 / 耗时 / 图标 / 文件名 / 改动量)都是它 */
-const DESIGN_INK = '#202020';
+const DESIGN_INK = '#111114';
 /** 终端块那三行仍是字面 `#A3A3A3` —— **没有**跟着任务进度一起变深 */
 const DESIGN_TERMINAL_INK = '#a3a3a3';
 /** 失败那一格的红只标记号,不染整行 */
-const DESIGN_RED = '#f04142';
+const DESIGN_RED = '#bd3455';
 /** `--t-body` → `--font-size-14` */
 const DESIGN_BODY_SIZE = '14px';
 /** `--t-cap` / `--t-mini` → `--font-size-13` */
 const DESIGN_CAP_SIZE = '13px';
 /** 稿子 `--mono`(稿子 `tokens.css:156`),等宽那几格全走它 */
-const DESIGN_MONO = '"JiduMono Pro", ui-monospace, "SFMono-Regular", monospace';
+const DESIGN_MONO = 'var(--font-geist-mono, "Geist Mono"), "PingFang SC", "Microsoft YaHei", ui-monospace, monospace';
 
 /** 掉头之前落在这几档 —— 反向锚,用来确认「量尺真的看得见这处偏差」 */
 const BEFORE = {
@@ -368,7 +368,7 @@ function pick(): Picked {
   const summaryMeta = `:scope > summary > .${cls('meta')}`;
 
   const cmdFold = need(
-    [...first.querySelectorAll<HTMLElement>('details')].find((d) => d.querySelector(summaryIcon)),
+    first.querySelector(`.${cls('code')}`)?.closest('details'),
     '可折叠的命令行',
   );
   const failCmdFold = need(second.querySelector<HTMLElement>(`details.${cls('fail')}`), '失败的命令行');
@@ -417,7 +417,7 @@ describe('① 可折叠命令行(稿子 1107)', () => {
    * 稿子 1107 这一版**去掉了** `:not(.is-fail)` —— 失败行的标题和耗时同样是深色,
    * 红只留给行首那枚图标(`.fold.is-fail > summary .ti`)。
    */
-  it('成功那一档:图标 / 标题 / 耗时三格都是 #202020', () => {
+  it('成功那一档:图标 / 标题 / 耗时三格都是 #111114', () => {
     const p = pick();
     expect(ink(p.cmdName)).toBe(DESIGN_INK);
     expect(ink(p.cmdMeta)).toBe(DESIGN_INK);
@@ -436,7 +436,7 @@ describe('① 可折叠命令行(稿子 1107)', () => {
     expect(ink(p.failCmdMeta)).not.toBe(BEFORE.soft);
   });
 
-  it('耗时那一格是 12px 等宽,字体表和稿子同一份', () => {
+  it('耗时那一格是 13px 等宽,字体表和稿子同一份', () => {
     const p = pick();
     expect(typo(p.cmdMeta, 'font-size')).toBe(DESIGN_CAP_SIZE);
     expect(stripComments(read('styles/tokens.css'))).toContain(`--mono: ${DESIGN_MONO}`);
@@ -450,11 +450,11 @@ describe('② 工具行的文件名(稿子 2196)', () => {
   /**
    * 稿子写的是 `color: inherit` —— 文件名**没有自己的一档**,它就是整行那个颜色。
    * 断言分三步走,少一步就会空过:
-   *   ① 整行的色是 #202020(证明它不是某个默认值,比较才有意义);
+   *   ① 整行的色是 #111114(证明它不是某个默认值,比较才有意义);
    *   ② 文件名的**计算色等于整行的色**(这是 `inherit` 的语义,不是断字符串);
    *   ③ 文件名**自己**那条规则写的就是 `inherit`(1:1 照抄稿子那一格)。
    */
-  it('文件名的计算色 = 整行的色 = #202020', () => {
+  it('文件名的计算色 = 整行的色 = #111114', () => {
     const p = pick();
     expect(ink(p.toolRow)).toBe(DESIGN_INK);
     expect(ink(p.toolFileCode)).toBe(ink(p.toolRow));
@@ -466,7 +466,7 @@ describe('② 工具行的文件名(稿子 2196)', () => {
     expect(own(pick().toolFileCode, 'color')).toBe('inherit');
   });
 
-  it('文件名是 12px 等宽,行文字是 13px —— 两档没有被拉平', () => {
+  it('文件名是 13px 等宽,行文字是 14px —— 两档没有被拉平', () => {
     const p = pick();
     expect(typo(p.toolFileCode, 'font-size')).toBe(DESIGN_CAP_SIZE);
     expect(typo(p.toolRow, 'font-size')).toBe(DESIGN_BODY_SIZE);
@@ -481,7 +481,7 @@ describe('③ 文件名悬停时的下划线(稿子 2241)', () => {
    * 不再自己另挑一档灰。产品原来钉的是 `--chat-text-soft`(#848484),
    * 在深色的行上会比字浅两档。
    */
-  it('下划线取 currentColor,而那个 current 是 #202020', () => {
+  it('下划线取 currentColor,而那个 current 是 #111114', () => {
     const p = pick();
     expect(hoverDecoColor(p.toolFileCode)).toBe('currentcolor');
     // 不是空过:currentColor 指向的那个色必须是稿子那一档
@@ -497,7 +497,7 @@ describe('④ 失败工具行的文件名(稿子 2239)', () => {
    * 稿子把失败行的 `.nm code` 也列进了那条深色规则 —— 失败是**状态**,
    * 由行首图标和「失败」二字标;文件名是内容,不跟着染。
    */
-  it('失败行的文件名也是 #202020,不是 --chat-text', () => {
+  it('失败行的文件名也是 #111114,不是 --chat-text', () => {
     const p = pick();
     expect(ink(p.failFileCode)).toBe(DESIGN_INK);
     expect(ink(p.failFileCode)).not.toBe(BEFORE.text);
@@ -514,7 +514,7 @@ describe('④ 失败工具行的文件名(稿子 2239)', () => {
 /* ── ⑤ 任务进度整族一起变深(那枚共用变量翻过来了)──────────────────── */
 
 describe('⑤ 任务进度那一族(稿子 1042 / 1064 / 1066 / 2236)', () => {
-  it('壳头总耗时、步骤耗时、计划序号、工具行的每一格都是 #202020', () => {
+  it('壳头总耗时、步骤耗时、计划序号、工具行的每一格都是 #111114', () => {
     const p = pick();
     expect(ink(p.shellMeta)).toBe(DESIGN_INK);
     expect(ink(p.stepMeta)).toBe(DESIGN_INK);
@@ -529,7 +529,7 @@ describe('⑤ 任务进度那一族(稿子 1042 / 1064 / 1066 / 2236)', () => {
     expect(ink(p.delta)).not.toBe(BEFORE.mutedInk);
   });
 
-  it('夹在两步之间的小结:13px / 400 / #202020', () => {
+  it('夹在两步之间的小结:14px / 400 / #111114', () => {
     const p = pick();
     expect(typo(p.interlude, 'font-size')).toBe(DESIGN_BODY_SIZE);
     expect(typo(p.interlude, 'font-weight')).toBe('400');

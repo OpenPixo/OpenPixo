@@ -31,7 +31,8 @@ describe('splash pixel-scan wordmark', () => {
   test('shows the product name: the inlined wordmark is exactly logo-scan.svg', () => {
     const inlined = Buffer.from(SPLASH_LOGO_DATA_URL.split(',')[1]!, 'base64').toString('utf8');
     const shipped = readFileSync(new URL('../../../web/public/logo-scan.svg', import.meta.url), 'utf8');
-    expect(inlined).toBe(shipped);
+    // A Windows checkout can use CRLF while the embedded SVG uses LF.
+    expect(inlined).toBe(shipped.replaceAll('\r\n', '\n'));
     expect(inlined).toContain('M6 6h17v5h5v12h-5v5H13v8H6V6Z');
     // The "D" of the upstream project's wordmark.
     expect(inlined).not.toContain('M1034.01 30.0999');

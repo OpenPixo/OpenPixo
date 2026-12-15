@@ -29,7 +29,7 @@
 .layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; align-items: start; gap: 32px; }
 .main { display: flex; flex-direction: column; gap: 32px; min-width: 0; }
 .main > section:first-child, .main > :first-child { margin-top: 0; }
-.section h2 { margin: 0 0 14px; font: 650 18px var(--sans); letter-spacing: -.015em; }
+.section h2 { margin: 0 0 14px; font: 600 18px var(--sans); letter-spacing: -.015em; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .chips li { padding: 5px 10px; border-radius: var(--radius-pill); color: var(--ink-2); background: var(--bg-subtle); box-shadow: inset 0 0 0 1px var(--line); font: 500 13px var(--mono); }
 .requires { margin: 12px 0 0; color: var(--text-muted); font-size: 14px; }

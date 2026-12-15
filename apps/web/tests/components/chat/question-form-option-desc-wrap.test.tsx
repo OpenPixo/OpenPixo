@@ -134,7 +134,7 @@ describe('OPEND-2612:选项说明文案在卡内换行,不被右边距裁掉', (
     // 病根和处方**同时**匹配这一行 —— 再证明这一格真的是在比层叠,
     // 而不是「只有一条规则,赢得毫无悬念」。
     const declaring = CSS.declaring(chip, 'white-space').map((rule) => rule.selector);
-    expect(declaring).toContain('button');
+    expect(declaring).toContain(':where(button)');
     expect(declaring).toContain('.qf-chip');
   });
 

@@ -968,10 +968,12 @@ describe('ChatPane streaming state', () => {
     fireEvent.focus(strip);
     expect(screen.getAllByRole('button', { name: 'Drag to reorder' })).toHaveLength(5);
 
-    // 领头那颗如今只有一副面孔,永远叫「引导对话」(`chat.queuedSteer`);
-    // 22px 纯图标的「立即发送」那副退回态 2026-09-08 撤了。
-    const sendNowButtons = screen.getAllByRole('button', { name: 'chat.queuedSteer' });
+    // This host has no steering support. Interrupting the active turn requires confirmation.
+    const sendNowButtons = screen.getAllByRole('button', { name: 'chat.queuedStopAndSend' });
+    expect(sendNowButtons).toHaveLength(5);
     fireEvent.click(sendNowButtons[1]!);
+    expect(onSendQueuedNow).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'chat.queuedStopAndSendConfirm' }));
     expect(onSendQueuedNow).toHaveBeenCalledWith('queued-2');
 
     const editButtons = screen.getAllByRole('button', { name: 'Edit' });

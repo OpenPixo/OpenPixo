@@ -69,7 +69,8 @@ vi.mock('../../src/router', () => ({
   navigate: vi.fn(),
 }));
 
-vi.mock('../../src/state/projects', () => ({
+vi.mock('../../src/state/projects', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../src/state/projects')>(),
   cacheTabsLocally: vi.fn((projectId: string, tabs: unknown) => ({ projectId, tabs })),
   createConversation: vi.fn(),
   deleteConversation: vi.fn(),

@@ -255,11 +255,12 @@ describe('视觉方向那一沓 · 压名字的兜底渐变只许一层', () => 
 
 describe('视觉方向那一沓 · 禁用态不许被全局 button:disabled 夺走卡面', () => {
   /** 先钉住对手确实还在 —— 它要是哪天没了,下面那条就是空过。 */
-  it('全局 button:disabled 确实会刷底色,且特异性是 (0,1,1)', () => {
-    const global = PRIMITIVES.find((r) => r.sel === 'button:disabled');
+  const disabled = ':where(button:disabled)';
+  it('全局禁用按钮会刷底色，:where() 保持零特异性', () => {
+    const global = PRIMITIVES.find((r) => r.sel === disabled);
     expect(global, 'primitives.css 里的 button:disabled 不见了').toBeTruthy();
     expect(global!.body).toMatch(/background:\s*var\(--bg-subtle\)/);
-    expect(specificity('button:disabled')).toEqual([1, 1]);
+    expect(specificity(disabled)).toEqual([0, 0]);
   });
 
   it('我们的禁用态把卡面按稿子还原,并且压得过全局那条', () => {
@@ -271,8 +272,8 @@ describe('视觉方向那一沓 · 禁用态不许被全局 button:disabled 夺�
     const restores = ours.find((r) => /background:\s*var\(--bg\)/.test(r.body));
     expect(restores, '稿子四层底色实测都是 var(--bg) / rgb(255,255,255)').toBeTruthy();
     expect(
-      gte(specificity(restores!.sel), [1, 1]),
-      `${restores!.sel} 的特异性是 ${specificity(restores!.sel)},压不过 button:disabled 的 (0,1,1)`,
+      gte(specificity(restores!.sel), specificity(disabled)),
+      `${restores!.sel} 的特异性是 ${specificity(restores!.sel)},压不过全局禁用按钮的样式`,
     ).toBe(true);
     // 边框同理:全局那条把它抹成 transparent
     expect(restores!.body).toMatch(/border-color:\s*var\(--border\)/);

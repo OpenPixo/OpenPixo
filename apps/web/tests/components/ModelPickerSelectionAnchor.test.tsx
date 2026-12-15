@@ -86,8 +86,7 @@ const baseConfig: AppConfig = {
   agentCliEnv: {},
 };
 
-/** A catalog longer than the compact list's six-row cap, so the selection the
- *  specs pick is genuinely below the fold on open. */
+/** The compact picker offers search for this many models. The searchable picker scrolls. */
 const LONG_CATALOG: AgentModelOption[] = Array.from({ length: 18 }, (_, index) => ({
   id: `model-${index}`,
   label: `Model ${index}`,
@@ -176,8 +175,10 @@ describe('compact home model list — opening lands on the model in effect', () 
   it('anchors on the selection only — no other row is scrolled to', () => {
     render(<CompactSwitcher initialConfig={{ agentModels: { codex: { model: 'model-14' } } }} />);
 
-    openCompactSwitcher();
-
+    const popover = openCompactSwitcher();
+    expect(within(popover).getAllByRole('menuitemradio')).toEqual([compactRow('model-14')]);
+    fireEvent.change(within(popover).getByRole('searchbox'), { target: { value: 'model' } });
+    expect(within(popover).getAllByRole('menuitemradio')).toHaveLength(LONG_CATALOG.length);
     const scrolled = scrolledElements();
     for (const model of LONG_CATALOG) {
       if (model.id === 'model-14') continue;
@@ -198,7 +199,9 @@ describe('compact home model list — opening lands on the model in effect', () 
     );
 
     const popover = openCompactSwitcher();
-
+    expect(within(popover).queryAllByRole('menuitemradio')).toHaveLength(0);
+    expect(scrollCalls).toHaveLength(0);
+    fireEvent.change(within(popover).getByRole('searchbox'), { target: { value: 'model' } });
     const rows = within(popover).getAllByRole('menuitemradio');
     expect(rows).toHaveLength(LONG_CATALOG.length);
     expect(rows.some((row) => row.getAttribute('aria-checked') === 'true')).toBe(false);

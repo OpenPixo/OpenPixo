@@ -1191,7 +1191,7 @@
         "en": "8-direction walk sheet",
         "zh-CN": "8 方向行走姿势图"
       },
-      "version": "0.1.1",
+      "version": "0.2.0",
       "kind": "recipe",
       "source": "./plugins/_official/recipes/sprite-walk-sheet-8dir",
       "engines": [
@@ -1229,7 +1229,7 @@
         "en": "8-direction idle sheet",
         "zh-CN": "8 方向待机姿势图"
       },
-      "version": "0.1.1",
+      "version": "0.2.0",
       "kind": "recipe",
       "source": "./plugins/_official/recipes/sprite-idle-sheet-8dir",
       "engines": [
@@ -1267,7 +1267,7 @@
         "en": "Side-view walk sheet",
         "zh-CN": "侧视行走姿势图"
       },
-      "version": "0.1.0",
+      "version": "0.2.0",
       "kind": "recipe",
       "source": "./plugins/_official/recipes/sprite-walk-sheet-side",
       "engines": [
@@ -1305,7 +1305,7 @@
         "en": "Side-view idle sheet",
         "zh-CN": "侧视待机姿势图"
       },
-      "version": "0.1.0",
+      "version": "0.2.0",
       "kind": "recipe",
       "source": "./plugins/_official/recipes/sprite-idle-sheet-side",
       "engines": [
@@ -1343,7 +1343,7 @@
         "en": "Side-view attack sheet",
         "zh-CN": "侧视攻击姿势图"
       },
-      "version": "0.1.0",
+      "version": "0.2.0",
       "kind": "recipe",
       "source": "./plugins/_official/recipes/sprite-attack-sheet-side",
       "engines": [
@@ -1381,7 +1381,7 @@
         "en": "Character turnaround",
         "zh-CN": "角色三视图"
       },
-      "version": "0.2.1",
+      "version": "0.3.0",
       "kind": "recipe",
       "source": "./plugins/_official/recipes/character-turnaround",
       "engines": [
