@@ -191,6 +191,19 @@ export function setOpenPixoCredits(credits: OpenPixoCreditsSummary) {
   creditsStore.set(credits);
 }
 
+/**
+ * A known sign-out or empty wallet is enough to keep a draft in the composer.
+ * Pending or failed reads are inconclusive. The daemon always decides whether
+ * the account can run the selected model and reports failures on the turn.
+ */
+export function hostedSendBlock(): 'sign-in' | 'credits' | null {
+  const account = accountStore.get();
+  if (account.loading || account.failed || !isCloudAccountAvailable(account.value)) return null;
+  if (!account.value?.signedIn) return 'sign-in';
+  const balance = creditsStore.get();
+  return !balance.loading && !balance.failed && balance.value && balance.value.available <= 0 ? 'credits' : null;
+}
+
 /** Test seam: forget cached account and credits state between cases. */
 export function resetOpenPixoAccountStoreForTests() {
   accountStore.reset();

@@ -87,7 +87,12 @@ export async function runGame(spec: GameSpec, outRoot: string, index: number, at
       const served = readReplayLog(instance).filter(entry => entry.event === 'turn').at(-1);
       const present = turn.files.written.filter(path => game.baseDir && existsSync(join(game.baseDir, path))).length;
       let planStatusAfter: string | null = null;
-      if (bundle.source.approvedAfterTurn === turnIndex + 1) planStatusAfter = (await approvePlan(base, game.projectId)).status;
+      if (bundle.source.approvedAfterTurn === turnIndex + 1) {
+        if (outcome.status !== 'succeeded' || served?.index !== turnIndex || !served.matched || !reply || reply.content !== turn.assistant) {
+          throw new Error('The replay did not reproduce the recorded plan approval turn.');
+        }
+        planStatusAfter = (await approvePlan(base, game.projectId, { messageId: reply.id, content: turn.assistant })).status;
+      }
       report.turns.push({
         turn: turnIndex + 1, conversation: turn.conversation, runId, status: outcome.status, ms: outcome.ms, recordedMs: turn.recordedMs,
         sseEvents: Object.values(outcome.events).reduce((sum, n) => sum + n, 0),

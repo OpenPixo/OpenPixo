@@ -12,7 +12,10 @@ import {
 const DEFAULT_DELEGATION_TIMEOUT_MS = 60_000;
 
 export function findPackagedDeeplinkArg(argv: readonly string[]): string | null {
-  return argv.find((arg) => arg.startsWith("openpixo://")) ?? null;
+  const link = argv.find((arg) => arg.startsWith("openpixo://") || arg.startsWith("openpixo-beta://"));
+  // The OS registrations are channel-specific. The internal protocol and
+  // invite parser continue to use the canonical scheme.
+  return link?.replace(/^openpixo-beta:/, "openpixo:") ?? null;
 }
 
 export type PackagedPayloadDesktopLaunchPlan = {
@@ -33,6 +36,7 @@ export function planPackagedPayloadDesktopDelegation(
 ): PackagedPayloadDesktopLaunchPlan | null {
   if (runtime.source !== "payload" || runtime.payloadDesktopProcess) return null;
   if (runtime.desktopExecutablePath == null) return null;
+  const invite = findPackagedDeeplinkArg(options.forwardedArgs ?? process.argv);
 
   return {
     args: [
@@ -48,13 +52,11 @@ export function planPackagedPayloadDesktopDelegation(
       ...(runtime.selection.selected && runtime.selection.reason === "active"
         ? buildLauncherDelegatedArgs(runtime.selection.pointer)
         : []),
-      // The stable outer owns the OS protocol registration. On a cold start
+      // The installed outer owns the OS protocol registration. On a cold start
       // after a payload update, Electron delivers the invite URL to that outer
       // process first; preserve only this explicit protocol argument when the
       // outer delegates to the versioned payload.
-      ...(options.forwardedArgs ?? process.argv).filter((arg) =>
-        arg.startsWith("openpixo://")
-      ),
+      ...(invite == null ? [] : [invite]),
       ...(options.extraArgs ?? []),
     ],
     command: runtime.desktopExecutablePath,

@@ -13,6 +13,7 @@ import {
 } from "@openpixo/launcher-proto";
 import {
   bootstrapSidecarProcess,
+  LaunchPeer,
   isCurrentSidecarLauncher,
   readCurrentSidecarStamp,
   registerSidecarProcess,
@@ -369,7 +370,9 @@ async function main(): Promise<void> {
   // the owner's mode, and MCP registrations address them by that mode.
   const sidecarRuntime: SidecarRuntimeContext<SidecarStamp> = { ...runtime, mode: convergedStamp.mode };
 
+  const peer = LaunchPeer.create();
   const sidecars = await startPackagedSidecars(sidecarRuntime, paths, {
+    peer,
     launchContext: packagedStartupTiming?.context(),
     appVersion: activeConfig.appVersion,
     
@@ -469,15 +472,12 @@ async function main(): Promise<void> {
     },
     registerDesktopAuth: async (secret, timeoutMs = 800) => {
       try {
-        const result = await client.invoke<{ accepted: true }>(
-          APP_KEYS.DAEMON,
-          "register-desktop-auth",
-          { secret: secret.toString("base64") },
-          { timeoutMs },
-        );
+        const action = SIDECAR_MESSAGES.REGISTER_DESKTOP_AUTH;
+        const result = await peer.call<{ accepted: true }>(action, { secret: secret.toString("base64") },
+          frame => client.invoke(APP_KEYS.DAEMON, action, frame, { timeoutMs }));
         return result.accepted === true;
-      } catch (error) {
-        console.warn(`[openpixo packaged] desktop auth registration failed after ${timeoutMs} ms: ${error instanceof Error ? error.message : String(error)}`);
+      } catch {
+        console.warn(`[openpixo packaged] desktop auth registration failed after ${timeoutMs} ms`);
         return false;
       }
     },
@@ -538,18 +538,15 @@ async function main(): Promise<void> {
   let client!: SidecarClient<DesktopMainHandle>;
   client = SidecarFactory.create<DesktopMainHandle>({
     handlers: Object.fromEntries([
-      SIDECAR_MESSAGES.CLICK,
-      SIDECAR_MESSAGES.CONSOLE,
-      SIDECAR_MESSAGES.EVAL,
       SIDECAR_MESSAGES.EXPORT_ARTIFACT,
       SIDECAR_MESSAGES.EXPORT_PDF,
       SIDECAR_MESSAGES.RENDER_FRAMES,
       SIDECAR_MESSAGES.RENDER_SLIDES,
       SIDECAR_MESSAGES.CAPTURE_GAME,
-      SIDECAR_MESSAGES.SCREENSHOT,
       SIDECAR_MESSAGES.SHOW,
-      SIDECAR_MESSAGES.UPDATE,
-    ].map((action) => [action, (input: unknown) => invokeDesktop(action, input)])),
+    ].map((action) => [action, (input: unknown) => action === SIDECAR_MESSAGES.SHOW
+      ? invokeDesktop(action, input)
+      : peer.receive(action, input, value => invokeDesktop(action, value))])),
     lifecycle: {
       async start() {
         const started = deferredDesktop ?? await launchDesktop();

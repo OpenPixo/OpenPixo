@@ -93,8 +93,10 @@ test('spawnEnvForAgent keeps Windows cache directory env inside sandbox roots', 
           PIXO_SANDBOX_MODE: '1',
           Path: 'C:\\Windows\\System32',
           USERPROFILE: 'C:\\Users\\ai',
+          LocalAppData: 'legacy-cache', AppData: 'legacy-roaming',
+          PSModuleAnalysisCachePath: 'legacy-ps',
         },
-        {},
+        { LOCALAPPDATA: 'override', TEMP: 'override' },
         {},
       ),
     );
@@ -105,6 +107,8 @@ test('spawnEnvForAgent keeps Windows cache directory env inside sandbox roots', 
       (value ?? '').replaceAll('\\', '/');
 
     assert.equal(env.USERPROFILE, agentHome);
+    assert.deepEqual(Object.keys(env).filter(key => /^(?:local)?appdata$/i.test(key)).sort(), ['APPDATA', 'LOCALAPPDATA']);
+    assert.ok(normalize(env.PSModuleAnalysisCachePath).startsWith(normalize(dataDir) + '/'));
     assert.ok(normalize(env.APPDATA).startsWith(`${normalize(agentHome)}/`));
     assert.ok(normalize(env.LOCALAPPDATA).startsWith(`${normalize(agentHome)}/`));
     assert.equal(env.TEMP, tempDir);

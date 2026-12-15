@@ -24,11 +24,12 @@ interface PoolEntry {
   projectId: string;
   fileName: string;
   element: HTMLIFrameElement;
+  policy: string;
   lastUsedAt: number;
 }
 
 interface IframeKeepAlivePoolValue {
-  attach(key: string, host: HTMLElement, create: () => HTMLIFrameElement): HTMLIFrameElement;
+  attach(key: string, host: HTMLElement, policy: string, prepare: (frame: HTMLIFrameElement) => void): HTMLIFrameElement;
   release(key: string): void;
   evict(key: string): void;
   evictProject(projectId: string, options?: { includeActive?: boolean }): void;
@@ -56,6 +57,22 @@ function useIsServerRender() {
 
 export function previewIframeKeepAliveKey(projectId: string, fileName: string): string {
   return `${projectId}\0${fileName}`;
+}
+
+function placeIframe(host: HTMLElement, frame: HTMLIFrameElement) {
+  // appendChild tears down the browsing context. A connected move preserves
+  // the running document when a preview is parked and later restored.
+  if (frame.isConnected && host.isConnected && 'moveBefore' in host && typeof host.moveBefore === 'function') {
+    host.moveBefore(frame, null);
+  } else {
+    host.appendChild(frame);
+  }
+}
+
+function createEntry(key: string, policy: string): PoolEntry {
+  const element = document.createElement('iframe');
+  bindMotionPreviewActivity(element);
+  return { key, ...parseKeepAliveKey(key), policy, element, lastUsedAt: Date.now() };
 }
 
 function parkIframeElement(frame: HTMLIFrameElement) {
@@ -121,22 +138,20 @@ export function IframeKeepAliveProvider({
   };
 
   const pool = useMemo<IframeKeepAlivePoolValue>(() => ({
-    attach(key, host, create) {
+    attach(key, host, policy, prepare) {
       let entry = entriesRef.current.get(key);
+      if (entry && entry.policy !== policy) {
+        removeEntry(key);
+        entry = undefined;
+      }
       if (!entry) {
-        const { projectId, fileName } = parseKeepAliveKey(key);
-        entry = {
-          key,
-          projectId,
-          fileName,
-          element: create(),
-          lastUsedAt: Date.now(),
-        };
+        entry = createEntry(key, policy);
         entriesRef.current.set(key, entry);
       }
       entry.lastUsedAt = Date.now();
       activeKeysRef.current.add(key);
-      host.appendChild(entry.element);
+      prepare(entry.element);
+      placeIframe(host, entry.element);
       // A project switch can leave parked entries behind immediately before
       // the next project's viewers attach. Enforce the bound here as well as
       // on release so a newly attached frame cannot temporarily push the pool
@@ -150,7 +165,7 @@ export function IframeKeepAliveProvider({
       activeKeysRef.current.delete(key);
       if (entry && parkedHost) {
         parkIframeElement(entry.element);
-        parkedHost.appendChild(entry.element);
+        placeIframe(parkedHost, entry.element);
       }
       enforceLimit();
     },
@@ -227,22 +242,20 @@ export function useIframeKeepAlivePool(): IframeKeepAlivePoolValue {
       fallbackActiveKeysRef.current.delete(key);
     };
     return {
-      attach(key, host, create) {
+      attach(key, host, policy, prepare) {
         let entry = fallbackEntriesRef.current.get(key);
+        if (entry && entry.policy !== policy) {
+          removeFallbackEntry(key);
+          entry = undefined;
+        }
         if (!entry) {
-          const { projectId, fileName } = parseKeepAliveKey(key);
-          entry = {
-            key,
-            projectId,
-            fileName,
-            element: create(),
-            lastUsedAt: Date.now(),
-          };
+          entry = createEntry(key, policy);
           fallbackEntriesRef.current.set(key, entry);
         }
         entry.lastUsedAt = Date.now();
         fallbackActiveKeysRef.current.add(key);
-        host.appendChild(entry.element);
+        prepare(entry.element);
+        placeIframe(host, entry.element);
         return entry.element;
       },
       release(key) {
@@ -305,6 +318,7 @@ function propNameToAttributeName(name: string): string {
   if (name === 'htmlFor') return 'for';
   if (name === 'srcDoc') return 'srcdoc';
   if (name === 'tabIndex') return 'tabindex';
+  if (name === 'referrerPolicy') return 'referrerpolicy';
   if (name.startsWith('data-') || name.startsWith('aria-')) return name;
   return name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`).toLowerCase();
 }
@@ -362,17 +376,12 @@ function syncIframeProps(
   appliedAttributes: Set<string>,
   appliedStyleKeys: Set<string>,
 ) {
-  // A pooled srcDoc frame carries `src="about:blank"` as its parking URL.
-  // Set that URL before srcdoc on a fresh DOM node. Reversing this order starts
-  // the real about:srcdoc navigation and then immediately cancels it with the
-  // parking URL, which Electron reports as ERR_ABORTED and users see as a
-  // white preview when opening or reattaching a file tab.
-  setAttribute(frame, 'src', props.src);
   const nextAttributes = new Set<string>();
   for (const [name, value] of Object.entries(props)) {
     if (
       name === 'cacheKey'
       || name === 'src'
+      || name === 'srcDoc'
       || name === 'style'
       || name === 'children'
       || name === 'dangerouslySetInnerHTML'
@@ -395,6 +404,10 @@ function syncIframeProps(
   frame.onload = props.onLoad
     ? (event) => props.onLoad?.(event as unknown as SyntheticEvent<HTMLIFrameElement>)
     : null;
+  // Navigation must follow policy and handler setup, even for a cached frame.
+  // Write the parking URL before srcdoc to avoid cancelling it in Electron.
+  setAttribute(frame, 'src', props.src);
+  setAttribute(frame, 'srcdoc', props.srcDoc);
 }
 
 export const PooledIframe = forwardRef<HTMLIFrameElement, PooledIframeProps>(function PooledIframe({
@@ -403,7 +416,7 @@ export const PooledIframe = forwardRef<HTMLIFrameElement, PooledIframeProps>(fun
   ...props
 }, forwardedRef) {
   const isServerRender = useIsServerRender();
-  if (isServerRender) return <iframe {...props} src={src} />;
+  if (isServerRender) return <iframe {...props} sandbox={props.sandbox ?? ''} src={src} />;
   return (
     <ClientPooledIframe
       ref={forwardedRef}
@@ -430,15 +443,16 @@ const ClientPooledIframe = forwardRef<HTMLIFrameElement, PooledIframeProps>(func
   const propsRef = useRef<PooledIframeProps>({ cacheKey, src, ...props });
   const appliedAttributesRef = useRef<Set<string>>(new Set());
   const appliedStyleKeysRef = useRef<Set<string>>(new Set());
-  propsRef.current = { cacheKey, src, ...props };
+  const sandbox = props.sandbox ?? '';
+  const policy = JSON.stringify([sandbox, props.allow, props.referrerPolicy]);
+  propsRef.current = { cacheKey, src, ...props, sandbox };
 
   useLayoutEffect(() => {
     const host = hostRef.current;
     if (!host) return undefined;
-    const frame = pool.attach(cacheKey, host, () => {
-      const next = document.createElement('iframe');
-      bindMotionPreviewActivity(next);
-      return next;
+    const frame = pool.attach(cacheKey, host, policy, (next) => {
+      syncIframeProps(next, propsRef.current, appliedAttributesRef.current, appliedStyleKeysRef.current);
+      setForwardedRef(forwardedRef, next);
     });
     iframeRef.current = frame;
     return () => {
@@ -446,7 +460,7 @@ const ClientPooledIframe = forwardRef<HTMLIFrameElement, PooledIframeProps>(func
       iframeRef.current = null;
       pool.release(cacheKey);
     };
-  }, [cacheKey, pool, poolKeyRevision, forwardedRef]);
+  }, [cacheKey, pool, poolKeyRevision, forwardedRef, policy]);
 
   useLayoutEffect(() => {
     const frame = iframeRef.current;
@@ -457,7 +471,6 @@ const ClientPooledIframe = forwardRef<HTMLIFrameElement, PooledIframeProps>(func
       appliedAttributesRef.current,
       appliedStyleKeysRef.current,
     );
-    setForwardedRef(forwardedRef, frame);
   });
 
   return (

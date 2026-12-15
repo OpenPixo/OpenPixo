@@ -13,6 +13,7 @@ import {
   stopProcesses,
 } from "@openpixo/platform";
 
+import type { LaunchPeer } from "./launch-peer.js";
 import { requestJsonIpc } from "./json-ipc.js";
 import {
   prepareSidecarLaunchEnvironment,
@@ -395,9 +396,15 @@ export async function findSidecarProcesses(stamp: SidecarStamp) {
 
 export async function getSidecarStatus<TResult = unknown>(
   stamp: SidecarStamp,
-  options?: { generationPid?: number; timeoutMs?: number },
+  options?: { generationPid?: number; timeoutMs?: number; peer?: LaunchPeer },
 ): Promise<TResult> {
   const exact = normalizeSidecarStamp(stamp);
+  if (options?.peer) {
+    const targetPid = options.generationPid ?? null;
+    return await options.peer.call<TResult>(sidecarProtocol.status, targetPid, proof => requestJsonIpc(
+      resolvePrivateIpcPath(exact), { type: sidecarProtocol.status, targetPid, proof }, { timeoutMs: options.timeoutMs },
+    ));
+  }
   return await requestJsonIpc<TResult>(
     resolvePrivateIpcPath(exact),
     { targetPid: options?.generationPid, type: sidecarProtocol.status },

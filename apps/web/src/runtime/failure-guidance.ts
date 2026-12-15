@@ -3,6 +3,7 @@
 // its own module so ChatPane / ProjectView / AssistantMessage can import it
 // without a circular dependency.
 import {
+  OPENPIXO_AGENT_ID,
   isModelWindowLimitFailure,
   readModelWindowResetAt,
 } from '@openpixo/contracts';
@@ -21,6 +22,7 @@ export type RunFailurePrimaryAction =
 export type RunFailureMessageKey =
   | 'chat.connectionDropped'
   | 'chat.runError.signInMessage.other'
+  | 'chat.runError.hostedSignIn'
   | 'chat.runError.cliMissingMessage'
   | 'chat.runError.byokOpencodeUnavailableMessage'
   | 'chat.runError.byokCodexUnavailableMessage'
@@ -29,6 +31,7 @@ export type RunFailureMessageKey =
   | 'chat.runError.modelUnavailableMessage'
   | 'chat.runError.modelCapabilityUnsupportedMessage'
   | 'chat.runError.artifactMissingMessage'
+  | 'chat.runError.saveFilesFailed'
   | 'chat.runError.rateLimitedMessage'
   | 'chat.runError.modelWindowLimitMessage'
   | 'chat.runError.modelWindowLimitMessageNoTime'
@@ -258,6 +261,8 @@ export interface RunFailureUi {
   // Show a secondary plain "retry" button alongside the primary action (used
   // by the recharge case, where retry is manual after topping up).
   secondaryRetry: boolean;
+  /** Account actions on a hosted task must never send the user to a CLI login. */
+  hostedRecovery?: 'sign-in' | 'credits' | 'own-tools';
 
   /**
    * Draw no error card. Existing run status and diagnostics remain intact.
@@ -690,15 +695,15 @@ function byokRuntimeRefusalCard(
 const AGENT_AGNOSTIC_FAILURE_UI: Record<string, RunFailureUi> = {
   // The OpenPixo-credits agent model ran out of credits. Retrying works once the
   // user has topped up, so it is guidance plus retry, not a dead end.
-  INSUFFICIENT_CREDITS: retryWithGuidance(
-    'chat.runError.title.outOfCredits',
-    'chat.runError.outOfCreditsMessage',
-  ),
+  INSUFFICIENT_CREDITS: {
+    ...retryWithGuidance('chat.runError.title.outOfCredits', 'chat.runError.outOfCreditsMessage'),
+    hostedRecovery: 'credits',
+  },
   // Paused by the operator, or a per-run / daily token cap: same model, same answer.
-  HOSTED_AGENT_UNAVAILABLE: contactSupportOnly(
-    'chat.runError.title.hostedAgentUnavailable',
-    'chat.runError.hostedAgentUnavailableMessage',
-  ),
+  HOSTED_AGENT_UNAVAILABLE: {
+    ...contactSupportOnly('chat.runError.title.hostedAgentUnavailable', 'chat.runError.hostedAgentUnavailableMessage'),
+    hostedRecovery: 'own-tools',
+  },
   // S23 · 跑完了但没生成文件。正文以前是 `null`,于是卡面落到兜底那一句
   // (「这次没能顺利完成。反复出现的话,把日志发给我们。」)—— 用户面对的是一次
   // **正常结束**的任务,兜底句却在说它失败了,而且什么都没解释。文档 S23 有终稿,
@@ -1151,6 +1156,12 @@ function resolveRunFailureUiIgnoringSelfPromotion(
   rawMessage?: string | null,
   verdict?: RunFailureDaemonVerdict | null,
 ): RunFailureUi {
+  if (agentId === OPENPIXO_AGENT_ID && (code === 'AGENT_AUTH_REQUIRED' || code === 'UNAUTHORIZED')) {
+    return {
+      ...retryWithGuidance('chat.runError.title.authRequired', 'chat.runError.hostedSignIn'),
+      hostedRecovery: 'sign-in',
+    };
+  }
   // Agent-agnostic codes resolve first so specific guidance wins over fallback.
   const agnostic = typeof code === 'string' ? AGENT_AGNOSTIC_FAILURE_UI[code] : undefined;
   if (agnostic) return agnostic;

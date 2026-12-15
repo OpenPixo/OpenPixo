@@ -25,6 +25,7 @@ import {
   createOpenPixoCheckout,
   fetchOpenPixoCatalog,
   fetchOpenPixoLedger,
+  fetchOpenPixoUpgradePayment,
   redeemOpenPixoCode,
   signOutOpenPixo,
 } from '../../providers/openpixo-account';
@@ -378,7 +379,9 @@ function OverviewCard({ credits, failed, loading, refresh, notice, setNotice }: 
             })}</p>
             <div className={styles.actions}>
               <Button variant="primary" size="sm" disabled={portal.pending !== null}
-                onClick={() => void portal.run('verify', async () => live.pendingUpgrade!.paymentUrl)}>
+                onClick={() => void portal.run('verify', () => fetchOpenPixoUpgradePayment({
+                  sku: live.pendingUpgrade!.sku, expectedChargeMinor: live.pendingUpgrade!.chargeMinor, currency: live.pendingUpgrade!.currency,
+                }))}>
                 {t('account.change.verifyNow')}<Icon name="external-link" size={13} />
               </Button>
               <Button variant="secondary" size="sm" disabled={undoing} onClick={() => void undo('upgrade')}>{t('account.abandonUpgrade')}</Button>

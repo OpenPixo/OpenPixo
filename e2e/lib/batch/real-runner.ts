@@ -4,7 +4,7 @@
 // A replay bundle supplies only the starting point (template, setup, first message). From there
 // the runner answers like a user who takes every recommendation, as the owner did in the iso test:
 // - a <question-form>: the recommended option of each question, else the first;
-// - the finished plan (the message points at the approve button): approve, then "start stage 1";
+// - a complete proposal pauses the batch for review and an explicit revision on resume;
 // - after a stage: the option that continues, until `stages` stages are done.
 // While a turn runs, Codex permission requests are answered here: a lone `pixo game
 // verify|install-deps|playtest` (optionally piped into JSON formatting) is accepted, anything
@@ -12,11 +12,11 @@
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { formatFormAnswers, GAME_PLAN_APPROVE_LABELS, type QuestionForm } from '@openpixo/contracts';
+import { formatFormAnswers, type QuestionForm } from '@openpixo/contracts';
 
 import { startInstance, type Instance } from './instance.ts';
 import {
-  api, approvePlan, configure, createGame, gamePlan, messages, pendingApprovals, questionForms, respondApproval, startTurn, waitForRun,
+  api, approveReviewedPlan, configure, createGame, gamePlan, messages, pendingApprovals, questionForms, respondApproval, reviewPlan, startTurn, waitForRun,
   type CreatedGame,
 } from './driver.ts';
 import type { ReplayBundle } from './extract-replay.ts';
@@ -36,6 +36,8 @@ export type RealGameSpec = {
   codexHome: string;
   /** Continue the game already in `<out>/<name>` (same data folder) instead of creating one. */
   resume?: boolean;
+  /** Revision from the reviewed proposal.json, scoped to a single resumed game. */
+  approveRevision?: string;
   /** With `resume`: send this instead of answering the last reply's question form. */
   resumeMessage?: string;
   /** Start a hidden desktop window too, so the agent's `pixo game playtest` can capture the game. */
@@ -185,7 +187,11 @@ export async function runRealGame(spec: RealGameSpec, outRoot: string, index: nu
         if (offered !== null) stagesDone = Math.max(stagesDone, offered - 1);
       }
       const forms = questionForms(replies.at(-1)?.content ?? '');
-      if (spec.resumeMessage) {
+      if (spec.approveRevision) {
+        const plan = await approveReviewedPlan(base, game.projectId, spec.approveRevision);
+        if (plan.status !== 'approved') throw new Error('Plan approval was not accepted.');
+        message = spec.resumeMessage ?? (zh ? '计划已批准，开始做第 1 阶段吧。' : 'Plan approved, start stage 1.');
+      } else if (spec.resumeMessage) {
         message = spec.resumeMessage;
         log(`resumed with ${stagesDone} stage(s) done; sends the given message`);
       } else {
@@ -263,13 +269,10 @@ export async function runRealGame(spec: RealGameSpec, outRoot: string, index: nu
           break;
         }
       }
-      const planNow = await gamePlan(base, game.projectId);
-      const asksApproval = phase === 'plan' && forms.length === 0
-        && (reply.includes(GAME_PLAN_APPROVE_LABELS['zh-CN']) || reply.includes(GAME_PLAN_APPROVE_LABELS.en));
-      if (planNow?.status === 'planning' && asksApproval) {
-        const plan = await approvePlan(base, game.projectId);
-        log(`plan ${plan.status}`);
-        message = zh ? '计划已批准，开始做第 1 阶段吧。' : 'Plan approved, start stage 1.';
+      const { plan, proposal } = await reviewPlan(base, game.projectId);
+      if (plan?.status === 'planning' && proposal) {
+        writeFileSync(join(root, 'proposal.json'), JSON.stringify(proposal, null, 2));
+        throw new Error(`Review ${spec.name}/proposal.json before resuming this game with --resume --approve-revision <sha256>.`);
       } else if (forms.length > 0) {
         const form = forms.at(-1)!;
         const current = stage ?? stagesDone;

@@ -1,3 +1,4 @@
+import { pendingTurn, proposalContent } from './proposal-fixture.js';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -141,14 +142,13 @@ describe('plan approval in the funnel', () => {
       authorizeProjectToolRequest: (async () => true) as never,
       templatesRoot: '',
       isProjectBusy: () => false,
-      artBudget: {} as never,
       gameFunnel: { record },
       store: {
         get: (id) => store.get(id) as never,
         update: (id, patch) => { store.set(id, { id, metadata: patch.metadata }); return store.get(id) as never; },
         forgetAgentSessions: () => {},
-        latestAgentMessage: () => '阶段 1：做一个能跳的猫',
-        conversationAgentMessages: () => null,
+        latestTurn: () => pendingTurn,
+        ownsConversation: () => false,
         createConversation: () => { throw new Error('not used by this test'); },
       },
     });
@@ -156,7 +156,7 @@ describe('plan approval in the funnel', () => {
     const server = app.listen(0);
     try {
       const { port } = server.address() as { port: number };
-      const approve = (headers: Record<string, string> = {}) => fetch(`http://127.0.0.1:${port}/api/projects/p1/game-plan/approve`, { method: 'POST', headers });
+      const approve = (headers: Record<string, string> = {}) => fetch(`http://127.0.0.1:${port}/api/projects/p1/game-plan/approve`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ proposal: { messageId: pendingTurn.id, content: proposalContent } }) });
       expect((await approve({ Authorization: 'Bearer pixott_not-a-real-token' })).status).toBe(403);
       expect(record).not.toHaveBeenCalled();
       expect((await approve()).status).toBe(200);

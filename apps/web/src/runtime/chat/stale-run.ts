@@ -32,8 +32,8 @@ export type StaleRunVerdict =
 /**
  * One read of the daemon's status, folded into the watch.
  *
- * `status` is null when the read failed or the daemon no longer knows the run:
- * neither is proof that it ended, so the watch keeps going and starts over.
+ * An unavailable read resets the grace period. The watchdog handles an
+ * explicit NOT_FOUND separately and reloads the saved conversation.
  */
 export function staleRunVerdict(input: {
   status: ChatRunStatus | null;

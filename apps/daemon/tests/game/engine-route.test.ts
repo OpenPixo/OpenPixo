@@ -55,8 +55,20 @@ it('lazily persists, caches and refreshes the profile, and rejects client-owned 
   const created = await request('/api/projects', 'POST', { id: randomUUID(), name: 'Not a game', metadata: { kind: 'prototype' } });
   expect(created.status).toBe(200);
   const ordinary = await created.json() as ProjectResponse;
-  expect((await request(`/api/projects/${ordinary.project.id}/engine`)).status).toBe(400);
+  // A new managed project can be planned before it has any engine files.
+  const empty = await request(`/api/projects/${ordinary.project.id}/engine`);
+  expect(empty.status).toBe(200);
+  expect(await empty.json()).toMatchObject({ profile: { engine: 'unknown', evidence: [], commands: {} } });
   expect((await request('/api/projects/missing-engine-fixture/engine')).status).toBe(404);
+  const replacement = await mkdtemp(path.join(tmpdir(), 'openpixo-replacement-'));
+  try {
+    const moved = await request(`${endpoint}/working-dir`, 'POST', { baseDir: replacement });
+    expect(moved.status).toBe(200);
+    const next = await request(`${endpoint}/engine`);
+    expect(await next.json()).toMatchObject({ profile: { engine: 'unknown', evidence: [], commands: {} } });
+  } finally {
+    await rm(replacement, { recursive: true, force: true });
+  }
 });
 
 it('keeps the hidden starter checklist preference through unrelated metadata patches and accepts explicit false', async () => {

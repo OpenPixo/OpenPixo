@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { Express, Request, Response } from 'express';
 import { readAppConfig } from '../app-config.js';
 import { getProject } from '../db.js';
@@ -8,6 +9,7 @@ import { installGameDependencies, prepareGameDependencyInstall, resolveGameComma
 import { recordProjectGameRun } from '../project-start/game-run-record.js';
 import { readInstantPackages } from '../game/templates.js';
 import { gameToolResolver } from '../game/verify.js';
+import { recheckUserApproval } from '../http/user-approval.js';
 import { bearerTokenFromRequest } from '../http/tool-request-auth.js';
 import { subscribe as subscribeFileEvents } from '../project-watchers.js';
 import { resolveProjectDir } from '../projects.js';
@@ -82,7 +84,8 @@ export function registerGameRunRoutes(app: Express, ctx: RegisterGameRunRoutesDe
     const current = installs.get(id);
     if (current?.pending) return current;
     // Reserve before async preflight so concurrent clicks share one installation.
-    const entry: DependencyInstall = { result: { status: 'installing' }, controller: new AbortController() };
+    const installId = randomUUID();
+    const entry: DependencyInstall = { result: { status: 'installing', installId }, controller: new AbortController() };
     installs.set(id, entry);
     entry.pending = (async () => {
       const context = await prepare(id);
@@ -91,13 +94,16 @@ export function registerGameRunRoutes(app: Express, ctx: RegisterGameRunRoutesDe
       }
       const command = context.profile.commands.run ?? context.profile.commands.build ?? context.profile.commands.check;
       const cwd = await resolveGameCommandDirectory(context.projectDir, command?.cwd ?? '.');
+      entry.controller.signal.throwIfAborted();
       entry.result = await installGameDependencies(cwd, ctx.paths.RUNTIME_DATA_DIR, context.resolveTool, {
         signal: entry.controller.signal,
         onOutput: logTail => { entry.result = { ...entry.result, logTail }; },
       });
     })().catch(caught => {
-      entry.result = { ...entry.result, status: 'failed', reasonCode: 'INSTALL_FAILED', message: caught instanceof Error ? caught.message : String(caught) };
-    }).finally(() => { delete entry.pending; });
+      entry.result = entry.controller.signal.aborted
+        ? { ...entry.result, status: 'failed', reasonCode: 'INSTALL_CANCELLED' }
+        : { ...entry.result, status: 'failed', reasonCode: 'INSTALL_FAILED', message: caught instanceof Error ? caught.message : String(caught) };
+    }).finally(() => { entry.result.installId = installId; delete entry.pending; });
     return entry;
   }
 
@@ -126,7 +132,7 @@ export function registerGameRunRoutes(app: Express, ctx: RegisterGameRunRoutesDe
 
   app.post('/api/projects/:id/game/install-deps', requireLocalDaemonRequest, async (req, res) => {
     try {
-      if (!await authorize(req, res, true)) return;
+      if (!await authorize(req, res, true) || !recheckUserApproval(req, res)) return;
       if (req.body !== undefined && (!req.body || typeof req.body !== 'object' || Array.isArray(req.body) || Object.keys(req.body).length)) {
         throw new Error('Dependency installation does not accept command arguments');
       }
@@ -140,6 +146,20 @@ export function registerGameRunRoutes(app: Express, ctx: RegisterGameRunRoutesDe
     } catch (caught) { error(res, caught); }
   });
 
+  app.delete('/api/projects/:id/game/install-deps', requireLocalDaemonRequest, async (req, res) => {
+    try {
+      if (!await authorize(req, res, true) || !recheckUserApproval(req, res)) return;
+      const current = installs.get(String(req.params.id));
+      if (!current?.result.installId || current.result.installId !== req.query.installId) {
+        return sendApiError(res, 409, 'CONFLICT', 'Dependency installation has changed');
+      }
+      current.controller.abort();
+      await current.pending;
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(current.result);
+    } catch (caught) { error(res, caught); }
+  });
+
   app.get('/api/projects/:id/game/run', requireLocalDaemonRequest, async (req, res) => {
     try {
       if (!await authorize(req, res, false)) return;
@@ -149,7 +169,7 @@ export function registerGameRunRoutes(app: Express, ctx: RegisterGameRunRoutesDe
 
   app.post('/api/projects/:id/game/run', requireLocalDaemonRequest, async (req, res) => {
     try {
-      if (!await authorize(req, res, true)) return;
+      if (!await authorize(req, res, true) || !recheckUserApproval(req, res)) return;
       if (req.body !== undefined && (!req.body || typeof req.body !== 'object' || Array.isArray(req.body) || Object.keys(req.body).length)) {
         throw new Error('Game run does not accept command arguments');
       }
@@ -160,7 +180,7 @@ export function registerGameRunRoutes(app: Express, ctx: RegisterGameRunRoutesDe
 
   app.delete('/api/projects/:id/game/run', requireLocalDaemonRequest, async (req, res) => {
     try {
-      if (!await authorize(req, res, true)) return;
+      if (!await authorize(req, res, true) || !recheckUserApproval(req, res)) return;
       res.setHeader('Cache-Control', 'no-store'); res.json(await manager.stop(String(req.params.id)));
     } catch (caught) { error(res, caught); }
   });

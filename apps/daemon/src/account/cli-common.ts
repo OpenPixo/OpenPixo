@@ -9,7 +9,7 @@ export class AccountCliError extends Error {
 
 export async function accountCliApi(flagUrl?: string) {
   const base = (await resolveDaemonUrl({ flagUrl: flagUrl ?? null })).replace(/\/$/u, '');
-  const token = process.env.PIXO_API_TOKEN ?? process.env.PIXO_TOOL_TOKEN;
+  const token = process.env.PIXO_TOOL_TOKEN || process.env.PIXO_API_TOKEN;
   return async <T>(route: string, method = 'GET', body?: unknown): Promise<T> => {
     try {
       const response = await fetch(`${base}/api/openpixo${route}`, {

@@ -7,6 +7,7 @@ import type { GameRunStatus, PublishStartResponse, PublishStatusResponse, RoomsI
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AccountError, PublishCloudError } from '../../src/account/errors.js';
 import { closeDatabase, getProject, openDatabase, updateProject } from '../../src/db.js';
+import { reviewPublicFiles } from '../../src/publish/bundle.js';
 import { sendApiError } from '../../src/http/api-errors.js';
 import { registerPublishRoutes, type RegisterPublishRoutesDeps } from '../../src/routes/publish.js';
 import { registerRoomsRoutes } from '../../src/routes/rooms.js';
@@ -114,6 +115,24 @@ describe('publish', () => {
     expect(account.publishBegin.mock.calls[0]![0]).toMatchObject({ title: 'Space rocks' });
     expect(getProject(db, 'game')?.metadata).toMatchObject({ publishShareId: 'share-1', baseDir: projectDir });
     expect(build).toHaveBeenCalledTimes(1);
+  });
+
+  it('publishes only the creator-selected static assets, rejecting stale selections before upload', async () => {
+    await rm(path.join(projectDir, 'package.json'));
+    await writeFile(path.join(projectDir, 'index.html'), '<script>fetch("level.json")</script>');
+    await writeFile(path.join(projectDir, 'level.json'), '[1]');
+    await writeFile(path.join(projectDir, 'notes.json'), 'private marker');
+    const offered = await reviewPublicFiles({ rootDir: projectDir, staticRoot: true });
+    const publicFiles = offered.filter(file => ['index.html', 'level.json'].includes(file.path));
+    expect((await publishAndWait()).job?.error?.code).toBe('PUBLISH_REFUSED');
+    expect((await request('/publish', 'POST', { publicFiles, skipBuild: true }, agentToken())).status).toBe(403);
+    await writeFile(path.join(projectDir, 'level.json'), '[2]');
+    expect((await publishAndWait({ publicFiles })).job?.error?.code).toBe('PUBLISH_REFUSED');
+    expect(account.publishBegin).not.toHaveBeenCalled();
+    await writeFile(path.join(projectDir, 'level.json'), '[1]');
+    expect((await publishAndWait({ publicFiles })).job?.phase).toBe('done');
+    expect(account.publishBegin.mock.calls[0]![0].files).toEqual(publicFiles);
+    expect([...uploads.accepted.keys()].sort()).toEqual(['index.html', 'level.json']);
   });
 
   it('defaults the title to the project name', async () => {

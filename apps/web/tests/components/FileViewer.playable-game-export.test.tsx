@@ -45,6 +45,23 @@ describe('the export menu on a web game', () => {
     expect(screen.queryByRole('menuitem', { name: /Export as standalone HTML/i })).toBeNull();
   });
 
+  it('reviews a static game ZIP instead of sending a full project backup', async () => {
+    seam.status.mockResolvedValue({ available: true, entry: 'index.html', requiresFileReview: true });
+    seam.exportPlayable.mockResolvedValue('download');
+    const files = ['index.html', 'level.json', 'notes.json'].map(path => ({ path, size: 11, sha256: 'a'.repeat(64) }));
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ files })));
+    await openMenu(page('index.html'));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Export game ZIP for hosting' }));
+    const level = await screen.findByRole('checkbox', { name: /level\.json/ });
+    expect((level as HTMLInputElement).checked).toBe(false);
+    expect(seam.exportPlayable).not.toHaveBeenCalled();
+    fireEvent.click(level);
+    fireEvent.click(screen.getByRole('button', { name: 'Export game ZIP for hosting' }));
+    await waitFor(() => expect(seam.exportPlayable).toHaveBeenCalledWith({
+      projectId: 'game', fallbackTitle: expect.any(String), format: 'zip', publicFiles: files.slice(0, 2),
+    }));
+  });
+
   it('keeps the document exports for other pages, and for projects that are not web games', async () => {
     seam.status.mockResolvedValue({ available: true, entry: 'index.html' });
     await openMenu(page('docs/design.html'));

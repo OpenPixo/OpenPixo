@@ -2,6 +2,12 @@ import type { Express, Request, Response } from 'express';
 import type * as BetterSqlite3 from 'better-sqlite3';
 import path from 'node:path';
 import { sendValidatedFile } from '../../http/send-file.js';
+import { setDocumentRestrictions } from '../../http/project-document-headers.js';
+
+function setPluginPreviewHeaders(res: Response) {
+  setDocumentRestrictions(res);
+  res.setHeader('Content-Security-Policy', "sandbox allow-scripts; default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'none'; frame-ancestors 'self'");
+}
 
 
 export interface RegisterPluginAssetRoutesDeps {
@@ -47,6 +53,22 @@ export function registerPluginAssetRoutes(app: Express, deps: RegisterPluginAsse
     return getInstalledPlugin(db, id) as InstalledPluginLike | null;
   };
 
+  /** Apply the same no-links policy to the selected document, its template and raw assets. */
+  async function pluginFile(root: string, file: string) {
+    const relative = path.relative(root, file);
+    if (!relative || path.isAbsolute(relative) || relative === '..' || relative.startsWith('..' + path.sep)) return null;
+    let current = root;
+    const fsp = await import('node:fs/promises');
+    if ((await fsp.lstat(current)).isSymbolicLink()) return null;
+    for (const part of relative.split(path.sep)) {
+      current = path.join(current, part);
+      const info = await fsp.lstat(current);
+      if (info.isSymbolicLink()) return null;
+      if (current === file) return info.isFile() && info.nlink === 1 ? info : null;
+    }
+    return null;
+  }
+
   async function servePluginSandboxedHtml(req: Request, res: Response, pickCandidates: (plugin: InstalledPluginLike) => Promise<string[]> | string[]) {
     try {
 
@@ -62,9 +84,8 @@ export function registerPluginAssetRoutes(app: Express, deps: RegisterPluginAsse
         const full = path.resolve(plugin.fsPath, rel);
         if (!(full + path.sep).startsWith(root) && full !== path.resolve(plugin.fsPath)) continue;
         try {
-          const st = await fsp.stat(full);
-          const lst = await fsp.lstat(full);
-          if (lst.isSymbolicLink() || !st.isFile()) continue;
+          const st = await pluginFile(plugin.fsPath, full);
+          if (!st) continue;
           if (st.size > 5 * 1024 * 1024) return res.status(413).json({ error: 'preview asset too large' });
           resolved = full;
           resolvedRel = rel;
@@ -83,9 +104,8 @@ export function registerPluginAssetRoutes(app: Express, deps: RegisterPluginAsse
           const insideRoot = (targetFull + path.sep).startsWith(root) || targetFull === rootDir;
           if (insideRoot) {
             try {
-              const st = await fsp.stat(targetFull);
-              const lst = await fsp.lstat(targetFull);
-              if (!lst.isSymbolicLink() && st.isFile() && st.size <= 5 * 1024 * 1024) {
+              const st = await pluginFile(plugin.fsPath, targetFull);
+              if (st && st.size <= 5 * 1024 * 1024) {
                 buf = await fsp.readFile(targetFull);
                 contentPath = targetFull;
                 contentRel = path.relative(plugin.fsPath, targetFull).split(path.sep).join('/');
@@ -100,9 +120,8 @@ export function registerPluginAssetRoutes(app: Express, deps: RegisterPluginAsse
         const templateInside = (templateFull + path.sep).startsWith(root) || templateFull === path.resolve(plugin.fsPath);
         if (templateInside) {
           try {
-            const st = await fsp.stat(templateFull);
-            const lst = await fsp.lstat(templateFull);
-            if (!lst.isSymbolicLink() && st.isFile() && st.size <= 5 * 1024 * 1024) {
+            const st = await pluginFile(plugin.fsPath, templateFull);
+            if (st && st.size <= 5 * 1024 * 1024) {
               const title = typeof plugin.title === 'string' ? plugin.title : typeof plugin.manifest?.title === 'string' ? plugin.manifest.title : routeParam(req.params.id);
               const tplHtml = await fsp.readFile(templateFull, 'utf8');
               const slidesHtml = buf.toString('utf8');
@@ -113,8 +132,7 @@ export function registerPluginAssetRoutes(app: Express, deps: RegisterPluginAsse
           } catch {}
         }
       }
-      res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'none'; frame-ancestors 'self'");
-      res.setHeader('X-Content-Type-Options', 'nosniff');
+      setPluginPreviewHeaders(res);
       const ext = path.extname(contentPath).toLowerCase();
       const ct = ext === '.html' ? 'text/html; charset=utf-8' : ext === '.js' ? 'application/javascript; charset=utf-8' : ext === '.css' ? 'text/css; charset=utf-8' : ext === '.json' ? 'application/json; charset=utf-8' : ext === '.md' || ext === '.markdown' ? 'text/markdown; charset=utf-8' : ext === '.svg' ? 'image/svg+xml' : ext === '.png' ? 'image/png' : ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : 'application/octet-stream';
       res.setHeader('Content-Type', ct);
@@ -282,16 +300,8 @@ export function registerPluginAssetRoutes(app: Express, deps: RegisterPluginAsse
       const root = path.resolve(plugin.fsPath);
       const rootWithSep = root.endsWith(path.sep) ? root : `${root}${path.sep}`;
       if (!(resolved + path.sep).startsWith(rootWithSep) && resolved !== root) return res.status(400).json({ error: 'asset escape rejected' });
-      const relativeSegments = path.relative(root, resolved).split(path.sep).filter(Boolean);
-      let current = root;
       try {
-        const rootStat = await fsp.lstat(current);
-        if (rootStat.isSymbolicLink()) return res.status(404).json({ error: 'asset not found' });
-        for (const segment of relativeSegments) {
-          current = path.join(current, segment);
-          const stat = await fsp.lstat(current);
-          if (stat.isSymbolicLink()) return res.status(404).json({ error: 'asset not found' });
-        }
+        if (!await pluginFile(root, resolved)) return res.status(404).json({ error: 'asset not found' });
       } catch {
         return res.status(404).json({ error: 'asset not found' });
       }
@@ -303,8 +313,7 @@ export function registerPluginAssetRoutes(app: Express, deps: RegisterPluginAsse
       } catch {
         return res.status(404).json({ error: 'asset not found' });
       }
-      res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'none'; frame-ancestors 'self'");
-      res.setHeader('X-Content-Type-Options', 'nosniff');
+      setPluginPreviewHeaders(res);
       const ext = path.extname(resolved).toLowerCase();
       // Media seeking requires byte ranges and the media MIME type. Path and
       // workspace checks above apply before Express serves any partial bytes.

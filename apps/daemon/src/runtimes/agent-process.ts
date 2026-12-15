@@ -190,7 +190,7 @@ type AgentProcessContext = {
  * object that merely looks like a child (no `ChildProcess`, no live PID)
  * records nothing.
  */
-function recordAgentProcessUntilGroupExits(child: ChildProcess, context: AgentProcessContext): void {
+export function recordOwnedProcessUntilGroupExits(child: ChildProcess, context: AgentProcessContext): void {
   const pid = child.pid;
   if (
     !(child instanceof ChildProcess)
@@ -226,6 +226,15 @@ function recordAgentProcessUntilGroupExits(child: ChildProcess, context: AgentPr
     );
   }
 
+  // A late job-close callback may race a replacement with the same PID.
+  const releaseOwnRecord = () => {
+    try {
+      const current = readAgentProcessRecord(recordPath);
+      if (current?.runId === context.runId && current.spawnedAtMs === context.spawnedAtMs && current.ownerPid === process.pid) {
+        fs.unlinkSync(recordPath);
+      }
+    } catch { /* best-effort */ }
+  };
   let released = false;
   let waitingForJob = false;
   let timer: NodeJS.Timeout | null = null;
@@ -244,12 +253,12 @@ function recordAgentProcessUntilGroupExits(child: ChildProcess, context: AgentPr
       waitingForJob = true;
       void context.job.settled.then(() => {
         released = true;
-        try { fs.unlinkSync(recordPath); } catch { /* best-effort */ }
+        releaseOwnRecord();
       });
       return;
     }
     released = true;
-    try { fs.unlinkSync(recordPath); } catch { /* best-effort */ }
+    releaseOwnRecord();
   };
   child.once('exit', removeRecordWhenGroupIsGone);
   // Test doubles and some failure paths only ever emit `close`.
@@ -327,7 +336,7 @@ export function spawnAgentProcess(request: SpawnAgentProcessRequest): SpawnedAge
   // Windows: no group to signal, so the tree goes in a kill-on-close job. The
   // run does not wait for it; see windows-job.ts.
   const job = detached ? null : containAgentProcessTree(child, { spawnedAtMs, spawnReturnedAtMs });
-  recordAgentProcessUntilGroupExits(child, {
+  recordOwnedProcessUntilGroupExits(child, {
     job,
     processGroupId,
     runDir: request.runDir,
@@ -429,10 +438,12 @@ function readAgentProcessRecord(filePath: string): AgentProcessRecord | null {
       !value
       || value.schemaVersion !== AGENT_PROCESS_RECORD_SCHEMA_VERSION
       || typeof value.runId !== 'string'
-      || !Number.isSafeInteger(value.pid)
-      || !Number.isSafeInteger(value.ownerPid)
+      || !Number.isSafeInteger(value.pid) || value.pid! < 1 || value.pid === process.pid
+      || !Number.isSafeInteger(value.ownerPid) || value.ownerPid! < 1
+      || (value.processGroupId != null && value.processGroupId !== value.pid)
       || typeof value.spawnedAtMs !== 'number'
       || typeof value.spawnReturnedAtMs !== 'number'
+      || value.spawnedAtMs <= 0 || value.spawnReturnedAtMs < value.spawnedAtMs || value.spawnReturnedAtMs - value.spawnedAtMs > 60_000
       || typeof value.ownerStartedAtMs !== 'number'
     ) {
       return null;
@@ -456,11 +467,16 @@ async function terminateLeftoverAgent(
   const identities = await readProcessIdentities([record.pid]);
   const root = identities.get(record.pid);
   if (!root || typeof root.startedAtMs !== 'number') return { forced: false, survived: false };
+  if (!withinSpawnWindow(root, record.spawnedAtMs, record.spawnReturnedAtMs) || root.ppid !== record.ownerPid) {
+    return { forced: false, survived: false };
+  }
   const tree = selectOwnedProcessTree(
     [{ pid: root.pid, ppid: root.ppid, command: root.command, startedAtMs: root.startedAtMs }],
     await captureProcessSnapshot(),
   );
-  const result = await stopProcesses(tree.map((entry) => entry.pid), options);
+  const result = await stopProcesses(tree.map((entry) => entry.pid), {
+    ...options, expectedStarts: new Map(tree.map(entry => [entry.pid, entry.startedAtMs!])),
+  });
   return { forced: result.forcedPids.length > 0, survived: result.remainingPids.length > 0 };
 }
 

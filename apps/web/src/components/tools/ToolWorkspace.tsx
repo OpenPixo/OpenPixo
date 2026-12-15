@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Dialog, Select } from '@openpixo/components';
+import { canUseGameStyleReference } from '@openpixo/contracts';
 import type { CharacterCard, ProjectFile, RecipeCandidate, RecipeDetail, RecipeRun, RecipeRunRequest, RecipeSummary } from '@openpixo/contracts';
 import { useI18n } from '../../i18n';
 import { openMediaSettings } from '../../settings-navigation';
@@ -7,6 +8,8 @@ import { formatCredits } from '../account/account-format';
 import { Icon } from '../Icon';
 import { CandidateMedia, stagedFileUrl } from '../studio/CandidateGrid';
 import { RecipeInputs } from '../studio/RecipeInputs';
+import { PartialBatch, RecipeFailure } from '../studio/RecipeFailure';
+import { QuoteNotice } from '../studio/QuoteNotice';
 import { RecipeStylePicker } from '../studio/StylePicker';
 import { studioRunIsActive } from '../studio/RecipeRunner';
 import { localizedRecipeCopy, localizedRecipeInputs } from '../studio/localization';
@@ -87,6 +90,8 @@ export function ToolWorkspace({ tool, recipes, projectId, files, games, onBack, 
   const [valid, setValid] = useState(true);
   const [count, setCount] = useState(1);
   const [styleId, setStyleId] = useState<string | null | undefined>();
+  const canReference = projectId && recipe && canUseGameStyleReference(recipe);
+  const [referenceEnabled, setReferenceEnabled] = useState(true);
   // The picture dropped on the gallery could not be added: said here, not only in the console.
   const [handedFailed, setHandedFailed] = useState(false);
   // A picture dropped on the gallery for this tool: into the game picked at the top, or uploaded like the upload button does.
@@ -144,10 +149,18 @@ export function ToolWorkspace({ tool, recipes, projectId, files, games, onBack, 
       : { runId: shownRun.id, candidateId: shownCandidate.id });
   }, [shownRun, shownCandidate]);
 
-  const started = useCallback((run: RecipeRun) => { history.add(run); setShown({ runId: run.id }); }, [history]);
-  const priced = usePricedStart(projectId, started);
+  const started = useCallback((run: RecipeRun) => {
+    history.add(run);
+    setShown({ runId: run.id });
+    if (plainRecipeId(run.recipeId) === plainRecipeId(tool.id)) setReferenceEnabled(true);
+  }, [history, tool.id]);
+  const [referencePath, setReferencePath] = useState<string | null>(null);
+  const expected = canReference && referenceEnabled ? referencePath : null;
+  const priced = usePricedStart(projectId, started, (quote, request) =>
+    (quote.styleReference ?? null) !== (request.recipeId === tool.id ? expected : null)
+      ? t('studio.styleReference.changed') : undefined);
   const { reset, price } = priced;
-  useEffect(() => { reset(); }, [upload, gameFile, character, values, count, styleId, reset]);
+  useEffect(() => { reset(); }, [upload, gameFile, character, values, count, styleId, referenceEnabled, referencePath, projectId, reset]);
 
   const pictureRef = projectId ? gameFile : upload?.ref ?? '';
   const pictureName = projectId ? gameFile : upload?.name ?? '';
@@ -160,6 +173,7 @@ export function ToolWorkspace({ tool, recipes, projectId, files, games, onBack, 
     if (slots.name) inputs[slots.name] = toolFileName(character || pictureName, plainRecipeId(tool.id).replace(/-/gu, '_'));
     const takesCount = !local && !recipe?.inputs.some(field => field.type === 'count');
     return { recipeId: tool.id, inputs, ...(takesCount ? { count } : {}),
+      ...(canReference && !referenceEnabled ? { noReference: true } : {}),
       ...(recipe?.surface === 'image' && !local && styleId !== undefined ? { styleId } : {}) };
   }
 
@@ -257,11 +271,13 @@ export function ToolWorkspace({ tool, recipes, projectId, files, games, onBack, 
           </Select></label>}
         {fields.length > 0 && <RecipeInputs fields={fields} values={values} files={files} characters={characters} maxCount={recipe?.generation?.count.max ?? 4}
           onChange={setValues} onValidityChange={setValid} />}
-        {recipe?.surface === 'image' && !local && <RecipeStylePicker projectId={projectId} value={styleId} onChange={setStyleId} disabled={busy} />}
+        {recipe?.surface === 'image' && !local && <RecipeStylePicker projectId={projectId} value={styleId} onChange={setStyleId} disabled={busy}
+          reference={canReference ? { enabled: referenceEnabled, onChange: setReferenceEnabled, onPath: setReferencePath } : undefined} />}
         {!local && recipe?.generation && recipe.generation.count.max > 1 && <label className={styles.field}><span>{t('tools.count')}</span>
           <Select value={String(count)} onChange={event => setCount(Number(event.target.value))} data-testid="tools-count">
             {Array.from({ length: recipe.generation.count.max }, (_, index) => index + 1).map(value => <option key={value} value={value}>{value}</option>)}
           </Select></label>}
+        {detail && !local && detail.verified !== true && <p className={styles.muted} role="note">{t('studio.panel.untestedNote')}</p>}
         <StepButton stepKey={tool.id} request={ready ? firstRequest() : null} state={priced.state} disabled={!ready} free={local}
           onPress={() => void priced.press(tool.id, firstRequest())} onOpenAccount={onOpenAccount} />
       </section>
@@ -289,7 +305,7 @@ export function ToolWorkspace({ tool, recipes, projectId, files, games, onBack, 
 
     <Dialog open={detailOpen && Boolean(shownRun && shownCandidate)} onClose={() => setDetailOpen(false)} size="lg" ariaLabelledBy="generate-detail-title" {...STUDIO_DIALOG}>
       {shownRun && shownCandidate && <ResultDetail run={shownRun} candidate={shownCandidate} title={runTitle(shownRun, recipes, locale)}
-        games={games} defaultGameId={projectId} onBack={() => setDetailOpen(false)}
+        games={games} defaultGameId={projectId} onOpenAccount={onOpenAccount} onBack={() => setDetailOpen(false)}
         onSaved={async (saved, target) => { history.add(saved); await onFilesChanged(target); }} onOpenFile={onOpenFile}
         onAgain={() => { restore(shownRun); setDetailOpen(false); setAgain(value => value + 1); }}
         onEdit={() => { restore(shownRun); setDetailOpen(false); }}
@@ -315,9 +331,10 @@ function ShownResult({ run, candidate, title, picked, choosable, onPick, onOpen 
     <div className={styles.shownMedia}>
       {ok && spriteSheetFiles(candidate) ? <SpriteSheetPreview run={run} candidate={candidate} />
         : ok && candidate.stagedFiles[0] ? <CandidateMedia file={candidate.stagedFiles[0]} url={stagedFileUrl(run, candidate, 0)} label={title} />
-        : candidate.error ? <p className={styles.problem} role="alert">{candidate.error}</p>
+        : candidate.error ? <div className={styles.problem} role="alert"><RecipeFailure error={candidate.error} errorCode={candidate.errorCode} errorReason={candidate.errorReason} /></div>
         : <p className={styles.muted} role="status"><Icon name="spinner" size={16} /> {t('tools.working')}</p>}
     </div>
+    <PartialBatch className={styles.problem} run={run} />
     <div className={styles.shownBar}>
       {run.candidates.length > 1 && <div className={styles.siblings} role="group" aria-label={title}>
         {run.candidates.map(entry => <button key={entry.id} type="button" className={styles.sibling} aria-pressed={entry.id === candidate.id}
@@ -357,6 +374,7 @@ function LaterStep({ stepId, number, recipes, files, sheet, state, onPress, onOp
     {sheet && <p className={styles.hint}>{t('tools.checkFirst')}</p>}
     {fields.length > 0 && <RecipeInputs fields={fields} values={values} files={files} characters={NO_CHARACTERS} maxCount={4}
       onChange={setValues} onValidityChange={setValid} />}
+    {detail && !summary?.local && detail.verified !== true && <p className={styles.muted} role="note">{t('studio.panel.untestedNote')}</p>}
     <StepButton stepKey={stepId} request={request} state={state} disabled={!ready} free={Boolean(summary?.local)} onOpenAccount={onOpenAccount}
       onPress={() => { if (request) onPress(request); }} />
   </section>;
@@ -374,9 +392,10 @@ function StepButton({ stepKey, request, state, disabled, free, onPress, onOpenAc
   const working = mine && state.kind === 'working';
   const confirm = confirmedPrice(state, stepKey, request);
   return <div className={styles.stepAction}>
+    {confirm && <QuoteNotice quote={confirm.quote} />}
     <Button variant="primary" className={styles.runButton} disabled={disabled || (state.kind === 'working' && !working)} aria-busy={working}
       onClick={onPress} data-testid={confirm ? 'tools-confirm' : 'tools-run'}>
-      {confirm ? t('tools.confirm', { count: formatCredits(confirm.credits, locale) })
+      {confirm ? !confirm.quote.paid ? t('studio.styleReference.confirmOwn') : t('tools.confirm', { count: formatCredits(confirm.quote.credits, locale) })
         : <><Icon name="play" size={14} />{t('tools.make')}{free && <span className={styles.freeTag}>{t('tools.free')}</span>}</>}
     </Button>
     {mine && state.kind === 'short' && <p className={styles.problem} role="alert">

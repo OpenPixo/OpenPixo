@@ -31,6 +31,27 @@ describe('visual verification', () => {
     expect(fallback).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ playtest: input.playtest, timeoutMs: expect.any(Number) }));
   });
 
+  it('flags a fully transparent normal skin even when the game reports the component visible', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'visual-'));
+    try {
+      await mkdir(path.join(dir, 'public'));
+      await mkdir(path.join(dir, 'src'));
+      const icon = (background: string) => sharp({ create: { width: 32, height: 32, channels: 4, background } }).png().toBuffer();
+      await writeFile(path.join(dir, 'public/blank.png'), await icon('#ff000000'));
+      await writeFile(path.join(dir, 'public/glow.png'), await icon('#ffffff11'));
+      const components = [
+        { id: 'key', bounds: [0, 0, 32, 32], fit: 'contain', states: { normal: 'blank.png' } },
+        { id: 'glow', bounds: [32, 0, 32, 32], fit: 'contain', states: { normal: 'glow.png', off: 'blank.png' } },
+      ];
+      await writeFile(path.join(dir, 'src/visuals.json'), JSON.stringify({
+        version: 1, width: 1280, height: 720, screens: [{ id: 'bag', target: 'concept.png', components }],
+      }));
+      const probe = JSON.stringify({ screen: 'bag', visible: ['key', 'glow'], issues: [] });
+      const result = await auditVisualScreen(dir, probe, 'concept.png');
+      expect(result?.issues).toEqual([expect.stringMatching(/key.*transparent.*blank\.png/)]);
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+
   it('detects the lost skin, square art distortion, idle jump and overlong labels without a model', async () => {
     const dir = await mkdtemp(path.join(tmpdir(), 'visual-'));
     try {
@@ -71,4 +92,26 @@ describe('visual verification', () => {
       expect((await auditVisualScreen(dir, clean, 'concept.png'))?.issues.length).toBeGreaterThan(0);
     } finally { await rm(dir, { recursive: true, force: true }); }
   });
+});
+
+it('accepts a BOM inventory and refuses a button that reuses the same file for four states', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'visual-state-'));
+  try {
+    await mkdir(path.join(dir, 'public')); await mkdir(path.join(dir, 'src'));
+    const states = { normal: 'a.png', hover: 'a.png', pressed: 'a.png', disabled: 'a.png' };
+    const components = [{ id: 'open', bounds: [0,0,32,32], fit: 'contain', kind: 'button', states }];
+    const probe = JSON.stringify({ screen: 'menu', visible: ['open'], issues: [] });
+    const save = () => writeFile(path.join(dir, 'src/visuals.json'), '\uFEFF' + JSON.stringify({
+      version: 1, width: 320, height: 240, screens: [{ id: 'menu', target: 'concept.png', components }],
+    }));
+    await sharp({ create: { width: 32, height: 32, channels: 4, background: '#fff' } }).png().toFile(path.join(dir, 'public/a.png'));
+    await save();
+    expect((await auditVisualScreen(dir, probe))?.issues.join(' ')).toMatch(/distinct/);
+    Object.assign(states, { hover: 'b.png', pressed: 'c.png', disabled: 'd.png' });
+    for (const [i,name] of Object.values(states).entries()) {
+      await sharp({ create: { width: 32, height: 32, channels: 4, background: { r: i * 30, g: 0, b: 0 } } }).png().toFile(path.join(dir, 'public', name));
+    }
+    await save();
+    expect((await auditVisualScreen(dir, probe))?.issues).toEqual([]);
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });

@@ -307,6 +307,20 @@ zero-effect plans (11.6%). Root markdown such as `README.md` remains medium
 because bare filename literals are widespread as fixture data and cannot be
 distinguished locally from repository-root reads.
 
+### Workspace packages and shipped game content
+
+The full plan runs every test-bearing application, package, shell and tool on
+Linux. Workspace unit tests include Terminal, Closure and standalone. Changes
+to those three roots select workspace validation on the merge queue while
+their independent release scripts retain their own packaging validation.
+The planner tests compare the test-bearing manifests with the CI commands.
+
+Changes in `plugins/`, `game-templates/` and `game-sdk/` select daemon,
+web, workspace, packaging, Windows, E2E and UI P0 validation. Recording
+changes select daemon tests. Reusable result inputs include the shipped
+content and recording directories. Preflight runs synthetic privacy fixtures
+without requiring maintainers to expose local forbidden terms to PR runners.
+
 ### Packaged leaf and Windows payload
 
 Rule `certain-packaged-leaf-sources` covers only:
@@ -321,7 +335,11 @@ preflight/typecheck, workspace unit tests, desktop/packaged/tools-pack tests,
 and the focused packaged launcher update-loop fallback. It skips web workspace
 tests, broad E2E Vitest, UI P0, critical Playwright, and visual Playwright.
 
-Windows launcher-payload validation is a separate test set. Rule
+The Windows job runs launcher payload tests, desktop, packaged lifecycle,
+platform and sidecar tests, plus focused daemon checks for approval, process
+handling, local files, exports and offline runtime recordings.
+Rule `certain-windows-runtime` selects this job for daemon, desktop,
+packaged, sidecar and platform changes. Rule
 `certain-windows-launcher-payload` maps the Windows pack source unit to
 `windows_tools_pack_payload_tests_required`, which alone arms its Windows
 workload outside forced-full plans. The source unit includes the Windows
@@ -336,25 +354,25 @@ shape, but it is not a durable pattern to copy or a substitute for decomposing
 that source hierarchy. Until the source boundary or its conservative fallback
 is strengthened, this route remains an active migration surface.
 
-Desktop, packaged-runtime, mac-only, and unrelated tools-pack changes retain
-Linux package coverage without starting a Windows runner. Package manifests,
+Desktop and packaged-runtime changes run on Windows and Linux. Mac-only
+and unrelated tools-pack changes retain Linux coverage. Package manifests,
 workspace/lock configuration, build configuration, bins, vendor content,
 unknown inputs, and below-threshold queue inputs retain conservative broad or
 full behavior.
 
-Current evidence:
+Historical measurements before adding Windows runtime checks:
 
-- The latest 400 first-parent merges contain 23 pure packaged-leaf groups.
+- The sampled 400 first-parent merges contain 23 pure packaged-leaf groups.
 - Direct merge-queue replay retains the Windows workload for 5 groups and omits
   it for 18 desktop, packaged-runtime, mac-only, or unrelated tools-pack groups.
 - Nineteen earlier pure-leaf groups have successful narrow PR validation paired
   with successful full merge-queue validation.
-- Recent pure-leaf PR runs spend about 3.4–4.7 elapsed minutes in the Windows
+- Sampled pure-leaf PR runs spent about 3.4–4.7 elapsed minutes in the Windows
   payload job, which can determine the validation critical path.
-- A current full merge-group run measures about 11.8 elapsed minutes and 68
+- A sampled full merge-group run measured about 11.8 elapsed minutes and 68
   runner-minutes. A representative pure-leaf narrow PR run measures about 4.2
   elapsed minutes and 8.1 runner-minutes.
-- Expected savings are about 7.5 elapsed minutes and 60 runner-minutes per
+- Estimated savings were about 7.5 elapsed minutes and 60 runner-minutes per
   qualifying single-PR group, before queue batching discounts.
 
 ### Certain daemon core
@@ -366,26 +384,27 @@ configuration, bins, the packaged sidecar compatibility bridge, and runtime
 definition source/companion tests stay medium-tier.
 
 A pure matching merge group keeps preflight and workspace typecheck, workspace
-unit coverage, broad E2E Vitest, and the complete UI P0 matrix. It skips web
-workspace tests, visual Playwright, Windows launcher-payload tests, and
+unit coverage, Windows runtime checks, broad E2E Vitest, and the complete
+UI P0 matrix. It skips web workspace tests, visual Playwright and Linux
 tools-dev/tools-pack unit coverage. Direct planner tests pin representative
 routing and out-of-bound escalation. The retained plan continues to exercise
 daemon buildability, user-level API/runtime behavior, and every merge-gated UI
 P0 capability without treating web rendering or packaging-format tests as
 daemon consumers.
 
-The latest 400 first-parent merges contain 78 pure daemon-core groups. Fifteen
-recent groups have successful narrow PR validation paired with successful full
-merge-group validation. A representative full queue run spends about 20
-runner-minutes in the web, visual, and Windows jobs omitted by the planner; UI
-P0 remains the critical path.
+The mandatory offline corpus replays checked-in Claude, Codex, OpenCode and
+Antigravity fixtures through the daemon parsers on Linux and Windows. Missing
+files or changed event order fail those tests. Three supplemental traces use
+the external recording manifest. Their metadata and committed goldens are
+checked offline. The replays verify sizes and SHA-256 before use, and report
+missing external files as skipped unless `PIXO_REQUIRE_EXTERNAL_GOLDENS=1`.
 
 ### Daemon UI P0 capability shadow
 
 The `daemon-runtime-definition` capability is evidence-only. The applied
-`ui_p0` matrix remains all six current shards in PR and merge-queue plans:
+`ui_p0` matrix remains all five current shards in PR and merge-queue plans:
 `entry-settings`, `project-workspace`, `project-workspace-editor`,
-`project-collab`, `project-runtime`, and `workspace-restoration`. No job reads
+`project-runtime`, and `workspace-restoration`. No job reads
 the shadow candidate as an execution input.
 
 The capability matches changes confined to:
@@ -395,11 +414,11 @@ The capability matches changes confined to:
   directly under `apps/daemon/src/runtimes/`;
 - the explicit companion-test list in `.github/config/scopes.json`.
 
-Its four-shard candidate keeps `entry-settings`, `project-workspace`,
-`project-collab`, and `project-runtime`; it would omit
+Its three-shard candidate keeps `entry-settings`, `project-workspace`,
+and `project-runtime`. It would omit
 `project-workspace-editor` and `workspace-restoration`. Any empty, unresolved,
 mixed, unknown, or out-of-surface change records a full-fallback shadow. Direct
-planner tests pin both the applied six-shard matrix and the four-shard
+planner tests pin both the applied five-shard matrix and the three-shard
 candidate. `project-workspace` remains because its P0 coverage contains the
 local-agent and model selector.
 

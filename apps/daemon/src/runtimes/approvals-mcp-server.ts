@@ -5,7 +5,7 @@ import { APPROVAL_REQUEST_TOOL_ENDPOINT } from '../tool-tokens.js';
 import { CLAUDE_APPROVAL_TIMEOUT_MS, isClaudeApprovalInput } from './claude-approvals.js';
 
 type JsonObject = Record<string, unknown>;
-interface JsonRpcRequest { id?: string | number | null; method?: string; params?: JsonObject }
+export interface JsonRpcRequest { id?: string | number | null; method?: string; params?: JsonObject }
 
 export const APPROVAL_REQUEST_TOOL = {
   name: 'request',
@@ -75,6 +75,12 @@ export async function handleApprovalsMcpRequest(
 }
 
 export async function runApprovalsMcpServer(): Promise<{ exitCode: number }> {
+  return runStdioTools(handleApprovalsMcpRequest);
+}
+
+export async function runStdioTools(
+  handle: (request: JsonRpcRequest) => Promise<JsonObject | undefined>,
+): Promise<{ exitCode: number }> {
   const lines = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
   const pending = new Set<Promise<void>>();
   for await (const line of lines) {
@@ -88,7 +94,7 @@ export async function runApprovalsMcpServer(): Promise<{ exitCode: number }> {
       continue;
     }
     // Concurrent sub-agents may be awaiting different user decisions.
-    const work = handleApprovalsMcpRequest(request).then((response) => {
+    const work = handle(request).then((response) => {
       if (response) process.stdout.write(`${JSON.stringify(response)}\n`);
     });
     pending.add(work);

@@ -8,17 +8,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import url from 'node:url';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import {
-  SidecarFactory,
-  type SidecarClient,
-  type SidecarStamp,
-} from '@openpixo/sidecar';
-import { APP_KEYS, SIDECAR_MESSAGES } from '@openpixo/sidecar-proto';
-
 import { createAgentRuntimeEnv, startServer } from '../src/server.js';
 import { resetDesktopAuthForTests, setDesktopAuthSecret } from '../src/desktop-auth.js';
-import { mintImportTokenForCli } from '../src/sidecar/server.js';
-
 const __dirname = path.dirname(url.fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '../../..');
 const CLI_SRC = path.join(__dirname, '../src/cli.ts');
@@ -29,8 +20,6 @@ describe('Phase 2C CLI wrappers', () => {
   let baseUrl: string;
   let shutdown: (() => Promise<void> | void) | undefined;
   const tempDirs: string[] = [];
-  const sidecarClients: SidecarClient<unknown>[] = [];
-
   beforeAll(async () => {
     const started = (await startServer({ port: 0, returnServer: true })) as {
       url: string;
@@ -43,9 +32,6 @@ describe('Phase 2C CLI wrappers', () => {
   });
 
   afterEach(async () => {
-    for (const sidecar of sidecarClients.splice(0)) {
-      await sidecar.stop();
-    }
     for (const dir of tempDirs.splice(0)) {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -193,110 +179,21 @@ describe('Phase 2C CLI wrappers', () => {
     expect(conversationBody.conversation.title).toBe('Follow-up');
   });
 
-  it('imports through CLI project import commands when desktop import auth gate is active', async () => {
+  it('keeps inherited launch credentials and folder authority out of CLI wrappers', async () => {
+    setDesktopAuthSecret(randomBytes(32));
     const folder = makeFolder();
-    await writeFile(path.join(folder, 'index.html'), '<!doctype html>');
-    const secret = randomBytes(32);
-    setDesktopAuthSecret(secret);
-
-    try {
-      const originalSupervisedContext = process.env.PIXO_SIDECAR_SUPERVISED_CONTEXT;
-      const stamp: SidecarStamp = {
-        app: APP_KEYS.DAEMON,
-        channel: 'local',
-        mode: 'test',
-        namespace: `cli-phase2c-${process.pid}-${Date.now()}`,
-        source: 'daemon-test',
-      };
-      const resources = {
-        dataRoot: makeFolder(),
-        ownerPid: null,
-        port: 0,
-        runtimeRoot: makeFolder(),
-      };
-      process.env.PIXO_SIDECAR_SUPERVISED_CONTEXT = JSON.stringify({
-        generationPid: process.pid,
-        resources,
-        stamp,
-      });
-      const sidecar = SidecarFactory.create({
-        handlers: {
-          [SIDECAR_MESSAGES.MINT_IMPORT_TOKEN]: (input) => {
-            return mintImportTokenForCli((input as { baseDir: string }).baseDir);
-          },
-        },
-        lifecycle: {
-          async start() {
-            return { desktopAuthGateActive: true, state: 'running', url: baseUrl };
-          },
-          status(runtime) { return runtime; },
-          async stop() {},
-        },
-      });
-      if (originalSupervisedContext == null) delete process.env.PIXO_SIDECAR_SUPERVISED_CONTEXT;
-      else process.env.PIXO_SIDECAR_SUPERVISED_CONTEXT = originalSupervisedContext;
-      await sidecar.start();
-      sidecarClients.push(sidecar);
-
-      const wrapperEnv = createAgentRuntimeEnv(
-        { PATH: process.env.PATH, ...SidecarFactory.inheritedEnvironment() },
-        baseUrl,
-        null,
-        process.execPath,
-      );
-
-      const imported = await runCli(
-        ['project', 'import', `  ${folder}  `, '--name', 'Gated CLI Import', '--json'],
-        { env: wrapperEnv },
-      );
-      const importBody = JSON.parse(imported.stdout) as {
-        project: {
-          id: string;
-          name: string;
-          metadata?: { importedFrom?: string; fromTrustedPicker?: boolean };
-        };
-        conversationId: string;
-        entryFile: string | null;
-      };
-
-      expect(importBody.project.id).toBeTruthy();
-      expect(importBody.project.name).toBe('Gated CLI Import');
-      expect(importBody.project.metadata?.importedFrom).toBe('folder');
-      expect(importBody.project.metadata?.fromTrustedPicker).toBe(true);
-      expect(importBody.conversationId).toBeTruthy();
-      expect(importBody.entryFile).toBe('index.html');
-
-      const folderForImportFolder = makeFolder();
-      await writeFile(path.join(folderForImportFolder, 'index.html'), '<!doctype html>');
-      const importedFolder = await runCli(
-        [
-          'project',
-          'import-folder',
-          `  ${folderForImportFolder}  `,
-          '--name',
-          'Gated CLI Import Folder',
-          '--json',
-        ],
-        { env: wrapperEnv },
-      );
-      const importFolderBody = JSON.parse(importedFolder.stdout) as {
-        project: {
-          id: string;
-          name: string;
-          metadata?: { importedFrom?: string; fromTrustedPicker?: boolean };
-        };
-        conversationId: string;
-        entryFile: string | null;
-      };
-
-      expect(importFolderBody.project.id).toBeTruthy();
-      expect(importFolderBody.project.name).toBe('Gated CLI Import Folder');
-      expect(importFolderBody.project.metadata?.importedFrom).toBe('folder');
-      expect(importFolderBody.project.metadata?.fromTrustedPicker).toBe(true);
-      expect(importFolderBody.conversationId).toBeTruthy();
-      expect(importFolderBody.entryFile).toBe('index.html');
-    } finally {
-      resetDesktopAuthForTests();
+    const env = createAgentRuntimeEnv({
+      PATH: process.env.PATH,
+      PIXO_SIDECAR_CLIENT_ENDPOINT: 'test-endpoint',
+      Pixo_Sidecar_Peer_Key: 'test-key',
+      PIXO_SIDECAR_SUPERVISED_CONTEXT: 'test-context',
+      NODE_CHANNEL_FD: '3',
+    }, baseUrl, null, process.execPath);
+    expect(Object.keys(env).filter(key => /^PIXO_SIDECAR_|^NODE_CHANNEL_FD$/i.test(key))).toEqual([]);
+    for (const command of ['import', 'import-folder']) {
+      const failed = await runCliExpectFailure(['project', command, folder, '--json'], { env });
+      expect(failed.code).toBe(75);
+      expect(JSON.parse(failed.stderr).error.code).toBe('desktop-import-token-rejected');
     }
   });
 
@@ -319,7 +216,7 @@ describe('Phase 2C CLI wrappers', () => {
     expect(envelope.error?.data?.retryable).toBe(true);
   });
 
-  it('preserves desktop-import-token-rejected when CLI token minting falls through to HTTP rejection', async () => {
+  it('preserves desktop-import-token-rejected without a native folder selection', async () => {
     const folder = makeFolder();
     await writeFile(path.join(folder, 'index.html'), '<!doctype html>');
     setDesktopAuthSecret(randomBytes(32));
@@ -402,34 +299,5 @@ describe('Phase 2C CLI wrappers', () => {
     expect(fileDiff.stdout).toContain('+++ b/lf.txt');
     expect(fileDiff.stdout).toContain('-same\\r');
     expect(fileDiff.stdout).toContain('+same');
-  });
-});
-
-describe('mintImportTokenForCli', () => {
-  afterEach(() => {
-    resetDesktopAuthForTests();
-  });
-
-  it('reports inactive when desktop import auth gate is dormant', () => {
-    const result = mintImportTokenForCli('/tmp/openpixo-cli-import');
-
-    expect(result).toMatchObject({
-      ok: false,
-      code: 'DESKTOP_AUTH_INACTIVE',
-      retryable: false,
-    });
-  });
-
-  it('returns a desktop import token bound to a requested baseDir', () => {
-    const secret = randomBytes(32);
-    setDesktopAuthSecret(secret);
-
-    const result = mintImportTokenForCli('/tmp/openpixo-cli-import');
-
-    expect(result.ok).toBe(true);
-    if (result.ok) {
-      expect(result.token).toMatch(/~/);
-      expect(result.expiresAt).toMatch(/Z$/);
-    }
   });
 });

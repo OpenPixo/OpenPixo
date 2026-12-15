@@ -1,16 +1,18 @@
 /**
  * A web game exported as one HTML file that plays offline: double-click it, or send
- * it to someone, with no OpenPixo, server or install. Every built file is embedded,
+ * it to someone, with no OpenPixo, server or install. Public assets are embedded,
  * because Chromium will not load module scripts or `fetch` files next to a page
  * opened from `file://`.
  *
  *   GET  /api/projects/:id/game/export  → GameExportStatusResponse
- *   POST /api/projects/:id/game/export  → the HTML file itself (an attachment), or an error
+ *   POST /api/projects/:id/game/export  → HTML or a hosting ZIP (an attachment), or an error
  *
  * The CLI (`pixo game export`) and the export menu call the same routes.
  */
 
 export interface GameExportStatusResponse {
+  /** Static games require explicit selection before distribution. */
+  requiresFileReview?: boolean;
   /** False for projects that are not a web game (Godot, Unity...), which have their own exporters. */
   available: boolean;
   /** The project-relative HTML file that is the game, where the menu offers the export. */
@@ -19,7 +21,23 @@ export interface GameExportStatusResponse {
   message?: string;
 }
 
+/** GET /api/projects/:id/game/export?review=1 lists eligible files before a static game leaves the project. */
+export interface PublicGameFile {
+  path: string;
+  size: number;
+  sha256: string;
+}
+
+export interface GameFileReview {
+  /** Build projects use a separate build output. Static projects need a selection including index.html. */
+  files: PublicGameFile[] | null;
+}
+
 export interface GameExportRequest {
+  /** Exact files reviewed by the creator. Changes invalidate the selection. */
+  publicFiles?: PublicGameFile[];
+  /** HTML is the default. A ZIP contains the same public files, ready for a web host. */
+  format?: 'html' | 'zip';
   /**
    * The game was already built. An agent must build inside its own CLI process first
    * and send this, so the build runs in its sandbox and not in the daemon.

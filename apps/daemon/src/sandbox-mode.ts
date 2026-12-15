@@ -172,6 +172,23 @@ export function applySandboxRuntimeEnv(
   const opencodeHome = path.join(roots.agentHomeDir, '.opencode');
   const npmUserConfig = path.join(roots.toolConfigDir, 'npmrc');
 
+  if (process.platform === 'win32') {
+    // Node sorts duplicate Windows environment keys before launching a child.
+    // Drop every spelling before pinning the sandbox paths.
+    for (const key of Object.keys(env)) {
+      if (/^(?:HOME|USERPROFILE|HOMEDRIVE|HOMEPATH|LOCALAPPDATA|APPDATA|PSModuleAnalysisCachePath|TEMP|TMP|TMPDIR|XDG_.*_HOME|CODEX_HOME|CLAUDE_CONFIG_DIR|OPENCODE_TEST_HOME|PIXO_(?:AGENT_HOME|DATA_DIR|AGENT_PROFILES_CONFIG|SANDBOX_MODE)|NPM_CONFIG_(?:USERCONFIG|CACHE))$/iu.test(key)) delete env[key];
+    }
+    env.LOCALAPPDATA = path.join(roots.agentHomeDir, 'AppData', 'Local');
+    env.APPDATA = path.join(roots.agentHomeDir, 'AppData', 'Roaming');
+    env.PSModuleAnalysisCachePath = path.join(roots.cacheDir, 'ModuleAnalysisCache');
+    env.NPM_CONFIG_CACHE = path.join(roots.cacheDir, 'npm');
+    const drive = path.win32.parse(roots.agentHomeDir).root;
+    if (drive) {
+      env.HOMEDRIVE = drive.slice(0, -1);
+      env.HOMEPATH = roots.agentHomeDir.slice(drive.length - 1);
+    }
+  }
+
   env[SANDBOX_MODE_ENV] = '1';
   env.PIXO_DATA_DIR = config.dataDir;
   env.PIXO_AGENT_HOME = roots.agentHomeDir;

@@ -1,7 +1,8 @@
 // @ts-nocheck
 import { openBrowser } from './services/open-url.js';
+import { stripControlCredentials } from './daemon-mode-env.js';
 
-import { PRODUCT_CLI_NAME } from '@openpixo/contracts';
+import { parseFormAnswersHeader, PRODUCT_CLI_NAME } from '@openpixo/contracts';
 import { createProjectMutations } from './projects/mutations.js';
 import { TextGenerationError } from './services/text-generation.js';
 import { resolveProjectExtensions } from './services/project-extensions.js';
@@ -244,7 +245,7 @@ import {
   applyCodexTransportOverride,
   codexResolvedSandboxMode,
 } from './runtimes/defs/codex.js';
-import { attachCodexAppServerSession } from './agent-protocol/codex-app-server/session.js';
+import { attachCodexAppServerSession, codexCloseEvidence, type CodexAppServerSession } from './agent-protocol/codex-app-server/session.js';
 import {
   ensureDetectedRuntimeVersions,
   getDetectedRuntimeVersions,
@@ -260,6 +261,8 @@ import { applyOpenCodeEventPlugin } from './runtimes/opencode-event-plugin.js';
 import { applyOpenCodeReadOnlyGuard, OPENCODE_READ_ONLY_NO_SHELL_MESSAGE } from './runtimes/opencode-read-only-guard.js';
 import { subscribe as subscribeFileEvents } from './project-watchers.js';
 import { createChatRunService } from './runtimes/runs.js';
+import { acquireDataWriter } from './storage/data-writer.js';
+import { inventoryRunJournals } from './storage/run-journal-retention.js';
 import { reapLeftoverAgentProcesses, spawnAgentProcess } from './runtimes/agent-process.js';
 
 import { createInternalRunCreationService } from './services/internal-run-service.js';
@@ -510,7 +513,7 @@ import { gameEngineOptions, gamePlanPromptInput } from './game/plan.js';
 import { gameToolResolver } from './game/verify.js';
 import { openCodeRunExtraConfig } from './runtimes/opencode-permissions.js';
 import { stageOpenCodeProjectNotes } from './runtimes/opencode-project-notes.js';
-import { READ_ONLY_TURN_TOOL_OPERATIONS } from './runtimes/read-only-turn.js';
+import { planMcpServers, restrictPlanningEnv, READ_ONLY_TURN_TOOL_OPERATIONS } from './runtimes/read-only-turn.js';
 
 import { TranscriptExportLockedError } from './transcript-export.js';
 import { registerChatRoutes } from './routes/chat.js';
@@ -560,7 +563,9 @@ import {
   parseHostHeader,
 } from './origin-validation.js';
 import { registerAgentTokenBoundary } from './http/agent-token-boundary.js';
+import { registerHostActionBoundary } from './http/host-action-boundary.js';
 import { projectPoweredPreviewOriginDecision } from './http/powered-preview-origin.js';
+import { setRawProjectHeaders } from './http/project-document-headers.js';
 import { API_TOKEN_BASIC_CHALLENGE, apiTokenAuthorizationMatches, apiTokenFromEnv, isApiAuthDisabled } from './api-token-auth.js';
 import { createWhatsNewService } from './services/whats-new.js';
 import { execCommandViaLoginShell } from './services/login-shell.js';
@@ -926,7 +931,7 @@ export function createAgentRuntimeEnv(
   nodeBin: string = PIXO_NODE_BIN,
   inheritedEnvironment: (baseEnv?: NodeJS.ProcessEnv) => Record<string, string> = () => ({}),
 ): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = applySandboxRuntimeEnv(
+  const prepared: NodeJS.ProcessEnv = applySandboxRuntimeEnv(
     {
       ...baseEnv,
       PIXO_DATA_DIR: RUNTIME_DATA_DIR,
@@ -935,13 +940,9 @@ export function createAgentRuntimeEnv(
     },
     SANDBOX_RUNTIME,
   );
-  Object.assign(env, inheritedEnvironment(baseEnv));
-  // The daemon API token authorizes the whole non-loopback API surface. Agent
-  // children receive only their run-scoped tool capability, never that broad
-  // credential inherited from the daemon process (including Windows casing).
-  for (const key of Object.keys(env)) {
-    if (key.toUpperCase() === 'PIXO_API_TOKEN') delete env[key];
-  }
+  const env = stripControlCredentials(Object.assign(prepared, inheritedEnvironment(baseEnv)));
+  // Never inherit another run's tool grant, including mixed-case Windows keys.
+  for (const key of Object.keys(env)) if (key.toUpperCase() === 'PIXO_TOOL_TOKEN') delete env[key];
   // A GUI-launched daemon can inherit a broken PATHEXT such as `.CPL` (issue
   // #6934). Nested native commands then lose stdout/stderr or fail with
   // ERROR_NO_DATA. On Windows, recover a usable executable-extension list while
@@ -990,11 +991,7 @@ export function createAgentRuntimeEnv(
     }
   }
 
-  if (toolTokenGrant?.token) {
-    env.PIXO_TOOL_TOKEN = toolTokenGrant.token;
-  } else {
-    delete env.PIXO_TOOL_TOKEN;
-  }
+  if (toolTokenGrant?.token) env.PIXO_TOOL_TOKEN = toolTokenGrant.token;
 
   return env;
 }
@@ -1183,16 +1180,18 @@ export function telemetryPromptFromRunRequest(message, currentPrompt) {
   return typeof currentPrompt === 'string' ? currentPrompt : message;
 }
 
-// Keep this header grammar aligned with parseFormAnswers in @openpixo/contracts.
-const FORM_ANSWERS_HEADER_RE =
-  /^\s*\[form answers(?:\s*[\u2014\-:]\s*([^\]\r\n]+))?\]\s*(?:\r?\n|$)/i;
+function submittedFormId(content: unknown): string | null {
+  if (typeof content !== 'string') return null;
+  const header = parseFormAnswersHeader(content);
+  return header ? header.id.replace(/[^\w.-]/g, '') || 'form' : null;
+}
 
 // Aggressive OVERRIDE for weak / medium-strength plain agents (e.g.
-// GPT-OSS-120B Medium, Gemini 3.5 Flash) that otherwise echo RULE 1's
+// GPT-OSS-120B Medium, Gemini 3.5 Flash) that otherwise echo the discovery form's
 // fenced form example back after the user has answered it. Strong models
 // (Claude Sonnet 4.6, Gemini 3.1 Pro) already handle a shorter OVERRIDE;
 // enumerating the anti-patterns is a no-op for them and a strong suppressor
-// for the weaker ones. RULE 1 stays conditional: a genuinely new material
+// for the weaker ones. Another form stays conditional: a genuinely new material
 // blocker may still require a new, targeted form on any turn.
 //
 // Exported so tests pin both the trigger condition and the literal
@@ -1202,8 +1201,7 @@ const FORM_ANSWERS_HEADER_RE =
 export const FORM_ANSWERED_SYSTEM_OVERRIDE = `## OVERRIDE \u2014 submitted form answers are authoritative
 
 The user already submitted their form answers (see # User request below).
-Apply those answers. RULE 1 does not require another form merely because its
-example appears in the system prompt.
+Apply those answers. An example in the prompt does not require a new form.
 
 Forbidden output for this turn:
 - Re-emitting the answered \`discovery\` or \`task-type\` form, or asking again
@@ -1217,8 +1215,7 @@ Forbidden output for this turn:
 
 Required output for this turn:
 - Open with a brief prose confirmation of what the brief is.
-- Then apply RULE 2 as relevant and proceed to RULE 3 or the matching active
-  workflow.
+- Continue the current workflow at its next permitted step. Keep plan and spending approvals separate.
 - Only if a new, materially blocking requirement remains unresolved may you
   emit one new targeted \`<question-form>\`; never repeat answered fields.
 
@@ -1226,7 +1223,7 @@ Required output for this turn:
 
 // Smaller override for non-discovery / non-task-type form ids. These
 // forms are not artifact-build transitions, so we only need to suppress
-// the form re-ask without directing the model toward RULE 2 / RULE 3.
+// the form re-ask without directing the model toward the next step.
 // Exported so tests can pin the literal content independently.
 export const FORM_ANSWERED_GENERIC_OVERRIDE = `## OVERRIDE \u2014 submitted form answers are authoritative
 
@@ -1241,10 +1238,8 @@ function formAnswerTransitionForCurrentPrompt(currentPrompt) {
   if (typeof currentPrompt !== 'string') return null;
   const trimmed = currentPrompt.trim();
   if (!trimmed) return null;
-  const match = FORM_ANSWERS_HEADER_RE.exec(trimmed);
-  if (!match) return null;
-  const rawFormId = (match[1] || 'form').trim() || 'form';
-  const formId = rawFormId.replace(/[^\w.-]/g, '') || 'form';
+  const formId = submittedFormId(trimmed);
+  if (!formId) return null;
   const lines = [
     '## Latest user turn - form answers submitted',
     trimmed,
@@ -1260,7 +1255,7 @@ function formAnswerTransitionForCurrentPrompt(currentPrompt) {
   ];
   if (formId.toLowerCase() === 'discovery' || formId.toLowerCase() === 'task-type') {
     lines.push(
-      'Apply the submitted answers and continue with RULE 2 / RULE 3 or the matching active workflow. Only if a new, materially blocking requirement remains unresolved may you emit one targeted form; never repeat answered fields.',
+      'Apply the submitted answers and continue the current workflow at its next permitted step. Only if a new, materially blocking requirement remains unresolved may you emit one targeted form; never repeat answered fields.',
     );
   } else {
     lines.push(
@@ -1883,9 +1878,21 @@ export interface StartServerResult {
   routeInventory: import('./route-registration-guard.js').RouteRegistration[];
 }
 
-/** Production callback shared by the registered comment routes and HTTP regression tests. */
+let drainingDataWriter: Promise<void> | undefined;
 
-export async function startServer({
+export async function startServer(options: StartServerOptions = {}) {
+  // A close event can precede the final asynchronous shutdown writes.
+  await drainingDataWriter;
+  const releaseDataWriter = acquireDataWriter(RUNTIME_DATA_DIR_CANONICAL);
+  try {
+    return await startServerWithWriter(releaseDataWriter, options);
+  } catch (error) {
+    releaseDataWriter();
+    throw error;
+  }
+}
+
+async function startServerWithWriter(releaseDataWriter: () => void, {
   port = 7456,
   host = normalizeDaemonBindHost(process.env.PIXO_BIND_HOST),
   returnServer = false,
@@ -1934,11 +1941,12 @@ export async function startServer({
   // running any shutdown path) keep running until this point. Verify them by
   // OS identity and terminate them first thing, in the background: for as
   // long as a leftover runs it may be editing the project unsupervised.
-  void reapLeftoverAgentProcesses({ runsLogDir: path.join(RUNTIME_DATA_DIR, 'runs') })
+  const startupReapers = ['runs', 'game-processes'].map(directory => reapLeftoverAgentProcesses({ runsLogDir: path.join(RUNTIME_DATA_DIR, directory) })
     .then((result) => {
       const unverified = result.skipped.filter((entry) => entry.verdict === 'unverifiable');
       if (result.reaped.length > 0 || unverified.length > 0 || result.stagedPromptsRemoved > 0) {
-        console.warn('[runs] leftover agent processes from a previous daemon', {
+        console.warn('[runs] leftover processes from a previous daemon', {
+          directory,
           reaped: result.reaped,
           unverified,
           stagedPromptsRemoved: result.stagedPromptsRemoved,
@@ -1946,8 +1954,8 @@ export async function startServer({
       }
     })
     .catch((error) => {
-      console.warn('[runs] leftover agent process reap failed', error);
-    });
+      console.warn('[runs] leftover process reap failed', directory, error);
+    }));
 
   const app = express();
   installRouteRegistrationGuard(app);
@@ -2171,6 +2179,9 @@ export async function startServer({
     previousLogPath: resolveDaemonPreviousLogPath(runtime),
   });
   const db = openDatabase(PROJECT_ROOT, { dataDir: RUNTIME_DATA_DIR });
+  const journalDryRun = process.env.PIXO_RUN_JOURNAL_GC !== '1';
+  const journalMaintenance = inventoryRunJournals({ db, runsDir: path.join(RUNTIME_DATA_DIR, 'runs'), dryRun: journalDryRun });
+  if (!journalDryRun) await journalMaintenance;
   daemonHealth?.setStorageProbe(() => readSqlitePageStats({ db, file: db.name }));
   const pluginInstallation = createPluginInstallationHelpers({
     db,
@@ -2476,6 +2487,7 @@ export async function startServer({
     // Any project: an agent's shell may name another project than its own.
     anyAgentRunActive: () => design.runs.list({ status: 'active' }).length > 0,
   };
+  registerHostActionBoundary(app, httpDeps, (id) => gamePlanIsPending(getProject(db, id)?.metadata));
   const attributionService = registerAttributionRoutes(app, {
     analytics: analyticsService,
     appConfig: { readAppConfig },
@@ -2804,7 +2816,7 @@ export async function startServer({
   );
   const gameSdkRoot = resolveDaemonResourceDir(DAEMON_RESOURCE_ROOT, 'game-sdk', path.join(PROJECT_ROOT, 'game-sdk'));
   const stopGameRuns = registerGameRunRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, templatesRoot: gameTemplatesRoot });
-  registerGameTuningRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest });
+  registerGameTuningRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, publicFileMutations });
   registerGameContentRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, publicFileMutations });
   const publishService = registerPublishRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, account: openPixoAccount });
   registerPublishedGamesRoutes(app, { http: httpDeps, publish: publishService });
@@ -2892,8 +2904,8 @@ export async function startServer({
   registerProjectEngineRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest });
   const projectAssetRoutes = registerProjectAssetRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest });
   registerProjectNextStepsRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, mediaAssetCount: projectAssetRoutes.mediaAssetCount });
-  registerProjectCheckpointRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, isProjectBusy: checkpointProjectBusyReader(design.runs) });
-  registerConversationRewindRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, isProjectBusy: checkpointProjectBusyReader(design.runs) });
+  registerProjectCheckpointRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, publicFileMutations, isProjectBusy: checkpointProjectBusyReader(design.runs) });
+  registerConversationRewindRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, publicFileMutations, isProjectBusy: checkpointProjectBusyReader(design.runs) });
   registerAssetOpRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest });
   registerProjectExtensionRoutes(app, {
     db,
@@ -2952,7 +2964,6 @@ export async function startServer({
     templatesRoot: gameTemplatesRoot,
     sdkRoot: gameSdkRoot,
     isProjectBusy: checkpointProjectBusyReader(design.runs),
-    artBudget: artBudgetDeps,
   });
   registerStaticResourceRoutes(app, {
     db,
@@ -2999,12 +3010,12 @@ export async function startServer({
       ).renderDependencyTouchedPaths;
     },
   });
-  app.use('/artifacts', express.static(ARTIFACTS_DIR));
+  app.use('/artifacts', express.static(ARTIFACTS_DIR, { setHeaders: setRawProjectHeaders }));
   app.use(
     PLUGIN_PREVIEWS_ROUTE,
-    express.static(PLUGIN_PREVIEWS_DIR, { maxAge: '1d', immutable: false }),
+    express.static(PLUGIN_PREVIEWS_DIR, { maxAge: '1d', immutable: false, setHeaders: setRawProjectHeaders }),
   );
-  app.use('/frames', express.static(FRAMES_DIR));
+  app.use('/frames', express.static(FRAMES_DIR, { setHeaders: setRawProjectHeaders }));
   registerProjectExportRoutes(app, {
     db,
     http: httpDeps,
@@ -3703,7 +3714,9 @@ export async function startServer({
         activeChatRunHandles.delete(sinkRunId);
       };
     }
-    const runtimeToolPrompt = createAgentRuntimeToolPrompt(daemonUrl, toolTokenGrant);
+    const runtimeToolPrompt = readOnlyTurn
+      ? '## Planning tools\nUse only the structured plan tool (pixo_plan) for project inspection, concept images, style and look. Translate any CLI examples into its named actions. No shell or external tools. If the tool is unavailable, continue in chat and explain which samples or checks are missing.'
+      : createAgentRuntimeToolPrompt(daemonUrl, toolTokenGrant);
 
     // Resolve external MCP config + stored OAuth tokens up-front so the
     // system prompt can warn the model away from Claude Code's synthetic
@@ -3712,7 +3725,7 @@ export async function startServer({
     // values further down at .mcp.json write time — see the spawn block
     // below — instead of re-reading.
     let externalMcpConfig = { servers: [] };
-    if (!SANDBOX_RUNTIME.enabled) {
+    if (!readOnlyTurn && !SANDBOX_RUNTIME.enabled) {
       try {
         externalMcpConfig = await readMcpConfig(RUNTIME_DATA_DIR);
       } catch (err) {
@@ -3722,7 +3735,7 @@ export async function startServer({
         );
       }
     }
-    const runScopedMcpServers = Array.isArray(run?.toolBundle?.mcpServers)
+    const runScopedMcpServers = !readOnlyTurn && Array.isArray(run?.toolBundle?.mcpServers)
       ? run.toolBundle.mcpServers
       : [];
     const {
@@ -4093,7 +4106,7 @@ export async function startServer({
     // Default skills are copied like the rest, but stay out of `activeSkillDirs`:
     // that list also becomes each runtime's extra read access, one entry per skill.
     const skillDirsToStage = [...new Set([...activeSkillDirs, ...defaultSkills.map((skill) => skill.dir)])];
-    if (skillDirsToStage.length > 0) {
+    if (!readOnlyTurn && skillDirsToStage.length > 0) {
       for (const skillDir of skillDirsToStage) {
         const result = await stageActiveSkill(
           effectiveCwd,
@@ -4482,7 +4495,7 @@ export async function startServer({
     const agentLaunch = await resolveAgentLaunchAsync(def, configuredAgentEnv);
     const resolvedBin = agentLaunch.selectedPath;
     if (nativeCodexProvider && agentLaunch.launchPath) {
-      const versions = await ensureDetectedRuntimeVersions('codex', configuredAgentEnv);
+      const versions = await ensureDetectedRuntimeVersions('codex', configuredAgentEnv, agentLaunch);
       if (!nativeCodexProviderSupportsVersion(versions?.agentCliVersion)) return failRun('AGENT_UNAVAILABLE', 'Native DeepSeek/OpenRouter requires Codex CLI 0.160.0 or newer. Update Codex and refresh the agent list in Settings.');
     }
 
@@ -4759,12 +4772,7 @@ export async function startServer({
     // instructions and request) — see server.ts:9920 composer notes.
     const ECHO_GUARD =
       '\n\n(Do not quote, restate, or echo the # Instructions block above in your reply. Begin your response with the answer to the # User request below.)';
-    const formAnswerMatch = FORM_ANSWERS_HEADER_RE.exec(
-      typeof currentPrompt === 'string' ? currentPrompt : '',
-    );
-    const formIdForOverride = formAnswerMatch
-      ? ((formAnswerMatch[1] || 'form').trim().replace(/[^\w.-]/g, '') || 'form').toLowerCase()
-      : null;
+    const formIdForOverride = submittedFormId(currentPrompt)?.toLowerCase() ?? null;
     const formOverride =
       formIdForOverride === 'discovery' || formIdForOverride === 'task-type'
         ? FORM_ANSWERED_SYSTEM_OVERRIDE
@@ -5228,12 +5236,16 @@ export async function startServer({
       const finished = finishRun(status, code, signal);
       return finished;
     };
+    let protocolSession: CodexAppServerSession | null = null;
     const finishWithRetryDecision = (
       status,
       code = null,
       signal = null,
       { allowRetry = true } = {},
     ) => {
+      // A lost turn/start reply or a dropped stream cannot prove that Codex
+      // did no work. Preserve the record for review without replaying input.
+      if (protocolSession?.deliveryUncertain()) allowRetry = false;
       lifecycle.mark('finalize_start');
       // The Run records how the process ended; the strategy task records its
       // own verdict. A task blocked at any stage keeps a cleanly exited Run
@@ -5678,7 +5690,7 @@ export async function startServer({
     }
 
     let args;
-    const projectMcpServers = projectExtensions.mcpServers.map((server) => {
+    const projectMcpServers = readOnlyTurn ? [] : projectExtensions.mcpServers.map((server) => {
       const saved = externalMcpConfig.servers.find((entry) => entry.id === server.id);
       const token = saved?.url === server.url && saved?.authMode === 'oauth' && server.authMode === 'oauth'
         ? oauthTokensForSpawn[server.id] : null;
@@ -5702,7 +5714,10 @@ export async function startServer({
       // Optional argv flags are gated on the `--help` capability map, which used
       // to be filled only by `GET /api/agents`. Probe it here so a daemon that
       // has never served that route still builds the same argv as one that has.
-      await ensureDetectedRuntimeCapabilities(def.id, configuredAgentEnv);
+      const launchCapabilities = await ensureDetectedRuntimeCapabilities(def.id, configuredAgentEnv, agentLaunch);
+      if (readOnlyTurn && def.id === 'antigravity' && !launchCapabilities?.settings) {
+        throw new Error('OpenPixo cannot verify read-only settings for this Antigravity CLI. Update it or select a different agent for planning.');
+      }
       const claudeCaps = agentCapabilities.get('claude') ?? {};
       claudeInAppApprovals = def.id === 'claude' && approvalMode === 'in-app'
         && claudeCaps.permissionPromptTool === true && claudeCaps.mcpConfig === true;
@@ -5711,13 +5726,19 @@ export async function startServer({
       }
       if (def.extensionInjector) {
         runScratchDir = path.join(RUNTIME_DATA_DIR, 'runs', run.id, 'extensions', randomUUID());
+        if (readOnlyTurn && toolTokenGrant && cwd && projectId
+          && (def.id !== 'codex' || def.streamFormat === CODEX_APP_SERVER_STREAM_FORMAT)) {
+          projectMcpServers.push(...planMcpServers({
+            cli: PIXO_BIN, dataDir: RUNTIME_DATA_DIR, daemonUrl, project: cwd, projectId, token: toolTokenGrant.token,
+          }));
+        }
         extensionPlan = runtimeExtensionInjectors[def.extensionInjector].plan({
           runId: run.id,
           runScratchDir,
           projectMcpServers,
           globalMcpServers: enabledExternalMcp,
           globalMcpTokens: oauthTokensForSpawn,
-          projectSkills: projectExtensions.skills,
+          projectSkills: readOnlyTurn ? [] : projectExtensions.skills,
           codexProviderKey: nativeCodexProvider?.env.OPENPIXO_CODEX_PROVIDER_KEY,
           ...(claudeInAppApprovals ? { claudeApprovalServer: {
             command: process.execPath,
@@ -5731,7 +5752,7 @@ export async function startServer({
             },
           } } : {}),
           openCodeConfig: {
-            allowedDirectories: [effectiveCwd, ...extraAllowedDirs],
+            allowedDirectories: readOnlyTurn ? [] : [effectiveCwd, ...extraAllowedDirs],
             ...(bundledOpenCodeExtraConfig ? { extraConfig: bundledOpenCodeExtraConfig } : {}),
           },
         });
@@ -6244,7 +6265,6 @@ export async function startServer({
     noteAgentActivity();
 
     let child;
-    let protocolSession = null;
     let writePromptToChildStdin = false;
     let promptDeliveredAtSpawn = false;
     let spawnedAgentEnv = null;
@@ -6319,19 +6339,19 @@ export async function startServer({
       if (def.id === 'opencode' || usesBundledOpenCode(def.id)) {
         let openCodeVersion: string | undefined;
         try {
-          const versions = await ensureDetectedRuntimeVersions('opencode', configuredAgentEnv);
+          const versions = await ensureDetectedRuntimeVersions(def.id, configuredAgentEnv, agentLaunch);
           openCodeVersion = versions?.agentCliVersion;
           if (!versions?.agentCliVersion) {
             console.info('[opencode] optional tool previews disabled: CLI version unavailable; later launches retry detection after the short cache expires');
           }
-          await applyOpenCodeEventPlugin(env, RUNTIME_DATA_DIR, versions?.agentCliVersion, agentSpawnEnv.OPENCODE_CONFIG_CONTENT);
+          await applyOpenCodeEventPlugin(env, RUNTIME_DATA_DIR, versions?.agentCliVersion, readOnlyTurn ? undefined : agentSpawnEnv.OPENCODE_CONFIG_CONTENT);
         } catch (error) {
           console.warn('[opencode] optional tool previews unavailable:', error instanceof Error ? error.message : String(error));
         }
-        // A read-only turn's config denies OpenCode's shell; only the guard puts it back, checked.
-        // Without the guard the turn still runs, with no shell rather than an unchecked one.
+        // The base config always denies the shell. The optional plugin adds
+        // a second check without re-enabling general execution.
         if (readOnlyTurn) {
-          const guarded = await applyOpenCodeReadOnlyGuard(env, RUNTIME_DATA_DIR, openCodeVersion, agentSpawnEnv.OPENCODE_CONFIG_CONTENT)
+          const guarded = await applyOpenCodeReadOnlyGuard(env, RUNTIME_DATA_DIR, openCodeVersion)
             .catch((error) => {
               console.warn('[opencode] read-only guard unavailable:', error instanceof Error ? error.message : String(error));
               return false;
@@ -6347,6 +6367,7 @@ export async function startServer({
         unregisterChatAgentEventSink();
           return;
       }
+      if (readOnlyTurn) restrictPlanningEnv(env, def.extensionInjector === 'opencode-config-content' ? runScratchDir : undefined);
       spawnedAgentEnv = env;
       if (extensionPlan && runScratchDir) writeRuntimeExtensionFiles(extensionPlan, runScratchDir);
       const invocation = createCommandInvocation({
@@ -7089,6 +7110,9 @@ export async function startServer({
         },
         onPromptSendEnd: () => { lifecycle.mark('stdin_write_end'); },
         onTurnComplete: () => clearFirstOutputWatchdog(),
+        onShutdownTimeout: (onChildSignal) => {
+          beginProtocolAttemptTermination('protocol_shutdown_timeout', { onChildSignal });
+        },
       });
       protocolSession = codexSession;
       run.codexApprovalSession = codexSession;
@@ -7195,6 +7219,7 @@ export async function startServer({
       if (
         !run.cancelRequested &&
         !forceInternalResume &&
+        !protocolSession?.deliveryUncertain() &&
         (runtimeResumesSessionById(def) || def.resumesSessionViaAcpLoad === true) &&
         run.conversationId &&
         resolveAgentResumeFailurePolicy({
@@ -7302,17 +7327,13 @@ export async function startServer({
         ));
         return finishWithRetryDecision('failed', code, signal);
       }
-      const runArtifactSideEffects = runSideEffectsForRun(run);
       const status = classifyChatRunCloseStatus({
         cancelRequested: !!run.cancelRequested,
         code,
         signal,
-        protocolCleanCompletion: protocolSession?.completedSuccessfully?.() === true,
-        protocolCompletionShutdownRequested: protocolSession?.completionShutdownRequested?.() === true,
+        ...codexCloseEvidence(protocolSession),
         artifactQuietShutdownRequested,
         turnCompletedCleanly: !!run.turnCompletedCleanly,
-        artifactProducedThisRun:
-          runArtifactSideEffects.artifactWriteSeen,
       });
       // Skip the close-handler failure emit when the run is already
       // terminal: the inactivity watchdog (failForInactivity) finishes the
@@ -7602,6 +7623,7 @@ export async function startServer({
       ledger: artBudgetLedger,
       openpixoHosted: openPixoHosted,
       hasSession: () => openPixoAccount.hasSession(),
+      availableCredits: async () => (await openPixoAccount.balance()).available,
     }, gameFunnel });
   registerImageLookRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectToolRequest, gateway: openPixoAgentGateway,
     cloudTools: () => cloudSkills.toolsForHostedRun(),
@@ -7735,17 +7757,15 @@ export async function startServer({
     // listening, never on a request path; stopped with the other background
     // work below.
     let messageEventPayloadHeal: MessageEventPayloadHealHandle | null = null;
-    const cleanupDaemonBackgroundWork = () => {
+    const cleanupDaemonBackgroundWork = async () => {
       openPixoHosted.close();
       openPixoAccount.close();
       daemonHealth?.markCleanShutdown();
       daemonHealth?.stop();
-      void messageEventPayloadHeal?.stop();
       telemetry.disposeFatalHandlers();
-      // Disarms synchronously; the returned promise drains an in-flight pass.
-      // Nothing here awaits it — the point is that no NEW pass can start once
-      // the daemon is coming down.
-      void chatArtifactMaintenance.stop();
+      await Promise.allSettled([
+        ...startupReapers, journalMaintenance, messageEventPayloadHeal?.stop(), chatArtifactMaintenance.stop(),
+      ]);
     };
     const shutdownDaemonRuns = (): Promise<void> => {
       if (daemonShutdownPromise) return daemonShutdownPromise;
@@ -7764,6 +7784,10 @@ export async function startServer({
       return daemonShutdownPromise;
     };
     let server;
+    let listening = false;
+    const failStartup = (error: Error) => {
+      void cleanupDaemonBackgroundWork().then(() => reject(error), reject);
+    };
     try {
       server = app.listen(port, host);
       server.once('listening', () => {
@@ -7799,13 +7823,15 @@ export async function startServer({
         const boundPort =
           address && typeof address === 'object' ? address.port : null;
         if (!boundPort) {
-          reject(
+          server.close();
+          failStartup(
             new Error(
               `[pixo] daemon failed to resolve listening port (address=${JSON.stringify(address)})`,
             ),
           );
           return;
         }
+        listening = true;
         resolvedPort = boundPort;
 
         messageEventPayloadHeal ??= startMessageEventPayloadHeal({ db });
@@ -7837,20 +7863,21 @@ export async function startServer({
         } : url);
       });
     } catch (error) {
-      cleanupDaemonBackgroundWork();
-      reject(error);
+      failStartup(error);
       return;
     }
     server.once('close', () => {
-      void shutdownDaemonRuns().finally(cleanupDaemonBackgroundWork);
+      if (!listening) return;
+      drainingDataWriter = shutdownDaemonRuns().finally(cleanupDaemonBackgroundWork)
+        .finally(releaseDataWriter)
+        .catch(() => console.warn('[pixo] daemon shutdown did not finish cleanly'));
     });
     // `app.listen` throws synchronously when the port is already in use on
     // some Node versions, but emits an `error` event on others (and for
     // EACCES / EADDRNOTAVAIL even on the same Node). Wire the event so the
     // returned Promise always settles instead of hanging forever.
     server.on('error', (error) => {
-      cleanupDaemonBackgroundWork();
-      reject(error);
+      if (!listening) failStartup(error);
     });
   });
 }

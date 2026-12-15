@@ -37,6 +37,7 @@ describe("desktop updater config", () => {
     try {
       expect(() =>
         resolveDesktopUpdaterConfig({
+          fixture: true,
           currentVersion: "1.2.3-beta.4",
           downloadRoot: root,
           env: {

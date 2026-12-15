@@ -7,7 +7,7 @@
     "en": "Item icon set",
     "zh-CN": "道具图标组"
   },
-  "version": "0.2.1",
+  "version": "0.3.0",
   "publishedAt": "2026-10-27T18:47:39+09:00",
   "description": "A matching set of inventory icons generated on one sheet, sliced into single icons and resized to a fixed size.",
   "description_i18n": {
@@ -148,6 +148,12 @@
         }
       ],
       "checks": [
+        {
+          "check": "icon-cell",
+          "params": {
+            "items": "{{items}}"
+          }
+        },
         {
           "check": "has-alpha"
         },

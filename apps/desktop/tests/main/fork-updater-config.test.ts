@@ -4,7 +4,7 @@ import { resolveDesktopUpdaterConfig } from "../../src/main/updater/config.js";
 
 describe("OpenPixo update isolation", () => {
   const config = (env: NodeJS.ProcessEnv = {}) => resolveDesktopUpdaterConfig({
-    env, source: SIDECAR_SOURCES.PACKAGED,
+    env, source: SIDECAR_SOURCES.PACKAGED, currentVersion: "1.1.0",
   });
 
   it("ships with no feed, polling, or automatic updater", () => {
@@ -13,7 +13,7 @@ describe("OpenPixo update isolation", () => {
   });
 
   it("uses the packaged feed without requiring an enable flag and honors an explicit opt-out", () => {
-    const env = { PIXO_UPDATE_METADATA_URL: "https://updates.example.com/feed.json" };
+    const env = { PIXO_UPDATE_METADATA_URL: "https://downloads.openpixo.com/updates/stable/latest/metadata.json" };
     expect(config(env)).toMatchObject({ enabled: true, autoCheck: true, metadataUrl: env.PIXO_UPDATE_METADATA_URL });
     expect(config({ ...env, PIXO_UPDATE_ENABLED: "0" })).toMatchObject({ enabled: false, autoCheck: false });
     expect(resolveDesktopUpdaterConfig({ env, source: SIDECAR_SOURCES.TOOLS_DEV }).enabled).toBe(false);
@@ -34,9 +34,11 @@ describe("OpenPixo update isolation", () => {
     }
   });
 
-  it("permits an explicitly enabled independent feed and local verification fixtures", () => {
+  it("keeps independent feeds and loopback overrides confined to fixtures", () => {
     for (const url of ["https://updates.example.com/feed.json", "http://127.0.0.1:1234/metadata.json"]) {
-      expect(config({ PIXO_UPDATE_ENABLED: "1", PIXO_UPDATE_METADATA_URL: url }))
+      const env = { PIXO_UPDATE_ENABLED: "1", PIXO_UPDATE_METADATA_URL: url };
+      expect(config(env).enabled).toBe(false);
+      expect(resolveDesktopUpdaterConfig({ env, fixture: true, source: SIDECAR_SOURCES.PACKAGED }))
         .toMatchObject({ enabled: true, autoCheck: true, metadataUrl: url });
     }
   });

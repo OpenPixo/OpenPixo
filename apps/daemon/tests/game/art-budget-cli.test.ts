@@ -37,7 +37,7 @@ function audioPreload(): string {
   );
 }
 
-describe('pixo media with hosted audio', () => {
+describe('pixo media with hosted quotes', () => {
   let root = '';
   let requestFile = '';
   beforeEach(async () => {
@@ -55,6 +55,32 @@ describe('pixo media with hosted audio', () => {
   });
   const requests = async () => (await readFile(requestFile, 'utf8')).trim().split('\n').map(line => JSON.parse(line) as { path: string; auth?: string; body: Record<string, unknown> });
   const QUOTE = '0b9c8d7e-6f5a-4b3c-8d2e-1f0a9b8c7d6e';
+
+  it('prices the same dimensions, resolution and sheet layout it will submit', async () => {
+    for (const extra of [[], ['--sheet', '2x1']]) {
+      const args = ['--model', 'openpixo-image', '--project', 'game', '--prompt', 'two gems', '--size', '384x256',
+        '--output', 'art/items-sheet.png', '--resolution', '2k', '--transparent', ...extra, '--json'];
+      await run(['quote', ...args]);
+      await run(['generate', '--surface', 'image', ...args, '--quote', QUOTE]);
+      const calls = await requests();
+      const quote = [...calls].reverse().find(request => request.path.endsWith('/media/openpixo-quote'))!;
+      const generate = [...calls].reverse().find(request => request.path.endsWith('/media/generate'))!;
+      expect(quote.body).toMatchObject({ width: 384, height: 256, resolution: '2k', background: 'transparent', output: 'art/items-sheet.png' });
+      if (extra.length) expect(quote.body.sheet).toBeDefined();
+      for (const field of ['width', 'height', 'resolution', 'background', 'output', 'sheet', 'prompt']) {
+        expect(quote.body[field]).toEqual(generate.body[field]);
+      }
+    }
+  });
+
+  it('passes --no-reference to both pricing and generation, keeping explicit image inputs', async () => {
+    const args = ['--model', 'openpixo-image-edit', '--project', 'game', '--prompt', 'an alternate look', '--image', 'hero.png', '--no-reference', '--json'];
+    await run(['quote', ...args]);
+    await run(['generate', '--surface', 'image', ...args, '--quote', QUOTE, '--output', 'art/hero.png']);
+    const [quote, generate] = await requests();
+    expect(quote!.body).toMatchObject({ noReference: true, images: ['hero.png'] });
+    expect(generate!.body).toMatchObject({ noReference: true, images: ['hero.png'] });
+  });
 
   it('quotes a sound effect with its length, as JSON, and drops an aspect', async () => {
     const { stdout } = await run(['quote', '--model', 'openpixo-sfx', '--project', 'game', '--prompt', 'a coin', '--duration', '3', '--aspect', '1:1', '--json']);

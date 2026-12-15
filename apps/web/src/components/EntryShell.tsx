@@ -592,30 +592,39 @@ export function EntryShell({
     return (
       <div className="entry-shell entry-shell--no-header entry-shell--onboarding">
         <main className={onboardingStyles.shellMount} aria-label={t('settings.welcomeTitle')}>
-          <OnboardingView
-            config={config}
-            agents={agents}
-            agentsLoading={agentsLoading}
-            providerModelsCache={activeProviderModelsCache}
-            onProviderModelsCacheChange={activeSetProviderModelsCache}
-            daemonLive={daemonLive}
-            onModeChange={onModeChange}
-            onAgentChange={onAgentChange}
-            onAgentModelChange={onAgentModelChange}
-            onApiProtocolChange={onApiProtocolChange}
-            onApiModelChange={onApiModelChange}
-            onConfigPersist={onConfigPersist}
-            onRefreshAgents={onRefreshAgents}
+          {projectsLoading ? (
+            <CenteredLoader label={t('entry.loadingWorkspace')} />
+          ) : projectsLoadFailed ? (
+            <div role="alert">
+              <p>{t('entry.projectsLoadFailed')}</p>
+              <Button onClick={() => void Promise.resolve(onProjectsRefresh?.()).catch(() => {})}>{t('preview.retry')}</Button>
+            </div>
+          ) : (
+            <OnboardingView
+              config={config}
+              agents={agents}
+              agentsLoading={agentsLoading}
+              providerModelsCache={activeProviderModelsCache}
+              onProviderModelsCacheChange={activeSetProviderModelsCache}
+              daemonLive={daemonLive}
+              onModeChange={onModeChange}
+              onAgentChange={onAgentChange}
+              onAgentModelChange={onAgentModelChange}
+              onApiProtocolChange={onApiProtocolChange}
+              onApiModelChange={onApiModelChange}
+              onConfigPersist={onConfigPersist}
+              onRefreshAgents={onRefreshAgents}
 
-            onFinish={finishOnboarding}
-            onStartSample={() => void onboardingSample.start()}
-            offerGuide={guide == null && !projectsLoading && projects.length === 0}
-            // Home makes the sample: it shows the walkthrough getting ready, and its one queue
-            // keeps a click there from making a second sample beside this one.
-            onStartGuide={requestEntryGuide}
-            onOpenDoctor={() => onOpenSettings('doctor')}
-            onOpenAccount={() => onOpenSettings('account')}
-          />
+              onFinish={finishOnboarding}
+              onStartSample={() => void onboardingSample.start()}
+              offerGuide={guide == null && projects.length === 0}
+              // Home makes the sample: it shows the walkthrough getting ready, and its one queue
+              // keeps a click there from making a second sample beside this one.
+              onStartGuide={requestEntryGuide}
+              onOpenDoctor={() => onOpenSettings('doctor')}
+              onOpenAccount={() => onOpenSettings('account')}
+            />
+          )}
         </main>
       </div>
     );

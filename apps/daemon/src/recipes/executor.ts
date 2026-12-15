@@ -3,11 +3,11 @@ import { copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
-import { isLocalRecipe, isRecipeRelativePath, OPENPIXO_IMAGE_SIZES, parseOpenPixoResolution, type OpenPixoGenerationAspect, type ArtStyle, type AssetOpRequest, type EngineProfile, type Recipe, type RecipeDetail, type RecipeRun, type RecipeRunOrigin, type RecipeRunRequest } from '@openpixo/contracts';
+import { canUseGameStyleReference, isLocalRecipe, isRecipeRelativePath, OPENPIXO_IMAGE_SIZES, parseOpenPixoResolution, type OpenPixoGenerationAspect, type ArtStyle, type AssetOpRequest, type EngineProfile, type Recipe, type RecipeDetail, type RecipeRun, type RecipeRunOrigin, type RecipeRunRequest } from '@openpixo/contracts';
 import { hashAssetFile } from '../assets/paths.js';
 import { recordAssetProvenance } from '../assets/provenance-store.js';
 import { runAssetOp } from '../assets/ops/index.js';
-import { finishResumedHostedImage, generateMedia } from '../media/index.js';
+import { finishResumedHostedImage, generateMedia, imageRefFromBytes, resolveProjectImageRefs, type ImageRef } from '../media/index.js';
 import type { createMediaTaskStore } from '../media/task-store.js';
 import { mimeFor } from '../projects.js';
 import type { MediaModel } from '../media/models.js';
@@ -15,10 +15,12 @@ import { HOSTED_CANCELLED, HOSTED_DAEMON_STOPPING, hostedJobState, type OpenPixo
 import type { AgentHostedDecision, AgentHostedRequest } from '../game/art-budget-spend.js';
 import { getCharacter } from './characters.js';
 import { LOCAL_RECIPE_MODEL } from './models.js';
-import { checkRecipeFile } from './checks.js';
+import { checkIconCells, checkRecipeFile, iconCellItems } from './checks.js';
 import { recipeFileName, recipePath } from './paths.js';
 import { pictureCharacter, recipeVariables, renderRecipeParams, renderRecipeTemplate, standInPicture, validateRecipeInputs, type RecipeCharacterFields } from './template.js';
 import { mergeImageArtStyle } from '../media/art-style.js';
+import { referenceLimit, withStyleReference } from '../media/style-reference.js';
+import { resolveStyleImages } from '../media/project-image-request.js';
 import { applyRecipePostprocessStyle, type RecipePostprocessStep } from './postprocess-style.js';
 import { recipeLook, recipeStyleSlot, type RecipeLook } from './game-look.js';
 import { spriteExportFormat } from '../assets/ops/export-spritesheet.js';
@@ -34,6 +36,7 @@ function recipeFailure(error: unknown): { error: string; errorCode?: string; err
     ...(typeof failure?.reason === 'string' ? { errorReason: failure.reason } : {}) };
 }
 const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+const imageBytes = (ref: ImageRef) => Buffer.from(ref.dataUrl.slice(ref.dataUrl.indexOf(',') + 1), 'base64');
 const errorCode = (error: unknown) => (error as { code?: unknown } | null)?.code;
 /** The daemon stopped while a paid job was on its way; the job is paid and the next start follows it. */
 const daemonStopping = (error: unknown) => errorCode(error) === HOSTED_DAEMON_STOPPING;
@@ -92,11 +95,16 @@ export interface RecipeExecutorDeps {
 /** What a video recipe fixes about its clip (`generation.video`). */
 export interface RecipeVideo { duration: number; resolution?: string | undefined; loop?: boolean | undefined }
 export interface PreparedRecipe { inputs: Record<string, unknown>; variables: Record<string, unknown>; references: string[];
+  /** The project picture is independent of recipe fields such as picture or character. */
+  styleImage?: { path: string; index: number; digest: string };
+  /** Internal only. The bytes used for pricing and staging cannot change between candidates. */
+  resolvedImageRefs?: ImageRef[];
   /** A picture given in place of a saved character, standing in for it in the templates. */
   standIn?: RecipeCharacterFields | undefined }
 
 /** What one hosted candidate is priced on, the same for the art budget and for the user's own quote. */
 export interface RecipePricingInput {
+  resolvedImageRefs?: ImageRef[] | undefined;
   prompt: string;
   /** Project-relative reference images. */
   references: string[];
@@ -123,7 +131,9 @@ export type RecipeHostedSpending =
       prepare(input: RecipePricingInput & { variant: number }): Promise<AgentHostedDecision>;
       /** Gives back a reservation that never reached the cloud. */
       releaseIfNeverSubmitted(requestId: string): void }
-  | { kind: 'confirmed'; media: OpenPixoHostedMedia; requests: readonly AgentHostedRequest[] };
+  | { kind: 'confirmed'; media: OpenPixoHostedMedia; requests: readonly AgentHostedRequest[]; styleImage?: PreparedRecipe['styleImage'];
+      /** Recheck the user's authority after resolving all input images, before recording a paid run. */
+      beforeStart(): void };
 
 /** Everything a run will do, worked out before anything is spent or written. */
 export interface RecipePlan {
@@ -145,8 +155,12 @@ export interface RecipePlan {
 export class RecipeSpendRefused extends Error {
   constructor(readonly status: number, readonly code: string, message: string) { super(message); }
 }
-export async function prepareRecipe(detail: RecipeDetail, projectRoot: string, request: RecipeRunRequest, engine?: EngineProfile | null): Promise<PreparedRecipe> {
+/** Only the daemon can attach an authorized staged source. JSON requests cannot provide symbol keys. */
+export const STAGED_RECIPE_SOURCE = Symbol('staged recipe source');
+
+export async function prepareRecipe(detail: RecipeDetail, projectRoot: string, request: RecipeRunRequest & { [STAGED_RECIPE_SOURCE]?: ImageRef }, engine?: EngineProfile | null, look?: RecipeLook | null): Promise<PreparedRecipe> {
   const recipe = detail.manifest.pixo!.recipe!;
+  const staged = request[STAGED_RECIPE_SOURCE];
   const supplied = { ...request.inputs };
   if (request.prompt !== undefined) {
     const slot = recipe.inputs.find(input => input.name === 'prompt') ?? recipe.inputs.find(input => input.type === 'text');
@@ -160,16 +174,31 @@ export async function prepareRecipe(detail: RecipeDetail, projectRoot: string, r
   const references = [...new Set([...recipe.inputs.filter(field => field.type === 'image-ref' && inputs[field.name]).map(field => String(inputs[field.name])), ...characters.flatMap(card => card.references)])];
   if (references.length > 5) throw new Error('At most five reference images are supported');
   for (const field of recipe.inputs.filter(field => ['image-ref', 'asset-ref', 'file'].includes(field.type ?? '') && inputs[field.name])) {
+    if (staged && field.name === 'source' && inputs.source === staged.path) continue;
     const file = await recipePath(projectRoot, String(inputs[field.name]));
     if (!(await stat(file)).isFile()) throw new Error(`Reference is not a file: ${inputs[field.name]}`);
   }
   for (const ref of references) {
+    if (ref === staged?.path) continue;
     const file = await recipePath(projectRoot, ref);
     if (!(await stat(file)).isFile() || !String(mimeFor(file)).startsWith('image/')) throw new Error(`Image reference required: ${ref}`);
   }
   const picture = characters.length ? null : standInPicture(recipe, inputs);
   const standIn = picture ? pictureCharacter(picture) : undefined;
-  return { inputs, variables: recipeVariables(inputs, engine, characters[0] ?? standIn), references, ...(standIn ? { standIn } : {}) };
+  const prepared: PreparedRecipe = { inputs, variables: recipeVariables(inputs, engine, characters[0] ?? standIn), references, ...(standIn ? { standIn } : {}) };
+  if (look?.referenceImage && !request.noReference && canUseGameStyleReference(recipe)) {
+    const snapshot = await resolveStyleImages(projectRoot, look.referenceImage, references, 5, undefined, staged);
+    if (!snapshot.ok) {
+      if (request.quoteId || request.selectionId) throw new RecipeSpendRefused(409, 'RECIPE_QUOTE_MISMATCH', snapshot.message);
+      throw new Error(snapshot.message);
+    }
+    prepared.references = snapshot.references.map(ref => ref.path);
+    prepared.resolvedImageRefs = snapshot.references;
+    prepared.styleImage = { path: look.referenceImage.path, index: snapshot.index, digest: hash(imageBytes(snapshot.references[snapshot.index]!)) };
+  } else if (staged) {
+    prepared.resolvedImageRefs = await resolveProjectImageRefs(undefined, references, projectRoot, undefined, staged);
+  }
+  return prepared;
 }
 
 export class RecipeExecutor {
@@ -269,13 +298,20 @@ export class RecipeExecutor {
    * the pricing input. A quote and the run it pays for both come from here, so the
    * run sends what was priced. A paid run makes one candidate unless asked for more.
    */
-  async plan(detail: RecipeDetail, projectRoot: string, request: RecipeRunRequest, model: MediaModel, engine?: EngineProfile | null, lookOrStyle: RecipeLook | ArtStyle | null = null): Promise<RecipePlan> {
+  async plan(detail: RecipeDetail, projectRoot: string, request: RecipeRunRequest, model: MediaModel, engine?: EngineProfile | null, lookOrStyle: RecipeLook | ArtStyle | null = null, selected?: PreparedRecipe): Promise<RecipePlan> {
     const recipe = detail.manifest.pixo!.recipe!;
     if (recipe.surface === 'code') throw new Error(`No media backend for surface: ${recipe.surface}`);
     const paid = model.provider === 'openpixo';
     const look = recipeLook(lookOrStyle);
     const artStyle = look.artStyle;
-    const prepared = await prepareRecipe(detail, projectRoot, request, engine);
+    const prepared = selected ?? await prepareRecipe(detail, projectRoot, request, engine, look);
+    // Read each subject once, including a character's own references, before a batch is priced.
+    if (!prepared.resolvedImageRefs && prepared.references.length && !isLocalRecipe(recipe)) {
+      prepared.resolvedImageRefs = await resolveProjectImageRefs(undefined, prepared.references, projectRoot);
+    }
+    if (prepared.styleImage && prepared.references.length > referenceLimit(model)) {
+      throw new Error('This model cannot take the game style alongside these pictures. Choose another model or use --no-reference.');
+    }
     // A style slot the request left empty takes the game's look, never a look of the recipe's own.
     if (recipe.inputs.some(input => input.name === 'style') && !String(prepared.inputs.style ?? '').trim()) {
       prepared.variables.style = recipeStyleSlot(look, prepared.references.length > 0);
@@ -287,7 +323,8 @@ export class RecipeExecutor {
     const basePrompt = local ? '' : renderRecipeTemplate(recipe.prompt!, prepared.variables);
     const negativePrompt = recipe.negative ? renderRecipeTemplate(recipe.negative, prepared.variables) : undefined;
     const imageRequest = recipe.surface === 'image' && !keepsPicture ? mergeImageArtStyle({ prompt: basePrompt, negativePrompt }, artStyle) : null;
-    const prompt = imageRequest?.prompt ?? basePrompt + (negativePrompt ? `\nAvoid: ${negativePrompt}` : '');
+    const merged = imageRequest?.prompt ?? basePrompt + (negativePrompt ? `\nAvoid: ${negativePrompt}` : '');
+    const prompt = prepared.styleImage ? withStyleReference(merged, prepared.styleImage.index, prepared.references.length) : merged;
     const output = { dir: renderRecipeTemplate(recipe.output!.dir, prepared.variables), name: recipeFileName(renderRecipeTemplate(recipe.output!.name, prepared.variables)) };
     if (!isRecipeRelativePath(output.dir)) throw new Error('Rendered output.dir must be relative and contain no ..');
     await recipePath(projectRoot, `${output.dir}/${output.name}`);
@@ -308,7 +345,8 @@ export class RecipeExecutor {
         step.params.format = spriteExportFormat(engine?.engine ?? detectEngineProfile(projectRoot, { resolveOnPath: () => null }).engine);
       }
     }
-    for (const check of recipe.checks ?? []) renderRecipeParams(check.params, prepared.variables);
+    for (const check of recipe.checks ?? []) if (check.check !== 'icon-cell') renderRecipeParams(check.params, prepared.variables);
+    iconCellItems(recipe.checks, prepared.variables, steps);
     const aspectField = recipe.inputs.find(input => input.type === 'aspect');
     const aspect = aspectField && prepared.inputs[aspectField.name] ? String(prepared.inputs[aspectField.name]) : recipe.generation?.aspect ? renderRecipeTemplate(recipe.generation.aspect, prepared.variables) : undefined;
     // A recipe that always wants a cutout says so; the plain image recipe lets the user choose.
@@ -320,6 +358,7 @@ export class RecipeExecutor {
     const pickedSize = picked ? OPENPIXO_IMAGE_SIZES[picked][(aspect ?? '1:1') as OpenPixoGenerationAspect] : undefined;
     const resolution = pickedSize ? `${pickedSize.width}x${pickedSize.height}` : imageRequest?.resolution;
     const pricing: RecipePricingInput = { prompt, references: prepared.references, ...(aspect ? { aspect } : {}), ...(picked ? { resolution: picked } : {}), ...(background ? { background } : {}),
+      ...(prepared.resolvedImageRefs ? { resolvedImageRefs: prepared.resolvedImageRefs } : {}),
       ...(recipe.surface === 'audio' && typeof voice === 'string' && voice ? { voice } : {}),
       ...(recipe.surface === 'audio' && Number.isFinite(duration) ? { duration } : {}) };
     const video = recipe.surface === 'video' ? recipe.generation?.video : undefined;
@@ -330,7 +369,7 @@ export class RecipeExecutor {
    * `projectId` null is a run the user made on the 生成 page with no game: `projectRoot` is
    * then the daemon's generate area, where its uploaded references live.
    */
-  async start(detail: RecipeDetail, projectId: string | null, projectRoot: string, request: RecipeRunRequest, model: MediaModel, engine?: EngineProfile | null, look: RecipeLook | ArtStyle | null = null, hosted?: RecipeHostedSpending, origin: RecipeRunOrigin = 'user'): Promise<RecipeRun> {
+  async start(detail: RecipeDetail, projectId: string | null, projectRoot: string, request: RecipeRunRequest, model: MediaModel, engine?: EngineProfile | null, look: RecipeLook | ArtStyle | null = null, hosted?: RecipeHostedSpending, origin: RecipeRunOrigin = 'user', selected?: PreparedRecipe, checkPlan?: (plan: RecipePlan) => void): Promise<RecipeRun> {
     const artStyle = recipeLook(look).artStyle;
     await this.initialized;
     const recipe = detail.manifest.pixo!.recipe!;
@@ -338,7 +377,7 @@ export class RecipeExecutor {
     if (model.provider === 'stub' && process.env.NODE_ENV !== 'test') throw new Error('Stub provider is only allowed in tests');
     const paid = model.provider === 'openpixo';
     if (paid && !hosted) throw new RecipeSpendRefused(403, 'GENERATION_CONFIRMATION_REQUIRED', 'This recipe would spend credits: the user confirms a price first, or an agent pays from the art budget.');
-    const plan = await this.plan(detail, projectRoot, request, model, engine, look);
+    const plan = await this.plan(detail, projectRoot, request, model, engine, look, selected);
     const { prepared, prompt, output, steps, aspect } = plan;
     let count = plan.count;
     if (paid && hosted!.kind === 'confirmed') {
@@ -347,24 +386,47 @@ export class RecipeExecutor {
       if (count < 1 || count > (recipe.generation?.count.max ?? 4)) throw new Error('Count exceeds recipe limit');
     }
     const id = randomUUID();
-    const referenceBytes = await Promise.all(prepared.references.map(async ref => ({ bytes: await readFile(await recipePath(projectRoot, ref)), ext: path.extname(ref) })));
+    const referenceBytes = prepared.resolvedImageRefs
+      ? prepared.resolvedImageRefs.map(ref => ({ bytes: imageBytes(ref), ext: path.extname(ref.path) }))
+      : await Promise.all(prepared.references.map(async ref => ({ bytes: await readFile(await recipePath(projectRoot, ref)), ext: path.extname(ref) })));
+    const referenceHashes = referenceBytes.map(ref => hash(ref.bytes));
+    checkPlan?.(plan);
+    const style = prepared.styleImage;
+    if (hosted?.kind === 'confirmed' && (hosted.styleImage?.path !== style?.path || hosted.styleImage?.digest !== style?.digest || hosted.styleImage?.index !== style?.index)) {
+      throw new RecipeSpendRefused(409, 'RECIPE_QUOTE_MISMATCH', 'The game style image changed. Review the reference and request a new price.');
+    }
     // In order, so each reservation sees the ones before it; one refusal gives the others back.
     const paidRequests: AgentHostedRequest[] = [];
     const budget = paid && hosted!.kind === 'budget' ? hosted! : null;
     const releasePaid = () => { if (budget) for (const reserved of paidRequests) budget.releaseIfNeverSubmitted(reserved.cloudRequestId); };
     if (budget) {
+      let total = 0;
+      let available = Number.POSITIVE_INFINITY;
       for (let variant = 0; variant < count; variant++) {
         const decision = await budget.prepare({ ...plan.pricing, variant }).catch((error: unknown) => { releasePaid(); throw error; });
         if (!decision.ok) { releasePaid(); throw new RecipeSpendRefused(decision.status, decision.code, decision.message); }
         paidRequests.push(decision.hosted);
+        if (decision.newCharge) {
+          total += decision.newCharge.credits;
+          available = Math.min(available, decision.newCharge.available);
+          if (total > available) {
+            releasePaid();
+            throw new RecipeSpendRefused(402, 'INSUFFICIENT_CREDITS', 'Not enough credits for all candidates. Reduce the count or add credits.');
+          }
+        }
       }
-    } else if (paid && hosted!.kind === 'confirmed') paidRequests.push(...hosted!.requests);
+    } else if (paid && hosted!.kind === 'confirmed') {
+      hosted!.beforeStart();
+      const beforeSubmit = hosted!.beforeStart;
+      paidRequests.push(...hosted!.requests.map(request => ({ ...request, beforeSubmit })));
+    }
     const surface = recipe.surface as Exclude<Recipe['surface'], 'code'>;
     const namesCharacter = recipe.inputs.some(field => field.type === 'character-ref' && prepared.inputs[field.name]);
     const record: StoredRun = { run: { id, projectId, recipeId: detail.id, recipeVersion: detail.version, surface, origin, inputs: prepared.inputs, ...(recipe.surface === 'image' ? { styleId: artStyle?.id ?? null } : {}),
+      ...(style ? { styleReference: style.path } : {}),
       model: { provider: model.provider, id: model.id }, status: 'queued', candidates: Array.from({ length: count }, (_, index) => ({ id: randomUUID(), index, stagedFiles: [], checks: [] })), createdAt: Date.now(), updatedAt: Date.now() },
       prompt, ...(plan.resolution ? { resolution: plan.resolution } : {}),
-      ...(plan.background ? { background: plan.background } : {}), ...(plan.video ? { video: plan.video } : {}), output, referenceHashes: referenceBytes.map(ref => hash(ref.bytes)),
+      ...(plan.background ? { background: plan.background } : {}), ...(plan.video ? { video: plan.video } : {}), output, referenceHashes,
       ...(namesCharacter ? {} : { outputTemplate: { dir: recipe.output!.dir, name: recipe.output!.name } }), ...(prepared.standIn ? { standIn: prepared.standIn } : {}),
       ...(paid ? { finish: { steps, checks: recipe.checks ?? [], variables: prepared.variables, ...(aspect ? { aspect } : {}) } } : {}) };
     this.records.set(id, record);
@@ -423,6 +485,8 @@ export class RecipeExecutor {
           ...(paidFor && paidRequest ? { openpixoHosted: paidFor.media, hosted: { ...paidRequest, taskId: task.id, projectId: gameId ?? NO_GAME_HOSTED_PROJECT } } : {}),
           projectsRoot: path.dirname(candidateRoot), projectId: path.basename(candidateRoot), surface, model: model.id,
           prompt: record.prompt, output: `primary.${surface === 'image' ? 'png' : surface === 'audio' ? 'wav' : surface === 'model3d' ? 'glb' : 'mp4'}`,
+          // A staged file may change while a job waits. Send the reviewed bytes to every tool.
+          resolvedImageRefs: refs.map((ref, index) => imageRefFromBytes(images[index]!, path.join(candidateRoot, images[index]!), ref.bytes)),
           images, ...(record.resolution ? { resolution: record.resolution } : {}), ...(aspect ? { aspect } : {}), ...(surface === 'audio' ? { audioKind } : {}),
           ...(surface === 'image' && record.background ? { background: record.background } : {}),
           ...(Number.isFinite(Number(variables.duration ?? variables.lengthSec)) ? { duration: Number(variables.duration ?? variables.lengthSec) } : {}),
@@ -496,20 +560,27 @@ export class RecipeExecutor {
     finish: Pick<RecipeFinish, 'steps' | 'checks' | 'variables'>, stop: () => boolean): Promise<void> {
     let current = [primaryName];
     let gridSources = current;
+    const icons = iconCellItems(finish.checks, finish.variables, finish.steps);
     for (const [index, step] of finish.steps.entries()) {
       if (stop()) return;
       try {
         if (step.op === 'slice') gridSources = current;
         const report = await (this.deps.postprocess ?? runAssetOp)({ projectRoot: candidateRoot }, { op: step.op, inputs: current, params: step.params, out: `derived/${index}-${step.op}` });
         if (report.counts.failed) throw new Error(report.results.find(result => result.error)?.error ?? `${step.op} failed`);
-        const outputs = [...new Set(report.results.flatMap(result => [result.output, ...result.extraOutputs ?? []]))].filter((file): file is string => Boolean(file));
+        // A pixel style may add more image steps after resize. Only the last one
+        // supplies the finished icons, in the same reading order as the slice.
+        const finalIcons = icons && index === finish.steps.length - 1;
+        const results = finalIcons ? await checkIconCells(candidateRoot, icons, report.results, candidate) : report.results;
+        const outputs = [...new Set(results.flatMap(result => [result.output, ...result.extraOutputs ?? []]))].filter((file): file is string => Boolean(file));
         // An intermediate step (`keep: false`) feeds the next one without being staged.
-        if (step.keep !== false) for (const file of outputs) {
+        if (step.keep !== false && (!icons || finalIcons)) for (const file of outputs) {
           const ref = await recipePath(candidateRoot, file);
           candidate.stagedFiles.push({ role: 'derived', ref, mime: String(mimeFor(file)) });
         }
         const mediaOutputs = outputs.filter(file => /\.(png|jpe?g|webp|wav|mp3|ogg|flac|mp4)$/i.test(file));
-        if (mediaOutputs.length && step.op !== 'seamless-check') current = mediaOutputs;
+        if (finalIcons || (mediaOutputs.length && step.op !== 'seamless-check')) {
+          current = icons && step.op === 'slice' ? mediaOutputs.slice(0, icons.length) : mediaOutputs;
+        }
       } catch (error) {
         if (!step.optional) throw error;
         candidate.checks.push({ check: `postprocess:${step.op}`, ok: false, detail: message(error) });
@@ -517,6 +588,7 @@ export class RecipeExecutor {
     }
     for (const check of finish.checks) {
       if (stop()) return;
+      if (check.check === 'icon-cell') continue;
       const files = check.check === 'grid-divisible' ? gridSources : current;
       for (const file of files) candidate.checks.push(await checkRecipeFile(await recipePath(candidateRoot, file), check, finish.variables));
     }

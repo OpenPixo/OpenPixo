@@ -1,11 +1,53 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import sharp from 'sharp';
 import ffmpeg from '@ffmpeg-installer/ffmpeg';
-import type { Recipe, RecipeCandidate } from '@openpixo/contracts';
-import { renderRecipeParams } from './template.js';
+import type { AssetOpItemResult, Recipe, RecipeCandidate } from '@openpixo/contracts';
+import { measureFrame, readRgba } from '../assets/ops/frames.js';
+import { image as openImage } from '../assets/ops/images.js';
+import { recipePath } from './paths.js';
+import type { RecipePostprocessStep } from './postprocess-style.js';
+import { renderRecipeParams, renderRecipeTemplate } from './template.js';
 
 const execute = promisify(execFile);
+
+/** Resolve before pricing and again from the saved plan if a paid run resumes. */
+export function iconCellItems(checks: Recipe['checks'], variables: Record<string, unknown>, steps: RecipePostprocessStep[]): string[] | undefined {
+  const check = checks?.find(entry => entry.check === 'icon-cell');
+  if (!check) return;
+  const slice = steps.find(step => step.op === 'slice');
+  const grid = /^(\d+)x(\d+)$/.exec(String(slice?.params.grid));
+  if (!grid) throw new Error('Invalid icon grid');
+  const columns = Number(slice?.params.frameColumns ?? grid[1]);
+  const capacity = columns * Number(grid[2]);
+  if (!Number.isInteger(columns) || columns < 1 || columns > Number(grid[1]) || capacity < 1 || capacity > 4096) throw new Error('Invalid icon grid');
+  const list = renderRecipeTemplate(String(check.params?.items ?? ''), variables);
+  const items = list.split(/[,，、\r\n]/u).map(item => item.trim()).filter(Boolean);
+  if (!items.length || items.length > capacity) throw new Error(`List 1 to ${capacity} items for a ${grid[0]} icon sheet.`);
+  return items;
+}
+
+/** Inspect the final pixels, keeping per-icon sidecars with their image and the original sheet intact. */
+export async function checkIconCells(root: string, items: string[], results: AssetOpItemResult[], candidate: RecipeCandidate) {
+  const kept: AssetOpItemResult[] = [];
+  for (const [index, item] of items.entries()) {
+    const cell = index + 1;
+    const result = results[index];
+    if (!result?.output) throw new Error(`Missing output for icon cell ${cell}`);
+    const { empty, touchesEdge } = measureFrame(await readRgba(await recipePath(root, result.output)));
+    const label = `Cell ${cell} (${item})`;
+    const check = { check: 'icon-cell', cell, item };
+    if (empty) {
+      candidate.checks.push({ ...check, ok: false, issue: 'empty', detail: `${label} is empty. Skipped this icon.` });
+      continue;
+    }
+    candidate.checks.push(touchesEdge
+      ? { ...check, ok: false, issue: 'edge', detail: `${label} touches the edge. Check for clipping.` }
+      : { ...check, ok: true });
+    kept.push(result);
+  }
+  return kept;
+}
+
 export async function checkRecipeFile(file: string, check: NonNullable<Recipe['checks']>[number], variables: Record<string, unknown>): Promise<RecipeCandidate['checks'][number]> {
   try {
     const params = renderRecipeParams(check.params, variables);
@@ -22,7 +64,7 @@ export async function checkRecipeFile(file: string, check: NonNullable<Recipe['c
       ok = Number.isFinite(value) && value >= min && value <= max;
       detail = `${value} ${check.check === 'duration-range' ? 'seconds' : 'LUFS'}`;
     } else {
-      const image = sharp(file);
+      const image = openImage(file);
       const meta = await image.metadata();
       if (check.check === 'has-alpha') {
         const stats = await image.stats();

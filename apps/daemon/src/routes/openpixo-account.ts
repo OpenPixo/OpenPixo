@@ -4,7 +4,7 @@ import type { OpenPixoAccountService } from '../account/service.js';
 import { record } from '../account/supabase.js';
 import { sendApiError } from '../http/api-errors.js';
 import { isLoopbackPeerAddress } from '../http/local-daemon-request.js';
-import { requireUserApproval, type UserApprovalHttp } from '../http/user-approval.js';
+import { requireUserApproval, sendRunStarted, type UserApprovalHttp } from '../http/user-approval.js';
 
 export interface RegisterOpenPixoAccountRoutesDeps { account: OpenPixoAccountService }
 export interface RegisterOpenPixoAccountApiRoutesDeps extends RegisterOpenPixoAccountRoutesDeps {
@@ -73,7 +73,26 @@ export function registerOpenPixoAccountRoutes(app: Express, { account, http }: R
   }));
   app.post('/api/openpixo/account/google/start', endpoint(() => account.startGoogle()));
   app.get('/api/openpixo/account/google/attempts/:attemptId', endpoint((req) => account.googleAttempt(req.params.attemptId)));
-  app.get('/api/openpixo/credits', endpoint(() => account.balance()));
+  app.get('/api/openpixo/credits', endpoint(async () => {
+    const balance = await account.balance();
+    const subscription = balance.subscription;
+    if (!subscription?.pendingUpgrade) return balance;
+    // A local process may poll this endpoint without a token. It never gets
+    // the private invoice URL, even while no agent is running.
+    const { paymentUrl: _private, ...pendingUpgrade } = subscription.pendingUpgrade;
+    return { ...balance, subscription: { ...subscription, pendingUpgrade } };
+  }));
+  app.post('/api/openpixo/credits/plan-change/payment', endpoint(async (req, res) => {
+    const approval = await requireUserApproval(req, res, http, { action: 'account-upgrade-payment', projectId: null });
+    if (!approval) return;
+    const input = record(req.body);
+    const pending = (await account.balance()).subscription?.pendingUpgrade;
+    if (!approval.stillHolds()) return sendRunStarted(res);
+    if (!pending?.paymentUrl || pending.sku !== input.sku || pending.chargeMinor !== input.expectedChargeMinor || pending.currency !== input.currency) {
+      throw new AccountError('BILLING_PLAN_QUOTE_CHANGED');
+    }
+    return { url: pending.paymentUrl };
+  }));
   app.get('/api/openpixo/credits/ledger', endpoint(async (req, res) => {
     const rawLimit = req.query.limit;
     const limit = rawLimit === undefined ? 20 : typeof rawLimit === 'string' && /^\d{1,3}$/u.test(rawLimit) ? Number(rawLimit) : NaN;
@@ -92,8 +111,8 @@ export function registerOpenPixoAccountRoutes(app: Express, { account, http }: R
   app.post('/api/openpixo/credits/portal', endpoint(() => account.portal()));
   app.post('/api/openpixo/credits/plan-change/preview', endpoint((req) => account.planChangePreview(record(req.body).sku)));
   // These charge the saved card or claim a user voucher with no page in between, so only the user may call them, never a run's agent.
-  const userOnly = (action: 'account-plan-change' | 'account-redeem') => (req: Request, res: Response, next: NextFunction) => {
-    if (requireUserApproval(req, res, http, { action, projectId: null, refusal: 'Only the user can change plan or redeem a code.' })) next();
+  const userOnly = (action: 'account-plan-change' | 'account-redeem') => async (req: Request, res: Response, next: NextFunction) => {
+    if (await requireUserApproval(req, res, http, { action, projectId: null, refusal: 'Only the user can change plan or redeem a code.' })) next();
   };
   app.post('/api/openpixo/credits/redeem', userOnly('account-redeem'), endpoint((req) => account.redeemCode(record(req.body).code)));
   app.post('/api/openpixo/credits/plan-change', userOnly('account-plan-change'), endpoint((req) => {

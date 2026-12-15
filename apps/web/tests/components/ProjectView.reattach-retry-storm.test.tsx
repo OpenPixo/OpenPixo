@@ -65,7 +65,8 @@ vi.mock('../../src/i18n', () => ({
 
 vi.mock('../../src/providers/anthropic', () => ({ streamMessage: vi.fn() }));
 
-vi.mock('../../src/providers/daemon', () => ({
+vi.mock('../../src/providers/daemon', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../src/providers/daemon')>(),
   GENERIC_DAEMON_DISCONNECT_CODE: 'GENERIC_DAEMON_DISCONNECT',
   GENERIC_DAEMON_DISCONNECT_MESSAGE: 'daemon stream disconnected before run completed',
   fetchChatRunStatus: (...args: unknown[]) => fetchChatRunStatus(...args),
@@ -76,7 +77,8 @@ vi.mock('../../src/providers/daemon', () => ({
   streamViaDaemon: (...args: unknown[]) => streamViaDaemon(...args),
 }));
 
-vi.mock('../../src/providers/registry', () => ({
+vi.mock('../../src/providers/registry', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../src/providers/registry')>(),
   deletePreviewComment: vi.fn(),
   fetchPreviewComments: (...args: unknown[]) => fetchPreviewComments(...args),
   fetchProjectFiles: (...args: unknown[]) => fetchProjectFiles(...args),
@@ -89,7 +91,8 @@ vi.mock('../../src/providers/registry', () => ({
 vi.mock('../../src/providers/project-events', () => ({ useProjectFileEvents: vi.fn() }));
 vi.mock('../../src/router', () => ({ navigate: vi.fn() }));
 
-vi.mock('../../src/state/projects', () => ({
+vi.mock('../../src/state/projects', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../src/state/projects')>(),
   cacheTabsLocally: vi.fn((projectId: string, tabs: unknown) => ({ projectId, tabs })),
   createConversation: (...args: unknown[]) => createConversation(...args),
   deleteConversation: vi.fn(),

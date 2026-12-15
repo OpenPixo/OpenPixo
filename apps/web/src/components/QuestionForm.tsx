@@ -10,6 +10,7 @@ import { tForLanguageTag, useT } from '../i18n';
 import type { DirectionCard, FormOption, QuestionForm } from '../artifacts/question-form';
 import {
   formatFormAnswers,
+  parseFormAnswersHeader,
   formOptionValueForLabel,
   normalizeHexColor,
 } from '../artifacts/question-form';
@@ -2875,18 +2876,15 @@ export function parseSubmittedAnswers(
   form: QuestionForm,
   userMessageContent: string,
 ): Record<string, string | string[]> | null {
-  const lines = userMessageContent.split('\n').map((l) => l.trim());
-  if (lines.length === 0) return null;
-  const header = lines[0] ?? '';
-  // We accept any "form answers" header so the agent can paraphrase.
-  if (!/^\[form answers/i.test(header)) return null;
+  const header = parseFormAnswersHeader(userMessageContent);
+  if (!header) return null;
+  const lines = header.body.split('\n').map((line) => line.trim());
   const answers: Record<string, string | string[]> = {};
   const labelToId = new Map<string, string>();
   for (const q of form.questions) labelToId.set(q.label.toLowerCase(), q.id);
   const uploadSummaryIndex = lines.findIndex((line) => /^\[uploaded design files\]$/i.test(line));
   const answerLines = uploadSummaryIndex === -1 ? lines : lines.slice(0, uploadSummaryIndex);
-  for (let i = 1; i < answerLines.length; i++) {
-    const line = answerLines[i] ?? '';
+  for (const line of answerLines) {
     const m = /^[-*]\s*([^:]+):\s*(.*)$/.exec(line);
     if (!m) continue;
     const labelKey = m[1]!.trim().toLowerCase();

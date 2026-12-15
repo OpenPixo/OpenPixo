@@ -10,7 +10,6 @@ import type { CheckpointStore } from '../projects/checkpoint-store.js';
 const SKIP = new Set(['.git', '.godot', '.pixo', '.tmp', '.cache', 'node_modules', 'dist', 'build', 'coverage', '.next', 'Library', 'Temp']);
 const MAX_FILES = 5_000; const MAX_BYTES = 2 * 1024 * 1024;
 const hash = (source: string) => createHash('sha256').update(source).digest('hex');
-const locks = new Map<string, Promise<unknown>>();
 
 export class GameTuningError extends Error {
   constructor(readonly code: GameTuningErrorCode, message: string) { super(message); this.name = 'GameTuningError'; }
@@ -140,12 +139,6 @@ function replacement(parameter: GameTuningParameter, value: GameTuningValue): st
   return String(value);
 }
 
-async function withLock<T>(key: string, action: () => Promise<T>): Promise<T> {
-  const previous = locks.get(key) ?? Promise.resolve();
-  const current = previous.catch(() => {}).then(action); locks.set(key, current);
-  try { return await current; } finally { if (locks.get(key) === current) locks.delete(key); }
-}
-
 /**
  * Git is not installed, so this computer has no checkpoints to make, like a project
  * that is not under Git (where `snapshot` answers null). One value is still safe to
@@ -162,8 +155,7 @@ export async function setGameTuningValue(projectDir: string, request: GameTuning
     throw new GameTuningError('TUNING_INVALID_REQUEST', 'A parameter id and source file hash are required');
   }
   const root = await realpath(projectDir);
-  // Serialize all tuning edits in a project so one file's revision cannot race another control.
-  return withLock(root, async () => {
+  return new ProjectCheckpoints(root, undefined, options.checkpointStore).edit(async snapshot => {
     const result = await scan(root);
     const item = result.parameters.find(candidate => candidate.parameter.id === request.id);
     if (!item) throw new GameTuningError('TUNING_NOT_FOUND', 'Tunable parameter no longer exists');
@@ -178,7 +170,7 @@ export async function setGameTuningValue(projectDir: string, request: GameTuning
       // the single checkpoint integration point for every tuning source write.
       checkpoint = options.beforeWrite
         ? await options.beforeWrite({ projectDir: root, filePath: parameter.filePath, parameter, value: request.value })
-        : await new ProjectCheckpoints(root, undefined, options.checkpointStore).snapshot({ summary: `Tune ${parameter.key} (${parameter.filePath}:${parameter.line})` }) ?? undefined;
+        : await snapshot({ summary: `Tune ${parameter.key} (${parameter.filePath}:${parameter.line})` }) ?? undefined;
     }
     catch (error) {
       if (!noCheckpointsHere(error)) throw new GameTuningError('TUNING_CHECKPOINT_FAILED', 'Checkpoint creation failed; the source was not changed');

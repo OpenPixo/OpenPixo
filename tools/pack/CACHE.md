@@ -185,9 +185,17 @@ Adding a materialization-time parameter without (2) is not permitted.
 Signing material never enters cache content. `resolveWinSigningCacheKey`
 (`src/win/sign.ts`) contributes only the certificate SHA-1 (certificate path)
 or the Azure Artifact Signing endpoint, account and certificate profile (whose
-certificates rotate daily, so no thumbprint), plus the digest algorithm,
+certificates rotate daily, so no thumbprint), plus the full expected publisher subject, digest algorithm,
 timestamp algorithm, and timestamp URL, and appears in the keys of
-`win.nsis-payload-overlay`, `win.nsis-installer`, and `win.portable-zip`.
+`win.nsis-payload-overlay`, `win.nsis-installer`, `win.portable-zip` and both launcher payload keys.
+
+After version and icon stamping, every Windows archive build compares the
+extracted application files from the installer, ZIP and launcher payload with
+the materialized application, including on cache hits. When signing is enabled,
+verify the publisher and timestamp and restore the signed executable from
+the installer overlay (or portable ZIP for ZIP-only builds). The extracted
+update executable must match that final distribution executable byte for byte.
+The portable ZIP key also includes the electron-builder directory key.
 
 `win.nsis-payload-base` correctly omits signing: it is built before
 `ensureSignedUnpacked()`, while the overlay is built after. Keep that ordering
@@ -212,10 +220,6 @@ extend them.
 
 - `<platform>.workspace-build` — file mode (executable bit) is not hashed by
   `hashPackageSourcePath`.
-- `win.launcher-payload` — the `seed: "nsis-base"` branch takes content from
-  the NSIS base payload but carries only the literal `"nsis-base"`, not
-  `WIN_ARCHIVE_CACHE_VERSION`. Bumping that constant without bumping the
-  launcher payload cache versions mismatches.
 
 ## Changing a cache node
 
@@ -237,10 +241,11 @@ resedit materialization path; signed builds retain the upstream default. The
 policy witness changes signing mode and verifies the key changes, while a
 materialized prerelease counter change keeps the key stable.
 
-The Windows electron-builder directory cache schema is version 12. Resources
+The Windows electron-builder directory cache schema is version 13. Resources
 use `openpixo`, `openpixo-web-standalone`, and `openpixo-config.json`. The
-Windows archive recipe is version 5, the NSIS base input-hash recipe is version
-3, and both launcher payload cache recipes are version 4. These versions cover
+Windows archive recipe is version 6, the NSIS base input-hash recipe is version
+3, and both launcher payload cache recipes are version 5. The unsigned NSIS
+seed also includes the Windows archive recipe version. These versions cover
 the resource layout, the config file's exclusion from the base archive, the
 config bytes in the overlay and portable zip keys, and the launcher payload
 source hash that includes `node_modules`.

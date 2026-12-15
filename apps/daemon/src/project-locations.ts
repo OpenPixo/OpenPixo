@@ -1,4 +1,5 @@
-import { lstat, mkdir, readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, realpath, stat } from 'node:fs/promises';
+import { writePrivateFileAtomic } from './storage/private-file.js';
 import path from 'node:path';
 import type { ProjectLocationRefusal, ProjectLocationRefusalReason } from '@openpixo/contracts';
 import type { ProjectLocationPrefs } from './app-config.js';
@@ -131,12 +132,17 @@ export async function prepareProjectLocation(locationPath: string): Promise<Prep
 export async function writeProjectManifest(projectDir: string, manifest: ProjectManifest): Promise<void> {
   const file = manifestPath(projectDir);
   await mkdir(path.dirname(file), { recursive: true });
-  await writeFile(file, JSON.stringify(manifest, null, 2), 'utf8');
+  if (!(await lstat(path.dirname(file))).isDirectory()) throw new Error('Project metadata directory cannot be a link');
+  await writePrivateFileAtomic(file, JSON.stringify(manifest, null, 2));
 }
 
 export async function readProjectManifest(projectDir: string): Promise<ProjectManifest | null> {
   try {
-    const raw = await readFile(manifestPath(projectDir), 'utf8');
+    const file = manifestPath(projectDir);
+    if (!(await lstat(path.dirname(file))).isDirectory()) return null;
+    const info = await lstat(file);
+    if (!info.isFile() || info.nlink > 1) return null;
+    const raw = await readFile(file, 'utf8');
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
     const obj = parsed as Record<string, unknown>;

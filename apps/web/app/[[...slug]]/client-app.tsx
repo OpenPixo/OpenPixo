@@ -1,11 +1,13 @@
 'use client';
 
 import dynamic from 'next/dynamic';
+import { detectInitialLocale, tForLanguageTag } from '../../src/i18n';
 
 import { installErrorHandlers } from '../../src/analytics/error-tracking';
 import { AppErrorBoundary } from '../../src/components/AppErrorBoundary';
 import { MatrixLoader } from '../../src/components/MatrixLoader';
 import { installWebObservability } from '../../src/observability/install';
+import { installHostApprovals } from '../../src/providers/host-approvals';
 import { installChatScrollExperiments } from '../../src/runtime/chat-scroll-experiments';
 import { installChatScrollTakeover } from '../../src/runtime/chat-scroll-takeover';
 import { installDevStylesheetKeeper } from '../../src/runtime/dev-stylesheet-keeper';
@@ -20,6 +22,7 @@ if (process.env.NODE_ENV !== 'production') installDevStylesheetKeeper();
 // client code can throw. The hooks buffer events until AnalyticsProvider
 // finishes `bootstrapExceptionTracking()` with the PostHog key, so even
 // errors thrown during the dynamic import of `src/App` are captured.
+installHostApprovals();
 installErrorHandlers();
 
 // Install the rest of the observability surface (long tasks, white-screen
@@ -58,7 +61,7 @@ const App = dynamic(() => import('../../src/App').then((m) => m.App), {
   loading: () => (
     <div className="pixo-loading-shell">
       <MatrixLoader />
-      <span>Loading OpenPixo…</span>
+      <span>{tForLanguageTag(detectInitialLocale())?.('entry.loadingWorkspace')}</span>
     </div>
   ),
 });

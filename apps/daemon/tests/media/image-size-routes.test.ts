@@ -36,7 +36,7 @@ function harness() {
   async function request(body: Record<string, unknown>, route = '/api/tools/media/generate') {
     const res = { statusCode: 200, body: undefined as unknown,
       status(code: number) { this.statusCode = code; return this; }, json(value: unknown) { this.body = value; return this; } };
-    await handlers.get(route)!({ params: { id: 'p' }, body }, res);
+    await handlers.get(route)!({ params: { id: 'p' }, get: noop, body }, res);
     return res;
   }
   return { generate, request };

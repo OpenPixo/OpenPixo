@@ -56,7 +56,9 @@ export type GameVerifyController = ReturnType<typeof useGameVerify>;
  * session recorded. `completedAt` is known only for results produced here:
  * the stored result carries no timestamp.
  */
-export function useGameVerify({ projectId, watch = false, enabled = true, startRequest = 0, viewport = GAME_VIEWPORT_DEFAULT }: {
+export function useGameVerify({ projectId, watch = false, enabled = true, startRequest = 0, replayAt, viewport = GAME_VIEWPORT_DEFAULT }: {
+  /** A local replay can satisfy a pending first-screen comparison. */
+  replayAt?: number;
   projectId: string; enabled?: boolean; startRequest?: number; watch?: boolean;
   /** Screen size for Run + screenshot of a web game, shared with playtests. */
   viewport?: GameViewport;
@@ -75,13 +77,16 @@ export function useGameVerify({ projectId, watch = false, enabled = true, startR
     const refresh = async () => {
       const started = ranRef.current;
       try {
-        const response = await fetch(`${base}/latest`, { signal: controller.signal });
+        const response = await fetch(`${base}/latest`, { signal: controller.signal, ...(watch ? { headers: { 'X-OpenPixo-Live': '1' } } : {}) });
         const latest = await readGameResponse<GameVerifyResult | null>(response);
         if (controller.signal.aborted || started !== ranRef.current || !latest || !Array.isArray(latest.steps)) return;
         const ref = latest.screenshots?.at(-1)?.ref;
-        if (ranRef.current && !ref) return;
+        if (ranRef.current && !ref && !latest.visualReview) return;
         setState(old => {
-          if (old && (!ref || old.result.screenshots.at(-1)?.ref === ref)) return old;
+          if (old && (!ref || old.result.screenshots.at(-1)?.ref === ref)) {
+            return old.result.visualReview === latest.visualReview ? old :
+              { ...old, result: { ...old.result, visualReview: latest.visualReview } };
+          }
           return { result: { ...latest, screenshots: latest.screenshots ?? [], missingTools: latest.missingTools ?? [] },
             fresh: false, ...(old && ref ? { completedAt: Date.now() } : {}) };
         });
@@ -90,7 +95,7 @@ export function useGameVerify({ projectId, watch = false, enabled = true, startR
     };
     void refresh();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [base, enabled, watch]);
+  }, [base, enabled, watch, replayAt]);
   const verify = async (screenshot = false) => {
     if (!enabled) return;
     ranRef.current = true;
@@ -157,12 +162,12 @@ export function GameVerifySummary({ verify, disabled, now }: { verify: GameVerif
   useEffect(() => {
     if (!result || shown.current === result) return;
     shown.current = result;
-    if (result.visual || (fresh && result.status !== 'passed')) setExpanded(true);
+    if (result.visual || result.visualReview || (fresh && result.status !== 'passed')) setExpanded(true);
   }, [result, fresh]);
   if (!result) return null;
   return <GameSummaryRow
     label={t('panel.game.lastVerify')}
-    status={result.status}
+    status={result.status === 'passed' && result.visualReview && result.visualReview !== 'reviewed' ? 'unavailable' : result.status}
     completedAt={completedAt}
     now={now}
     expanded={expanded}
@@ -172,6 +177,7 @@ export function GameVerifySummary({ verify, disabled, now }: { verify: GameVerif
     meta={result.steps.map(step => <GameStepPill key={step.logRef} status={stepStatus(step)} label={t(`gameVerify.step.${step.name}`)} />)}
   >
     <div className={styles.body} aria-busy={busy}>
+      {result.visualReview ? <p data-testid="game-verify-visual-review">{t(`gameVerify.visual.${result.visualReview}`)}</p> : null}
       {result.visual?.issues.length ? <ul>{result.visual.issues.map((issue, index) =>
         <li key={index}>{issue}</li>)}</ul> : null}
       {result.steps.map(step => <StepLog key={step.logRef} step={step} url={`${base}/${step.logRef}`} headers={headers} />)}

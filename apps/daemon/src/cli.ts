@@ -4,17 +4,15 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { CODEX_IMAGE_CLI_STRING_FLAGS, CODEX_IMAGE_CLI_HELP, codexImageCliModel, codexImageCliRequestOptions } from './media/codex-image-cli.js';
 import { IMAGE_SHEET_CLI_BOOLEAN_FLAGS, IMAGE_SHEET_CLI_HELP, IMAGE_SHEET_CLI_STRING_FLAGS, IMAGE_SIZE_CLI_BOOLEAN_FLAGS, IMAGE_SIZE_CLI_HELP, IMAGE_SIZE_CLI_STRING_FLAGS, imageSheetCliRequestOptions, imageSizeCliRequestOptions } from './media/image-size-cli.js';
-import { resolveSheetRequest } from './media/sheet-request.js';
 import { mediaStillRunningMessage } from './media/wait-hint.js';
 import { confirmOpenPixoHosted, describeQuote, isOpenPixoHostedModel, OPENPIXO_CLI_HELP, OPENPIXO_CLI_STRING_FLAGS, requestOpenPixoQuote } from './media/openpixo-hosted-cli.js';
 import { GAME_SETUP_CLI_FLAGS, runProjectGameSetupCli } from './game/setup-cli.js';
 import { splitResearchSubcommand } from './research/cli-args.js';
 import { resolveDaemonUrl } from './daemon-url.js';
 import { byokProviderFromCliOptions } from './runtimes/byok-cli.js';
-import { APP_KEYS, SIDECAR_MESSAGES } from '@openpixo/sidecar-proto';
 import { AGENT_IMAGE_MODEL_AUTOMATIC, PRODUCT_CLI_NAME, EXPORT_FORMATS, EXPORT_IMAGE_FORMATS, mediaFailureNextStep, filterProjectAssets, PROJECT_ASSET_KINDS, nativeCodexProviderForConfig } from '@openpixo/contracts';
 import type { AgentImageModelsResponse, ArtifactLintFinding, GetMediaCapabilitiesResponse, LintArtifactCliResultEnvelope, LintArtifactResponse, LintFailOn } from '@openpixo/contracts';
-import { buildExportCliRequestBody, buildExportCliResultEnvelope, resolveExportCliDeckMode } from './export-cli-request.js';
+import { buildExportCliRequestBody, buildExportCliResultEnvelope, resolveExportCliDeckMode, suggestedExportFilename } from './export-cli-request.js';
 import { exportRoutePath } from './export-cli-routing.js';
 import {
   AGENT_SLUGS,
@@ -505,22 +503,14 @@ async function runExport(args) {
   let out = flags.out || flags.output;
   if (!out) {
     const cd = resp.headers.get('content-disposition') || '';
-    const star = /filename\*=UTF-8''([^;]+)/i.exec(cd);
-    const plain = /filename="([^"]+)"/i.exec(cd);
-    if (star && star[1]) {
-      try { out = decodeURIComponent(star[1]); } catch { out = plain && plain[1] ? plain[1] : null; }
-    } else if (plain && plain[1]) {
-      out = plain[1];
-    }
-    if (!out) {
-      const ext = format === 'image'
-        ? (flags['image-format'] === 'jpeg' ? 'jpg' : 'png')
-        : format === 'html' ? 'html' : 'pdf';
-      out = `artifact.${ext}`;
-    }
+    const ext = format === 'image'
+      ? (flags['image-format'] === 'jpeg' ? 'jpg' : 'png')
+      : format === 'html' ? 'html' : 'pdf';
+    out = suggestedExportFilename(cd, ext);
   }
   const { writeFile } = await import('node:fs/promises');
-  await writeFile(out, buffer);
+  // Only a caller-specified path can replace an existing file.
+  await writeFile(out, buffer, { flag: flags.out || flags.output ? 'w' : 'wx' });
   if (flags.json) {
     return process.stdout.write(
       JSON.stringify(buildExportCliResultEnvelope({ path: out, bytes: buffer.length, format }), null, 2) + '\n',
@@ -644,10 +634,11 @@ async function runLint(args) {
   if (failed) process.exitCode = 1;
 }
 
-if (argv[0] === 'mcp' && argv[1] === 'approvals') {
+if (argv[0] === 'mcp' && (argv[1] === 'approvals' || argv[1] === 'plan')) {
   try {
-    const { runApprovalsMcpServer } = await import('./runtimes/approvals-mcp-server.js');
-    const { exitCode } = await runApprovalsMcpServer();
+    const { exitCode } = argv[1] === 'plan'
+      ? await (await import('./runtimes/plan-mcp-server.js')).runPlanMcpServer()
+      : await (await import('./runtimes/approvals-mcp-server.js')).runApprovalsMcpServer();
     process.exit(exitCode);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -742,7 +733,7 @@ function printRootHelp() {
   ${PRODUCT_CLI_NAME} account status|login|logout [--json]
       Sign in with an email code or Google. Local features work without an account.
 
-  ${PRODUCT_CLI_NAME} credits balance|history|catalog|buy|redeem|portal|plan|change-plan|undo-plan-change|agent-models|agent-usage [--json]
+  ${PRODUCT_CLI_NAME} credits balance|history|catalog|buy|redeem|portal|payment|plan|change-plan|undo-plan-change|agent-models|agent-usage [--json]
       Check platform credits, buy a credit pack or plan, redeem a code, change plan, manage billing, and see agent prices and per-run usage.
 
   ${PRODUCT_CLI_NAME} character list|show|create|update|delete [opts]
@@ -991,8 +982,9 @@ async function runMedia(args) {
   }
   if (sub === 'quote') {
     const flags = parseFlags(subArgs, {
-      string: new Set(['daemon-url', 'project', 'model', 'prompt', 'prompt-file', 'aspect', 'cloud-style', 'surface', 'image', 'duration', 'voice']),
-      boolean: new Set(['json', 'help', 'h']),
+      string: new Set(['daemon-url', 'project', 'model', 'prompt', 'prompt-file', 'aspect', 'cloud-style', 'surface', 'image', 'duration', 'voice',
+        'output', 'resolution', 'background', ...IMAGE_SIZE_CLI_STRING_FLAGS, ...IMAGE_SHEET_CLI_STRING_FLAGS]),
+      boolean: new Set(['json', 'help', 'h', 'no-reference', ...IMAGE_SIZE_CLI_BOOLEAN_FLAGS, ...IMAGE_SHEET_CLI_BOOLEAN_FLAGS]),
     });
     if (flags.help || flags.h) { printMediaHelp(); return; }
     if (!isOpenPixoHostedModel(flags.model)) {
@@ -1002,7 +994,9 @@ async function runMedia(args) {
       const quote = await requestOpenPixoQuote(await cliDaemonUrl(flags), {
         model: flags.model, prompt: await readPromptFromFlags(flags), aspect: flags.aspect, 'cloud-style': flags['cloud-style'],
         duration: flags.duration, voice: flags.voice,
-        project: flags.project || process.env.PIXO_PROJECT_ID, images: repeatableFlagValues(subArgs, 'image'),
+        output: flags.output, resolution: flags.resolution, background: flags.background,
+        ...imageSizeCliRequestOptions(flags), ...imageSheetCliRequestOptions(flags),
+        project: flags.project || process.env.PIXO_PROJECT_ID, images: repeatableFlagValues(subArgs, 'image'), 'no-reference': flags['no-reference'],
       });
       console.log(flags.json ? JSON.stringify(quote) : `${describeQuote(quote)}\nConfirm with: ${PRODUCT_CLI_NAME} media generate … --quote ${quote.quoteId}`);
     } catch (error) {
@@ -1187,18 +1181,9 @@ async function runMediaGenerate(rawArgs) {
   if (flags.loop === true) body.loop = true;
   if (flags['no-reference'] === true) body.noReference = true;
   if (isOpenPixoHostedModel(model)) {
-    // A sheet's render is priced as the daemon will send it: its layout prompt and shape.
-    let quoted = { prompt, aspect: flags.aspect };
-    if (body.sheet) {
-      const resolved = resolveSheetRequest(body, 'openpixo');
-      if (!resolved.ok) {
-        console.error(resolved.message);
-        process.exit(2);
-      }
-      quoted = { prompt: resolved.body.prompt, aspect: resolved.body.aspect };
-    }
     try {
-      Object.assign(body, await confirmOpenPixoHosted(daemonUrl, { ...flags, model, ...quoted, project: projectId, images }));
+      // Leave the layout intact. The daemon expands it identically for quote and submit.
+      Object.assign(body, await confirmOpenPixoHosted(daemonUrl, { ...flags, ...body, project: projectId, images }));
     } catch (error) {
       await exitWithMediaError({ code: error?.code ?? 'GENERATION_CONFIRMATION_REQUIRED', message: error?.message ?? 'Not confirmed' }, 4);
     }
@@ -1624,9 +1609,8 @@ ${OPENPIXO_CLI_HELP}
                             The first video image is the first frame; the rest
                             are references. Existing providers still receive
                             the first image through the legacy single-image field.
-  --no-reference            Images: make art meant to look different from the game's style
-                            reference without passing it. In a game with a style reference
-                            (pixo style get), an agent's image needs --image or this flag.
+  --no-reference            Skip the game's style image once. Explicit --image inputs stay.
+                            With an advisory reference, agents choose --image or this flag.
   --daemon-url <url>
 
 Output: a single line of JSON: {"file": { name, size, kind, mime, width, height, transparent, note, warnings, ... }}
@@ -5284,18 +5268,21 @@ async function postJsonToDaemon(base, route, body, headers = {}, byokApiKey) {
   return data;
 }
 
-async function postImportFolderToDaemon(base, body, baseDir, requestHeaders = {}) {
-  const headers = { ...requestHeaders };
-  const importToken = await mintCliImportToken(baseDir);
-  if (importToken != null) {
-    headers['x-pixo-desktop-import-token'] = importToken;
+async function postImportFolderToDaemon(base, body, requestHeaders = {}) {
+  let response;
+  try {
+    response = await fetch(base + '/api/import/folder', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...requestHeaders },
+      body: JSON.stringify(body),
+    });
+  } catch (error) {
+    surfaceFetchError(error, base);
+    process.exit(3);
   }
-  return postJsonToDaemon(base, '/api/import/folder', body, headers);
+  if (!response.ok) return structuredHttpFailure(response);
+  return response.json();
 }
-
-
-/** HTTP refusals are not transport failures; only recognized DTO fields reach stderr. */
-
 
 async function runProject(args) {
   if (args[0] === 'checkpoint') return (await import('./projects/checkpoints-cli.js')).runProjectCheckpointCli(args.slice(1));
@@ -5396,7 +5383,7 @@ Common options:
     case 'create-game':
     case 'check-game': {
       const { runGameTemplateProjectCli } = await import('./game/templates-cli.js');
-      return runGameTemplateProjectCli(sub, flags, { base, requestHeaders, mintImportToken: mintCliImportToken });
+      return runGameTemplateProjectCli(sub, flags, { base, requestHeaders });
     }
     case 'engine': {
       const id = positionalArgs(rest, PROJECT_RESOURCE_STRING_FLAGS)[0] ?? process.env.PIXO_PROJECT_ID;
@@ -5620,18 +5607,7 @@ Common options:
       const body = { baseDir: importBaseDir };
       if (typeof flags.name === 'string' && flags.name.length > 0) body.name = flags.name;
       if (typeof flags.skill === 'string' && flags.skill.length > 0) body.skillId = flags.skill;
-      const headers = { 'content-type': 'application/json', ...requestHeaders };
-      const importToken = await mintCliImportToken(importBaseDir);
-      if (importToken != null) {
-        headers['x-pixo-desktop-import-token'] = importToken;
-      }
-      const resp = await fetch(`${base}/api/import/folder`, {
-        method:  'POST',
-        headers,
-        body:    JSON.stringify(body),
-      });
-      if (!resp.ok) return structuredHttpFailure(resp);
-      const data = await resp.json();
+      const data = await postImportFolderToDaemon(base, body, requestHeaders);
       if (flags.json) return process.stdout.write(JSON.stringify(data, null, 2) + '\n');
       console.log(`[project] imported ${data.project?.id ?? '-'} (conversation ${data.conversationId ?? '-'})`);
       return;
@@ -5651,12 +5627,7 @@ Common options:
           : await basenameForCli(folderPath),
         skillId:        flags.skill ?? null,
       };
-      const data = await postImportFolderToDaemon(
-        base,
-        body,
-        folderPath,
-        requestHeaders,
-      );
+      const data = await postImportFolderToDaemon(base, body, requestHeaders);
       if (flags.json) return process.stdout.write(JSON.stringify(data, null, 2) + '\n');
       console.log(`[project] imported ${data.project?.id ?? '-'} from ${folderPath} (conversation ${data.conversationId ?? '-'})`);
       return;
@@ -6285,7 +6256,10 @@ Common options:
     console.error('terminal create returned no id');
     process.exit(1);
   }
-  await attachTerminal(base, flags.project, terminalId, requestHeaders);
+  const sessionHeader = 'x-pixo-terminal-session';
+  const sessionSecret = createResp.headers.get(sessionHeader);
+  if (!sessionSecret) throw new Error('Terminal did not authorize this session.');
+  await attachTerminal(base, flags.project, terminalId, { ...requestHeaders, [sessionHeader]: sessionSecret });
 }
 
 // Bridge a local TTY to a remote PTY session: SSE `data` events → stdout,
@@ -6657,29 +6631,6 @@ async function fetchProjectFileText(base, id, rel, headers = {}) {
 async function readStdinUtf8() {
   const fs = await import('node:fs');
   return fs.readFileSync(0, 'utf8');
-}
-
-async function mintCliImportToken(baseDir) {
-  const { SidecarFactory } = await import('@openpixo/sidecar');
-  const client = SidecarFactory.connectInherited();
-  if (client == null) return null;
-  let result;
-  try {
-    result = await client.invoke(APP_KEYS.DAEMON, SIDECAR_MESSAGES.MINT_IMPORT_TOKEN, { baseDir }, { timeoutMs: 800 });
-  } catch {
-    return null;
-  }
-  if (result?.ok === true && typeof result.token === 'string' && result.token.length > 0) {
-    return result.token;
-  }
-  if (result?.ok === false && result.code === 'DESKTOP_AUTH_PENDING') {
-    exitWithStructuredError({
-      code: 'desktop-auth-pending',
-      message: result.message ?? 'desktop auth required but secret not yet registered',
-      data: { retryable: result.retryable === true },
-    });
-  }
-  return null;
 }
 
 function createUnifiedDiff(leftLabel, rightLabel, leftText, rightText) {

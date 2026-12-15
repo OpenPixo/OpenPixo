@@ -1039,7 +1039,7 @@ export function PreviewModal({
                   key={activeView?.id ?? 'view'}
                   ref={previewIframeRef}
                   title={`${title} ${activeView?.label ?? ''}`}
-                  sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
+                  sandbox="allow-scripts"
                   srcDoc={srcDoc}
                 />
               </div>

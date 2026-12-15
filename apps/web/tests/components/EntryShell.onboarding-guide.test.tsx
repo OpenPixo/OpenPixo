@@ -51,10 +51,12 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); resetFirstRunGuideForTests(); takeProjectGameStart('made'); vi.unstubAllGlobals(); });
 
-it('shows the walkthrough getting ready on Home until its sample game opens', async () => {
+it('waits for projects before deciding on the walkthrough, then shows progress on Home until its sample game opens', async () => {
   window.history.replaceState(null, '', '/onboarding');
   const onImportFolderResponse = vi.fn(async () => {});
-  render(<I18nProvider initial="en"><EntryShell skills={[]} projects={[]} agents={[]} daemonLive
+  const retry = vi.fn();
+  const view = (projectsLoading: boolean, projectsLoadFailed: boolean) => (
+    <I18nProvider initial="en"><EntryShell projectsLoading={projectsLoading} projectsLoadFailed={projectsLoadFailed} onProjectsRefresh={retry} skills={[]} projects={[]} agents={[]} daemonLive
     config={{ mode: 'daemon', agentId: null, agentModels: {}, apiProtocol: 'anthropic', apiProtocolConfigs: {}, apiKey: '', baseUrl: '', model: '' } as AppConfig}
     onModeChange={vi.fn()} onAgentChange={vi.fn()} onAgentModelChange={vi.fn()} onApiProtocolChange={vi.fn()} onApiModelChange={vi.fn()}
     onConfigPersist={vi.fn()} onRefreshAgents={vi.fn(() => [])} onCreateProject={vi.fn()}
@@ -62,6 +64,14 @@ it('shows the walkthrough getting ready on Home until its sample game opens', as
     onCreatePluginShareProject={vi.fn()} onOpenProject={vi.fn()} onDeleteProject={vi.fn()} onRenameProject={vi.fn()}
     onOpenSettings={vi.fn()} onCompleteOnboarding={vi.fn()} onImportFolderResponse={onImportFolderResponse} /></I18nProvider>);
 
+  const { rerender } = render(view(true, false));
+  expect(screen.queryByRole('button', { name: 'No walkthrough offered' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'First game' })).toBeNull();
+  rerender(view(false, true));
+  expect(screen.queryByRole('button', { name: 'First game' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /retry|try again/i }));
+  expect(retry).toHaveBeenCalledOnce();
+  rerender(view(false, false));
   fireEvent.click(await screen.findByRole('button', { name: 'First game' }));
   const tile = await screen.findByRole('button', { name: /Getting it ready/ });
   expect((tile as HTMLButtonElement).disabled).toBe(true);

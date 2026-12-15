@@ -25,7 +25,7 @@ const AGENT_DISPATCHABLE_PROVIDERS: ReadonlySet<string> = new Set(MEDIA_PROVIDER
   .filter((provider) => provider.integrated && provider.id !== OPENPIXO_MEDIA_PROVIDER_ID && provider.id !== 'hyperframes' && provider.id !== 'stub')
   .map((provider) => provider.id));
 
-/** Own tools first, like first-run setup (`setup-readiness.ts`): they cost nothing extra. */
+/** Own tools first, like first-run setup (`setup-readiness.ts`): their providers may charge separately. */
 const CODEX_IMAGE_MODEL = 'codex-image';
 
 /**
@@ -150,6 +150,7 @@ export function renderGameMediaGenerationContract(
   byokMediaDefaults?: ByokMediaDefaults | undefined,
   engineProfile?: EngineProfile | null | undefined,
   agentImageModel?: string | null | undefined,
+  planning = false,
 ): string {
   // A run limited to named models keeps its limit; a pick outside it is left out.
   const allowed = mediaExecution?.allowedModels;
@@ -160,6 +161,7 @@ export function renderGameMediaGenerationContract(
   const runDefaults = usableRunDefaults(byokMediaDefaults, modelCatalog);
   const { imageModel: _byokImageModel, ...withoutImage } = runDefaults ?? {};
   return renderCanonicalGameMediaContract({
+    planning,
     mediaExecution,
     byokMediaDefaults: modelCatalog.defaultImageModelIsUserChoice && runDefaults ? withoutImage : runDefaults,
     engineProfile,

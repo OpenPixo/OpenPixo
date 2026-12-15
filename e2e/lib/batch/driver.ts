@@ -2,7 +2,7 @@
 // the `pixo` CLI call. Nothing here touches the renderer.
 import { randomUUID } from 'node:crypto';
 
-import { splitOnQuestionForms, type QuestionForm } from '@openpixo/contracts';
+import { splitOnQuestionForms, type GamePlanResponse, type PlanProposal, type QuestionForm } from '@openpixo/contracts';
 
 export class ApiError extends Error {
   constructor(readonly status: number, readonly code: string | null, message: string) { super(message); }
@@ -101,10 +101,24 @@ export function questionForms(text: string): QuestionForm[] {
   return splitOnQuestionForms(text).flatMap(segment => (segment.kind === 'form' ? [segment.form] : []));
 }
 
-/** The plan bar's approve. Unsigned, so the daemon takes it for the user only while no run is active. */
-export async function approvePlan(base: string, projectId: string): Promise<{ status: string }> {
-  const body = await api<{ plan: { status: string } }>(base, `/api/projects/${projectId}/game-plan/approve`, { body: {} });
+export async function reviewPlan(base: string, projectId: string): Promise<GamePlanResponse> {
+  return api<GamePlanResponse>(base, `/api/projects/${encodeURIComponent(projectId)}/game-plan`);
+}
+
+/** Exact turn for an offline replay or a plan the operator has reviewed. The daemon still checks user authority. */
+export async function approvePlan(base: string, projectId: string, { messageId, content }: PlanProposal): Promise<{ status: string }> {
+  const body = await api<{ plan: { status: string } }>(base, `/api/projects/${encodeURIComponent(projectId)}/game-plan/approve`, {
+    body: { proposal: { messageId, content } },
+  });
   return body.plan;
+}
+
+export async function approveReviewedPlan(base: string, projectId: string, revision: string): Promise<{ status: string }> {
+  const { plan, proposal } = await reviewPlan(base, projectId);
+  if (plan?.status !== 'planning' || !/^[a-f0-9]{64}$/iu.test(revision) || proposal?.revision !== revision.toLowerCase()) {
+    throw new Error('The reviewed proposal is no longer available. Review the plan again.');
+  }
+  return approvePlan(base, projectId, proposal);
 }
 
 /** The plan bar's "next stage in a new conversation"; `locale` is the UI language the web sends. */
@@ -117,7 +131,7 @@ export async function nextStageConversation(base: string, projectId: string, fro
 export type GamePlan = { status: string; approvedAt?: number } | null;
 
 export async function gamePlan(base: string, projectId: string): Promise<GamePlan> {
-  return (await api<{ plan: GamePlan }>(base, `/api/projects/${projectId}/game-plan`)).plan;
+  return (await reviewPlan(base, projectId)).plan;
 }
 
 export type ApprovalRequest = { requestId: string; method: string; command: string | null; reason: string | null; cwd: string | null; paths?: string[]; status?: string };

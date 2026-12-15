@@ -15,6 +15,7 @@ export interface ProjectBuildInput {
   resolveTool: (id: string) => string | null | Promise<string | null>;
   /** What the user does after fixing a failure; publishing and exporting share this build. */
   retry?: string;
+  stillHolds?: () => boolean;
 }
 
 /**
@@ -22,7 +23,7 @@ export interface ProjectBuildInput {
  * do. The daemon calls this for the creator; the CLI calls it for an agent, so the
  * project's commands stay inside the agent's sandbox.
  */
-export async function runProjectBuild({ profile, projectDir, resolveTool, retry = 'publish again' }: ProjectBuildInput): Promise<void> {
+export async function runProjectBuild({ profile, projectDir, resolveTool, retry = 'publish again', stillHolds }: ProjectBuildInput): Promise<void> {
   const command = profile.commands.build;
   if (!command?.argv[0]) return;
   const cwd = await resolveGameCommandDirectory(projectDir, command.cwd);
@@ -39,8 +40,12 @@ export async function runProjectBuild({ profile, projectDir, resolveTool, retry 
   try {
     ({ exitCode } = await executeGameProcess({ projectDir, command: { ...command, timeoutMs: BUILD_TIMEOUT_MS },
       executable: plan.executable, argv: [plan.packageManager, ...command.argv.slice(1)],
+      beforeSpawn: () => {
+        if (stillHolds && !stillHolds()) throw new PublishBuildError('The approval changed. Review the game and try again.');
+      },
       output: chunk => { tail = Buffer.concat([tail, chunk]).subarray(-OUTPUT_TAIL_BYTES); } }));
   } catch (error) {
+    if (error instanceof PublishBuildError) throw error;
     throw fail(error instanceof GameCommandTimeout ? 'The build took too long and was stopped.' : 'The build could not start.');
   }
   if (exitCode !== 0) throw fail(`The game failed to build. Fix the errors below, then ${retry}.`);

@@ -1,3 +1,5 @@
+import * as verification from '../../src/game/verify-store.js';
+import { pendingTurn, proposalContent } from './proposal-fixture.js';
 import {
   GAME_PLAN_RECORD_MAX_CHARS,
   GAME_SAMPLE_TEMPLATE_ID,
@@ -49,11 +51,27 @@ describe('the plan state at the daemon HTTP boundary', () => {
     method: 'POST', headers: { ...json, Origin: base, ...headers }, body: JSON.stringify(body),
   });
   const project = async (id: string) => (await (await fetch(`${base}/api/projects/${id}`)).json() as ProjectResponse).project;
+  const firstConversation = new Map<string, string>();
   async function create(body: Record<string, unknown> = {}) {
     const id = `plan_${randomUUID()}`;
     const response = await post('/api/projects', { id, name: 'Rage game', metadata: { kind: 'other' }, ...body });
     expect(response.status, await response.clone().text()).toBe(200);
+    firstConversation.set(id, (await response.json() as { conversationId: string }).conversationId);
     return id;
+  }
+  async function seedInitialPlan(id: string): Promise<string> {
+    const messageId = randomUUID();
+    const conversationId = firstConversation.get(id)!;
+    const turn = await fetch(`${base}/api/projects/${id}/conversations/${conversationId}/messages/${messageId}`, {
+      method: 'PUT', headers: { ...json, Origin: base },
+      body: JSON.stringify({ ...pendingTurn, id: messageId }),
+    });
+    expect(turn.status, await turn.clone().text()).toBe(200);
+    return messageId;
+  }
+  async function approveInitialPlan(id: string) {
+    const messageId = await seedInitialPlan(id);
+    return post(`/api/projects/${id}/game-plan/approve`, { proposal: { messageId, content: proposalContent } });
   }
   async function folder(name: string, files: Record<string, string> = {}) {
     const dir = path.join(root, name);
@@ -143,14 +161,13 @@ describe('the plan state at the daemon HTTP boundary', () => {
   describe('approval is the user\'s', () => {
     it('moves the project out of planning once and reports the stamp', async () => {
       const id = await create();
-      const approved = await post(`/api/projects/${id}/game-plan/approve`);
+      const approved = await approveInitialPlan(id);
       expect(approved.status).toBe(200);
       const body = await approved.json() as ApproveGamePlanResponse;
       expect(body.plan.status).toBe('approved');
       expect(body.plan.approvedAt).toBeTypeOf('number');
       expect(body.project.metadata?.gamePlan?.status).toBe('approved');
-      const again = await (await post(`/api/projects/${id}/game-plan/approve`)).json() as ApproveGamePlanResponse;
-      expect(again.plan.approvedAt).toBe(body.plan.approvedAt);
+      expect(body.plan.approvedRevision).toMatch(/^[a-f0-9]{64}$/);
     });
 
     it('refuses an agent\'s tool token and a foreign origin', async () => {
@@ -173,9 +190,16 @@ describe('the plan state at the daemon HTTP boundary', () => {
       expect((await put('m1', { role: 'user', content: '做一个跳跃游戏' })).status).toBe(200);
       expect((await put('m2', { role: 'assistant', content: '第 3 步 / 共 5 步：引擎与技术' })).status).toBe(200);
       expect((await put('m3', { role: 'user', content: '好' })).status).toBe(200);
-      const plan = '第 4 步 / 共 5 步：计划\n\n阶段 1：能跳的小人\n阶段 2：敌人';
-      expect((await put('m4', { role: 'assistant', content: `${plan}\n\n<question-form id="x" title="t">{"questions":[]}</question-form>\n<pixo-next key="k" value="v"/>` })).status).toBe(200);
-      const body = await (await post(`/api/projects/${id}/game-plan/approve`)).json() as ApproveGamePlanResponse;
+      const plan = '第 4 步 / 共 5 步：计划\n\n阶段 1：能跳的小人\n阶段 2：敌人\n阶段 3：结局\n等待批准。';
+      const content = `${plan}\n<pixo-next key="k" value="v"/>`;
+      expect((await put('m4', { role: 'assistant', runStatus: 'succeeded', content })).status).toBe(200);
+      const request = { proposal: { messageId: 'm4', content } };
+      const url = `/api/projects/${id}/game-plan/approve`;
+      expect((await post(url, { proposal: { messageId: 'm3', content } })).status).toBe(409);
+      expect((await post(url, { proposal: { messageId: 'm4', content: plan } })).status).toBe(409);
+      expect((await project(id)).metadata?.gamePlan?.status).toBe('planning');
+      const body = await (await post(url, request)).json() as ApproveGamePlanResponse;
+      expect((await (await post(url, request)).json() as ApproveGamePlanResponse).plan.approvedAt).toBe(body.plan.approvedAt);
       expect(body.plan.approvedPlan).toBe(plan);
       expect((await project(id)).metadata?.gamePlan?.approvedPlan).toBe(plan);
     });
@@ -191,8 +215,9 @@ describe('the plan state at the daemon HTTP boundary', () => {
       // Planning is not built in stages yet.
       expect((await next()).status).toBe(409);
       // The approved plan lists its stages; that is not stage 1 built.
-      expect((await put('ns0', { role: 'assistant', content: '第 4 步 / 共 5 步：计划\n\n阶段 1 / 共 4：剑修\n阶段 2 / 共 4：敌潮' })).status).toBe(200);
-      await post(`/api/projects/${id}/game-plan/approve`);
+      const content = '第 4 步 / 共 5 步：计划\n\n阶段 1 / 共 4：剑修\n阶段 2 / 共 4：敌潮\n阶段 3 / 共 4：升级\n阶段 4 / 共 4：决战\n等待批准。';
+      expect((await put('ns0', { role: 'assistant', runStatus: 'succeeded', content })).status).toBe(200);
+      await post(`/api/projects/${id}/game-plan/approve`, { proposal: { messageId: 'ns0', content } });
       // Approved, nothing built: stage 1, in the UI's language.
       const first = await (await next()).json() as StartNextStageConversationResponse;
       expect(first).toMatchObject({ stage: 1, total: null, firstMessage: '在这个新对话里继续：计划已经批准。请按已批准的计划制作阶段 1。' });
@@ -202,24 +227,39 @@ describe('the plan state at the daemon HTTP boundary', () => {
       expect((await put('ns1', { role: 'assistant', content: '**阶段 2 / 共 4：敌人与升级**\n\n做好了。' })).status).toBe(200);
       expect((await put('ns2', { role: 'user', content: '把剑光改亮一点' })).status).toBe(200);
       expect((await put('ns3', { role: 'assistant', content: '剑光改亮了，试试看。' })).status).toBe(200);
-      const third = await (await next()).json() as StartNextStageConversationResponse;
-      expect(third).toMatchObject({ stage: 3, total: 4, firstMessage: '在这个新对话里继续：阶段 1–2 已经做完并确认。请按已批准的计划制作阶段 3 / 共 4。' });
-      expect(third.conversation.title).toBe('阶段 3 / 共 4');
+      // Neither a heading from an earlier turn nor a completion claim with no replay can advance.
+      expect((await next()).status).toBe(409);
+      expect((await put('ns3b', { role: 'assistant', runId: 'fake-stage-run', runStatus: 'succeeded', content: 'Hello!\nStage 2 of 4: Fight\nStage complete.' })).status).toBe(200);
+      const unverified = await next();
+      expect(unverified.status).toBe(409);
+      expect(await unverified.text()).toContain('passing input replay');
+      const proof = vi.spyOn(verification, 'stageReplayPassed').mockImplementation(async (_dir, runId) => runId === 'fake-stage-run');
+      try {
+        const checked = await (await fetch(`${base}/api/projects/${id}/game-plan?fromConversationId=${conversationId}`)).json() as GamePlanResponse;
+        expect(checked.stageReview).toEqual({ messageId: 'ns3b', status: 'ready' });
+        const third = await (await next()).json() as StartNextStageConversationResponse;
+        expect(third).toMatchObject({ stage: 3, total: 4, conversation: { title: 'Stage 3 of 4' } });
+        expect(verification.stageReplayPassed).toHaveBeenCalledTimes(2);
+      } finally {
+        proof.mockRestore();
+      }
 
       const grant = toolTokenRegistry.mint({ runId: `run_${randomUUID()}`, projectId: id });
       expect((await post(`/api/projects/${id}/game-plan/next-stage-conversation`, { fromConversationId: conversationId }, { Authorization: `Bearer ${grant.token}` })).status).toBe(403);
       expect((await post(`/api/projects/${id}/game-plan/next-stage-conversation`, { fromConversationId: 'elsewhere' })).status).toBe(404);
-      expect((await put('ns4', { role: 'assistant', content: 'Stage 4 of 4: the boss\n\nDone.' })).status).toBe(200);
+      expect((await put('ns4', { role: 'assistant', runStatus: 'succeeded', content: 'Stage 4 of 4: the boss\n\nStage complete.' })).status).toBe(200);
       const last = await next();
       expect(last.status).toBe(409);
-      expect((await last.json() as ApiErrorResponse).error.code).toBe('LAST_STAGE_DONE');
+      expect(await last.text()).toContain('passing input replay');
+      const review = await (await fetch(`${base}/api/projects/${id}/game-plan?fromConversationId=${conversationId}`)).json() as GamePlanResponse;
+      expect(review.stageReview).toEqual({ messageId: 'ns4', status: 'needs-replay' });
     });
 
-    it('records nothing when the agent has said nothing yet', async () => {
+    it('keeps the plan pending when no proposal has been delivered', async () => {
       const id = await create();
-      const body = await (await post(`/api/projects/${id}/game-plan/approve`)).json() as ApproveGamePlanResponse;
-      expect(body.plan.status).toBe('approved');
-      expect(body.plan.approvedPlan).toBeUndefined();
+      const response = await post(`/api/projects/${id}/game-plan/approve`);
+      expect(response.status).toBe(409);
+      expect((await project(id)).metadata?.gamePlan?.status).toBe('planning');
     });
 
     it('caps a recorded plan and strips host markup', () => {
@@ -256,6 +296,14 @@ describe('the plan state at the daemon HTTP boundary', () => {
       }
     });
 
+    it('blocks composition scaffolding while planning through both entry points', async () => {
+      const id = await create();
+      const grant = toolTokenRegistry.mint({ runId: `run_${randomUUID()}`, projectId: id });
+      const body = { compositionDir: 'motion-source/plan-test' };
+      await held(await post(`/api/projects/${id}/media/hyperframes/scaffold`, body));
+      await held(await post('/api/tools/media/hyperframes/scaffold', body, { Authorization: `Bearer ${grant.token}` }));
+    });
+
     it('refuses non-image media and asset recipes while planning', async () => {
       const id = await create();
       const grant = toolTokenRegistry.mint({ runId: `run_${randomUUID()}`, projectId: id });
@@ -275,7 +323,7 @@ describe('the plan state at the daemon HTTP boundary', () => {
       const grant = toolTokenRegistry.mint({ runId: `run_${randomUUID()}`, projectId: id });
       const user = await post(`/api/projects/${id}/recipe-runs`, { recipeId: 'openpixo/none', inputs: {} });
       expect(user.status).not.toBe(409);
-      expect((await post(`/api/projects/${id}/game-plan/approve`)).status).toBe(200);
+      expect((await approveInitialPlan(id)).status).toBe(200);
       expect((await post('/api/tools/media/generate', { surface: 'video', model: 'x', prompt: 'y' }, { Authorization: `Bearer ${grant.token}` })).status).not.toBe(409);
     });
   });
@@ -299,17 +347,26 @@ describe('the plan state at the daemon HTTP boundary', () => {
       }
     }
 
+    async function reviewProposal(id: string): Promise<string> {
+      const mid = await seedInitialPlan(id);
+      const { body } = await cli(['plan', '--project', id]);
+      expect(body.proposal).toMatchObject({ messageId: mid, content: proposalContent });
+      return body.proposal.revision;
+    }
+
     it('shows the state, approves as the user, and scaffolds', async () => {
       const id = await create();
       expect((await cli(['plan', '--project', id])).body.plan.status).toBe('planning');
       expect((await cli(['scaffold', '--project', id, '--template', 'threejs-vite'])).exitCode).toBe(1);
-      expect((await cli(['plan', 'approve', '--project', id])).body.plan.status).toBe('approved');
+      const revision = await reviewProposal(id);
+      expect((await cli(['plan', 'approve', '--project', id, '--revision', revision])).body.plan.status).toBe('approved');
       expect((await cli(['scaffold', '--project', id, '--template', 'threejs-vite'])).body.engine).toBe('threejs');
     });
 
     it('opens the next stage from the CLI, as the user only', async () => {
       const id = await create();
-      await cli(['plan', 'approve', '--project', id]);
+      const revision = await reviewProposal(id);
+      await cli(['plan', 'approve', '--project', id, '--revision', revision]);
       const conversations = await (await fetch(`${base}/api/projects/${id}/conversations`)).json() as { conversations: Array<{ id: string }> };
       const from = conversations.conversations[0]!.id;
       const started = await cli(['plan', 'next-stage', '--project', id, '--from', from, '--locale', 'en']);
@@ -351,7 +408,7 @@ describe('the plan state at the daemon HTTP boundary', () => {
       expect((await early.json() as ApiErrorResponse).error.code).toBe('GAME_PLAN_NOT_APPROVED');
       await expect(readFile(path.join(dir, 'package.json'))).rejects.toThrow();
 
-      expect((await post(`/api/projects/${id}/game-plan/approve`)).status).toBe(200);
+      expect((await approveInitialPlan(id)).status).toBe(200);
       const done = await post(`/api/projects/${id}/game/scaffold`, { templateId: 'phaser3-vite' });
       expect(done.status, await done.clone().text()).toBe(200);
       const scaffold = await done.json() as GameScaffoldResponse;
@@ -373,7 +430,7 @@ describe('the plan state at the daemon HTTP boundary', () => {
         method: 'PUT', headers: { ...json, Origin: base }, body: JSON.stringify({ setup }),
       });
       expect(saved.status).toBe(200);
-      expect((await post(`/api/projects/${id}/game-plan/approve`)).status).toBe(200);
+      expect((await approveInitialPlan(id)).status).toBe(200);
       const scaffold = (templateId: string) => post(`/api/projects/${id}/game/scaffold`, { templateId });
       const mismatch = await scaffold('phaser3-survivors');
       expect(mismatch.status).toBe(400);
@@ -390,7 +447,7 @@ describe('the plan state at the daemon HTTP boundary', () => {
       const dir = await folder('Occupied');
       const id = await create();
       expect((await post(`/api/projects/${id}/working-dir`, { baseDir: dir })).status).toBe(200);
-      expect((await post(`/api/projects/${id}/game-plan/approve`)).status).toBe(200);
+      expect((await approveInitialPlan(id)).status).toBe(200);
       expect((await post(`/api/projects/${id}/game/scaffold`, { templateId: 'no-such-starter' })).status).toBe(404);
       await writeFile(path.join(dir, 'game.js'), 'mine');
       const occupied = await post(`/api/projects/${id}/game/scaffold`, { templateId: 'phaser3-vite' });
@@ -405,16 +462,17 @@ describe('the plan state at the daemon HTTP boundary', () => {
       const dir = await folder('ReefReview');
       expect((await post(`/api/projects/${id}/working-dir`, { baseDir: dir })).status).toBe(200);
       const put = (mid: string, content: string) => fetch(`${base}/api/projects/${id}/conversations/${conversationId}/messages/${mid}`, {
-        method: 'PUT', headers: { ...json, Origin: base }, body: JSON.stringify({ id: mid, role: 'assistant', content }),
+        method: 'PUT', headers: { ...json, Origin: base }, body: JSON.stringify({ id: mid, role: 'assistant', runStatus: 'succeeded', content }),
       });
-      expect((await put('plan', 'Step 4 of 5: Plan\nGlass Reef [concepts/glass-reef.png]\nStage 1 of 4: Combat')).ok).toBe(true);
-      const approved = await (await post(`/api/projects/${id}/game-plan/approve`)).json() as ApproveGamePlanResponse;
+      const content = 'Step 4 of 5: Plan\nGameplay target: concepts/glass-reef.png\nStage 1: Combat\nStage 2: Map\nStage 3: Win\nReady for approval.';
+      expect((await put('plan', content)).ok).toBe(true);
+      const approved = await (await post(`/api/projects/${id}/game-plan/approve`, { proposal: { messageId: 'plan', content } })).json() as ApproveGamePlanResponse;
       expect(approved.plan.visualTarget).toBe('concepts/glass-reef.png');
       expect((await post(`/api/projects/${id}/game/scaffold`, { templateId: 'phaser3-vite' })).status).toBe(200);
       expect(JSON.parse(await readFile(path.join(dir, 'src/visuals.json'), 'utf8')).screens[0]).toMatchObject({
         target: 'concepts/glass-reef.png', components: expect.arrayContaining([expect.objectContaining({ id: 'background' })]),
       });
-      expect((await put('built', 'Stage 1 of 4: Combat')).ok).toBe(true);
+      expect((await put('built', 'Stage 1 of 3: Combat\nStage complete.')).ok).toBe(true);
       const held = await post(`/api/projects/${id}/game-plan/next-stage-conversation`, { fromConversationId: conversationId });
       expect(held.status).toBe(409);
       expect(await held.text()).toContain('first playable screen');
@@ -425,7 +483,7 @@ describe('the plan state at the daemon HTTP boundary', () => {
       const id = await create();
       expect((await post(`/api/projects/${id}/working-dir`, { baseDir: dir })).status).toBe(200);
       expect((await project(id)).metadata?.gamePlan?.status).toBe('planning');
-      expect((await post(`/api/projects/${id}/game-plan/approve`)).status).toBe(200);
+      expect((await approveInitialPlan(id)).status).toBe(200);
       expect((await post(`/api/projects/${id}/game/scaffold`, { templateId: 'phaser3-vite' })).status).toBe(200);
       await expect(readFile(path.join(dir, 'hero-concept.png'), 'utf8')).resolves.toBe('png');
     });
@@ -434,7 +492,7 @@ describe('the plan state at the daemon HTTP boundary', () => {
       expect(CHAT_TOOL_OPERATIONS).toContain('game:scaffold');
       expect(CHAT_TOOL_ENDPOINTS).toContain('/api/projects/:id/game/scaffold');
       const id = await create();
-      expect((await post(`/api/projects/${id}/game-plan/approve`)).status).toBe(200);
+      expect((await approveInitialPlan(id)).status).toBe(200);
       const grant = toolTokenRegistry.mint({ runId: `run_${randomUUID()}`, projectId: id });
       const response = await post(`/api/projects/${id}/game/scaffold`, { templateId: 'threejs-vite' }, { Authorization: `Bearer ${grant.token}` });
       expect(response.status, await response.clone().text()).toBe(200);
@@ -464,13 +522,12 @@ describe('approval during a run', () => {
       authorizeProjectToolRequest: (async () => true) as never,
       templatesRoot: '',
       isProjectBusy: () => busy,
-      artBudget: {} as never,
       store: {
         get: (id) => store.get(id) as never,
         update: (id, patch) => { store.set(id, { id, metadata: patch.metadata }); return store.get(id) as never; },
         forgetAgentSessions: () => {},
-        latestAgentMessage: () => null,
-        conversationAgentMessages: () => null,
+        latestTurn: () => pendingTurn,
+        ownsConversation: () => false,
         createConversation: () => { throw new Error('not used here'); },
       },
     });
@@ -478,7 +535,7 @@ describe('approval during a run', () => {
     const server = app.listen(0);
     try {
       const { port } = server.address() as { port: number };
-      const approve = () => fetch(`http://127.0.0.1:${port}/api/projects/p1/game-plan/approve`, { method: 'POST' });
+      const approve = () => fetch(`http://127.0.0.1:${port}/api/projects/p1/game-plan/approve`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ proposal: { messageId: 'm1', content: proposalContent } }) });
       const during = await approve();
       expect(during.status).toBe(409);
       expect((await during.json() as ApiErrorResponse).error.code).toBe('RUN_ACTIVE');
@@ -514,13 +571,12 @@ describe('approval and other metadata writes', () => {
       authorizeProjectToolRequest: (async () => true) as never,
       templatesRoot: '',
       isProjectBusy: () => false,
-      artBudget: {} as never,
       store: {
         get: (id) => store.get(id) as never,
         update: (id, patch) => { store.set(id, { id, metadata: patch.metadata as unknown as Record<string, unknown> }); return store.get(id) as never; },
         forgetAgentSessions: () => {},
-        latestAgentMessage: () => null,
-        conversationAgentMessages: () => null,
+        latestTurn: () => pendingTurn,
+        ownsConversation: () => false,
         createConversation: () => { throw new Error('not used here'); },
       },
     });
@@ -528,7 +584,7 @@ describe('approval and other metadata writes', () => {
     const server = app.listen(0);
     try {
       const { port } = server.address() as { port: number };
-      const response = await fetch(`http://127.0.0.1:${port}/api/projects/p1/game-plan/approve`, { method: 'POST' });
+      const response = await fetch(`http://127.0.0.1:${port}/api/projects/p1/game-plan/approve`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ proposal: { messageId: 'm1', content: proposalContent } }) });
       expect(response.status, await response.clone().text()).toBe(200);
       const metadata = store.get('p1')!.metadata;
       expect((metadata.gamePlan as { status: string }).status).toBe('approved');
@@ -559,18 +615,17 @@ describe('approval after /compact', () => {
       authorizeProjectToolRequest: (async () => true) as never,
       templatesRoot: '',
       isProjectBusy: () => false,
-      artBudget: {} as never,
     });
     insertProject(db, { id: 'p1', name: 'Jump', metadata: { kind: 'other', gamePlan: { status: 'planning', startedAt: 1 } }, createdAt: 1, updatedAt: 1 });
     insertConversation(db, { id: 'c1', projectId: 'p1', createdAt: 1, updatedAt: 1 });
-    const plan = '第 4 步 / 共 5 步：计划\n\n阶段 1：能跳的小人';
-    upsertMessage(db, 'c1', { id: 'm1', role: 'assistant', content: plan, createdAt: 2 });
+    const plan = proposalContent;
+    upsertMessage(db, 'c1', { id: 'm1', role: 'assistant', content: plan, runStatus: 'succeeded', createdAt: 2 });
     upsertMessage(db, 'c1', { id: 'm2', role: 'assistant', content: 'Summary of the conversation so far', createdAt: 3 });
     expect(recordConversationCompaction(db, { conversationId: 'c1', assistantMessageId: 'm2', status: 'succeeded' })).toBe(true);
     const server = app.listen(0);
     try {
       const { port } = server.address() as { port: number };
-      const response = await fetch(`http://127.0.0.1:${port}/api/projects/p1/game-plan/approve`, { method: 'POST' });
+      const response = await fetch(`http://127.0.0.1:${port}/api/projects/p1/game-plan/approve`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ proposal: { messageId: 'm1', content: proposalContent } }) });
       expect(response.status, await response.clone().text()).toBe(200);
       expect((await response.json() as ApproveGamePlanResponse).plan.approvedPlan).toBe(plan);
     } finally {

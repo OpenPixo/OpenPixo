@@ -1,5 +1,3 @@
-import { randomBytes } from "node:crypto";
-
 import {
   SIDECAR_ENV,
   SIDECAR_MESSAGES,
@@ -14,7 +12,6 @@ import {
   type DesktopRenderSlidesInput,
   type DesktopRenderSlidesResult,
   type DesktopStatusSnapshot,
-  type MintImportTokenResult,
 } from "@openpixo/sidecar-proto";
 
 import { startDaemonRuntime, type StartedDaemonRuntime } from "../daemon-startup.js";
@@ -23,9 +20,7 @@ import { GAME_SCREENSHOT_HOST_UNAVAILABLE, type GameWebCaptureResult } from "@op
 import {
   getDesktopAuthSecret,
   isDesktopAuthGateActive,
-  isDesktopAuthRegistered,
   setDesktopAuthSecret,
-  signDesktopImportToken,
 } from "../desktop-auth.js";
 
 /**
@@ -43,7 +38,6 @@ export function withCurrentDesktopAuthGate(snapshot: DaemonStatusSnapshot): Daem
 
 const DAEMON_PORT_ENV = SIDECAR_ENV.DAEMON_PORT;
 const WEB_PORT_ENV = SIDECAR_ENV.WEB_PORT;
-const DESKTOP_IMPORT_TOKEN_TTL_MS = 60_000;
 
 export type DaemonSidecarHandle = {
   invoke(action: string, input: unknown): Promise<unknown>;
@@ -72,33 +66,6 @@ function parsePort(value: string | undefined): number {
 function parseOptionalTrustedWebPort(value: string | undefined): number | null {
   const port = parsePort(value);
   return port > 0 ? port : null;
-}
-
-export function mintImportTokenForCli(baseDir: string): MintImportTokenResult {
-  if (!isDesktopAuthGateActive()) {
-    return {
-      ok: false,
-      code: "DESKTOP_AUTH_INACTIVE",
-      message: "desktop import auth gate is inactive",
-      retryable: false,
-    };
-  }
-  const secret = getDesktopAuthSecret();
-  if (secret == null || !isDesktopAuthRegistered()) {
-    return {
-      ok: false,
-      code: "DESKTOP_AUTH_PENDING",
-      message: "desktop auth required but secret not yet registered",
-      retryable: true,
-    };
-  }
-  const nonce = randomBytes(16).toString("base64url");
-  const expiresAt = new Date(Date.now() + DESKTOP_IMPORT_TOKEN_TTL_MS).toISOString();
-  return {
-    ok: true,
-    expiresAt,
-    token: signDesktopImportToken(secret, baseDir, { nonce, exp: expiresAt }),
-  };
 }
 
 export async function startDaemonSidecar(
@@ -207,10 +174,13 @@ export async function startDaemonSidecar(
           // server's POST /api/import/folder middleware requires a valid
           // HMAC token signed with this secret, closing the
           // renderer→arbitrary-baseDir→shell.openPath bypass.
-          setDesktopAuthSecret(Buffer.from(request.input.secret, "base64"));
+          // Only the authenticated launcher reaches this handler. A retry
+          // must never reset replay state or replace the established key.
+          const registered = getDesktopAuthSecret();
+          const incoming = Buffer.from(request.input.secret, "base64");
+          if (registered && !registered.equals(incoming)) throw new Error("desktop auth already registered");
+          if (!registered) setDesktopAuthSecret(incoming);
           return { accepted: true };
-        case SIDECAR_MESSAGES.MINT_IMPORT_TOKEN:
-          return mintImportTokenForCli(request.input.baseDir);
         case SIDECAR_MESSAGES.REGISTER_WEB_URL: {
           // Packaged startup binds the web sidecar only after the daemon is
           // ready, so its dynamic port cannot be delivered in the daemon spawn

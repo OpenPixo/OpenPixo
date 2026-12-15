@@ -13,6 +13,7 @@ it.each([
   { flags: [], expected: {} },
   { flags: ['--style', 'pixel-16'], expected: { styleId: 'pixel-16' } },
   { flags: ['--style', 'none'], expected: { styleId: null } },
+  { flags: ['--no-reference'], expected: { noReference: true } },
 ])('forwards recipe style selection $flags without resolving defaults in the CLI', async ({ flags, expected }) => {
   const request = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({ id: 'run-1', status: 'queued', candidates: [] }));
   vi.stubGlobal('fetch', request);

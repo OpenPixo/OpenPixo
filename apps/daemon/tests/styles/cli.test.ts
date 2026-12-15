@@ -81,3 +81,30 @@ it('shows the style reference with one argument', async () => {
   expect(request.mock.calls[0]?.[0]).toBe('http://127.0.0.1:7456/api/projects/game/art-style');
   expect(output.mock.calls[0]?.[0]).toBe('Style reference: concept/a.png');
 });
+
+it('sets automatic use explicitly, reports it, and can return to advisory mode', async () => {
+  const request = vi.fn(async (_url: string, init?: RequestInit) => {
+    const { path, autoReference } = JSON.parse(String(init?.body));
+    return Response.json({ referenceImage: path, autoReference });
+  });
+  vi.stubGlobal('fetch', request);
+  const output = vi.spyOn(console, 'log').mockImplementation(() => {});
+  await runStyleCli(['reference', 'game', 'concept/my style.png', '--auto']);
+  expect(request.mock.calls[0]?.[0]).toBe('http://127.0.0.1:7456/api/projects/game/style-reference');
+  expect(JSON.parse(String(request.mock.calls[0]?.[1]?.body))).toEqual({ path: 'concept/my style.png', autoReference: true });
+  expect(output.mock.calls[0]?.[0]).toContain('automatic');
+  await runStyleCli(['reference', 'game', 'concept/my style.png', '--manual', '--json']);
+  expect(JSON.parse(String(output.mock.calls[1]?.[0]))).toEqual({ referenceImage: 'concept/my style.png', autoReference: false });
+});
+
+it('rejects conflicting and misplaced automatic reference flags before making a request', async () => {
+  const request = vi.fn();
+  vi.stubGlobal('fetch', request);
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  for (const args of [['reference', 'game', '--auto'], ['reference', 'game', 'none', '--auto'],
+    ['reference', 'game', 'ref.png', '--auto', '--manual'], ['set', 'game', 'pixel-16', '--auto']]) {
+    await runStyleCli(args);
+    expect(process.exitCode).toBe(1);
+  }
+  expect(request).not.toHaveBeenCalled();
+});

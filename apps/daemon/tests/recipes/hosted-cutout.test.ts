@@ -95,7 +95,7 @@ describe('AI cutout', () => {
       http: { requireLocalDaemonRequest: (_req: express.Request, _res: express.Response, next: express.NextFunction) => next(), isLocalSameOrigin: () => true, resolvedPortRef: { current: 0 }, anyAgentRunActive: () => false,
         sendApiError: (res: express.Response, status: number, code: string, message: string) => res.status(status).json({ error: { code, message } }) } as never,
       authorizeProjectRequest: async () => true, authorizeProjectToolRequest: async () => true as never, resources: { listAllSkills: async () => [] },
-      artBudget: { ledger, openpixoHosted: hosted, hasSession: async () => signedIn },
+      artBudget: { ledger, openpixoHosted: hosted, availableCredits: async () => 50, hasSession: async () => signedIn },
     });
     server = app.listen(0, '127.0.0.1');
     await new Promise(resolve => server.once('listening', resolve));
@@ -161,10 +161,17 @@ describe('AI cutout', () => {
     const resized = await post('/api/generate/runs', { projectId: id, recipeId: 'act-resize', inputs: { source: 'art/knight.png', name: 'hero' } });
     const made = await executor.wait(ALL_GAMES, (await resized.json() as RecipeRun).id);
     const request = { projectId: id, recipeId: 'act-cutout', inputs: {}, sourceCandidate: { runId: made.id, candidateId: made.candidates[0]!.id } };
-    const quote = await (await post('/api/generate/quote', request)).json() as Extract<RecipeRunQuote, { paid: true }>;
+    const response = await post('/api/generate/quote', request);
+    expect(response.status, await response.clone().text()).toBe(200);
+    const quote = await response.json() as Extract<RecipeRunQuote, { paid: true }>;
     expect(quote.credits).toBe(1);
     const run = await executor.wait(ALL_GAMES, (await (await post('/api/generate/runs', { ...request, quoteId: quote.quoteId })).json() as RecipeRun).id);
     expect(run).toMatchObject({ status: 'ready', inputs: { name: 'hero' } });
+    await expect(readFile(path.join(projectsDir(), id, String(run.inputs.source)))).rejects.toMatchObject({ code: 'ENOENT' });
+    // A raw path cannot grant authority to open a staged picture.
+    const replay = await post('/api/generate/quote', { projectId: id, recipeId: 'act-cutout', inputs: { source: run.inputs.source } });
+    expect(replay.status).toBeGreaterThanOrEqual(400);
+    expect(cloud.quotes).toHaveLength(1);
   });
 
   it('tells a signed-out user it runs on credits, rather than to set up a provider', async () => {

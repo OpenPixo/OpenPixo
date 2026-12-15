@@ -13,7 +13,8 @@
  * sibling file under file://. The usual Vite build of a starter is one script.
  */
 import type { GameExportErrorCode } from '@openpixo/contracts';
-import { findRealTagEnd, findRealTagOffset, HTML_TAG_PATTERNS, prependAfterDoctype } from '@openpixo/contracts/runtime/html-injection-points';
+import { load } from 'cheerio';
+import { prependAfterDoctype } from '@openpixo/contracts/runtime/html-injection-points';
 
 export class GameExportError extends Error {
   constructor(readonly code: GameExportErrorCode, message: string) { super(message); }
@@ -59,10 +60,6 @@ function inlineScriptText(code: string): string {
 
 const LOCAL_IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*)["'`]((?:\.{1,2})?\/[^"'`\s]+?\.m?js)["'`]/gu;
 
-function attribute(tag: string, name: string): string | null {
-  return new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'iu').exec(tag)?.slice(1).find(value => value !== undefined) ?? null;
-}
-
 function dirOf(key: string): string {
   return key.includes('/') ? key.slice(0, key.lastIndexOf('/')) : '';
 }
@@ -89,70 +86,80 @@ const W=window.Worker;if(W){window.Worker=class extends W{constructor(u,o){super
 export interface PlayableHtml { html: string; embedded: number }
 
 /**
- * Inlined code and stylesheets wait outside the page, behind a marker, until the page's
- * own rewrites are done: a `src="…"`, `crossorigin` or `<link>` inside the game's code is
- * the game's, and the page's attribute and tag rewrites must never reach it.
+ * Use the HTML parser's original offsets. Serializing the tree can alter game
+ * code, whitespace, quoting and inline templates, so edit only real elements.
  */
-const HELD = /\u0000pixo-inline-(\d+)\u0000/gu;
-
 export function buildPlayableHtml(indexHtml: string, files: ReadonlyMap<string, Buffer>): PlayableHtml {
+  const $ = load(indexHtml, { sourceCodeLocationInfo: true });
   const inlined = new Set<string>();
   const atEnd: string[] = [];
-  const held: string[] = [];
-  const hold = (element: string) => `\u0000pixo-inline-${held.push(element) - 1}\u0000`;
-  let html = indexHtml.replace(HELD, '');
+  const edits: { start: number; end: number; text: string }[] = [];
+  const replace = (span: { startOffset: number; endOffset: number }, text: string) => {
+    edits.push({ start: span.startOffset, end: span.endOffset, text });
+  };
 
-  // Scripts the page loads from the build become inline scripts.
-  html = html.replace(/<script\b([^>]*)>\s*<\/script>/giu, (whole, attrs: string) => {
-    const src = attribute(whole, 'src');
-    const key = src ? localKey(src, files) : null;
-    if (!key) return whole;
-    const code = files.get(key)!.toString('utf8');
-    const module = /\btype\s*=\s*["']?module/iu.test(attrs);
-    if (module) {
-      for (const match of code.matchAll(LOCAL_IMPORT)) {
-        if (localKey(match[1]!, files, dirOf(key))) {
-          throw new GameExportError('GAME_EXPORT_SPLIT_SCRIPTS',
-            'This game is built as several script files, and a single offline file can only hold one. Ask the agent to build it as one script (for Vite: no dynamic imports, or build.rollupOptions.output.inlineDynamicImports), then export again.');
+  for (const element of $('*').toArray()) {
+    if (!('attribs' in element)) continue;
+    const location = element.sourceCodeLocation;
+    if (!location?.startTag) continue;
+    const attrs = element.attribs;
+    const script = element.name === 'script';
+    const link = element.name === 'link';
+    const rel = attrs.rel?.toLowerCase().split(/\s+/u);
+    if (link && rel?.includes('modulepreload')) {
+      replace(location.startTag, '');
+      continue;
+    }
+    if (script && attrs.src && location.endTag) {
+      const key = localKey(attrs.src, files);
+      if (key) {
+        const code = files.get(key)!.toString('utf8');
+        const module = attrs.type?.toLowerCase() === 'module';
+        if (module) {
+          for (const match of code.matchAll(LOCAL_IMPORT)) {
+            if (localKey(match[1]!, files, dirOf(key))) {
+              throw new GameExportError('GAME_EXPORT_SPLIT_SCRIPTS',
+                'This game is built as several script files, and a single offline file can only hold one. Ask the agent to build it as one script (for Vite: no dynamic imports, or build.rollupOptions.output.inlineDynamicImports), then export again.');
+            }
+          }
         }
+        inlined.add(key);
+        const tag = `<script${module ? ' type="module"' : ''}>${inlineScriptText(code)}</script>`;
+        if (!module && ('defer' in attrs || 'async' in attrs)) {
+          atEnd.push(tag);
+          replace(location, '');
+        } else replace(location, tag);
+        continue;
       }
     }
-    inlined.add(key);
-    const element = hold(`<script${module ? ' type="module"' : ''}>${inlineScriptText(code)}</script>`);
-    // An inline classic script runs where it stands; a deferred one expected the whole page.
-    if (!module && /\s(defer|async)\b/iu.test(attrs)) { atEnd.push(element); return ''; }
-    return element;
-  });
-  if (atEnd.length) {
-    // The real `</body>`: inlined game code may well contain the string.
-    const bodyClose = findRealTagOffset(html, HTML_TAG_PATTERNS.bodyClose);
-    const moved = `${atEnd.join('\n')}\n`;
-    html = bodyClose < 0 ? `${html}\n${moved}` : `${html.slice(0, bodyClose)}${moved}${html.slice(bodyClose)}`;
+    if (link && attrs.href && rel?.includes('stylesheet')) {
+      const key = localKey(attrs.href, files);
+      if (key) {
+        inlined.add(key);
+        const css = files.get(key)!.toString('utf8').replace(/url\(\s*(["']?)([^)"']+)\1\s*\)/giu, (whole, _quote: string, ref: string) => {
+          const target = localKey(ref, files, dirOf(key));
+          return target ? `url(${dataUri(target, files)})` : whole;
+        });
+        replace(location.startTag, `<style>${css.replace(/<\/(style)/giu, '<\\/$1')}</style>`);
+        continue;
+      }
+    }
+    // Cheerio uses parse5 here. Its per-attribute offsets extend the shared DOM location type.
+    if (!('attrs' in location)) continue;
+    const spans = location.attrs as Record<string, { startOffset: number; endOffset: number }> | undefined;
+    for (const name of ['src', 'href', 'poster']) {
+      const span = spans?.[name];
+      const reference = attrs[name];
+      const key = reference ? localKey(reference, files) : null;
+      if (span && key) replace(span, `${name}="${dataUri(key, files)}"`);
+    }
+    const cross = spans?.crossorigin;
+    if (cross) {
+      let startOffset = cross.startOffset;
+      while (startOffset > location.startTag.startOffset && /\s/u.test(indexHtml[startOffset - 1]!)) startOffset--;
+      replace({ startOffset, endOffset: cross.endOffset }, '');
+    }
   }
-
-  // Preload hints point at files that are now inline.
-  html = html.replace(/<link\b[^>]*\brel\s*=\s*["']?modulepreload["']?[^>]*>/giu, '');
-
-  // Stylesheets become <style>, with their own url() references embedded.
-  html = html.replace(/<link\b[^>]*>/giu, tag => {
-    if (!/\brel\s*=\s*["']?stylesheet/iu.test(tag)) return tag;
-    const href = attribute(tag, 'href');
-    const key = href ? localKey(href, files) : null;
-    if (!key) return tag;
-    inlined.add(key);
-    const css = files.get(key)!.toString('utf8').replace(/url\(\s*(["']?)([^)"']+)\1\s*\)/giu, (whole, _quote: string, ref: string) => {
-      const target = localKey(ref, files, dirOf(key));
-      return target ? `url(${dataUri(target, files)})` : whole;
-    });
-    return hold(`<style>${css.replace(/<\/(style)/giu, '<\\/$1')}</style>`);
-  });
-
-  // The page's own static references (icons, images, audio) as data URIs.
-  html = html.replace(/(\s(?:src|href|poster)\s*=\s*)(["'])([^"']+)\2/giu, (whole, prefix: string, quote: string, ref: string) => {
-    const key = localKey(ref, files);
-    return key ? `${prefix}${quote}${dataUri(key, files)}${quote}` : whole;
-  });
-  html = html.replace(/\scrossorigin(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?(?=[\s>])/giu, '');
 
   // Everything else is served at run time by the loader, which runs first.
   const embedded: Record<string, [string, string]> = {};
@@ -161,8 +168,19 @@ export function buildPlayableHtml(indexHtml: string, files: ReadonlyMap<string, 
     embedded[key] = [mimeForPath(key), bytes.toString('base64')];
   }
   const loader = `<script>${LOADER.replace('__FILES__', () => JSON.stringify(embedded).replace(/</gu, '\\u003c'))}</script>`;
-  const headEnd = findRealTagEnd(html, HTML_TAG_PATTERNS.headOpen);
-  html = headEnd < 0 ? prependAfterDoctype(html, `${loader}\n`) : `${html.slice(0, headEnd)}\n${loader}${html.slice(headEnd)}`;
-  html = html.replace(HELD, (_marker, index: string) => held[Number(index)]!);
+  const head = $('head')[0]?.sourceCodeLocation?.startTag?.endOffset;
+  if (head !== undefined) edits.push({ start: head, end: head, text: `\n${loader}` });
+  if (atEnd.length) {
+    const body = $('body')[0]?.sourceCodeLocation?.endTag?.startOffset ?? indexHtml.length;
+    edits.push({ start: body, end: body, text: `${atEnd.join('\n')}\n` });
+  }
+  let cursor = 0;
+  let html = '';
+  for (const { start, end, text } of edits.sort((a, b) => a.start - b.start || a.end - b.end)) {
+    html += indexHtml.slice(cursor, start) + text;
+    cursor = end;
+  }
+  html += indexHtml.slice(cursor);
+  if (head === undefined) html = prependAfterDoctype(html, `${loader}\n`);
   return { html, embedded: Object.keys(embedded).length };
 }

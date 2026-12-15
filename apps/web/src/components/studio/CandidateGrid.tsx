@@ -4,8 +4,9 @@ import type { RecipeCandidate, RecipeRun } from '@openpixo/contracts';
 import { useI18n } from '../../i18n';
 import { stagedCandidateFileUrl } from '../../providers/studio';
 import { Model3dViewer } from '../Model3dViewer';
-import { RecipeFailure } from './RecipeFailure';
+import { PartialBatch, RecipeFailure } from './RecipeFailure';
 import { studioCopy } from './copy';
+import { iconCellWarning } from './localization';
 import { useStudioDialogFocus } from './useStudioDialogFocus';
 import styles from './StudioPanel.module.css';
 
@@ -23,13 +24,17 @@ export function CandidateMedia({ file, url, label }: { file: RecipeCandidate['st
 }
 
 function Checks({ candidate }: { candidate: RecipeCandidate }) {
-  const { locale } = useI18n();
+  const { locale, t } = useI18n();
   const copy = studioCopy(locale);
+  const checks = candidate.checks.filter(result => result.check !== 'icon-cell' || !result.ok);
+  if (!checks.length && !candidate.error) return null;
   return <ul className={styles.checks}>
-    {candidate.checks.map((result, index) => <li key={`${result.check}-${index}`} title={result.detail}
-      className={result.ok ? styles.checkPassed : styles.error}>
-      {result.ok ? '✓' : '✕'} {result.check}: {result.ok ? copy.passed : copy.failed}{result.detail ? ` · ${result.detail}` : ''}
-    </li>)}
+    {checks.map((result, index) => {
+      const warning = iconCellWarning(result, t);
+      return <li key={`${result.check}-${index}`} title={warning ?? result.detail} className={result.ok ? styles.checkPassed : styles.error}>
+        {warning ?? <>{result.ok ? '✓' : '✕'} {result.check}: {result.ok ? copy.passed : copy.failed}{result.detail ? ` · ${result.detail}` : ''}</>}
+      </li>;
+    })}
     {candidate.error && <li className={styles.error}><RecipeFailure error={candidate.error} errorCode={candidate.errorCode} errorReason={candidate.errorReason} /></li>}
   </ul>;
 }
@@ -46,6 +51,7 @@ export function CandidateGrid({ run, selected, pending, readOnly, onSelect, onAd
   const adopted = run.candidates.flatMap(candidate => candidate.adoptedPaths ?? []);
   return <section className={styles.results} aria-label={copy.candidates}>
     <h3>{copy.candidates}</h3>
+    <PartialBatch className={styles.error} run={run} />
     <p role="status">{copy.statuses[run.status]}</p>
     {run.error && <div role="alert" className={styles.error}><RecipeFailure error={run.error} errorCode={run.errorCode} errorReason={run.errorReason} /></div>}
     <div className={styles.candidateGrid}>

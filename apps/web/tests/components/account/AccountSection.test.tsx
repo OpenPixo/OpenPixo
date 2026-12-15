@@ -255,13 +255,13 @@ describe('Settings › Account & credits', () => {
     fireEvent.click(within(await screen.findByTestId('account-plan-plan_studio_monthly')).getByRole('button'));
     const dialog = await screen.findByTestId('plan-change-dialog');
     await within(dialog).findByText('Upgrade to Max');
-    expect(dialog.textContent).toContain('Charged now$40.00');
-    expect(dialog.textContent).toContain('Credits added now+6,500');
-    expect(dialog.textContent).toContain('Takes effectNow');
+    expect(dialog.textContent).toContain('Amount due$40.00');
+    expect(dialog.textContent).toContain('Credits after payment+6,500');
+    expect(dialog.textContent).toContain('Takes effectAfter payment');
     expect(dialog.textContent).toContain('Dec 1, 2026: $59.00, 9,000 credits');
     expect(callsTo(fetchMock, 'POST', '/api/openpixo/credits/plan-change')).toHaveLength(0);
 
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Upgrade and pay $40.00' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm upgrade for $40.00' }));
 
     expect(await screen.findByText('You are on Max now, and 6,500 credits have been added.')).toBeTruthy();
     const body = callsTo(fetchMock, 'POST', '/api/openpixo/credits/plan-change')[0]?.[1]?.body;
@@ -278,7 +278,7 @@ describe('Settings › Account & credits', () => {
     renderSection();
 
     fireEvent.click(within(await screen.findByTestId('account-plan-plan_studio_monthly')).getByRole('button'));
-    fireEvent.click(await screen.findByRole('button', { name: 'Upgrade and pay $40.00' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm upgrade for $40.00' }));
 
     expect((await screen.findByRole('alert')).textContent).toMatch(/card was declined.*Nothing was charged/);
     expect(screen.getByTestId('account-credits-available').textContent).toBe('1,240');
@@ -296,13 +296,13 @@ describe('Settings › Account & credits', () => {
     renderSection();
 
     fireEvent.click(within(await screen.findByTestId('account-plan-plan_studio_monthly')).getByRole('button'));
-    fireEvent.click(await screen.findByRole('button', { name: 'Upgrade and pay $40.00' }));
-    expect(await screen.findByText(/Your bank wants you to confirm this \$40.00 payment/)).toBeTruthy();
-    fireEvent.click(within(screen.getByTestId('plan-change-dialog')).getByRole('button', { name: /Verify payment/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm upgrade for $40.00' }));
+    expect(await screen.findByText(/Confirm your \$40.00 payment/)).toBeTruthy();
+    fireEvent.click(within(screen.getByTestId('plan-change-dialog')).getByRole('button', { name: /Open payment page/ }));
     await waitFor(() => expect(openExternalUrl).toHaveBeenCalledWith(INVOICE_URL));
 
     const pending = await screen.findByTestId('account-pending-upgrade');
-    expect(pending.textContent).toContain('your bank wants to verify the $40.00 payment');
+    expect(pending.textContent).toContain('complete the $40.00 payment');
     fireEvent.click(within(pending).getByRole('button', { name: 'Abandon this upgrade' }));
 
     expect(await screen.findByText('Upgrade abandoned. Nothing was charged.')).toBeTruthy();
@@ -320,7 +320,7 @@ describe('Settings › Account & credits', () => {
     fireEvent.click(within(await screen.findByTestId('account-plan-plan_starter_monthly_v3')).getByRole('button'));
     const dialog = await screen.findByTestId('plan-change-dialog');
     await within(dialog).findByRole('heading', { name: 'Downgrade to Starter' });
-    expect(dialog.textContent).toContain('Charged nowNothing');
+    expect(dialog.textContent).toContain('Amount dueNothing');
     expect(dialog.textContent).toContain('Takes effectDec 1, 2026');
     expect(dialog.textContent).toContain('Your creditsAll stay');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Downgrade to Starter' }));
@@ -345,9 +345,9 @@ describe('Settings › Account & credits', () => {
     renderSection();
 
     fireEvent.click(within(await screen.findByTestId('account-plan-plan_studio_monthly')).getByRole('button'));
-    fireEvent.click(await screen.findByRole('button', { name: 'Upgrade and pay $40.00' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm upgrade for $40.00' }));
 
-    expect(await screen.findByRole('button', { name: 'Upgrade and pay $41.00' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Confirm upgrade for $41.00' })).toBeTruthy();
     expect(screen.getByRole('alert').textContent).toContain('price of this change has been updated');
   });
 

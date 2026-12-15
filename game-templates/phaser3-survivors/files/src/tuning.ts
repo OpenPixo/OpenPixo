@@ -2,7 +2,7 @@ import raw from './tuning.json?raw';
 import { DEFAULT_TUNING, type Tuning } from './model.ts';
 
 // Keep OpenPixo's Tune tab and the running game's settings in sync.
-const entries = JSON.parse(raw);
+const entries = JSON.parse(raw.replace(/^\uFEFF/u, ''));
 export const tuning: Tuning = { ...DEFAULT_TUNING };
 for (const key of Object.keys(tuning) as (keyof Tuning)[]) {
   const entry = entries[key];

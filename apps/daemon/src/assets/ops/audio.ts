@@ -73,7 +73,8 @@ export function planAudioOp(source: string, file: string, op: AssetOpName, param
   const demuxers: Record<string, string> = { '.wav': 'wav', '.wave': 'wav', '.ogg': 'ogg', '.opus': 'ogg', '.mp3': 'mp3', '.flac': 'flac', '.aac': 'aac', '.m4a': 'mov', '.aif': 'aiff', '.aiff': 'aiff' };
   const demuxer = demuxers[path.extname(source).toLowerCase()];
   if (!demuxer) throw new Error('Unsupported audio input container');
-  const input = ['-hide_banner', '-loglevel', 'error', '-protocol_whitelist', 'file,pipe', '-f', demuxer, '-i', file, '-map', '0:a:0', '-vn', '-map_metadata', '-1'];
+  // Nested recipe outputs can exceed MAX_PATH in the bundled Windows FFmpeg.
+  const input = ['-hide_banner', '-loglevel', 'error', '-protocol_whitelist', 'file,pipe', '-f', demuxer, '-i', path.toNamespacedPath(file), '-map', '0:a:0', '-vn', '-map_metadata', '-1'];
   const rate = integerParam(params, 'sampleRate', 48000, 8000, 192000);
   let format: 'wav' | 'ogg' | 'mp3' = 'wav';
   let filter: string | undefined, crossfade: number | undefined;
@@ -106,7 +107,7 @@ export function planAudioOp(source: string, file: string, op: AssetOpName, param
       Object.assign(detail, { sampleRate: 48000, loopStart: 0, loopEnd: loop.frames - 1, frames: loop.frames });
     } else {
       const codec = { wav: 'pcm_s16le', ogg: 'libvorbis', mp3: 'libmp3lame' }[format];
-      await runFfmpeg([...input, ...(filter ? ['-af', filter] : []), '-ar', String(rate), '-c:a', codec, '-f', format, target!]);
+      await runFfmpeg([...input, ...(filter ? ['-af', filter] : []), '-ar', String(rate), '-c:a', codec, '-f', format, path.toNamespacedPath(target!)]);
     }
   } };
 }

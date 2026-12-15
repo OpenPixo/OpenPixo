@@ -23,7 +23,7 @@ import type { ReleaseChannel } from "@openpixo/release";
 
 import {
   compareVersions,
-  createDesktopUpdater,
+  createDesktopUpdater as createTestUpdater,
   createDesktopUpdaterScheduler,
   DESKTOP_UPDATE_ENV,
   resolveDesktopUpdaterConfig,
@@ -37,6 +37,8 @@ type FixtureServer = {
   metadataRequests: () => number;
   metadataUrl: string;
 };
+
+const createDesktopUpdater: typeof createTestUpdater = (input, deps) => createTestUpdater({ ...input, fixture: true }, deps);
 
 type FixturePlatform = "mac" | "win";
 type FixtureChannel = ReleaseChannel;

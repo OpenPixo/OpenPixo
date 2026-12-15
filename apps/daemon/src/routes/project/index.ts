@@ -1,5 +1,5 @@
 
-import { removeCheckpointStore } from '../../projects/checkpoint-store.js';
+import { checkpointStoreDir } from '../../projects/checkpoint-store.js';
 import { isoWorkDir } from '../../assets/ops/iso/store.js';
 import { createCoalescedScan } from '../../projects/coalesced-scan.js';
 import { type ProjectMutations } from '../../projects/mutations.js';
@@ -10,6 +10,7 @@ import { createHash, randomUUID } from 'node:crypto';
 
 import type { ProjectDeleteResponse, ProjectLocationRefusal } from '@openpixo/contracts';
 import { publicFileMutationHandler } from '../public-file-mutation-handler.js';
+import { setDocumentRestrictions, setRawProjectHeaders } from '../../http/project-document-headers.js';
 
 import { lstat, rm } from 'node:fs/promises';
 import path from 'node:path';
@@ -995,6 +996,9 @@ function cloneProjectMetadataForDuplicate(sourceProject: any): Record<string, un
   delete sourceMetadata.baseDir;
   delete sourceMetadata.engineProfile;
   delete sourceMetadata.gameRunSucceededAt;
+  // Copy the style sample as guidance. Automatic sending is a choice for one project.
+  delete sourceMetadata.styleReferenceAuto;
+  delete sourceMetadata.styleReferenceDigest;
   // A copy must not overwrite the original's public link.
   delete sourceMetadata.publishShareId;
   delete sourceMetadata.starterChecklistDismissed;
@@ -1008,9 +1012,8 @@ function cloneProjectMetadataForDuplicate(sourceProject: any): Record<string, un
   };
 }
 
-// Only stage a project's guides under the daemon-owned work root. A missing
-// directory is normal for projects that never used an isometric layout.
-async function hasGuideDirectory(work: string): Promise<boolean> {
+// Never stage through a linked directory. Guides and shadow stores are optional.
+async function canStageOwnedDirectory(work: string): Promise<boolean> {
   const root = path.dirname(work);
   for (const dir of [root, work, path.join(root, '.delete-staging')]) {
     try {
@@ -1414,7 +1417,7 @@ export function registerProjectRoutes(app: Express, ctx: RegisterProjectRoutesDe
         if ('_commentFiles' in metadata) return sendApiError(res, 400, 'BAD_REQUEST', '_commentFiles is daemon-owned');
         if ('engineProfile' in metadata) return sendApiError(res, 400, 'BAD_REQUEST', 'engineProfile is daemon-owned');
         if ('artStyleId' in metadata) return sendApiError(res, 400, 'BAD_REQUEST', 'artStyleId must be changed through the art-style endpoint');
-        if ('styleReference' in metadata) return sendApiError(res, 400, 'BAD_REQUEST', 'styleReference must be changed through the style-reference endpoint');
+        if ('styleReference' in metadata || 'styleReferenceAuto' in metadata || 'styleReferenceDigest' in metadata) return sendApiError(res, 400, 'BAD_REQUEST', 'styleReference must be changed through the style-reference endpoint');
         if ('gameRunSucceededAt' in metadata) return sendApiError(res, 400, 'BAD_REQUEST', 'gameRunSucceededAt is daemon-owned');
         if ('gamePlan' in metadata) return sendApiError(res, 400, 'BAD_REQUEST', 'gamePlan is daemon-owned');
         if ('publishShareId' in metadata) return sendApiError(res, 400, 'BAD_REQUEST', 'publishShareId is daemon-owned');
@@ -2196,23 +2199,36 @@ export function registerProjectRoutes(app: Express, ctx: RegisterProjectRoutesDe
         return sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'not found');
       }
       if (!await authorizeProjectRequest(req, res, patchProject.id, { mode: 'write', capability: 'rename' })) return;
-      // baseDir / folder-import state is privileged: it's set only by the
-      // import endpoint and otherwise immutable. Two failure modes to
-      // guard against here:
-      //   1. Explicit attempt to change baseDir → reject with 400.
-      //   2. A regular metadata patch that *omits* baseDir (e.g. a UI
-      //      that only edits linkedDirs sends `{ metadata: { kind, linkedDirs } }`).
-      //      updateProject() replaces metadata wholesale, so without
-      //      preservation the existing baseDir gets wiped and the project
-      //      detaches from the user's folder — subsequent reads/writes
-      //      silently fall back to .pixo/projects/<id>.
-      // For case 2 we re-stamp the immutable fields from the existing
-      // project record onto the incoming patch so the user can keep
-      // patching other metadata without ever losing their import root.
+      // Finish asynchronous checks before copying daemon-owned fields from the
+      // latest metadata, so a concurrent change to the user's reference survives.
+      if (Object.prototype.hasOwnProperty.call(patch, 'skillId')) {
+        const skillValidation = await validateProjectSkillId(patch.skillId);
+        if (!skillValidation.ok) {
+          return sendApiError(res, 400, skillValidation.code, skillValidation.message);
+        }
+        patch.skillId = skillValidation.id;
+      }
+      if (patch.metadata != null && (typeof patch.metadata !== 'object' || Array.isArray(patch.metadata))) {
+        return sendApiError(res, 400, 'BAD_REQUEST', 'metadata must be a field patch');
+      }
+      // No awaits between the revision check, field merge and SQLite write.
+      patchProject = getProject(db, String(req.params.id));
+      if (!patchProject) return sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'not found');
+      const expected = patch.expectedUpdatedAt !== undefined ? patch.expectedUpdatedAt : (patch.metadata ? patch.updatedAt : undefined);
+      if (expected !== undefined && !Number.isSafeInteger(expected)) {
+        return sendApiError(res, 400, 'BAD_REQUEST', 'expectedUpdatedAt must be an integer');
+      }
+      if ((expected !== undefined && expected !== patchProject.updatedAt) ||
+          (patch.expectedLinkedDirs !== undefined &&
+           JSON.stringify(patch.expectedLinkedDirs) !== JSON.stringify(patchProject.metadata?.linkedDirs ?? []))) {
+        return sendApiError(res, 409, 'CONFLICT', 'Project changed. Reload before saving.');
+      }
+      // Clients may touch a project but cannot set or rewind its revision.
+      delete patch.updatedAt;
       if (patch.metadata === null) {
-        const styledProject = getProject(db, String(req.params.id));
-        if (typeof styledProject?.metadata?.artStyleId === 'string') return sendApiError(res, 400, 'BAD_REQUEST', 'clear the project art style before clearing metadata');
-        const existing = getProject(db, String(req.params.id));
+        const existing = patchProject;
+        if (typeof existing.metadata?.artStyleId === 'string') return sendApiError(res, 400, 'BAD_REQUEST', 'clear the project art style before clearing metadata');
+        if (existing.metadata?.styleReferenceAuto) return sendApiError(res, 400, 'BAD_REQUEST', 'clear the automatic style reference before clearing metadata');
         if (existing?.metadata?._commentFiles) return sendApiError(res, 400, 'BAD_REQUEST', '_commentFiles is daemon-owned');
         if (existing?.metadata?.gamePlan) return sendApiError(res, 400, 'BAD_REQUEST', 'gamePlan is daemon-owned');
         if (existing?.metadata?.exampleBinding) {
@@ -2231,29 +2247,25 @@ export function registerProjectRoutes(app: Express, ctx: RegisterProjectRoutesDe
             'metadata cannot be cleared for imported projects',
           );
         }
+        return sendApiError(res, 400, 'BAD_REQUEST', 'Clear individual metadata fields instead of replacing the project metadata');
       }
       if (patch.metadata && typeof patch.metadata === 'object') {
-        const existing = getProject(db, String(req.params.id));
-        const existingMeta = existing?.metadata;
+        const existingMeta = patchProject.metadata;
+        for (const key of ['gameSetup', 'templateId', 'templateLabel', 'importedFrom', 'projectLocationId'] as const) {
+          if (key in patch.metadata && JSON.stringify(patch.metadata[key]) !== JSON.stringify(existingMeta?.[key])) {
+            return sendApiError(res, 400, 'BAD_REQUEST', `${key} cannot be changed in a generic project patch`);
+          }
+        }
         if ('_commentFiles' in patch.metadata) return sendApiError(res, 400, 'BAD_REQUEST', '_commentFiles is daemon-owned');
         if ('engineProfile' in patch.metadata) return sendApiError(res, 400, 'BAD_REQUEST', 'engineProfile is daemon-owned');
         if ('artStyleId' in patch.metadata && patch.metadata.artStyleId !== existingMeta?.artStyleId) return sendApiError(res, 400, 'BAD_REQUEST', 'artStyleId must be changed through the art-style endpoint');
-        if (existingMeta?.artStyleId !== undefined) patch.metadata.artStyleId = existingMeta.artStyleId;
         if ('styleReference' in patch.metadata && patch.metadata.styleReference !== existingMeta?.styleReference) return sendApiError(res, 400, 'BAD_REQUEST', 'styleReference must be changed through the style-reference endpoint');
-        if (existingMeta?.styleReference !== undefined) patch.metadata.styleReference = existingMeta.styleReference;
+        if ('styleReferenceDigest' in patch.metadata && patch.metadata.styleReferenceDigest !== existingMeta?.styleReferenceDigest) return sendApiError(res, 400, 'BAD_REQUEST', 'styleReferenceDigest must be changed through the style-reference endpoint');
+        if ('styleReferenceAuto' in patch.metadata && patch.metadata.styleReferenceAuto !== existingMeta?.styleReferenceAuto) return sendApiError(res, 400, 'BAD_REQUEST', 'styleReferenceAuto must be changed through the style-reference endpoint');
         if ('gameRunSucceededAt' in patch.metadata) return sendApiError(res, 400, 'BAD_REQUEST', 'gameRunSucceededAt is daemon-owned');
         if ('gamePlan' in patch.metadata && JSON.stringify(patch.metadata.gamePlan) !== JSON.stringify(existingMeta?.gamePlan)) return sendApiError(res, 400, 'BAD_REQUEST', 'gamePlan is daemon-owned');
         delete patch.metadata.gamePlan;
-        if (existingMeta?.gamePlan) patch.metadata.gamePlan = existingMeta.gamePlan;
         if ('publishShareId' in patch.metadata) return sendApiError(res, 400, 'BAD_REQUEST', 'publishShareId is daemon-owned');
-        if (existingMeta?.engineProfile) patch.metadata.engineProfile = existingMeta.engineProfile;
-        if (Number.isFinite(existingMeta?.gameRunSucceededAt)) patch.metadata.gameRunSucceededAt = existingMeta.gameRunSucceededAt;
-        if (existingMeta?.publishShareId) patch.metadata.publishShareId = existingMeta.publishShareId;
-        if (!Object.prototype.hasOwnProperty.call(patch.metadata, 'starterChecklistDismissed')
-            && typeof existingMeta?.starterChecklistDismissed === 'boolean') {
-          patch.metadata.starterChecklistDismissed = existingMeta.starterChecklistDismissed;
-        }
-        if (existingMeta?._commentFiles) patch.metadata._commentFiles = existingMeta._commentFiles;
         if (
           'scenarioBinding' in patch.metadata
           && JSON.stringify(patch.metadata.scenarioBinding)
@@ -2319,25 +2331,8 @@ export function registerProjectRoutes(app: Express, ctx: RegisterProjectRoutesDe
               'baseDir is immutable after import; use a new import to change it',
             );
           }
-          patch.metadata = {
-            ...patch.metadata,
-            baseDir: existingMeta.baseDir,
-            ...(existingMeta.importedFrom === 'folder'
-              ? { importedFrom: 'folder' }
-              : {}),
-            ...(existingMeta.importedFrom === 'project-location'
-              ? { importedFrom: 'project-location' }
-              : {}),
-            ...(typeof existingMeta.projectLocationId === 'string'
-              ? { projectLocationId: existingMeta.projectLocationId }
-              : {}),
-            ...(existingMeta.fromTrustedPicker === true
-              ? { fromTrustedPicker: true as const }
-              : {}),
-            ...(existingMeta.orchestratorWorkspace
-              ? { orchestratorWorkspace: existingMeta.orchestratorWorkspace }
-              : {}),
-          };
+          // Even a valid echo cannot add fields to the trusted workspace.
+          delete patch.metadata.orchestratorWorkspace;
         } else if ('baseDir' in patch.metadata) {
           // Non-imported project trying to acquire a baseDir → reject (only
           // /api/import/folder can set it).
@@ -2351,30 +2346,15 @@ export function registerProjectRoutes(app: Express, ctx: RegisterProjectRoutesDe
             'orchestratorWorkspace can only be set via POST /api/import/folder or POST /api/projects/:id/working-dir',
           );
         }
-        if (existingMeta?.scenarioBinding) {
-          patch.metadata = {
-            ...patch.metadata,
-            scenarioBinding: existingMeta.scenarioBinding,
-          };
-        }
-        // `updateProject` replaces metadata wholesale, so a patch that simply
-        // omits the daemon-owned example binding would erase the user's
-        // example without ever naming it.
-        if (existingMeta?.exampleBinding) {
-          patch.metadata = {
-            ...patch.metadata,
-            exampleBinding: existingMeta.exampleBinding,
-          };
-        }
       }
-      if (patch.metadata?.linkedDirs) {
-        const existing = getProject(db, String(req.params.id));
+      if (patch.metadata?.linkedDirs !== undefined) {
+        if (!Array.isArray(patch.metadata.linkedDirs)) return sendApiError(res, 400, 'INVALID_LINKED_DIR', 'linkedDirs must be an array');
         const validated = validateLinkedDirs(patch.metadata.linkedDirs);
         if (validated.error) {
           return sendApiError(res, 400, 'INVALID_LINKED_DIR', validated.error);
         }
         patch.metadata.linkedDirs =
-          existing?.metadata?.fromTrustedPicker === true
+          patchProject.metadata?.fromTrustedPicker === true
             ? patch.metadata.linkedDirs
             : validated.dirs;
       }
@@ -2386,12 +2366,11 @@ export function registerProjectRoutes(app: Express, ctx: RegisterProjectRoutesDe
       if (typeof patch.customInstructions === 'string' && patch.customInstructions.length > 5000) {
         return sendApiError(res, 400, 'BAD_REQUEST', 'customInstructions exceeds 5 000 character limit');
       }
-      if (Object.prototype.hasOwnProperty.call(patch, 'skillId')) {
-                const skillValidation = await validateProjectSkillId(patch.skillId);
-        if (!skillValidation.ok) {
-          return sendApiError(res, 400, skillValidation.code, skillValidation.message);
-        }
-        patch.skillId = skillValidation.id;
+      // Validate only the incoming fields. Existing folder links may have
+      // gone offline and must not block an unrelated rename.
+      if (patch.metadata) {
+        patch.metadata = { ...patchProject.metadata, ...patch.metadata };
+        if (patch.metadata.entryFile === null) delete patch.metadata.entryFile;
       }
       const project = updateProject(db, req.params.id, patch);
       if (!project)
@@ -2425,23 +2404,30 @@ export function registerProjectRoutes(app: Express, ctx: RegisterProjectRoutesDe
           beforeRetry: () => releaseProjectHolds(project.id),
         });
         let guides;
+        let checkpoints;
         try {
           // Detach before deleting the row so an immediately reused project ID
           // can never lose its new guides to the asynchronous cleanup.
           const work = ctx.paths.RUNTIME_DATA_DIR && isoWorkDir(ctx.paths.RUNTIME_DATA_DIR, project.id);
-          if (work && await hasGuideDirectory(work)) {
+          if (work && await canStageOwnedDirectory(work)) {
             guides = await stageProjectDirsForDelete(path.dirname(work), [path.basename(work)], batch);
+          }
+          // Only the daemon's shadow repository participates in deletion.
+          // Detach before removing the row, so reusing the id is safe.
+          const store = ctx.paths.RUNTIME_DATA_DIR && checkpointStoreDir(ctx.paths.RUNTIME_DATA_DIR, project.id);
+          if (store && isSafeId(project.id) && await canStageOwnedDirectory(store)) {
+            checkpoints = await stageProjectDirsForDelete(path.dirname(store), [project.id], batch);
           }
           dbDeleteProject(db, project.id);
         } catch (error) {
-          await Promise.all([staged.rollback(), guides?.rollback()]);
+          await Promise.all([staged.rollback(), guides?.rollback(), checkpoints?.rollback()]);
           throw error;
         }
         const body: ProjectDeleteResponse = { ok: true };
         res.json(body);
         // The directory is detached before acknowledging deletion; walking its
         // contents must not delay the response or hold the mutation queue.
-        void Promise.all([staged.commit(), guides?.commit()]).catch((error: unknown) => {
+        void Promise.all([staged.commit(), guides?.commit(), checkpoints?.commit()]).catch((error: unknown) => {
           console.warn('Failed to remove staged project directory', project.id, error);
         });
       } finally {
@@ -2768,7 +2754,7 @@ export function registerProjectFileRoutes(app: Express, ctx: RegisterProjectFile
 
   function setProjectPreviewHeaders(res: Response) {
     res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('X-Content-Type-Options', 'nosniff');
+    setDocumentRestrictions(res);
     res.setHeader('Content-Security-Policy', projectPreviewCsp);
   }
 
@@ -2787,13 +2773,13 @@ export function registerProjectFileRoutes(app: Express, ctx: RegisterProjectFile
   // enabling isolation does not blank out otherwise-working artifacts.
   //
   // The web host renders the powered iframe with `allow-same-origin` at the
-  // daemon's host-swapped preview origin (see
+  // daemon's project-specific preview origin (see
   // apps/web/src/runtime/powered-preview.ts), so this document gets same-origin
   // Workers/storage for sibling /powered assets while the shared /api
   // middleware rejects browser requests from that origin to normal daemon APIs.
   function setPoweredPreviewHeaders(res: Response) {
     res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('X-Content-Type-Options', 'nosniff');
+    setDocumentRestrictions(res);
     res.setHeader('Document-Isolation-Policy', 'isolate-and-credentialless');
     // Let cross-origin-isolated contexts embed these bytes (the doc + its
     // worker/wasm/asset subresources under the same /powered prefix).
@@ -2801,7 +2787,14 @@ export function registerProjectFileRoutes(app: Express, ctx: RegisterProjectFile
     // No CORS headers: powered documents and their relative subresources load
     // from the same /powered loopback origin. Foreign browser origins must not
     // get read access to project files by adding an Origin header.
-    res.removeHeader('Content-Security-Policy');
+    // A /powered path alone does not establish origin isolation. Only the
+    // daemon's project-host middleware can attest to it.
+    if (res.locals.projectPoweredPreview === true) {
+      res.setHeader('Content-Security-Policy',
+        "sandbox allow-scripts allow-forms allow-downloads allow-same-origin allow-pointer-lock; object-src 'none'; form-action 'none'");
+    } else {
+      setRawProjectHeaders(res);
+    }
   }
 
   function rejectInternalVersionPath(res: Response, value: unknown): boolean {
@@ -3758,9 +3751,7 @@ export function registerProjectFileRoutes(app: Express, ctx: RegisterProjectFile
       }
       const relPath = await resolvePreviewServedPath(projectId, requestedPath, project?.metadata);
       // PreviewModal loads artifact HTML via srcdoc, giving the iframe Origin: "null".
-      // data: URIs, file://, and some sandboxed iframes also send null — all are
-      // local-only callers, so this is safe. Real cross-origin sites send a real
-      // origin and remain blocked by the browser's same-origin policy.
+      // This origin is opaque and conveys no user or application authority.
       if (req.headers.origin === 'null') {
         res.header('Access-Control-Allow-Origin', '*');
       }
@@ -3785,7 +3776,7 @@ export function registerProjectFileRoutes(app: Express, ctx: RegisterProjectFile
         projectId,
         relPath,
         project?.metadata,
-        undefined,
+        () => setRawProjectHeaders(res),
         skipHtmlPreviewBridge ? undefined : async (file) => {
           const transformed = await maybeResolveVitePreviewHtml({
             file,
@@ -4150,7 +4141,7 @@ export function registerProjectFileRoutes(app: Express, ctx: RegisterProjectFile
     }
   });
 
-  app.post(/^\/api\/projects\/([^/]+)\/files\/(.+)\/versions\/([^/]+)\/restore$/u, async (req, res) => {
+  app.post(/^\/api\/projects\/([^/]+)\/files\/(.+)\/versions\/([^/]+)\/restore$/u, publicFileMutationHandler(ctx.publicFileMutations, async (req, res) => {
     try {
       const params = req.params as unknown as { 0?: string; 1?: string; 2?: string };
       const projectId = String(params[0] ?? '');
@@ -4216,7 +4207,7 @@ export function registerProjectFileRoutes(app: Express, ctx: RegisterProjectFile
         String(err?.message || err),
       );
     }
-  });
+  }));
 
   app.get(/^\/api\/projects\/([^/]+)\/files\/(.+)\/versions\/([^/]+)$/u, async (req, res) => {
     try {
@@ -4277,6 +4268,7 @@ export function registerProjectFileRoutes(app: Express, ctx: RegisterProjectFile
         fileSplat,
         project?.metadata,
       );
+      setRawProjectHeaders(res);
       res.type(file.mime).send(file.buffer);
     } catch (err: any) {
       const status = err && err.code === 'ENOENT' ? 404 : 400;

@@ -3,6 +3,7 @@
 // then built one stage per turn. The state lives on `metadata.gamePlan`, is
 // daemon-owned, and is absent on projects that never needed planning (an
 // imported game, a project from before the rule).
+import { approvedVisualTarget, gameVisualTargetLines } from './game-visual.js';
 import type { GameEngineId, GameTemplateSummary } from './game-project.js';
 import type { Project, ProjectMetadata } from './projects.js';
 
@@ -37,6 +38,10 @@ export interface GamePlanState {
    * approval so every build turn sees the plan, whatever the transcript keeps.
    */
   approvedPlan?: string;
+  /** Fingerprint of the approved turn. Older plans may not have one. */
+  approvedRevision?: string;
+  /** Number of stages explicitly reviewed by the user. */
+  stageCount?: number;
 }
 
 /** Whether work on this project must wait for the user to approve its plan. */
@@ -44,15 +49,49 @@ export function gamePlanIsPending(metadata: Pick<ProjectMetadata, 'gamePlan'> | 
   return metadata?.gamePlan?.status === 'planning';
 }
 
-/** GET /api/projects/:id/game-plan. `plan` is null when the project needs no plan. */
-export interface GamePlanResponse {
-  plan: GamePlanState | null;
+export interface PlanProposal {
+  messageId: string;
+  content: string;
 }
 
-/** POST /api/projects/:id/game-plan/approve. */
+export interface GamePlanProposal extends PlanProposal {
+  revision: string;
+  visualTarget?: string;
+  stageCount: number;
+}
+
+/** Preserve the exact turn for optimistic concurrency. A heading alone may be a partial reply. */
+export function gamePlanProposal(turn: {
+  id: string; content: string; role: string; runStatus?: string | null | undefined; resultDeliveryState?: string | null | undefined;
+} | null | undefined): (PlanProposal & { stageCount: number; visualTarget?: string }) | null {
+  if (!turn?.id || turn.role !== 'assistant' || turn.runStatus !== 'succeeded' ||
+    (turn.resultDeliveryState && turn.resultDeliveryState !== 'delivered') ||
+    !turn.content || turn.content.length > GAME_PLAN_RECORD_MAX_CHARS || /<question-form\b/iu.test(turn.content)) return null;
+  const content = turn.content.replace(/<pixo-title>[\s\S]*?<\/pixo-title>|<pixo-[a-z-]+\b[^>]*\/>/giu, '').trim();
+  const lines = content.split(/\r?\n/u).map(line => line.trim().replace(/^(?:#{1,6}\s*|[-*]\s+)?(?:\*\*)?/u, '').replace(/\*\*$/u, '').trim());
+  if (!/^(?:step\s+4\s+of\s+5\b|第\s*4\s*步\s*[/／]\s*共\s*5\s*步)/iu.test(lines[0] ?? '') ||
+      !/^(?:ready for approval\.|等待批准。)$/iu.test(lines[lines.length - 1] ?? '')) return null;
+  const stages = lines.map(line => /^(?:stage\s+|阶段\s*)(\d+)(?:\s*(?:of\s+|[/／]\s*(?:共\s*)?)(\d+))?\s*[:：]\s*\S/iu.exec(line)).filter(m => !!m);
+  if (stages.length < 3 || stages.length > 6 || stages.some((m, i) => Number(m[1]) !== i + 1 ||
+    (m[2] !== undefined && Number(m[2]) !== stages.length))) return null;
+  const visualTarget = approvedVisualTarget(content);
+  if (gameVisualTargetLines(content).length && !visualTarget) return null;
+  return { messageId: turn.id, content: turn.content, stageCount: stages.length, ...(visualTarget ? { visualTarget } : {}) };
+}
+
+/** GET /api/projects/:id/game-plan. Only complete proposals are offered for review. */
+export interface GamePlanResponse {
+  plan: GamePlanState | null;
+  proposal?: GamePlanProposal;
+  /** Requested for a single turn when offering a conversation handoff. */
+  stageReview?: { messageId: string; status: GameStageReview };
+}
+
+export type GameStageReview = 'needs-replay' | 'needs-comparison' | 'ready';
+
+/** POST /api/projects/:id/game-plan/approve. Art spending has a separate authorization. */
 export interface ApproveGamePlanRequest {
-  /** The art budget the user approves together with the plan. Omitted, no budget changes. */
-  artBudgetCredits?: number;
+  proposal: PlanProposal;
 }
 
 export interface ApproveGamePlanResponse {

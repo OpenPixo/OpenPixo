@@ -18,7 +18,7 @@ vi.mock("node:child_process", async (load) => {
     return state.child;
   }) as typeof actual.execFile };
 });
-import { captureProcessSnapshot } from "../src/process.js";
+import { captureProcessSnapshot, captureProcessSnapshotsByPids } from "../src/process.js";
 
 const platformDescriptor = Object.getOwnPropertyDescriptor(process, "platform")!;
 afterEach(() => { Object.defineProperty(process, "platform", platformDescriptor); state.calls = []; });
@@ -46,10 +46,12 @@ describe("explicit Windows snapshot budget", () => {
     }
   });
 
-  it("keeps existing default callers and Windows parsing unchanged", async () => {
+  it("bounds both full and filtered Windows probes by default", async () => {
     Object.defineProperty(process, "platform", { value: "win32", configurable: true });
     state.mode = "success";
     expect(await captureProcessSnapshot()).toEqual([{ pid: 80, ppid: 1, command: "owned", startedAtMs: 1234 }]);
-    expect(state.calls[0]?.options.timeout).toBeUndefined();
+    await captureProcessSnapshotsByPids([80]);
+    expect(state.calls.map(call => call.options.timeout)).toEqual([5000, 5000]);
+    expect(state.calls.every(call => call.options.killSignal === "SIGKILL")).toBe(true);
   });
 });

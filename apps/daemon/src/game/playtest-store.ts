@@ -65,6 +65,7 @@ export function normalizeGamePlaytestReport(value: GamePlaytestReport, shots: Ga
   if ((value.snapshots === undefined) !== (value.assertions === undefined)) return invalid();
   const snapshots = checkedSnapshots(value.snapshots ?? []);
   return { completed: value.completed, inputSupported: value.inputSupported, durationMs: value.durationMs,
+    ...(value.inputReplayed === true && value.completed && value.inputSupported ? { inputReplayed: true } : {}),
     ...(value.assertions !== undefined ? { snapshots, assertions: checkedAssertions(value.assertions, snapshots) } : {}),
     frames, console: messages, pageErrors: value.pageErrors, fps: fps ? { min: fps.min, avg: fps.avg, samples: fps.samples } : null,
     ...(value.reasonCode ? { reasonCode: value.reasonCode } : {}), ...(overview ? { overview } : {}),

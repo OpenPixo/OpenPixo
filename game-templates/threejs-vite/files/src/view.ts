@@ -5,7 +5,7 @@ type View = 'first-person-3d' | 'third-person-3d' | 'top-down-3d' | 'isometric-3
 type Viewport = Pick<DOMRect, 'left' | 'top' | 'width' | 'height'>;
 
 export function parsePerspective(source: string): View {
-  const view: unknown = JSON.parse(source)?.perspective ?? null;
+  const view: unknown = JSON.parse(source.replace(/^\uFEFF/u, ''))?.perspective ?? null;
   switch (view) {
     case 'first-person-3d': case 'third-person-3d': case 'top-down-3d': case 'isometric-3d':
     case 'hd-2d': case null:

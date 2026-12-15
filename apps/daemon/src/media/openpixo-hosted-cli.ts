@@ -13,8 +13,9 @@ openpixo-sfx (sound effect, --duration up to 10 s), openpixo-voice (voice line, 
 and 3D models (one --image, no prompt, makes a GLB) in three qualities: openpixo-model3d-draft (cheapest),
 openpixo-model3d (medium, the default) and openpixo-model3d-high (detailed, costs the most), and openpixo-walk-video
 (one --image walk sheet becomes a looping clip under a second; the sprite-walk-8dir recipe uses it):
-  ${PRODUCT_CLI_NAME} media quote --model <id> --project <id> (--prompt <text> | --prompt-file <path|->) [--aspect 1:1|2:3|3:2] [--image <path>]… [--duration <seconds>] [--voice <name>] [--json]
-      Get a server price for exactly this request. Nothing is spent; --image files are uploaded privately to your account.
+  ${PRODUCT_CLI_NAME} media quote --model <id> --project <id> (--prompt <text> | --prompt-file <path|->) [--aspect 1:1|2:3|3:2] [--size WxH] [--resolution 1k|2k|4k] [--sheet CxR --output <path>] [--image <path>]… [--duration <seconds>] [--voice <name>] [--json]
+      Get a server price for exactly this request. Explicit images and the game's enabled style image are uploaded
+      privately to your account. Pass --no-reference when quoting and generating to skip the game's style image once.
   ${PRODUCT_CLI_NAME} media generate --surface image|audio|model3d|video --model <id> --project <id> (--prompt … | --prompt-file …) [--image <path>]… [--duration <seconds>] [--voice <name>] [--quote <id>] [--request-id <id>]
       Without --quote, asks you to confirm the price in this terminal. --quote <id> confirms a quote you
       already reviewed. --request-id reuses a confirmed request after a failure without paying twice.
@@ -27,10 +28,12 @@ export function isOpenPixoHostedModel(model: unknown): boolean {
 
 interface HostedFlags {
   prompt: string | null; model: string; aspect?: string | undefined; 'cloud-style'?: string | undefined;
+  width?: number | undefined; height?: number | undefined; sheet?: unknown;
+  output?: string | undefined; resolution?: string | undefined; background?: string | undefined;
   /** Audio: the length in seconds as typed, and the voice, which the cloud calls a style. */
   duration?: string | undefined; voice?: string | undefined;
   /** With a project, references are resolved and priced by the daemon. */
-  project?: string | undefined; images?: string[] | undefined;
+  project?: string | undefined; images?: string[] | undefined; 'no-reference'?: boolean | undefined;
 }
 
 function hostedStyle(flags: HostedFlags): string | undefined {
@@ -53,6 +56,9 @@ function quoteBody(flags: HostedFlags) {
 export async function requestOpenPixoQuote(daemonUrl: string, flags: HostedFlags): Promise<OpenPixoGenerationQuote> {
   const body = quoteBody(flags);
   if (!flags.project) {
+    if (flags.width !== undefined || flags.height !== undefined || flags.sheet || flags.resolution || flags.output) {
+      throw new AccountCliError('BAD_REQUEST', 'Image output options need --project <id>.');
+    }
     if (flags.images?.length) throw new AccountCliError('BAD_REQUEST', 'Reference images need --project <id>.');
     const api = await accountCliApi(daemonUrl);
     return api<OpenPixoGenerationQuote>('/cloud-media/quote', 'POST', body);
@@ -66,7 +72,10 @@ export async function requestOpenPixoQuote(daemonUrl: string, flags: HostedFlags
     response = await fetch(`${base}/api/projects/${encodeURIComponent(flags.project)}/media/openpixo-quote`, {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(120_000),
       headers: { 'Content-Type': 'application/json', Origin: new URL(base).origin, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-      body: JSON.stringify({ service: body.service, ...body.params, images: flags.images ?? [] }),
+      body: JSON.stringify({ service: body.service, ...body.params, images: flags.images ?? [],
+        width: flags.width, height: flags.height, sheet: flags.sheet, background: flags.background,
+        resolution: flags.resolution, output: flags.output,
+        ...(flags['no-reference'] === true ? { noReference: true } : {}) }),
     });
   } catch {
     throw new AccountCliError('CLOUD_UNAVAILABLE', 'The OpenPixo daemon could not be reached.');
@@ -76,10 +85,11 @@ export async function requestOpenPixoQuote(daemonUrl: string, flags: HostedFlags
   return data;
 }
 
-export function describeQuote(quote: OpenPixoGenerationQuote): string {
+export function describeQuote(quote: OpenPixoGenerationQuote & { styleReference?: string }): string {
   const extras = [quote.breakdown.longPrompt ? `+${quote.breakdown.longPrompt} long prompt` : '',
     quote.breakdown.extraReferences ? `+${quote.breakdown.extraReferences} extra references` : ''].filter(Boolean).join(', ');
-  return `${quote.credits} credits for ${quote.service}${extras ? ` (${quote.breakdown.base} base, ${extras})` : ''}; available ${quote.available}; quote ${quote.quoteId} expires ${quote.expiresAt}`;
+  const style = quote.styleReference ? `Game style image: ${quote.styleReference}\n` : '';
+  return `${style}${quote.credits} credits for ${quote.service}${extras ? ` (${quote.breakdown.base} base, ${extras})` : ''}; available ${quote.available}; quote ${quote.quoteId} expires ${quote.expiresAt}`;
 }
 
 async function askYesNo(question: string): Promise<boolean> {
@@ -103,6 +113,7 @@ export async function confirmOpenPixoHosted(daemonUrl: string, flags: HostedFlag
     }
     const quote = await requestOpenPixoQuote(daemonUrl, flags);
     console.error(describeQuote(quote));
+    if (quote.available < quote.credits) throw new AccountCliError('INSUFFICIENT_CREDITS', 'Not enough credits for this request.');
     if (!await askYesNo(`Spend ${quote.credits} credits? / 确认消耗 ${quote.credits} 积分？ [y/N] `)) {
       throw new AccountCliError('GENERATION_CONFIRMATION_REQUIRED', 'Not confirmed; nothing was spent.');
     }

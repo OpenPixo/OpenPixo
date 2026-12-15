@@ -1,4 +1,5 @@
 import type { Recipe } from '@openpixo/contracts';
+import { referenceLimit } from '../media/style-reference.js';
 import { AUDIO_MODELS_BY_KIND, IMAGE_MODELS, MODEL3D_MODELS, VIDEO_MODELS, MEDIA_PROVIDERS, canonicalMediaModelId, type MediaModel } from '../media/models.js';
 
 export class RecipeNoModelError extends Error { readonly code = 'RECIPE_NO_MODEL'; }
@@ -39,10 +40,13 @@ export function hostedRecipeModelIds(recipe: Recipe, hasReferences: boolean): st
  * budget) only after all of them, so a recipe never spends credits while a tool that
  * costs nothing extra could make the image.
  */
-export function selectRecipeModel(recipe: Recipe, models: MediaModel[], availableProviders: ReadonlySet<string>, override?: string, hosted: readonly string[] = []): MediaModel {
+export function selectRecipeModel(recipe: Recipe, models: MediaModel[], availableProviders: ReadonlySet<string>, override?: string, hosted: readonly string[] = [], styleImageCount = 0): MediaModel {
   const preferredIds = [...(recipe.models?.recommended ?? []), ...(recipe.models?.fallback ?? [])]
     .filter(id => id !== 'codex-image');
-  const fits = (model: MediaModel | undefined): model is MediaModel => Boolean(model) && (recipe.models?.requires ?? []).every(cap => model!.caps.includes(cap));
+  // A text preset with a game image is now an image edit. Keep all other capability requirements.
+  const required = (recipe.models?.requires ?? []).map(cap => styleImageCount && cap === 't2i' ? 'i2i' : cap);
+  const fits = (model: MediaModel | undefined): model is MediaModel => !!model
+    && (!styleImageCount || referenceLimit(model) >= styleImageCount) && required.every(cap => model.caps.includes(cap));
   const find = (id: string) => models.find(model => model.id === canonicalMediaModelId(id));
   const own = override ? [override] : [...preferredIds,
     ...models.filter(model => model.provider !== 'codex-cli' && availableProviders.has(model.provider)).map(model => model.id),
@@ -55,6 +59,7 @@ export function selectRecipeModel(recipe: Recipe, models: MediaModel[], availabl
     const model = find(id);
     if (fits(model) && hosted.includes(model.id)) return model;
   }
+  if (styleImageCount) throw new RecipeNoModelError(`No available image model can take all ${styleImageCount} pictures including the game style. Choose a compatible model, remove a picture or skip the style image for this run (--no-reference).`);
   // Only OpenPixo's hosted service removes backgrounds, so no own tool can stand in for it.
   if (recipe.models?.requires.includes('remove-bg')) throw new RecipeNoModelError('Background removal runs on OpenPixo credits: sign in to use it, or use the free flat-background tool.');
   throw new RecipeNoModelError('No usable model: configure a provider with the required capabilities in Settings → Media providers.');

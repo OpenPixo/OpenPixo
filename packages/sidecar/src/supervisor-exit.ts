@@ -1,5 +1,15 @@
 import { constants } from "node:os";
 
+/** Only ESRCH confirms death. On a denied or transient probe, try again next tick. */
+export function ownerHasExited(pid: number, probe: (pid: number, signal: 0) => boolean = process.kill): boolean {
+  try {
+    probe(pid, 0);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException | null)?.code === "ESRCH";
+  }
+}
+
 /**
  * Exit status the supervisor reports for its target.
  *

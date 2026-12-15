@@ -2,6 +2,7 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { GameStage, gameStageContent } from '../../../src/components/game/GameStage';
+import { previewUrl } from '../../../src/components/game/GameRun';
 import { I18nProvider } from '../../../src/i18n';
 
 function liveFrame(engine?: Parameters<typeof gameStageContent>[0]['engine']) {
@@ -13,6 +14,10 @@ function liveFrame(engine?: Parameters<typeof gameStageContent>[0]['engine']) {
 afterEach(cleanup);
 
 describe('live game frame', () => {
+  it('refuses the application origin even when the workbench runs on loopback', () => {
+    expect(previewUrl(window.location.origin + '/api/projects/fixture/raw/game.html')).toBeNull();
+    expect(liveFrame('phaser').getAttribute('allow')).toContain("camera 'none'");
+  });
   it.each(['phaser', 'threejs'] as const)('never shows page scrollbars for the canvas engine %s', (engine) => {
     expect(liveFrame(engine).getAttribute('scrolling')).toBe('no');
   });

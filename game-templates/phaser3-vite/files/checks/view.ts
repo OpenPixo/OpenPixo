@@ -6,12 +6,12 @@ import { createBoardSession, selectedKit, type Rules } from '../src/kit.ts';
 import { kitConfig } from '../src/kit-data.ts';
 import { roomView } from '../src/action-board.ts';
 
-const config = JSON.parse(readFileSync(new URL('../src/openpixo-view.json', import.meta.url), 'utf8'));
+const config = JSON.parse(readFileSync(new URL('../src/openpixo-view.json', import.meta.url), 'utf8').replace(/^\uFEFF/u, ''));
 readPerspective(config.perspective);
 const kit = selectedKit(config.modules);
 const json = (file: string) => {
   const url = new URL(`../src/${file}.json`, import.meta.url);
-  return existsSync(url) ? JSON.parse(readFileSync(url, 'utf8')) : undefined;
+  return existsSync(url) ? JSON.parse(readFileSync(url, 'utf8').replace(/^\uFEFF/u, '')) : undefined;
 };
 const modules = Object.fromEntries(await Promise.all((config.modules ?? []).map(async (id: string) => {
   assert.match(id, /^[a-z][a-z0-9-]*$/);

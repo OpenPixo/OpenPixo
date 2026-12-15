@@ -1,8 +1,5 @@
-import { createHash } from 'node:crypto';
-import { readFile, realpath } from 'node:fs/promises';
-import path from 'node:path';
 import { PublishCloudError } from '../account/errors.js';
-import type { BundleFile } from './bundle.js';
+import { readPublicFile, type BundleFile } from './bundle.js';
 
 export const UPLOAD_CONCURRENCY = 4;
 export const UPLOAD_ATTEMPTS = 4;
@@ -33,13 +30,10 @@ export function uploadUrl(baseUrl: string, version: number, relative: string): s
 }
 
 async function readChecked(rootDir: string, file: BundleFile): Promise<Buffer> {
-  const absolute = await realpath(path.join(rootDir, ...file.path.split('/')));
-  const body = await readFile(absolute);
-  // The manifest is already signed into the token, so a changed file could only fail on the server.
-  if (body.length !== file.size || createHash('sha256').update(body).digest('hex') !== file.sha256) {
+  try { return await readPublicFile(rootDir, file); }
+  catch {
     throw new PublishUploadError('PUBLISH_FILES_CHANGED', `${file.path} changed while publishing. Publish again when nothing is rebuilding the game.`);
   }
-  return body;
 }
 
 /** Retries what can heal on its own: lost connections, rate limits and server errors. */

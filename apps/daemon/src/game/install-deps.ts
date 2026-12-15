@@ -1,14 +1,15 @@
+import { stopGameProcess, superviseGameProcess } from './process.js';
 import { GAME_PACKAGE_LOCKS, gamePackageManager } from './package-manager.js';
 import { npmRegistryEnv } from './npm-registry.js';
 import { gamePackageCacheSetup } from './package-caches.js';
 import { beginGameInstall, gameInstallState } from './install-state.js';
-import { withoutDaemonMode } from '../daemon-mode-env.js';
+import { projectCommandEnv } from '../daemon-mode-env.js';
 import { withEnv } from './child-env.js';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { createCommandInvocation, forceStopWindowsProcessTree } from '@openpixo/platform';
+import { createCommandInvocation } from '@openpixo/platform';
 import type { GameInstallDepsResult, GamePackageManager } from '@openpixo/contracts';
 
 export const GAME_INSTALL_LOG_LIMIT = 64 * 1024;
@@ -111,12 +112,29 @@ export async function resolveGameCommandTool(argv: readonly string[], resolveToo
 }
 
 type InstallPlan = Omit<GameInstallDepsResult, 'status' | 'reasonCode'> & { status: 'ready' | 'failed';
-  reasonCode?: 'NODE_MISSING' | 'PACKAGE_MANAGER_MISSING'; executable?: string; argv?: string[]; node?: string };
+  reasonCode?: 'NODE_INCOMPATIBLE' | 'NODE_MISSING' | 'PACKAGE_MANAGER_MISSING'; executable?: string; argv?: string[]; node?: string };
+/** Probe the selected executable only when a project directly executes typed scripts. */
+export async function supportsGameScripts(cwd: string, node: string | null, requested?: readonly string[]): Promise<boolean> {
+  const manifest = await readPackageManifest(cwd).catch(() => null);
+  const scripts = manifest?.scripts;
+  if (!scripts || typeof scripts !== 'object' || !Object.entries(scripts).some(([name, script]) =>
+    (!requested || requested.includes(name)) && typeof script === 'string' && /(?:^|[;&|])\s*node\s+['"]?[^\s;&|]+\.[cm]?ts['"]?(?:\s|$)/u.test(script))) return true;
+  if (!node || !path.isAbsolute(node)) return false;
+  return new Promise(resolve => {
+    // A fixed expression, never game content. NODE_OPTIONS may turn type stripping off.
+    execFile(node, ['-p', 'Boolean(process.features && process.features.typescript)'], {
+      windowsHide: true, timeout: 4000, maxBuffer: 4096, env: projectCommandEnv(process.env),
+    }, (error, stdout) => resolve(!error && stdout.trim() === 'true'));
+  });
+}
+
 export async function prepareGameDependencyInstall(cwd: string, resolveTool: GameToolResolver): Promise<InstallPlan> {
   const requestedPackageManager = await detectGamePackageManager(cwd);
   const node = await resolveTool('node');
   if (!node) return { status: 'failed', reasonCode: 'NODE_MISSING', requestedPackageManager,
     message: 'Install Node.js, restart OpenPixo, and try again. https://nodejs.org/en/download' };
+  if (!await supportsGameScripts(cwd, node)) return { status: 'failed', reasonCode: 'NODE_INCOMPATIBLE', requestedPackageManager,
+    message: 'This game runs TypeScript directly. Select Node.js 24 with type stripping enabled, restart OpenPixo and try again.' };
   const resolved = await resolveGamePackageManager(requestedPackageManager, resolveTool);
   if (!resolved) return { status: 'failed', reasonCode: 'PACKAGE_MANAGER_MISSING', requestedPackageManager,
     message: `Neither ${requestedPackageManager} nor npm is available on PATH` };
@@ -160,19 +178,29 @@ async function executeInstall(packageManager: GamePackageManager, executable: st
   const registry = await npmRegistryEnv({ env: process.env, cwd });
   if (registry.npm_config_registry) output(`Using the npm mirror ${registry.npm_config_registry}
 `);
+  // An agent sandbox can forbid writes to daemon storage. Keep the Windows
+  // job and the project install note even when startup recovery is unavailable.
+  const recoveryRoot = await mkdir(path.join(dataDir, 'game-processes', 'active'), { recursive: true })
+    .then(() => dataDir, () => undefined);
+  if (signal?.aborted) return { exitCode: null, timedOut: false, cancelled: true };
   const spawnedAtMs = Date.now();
   const child = spawn(invocation.command, invocation.args, {
     cwd, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32', windowsHide: true,
     windowsVerbatimArguments: invocation.windowsVerbatimArguments,
-    env: withEnv(withoutDaemonMode(process.env), { ...registry, ...caches.env,
+    env: withEnv(projectCommandEnv(process.env), { ...registry, ...caches.env,
       PATH: `${path.dirname(node)}${path.delimiter}${process.env.PATH ?? ''}`, PIXO_DATA_DIR: dataDir }),
   });
+  superviseGameProcess(child, spawnedAtMs, invocation.command, recoveryRoot);
   let timedOut = false;
   let cancelled = false;
+  let stopping: Promise<void> | undefined;
   const kill = () => {
-    if (!child.pid) return;
-    if (process.platform === 'win32') void forceStopWindowsProcessTree(child.pid, { spawnedAtMs }).catch(error => output(String(error)));
-    else { try { process.kill(-child.pid, 'SIGKILL'); } catch { child.kill('SIGKILL'); } }
+    stopping ??= stopGameProcess(child, spawnedAtMs).catch(error => {
+      output(String(error));
+      child.kill('SIGKILL');
+    }).finally(() => {
+      child.stdout.destroy(); child.stderr.destroy();
+    });
   };
   const abort = () => { cancelled = true; kill(); };
   const timer = setTimeout(() => { timedOut = true; kill(); }, INSTALL_TIMEOUT_MS);
@@ -185,13 +213,14 @@ async function executeInstall(packageManager: GamePackageManager, executable: st
       child.once('error', reject);
       child.once('close', exitCode => resolve({ exitCode, timedOut, cancelled }));
     });
-  } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); }
+  } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); await stopping; }
 }
 
 /** Fixed install argv, bounded output, daemon-owned logs; callers supply the run authorization. */
 export async function installGameDependencies(cwd: string, dataDir: string, resolveTool: GameToolResolver,
   options: { execute?: ExecuteInstall; signal?: AbortSignal; onOutput?: (log: string) => void } = {}): Promise<GameInstallDepsResult> {
   const { executable, argv, node, ...plan } = await prepareGameDependencyInstall(cwd, resolveTool);
+  if (options.signal?.aborted) return { ...plan, status: 'failed', reasonCode: 'INSTALL_CANCELLED' };
   if (!executable || !argv || !node) return plan;
   let log = Buffer.alloc(0);
   const output = (chunk: string | Buffer) => {
@@ -202,6 +231,7 @@ export async function installGameDependencies(cwd: string, dataDir: string, reso
   let end: 'installed' | 'failed' | 'cut-short' = 'failed';
   let result: GameInstallDepsResult;
   try {
+    if (options.signal?.aborted) return { ...plan, status: 'failed', reasonCode: 'INSTALL_CANCELLED' };
     const exit = options.execute
       ? await options.execute(executable, argv, cwd, output)
       : await executeInstall(plan.packageManager!, executable, argv, cwd, output, node, dataDir, options.signal);

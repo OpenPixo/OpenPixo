@@ -66,6 +66,9 @@ describe("payload desktop delegation", () => {
   it("forwards only the OS invite URL across an outer-to-payload cold start", () => {
     const deeplink = "openpixo://workspace/invite/continue?nonce=payload-cold-start";
     expect(findPackagedDeeplinkArg(["OpenPixo.exe", "--unrelated", deeplink])).toBe(deeplink);
+    const betaLink = deeplink.replace("openpixo:", "openpixo-beta:");
+    expect(findPackagedDeeplinkArg(["OpenPixo.exe", betaLink])).toBe(deeplink);
+    expect(findPackagedDeeplinkArg(["OpenPixo.exe", "openpixo-fake://invite"])).toBeNull();
     expect(findPackagedDeeplinkArg(["OpenPixo.exe", "--unrelated"])).toBeNull();
     const plan = planPackagedPayloadDesktopDelegation(fakeRuntime(false), {
       currentPid: 4321,

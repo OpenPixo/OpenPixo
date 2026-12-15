@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { App } from '../../src/App';
@@ -166,6 +166,25 @@ describe('App first-run agent auto-select', () => {
     cleanup();
     vi.unstubAllGlobals();
     vi.clearAllMocks();
+  });
+
+  it('allows a manual health retry without replaying an already successful bootstrap', async () => {
+    mockedLoadConfig.mockReturnValue(firstRunConfig());
+    mockedFetchDaemonConfig.mockResolvedValue({});
+    mockedDaemonIsLive.mockResolvedValue(false);
+    vi.useFakeTimers();
+    try {
+      render(<App />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+      expect(mockedFetchDaemonConfig).not.toHaveBeenCalled();
+      expect(screen.getByRole('alert').textContent).toContain('local service');
+      mockedDaemonIsLive.mockResolvedValue(true);
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Retry' })); });
+      expect(mockedFetchDaemonConfig).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole('alert')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('does not render the Home entry before first-run onboarding routing is known', async () => {

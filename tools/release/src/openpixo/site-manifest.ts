@@ -2,7 +2,10 @@ import { existsSync, readFileSync } from "node:fs";
 
 import { writeJson } from "../storage/common.ts";
 import { parseSiteManifest, type Release } from "../site/data.ts";
-import { compareVersions } from "./common.ts";
+import { join } from "node:path";
+import { compareVersions, sha256File } from "./common.ts";
+import { releaseSignature } from "./publish.ts";
+import { verifyPublicFeed } from "./feed-signature.ts";
 import { readMetadata, releaseOrigin, type ReleaseMetadata } from "./metadata.ts";
 
 /** The website repository's path of the one manifest its download pages are generated from. */
@@ -33,8 +36,7 @@ export function readSiteManifest(path: string): SiteReleaseManifest {
 
 /**
  * Promotes a published stable release to the site's current download and moves
- * the previous one into history. An unsigned release is listed only when
- * explicitly allowed, and the page then labels it unsigned.
+ * the previous one into history.
  */
 export function promoteSiteRelease(
   manifest: SiteReleaseManifest,
@@ -42,8 +44,8 @@ export function promoteSiteRelease(
   options: { allowUnsigned?: boolean } = {},
 ): SiteReleaseManifest {
   if (metadata.channel !== "stable") throw new Error("the download page lists stable releases only");
-  if (!metadata.platforms.win.signed && !options.allowUnsigned) {
-    throw new Error("refusing to list an unsigned build on the download page (--allow-unsigned lists it, labelled unsigned)");
+  if (!metadata.platforms.win.signed && options.allowUnsigned !== true) {
+    throw new Error("refusing to list an unsigned build on the download page");
   }
   const release = siteRelease(metadata);
   if (manifest.current != null && compareVersions(release.version, manifest.current.version) <= 0) {
@@ -55,11 +57,18 @@ export function promoteSiteRelease(
   };
 }
 
-export function updateSiteManifest(options: {
+export async function updateSiteManifest(options: {
   artifactsDir: string; version: string; channel: string; manifestPath: string; allowUnsigned?: boolean;
-}): SiteReleaseManifest {
+}): Promise<SiteReleaseManifest> {
   const metadata = readMetadata(options.artifactsDir, options.version, options.channel);
-  const next = promoteSiteRelease(readSiteManifest(options.manifestPath), metadata, { allowUnsigned: options.allowUnsigned });
+  await verifyPublicFeed(metadata);
+  const installer = metadata.platforms.win.artifacts.installer;
+  if (await sha256File(join(options.artifactsDir, installer.name)) !== installer.sha256) {
+    throw new Error("Installer changed since metadata generation");
+  }
+  const next = promoteSiteRelease(readSiteManifest(options.manifestPath), metadata, options);
+  const error = await releaseSignature(options, metadata);
+  if (error) throw new Error(error);
   writeJson(options.manifestPath, next);
   return next;
 }

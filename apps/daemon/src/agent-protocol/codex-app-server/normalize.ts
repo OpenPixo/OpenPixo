@@ -608,7 +608,9 @@ export function createCodexAppServerNormalizer(
         patchFiles.delete(id);
         for (const change of item.changes) {
           if (!isRecord(change) || !str(change.path)) continue;
-          const execItem = toExecItem({ ...item, id: patchFileItemId(id, str(change.path)), changes: [change] });
+          // Match the preview's absolute display path as well as its id.
+          const path = cwd ? resolve(cwd, str(change.path)) : str(change.path);
+          const execItem = toExecItem({ ...item, id: patchFileItemId(id, path), changes: [{ ...change, path }] });
           if (execItem) routeFrame({ type: lifecycle, item: execItem });
         }
         previousEventWasMessage = false;

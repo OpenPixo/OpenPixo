@@ -6,6 +6,7 @@ import { godotInstallFolderExecutable } from '../game/godot-locate.js';
 
 import { sandboxImportedProjectRootUnavailableReason } from '../sandbox-mode.js';
 import { parseOrchestratorWorkspace } from '../workspace-contract.js';
+import { pathsOverlap } from '../projects/path-policy.js';
 
 interface FolderImportDeps extends RouteDeps<'db' | 'http' | 'node' | 'ids' | 'paths' | 'imports' | 'auth' | 'projectStore' | 'conversations' | 'projectFiles' | 'validation'> {
 
@@ -116,8 +117,7 @@ export function createFolderImporter(
     orchestratorWorkspace?: OrchestratorWorkspace | null,
   ): Promise<string | null> {
     if (path.parse(normalizedPath).root === normalizedPath) return 'cannot import the filesystem root';
-    if (normalizedPath === RUNTIME_DATA_DIR_CANONICAL ||
-        normalizedPath.startsWith(RUNTIME_DATA_DIR_CANONICAL + path.sep)) {
+    if (pathsOverlap(normalizedPath, RUNTIME_DATA_DIR_CANONICAL)) {
       return 'cannot import the data directory';
     }
     const blocked = await blockedProjectRootReason(normalizedPath);

@@ -4,7 +4,7 @@ import { gamePlanIsPending, parseArtRequest, type FirstRunGuidePrefs, type First
 import { nextStageOffer } from '../../runtime/chat/next-stage';
 import type { ChatMessage } from '../../types';
 import { SAMPLE_TEMPLATE_ID } from '../new-game/wizard-state';
-import { cloudCanSpend, readyAgentSource } from '../onboarding/setup-readiness';
+import { cloudCanSpend, HOSTED_AGENT_ID, readyAgentSource } from '../onboarding/setup-readiness';
 
 /** The setting the walkthrough asks the user to drag, by its key in the sample's `tuning.json`. */
 export const GUIDE_TUNING_KEY = 'jumpPower';
@@ -42,9 +42,15 @@ export function guideAgent(input: {
   agents: Parameters<typeof readyAgentSource>[0]['agents'];
   config: Parameters<typeof readyAgentSource>[0]['config'];
 }): GuideAgent {
-  const source = readyAgentSource({ cloud: input.cloud, agents: input.agents, config: input.config });
+  // Setup may suggest a fallback. Here the composer already has a selection,
+  // so describe the tool that will actually receive the request.
+  const selected = input.config.mode === 'daemon' ? input.config.agentId : null;
+  const agents = input.config.mode === 'api' ? []
+    : selected ? input.agents.filter(agent => agent.id === selected) : input.agents;
+  const source = readyAgentSource({ cloud: input.cloud, agents, config: input.config });
   if (source) return source.kind === 'hosted' ? 'credits' : 'own';
   if (input.loading) return 'loading';
+  if (input.config.mode === 'api' || (selected && selected !== HOSTED_AGENT_ID)) return 'needs-setup';
   // Credits without an agent is a broken install: buying more would not fix it.
   if (cloudCanSpend(input.cloud) || !input.cloudAvailable) return 'needs-setup';
   return input.cloud.signedIn ? 'needs-credits' : 'needs-sign-in';
@@ -67,7 +73,8 @@ export function firstRunHint(input: {
   const { guide, metadata, messages, running } = input;
   if (!guide || running || !metadata || metadata.templateId === SAMPLE_TEMPLATE_ID) return null;
   const unseen = (hint: FirstRunHint) => !guide.hintsSeen?.includes(hint);
-  const reply = lastReply(messages)?.content ?? '';
+  const latest = messages[messages.length - 1];
+  const reply = latest?.role === 'assistant' && latest.runStatus === 'succeeded' ? latest.content : '';
   if (unseen('art') && reply && parseArtRequest(reply)) return 'art';
   if (unseen('plan') && gamePlanIsPending(metadata) && reply) return 'plan';
   if (unseen('stage') && nextStageOffer(metadata.gamePlan, reply)) return 'stage';

@@ -78,17 +78,27 @@ export function godotMovieSamples(files: string[], request: ParsedGamePlaytestRe
 // A scripted run is ephemeral. Preserve the project's autoloads, override.cfg, imported
 // assets and UID cache. Never hard-link a game file or follow links outside its tree.
 async function copyProject(source: string, destination: string) {
-  const ignored = new Set(['.git', '.hg', '.svn', 'node_modules', '.pixo-skills']);
+  const ignored = new Set(['node_modules', 'export_credentials.cfg', 'export_presets.cfg', 'desktop.ini', 'thumbs.db']);
+  const godotCache = new Set(['imported', 'uid_cache.bin', 'global_script_class_cache.cfg', 'extension_list.cfg', 'scene_groups_cache.cfg', 'mono']);
   let bytes = 0, entries = 0;
   async function walk(from: string, to: string) {
     await mkdir(to);
     for (const entry of await readdir(from, { withFileTypes: true })) {
-      if (ignored.has(entry.name)) continue;
+      const name = entry.name.toLowerCase();
+      const relativeDir = path.relative(source, from).toLowerCase();
+      if (ignored.has(name) || (name.startsWith('.') && !['.godot', '.import', '.gdignore'].includes(name))) continue;
+      if (!relativeDir && entry.isDirectory() && ['build', 'dist', 'exports', 'export'].includes(name)) continue;
+      if (relativeDir === '.godot' && !godotCache.has(name)) continue;
+      if (/\.(?:pem|p12|pfx|keystore|jks|key|log)$/iu.test(name)) continue;
       const src = path.join(from, entry.name), dest = path.join(to, entry.name);
       if (++entries > 100_000) throw new Error('Too many files in the Godot playtest copy');
-      if (entry.isDirectory()) await walk(src, dest);
-      else if (entry.isFile()) {
-        bytes += (await lstat(src)).size;
+      const info = await lstat(src);
+      if (info.isSymbolicLink() || (info.isFile() && info.nlink !== 1) || (entry.isDirectory() && path.relative(src, await realpath(src)))) {
+        throw new Error('Scripted Godot playtests require regular project files without links');
+      }
+      if (entry.isDirectory() && info.isDirectory()) await walk(src, dest);
+      else if (entry.isFile() && info.isFile()) {
+        bytes += info.size;
         if (bytes > 4 * 1024 ** 3) throw new Error('Godot playtest copy exceeds 4 GiB');
         await copyFile(src, dest, constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL);
       } else throw new Error('Scripted Godot playtests require regular project files without links');
@@ -110,7 +120,7 @@ async function readPlaybackFile(dir: string, name: string, maxBytes: number): Pr
     throw error;
   });
   if (!info) return null;
-  if (!info.isFile() || info.isSymbolicLink() || info.size > maxBytes || (await realpath(dir)) !== dir) {
+  if (!info.isFile() || info.nlink !== 1 || info.isSymbolicLink() || info.size > maxBytes || (await realpath(dir)) !== dir) {
     throw new Error('Unsafe or oversized Godot state file');
   }
   const reader = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));

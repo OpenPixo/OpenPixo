@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { NtExecutable, NtExecutableResource, Resource } from "resedit";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ToolPackCache } from "@/cache/index.js";
 import { resolveToolPackConfig, type ToolPackConfig } from "@/config/index.js";
@@ -22,6 +22,7 @@ const APP_VERSION = "1.2.3";
 const roots: string[] = [];
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   for (const root of roots.splice(0)) await rm(root, { force: true, recursive: true });
 });
 
@@ -180,6 +181,45 @@ describe("Windows archive cache keys follow the packaged config", () => {
 });
 
 describe("Windows launcher payload cache key", () => {
+  it.runIf(process.platform === "win32")("binds both payload caches to signer and timestamp policy, ignoring unrelated host state", async () => {
+    const config = configFor(await tempRoot("pack-sign-"), "zip", { signed: true });
+    const paths = resolveWinPaths(config);
+    await mkdir(dirname(paths.packagedConfigPath), { recursive: true });
+    await writeFile(paths.packagedConfigPath, "{}");
+    const keysFor = async () => {
+      const keys: CapturedKeys = {};
+      const cache = {
+        acquire: async ({ node }: { node: { id: string; key: string } }) => {
+          keys[node.id] = node.key;
+          if (node.id === "win.launcher-payload") throw STOP;
+          return { entryPath: "fake" };
+        },
+      } as unknown as ToolPackCache;
+      const built = { cacheEntryPath: "fixture", unpackedRoot: "fixture" } as WinBuiltAppManifest;
+      await expect(buildWinLauncherPayloadArchive(config, paths, built, cache)).rejects.toBe(STOP);
+      return Object.values(keys);
+    };
+    vi.stubEnv("PIXO_WIN_SIGN_METHOD", "certificate");
+    vi.stubEnv("PIXO_WIN_SIGN_PUBLISHER", "CN=Example");
+    vi.stubEnv("PIXO_WIN_SIGN_CERT_SHA1", "aa".repeat(20));
+    const before = await keysFor();
+    expect(before).toHaveLength(2);
+    vi.stubEnv("PIXO_WIN_SIGN_AZURE_CORRELATION_ID", "unrelated");
+    expect(await keysFor()).toEqual(before);
+    for (const [name, value] of Object.entries({
+      PIXO_WIN_SIGN_PUBLISHER: "CN=Other",
+      PIXO_WIN_SIGN_CERT_SHA1: "bb".repeat(20),
+      PIXO_WIN_SIGN_TIMESTAMP_URL: "https://example.test/stamp",
+    })) {
+      const old = process.env[name];
+      vi.stubEnv(name, value);
+      const keys = await keysFor();
+      expect(keys[0], name).not.toBe(before[0]);
+      expect(keys[1], name).not.toBe(before[1]);
+      vi.stubEnv(name, old);
+    }
+  });
+
   it.runIf(process.platform === "win32")("changes when only a dependency under node_modules changes", async () => {
     const keyFor = async (unpackedRoot: string): Promise<string> => {
       const dir = await tempRoot("openpixo-win-payload-");

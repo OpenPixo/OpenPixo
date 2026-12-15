@@ -45,7 +45,8 @@ export function classifyChatRunCloseStatus(params: {
   protocolCompletionShutdownRequested?: boolean;
   artifactQuietShutdownRequested: boolean;
   turnCompletedCleanly: boolean;
-  artifactProducedThisRun: boolean;
+  /** Retained for older callers. File writes affect retries, never process success. */
+  artifactProducedThisRun?: boolean;
 }): 'canceled' | 'succeeded' | 'failed' {
   if (params.cancelRequested) return 'canceled';
   if (params.code === 0) return 'succeeded';
@@ -65,9 +66,6 @@ export function classifyChatRunCloseStatus(params: {
     params.code === null &&
     (params.signal === 'SIGTERM' || params.signal === 'SIGKILL');
   if (artifactQuietShutdown) return 'succeeded';
-  if (params.code != null && params.code !== 0 && params.artifactProducedThisRun) {
-    return 'succeeded';
-  }
   if (params.turnCompletedCleanly) return 'succeeded';
   return 'failed';
 }
@@ -108,9 +106,8 @@ export function applyClaudeStreamJsonRunBookkeeping(
   // non-zero exit after a normal result (#3373) carries no isError flag and
   // keeps taking the clean path.
   const errorTermination = event.type === 'usage' && event.isError === true;
-  if (!errorTermination) {
-    run.turnCompletedCleanly = true;
-  }
+  // A result error can follow an apparently clean message_delta.
+  run.turnCompletedCleanly = !errorTermination;
   if (run.stdinOpen) {
     if (run.child?.stdin && !run.child.stdin.destroyed) {
       try { run.child.stdin.end(); } catch {}

@@ -1,13 +1,15 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { stopGameProcess, superviseGameProcess } from './process.js';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import path from 'node:path';
-import { createCommandInvocation, forceStopWindowsProcessTree } from '@openpixo/platform';
+import { createCommandInvocation } from '@openpixo/platform';
 import type { EngineCommand, EngineProfile, GameInstallDepsResult, GameRunStatus } from '@openpixo/contracts';
 import { gameLocalUrl } from './verify.js';
 import { missingGameToolGuidance } from './verify-tools.js';
-import { withoutDaemonMode } from '../daemon-mode-env.js';
+import { withEnv } from './child-env.js';
+import { projectCommandEnv } from '../daemon-mode-env.js';
 import { gameDependenciesInstalled, prepareGameDependencyInstall, resolveGameCommandDirectory } from './install-deps.js';
 import { playsBeforeInstall, startInstantServer, warmUpDevServer, type InstantServer } from './instant-server.js';
 import type { InstantPackages } from './templates.js';
@@ -72,27 +74,28 @@ async function loopbackPort(): Promise<number> {
   });
 }
 
-/**
- * Whether the package script a web command runs starts Vite. Only Vite knows
- * `--strictPort`; webpack, Parcel and other dev servers refuse an unknown flag.
- */
-async function runsVite(cwd: string, command: EngineCommand): Promise<boolean> {
-  const script = command.argv[1] === 'run' ? command.argv[2] : undefined;
-  if (!script) return false;
-  try {
-    const manifest = JSON.parse((await readFile(path.join(cwd, 'package.json'), 'utf8')).replace(/^﻿/u, '')) as { scripts?: Record<string, unknown> };
-    const text = manifest.scripts?.[script];
-    return typeof text === 'string' && /(?:^|[\s;&|(/])vite(?=\s|$)/u.test(text);
-  } catch { return false; }
+/** Forward flags only to a known server. Custom servers receive HOST and PORT in the environment. */
+export function gameWebServerArgs(script: string, argv: readonly string[], port: number): string[] {
+  const args = argv.slice(1);
+  const direct = script.trim();
+  if (/[;&|\r\n]/u.test(direct)) return args;
+  const vite = /^vite(?:\s|$)/u.test(direct);
+  const next = /^next\s+(?:dev|start)(?:\s|$)/u.test(direct);
+  if (!vite && !next && !/^(?:webpack(?:-dev-server|\s+serve)|parcel|astro\s+(?:dev|preview))(?:\s|$)/u.test(direct)) return args;
+  if (argv[0] === 'npm' && !args.includes('--')) args.push('--');
+  args.push(next ? '--hostname' : '--host', '127.0.0.1', '--port', String(port));
+  if (vite) args.push('--strictPort');
+  return args;
 }
 
-async function killTree(child: ChildProcess, spawnedAtMs: number): Promise<void> {
-  if (!child.pid) return;
-  if (process.platform === 'win32') await forceStopWindowsProcessTree(child.pid, { spawnedAtMs });
-  else {
-    try { process.kill(-child.pid, 'SIGKILL'); }
-    catch { child.kill('SIGKILL'); }
-  }
+async function gameWebScript(cwd: string, command: EngineCommand): Promise<string> {
+  const script = command.argv[1] === 'run' ? command.argv[2] : undefined;
+  if (!script) return '';
+  try {
+    const manifest = JSON.parse((await readFile(path.join(cwd, 'package.json'), 'utf8')).replace(/^\uFEFF/u, '')) as { scripts?: Record<string, unknown> };
+    const text = manifest.scripts?.[script];
+    return typeof text === 'string' ? text : '';
+  } catch { return ''; }
 }
 
 /** Owns project processes until their pipes close; neither commands nor argv come from HTTP. */
@@ -265,10 +268,9 @@ export class GameRunManager {
     const { instant } = entry;
     const port = web ? await loopbackPort() : undefined;
     if (entry.stopRequested) { entry.state.status = 'exited'; return; }
-    const strictPort = web && await runsVite(cwd, command);
+    const script = web ? await gameWebScript(cwd, command) : '';
     if (entry.stopRequested) { entry.state.status = 'exited'; return; }
-    const argv = web ? [...command.argv.slice(1), ...(tool === 'npm' && !command.argv.includes('--') ? ['--'] : []), '--host', '127.0.0.1', '--port', String(port),
-      ...(strictPort ? ['--strictPort'] : [])] : ['--path', cwd];
+    const argv = web ? gameWebServerArgs(script, [tool, ...command.argv.slice(1)], port!) : ['--path', cwd];
     if (!entry.logFile) {
       const logRef = await this.openLog(entry);
       if (entry.stopRequested) { entry.state.status = 'exited'; return; }
@@ -280,8 +282,10 @@ export class GameRunManager {
       // Only hide console windows for web dev servers; on Windows `windowsHide: true` passes SW_HIDE and hides Godot's GUI window.
       cwd, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32', windowsHide: web,
       windowsVerbatimArguments: invocation.windowsVerbatimArguments,
-      env: { ...withoutDaemonMode(process.env), PIXO_DATA_DIR: this.dataDir },
+      env: withEnv(projectCommandEnv(process.env), { PIXO_DATA_DIR: this.dataDir,
+        ...(web ? { HOST: '127.0.0.1', PORT: String(port) } : {}) }),
     });
+    superviseGameProcess(child, entry.spawnedAtMs, invocation.command, this.dataDir);
     entry.child = child;
     child.once('exit', () => {
       clearTimeout(entry.startupTimer);
@@ -334,7 +338,7 @@ export class GameRunManager {
 
   private async cleanupTree(entry: RunEntry): Promise<void> {
     if (!entry.child) return;
-    entry.cleanup ??= killTree(entry.child, entry.spawnedAtMs!).finally(() => { delete entry.cleanup; });
+    entry.cleanup ??= stopGameProcess(entry.child, entry.spawnedAtMs!).finally(() => { delete entry.cleanup; });
     await entry.cleanup;
   }
 }

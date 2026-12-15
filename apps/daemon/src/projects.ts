@@ -1,14 +1,14 @@
 // @ts-nocheck
-// Project files registry. Each project is a folder under
-// <projectRoot>/.pixo/projects/<projectId>/. The frontend's project list
-// (localStorage) carries metadata; this module is the single owner of the
-// on-disk content (HTML artifacts, sketches, uploaded images, pasted text).
+// Project file registry for managed and imported folders. Project metadata
+// lives in SQLite, while this module owns the files on disk.
 //
 // All paths flowing in from HTTP handlers are validated against the project
 // directory to prevent path traversal — see resolveSafe().
 
-import { constants as fsConstants, createReadStream } from 'node:fs';
-import { link, lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
+import { constants as fsConstants } from 'node:fs';
+import { link, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
+import { writePrivateFileAtomic } from './storage/private-file.js';
+import { containsPath, isPortableSegment } from './projects/path-policy.js';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import JSZip from 'jszip';
@@ -28,7 +28,7 @@ import {
   isPublicationGuardedArtifactKind,
 } from './artifacts/publication-guard.js';
 import { normalizeArtifactRuntimeImports } from './artifacts/runtime-compat.js';
-import { isIgnoredProjectDirName, isSkippedProjectDir } from './project-ignored-dirs.js';
+import { isEngineCacheDirAt, isIgnoredProjectDirName, isSkippedProjectDir } from './project-ignored-dirs.js';
 import { isReservedProjectFilePath, isReservedProjectFileSegment } from './project-reserved-paths.js';
 import {
   isSandboxImportedProjectRootAllowed,
@@ -48,13 +48,19 @@ export const projectFileWriteTestHooks = {
   afterCommit: null as null | ((write: { safeName: string; target: string; body: Buffer | string }) => Promise<void> | void),
 };
 
-function createLazyArchiveFileStream(filePath: string): Readable {
+function createLazyArchiveFileStream(filePath: string, expected: { dev: number; ino: number }): Readable {
   return Readable.from((async function* readFileChunks() {
-    const noFollow = fsConstants.O_NOFOLLOW ?? 0;
-    const source = createReadStream(filePath, {
-      flags: fsConstants.O_RDONLY | noFollow,
-    });
-    for await (const chunk of source) yield chunk;
+    // The path can change after the walk but before JSZip requests its bytes.
+    const file = await open(filePath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+    try {
+      const actual = await file.stat();
+      if (!actual.isFile() || actual.nlink > 1 || actual.dev !== expected.dev || actual.ino !== expected.ino) {
+        throw new Error('archive file changed during download');
+      }
+      yield* file.createReadStream({ autoClose: false });
+    } finally {
+      await file.close();
+    }
   })());
 }
 
@@ -256,8 +262,9 @@ export async function ensureProjectSubdir(projectsRoot, projectId, subdir, metad
   const dir = await ensureProject(projectsRoot, projectId, metadata);
   const raw = typeof subdir === 'string' ? subdir.trim() : '';
   if (!raw) return { absDir: dir, relDir: '' };
+  assertVisibleForImportedProject(raw, metadata);
   const relDir = sanitizePath(raw);
-  const target = await resolveSafeReal(dir, relDir);
+  const target = await resolveSafeReal(dir, relDir, metadata);
   await mkdir(target, { recursive: true });
   return { absDir: target, relDir };
 }
@@ -291,13 +298,13 @@ export async function deleteProjectFolder(projectsRoot, projectId, name, metadat
 // auto-selected tab.
 export async function detectEntryFile(dir: string): Promise<string | null> {
   try {
-    await stat(path.join(dir, 'index.html'));
-    return 'index.html';
-  } catch { /* not found */ }
-  try {
     const entries = await readdir(dir, { withFileTypes: true });
-    const htmlFile = entries.find((e) => e.isFile() && /\.html?$/i.test(e.name));
-    if (htmlFile) return htmlFile.name;
+    const pages = entries.filter(e => e.isFile() && !e.name.startsWith('.') && /\.html?$/i.test(e.name));
+    pages.sort((a, b) => Number(b.name === 'index.html') - Number(a.name === 'index.html'));
+    for (const page of pages) {
+      const info = await lstat(path.join(dir, page.name)).catch(() => null);
+      if (info?.isFile() && info.nlink === 1) return page.name;
+    }
   } catch { /* ignore */ }
   return null;
 }
@@ -325,7 +332,8 @@ async function collectFiles(dir, relDir, out, shouldSkipDir?: (name: string, sib
     let st;
     let manifest;
     try {
-      st = await stat(full);
+      st = await lstat(full);
+      if (!st.isFile() || st.nlink > 1) continue;
       manifest = await readManifestForPath(projectRoot, rel);
     } catch (err) {
       if (err && err.code === 'ENOENT') continue;
@@ -378,7 +386,8 @@ export async function createProjectArchiveStream(projectsRoot, projectId, root, 
     // prefix check would let the literal path stay under projectRoot, then
     // collectArchiveEntries() / readFile() would follow the symlink at
     // open() time and zip files outside the project tree.
-    archiveRoot = await resolveSafeReal(projectRoot, root);
+    archiveRoot = await resolveSafeReal(projectRoot, root, metadata);
+    await assertArchiveSelection(projectRoot, root, archiveRoot, true);
     archiveBaseName = path.basename(archiveRoot);
   }
 
@@ -413,7 +422,7 @@ export async function createProjectArchiveStream(projectsRoot, projectId, root, 
 
   const zip = new JSZip();
   for (const entry of entries) {
-    zip.file(entry.relPath, createLazyArchiveFileStream(entry.fullPath), {
+    zip.file(entry.relPath, createLazyArchiveFileStream(entry.fullPath, entry), {
       date: new Date(entry.mtime),
       binary: true,
     });
@@ -443,6 +452,20 @@ export async function buildBatchArchive(projectsRoot, projectId, fileNames, meta
   return { buffer: await collectArchiveStream(stream), baseName };
 }
 
+/** Selected paths must be reachable by the ordinary visible directory walk. */
+async function assertArchiveSelection(dir: string, name: string, real: string, directory: boolean) {
+  const root = await realpath(dir);
+  const selected = validateProjectPath(name).split('/');
+  if (path.relative(path.join(root, ...selected), real) !== '' || selected.some(part => part.startsWith('.') || !isPortableSegment(part))) {
+    throw new Error('hidden or linked paths are not eligible for archive');
+  }
+  let parent = root;
+  for (const segment of directory ? selected : selected.slice(0, -1)) {
+    if (isIgnoredProjectDirName(segment) || isEngineCacheDirAt(parent, segment)) throw new Error('ignored path is not eligible for archive');
+    parent = path.join(parent, segment);
+  }
+}
+
 export async function createBatchArchiveStream(projectsRoot, projectId, fileNames, metadata?) {
   const projectRoot = resolveProjectDir(projectsRoot, projectId, metadata);
   const eligible = [];
@@ -451,61 +474,19 @@ export async function createBatchArchiveStream(projectsRoot, projectId, fileName
   for (const name of fileNames) {
     let filePath;
     try {
-      filePath = resolveSafe(projectRoot, name);
+      filePath = await resolveSafeReal(projectRoot, name, metadata);
+      await assertArchiveSelection(projectRoot, name, filePath, false);
     } catch (err) {
       rejected.push({ name, reason: `invalid path: ${err?.message || err}` });
       continue;
     }
 
-    // Mirror the visible-file allowlist from collectFiles/collectArchiveEntries:
-    // reject any hidden segment, .artifact.json sidecars, and symlinks at any
-    // level of the path (not just the final basename).
-    const relSegments = path.relative(projectRoot, filePath).split(path.sep);
-    let hidden = false;
-    for (const seg of relSegments) {
-      if (seg.startsWith('.')) {
-        hidden = true;
-        break;
-      }
-    }
-    if (hidden) {
-      rejected.push({ name, reason: 'hidden segments are not eligible for archive' });
-      continue;
-    }
-    if (path.basename(filePath).endsWith('.artifact.json')) {
+    if (path.basename(filePath).toLowerCase().endsWith('.artifact.json')) {
       rejected.push({ name, reason: 'artifact sidecars are not eligible for archive' });
       continue;
     }
 
-    // Walk each path segment from projectRoot to the target with lstat,
-    // rejecting intermediate symlinks that could escape the project tree.
-    let walk = projectRoot;
-    let symlinkFound = false;
-    for (const seg of relSegments) {
-      walk = path.join(walk, seg);
-      let segStat;
-      try {
-        segStat = await lstat(walk);
-      } catch (err) {
-        if (err && err.code === 'ENOENT') {
-          rejected.push({ name, reason: `segment not found: ${seg}` });
-          break;
-        }
-        throw err;
-      }
-      if (segStat.isSymbolicLink()) {
-        symlinkFound = true;
-        break;
-      }
-    }
-    if (symlinkFound) {
-      rejected.push({ name, reason: 'symlinks are not eligible for archive' });
-      continue;
-    }
-    if (rejected.length > 0 && rejected[rejected.length - 1].name === name) continue;
-
-    // Final stat on the resolved path (guards against TOCTOU between segment
-    // walk and read, and catches non-regular files).
+    // Record the identity checked again when the stream opens its file.
     let st;
     try {
       st = await lstat(filePath);
@@ -521,12 +502,12 @@ export async function createBatchArchiveStream(projectsRoot, projectId, fileName
       rejected.push({ name, reason: 'symlinks are not eligible for archive' });
       continue;
     }
-    if (!st.isFile()) {
+    if (!st.isFile() || st.nlink > 1) {
       rejected.push({ name, reason: 'not a regular file' });
       continue;
     }
 
-    eligible.push({ name, filePath, mtime: st.mtimeMs });
+    eligible.push({ name: validateProjectPath(name), filePath, mtime: st.mtimeMs, dev: st.dev, ino: st.ino });
   }
 
   // Fail-fast: any rejected entry means the request is invalid — mirror the
@@ -548,7 +529,7 @@ export async function createBatchArchiveStream(projectsRoot, projectId, fileName
 
   const zip = new JSZip();
   for (const entry of eligible) {
-    zip.file(entry.name, createLazyArchiveFileStream(entry.filePath), {
+    zip.file(entry.name, createLazyArchiveFileStream(entry.filePath, entry), {
       date: new Date(entry.mtime),
       binary: true,
     });
@@ -582,7 +563,7 @@ async function collectArchiveEntries(dir, relDir, out) {
   }
   const siblings = entries.map((entry) => entry.name);
   for (const e of entries) {
-    if (e.name.startsWith('.')) continue;
+    if (e.name.startsWith('.') || !isPortableSegment(e.name)) continue;
     if (!e.isDirectory() && !e.isFile()) continue;
     const rel = relDir ? `${relDir}/${e.name}` : e.name;
     const full = path.join(dir, e.name);
@@ -591,13 +572,13 @@ async function collectArchiveEntries(dir, relDir, out) {
       await collectArchiveEntries(full, rel, out);
       continue;
     }
-    if (e.name.endsWith('.artifact.json')) continue;
+    if (e.name.toLowerCase().endsWith('.artifact.json')) continue;
     const st = await lstat(full);
     // A directory entry can be swapped for a symlink between readdir() and
     // metadata collection. Keep the archive allowlist fail-closed; the lazy
     // O_NOFOLLOW open below repeats the check when bytes are actually read.
-    if (!st.isFile() || st.isSymbolicLink()) continue;
-    out.push({ relPath: rel, fullPath: full, mtime: st.mtimeMs });
+    if (!st.isFile() || st.nlink > 1 || st.isSymbolicLink()) continue;
+    out.push({ relPath: rel, fullPath: full, mtime: st.mtimeMs, dev: st.dev, ino: st.ino });
   }
 }
 
@@ -967,8 +948,8 @@ export async function writeProjectFile(
   await projectFileWriteTestHooks.afterCommit?.({ safeName, target, body });
   if (validatedManifest) {
     const manifestFileName = artifactManifestNameFor(safeName);
-    const manifestTarget = await resolveSafeReal(dir, manifestFileName);
-    await writeFile(manifestTarget, JSON.stringify(validatedManifest, null, 2));
+    const manifestTarget = await resolveSafeReal(dir, manifestFileName, metadata);
+    await writePrivateFileAtomic(manifestTarget, JSON.stringify(validatedManifest, null, 2));
   }
   const st = await stat(target);
   const persistedManifest = await readManifestForPath(dir, safeName);
@@ -999,7 +980,7 @@ export async function reconcileHtmlArtifactManifest(projectsRoot, projectId, nam
 
   let target;
   try {
-    target = await resolveSafeReal(dir, safeName);
+    target = await resolveSafeReal(dir, safeName, metadata);
   } catch (err) {
     if (err && err.code === 'ENOENT') return null;
     throw err;
@@ -1016,7 +997,7 @@ export async function reconcileHtmlArtifactManifest(projectsRoot, projectId, nam
   if (await isViteDevHtmlEntry(dir, safeName, target)) return null;
 
   const manifestFileName = artifactManifestNameFor(safeName);
-  const manifestTarget = await resolveSafeReal(dir, manifestFileName);
+  const manifestTarget = await resolveSafeReal(dir, manifestFileName, metadata);
   try {
     const raw = await readFile(manifestTarget, 'utf8');
     return parseManifest(raw);
@@ -1045,7 +1026,7 @@ export async function reconcileHtmlArtifactManifest(projectsRoot, projectId, nam
     { preserveUpdatedAt: true },
   );
   if (!validated.ok || !validated.value) return null;
-  await writeFile(manifestTarget, JSON.stringify(validated.value, null, 2));
+  await writePrivateFileAtomic(manifestTarget, JSON.stringify(validated.value, null, 2));
   return validated.value;
 }
 
@@ -1055,6 +1036,8 @@ async function readManifestForPath(projectDirPath, relPath) {
   if (await isViteDevHtmlEntry(projectDirPath, relPath, fullPath)) return null;
   const manifestPath = path.join(projectDirPath, artifactManifestNameFor(relPath));
   try {
+    const info = await lstat(manifestPath);
+    if (!info.isFile() || info.nlink > 1) return inferLegacyManifest(relPath);
     const raw = await readFile(manifestPath, 'utf8');
     const parsed = parseManifest(raw);
     if (parsed) return parsed;
@@ -1133,7 +1116,7 @@ export async function renameProjectFile(projectsRoot, projectId, fromName, toNam
     }
   }
 
-  const manifestRename = await prepareArtifactManifestRename(dir, oldName, newName);
+  const manifestRename = await prepareArtifactManifestRename(dir, oldName, newName, metadata);
 
   await mkdir(path.dirname(targetPath), { recursive: true });
   await projectFileRenameTestHooks.beforeCommit?.({ source, target: targetPath });
@@ -1202,9 +1185,9 @@ async function uniqueRenameTempPath(source) {
   throw err;
 }
 
-async function prepareArtifactManifestRename(dir, oldName, newName) {
+async function prepareArtifactManifestRename(dir, oldName, newName, metadata?) {
   const oldManifestName = artifactManifestNameFor(oldName);
-  const oldManifestPath = await resolveSafeReal(dir, oldManifestName).catch((err) => {
+  const oldManifestPath = await resolveSafeReal(dir, oldManifestName, metadata).catch((err) => {
     if (err && err.code === 'ENOENT') return null;
     throw err;
   });
@@ -1219,7 +1202,7 @@ async function prepareArtifactManifestRename(dir, oldName, newName) {
   }
 
   const newManifestName = artifactManifestNameFor(newName);
-  const newManifestPath = await resolveSafeReal(dir, newManifestName);
+  const newManifestPath = await resolveSafeReal(dir, newManifestName, metadata);
   const targetManifestPath = oldManifestPath === newManifestPath
     ? resolveSafe(dir, newManifestName)
     : newManifestPath;
@@ -1251,7 +1234,7 @@ async function commitArtifactManifestRename(manifestRename, newName) {
       : parsed;
     const validated = validateArtifactManifestInput(renamedManifest, newName);
     if (validated.ok && validated.value) {
-      await writeFile(oldManifestPath, JSON.stringify(validated.value, null, 2));
+      await writePrivateFileAtomic(oldManifestPath, JSON.stringify(validated.value, null, 2));
       await renameFilePath(oldManifestPath, newManifestPath, { noOverwrite: true });
       return;
     }
@@ -1284,7 +1267,7 @@ async function updateArtifactManifestRefsForRename(dir, oldName, newName) {
 
     const validated = validateArtifactManifestInput(updated.manifest, ownerName);
     if (!validated.ok || !validated.value) continue;
-    await writeFile(manifestFile.fullPath, JSON.stringify(validated.value, null, 2));
+    await writePrivateFileAtomic(manifestFile.fullPath, JSON.stringify(validated.value, null, 2));
   }
 }
 
@@ -1305,7 +1288,8 @@ async function collectArtifactManifestFiles(dir, relDir, out) {
       continue;
     }
     if (entry.isFile() && entry.name.endsWith('.artifact.json')) {
-      out.push({ relPath, fullPath });
+      const info = await lstat(fullPath);
+      if (info.isFile() && info.nlink === 1) out.push({ relPath, fullPath });
     }
   }
 }
@@ -1530,23 +1514,16 @@ export async function stageProjectDirsForDelete(
 function resolveSafe(dir, name) {
   const safePath = validateProjectPath(name);
   const target = path.resolve(dir, safePath);
-  if (!target.startsWith(dir + path.sep) && target !== dir) {
+  if (!containsPath(dir, target)) {
     throw new Error('path escapes project dir');
   }
   return target;
 }
 
-// Symlink-aware variant of resolveSafe. resolveSafe only does string-prefix
-// validation, which is fooled by symlinks *inside* the project tree
-// (a `assets/` symlink pointing at `/Users/me/.ssh` passes the prefix
-// check because the literal path stays under dir, but the OS follows
-// the link at open() time). This helper realpath()s the resolved
-// candidate (or its existing prefix, for writes that haven't created
-// the file yet) and re-validates against the realpath of dir, so
-// descendant symlinks can't reach outside the project. The resolved path is
-// then held to the reserved-folder rule and, given the project's metadata, the
-// imported-folder hidden rule (assertResolvedPathAllowed).
-async function resolveSafeReal(dir, name, metadata?) {
+// Validate both the requested name and the canonical destination. For new
+// files, canonicalize the deepest existing parent before any directories are created.
+export async function resolveSafeReal(dir: string, name: string, metadata?): Promise<string> {
+  assertVisibleForImportedProject(name, metadata);
   const candidate = resolveSafe(dir, name);
   const rootReal = await realpath(dir).catch(() => dir);
   let real;
@@ -1558,12 +1535,19 @@ async function resolveSafeReal(dir, name, metadata?) {
     // prefix and re-append the missing tail.
     real = await resolveExistingPrefix(candidate);
   }
-  if (!real.startsWith(rootReal + path.sep) && real !== rootReal) {
+  if (!containsPath(rootReal, real)) {
     const e = new Error('path escapes project dir via symlink');
     e.code = 'EPATHESCAPE';
     throw e;
   }
   assertResolvedPathAllowed(rootReal, real, metadata);
+  const info = await lstat(real).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+    return null;
+  });
+  if (info?.isSymbolicLink() || (info?.isFile() && info.nlink > 1)) {
+    throw Object.assign(new Error('linked project file is not accessible'), { code: 'EPATHESCAPE' });
+  }
   return real;
 }
 
@@ -1577,6 +1561,13 @@ async function resolveExistingPrefix(p) {
       return rest ? path.join(real, rest) : real;
     } catch (err) {
       if (!err || err.code !== 'ENOENT') throw err;
+      // realpath also returns ENOENT for dangling links. Never treat those
+      // as a missing output and create their target on a subsequent write.
+      const info = await lstat(prefix).catch(error => {
+        if (error.code !== 'ENOENT') throw error;
+        return null;
+      });
+      if (info?.isSymbolicLink()) throw Object.assign(new Error('dangling project link'), { code: 'EPATHESCAPE' });
     }
   }
   return p;
@@ -1602,6 +1593,7 @@ export function validateProjectPath(raw) {
   if (parts.some(isReservedProjectFileSegment)) {
     throw new Error('reserved project path');
   }
+  if (process.platform === 'win32' && parts.some(part => !isPortableSegment(part))) throw new Error('invalid file name');
   return parts.join('/');
 }
 
@@ -1617,7 +1609,9 @@ export function sanitizeName(raw) {
     .replace(/\s+/g, '-')
     .replace(/[^\p{L}\p{N}._-]/gu, '_')
     .replace(/^\.+/, '_')
+    .replace(/\.+$/u, '_')
     .trim();
+  if (cleaned && !isPortableSegment(cleaned)) return '_' + cleaned;
   return cleaned || `file-${Date.now()}`;
 }
 
@@ -1654,7 +1648,7 @@ function toProjectPath(raw) {
 // finalize / write operations outside `.pixo/projects/`.
 export function isSafeId(id) {
   if (typeof id !== 'string') return false;
-  if (id.length === 0 || id.length > 128) return false;
+  if (id.length === 0 || id.length > 128 || !isPortableSegment(id)) return false;
   if (/^\.+$/.test(id)) return false; // reject `.`, `..`, `...`, etc.
   return /^[A-Za-z0-9._-]+$/.test(id);
 }

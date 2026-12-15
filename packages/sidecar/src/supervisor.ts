@@ -14,7 +14,7 @@ import {
 import type { SidecarGenerationHandoffRequest } from "./client.js";
 import { requestJsonIpc } from "./json-ipc.js";
 import { retireSupervisedSidecarTargetTree } from "./process-retirement.js";
-import { supervisorExitCode } from "./supervisor-exit.js";
+import { ownerHasExited, supervisorExitCode } from "./supervisor-exit.js";
 import {
   readCurrentSidecarArgvStamp,
   resolvePrivateIpcPath,
@@ -138,9 +138,7 @@ function reportOwnerlessSurvivors(remainingPids: number[]): void {
 }
 
 const ownerTimer = ownerPid == null ? null : setInterval(() => {
-  try {
-    process.kill(ownerPid, 0);
-  } catch {
+  if (ownerHasExited(ownerPid)) {
     if (ownerTimer != null) clearInterval(ownerTimer);
     ownerShutdownTask ??= stopTargetAfterOwnerDeath().catch((error) => {
       console.error("sidecar supervisor failed to stop ownerless target", error);

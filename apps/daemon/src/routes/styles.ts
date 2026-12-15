@@ -6,6 +6,8 @@ import type { RouteDeps } from '../server-context.js';
 import { sendApiError } from '../http/api-errors.js';
 import { sendValidatedFile } from '../http/send-file.js';
 import { bearerTokenFromRequest } from '../http/tool-request-auth.js';
+import { requireUserApproval, sendRunStarted } from '../http/user-approval.js';
+import { validateStyleReference } from '../styles/reference.js';
 import { toolTokenRegistry } from '../tool-tokens.js';
 import { ArtStyleError, catalogLocale, getArtStyle, getProjectArtStyle, listArtStyles, resolveArtStylePreview, setProjectArtStyle, setProjectStyleReference } from '../styles/service.js';
 
@@ -72,16 +74,32 @@ export function registerStyleRoutes(app: Express, ctx: RegisterStyleRoutesDeps):
         error instanceof ArtStyleError ? error.code : 'INTERNAL_ERROR', error instanceof Error ? error.message : String(error));
     }
   });
-  // The user picks it in the app or with `pixo style reference`; an agent records the
-  // sample the user picked while planning. It only advises, so an agent may set it.
+  // Agents may record an advisory planning sample. Only the user can enable
+  // automatic attachment or change a picture already selected for automatic use.
   app.put('/api/projects/:id/style-reference', http.requireLocalDaemonRequest, async (req, res) => {
     const body = SetProjectStyleReferenceRequestSchema.safeParse(req.body);
-    if (!body.success) return sendApiError(res, 400, 'BAD_REQUEST', 'path must be a project-relative image path or null');
+    if (!body.success) return sendApiError(res, 400, 'BAD_REQUEST', 'Choose a project image for automatic use or clear it with a null path');
     const id = String(req.params.id);
     if (!await authorizeProject(req, res, id, true)) return;
     try {
-      const projectDir = (projectId: string) => resolveProjectDir(paths.PROJECTS_DIR, projectId, getProject(db, projectId)?.metadata);
-      return res.json(await setProjectStyleReference(db, projectDir, id, body.data.path,
+      const project = getProject(db, id);
+      if (!project) return sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'project not found');
+      const automatic = body.data.autoReference === true;
+      const approval = automatic || project.metadata?.styleReferenceAuto
+        ? await requireUserApproval(req, res, http, { action: 'style-reference', projectId: id, refusal: 'Only the user can change automatic style references' })
+        : undefined;
+      if (approval === null) return;
+      const root = resolveProjectDir(paths.PROJECTS_DIR, id, project.metadata);
+      const reference = await validateStyleReference(root, body.data.path, automatic);
+      if (approval && !approval.stillHolds()) return sendRunStarted(res);
+      const current = getProject(db, id);
+      if (!current || current.createdAt !== project.createdAt || root !== resolveProjectDir(paths.PROJECTS_DIR, id, current.metadata)
+        || current.metadata?.styleReference !== project.metadata?.styleReference
+        || current.metadata?.styleReferenceAuto !== project.metadata?.styleReferenceAuto
+        || current.metadata?.styleReferenceDigest !== project.metadata?.styleReferenceDigest) {
+        return sendApiError(res, 409, 'CONFLICT', 'The project or its style reference changed. Choose the image again.');
+      }
+      return res.json(setProjectStyleReference(db, id, reference,
         catalogLocale(req.query.locale ?? req.headers['accept-language'])) satisfies ProjectArtStyleResponse);
     } catch (error) {
       return sendApiError(res, error instanceof ArtStyleError ? error.status : 500,

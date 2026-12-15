@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { GameRunStatus, GameTuningParameter } from '@openpixo/contracts';
 import type { GameViewGuide } from '../../../src/components/first-run/ProjectGuide';
 import { renderGameView, routeFetch } from './game-view-harness';
+import { readTuningGameRun } from '../../../src/components/tuning/tuning-api';
 
 const parameter = (key: string) => ({ id: key, key, label: key, group: 'Player', owner: '', type: 'int', source: 'web-json', value: 460,
   defaultValue: 460, literal: '460', min: 100, max: 800, step: 10, filePath: 'src/tuning.json', line: 1, fileHash: 'h' }) as unknown as GameTuningParameter;
@@ -49,6 +50,33 @@ it('tells the card how the run is going and rings only a game that can be played
   await waitFor(() => expect(screen.getByTestId('guide').textContent).toBe('running'));
   expect(screen.getByTestId('panel-game-stage').className).toContain('ring');
   void view;
+});
+
+it('shares the stage run status with the tuning panel instead of polling twice', async () => {
+  vi.mocked(readTuningGameRun).mockClear();
+  renderGameView(controls({ tuning: { key: 'jumpPower', ring: 'ring' } }));
+  await screen.findAllByRole('slider');
+  expect(readTuningGameRun).not.toHaveBeenCalled();
+});
+
+it('counts sustained gamepad input once, without counting idle or hidden frames', async () => {
+  vi.useFakeTimers();
+  const getGamepads = vi.fn(() => [{ buttons: [{ pressed: false }], axes: [0.03] }]);
+  Object.defineProperty(navigator, 'getGamepads', { value: getGamepads, configurable: true });
+  try {
+    const view = renderGameView(controls());
+    await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+    expect(onPlayed).not.toHaveBeenCalled();
+    getGamepads.mockReturnValue([{ buttons: [{ pressed: true }], axes: [0] }]);
+    view.rerenderGame({ hidden: true });
+    await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+    expect(onPlayed).not.toHaveBeenCalled();
+    view.rerenderGame({ hidden: false });
+    await act(async () => { await vi.advanceTimersByTimeAsync(8_000); });
+    expect(onPlayed).toHaveBeenCalledOnce();
+  } finally {
+    Reflect.deleteProperty(navigator, 'getGamepads');
+  }
 });
 
 it('counts as playing only after the game has held the focus for a while', async () => {

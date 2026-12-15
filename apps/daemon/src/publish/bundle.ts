@@ -1,14 +1,15 @@
 import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
-import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises';
+import type { PublicGameFile } from '@openpixo/contracts';
+import { lstat, open, readdir, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
+import { containsPath, isPortableSegment } from '../projects/path-policy.js';
 
 /**
  * Early copies of the upload rules in specs/current/publish-and-rooms.md, for fast
  * errors only. The cloud enforces the real rules and owns the configured caps, so
  * a refusal the daemon lets through still comes back from the server.
  */
-export const PUBLISH_ALLOWED_EXTENSIONS = new Set(['html', 'js', 'mjs', 'css', 'json', 'map', 'wasm', 'png', 'jpg', 'jpeg', 'gif', 'webp',
+export const PUBLISH_ALLOWED_EXTENSIONS = new Set(['html', 'js', 'mjs', 'css', 'json', 'wasm', 'png', 'jpg', 'jpeg', 'gif', 'webp',
   'svg', 'avif', 'ico', 'mp3', 'ogg', 'wav', 'm4a', 'opus', 'webm', 'mp4', 'ttf', 'otf', 'woff', 'woff2', 'txt', 'xml', 'csv', 'atlas', 'fnt',
   'tmx', 'tsx', 'tmj', 'tsj', 'ldtk', 'bin', 'glb', 'gltf', 'ktx2', 'hdr', 'pxmo']);
 export const PUBLISH_PRECHECK_CAPS = { fileBytes: 50 * 1024 * 1024, files: 2000, pathLength: 512 };
@@ -16,16 +17,12 @@ export const PUBLISH_PRECHECK_CAPS = { fileBytes: 50 * 1024 * 1024, files: 2000,
 /** The game host answers these paths itself on every game's subdomain. */
 const RESERVED_ROOTS = new Set(['__rooms', '__openpixo']);
 const MAX_REFUSED_NAMED = 20;
-const HASH_CONCURRENCY = 8;
+const HASH_CONCURRENCY = 2;
 const OUTPUT_DIRECTORIES = ['dist', 'build', 'out', 'www'];
 /** A folder published as-is keeps its project files next to the game; those are not game content. */
 const STATIC_ROOT_SKIPPED = /^(package(-lock)?\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|yarn\.lock|bun\.lockb?|tsconfig.*\.json|(vite|webpack|rollup|eslint|prettier)\.config\.[^/]+|.*\.md|licen[cs]e(\.txt)?|notice(\.txt)?)$/iu;
 
-export interface BundleFile {
-  path: string;
-  size: number;
-  sha256: string;
-}
+export type BundleFile = PublicGameFile;
 
 export interface PublishBundle {
   rootDir: string;
@@ -38,26 +35,55 @@ export class PublishBundleError extends Error {
   constructor(readonly code: 'PUBLISH_REFUSED' | 'PUBLISH_NO_OUTPUT', message: string, readonly refusedFiles?: string[]) { super(message); }
 }
 
-function inside(root: string, target: string): boolean {
-  const relative = path.relative(root, target);
-  return relative !== '' && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+/** Every delivery uses the same path rules. Never treat a source map, lockfile,
+ * credential or editor backup as a playable asset, even inside a build.
+ */
+function privatePath(name: string): boolean {
+  return name.startsWith('.') || STATIC_ROOT_SKIPPED.test(name) ||
+    /^(?:node_modules|__history|__MACOSX|coverage|exports|backups?|private|secrets?|credentials?|history)$/iu.test(name) ||
+    /\.map$/iu.test(name) ||
+    (/\.(?:json|txt|xml|csv|bin)$/iu.test(name) &&
+      /(?:^|[-_.])(?:secrets?|credentials?|auth|tokens?|passwords?|private[-_]?key|id_rsa|service[-_]?account|history)(?:[-_.]|$)/iu.test(name));
 }
 
-const isFile = (file: string) => stat(file).then(value => value.isFile(), () => false);
+function safeSegment(name: string): boolean {
+  return isPortableSegment(name) && !name.startsWith('.') && !/[\x7f\u202a-\u202e\u2066-\u2069]/u.test(name);
+}
+
+async function containedDirectory(root: string, candidate: string): Promise<string | null> {
+  const dir = path.resolve(root, candidate);
+  if (!containsPath(root, dir) || path.relative(root, dir) === '') return null;
+  let current = root;
+  for (const part of path.relative(root, dir).split(path.sep)) {
+    if (!safeSegment(part) || privatePath(part)) return null;
+    current = path.join(current, part);
+    if (!(await lstat(current).catch(() => null))?.isDirectory()) return null;
+  }
+  return await realpath(dir) === dir ? dir : null;
+}
+
+async function configText(cwd: string, name: string): Promise<string> {
+  const file = path.join(cwd, name);
+  const info = await lstat(file).catch(() => null);
+  if (!info?.isFile() || info.nlink !== 1 || info.size > 1024 * 1024) return '';
+  return readFile(file, 'utf8').catch(() => '');
+}
+
+const isFile = (file: string) => lstat(file).then(value => value.isFile() && value.nlink === 1, () => false);
 
 /** Reads the output folder a build config names. A config it cannot read just falls through to the usual names. */
 async function configuredOutputDirectories(cwd: string): Promise<string[]> {
   const found: string[] = [];
   const entries = await readdir(cwd).catch(() => [] as string[]);
   for (const name of entries.filter(entry => /^(vite|webpack|rollup)\.config\.[cm]?[jt]s$/u.test(entry)).sort()) {
-    const text = await readFile(path.join(cwd, name), 'utf8').catch(() => '');
+    const text = await configText(cwd, name);
     const quoted = /\boutDir\s*:\s*['"`]([^'"`]+)['"`]/u.exec(text)?.[1]
       ?? /\bpath\s*:\s*path\.(?:resolve|join)\(\s*__dirname\s*,\s*['"`]([^'"`]+)['"`]\s*\)/u.exec(text)?.[1]
       ?? /\bdir\s*:\s*['"`]([^'"`]+)['"`]/u.exec(text)?.[1];
     if (quoted) found.push(quoted);
   }
   try {
-    const manifest = JSON.parse(await readFile(path.join(cwd, 'package.json'), 'utf8')) as { scripts?: Record<string, unknown> };
+    const manifest = JSON.parse(await configText(cwd, 'package.json')) as { scripts?: Record<string, unknown> };
     const script = manifest.scripts?.build;
     const flag = typeof script === 'string' ? /--(?:out-?dir|dist-dir)[ =]['"]?([^\s'"]+)/u.exec(script)?.[1] : undefined;
     if (flag) found.push(flag);
@@ -67,28 +93,32 @@ async function configuredOutputDirectories(cwd: string): Promise<string[]> {
 
 export interface BuildOutput {
   rootDir: string;
+  /** Canonical path selected during discovery. Detects replacement of a parent by a link. */
+  resolvedRoot?: string;
   /** True when the project folder itself is the game and no build produced it. */
   staticRoot: boolean;
 }
 
 /** Picks the folder to upload. It must stay inside the project and hold a root index.html. */
 export async function findBuildOutput(projectDir: string, cwd: string, hasBuildCommand: boolean): Promise<BuildOutput> {
+  if (!(await lstat(projectDir)).isDirectory() || path.basename(projectDir).startsWith('.')) {
+    throw new PublishBundleError('PUBLISH_NO_OUTPUT', 'Choose a visible game folder without links.');
+  }
   const root = await realpath(projectDir);
-  const base = await realpath(path.resolve(root, cwd));
+  const base = cwd === '.' ? root : await containedDirectory(root, cwd);
+  if (!base) throw new PublishBundleError('PUBLISH_NO_OUTPUT', 'The game folder must be inside the project.');
+  if (!hasBuildCommand && await isFile(path.join(base, 'index.html'))) return { rootDir: base, resolvedRoot: base, staticRoot: true };
   const candidates = [...new Set([...await configuredOutputDirectories(base), ...OUTPUT_DIRECTORIES])];
   for (const candidate of candidates) {
-    const target = path.resolve(base, candidate);
-    const real = await realpath(target).catch(() => null);
-    if (!real || !inside(root, real)) continue;
-    if (await isFile(path.join(real, 'index.html'))) return { rootDir: real, staticRoot: false };
+    const real = await containedDirectory(base, candidate);
+    if (real && await isFile(path.join(real, 'index.html'))) return { rootDir: real, resolvedRoot: real, staticRoot: !hasBuildCommand };
   }
-  if (!hasBuildCommand && await isFile(path.join(base, 'index.html'))) return { rootDir: base, staticRoot: true };
   throw new PublishBundleError('PUBLISH_NO_OUTPUT', hasBuildCommand
     ? `The build finished, but no folder with an index.html was found (looked in ${candidates.join(', ')}).`
     : 'No build output with an index.html was found. Add a build script, or put index.html in the game folder.');
 }
 
-interface WalkedFile { relative: string; absolute: string; size: number }
+interface WalkedFile { relative: string; size: number }
 
 interface Refusal { path: string; reason: string }
 
@@ -98,23 +128,26 @@ async function walk(rootDir: string, staticRoot: boolean, refusals: Refusal[]): 
   const pending = [''];
   while (pending.length) {
     const directory = pending.pop()!;
-    const entries = await readdir(path.join(rootDir, directory), { withFileTypes: true });
+    const dir = path.join(rootDir, directory);
+    if (await realpath(dir) !== dir) throw new PublishBundleError('PUBLISH_REFUSED', 'The game folder changed. Review the files again.');
+    const entries = await readdir(dir, { withFileTypes: true });
     for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-      if (entry.name.startsWith('.')) continue;
+      if (privatePath(entry.name)) continue;
       const relative = directory ? `${directory}/${entry.name}` : entry.name;
-      if (staticRoot && !directory && (entry.name === 'node_modules' || STATIC_ROOT_SKIPPED.test(entry.name))) continue;
-      if (!entry.isDirectory() && !entry.isSymbolicLink() && /^(README|PACK|LICENSE|NOTICE)\.md$/iu.test(entry.name)) continue;
       const absolute = path.join(rootDir, relative);
-      if (entry.isSymbolicLink()) {
-        const real = await realpath(absolute).catch(() => null);
-        const target = real ? await stat(real).catch(() => null) : null;
-        // A link that leaves the folder would publish files the creator never built.
-        if (!real || !target || !inside(rootDir, real) || !target.isFile()) { refusals.push({ path: relative, reason: 'a link to something outside the build' }); continue; }
-        files.push({ relative, absolute: real, size: target.size });
-      } else if (entry.isDirectory()) {
+      if (!safeSegment(entry.name) || relative.length > PUBLISH_PRECHECK_CAPS.pathLength) {
+        refusals.push({ path: relative, reason: 'a file name that cannot be used' });
+        continue;
+      }
+      const info = await lstat(absolute);
+      if (info.isSymbolicLink() || (info.isFile() && info.nlink !== 1)) {
+        refusals.push({ path: relative, reason: 'a link that could reference data outside the build' });
+      } else if (info.isDirectory()) {
         pending.push(relative);
-      } else if (entry.isFile()) {
-        files.push({ relative, absolute, size: (await lstat(absolute)).size });
+      } else if (info.isFile()) {
+        // The user selects from eligible static assets. A project may also contain source documents.
+        if (staticRoot && (publishPathProblem(relative) || info.size > PUBLISH_PRECHECK_CAPS.fileBytes)) continue;
+        files.push({ relative, size: info.size });
       }
       if (files.length > PUBLISH_PRECHECK_CAPS.files) {
         throw new PublishBundleError('PUBLISH_REFUSED', `This build has more than ${PUBLISH_PRECHECK_CAPS.files} files, which is over the limit for a public link.`);
@@ -126,9 +159,9 @@ async function walk(rootDir: string, staticRoot: boolean, refusals: Refusal[]): 
 
 export function publishPathProblem(relative: string): string | null {
   if (relative.length > PUBLISH_PRECHECK_CAPS.pathLength) return 'a file name that is too long';
-  if (relative.includes('\\') || /[\x00-\x1f\x7f]/u.test(relative)) return "a file name that can't be used";
-  if (relative.startsWith('/') || relative.split('/').some(segment => !segment || segment === '.' || segment === '..' || segment.startsWith('.'))) return "a file name that can't be used";
-  if (RESERVED_ROOTS.has(relative.split('/')[0]!)) return 'a folder name OpenPixo reserves';
+  if (!relative.split('/').every(safeSegment)) return "a file name that can't be used";
+  if (relative.split('/').some(privatePath)) return 'a private file';
+  if (RESERVED_ROOTS.has(relative.split('/')[0]!.toLowerCase())) return 'a folder name OpenPixo reserves';
   const name = relative.slice(relative.lastIndexOf('/') + 1);
   const extension = name.includes('.') ? name.slice(name.lastIndexOf('.') + 1).toLowerCase() : '';
   return PUBLISH_ALLOWED_EXTENSIONS.has(extension) ? null : 'file type not allowed';
@@ -139,11 +172,29 @@ export function htmlHasPasswordInput(html: string): boolean {
   return /<input\b[^>]*\btype\s*=\s*(?:["']\s*password\s*["']|password\b)/iu.test(html);
 }
 
-function hashFile(file: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const hash = createHash('sha256');
-    createReadStream(file).on('error', reject).on('data', chunk => hash.update(chunk)).on('end', () => resolve(hash.digest('hex')));
-  });
+/** Bound the read to the inspected size and recheck both identity and content before sending. */
+export async function readPublicFile(rootDir: string, file: { path: string; size: number; sha256?: string }): Promise<Buffer> {
+  const changed = () => new PublishBundleError('PUBLISH_REFUSED', 'The game files changed. Review the files again.', [file.path]);
+  if (publishPathProblem(file.path) || file.size > PUBLISH_PRECHECK_CAPS.fileBytes) throw changed();
+  const absolute = path.join(rootDir, file.path);
+  if (await realpath(absolute) !== absolute) throw changed();
+  const handle = await open(absolute, 'r');
+  try {
+    const info = await handle.stat();
+    const visible = await lstat(absolute);
+    if (!info.isFile() || info.nlink !== 1 || info.size !== file.size || info.ino !== visible.ino ||
+        info.dev !== visible.dev || await realpath(absolute) !== absolute) throw changed();
+    const body = Buffer.alloc(file.size);
+    let offset = 0;
+    while (offset < body.length) {
+      const { bytesRead } = await handle.read(body, offset, body.length - offset, offset);
+      if (!bytesRead) throw changed();
+      offset += bytesRead;
+    }
+    if ((await handle.stat()).size !== file.size ||
+        (file.sha256 && createHash('sha256').update(body).digest('hex') !== file.sha256)) throw changed();
+    return body;
+  } finally { await handle.close(); }
 }
 
 function refuse(refusals: Refusal[]): PublishBundleError {
@@ -154,6 +205,7 @@ function refuse(refusals: Refusal[]): PublishBundleError {
 }
 
 export interface CollectBundleOptions {
+  publicFiles?: PublicGameFile[];
   /**
    * The most a game may hold on the account's plan, as the cloud reported it. Plans differ, so
    * there is no size every account shares: without a number the cloud's own refusal at
@@ -163,9 +215,17 @@ export interface CollectBundleOptions {
 }
 
 /** Walks, checks and hashes one build folder. Nothing leaves the machine here. */
-export async function collectBundle({ rootDir, staticRoot }: BuildOutput, { maxTotalBytes }: CollectBundleOptions = {}): Promise<PublishBundle> {
+async function inspectBundle({ rootDir: candidate, resolvedRoot, staticRoot }: BuildOutput, { maxTotalBytes, publicFiles }: CollectBundleOptions): Promise<PublishBundle> {
+  const rootDir = await realpath(candidate);
+  if (!(await lstat(candidate)).isDirectory() || (resolvedRoot !== undefined && rootDir !== resolvedRoot)) {
+    throw new PublishBundleError('PUBLISH_REFUSED', 'The game folder changed. Review the files again.');
+  }
   const refusals: Refusal[] = [];
-  const walked = await walk(rootDir, staticRoot, refusals);
+  const eligible = await walk(rootDir, staticRoot, refusals);
+  const selected = publicFiles && new Map(publicFiles.map(file => [file.path, file]));
+  const walked = selected ? eligible.filter(file => selected.has(file.relative)) : eligible;
+  if (selected && walked.length !== selected.size) throw new PublishBundleError('PUBLISH_REFUSED', 'Selected game files are missing. Review the files again.');
+  if (refusals.length) throw refuse(refusals);
   if (!walked.some(file => file.relative === 'index.html')) {
     throw new PublishBundleError('PUBLISH_NO_OUTPUT', 'The build folder has no index.html at its root.');
   }
@@ -175,9 +235,6 @@ export async function collectBundle({ rootDir, staticRoot }: BuildOutput, { maxT
     const problem = publishPathProblem(file.relative);
     if (problem) refusals.push({ path: file.relative, reason: problem });
     else if (file.size > PUBLISH_PRECHECK_CAPS.fileBytes) refusals.push({ path: file.relative, reason: `larger than ${PUBLISH_PRECHECK_CAPS.fileBytes / (1024 * 1024)} MB` });
-    else if (/\.html$/iu.test(file.relative) && htmlHasPasswordInput(await readFile(file.absolute, 'utf8'))) {
-      refusals.push({ path: file.relative, reason: 'a page with a password box' });
-    }
   }
   if (refusals.length) throw refuse(refusals);
   if (maxTotalBytes !== undefined && maxTotalBytes > 0 && totalBytes > maxTotalBytes) {
@@ -189,8 +246,38 @@ export async function collectBundle({ rootDir, staticRoot }: BuildOutput, { maxT
     while (next < walked.length) {
       const index = next++;
       const file = walked[index]!;
-      files[index] = { path: file.relative, size: file.size, sha256: await hashFile(file.absolute) };
+      const bytes = await readPublicFile(rootDir, { path: file.relative, size: file.size });
+      const digest = createHash('sha256').update(bytes).digest('hex');
+      const expected = selected?.get(file.relative);
+      if (expected && (expected.size !== file.size || expected.sha256 !== digest)) {
+        throw new PublishBundleError('PUBLISH_REFUSED', 'Selected game files changed. Review the files again.', [file.relative]);
+      }
+      if (/\.html$/iu.test(file.relative) && htmlHasPasswordInput(bytes.toString('utf8'))) {
+        refusals.push({ path: file.relative, reason: 'a page with a password box' });
+      }
+      files[index] = { path: file.relative, size: file.size, sha256: digest };
     }
   }));
+  if (refusals.length) throw refuse(refusals);
   return { rootDir, files, totalBytes };
+}
+
+/** Never use the review listing as the bundle. Only the creator's explicit selection can leave a static game. */
+export async function reviewPublicFiles(output: BuildOutput): Promise<PublicGameFile[]> {
+  return (await inspectBundle(output, {})).files;
+}
+
+export function isPublicSelection(value: unknown): value is PublicGameFile[] {
+  return Array.isArray(value) && value.length > 0 && value.length <= PUBLISH_PRECHECK_CAPS.files &&
+    value.every(file => file && typeof file.path === 'string' && !publishPathProblem(file.path)
+      && typeof file.sha256 === 'string' && /^[a-f0-9]{64}$/u.test(file.sha256)
+      && Number.isSafeInteger(file.size) && file.size >= 0 && file.size <= PUBLISH_PRECHECK_CAPS.fileBytes)
+    && new Set(value.map(file => file.path)).size === value.length && value.some(file => file.path === 'index.html');
+}
+
+export async function collectBundle(output: BuildOutput, options: CollectBundleOptions = {}): Promise<PublishBundle> {
+  if (output.staticRoot ? !isPublicSelection(options.publicFiles) : options.publicFiles !== undefined) {
+    throw new PublishBundleError('PUBLISH_REFUSED', 'Review the public files first. In the CLI, use --review-files, then --public-files with the edited JSON.');
+  }
+  return inspectBundle(output, options);
 }

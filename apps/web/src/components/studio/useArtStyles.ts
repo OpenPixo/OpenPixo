@@ -7,19 +7,21 @@ import { getProjectArtStyle, listArtStyles, PROJECT_ART_STYLE_CHANGED } from '..
 export function useArtStyles(projectId: string | null) {
   const { locale } = useI18n();
   const [styles, setStyles] = useState<ArtStyle[]>([]);
-  const [projectStyle, setProjectStyle] = useState<ProjectArtStyleResponse | null>(null);
+  const [loaded, setLoaded] = useState<{ projectId: string; style: ProjectArtStyleResponse } | null>(null);
+  // Before the next effect, do not preview another game's reference at this project's file URL.
+  const projectStyle = loaded && loaded.projectId === projectId ? loaded.style : null;
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [revision, setRevision] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
-    setLoading(true); setFailed(false); setProjectStyle(null); setStyles([]);
+    setLoading(true); setFailed(false); setLoaded(null); setStyles([]);
     void Promise.allSettled([
       listArtStyles(controller.signal, locale), projectId ? getProjectArtStyle(projectId, controller.signal, locale) : Promise.resolve(null),
     ]).then(([catalog, project]) => {
       if (controller.signal.aborted) return;
       if (catalog.status === 'fulfilled') setStyles(catalog.value);
-      if (project.status === 'fulfilled' && project.value) setProjectStyle(project.value);
+      if (projectId && project.status === 'fulfilled' && project.value) setLoaded({ projectId, style: project.value });
       setFailed(catalog.status === 'rejected' || project.status === 'rejected');
       setLoading(false);
     });

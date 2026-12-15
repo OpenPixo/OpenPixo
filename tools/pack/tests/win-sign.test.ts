@@ -5,10 +5,13 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  assertWinPublisher,
+  assertWinReleaseSigning,
   azureArtifactSigningMetadata,
   resolveSigntoolPath,
   resolveWinSigningCacheKey,
   resolveWinSigningConfig,
+  verifyWinPublisher,
   winSignArgs,
   type WinAzureArtifactSigningConfig,
 } from "@/win/sign.js";
@@ -75,11 +78,53 @@ describe("resolveSigntoolPath", () => {
 });
 
 const azureEnv = {
+  PIXO_WIN_SIGN_PUBLISHER: "CN=Example",
   PIXO_WIN_SIGN_AZURE_ACCOUNT: "openpixo-signing",
   PIXO_WIN_SIGN_AZURE_DLIB: "C:\\tools\\artifact-signing\\bin\\x64\\Azure.CodeSigning.Dlib.dll",
   PIXO_WIN_SIGN_AZURE_ENDPOINT: "https://eus.codesigning.azure.net/",
   PIXO_WIN_SIGN_AZURE_PROFILE: "openpixo-public",
 };
+
+describe("public Windows signature gates", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  it.runIf(process.platform === "win32")("uses Windows Authenticode to reject an unsigned fixture even under PowerShell 7", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pixo-sign-check-"));
+    try {
+      vi.stubEnv("PIXO_WIN_SIGN_METHOD", "certificate");
+      vi.stubEnv("PIXO_WIN_SIGN_CERT_SHA1", "ab".repeat(20));
+      vi.stubEnv("PIXO_WIN_SIGN_PUBLISHER", "CN=Example");
+      const file = join(root, "fixture.exe");
+      await writeFile(file, "unsigned fixture");
+      await expect(verifyWinPublisher(file)).rejects.toThrow("publisher mismatch");
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
+  });
+
+  it("keeps unsigned Stable builds independent of signing credentials and still checks explicitly signed builds", () => {
+    const release = { releaseChannel: "stable", signed: false } as ToolPackConfig;
+    expect(() => assertWinReleaseSigning(release)).not.toThrow();
+    vi.stubEnv("PIXO_WIN_SIGN_METHOD", "certificate");
+    vi.stubEnv("PIXO_WIN_SIGN_CERT_SHA1", "ab".repeat(20));
+    vi.stubEnv("PIXO_WIN_SIGN_PUBLISHER", "");
+    expect(() => assertWinReleaseSigning({ ...release, signed: true })).toThrow(/PIXO_WIN_SIGN_PUBLISHER/);
+    vi.stubEnv("PIXO_WIN_SIGN_PUBLISHER", "CN=Example");
+    expect(() => assertWinReleaseSigning({ ...release, signed: true })).not.toThrow();
+  });
+
+  it("rejects a different valid signer, invalid signature, missing timestamp or mismatched certificate", () => {
+    vi.stubEnv("PIXO_WIN_SIGN_METHOD", "certificate");
+    vi.stubEnv("PIXO_WIN_SIGN_CERT_SHA1", "ab".repeat(20));
+    vi.stubEnv("PIXO_WIN_SIGN_PUBLISHER", "CN=Example");
+    const valid = { status: "Valid", subject: "CN=Example", timestamped: true, thumbprint: "AB".repeat(20) };
+    expect(() => assertWinPublisher(valid)).not.toThrow();
+    for (const change of [{ subject: "CN=Example 2" }, { status: "NotSigned" }, { timestamped: false }, { thumbprint: "AB".repeat(19) + "CD" }]) {
+      expect(() => assertWinPublisher({ ...valid, ...change })).toThrow();
+    }
+    vi.stubEnv("PIXO_WIN_SIGN_PUBLISHER", "");
+    expect(() => assertWinPublisher(valid)).toThrow(/PIXO_WIN_SIGN_PUBLISHER/);
+  });
+});
 
 describe("resolveWinSigningConfig", () => {
   afterEach(() => vi.unstubAllEnvs());

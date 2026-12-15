@@ -155,7 +155,7 @@ describe('media-config OpenAI auth-file fallback', () => {
     });
   });
 
-  it('uses explicit OPENAI_API_KEY from Codex auth files', async () => {
+  it('does not reuse an API key from a separate Codex sign-in for media', async () => {
     await writeHomeJson('.codex/auth.json', {
       tokens: { access_token: 'codex-oauth-token' },
       OPENAI_API_KEY: 'codex-api-key',
@@ -164,10 +164,10 @@ describe('media-config OpenAI auth-file fallback', () => {
     const resolved = await resolveProviderConfig(projectRoot, 'openai');
     const masked = await readMaskedConfig(projectRoot);
 
-    expect(resolved.apiKey).toBe('codex-api-key');
+    expect(resolved.apiKey).toBe('');
     expect(openaiProvider(masked)).toMatchObject({
-      configured: true,
-      source: 'codex-auth',
+      configured: false,
+      source: 'unset',
       apiKeyTail: '',
     });
   });
@@ -631,7 +631,7 @@ describe('media-config Grok / xAI OAuth fallback', () => {
     });
   });
 
-  it('borrows the Hermes-side xai-oauth token when OpenPixo has no native creds', async () => {
+  it('does not reuse a separate Hermes sign-in for media', async () => {
     await writeHomeJson('.hermes/auth.json', {
       providers: {
         'xai-oauth': {
@@ -643,10 +643,10 @@ describe('media-config Grok / xAI OAuth fallback', () => {
     const resolved = await resolveProviderConfig(projectRoot, 'grok');
     const masked = await readMaskedConfig(projectRoot);
 
-    expect(resolved.apiKey).toBe('hermes-xai-bearer');
+    expect(resolved.apiKey).toBe('');
     expect(grokProvider(masked)).toMatchObject({
-      configured: true,
-      source: 'oauth-hermes-xai',
+      configured: false,
+      source: 'unset',
     });
   });
 

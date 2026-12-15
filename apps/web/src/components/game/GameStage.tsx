@@ -31,8 +31,8 @@ export function gameStageContent({ running, liveUrl, shot, engine }: {
 }
 
 /**
- * The stage. The live iframe keeps the former preview's sandbox flags and
- * referrer policy, and keeps its place in the tree for as long as the same
+ * The live game runs on a separate loopback origin. Its iframe
+ * keeps its place in the tree for as long as the same
  * URL is live, so maximising the panel or switching views never reloads the
  * game. A canvas engine's page never scrolls, whatever the project's own CSS
  * does; a page-based web game may need to.
@@ -54,8 +54,10 @@ export function GameStage({ content, onRun, runDisabled, reloadKey = 0, starting
 }) {
   const t = useT();
   return <div className={ring ? `${styles.stage} ${ring}` : styles.stage} data-testid="panel-game-stage" data-stage={content.kind}>
-    {content.kind === 'live' ? <iframe key={`${content.url}#${reloadKey}`}className={styles.frame} src={content.url} title={t('gameRun.preview')}
-      sandbox="allow-scripts allow-same-origin allow-pointer-lock" referrerPolicy="no-referrer" scrolling={content.fixedPage ? 'no' : undefined} data-testid="panel-game-frame" /> : null}
+    {content.kind === 'live' ? <iframe key={`${content.url}#${reloadKey}`} className={styles.frame} title={t('gameRun.preview')}
+      sandbox="allow-scripts allow-same-origin allow-pointer-lock" referrerPolicy="no-referrer"
+      allow="gamepad; camera 'none'; microphone 'none'; geolocation 'none'; display-capture 'none'"
+      scrolling={content.fixedPage ? 'no' : undefined} data-testid="panel-game-frame" src={content.url} /> : null}
     {content.kind === 'shot' || (content.kind === 'native' && content.shot) ? (
       <img className={styles.shot} src={content.kind === 'shot' ? content.shot.src : content.shot!.src}
         alt={content.kind === 'shot' ? content.shot.alt : content.shot!.alt} data-testid="panel-game-shot" />

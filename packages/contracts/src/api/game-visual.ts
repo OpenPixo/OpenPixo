@@ -27,9 +27,16 @@ export const GAME_VISUAL_INPUT_PROBE = `(() => {
 export const GAME_VISUAL_FILE = 'src/visuals.json';
 export const GAME_VISUAL_TIMEOUT_MS = 90_000;
 
-/** The approved plan names the chosen concept on one line before listing later screens. */
+/** Only a single explicit selection is valid. Rejected examples and later screens are ordinary prose. */
+export function gameVisualTargetLines(plan: string): string[] {
+  return plan.split(/\r?\n/u).map(line => line.trim())
+    .filter(line => /^(?:gameplay target|画面目标)\s*[:：]/iu.test(line));
+}
+
 export function approvedVisualTarget(plan?: string): string | undefined {
-  const image = plan?.match(/(?:^|[\s\x60[("'：])((?:\.\/)?(?:concepts?|art)[\\/][^\r\n\x60<>:"|?*()[\]]{1,400}?\.(?:png|webp|jpe?g))(?=$|[\s\x60"'\])，。,.])/im)?.[1];
-  if (!image) return;
+  const targets = gameVisualTargetLines(plan ?? '');
+  if (targets.length !== 1) return;
+  const image = targets[0]!.replace(/^[^:：]+[:：]\s*/u, '').trim().replace(/^`([^`]+)`$/u, '$1');
+  if (!/^(?:\.\/)?(?:concepts?|art)[\\/][^\r\n`<>:"|?*()[\]]{1,400}\.(?:png|webp|jpe?g)$/iu.test(image)) return;
   try { return parseGameCompareTarget(image); } catch { return; }
 }

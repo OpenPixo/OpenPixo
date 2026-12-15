@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -20,6 +20,11 @@ import {
 } from "@/win/prebundle.js";
 
 describe("win standalone prebundle policy", () => {
+  it("ships the same native dependency versions the daemon imports", async () => {
+    const daemon = JSON.parse(await readFile(join(process.cwd(), "../../apps/daemon/package.json"), "utf8"));
+    expect(daemon.dependencies).toMatchObject(WIN_PREBUNDLE_RUNTIME_DEPENDENCIES);
+  });
+
   it("is enabled only for standalone web output", () => {
     expect(shouldUseWinStandalonePrebundle("standalone")).toBe(true);
     expect(shouldUseWinStandalonePrebundle("server")).toBe(false);
@@ -99,7 +104,7 @@ describe("win standalone prebundle policy", () => {
       "hyperframes": "0.8.1",
       "gsap": "3.14.2",
       "node-pty": "1.1.0",
-      "sharp": "0.35.3",
+      "sharp": "0.35.5",
     });
     expect(WIN_PREBUNDLED_DAEMON_CLI_RELATIVE_PATH).toBe("app/prebundled/daemon/daemon-cli.mjs");
     expect(WIN_PREBUNDLED_DAEMON_SIDECAR_RELATIVE_PATH).toBe("app/prebundled/daemon/daemon-sidecar.mjs");

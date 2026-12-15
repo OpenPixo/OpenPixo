@@ -10,6 +10,9 @@
  * of truth for the session shape and the SSE event union.
  */
 
+/** Per-session capability returned only by approved create and attach operations. */
+export const TERMINAL_SESSION_HEADER = 'x-pixo-terminal-session';
+
 export type TerminalSessionStatus = 'running' | 'exited';
 
 export interface TerminalSession {

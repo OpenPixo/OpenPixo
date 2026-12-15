@@ -1,4 +1,6 @@
 import sourceLineStyles from './FileViewer.source-line.module.css';
+import { GameFilesDialog } from './game/GameFilesDialog';
+import type { PublicGameFile } from '@openpixo/contracts';
 import { ConfirmDialog } from '@openpixo/components';
 import { bindMotionPreviewActivity, unbindMotionPreviewActivity } from '../runtime/motion-preview-activity';
 import { CenteredLoader } from './Loading';
@@ -2820,9 +2822,9 @@ function previewViewportStyle(
   };
 }
   const POWERED_PREVIEW_SANDBOX =
-  'allow-scripts allow-same-origin allow-downloads allow-popups allow-forms allow-modals allow-pointer-lock';
+  'allow-scripts allow-same-origin allow-downloads allow-forms allow-pointer-lock';
   const POWERED_PREVIEW_ALLOW =
-  'accelerometer; autoplay; camera; cross-origin-isolated; fullscreen; gamepad; gyroscope; microphone; xr-spatial-tracking';
+  'autoplay; cross-origin-isolated; fullscreen; gamepad';
   function HtmlViewer({
   projectId,
   projectKind,
@@ -4461,22 +4463,19 @@ function previewViewportStyle(
     setRedirectLoopBlocked(false);
   }, [projectId, file.name, reloadKey]);
   // The injected redirect guard posts `pixo:redirect-loop-blocked` when a preview
-  // reloads itself past its hop budget. Only trust our own two preview frames,
+  // reloads itself past its hop budget. Only trust the active preview frame,
   // then park the srcDoc iframe on static content so the loop cannot continue.
   useEffect(() => {
     if (!workspaceActive) return;
     function onMessage(ev: MessageEvent) {
-      const fromPreview =
-        ev.source === srcDocPreviewIframeRef.current?.contentWindow ||
-        ev.source === urlPreviewIframeRef.current?.contentWindow;
-      if (!fromPreview) return;
+      if (!isActivePreviewIframeSource(ev.source)) return;
       const data = ev.data as { type?: string } | null;
       if (data?.type !== PREVIEW_REDIRECT_LOOP_MESSAGE) return;
       setRedirectLoopBlocked(true);
     }
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [workspaceActive]);
+  }, [isActivePreviewIframeSource, workspaceActive]);
 
   // Resolve the cross-origin powered-preview URL for artifacts that need it.
   // `resolved:false` means the (cached) daemon isolation probe is still in
@@ -5312,10 +5311,14 @@ useEffect(() => {
     }
     setUrlPreviewFirstLoadPending(!urlPreviewLoadedKeysRef.current.has(urlPreviewKeepAliveKey));
   }, [useUrlLoadPreview, urlFrameSrc, urlPreviewKeepAliveKey]);
-  const urlFrameSandbox = usePoweredPreview
+  // A refresh can retain the previous URL across an isolation probe. Grant
+  // native storage and Workers only for the exact isolated project origin.
+  const poweredFrame = usePoweredPreview && powered.url !== null && urlFrameSrc !== 'about:blank'
+    && new URL(urlFrameSrc, window.location.href).origin === new URL(powered.url).origin;
+  const urlFrameSandbox = poweredFrame
     ? POWERED_PREVIEW_SANDBOX
     : HTML_PREVIEW_SANDBOX;
-  const urlFrameAllow = usePoweredPreview ? POWERED_PREVIEW_ALLOW : undefined;
+  const urlFrameAllow = poweredFrame ? POWERED_PREVIEW_ALLOW : undefined;
   const activateSrcDocTransport = useCallback((target: HTMLIFrameElement | null = srcDocPreviewIframeRef.current) => {
     const activationInputs = {
       srcDoc: srcDocActivationContent,
@@ -5946,9 +5949,17 @@ useEffect(() => {
     return () => controller.abort();
   }, [projectId]);
   const isGameEntry = Boolean(gameExport?.available && gameExport.entry === file.name);
-  const runPlayableExport = () => {
+  const [reviewExport, setReviewExport] = useState<{ project: string; zip: boolean } | null>(null);
+  const runPlayableExport = (zip: boolean, publicFiles?: PublicGameFile[]) => {
     setExportMenuOpen(false);
-    fireShareExport('playable_game', () => exportPlayableGame({ projectId, fallbackTitle: exportTitle }));
+    if (gameExport?.requiresFileReview && !publicFiles) {
+      setReviewExport({ project: projectId, zip });
+      return;
+    }
+    setReviewExport(null);
+    fireShareExport(zip ? 'zip' : 'playable_game', () => exportPlayableGame({
+      projectId, fallbackTitle: exportTitle, ...(zip ? { format: 'zip' } : {}), ...(publicFiles ? { publicFiles } : {}),
+    }));
   };
   const openDownloadMenu = () => {
     fireArtifactHeaderClick('download_dropdown');
@@ -6606,7 +6617,7 @@ useEffect(() => {
                       role="menuitem"
                       disabled={viewerOnly}
                       title={viewerOnly ? viewerOnlyDisabledTitle : t('fileViewer.exportPlayableHint')}
-                      onClick={runPlayableExport}
+                      onClick={() => runPlayableExport(false)}
                       data-testid="export-playable-game"
                     >
                       <span className="share-menu-icon"><RemixIcon name="play-line" size={15} /></span>
@@ -6647,10 +6658,10 @@ useEffect(() => {
                     role="menuitem"
                     disabled={viewerOnly}
                     title={viewerOnly ? viewerOnlyDisabledTitle : undefined}
-                    onClick={() => runExportFormat('zip')}
+                    onClick={() => isGameEntry ? runPlayableExport(true) : runExportFormat('zip')}
                   >
                     <span className="share-menu-icon"><RemixIcon name="file-zip-line" size={15} /></span>
-                    <span>{t('fileViewer.exportZip')}</span>
+                    <span>{t(isGameEntry ? 'fileViewer.exportPlayableZip' : 'fileViewer.exportZip')}</span>
                   </button>
                   {isGameEntry ? null : (
                   <button
@@ -6751,7 +6762,7 @@ useEffect(() => {
                           aria-hidden={workspaceActive && mode === 'preview' && useUrlLoadPreview ? undefined : true}
                           tabIndex={workspaceActive && mode === 'preview' && useUrlLoadPreview ? 0 : -1}
                           title={file.name}
-                          data-pixo-powered={usePoweredPreview ? 'true' : undefined}
+                          data-pixo-powered={poweredFrame ? 'true' : undefined}
                           sandbox={urlFrameSandbox}
                           allow={urlFrameAllow}
                           src={urlFrameSrc}
@@ -6789,6 +6800,7 @@ useEffect(() => {
                         />
                       ) : (
                         <iframe
+                          key={urlFrameSandbox}
                           ref={setUnpooledUrlPreviewIframe}
                           data-testid={workspaceActive
                             ? (useUrlLoadPreview ? 'artifact-preview-frame' : 'artifact-preview-frame-url-load')
@@ -6802,7 +6814,7 @@ useEffect(() => {
                           aria-hidden={workspaceActive && mode === 'preview' && useUrlLoadPreview ? undefined : true}
                           tabIndex={workspaceActive && mode === 'preview' && useUrlLoadPreview ? 0 : -1}
                           title={file.name}
-                          data-pixo-powered={usePoweredPreview ? 'true' : undefined}
+                          data-pixo-powered={poweredFrame ? 'true' : undefined}
                           sandbox={urlFrameSandbox}
                           allow={urlFrameAllow}
                           src={urlFrameSrc}
@@ -6991,6 +7003,9 @@ useEffect(() => {
           write action it hosts — `restoreDisabled` includes `viewerOnly` —
           so re-blocking the whole panel only stopped a read-only viewer from
           BROWSING versions (recvq56vFjQKfT). */}
+      {workspaceActive && reviewExport?.project === projectId ? <GameFilesDialog key={projectId} projectId={projectId}
+        confirmLabel={t(reviewExport.zip ? 'fileViewer.exportPlayableZip' : 'fileViewer.exportPlayable')}
+        onClose={() => setReviewExport(null)} onConfirm={files => runPlayableExport(reviewExport.zip, files)} /> : null}
       {workspaceActive && versionModalOpen && versioningAvailable && typeof document !== 'undefined' ? (
         <FileVersionManagerModal
           projectId={projectId}

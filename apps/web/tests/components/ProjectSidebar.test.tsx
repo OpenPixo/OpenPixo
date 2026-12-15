@@ -12,10 +12,11 @@ vi.mock('../../src/components/EntryNavRail', () => ({
   EntryNavRail: (props: {
     view: string | null; open: boolean; onToggleRail: () => void; onNewProject: () => void;
     onOpenSearch: () => void; recentProjects: unknown[]; activeProjectId?: string | null;
-    activeConversationId?: string | null;
+    activeConversationId?: string | null; onViewChange: (view: 'generate') => void;
   }) => (
     <nav aria-label="Rail" data-view={String(props.view)} data-open={String(props.open)}>
       <button type="button" onClick={props.onToggleRail}>{props.open ? 'Collapse sidebar' : 'Expand sidebar'}</button>
+      <button type="button" onClick={() => props.onViewChange('generate')}>Studio</button>
       <button type="button" onClick={props.onNewProject}>New game</button>
       <button type="button" onClick={props.onOpenSearch}>Search</button>
       {props.open ? <div>{`Recent ${props.recentProjects.length} · ${props.activeProjectId}/${props.activeConversationId}`}</div> : null}
@@ -62,6 +63,12 @@ describe('project sidebar renders the Home rail', () => {
     expect(screen.getByRole('complementary', { name: 'Projects' })).toBeTruthy();
     expect(rail().dataset.view).toBe('null');
     expect(screen.getByText('Recent 1 · game/session')).toBeTruthy();
+  });
+
+  it('opens Studio for the active game', () => {
+    render(view());
+    fireEvent.click(screen.getByRole('button', { name: 'Studio' }));
+    expect(navigate).toHaveBeenCalledWith({ kind: 'home', view: 'generate', generateProjectId: 'game' });
   });
 
   it('opens by default without writing that default back as a choice', () => {

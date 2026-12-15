@@ -9,7 +9,7 @@ import {
   type DesktopUpdateMode,
   type SidecarSource,
 } from "@openpixo/sidecar-proto";
-import { isReleaseChannel, releaseChannelFromVersion } from "@openpixo/release";
+import { isPublicReleaseChannel, isPublicReleaseVersion, isReleaseChannel, publicUpdateFeedUrl, releaseChannelFromVersion } from "@openpixo/release";
 
 /**
  * @module updater-config
@@ -46,6 +46,8 @@ const DEFAULT_POLL_BACKOFF_INITIAL_MS = 60 * 1000;
 const DEFAULT_POLL_BACKOFF_MAX_MS = 30 * 60 * 1000;
 
 export type DesktopUpdaterConfigInput = {
+  /** Explicit injection for isolated updater tests. No process variable enables it. */
+  fixture?: true;
   appVersion?: string | null;
   arch?: string;
   currentVersion?: string | null;
@@ -64,6 +66,7 @@ export type DesktopUpdaterConfigInput = {
 };
 
 export type DesktopUpdaterConfig = {
+  verifyPublicUpdates: boolean;
   arch: string;
   autoCheck: boolean;
   autoDownload: boolean;
@@ -168,12 +171,15 @@ export function defaultChannelForVersion(version: string): DesktopUpdateChannel 
 }
 
 export function resolveDesktopUpdaterConfig(input: DesktopUpdaterConfigInput): DesktopUpdaterConfig {
-  const env = input.env ?? process.env;
+  const launchEnv = input.env ?? process.env;
+  const verifyPublicUpdates = input.source === SIDECAR_SOURCES.PACKAGED && !input.fixture;
+  // A public build accepts only the baked channel feed. Never take identity,
+  // install path, platform, or apply behavior from the launching process.
+  const env: NodeJS.ProcessEnv = verifyPublicUpdates ? {
+    [DESKTOP_UPDATE_ENV.METADATA_URL]: launchEnv[DESKTOP_UPDATE_ENV.METADATA_URL],
+    [DESKTOP_UPDATE_ENV.ENABLED]: launchEnv[DESKTOP_UPDATE_ENV.ENABLED],
+  } : launchEnv;
   const mode = normalizeMode(env[DESKTOP_UPDATE_ENV.MODE], input.mode ?? DESKTOP_UPDATE_MODES.PACKAGE_LAUNCHER);
-  const metadataUrl = env[DESKTOP_UPDATE_ENV.METADATA_URL]?.trim() ?? "";
-  // Packaged builds inject their feed via PIXO_UPDATE_METADATA_URL; no feed means no updates.
-  const enabled = (isTruthyEnv(env[DESKTOP_UPDATE_ENV.ENABLED]) ?? input.source === SIDECAR_SOURCES.PACKAGED)
-    && isForkUpdateFeed(metadataUrl);
   const runtimeBase = resolve(input.runtimeBase == null ? process.cwd() : input.runtimeBase);
   const downloadRoot = normalizeDownloadRoot(
     env[DESKTOP_UPDATE_ENV.DOWNLOAD_ROOT] ??
@@ -186,6 +192,11 @@ export function resolveDesktopUpdaterConfig(input: DesktopUpdaterConfigInput): D
     input.appVersion ??
     "0.0.0";
   const channel = normalizeChannel(env[DESKTOP_UPDATE_ENV.CHANNEL], defaultChannelForVersion(currentVersion));
+  const supplied = env[DESKTOP_UPDATE_ENV.METADATA_URL]?.trim() ?? "";
+  const metadataUrl = !verifyPublicUpdates || (isPublicReleaseChannel(channel)
+    && isPublicReleaseVersion(currentVersion, channel) && supplied === publicUpdateFeedUrl(channel)) ? supplied : "";
+  const enabled = (isTruthyEnv(env[DESKTOP_UPDATE_ENV.ENABLED]) ?? input.source === SIDECAR_SOURCES.PACKAGED)
+    && isForkUpdateFeed(metadataUrl);
   const installedVersionOverride = normalizeOptionalNonEmpty(env[DESKTOP_UPDATE_ENV.INSTALLED_VERSION]);
   const installerObservationRoot = normalizeOptionalRoot(input.installerObservationRoot, "installer observation root");
   const launcherLaunchPath = normalizeOptionalNonEmpty(input.launcherLaunchPath);
@@ -195,6 +206,7 @@ export function resolveDesktopUpdaterConfig(input: DesktopUpdaterConfigInput): D
   const namespace = normalizeOptionalNonEmpty(input.namespace);
 
   return {
+    verifyPublicUpdates,
     arch: env[DESKTOP_UPDATE_ENV.ARCH] ?? input.arch ?? process.arch,
     autoCheck: enabled && (isTruthyEnv(env[DESKTOP_UPDATE_ENV.AUTO_CHECK]) ?? true),
     autoDownload: isTruthyEnv(env[DESKTOP_UPDATE_ENV.AUTO_DOWNLOAD]) ?? true,

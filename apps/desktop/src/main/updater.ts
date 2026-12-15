@@ -1,6 +1,7 @@
 import type { UpdateStageMetric } from '@openpixo/contracts/analytics';
 import { recordUpdateStage, recordUpdateLifecycle, type UpdateLifecycleObservation } from "./update-lifecycle-observations.js";
 import { createHash, randomUUID } from "node:crypto";
+import { authenticateCachedRelease, authenticateFeed } from "./updater/trust.js";
 import { spawn } from "node:child_process";
 import { createReadStream } from "node:fs";
 import {
@@ -443,7 +444,7 @@ async function loadVerifiedReleaseForCandidate(
       channel: candidate.channel,
       downloadedAt: artifactStat.mtime.toISOString(),
       key: entry.name,
-      metadata,
+      metadata: candidate.metadata,
       metadataPath: relative(root.realRoot, join(releaseDir, "metadata.json")),
       platformKey: candidate.platformKey,
       version: candidate.version,
@@ -459,7 +460,10 @@ export function createDesktopUpdater(
   deps: DesktopUpdaterDeps = {},
 ): DesktopUpdater {
   const config = resolveDesktopUpdaterConfig(configInput);
-  const fetchImpl = deps.fetch ?? globalThis.fetch;
+  const transport = deps.fetch ?? globalThis.fetch;
+  const fetchImpl: typeof globalThis.fetch = config.verifyPublicUpdates
+    ? (resource, init) => transport(resource, { ...init, redirect: "error" })
+    : transport;
   const logger = deps.logger ?? console;
   const networkTimeoutMs = deps.networkTimeoutMs;
   const now = deps.now ?? (() => new Date());
@@ -664,6 +668,12 @@ export function createDesktopUpdater(
   async function preparePayloadReleaseForReady(release: LoadedRelease): Promise<DesktopUpdateStatusSnapshot | null> {
     if (release.ref.artifact.type !== "payload") return null;
     try {
+      if (config.verifyPublicUpdates) {
+        await authenticateCachedRelease(release.ref, config, now());
+        if (await hashFile(release.path, "sha256") !== release.ref.checksum.value) {
+          throw new Error("Payload does not match the recorded digest");
+        }
+      }
       await prepareLauncherPayloadRelease({
         activeRelease: release,
         config,
@@ -685,6 +695,17 @@ export function createDesktopUpdater(
     const opened = await openStore();
     if (!opened.ok) return opened.status;
     const restoredMetadata = await clearInterruptedIncomingDownload(opened.root, opened.metadata, logger);
+    if (config.verifyPublicUpdates && restoredMetadata.active != null) {
+      try {
+        await authenticateCachedRelease(restoredMetadata.active, config, now());
+      } catch {
+        // Old unverified or expired downloads must not block a fresh check.
+        restoredMetadata.active = undefined;
+        restoredMetadata.installFrozen = undefined;
+        restoredMetadata.installResult = undefined;
+        await writeStoreMetadata(opened.root, restoredMetadata);
+      }
+    }
     const storedActive = restoredMetadata.active;
     const launcherPayloadContextValid = storedActive != null
       && storedActive.artifact.type === "installer"
@@ -864,6 +885,7 @@ export function createDesktopUpdater(
     try {
       logUpdateEvent("check-start", { metadataUrl: config.metadataUrl });
       const body = await fetchJson(fetchImpl, config.metadataUrl, networkTimeoutMs);
+      const withdrawn = config.verifyPublicUpdates && await authenticateFeed(body, config, now(), true) === "withdrawn";
       lastCheckedAt = now().toISOString();
       metadata = body;
       const root = await writeMetadataPatch((current) => ({
@@ -904,7 +926,10 @@ export function createDesktopUpdater(
         reinstallRequirement.reason !== "launcher-schema" &&
         reinstallRequirement.minVersion != null &&
         compareVersions(reinstallRequirement.minVersion, selected.candidate.version) <= 0;
-      if (!sameVersionReinstall && compareVersions(selected.candidate.version, config.currentVersion) <= 0) {
+      const offeredOrder = compareVersions(selected.candidate.version, config.currentVersion);
+      if (withdrawn || offeredOrder < 0 || (!sameVersionReinstall && offeredOrder === 0)) {
+        requiredUpdate = undefined;
+        reinstallRequirement = undefined;
         logUpdateEvent("check-not-available", { candidateVersion: selected.candidate.version });
         candidate = null;
         // The feed no longer offers anything newer than this app, so a release
@@ -923,15 +948,28 @@ export function createDesktopUpdater(
         return observeCheck(setState(DESKTOP_UPDATE_STATES.NOT_AVAILABLE));
       }
       if (activeRelease != null && releaseMatchesCandidate(activeRelease.ref, selected.candidate)) {
+        if (config.verifyPublicUpdates) {
+          activeRelease.ref.metadata = body;
+          const refreshed = activeRelease.ref;
+          await writeMetadataPatch((current) => ({ ...current, active: refreshed }));
+        }
         logUpdateEvent("check-already-downloaded", {
           key: activeRelease.ref.key,
           version: activeRelease.ref.version,
         });
         candidate = selected.candidate;
         metadata = selected.candidate.metadata;
-        const prepareError = await preparePayloadReleaseForReady(activeRelease);
-        if (prepareError != null) return observeCheck(prepareError);
+        // Public payloads are freshly extracted on restore and before activation.
+        // Do not unpack hundreds of MB again on each unchanged background poll.
+        if (!config.verifyPublicUpdates) {
+          const prepareError = await preparePayloadReleaseForReady(activeRelease);
+          if (prepareError != null) return observeCheck(prepareError);
+        }
         return observeCheck(setState(DESKTOP_UPDATE_STATES.DOWNLOADED));
+      }
+      if (config.verifyPublicUpdates && activeRelease != null) {
+        activeRelease = null;
+        await writeMetadataPatch((current) => ({ ...current, active: undefined }));
       }
       const openedForAdoption = await openStore();
       if (openedForAdoption.ok) {
@@ -980,6 +1018,7 @@ export function createDesktopUpdater(
       // A failed check proves nothing about the floor, and an unreachable feed
       // must never keep anyone out of the app.
       requiredUpdate = undefined;
+      if (config.verifyPublicUpdates) candidate = null;
       return setFailurePreservingActive(
         createError("metadata-unreachable", checkError instanceof Error ? checkError.message : String(checkError)),
       );
@@ -1040,6 +1079,7 @@ export function createDesktopUpdater(
       return setFailurePreservingActive(nextError);
     };
     try {
+      if (config.verifyPublicUpdates) await authenticateFeed(nextCandidate.metadata, config, now(), false);
       const stagingRoot = await ensureOwnedSubdir(opened.root.realRoot, STAGING_DIR);
       const downloadsRoot = await ensureOwnedSubdir(opened.root.realRoot, DOWNLOADS_DIR);
       const releasesRoot = await ensureOwnedSubdir(opened.root.realRoot, RELEASES_DIR);
@@ -1310,6 +1350,7 @@ export function createDesktopUpdater(
     }
     let digest: string;
     try {
+      if (config.verifyPublicUpdates) await authenticateCachedRelease(activeRelease.ref, config, now());
       digest = await hashFile(resolvedDownload, installChecksum.algorithm);
     } catch (hashError) {
       metric("install_verify", "failed", "verification_failed");
@@ -1328,6 +1369,10 @@ export function createDesktopUpdater(
         }),
       );
     }
+    if (config.verifyPublicUpdates) {
+      const failed = await preparePayloadReleaseForReady(activeRelease);
+      if (failed != null) return failed;
+    }
     metric("install_verify", "success");
     // Verifying a large archive takes a while; what made the install safe to
     // start (no running task) may have changed. This is the last point where
@@ -1335,6 +1380,13 @@ export function createDesktopUpdater(
     if (options.confirmApply != null && !(await options.confirmApply().catch(() => false))) {
       logUpdateEvent("install-not-confirmed", { key: activeRelease.ref.key, trigger: options.trigger ?? "manual" });
       return setState(DESKTOP_UPDATE_STATES.DOWNLOADED);
+    }
+    if (config.verifyPublicUpdates) {
+      try {
+        await authenticateCachedRelease(activeRelease.ref, config, now());
+      } catch {
+        return setState(DESKTOP_UPDATE_STATES.ERROR, createError("metadata-unreachable", "Check for updates before installing"));
+      }
     }
     metric("install_open", "started");
     if (activeRelease.ref.artifact.type === "payload") {
@@ -1464,6 +1516,10 @@ export function createDesktopUpdater(
     const opened = await openStore();
     if (!opened.ok) return false;
     if (opened.metadata.autoAppliedKey === release.ref.key) return false;
+    if (config.verifyPublicUpdates) {
+      if (await preparePayloadReleaseForReady(release) != null) return false;
+      await authenticateCachedRelease(release.ref, config, now());
+    }
     await activatePreparedLauncherPayloadRelease({
       activeRelease: release,
       config,

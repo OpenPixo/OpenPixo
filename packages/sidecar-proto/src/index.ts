@@ -105,7 +105,6 @@ export const SIDECAR_MESSAGES = Object.freeze({
   EVAL: "eval",
   EXPORT_ARTIFACT: "export-artifact",
   EXPORT_PDF: "export-pdf",
-  MINT_IMPORT_TOKEN: "mint-import-token",
   REGISTER_DESKTOP_AUTH: "register-desktop-auth",
   REGISTER_WEB_URL: "register-web-url",
   RENDER_FRAMES: "render-frames",
@@ -225,6 +224,8 @@ export type DesktopStatusSnapshot = {
   updatedAt?: string;
   url?: string | null;
   windowVisible?: boolean;
+  /** A displayed app document finished loading in the main frame. */
+  rendererReady?: boolean;
 };
 
 export type DesktopEvalInput = {
@@ -670,20 +671,6 @@ export type RegisterDesktopAuthResult = {
   accepted: true;
 };
 
-export type MintImportTokenInput = {
-  baseDir: string;
-};
-
-export type MintImportTokenMessage = {
-  input: MintImportTokenInput;
-  type: typeof SIDECAR_MESSAGES.MINT_IMPORT_TOKEN;
-};
-
-export type MintImportTokenResult =
-  | { ok: true; expiresAt: string; token: string }
-  | { ok: false; code: "DESKTOP_AUTH_INACTIVE"; message: string; retryable: false }
-  | { ok: false; code: "DESKTOP_AUTH_PENDING"; message: string; retryable: true };
-
 /**
  * Registers the browser-facing URL after a packaged web sidecar has bound its
  * dynamic port. The message travels over the namespace-scoped daemon IPC, so
@@ -706,7 +693,6 @@ export type DaemonSidecarMessage =
   | SidecarStatusMessage
   | SidecarShutdownMessage
   | RegisterDesktopAuthMessage
-  | MintImportTokenMessage
   | RegisterWebUrlMessage;
 export type WebSidecarMessage = SidecarStatusMessage | SidecarShutdownMessage;
 export type DesktopSidecarMessage =
@@ -899,20 +885,11 @@ function normalizeRegisterDesktopAuthInput(input: unknown): RegisterDesktopAuthI
   const value = assertObject(input, "register-desktop-auth input");
   assertKnownKeys(value, ["secret"], "register-desktop-auth input");
   const secret = normalizeNonEmptyString(value.secret, "register-desktop-auth secret");
-  // Reject anything that isn't base64-shaped — the wire format is a
-  // base64-encoded random buffer minted by the desktop main process. The
-  // daemon decodes it back to bytes for HMAC. Loose validation here, not
-  // length-pinned, so the encoding (base64 vs base64url) stays caller-driven.
-  if (!/^[A-Za-z0-9+/_=-]+$/.test(secret)) {
-    throw new Error("register-desktop-auth secret must be base64-encoded");
+  // Canonical standard base64, 32 bytes exactly.
+  if (secret !== value.secret || !/^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/.test(secret)) {
+    throw new Error("register-desktop-auth secret must be a base64-encoded 32-byte key");
   }
   return { secret };
-}
-
-function normalizeMintImportTokenInput(input: unknown): MintImportTokenInput {
-  const value = assertObject(input, "mint-import-token input");
-  assertKnownKeys(value, ["baseDir"], "mint-import-token input");
-  return { baseDir: normalizeNonEmptyString(value.baseDir, "mint-import-token baseDir") };
 }
 
 function normalizeRegisterWebUrlInput(input: unknown): RegisterWebUrlInput {
@@ -1124,10 +1101,6 @@ export function normalizeDaemonSidecarMessage(input: unknown): DaemonSidecarMess
   if (type === SIDECAR_MESSAGES.REGISTER_DESKTOP_AUTH) {
     assertKnownKeys(value, ["input", "type"], "daemon sidecar message");
     return { input: normalizeRegisterDesktopAuthInput(value.input), type };
-  }
-  if (type === SIDECAR_MESSAGES.MINT_IMPORT_TOKEN) {
-    assertKnownKeys(value, ["input", "type"], "daemon sidecar message");
-    return { input: normalizeMintImportTokenInput(value.input), type };
   }
   if (type === SIDECAR_MESSAGES.REGISTER_WEB_URL) {
     assertKnownKeys(value, ["input", "type"], "daemon sidecar message");

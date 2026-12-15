@@ -24,12 +24,12 @@ describe('PreviewModal', () => {
       />,
     );
 
-    expect(markup).toContain('sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"');
+    expect(markup).toContain('sandbox="allow-scripts"');
     expect(markup).not.toContain('allow-same-origin');
     expect(markup).toContain('srcdoc=');
   });
 
-  it('includes popup flags in the sandbox attribute', () => {
+  it('keeps generated content from spawning popup windows', () => {
     const markup = renderToStaticMarkup(
       <PreviewModal
         title="Popup preview"
@@ -45,8 +45,7 @@ describe('PreviewModal', () => {
       />,
     );
 
-    expect(markup).toContain('allow-popups');
-    expect(markup).toContain('allow-popups-to-escape-sandbox');
+    expect(markup).not.toContain('allow-popups');
   });
 
   it('keeps sidebar access on the stage without rendering a header button', () => {

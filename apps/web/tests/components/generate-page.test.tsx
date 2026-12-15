@@ -34,6 +34,13 @@ describe('生成 page', () => {
     expect(window.localStorage.getItem('pixo:generate:game')).toBe('old');
   });
 
+  it('keeps the active game for Tools when Studio had another one selected', async () => {
+    window.localStorage.setItem('pixo:generate:game', 'old');
+    show('new');
+    await waitFor(() => expect(last().projectId).toBe('new'));
+    expect(window.localStorage.getItem('pixo:generate:game')).toBe('new');
+  });
+
   it('opens for the game an entry point named, with the pictures it handed over', async () => {
     queueGenerateHandoff({ projectId: 'new', references: ['art/hero.png'] });
     show('new');

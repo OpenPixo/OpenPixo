@@ -1,35 +1,37 @@
 # Item icon set
 
-A matching set of inventory icons generated on one sheet, sliced into single icons and resized to a fixed size.
-
-One sheet keyed to transparency, sliced into one icon per cell and resized to the chosen square size.
+Generate a matching set of inventory icons on one transparent sheet. OpenPixo
+keeps the sheet and prepares individual square PNGs for your game.
 
 ## Inputs
 
-- `items` (text, required): Items, in order (comma separated)
-- `grid` (select, default `3x3`): Sheet grid (columns x rows)
-- `style` (select, default `pixel art`): Art style
-- `iconSize` (select, default `64`): Icon size (px)
-- `setName` (string, required): Set name (folder, lowercase)
+- List `items` in reading order, left to right and then top to bottom.
+  Separate names with commas, Chinese commas (`，` or `、`) or newlines.
+- Choose a `grid` of `2x2`, `3x3` (default) or `4x4`. List at least one item
+  and at most one per cell. OpenPixo checks the count before generation.
+- Leave `style` empty to follow the game's look or describe the art you want.
+- Choose an `iconSize` of 32, 64 (default), 128 or 256 pixels.
+- Give the set a lowercase folder name in `setName`.
 
-## Pipeline
+## Review the sheet
 
-- Surface: `image`; model capability: `t2i`.
-- Postprocess: `remove-bg` → `resize` → `slice` → `resize`.
-- Checks: `has-alpha`, `dimensions`.
-- Output: `{{engine.uiRoot}}/icons/{{setName}}/{{setName}}` (written only when you adopt a candidate).
+The recipe resizes the sheet to 960 × 960, slices it, and resizes each requested
+icon. It checks the final pixels after any pixel-art processing. A ready
+candidate can still have warnings. Check the drawings against the item list
+at playing size before adopting.
 
-## Notes
+Each `icon-cell` check gives the one-based `cell` and requested `item`.
+An `empty` issue skips that icon. An `edge` issue keeps the icon for you to
+inspect for clipping. Unrequested cells are skipped. The remaining icons
+also get transparency and dimension checks.
 
-- List exactly as many items as the grid has cells (4, 9 or 16). Slices are numbered in reading order, so item N in your list becomes slice N.
-- Empty cells produce empty icons; delete them before adopting or ignore them.
-- Lanczos resizing suits painted and vector icons. For pixel art at 32 px, adopt and then run `pixo asset pixelate` on the icons.
+Adopting writes the original sheet and retained icons under
+`{{engine.uiRoot}}/icons/{{setName}}/`. Filenames keep their zero-based cell
+indices. If the second cell is empty, the third stays `_frame-0002.png`.
 
 ## CLI
 
 ```bash
-pixo recipe run openpixo/item-icon-set --input "items=iron sword, wooden shield, red potion, brass key" --input grid=2x2 --input setName=starter --json --wait
+pixo recipe run openpixo/item-icon-set --input "items=coin, bell, leaf, brass key" --input grid=2x2 --input setName=starter --json --wait
 pixo recipe adopt <runId> --candidate <candidateId>
 ```
-
-Inspect the candidates before adopting; checks flag obvious failures but do not judge whether the asset looks right.

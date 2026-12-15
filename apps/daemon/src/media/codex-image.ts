@@ -104,7 +104,7 @@ export interface CodexImageOptions {
   prompt: string;
   negativePrompt?: string | undefined;
   count?: number | undefined;
-  images?: readonly string[] | undefined;
+  images?: readonly (string | { abs: string; dataUrl: string })[] | undefined;
   background?: 'transparent' | 'scene' | undefined;
   aspect?: string | undefined;
   resolution?: string | undefined;
@@ -230,9 +230,21 @@ export async function generateCodexImages(options: CodexImageOptions): Promise<A
   await mkdir(tempRoot, { recursive: true });
   const cwd = await mkdtemp(path.join(tempRoot, 'run-'));
   try {
+    // Codex takes file paths. Keep the validated snapshots in this task's
+    // temporary directory so a later project edit cannot change the input.
+    const images: string[] = [];
+    for (const image of options.images ?? []) {
+      if (typeof image === 'string') {
+        images.push(path.resolve(image));
+      } else {
+        const file = path.join(cwd, `reference-${images.length + 1}${path.extname(image.abs)}`);
+        await writeFile(file, Buffer.from(image.dataUrl.slice(image.dataUrl.indexOf(',') + 1), 'base64'), { flag: 'wx' });
+        images.push(file);
+      }
+    }
     const args = ['exec', '--skip-git-repo-check', '-s', 'read-only', '--json', '--color', 'never',
       ...CODEX_IMAGE_CONTEXT_ARGS, ...codexImageModelArgs(runtime.model),
-      ...(options.images ?? []).map(image => `--image=${path.resolve(image)}`), '-C', cwd, '-'];
+      ...images.map(image => `--image=${image}`), '-C', cwd, '-'];
     const invocation = createCommandInvocation({ command: runtime.executable, args, env });
     let threadId: string | undefined;
     let diagnostic = '';
@@ -349,7 +361,7 @@ export interface CodexImageFilesOptions extends Omit<CodexImageOptions, 'dataRoo
 /** Persist every generated image through the same project-write boundary as other providers. */
 export async function generateCodexImageFiles(options: CodexImageFilesOptions) {
   const outputs = await generateCodexImages({ ...options, dataRoot: codexImageDataRoot(options.dataRoot),
-    images: options.references.map(ref => ref.abs) });
+    images: options.references });
   const files = [];
   for (const [index, generated] of outputs.entries()) {
     const shaped = options.shape ? await options.shape(generated.bytes) : null;

@@ -1,4 +1,5 @@
 import type { ArtStyle } from '@openpixo/contracts';
+import { automaticStyleReference, type StyleReferenceSelection } from '../styles/reference.js';
 
 /**
  * The look a recipe run is made in. Inside a game, the game's look fills a recipe's
@@ -7,8 +8,8 @@ import type { ArtStyle } from '@openpixo/contracts';
  * game's icons into pixel art, because once the user had set the look nothing else in
  * the request named it).
  *
- * The style reference image is not attached here: whether new art passes it stays the
- * agent's or the user's choice (owner, 2026-11-11). The slot only names it in words.
+ * Advisory references stay optional. Only the project's explicit reuse setting
+ * adds a style image, independently of any character or subject inputs.
  */
 export interface RecipeLook {
   /**
@@ -16,6 +17,7 @@ export interface RecipeLook {
    * the look (`resolveArtStyleForGeneration`). Its prompt is merged below the recipe's.
    */
   artStyle: ArtStyle | null;
+  referenceImage?: StyleReferenceSelection;
   /** The look the user wrote in Game setup (`gameSetup.art.direction`). */
   direction?: string | undefined;
   /** The run is for a game, so "the game's existing art" means something. */
@@ -31,10 +33,11 @@ export function recipeLook(value: RecipeLook | ArtStyle | null | undefined): Rec
 }
 
 /** What a game's metadata says about its look, for a recipe run in it. */
-export function gameLookFromMetadata(metadata: unknown): Pick<RecipeLook, 'direction' | 'pixelGrid'> {
+export function gameLookFromMetadata(metadata: unknown): Pick<RecipeLook, 'direction' | 'pixelGrid' | 'referenceImage'> {
   const art = (metadata as { gameSetup?: { art?: { direction?: unknown; pixelSize?: unknown } } } | null | undefined)?.gameSetup?.art;
   const direction = typeof art?.direction === 'string' ? art.direction.trim() : '';
-  return { ...(direction ? { direction } : {}), ...(typeof art?.pixelSize === 'number' ? { pixelGrid: true } : {}) };
+  const referenceImage = automaticStyleReference(metadata);
+  return { ...(direction ? { direction } : {}), ...(typeof art?.pixelSize === 'number' ? { pixelGrid: true } : {}), ...(referenceImage ? { referenceImage } : {}) };
 }
 
 /**

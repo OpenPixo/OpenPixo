@@ -1,22 +1,6 @@
-// Regression: a run's committed-artifact verdict must survive truncation of
-// the in-memory event ring buffer.
-//
-// run.events is capped at createChatRunService `maxEvents` (2000). On a long
-// run, the earliest events — including an artifact's tool_use / tool_result
-// pair — are spliced out. The finalization consumers (retry safety gate,
-// artifact_count, and the close-status `artifactProducedThisRun` verdict) used
-// to re-scan the truncated run.events, so a run that genuinely produced an
-// artifact early, then streamed >2000 more events, then exited non-zero, was
-// misclassified 'failed' (its non-zero exit no longer rescued by the lost
-// artifact evidence). The fix folds committed side effects into a
-// truncation-proof per-run ledger at emit time.
-//
-// Two layers:
-//   1. HTTP-level: drive a real run over the daemon API with a fake claude CLI
-//      that writes an artifact early, floods past the ring buffer, then exits
-//      non-zero. Expected 'succeeded'; before the fix, 'failed'.
-//   2. Unit: fold the same shape into the ledger and confirm the verdict holds
-//      regardless of how many later events would have truncated run.events.
+// The bounded event ring can forget an early file write. Preserve the write in
+// the ledger for retry safety and analytics, while reporting an unfinished
+// turn's failed exit independently of how many events arrived after that write.
 
 import type { Server } from 'node:http';
 import { randomUUID } from 'node:crypto';
@@ -173,7 +157,7 @@ describe('run event-buffer truncation vs artifact verdict (HTTP)', () => {
     }
   });
 
-  it('a run that wrote an artifact then flooded past the ring buffer, then exited non-zero, is succeeded', async () => {
+  it('a run that wrote an artifact then flooded past the ring buffer, then exited non-zero, is failed', async () => {
     binDir = await mkdtemp(path.join(os.tmpdir(), 'pixo-trunc-artifact-bin-'));
     // Flood well past maxEvents (2000) so the early tool_use/tool_result pair
     // is spliced out of the in-memory run.events buffer.
@@ -196,17 +180,14 @@ describe('run event-buffer truncation vs artifact verdict (HTTP)', () => {
 
     const run = await createAndWaitForRun(started.url);
 
-    // The run genuinely produced index.html (its tool_use/tool_result is in the
-    // on-disk log) and then exited non-zero. The non-zero exit must be rescued
-    // by the artifact it produced — the verdict must not depend on that
-    // evidence surviving the run.events ring buffer.
+    // The committed write prevents a retry. It cannot prove the turn finished.
     expect(run.exitCode).toBe(1);
-    expect(run.status).toBe('succeeded');
+    expect(run.status).toBe('failed');
   });
 });
 
 async function writeArtifactThenFloodClaude(dir: string, name: string, flood: number): Promise<string> {
-  const bin = path.join(dir, name);
+  const bin = path.join(dir, process.platform === 'win32' ? name + '.cjs' : name);
   await writeFile(bin, `#!/usr/bin/env node
 const fs = require('node:fs');
 if (process.argv.includes('--version')) { console.log('claude-code 1.0.0-trunc'); process.exit(0); }
@@ -228,6 +209,11 @@ for (let i = 0; i < ${flood}; i++) {
 }
 process.exit(1); // non-zero, no clean turn_end
 `, 'utf8');
+  if (process.platform === 'win32') {
+    const shim = path.join(dir, name + '.cmd');
+    await writeFile(shim, `@echo off\r\n"${process.execPath}" "${bin}" %*\r\nexit /b %ERRORLEVEL%\r\n`, 'utf8');
+    return shim;
+  }
   await chmod(bin, 0o755);
   return bin;
 }

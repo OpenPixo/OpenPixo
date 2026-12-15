@@ -10,10 +10,12 @@ import { useArtStyles } from './useArtStyles';
 import { suggestedArtStyle, type ProjectArtDimension } from './project-catalog';
 import styles from './ProjectStyleGallery.module.css';
 
-export function ProjectStyleGallery({ projectId, viewerOnly, dimension = null, assets = [], projectLoading = false, embedded = false, onCurrentStyle }: {
+export function ProjectStyleGallery({ projectId, viewerOnly, dimension = null, assets = [], files, projectLoading = false, embedded = false, onCurrentStyle, onImported }: {
   projectId: string; viewerOnly?: boolean; dimension?: ProjectArtDimension | null; assets?: ProjectAsset[]; projectLoading?: boolean;
   /** Inside a Generate disclosure whose summary already names the section. */
   embedded?: boolean;
+  files?: string[];
+  onImported?: () => void;
   /** Reports the project style's title (or null) whenever it changes. */
   onCurrentStyle?: (title: string | null) => void;
 }) {
@@ -54,8 +56,9 @@ export function ProjectStyleGallery({ projectId, viewerOnly, dimension = null, a
       <Button size="sm" variant="secondary" onClick={catalog.retry}>{t('studio.style.retry')}</Button></div>}
     {error && <p role="alert" className={styles.error}>{error}</p>}
     {!catalog.loading && !catalog.failed && !catalog.styles.length && <p className={styles.status}>{t('studio.style.empty')}</p>}
-    {!catalog.loading && !catalog.failed && catalog.projectStyle && <StyleReferencePicker projectId={projectId}
-      current={catalog.projectStyle.referenceImage ?? null} assets={assets} disabled={viewerOnly || projectLoading} />}
+    {!catalog.loading && catalog.projectStyle && <StyleReferencePicker key={projectId} projectId={projectId}
+      current={catalog.projectStyle.referenceImage ?? null} autoReference={catalog.projectStyle.autoReference}
+      assets={assets} files={files} onImported={onImported} disabled={viewerOnly || projectLoading} />}
     {dimension && <label className={styles.toggle}><Input type="checkbox" checked={otherDimension}
       onChange={event => setOtherDimension(event.target.checked)} />{t(dimension === '2d' ? 'studio.styles.show3D' : 'studio.styles.show2D')}</label>}
     {!projectLoading && groups.filter(group => !dimension || group === dimension || otherDimension).map(group => <section

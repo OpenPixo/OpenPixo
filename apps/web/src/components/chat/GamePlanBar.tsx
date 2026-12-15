@@ -1,8 +1,7 @@
 /**
  * The user's approval of a new game's plan. It sits with the composer so it is
  * in reach whenever the agent finishes a turn, and it belongs to the host, not
- * the model: the agent can ask for approval but cannot grant it, and a form the
- * model failed to write cannot leave the user stuck in planning.
+ * the model: the agent can ask for approval but cannot grant it, and incomplete or failed turns cannot be approved.
  *
  * Plan approval is strictly separate from art credit confirmation: approving
  * the plan only unlocks building and never spends or modifies art credits.
@@ -14,8 +13,8 @@
  * the chat following. Always mounted so the collapse animates.
  */
 import { useId, useState } from 'react';
-import { Button, Tag, VisuallyHidden } from '@openpixo/components';
-import { gamePlanIsPending, type GamePlanState } from '@openpixo/contracts';
+import { Button, Tag } from '@openpixo/components';
+import { gamePlanIsPending, gamePlanProposal, type GamePlanState } from '@openpixo/contracts';
 import { useT } from '../../i18n';
 import { approveGamePlan } from '../../state/game-plan';
 import type { Project } from '../../types';
@@ -24,7 +23,7 @@ import styles from './GamePlanBar.module.css';
 export function GamePlanBar({
   projectId,
   plan,
-  hasReply,
+  latestTurn,
   streaming,
   viewerOnly,
   onApproved,
@@ -32,8 +31,7 @@ export function GamePlanBar({
 }: {
   projectId: string | null | undefined;
   plan: GamePlanState | null | undefined;
-  /** The agent has said something, so there is a plan or a question to act on. */
-  hasReply: boolean;
+  latestTurn: Parameters<typeof gamePlanProposal>[0];
   streaming: boolean;
   viewerOnly?: boolean | undefined;
   onApproved: (project: Project) => void;
@@ -43,15 +41,17 @@ export function GamePlanBar({
   const t = useT();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
-  const open = Boolean(projectId) && gamePlanIsPending({ gamePlan: plan ?? undefined }) && hasReply && !streaming && !viewerOnly;
+  const proposal = !streaming && !viewerOnly && projectId && gamePlanIsPending({ gamePlan: plan ?? undefined })
+    ? gamePlanProposal(latestTurn) : null;
+  const open = !!proposal;
   const hintId = useId();
 
   async function approve(inNewConversation = false) {
-    if (!projectId || busy) return;
+    if (!projectId || !proposal || busy) return;
     setBusy(true);
     setFailed(false);
     try {
-      const project = await approveGamePlan(projectId);
+      const project = await approveGamePlan(projectId, { messageId: proposal.messageId, content: proposal.content });
       if (inNewConversation && onApprovedInNewConversation) await onApprovedInNewConversation(project);
       else onApproved(project);
     } catch (error) {
@@ -75,12 +75,14 @@ export function GamePlanBar({
             <Tag className={styles.tag}>{t('chat.gamePlan.tag')}</Tag>
           </div>
           <p className={styles.notice}>{failed ? <span role="alert">{t('chat.gamePlan.failed')}</span> : t('chat.gamePlan.notice')}</p>
+          {proposal?.visualTarget && <p className={styles.hint}>{t('chat.gamePlan.target')} <bdi>{proposal.visualTarget}</bdi></p>}
+          {onApprovedInNewConversation ? <p className={styles.hint} id={hintId}>{t('chat.nextStage.approveHint')}</p> : null}
           <div className={styles.foot}>
             {onApprovedInNewConversation ? (
               <Button
                 size="sm"
                 variant="secondary"
-                disabled={busy}
+                disabled={busy || !open}
                 tabIndex={open ? 0 : -1}
                 aria-describedby={hintId}
                 data-testid="game-plan-approve-new-conversation"
@@ -92,14 +94,13 @@ export function GamePlanBar({
             <Button
               size="sm"
               variant="primary"
-              disabled={busy}
+              disabled={busy || !open}
               tabIndex={open ? 0 : -1}
               data-testid="game-plan-approve"
               onClick={() => { void approve(); }}
             >
               {t('chat.gamePlan.approve')}
             </Button>
-            {onApprovedInNewConversation ? <VisuallyHidden id={hintId}>{t('chat.nextStage.approveHint')}</VisuallyHidden> : null}
           </div>
         </section>
       </div>

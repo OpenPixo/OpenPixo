@@ -85,6 +85,7 @@ async function installedUpdater(options: {
     return new Response("not found", { status: 404 });
   }) as typeof globalThis.fetch;
   const makeUpdater = () => createDesktopUpdater({
+    fixture: true,
     arch: "x64",
     currentVersion: options.currentVersion ?? CURRENT,
     downloadRoot: join(root, "updates"),

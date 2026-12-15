@@ -20,7 +20,8 @@ export function signUserApprovalToken(
   projectId: string | null,
   options: { nonce: string; exp: string },
 ): string {
-  const signature = createHmac("sha256", secret)
+  const approvalKey = createHmac("sha256", secret).update("openpixo-approval-key-v2").digest();
+  const signature = createHmac("sha256", approvalKey)
     .update(userApprovalSigningText(action, projectId, options.nonce, options.exp))
     .digest("base64url");
   return [options.nonce, options.exp, signature].join(USER_APPROVAL_TOKEN_SEPARATOR);
@@ -42,6 +43,7 @@ export type MintUserApprovalDeps = {
 export async function mintUserApproval(deps: MintUserApprovalDeps, input: unknown): Promise<UserApprovalSignResult> {
   if (!deps.desktopAuthSecret) return { ok: false, reason: "desktop auth secret not registered" };
   const value = typeof input === "object" && input !== null ? (input as Record<string, unknown>) : {};
+  if (Object.keys(value).some(key => key !== "action" && key !== "projectId")) return { ok: false, reason: "unknown approval field" };
   const { action, projectId } = value;
   if (!isUserApprovalAction(action)) return { ok: false, reason: "unknown approval action" };
   if (!isUserApprovalProjectId(projectId)) return { ok: false, reason: "invalid project id" };

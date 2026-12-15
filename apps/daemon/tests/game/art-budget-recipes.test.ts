@@ -6,14 +6,15 @@
  */
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { realpath, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import type { Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { OpenPixoCloudGenerationJob, OpenPixoGenerationParams, RecipeRun, RecipeRunListResponse, RecipeRunQuote } from '@openpixo/contracts';
 import express from 'express';
+import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { closeDatabase, getProject, insertProject, openDatabase } from '../../src/db.js';
+import { closeDatabase, getProject, insertProject, openDatabase, updateProject } from '../../src/db.js';
 import { resetDesktopAuthForTests, setDesktopAuthSecret } from '../../src/desktop-auth.js';
 import { ArtBudgetLedger } from '../../src/game/art-budget.js';
 import { IMAGE_MODELS } from '../../src/media/models.js';
@@ -47,6 +48,7 @@ function fakeCloud() {
     pricing: { longPromptTokens: 2000, longPromptCredits: 1, maxPromptTokens: 3000, extraReferenceCredits: 1 } });
   const cloud = {
     charged: 0,
+    available: 1000,
     quotes: [] as Array<{ service: string; params: OpenPixoGenerationParams }>,
     submits: [] as Array<{ idempotencyKey: string; service: string; params?: OpenPixoGenerationParams }>,
     api: {
@@ -62,7 +64,7 @@ function fakeCloud() {
       generationQuote: async (service: string, params: OpenPixoGenerationParams) => {
         cloud.quotes.push({ service, params });
         return { quoteId: randomUUID(), service, credits: 4, priceVersion: 1, paramsDigest: 'a'.repeat(64),
-          expiresAt: new Date(Date.now() + 3_600_000).toISOString(), available: 1000, breakdown: { base: 4, longPrompt: 0, extraReferences: 0 } };
+          expiresAt: new Date(Date.now() + 3_600_000).toISOString(), available: cloud.available, breakdown: { base: 4, longPrompt: 0, extraReferences: 0 } };
       },
       generationSubmit: async (input: { quoteId: string; idempotencyKey: string; service: string; params?: OpenPixoGenerationParams }) => {
         cloud.submits.push(input);
@@ -150,7 +152,7 @@ describe('recipes that spend credits', () => {
       http: { requireLocalDaemonRequest: (_req: express.Request, _res: express.Response, next: express.NextFunction) => next(), isLocalSameOrigin: () => true, resolvedPortRef: { current: 0 }, anyAgentRunActive: () => busy.size > 0,
         sendApiError: (res: express.Response, status: number, code: string, message: string) => res.status(status).json({ error: { code, message } }) } as never,
       authorizeProjectRequest: async () => true, authorizeProjectToolRequest: async () => true as never, resources: { listAllSkills: async () => [] },
-      artBudget: { ledger, openpixoHosted: hosted, hasSession: async () => signedIn },
+      artBudget: { ledger, openpixoHosted: hosted, availableCredits: async () => cloud.available, hasSession: async () => signedIn },
     });
     server = app.listen(0, '127.0.0.1');
     await new Promise(resolve => server.once('listening', resolve));
@@ -167,9 +169,9 @@ describe('recipes that spend credits', () => {
     await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
-  function project() {
+  function project(metadata: Record<string, unknown> = {}) {
     const id = `p_${randomUUID()}`;
-    insertProject(db, { id, name: 'Game', metadata: { kind: 'other' }, createdAt: 1, updatedAt: 1 } as never);
+    insertProject(db, { id, name: 'Game', metadata: { kind: 'other', ...metadata }, createdAt: 1, updatedAt: 1 } as never);
     mkdirSync(path.join(projectsDir(), id), { recursive: true });
     return id;
   }
@@ -189,6 +191,113 @@ describe('recipes that spend credits', () => {
     return executor.wait(projectId, run.id);
   }
   const auto = (projectId: string, credits: number) => { ledger.setLimit(projectId, credits); ledger.setMode(projectId, 'auto'); };
+
+  it('rejects a replaced subject before either a reference upload or a paid submit', async () => {
+    const id = project();
+    const file = path.join(projectsDir(), id, 'subject.png');
+    await writeFile(file, PNG);
+    const request = { inputs: { reference: 'subject.png' } };
+    const quote = await (await quoteRecipe(id, request)).json() as Extract<RecipeRunQuote, { paid: true }>;
+    expect(quote.paid).toBe(true);
+    await writeFile(file, await sharp({ create: { width: 8, height: 8, channels: 3, background: 'red' } }).png().toBuffer());
+    const response = await runRecipe(id, { ...request, quoteId: quote.quoteId });
+    expect(response.status).toBe(409);
+    expect((await errorOf(response)).code).toBe('RECIPE_QUOTE_MISMATCH');
+    expect(cloud.submits).toHaveLength(0);
+  });
+
+  it('refuses an unaffordable total before starting any candidate for a user or an agent', async () => {
+    const id = project();
+    cloud.available = 6;
+    auto(id, 50);
+    const quote = await (await quoteRecipe(id, { count: 2 })).json() as Extract<RecipeRunQuote, { paid: true }>;
+    expect(quote).toMatchObject({ credits: 8, available: 6 });
+    const user = await runRecipe(id, { count: 2, quoteId: quote.quoteId });
+    const agent = await runRecipe(id, { count: 2 }, token(id));
+    for (const response of [user, agent]) {
+      expect(response.status).toBe(402);
+      expect((await errorOf(response)).code).toBe('INSUFFICIENT_CREDITS');
+    }
+    expect(cloud.submits).toHaveLength(0);
+    expect(ledger.read(id)?.usedCredits).toBe(0);
+  });
+
+  it('refreshes the balance if it fell between pricing and starting a batch', async () => {
+    const id = project();
+    const quote = await (await quoteRecipe(id, { count: 2 })).json() as Extract<RecipeRunQuote, { paid: true }>;
+    expect(quote).toMatchObject({ credits: 8, available: 1000 });
+    cloud.available = 4;
+    const response = await runRecipe(id, { count: 2, quoteId: quote.quoteId });
+    if (response.status === 202) await ready(id, response.clone());
+    expect(response.status).toBe(402);
+    expect((await errorOf(response)).code).toBe('INSUFFICIENT_CREDITS');
+    expect(cloud.submits).toHaveLength(0);
+  });
+
+  it('binds a reviewed own-tool choice when provider availability changes', async () => {
+    const id = project();
+    ownTools.providers = { openai: { configured: true } };
+    const quote = await (await quoteRecipe(id, { count: 1 })).json() as Extract<RecipeRunQuote, { paid: false }>;
+    expect(quote.selectionId).toBeTruthy();
+    ownTools.providers = {};
+    const response = await runRecipe(id, { count: 1, selectionId: quote.selectionId });
+    expect(response.status).toBe(409);
+    expect((await errorOf(response)).code).toBe('RECIPE_QUOTE_MISMATCH');
+    expect(cloud.submits).toHaveLength(0);
+  });
+
+  async function styleGame() {
+    const style = await sharp({ create: { width: 8, height: 8, channels: 3, background: 'blue' } }).png().toBuffer();
+    const id = project({ styleReference: 'style.png', styleReferenceAuto: true, styleReferenceDigest: sha(style) });
+    await writeFile(path.join(projectsDir(), id, 'style.png'), style);
+    await writeFile(path.join(projectsDir(), id, 'hero.png'), PNG);
+    return { id, style, digest: sha(style) };
+  }
+
+  it('prices and submits the subject first, then the game style, through the agent budget', async () => {
+    const { id, digest } = await styleGame();
+    auto(id, 100);
+    const run = await ready(id, await runRecipe(id, { inputs: { reference: 'hero.png' } }, token(id)));
+    expect(run).toMatchObject({ status: 'ready', styleReference: 'style.png', model: { id: 'openpixo-image-edit' } });
+    expect(cloud.quotes[0]?.params).toMatchObject({ references: [PNG_SHA, digest] });
+    expect(cloud.submits[0]?.params).toMatchObject({ references: [PNG_SHA, digest] });
+    expect(cloud.submits[0]?.params?.prompt).toContain('Game style reference: image 2 of 2');
+    expect(ledger.read(id)?.usedCredits).toBe(4);
+  });
+
+  it('deduplicates a matching subject, preserves explicit inputs on opt-out and excludes non-image work', async () => {
+    const { id, digest, style } = await styleGame();
+    await writeFile(path.join(projectsDir(), id, 'copy.png'), style);
+    for (const reference of ['style.png', 'copy.png']) {
+      const response = await quoteRecipe(id, { inputs: { reference } });
+      expect(await response.json()).toMatchObject({ styleReference: 'style.png' });
+      expect(cloud.quotes.at(-1)?.params.references).toEqual([digest]);
+    }
+    expect(await (await quoteRecipe(id, { inputs: { reference: 'hero.png' }, noReference: true })).json()).not.toHaveProperty('styleReference');
+    expect(cloud.quotes.at(-1)?.params.references).toEqual([PNG_SHA]);
+    expect((await quoteRecipe(id, { recipeId: 'test-sound' })).status).toBe(200);
+    expect(cloud.quotes.at(-1)?.params.prompt).not.toContain('Game style reference');
+    expect((await quoteRecipe(id, { recipeId: 'test-model', inputs: { image: 'hero.png' } })).status).toBe(200);
+    expect(cloud.quotes.at(-1)?.params.references).toEqual([PNG_SHA]);
+  });
+
+  it('refuses an old user quote if the game reference is replaced, turned off or skipped', async () => {
+    const { id } = await styleGame();
+    const quote = await (await quoteRecipe(id)).json() as RecipeRunQuote;
+    if (!quote.paid) throw new Error('Expected hosted quote');
+    expect(quote.styleReference).toBe('style.png');
+    const changed = async (extra = {}) => {
+      const response = await runRecipe(id, { quoteId: quote.quoteId, ...extra });
+      expect(response.status).toBe(409);
+      expect((await errorOf(response)).code).toBe('RECIPE_QUOTE_MISMATCH');
+    };
+    await changed({ noReference: true });
+    await sharp({ create: { width: 8, height: 8, channels: 3, background: 'green' } }).png().toFile(path.join(projectsDir(), id, 'style.png'));
+    await changed();
+    updateProject(db, id, { metadata: { ...getProject(db, id)!.metadata, styleReferenceAuto: false } });
+    await changed();
+    expect(cloud.submits).toHaveLength(0);
+  });
 
   it('tries every own tool, Codex included, before a hosted model', () => {
     const recipe = RECIPE.pixo.recipe as never;
@@ -218,7 +327,9 @@ describe('recipes that spend credits', () => {
     expect(run.model).toEqual({ provider: 'openpixo', id: 'openpixo-image' });
     expect(run.candidates).toHaveLength(1);
     const staged = run.candidates[0]!.stagedFiles[0]!;
-    expect(staged.ref.startsWith(path.join(root, 'data'))).toBe(true);
+    const relative = path.relative(await realpath(path.join(root, 'data')), await realpath(staged.ref));
+    expect(relative).not.toMatch(/^\.\./u);
+    expect(path.isAbsolute(relative)).toBe(false);
     await expect(readFile(staged.ref)).resolves.toEqual(PNG);
     // Nothing lands in the game until the agent adopts a candidate.
     await expect(readFile(path.join(projectsDir(), id, 'primary.png'))).rejects.toThrow();
@@ -430,6 +541,40 @@ describe('recipes that spend credits', () => {
     expect(await list('?limit=1')).toEqual([userRun.id]);
   });
 
+  it('rechecks an unsigned price request after resolving image service options', async () => {
+    const { id } = await styleGame();
+    const services = hosted.services.bind(hosted);
+    vi.spyOn(hosted, 'services').mockImplementationOnce(async () => {
+      const catalog = await services();
+      busy.add(id);
+      return catalog;
+    });
+    const response = await quoteRecipe(id);
+    expect(response.status).toBe(409);
+    expect((await errorOf(response)).code).toBe('RUN_ACTIVE');
+    expect(cloud.quotes).toHaveLength(0);
+  });
+
+  it('rechecks an unsigned confirmation after reading the selected style image', async () => {
+    const { id } = await styleGame();
+    const quote = await (await quoteRecipe(id)).json() as RecipeRunQuote;
+    if (!quote.paid) throw new Error('Expected hosted quote');
+    const plan = executor.plan.bind(executor);
+    vi.spyOn(executor, 'plan').mockImplementationOnce(async (...args) => {
+      const result = await plan(...args);
+      busy.add(id);
+      return result;
+    });
+    const response = await runRecipe(id, { quoteId: quote.quoteId });
+    if (response.ok) await ready(id, response.clone());
+    expect(response.status).toBe(409);
+    expect((await errorOf(response)).code).toBe('RUN_ACTIVE');
+    expect(cloud.submits).toHaveLength(0);
+    busy.clear();
+    expect((await ready(id, await runRecipe(id, { quoteId: quote.quoteId }))).styleReference).toBe('style.png');
+    expect(cloud.submits).toHaveLength(1);
+  });
+
   it('refuses token-less confirmed-quote recipe runs while an agent run is active', async () => {
     const id = project();
     const quote = await (await quoteRecipe(id, { count: 1 })).json() as Extract<RecipeRunQuote, { paid: true }>;
@@ -459,7 +604,8 @@ describe('recipes that spend credits', () => {
     try {
       const sign = (action: string, projectId: string) => {
         const nonce = randomBytes(16).toString('base64url'), exp = new Date(Date.now() + 60_000).toISOString();
-        return [nonce, exp, createHmac('sha256', secret).update(['openpixo-user-approval-v1', action, projectId, nonce, exp].join('\n')).digest('base64url')].join('~');
+        const approvalKey = createHmac('sha256', secret).update('openpixo-approval-key-v2').digest();
+        return [nonce, exp, createHmac('sha256', approvalKey).update(['openpixo-user-approval-v1', action, projectId, nonce, exp].join('\n')).digest('base64url')].join('~');
       };
       const signedFetch = (route: string, body: Record<string, unknown>, action: string) => fetch(`${base}/api/projects/${id}/${route}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'x-pixo-user-approval': sign(action, id) }, body: JSON.stringify({ recipeId: 'test-hosted', ...body }),

@@ -141,13 +141,18 @@ describe('resolveProjectFilePath', () => {
     const outsideRoot = mkdtempSync(path.join(tmpdir(), 'pixo-range-outside-'));
     try {
       await writeFile(path.join(outsideRoot, 'secret.txt'), 'secret');
+      // Windows file symlinks need an OS privilege. A real junction exercises
+      // the same escape through a linked parent without Developer Mode.
+      const windows = process.platform === 'win32';
+      const relative = windows ? 'linked/secret.txt' : 'linked-secret.txt';
       await symlink(
-        path.join(outsideRoot, 'secret.txt'),
-        path.join(projectsRoot, projectId, 'linked-secret.txt'),
+        windows ? outsideRoot : path.join(outsideRoot, 'secret.txt'),
+        path.join(projectsRoot, projectId, windows ? 'linked' : relative),
+        windows ? 'junction' : 'file',
       );
 
       await expect(
-        resolveProjectFilePath(projectsRoot, projectId, 'linked-secret.txt'),
+        resolveProjectFilePath(projectsRoot, projectId, relative),
       ).rejects.toMatchObject({ code: 'EPATHESCAPE' });
     } finally {
       rmSync(outsideRoot, { recursive: true, force: true });
@@ -191,6 +196,8 @@ describe('GET /api/projects/:id/raw/* range request route', () => {
     await writeFile(path.join(dir, 'clip.mp4'), Buffer.alloc(FILE_SIZE, 0x42));
     await writeFile(path.join(dir, 'audio.mp3'), Buffer.alloc(FILE_SIZE, 0x43));
     await writeFile(path.join(dir, 'page.html'), Buffer.from('<html/>'));
+    await writeFile(path.join(dir, 'preview.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+    await writeFile(path.join(dir, 'preview.xml'), '<fixture/>');
     await writeFile(
       path.join(dir, 'large.html'),
       Buffer.from(`<!doctype html><html><body><main>Large Preview</main>${'x'.repeat((2 * 1024 * 1024) + 256)}</body></html>`),
@@ -783,6 +790,33 @@ describe('GET /api/projects/:id/raw/* range request route', () => {
 
   const rawUrl = (name: string) => `${baseUrl}/api/projects/${projectId}/raw/${name}`;
   const poweredUrl = (name: string) => `${baseUrl}/api/projects/${projectId}/powered/${name}`;
+  it.each(['page.html', 'large.html', 'preview.svg', 'preview.xml'])('isolates raw %s before streaming or transforming', async (name) => {
+    const response = await fetch(rawUrl(name));
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-security-policy')).toMatch(/sandbox allow-scripts[^;]*;/);
+    expect(response.headers.get('content-security-policy')).not.toContain('allow-same-origin');
+    expect(response.headers.get('permissions-policy')).toContain('camera=()');
+    expect(response.headers.get('x-content-type-options')).toBe('nosniff');
+    await response.body?.cancel();
+  });
+
+  it('keeps powered documents opaque when served through the normal app origin', async () => {
+    const response = await fetch(poweredUrl('page.html'));
+    expect(response.headers.get('content-security-policy')).toContain('sandbox allow-scripts');
+    expect(response.headers.get('content-security-policy')).not.toContain('allow-same-origin');
+  });
+
+  it('isolates direct file reads and partial document responses too', async () => {
+    const file = await fetch(`${baseUrl}/api/projects/${projectId}/files/page.html`);
+    const partial = await fetch(rawUrl('large.html'), { headers: { Range: 'bytes=0-31' } });
+    expect(file.status).toBe(200);
+    expect(partial.status).toBe(206);
+    for (const response of [file, partial]) {
+      expect(response.headers.get('content-security-policy')).toContain('sandbox allow-scripts');
+      expect(response.headers.get('permissions-policy')).toContain('microphone=()');
+      await response.body?.cancel();
+    }
+  });
   const poweredOrigin = () => {
     const url = new URL(baseUrl);
     url.hostname = url.hostname === '127.0.0.1' ? 'localhost' : '127.0.0.1';

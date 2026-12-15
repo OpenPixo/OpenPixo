@@ -126,6 +126,7 @@ describe('OpenPixo imported game project prompt', () => {
     expect(block).toContain('win over it wherever they differ');
     expect(block).toContain(`Style notes, to use only where they fit the user's direction: ${PIXEL_STYLE.prompt}`);
     expect(block).toContain('The host no longer adds this style to image requests');
+    expect(block).not.toContain('and pass the style reference image');
     expect(block).toContain('pass `--style 16-bit-pixel` only when the user asks');
     // Its rules are not stated as rules any more.
     expect(block).not.toContain('Positive style:');
@@ -308,12 +309,23 @@ describe('OpenPixo imported game project prompt', () => {
     expect(prompt).not.toContain(GAME_VERIFICATION_BLOCK_HEADING);
   });
 
+  it('recommends only current verified recipes and keeps unverified options in a separate catalogue', () => {
+    const pending = { id: 'openpixo/pending', title: 'Pending', surface: 'image', category: 'character', verified: false };
+    const verified = { ...pending, id: 'openpixo/verified', title: 'Verified', verified: true };
+    const [recommended, inventory] = renderGameRecipesBlock([pending, verified]).split('Unverified catalogue entries');
+    expect(recommended).toContain('openpixo/verified');
+    expect(recommended).not.toContain('openpixo/pending');
+    expect(inventory).toContain('openpixo/pending');
+    expect(renderGameRecipesBlock([pending])).not.toContain('prefer the recipe');
+    expect(renderGameRecipesBlock([pending])).not.toContain('Verified recipes');
+  });
+
   it('lists recipes between game media and verification, truncated with a pointer to the catalogue', () => {
     const recipes = Array.from({ length: 24 }, (_, i) => ({ id: `openpixo/r${i}`, title: `Recipe ${i}`, surface: 'image', category: 'character', verified: i === 0 }));
     const block = renderGameRecipesBlock(recipes);
     expect(block).toContain('- `openpixo/r0` (image/character): Recipe 0');
     expect(block.split('\n').find(line => line.startsWith('- `openpixo/r0`'))).not.toContain('unverified');
-    expect(block).toContain('Recipe 1 (unverified: not yet accepted against a real provider; inspect output before adopting)');
+    expect(block.split('Unverified catalogue entries')[1]).toContain('Recipe 1');
     expect(block).not.toContain('Recipes are tested pipelines');
     expect(block).toContain('openpixo/r21');
     expect(block).not.toContain('openpixo/r22');
@@ -427,6 +439,18 @@ describe('media contract: what can really make art', () => {
 });
 
 describe('game art decisions in the media contract', () => {
+  it('distinguishes a saved style image from automatic reuse on tool-capable runs', () => {
+    const prompt = composeOpenPixoGamePrompt({ baseDir: '/g' });
+    expect(prompt).toContain('style get "$PIXO_PROJECT_ID" --json');
+    expect(prompt).toContain('autoReference');
+    expect(prompt).toContain('referenceImage');
+    expect(prompt).toContain('Keep explicit subject images');
+    expect(prompt).toContain('advisory');
+    expect(prompt).toContain('--no-reference');
+    expect(prompt).not.toContain('the host refuses one with neither');
+    expect(composeOpenPixoGamePrompt({ baseDir: '/g', streamFormat: 'plain' })).not.toContain('autoReference');
+  });
+
   it('lets the agent decide to generate art and pick a bounded size', () => {
     const block = renderGameMediaGenerationContract({ engineProfile: PHASER_PROFILE });
     expect(block).toContain(GAME_ART_DECISION_HEADING);

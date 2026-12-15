@@ -12,7 +12,7 @@
 
 import type http from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { link, mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import Database from 'better-sqlite3';
@@ -87,12 +87,13 @@ beforeAll(async () => {
   const installedInternalDir = path.join(defaultRegistryRoots().userPluginsRoot, 'asset-plugin', 'internal-assets');
   await mkdir(installedInternalDir, { recursive: true });
   await writeFile(path.join(installedInternalDir, 'nested-internal.txt'), 'nested internal secret');
-  await symlink(
+  const windows = process.platform === 'win32';
+  await (windows ? link : symlink)(
     secretPath,
     path.join(installedSurfacesDir, 'leak.txt'),
   );
-  await symlink(outsideDir, path.join(installedSurfacesDir, 'linked-outside'), 'dir');
-  await symlink(installedInternalDir, path.join(installedSurfacesDir, 'linked-internal'), 'dir');
+  await symlink(outsideDir, path.join(installedSurfacesDir, 'linked-outside'), windows ? 'junction' : 'dir');
+  await symlink(installedInternalDir, path.join(installedSurfacesDir, 'linked-internal'), windows ? 'junction' : 'dir');
   const installedRoot = path.join(defaultRegistryRoots().userPluginsRoot, 'asset-plugin');
   await writeFile(
     path.join(installedRoot, 'SKILL.md'),
@@ -146,6 +147,8 @@ describe('GET /api/plugins/:id/asset/*', () => {
     const resp = await fetch(`${baseUrl}/api/plugins/asset-plugin/asset/surfaces/index.html`);
     expect(resp.status).toBe(200);
     const csp = resp.headers.get('content-security-policy') ?? '';
+    expect(csp).toContain("sandbox allow-scripts;");
+    expect(resp.headers.get('permissions-policy')).toContain('microphone=()');
     expect(csp).toContain("default-src 'none'");
     expect(csp).toContain("connect-src 'none'");
     expect(csp).toContain("frame-ancestors 'self'");
@@ -160,7 +163,7 @@ describe('GET /api/plugins/:id/asset/*', () => {
     expect(resp.status).toBe(404);
   });
 
-  it('rejects symlinked assets inside the plugin root', async () => {
+  it('rejects linked assets inside the plugin root', async () => {
     const resp = await fetch(`${baseUrl}/api/plugins/asset-plugin/asset/surfaces/leak.txt`);
     expect(resp.status).toBe(404);
     expect(await resp.text()).not.toContain('outside secret');

@@ -87,6 +87,25 @@ describe('Codex image CLI adapter (fake executable only)', () => {
     expect(invocation.input).toContain('Size hint: 1920x1080.');
     expect(invocation.input).toContain('Avoid:\nno text');
   });
+  it('stages the selected subject and style bytes only for the lifetime of the image task', async () => {
+    const projectsRoot = path.join(root, 'projects');
+    const abs = path.join(projectsRoot, 'game', 'original.png');
+    await mkdir(path.dirname(abs), { recursive: true });
+    await writeFile(abs, 'different content at the same path');
+    await generateCodexImageFiles({ ...options(), projectsRoot, projectId: 'game', output: 'generated.png',
+      references: [
+        { abs, dataUrl: 'data:image/png;base64,c25hcHNob3Q=' },
+        { abs: path.join(projectsRoot, 'game', 'style.png'), dataUrl: 'data:image/png;base64,c3R5bGU=' },
+      ] });
+    const invocation = await record();
+    const staged = path.join(invocation.cwd, 'reference-1.png');
+    expect(invocation.args).toContain('--image=' + staged);
+    expect(invocation.args).toContain('--image=' + path.join(invocation.cwd, 'reference-2.png'));
+    expect(invocation.args).not.toContain('--image=' + abs);
+    expect(invocation.entries.sort()).toEqual(['reference-1.png', 'reference-2.png']);
+    expect(invocation.references).toEqual(['c25hcHNob3Q=', 'c3R5bGU=']);
+    await expect(readFile(staged)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
   it.each(['none', 'foreign'])('reports no output for %s and never steals another thread image', async value => {
     mode = value;
     await expect(generateCodexImages(options())).rejects.toMatchObject({ code: 'CODEX_IMAGE_NO_OUTPUT' });

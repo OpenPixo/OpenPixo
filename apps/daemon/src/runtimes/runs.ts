@@ -8,7 +8,7 @@ import {
   turnEndedByAskingUser,
 } from '@openpixo/contracts';
 import {
-  collectProcessTreePids,
+  selectOwnedProcessTree,
   listProcessSnapshots,
   stopProcesses,
 } from '@openpixo/platform';
@@ -2322,55 +2322,44 @@ export function createChatRunService({
         };
       }
 
+      // Save generations while the original child handle is live. On Windows
+      // the kernel can hand its numeric PID to a new process during any await.
       const initialSnapshots = await listProcessSnapshots();
-      let enumerationVerified = initialSnapshots.length > 0;
-      let childExitedDuringGrace = childHasExited(child);
-      if (gracefulWaitMs > 0) {
-        childExitedDuringGrace = await waitForChildExit(child, gracefulWaitMs);
-        if (!childExitedDuringGrace) closeRunStdin(run);
-      }
+      const root = !childHasExited(child) && initialSnapshots.find(candidate =>
+        candidate.pid === child.pid && candidate.ppid === process.pid && candidate.startedAtMs > 0);
+      const initial = root ? selectOwnedProcessTree([root], initialSnapshots) : [];
+      let enumerationVerified = initialSnapshots.length > 0 && Boolean(root || childHasExited(child));
+      if (gracefulWaitMs > 0 && !await waitForChildExit(child, gracefulWaitMs)) closeRunStdin(run);
       const refreshedSnapshots = await listProcessSnapshots();
       enumerationVerified &&= refreshedSnapshots.length > 0;
-      const snapshots = [...initialSnapshots, ...refreshedSnapshots];
-      const pids = collectProcessTreePids(snapshots, [child.pid])
-        .filter((pid) => !childExitedDuringGrace || pid !== child.pid);
-      const terminationPids = pids.length > 0 || childExitedDuringGrace
-        ? pids
-        : [child.pid];
-      const childStillOwned = !childExitedDuringGrace && !childHasExited(child);
+      const owned = selectOwnedProcessTree(initial, refreshedSnapshots);
+      const childStillOwned = !childHasExited(child);
       const onSignal = (pid) => { if (childStillOwned && pid === child.pid) reportChildSignal(); };
-      const result = await stopProcesses(terminationPids, { termGraceMs, killGraceMs, onSignal });
-      // The snapshot walk misses descendants whose parent already exited; the
-      // agent's job (if it has one) holds them all.
-      await closeAgentProcessJob(child);
-
+      const stopOwned = (entries, graceMs) => stopProcesses(entries.map(entry => entry.pid).reverse(), {
+        termGraceMs: graceMs, killGraceMs, onSignal,
+        expectedStarts: new Map(entries.map(entry => [entry.pid, entry.startedAtMs])),
+      });
+      // If enumeration failed, retain the direct OS handle and the job as
+      // the only trusted termination paths. Never guess by PID.
+      if (!enumerationVerified && signalChildProcess(child, null, 'SIGTERM')) reportChildSignal();
+      let result;
+      try {
+        result = await stopOwned(owned, termGraceMs);
+      } finally {
+        await closeAgentProcessJob(child);
+      }
       const verificationSnapshots = await listProcessSnapshots();
       enumerationVerified &&= verificationSnapshots.length > 0;
-      const livePids = new Set(verificationSnapshots.map((snapshot) => snapshot.pid));
-      let remainingPids = collectProcessTreePids(
-        [...snapshots, ...verificationSnapshots],
-        [child.pid, ...pids],
-      ).filter((pid) => livePids.has(pid));
+      let remaining = selectOwnedProcessTree([...initial, ...owned], verificationSnapshots);
       let forcedPids = result.forcedPids;
-
-      // A wrapper may create one last descendant while handling SIGTERM. Reap
-      // anything the post-escalation verification newly attaches to the
-      // captured ownership tree, then verify once more before terminalizing.
-      if (enumerationVerified && remainingPids.length > 0) {
-        const followUp = await stopProcesses(remainingPids, {
-          termGraceMs: 0,
-          killGraceMs,
-          onSignal,
-        });
+      if (enumerationVerified && remaining.length > 0) {
+        const followUp = await stopOwned(remaining, 0);
         forcedPids = [...new Set([...forcedPids, ...followUp.forcedPids])];
         const finalSnapshots = await listProcessSnapshots();
         enumerationVerified &&= finalSnapshots.length > 0;
-        const finalLivePids = new Set(finalSnapshots.map((snapshot) => snapshot.pid));
-        remainingPids = collectProcessTreePids(
-          [...snapshots, ...verificationSnapshots, ...finalSnapshots],
-          [...pids, ...remainingPids],
-        ).filter((pid) => finalLivePids.has(pid));
+        remaining = selectOwnedProcessTree(remaining, finalSnapshots);
       }
+      const remainingPids = remaining.map(entry => entry.pid);
       return {
         quiescent: enumerationVerified && remainingPids.length === 0,
         forced: forcedPids.length > 0,

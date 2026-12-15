@@ -295,6 +295,12 @@ describe('QuestionFormView', () => {
     );
   });
 
+  it('replays historical answers and ignores malformed routing headers', () => {
+    const answer = '- Primary surface: Mobile (iOS/Android) [value: mobile]';
+    expect(parseSubmittedAnswers(richForm, '  \r\n [FORM ANSWERS for discovery]\r\n' + answer)).toEqual({ platform: 'mobile' });
+    expect(parseSubmittedAnswers(richForm, '[form answers for discovery] extra\n' + answer)).toBeNull();
+  });
+
   it('parses submitted object-option values from readable answer text', () => {
     expect(
       parseSubmittedAnswers(

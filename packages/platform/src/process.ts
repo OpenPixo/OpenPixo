@@ -10,6 +10,7 @@
  * Depends on the `command` module for invocation construction; keeps a private
  * `errorCode` copy so it owns no cross-module runtime surface.
  */
+import { stopWindowsGenerations } from "./process-tree.js";
 import { execFile, spawn, type ChildProcess, type StdioOptions } from "node:child_process";
 import { posix, win32 } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -20,7 +21,7 @@ import { createCommandInvocation, type CommandInvocationRequest } from "./comman
 export type ProcessSnapshotOptions = { timeoutMs?: number };
 
 function snapshotBudget(options: ProcessSnapshotOptions): { timeout?: number; killSignal?: "SIGKILL" } {
-  if (options.timeoutMs === undefined) return {};
+  if (options.timeoutMs === undefined) return { timeout: 5000, killSignal: "SIGKILL" };
   if (!Number.isSafeInteger(options.timeoutMs) || options.timeoutMs <= 0) {
     throw new RangeError("Process snapshot timeout must be a positive integer");
   }
@@ -77,6 +78,8 @@ export type StopProcessesResult = {
 };
 
 export type StopProcessesOptions = {
+  /** Windows mutation must recheck the creation time on the exact process handle. */
+  expectedStarts?: ReadonlyMap<number, number>;
   /** Grace after SIGTERM before SIGKILL escalation. Defaults to 5 seconds. */
   termGraceMs?: number;
   /** Wait after SIGKILL before reporting any survivors. Defaults to 5 seconds. */
@@ -403,7 +406,7 @@ export async function captureProcessSnapshotsByPids(pids: readonly number[]): Pr
     `Get-CimInstance Win32_Process -Filter \"${filter}\" | Select-Object ProcessId, ParentProcessId, CommandLine, @{Name='StartedAtMs';Expression={([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds()}} | ConvertTo-Json -Compress`,
   ].join("; ");
   const stdout = await new Promise<string>((resolveList, rejectList) => {
-    execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command], { encoding: "utf8", maxBuffer: 1024 * 1024, windowsHide: true }, (error, out) => {
+    execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command], { encoding: "utf8", maxBuffer: 1024 * 1024, windowsHide: true, ...snapshotBudget({}) }, (error, out) => {
       if (error) rejectList(error);
       else resolveList(out);
     });
@@ -587,7 +590,7 @@ async function captureWindowsStampedProcessTrees<
     "$all | Select-Object ProcessId, ParentProcessId, CommandLine, @{Name='StartedAtMs';Expression={([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds()}} | ConvertTo-Json -Compress",
   ].join("; ");
   const stdout = await new Promise<string>((resolveList, rejectList) => {
-    execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command], { encoding: "utf8", maxBuffer: 8 * 1024 * 1024, windowsHide: true }, (error, out) => {
+    execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command], { encoding: "utf8", maxBuffer: 8 * 1024 * 1024, windowsHide: true, ...snapshotBudget({}) }, (error, out) => {
       if (error) rejectList(error);
       else resolveList(out);
     });
@@ -760,7 +763,7 @@ export async function readProcessIdentities(pids: readonly number[]): Promise<Ma
     execFile(
       "ps",
       ["-o", "pid=,ppid=,pgid=,lstart=,command=", "-p", exactPids.join(",")],
-      { encoding: "utf8", env: { ...process.env, LC_ALL: "C" }, maxBuffer: 8 * 1024 * 1024 },
+      { encoding: "utf8", env: { ...process.env, LC_ALL: "C" }, maxBuffer: 8 * 1024 * 1024, ...snapshotBudget({}) },
       (error, out, err) => {
         if (!error || out.length > 0) {
           resolveList(out);
@@ -888,10 +891,17 @@ export async function stopProcesses(
   options: StopProcessesOptions = {},
 ): Promise<StopProcessesResult> {
   const uniquePids = [...new Set(pids)]
-    .filter((pid): pid is number => typeof pid === "number" && pid !== process.pid)
+    .filter((pid): pid is number => typeof pid === "number" && Number.isSafeInteger(pid) && pid > 0 && pid !== process.pid)
     .sort((left, right) => right - left);
   if (uniquePids.length === 0) {
     return { alreadyStopped: true, forcedPids: [], matchedPids: [], remainingPids: [], stoppedPids: [] };
+  }
+  if (process.platform === "win32" && options.expectedStarts) {
+    // Node maps both SIGTERM and SIGKILL to TerminateProcess on Windows.
+    // Never retry the numeric PID after its owner has been observed exiting.
+    const stoppedPids = await stopWindowsGenerations(uniquePids, options.expectedStarts);
+    for (const pid of stoppedPids) options.onSignal?.(pid, "SIGTERM");
+    return { alreadyStopped: !stoppedPids.length, forcedPids: [], matchedPids: uniquePids, remainingPids: [], stoppedPids };
   }
   signalProcesses(uniquePids, "SIGTERM", options.onSignal);
   const remainingAfterTerm = await waitForProcessesToExit(

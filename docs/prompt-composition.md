@@ -26,9 +26,14 @@ instructions, skills, plugin context and active stages. Optional blocks are omit
 While a new game is being planned, the engine profile is omitted until an engine is known, and
 the recipe and verification blocks are omitted because the host refuses that work.
 
-Each asset recipe entry includes its catalogue verification state. Recipes without
-a passing real-provider evaluation carry an unverified note asking the agent to
-inspect the output before adopting it.
+Each asset recipe entry includes its [catalogue verification state](../apps/daemon/src/recipes/catalog.ts).
+For a model-backed recipe, the first status line in its `evals/README.md` must
+record a real-provider pass as `Status: passed (0.1.0)` or `Status: verified (0.1.0)`,
+using the exact version in `pixo.json`. A version change leaves the earlier evidence
+intact. Only verified recipes appear in the recommended group. The agent can still
+see unverified recipes in the catalogue and must explain their status before spending. Local tools
+can use `Status: passed: local tool` because their [offline tests](../apps/daemon/tests/recipes/local-tools.test.ts)
+exercise the bundled manifests directly.
 
 On an approved game built from the plain Phaser or Godot 2D starter, the daemon
 reserves up to two of the 22 recipe entries for compatible genre briefs. It
@@ -159,6 +164,13 @@ direction and the chosen reference win, and `--style <id>` is only for when the 
 asks for that look. Text-only runs receive the visual facts without tool-command
 instructions. Code-only recipes ignore art styles.
 
+The installed style and the [automatic style image](hosted-media-and-art-budget.md#reuse-a-style-image-for-game-art)
+are separate. Saving a sample during planning records an advisory image. Tool-capable
+runs check `pixo style get "$PIXO_PROJECT_ID" --json` before generating art.
+Only `autoReference: true` tells them the host will attach `referenceImage` to
+supported requests. They keep explicit subject inputs and omit the duplicate
+style image. The user alone controls automatic reuse.
+
 Style selection and style content are stable prompt inputs. Changing either
 changes the composed stable prefix and its fingerprint. Completion, follow-up
 and focus markers remain outside that cached prefix in the per-turn host protocol.
@@ -263,10 +275,10 @@ and two steps never share a form. A step is never skipped because Game setup ans
   displays they drive. Tool-free prompts keep the screen-content guidance without
   asking the model to read a skill file. See [reviewing player flow](game-planning.md#reviewing-player-flow).
 - Art makes 2-3 small style samples of the confirmed game (`concept/style-<n>.png`) and the user
-  picks one or asks for changes; the pick is the style reference the plan names. Samples are free
-  with an own key or Codex. With only budget-paid models they cost about
+  picks one or asks for changes; the pick is the style reference the plan names. Samples made with a personal key or Codex use no OpenPixo credits.
+  The provider may bill separately. With only budget-paid models they cost about
   `ART_BUDGET_ESTIMATE_CREDITS.image` each. With no image model the agent asks whether to make them
-  with credits and points at the approve bar's budget field and its Save button, which only the
+  with credits and offers a planning budget card, which only the
   user can use (see [Art budget](#art-budget)); otherwise it describes styles in words with
   concrete differences in rendering, lighting and composition. Planning images have no count (owner, 2026-11-20): the user may ask for as
   many rounds as they like, and paid ones are bounded by their art budget.
@@ -289,14 +301,17 @@ The engine profile a run states has its tools resolved for that run
 from its folder, and a stored profile keeps its detection but re-resolves each tool
 with the configured engine paths. When a tool is missing, the engine block tells the
 agent to say so plainly and wait for the user to install it, locate it in Settings or
-switch engine before building anything that needs it. Before approval the agent makes only the style samples of the art step;
-the media contract's rule about making art applies only after approval, and
-this block says so rather than the media contract.
+switch engine before building anything that needs it. Before approval the agent makes only the style samples of the art step.
+The prompt includes an image-only catalogue and structured `pixo_plan` actions
+for samples, style and inspection. Shell examples, asset production guidance
+and cloud tool commands appear only after approval.
 
 The agent cannot end planning. It asks the user to press the approve button
 (`GAME_PLAN_APPROVE_LABELS`, shared with the UI wording), and `Plan mode` is forced
-for the run regardless of the client's mode. Approval records the newest agent message in the
-project, without question forms or host markers and capped at `GAME_PLAN_RECORD_MAX_CHARS`, as
+for the run regardless of the client's mode. Approval requires the exact message ID and full text of
+the successful proposal the user saw. A complete step 4 proposal includes consecutive stages
+and an explicit final line as documented in [Game planning](game-planning.md#the-five-steps-in-chat).
+The daemon rejects oversize proposals. It stores the plan without host markup as
 `metadata.gamePlan.approvedPlan` (`approvedPlanText` in `apps/daemon/src/game/plan.ts`). The
 transcript a fresh session is seeded with can drop it (another agent's turns cut it, a long message
 is truncated), so the approved block quotes it in `<approved-plan>`; a plan approved before this
@@ -321,13 +336,12 @@ priority over the kit defaults. The block also says to read a root
 `README.md` before the first change, because starters and kits map what they already have there. The status and the recorded plan are stable inputs attributed to
 the `project` section, so approval resends the instructions to a resumed session.
 
-A build conversation grows to 160-230k tokens by the later stages and every request re-sends it, so
-the user can carry on in a fresh conversation of the same project (2026-11-16): the approve bar's
-"approve and start in a new conversation" button, or the line under a build reply whose stage label
-is not the last (`components/chat/NextStageLine.tsx`, `runtime/chat/next-stage.ts`). Both call
-`POST /api/projects/:id/game-plan/next-stage-conversation` (`pixo game plan next-stage --from <id>`),
-which refuses an agent's token and an active run, reads the newest stage label of the conversation
-the user came from (`parseGameStageLabel` in `api/game-stage.ts`) and creates the conversation. Its
+A user can start in a fresh conversation of the same project using the plan approval
+button or the next-stage line (`components/chat/NextStageLine.tsx`, `runtime/chat/next-stage.ts`).
+Both call `POST /api/projects/:id/game-plan/next-stage-conversation`
+(`pixo game plan next-stage --from <id>`). The host requires the approved turn for stage 1.
+A later stage needs the latest successful reply's explicit completion line, a passing
+input replay from that turn and any required visual comparison. The new conversation's
 first message, from `renderNextStageKickoff`, names the stage and says the earlier ones are built and
 confirmed; the approved-plan block tells the agent to take the stage from that message. The plan and
 the project notes reach the new conversation as they reach every run, and no stage state is stored.
@@ -343,7 +357,7 @@ state, approval and enforcement rules.
 
 ## Art budget
 
-The user approves an art budget in credits together with the plan, and an agent may then spend up to
+The user sets the art budget independently of the plan. An agent may spend up to
 that amount on hosted images, audio and 3D models (`game/art-budget.ts`, `routes/art-budget.ts`).
 While a project has a budget with credits left and the user is signed in,
 `game/media-contract.ts` adds the hosted image, audio and 3D models after every own tool and the media contract
@@ -352,9 +366,9 @@ states the rules, audio's limits included. That is a stable input: it moves only
 The figures change with every image, so `renderArtBudgetTurnNote` sends them in the per-turn slice with
 the host protocol markers, never in the cached prefix. When the budget is used up the note replaces the
 "no image model" sentence, because the honest next step is raising the budget. The plan block asks for
-an estimate of images and credits, and says the user sets the budget on the approve bar.
+an estimate of images and credits, and says the user sets the budget on the art budget line.
 
-Owner decision (2026-11-10): a budget the user saves before approval (the approve bar's Save
+Owner decision (2026-11-10): a budget the user saves before approval (the art budget line's Save
 button, `pixo game plan budget`) pays for planning's style samples. The plan gate still allows a
 planning agent only images, with no count since 2026-11-20, and
 `prepareAgentHostedRequest` refuses hosted audio and 3D until approval. No agent path sets a budget.
@@ -369,7 +383,7 @@ with an Approve button, and the click calls `POST /api/projects/:id/art-budget/a
 an agent's token. One approval pays one run at a time, the first that spends from it, up to N and within
 the budget; when that run could not finish the list, the rest carries over and the next turn's note says
 to finish it without a new card. A refused request gets the `approve-art` next step, which tells the agent to end with a card
-rather than report an error. Planning's style samples need no card. In `auto` mode the agent says what
+rather than report an error. Planning samples draw from the budget directly. Any card shown while planning can set the budget but cannot approve build spending. In `auto` mode the agent says what
 it is making and makes it within the budget. The mode and any open approval travel in the per-turn note
 (`renderArtBudgetTurnNote`'s `spending`); the card rules are stable text, present whenever something
 is paid from the budget. Image recipes run by an agent may be paid from the budget too, one candidate by

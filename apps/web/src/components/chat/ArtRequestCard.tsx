@@ -42,6 +42,7 @@ export function ArtRequestCard({
   card,
   projectId,
   latest,
+  assistantStartedAt,
   streaming,
   nextUserContent,
   sendDisabled,
@@ -51,6 +52,7 @@ export function ArtRequestCard({
   projectId: string | null | undefined;
   /** The reply's last valid card, on the latest assistant turn. */
   latest: boolean;
+  assistantStartedAt?: number | undefined;
   streaming: boolean;
   nextUserContent: string | undefined;
   /** The conversation cannot take a message now (viewer, loading, …). */
@@ -65,8 +67,11 @@ export function ArtRequestCard({
   const [detailsOpen, setDetailsOpen] = useState(false);
   const approvalMessage = t('chat.artRequest.message', { credits: card.credits });
   const approvalMessages = useMemo(() => tInEveryLocale('chat.artRequest.message', { credits: card.credits }), [card.credits]);
-  const status = artRequestStatus({ card, latest, nextUserContent, approvalMessages, busy: streaming, budget: state });
-  const asks = artSpendingMode(state) === 'ask';
+  // A card can still be the latest reply in another conversation after planning ends.
+  const currentPhase = state?.planApprovedAt === undefined || (assistantStartedAt !== undefined && assistantStartedAt > state.planApprovedAt);
+  const status = artRequestStatus({ card, latest: latest && currentPhase, nextUserContent, approvalMessages, busy: streaming, budget: state });
+  const planning = state?.planning === true;
+  const asks = !planning && artSpendingMode(state) === 'ask';
   const canApprove = status.kind === 'ready' || status.kind === 'needs-budget';
   const disabled = !canApprove || working || sendDisabled || !onSend || !projectId;
   const answered = status.kind === 'approved';
@@ -76,12 +81,15 @@ export function ArtRequestCard({
     setWorking(true);
     setError(null);
     try {
-      if (status.kind === 'needs-budget') {
+      if (planning) {
+        // Planning samples use only the limit. Never create a build grant here.
+        if (status.kind === 'needs-budget') setState(await setArtBudget(projectId, { credits: status.newLimit, planning: true }));
+      } else if (status.kind === 'needs-budget') {
         setState(await setArtBudget(projectId, { credits: status.newLimit, ...(always ? { mode: 'auto' } : {}) }));
       } else if (always) {
         setState(await setArtSpendingMode(projectId, 'auto'));
       }
-      setState(await approveArt(projectId, card.credits));
+      if (!planning) setState(await approveArt(projectId, card.credits));
     } catch (failure) {
       console.warn('Failed to approve the art', failure);
       setError(errorKey(failure));
@@ -176,6 +184,7 @@ export function ArtRequestCard({
           </div>
         </div>
       </div>
+      {planning ? <p className={styles.note}>{t('chat.artBudget.planning')}</p> : null}
       <StatusLine status={status} t={t} />
       {error ? <p className={styles.error} role="status" data-testid="art-request-error">{t(error)}</p> : null}
       <div className={styles.foot}>

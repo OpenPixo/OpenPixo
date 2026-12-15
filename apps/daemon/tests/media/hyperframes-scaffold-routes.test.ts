@@ -27,7 +27,7 @@ function functionProxy(overrides: Record<string, unknown> = {}) {
   });
 }
 
-async function startServer() {
+async function fixture(planning = false) {
   const projectDir = await mkdtemp(path.join(tmpdir(), 'pixo-hyperframes-route-'));
   roots.push(projectDir);
   const authorizeToolRequest = vi.fn(() => ({
@@ -61,7 +61,7 @@ async function startServer() {
     orbit: functionProxy({ orbitService: functionProxy() }),
     nativeDialogs: functionProxy(),
     projectStore: functionProxy({
-      getProject: (_db: unknown, projectId: string) => ({ id: projectId, metadata: {} }),
+      getProject: (_db: unknown, projectId: string) => ({ id: projectId, metadata: planning ? { gamePlan: { status: 'planning' } } : {} }),
     }),
     projectFiles: functionProxy({ resolveProjectDir: () => projectDir }),
     conversations: functionProxy(),
@@ -70,6 +70,11 @@ async function startServer() {
     authorizeProjectToolRequest: async () => true,
   } as unknown as Parameters<typeof registerMediaRoutes>[1];
 
+  return { deps, projectDir, authorizeToolRequest };
+}
+
+async function startServer() {
+  const { deps, projectDir, authorizeToolRequest } = await fixture();
   const app = express();
   app.use(express.json());
   registerMediaRoutes(app, deps);
@@ -86,6 +91,19 @@ async function startServer() {
 }
 
 describe('HyperFrames scaffold routes', () => {
+  it('checks the plan after authorization and before any write through either handler', async () => {
+    const { deps } = await fixture(true);
+    type Handler = (req: unknown, res: unknown) => Promise<void>;
+    const handlers = new Map<string, Handler>();
+    const routes = functionProxy({ post: (name: string, fn: Handler) => handlers.set(name, fn) });
+    registerMediaRoutes(routes as unknown as express.Express, deps);
+    for (const name of ['/api/projects/:id/media/hyperframes/scaffold', HYPERFRAMES_SCAFFOLD_TOOL_ENDPOINT]) {
+      const res = { status: vi.fn().mockReturnThis(), json: vi.fn() };
+      await handlers.get(name)!({ params: { id: 'project-1' }, body: { compositionDir: 'motion-source/test' } }, res);
+      expect(res.status).toHaveBeenCalledWith(409);
+      expect(res.json).toHaveBeenCalledWith({ error: { code: 'GAME_PLAN_NOT_APPROVED', message: expect.any(String) } });
+    }
+  });
   it('creates project and tool-token compositions through the same daemon helper', async () => {
     const started = await startServer();
     const projectResponse = await fetch(

@@ -1,0 +1,73 @@
+import { execFile } from 'node:child_process';
+import path from 'node:path';
+import { USER_APPROVAL_TTL_MS, type UserApprovalSignRequest } from '@openpixo/contracts';
+
+export type UserConfirmation = (scope: UserApprovalSignRequest, method: string, body: unknown) => Promise<boolean>;
+
+// Never display prompts, arbitrary command text, credentials or raw request data.
+export function confirmationMessage(scope: UserApprovalSignRequest, method: string, input: unknown): string {
+  const body = input && typeof input === 'object' ? input as Record<string, unknown> : {};
+  const lines = ['Allow this request from outside the desktop app?', '是否允许来自桌面应用外部的请求？', '',
+    method + '   ' + scope.action.replaceAll('-', ' ')];
+  const field = (name: string, value: unknown) => {
+    if (typeof value === 'number' && Number.isSafeInteger(value)) lines.push(name + '   ' + value);
+    if (typeof value === 'string' && /^[a-zA-Z0-9_./:@-]{1,160}$/u.test(value)) lines.push(name + '   ' + value);
+  };
+  field('Project / 项目', scope.projectId);
+  if (scope.action === 'art-budget-change' || scope.action === 'art-approve') {
+    field('Credits / 积分', body.credits);
+    field('Mode / 模式', body.mode);
+  }
+  if (scope.action.startsWith('account-')) {
+    field('Plan / 套餐', body.sku);
+    field('Minor units / 最小货币单位', body.expectedChargeMinor);
+  }
+  if (scope.action.startsWith('store-')) field('Item / 商品', body.name);
+  if (scope.action === 'style-reference') {
+    lines.push(body.autoReference === true
+      ? 'Automatic image sharing with the image generator ON / 自动向图像生成服务发送参考图，开启'
+      : 'Automatic image sharing with the image generator OFF / 自动向图像生成服务发送参考图，关闭');
+  }
+  if (scope.action === 'terminal-open') field('Shell / 终端', body.shell ?? 'default');
+  if (scope.action === 'recipe-run' || scope.action === 'media-generate') field('Quote / 报价', body.quoteId);
+  lines.push('', 'Deny requests you did not initiate.', '若非本人操作，请拒绝。');
+  return lines.join('\n');
+}
+
+let pending = false;
+
+/** A missing GUI, failure, timeout, or concurrent request is a refusal. */
+export const confirmNativeAction: UserConfirmation = async (scope, method, body) => {
+  if (pending) return false;
+  pending = true;
+  try {
+    const message = confirmationMessage(scope, method, body);
+    const { SystemRoot, WINDIR, DISPLAY, WAYLAND_DISPLAY, XDG_RUNTIME_DIR, HOME, USERPROFILE, TEMP, TMP } = process.env;
+    const env = { SystemRoot, WINDIR, DISPLAY, WAYLAND_DISPLAY, XDG_RUNTIME_DIR, HOME, USERPROFILE, TEMP, TMP };
+    const run = (executable: string, args: string[]) => new Promise<boolean>(resolve => {
+      execFile(executable, args, { windowsHide: true, env, timeout: USER_APPROVAL_TTL_MS, maxBuffer: 1024 },
+        error => resolve(!error));
+    });
+    if (process.platform === 'win32') {
+      if (!SystemRoot || !path.isAbsolute(SystemRoot)) return false;
+      const shell = path.join(SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+      // Only base64 data enters this static script. "No" is the default.
+      const text = Buffer.from(message, 'utf8').toString('base64');
+      return await run(shell, ['-NoProfile', '-NonInteractive', '-Sta', '-Command', [
+        "$ErrorActionPreference = 'Stop'",
+        'Add-Type -AssemblyName System.Windows.Forms',
+        "$text = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + text + "'))",
+        "if ([Windows.Forms.MessageBox]::Show($text, 'OpenPixo', 'YesNo', 'Warning', 'Button2') -eq 'Yes') { exit 0 }",
+        'exit 1',
+      ].join('; ')]);
+    }
+    if (process.platform === 'darwin') {
+      return await run('/usr/bin/osascript', ['-e', 'on run argv',
+        '-e', 'display dialog (item 1 of argv) with title "OpenPixo" buttons {"Deny", "Allow"} default button "Deny" cancel button "Deny" with icon caution',
+        '-e', 'end run', '--', message]);
+    }
+    return await run('/usr/bin/zenity', ['--question', '--default-cancel', '--no-markup', '--title=OpenPixo', '--text', message]);
+  } finally {
+    pending = false;
+  }
+};

@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,6 +9,7 @@ import { describe, expect, test } from "vitest";
 import { uiP0CiMatrix, visualCiMatrix } from "../../lib/playwright/suites.ts";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
+const python = process.platform === "win32" ? "python" : "python3";
 const script = path.join(repoRoot, ".github/scripts/scopes.py");
 
 type Plan = {
@@ -23,7 +24,7 @@ type Plan = {
 };
 
 function plan(context: "pr" | "merge-queue" | "full", files: string[] = []): Plan {
-  return JSON.parse(execFileSync("python3", [script, "plan", "--context", context, "--files", ...files], {
+  return JSON.parse(execFileSync(python, [script, "plan", "--context", context, "--files", ...files], {
     cwd: repoRoot,
     encoding: "utf8",
   })) as Plan;
@@ -39,12 +40,12 @@ describe("workflow scope planner", () => {
       const env = { ...process.env, GITHUB_EVENT_NAME: "workflow_dispatch",
         GITHUB_EVENT_PATH: eventPath, GITHUB_REPOSITORY: "example/repo",
         CI_WORKLOADS: "platform_build,platform_tests" };
-      execFileSync("python3", [script, "github-output", "--output", planPath], { cwd: repoRoot, env });
+      execFileSync(python, [script, "github-output", "--output", planPath], { cwd: repoRoot, env });
       const result = JSON.parse(readFileSync(planPath, "utf8"));
       expect(Object.entries(result.enabled).filter(([, enabled]) => enabled).map(([id]) => id).sort())
         .toEqual(["platform_build", "platform_tests"]);
       expect(result.source).toBe("workflow_dispatch:selected");
-      const invalid = spawnSync("python3", [script, "github-output"], {
+      const invalid = spawnSync(python, [script, "github-output"], {
         cwd: repoRoot, env: { ...env, CI_WORKLOADS: "typo" }, encoding: "utf8",
       });
       expect(invalid.status).toBe(2);
@@ -63,7 +64,7 @@ describe("workflow scope planner", () => {
       const env = { ...process.env, GITHUB_EVENT_NAME: "workflow_dispatch",
         GITHUB_EVENT_PATH: eventPath, GITHUB_REPOSITORY: "example/repo",
         CI_WORKLOADS: "daemon_unit_tests,ui_p0,web_workspace_tests" };
-      execFileSync("python3", [script, "github-output", "--output", planPath], { cwd: repoRoot, env });
+      execFileSync(python, [script, "github-output", "--output", planPath], { cwd: repoRoot, env });
       const result = JSON.parse(readFileSync(planPath, "utf8"));
       expect(Object.entries(result.enabled).filter(([, enabled]) => enabled).map(([id]) => id).sort())
         .toEqual([
@@ -82,7 +83,7 @@ describe("workflow scope planner", () => {
   });
 
   test("owns configuration validation without a downstream guard registry", () => {
-    expect(execFileSync("python3", [script, "validate"], { cwd: repoRoot, encoding: "utf8" }))
+    expect(execFileSync(python, [script, "validate"], { cwd: repoRoot, encoding: "utf8" }))
       .toContain("scope configuration is valid");
 
     const temporaryRoot = mkdtempSync(path.join(tmpdir(), "scope-contract-"));
@@ -93,7 +94,7 @@ describe("workflow scope planner", () => {
       config.matrices.ui_p0.push({ ...config.matrices.ui_p0[0]! });
       const configPath = path.join(temporaryRoot, "scopes.json");
       writeFileSync(configPath, JSON.stringify(config));
-      const failed = spawnSync("python3", [script, "--config", configPath, "validate"], {
+      const failed = spawnSync(python, [script, "--config", configPath, "validate"], {
         cwd: repoRoot,
         encoding: "utf8",
       });
@@ -104,6 +105,31 @@ describe("workflow scope planner", () => {
     }
   });
 
+  test.each(["plugins/widget/plugin.json", "game-templates/runner/files/AGENTS.md", "game-sdk/runtime.js"])(
+    "[P1] routes shipped game content through runtime, packaging and integration coverage for %s", (file) => {
+      expect(plan("pr", [file])).toMatchObject({
+        scopes: { daemon_tests_required: true, web_tests_required: true, tools_pack_tests_required: true },
+        enabled: { workspace_unit_tests: true, e2e_vitest: true, windows_tools_pack_payload_tests: true, ui_p0_entry_settings: true },
+      });
+    },
+  );
+
+  test.each(["apps/closure/src/index.ts", "packages/standalone/src/index.ts", "shells/terminal/src/index.ts"])(
+    "[P1] includes workspace unit tests for %s", (file) => {
+      expect(plan("merge-queue", [file]).enabled.workspace_unit_tests).toBe(true);
+    },
+  );
+
+  test.each(["apps/daemon/src/game/export-playable.ts", "apps/daemon/src/projects.ts", "apps/packaged/src/index.ts", "apps/desktop/src/main.ts"])(
+    "[P1] includes Windows runtime checks for %s", (file) => {
+      expect(plan("pr", [file]).enabled.windows_tools_pack_payload_tests).toBe(true);
+    },
+  );
+
+  test("[P1] replays the runtime corpus when recordings or goldens change", () => {
+    expect(plan("pr", ["mocks/manifest.json"]).enabled.daemon_unit_1).toBe(true);
+  });
+
   test("routes representative PR changes without importing the workspace", () => {
     expect(plan("pr", ["apps/web/src/App.tsx"])).toMatchObject({
       scopes: { web_tests_required: true, ui_p0_validation_required: true, visual_validation_required: true },
@@ -111,7 +137,7 @@ describe("workflow scope planner", () => {
     });
     expect(plan("pr", ["apps/desktop/src/main.ts"])).toMatchObject({
       scopes: { tools_dev_tests_required: true, tools_pack_tests_required: true },
-      enabled: { windows_tools_pack_payload_tests: false, ui_p0_entry_settings: false, playwright_critical: false },
+      enabled: { windows_tools_pack_payload_tests: true, ui_p0_entry_settings: false, playwright_critical: false },
     });
     expect(plan("pr", ["tools/pack/src/win/payload.ts"])).toMatchObject({
       scopes: { tools_pack_tests_required: true, windows_tools_pack_payload_tests_required: true },
@@ -169,11 +195,8 @@ describe("workflow scope planner", () => {
     }
   });
 
-  test("keeps Terminal exact sources on the independent release validation line", () => {
+  test("keeps Terminal packaging scripts on the independent release validation line", () => {
     for (const file of [
-      "apps/closure/src/index.ts",
-      "packages/standalone/src/store.ts",
-      "shells/terminal/src/cli.ts",
       ".github/scripts/pack.py",
       ".github/scripts/release.py",
     ]) {
@@ -206,7 +229,7 @@ describe("workflow scope planner", () => {
       trace: { escalations: [] },
     });
     expect(plan("merge-queue", ["apps/desktop/src/main.ts"])).toMatchObject({
-      enabled: { windows_tools_pack_payload_tests: false, workspace_unit_tests: true, e2e_vitest: false },
+      enabled: { windows_tools_pack_payload_tests: true, workspace_unit_tests: true, e2e_vitest: false },
       trace: { escalations: [] },
     });
     expect(plan("merge-queue", ["tools/pack/src/win/custom-installer.ts"])).toMatchObject({
@@ -233,6 +256,41 @@ describe("workflow scope planner", () => {
       "entry-settings", "project-workspace", "project-runtime",
     ]);
     expect(plan("pr", ["apps/daemon/src/server.ts"]).trace.uiP0Shadow.mode).toBe("full-fallback");
+  });
+
+  test("[P1] every test-bearing workspace has a Linux validation command", () => {
+    const workflow = readFileSync(path.join(repoRoot, ".github/workflows/ci.yml"), "utf8").replace(/\r\n/g, "\n");
+    const linux = workflow.slice(0, workflow.indexOf("  windows_tools_pack_payload_tests:")) +
+      workflow.slice(workflow.indexOf("  web_workspace_tests:"));
+    const packages = ["apps", "packages", "shells", "tools"].flatMap((group) =>
+      readdirSync(path.join(repoRoot, group), { withFileTypes: true })
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => path.join(repoRoot, group, entry.name, "package.json"))
+        .filter((filename) => existsSync(filename))
+        .map((filename) => JSON.parse(readFileSync(filename, "utf8")) as { name: string; scripts?: { test?: string } })
+        .filter((manifest) => manifest.scripts?.test)
+        .map((manifest) => manifest.name),
+    );
+    expect(packages.length).toBeGreaterThan(0);
+    expect(packages.filter((name) =>
+      !linux.includes("pnpm --filter " + name + " test") &&
+      !linux.includes("pnpm --filter " + name + " exec vitest run"),
+    )).toEqual([]);
+  });
+
+  test("[P1] exercises Windows runtime and packaging boundaries before recording a successful result", () => {
+    const workflow = readFileSync(path.join(repoRoot, ".github/workflows/ci.yml"), "utf8");
+    const windows = workflow.slice(workflow.indexOf("  windows_tools_pack_payload_tests:"), workflow.indexOf("  web_workspace_tests:"));
+    for (const check of ["tests/projects/file-boundaries.test.ts", "tests/game/export-routes.test.ts", "tests/runtimes/windows-job.test.ts",
+      "@openpixo/desktop test", "@openpixo/packaged test"]) {
+      expect(windows).toContain(check);
+    }
+    const identity = JSON.parse(readFileSync(path.join(repoRoot, ".github/config/convergence.json"), "utf8")) as {
+      suites: Record<string, string[]>;
+    };
+    expect(identity.suites["windows-launcher-payload"]).toEqual(
+      expect.arrayContaining(["apps/desktop/", "apps/packaged/", "suite://daemon"]),
+    );
   });
 
   test("configuration remains a Linux workflow-control contract", () => {

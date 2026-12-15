@@ -1,0 +1,24 @@
+.list {
+  display: grid;
+  gap: 4px;
+  margin-block: 12px;
+  max-height: 45vh;
+  overflow-y: auto;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 6px;
+  cursor: pointer;
+}
+
+.row bdi {
+  overflow-wrap: anywhere;
+}
+
+.row small {
+  font-variant-numeric: tabular-nums;
+}

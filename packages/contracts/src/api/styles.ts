@@ -18,11 +18,16 @@ export interface ProjectArtStyleResponse {
   style: ArtStyle | null;
   /** Project-relative image new art should match (`metadata.styleReference`); null when none is set. */
   referenceImage: string | null;
+  /** Omission means the reference is advisory only. */
+  autoReference?: boolean;
 }
 export const SetProjectArtStyleRequestSchema = z.object({ styleId: z.string().min(1).nullable() }).strict();
 export type SetProjectArtStyleRequest = z.infer<typeof SetProjectArtStyleRequestSchema>;
 /** `PUT /api/projects/:id/style-reference`: a project-relative image path, or null to clear it. */
-export const SetProjectStyleReferenceRequestSchema = z.object({ path: z.string().min(1).max(1024).nullable() }).strict();
+export const SetProjectStyleReferenceRequestSchema = z.object({
+  path: z.string().min(1).max(1024).nullable(),
+  autoReference: z.boolean().optional(),
+}).strict().refine(value => !value.autoReference || value.path !== null, 'Automatic use requires a reference image');
 export type SetProjectStyleReferenceRequest = z.infer<typeof SetProjectStyleReferenceRequestSchema>;
 
 /** Omission inherits the project default; null explicitly disables the style for one generation. */

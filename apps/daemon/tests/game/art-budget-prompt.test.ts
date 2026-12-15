@@ -57,8 +57,22 @@ describe('what a run is told about the art budget', () => {
     expect(prompt).not.toContain('还没有连接图片生成器');
   });
 
+  it('limits planning to the allowed image choices and handles a disabled host', () => {
+    const draft = (mediaExecution: object) => composeGameSystemPrompt({
+      gamePlan: { status: 'planning' }, baseDir: '/game', mediaExecution: mediaExecution as never,
+    });
+    const sample = draft({ mode: 'enabled', usableProviders: ['codex'], allowedModels: ['codex-image'], budgetImages: true });
+    expect(sample).toContain('- image: `codex-image`.');
+    expect(sample).not.toMatch(/media generate|PIXO_BIN|audio ·|Paid from the project's art budget/);
+    expect(draft({ mode: 'enabled', usableProviders: [], budgetImages: true })).toContain("Paid from the project's art budget");
+    for (const mode of [{ mode: 'disabled' }, { mode: 'enabled', allowedSurfaces: ['audio'] }]) {
+      expect(draft(mode)).toContain('Skip generation and budget cards');
+      expect(draft(mode)).not.toContain('media generate');
+    }
+  });
+
   it('offers a budget the user set while planning, for the style samples', async () => {
-    // Owner decision 2026-11-10; the plan gate still allows only a few images then.
+    // The planning budget covers style samples. It grants no approval for build art.
     expect(await facts({ metadata: planning })).toEqual({ budgetImages: false, budgetUnset: true, turnNote: '' });
     ledger.setLimit('p1', 20);
     const result = await facts({ metadata: planning });

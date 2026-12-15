@@ -9,6 +9,9 @@ import type {
 } from '@openpixo/contracts';
 import { getProject } from '../../db.js';
 import { isAgentToken } from '../../http/tool-request-auth.js';
+import { recheckUserApproval } from '../../http/user-approval.js';
+import type { ProjectMutations } from '../../projects/mutations.js';
+import { publicFileMutationHandler } from '../public-file-mutation-handler.js';
 import { resolveProjectDir } from '../../projects.js';
 import { checkpointStore } from '../../projects/checkpoint-store.js';
 import { CheckpointError, ProjectCheckpoints } from '../../projects/checkpoints.js';
@@ -97,6 +100,7 @@ export interface RegisterConversationRewindRoutesDeps {
   authorizeProjectRequest: AuthorizeProjectRequest;
   /** True while any run in the project is active; an agent's shell only exists during one. */
   isProjectBusy: (projectId: string) => boolean;
+  publicFileMutations?: ProjectMutations;
   /** Route tests replace the project's checkpoints. */
   checkpointsFor?: (projectId: string, folder: string) => RewindCheckpoints;
 }
@@ -109,7 +113,7 @@ export interface RegisterConversationRewindRoutesDeps {
  */
 export function registerConversationRewindRoutes(app: Express, ctx: RegisterConversationRewindRoutesDeps): void {
   const { http } = ctx;
-  app.post('/api/projects/:id/conversations/:cid/rewind', http.requireLocalDaemonRequest, async (req, res) => {
+  app.post('/api/projects/:id/conversations/:cid/rewind', http.requireLocalDaemonRequest, publicFileMutationHandler(ctx.publicFileMutations, async (req, res) => {
     const projectId = String(req.params.id);
     const conversationId = String(req.params.cid);
     if (isAgentToken(req)) return http.sendApiError(res, 403, 'FORBIDDEN', 'Only the user can edit a sent message');
@@ -122,6 +126,7 @@ export function registerConversationRewindRoutes(app: Express, ctx: RegisterConv
     const body = (req.body ?? {}) as Partial<RewindConversationRequest>;
     if (typeof body.fromMessageId !== 'string' || !body.fromMessageId) return http.sendApiError(res, 400, 'BAD_REQUEST', 'fromMessageId required');
     if (typeof body.restoreFiles !== 'boolean') return http.sendApiError(res, 400, 'BAD_REQUEST', 'restoreFiles must be true or false');
+    if (!recheckUserApproval(req, res)) return;
     if (ctx.isProjectBusy(projectId)) return http.sendApiError(res, 409, 'RUN_ACTIVE', 'Wait for the current run to finish');
     const folder = resolveProjectDir(ctx.paths.PROJECTS_DIR, projectId, project.metadata);
     const checkpoints = ctx.checkpointsFor?.(projectId, folder)
@@ -141,5 +146,5 @@ export function registerConversationRewindRoutes(app: Express, ctx: RegisterConv
       console.warn('[conversations] rewind failed', { projectId, conversationId, error });
       return http.sendApiError(res, 500, 'REWIND_FAILED', 'Could not take the conversation back');
     }
-  });
+  }));
 }

@@ -287,19 +287,29 @@ export function renderGameRecipesBlock(
   const entries = (recipes ?? []).filter((recipe) => recipe.id.trim());
   if (entries.length === 0) return '';
   const shown = entries.slice(0, Math.max(1, limit));
-  const lines = shown.map((recipe) => {
+  const verified: string[] = [];
+  const unverified: string[] = [];
+  const starters: string[] = [];
+  for (const recipe of shown) {
     if (recipe.surface === 'code' && recipe.category === 'starter') {
-      return `- ${recipe.title}${recipe.verified ? '' : ' (unverified)'} — optional read-only reference: \`${HOST_CLI} recipe show ${recipe.id} --json\`. Use only rules and checks that fit the approved plan. Never run a starter inside a run.`;
+      starters.push(`- ${recipe.title}${recipe.verified ? '' : ' (unverified)'} — optional read-only reference: \`${HOST_CLI} recipe show ${recipe.id} --json\`. Use only rules and checks that fit the approved plan. Never run a starter inside a run.`);
+      continue;
     }
     const kind = recipe.category ? `${recipe.surface}/${recipe.category}` : recipe.surface;
-    const verification = recipe.verified ? '' : ' (unverified: not yet accepted against a real provider; inspect output before adopting)';
-    return `- \`${recipe.id}\` (${kind}): ${recipe.title}${verification}`;
-  });
+    const line = `- \`${recipe.id}\` (${kind}): ${recipe.title}`;
+    if (recipe.verified === true) verified.push(line);
+    else unverified.push(line);
+  }
+  const lines = [
+    ...(verified.length ? ['Verified recipes for this version. Prefer one of these when it fits the asset.', ...verified] : []),
+    ...(unverified.length ? ['Unverified catalogue entries (no passing check for this version). Do not recommend these as verified. If the user chooses one, explain the uncertainty before spending and inspect the output before adoption.', ...unverified] : []),
+    ...starters,
+  ];
   const hidden = entries.length - shown.length;
   if (hidden > 0) lines.push(`- +${hidden} more, see \`${PRODUCT_CLI_NAME} recipe list --json\`.`);
   return `${GAME_RECIPES_BLOCK_HEADING}
 
-Recipes render the prompt, pick a capable configured model, postprocess the result for the engine (keying, slicing, resizing, loudness) and check it. For a game asset a recipe covers, prefer the recipe over a raw \`${PRODUCT_CLI_NAME} media generate\` call. \`code\` recipes are task briefs for a whole run, not something to call mid-task.
+Recipes render the prompt, pick a capable configured model, postprocess the result for the engine (keying, slicing, resizing, loudness) and check it. \`code\` recipes are task briefs for a whole run, not something to call mid-task.
 
 ${lines.join('\n')}
 
@@ -470,7 +480,7 @@ function renderAdvisoryArtStyleBlock(artStyle: ProjectArtStylePromptInput, canRu
   ];
   if (artStyle.palette?.length) lines.push(`Style palette, a suggestion and never a requirement (only a palette the user set is one): ${artStyle.palette.join(', ')}.`);
   lines.push(canRunTools
-    ? `The host no longer adds this style to image requests. Write the look the user chose into each image prompt and pass the style reference image; pass \`--style ${artStyle.id}\` only when the user asks for this style's look.`
+    ? `The host no longer adds this style to image requests. Write the look the user chose into each image prompt. Check \`style get\` for automatic image reuse. For the installed style, pass \`--style ${artStyle.id}\` only when the user asks for this style's look.`
     : 'Describe the look the user chose in every image request.');
   return lines.join('\n');
 }
@@ -839,7 +849,7 @@ export function renderGamePlanBlock(
     '- A step may take several turns. In each turn, open with a line on what you took from the user\'s messages and Game setup, ask only this step\'s open questions in one short <question-form> (at most 3 questions; concrete options a beginner can pick from, each with a short example, the recommended one listed first and marked "(recommended)"), then end the turn and wait.',
     '- End every step by asking the user to confirm it, and go on to the next step only once they have. Two steps never share a form.',
     '- Do not put the steps or the build stages in your to-do or plan tool: they are the plan you are writing, not work this turn does, and the host would show them to the user as unfinished tasks.',
-    '- Never skip a step because Game setup answers it. Setup answers (genre, title, pitch, style) are starting points to confirm, not settled facts. Do not re-ask what the user already said in this conversation.',
+    '- Never skip a step because Game setup answers it. Setup answers (genre, title, pitch, style) are starting points to confirm, not settled facts. Do not re-ask what the user already said in this conversation. Summarize answers they already supplied for this step and offer quick confirmation.',
     '- The first message after Game setup is wording the app wrote for the user. When it calls the setup answers decided, confirm them briefly instead of asking them again; when it names a shorter route (one form, a plan of a few lines), still follow these steps.',
     ...(quick ? ['- This is a quick game (Size in Game setup): something playable, and shareable as a link, after 2 to 4 hours of work. Keep every step short, usually one turn and one small form each, with 2 style samples and 3 stages, but still confirm each step with the user.'] : []),
     '',
@@ -852,12 +862,12 @@ export function renderGamePlanBlock(
     ? [
         `2. **Art** (画风): show the user what the confirmed game could look like. Make ${quick ? 2 : `2 or ${STYLE_SAMPLES_PER_ROUND}`} small style samples of this game. Each sample is a key image: a screenshot of the confirmed game in play, drawn in one candidate look. Keep the same player decision, information and available actions across looks. Follow the \`game-key-image\` skill to pin down the look the user means, write the shared brief and test each result before you show it, then ask the user to pick one or describe changes. Make a new round whenever they ask for one (at most ${STYLE_SAMPLES_PER_ROUND} images a round).`,
         ...(styles.length ? ['   Candidate styles: pick from these installed styles, or propose your own from the gameplay and any reference the user gave:', ...styles] : ['   Propose candidate styles from the gameplay and any reference the user gave.']),
-        `   Make each sample with one \`${HOST_CLI} media generate --surface image\` call, \`--output ${STYLE_SAMPLE_FOLDER}/style-<n>.png\`, the display's aspect at full size (\`--size 1536x864\` for 16:9) and \`--style none\`: the sample's Style DNA already carries its look, written from the installed style it is based on. Show each one by its path.`,
+        `   Make each sample with one \`pixo_plan\` call to \`plan\` using \`action: "concept"\`, a listed \`model\`, the full \`prompt\`, a new \`path\` under \`${STYLE_SAMPLE_FOLDER}/style-<n>.png\`, the display’s aspect (e.g. \`aspect: "16:9"\`) and \`styleId: "none"\`. The sample’s Style DNA carries its look. To edit a picture, pass its project-relative path as \`image\`. Show each finished sample by its path.`,
         '   How samples are paid, by what the Models list in the media section offers:',
-        '   - An image model not paid from the art budget (the user\'s own key or Codex): use it, it costs the user nothing extra.',
-        `   - Only models paid from the art budget (the user has set one): about ${sampleCredits} credits a sample. Say what the round costs in a line before you make it.`,
-        `   - No image model at all: do not generate. Ask whether the user wants ${quick ? 2 : STYLE_SAMPLES_PER_ROUND} style samples made with ${PRODUCT_NAME} credits (about ${(quick ? 2 : STYLE_SAMPLES_PER_ROUND) * sampleCredits} credits) by ending your reply with an art card (\`<art-request credits="${(quick ? 2 : STYLE_SAMPLES_PER_ROUND) * sampleCredits}">\` listing those samples) so the user can approve the credits in one click without touching the game plan bar. If they decline, or are signed out, describe 2 or 3 candidate styles in words, using concrete differences in rendering, lighting and composition, and say in a sentence that connecting Codex or an image API key in Settings lets you show pictures. While planning, this replaces the media section's sentence about no image model.`,
-        `   The picked image is the game's style reference: name its path when the user picks it, record it with \`${HOST_CLI} style reference "$PIXO_PROJECT_ID" <path>\`, and save a picked installed style with \`${HOST_CLI} style set "$PIXO_PROJECT_ID" <id>\`. A palette is a requirement only when the user set it (Palette in Game setup, or in chat); never impose a style's own palette.`,
+        '   - An image model not paid from the art budget (the user\'s own key or Codex): it uses no OpenPixo credits. The provider may charge separately.',
+        `   - For a model paid from the art budget (the user has set one): about ${sampleCredits} credits a sample. Say what the round costs in a line before you make it.`,
+        `   - No image model at all: do not generate. If generation is disabled, skip the card and describe styles in words. Otherwise ask whether the user wants ${quick ? 2 : STYLE_SAMPLES_PER_ROUND} style samples made with ${PRODUCT_NAME} credits (about ${(quick ? 2 : STYLE_SAMPLES_PER_ROUND) * sampleCredits} credits) by ending your reply with an art card (\`<art-request credits="${(quick ? 2 : STYLE_SAMPLES_PER_ROUND) * sampleCredits}">\` listing those samples) so the user can set the budget for planning images in one click. In ask mode, build art still needs a new card. If they decline, or are signed out, describe 2 or 3 candidate styles in words, using concrete differences in rendering, lighting and composition, and say in a sentence that connecting Codex or an image API key in Settings lets you show pictures.`,
+        `   The picked image is the game's style reference. Name its path and check \`styleGet\`. Unless \`autoReference\` is true, record the pick as advisory with \`styleReference\` and the chosen \`path\`. Only the user can enable, replace, disable or clear an automatic reference. Save a picked installed style with \`styleSet\` and its \`id\`. A palette is a requirement only when the user set it (Palette in Game setup, or in chat); never impose a style's own palette.`,
       ]
     : [
         '2. **Art** (画风): describe 2 or 3 candidate styles for the confirmed game in words, using concrete differences in rendering, lighting and composition, and let the user pick one or describe their own. A palette is a requirement only when the user set it.',
@@ -882,12 +892,13 @@ export function renderGamePlanBlock(
       ? [`3. **Engine and tech** (引擎与技术): already chosen: ${engineName}, so do not ask which engine again. But ${missingTools.map(id => `\`${id}\``).join(', ')} is not found on this computer, so nothing built in it can be run or checked here. In this step, say so plainly and ask whether the user will install it (then set its path in Settings → Game engines if it is not found) or switch to an engine that runs here${readyElsewhere.length ? ` (${readyElsewhere.join(', ')})` : ''}. If they keep ${engineName}, the written plan starts with installing it.`]
       : [`3. **Engine and tech** (引擎与技术): the engine is already chosen: ${engineName}, and it is ready here. Do not ask which engine again: confirm it in one sentence and one yes/no question, together with anything Game setup leaves open about the build (resolution, scaling, controls).${beginner}`];
 
-  const artEstimate = `When the art would be paid with ${PRODUCT_NAME} credits (no image model in the media section can run for free), add an estimate of how many images that is and what it costs, at about ${ART_BUDGET_ESTIMATE_CREDITS.image} credits a new image and ${ART_BUDGET_ESTIMATE_CREDITS.edit} an image made from references. The user sets or adjusts the art budget anytime on the art budget line above the message box, or approves each batch on an art card when you generate it; approving the game plan itself does not spend credits and you cannot set the budget.`;
+  const artEstimate = `When the art would be paid with ${PRODUCT_NAME} credits, add an estimate of how many images that is and what it costs, at about ${ART_BUDGET_ESTIMATE_CREDITS.image} credits a new image and ${ART_BUDGET_ESTIMATE_CREDITS.edit} an image made from references. The user sets or adjusts the art budget anytime on the art budget line above the message box, or approves each batch on an art card when you generate it; approving the game plan itself does not spend credits and you cannot set the budget.`;
   const approveAsk = `Then ask the user to press "${GAME_PLAN_APPROVE_LABELS.en}" ("${GAME_PLAN_APPROVE_LABELS['zh-CN']}") above the message box, or to reply with changes. When they reply with changes, revise and ask again. Do not ask for approval with a form.`;
   const stages = quick ? '3' : '3 to 6';
   const writtenPlan = [
     `4. **Plan** (计划): only once steps 1 to 3 are confirmed. Short, in the user's language and plain words: the game in a sentence, the confirmed one minute of play, the style reference image${canRunTools ? ' by its path' : ''} and art direction, and the engine. Then ${stages} build stages (阶段), numbered: stage 1 is the smallest playable version of the core loop, and each stage says what the user will be able to try at its end, which screens it adds and which art it needs. ${canRunTools ? 'Every screen the style reference does not show (a character, bag, shop or upgrade screen, a map, a menu hub) gets its own layout image before it is built; count those images in the art.' : 'Every screen the style reference does not show gets a short written layout (what the player needs to see first, where the controls and supporting information sit) before it is built.'} List the art to be made in all, naming the animations of each character that moves (its states, one image each, plus its design). ${artEstimate} ${approveAsk}`,
-    'The approved gameplay concept is the first checkpoint. When there is a chosen image, put its exact project-relative path (concept/ or concepts/) first in the written plan. Never invent a path for skipped samples. Identify the decision and expected result for each screen. List its visible components with placement, dimensions, states, asset files and scaling rules. Include illustrated frames, controls, bars and the main subject in the art estimate.',
+    'The approved gameplay concept is the first checkpoint. When there is a chosen image, put its exact project-relative path (concept/ or concepts/) on a separate plain line in the written plan using "Gameplay target: <path>" or "画面目标：<path>". Include only the selected image on this line. Omit that line when samples were skipped. Never invent a path for skipped samples. Identify the decision and expected result for each screen. List its visible components with placement, dimensions, states, asset files and scaling rules. Include illustrated frames, controls, bars and the main subject in the art estimate.',
+    'Approval requires a complete step 4 reply of at most 8000 characters. Begin with "Step 4 of 5: Plan" or "第 4 步 / 共 5 步：计划". Use one plain line per stage, "Stage 1: <what to try>" or "阶段 1：<可试玩的内容>", numbered consecutively. End with the exact line "Ready for approval." or "等待批准。" only when the full proposal is ready for review. When revising, repeat the complete proposal including its stage list.',
     'Keep stage 1 to one playable screen. First assemble the background and actors at play size. Next skin the HUD and one representative action. Then make that interaction playable. Show it and compare it to the approved concept before expanding. Defer rewards, map and other systems to later stages.',
     '5. **Build** (制作) starts after approval, one stage at a time; this section says how once the plan is approved.',
   ];
@@ -898,7 +909,7 @@ export function renderGamePlanBlock(
     ...engine,
     ...writtenPlan,
     '',
-    'If the user only wants a question answered, answer it. If they want something other than a game, tell them the approve button unlocks changes.',
+    'If the user only wants a question answered, answer it. A question alone is never a plan proposal.',
   ].join('\n');
 }
 
@@ -931,6 +942,7 @@ function renderApprovedPlanBlock(
     ...(canRunTools ? [`- Before you write a screen the style reference does not show (a character, bag, shop or upgrade screen, a map, a menu hub), make its layout image from the style reference with this stage's art (the \`game-key-image\` skill, step 6), drawn as a real screenshot of the agreed state. Use familiar game layouts where they fit, such as floating panels over the dimmed game scene. Build the screen to match it, check it beside it with \`${HOST_CLI} game verify --screenshot --compare <image>\`, and name each screen's image in the project notes.`] : []),
     '- Your to-do or plan tool holds only this stage\'s own steps, never the later stages: the host shows anything left open there as unfinished work and offers to continue it, and the next stage waits for the user.',
     `- Build only the current stage. Then ${canRunTools ? 'run it and playtest its loop with real input as Verification defines it, and say what you tried and what happened' : 'check it as well as you can and say it has not been playtested'}, and tell the user in plain words what is done and exactly how to try it: what to open or press, and which keys or clicks do what.`,
+    '- Only after a passing input replay in this turn and all required comparisons, write the exact line "Stage complete." or "阶段完成。" immediately before the final question form. Keep the stage count from the approved plan. With missing or failed evidence, explain what remains and stay on this stage.',
     '- End the turn with a <question-form>: go on to the next stage (name it), or what to change first. Never start the next stage until the user says so. Apply the changes they ask for before moving on, and ask again.',
     '- Before generating any art, list what you will make (what, how many, the animation states of each character that moves, and about how many credits when it is paid from the art budget) and wait for the user\'s OK, unless they already approved that exact list in this stage. When it is paid from the art budget and the project asks before spending, that list is the art card ("Asking before spending" in the media section); when the turn note says the project spends without asking, list it and go ahead. Keep new art matching the style reference the plan names.',
     '- Change the plan only when the user asks. Do not run the planning conversation again.',
@@ -1054,13 +1066,13 @@ export function composeOpenPixoGamePrompt(input: GameProjectPromptInput): string
   const planning = input.gamePlan?.status === 'planning';
   parts.push(QUESTION_FORM_CONTRACT);
   // Project extension skills can be appended by the host after composition.
-  if (input.streamFormat !== 'plain') parts.push(SKILL_WRITE_BOUNDARY);
+  if (input.streamFormat !== 'plain' && !planning) parts.push(SKILL_WRITE_BOUNDARY);
   // A text-only provider has no shell, so dispatcher and verify commands would
   // only contradict the limitation stated in the base rules.
   const canRunTools = input.streamFormat !== 'plain';
   // A new project has no engine to inspect; the plan block asks for one instead.
   if (!planning || engineIsKnown(input.engineProfile)) parts.push(renderEngineProfileBlock(input.engineProfile, canRunTools && !planning));
-  const artStyleBlock = renderGameArtStyleBlock(input.artStyle, canRunTools);
+  const artStyleBlock = renderGameArtStyleBlock(input.artStyle, canRunTools && !planning);
   if (artStyleBlock) parts.push(artStyleBlock);
   const setupBlock = renderGameSetupBlock(input.gameSetup, canRunTools, planning, input.engineProfile?.engine);
   if (setupBlock) parts.push(setupBlock);
@@ -1069,10 +1081,12 @@ export function composeOpenPixoGamePrompt(input: GameProjectPromptInput): string
   const planBlock = renderGamePlanBlock(input.gamePlan, input.engineProfile, canRunTools, input.gameSetup, input.gameExperience);
   if (planBlock) parts.push(planBlock);
   parts.push(renderGameShapeBlock(canRunTools));
-  if (canRunTools && input.imageLook) parts.push(renderImageLookBlock());
-  const cloudToolsBlock = canRunTools ? renderCloudToolsBlock(input.cloudTools) : '';
+  if (canRunTools && input.imageLook) parts.push(planning
+    ? 'To inspect a sample, use the `pixo_plan` action `look` with a project-relative `path` and a specific `question`. It uses task credits. If it fails, say you could not inspect the image.'
+    : renderImageLookBlock());
+  const cloudToolsBlock = canRunTools && !planning ? renderCloudToolsBlock(input.cloudTools) : '';
   if (cloudToolsBlock) parts.push(cloudToolsBlock);
-  if (canRunTools) parts.push(input.mediaContractBlock?.trim() ?? renderGameMediaGenerationContract({ engineProfile: input.engineProfile }));
+  if (canRunTools) parts.push(input.mediaContractBlock?.trim() ?? renderGameMediaGenerationContract({ engineProfile: input.engineProfile, planning }));
   const recipesBlock = canRunTools && !planning ? renderGameRecipesBlock(input.recipes) : '';
   if (recipesBlock) parts.push(recipesBlock);
   const charactersBlock = canRunTools && !planning ? renderGameCharactersBlock(input.characters) : '';

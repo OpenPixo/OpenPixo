@@ -18,10 +18,10 @@ import {
 } from '@openpixo/contracts';
 import { resolveDaemonUrl } from '../daemon-url.js';
 
-export const GAME_PLAN_USAGE = `${PRODUCT_CLI_NAME} game plan [approve [--art-budget <credits>]] [--project <id>] [--json]
-  Show a new game's plan state, or approve the plan as the user, with the credits the agent may spend on images. An agent cannot approve.
+export const GAME_PLAN_USAGE = `${PRODUCT_CLI_NAME} game plan [approve --revision <sha256>] [--project <id>] [--json]
+  Review the proposal and its revision. Only the user can approve that exact revision.
 ${PRODUCT_CLI_NAME} game plan budget [--credits <n>] [--mode ask|auto] [--project <id>] [--json]
-  Show the art budget, or set it as the user: 0 means the agent will not spend credits. With ask, the agent spends only what you approve on an art card; with auto, anything within the budget. An agent can read it but not change it, and changes wait while a run is active.
+  Show or set the art budget. Zero disables spending. During planning, images use the budget without art cards. During the build, ask requires approval for each batch and auto spends within the budget. Only the user can change it while the project is idle.
 ${PRODUCT_CLI_NAME} game plan next-stage --from <conversationId> [--locale <locale>] [--project <id>] [--json]
   Open a new conversation for the next build stage, after the newest stage label in <conversationId>, and print the message to send there first. The plan and project notes reach it on their own. An agent cannot do this.
 ${PRODUCT_CLI_NAME} game plan approve-art --credits <n> [--project <id>] [--json]
@@ -45,7 +45,8 @@ function modeFlag(value: string): ArtSpendingMode {
 function artBudgetLines(body: ArtBudgetResponse): string {
   const lines = [body.budget ? `Art budget: ${body.budget.usedCredits} of ${body.budget.limitCredits} credits used.` : 'This project has no art budget.'];
   const mode = body.mode ?? ART_SPENDING_MODE_DEFAULT;
-  lines.push(mode === 'ask' ? 'Spending: asks before spending (art cards).' : 'Spending: spends within the budget without asking.');
+  lines.push('During planning, images use the budget without art cards.');
+  lines.push(mode === 'ask' ? 'During the build, each batch needs approval on an art card.' : 'During the build, images use the budget without art cards.');
   const approval = body.approval;
   if (approval) {
     lines.push(approval.runId !== null
@@ -53,6 +54,23 @@ function artBudgetLines(body: ArtBudgetResponse): string {
       : approval.carriedOver
         ? `Approved: ${approval.approvedCredits} credits; an earlier turn stopped after using ${approval.usedCredits}, and ${approval.remainingCredits} carry over to the next turn.`
         : `Approved: ${approval.approvedCredits} credits, waiting for the next turn.`);
+  }
+  return lines.join('\n');
+}
+
+/** Keep terminal controls in a proposal from erasing or replacing the text under review. */
+function reviewText(text: string): string {
+  return text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/gu,
+    value => '\\u' + value.charCodeAt(0).toString(16).padStart(4, '0'));
+}
+
+function planLines({ plan, proposal }: GamePlanResponse): string {
+  if (!plan) return 'This project needs no plan.';
+  const lines = [`Plan: ${plan.status}`];
+  if (proposal) {
+    lines.push(`Proposal: ${reviewText(proposal.messageId)}`, reviewText(proposal.content));
+    if (proposal.visualTarget) lines.push(`Visual target: ${reviewText(proposal.visualTarget)}`);
+    lines.push(`Revision: ${reviewText(proposal.revision)}`);
   }
   return lines.join('\n');
 }
@@ -75,7 +93,7 @@ export async function runGamePlanCli(args: string[]): Promise<void> {
       project: { type: 'string' }, template: { type: 'string' }, json: { type: 'boolean' },
       'art-budget': { type: 'string' }, credits: { type: 'string' }, mode: { type: 'string' },
       help: { type: 'boolean', short: 'h' }, 'daemon-url': { type: 'string' },
-      from: { type: 'string' }, locale: { type: 'string' },
+      from: { type: 'string' }, locale: { type: 'string' }, revision: { type: 'string' },
     } });
     json = values.json === true;
     if (values.help) { console.log(GAME_PLAN_USAGE); return; }
@@ -97,10 +115,21 @@ export async function runGamePlanCli(args: string[]): Promise<void> {
     } else if (positionals[0] === 'approve') {
       // The daemon refuses this token too; failing here says why without a round trip.
       if (agentToken) throw Object.assign(new Error('Only the user can approve the plan. Ask them to press the approve button.'), { code: 'FORBIDDEN' });
-      const artBudgetCredits = values['art-budget'] === undefined ? undefined : creditsFlag('--art-budget', values['art-budget']);
-      const body = await call<ApproveGamePlanResponse>(base, `${project}/game-plan/approve`, { method: 'POST', headers, body: JSON.stringify(artBudgetCredits === undefined ? {} : { artBudgetCredits }) });
-      result = body;
-      line = artBudgetCredits === undefined ? 'Plan approved.' : `Plan approved. Art budget: ${artBudgetCredits} credits.`;
+      if (values['art-budget'] !== undefined) {
+        throw Object.assign(new Error(`Set the art budget separately with ${PRODUCT_CLI_NAME} game plan budget --credits <n>.`), { code: 'BAD_REQUEST' });
+      }
+      const revision = values.revision?.toLowerCase();
+      if (!revision || !/^[0-9a-f]{64}$/u.test(revision)) {
+        throw Object.assign(new Error(`Review the proposal with ${PRODUCT_CLI_NAME} game plan, then pass --revision <sha256>.`), { code: 'BAD_REQUEST' });
+      }
+      const { plan, proposal } = await call<GamePlanResponse>(base, `${project}/game-plan`, { headers });
+      if (plan?.status !== 'planning' || proposal?.revision !== revision) {
+        throw Object.assign(new Error(`The reviewed proposal is no longer available. Check ${PRODUCT_CLI_NAME} game plan again.`), { code: 'CONFLICT' });
+      }
+      result = await call<ApproveGamePlanResponse>(base, `${project}/game-plan/approve`, {
+        method: 'POST', headers, body: JSON.stringify({ proposal: { messageId: proposal.messageId, content: proposal.content } }),
+      });
+      line = 'Plan approved.';
     } else if (positionals[0] === 'budget') {
       const change = values.credits !== undefined || values.mode !== undefined;
       if (change && agentToken) {
@@ -134,7 +163,7 @@ export async function runGamePlanCli(args: string[]): Promise<void> {
       const { authorization: _agent, ...local } = headers;
       const body = await call<GamePlanResponse>(base, `${project}/game-plan`, { headers: local });
       result = body;
-      line = body.plan ? `Plan: ${body.plan.status}` : 'This project needs no plan.';
+      line = planLines(body);
     } else {
       throw new Error(GAME_PLAN_USAGE);
     }

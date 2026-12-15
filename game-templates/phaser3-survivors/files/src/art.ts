@@ -1,4 +1,4 @@
-import type Phaser from 'phaser';
+import Phaser from 'phaser';
 
 type Brush = CanvasRenderingContext2D;
 type Paint = (ctx: Brush) => void;
@@ -10,6 +10,7 @@ function texture(scene: Phaser.Scene, name: string, width: number, height: numbe
   ctx.imageSmoothingEnabled = false;
   draw(ctx);
   canvas.refresh();
+  canvas.setFilter(Phaser.Textures.FilterMode.NEAREST);
 }
 
 function glow(ctx: Brush, x: number, y: number, size: number, color: string) {

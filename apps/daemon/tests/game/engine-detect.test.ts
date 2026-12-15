@@ -269,3 +269,13 @@ it.each(['pnpm', 'yarn', 'bun'])('uses packageManager metadata consistently with
     expect(profile.commands.build?.argv).toEqual([manager, 'run', 'build']);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+it.each(['an author', { name: 'author' }])('does not mistake author metadata %j for Cocos Creator', async creator => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'detect-author-'));
+  try {
+    await mkdir(path.join(dir, 'settings'));
+    await writeFile(path.join(dir, 'settings/project.json'), '{"version":"1.0.0"}');
+    await writeFile(path.join(dir, 'package.json'), JSON.stringify({ creator, dependencies: { phaser: '3.90.0' } }));
+    expect(detectEngineProfile(dir, { resolveOnPath: () => null })).toMatchObject({ engine: 'phaser', confidence: 'certain' });
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

@@ -105,7 +105,7 @@ export function registerStoreRoutes(app: Express, ctx: RegisterStoreRoutesDeps):
 
   app.post('/api/store/purchase', http.requireLocalDaemonRequest, async (req, res) => {
     try {
-      if (!requireUserApproval(req, res, http, { action: 'store-purchase', projectId: null, refusal: 'Only the user can spend credits on store items' })) return;
+      if (!await requireUserApproval(req, res, http, { action: 'store-purchase', projectId: null, refusal: 'Only the user can spend credits on store items' })) return;
       const body = req.body as Partial<StorePurchaseRequest> | undefined;
       if (!body || typeof body.name !== 'string' || !body.name.trim()
         || (body.version !== undefined && typeof body.version !== 'string')) {

@@ -1561,7 +1561,9 @@ export function ChatPane({
   const turnEndedInTerminalFailure = !!retryAssistant && !failedTurnIsAnEmptyResponse;
   const cardDescription = resolveRunErrorCardDescription({
     handedToAnotherSurface: anotherSurfaceOwnsFailure,
-    mappedMessageKey: runFailureUi?.messageKey ?? null,
+    mappedMessageKey: retryAssistant?.resultDeliveryState === 'delivery_failed' && failedRunErrorEvent?.code === 'ARTIFACT_NOT_FOUND'
+      ? 'chat.runError.saveFilesFailed'
+      : runFailureUi?.messageKey ?? null,
     paneError: currentGlobalError,
     paneErrorCameFromARun,
     failedRunRawDetail: failedRunErrorEvent?.detail ?? null,
@@ -1630,7 +1632,8 @@ export function ChatPane({
   const newConversationLeadsCard =
     runFailureUi?.leadsWithNewConversation === true && !!onNewConversation && !accessErrorCopy;
   // With two recovery actions, wrap them as a pair so neither is stranded alone.
-  const RecoveryActions = settingsLeadsCard || newConversationLeadsCard ? RunErrorCardActionGroup : Fragment;
+  const hostedRecovery = !accessErrorCopy && onOpenSettings ? runFailureUi?.hostedRecovery : undefined;
+  const RecoveryActions = settingsLeadsCard || newConversationLeadsCard || hostedRecovery ? RunErrorCardActionGroup : Fragment;
   // Whether this card continues the failed run in place of retrying it: the
   // row opts in (a busy provider), the daemon kept the run's session, and the
   // host can resume. Retry would start the turn over and drop that work.
@@ -3287,14 +3290,10 @@ export function ChatPane({
     };
   }, [composerPortalRect, composerPortalTarget, tab]);
 
-  // The newest reply's text, for the stage handoff offer (`NextStageLine`).
-  const latestAssistantText = useMemo(() => {
-    for (let index = displayMessages.length - 1; index >= 0; index -= 1) {
-      const message = displayMessages[index]!;
-      if (message.role === 'assistant') return typeof message.content === 'string' ? message.content : '';
-    }
-    return '';
-  }, [displayMessages]);
+  // A pending user request, failed turn or partial stream supersedes an older proposal.
+  const latestTurn = displayMessages[displayMessages.length - 1];
+  const latestAssistantText = latestTurn?.role === 'assistant' && latestTurn.runStatus === 'succeeded'
+    ? latestTurn.content : '';
 
   const composerNode = (
     <>
@@ -3310,7 +3309,7 @@ export function ChatPane({
     <GamePlanBar
       projectId={projectId}
       plan={projectMetadata?.gamePlan}
-      hasReply={displayMessages.some((message) => message.role === 'assistant')}
+      latestTurn={latestTurn}
       streaming={streaming}
       viewerOnly={viewerOnly}
       onApproved={(project) => {
@@ -3327,6 +3326,9 @@ export function ChatPane({
     />
     <NextStageLine
       plan={projectMetadata?.gamePlan}
+      projectId={projectId}
+      conversationId={activeConversationId}
+      messageId={latestTurn?.id}
       latestReply={latestAssistantText}
       streaming={streaming}
       viewerOnly={viewerOnly}
@@ -3788,7 +3790,7 @@ export function ChatPane({
                           {retryAssistant && onRetry && !resumeLeadsCard ? (
                             <RunErrorCardAction
                               type="button"
-                              variant={settingsLeadsCard || newConversationLeadsCard ? 'secondary' : 'primary'}
+                              variant={settingsLeadsCard || newConversationLeadsCard || hostedRecovery ? 'secondary' : 'primary'}
                               data-testid="chat-error-retry"
                               disabled={recoveryActionsDisabled}
                               onClick={() => {
@@ -3798,6 +3800,18 @@ export function ChatPane({
                             >
                               <Icon name="refresh" size={11} />
                               {t(retryLabelKey)}
+                            </RunErrorCardAction>
+                          ) : null}
+                          {hostedRecovery ? (
+                            <RunErrorCardAction type="button"
+                              variant={hostedRecovery === 'own-tools' ? 'primary' : 'secondary'}
+                              onClick={() => onOpenSettings?.('execution')}>
+                              {t('home.noAgent.ownTools')}
+                            </RunErrorCardAction>
+                          ) : null}
+                          {hostedRecovery === 'sign-in' || hostedRecovery === 'credits' ? (
+                            <RunErrorCardAction type="button" variant="primary" onClick={() => onOpenSettings?.('account')}>
+                              {t(hostedRecovery === 'sign-in' ? 'home.noAgent.signIn' : 'home.noAgent.buyCredits')}
                             </RunErrorCardAction>
                           ) : null}
                           {settingsLeadsCard ? (

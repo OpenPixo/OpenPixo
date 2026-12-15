@@ -4,6 +4,14 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { vi } from 'vitest';
+
+// No OS dialogs during route fixture tests. The authorization suite separately
+// supplies refusals, failures and deliberately delayed confirmations.
+vi.mock('../src/http/confirm-native-action.js', async importOriginal => ({
+  ...await importOriginal<typeof import('../src/http/confirm-native-action.js')>(),
+  confirmNativeAction: async () => true,
+}));
 
 const daemonRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const daemonCliDist = path.join(daemonRoot, 'dist', 'cli.js');

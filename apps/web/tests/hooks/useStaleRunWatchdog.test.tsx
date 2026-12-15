@@ -60,6 +60,23 @@ describe('useStaleRunWatchdog', () => {
     expect(onStale).not.toHaveBeenCalled();
   });
 
+  it('requires consecutive missing reads before reloading a forgotten run', async () => {
+    const readStatus = vi.fn()
+      .mockResolvedValueOnce('missing')
+      .mockResolvedValueOnce(null)
+      .mockResolvedValue('missing');
+    const onStale = vi.fn();
+    const onMissing = vi.fn();
+    renderHook(() => useStaleRunWatchdog({ runId: 'run-1', watching: true, readStatus, onStale, onMissing }));
+    await advance(30_000);
+    expect(onMissing).not.toHaveBeenCalled();
+    await advance(10_000);
+    expect(onMissing).toHaveBeenCalledWith('run-1');
+    expect(onStale).not.toHaveBeenCalled();
+    await advance(10_000);
+    expect(readStatus).toHaveBeenCalledTimes(4);
+  });
+
   it('survives a status read that throws', async () => {
     const readStatus = vi.fn(() => { throw new Error('offline'); });
     const onStale = vi.fn();

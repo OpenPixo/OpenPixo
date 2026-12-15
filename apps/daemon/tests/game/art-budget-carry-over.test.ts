@@ -38,6 +38,41 @@ describe('an approval a run could not finish', () => {
     return result;
   };
 
+  it('discards legacy planning approvals on upgrade, retaining charges and genuine build approvals', () => {
+    db.exec('ALTER TABLE projects ADD COLUMN metadata_json TEXT');
+    const save = (status: string, approvedAt?: number) => db.prepare('UPDATE projects SET metadata_json = ?').run(JSON.stringify({ gamePlan: { status, startedAt: 1, approvedAt } }));
+    save('planning');
+    ledger.approve('p1', 40);
+    migrateArtBudget(db);
+    expect(ledger.readApproval('p1')).toBeNull();
+    const old = new ArtBudgetLedger(db, () => 10);
+    old.approve('p1', 20);
+    save('approved', 30);
+    migrateArtBudget(db);
+    expect(reserve('first-build', 'hero', 5)).toMatchObject({ ok: false, reason: 'approval' });
+    ledger.approve('p1', 15);
+    expect(reserve('first-build', 'hero', 5)).toMatchObject({ ok: true });
+    ledger.runEnded({ projectId: 'p1', runId: 'first-build', status: 'failed' });
+    migrateArtBudget(db);
+    expect(ledger.readApproval('p1')).toMatchObject({ remainingCredits: 10, carriedOver: true });
+    expect(ledger.read('p1')?.reservedCredits).toBe(5);
+  });
+
+  it('cannot revive a dormant approval by switching back to ask mode', () => {
+    ledger.approve('p1', 40);
+    expect(reserve('first', 'open', 10)).toMatchObject({ ok: true });
+    ledger.runEnded({ projectId: 'p1', runId: 'first', status: 'failed' });
+    ledger.setMode('p1', 'ask');
+    expect(ledger.readApproval('p1')).toMatchObject({ remainingCredits: 30 });
+    ledger.setMode('p1', 'auto');
+    ledger.approve('p1', 40);
+    ledger.setMode('p1', 'ask');
+    expect(ledger.readApproval('p1')).toBeNull();
+    expect(reserve('another', 'new', 5)).toMatchObject({ ok: false, reason: 'approval' });
+    expect(reserve('another', 'retry', 10, 'open')).toMatchObject({ ok: true, reused: true });
+    expect(ledger.read('p1')?.reservedCredits).toBe(10);
+  });
+
   it('lets the next run spend what a failed run left, and no more than was approved in all', () => {
     ledger.approve('p1', 80);
     expect(reserve('a', 'idle', 10)).toMatchObject({ ok: true });

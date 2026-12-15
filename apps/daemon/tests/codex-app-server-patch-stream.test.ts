@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createCodexAppServerNormalizer } from '../src/agent-protocol/codex-app-server/normalize.js';
 
@@ -11,19 +12,30 @@ function harness() {
 }
 
 describe('official Codex patch generation events', () => {
+  it('keeps the same absolute display path when the final streaming change is relative', () => {
+    const { events, patch, item } = harness();
+    patch([change('page.html')]);
+    item('item/completed', [change('./page.html')]);
+    const preview = events.find(e => e.type === 'tool_in_flight');
+    const result = events.find(e => e.type === 'tool_use');
+    expect(preview?.input.file_path).toBe(resolve('/w', 'page.html'));
+    expect(result?.input.file_path).toBe(preview?.input.file_path);
+    expect(result?.id).toBe(preview?.id);
+  });
+
   it('pairs relative previews with absolute final paths (official CLI 0.149.1)', () => {
     const { events, patch, item } = harness();
     patch([change('./page.html')]);
     const preview = events[0];
     item('item/completed', [change('/w/page.html')]);
-    expect(preview?.input.file_path).toBe('/w/page.html');
+    expect(preview?.input.file_path).toBe(resolve('/w/page.html'));
     expect(events.find(e => e.type === 'tool_use')?.id).toBe(preview?.id);
     expect(events.find(e => e.type === 'tool_result')?.toolUseId).toBe(preview?.id);
   });
   it('shows a real file target before item/started and keeps patch text out of events', () => {
     const { events, patch } = harness();
     patch([change('/w/page.html', 'add', 'x'.repeat(100_000))]);
-    expect(events).toEqual([expect.objectContaining({ type: 'tool_in_flight', name: 'Write', input: { file_path: '/w/page.html' }, startedAt: 1000 })]);
+    expect(events).toEqual([expect.objectContaining({ type: 'tool_in_flight', name: 'Write', input: { file_path: resolve('/w/page.html') }, startedAt: 1000 })]);
     expect(JSON.stringify(events).length).toBeLessThan(500);
   });
 

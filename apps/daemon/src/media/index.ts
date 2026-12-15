@@ -114,6 +114,7 @@ import {
   kindFor,
   mimeFor,
   resolveProjectWritePath,
+  resolveSafeReal,
   sanitizePath,
 } from '../projects.js';
 import {
@@ -132,7 +133,7 @@ type ProgressFn = (message: string) => void;
 type DesktopFrameRenderer = (
   input: DesktopRenderFramesInput,
 ) => Promise<DesktopRenderFramesResult>;
-type ImageRef = { path: string; abs: string; mime: string; size: number; dataUrl: string };
+export type ImageRef = { path: string; abs: string; mime: string; size: number; dataUrl: string };
 type MediaRequestInit = Pick<RequestInit, 'dispatcher'>;
 type MediaContext = {
   surface: MediaSurface;
@@ -260,10 +261,10 @@ function stubsAllowed() {
  * a `ref:` handle from `pixo asset iso layout` names that layout's image, which never sits in the
  * project. Without it a handle is refused like any missing file.
  */
-export async function resolveProjectImageRefs(image: unknown, images: unknown, projectDir: string, workDir?: string): Promise<ImageRef[]> {
+export async function resolveProjectImageRefs(image: unknown, images: unknown, projectDir: string, workDir?: string, staged?: ImageRef): Promise<ImageRef[]> {
   const refs: ImageRef[] = [];
   for (const rel of [image, ...(Array.isArray(images) ? images : [])]) {
-    const ref = await resolveProjectImage(rel, projectDir, workDir);
+    const ref = staged && rel === staged.path ? staged : await resolveProjectImage(rel, projectDir, workDir);
     if (ref && !refs.some((r) => r.abs === ref.abs)) refs.push(ref);
   }
   return refs;
@@ -276,9 +277,10 @@ async function resolveProjectImage(rel: unknown, projectDir: string, workDir?: s
     if (!workDir || !ISO_REF.test(rel.trim())) throw new Error(`--image not found: ${rel}`);
     abs = await isoRefFile(workDir, rel.trim(), ISO_FILES.image).catch(() => { throw new Error(`--image not found: ${rel}`); });
   } else {
-    const projectRootResolved = path.resolve(projectDir);
-    abs = path.resolve(projectRootResolved, rel.trim());
-    if (abs !== projectRootResolved && !abs.startsWith(projectRootResolved + path.sep)) {
+    const root = path.resolve(projectDir);
+    try {
+      abs = await resolveSafeReal(root, rel.trim().replace(/^\.[\\/]/u, ''), { baseDir: root });
+    } catch {
       throw new Error(`--image path "${rel}" resolves outside the project directory.`);
     }
   }
@@ -288,7 +290,7 @@ async function resolveProjectImage(rel: unknown, projectDir: string, workDir?: s
   } catch {
     throw new Error(`--image not found: ${rel}`);
   }
-  if (!info.isFile()) {
+  if (!info.isFile() || info.nlink > 1) {
     throw new Error(`--image is not a regular file: ${rel}`);
   }
   // Cap at 16 MB. Beyond this, base64 inflation alone (≈4/3) starts
@@ -302,6 +304,11 @@ async function resolveProjectImage(rel: unknown, projectDir: string, workDir?: s
     );
   }
   const bytes = await readFile(abs);
+  return imageRefFromBytes(rel.trim(), abs, bytes);
+}
+
+/** Make the renderer input from bytes the daemon already read and validated. */
+export function imageRefFromBytes(rel: string, abs: string, bytes: Buffer): ImageRef {
   const ext = path.extname(abs).toLowerCase();
   // Tight allowlist: only what i2v / image-edit endpoints actually
   // consume. Avoids smuggling arbitrary content through as data URLs.
@@ -318,7 +325,7 @@ async function resolveProjectImage(rel: unknown, projectDir: string, workDir?: s
     );
   }
   return {
-    path: rel.trim(),
+    path: rel,
     abs,
     mime,
     size: bytes.length,
@@ -429,6 +436,8 @@ async function generateMediaFile(args: {
   length?: number; duration?: number; voice?: string;
   audioKind?: AudioKind; language?: string; loop?: boolean; promptInfluence?: number;
   compositionDir?: string; image?: string; images?: string[]; onProgress?: ProgressFn; requestInit?: MediaRequestInit;
+  /** Internal snapshot for automatically styled images, also used for pricing. */
+  resolvedImageRefs?: ImageRef[] | undefined;
   desktopFrameRenderer?: DesktopFrameRenderer | null;
   workspaceId?: string;
   /** Hosted OpenPixo generation, injected at daemon composition. */
@@ -438,7 +447,7 @@ async function generateMediaFile(args: {
    * under the art budget; without it nothing is spent. `prompt` and `aspect`, when
    * set, are what the daemon priced and are sent as they are.
    */
-  hosted?: { taskId: string; quoteId: string; cloudRequestId: string; style?: string | undefined; prompt?: string | undefined; aspect?: string | undefined; resolution?: OpenPixoGenerationResolution | undefined; duration?: number | undefined; warnings?: readonly string[] | undefined;
+  hosted?: { taskId: string; beforeSubmit?: () => void; quoteId: string; cloudRequestId: string; style?: string | undefined; prompt?: string | undefined; aspect?: string | undefined; resolution?: OpenPixoGenerationResolution | undefined; duration?: number | undefined; warnings?: readonly string[] | undefined;
     /**
      * The project this is spent for, when this call's folder is not that project but
      * a staging folder (a recipe candidate): the job is recorded under the project,
@@ -608,7 +617,7 @@ async function generateMediaFile(args: {
   // stays inside the project, and turn it into a base64 data URL the
   // upstream APIs accept directly. Renderers consume `ctx.imageRef`
   // and decide how to splice the data URL into their request.
-  const imageRefs = await resolveProjectImageRefs(image, args.images, dir, args.runtimeDataDir ? isoWorkDir(args.runtimeDataDir, projectId) : undefined);
+  const imageRefs = args.resolvedImageRefs ?? await resolveProjectImageRefs(image, args.images, dir, args.runtimeDataDir ? isoWorkDir(args.runtimeDataDir, projectId) : undefined);
   const imageRef = imageRefs[0] ?? null;
 
   // Resolve any user-configured model alias BEFORE we hand the id to a
@@ -645,7 +654,7 @@ async function generateMediaFile(args: {
       const generated = await args.openpixoHosted.generate({ taskId: args.hosted.taskId, ...jobProject, metadata: args.metadata, service: def.id,
         params: { prompt: args.hosted.prompt ?? prompt ?? '' },
         references: imageRefs.map(ref => ({ bytes: Buffer.from(ref.dataUrl.slice(ref.dataUrl.indexOf(',') + 1), 'base64'), mime: ref.mime })),
-        quoteId: args.hosted.quoteId, cloudRequestId: args.hosted.cloudRequestId, output: safeOut, signal: args.signal,
+        quoteId: args.hosted.quoteId, cloudRequestId: args.hosted.cloudRequestId, beforeSubmit: args.hosted.beforeSubmit, output: safeOut, signal: args.signal,
         onProgress: args.onProgress, onBytesWritten: args.onBytesWritten });
       return { ...generated, warnings: [...generated.warnings, ...(args.hosted.warnings ?? [])] };
     }
@@ -658,7 +667,7 @@ async function generateMediaFile(args: {
         : hostedAudioParams(resolvedAudioKind!, { style: args.hosted.style, voice, duration });
       const generated = await args.openpixoHosted.generate({ taskId: args.hosted.taskId, ...jobProject, metadata: args.metadata, service: def.id,
         params: { prompt: args.hosted.prompt ?? prompt ?? '', ...audioParams },
-        quoteId: args.hosted.quoteId, cloudRequestId: args.hosted.cloudRequestId, output: safeOut, signal: args.signal,
+        quoteId: args.hosted.quoteId, cloudRequestId: args.hosted.cloudRequestId, beforeSubmit: args.hosted.beforeSubmit, output: safeOut, signal: args.signal,
         onProgress: args.onProgress, onBytesWritten: args.onBytesWritten });
       return { ...generated, warnings: [...generated.warnings, ...(args.hosted.warnings ?? [])] };
     }
@@ -669,7 +678,7 @@ async function generateMediaFile(args: {
       const generated = await args.openpixoHosted.generate({ taskId: args.hosted.taskId, ...jobProject, metadata: args.metadata, service: def.id,
         params: { prompt: OPENPIXO_REMOVE_BG_PROMPT },
         references: imageRefs.map(ref => ({ bytes: Buffer.from(ref.dataUrl.slice(ref.dataUrl.indexOf(',') + 1), 'base64'), mime: ref.mime })),
-        quoteId: args.hosted.quoteId, cloudRequestId: args.hosted.cloudRequestId, output: safeOut, signal: args.signal,
+        quoteId: args.hosted.quoteId, cloudRequestId: args.hosted.cloudRequestId, beforeSubmit: args.hosted.beforeSubmit, output: safeOut, signal: args.signal,
         onProgress: args.onProgress, onBytesWritten: args.onBytesWritten });
       return { ...generated, warnings: [...generated.warnings, ...(args.hosted.warnings ?? [])] };
     }
@@ -685,7 +694,7 @@ async function generateMediaFile(args: {
         ...(args.hosted.style ? { style: args.hosted.style } : {}) },
       // The cloud checks the count against the service; the order is part of the quoted price.
       references: imageRefs.map(ref => ({ bytes: Buffer.from(ref.dataUrl.slice(ref.dataUrl.indexOf(',') + 1), 'base64'), mime: ref.mime })),
-      quoteId: args.hosted.quoteId, cloudRequestId: args.hosted.cloudRequestId, output: safeOut, signal: args.signal,
+      quoteId: args.hosted.quoteId, cloudRequestId: args.hosted.cloudRequestId, beforeSubmit: args.hosted.beforeSubmit, output: safeOut, signal: args.signal,
       onProgress: args.onProgress, onBytesWritten: shapeHosted ? undefined : args.onBytesWritten });
     const delivered = { ...generated, warnings: [...generated.warnings, ...(args.hosted.warnings ?? [])] };
     return shapeHosted
@@ -1211,7 +1220,7 @@ async function renderOpenAIImage(ctx: MediaContext, credentials: ProviderConfig)
   }
   const rawBase = credentials.baseUrl || 'https://api.openai.com/v1';
   const azure = detectAzureEndpoint(rawBase);
-  const url = buildOpenAIImageUrl(rawBase, azure);
+  let url = buildOpenAIImageUrl(rawBase, azure);
 
   const body: Record<string, unknown> = {
     prompt: ctx.prompt || 'A high-quality reference image.',
@@ -1224,6 +1233,11 @@ async function renderOpenAIImage(ctx: MediaContext, credentials: ProviderConfig)
   // on the body so the user's alias from issue #1277 reaches the API.
   if (!azure) {
     body.model = ctx.wireModel;
+  }
+  if (ctx.model === 'gpt-image-2' && ctx.imageRefs.length) {
+    // Edit the normalized URL to retain the deployment path and API version.
+    url = buildOpenAIImageEditUrl(url);
+    body.images = ctx.imageRefs.map(ref => ({ image_url: ref.dataUrl }));
   }
   // Capability branches key off the CATALOG id (not the alias) so a
   // user who aliased `dall-e-3` to a custom Azure / proxy deployment
@@ -1390,7 +1404,7 @@ async function renderCustomOpenAIImage(ctx: MediaContext, credentials: ProviderC
     size: openaiSizeFor('gpt-image-2', ctx.aspect),
   };
   let url = buildOpenAIImageUrl(baseUrl, false);
-  if (ctx.imageRef?.dataUrl) {
+  if (ctx.imageRefs.length) {
     // gpt-image-* does NOT accept response_format on /v1/images/edits
     // (HTTP 400 "Unknown parameter: 'response_format'"). dall-e-2
     // accepts it; the base b64 path is what callers expect either way,
@@ -1398,7 +1412,7 @@ async function renderCustomOpenAIImage(ctx: MediaContext, credentials: ProviderC
     if (!wireModel.startsWith('gpt-image-')) {
       body.response_format = 'b64_json';
     }
-    body.images = [{ image_url: ctx.imageRef.dataUrl }];
+    body.images = ctx.imageRefs.map(ref => ({ image_url: ref.dataUrl }));
     url = buildOpenAIImageEditUrl(baseUrl);
   }
 
@@ -4203,12 +4217,11 @@ async function renderHyperFrames(
   // escapes — the agent has free file access to the project but the
   // dispatcher must not let a bad relative path render an arbitrary
   // directory on the host.
-  const projectRootResolved = path.resolve(projectDir);
-  const compAbs = path.resolve(projectRootResolved, compRel);
-  if (
-    compAbs !== projectRootResolved &&
-    !compAbs.startsWith(projectRootResolved + path.sep)
-  ) {
+  let compAbs: string;
+  try {
+    const relative = compRel.replace(/^\.[\\/]/u, '');
+    compAbs = await resolveSafeReal(projectDir, relative);
+  } catch {
     throw new Error(
       `compositionDir "${compRel}" resolves outside the project directory. ` +
         'Pass a path relative to the project (e.g. ".hyperframes-cache/abc").',
@@ -4514,7 +4527,7 @@ async function assertHyperFramesCompositionFile(
   fileName: string,
   guidance: string,
 ): Promise<void> {
-  const fileStat = await stat(path.join(compAbs, fileName)).catch(() => null);
+  const fileStat = await resolveSafeReal(compAbs, fileName).then(file => stat(file)).catch(() => null);
   if (!fileStat || !fileStat.isFile()) {
     throw new Error(
       `compositionDir is missing ${fileName}: ${compRel}. ${guidance}`,

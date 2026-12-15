@@ -1,11 +1,11 @@
 import type { AgentInfo, AppConfig } from '../types';
-import { RETAINED_AGENT_IDS } from '@openpixo/contracts';
+import { OPENPIXO_AGENT_ID, RETAINED_AGENT_IDS } from '@openpixo/contracts';
 
 
 const KEPT_AGENT_IDS = new Set<string>(RETAINED_AGENT_IDS);
 
 export function isVisibleLocalCliAgent(agent: Pick<AgentInfo, 'id'>): boolean {
-  return agent.id !== 'byok-opencode';
+  return agent.id !== 'byok-opencode' && agent.id !== OPENPIXO_AGENT_ID;
 }
 
 /**
@@ -27,13 +27,17 @@ export function availableVisibleAgentCount(agents: AgentInfo[]): number {
  */
 export function needsAgentPick(config: Pick<AppConfig, 'mode' | 'agentId' | 'apiKey'>): boolean {
   if (!config.agentId) return true;
-  return config.mode === 'daemon' && !isVisibleLocalCliAgent({ id: config.agentId }) && !config.apiKey.trim();
+  return config.mode === 'daemon' && config.agentId === 'byok-opencode' && !config.apiKey.trim();
 }
 
 /** The AI to save for someone who has none: one that is signed in before one that is not, Codex first. */
 export function pickAvailableAgentId(agents: readonly AgentInfo[]): string | null {
   const visible = agents.filter((agent) => agent.available && isVisibleLocalCliAgent(agent));
   const ready = visible.filter((agent) => agent.authStatus !== 'missing');
+  // Backfill a preference even before the account probe completes. A bundled
+  // credits runtime is a fallback choice, never proof of a local CLI or funds.
+  const hosted = agents.find((agent) => agent.available && agent.id === OPENPIXO_AGENT_ID);
+  if (!ready.length && hosted) return hosted.id;
   const pool = ready.length ? ready : visible;
   return (pool.find((agent) => agent.id === 'codex') ?? pool[0])?.id ?? null;
 }

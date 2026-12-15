@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { open } from "node:fs/promises";
+import { join } from "node:path";
 import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
@@ -53,14 +54,21 @@ export async function hasEmbeddedSignature(path: string): Promise<boolean> {
 export async function verifyAuthenticode(path: string): Promise<AuthenticodeResult> {
   if (!await hasEmbeddedSignature(path)) return { signed: false, status: "NotSigned" };
   if (process.platform !== "win32") return { signed: false, status: "Unverified" };
-  const script = "$s = Get-AuthenticodeSignature -LiteralPath $env:OPENPIXO_AUTHENTICODE_PATH; "
-    + "[pscustomobject]@{ status = [string]$s.Status; signer = [string]$s.SignerCertificate.Subject } | ConvertTo-Json -Compress";
+  const script = [
+    '$ErrorActionPreference = "Stop"',
+    '$env:PSModulePath = "$PSHOME\\Modules"',
+    '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)',
+    '$s = Get-AuthenticodeSignature -LiteralPath $env:OPENPIXO_AUTHENTICODE_PATH',
+    '[pscustomobject]@{ status = [string]$s.Status; signer = [string]$s.SignerCertificate.Subject; timestamped = ($null -ne $s.TimeStamperCertificate) } | ConvertTo-Json -Compress',
+  ].join("; ");
+  const systemRoot = process.env.SystemRoot ?? "C:\\Windows";
   const { stdout } = await execFileAsync(
-    "powershell.exe",
+    join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
     ["-NoProfile", "-NonInteractive", "-Command", script],
-    { env: { ...process.env, OPENPIXO_AUTHENTICODE_PATH: path }, windowsHide: true },
+    { env: { SystemRoot: systemRoot, WINDIR: systemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP,
+      USERPROFILE: process.env.USERPROFILE, OPENPIXO_AUTHENTICODE_PATH: path }, windowsHide: true, timeout: 90_000 },
   );
-  const parsed = JSON.parse(stdout) as { signer?: string; status?: string };
-  const status = parsed.status || "Unknown";
+  const parsed = JSON.parse(stdout) as { signer?: string; status?: string; timestamped?: boolean };
+  const status = parsed.status === "Valid" && parsed.timestamped !== true ? "MissingTimestamp" : parsed.status || "Unknown";
   return { signed: status === "Valid", status, ...(parsed.signer ? { signer: parsed.signer } : {}) };
 }

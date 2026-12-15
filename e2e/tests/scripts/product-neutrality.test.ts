@@ -50,3 +50,22 @@ test("product-neutrality check ignores out-of-scope paths", () => {
     [],
   );
 });
+
+test.each([
+  "plugins/example/plugin.json",
+  "game-templates/runner/files/index.html",
+  "game-sdk/runtime.js",
+  "prompt-templates/example.md",
+  "apps/desktop/src/main.ts",
+  "apps/web/src/components/Example.tsx",
+  "apps/daemon/src/routes/example.ts",
+])("[P1] checks shipped copy for an injected deployment marker without logging it in %s", (file) => {
+  const marker = "private-canary.invalid";
+  const violations = collectProductNeutralityViolationsFromSource(
+    file, "Public example\n" + marker.toUpperCase(), [marker],
+  );
+  assert.equal(violations.length, 1);
+  assert.equal(violations[0]?.lineNumber, 2);
+  assert.equal(JSON.stringify(violations).toLowerCase().includes(marker), false);
+  assert.deepEqual(collectProductNeutralityViolationsFromSource(file, "OpenPixo", [marker]), []);
+});

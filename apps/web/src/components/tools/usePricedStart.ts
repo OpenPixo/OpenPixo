@@ -1,25 +1,26 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RecipeRun, RecipeRunQuote, RecipeRunRequest } from '@openpixo/contracts';
+import { useI18n } from '../../i18n';
 import { refreshOpenPixoCredits } from '../../hooks/useOpenPixoAccount';
 import { quoteStudioRun, startStudioRun, StudioRequestError } from '../../providers/studio';
 
 /**
  * Where one priced start stands. `key` names the button that asked, so only it shows the state.
  * - `working`: pricing (`quote`) or starting (`start`).
- * - `confirm`: the run costs credits; nothing is spent until the user presses again on the same request.
+ * - `confirm`: the user must review the cost or selected tool; nothing is spent until the user presses again on the same request.
  * - `short`: not enough credits for it.
  * - `noModel`: nothing set up can make it.
  */
 export type PricedStart =
   | { kind: 'idle' }
   | { kind: 'working'; key: string; phase: 'quote' | 'start' }
-  | { kind: 'confirm'; key: string; credits: number; request: RecipeRunRequest }
+  | { kind: 'confirm'; key: string; quote: RecipeRunQuote; request: RecipeRunRequest }
   | { kind: 'short'; key: string; credits?: number | undefined }
   | { kind: 'noModel'; key: string };
 
 /** A request as one string, keys sorted, without its quote: two requests that ask for the same run match. */
 function requestKey(request: RecipeRunRequest): string {
-  const { quoteId: _quote, ...asked } = request;
+  const { quoteId: _quote, selectionId: _selection, ...asked } = request;
   return JSON.stringify(asked, (_name, value: unknown) => value && typeof value === 'object' && !Array.isArray(value)
     ? Object.fromEntries(Object.entries(value as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
     : value);
@@ -33,14 +34,20 @@ export function confirmedPrice(state: PricedStart, key: string, request: RecipeR
   return state.kind === 'confirm' && state.key === key && request !== null && requestKey(state.request) === requestKey(request) ? state : null;
 }
 
+/** Preserve the daemon's binding to the chosen tool and the exact files it checked. */
+export function withSelection(request: RecipeRunRequest, quote: Extract<RecipeRunQuote, { paid: false }>): RecipeRunRequest {
+  return quote.selectionId ? { ...request, selectionId: quote.selectionId } : request;
+}
+
 /**
- * A tool's step buttons: each click prices the run first (`…/recipe-runs/quote`). A free run
- * (a local tool, or the user's own key) starts at once; a paid one waits for a second click on
- * the price it showed, the way a next step on a 生成 result does. Every paid step is its own click,
+ * Tools, result actions and Full form all ask the daemon to select a route before starting.
+ * Local steps start immediately. A charge, selected external tool or style needs confirmation,
  * and the second click buys only the request that was priced: a price answer that arrives after
  * `reset` (the inputs changed) is dropped, and a press on a changed request asks for a new price.
  */
-export function usePricedStart(projectId: string | null, onStarted: (run: RecipeRun, key: string) => void) {
+export function usePricedStart(projectId: string | null, onStarted: (run: RecipeRun, key: string) => void,
+  validateQuote?: (quote: RecipeRunQuote, request: RecipeRunRequest) => string | undefined) {
+  const { t } = useI18n();
   const [state, setState] = useState<PricedStart>({ kind: 'idle' });
   const [error, setError] = useState('');
   const mounted = useRef(true);
@@ -54,8 +61,9 @@ export function usePricedStart(projectId: string | null, onStarted: (run: Recipe
     if (code === 'INSUFFICIENT_CREDITS') { setState({ kind: 'short', key }); void refreshOpenPixoCredits(); return; }
     if (code === 'RECIPE_NO_MODEL') { setState({ kind: 'noModel', key }); return; }
     setState({ kind: 'idle' });
-    setError(cause instanceof Error && cause.message.trim() ? cause.message : '');
-  }, []);
+    setError(code === 'RECIPE_QUOTE_MISMATCH' || code === 'RECIPE_QUOTE_UNKNOWN' ? t('studio.quoteChanged')
+      : cause instanceof Error && cause.message.trim() ? cause.message : t('generate.failed'));
+  }, [t]);
 
   const start = useCallback(async (key: string, request: RecipeRunRequest) => {
     setState({ kind: 'working', key, phase: 'start' }); setError('');
@@ -69,19 +77,27 @@ export function usePricedStart(projectId: string | null, onStarted: (run: Recipe
     } catch (cause) { fail(key, cause); }
   }, [projectId, onStarted, fail]);
 
-  /** Prices `request` afresh: a free run starts at once, a paid one waits for its confirmation. */
+  /** Prices `request` afresh: confirmation covers credit charges, tool selection and automatic picture reuse. */
   const price = useCallback(async (key: string, request: RecipeRunRequest) => {
     const ticket = ++asked.current;
     setState({ kind: 'working', key, phase: 'quote' }); setError('');
     try {
       const quote: RecipeRunQuote = await quoteStudioRun(projectId, request);
       if (!mounted.current || ticket !== asked.current) return;
-      if (!quote.paid) { await start(key, request); return; }
+      const problem = validateQuote?.(quote, request);
+      if (problem) { setState({ kind: 'idle' }); setError(problem); return; }
+      if (!quote.paid) {
+        const selected = withSelection(request, quote);
+        if (quote.styleReference || quote.selectionId) {
+          setState({ kind: 'confirm', key, quote, request: selected });
+        } else await start(key, selected);
+        return;
+      }
       void refreshOpenPixoCredits();
       if (quote.available < quote.credits) { setState({ kind: 'short', key, credits: quote.credits }); return; }
-      setState({ kind: 'confirm', key, credits: quote.credits, request: { ...request, quoteId: quote.quoteId } });
+      setState({ kind: 'confirm', key, quote, request: { ...request, quoteId: quote.quoteId } });
     } catch (cause) { if (ticket === asked.current) fail(key, cause); }
-  }, [projectId, start, fail]);
+  }, [projectId, start, fail, validateQuote]);
 
   /** First click: price it. A press on the very request whose price is showing: start it. */
   const press = useCallback(async (key: string, request: RecipeRunRequest) => {

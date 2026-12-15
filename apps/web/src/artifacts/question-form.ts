@@ -13,6 +13,7 @@ export {
   hasUnterminatedQuestionForm,
   isFormAnswersMessage,
   normalizeHexColor,
+  parseFormAnswersHeader,
   parsePartialQuestionForm,
   readQuestionFormPayloadAt,
   splitOnQuestionForms,

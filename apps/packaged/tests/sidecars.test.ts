@@ -138,13 +138,17 @@ describe('resolveDaemonStatusTimeoutMs', () => {
 describe('packaged web URL registration', () => {
   it('registers the current dynamic web URL with the daemon sidecar and supports a later port', async () => {
     const received: unknown[] = [];
-    const invoke = async (...args: unknown[]) => {
-      received.push(args);
-      return { accepted: true };
-    };
+    const { LaunchPeer } = await import('@openpixo/sidecar');
+    const parent = LaunchPeer.create();
+    const daemon = LaunchPeer.consume(parent.environment());
+    const invoke = async (stamp: unknown, action: string, frame: unknown, options: unknown) =>
+      daemon.receive(action, frame, input => {
+        received.push([stamp, action, input, options]);
+        return { accepted: true };
+      });
     const daemonStamp = testStamp();
-    await registerPackagedWebUrl(daemonStamp, 'http://127.0.0.1:64248', invoke as never);
-    await registerPackagedWebUrl(daemonStamp, 'http://127.0.0.1:53421', invoke as never);
+    await registerPackagedWebUrl(daemonStamp, 'http://127.0.0.1:64248', parent, invoke as never);
+    await registerPackagedWebUrl(daemonStamp, 'http://127.0.0.1:53421', parent, invoke as never);
     expect(received).toEqual([
       [daemonStamp, 'register-web-url', { url: 'http://127.0.0.1:64248' }, { timeoutMs: 1200 }],
       [daemonStamp, 'register-web-url', { url: 'http://127.0.0.1:53421' }, { timeoutMs: 1200 }],

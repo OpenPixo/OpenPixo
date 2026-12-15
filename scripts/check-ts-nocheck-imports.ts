@@ -22,6 +22,7 @@ const repoRoot = path.resolve(import.meta.dirname, "..");
 
 const skippedDirectories = new Set([
   ".cache",
+  ".claude", // Other checked-out branches are separate repositories for validation.
   ".git",
   ".next",
   ".pixo",
@@ -75,7 +76,7 @@ export function hasLeadingTsNocheck(source: string): boolean {
   const sourceFile = parseSource("probe.ts", source);
   const firstStatement = sourceFile.statements[0];
   const leadingEnd = firstStatement ? firstStatement.getFullStart() + firstStatement.getLeadingTriviaWidth(sourceFile) : source.length;
-  return /@ts-nocheck\b/.test(source.slice(0, leadingEnd));
+  return /^\s*\/\/\/?[ \t]*@ts-nocheck\b/im.test(source.slice(0, leadingEnd));
 }
 
 /**
@@ -189,16 +190,37 @@ async function collectScannedFiles(directory: string): Promise<string[]> {
   return files;
 }
 
+// Remove entries as the legacy modules regain checking. New code must live
+// in checked files, including helpers extracted during incremental migration.
+const legacyUnchecked = new Set([
+  "apps/daemon/src/agents.ts",
+  "apps/daemon/src/cli.ts",
+  "apps/daemon/src/projects.ts",
+  "apps/daemon/src/runtimes/runs.ts",
+  "apps/daemon/src/server.ts",
+  "apps/daemon/src/services/skill-local-installation.ts",
+  "apps/daemon/tests/artifacts/reconcile-on-run-end.test.ts",
+]);
+
+export function createsUncheckedFile(repositoryPath: string, source: string): boolean {
+  return !legacyUnchecked.has(repositoryPath) && hasLeadingTsNocheck(source);
+}
+
 export async function checkTsNocheckImports(): Promise<boolean> {
+  const unchecked: string[] = [];
   const violations: TsNocheckImportViolation[] = [];
 
   for (const fullPath of await collectScannedFiles(repoRoot)) {
     const source = await readFile(fullPath, "utf8");
     if (!source.includes("@ts-nocheck")) continue;
     const repositoryPath = path.relative(repoRoot, fullPath).split(path.sep).join("/");
+    if (createsUncheckedFile(repositoryPath, source)) unchecked.push(repositoryPath);
     violations.push(...collectTsNocheckImportViolationsFromSource(repositoryPath, source));
   }
 
+  if (unchecked.length > 0) {
+    console.error("Remove @ts-nocheck from new unchecked files:", unchecked.join(", "));
+  }
   if (violations.length > 0) {
     console.error("@ts-nocheck files with unresolved relative imports:");
     for (const violation of violations) {
@@ -210,6 +232,7 @@ export async function checkTsNocheckImports(): Promise<boolean> {
     return false;
   }
 
+  if (unchecked.length > 0) return false;
   console.log("@ts-nocheck import check passed: every @ts-nocheck file's relative imports resolve.");
   return true;
 }

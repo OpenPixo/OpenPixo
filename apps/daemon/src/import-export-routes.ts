@@ -1,6 +1,7 @@
 import type { ProjectMutations } from './projects/mutations.js';
 import { pendingFileRetirements } from './projects/file-retirements.js';
 import { createFolderImporter } from './services/folder-import.js';
+import { containsPath, pathsOverlap } from './projects/path-policy.js';
 import { folderHoldsExistingWork } from './game/plan.js';
 import { godotInstallFolderExecutable } from './game/godot-locate.js';
 
@@ -69,23 +70,13 @@ export function registerImportRoutes(app: Express, ctx: RegisterImportRoutesDeps
   const { randomId } = ctx.ids;
   const { PROJECTS_DIR, RUNTIME_DATA_DIR_CANONICAL } = ctx.paths;
 
-  // A project root (imported folder OR a working-dir rebind) must not point at a
-  // system directory or a credential store. Binding it at $HOME / ~/.ssh / etc.
-  // would let the project file API read or delete the user's private keys and
-  // credentials. `isBlockedSystemDir` covers /etc, /proc, …; credential dirs use
-  // a prefix match; the home ROOT only exact-matches so legitimate subfolders
-  // (e.g. ~/Projects) stay usable. Shared by both entry points so neither can
-  // be used to bypass the other. Returns a rejection reason, or null if allowed.
+  // Folder imports and working-directory changes share this canonical root policy.
+  // A normal subfolder of the home directory remains a valid game location.
   async function blockedProjectRootReason(normalizedPath: string): Promise<string | null> {
     let homeReal = os.homedir();
     try { homeReal = await fs.promises.realpath(homeReal); } catch { /* keep as-is */ }
-    const credentialDirs = ['.ssh', '.aws', '.gnupg', '.kube', '.docker'].map((d) =>
-      path.join(homeReal, d),
-    );
-    const inCredentialDir = credentialDirs.some(
-      (dir) => normalizedPath === dir || normalizedPath.startsWith(dir + path.sep),
-    );
-    if (isBlockedSystemDir(normalizedPath) || normalizedPath === homeReal || inCredentialDir) {
+    const hidden = normalizedPath.split(path.sep).some(segment => segment.startsWith('.'));
+    if (isBlockedSystemDir(normalizedPath) || containsPath(normalizedPath, homeReal) || hidden) {
       return 'cannot use a system or credential directory as a project root';
     }
     return null;
@@ -212,10 +203,7 @@ export function registerImportRoutes(app: Express, ctx: RegisterImportRoutesDeps
       if (path.parse(normalizedPath).root === normalizedPath) {
         return sendApiError(res, 400, 'BAD_REQUEST', 'cannot point at the filesystem root');
       }
-      if (
-        normalizedPath === RUNTIME_DATA_DIR_CANONICAL ||
-        normalizedPath.startsWith(RUNTIME_DATA_DIR_CANONICAL + path.sep)
-      ) {
+      if (pathsOverlap(normalizedPath, RUNTIME_DATA_DIR_CANONICAL)) {
         return sendApiError(res, 400, 'BAD_REQUEST', 'cannot point at the data directory');
       }
       const workingDirBlockReason = await blockedProjectRootReason(normalizedPath);
@@ -244,6 +232,15 @@ export function registerImportRoutes(app: Express, ctx: RegisterImportRoutesDeps
         const existingMeta = getProject(db, projectId)?.metadata ?? {};
         const { orchestratorWorkspace: _existingOrchestratorWorkspace, gamePlan, ...preservedMeta } =
           existingMeta;
+        // File consent, trust and observations apply only to the old folder.
+        if (replacing) {
+          delete preservedMeta.engineProfile;
+          delete preservedMeta.gameRunSucceededAt;
+          delete preservedMeta.projectLocationId;
+          delete preservedMeta.fromTrustedPicker;
+          delete preservedMeta.styleReferenceAuto;
+          delete preservedMeta.styleReferenceDigest;
+        }
         const nextMeta = {
           ...preservedMeta,
           // A folder that already holds a game has nothing left to plan.

@@ -12,6 +12,7 @@ import {
 import { getDesktopAuthSecret } from '../desktop-auth.js';
 import { sendApiError } from './api-errors.js';
 import { isAgentToken } from './tool-request-auth.js';
+import { confirmNativeAction, type UserConfirmation } from './confirm-native-action.js';
 
 /** What the guard needs from the HTTP layer; `HttpDeps` carries all of it. */
 export interface UserApprovalHttp {
@@ -23,6 +24,8 @@ export interface UserApprovalHttp {
    * request is not taken for the user while it is true.
    */
   anyAgentRunActive?: () => boolean;
+  /** Trusted in-process confirmation broker. Never read this from an HTTP request. */
+  confirmUserAction?: UserConfirmation;
 }
 
 export interface UserApprovalScope {
@@ -76,7 +79,8 @@ export function signUserApproval(
   projectId: string | null,
   options: { nonce: string; exp: string },
 ): string {
-  const signature = createHmac('sha256', secret)
+  const approvalKey = createHmac('sha256', secret).update('openpixo-approval-key-v2').digest();
+  const signature = createHmac('sha256', approvalKey)
     .update(userApprovalSigningText(action, projectId, options.nonce, options.exp))
     .digest('base64url');
   return [options.nonce, options.exp, signature].join(USER_APPROVAL_TOKEN_SEPARATOR);
@@ -98,13 +102,13 @@ export function verifyUserApproval(
 ): UserApprovalVerification {
   const parts = token.split(USER_APPROVAL_TOKEN_SEPARATOR);
   if (parts.length !== 3 || parts.some(part => part.length === 0)) return { ok: false, reason: 'the signature is malformed' };
-  const [nonce, expIso, signature] = parts as [string, string, string];
+  const [nonce, expIso] = parts as [string, string, string];
   const exp = Date.parse(expIso);
   if (!Number.isFinite(exp)) return { ok: false, reason: 'the signature has no valid expiry' };
   if (exp <= now) return { ok: false, reason: 'the signature has expired' };
-  if (exp - now > USER_APPROVAL_TTL_MS * 2) return { ok: false, reason: 'the signature lasts longer than allowed' };
-  const expected = createHmac('sha256', secret).update(userApprovalSigningText(action, projectId, nonce, expIso)).digest('base64url');
-  if (!sameText(expected, signature)) return { ok: false, reason: 'the signature is not for this action and project' };
+  if (exp - now > USER_APPROVAL_TTL_MS) return { ok: false, reason: 'the signature lasts longer than allowed' };
+  const expected = signUserApproval(secret, action, projectId, { nonce, exp: expIso });
+  if (!sameText(expected, token)) return { ok: false, reason: 'the signature is not for this action and project' };
   if (spent.has(nonce)) return { ok: false, reason: 'the signature was already used' };
   return { ok: true, nonce, exp };
 }
@@ -116,11 +120,11 @@ export function verifyUserApproval(
  * 2. The request must come from this machine's own page or CLI.
  * 3. With the desktop app's signature, it is the user, whatever runs in other projects;
  *    the signature must name this action and project, be unexpired and unused.
- * 4. Without one, it is the user only while no agent run is active in any project.
+ * 4. Without one, require an independent confirmation while every project is idle.
  *
  * A route keeps its own reasons to wait for a run in the same project.
  */
-export function checkUserApproval(req: Request, http: UserApprovalHttp, scope: UserApprovalScope, now = Date.now()): UserApprovalCheck {
+async function checkUserApproval(req: Request, http: UserApprovalHttp, scope: UserApprovalScope, now = Date.now()): Promise<UserApprovalCheck> {
   if (isAgentToken(req)) return { ok: false, status: 403, code: 'FORBIDDEN', message: scope.refusal ?? 'Only the user can do this.' };
   if (!http.isLocalSameOrigin(req, http.resolvedPortRef.current)) return { ok: false, status: 403, code: 'FORBIDDEN', message: 'local origin required' };
   const anyRunActive = (): boolean => typeof http.anyAgentRunActive === 'function' ? http.anyAgentRunActive() : true;
@@ -134,23 +138,46 @@ export function checkUserApproval(req: Request, http: UserApprovalHttp, scope: U
     const verified = verifyUserApproval(secret, scope.action, scope.projectId, header, now, spentNonces);
     if (!verified.ok) return { ok: false, status: 403, code: USER_APPROVAL_INVALID, message: `This approval was refused: ${verified.reason}.` };
     spentNonces.set(verified.nonce, verified.exp);
-    return { ok: true, signed: true, stillHolds: () => true };
+    return { ok: true, signed: true, stillHolds: () => secret === getDesktopAuthSecret() };
+  }
+  if (anyRunActive()) return { ok: false, status: 409, code: 'RUN_ACTIVE', message: UNSIGNED_WHILE_RUNNING_MESSAGE };
+  const confirm = http.confirmUserAction ?? confirmNativeAction;
+  let approved = false;
+  try { approved = await confirm(scope, req.method, req.body); } catch { /* Refuse when the broker is unavailable. */ }
+  if (!approved || req.aborted || req.socket?.destroyed || Date.now() - now >= USER_APPROVAL_TTL_MS) {
+    return { ok: false, status: 403, code: USER_APPROVAL_INVALID,
+      message: 'Confirm this action in the OpenPixo system dialog, or use the desktop app.' };
   }
   if (anyRunActive()) return { ok: false, status: 409, code: 'RUN_ACTIVE', message: UNSIGNED_WHILE_RUNNING_MESSAGE };
   return { ok: true, signed: false, stillHolds: () => !anyRunActive() };
 }
 
 /** `checkUserApproval`, sending the refusal itself. Returns null when it refused. */
-export function requireUserApproval(req: Request, res: Response, http: UserApprovalHttp, scope: UserApprovalScope): UserApproval | null {
-  const check = checkUserApproval(req, http, scope);
+export async function requireUserApproval(req: Request, res: Response, http: UserApprovalHttp, scope: UserApprovalScope): Promise<UserApproval | null> {
+  const check = await checkUserApproval(req, http, scope);
   if (!check.ok) {
     sendApiError(res, check.status, check.code as ApiErrorCode, check.message);
     return null;
   }
+  requestApprovals.set(req, check);
   return { signed: check.signed, stillHolds: check.stillHolds };
 }
 
 /** The refusal for an unsigned request that a run started under while the route awaited. */
 export function sendRunStarted(res: Response): void {
   sendApiError(res, 409, 'RUN_ACTIVE' as ApiErrorCode, UNSIGNED_WHILE_RUNNING_MESSAGE);
+}
+
+const requestApprovals = new WeakMap<Request, UserApproval>();
+
+/** Recheck before committing work prepared asynchronously by a gated route. */
+export function recheckUserApproval(req: Request, res: Response): boolean {
+  const approval = requestApprovals.get(req);
+  if (!approval || approval.stillHolds()) return true;
+  sendRunStarted(res);
+  return false;
+}
+
+export function userApprovalForRequest(req: Request): UserApproval | undefined {
+  return requestApprovals.get(req);
 }

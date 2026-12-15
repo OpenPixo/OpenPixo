@@ -85,18 +85,17 @@ describe("openpixo sidecar contract", () => {
 
   it("accepts a base64 register-desktop-auth payload", () => {
     const message = {
-      input: { secret: "AAECAwQFBgcICQoLDA0ODw==" },
+      input: { secret: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=" },
       type: SIDECAR_MESSAGES.REGISTER_DESKTOP_AUTH,
     };
     expect(normalizeDaemonSidecarMessage(message)).toEqual(message);
+    expect(() => normalizeDaemonSidecarMessage({ ...message, input: { secret: "AAECAwQFBgcICQoLDA0ODw==" } })).toThrow();
   });
 
-  it("accepts a mint-import-token payload with a baseDir", () => {
-    const message = {
-      input: { baseDir: "/Users/u/project" },
-      type: SIDECAR_MESSAGES.MINT_IMPORT_TOKEN,
-    };
-    expect(normalizeDaemonSidecarMessage(message)).toEqual(message);
+  it("rejects the retired raw token mint action", () => {
+    expect(() => normalizeDaemonSidecarMessage({
+      input: { baseDir: "/project" }, type: "mint-import-token",
+    })).toThrow();
   });
 
   it("accepts only loopback HTTP origins for packaged web registration", () => {
@@ -118,21 +117,6 @@ describe("openpixo sidecar contract", () => {
         type: SIDECAR_MESSAGES.REGISTER_WEB_URL,
       }),
     ).toThrow(/origin/i);
-  });
-
-  it("rejects malformed mint-import-token payloads", () => {
-    expect(() =>
-      normalizeDaemonSidecarMessage({
-        input: { baseDir: "" },
-        type: SIDECAR_MESSAGES.MINT_IMPORT_TOKEN,
-      }),
-    ).toThrow(/baseDir/i);
-    expect(() =>
-      normalizeDaemonSidecarMessage({
-        input: { baseDir: "/Users/u/project", extra: true },
-        type: SIDECAR_MESSAGES.MINT_IMPORT_TOKEN,
-      }),
-    ).toThrow(/extra/i);
   });
 
   it("rejects register-desktop-auth payloads that are not base64-shaped", () => {

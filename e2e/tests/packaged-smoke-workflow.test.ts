@@ -929,10 +929,10 @@ else { process.stderr.write("unexpected gh call: " + args + "\\n"); process.exit
       run_playwright_visual: false,
       run_ui_p0: false,
       run_web_workspace_tests: false,
-      run_windows_tools_pack_payload_tests: false,
+      run_windows_tools_pack_payload_tests: true,
       tools_dev_tests_required: true,
       tools_pack_tests_required: true,
-      windows_tools_pack_payload_tests_required: false,
+      windows_tools_pack_payload_tests_required: true,
       workspace_validation_required: true,
     });
 

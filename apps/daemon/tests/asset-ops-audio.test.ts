@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
@@ -26,6 +26,18 @@ it('normalizes an explicit LUFS target, preserves the source, and rejects a miss
   await runFfmpeg(['-hide_banner', '-loglevel', 'error', '-i', output, '-f', 'null', '-']);
   const missing = await runAssetOp({ projectRoot }, { op: 'audio-normalize', inputs: ['sounds/tone.wav'] });
   expect(missing.results[0]).toMatchObject({ status: 'failed', output: null, error: expect.stringContaining('lufs') });
+});
+
+it('converts a staged track when both paths exceed the Windows legacy limit', async () => {
+  let dir = 'derived';
+  while (path.join(projectRoot, dir).length < 280) dir += '/step-audio-loop';
+  await mkdir(path.join(projectRoot, dir), { recursive: true });
+  const input = dir + '/loop.wav';
+  await copyFile(path.join(projectRoot, 'sounds/tone.wav'), path.join(projectRoot, input));
+  const report = await runAssetOp({ projectRoot }, { op: 'audio-convert', inputs: [input], params: { format: 'ogg' } });
+  expect(report.results[0], JSON.stringify(report.results)).toMatchObject({ status: 'succeeded' });
+  const ogg = await readFile(path.join(projectRoot, report.results[0]!.output!));
+  expect(ogg.toString('ascii', 0, 4)).toBe('OggS');
 });
 
 it('converts to readable OGG, trims silence and emits WAV smpl loop points', async () => {

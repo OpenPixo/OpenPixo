@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
@@ -38,7 +38,7 @@ export const OPENCODE_PROJECT_NOTES_MAX_BYTES = 64 * 1024;
 /** Marks a snapshot taken when the project had no notes, so a resumed session keeps having none. */
 const NO_NOTES_MARKER = '.none';
 
-const PLAIN_ID = /^[A-Za-z0-9._-]+$/u;
+const PLAIN_ID = /^(?!\.{1,2}$)[A-Za-z0-9._-]+$/u;
 
 export interface StageOpenCodeProjectNotesInput {
   /** The resolved daemon data root (`RUNTIME_DATA_DIR`). */
@@ -67,10 +67,29 @@ const NOTHING: StagedOpenCodeProjectNotes = { files: [], changedSinceSnapshot: n
 /** The project's notes file, or null when it has none OpenCode would load. */
 export async function readOpenCodeProjectNotes(projectDir: string): Promise<{ name: string; content: string } | null> {
   for (const name of OPENCODE_PROJECT_NOTE_FILES) {
-    const content = await readFile(path.join(projectDir, name)).catch(() => null);
-    if (content === null) continue;
-    if (content.byteLength > OPENCODE_PROJECT_NOTES_MAX_BYTES) return null;
-    return { name, content: content.toString('utf8') };
+    const file = path.join(projectDir, name);
+    const stat = await lstat(file).catch(() => null);
+    if (!stat) continue;
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > OPENCODE_PROJECT_NOTES_MAX_BYTES) return null;
+    const handle = await open(file, 'r').catch(() => null);
+    if (!handle) return null;
+    try {
+      // The note may have been swapped after inspection. Check the handle,
+      // then bound the actual read even if another writer grows the file.
+      const opened = await handle.stat();
+      if (!opened.isFile() || opened.nlink !== 1 || opened.dev !== stat.dev || opened.ino !== stat.ino) return null;
+      const bytes = Buffer.alloc(OPENCODE_PROJECT_NOTES_MAX_BYTES + 1);
+      let offset = 0;
+      while (offset < bytes.length) {
+        const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset);
+        if (!bytesRead) break;
+        offset += bytesRead;
+      }
+      if (offset > OPENCODE_PROJECT_NOTES_MAX_BYTES) return null;
+      return { name, content: bytes.toString('utf8', 0, offset) };
+    } finally {
+      await handle.close();
+    }
   }
   return null;
 }

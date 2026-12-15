@@ -318,6 +318,9 @@ jobs:
       - name: Check repository layout policies
         run: pnpm guard
 
+      - name: Verify privacy checks with synthetic deployment markers
+        run: pnpm --filter @openpixo/e2e exec vitest run tests/scripts/product-neutrality.test.ts
+
       - name: Check i18n structure
         run: pnpm i18n:check
 
@@ -326,7 +329,7 @@ jobs:
     needs: [plan, runners]
     if: ${{ fromJSON(needs.plan.outputs.run).workspace_unit_tests }}
     runs-on: ${{ fromJSON(needs.runners.outputs.runs_on).workspace_unit }}
-    timeout-minutes: 20
+    timeout-minutes: 45
 
     steps:
       - name: Checkout
@@ -343,6 +346,20 @@ jobs:
 
       - name: Workspace unit tests
         run: |
+          pnpm --filter @openpixo/agui-adapter test
+          pnpm --filter @openpixo/closure test
+          pnpm --filter @openpixo/components test
+          pnpm --filter @openpixo/diagnostics test
+          pnpm --filter @openpixo/download test
+          pnpm --filter @openpixo/launcher-proto test
+          pnpm --filter @openpixo/metatool test
+          pnpm --filter @openpixo/plugin-runtime test
+          pnpm --filter @openpixo/registry-protocol test
+          pnpm --filter @openpixo/release test
+          pnpm --filter @openpixo/standalone test
+          pnpm --filter @openpixo/terminal test
+          pnpm --filter @openpixo/tools-release test
+          pnpm --filter @openpixo/tools-serve test
           pnpm --filter @openpixo/contracts test
           pnpm --filter @openpixo/host test
           pnpm --filter @openpixo/sidecar test
@@ -394,7 +411,7 @@ jobs:
     needs: [plan, runners]
     if: ${{ fromJSON(needs.plan.outputs.run).windows_tools_pack_payload_tests }}
     runs-on: ${{ fromJSON(needs.runners.outputs.runs_on).windows_tools }}
-    timeout-minutes: 20
+    timeout-minutes: 45
 
     steps:
       - name: Checkout
@@ -408,6 +425,31 @@ jobs:
 
       - name: Windows launcher payload archive tests
         run: pnpm --filter @openpixo/tools-pack exec vitest run tests/launcher/windows/payload.test.ts
+
+      - name: Windows desktop and packaged lifecycle tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm --filter @openpixo/desktop build
+          pnpm --filter @openpixo/web build:sidecar
+          pnpm --filter @openpixo/desktop test
+          pnpm --filter @openpixo/packaged test
+          pnpm --filter @openpixo/platform test
+          pnpm --filter @openpixo/sidecar test
+
+      - name: Windows runtime and file boundary tests
+        shell: bash
+        env:
+          FAL_KEY: ""
+          PIXO_FAL_KEY: ""
+          PIXO_SKIP_DOTENV: "1"
+        run: |
+          set -euo pipefail
+          pnpm --filter @openpixo/daemon test \
+            tests/http/user-approval.test.ts tests/runtimes/windows-job.test.ts \
+            tests/game/run-windows-hide.test.ts tests/projects/file-boundaries.test.ts \
+            tests/game/export-playable.test.ts tests/game/export-routes.test.ts \
+            tests/publish/bundle.test.ts tests/mocks-golden.test.ts
 
   web_workspace_tests:
     name: Web workspace tests (${{ matrix.shard }}/2)

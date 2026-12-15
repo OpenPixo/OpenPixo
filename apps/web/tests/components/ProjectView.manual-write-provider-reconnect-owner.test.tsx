@@ -326,7 +326,7 @@ const persistedArtifactHtml = '';
 
 describe('ProjectView manual ownership through actual provider disconnect order (OPEND-2928)', () => {
   for (const nullStatusBeforeManualRetry of [false, true]) {
-    it(`preserves receipts after failed status, exhausted reconnect and generic error${nullStatusBeforeManualRetry ? ', including a null status followed by the real Reconnect button' : ''}`, async () => {
+    it(`preserves receipts after transport exhaustion without a terminal status${nullStatusBeforeManualRetry ? ', including a null status followed by the real Reconnect button' : ''}`, async () => {
       const runCreatedAt = Date.now();
       const original = await startRun();
       const originalRunId = `run-${project.id}`;
@@ -346,15 +346,15 @@ describe('ProjectView manual ownership through actual provider disconnect order 
       const settleOriginalStream = resolveStream;
       vi.mocked(reattachDaemonRun).mockImplementation(() => new Promise<void>((resolve) => { resolveStream = resolve; }));
       await act(async () => {
-        // Real provider daemon.ts:2223–2228: these callbacks are synchronous
-        // and ordered before its exhausted transport promise returns.
-        original.onRunStatus?.('failed');
+        // Transport exhaustion emits reconnect and error, never a terminal status.
         original.handlers.onReconnect?.({
           attempt: DAEMON_STREAM_RECONNECT_LIMIT, max: DAEMON_STREAM_RECONNECT_LIMIT, phase: 'exhausted',
         });
         await original.handlers.onError(createGenericDaemonDisconnectError());
         settleOriginalStream?.();
       });
+      expect([...persisted.values()].find((message) => message.runId === originalRunId)?.runStatus)
+        .toBe('running');
       if (nullStatusBeforeManualRetry) {
         await waitFor(() => {
           expect(fetchChatRunStatus).toHaveBeenCalledWith(originalRunId);

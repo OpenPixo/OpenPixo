@@ -1,10 +1,20 @@
-import { resolveLocalizedText, type InputField, type PluginManifest } from '@openpixo/contracts';
+import { resolveLocalizedText, type InputField, type PluginManifest, type RecipeCandidate } from '@openpixo/contracts';
+import type { useI18n } from '../../i18n';
 import { studioCopy } from './copy';
 
 type RecipeCopy = Pick<PluginManifest, 'title_i18n' | 'description_i18n'> & {
   title: string;
   description: string;
 };
+
+/** Keep the artist's item name and the sheet's original cell number, even when an earlier file was skipped. */
+export function iconCellWarning(check: RecipeCandidate['checks'][number], t: ReturnType<typeof useI18n>['t']): string | null {
+  const { cell, item, issue } = check;
+  if (check.ok || check.check !== 'icon-cell' || !cell || !item) return null;
+  if (issue === 'empty') return t('generate.emptyIcon', { cell, item });
+  if (issue === 'edge') return t('generate.iconAtEdge', { cell, item });
+  return null;
+}
 
 /** Canonical recipe copy remains the English fallback when a manifest only translates other locales. */
 export function localizedRecipeCopy(recipe: RecipeCopy, locale: string) {

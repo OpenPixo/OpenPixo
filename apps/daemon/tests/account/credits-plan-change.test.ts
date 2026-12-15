@@ -39,8 +39,26 @@ describe('plan change DTOs from the cloud', () => {
     expect(() => planChangeResponse({ outcome: 'payment_requires_action', paymentUrl: 'https://evil.example/pay', declineCode: null, credits: SUMMARY })).toThrow();
   });
 
+  it('accepts only the pending upgrade invoice when further payment is required', () => {
+    const pendingUpgrade = { sku: QUOTE.toSku, chargeMinor: 1410, currency: 'usd', credits: 1900, paymentUrl: INVOICE_URL };
+    const credits = { ...SUMMARY, subscription: { ...SUMMARY.subscription, sku: QUOTE.fromSku, pendingUpgrade } };
+    const action = { outcome: 'payment_requires_action', paymentUrl: INVOICE_URL, declineCode: null, credits };
+    const approval = { sku: QUOTE.toSku, expectedChargeMinor: 1410 };
+    expect(planChangeResponse(action, approval).paymentUrl).toBe(INVOICE_URL);
+    expect(() => planChangeResponse(action)).toThrow();
+    expect(() => planChangeResponse(action, { ...approval, sku: QUOTE.fromSku })).toThrow();
+    expect(() => planChangeResponse(action, { ...approval, expectedChargeMinor: 1400 })).toThrow();
+    expect(() => planChangeResponse({ ...action, paymentUrl: null }, approval)).toThrow();
+    for (const url of ['https://invoice.stripe.com:8443/i/test', 'https://invoice.stripe.com/unrelated']) {
+      expect(() => creditsSummary({ ...credits, subscription: { ...credits.subscription, pendingUpgrade: { ...pendingUpgrade, paymentUrl: url } } })).toThrow();
+    }
+    expect(() => planChangeResponse({ ...action, paymentUrl: INVOICE_URL + 'other' }, approval)).toThrow();
+    expect(() => planChangeResponse({ ...action, outcome: 'upgraded' })).toThrow();
+  });
+
   it('refuses a quote or outcome it does not know', () => {
-    expect(planChangeQuote(QUOTE)).toEqual(QUOTE);
+    expect(planChangeQuote(QUOTE, QUOTE.toSku)).toEqual(QUOTE);
+    expect(() => planChangeQuote(QUOTE, QUOTE.fromSku)).toThrow();
     expect(() => planChangeQuote({ ...QUOTE, kind: 'free_money' })).toThrow();
     expect(() => planChangeResponse({ outcome: 'nonsense', paymentUrl: null, declineCode: null, credits: SUMMARY })).toThrow();
   });

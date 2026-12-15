@@ -16,10 +16,13 @@ afterEach(() => {
 const planning = { status: 'planning' as const, startedAt: 1 };
 const approved: Project = { id: 'p1', name: 'Rage', metadata: { kind: 'other', gamePlan: { status: 'approved', startedAt: 1, approvedAt: 2 } } } as Project;
 
+const latestTurn = { id: 'msg', role: 'assistant', runStatus: 'succeeded',
+  content: 'Step 4 of 5: Plan\nGameplay target: concept/hero.png\nStage 1: Run\nStage 2: Race\nStage 3: Win\nReady for approval.' };
+
 function renderBar(props: Partial<Parameters<typeof GamePlanBar>[0]> = {}) {
   const onApproved = vi.fn();
   const view = render(
-    <GamePlanBar projectId="p1" plan={planning} hasReply streaming={false} onApproved={onApproved} {...props} />,
+    <GamePlanBar projectId="p1" plan={planning} latestTurn={latestTurn} streaming={false} onApproved={onApproved} {...props} />,
   );
   return { onApproved, ...view };
 }
@@ -45,7 +48,9 @@ describe('the plan approval bar', () => {
 
   it.each([
     ['while the agent is still working', { streaming: true }],
-    ['before the agent has said anything', { hasReply: false }],
+    ['before the agent has said anything', { latestTurn: null }],
+    ['for a question', { latestTurn: { ...latestTurn, content: 'Ready?' } }],
+    ['after a failed proposal', { latestTurn: { ...latestTurn, runStatus: 'failed' } }],
     ['for someone who can only view', { viewerOnly: true }],
     ['once the plan is approved', { plan: { status: 'approved' as const, startedAt: 1, approvedAt: 2 } }],
     ['for a project with no plan', { plan: undefined }],
@@ -66,7 +71,8 @@ describe('the plan approval bar', () => {
     const [url, init] = calls[0]!;
     expect(url).toBe('/api/projects/p1/game-plan/approve');
     expect(init!.method).toBe('POST');
-    expect(JSON.parse(String(init!.body))).toEqual({});
+    expect(JSON.parse(String(init!.body))).toEqual({ proposal: { messageId: 'msg', content: latestTurn.content } });
+    expect(screen.getByText('concept/hero.png')).toBeTruthy();
   });
 
   it('can approve and start stage 1 in a new conversation instead', async () => {

@@ -23,7 +23,8 @@ async function send(url: string, method: string, body?: unknown, signal?: AbortS
   let response: Response;
   try {
     // Without a desktop host the request starts at once, as it always did.
-    const signed = approval && canSignUserApprovals() ? await userApprovalHeaders(approval, null) : {};
+    const action = approval ?? (method !== 'GET' && url.startsWith('/api/characters/') ? 'character-manage' : undefined);
+    const signed = action && canSignUserApprovals() ? await userApprovalHeaders(action, null) : {};
     response = await fetch(url, { method, cache: 'no-store', ...(signal ? { signal } : {}),
       ...(body === undefined ? { headers: signed } : { headers: { 'Content-Type': 'application/json', ...signed }, body: JSON.stringify(body) }) });
   } catch (error) {

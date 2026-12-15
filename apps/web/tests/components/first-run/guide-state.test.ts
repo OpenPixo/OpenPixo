@@ -35,6 +35,15 @@ describe('who answers', () => {
     expect(facts({ cloudAvailable: false, cloud: cloud(null, false), agents: [] })).toBe('needs-setup');
   });
 
+  it('describes the selected runtime even when a different one could run', () => {
+    const agents = [agent('codex'), agent('openpixo-agent')];
+    const hosted = { ...config, agentId: 'openpixo-agent' };
+    expect(facts({ config: hosted, agents, cloud: cloud(null, false) })).toBe('needs-sign-in');
+    expect(facts({ config: hosted, agents, cloud: cloud(0) })).toBe('needs-credits');
+    expect(facts({ config: { ...config, agentId: 'codex' }, cloud: cloud(12),
+      agents: [agent('openpixo-agent'), agent('codex', { authStatus: 'missing' })] })).toBe('needs-setup');
+  });
+
   it('uses the user’s own AI without asking for credits, and waits for facts before refusing', () => {
     expect(facts({ agents: [agent('codex')] })).toBe('own');
     expect(facts({ agents: [agent('codex', { authStatus: 'missing' })] })).toBe('needs-credits');
@@ -49,13 +58,19 @@ describe('one-time hints', () => {
   const approved = { gamePlan: { status: 'approved', startedAt: 1 }, engineProfile: { engine: 'phaser' } } as Partial<ProjectMetadata>;
   const hint = (metadata: Partial<ProjectMetadata>, messages: ReturnType<typeof reply>[], over: Partial<Parameters<typeof firstRunHint>[0]> = {}) =>
     firstRunHint({ guide, metadata: metadata as ProjectMetadata, messages, running: false, ...over });
-  const stage = reply('阶段 1 / 共 4：能跑能跳\n\n点运行试试。');
+  const stage = reply('阶段 1 / 共 4：能跑能跳\n\n点运行试试。\n阶段完成。');
   const art = reply('要画这些：\n<art-request credits="12">\n- 主角\n- 背景\n</art-request>');
 
   it('shows each where it helps', () => {
     expect(hint(planning, [reply('第 1 步 / 共 5 步：玩法')])).toBe('plan');
     expect(hint(approved, [art])).toBe('art');
+    expect(hint(approved, [reply('阶段 1 / 共 4：能跑能跳\n\n点运行试试。')])).toBeNull();
     expect(hint(approved, [stage])).toBe('stage');
+  });
+
+  it('waits for the latest successful reply before offering a stage hint', () => {
+    expect(hint(approved, [{ ...stage, runStatus: 'failed' }])).toBeNull();
+    expect(hint(approved, [stage], { messages: [stage, ask] })).toBeNull();
   });
 
   it('mentions sharing only for a web game that has run, after the first stage', () => {

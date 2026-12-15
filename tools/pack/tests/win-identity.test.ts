@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import winCustomInstallerSource from "@/win/custom-installer.ts?raw";
 import {
   createLauncherRuntimeSyncPowerShellScript,
+  createRunningInstancesScript,
   createNsisQuotedCommandLiteral,
 } from "@/win/custom-installer.js";
 import { resolveWinInstallIdentity } from "@/win/identity.js";
@@ -16,6 +17,36 @@ import { resolveWinInstallIdentity } from "@/win/identity.js";
 const execFileAsync = promisify(execFile);
 
 describe("resolveWinInstallIdentity", () => {
+  it.runIf(process.platform === "win32")("checks staged app identity, signer and rollback ownership before promotion", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pixo-stage-"));
+    try {
+      const script = join(root, "instances.ps1");
+      const stage = join(root, "stage");
+      const target = join(root, "app");
+      const exe = join(stage, "OpenPixo.exe");
+      const config = JSON.stringify({ appVersion: "1.1.0", namespace: "fixture" });
+      await writeFile(script, createRunningInstancesScript());
+      await mkdir(join(stage, "resources/app"), { recursive: true });
+      await writeFile(exe, "unsigned fixture");
+      await writeFile(join(stage, "resources/app/main.cjs"), "");
+      await writeFile(join(stage, "resources/openpixo-config.json"), config);
+      const check = (...args: string[]) => execFileAsync("powershell.exe", [
+        "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script,
+        "verify", "-Install", stage, "-Registered", target, "-Version", "1.1.0", ...args,
+      ], { windowsHide: true });
+      await expect(check("-Namespace", "incorrect")).rejects.toThrow(/Incorrect application/);
+      await expect(check("-Namespace", "fixture", "-Setup", exe)).rejects.toThrow(/Publisher verification failed/);
+      await mkdir(join(target + ".previous", "resources"), { recursive: true });
+      await writeFile(join(target + ".previous", "resources/openpixo-config.json"), config);
+      await writeFile(join(target + ".previous", "OpenPixo.exe"), "fixture");
+      await expect(check("-Namespace", "fixture")).rejects.toThrow(/not owned by this installer/);
+      await mkdir(join(target + ".previous", ".openpixo-previous"));
+      await expect(check("-Namespace", "fixture")).resolves.toMatchObject({ stderr: "" });
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
+  }, 20_000);
+
   it("keeps the default namespace on the canonical Windows display name", () => {
     expect(resolveWinInstallIdentity({ namespace: "default" })).toMatchObject({
       displayName: "OpenPixo",
@@ -98,7 +129,7 @@ describe("resolveWinInstallIdentity", () => {
 
   it("removes an Electron-refreshed invite protocol while this install still owns it", () => {
     const source = winCustomInstallerSource;
-    expect(source).toContain('const inviteProtocolKey = "Software\\\\Classes\\\\openpixo"');
+    expect(source).toContain('const protocol = launcher.channel === "stable" ? "openpixo" : `openpixo-${launcher.channel}`');
     expect(source).toContain('WriteRegStr HKCU "${inviteProtocolKey}" "URL Protocol" ""');
     expect(source).toContain(
       'WriteRegStr HKCU "${inviteProtocolKey}\\\\shell\\\\open\\\\command" "" ${inviteProtocolCommand}',

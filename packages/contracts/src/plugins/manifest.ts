@@ -70,7 +70,7 @@ function validateRecipeInputTranslations(input: InputField, report: (message: st
 export const RecipeSurfaceSchema = z.enum(['image', 'audio', 'video', 'model3d', 'code']);
 export type RecipeSurface = z.infer<typeof RecipeSurfaceSchema>;
 export const RecipeCheckSchema = z.object({
-  check: z.enum(['has-alpha', 'dimensions', 'grid-divisible', 'seamless', 'loudness-range', 'duration-range']),
+  check: z.enum(['has-alpha', 'icon-cell', 'dimensions', 'grid-divisible', 'seamless', 'loudness-range', 'duration-range']),
   params: z.record(z.unknown()).optional(),
 });
 
@@ -190,11 +190,30 @@ export const RecipeSchema = z.object({
       grouped.add(name);
     }
   }
+  const icons = recipe.checks?.filter(check => check.check === 'icon-cell');
+  if (icons?.length) {
+    // A slice emits a manifest and many frames. The following image steps must
+    // preserve their order and return one result per frame for the cell labels.
+    const steps = recipe.postprocess ?? [];
+    const slice = steps.findIndex(step => step.op === 'slice');
+    const frames = steps.slice(slice + 1);
+    if (icons.length !== 1 || typeof icons[0]?.params?.items !== 'string' || recipe.surface !== 'image'
+      || slice < 0 || steps[slice]?.optional || typeof steps[slice]?.params?.grid !== 'string'
+      || !frames.length || frames.at(-1)?.keep === false || frames.some(step => step.optional
+        || !(['resize', 'trim', 'remove-bg', 'pixelate'].includes(step.op) || (step.op === 'palette' && step.params?.apply === true)))) {
+      ctx.addIssue({ code: 'custom', message: 'An icon-cell check needs an item list and a grid slice followed by one output image per cell' });
+    }
+  }
   if (recipe.tool && recipe.surface === 'code') ctx.addIssue({ code: 'custom', message: 'A code recipe cannot be a tool' });
   for (const input of recipe.inputs) validateRecipeInputTranslations(input, message => ctx.addIssue({ code: 'custom', message }));
   validateRecipeTemplateVariables(recipe, recipe, message => ctx.addIssue({ code: 'custom', message }));
 });
 export type Recipe = z.infer<typeof RecipeSchema>;
+
+/** Only recipes that draw new pictures can use the game's visual style. */
+export function canUseGameStyleReference(recipe: Recipe): boolean {
+  return recipe.surface === 'image' && !isLocalRecipe(recipe) && !recipe.models?.requires.includes('remove-bg');
+}
 
 /**
  * A local tool: an action recipe with no prompt and no models. Its `source` picture goes

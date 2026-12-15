@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { isoWorkDir } from '../../src/assets/ops/iso/store.js';
+import { checkpointStoreDir } from '../../src/projects/checkpoint-store.js';
 import { stageProjectDirsForDelete } from '../../src/projects.js';
 import { registerProjectRoutes } from '../../src/routes/project/index.js';
 function deferred() {
@@ -50,23 +51,33 @@ function fixture(options: { deleteFails?: boolean; stageFails?: boolean | string
   return { invoke, json, status, entered, finished, cleanup, rollback, stage, deleteRow, sendApiError };
 }
 describe('DELETE project response', () => {
-  it.each([false, true])('detaches only this project’s guides and restores them on rollback (deleteFails=%s)', async (deleteFails) => {
+  it.each([false, true])('detaches only this project’s guides and checkpoint store and restores them on rollback (deleteFails=%s)', async (deleteFails) => {
     const dataRoot = mkdtempSync(path.join(tmpdir(), 'pixo-delete-guides-'));
     const work = isoWorkDir(dataRoot, 'project-a');
     const other = isoWorkDir(dataRoot, 'project-b');
+    const store = checkpointStoreDir(dataRoot, 'project-a');
+    const otherStore = checkpointStoreDir(dataRoot, 'project-b');
     const f = fixture({ dataRoot, deleteFails });
     try {
       mkdirSync(work, { recursive: true });
       mkdirSync(other, { recursive: true });
+      mkdirSync(store, { recursive: true });
+      mkdirSync(otherStore, { recursive: true });
+      writeFileSync(path.join(store, 'HEAD'), 'original');
       writeFileSync(path.join(work, 'guide.png'), 'original');
       await f.invoke();
       expect(existsSync(path.join(work, 'guide.png'))).toBe(deleteFails);
       expect(existsSync(other)).toBe(true);
+      expect(existsSync(path.join(store, 'HEAD'))).toBe(deleteFails);
+      expect(existsSync(otherStore)).toBe(true);
       if (!deleteFails) {
         mkdirSync(work);
+        mkdirSync(store);
         f.finished.resolve();
         await vi.waitFor(() => expect(existsSync(path.join(path.dirname(work), '.delete-staging', 'delete-batch'))).toBe(false));
+        await vi.waitFor(() => expect(existsSync(path.join(path.dirname(store), '.delete-staging', 'delete-batch'))).toBe(false));
         expect(existsSync(work)).toBe(true);
+        expect(existsSync(store)).toBe(true);
       }
     } finally {
       f.finished.resolve();

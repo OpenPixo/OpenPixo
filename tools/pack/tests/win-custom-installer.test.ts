@@ -103,9 +103,10 @@ test -n "$output" || exit 2
   await chmod(command, 0o755);
 }
 
-async function generateInstallerScript(root: string, portable: boolean): Promise<string> {
+async function generateInstallerScript(root: string, portable: boolean, appVersion = "1.2.3"): Promise<string> {
   await writeFakeMakensis(root);
   const config = createConfig(root, portable);
+  config.appVersion = appVersion;
   const paths = { ...resolveWinPaths(config), nsisLogPath: BUILD_HOST_NSIS_LOG_PATH };
   const platformDescriptor = Object.getOwnPropertyDescriptor(process, "platform");
   if (platformDescriptor == null) throw new Error("process.platform descriptor is unavailable");
@@ -120,6 +121,40 @@ async function generateInstallerScript(root: string, portable: boolean): Promise
 }
 
 describe("buildCustomWinNsisInstaller logging", () => {
+  it("prepares and verifies a replacement before touching an existing installation", async () => {
+    const root = await mkdtemp(join(tmpdir(), "nsis-stage-"));
+    try {
+      const script = await generateInstallerScript(root, true);
+      const install = script.slice(script.indexOf('Section "Install"'), script.indexOf('Section "Uninstall"'));
+      expect(install.includes("Call RemoveInstallDir")).toBe(false);
+      expect(install.match(/"-o\$StageDir"/g)).toHaveLength(2);
+      const verify = install.indexOf("Call VerifyStagedInstallation");
+      const backup = install.indexOf('Rename "$INSTDIR" "$BackupDir"');
+      const activate = install.indexOf('Rename "$StageDir" "$INSTDIR"');
+      expect(verify).toBeGreaterThan(install.indexOf("payload overlay extraction exit"));
+      expect(backup).toBeGreaterThan(verify);
+      expect(activate).toBeGreaterThan(backup);
+      expect(install.indexOf('Rename "$BackupDir" "$INSTDIR"')).toBeGreaterThan(activate);
+      expect(install.includes('RMDir /r "$BackupDir"')).toBe(false);
+      expect(install.includes('StrCpy $BackupDir "$INSTDIR.previous"')).toBe(true);
+      expect(install.includes('Rename "$INSTDIR.previous" "$RetiredDir"')).toBe(true);
+      expect(install.indexOf('RMDir /r "$RetiredDir"')).toBeGreaterThan(activate);
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
+  });
+
+  it("does not give Beta ownership of the Stable invite protocol", async () => {
+    const root = await mkdtemp(join(tmpdir(), "nsis-channel-"));
+    try {
+      const script = await generateInstallerScript(root, true, "1.2.3-beta.1");
+      expect(script.includes('HKCU "Software\\Classes\\openpixo"')).toBe(false);
+      expect(script.includes('HKCU "Software\\Classes\\openpixo-beta"')).toBe(true);
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
+  });
+
   it("uses the same runtime-writable log path for portable install and uninstall", async () => {
     const root = await mkdtemp(join(tmpdir(), "openpixo-win-custom-installer-"));
     try {

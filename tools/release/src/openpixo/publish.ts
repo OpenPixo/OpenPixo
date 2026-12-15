@@ -1,4 +1,7 @@
+import { requireReleaseEvidence } from "./release-evidence.ts";
 import { readFileSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { signPublicFeed, verifyPublicFeed } from "./feed-signature.ts";
 import { join } from "node:path";
 import { OPENPIXO_DOWNLOADS_ORIGIN } from "@openpixo/release";
 
@@ -16,7 +19,6 @@ type ReleaseOptions = {
   channel: string;
   /** Print the plan and public URLs without touching storage. The CLI defaults to this. */
   dryRun?: boolean;
-  /** Publish an installer that is not Authenticode-signed. Recorded as `signed: false` and warned about. */
   allowUnsigned?: boolean;
   verifySignature?: AuthenticodeVerifier;
 };
@@ -62,18 +64,23 @@ export function publicUrls(metadata: ReleaseMetadata): PublicUrls {
 }
 
 /**
- * A public release is Authenticode-signed unless the publisher explicitly
- * allows an unsigned one. The installer on disk is re-verified at publish time
+ * The installer on disk is re-verified at publish time
  * (not trusted from metadata), and metadata must record that same result, so
  * the feed and download page never claim a signature the bytes lack.
  */
-async function releaseSignature(options: ReleaseOptions, metadata: ReleaseMetadata): Promise<string | null> {
+export async function releaseSignature(options: ReleaseOptions, metadata: ReleaseMetadata): Promise<string | null> {
   const installer = join(options.artifactsDir, metadata.platforms.win.artifacts.installer.name);
   const signature = await (options.verifySignature ?? verifyAuthenticode)(installer);
   if (signature.signed !== metadata.platforms.win.signed) {
     throw new Error(`metadata records signed: ${metadata.platforms.win.signed} but the installer is ${signature.status}; regenerate metadata`);
   }
-  return signature.signed ? null : `installer Authenticode status is ${signature.status}`;
+  if (!signature.signed) {
+    if (options.allowUnsigned === true && signature.status === "NotSigned" && signature.signer == null && metadata.platforms.win.signer == null) return null;
+    return `installer Authenticode status is ${signature.status}`;
+  }
+  if (!signature.signer || metadata.platforms.win.signer !== signature.signer ||
+      signature.signer !== process.env.PIXO_WIN_SIGN_PUBLISHER) return "installer publisher does not match PIXO_WIN_SIGN_PUBLISHER";
+  return null;
 }
 
 export async function publishRelease(options: ReleaseOptions): Promise<Upload[]> {
@@ -81,6 +88,7 @@ export async function publishRelease(options: ReleaseOptions): Promise<Upload[]>
   const metadata = readMetadata(options.artifactsDir, options.version, options.channel);
   const urls = publicUrls(metadata);
   const unsignedReason = await releaseSignature(options, metadata);
+  const unsigned = metadata.platforms.win.signed === false;
   const prefix = options.dryRun ? "[dry-run] " : "";
   if (releaseOrigin(metadata) !== OPENPIXO_DOWNLOADS_ORIGIN) {
     console.log(`${prefix}note: release builds read ${OPENPIXO_DOWNLOADS_ORIGIN}; this release is served from ${releaseOrigin(metadata)}`);
@@ -88,21 +96,31 @@ export async function publishRelease(options: ReleaseOptions): Promise<Upload[]>
   if (options.dryRun) {
     for (const upload of plan) console.log(`[dry-run] PUT ${upload.objectKey} <- ${upload.bodyPath}`);
     printUrls(urls, prefix);
-    console.log(unsignedReason == null
-      ? "[dry-run] signature: Valid. Re-run with --execute to upload."
-      : options.allowUnsigned
-      ? `[dry-run] WARNING: ${unsignedReason}; --execute --allow-unsigned would publish an UNSIGNED release`
-      : `[dry-run] --execute would be refused: ${unsignedReason} (--allow-unsigned publishes it anyway)`);
+    const blocked = unsignedReason ?? await verifyPublicFeed(metadata).then(() => null, () => "invalid or missing update signature");
+    console.log(blocked == null
+      ? unsigned ? "[dry-run] WARNING: unsigned Windows installer. Metadata and download page must report signed: false."
+        : "[dry-run] installer verified. Execution also requires the release checks."
+      : `[dry-run] --execute would be refused: ${blocked}`);
     return plan;
   }
   if (unsignedReason != null) {
-    if (!options.allowUnsigned) throw new Error(`refusing to publish an unsigned build as a release: ${unsignedReason}`);
-    console.warn(`WARNING: publishing an UNSIGNED release (${unsignedReason}). Windows will show "Unknown publisher"; metadata records signed: false.`);
+    throw new Error(`refusing to publish an unsigned build or wrong publisher: ${unsignedReason}`);
   }
+  await verifyPublicFeed(metadata);
+  if (unsigned) console.warn("WARNING: publishing an unsigned Windows installer. Windows may show Unknown publisher. Metadata records signed: false.");
+  const metadataBytes = readFileSync(join(options.artifactsDir, "metadata.json"));
+  if (JSON.stringify(parseMetadata(metadataBytes, options.version, options.channel)) !== JSON.stringify(metadata)) {
+    throw new Error("Release metadata changed during validation");
+  }
+  await requireReleaseEvidence(metadata, metadataBytes);
   const storage = storageFromEnv();
   const pointer = await forwardPointerCondition(storage, options);
   for (const upload of plan) {
-    const body = readFileSync(upload.bodyPath);
+    const body = upload.objectKey.endsWith("/metadata.json") ? metadataBytes : readFileSync(upload.bodyPath);
+    const artifact = Object.values(metadata.platforms.win.artifacts).find((entry) => upload.objectKey.endsWith("/" + entry.name));
+    if (artifact && createHash("sha256").update(body).digest("hex") !== artifact.sha256) {
+      throw new Error("Artifact changed before upload");
+    }
     const request = { ...storage, body, objectKey: upload.objectKey, cacheControl: upload.cacheControl, contentType: contentType(upload.bodyPath) };
     if (upload.cacheControl === IMMUTABLE) {
       const result = await putStorageObjectWithStatus({ ...request, headers: { "if-none-match": "*" } });
@@ -174,21 +192,23 @@ export async function setMinimumVersion(options: {
   const currentVersion = (JSON.parse(current.text) as { releaseVersion: string }).releaseVersion;
   const metadata = parseMetadata(current.bytes, currentVersion, options.channel);
   if (options.minimumVersion != null) validateMinimumVersion(options.minimumVersion, currentVersion, options.channel);
-  const { control: _previous, ...rest } = metadata;
-  const next: ReleaseMetadata = {
-    ...rest,
-    ...(options.minimumVersion == null ? {} : { control: { app: { version: options.minimumVersion } } }),
-  };
+  const { control, ...rest } = metadata;
+  const { app: _previous, ...otherControls } = control ?? {};
+  const nextControl = { ...otherControls, ...(options.minimumVersion == null ? {} : { app: { version: options.minimumVersion } }) };
+  const next: ReleaseMetadata = { ...rest, ...(Object.keys(nextControl).length === 0 ? {} : { control: nextControl }) };
   const description = options.minimumVersion == null ? "cleared" : options.minimumVersion.min;
   if (options.dryRun) {
     console.log(`[dry-run] PUT ${objectKey}: minimum version ${description} (latest release ${currentVersion})`);
     return;
   }
   if (!current.etag) throw new Error("latest metadata has no ETag; cannot safely replace the pointer");
+  // Refresh even a recently expired pointer only after authenticating its original bytes.
+  await verifyPublicFeed(metadata, metadata.updateSignature?.issuedAt);
+  const signed = await signPublicFeed(next, metadata.updateSignature?.issuedAt);
   await putStorageObject({
     ...storage,
     objectKey,
-    body: Buffer.from(`${JSON.stringify(next, null, 2)}\n`),
+    body: Buffer.from(`${JSON.stringify(signed, null, 2)}\n`),
     contentType: contentType(objectKey),
     cacheControl: LATEST,
     headers: { "if-match": current.etag },
@@ -203,17 +223,21 @@ export async function rollbackRelease(options: { version: string; channel: strin
   const current = await getStorageObject({ ...storage, objectKey });
   if (!current) throw new Error(`missing current metadata: ${objectKey}`);
   const currentVersion = (JSON.parse(current.text) as { releaseVersion: string }).releaseVersion;
-  parseMetadata(current.bytes, currentVersion, options.channel);
+  const live = parseMetadata(current.bytes, currentVersion, options.channel);
   if (compareVersions(options.version, currentVersion) >= 0) throw new Error("rollback version must be earlier than latest");
   const sourceKey = `releases/${options.version}/metadata.json`;
   const source = await getStorageObject({ ...storage, objectKey: sourceKey });
   if (!source) throw new Error(`missing published metadata: ${sourceKey}`);
-  parseMetadata(source.bytes, options.version, options.channel);
+  const archived = parseMetadata(source.bytes, options.version, options.channel);
   if (options.dryRun) {
     console.log(`[dry-run] PUT ${objectKey} <- ${sourceKey} (${currentVersion} -> ${options.version})`);
     return;
   }
   if (!current.etag) throw new Error("latest metadata has no ETag; cannot safely replace the pointer");
-  await putStorageObject({ ...storage, objectKey, body: source.bytes, contentType: contentType(objectKey), cacheControl: LATEST, headers: { "if-match": current.etag } });
+  await verifyPublicFeed(live, live.updateSignature?.issuedAt);
+  await verifyPublicFeed(archived, archived.updateSignature?.issuedAt);
+  const withdrawn = await signPublicFeed(archived, live.updateSignature?.issuedAt);
+  const body = Buffer.from(`${JSON.stringify(withdrawn, null, 2)}\n`);
+  await putStorageObject({ ...storage, objectKey, body, contentType: contentType(objectKey), cacheControl: LATEST, headers: { "if-match": current.etag } });
   console.log(`rolled back ${objectKey}: ${currentVersion} -> ${options.version}`);
 }

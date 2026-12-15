@@ -1589,8 +1589,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, Props>(
         changed = true;
       }
       if (changed) {
-        const metadata: ProjectMetadata = { ...base, linkedDirs: nextLinkedDirs };
-        const result = await patchProject(projectId, { metadata });
+        const result = await patchProject(projectId, { metadata: { linkedDirs: nextLinkedDirs }, expectedLinkedDirs: existing });
         if (!result?.metadata) {
           onShowToast?.(t('homeWorkingDir.applyFailed'));
           return false;
@@ -1772,8 +1771,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, Props>(
       const base = projectMetadata ?? { kind: 'prototype' as const };
       const currentLinkedDirs = base.linkedDirs ?? [...tracked.previousLinkedDirs, tracked.dir];
       const nextLinkedDirs = currentLinkedDirs.filter((dir) => dir !== tracked.dir);
-      const metadata: ProjectMetadata = { ...base, linkedDirs: nextLinkedDirs };
-      const result = await patchProject(projectId, { metadata });
+      const result = await patchProject(projectId, { metadata: { linkedDirs: nextLinkedDirs }, expectedLinkedDirs: currentLinkedDirs });
       if (!result?.metadata) {
         onShowToast?.(t('homeWorkingDir.applyFailed'));
         return false;

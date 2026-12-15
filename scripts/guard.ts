@@ -594,14 +594,22 @@ const productNeutralitySkippedDirectories = new Set([
 // add stricter local terms through PIXO_PRODUCT_NEUTRALITY_FORBIDDEN_TERMS.
 const productNeutralityCheckedPathPrefixes = [
   "apps/daemon/src/",
+  "apps/desktop/src/",
+  "apps/packaged/src/",
   "apps/web/app/",
   "apps/web/src/",
   "design-templates/",
   "docs/",
+  "game-sdk/",
+  "game-templates/",
   "packages/contracts/src/",
+  "plugins/",
+  "prompt-templates/",
   "skills/",
 ];
-const productNeutralityTextExtensions = new Set([".md", ".mdx", ".ts", ".tsx"]);
+const productNeutralityTextExtensions = new Set([
+  ".md", ".mdx", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".json", ".html", ".txt", ".yaml", ".yml",
+]);
 const productNeutralityDocFilePattern =
   /(?:^|\/)(?:AGENTS|CLAUDE|CONTRIBUTING(?:\.[^.]+)?|QUICKSTART|README(?:\.[^.]+)?)\.md$/;
 const namedOrchestratorExamplePattern =

@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import nodeModule from 'node:module';
-import { readFile, readdir, realpath } from 'node:fs/promises';
+import { readFile, readdir, realpath, stat } from 'node:fs/promises';
+import { resolveSafeReal } from '../projects.js';
 import path from 'node:path';
 import { findRealTagEnd, HTML_TAG_PATTERNS, prependAfterDoctype } from '@openpixo/contracts/runtime/html-injection-points';
 import { isLoopbackHostname, normalizeLocalAuthority } from '../http/local-daemon-request.js';
@@ -14,6 +15,14 @@ const LOOKUPS = [(file: string) => `public/${file}`, (file: string) => file, (fi
 const RELOAD_DELAY_MS = 100;
 const WARM_UP_MS = 30_000;
 const WARM_UP_REQUESTS = 100;
+
+/** Entry, manifest and module reads all follow the same visible-file rule. */
+async function gameFile(root: string, relative: string): Promise<string> {
+  const file = await resolveSafeReal(root, relative, { baseDir: root });
+  if (path.relative(root, file).split(path.sep).some(part => part.toLowerCase() === 'node_modules')
+    || !(await stat(file)).isFile()) throw new Error('not a game file');
+  return file;
+}
 
 /**
  * In the page before anything of the game's: a change to a file it loaded reloads it, as
@@ -44,7 +53,9 @@ export async function playsBeforeInstall(cwd: string, packages: InstantPackages)
   try {
     const files = await readdir(cwd);
     if (!files.includes('index.html') || files.some(file => /^vite\.config\./u.test(file))) return false;
-    const manifest = JSON.parse((await readFile(path.join(cwd, 'package.json'), 'utf8')).replace(/^﻿/u, '')) as { dependencies?: Record<string, unknown> };
+    const root = await realpath(cwd);
+    await gameFile(root, 'index.html');
+    const manifest = JSON.parse((await readFile(await gameFile(root, 'package.json'), 'utf8')).replace(/^\uFEFF/u, '')) as { dependencies?: Record<string, unknown> };
     return Object.entries(manifest.dependencies ?? {}).every(([name, version]) => Object.hasOwn(packages, name) && packages[name]!.version === version);
   } catch { return false; }
 }
@@ -84,10 +95,7 @@ export async function startInstantServer({ root: folder, packages, watch, log }:
       // Also when it is not there: the page wants to know when it is.
       loaded.add(relative.toLowerCase());
       try {
-        const file = await realpath(path.join(root, relative));
-        // Judged where it really is: a link, a short name or a trailing dot cannot hide that.
-        const inside = path.relative(root, file);
-        if (path.isAbsolute(inside) || inside.split(path.sep).some(part => part.startsWith('.') || part.toLowerCase() === 'node_modules')) return null;
+        const file = await gameFile(root, relative);
         return { relative, contents: await readFile(file) };
       } catch { /* the next place */ }
     }
@@ -127,7 +135,9 @@ export async function startInstantServer({ root: folder, packages, watch, log }:
     if (pathname === '/' || pathname === '/index.html') {
       if (devServer) { res.writeHead(302, { Location: devServer, 'Cache-Control': 'no-store' }); res.end(); return; }
       loaded.add('index.html');
-      return send(200, 'text/html; charset=utf-8', withPageScript(await readFile(path.join(root, 'index.html'), 'utf8'), packages));
+      const entry = await gameFile(root, 'index.html').catch(() => null);
+      if (!entry) return refuse(404, 'Not found');
+      return send(200, 'text/html; charset=utf-8', withPageScript(await readFile(entry, 'utf8'), packages));
     }
     const found = await find(pathname);
     if (!found) return refuse(404, 'Not found');

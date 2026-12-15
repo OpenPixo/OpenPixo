@@ -7,7 +7,7 @@ import { runGameTemplateProjectCli } from '../../src/game/templates-cli.js';
 
 vi.mock('../../src/daemon-url.js', () => ({ resolveDaemonUrl: async () => 'http://127.0.0.1:4555' }));
 
-const deps = { base: 'http://127.0.0.1:4555', requestHeaders: {}, mintImportToken: async () => null };
+const deps = { base: 'http://127.0.0.1:4555', requestHeaders: {} };
 const architecture = { world: 'rooms', combat: 'active', progression: 'loot' } as const;
 const fetchMock = vi.fn<typeof fetch>();
 const previousExit = process.exitCode;
@@ -118,16 +118,14 @@ it('previews only the five compatibility fields without sending notes, art paths
     const result = { templates: [], excluded: [
       { id: 'kit', conflicts: [{ field: 'combat', requested: 'none', supported: ['auto'] }] },
     ] };
-    const mintImportToken = vi.fn(async () => null);
     fetchMock.mockResolvedValueOnce(Response.json(result));
     await runGameTemplateProjectCli('game-templates', {
       json: true, 'setup-file': file, combat: 'none',
-    }, { ...deps, mintImportToken });
+    }, deps);
     expect(fetchMock).toHaveBeenCalledWith(
       deps.base + '/api/game-templates?genre=action+RPG+%26+tactics&perspective=isometric-2d&world=rooms&combat=none&progression=loot',
       { method: 'GET', headers: {} },
     );
-    expect(mintImportToken).not.toHaveBeenCalled();
     expect(output()).toEqual(result);
   } finally {
     await rm(dir, { recursive: true, force: true });

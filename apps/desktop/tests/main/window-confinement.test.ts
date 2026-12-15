@@ -9,6 +9,7 @@ import {
   guardChildWindow,
   guardWebContents,
   isHostMainFrameSender,
+  isWindowPermissionAllowed,
   type GuardedWebContents,
 } from "../../src/main/window-confinement.js";
 
@@ -51,6 +52,13 @@ function navigation() {
 }
 
 describe("main window navigation", () => {
+  it("keeps project documents and API responses outside the privileged application window", () => {
+    for (const app of ["openpixo://app/", "http://127.0.0.1:17573/"]) {
+      for (const path of ["api/projects/x/raw/a.html", "api/projects/x/powered/a.svg", "artifacts/test", "frames/test", "%61pi/test"]) {
+        expect(decideMainWindowNavigation(app + path, app)).toBe("block");
+      }
+    }
+  });
   it("keeps the app's own origin, packaged and dev", () => {
     expect(decideMainWindowNavigation("openpixo://app/projects/1", "openpixo://app/")).toBe("allow");
     expect(decideMainWindowNavigation("http://127.0.0.1:17573/home", "http://127.0.0.1:17573/")).toBe("allow");
@@ -122,6 +130,18 @@ describe("popups", () => {
 });
 
 describe("guards on every WebContents", () => {
+  it("denies devices, location and unspecified permissions by default", () => {
+    for (const permission of ["media", "display-capture", "geolocation", "camera", "microphone", "usb", "unknown"]) {
+      expect(isWindowPermissionAllowed(permission, false)).toBe(false);
+      expect(isWindowPermissionAllowed(permission, true)).toBe(false);
+    }
+    expect(isWindowPermissionAllowed("pointerLock", false)).toBe(true);
+    expect(isWindowPermissionAllowed("fullscreen", false)).toBe(true);
+    for (const permission of ["clipboard-read", "clipboard-sanitized-write", "notifications"]) {
+      expect(isWindowPermissionAllowed(permission, false)).toBe(false);
+      expect(isWindowPermissionAllowed(permission, true)).toBe(true);
+    }
+  });
   it("lets only the main window attach a webview", () => {
     const main = fakeContents({ id: 1 });
     const popup = fakeContents({ id: 2 });
@@ -209,7 +229,12 @@ describe("runtime wiring", () => {
 
   it("decides every main-window navigation and redirect by the allowlist", () => {
     const leave = runtime.slice(runtime.indexOf("const leaveMainWindow = "));
-    expect(leave.slice(0, 400)).toContain('decideMainWindowNavigation(url, currentUrl ?? pendingUrl) === "allow"');
+    expect(leave.slice(0, 400)).toContain('decideMainWindowNavigation(url, currentUrl ?? pendingUrl)');
+    expect(leave.slice(0, 400)).toContain('if (decision === "external")');
+    expect(runtime).toContain("isHostMainFrameSender(event, ownsAppPage)");
+    expect(runtime).toContain("isTrustedAppPage(window.webContents.mainFrame.url, pendingUrl ?? currentUrl)");
+    expect(runtime).toContain("session.defaultSession.setPermissionCheckHandler");
+    expect(runtime).toContain("session.defaultSession.setPermissionRequestHandler");
     const willNavigate = runtime.slice(runtime.indexOf('window.webContents.on("will-navigate"'));
     expect(willNavigate.slice(0, 1200)).toContain("leaveMainWindow(event, url)");
     expect(willNavigate.slice(0, 1200)).not.toContain("if (!isHttpUrl(url)");

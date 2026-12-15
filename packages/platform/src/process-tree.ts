@@ -117,10 +117,11 @@ $failed = @()
 foreach ($target in '${list}'.Split(' ')) {
   $pid0, $expected = $target.Split(':')
   try { $process = Get-Process -Id ([int]$pid0) -ErrorAction Stop } catch { continue }
-  try { $started = ([DateTimeOffset]$process.StartTime.ToUniversalTime()).ToUnixTimeMilliseconds() } catch { continue }
+  # Cache the process handle before checking its start time.
+  try { $null = $process.Handle; $started = ([DateTimeOffset]$process.StartTime.ToUniversalTime()).ToUnixTimeMilliseconds() } catch { continue }
   if ($started -ne [long]$expected) { continue }
   # A process can exit between the check and the kill; only one still running is a failure.
-  try { $process.Kill() } catch {}
+  try { $process.Kill(); Write-Output $pid0 } catch {}
   try { $stopped = $process.WaitForExit(2000) } catch { $stopped = $true }
   if (-not $stopped) { $failed += @("$pid0 $($process.ProcessName)") }
 }
@@ -130,10 +131,24 @@ exit 0
 `;
 }
 
+/** @internal Signals only OS handles matching the captured generation, and reports actual dispatch. */
+export async function stopWindowsGenerations(pids: number[], starts: ReadonlyMap<number, number>): Promise<number[]> {
+  const targets = pids.map(pid => {
+    const startedAtMs = starts.get(pid);
+    if (!Number.isSafeInteger(pid) || pid <= 0 || pid === process.pid || !startedAtMs || !Number.isSafeInteger(startedAtMs) || startedAtMs < 0) {
+      throw new Error('Expected a Windows process identity');
+    }
+    return { pid, ppid: 0, startedAtMs };
+  });
+  if (!targets.length) return [];
+  const stopped = await powershell(stopScript(targets));
+  return stopped.trim().split(/\s+/u).map(Number).filter(pid => pids.includes(pid));
+}
+
 function powershell(script: string): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script],
-      { windowsHide: true, timeout: 10_000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => error ? reject(error) : resolve(stdout));
+      { windowsHide: true, timeout: 10_000, killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => error ? reject(error) : resolve(stdout));
   });
 }
 

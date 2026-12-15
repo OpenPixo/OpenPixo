@@ -2,7 +2,7 @@
 // S05 BYOK invalid-key copy must remain distinct from local-CLI S02.
 // G16 replaces every card-local settings/terminal action with the fixed Cloud
 // handoff; it does not change failure classification or approved copy.
-import { cleanup, render } from '@testing-library/react';
+import { cleanup, fireEvent, render } from '@testing-library/react';
 import { forwardRef } from 'react';
 import { readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -125,6 +125,26 @@ function renderChat(message: ChatMessage, onOpenSettings = vi.fn()) {
   );
   return { ...rendered, onOpenSettings,  };
 }
+
+it.each([
+  ['INSUFFICIENT_CREDITS', 'home.noAgent.buyCredits'],
+  ['AGENT_AUTH_REQUIRED', 'home.noAgent.signIn'],
+  ['UNAUTHORIZED', 'home.noAgent.signIn'],
+])('offers account and local setup on a hosted failure %s', (code, action) => {
+  const view = renderChat(failedMessage({ failureDetail: '', agentId: 'openpixo-agent', code }));
+  fireEvent.click(view.getByRole('button', { name: action }));
+  expect(view.onOpenSettings).toHaveBeenCalledWith('account');
+  fireEvent.click(view.getByRole('button', { name: 'home.noAgent.ownTools' }));
+  expect(view.onOpenSettings).toHaveBeenCalledWith('execution');
+});
+
+it('explains a failed save separately from a turn that produced no files', () => {
+  const view = renderChat({
+    ...failedMessage({ failureDetail: '', agentId: 'codex', code: 'ARTIFACT_NOT_FOUND' }),
+    resultDeliveryState: 'delivery_failed',
+  });
+  expect(descriptionOf(view.container)?.textContent).toContain('chat.runError.saveFilesFailed');
+});
 
 const cardOf = (container: HTMLElement) =>
   container.querySelector('[data-user-action-card="run-recovery"]');

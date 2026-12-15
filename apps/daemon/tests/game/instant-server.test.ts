@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { cp, mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { cp, link, mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { request as httpRequest, createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -73,6 +73,15 @@ it('reads shipped packages only from a template that has them', async () => {
   await mkdir(path.join(templates, 'bad', 'instant'), { recursive: true });
   await writeFile(path.join(templates, 'bad', 'instant', 'packages.json'), JSON.stringify({ phaser: { version: '3.90.0', file: '../../secret.js' } }));
   expect(await readInstantPackages(templates, 'bad')).toBeNull();
+});
+
+it('checks the entry file at startup and again at every page request', async () => {
+  const server = await start();
+  await writeFile(path.join(root, 'other.html'), 'unrelated');
+  await rm(path.join(game, 'index.html'));
+  await link(path.join(root, 'other.html'), path.join(game, 'index.html'));
+  for (const url of ['/', '/index.html']) expect((await get(server, url)).status).toBe(404);
+  expect(await playsBeforeInstall(game, packages)).toBe(false);
 });
 
 it('serves every module the sample loads as JavaScript a browser accepts', async () => {

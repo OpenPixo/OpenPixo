@@ -1215,7 +1215,9 @@ export function formatFormAnswers(
   answers: Record<string, string | string[]>,
 ): string {
   const lines: string[] = [];
-  lines.push(`[form answers — ${form.id}]`);
+  // Form IDs originate in model output. Keep the routing header on a single line.
+  const id = form.id.replace(/[\[\]\r\n]/g, ' ').trim() || 'form';
+  lines.push(`[form answers — ${id}]`);
   for (const q of form.questions) {
     const v = answers[q.id];
     let display: string;
@@ -1230,23 +1232,19 @@ export function formatFormAnswers(
   return lines.join('\n');
 }
 
-/**
- * `[form answers — <id>]` —— {@link formatFormAnswers} 顶上那一行**机器载荷**。
- *
- * 它是写给 agent 的路由头,不是写给人的。id 后面允许任意文字是因为
- * `QuestionForm.parseSubmittedAnswers` 也只认「以 `[form answers` 开头」,
- * agent 复述时可以改写这一行。
- */
-const FORM_ANSWERS_HEADER_LINE = /^\[form answers\b[^\n]*\n?/i;
+/** Read the first nonblank line only. Historical clients used "for", dashes or a colon. */
+export function parseFormAnswersHeader(content: string): { id: string; body: string } | null {
+  if (typeof content !== 'string') return null;
+  const text = content.trimStart();
+  const match = /^\[form answers(?:(?:[ \t]*(?:—|--?|:)|[ \t]+for[ \t])([^\[\]\r\n]+))?\][ \t]*(?:\r?\n|$)/i.exec(text);
+  if (!match) return null;
+  const id = match[1]?.trim() ?? '';
+  if (match[1] !== undefined && !id) return null;
+  return { id, body: text.slice(match[0].length) };
+}
 
-/**
- * 这条用户消息是不是一份表单答案。
- *
- * 判据和 `QuestionForm.parseSubmittedAnswers` 同源:只认 `[form answers` 开头,
- * 用户随口说的话不会被误判。
- */
 export function isFormAnswersMessage(content: string): boolean {
-  return /^\[form answers\b/i.test(content.trim());
+  return parseFormAnswersHeader(content) !== null;
 }
 
 /**
@@ -1262,8 +1260,7 @@ export function isFormAnswersMessage(content: string): boolean {
  * 不给一个空气泡 —— 空气泡等于这一轮又消失了一次。
  */
 export function formAnswersDisplayBody(content: string): string {
-  if (!isFormAnswersMessage(content)) return content;
-  const body = content.trim().replace(FORM_ANSWERS_HEADER_LINE, '').trim();
+  const body = parseFormAnswersHeader(content)?.body.trim() ?? '';
   return body.length > 0 ? body : content;
 }
 

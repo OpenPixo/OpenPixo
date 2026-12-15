@@ -103,7 +103,7 @@
     {
       "id": "daemon-sources",
       "match": {
-        "prefixes": ["apps/daemon/", "packages/release/", "packages/contracts/", "packages/platform/", "packages/sidecar/", "packages/sidecar-proto/"],
+        "prefixes": ["apps/daemon/", "packages/agui-adapter/", "packages/diagnostics/", "packages/download/", "packages/launcher-proto/", "packages/metatool/", "packages/plugin-runtime/", "packages/registry-protocol/", "packages/release/", "packages/contracts/", "packages/platform/", "packages/sidecar/", "packages/sidecar-proto/"],
         "exclude": ["match://daemon-core"]
       },
       "effects": ["daemon_tests_required"], "confidence": "medium"
@@ -117,6 +117,17 @@
       "id": "runtime-content",
       "match": { "prefixes": ["scripts/", "assets/", "skills/", "prompt-templates/", "design-systems/", "design-templates/", "craft/"] },
       "effects": ["daemon_tests_required", "web_tests_required"], "confidence": "medium"
+    },
+    {
+      "id": "shipped-game-resources",
+      "match": { "prefixes": ["plugins/", "game-templates/", "game-sdk/"] },
+      "effects": ["daemon_tests_required", "web_tests_required", "tools_pack_tests_required", "windows_tools_pack_payload_tests_required", "ui_p0_validation_required"],
+      "confidence": "medium"
+    },
+    {
+      "id": "runtime-corpus",
+      "match": { "prefixes": ["mocks/"] },
+      "effects": ["daemon_tests_required"], "confidence": "medium"
     },
     {
       "id": "script-contract-tests", "match": { "prefixes": ["e2e/tests/scripts/"] },
@@ -139,6 +150,12 @@
       "confidence": "certain"
     },
     {
+      "id": "certain-windows-runtime",
+      "match": { "prefixes": ["apps/daemon/", "apps/desktop/", "apps/packaged/", "packages/sidecar/", "packages/platform/"] },
+      "effects": ["windows_tools_pack_payload_tests_required"],
+      "confidence": "certain"
+    },
+    {
       "id": "tools-pack-root-source-fallback",
       "match": { "regexes": ["^tools/pack/src/[^/]+\\.ts$"] },
       "effects": ["tools_dev_tests_required", "tools_pack_tests_required", "windows_tools_pack_payload_tests_required", "workspace_validation_required"],
@@ -154,7 +171,12 @@
     },
     {
       "id": "terminal-exact-sources",
-      "match": { "include": ["match://terminal-exact"] },
+      "match": { "include": ["match://terminal-exact"], "exclude": ["prefix://.github/"] },
+      "effects": ["workspace_validation_required"], "confidence": "certain"
+    },
+    {
+      "id": "terminal-release-scripts",
+      "match": { "exact": [".github/scripts/pack.py", ".github/scripts/release.py"] },
       "effects": [], "confidence": "certain"
     },
     {

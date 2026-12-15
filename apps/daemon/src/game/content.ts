@@ -53,8 +53,6 @@ export async function readGameContent(projectDir: string): Promise<GameContentRe
   return { document, fileHash: hash(source.bytes), issues: validateGameContent(document) };
 }
 
-const writes = new Map<string, Promise<GameContentResponse>>();
-
 /** Preview requests never touch project files. Serialize actual edits by physical project folder. */
 export async function applyGameContent(projectDir: string, request: GameContentRequest, store: CheckpointStore): Promise<GameContentResponse> {
   if (request.action === 'replace' && request.fileHash === undefined) {
@@ -68,16 +66,14 @@ export async function applyGameContent(projectDir: string, request: GameContentR
     if (missing(error)) throw new GameContentError(409, 'CONTENT_NO_PROJECT', 'Create the game folder before saving content.');
     throw error;
   });
-  const current = writes.get(root);
-  const pending = (current ?? Promise.resolve()).catch(() => {}).then(async () => {
+  return new ProjectCheckpoints(root, undefined, store).edit(async snapshot => {
     const source = await readGameContent(root);
     if (source.fileHash !== request.fileHash) throw conflict();
     const nextHash = hash(text);
     if (source.fileHash === nextHash) return source;
     let checkpointId: string | undefined;
     try {
-      const checkpoints = new ProjectCheckpoints(root, undefined, store);
-      checkpointId = (await checkpoints.snapshot({ summary: `Edit ${GAME_CONTENT_PATH}` }))?.id;
+      checkpointId = (await snapshot({ summary: `Edit ${GAME_CONTENT_PATH}` }))?.id;
     } catch (error) {
       // Match Tune when Git is unavailable. A failed snapshot on an enabled project aborts the save.
       if (!(error instanceof CheckpointError && error.code === 'CHECKPOINT_UNAVAILABLE' && error.message === 'git_unavailable')) {
@@ -102,6 +98,4 @@ export async function applyGameContent(projectDir: string, request: GameContentR
     } finally { await unlink(temp).catch(() => {}); }
     return { ...result, fileHash: nextHash, ...(checkpointId ? { checkpointId } : {}) };
   });
-  writes.set(root, pending);
-  try { return await pending; } finally { if (writes.get(root) === pending) writes.delete(root); }
 }

@@ -14,20 +14,22 @@ import { firstRunGuideProperties, type GameFunnelRecorder } from '../game/game-f
 import type { AnalyticsContext } from '../analytics.js';
 import { defaultMediaExecutionPolicy, mediaPolicyDenial } from '../media/policy.js';
 import { formatMediaTaskDiagnostic, mediaFailureLogDetail } from '../media/diagnostics.js';
-import { findMediaModel, hostedAudioKind, hostedAudioParams, hostedModelSurface, type MediaModel } from '../media/models.js';
-import { ImageOutputSizeError, OPENPIXO_MEDIA_PROVIDER_ID, PRODUCT_CLI_NAME, hostedResolution, isOpenPixoRemoveBgService, isOpenPixoVideoService, resolveImageOutputSize } from '@openpixo/contracts';
+import { findMediaModel, hostedModelSurface, type MediaModel } from '../media/models.js';
+import { gamePlanIsPending, ImageOutputSizeError, OPENPIXO_MEDIA_PROVIDER_ID, PRODUCT_CLI_NAME, isOpenPixoRemoveBgService, isOpenPixoVideoService, resolveImageOutputSize } from '@openpixo/contracts';
 import type { ArtBudgetLedger } from '../game/art-budget.js';
 import { isAgentToken } from '../http/tool-request-auth.js';
-import { requireUserApproval } from '../http/user-approval.js';
+import { requireUserApproval, sendRunStarted } from '../http/user-approval.js';
 import { AccountError } from '../account/errors.js';
 import { CLOUD_REQUEST_ID } from '../account/cloud-media.js';
 import { accountError } from '../account/errors.js';
-import { resolveProjectImageRefs } from '../media/index.js';
+import { resolveProjectImageRefs, type ImageRef } from '../media/index.js';
 import { isoWorkDir } from '../assets/ops/iso/store.js';
 import type { OpenPixoHostedMedia } from '../media/openpixo-hosted.js';
 import { prepareAgentHostedRequest, type AgentHostedRequest } from '../game/art-budget-spend.js';
-import { hostedImageModelForReferences, referenceImageCount, styleReferenceRefusal, type HostedImageModelChoice } from '../media/hosted-image-service.js';
-import { projectStyleReference } from '../styles/reference.js';
+import { hostedImageModelForReferences, OPENPIXO_IMAGE_MODEL, OPENPIXO_IMAGE_EDIT_MODEL, referenceImageCount, styleReferenceRefusal, type HostedImageModelChoice } from '../media/hosted-image-service.js';
+import { directHostedRequest, ProjectMediaQuotes } from '../media/confirmed-request.js';
+import { prepareProjectImageReference } from '../media/project-image-request.js';
+import { automaticStyleReference, projectStyleReference } from '../styles/reference.js';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 import { configuredRecipeProviders } from '../recipes/models.js';
@@ -290,6 +292,7 @@ export function capabilitiesArtBudget(
 }
 
 export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) {
+  const projectQuotes = new ProjectMediaQuotes();
   const { db, design } = ctx;
   const { sendApiError, requireLocalDaemonRequest, isLocalSameOrigin, resolvedPortRef } = ctx.http;
   const { PROJECT_ROOT, PROJECTS_DIR, RUNTIME_DATA_DIR } = ctx.paths;
@@ -405,14 +408,6 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
     if (!requestedModel) {
       return sendApiError(res, 400, 'BAD_REQUEST', 'model is required');
     }
-    const hostedImageChoice: HostedImageModelChoice = options.grant && surface === 'image'
-      ? hostedImageModelForReferences(requestedModel, referenceImageCount(req.body))
-      : { model: requestedModel };
-    const model = hostedImageChoice.model;
-    if (options.grant && surface === 'image') {
-      const refusal = styleReferenceRefusal(projectStyleReference(project.metadata), referenceImageCount(req.body), req.body?.noReference);
-      if (refusal) return sendApiError(res, 400, 'STYLE_REFERENCE_CHOICE_REQUIRED', refusal);
-    }
     if (req.body?.count !== undefined && (!Number.isInteger(req.body.count) || req.body.count < 1 || req.body.count > 4)) {
       return sendApiError(res, 400, 'BAD_REQUEST', 'count must be an integer from 1 to 4');
     }
@@ -439,13 +434,34 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
     // each piece's. The layout goes into the prompt here, before any pricing, so the
     // quoted request is the one sent.
     let sheetPlan: ImageSheetPlan | null = null;
-    let body = model === requestedModel ? req.body ?? {} : { ...req.body, model };
+    let body = req.body ?? {};
     if (body.sheet !== undefined) {
-      const resolved = resolveSheetRequest(body, findMediaModel(model)?.provider);
+      const resolved = resolveSheetRequest(body, findMediaModel(requestedModel)?.provider);
       if (!resolved.ok) return sendApiError(res, 400, 'BAD_REQUEST', resolved.message);
       sheetPlan = resolved.plan;
       body = resolved.body;
     }
+
+    let hostedImageChoice: HostedImageModelChoice = { model: requestedModel };
+    let resolvedImageRefs: ImageRef[] | undefined;
+    if (surface === 'image' && !isOpenPixoRemoveBgService(requestedModel)) {
+      const reference = body.noReference === true ? null : automaticStyleReference(project.metadata);
+      if (reference) {
+        const directory = resolveProjectDir(PROJECTS_DIR, projectId, project.metadata);
+        const prepared = await prepareProjectImageReference(directory, reference, requestedModel, body, isoWorkDir(RUNTIME_DATA_DIR, projectId));
+        if (!prepared.ok) return sendApiError(res, 400, 'GENERATION_PARAMS_INVALID', prepared.message);
+        body = { ...body, ...prepared.fields };
+        resolvedImageRefs = prepared.references;
+        hostedImageChoice = prepared.choice;
+      } else if (options.grant) {
+        const count = referenceImageCount(body);
+        const refusal = styleReferenceRefusal(projectStyleReference(project.metadata), count, body.noReference);
+        if (refusal) return sendApiError(res, 400, 'STYLE_REFERENCE_CHOICE_REQUIRED', refusal);
+        hostedImageChoice = hostedImageModelForReferences(requestedModel, count);
+      }
+    }
+    const model = hostedImageChoice.model;
+    if (model !== requestedModel) body = { ...body, model };
 
     const policy = mediaPolicyForGrant(options.grant);
     if (!policy.ok) {
@@ -461,13 +477,17 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
     // An agent's tool token has only the art budget the user set, below: it can
     // authorize no quote, price or request id, whatever it puts in the body.
     const hostedModel = findMediaModel(model)?.provider === OPENPIXO_MEDIA_PROVIDER_ID;
-    let hosted: { quoteId: string; cloudRequestId: string; style?: string } | AgentHostedRequest | undefined;
+    let hosted: AgentHostedRequest | undefined;
+    let confirmedPlan: ReturnType<typeof directHostedRequest> | undefined;
     let budgetRequestId: string | null = null;
     if (hostedModel && isOpenPixoRemoveBgService(findMediaModel(model)?.id)) {
       return sendApiError(res, 400, 'GENERATION_PARAMS_INVALID',
         `${model} runs through the cutout recipe: ${PRODUCT_CLI_NAME} recipe run act-cutout --input source=<project-relative picture>.`);
     }
     if (hostedModel) {
+      if (body.count !== undefined && body.count !== 1) {
+        return sendApiError(res, 400, 'GENERATION_PARAMS_INVALID', 'Direct hosted generation makes one file. For multiple candidates, use a recipe.');
+      }
       // Checked before any pricing, so a wrong surface or a nonsense length never reaches a quote.
       if (surface !== hostedModelSurface(findMediaModel(model)?.id)) {
         return sendApiError(res, 400, 'GENERATION_PARAMS_INVALID', `${model} does not make --surface ${surface}.`);
@@ -477,20 +497,36 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
         return sendApiError(res, 400, 'GENERATION_PARAMS_INVALID', 'duration must be a positive number of seconds.');
       }
     }
+    const approval = options.grant ? undefined : await requireUserApproval(req, res, ctx.http, {
+      action: 'media-generate', projectId, refusal: 'Only the user can confirm a price.',
+    });
+    if (approval === null) return;
+    if (hostedModel && surface === 'audio' && (body.image || body.images?.length)) {
+      return sendApiError(res, 400, 'GENERATION_PARAMS_INVALID', 'Audio takes no reference images.');
+    }
+    if (hostedModel && !resolvedImageRefs) {
+      // The same bytes are hashed, priced, and uploaded. Never reopen a subject after pricing.
+      try {
+        resolvedImageRefs = await resolveProjectImageRefs(body.image, body.images,
+          resolveProjectDir(PROJECTS_DIR, projectId, project.metadata), isoWorkDir(RUNTIME_DATA_DIR, projectId));
+      } catch (error) {
+        return sendApiError(res, 400, 'GENERATION_PARAMS_INVALID', error instanceof Error && /--image/u.test(error.message) ? error.message : 'Could not read the supplied image.');
+      }
+    }
     if (hostedModel && !options.grant) {
-      // The user's own spending: the desktop app's signature, or no agent run anywhere.
-      if (!requireUserApproval(req, res, ctx.http, { action: 'media-generate', projectId, refusal: 'Only the user can confirm a price.' })) return;
       const confirm = new AccountError('GENERATION_CONFIRMATION_REQUIRED');
       const { quoteId, cloudRequestId } = body;
-      // A voice is the service's style, and it has to reach the cloud the way it was quoted.
-      const audioKind = hostedAudioKind(findMediaModel(model)?.id);
-      const style = audioKind ? hostedAudioParams(audioKind, body).style : body?.style;
+      const style = body?.style;
       if (typeof quoteId !== 'string' || !UUID_PATTERN.test(quoteId)) return sendApiError(res, 400, confirm.code, confirm.message);
       if (typeof cloudRequestId !== 'string' || !CLOUD_REQUEST_ID.test(cloudRequestId)
         || (style !== undefined && (typeof style !== 'string' || !style || style.length > 100))) {
         return sendApiError(res, 400, 'GENERATION_PARAMS_INVALID', 'cloudRequestId (8-200 safe characters) is required; style must be a short string.');
       }
-      hosted = { quoteId, cloudRequestId, ...(style ? { style } : {}) };
+      confirmedPlan = directHostedRequest(projectId, resolveProjectDir(PROJECTS_DIR, projectId, project.metadata),
+        model, body, resolvedImageRefs!, sheetPlan);
+      hosted = { quoteId, cloudRequestId, ...confirmedPlan.params, warnings: [], beforeSubmit: () => {
+        if (!approval?.stillHolds()) throw new AccountError('GENERATION_CONFIRMATION_REQUIRED');
+      } };
     }
 
     /**
@@ -551,7 +587,7 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
         ledger: ctx.media.artBudget, hosted: ctx.media.openpixoHosted, grant: options.grant, projectId, metadata: project.metadata,
         projectDir: resolveProjectDir(PROJECTS_DIR, projectId, project.metadata), workDir: isoWorkDir(RUNTIME_DATA_DIR, projectId),
         service: model, surface, prompt: imageRequest?.prompt ?? body?.prompt,
-        pixelArt, body: body,
+        pixelArt, body, resolvedImageRefs,
       });
       if (!decision.ok) return sendApiError(res, decision.status, decision.code, decision.message);
       // The hosted module writes the finished file itself too, so its notes travel with the request.
@@ -568,12 +604,21 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
     try {
       const taskId = randomUUID();
       const analyticsContext = await mediaAnalyticsContext(req, options.grant);
+      const proxyDispatcher = await proxyDispatcherRequestInit(process.env, {
+        headersTimeout: LONG_MEDIA_PROXY_TIMEOUT_MS,
+        bodyTimeout: LONG_MEDIA_PROXY_TIMEOUT_MS,
+      });
+      if (approval && !approval.stillHolds()) return sendRunStarted(res);
       let providerRequestSummary:
         | (ImageGenerationRequestSummary & { providerId: string })
         | null = null;
       if (refuseOutputInProgress(res, projectId, outputKey)) {
         releaseUnsentBudgetCharge();
         return;
+      }
+      if (confirmedPlan && hosted) {
+        try { projectQuotes.confirm(confirmedPlan, hosted.quoteId, hosted.cloudRequestId); }
+        catch (error) { const failure = accountError(error); return res.status(failure.status).json(failure.response()); }
       }
       task = createMediaTask(taskId, projectId, {
         surface: body?.surface,
@@ -632,10 +677,6 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
         }
       };
 
-      const proxyDispatcher = await proxyDispatcherRequestInit(process.env, {
-        headersTimeout: LONG_MEDIA_PROXY_TIMEOUT_MS,
-        bodyTimeout: LONG_MEDIA_PROXY_TIMEOUT_MS,
-      });
       task.status = 'running';
       persistMediaTask(task);
       // Media billing follows the project's Workspace binding, not its sharing
@@ -681,6 +722,7 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
         compositionDir: body?.compositionDir,
         image: body?.image,
         images: Array.isArray(body?.images) ? body.images : undefined,
+        resolvedImageRefs,
 
         // Strong capture path (spec §5.1.1): freeze the provider's own bytes
         // the moment they land, so a later turn overwriting the same output
@@ -829,6 +871,11 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
     const project = getProject(db, projectId);
     if (!project) {
       return sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'project not found');
+    }
+    // Both the user route and the tool endpoint reach this point after
+    // project authorization. Planning may create images, never source trees.
+    if (gamePlanIsPending(project.metadata)) {
+      return sendApiError(res, 409, 'GAME_PLAN_NOT_APPROVED', 'Approve the game plan before scaffolding a composition.');
     }
     const body = (req.body ?? {}) as Partial<HyperFramesScaffoldRequest>;
     if (typeof body.compositionDir !== 'string' || !body.compositionDir.trim()) {
@@ -1303,6 +1350,7 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
       }
       await handleGenerate(req, res, { projectId: req.params.id, grant: grantDecision.grant });
     } catch (err: any) {
+      if (err instanceof AccountError) return res.status(err.status).json(err.response());
       const status = typeof err?.status === 'number' ? err.status : 400;
       const code = err?.code;
       const body: any = { error: String(err && err.message ? err.message : err) };
@@ -1327,26 +1375,45 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
         const confirm = new AccountError('GENERATION_CONFIRMATION_REQUIRED');
         return res.status(confirm.status).json(confirm.response());
       }
-      if (!requireUserApproval(req, res, ctx.http, { action: 'media-quote', projectId: project.id, refusal: 'Only the user can ask for a price.' })) return;
-      const body = req.body ?? {};
+      const approval = await requireUserApproval(req, res, ctx.http, { action: 'media-quote', projectId: project.id, refusal: 'Only the user can ask for a price.' });
+      if (!approval) return;
+      let body = req.body ?? {};
       const hosted: OpenPixoHostedMedia = ctx.media.openpixoHosted;
-      const audioKind = hostedAudioKind(body.service);
-      if (audioKind) {
-        // Audio has no shape and no references. Nothing is uploaded for a request the cloud would refuse.
-        if (body.image || body.images?.length) return sendApiError(res, 400, 'GENERATION_PARAMS_INVALID', 'Audio takes no reference images.');
-        return res.json(await hosted.quote(body.service, { prompt: body.prompt, ...hostedAudioParams(audioKind, body) }));
+      if (typeof body.service !== 'string' || findMediaModel(body.service)?.provider !== OPENPIXO_MEDIA_PROVIDER_ID || isOpenPixoRemoveBgService(body.service)) {
+        return sendApiError(res, 400, 'GENERATION_PARAMS_INVALID', 'Choose a supported hosted media service.');
+      }
+      const surface = hostedModelSurface(body.service);
+      if (surface === 'audio' && (body.image || body.images?.length)) {
+        return sendApiError(res, 400, 'GENERATION_PARAMS_INVALID', 'Audio takes no reference images.');
+      }
+      let sheetPlan: ImageSheetPlan | null = null;
+      if (body.sheet !== undefined) {
+        const resolved = resolveSheetRequest({ ...body, surface }, OPENPIXO_MEDIA_PROVIDER_ID);
+        if (!resolved.ok) return sendApiError(res, 400, 'GENERATION_PARAMS_INVALID', resolved.message);
+        sheetPlan = resolved.plan;
+        body = resolved.body;
       }
       const projectDir = resolveProjectDir(PROJECTS_DIR, project.id, project.metadata);
-      const references = await resolveProjectImageRefs(body.image, body.images, projectDir);
-      const resolution = hostedResolution(body.resolution);
-      const quote = await hosted.quote(body.service, {
-        prompt: body.prompt, ...(body.aspect !== undefined ? { aspect: body.aspect } : {}), ...(body.style !== undefined ? { style: body.style } : {}),
-        // The generate call sends the same resolution, read the same way, so the quote matches it.
-        ...(resolution ? { resolution } : {}),
-      }, references.map(ref => ({ bytes: Buffer.from(ref.dataUrl.slice(ref.dataUrl.indexOf(',') + 1), 'base64'), mime: ref.mime })));
-      return res.json(quote);
+      const reference = body.noReference === true ? null : automaticStyleReference(project.metadata);
+      let references: ImageRef[];
+      if (reference && (body.service === OPENPIXO_IMAGE_MODEL || body.service === OPENPIXO_IMAGE_EDIT_MODEL)) {
+        const prepared = await prepareProjectImageReference(projectDir, reference, body.service, body, isoWorkDir(RUNTIME_DATA_DIR, project.id));
+        if (!prepared.ok) return sendApiError(res, 400, 'GENERATION_PARAMS_INVALID', prepared.message);
+        body = { ...body, ...prepared.fields, service: prepared.choice.model };
+        references = prepared.references;
+      } else {
+        references = await resolveProjectImageRefs(body.image, body.images, projectDir, isoWorkDir(RUNTIME_DATA_DIR, project.id));
+      }
+      if (!approval.stillHolds()) return sendRunStarted(res);
+      const plan = directHostedRequest(project.id, projectDir, body.service, body, references, sheetPlan);
+      const quote = await hosted.quote(body.service, plan.params,
+        references.map(ref => ({ bytes: Buffer.from(ref.dataUrl.slice(ref.dataUrl.indexOf(',') + 1), 'base64'), mime: ref.mime })));
+      if (!approval.stillHolds()) return sendRunStarted(res);
+      projectQuotes.remember(plan, quote);
+      return res.json(reference && surface === 'image' ? { ...quote, styleReference: reference.path } : quote);
     } catch (error) {
       if (error instanceof AccountError) return res.status(error.status).json(error.response());
+      if (error instanceof ImageOutputSizeError) return sendApiError(res, 400, 'GENERATION_PARAMS_INVALID', error.message);
       // Path and format errors from reference resolution are the caller's to fix.
       if (error instanceof Error && /--image/u.test(error.message)) return sendApiError(res, 400, 'GENERATION_PARAMS_INVALID', error.message);
       const failure = accountError(error);

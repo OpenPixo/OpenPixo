@@ -10,6 +10,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { APP_KEYS, SIDECAR_ENV, SIDECAR_MESSAGES, type AppKey, type DaemonStatusSnapshot, type RegisterWebUrlResult, type WebStatusSnapshot } from "@openpixo/sidecar-proto";
 import {
   allocatePort,
+  LaunchPeer,
   getSidecarStatus,
   invokeSidecar,
   signalFromSupervisorExitCode,
@@ -113,6 +114,7 @@ export type PackagedSidecarHandle = {
 type ManagedSidecarChild = {
   app: AppKey;
   child: ChildProcess;
+  peer: LaunchPeer;
   generation: SpawnedSidecar;
   logHandle: FileHandle;
   logPath: string;
@@ -828,6 +830,7 @@ async function spawnSidecarChild(options: {
   env: NodeJS.ProcessEnv;
   nodeCommand: string | null;
   paths: PackagedNamespacePaths;
+  peer?: LaunchPeer;
   /** The caller already retired this sidecar's previous generation (see retireExistingSidecars). */
   priorRetired?: boolean;
   runtime: SidecarRuntimeContext<SidecarStamp>;
@@ -843,6 +846,8 @@ async function spawnSidecarChild(options: {
   const command = options.nodeCommand
     ?? options.electronNodeCommand
     ?? await resolvePackagedElectronNodeCommand();
+  // A fresh web peer on every spawn prevents a stale generation from supplying a trusted URL.
+  const peer = options.peer ?? LaunchPeer.create();
   const childEnv = {
       ...resolvePackagedChildBaseEnv(
         process.env,
@@ -854,6 +859,7 @@ async function spawnSidecarChild(options: {
         options.app !== APP_KEYS.DAEMON,
       ),
       ...options.env,
+      ...peer.environment(),
       NODE_ENV: "production",
       // Only the daemon runs games and agents; the web sidecar needs no tools.
       PATH: resolvePackagedPathEnv(process.env.PATH ?? "", options.app === APP_KEYS.DAEMON
@@ -880,7 +886,7 @@ async function spawnSidecarChild(options: {
   });
   markStartupStep(`${options.app}_spawned`);
 
-  return { app: options.app, child: generation.process, generation, logHandle, logPath, stamp };
+  return { app: options.app, child: generation.process, generation, logHandle, logPath, stamp, peer };
 }
 
 export function createPackagedSidecarSpawnOptions(input: {
@@ -964,14 +970,12 @@ export async function closeManagedChild(child: ManagedSidecarChild, observe?: (e
 export async function registerPackagedWebUrl(
   daemonStamp: SidecarStamp,
   webUrl: string,
+  peer: LaunchPeer,
   invoke: typeof invokeSidecar = invokeSidecar,
 ): Promise<void> {
-  const result = await invoke<RegisterWebUrlResult>(
-    daemonStamp,
-    SIDECAR_MESSAGES.REGISTER_WEB_URL,
-    { url: webUrl },
-    { timeoutMs: 1_200 },
-  );
+  const action = SIDECAR_MESSAGES.REGISTER_WEB_URL;
+  const result = await peer.call<RegisterWebUrlResult>(action, { url: webUrl },
+    frame => invoke(daemonStamp, action, frame, { timeoutMs: 1_200 }));
   if (result.accepted !== true) {
     throw new Error("daemon rejected packaged web URL registration");
   }
@@ -981,6 +985,7 @@ export async function startPackagedSidecars(
   runtime: SidecarRuntimeContext<SidecarStamp>,
   paths: PackagedNamespacePaths,
   options: {
+    peer?: LaunchPeer;
     launchContext?: { app_session_id: string; launch_attempt_id: string } | undefined;
     appVersion: string | null;
     
@@ -1018,6 +1023,7 @@ export async function startPackagedSidecars(
     onPhase?: (phase: "daemon-spawning" | "daemon-ready" | "web-spawning" | "web-ready") => void;
   },
 ): Promise<PackagedSidecarHandle> {
+  const peer = options.peer ?? LaunchPeer.create();
   const channel = releaseChannelFromVersion(options.appVersion)
     ?? releaseChannelFromNamespace(runtime.namespace, "default")
     ?? "stable";
@@ -1101,6 +1107,7 @@ export async function startPackagedSidecars(
         usageEventsUrl: options.usageEventsUrl,
         cloud: options.cloud,
       }), [SIDECAR_ENV.DAEMON_PORT]: daemonPort },
+      peer,
       electronNodeCommand: options.electronNodeCommand,
       nodeCommand: options.nodeCommand,
       paths,
@@ -1141,6 +1148,7 @@ export async function startPackagedSidecars(
           label: APP_KEYS.DAEMON,
           read: async (timeoutMs) => await getSidecarStatus<DaemonStatusSnapshot>(daemon.stamp, {
             generationPid: daemon.generation.process.pid,
+            peer: daemon.peer,
             timeoutMs,
           }),
         },
@@ -1162,7 +1170,7 @@ export async function startPackagedSidecars(
       // The web may be ready first; the daemon learns its URL once it is up.
       registerUrl: async (url) => {
         await daemonReady;
-        await registerPackagedWebUrl(daemonStamp, url);
+        await registerPackagedWebUrl(daemonStamp, url, peer);
       },
       spawn: async () => await spawnSidecarChild({
         priorRetired: (() => { const retired = webPriorRetired; webPriorRetired = false; return retired; })(),
@@ -1187,6 +1195,7 @@ export async function startPackagedSidecars(
           label: APP_KEYS.WEB,
           read: async (timeoutMs) => await getSidecarStatus<WebStatusSnapshot>(web.stamp, {
             generationPid: web.generation.process.pid,
+            peer: web.peer,
             timeoutMs,
           }),
         },

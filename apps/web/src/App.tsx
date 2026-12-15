@@ -69,6 +69,7 @@ import {
   clearHomeComposerAttachments,
   stashHomeComposerAttachments,
 } from './state/home-composer-stash';
+import { waitForLocalService } from './runtime/startup-health';
 import { daemonIsLive, fetchAppVersionInfo, fetchAgentsStream, fetchSkills, openExternalUrl, uploadProjectFiles, replaceProjectWorkingDir } from './providers/registry';
 import { openFirstPartyExternalLinkFromClick } from './first-party-external-link';
 import { OPEN_MEDIA_SETTINGS_EVENT, OPEN_SKILLS_SETTINGS_EVENT } from './settings-navigation';
@@ -656,6 +657,8 @@ function AppInner() {
   const [settingsInitialSection, setSettingsInitialSection] = useState<SettingsSection>('execution');
   const [integrationInitialTab, setIntegrationInitialTab] = useState<IntegrationTab>('mcp');
   const [daemonLive, setDaemonLive] = useState(false);
+  const [startupRetry, setStartupRetry] = useState(0);
+  const [startupOffline, setStartupOffline] = useState(false);
   const [agents, setAgents] = useState<AgentInfo[]>([]);
   const [pendingAgentSelection, setPendingAgentSelection] = useState<{
     projectId: string; conversationId: string | null; agentId: string;
@@ -1048,8 +1051,7 @@ function AppInner() {
   // which made the slowest endpoint (typically `/api/agents` on cold start)
   // gate every tab including the ones that don't need agents at all.
   //
-  // Boot is a ONE-SHOT: every dependency below is a stable callback, so this
-  // runs once per app launch and never again. That is load-bearing, not
+  // Only a failed health check may re-arm boot. Once healthy this runs once. That is load-bearing, not
   // incidental — this pass owns the first-run onboarding routing decision and
   // rewrites the merged config back to localStorage + the daemon. Re-running it
   // on navigation replays both: a user is re-judged against a config read that
@@ -1058,11 +1060,13 @@ function AppInner() {
   useEffect(() => {
     let cancelled = false;
     let effectAgentStreamAbort: AbortController | null = null;
+    const startup = new AbortController();
     const configAtBootStart = latestPersistedConfigRef.current;
     (async () => {
-      const alive = await daemonIsLive();
+      const alive = await waitForLocalService(daemonIsLive, startup.signal);
       if (cancelled) return;
       setDaemonLive(alive);
+      setStartupOffline(!alive);
       if (!alive) {
         // No daemon — clear every loading flag so empty states render
         // instead of the entry view sitting on indefinite spinners.
@@ -1197,10 +1201,12 @@ function AppInner() {
     })();
     return () => {
       cancelled = true;
+      startup.abort();
       effectAgentStreamAbort?.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
+    startupRetry,
     beginAgentStreamRequest,
     beginProjectListRequest,
     isCurrentAgentStreamRequest,
@@ -2698,8 +2704,7 @@ function AppInner() {
   let appMain: ReactNode;
   const pendingFirstRunOnboardingRoute =
     route.kind === 'home' &&
-    route.view === 'home' &&
-    config.onboardingCompleted !== true &&
+    (route.view === 'onboarding' || (route.view === 'home' && config.onboardingCompleted !== true)) &&
     !daemonConfigLoaded;
   if (pendingFirstRunOnboardingRoute) {
     appMain = (
@@ -2924,7 +2929,19 @@ function AppInner() {
           />
         ) : null}
         <div className="workspace-shell__body">
-          {route.kind === 'project' && activeProject ? (
+          {startupOffline ? (
+          <div className="centered-loader" role="alert">
+            {t('home.serviceOffline')}{' '}
+            <Button onClick={() => {
+              setStartupOffline(false);
+              setAgentsLoading(true);
+              setSkillsLoading(true);
+              setProjectsLoading(true);
+              setDaemonConfigLoaded(false);
+              setStartupRetry((value) => value + 1);
+            }}>{t('promptTemplates.retry')}</Button>
+          </div>
+          ) : route.kind === 'project' && activeProject ? (
             <ProjectSidebar
               conversationsReady={
                 (pendingProjectCreation?.projectId !== activeProject.id || pendingProjectCreation?.created === true)

@@ -1,7 +1,7 @@
 /**
  * Who is the user. An agent's shell can reach the daemon without a token while a
  * run is active in ANY project, so a token-less request is the user only while no
- * agent run is active anywhere. The desktop app signs the user's own clicks with
+ * agent run is active anywhere and the native confirmation succeeds. The desktop app signs the user's own clicks with
  * the secret only it and the daemon hold; a signed request is the user for the one
  * action and project it was signed for, once, whatever runs elsewhere.
  *
@@ -30,6 +30,7 @@ import { registerMediaRoutes } from '../../src/routes/media.js';
 import { registerOpenPixoAccountRoutes } from '../../src/routes/openpixo-account.js';
 import { registerStoreRoutes } from '../../src/routes/store.js';
 import { toolTokenRegistry } from '../../src/tool-tokens.js';
+import { seedPlanProposal } from '../game/proposal-fixture.js';
 
 /** The wire format, pinned here on its own so the desktop and the daemon cannot drift together. */
 const HEADER = 'x-pixo-user-approval';
@@ -37,14 +38,25 @@ function sign(secret: Buffer, action: string, projectId: string | null, options:
   const nonce = options.nonce ?? randomBytes(16).toString('base64url');
   const exp = new Date(options.expMs ?? Date.now() + 60_000).toISOString();
   const text = ['openpixo-user-approval-v1', action, projectId ?? '', nonce, exp].join('\n');
-  return [nonce, exp, createHmac('sha256', secret).update(text).digest('base64url')].join('~');
+  const approvalKey = createHmac('sha256', secret).update('openpixo-approval-key-v2').digest();
+  return [nonce, exp, createHmac('sha256', approvalKey).update(text).digest('base64url')].join('~');
 }
 
 describe('the signature format', () => {
   /** The same vector the desktop main process's test signs. */
-  const VECTOR = 'n1~2026-12-11T00:01:00.000Z~cKosucVDwjasXfujPlZwuzvqBcCVgmR2o8BJory3T3k';
+  const VECTOR = 'n1~2026-12-11T00:01:00.000Z~ktuFGtsCCYhxc7IhTazUFbF6sj_QfAVqAAfRrDMeQIY';
   const SHARED = Buffer.from('shared-test-secret');
   const NOW = Date.parse('2026-12-11T00:00:00.000Z');
+
+  it('rejects folder keys and retired undifferentiated keys even with matching approval fields', () => {
+    const exp = new Date(NOW + 60_000).toISOString();
+    const approval = ['openpixo-user-approval-v1', 'game-plan-approve', 'p1', 'n1', exp].join('\n');
+    const folderKey = createHmac('sha256', SHARED).update('openpixo-folder-import-v2').digest();
+    for (const key of [folderKey, SHARED]) {
+      const wrongPurpose = ['n1', exp, createHmac('sha256', key).update(approval).digest('base64url')].join('~');
+      expect(verifyUserApproval(SHARED, 'game-plan-approve', 'p1', wrongPurpose, NOW, new Map()).ok).toBe(false);
+    }
+  });
 
   it('is the one the desktop signs, for one action and project, once, until it expires', () => {
     expect(signUserApproval(SHARED, 'game-plan-approve', 'p1', { nonce: 'n1', exp: '2026-12-11T00:01:00.000Z' })).toBe(VECTOR);
@@ -68,11 +80,13 @@ describe('user approvals', () => {
   let busy: Set<string>;
   let secret: Buffer;
   let charged: string[];
+  const proposals = new Map<string, { proposal: { messageId: string; content: string } }>();
 
   beforeEach(async () => {
     root = await mkdtemp(path.join(tmpdir(), 'pixo-user-approval-'));
     db = openDatabase(root, { dataDir: path.join(root, 'data') });
     busy = new Set();
+    proposals.clear();
     charged = [];
     secret = randomBytes(32);
     setDesktopAuthSecret(secret);
@@ -141,6 +155,7 @@ describe('user approvals', () => {
   function project(status: 'planning' | 'approved' = 'planning') {
     const id = `p_${randomUUID()}`;
     insertProject(db, { id, name: 'Game', metadata: { kind: 'other', gamePlan: { status, startedAt: 1, ...(status === 'approved' ? { approvedAt: 2 } : {}) } }, createdAt: 1, updatedAt: 1 } as never);
+    if (status === 'planning') proposals.set(id, seedPlanProposal(db, id));
     return id;
   }
   const post = (route: string, body: unknown = {}, headers: Record<string, string> = {}) => fetch(`${base}${route}`, {
@@ -148,10 +163,32 @@ describe('user approvals', () => {
   });
   const errorCode = async (response: Response) => (await response.json() as { error?: { code?: string } }).error?.code;
   const planOf = (id: string) => getProject(db, id)?.metadata?.gamePlan?.status;
-  const approvePlan = (id: string, headers: Record<string, string> = {}) => post(`/api/projects/${id}/game-plan/approve`, {}, headers);
+  const approvePlan = (id: string, headers: Record<string, string> = {}) => post(`/api/projects/${id}/game-plan/approve`, proposals.get(id), headers);
   const setBudget = (id: string, credits: number, headers: Record<string, string> = {}) => post(`/api/projects/${id}/art-budget`, { credits, mode: 'auto' }, headers);
   const quote = (id: string, headers: Record<string, string> = {}) => post(`/api/projects/${id}/media/openpixo-quote`, { service: 'openpixo-image', prompt: 'a slime' }, headers);
   const signed = (action: string, projectId: string | null, options?: Parameters<typeof sign>[3]) => ({ [HEADER]: sign(secret, action, projectId, options) });
+
+  it('rejects an edited proposal after asynchronous visual setup without approving its replacement', async () => {
+    const id = 'reef';
+    insertProject(db, { id, name: 'Reef', metadata: { kind: 'other', templateId: 'phaser3-vite',
+      gamePlan: { status: 'planning', startedAt: 1 } }, createdAt: 1, updatedAt: 1 });
+    insertConversation(db, { id: 'c1', projectId: id, createdAt: 1, updatedAt: 1 });
+    const content = 'Step 4 of 5: Plan\nGameplay target: concepts/reef.png\nStage 1: Jump\nStage 2: Fight\nStage 3: Win\nReady for approval.';
+    const turn = { id: 'm1', role: 'assistant', content, runStatus: 'succeeded', createdAt: 2 };
+    upsertMessage(db, 'c1', turn);
+    proposals.set(id, { proposal: { messageId: 'm1', content } });
+    const seed = vi.spyOn(visualInventory, 'seedVisualInventory').mockImplementationOnce(async () => {
+      upsertMessage(db, 'c1', { ...turn, content: content.replace('Jump', 'Dive') });
+    });
+    try {
+      const response = await approvePlan(id);
+      expect(seed).toHaveBeenCalledOnce();
+      expect(response.status).toBe(409);
+      expect(planOf(id)).toBe('planning');
+    } finally {
+      seed.mockRestore();
+    }
+  });
 
   it.each([
     { desktop: true, sameProject: true, status: 409 },
@@ -162,7 +199,9 @@ describe('user approvals', () => {
     insertProject(db, { id, name: 'Reef', metadata: { kind: 'other', templateId: 'phaser3-vite',
       gamePlan: { status: 'planning', startedAt: 1 } }, createdAt: 1, updatedAt: 1 });
     insertConversation(db, { id: 'c1', projectId: id, createdAt: 1, updatedAt: 1 });
-    upsertMessage(db, 'c1', { id: 'm1', role: 'assistant', content: 'Step 4 of 5: Plan\nReef [concepts/reef.png]', createdAt: 2 });
+    const content = 'Step 4 of 5: Plan\nGameplay target: concepts/reef.png\nStage 1: Jump\nStage 2: Fight\nStage 3: Win\nReady for approval.';
+    upsertMessage(db, 'c1', { id: 'm1', role: 'assistant', content, runStatus: 'succeeded', createdAt: 2 });
+    proposals.set(id, { proposal: { messageId: 'm1', content } });
     const seed = vi.spyOn(visualInventory, 'seedVisualInventory').mockImplementationOnce(async () => {
       busy.add(sameProject ? id : 'other');
     });
@@ -317,7 +356,7 @@ describe('user approvals', () => {
   });
 
   describe('the user\'s own CLI with no run anywhere', () => {
-    it('approves, sets a budget, quotes and changes plan without a signature', async () => {
+    it('approves, sets a budget, quotes and changes plan with native confirmation', async () => {
       const b = project();
       expect((await approvePlan(b)).status).toBe(200);
       expect((await setBudget(b, 40)).status).toBe(200);

@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { useLayoutEffect, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { en } from '../../src/i18n/locales/en';
 import { ProjectView } from '../../src/components/ProjectView';
 import { streamViaDaemon } from '../../src/providers/daemon';
 import type { DaemonStreamOptions } from '../../src/providers/daemon';
@@ -541,7 +542,7 @@ describe('ProjectView API empty response handling', () => {
         ),
       ).toBe(true);
     });
-    expect(screen.queryByText(/without producing a deliverable project file/i)).toBeNull();
+    expect(screen.queryByText(en['chat.runError.artifactMissingMessage'])).toBeNull();
   });
 
   it('records no_result when a Design run attempted file writes that never landed', async () => {
@@ -577,7 +578,7 @@ describe('ProjectView API empty response handling', () => {
       ).toBe(true);
     });
     expect(
-      screen.getAllByText(/without producing a deliverable project file/i).length,
+      screen.getAllByText(en['chat.runError.artifactMissingMessage']).length,
     ).toBeGreaterThan(0);
   });
 

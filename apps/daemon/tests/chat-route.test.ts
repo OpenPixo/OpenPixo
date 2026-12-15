@@ -2521,7 +2521,7 @@ process.stdin.on('end', () => {
             'The user has answered the discovery form. Do not re-emit the answered form or repeat fields it already answered.',
           );
           expect(prompt).toContain(
-            'Apply the submitted answers and continue with RULE 2 / RULE 3 or the matching active workflow.',
+            'Apply the submitted answers and continue the current workflow at its next permitted step.',
           );
           expect(prompt).toContain(
             'Only if a new, materially blocking requirement remains unresolved',

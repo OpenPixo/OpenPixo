@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { markCheckpointRunActive, ProjectCheckpoints } from '../../src/projects/checkpoints.js';
+import { discoverGameTuning, setGameTuningValue } from '../../src/game/tuning.js';
 
 const folders: string[] = [];
 const input = { runId: 'run-1', conversationId: 'conversation-1', summary: 'Make the player jump higher' };
@@ -113,8 +114,8 @@ describe('project checkpoints in real git repositories', () => {
     await checkpoints.finish(first.id);
     const second = (await checkpoints.snapshot({ ...input, runId: 'run-2' }))!;
     expect(second.changedFileCount).toBe(1);
-    expect(git(folder, 'rev-parse', `refs/openpixo/checkpoints/${second.id}^`))
-      .toBe(git(folder, 'rev-parse', `refs/openpixo/checkpoints/${first.id}`));
+    expect(git(folder, 'show', `refs/openpixo/checkpoints/${second.id}:game.txt`)).toBe('first run');
+    expect(git(folder, 'show', `refs/openpixo/checkpoints/${first.id}:game.txt`)).toBe('original');
     await writeFile(path.join(folder, 'later.txt'), 'later edit\n');
     const shown = await new ProjectCheckpoints(folder).show(first.id);
     expect(shown.checkpoint.runChanges).toEqual([{ path: 'game.txt', status: 'modified' }]);
@@ -165,19 +166,77 @@ describe('project checkpoints in real git repositories', () => {
     } finally { spy.mockRestore(); }
   });
 
-  it('prunes old refs and retains the most recent 50 checkpoints', async () => {
+  it('keeps a tuning edit inside the checkpoint queue through rename so restore backs up the edit', async () => {
+    const folder = await fixture();
+    const source = path.join(folder, 'player.gd');
+    await writeFile(source, '@export var speed: float = 1.0\n');
+    const checkpoints = new ProjectCheckpoints(folder);
+    const target = (await checkpoints.snapshot(input))!;
+    const [speed] = (await discoverGameTuning(folder)).parameters;
+    const admission = vi.spyOn(ProjectCheckpoints.prototype as unknown as { exclusive: (work: () => Promise<unknown>) => Promise<unknown> }, 'exclusive');
+    try {
+      let restoring: ReturnType<ProjectCheckpoints['restore']> | undefined;
+      let queuedBeforeRestore = 0;
+      await setGameTuningValue(folder, { id: speed!.id, fileHash: speed!.fileHash, value: 2 }, {
+        beforeWrite: async () => {
+          queuedBeforeRestore = admission.mock.calls.length;
+          restoring = checkpoints.restore(target.id);
+        },
+      });
+      const restored = await restoring!;
+      expect(queuedBeforeRestore).toBe(1);
+      expect(await readFile(source, 'utf8')).toContain('1.0');
+      await checkpoints.restore(restored.backupCheckpoint.id);
+      expect(await readFile(source, 'utf8')).toContain('2.0');
+    } finally { admission.mockRestore(); }
+  });
+
+  it('stores independent snapshot trees, without pinning previous checkpoints or branch history', async () => {
+    const folder = await fixture();
+    const head = git(folder, 'rev-parse', 'HEAD');
+    const checkpoints = new ProjectCheckpoints(folder);
+    const first = (await checkpoints.snapshot(input))!;
+    await writeFile(path.join(folder, 'game.txt'), 'second\n');
+    const second = (await checkpoints.snapshot(input))!;
+    expect(second.changedFileCount).toBe(1);
+    await checkpoints.finish(second.id);
+    for (const entry of [first, second]) {
+      expect(git(folder, 'rev-list', '--count', 'refs/openpixo/checkpoints/' + entry.id)).toBe('1');
+    }
+    expect(git(folder, 'rev-parse', 'HEAD')).toBe(head);
+  });
+
+  it('prunes legacy chains at 50 checkpoints without losing another worktree’s result', async () => {
     const folder = await fixture();
     const checkpoints = new ProjectCheckpoints(folder);
-    let firstId = '';
-    for (let index = 0; index < 51; index += 1) {
-      const checkpoint = (await checkpoints.snapshot({ ...input, runId: `run-${index}` }))!;
-      firstId ||= checkpoint.id;
+    // Seed real historical commit objects directly. Only the 51st snapshot
+    // needs a directory scan to exercise migration and eviction.
+    const head = git(folder, 'rev-parse', 'HEAD');
+    const tree = git(folder, 'rev-parse', 'HEAD^{tree}');
+    const refs: string[] = [];
+    let previous = head;
+    for (let index = 0; index < 50; index += 1) {
+      const checkpoint = { ...input, id: 'legacy-checkpoint-' + index, scope: 'main',
+        createdAt: new Date(index * 1000).toISOString(), kind: 'run', changedFileCount: 0,
+        runChanges: [], completedAt: new Date(index * 1000 + 1).toISOString() };
+      previous = git(folder, 'commit-tree', tree, '-p', previous, '-m', 'OpenPixo checkpoint ' + JSON.stringify(checkpoint));
+      refs.push(`create refs/openpixo/checkpoints/${checkpoint.id} ${previous}`);
+      refs.push(`create refs/openpixo/checkpoint-results/${checkpoint.id} ${tree}`);
     }
+    refs.push(`create refs/openpixo/checkpoint-results/other-worktree ${tree}`);
+    execFileSync('git', ['update-ref', '--stdin'], { cwd: folder, input: refs.join('\n') + '\n', windowsHide: true });
+    await checkpoints.snapshot(input);
     const listed = await checkpoints.list();
     expect(listed.status).toBe('available');
     expect(listed.checkpoints).toHaveLength(50);
-    expect(listed.checkpoints.some(checkpoint => checkpoint.id === firstId)).toBe(false);
+    expect(listed.checkpoints.some(checkpoint => checkpoint.id === 'legacy-checkpoint-0')).toBe(false);
+    expect(git(folder, 'rev-parse', 'HEAD')).toBe(head);
+    const results = git(folder, 'for-each-ref', '--format=%(refname)', 'refs/openpixo/checkpoint-results/').split('\n');
+    expect(results).not.toContain('refs/openpixo/checkpoint-results/legacy-checkpoint-0');
+    expect(results).toContain('refs/openpixo/checkpoint-results/legacy-checkpoint-1');
+    expect(results).toContain('refs/openpixo/checkpoint-results/other-worktree');
     expect(git(folder, 'for-each-ref', '--format=%(refname)', 'refs/openpixo/checkpoints/').split('\n')).toHaveLength(50);
+    expect(git(folder, 'rev-list', '--count', '--glob=refs/openpixo/checkpoints/*')).toBe('50');
   }, 90_000);
 
   it('reports unavailable for non-git folders and enables protection with a local initial commit', async () => {

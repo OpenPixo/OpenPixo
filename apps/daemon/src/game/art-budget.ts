@@ -164,6 +164,20 @@ export function migrateArtBudget(db: Database.Database): void {
       PRIMARY KEY (project_id, run_id)
     );
   `);
+  // Older clients recorded a build approval for a planning card. Expire those
+  // grants without touching the project limit, paid requests or open charges.
+  if (db.prepare("SELECT 1 FROM pragma_table_info('projects') WHERE name = 'metadata_json'").get()) {
+    db.exec(`
+      DELETE FROM project_art_approvals
+      WHERE EXISTS (
+        SELECT 1 FROM projects p WHERE p.id = project_art_approvals.project_id
+        AND CASE WHEN json_valid(p.metadata_json) THEN
+          json_extract(p.metadata_json, '$.gamePlan.status') = 'planning'
+          OR project_art_approvals.approved_at <= json_extract(p.metadata_json, '$.gamePlan.approvedAt')
+        ELSE 0 END
+      )
+    `);
+  }
 }
 
 const toCharge = (row: ChargeRow): ArtBudgetCharge => ({
@@ -178,7 +192,7 @@ const toCharge = (row: ChargeRow): ArtBudgetCharge => ({
  *
  * A budget the user set while planning pays for the style samples planning asks for
  * (owner decision 2026-11-10); the plan gate in `routes/game-plan.ts` still holds a
- * planning agent to a few images and nothing else.
+ * planning agent to concept images.
  */
 export async function artBudgetRunFacts(input: {
   ledger: ArtBudgetLedger;
@@ -254,9 +268,17 @@ export class ArtBudgetLedger {
   }
 
   setMode(projectId: string, mode: ArtSpendingMode): void {
-    this.db.prepare(`INSERT INTO project_art_spending_modes (project_id, mode, updated_at) VALUES (?, ?, ?)
-      ON CONFLICT(project_id) DO UPDATE SET mode = excluded.mode, updated_at = excluded.updated_at`)
-      .run(projectId, mode, this.now());
+    this.db.transaction(() => {
+      // A switch back to ask requires fresh consent. Leave existing charges
+      // alone so an interrupted paid request still resolves to the same job.
+      if (this.readMode(projectId) !== mode) {
+        this.db.prepare('DELETE FROM project_art_approvals WHERE project_id = ?').run(projectId);
+        this.db.prepare('DELETE FROM project_art_approval_runs WHERE project_id = ?').run(projectId);
+      }
+      this.db.prepare(`INSERT INTO project_art_spending_modes (project_id, mode, updated_at) VALUES (?, ?, ?)
+        ON CONFLICT(project_id) DO UPDATE SET mode = excluded.mode, updated_at = excluded.updated_at`)
+        .run(projectId, mode, this.now());
+    }).immediate();
   }
 
   /**

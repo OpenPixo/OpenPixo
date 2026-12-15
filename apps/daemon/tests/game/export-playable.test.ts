@@ -7,6 +7,7 @@
  * exports from the design tool. The file this builds was played from file:// in GPU
  * Chromium during the fix (Phaser 3.90, WebGL and Web Audio).
  */
+import { createRequire } from 'node:module';
 import { describe, expect, it } from 'vitest';
 import { buildPlayableHtml, GameExportError } from '../../src/game/export-playable.js';
 
@@ -27,6 +28,19 @@ function files(code: string): Map<string, Buffer> {
 }
 
 describe('a playable single-file export', () => {
+  it('only rewrites real elements, preserving inline strings, attributes, comments and CSS byte for byte', () => {
+    const markup = '<img crossorigin src="art/logo.png"><link rel="modulepreload" href="vendor.js">';
+    const code = `<script>const template = '${markup}';</script>`;
+    const style = `<style>p:after{content:'${markup}'}</style>`;
+    const other = `<!-- ${markup} --><div title='${markup}'></div>`;
+    const page = `<html><head>${code}${style}</head><body>${other}<img alt="a > b" crossorigin src="art/logo.png"></body></html>`;
+    const { html } = buildPlayableHtml(page, files(''));
+    expect(html).toContain(code);
+    expect(html).toContain(style);
+    expect(html).toContain(other);
+    expect(html).toContain('<img alt="a > b" src="data:image/png;base64,');
+  });
+
   const { html, embedded } = buildPlayableHtml(index, files('this.load.image("potato","art/potato-sheet.png");const s="</script>";'));
 
   it('inlines the game script, keeping it a module, and loads nothing from disk', () => {
@@ -52,6 +66,27 @@ describe('a playable single-file export', () => {
     expect(html).toContain('"art/potato-sheet.png":["image/png"');
     // The loader runs before the game script.
     expect(html.indexOf('XMLHttpRequest.prototype.open')).toBeLessThan(html.indexOf('this.load.image'));
+  });
+
+  it('executes a fixture offline and resolves a dynamic JSON request from the embedded bytes', async () => {
+    const { JSDOM } = createRequire(import.meta.url)('jsdom');
+    const page = '<script>window.result = fetch("levels/" + 1 + ".json").then(r => r.json())</script>';
+    const exported = buildPlayableHtml(page, new Map([['levels/1.json', Buffer.from('{"score": 27}')]]));
+    // Only the fixed test script runs. A network request would fail the test.
+    const dom = new JSDOM(exported.html, {
+      url: 'file:///game.html',
+      runScripts: 'dangerously',
+      beforeParse(window: { Blob: typeof Blob; URL: typeof URL; fetch: (url: string) => Promise<Response> }) {
+        window.Blob = Blob;
+        window.URL.createObjectURL = URL.createObjectURL;
+        window.fetch = async url => {
+          if (!url.startsWith('blob:')) throw new Error('Unexpected external resource');
+          try { return await fetch(url); } finally { URL.revokeObjectURL(url); }
+        };
+      },
+    });
+    try { await expect(dom.window.result).resolves.toEqual({ score: 27 }); }
+    finally { dom.window.close(); }
   });
 
   it('refuses a game split into several script files, which file:// cannot load', () => {

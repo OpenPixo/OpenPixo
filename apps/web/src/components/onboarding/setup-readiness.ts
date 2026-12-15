@@ -1,4 +1,4 @@
-import type { MediaProviderAvailability, OpenPixoCreditsSummary } from '@openpixo/contracts';
+import { OPENPIXO_AGENT_ID, type MediaProviderAvailability, type OpenPixoCreditsSummary } from '@openpixo/contracts';
 import type { Dict } from '../../i18n/types';
 import { findProvider, IMAGE_MODELS } from '../../media/models';
 import { isStoredMediaProviderEntryPresent } from '../../state/config';
@@ -12,12 +12,7 @@ import { isVisibleLocalCliAgent } from '../../utils/visibleAgents';
  * detection, app config), so the gate can be tested without rendering.
  */
 
-/**
- * Agent id of the hosted, credit-paid agent (bundled OpenCode on the OpenPixo
- * gateway). Mirrors `OPENPIXO_AGENT_ID` from the hosted-agent contract, which
- * is not on every branch yet; switch to the contract export once it lands.
- */
-export const HOSTED_AGENT_ID = 'openpixo-agent';
+export const HOSTED_AGENT_ID = OPENPIXO_AGENT_ID;
 
 export type ImageSource =
   | { kind: 'cloud' }
@@ -49,16 +44,13 @@ export const IMAGE_KEY_PROVIDER_IDS: readonly string[] = Array.from(new Set(
     }),
 ));
 
-/** A paid plan that is still granting credits, or credits left to spend. */
+/** A subscription can have no credits left until renewal. Only the balance is spendable. */
 export function cloudCanSpend(cloud: CloudFacts): boolean {
-  if (!cloud.signedIn || !cloud.credits) return false;
-  const status = cloud.credits.subscription?.status;
-  return cloud.credits.available > 0 || status === 'active' || status === 'past_due';
+  return cloud.signedIn && (cloud.credits?.available ?? 0) > 0;
 }
 
 /**
- * The image path that works now. Own tools come first (they cost the user
- * nothing extra) unless the user is on the subscription path.
+ * Prefer the user’s own tools unless they chose the subscription path.
  */
 export function readyImageSource(input: {
   cloud: CloudFacts;
@@ -77,7 +69,7 @@ export function readyImageSource(input: {
 /** An agent CLI that was found and is not waiting for its own sign-in. */
 function usableLocalAgent(agent: AgentInfo): boolean {
   return agent.available && agent.authStatus !== 'missing'
-    && isVisibleLocalCliAgent(agent) && agent.id !== HOSTED_AGENT_ID;
+    && isVisibleLocalCliAgent(agent);
 }
 
 /** An API-key runtime with everything the connection test needs. */

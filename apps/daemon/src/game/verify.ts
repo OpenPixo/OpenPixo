@@ -6,7 +6,7 @@ import { GAME_SCREENSHOT_HOST_UNAVAILABLE, parseGameCompareTarget, type EnginePr
   type GameVerifyStep, type GameVerifyStepName, type GameWebCaptureRequest, type GameWebCaptureResult } from '@openpixo/contracts';
 import { resolveOnPath } from '../runtimes/executables.js';
 import { missingGameToolGuidance } from './verify-tools.js';
-import { resolveGameCommandTool } from './install-deps.js';
+import { resolveGameCommandDirectory, resolveGameCommandTool, supportsGameScripts } from './install-deps.js';
 import { executeGameProcess, GameCommandTimeout, VERIFY_LOG_LIMIT } from './verify-process.js';
 import sharp from 'sharp';
 import { GAME_VISUAL_TIMEOUT_MS } from '@openpixo/contracts';
@@ -65,7 +65,7 @@ export async function resolveGameCompareTarget(projectDir: string, target: unkno
   const inside = path.relative(root, file);
   if (!inside || inside.startsWith('..') || path.isAbsolute(inside)) throw new Error('The --compare target must stay inside the project folder');
   const info = await stat(file);
-  if (!info.isFile() || info.size > COMPARE_TARGET_MAX_BYTES) throw new Error(`${relative} is not an image file of at most 25 MB`);
+  if (!info.isFile() || info.nlink !== 1 || info.size > COMPARE_TARGET_MAX_BYTES) throw new Error(`${relative} is not an image file of at most 25 MB`);
   const meta = await sharp(file, { limitInputPixels: 64_000_000 }).metadata().catch(() => null);
   if (!meta?.width || !meta.height) throw new Error(`${relative} is not an image this host can read`);
   return file;
@@ -103,6 +103,7 @@ export async function verifyGame(options: {
   const requested = request.steps ?? ['check', ...(profile.commands.build ? ['build' as const] : []), ...(request.screenshot ? ['run' as const] : [])];
   const names = (['check', 'build', 'run'] as const).filter(name => requested.includes(name));
   const result: GameVerifyResult = { status: 'unavailable', steps: [], screenshots: [], missingTools: [], ...(request.runId ? { runId: request.runId } : {}) };
+  if (options.visualTarget) result.visualReview = 'pending';
   if (request.compare !== undefined && !request.screenshot) throw new Error('--compare puts a target image beside the screenshot; add --screenshot');
   const { file: compareFile, skipped: comparisonSkipped } = await gameCompareFile(options.projectDir, request.compare, options.whenCompareMissing ?? 'fail');
   if (comparisonSkipped) result.comparisonSkipped = comparisonSkipped;
@@ -113,6 +114,16 @@ export async function verifyGame(options: {
     if (!argv?.[0]) continue;
     const command = await resolveGameCommandTool(argv, resolveTool);
     if (!command) result.missingTools.push(argv[0]); else resolved.set(name, command);
+  }
+  const scriptGroups = new Map<string, string[]>();
+  for (const [step, tool] of resolved) {
+    if (tool.argv[1] !== 'run' || !tool.argv[2]) continue;
+    const cwd = profile.commands[step]!.cwd;
+    scriptGroups.set(cwd, [...(scriptGroups.get(cwd) ?? []), tool.argv[2]]);
+  }
+  for (const [relative, scripts] of scriptGroups) {
+    const cwd = await resolveGameCommandDirectory(options.projectDir, relative);
+    if (!await supportsGameScripts(cwd, await resolveTool('node'), scripts)) result.missingTools.push('node');
   }
   result.missingTools = [...new Set(result.missingTools)];
   if (result.missingTools.length) { result.missingToolGuidance = missingGameToolGuidance(result.missingTools); return result; }
@@ -132,10 +143,15 @@ export async function verifyGame(options: {
     };
     try {
       if (!command) { step.message = profile.unavailableReasons?.[name] ?? 'No command in the engine profile';
-        if (profile.unavailableReasons?.[name]) { step.status = 'unavailable'; unavailable = true; } continue; }
+        if (profile.unavailableReasons?.[name] || (name === 'run' && request.screenshot)) {
+          step.status = 'unavailable'; unavailable = true;
+        }
+        continue; }
       if (Date.now() >= deadline) throw new GameCommandTimeout();
       if (name === 'run' && (['unity', 'bevy'].includes(profile.engine) || (request.screenshot && !web && profile.engine !== 'godot'))) {
-        step.message = 'Run capture is not supported for this engine'; continue;
+        step.message = 'Run capture is not supported for this engine';
+        if (request.screenshot) { step.status = 'unavailable'; unavailable = true; }
+        continue;
       }
       if (name === 'run' && request.screenshot && web && !options.captureWeb) {
         Object.assign(step, GAME_SCREENSHOT_HOST_UNAVAILABLE); unavailable = true; continue;
@@ -170,7 +186,10 @@ export async function verifyGame(options: {
             if (visual) {
               result.visual = visual;
               if (visual.issues.length) {
-                step.status = 'failed';
+                // A working game without a mounted visual kit still produced a real capture.
+                // The separate visual check stays incomplete and cannot approve a handoff.
+                if (options.visualTarget && !outcome.value.visualProbe) unavailable = true;
+                else step.status = 'failed';
                 step.message = visual.issues.join('\n');
               }
             }
@@ -182,8 +201,12 @@ export async function verifyGame(options: {
         if (!last) throw new Error('Godot produced no movie frames; a working graphics/display driver is required, without --headless');
         result.screenshots.push(await saveGameFrame(artifactDir, await readFile(path.join(movieDir, last))));
       }
-      if (profile.engine === 'godot' && godotErrors.finish().length > 0) {
-        step.status = 'failed'; step.message = 'Godot reported errors; inspect the step log';
+      if (profile.engine === 'godot') {
+        const errors = godotErrors.finish();
+        if (errors.length) {
+          step.status = 'failed';
+          step.message = errors.slice(0, 3).join('\n').slice(0, 1800) + '\nOpen the step log for the full Godot output.';
+        }
       }
     } catch (error) {
       step.status = 'failed'; step.timedOut = error instanceof GameCommandTimeout;
@@ -195,7 +218,8 @@ export async function verifyGame(options: {
     }
     if (step.status === 'failed' && !result.visual) { result.status = 'failed'; return result; }
   }
-  result.status = result.visual?.issues.length ? 'failed' : executed && !unavailable ? 'passed' : 'unavailable';
+  if (request.screenshot && !result.screenshots.length) unavailable = true;
+  result.status = result.steps.some(step => step.status === 'failed') ? 'failed' : executed && !unavailable ? 'passed' : 'unavailable';
   const shot = result.screenshots[0];
   if (shot && !comparisonSkipped && (compareFile || result.visual?.target)) {
     const target = parseGameCompareTarget(request.compare ?? result.visual?.target);
@@ -203,5 +227,7 @@ export async function verifyGame(options: {
     if (file) result.comparison = { target, image: await saveGameComparison(artifactDir, file, target, shot) };
     else result.comparisonSkipped = { target, reason: 'missing' };
   }
+  if (options.visualTarget && result.status === 'passed' && result.visual?.target === options.visualTarget &&
+    result.comparison?.target === options.visualTarget) result.visualReview = 'needs-replay';
   return result;
 }

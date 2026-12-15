@@ -17,19 +17,28 @@ export function registerProjectEngineRoutes(app: Express, ctx: RegisterProjectEn
       const project = getProject(ctx.db, id);
       if (!project) { sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'project not found'); return; }
       if (!await ctx.authorizeProjectRequest(req, res, id, { mode: 'read' })) return;
+      const authorized = getProject(ctx.db, id);
+      if (!authorized) { sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'project not found'); return; }
+      if (authorized.metadata?.baseDir !== project.metadata?.baseDir) {
+        sendApiError(res, 409, 'CONFLICT', 'Project folder changed. Reload before detecting its engine.');
+        return;
+      }
       if (refresh && !isLocalSameOrigin(req, resolvedPortRef.current)) {
         sendApiError(res, 403, 'FORBIDDEN', 'local origin required'); return;
       }
-      let profile = project.metadata?.engineProfile;
+      let profile = authorized.metadata?.engineProfile;
       // An unknown engine is not an answer to keep: a new game gets one when it is built.
       if (refresh || !profile || profile.engine === 'unknown' || profile.detectorVersion !== ENGINE_DETECTOR_VERSION) {
         const config = await readAppConfig(ctx.paths.RUNTIME_DATA_DIR);
-        // resolveProjectDir applies the same sandbox/import-root guard as project file reads.
-        const dir = resolveProjectDir(ctx.paths.PROJECTS_DIR, id, project.metadata);
-        profile = detectEngineProfile(dir, { enginePaths: config.gameEnginePaths ?? {} });
         // Config loading is asynchronous: preserve any metadata written while it was read.
         const latest = getProject(ctx.db, id);
         if (!latest) { sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'project not found'); return; }
+        if (latest.metadata?.baseDir !== authorized.metadata?.baseDir) {
+          sendApiError(res, 409, 'CONFLICT', 'Project folder changed. Reload before detecting its engine.');
+          return;
+        }
+        const dir = resolveProjectDir(ctx.paths.PROJECTS_DIR, id, latest.metadata);
+        profile = detectEngineProfile(dir, { enginePaths: config.gameEnginePaths ?? {} });
         updateProject(ctx.db, id, { metadata: { kind: 'other', ...latest.metadata, engineProfile: profile } });
       }
       const body: EngineProfileResponse = { profile };

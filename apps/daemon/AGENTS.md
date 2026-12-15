@@ -49,10 +49,10 @@ Edit TypeScript sources and leave generated `dist/` output alone.
   checks before project storage checks. Validate file access against the
   resolved project root, including for imported folders.
 - For [user-only actions](../../docs/hosted-media-and-art-budget.md#who-is-the-user)
-  use `requireUserApproval` in `src/http/user-approval.ts`. Reject agent tokens
+  use `await requireUserApproval` in `src/http/user-approval.ts`. Reject agent tokens
   and require a local origin. Desktop signatures are single-use, expiring and
   scoped to the action and project (or `null`). An unsigned request must wait
-  until **all** agent runs finish. Recheck `stillHolds()` after awaiting work
+  until **all** agent runs finish and receive native confirmation. Recheck `stillHolds()` after awaiting work
   before writing. Plan approval, art budget, spending mode and art approval also
   wait while the **same project** has a run, even with a signature.
 - Keep plan approval separate from art spending. For agent spending use the

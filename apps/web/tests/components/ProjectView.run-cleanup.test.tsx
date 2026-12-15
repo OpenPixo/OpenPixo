@@ -118,7 +118,8 @@ vi.mock('../../src/providers/daemon', async () => {
   };
 });
 
-vi.mock('../../src/providers/registry', () => ({
+vi.mock('../../src/providers/registry', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../src/providers/registry')>(),
   deletePreviewComment: vi.fn(),
   fetchPreviewComments: (...args: unknown[]) => fetchPreviewComments(...args),
   fetchProjectFiles: (...args: unknown[]) => fetchProjectFiles(...args),
@@ -137,7 +138,8 @@ vi.mock('../../src/router', () => ({
   navigate: vi.fn(),
 }));
 
-vi.mock('../../src/state/projects', () => ({
+vi.mock('../../src/state/projects', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../src/state/projects')>(),
   createConversation: (...args: unknown[]) => createConversation(...args),
   deleteConversation: vi.fn(),
   getTemplate: (...args: unknown[]) => getTemplate(...args),
@@ -1932,7 +1934,10 @@ describe('ProjectView daemon cleanup', () => {
         },
       );
       expect(chatPaneSpy.mock.calls.at(-1)?.[0]?.streaming).toBe(false);
-      expect(chatPaneSpy.mock.calls.at(-1)?.[0]?.sendDisabled).toBe(false);
+      // Recovered contact still reports an active turn. Keep the send
+      // action gated until it is attached or the daemon reports a verdict.
+      expect(chatPaneSpy.mock.calls.at(-1)?.[0]?.sendDisabled).toBe(true);
+      expect(streamViaDaemon).not.toHaveBeenCalled();
     },
     12_000,
   );

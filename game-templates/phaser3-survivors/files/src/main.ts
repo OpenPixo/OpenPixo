@@ -245,7 +245,7 @@ class Orchard extends Phaser.Scene {
 
 new Phaser.Game({
   type: Phaser.CANVAS, parent: 'game', width: 1280, height: 720,
-  pixelArt: true, backgroundColor: '#091324', audio: { noAudio: true },
+  roundPixels: true, backgroundColor: '#091324', audio: { noAudio: true },
   scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
   scene: Orchard,
 });

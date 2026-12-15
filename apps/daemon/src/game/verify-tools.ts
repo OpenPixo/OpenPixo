@@ -4,6 +4,7 @@ const TOOLS: Record<string, { name: string; installUrl: string; configuration: G
   godot: { name: 'Godot', installUrl: 'https://godotengine.org/download', configuration: 'engine-settings' },
   unity: { name: 'Unity', installUrl: 'https://unity.com/download', configuration: 'engine-settings' },
   cocosCreator: { name: 'Cocos Creator', installUrl: 'https://www.cocos.com/creator', configuration: 'engine-settings' },
+  node: { name: 'Node.js 24 (TypeScript support)', installUrl: 'https://nodejs.org', configuration: 'path' },
   npm: { name: 'Node.js (npm)', installUrl: 'https://nodejs.org', configuration: 'path' },
   pnpm: { name: 'pnpm', installUrl: 'https://pnpm.io/installation', configuration: 'path' },
   yarn: { name: 'Yarn', installUrl: 'https://yarnpkg.com/getting-started/install', configuration: 'path' },

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import JSZip from 'jszip';
 import { kindFor } from './projects.js';
+import { ZipReadBudget } from './storage/zip-read-budget.js';
 
 const execFileP = promisify(execFile);
 const MAX_COMPRESSED_PREVIEW_BYTES = 10 * 1024 * 1024;
@@ -16,6 +17,7 @@ const pdfPreviewQueue = createLimiter(MAX_PDF_PREVIEW_CONCURRENCY);
 type PreviewKind = 'pdf' | 'document' | 'presentation' | 'spreadsheet';
 type PreviewSection = { title: string; lines: string[] };
 type PreviewFile = { name: string; buffer: Buffer };
+type PreviewZip = { archive: JSZip; budget: ZipReadBudget };
 type XmlAttrs = Record<string, string>;
 type WorkbookSheet = { name: string; path: string };
 type ZipEntryWithSize = JSZip.JSZipObject & {
@@ -45,8 +47,11 @@ export async function buildDocumentPreview(file: PreviewFile) {
   }
 
   assertPreviewInputSize(file.buffer.length);
-  const zip = await JSZip.loadAsync(file.buffer);
-  assertZipPreviewSize(zip);
+  const archive = await JSZip.loadAsync(file.buffer);
+  assertZipPreviewSize(archive);
+  const budget = new ZipReadBudget(MAX_UNCOMPRESSED_PREVIEW_BYTES,
+    () => new PreviewHttpError('document too large to preview', 413));
+  const zip = { archive, budget };
   if (previewKind === 'document') {
     return {
       kind: previewKind,
@@ -100,7 +105,7 @@ async function previewPdf(buffer: Buffer): Promise<PreviewSection[]> {
   }
 }
 
-async function previewDocx(zip: JSZip): Promise<PreviewSection[]> {
+async function previewDocx(zip: PreviewZip): Promise<PreviewSection[]> {
   const xml = await readZipText(zip, 'word/document.xml');
   const paragraphs = extractParagraphs(xml, /<w:p\b[\s\S]*?<\/w:p>/g);
   return [
@@ -111,8 +116,8 @@ async function previewDocx(zip: JSZip): Promise<PreviewSection[]> {
   ];
 }
 
-async function previewPptx(zip: JSZip): Promise<PreviewSection[]> {
-  const slideNames = Object.keys(zip.files)
+async function previewPptx(zip: PreviewZip): Promise<PreviewSection[]> {
+  const slideNames = Object.keys(zip.archive.files)
     .filter((name) => /^ppt\/slides\/slide\d+\.xml$/i.test(name))
     .sort(numericPathSort);
   const sections: PreviewSection[] = [];
@@ -129,12 +134,12 @@ async function previewPptx(zip: JSZip): Promise<PreviewSection[]> {
     : [{ title: 'Presentation', lines: ['No readable slides found.'] }];
 }
 
-async function previewXlsx(zip: JSZip): Promise<PreviewSection[]> {
+async function previewXlsx(zip: PreviewZip): Promise<PreviewSection[]> {
   const sharedStrings = await readSharedStrings(zip);
   const workbook = await readWorkbook(zip);
   const sections: PreviewSection[] = [];
   for (const sheet of workbook) {
-    const xml = await readZipText(zip, sheet.path).catch(() => '');
+    const xml = await readZipText(zip, sheet.path, true);
     const lines = extractWorksheetRows(xml, sharedStrings);
     sections.push({
       title: sheet.name,
@@ -146,17 +151,17 @@ async function previewXlsx(zip: JSZip): Promise<PreviewSection[]> {
     : [{ title: 'Spreadsheet', lines: ['No readable sheets found.'] }];
 }
 
-async function readSharedStrings(zip: JSZip): Promise<string[]> {
-  const xml = await readZipText(zip, 'xl/sharedStrings.xml').catch(() => '');
+async function readSharedStrings(zip: PreviewZip): Promise<string[]> {
+  const xml = await readZipText(zip, 'xl/sharedStrings.xml', true);
   if (!xml) return [];
   return Array.from(xml.matchAll(/<si\b[\s\S]*?<\/si>/g)).map((m) =>
     extractTextRuns(m[0]).join(''),
   );
 }
 
-async function readWorkbook(zip: JSZip): Promise<WorkbookSheet[]> {
-  const workbookXml = await readZipText(zip, 'xl/workbook.xml').catch(() => '');
-  const relsXml = await readZipText(zip, 'xl/_rels/workbook.xml.rels').catch(() => '');
+async function readWorkbook(zip: PreviewZip): Promise<WorkbookSheet[]> {
+  const workbookXml = await readZipText(zip, 'xl/workbook.xml', true);
+  const relsXml = await readZipText(zip, 'xl/_rels/workbook.xml.rels', true);
   const rels = new Map<string, string>();
   for (const rel of relsXml.matchAll(/<Relationship\b([^>]*)\/?>/g)) {
     const attrs = parseAttrs(rel[1] ?? '');
@@ -174,7 +179,7 @@ async function readWorkbook(zip: JSZip): Promise<WorkbookSheet[]> {
     });
   }
   if (sheets.length > 0) return sheets;
-  return Object.keys(zip.files)
+  return Object.keys(zip.archive.files)
     .filter((name) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(name))
     .sort(numericPathSort)
     .map((name, i) => ({ name: `Sheet ${i + 1}`, path: name }));
@@ -215,14 +220,15 @@ function extractTextRuns(xml: string): string[] {
     .filter(Boolean);
 }
 
-async function readZipText(zip: JSZip, name: string): Promise<string> {
-  const entry = zip.file(name);
+async function readZipText(zip: PreviewZip, name: string, optional = false): Promise<string> {
+  const entry = zip.archive.file(name);
+  if (!entry && optional) return '';
   if (!entry) throw new Error(`missing ${name}`);
   const size = (entry as ZipEntryWithSize)._data?.uncompressedSize ?? 0;
   if (size > MAX_XML_ENTRY_BYTES) {
     throw new PreviewHttpError('document section too large to preview', 413);
   }
-  const xml = await entry.async('text');
+  const xml = (await zip.budget.read(entry, MAX_XML_ENTRY_BYTES)).toString('utf8');
   assertSafeXml(xml);
   return xml;
 }

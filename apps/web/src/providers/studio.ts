@@ -45,7 +45,7 @@ const runUrl = (runId: string) => `${GENERATE}/runs/${encodeURIComponent(runId)}
 /** A run at a price the user confirmed (`quoteId`) carries the desktop app's signature; a free run needs none. */
 export async function startStudioRun(projectId: string | null, body: RecipeRunRequest) {
   return request<RecipeRunResponse>(`${GENERATE}/runs`, { method: 'POST', body: JSON.stringify({ ...body, projectId }) },
-    body.quoteId ? await userApprovalHeaders('recipe-run', projectId) : {});
+    await userApprovalHeaders('recipe-run', projectId));
 }
 /** Prices a run for the user to confirm; `paid: false` means their own tool makes it. Nothing is spent. */
 export async function quoteStudioRun(projectId: string | null, body: RecipeQuoteRequest) {

@@ -91,23 +91,27 @@ export function registerCharacterRoutes(app: Express, ctx: RegisterCharacterRout
   /** Reading, the free changes, or one of the user's own actions (`requireUserApproval`). */
   type Access = 'read' | 'free' | Extract<UserApprovalAction, `character-${string}`>;
   /** Sends the refusal itself. */
-  function allowed(req: Request, res: Response, access: Access): boolean {
+  async function allowed(req: Request, res: Response, access: Access): Promise<boolean> {
     const refuse = (error: CharacterError): false => { res.status(error.status).json(error.response()); return false; };
     if (isAgentToken(req)) {
       if (access !== 'read' && access !== 'free') return refuse(new CharacterError('CHARACTER_USER_ONLY'));
       // Reading and the free changes go with the right to make art for a game.
       const grant = toolTokenRegistry.validate(bearerTokenFromRequest(req), { operation: 'media:generate', endpoint: '/api/tools/media/generate' });
-      return grant.ok || refuse(new CharacterError('CHARACTER_USER_ONLY'));
+      if (!grant.ok) return refuse(new CharacterError('CHARACTER_USER_ONLY'));
+      if (access === 'free') {
+        const project = grant.grant.projectId && getProject(ctx.db, grant.grant.projectId);
+        if (!project || gamePlanIsPending(project.metadata)) return refuse(new CharacterError('CHARACTER_USER_ONLY'));
+      }
+      return true;
     }
     if (access === 'read') return true;
-    if (access === 'free') return isLocalSameOrigin(req, resolvedPortRef.current) || refuse(new CharacterError('CHARACTER_USER_ONLY'));
-    return requireUserApproval(req, res, ctx.http, { action: access, projectId: null }) !== null;
+    return await requireUserApproval(req, res, ctx.http, { action: access === 'free' ? 'character-manage' : access, projectId: null }) !== null;
   }
 
   function on(method: 'get' | 'post' | 'patch' | 'put' | 'delete', route: string, access: Access, handler: (req: Request, res: Response) => Promise<unknown>): void {
     app[method](route, requireLocalDaemonRequest, async (req: Request, res: Response) => {
       try {
-        if (!allowed(req, res, access)) return;
+        if (!await allowed(req, res, access)) return;
         res.setHeader('Cache-Control', 'no-store');
         const result = await handler(req, res);
         // a file answers for itself

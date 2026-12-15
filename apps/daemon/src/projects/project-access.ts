@@ -2,6 +2,7 @@ import path from 'node:path';
 import { existsSync, realpathSync } from 'node:fs';
 import type { Response } from 'express';
 import { isSafeId } from '../projects.js';
+import { containsPath } from './path-policy.js';
 
 export type ProjectMutationCapability = 'rename' | 'delete' | 'duplicate' | 'writeFiles' | 'comment';
 export type AuthorizeProjectRequestOptions =
@@ -26,10 +27,6 @@ interface ProjectAccessDependencies<Database> {
 
 function canonicalPath(target: string): string {
   return existsSync(target) ? realpathSync.native(target) : path.resolve(target);
-}
-function contains(root: string, target: string): boolean {
-  const relative = path.relative(root, target);
-  return relative === '' || (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith(`..${path.sep}`));
 }
 
 /** Project storage authority only; route token and origin middleware runs first. */
@@ -58,7 +55,12 @@ export async function enforceLocalProjectDataPlaneRequest<Database>(input: Proje
     const target = existsSync(resolved)
       ? canonicalPath(resolved)
       : importedRoot ? root : path.join(root, input.projectId);
-    if (!contains(root, target)) return deny(403, 'FORBIDDEN', 'project directory is outside its storage root');
+    // Folder imports persist their canonical path. Re-resolving both sides
+    // from a replaced root would authorize the new destination by definition.
+    const expected = importedRoot ?? path.join(root, input.projectId);
+    if (!containsPath(root, target) || path.relative(expected, target) !== '') {
+      return deny(403, 'FORBIDDEN', 'project directory is outside its storage root');
+    }
   } catch (error) {
     return deny(403, 'FORBIDDEN', error instanceof Error ? error.message : 'project directory unavailable');
   }
