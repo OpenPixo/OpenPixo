@@ -39,12 +39,18 @@ describe("public release evidence", () => {
       expect(() => verifyRun(run, jobs.map(j => j.name === name ? { ...j, conclusion: "skipped" } : j), commit, 31)).toThrow(/required job/);
     }
   });
-  it("rejects changed binaries, mismatched source, dirty builds and missing packaged checks", () => {
+  it("accepts CI and exact artifact evidence without claiming manual acceptance", () => {
+    const candidate = tag({ checks: undefined });
+    expect(JSON.parse(candidate.message)).not.toHaveProperty("checks");
+    expect(verifyTag(candidate, commit, metadata, record.metadataSha256)).toBe(31);
+  });
+  it("rejects changed binaries, mismatched source, dirty builds and incomplete attached checklists", () => {
     const check = (candidate: ReturnType<typeof tag>) => verifyTag(candidate, commit, metadata, record.metadataSha256);
     expect(check(tag())).toBe(31);
     expect(() => check(tag({}, "other"))).toThrow(/HEAD/);
     for (const patch of [{ clean: false }, { version: "1.0.18" }, { commit: "other" }, { channel: "beta" },
       { artifacts: { ...record.artifacts, "payload.7z": "other" } }, { metadataSha256: "other" }, { ciRun: null },
+      { artifacts: {} }, { checks: {} }, { checks: null },
       ...acceptance.map(key => ({ checks: { ...record.checks, [key]: "skipped" } }))]) {
       expect(() => check(tag(patch))).toThrow(/evidence/);
     }

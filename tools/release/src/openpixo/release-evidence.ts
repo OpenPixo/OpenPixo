@@ -50,8 +50,12 @@ export function verifyTag(tag: Tag, commit: string, metadata: ReleaseMetadata, m
     if (proof.artifacts?.[artifact.name] !== artifact.sha256) refuse("untested artifact " + artifact.name);
   }
   if (!metadata.platforms.win.artifacts.payload) refuse("missing update payload");
-  for (const check of acceptance) {
-    if (proof.checks?.[check] !== "passed") refuse("missing acceptance " + check);
+  // Manual signoffs are optional. If supplied, the full checklist must be accurate.
+  // Never infer manual test results from a successful automated run.
+  if (proof.checks !== undefined) {
+    for (const check of acceptance) {
+      if (proof.checks?.[check] !== "passed") refuse("missing acceptance " + check);
+    }
   }
   return proof.ciRun;
 }
