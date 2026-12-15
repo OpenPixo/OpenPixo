@@ -3,6 +3,7 @@ import {
   openPanelFile,
   expectAllProjectFilesActive,
   openAllProjectFiles,
+  selectPanelView,
   answerDeleteConfirm,
 } from '@/playwright/workspace';
 import { expect, test } from '@/playwright/suite';
@@ -1756,17 +1757,10 @@ test('[P1] project detail conversations menu supports new chat, search, and rece
   await expect(page.getByTestId('conversation-meta-conv-new-history')).toHaveText(/^(now|1m)$/);
 });
 
-test('[P0] project detail share menu copies the current share link for uploaded html artifacts', async ({ page }) => {
-  // Upload opens the file in Library immediately, so the first deployment read may
-  // precede the upload helper's return. Seed the deterministic file name so
-  // that read receives the deployment instead of a stale empty fixture.
-  let uploadedName = 'share-link-copy.html';
+test('[P0] project detail share dialog copies the current share link for an uploaded HTML game', async ({ page }) => {
   await page.addInitScript(() => {
     const store: string[] = [];
-    Object.defineProperty(window, '__copiedTexts', {
-      value: store,
-      configurable: true,
-    });
+    Object.defineProperty(window, '__copiedTexts', { value: store, configurable: true });
     Object.defineProperty(navigator, 'clipboard', {
       value: {
         writeText(text: string) {
@@ -1777,104 +1771,25 @@ test('[P0] project detail share menu copies the current share link for uploaded 
       configurable: true,
     });
   });
-  await page.route('**/api/projects/*/deployments', async (route) => {
-    await route.fulfill({
-      json: {
-        deployments: uploadedName
-          ? [{
-              id: 'ready-share-link',
-              projectId: getProjectIdFromApiPath(route.request().url()),
-              fileName: uploadedName,
-              providerId: 'vercel-self',
-              url: 'https://share-preview.example',
-              deploymentCount: 1,
-              target: 'preview',
-              status: 'ready',
-              createdAt: 1,
-              updatedAt: 2,
-            }]
-          : [],
-      },
-    });
-  });
 
-  await page.goto('/');
-  await createProject(page, 'Share link copy flow', {
-  });
-  await expectWorkspaceReady(page);
-
-  uploadedName = await uploadTinyHtml(page, 'share-link-copy.html', '<!doctype html><html><body><h1>Share link copy</h1></body></html>', {
-  });
-  await openUploadedHtmlArtifactPreview(page, uploadedName);
-
-  await openShareMenu(page);
-  await page.getByRole('menuitem', { name: /^Copy share link$/i }).click();
-  await expect(page.getByRole('menuitem', { name: /^Copied!$/i })).toBeVisible();
-
+  const url = 'https://play.example/share-link-copy';
+  await openUploadedGameShare(page, 'Share link copy flow', url, 'live');
+  await page.getByTestId('share-copy').click();
+  await expect(page.getByTestId('share-copy')).toHaveText('Copied');
   const copied = await page.evaluate(() => (window as typeof window & { __copiedTexts?: string[] }).__copiedTexts ?? []);
-  expect(copied.at(-1)).toBe('https://share-preview.example');
+  expect(copied).toEqual([url]);
 });
 
-test('[P0] project detail share menu opens the current share page for uploaded html artifacts', async ({ page }) => {
-  // See the copy-link case above: FileViewer can ask for deployments before
-  // the upload helper returns and assigns the persisted file name.
-  let uploadedName = 'share-page-open.html';
-  await page.addInitScript(() => {
-    const opened: string[] = [];
-    Object.defineProperty(window, '__openedUrls', {
-      value: opened,
-      configurable: true,
-    });
-    const originalOpen = window.open.bind(window);
-    window.open = ((...args: Parameters<typeof window.open>) => {
-      if (typeof args[0] === 'string') opened.push(args[0]);
-      return originalOpen(...args);
-    }) as typeof window.open;
+test('[P0] project detail share dialog opens the current share page for an uploaded HTML game', async ({ page }) => {
+  const url = 'https://play.example/share-page-open';
+  const opened: unknown[] = [];
+  await page.route('**/api/system/open-external', async route => {
+    opened.push({ method: route.request().method(), body: route.request().postDataJSON() });
+    await route.fulfill({ json: { ok: true } });
   });
-  await page.route('**/api/projects/*/deployments', async (route) => {
-    await route.fulfill({
-      json: {
-        deployments: uploadedName
-          ? [{
-              id: 'protected-share-link',
-              projectId: getProjectIdFromApiPath(route.request().url()),
-              fileName: uploadedName,
-              providerId: 'vercel-self',
-              url: 'https://protected-share.example',
-              deploymentCount: 1,
-              target: 'preview',
-              status: 'protected',
-              createdAt: 1,
-              updatedAt: 2,
-            }]
-          : [],
-      },
-    });
-  });
-
-  // This scenario creates through Playwright's APIRequestContext rather than
-  // the browser UI, so the Web cannot inherit its normal same-session creation
-  // witness. Give the page an exact writable Personal/owner identity and bind
-  // the project-scope bootstrap to that same identity. Do not make the share
-  // control writable by weakening the shared-project authority gate.
-
-  await page.goto('/');
-  await createProject(page, 'Open share page flow', {
-  });
-  await expectWorkspaceReady(page);
-
-  uploadedName = await uploadTinyHtml(page, 'share-page-open.html', '<!doctype html><html><body><h1>Open share page</h1></body></html>', {
-  });
-  await openUploadedHtmlArtifactPreview(page, uploadedName);
-
-  await openShareMenu(page);
-  await page.getByRole('menuitem', { name: /Open share page/i }).click();
-
-  await expect
-    .poll(() =>
-      page.evaluate(() => (window as typeof window & { __openedUrls?: string[] }).__openedUrls ?? []),
-    )
-    .toContain('https://protected-share.example/');
+  await openUploadedGameShare(page, 'Open share page flow', url, 'under_review');
+  await page.getByTestId('share-open').click();
+  await expect.poll(() => opened).toEqual([{ method: 'POST', body: { url } }]);
 });
 
 test('[P1] home design card deletion supports cancel and confirm flows', async ({ page }) => {
@@ -3097,23 +3012,35 @@ function getProjectContextFromUrl(page: Page) {
   return { projectId, conversationId };
 }
 
-function getProjectIdFromApiPath(rawUrl: string) {
-  const url = new URL(rawUrl);
-  const [, projectId] = url.pathname.match(/\/api\/projects\/([^/]+)/) ?? [];
-  if (!projectId) throw new Error(`unexpected project api path: ${url.pathname}`);
-  return projectId;
-}
-
-// Share opens straight onto the link/asset-shaped rows — share link, share
-// page, deploy targets, save-as-template. These used to live under the old
-// popover's "Export" tab; the split moved them to Share and left Export as a
-// pure file-format menu, so the callers below take the Share door now. The
-// popover shell is still shared between the two, so the locator is unchanged.
-async function openShareMenu(page: Page) {
-  await page.getByRole('button', { name: /^Share$/i }).click();
-  const menu = page.locator('.share-menu-popover[role="menu"]');
-  await expect(menu).toBeVisible();
-  return menu;
+async function openUploadedGameShare(page: Page, title: string, url: string, state: 'live' | 'under_review') {
+  // Sharing belongs to the game. Keep the real upload, file preview and project
+  // authority checks, and supply only the already-published link and room state.
+  await page.goto('/');
+  await createProject(page, title);
+  await expectWorkspaceReady(page);
+  const { projectId } = getProjectContextFromUrl(page);
+  const base = '/api/projects/' + encodeURIComponent(projectId);
+  await page.route('**' + base + '/publish', async route => {
+    expect(route.request().method()).toBe('GET');
+    await route.fulfill({ json: {
+      available: true, termsAccepted: true, termsUrl: 'https://rules.example/sharing', job: null,
+      game: {
+        shareId: new URL(url).pathname.slice(1), title, url, state, version: 2, playsThisMonth: 3,
+        publishedAt: '2026-11-01T00:00:00Z', updatedAt: '2026-11-02T00:00:00Z',
+      },
+    } });
+  });
+  await page.route('**' + base + '/rooms', async route => {
+    expect(route.request().method()).toBe('GET');
+    await route.fulfill({ json: {
+      sdkInstalled: false, usage: null, paused: false, maxPlayers: 8, creditsPerPlayerHour: 9,
+    } });
+  });
+  const name = await uploadTinyHtml(page, 'index.html', '<!doctype html><html><body><h1>Game</h1></body></html>');
+  await openUploadedHtmlArtifactPreview(page, name);
+  await selectPanelView(page, 'game');
+  await page.getByTestId('game-share').click();
+  await expect(page.getByTestId('share-link')).toHaveValue(url);
 }
 
 function escapeRegExp(value: string): string {

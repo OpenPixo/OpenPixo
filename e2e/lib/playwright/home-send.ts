@@ -8,7 +8,8 @@ import { T } from '../timeouts.js';
 // leaving the project, conversation and upload endpoints on the test daemon.
 export async function gotoImageTaskHome(page: Page) {
   await page.route('**/api/skills', route => route.fulfill({ json: { skills: [{
-    id: 'handoff-illustration',
+    // Only the display name is synthetic. Project creation checks the bundled ID.
+    id: 'game-key-image',
     name: 'HandoffIllustration',
     description: 'Illustrate one game screen.',
     triggers: [],

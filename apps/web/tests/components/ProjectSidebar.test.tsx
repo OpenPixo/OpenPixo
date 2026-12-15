@@ -78,11 +78,13 @@ describe('project sidebar renders the Home rail', () => {
     expect(localStorage.getItem(RAIL_OPEN_STORAGE_KEY)).toBeNull();
   });
 
-  it('keeps the rail compact and the list empty until the project exists, without remounting the workbench', () => {
+  it('keeps the rail width stable and the list empty until the project exists, without remounting the workbench', () => {
     const mounted = render(view(false));
     const draft = screen.getByRole('textbox', { name: 'Draft' });
-    expect(rail().dataset.open).toBe('false');
+    expect(rail().dataset.open).toBe('true');
+    expect(screen.getByText('Recent 0 · game/session')).toBeTruthy();
     mounted.rerender(view(true));
+    expect(rail().dataset.open).toBe('true');
     expect(screen.getByText('Recent 1 · game/session')).toBeTruthy();
     expect(screen.getByRole('textbox', { name: 'Draft' })).toBe(draft);
   });

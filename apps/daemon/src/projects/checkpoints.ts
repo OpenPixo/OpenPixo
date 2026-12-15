@@ -4,7 +4,7 @@ import { CHECKPOINT_MAX_UNTRACKED_FILE_BYTES, checkpointStoreExcludes, exceedsCh
 import { isReservedProjectFilePath, RESERVED_PROJECT_FILE_SEGMENTS } from '../project-reserved-paths.js';
 import { isPackageStorePath, PACKAGE_STORE_DIR_NAMES } from '../project-ignored-dirs.js';
 import { createHash, randomUUID } from 'node:crypto';
-import { access, copyFile, lstat, mkdir, mkdtemp, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { access, copyFile, lstat, mkdir, mkdtemp, realpath, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { CHECKPOINT_DIFF_LIMITS } from '@openpixo/contracts';
@@ -356,9 +356,14 @@ export class ProjectCheckpoints {
     const scope = await this.gitDir() ? await this.scope() : 'main';
     const cache = path.join(path.dirname(index), scope === 'main' ? STAT_CACHE_FILE : `${STAT_CACHE_FILE}-${scope}`);
     if (!await pathExists(cache)) await untilAborted(this.buildStatCache(cache), this.signal);
-    let seeded = false;
-    try { await copyFile(cache, index); seeded = true; } catch { /* Read from nothing below. */ }
-    try { await this.readFolderInto(index, { seeded }); }
+    const scanStarted = Math.floor(Date.now() / 1000);
+    let seedTime: number | undefined;
+    try {
+      const cached = await lstat(cache);
+      await copyFile(cache, index);
+      seedTime = Math.floor(cached.mtimeMs / 1000);
+    } catch { await removeDisposableIndex(index); }
+    try { await this.readFolderInto(index, { seedTime }); }
     catch (error) {
       if (!(error as { unreadableSeed?: boolean }).unreadableSeed) throw error;
       // A damaged cache is rebuilt, never trusted.
@@ -370,7 +375,7 @@ export class ProjectCheckpoints {
     if ((await this.git(['ls-tree', '-r', tree])).split('\n').some(entry => entry.startsWith('160000 '))) {
       throw new CheckpointError('CHECKPOINT_UNAVAILABLE', 'unsupported_repository');
     }
-    await keepStatCache(index, cache);
+    await keepStatCache(index, cache, scanStarted);
     return tree;
   }
 
@@ -380,9 +385,13 @@ export class ProjectCheckpoints {
       build = (async () => {
         const building = `${cache}-${randomUUID()}`;
         try {
-          await this.readFolderInto(building, { seeded: false, detached: true });
+          const scanStarted = Math.floor(Date.now() / 1000);
+          await this.readFolderInto(building, { detached: true });
           // Git writes no index for a folder with nothing to record; there is nothing to reuse then.
-          if (await pathExists(building)) await rename(building, cache);
+          if (await pathExists(building)) {
+            await utimes(building, scanStarted, scanStarted);
+            await rename(building, cache);
+          }
         } finally { await removeDisposableIndex(building); }
       })().finally(() => statCacheBuilds.delete(cache));
       statCacheBuilds.set(cache, build);
@@ -394,20 +403,24 @@ export class ProjectCheckpoints {
   /**
    * Fills `index` with what a snapshot records: the project's tracked entries (without stat data,
    * assume-unchanged or skip-worktree bits; tracked ignored files stay tracked) plus every file
-   * `git add -A` finds, minus `SNAPSHOT_EXCLUSIONS` and large untracked files. A `seeded` index
+   * `git add -A` finds, minus `SNAPSHOT_EXCLUSIONS` and large untracked files. A seeded index
    * already holds the last snapshot and keeps the stat data of entries that are still right.
    */
-  private async readFolderInto(index: string, options: { seeded: boolean; detached?: boolean }): Promise<void> {
+  private async readFolderInto(index: string, options: { seedTime?: number | undefined; detached?: boolean }): Promise<void> {
     const git = (args: string[], target?: string, input?: string): Promise<string> => options.detached
       ? this.gitWith(args, { index: target, input, detached: true }) : this.git(args, target, input);
     // Independent reads, side by side: on Windows each Git start costs tens of milliseconds.
     const [trackedRaw, untracked, seed] = await Promise.all([
-      git(['ls-files', '--stage', '-z']), this.untrackedFiles(git), options.seeded ? this.readSeed(index, git) : null,
+      git(['ls-files', '--stage', '-z']), this.untrackedFiles(git), options.seedTime !== undefined ? this.readSeed(index, git) : null,
     ]);
     const { large } = untracked;
     const trackedListing = withoutReservedEntries(trackedRaw);
-    if (seed !== null) await this.reconcileSeed(index, trackedListing, untracked, seed, git);
-    else await git(['update-index', '-z', '--index-info'], index, trackedListing);
+    if (seed !== null && options.seedTime !== undefined) {
+      await this.reconcileSeed(index, trackedListing, untracked, seed, git);
+      // Git rechecks equal-size files as recent as the index. A copy or update-index
+      // can advance that timestamp and hide edits made in the previous scan's tick.
+      await utimes(index, options.seedTime, options.seedTime);
+    } else await git(['update-index', '-z', '--index-info'], index, trackedListing);
     const pathspecFile = `${index}.pathspec`;
     await writeFile(pathspecFile, `${['.', ...SNAPSHOT_EXCLUSIONS, ...[...large].map(file => `:(exclude,literal)${file}`)].join('\0')}\0`);
     try {
@@ -835,10 +848,11 @@ async function removeDisposableIndex(index: string): Promise<void> {
 }
 
 /** Keeps a snapshot's index for the next one. Best effort: without it the next read is only slower. */
-async function keepStatCache(index: string, cache: string): Promise<void> {
+async function keepStatCache(index: string, cache: string, scanStarted: number): Promise<void> {
   const next = `${cache}-${randomUUID()}`;
   try {
     await copyFile(index, next);
+    await utimes(next, scanStarted, scanStarted);
     await rename(next, cache);
   } catch { await rm(next, { force: true }).catch(() => {}); }
 }

@@ -94,7 +94,9 @@ export function ProjectSidebar({ conversationsReady = true, projects, activeProj
       document.removeEventListener('keydown', keyDown);
     };
   }, [toggle]);
-  const railOpen = conversationsReady && (compact ? overlayOpen : open);
+  // Reserve the user's chosen width on the first frame. Only the Recent
+  // rows depend on the create response, not the size of the workbench.
+  const railOpen = compact ? overlayOpen : open;
   useEffect(() => {
     if (userSetRef.current) {
       userSetRef.current = false;

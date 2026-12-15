@@ -926,6 +926,7 @@ describe('ProjectView mounted from a Home send before the create answers (OPEND-
     const view = renderProjectView(project('p-new'), vi.fn(), { creationHandoff: pendingHandoff });
     await waitFor(() => expect(chatPaneMounts.count).toBe(1));
     expect(mockedListConversations).not.toHaveBeenCalled();
+    expect(mockedUseProjectFileEvents.mock.calls.at(-1)?.slice(0, 2)).toEqual(['p-new', false]);
 
     view.rerender(projectViewElement(project('p-new'), vi.fn(), {
       creationHandoff: { ...pendingHandoff, persisted: true },
@@ -935,6 +936,7 @@ describe('ProjectView mounted from a Home send before the create answers (OPEND-
     await waitFor(() => {
       expect(screen.getByTestId('active-conversation').textContent).toBe('conv-seed');
     });
+    expect(mockedUseProjectFileEvents.mock.calls.at(-1)?.slice(0, 2)).toEqual(['p-new', true]);
     // The conversation list answering is the pane learning its id, not a
     // conversation switch: the pane is never remounted.
     expect(chatPaneMounts.count).toBe(1);

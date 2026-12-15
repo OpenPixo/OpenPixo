@@ -3576,7 +3576,7 @@ export function ProjectView({
       return;
     }
   }, [coalescedFileChangedRefresh, iframeKeepAlivePool, onProjectsRefresh, recoverMaterializedConversations, project.id, projectRunAuthorityKey]);
-  const projectEventsEnabled = daemonLive;
+  const projectEventsEnabled = daemonLive && !projectReadsHeld;
   useProjectFileEvents(project.id, projectEventsEnabled, handleProjectEvent, {
     onConnectedChange: setProjectEventsSseConnected,
     // Files or comments can change after their initial snapshots but before

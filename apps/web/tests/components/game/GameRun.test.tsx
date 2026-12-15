@@ -446,13 +446,23 @@ it('looks again when the agent turn ends and when the window comes back', async 
   expect(callsTo(fetchMock, '/game/run')).toHaveLength(before + 2);
 });
 
-it('reads nothing while the project row is held', async () => {
+it('holds the game controls in place without reads or actions before creation', async () => {
   const fetchMock = vi.fn(async () => result({ status: 'idle' }));
   vi.stubGlobal('fetch', fetchMock);
   renderGameView({ probeHeld: true, controls: { verifyAvailable: true, startRequest: { kind: 'run-game', nonce: 1 } } });
   await act(async () => vi.advanceTimersByTimeAsync(3_000));
   expect(fetchMock).not.toHaveBeenCalled();
-  expect(screen.getByRole('toolbar').querySelectorAll('button')).toHaveLength(0);
+  const panel = screen.getByTestId('panel-game-view');
+  expect(panel.getAttribute('aria-busy')).toBe('true');
+  expect(screen.getByTestId('game-run-start')).toBeTruthy();
+  expect(screen.getByTestId('game-verify')).toBeTruthy();
+  expect(screen.getByTestId('panel-game-tuning-toggle')).toBeTruthy();
+  for (const button of panel.querySelectorAll('button')) {
+    expect(button.disabled).toBe(true);
+    fireEvent.click(button);
+  }
+  await flush();
+  expect(fetchMock).not.toHaveBeenCalled();
 });
 
 it('ignores a stale GET after a newer start result', async () => {

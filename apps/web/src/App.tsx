@@ -1591,9 +1591,8 @@ function AppInner() {
   /**
    * Enter the project frame for a Home send NOW, before anything is awaited.
    * The id is client-owned and the daemon accepts that exact id for
-   * idempotent retries. Keep the real ProjectView unmounted until the response
-   * settles; the pending surface is deliberately read-free so an unpersisted
-   * project cannot fan out unauthorized conversation/file/presence requests.
+   * idempotent retries. The mounted ProjectView holds its reads until creation
+   * succeeds. EntryView must also ignore this row during the route transition.
    *
    * Home calls this on the click tick. `handleCreateProject` also calls it for
    * auto-send creates that did not come through Home's composer.
@@ -2847,7 +2846,9 @@ function AppInner() {
         onBeginProjectCreation={beginOptimisticProjectCreation}
 
         skills={enabledFunctionalSkills}
-        projects={projects}
+        projects={pendingProjectCreation && !pendingProjectCreation.created
+          ? projects.filter(project => project.id !== pendingProjectCreation.projectId)
+          : projects}
         agents={agents}
         agentsLoading={agentsLoading}
 

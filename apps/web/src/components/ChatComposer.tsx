@@ -3023,6 +3023,12 @@ export const ChatComposer = forwardRef<ChatComposerHandle, Props>(
           <p id={sendHintId} className={styles.sendHint} data-testid="chat-send-hint">
             {t(streaming ? 'chat.sendHintRunning' : 'chat.sendHint')}
           </p>
+        ) : streaming && (inputDisabled || sendDisabled) ? (
+          // Keep the composer in place while the first send is being saved.
+          // A disabled shortcut must not be exposed to assistive technology.
+          <p aria-hidden="true" className={styles.sendHint} style={{ visibility: 'hidden' }}>
+            {t('chat.sendHintRunning')}
+          </p>
         ) : null}
         {/* #5517 renders no working-dir row inside a project — its ChatComposer
             imports WorkingDirPicker but never mounts it. Product chose full
