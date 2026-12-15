@@ -22,13 +22,15 @@ describe('project create preparation deadline', () => {
     await suite.with.toolsDev(async ({ webUrl }) => {
       const base = webUrl.replace(/\/$/, '');
       const projectId = randomUUID();
+      const skillId = 'game-design-doc';
       const response = await fetch(`${base}/api/projects`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           id: projectId,
           name: 'Deadline project',
-          skillId: null,
+          // A null skill skips the catalogue scan and can finish within one tick.
+          skillId,
           metadata: { kind: 'prototype' },
           pendingPrompt: 'Make a landing page for a coffee shop',
         }),
@@ -40,11 +42,13 @@ describe('project create preparation deadline', () => {
       expect(body.error?.code).toBe('PROJECT_CREATE_PREPARATION_TIMEOUT');
       expect(body.error?.retryable).toBe(true);
 
+      // Confirm the selected skill is present and check persistence after a full scan.
+      const catalog = await requestJson<{ skills: Array<{ id: string }> }>(webUrl, '/api/skills');
+      expect(catalog.skills.some((skill) => skill.id === skillId)).toBe(true);
       const list = await requestJson<ProjectListResponse>(webUrl, '/api/projects');
       expect(list.projects.some((project) => project.id === projectId)).toBe(false);
     }, {
-      // A 1ms ceiling makes every real preparation read overrun it; the
-      // route's own accumulated-time check turns that into the 504.
+      // Exercise the real multi-file preparation path with a short deadline.
       env: { PIXO_PROJECT_CREATE_PREPARATION_TIMEOUT_MS: '1' },
     });
   }, 180_000);

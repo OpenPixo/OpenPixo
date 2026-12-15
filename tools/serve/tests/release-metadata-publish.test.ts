@@ -45,8 +45,14 @@ async function writeReleaseNote(
   );
 }
 
+// Each release command starts a fresh Node process. On Windows the four
+// channels run more than twenty children before the final storage check.
+const channelTimeout = process.platform === "win32" ? 30_000 : undefined;
+
 describe("shared release metadata publisher", () => {
-  it("publishes complete beta, prerelease, preview, and stable metadata through the release storage fixture", async () => {
+  it("publishes complete beta, prerelease, preview, and stable metadata through the release storage fixture", {
+    timeout: channelTimeout && 4 * channelTimeout,
+  }, async () => {
     const repoRoot = resolve(import.meta.dirname, "../../..");
     const root = await mkdtemp(join(tmpdir(), "pixo-release-metadata-publish-"));
     const server = await startReleaseStorageFixtureServer();
@@ -267,7 +273,9 @@ describe("shared release metadata publisher", () => {
     })).rejects.toThrow(/exceeds release version/);
   });
 
-  it("builds planned release-note and metadata artifacts without storage access in dry-run mode", async () => {
+  it("builds planned release-note and metadata artifacts without storage access in dry-run mode", {
+    timeout: channelTimeout,
+  }, async () => {
     const repoRoot = resolve(import.meta.dirname, "../../..");
     const root = await mkdtemp(join(tmpdir(), "pixo-release-metadata-dry-run-"));
     const version = "1.2.3";
@@ -349,7 +357,9 @@ describe("shared release metadata publisher", () => {
   // Missing release notes must not stop a stable release. The whole chain has
   // to agree that "no notes" is a complete outcome: an absent plan, an absent
   // publication, metadata without a releaseNote block, and a verify pass.
-  it("publishes stable metadata when the release has no release notes at all", async () => {
+  it("publishes stable metadata when the release has no release notes at all", {
+    timeout: channelTimeout,
+  }, async () => {
     const repoRoot = resolve(import.meta.dirname, "../../..");
     const root = await mkdtemp(join(tmpdir(), "pixo-release-metadata-no-notes-"));
     const version = "1.2.3";
