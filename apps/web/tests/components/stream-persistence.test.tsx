@@ -84,8 +84,9 @@ vi.mock('../../src/components/AppChromeHeader', () => ({
 }));
 
 vi.mock('../../src/components/ChatPane', () => ({
-  ChatPane: ({ onSend }: { onSend: typeof harness.onSend }) => {
-    harness.onSend = onSend;
+  ChatPane: ({ onSend, sendDisabled }: { onSend: typeof harness.onSend; sendDisabled: boolean }) => {
+    // The composer cannot send until ProjectView has loaded the transcript.
+    harness.onSend = sendDisabled ? null : onSend;
     return null;
   },
 }));
@@ -147,7 +148,7 @@ async function startRun(): Promise<StreamHandlers> {
     />,
   );
   await waitFor(() => expect(harness.onSend).toBeTruthy());
-  void harness.onSend!('make a game', []);
+  await act(async () => { await harness.onSend!('make a game', []); });
   await waitFor(() => expect(handlers).toBeTruthy());
   vi.useFakeTimers();
   saveMessage.mockClear();

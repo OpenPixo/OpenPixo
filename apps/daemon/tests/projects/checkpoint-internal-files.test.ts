@@ -4,7 +4,7 @@
 // rewind it. The runs here are fake: no agent or model is involved.
 
 import { execFileSync } from 'node:child_process';
-import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import type { Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -143,6 +143,21 @@ afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   await rm(root, { recursive: true, force: true });
+});
+
+it('records an equal-size rewrite from the same clock tick as the previous index', async () => {
+  // Emulate Git on a filesystem that reports only whole-second timestamps.
+  await writeFile(path.join(root, 'gitconfig'), '[core]\n\ttrustctime = false\n\tcheckStat = minimal\n');
+  const tick = Math.floor(Date.now() / 1000) - 10;
+  await utimes(html, tick, tick);
+  // The scan starts on that tick, but Git finishes writing its index later.
+  vi.setSystemTime(tick * 1000);
+  const first = await checkpoints().snapshot({ summary: 'before' }).finally(() => vi.useRealTimers());
+  await writeFile(html, '<html>first</html>');
+  await utimes(html, tick, tick);
+  const completed = await checkpoints().finish(first!.id);
+  expect(completed.runChanges).toEqual([{ path: 'index.html', status: 'modified' }]);
+  expect((await checkpoints().fileVersion(first!.id, 'index.html', 'after')).bytes.toString()).toBe('<html>first</html>');
 });
 
 describe.each([

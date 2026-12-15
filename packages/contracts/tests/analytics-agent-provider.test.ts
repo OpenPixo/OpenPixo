@@ -12,13 +12,14 @@ describe('agentIdToTracking', () => {
     expect(agentIdToTracking('opencode')).toBe('opencode');
     expect(agentIdToTracking('byok-opencode')).toBe('byok_opencode');
     expect(agentIdToTracking('openpixo-agent')).toBe('openpixo_agent');
+    expect(agentIdToTracking('antigravity')).toBe('antigravity');
     expect(agentIdToTracking('totally-unknown-agent')).toBe('other');
     expect(agentIdToTracking(null)).toBe('other');
     expect(agentIdToTracking(undefined)).toBe('other');
   });
 
   it.each([
-    'aider', 'amp', 'antigravity', 'atomcode', 'codebuddy', 'copilot',
+    'aider', 'amp', 'atomcode', 'codebuddy', 'copilot',
     'cursor-agent', 'deepseek', 'deepseek-harness', 'devin', 'gemini',
     'grok-build', 'hermes', 'kilo', 'kimi', 'kiro', 'mimo', 'pi',
     'qoder', 'qwen', 'reasonix', 'trae-cli', 'vibe',

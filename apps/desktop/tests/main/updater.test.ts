@@ -4094,13 +4094,18 @@ it.each(['failed', 'cancelled'] as const)('journals %s checks with an independen
   try {
     await updater.checkForUpdates();
     await updater.checkForUpdates();
-    await vi.waitFor(async () => expect(await readdir(observationRoot)).toHaveLength(2));
-    for (const flowId of await readdir(observationRoot)) {
-      const events = await Promise.all(['started', 'result'].map(async phase => JSON.parse(await readFile(join(observationRoot, flowId, 'stages', `check-${phase}.json`), 'utf8'))));
-      expect(events[0]).toMatchObject({ flow_id: flowId, stage: 'check', result: 'started', to_version: null });
-      expect(events[1]).toMatchObject({ flow_id: flowId, stage: 'check', result, reason_code: result === 'failed' ? 'check_failed' : 'cancelled' });
-      expect(JSON.stringify(events)).not.toContain('/private');
-    }
+    // A directory exists before the asynchronous journal finishes its result.
+    await vi.waitFor(async () => {
+      const flows = await readdir(observationRoot);
+      expect(flows).toHaveLength(2);
+      for (const flowId of flows) {
+        const events = await Promise.all(['started', 'result'].map(async phase =>
+          JSON.parse(await readFile(join(observationRoot, flowId, 'stages', `check-${phase}.json`), 'utf8'))));
+        expect(events[0]).toMatchObject({ flow_id: flowId, stage: 'check', result: 'started', to_version: null });
+        expect(events[1]).toMatchObject({ flow_id: flowId, stage: 'check', result, reason_code: result === 'failed' ? 'check_failed' : 'cancelled' });
+        expect(JSON.stringify(events)).not.toContain('/private');
+      }
+    }, { timeout: 5_000 });
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
