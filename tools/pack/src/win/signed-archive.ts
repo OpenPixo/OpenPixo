@@ -7,6 +7,7 @@ import { join, relative } from "node:path";
 import { promisify } from "node:util";
 
 import { winResources } from "../resources/index.js";
+import { isPrivateConfig } from "./distribution-files.js";
 import { verifyWinPublisher } from "./sign.js";
 import type { WinBuiltAppManifest, WinPaths } from "./types.js";
 
@@ -24,6 +25,7 @@ async function archivedFiles(root: string): Promise<Set<string>> {
     if (entry.isDirectory()) continue;
     const path = relative(root, join(entry.parentPath, entry.name));
     if (!entry.isFile()) throw new Error(`Unsupported Windows archive entry: ${path}`);
+    if (isPrivateConfig(entry.name)) throw new Error("Private configuration in Windows archive: " + path);
     files.add(path);
   }
   if (!files.delete("OpenPixo.exe")) throw new Error("Missing Windows archive executable");
