@@ -788,7 +788,7 @@ describe("server-side atomic operations", () => {
       expect(result.gracefulAccepted).toBe(false);
       await vi.waitFor(async () => {
         await expect(findSidecarProcesses(stable)).resolves.toEqual([]);
-      });
+      }, { timeout: process.platform === "win32" ? FIXTURE_READY_TIMEOUT_MS : 1_000 });
       await expect(findSidecarProcesses(beta)).resolves.toHaveLength(1);
     } finally {
       await stopSidecar(stable, { killGraceMs: 2_000, termGraceMs: 0 }).catch(() => undefined);
@@ -1215,7 +1215,7 @@ describe("server-side atomic operations", () => {
         replacement?.stop({ killGraceMs: 2_000, termGraceMs: 0 }).catch(() => undefined),
       ]);
     }
-  }, 10_000);
+  }, process.platform === "win32" ? 20_000 : 10_000);
 
   it("quick-fails stamp-only recovery when multiple generation roots are ambiguous", async () => {
     const fixture = fileURLToPath(new URL("./fixtures/stamped-child.ts", import.meta.url));
@@ -1324,7 +1324,7 @@ describe("server-side atomic operations", () => {
         second.stop({ killGraceMs: 2_000, termGraceMs: 0 }).catch(() => undefined),
       ]);
     }
-  }, 10_000);
+  }, process.platform === "win32" ? 20_000 : 10_000);
 
   it("stops its spawned generation after the process hides its argv stamp", async () => {
     const fixture = fileURLToPath(new URL("./fixtures/renamed-child.ts", import.meta.url));
