@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -39,6 +39,13 @@ describe('project notes for OpenCode', () => {
     expect(files[0]!.startsWith(path.join(dataDir, 'agent-runtime', 'opencode', 'project-notes', 'p1'))).toBe(true);
     expect(await readFile(files[0]!, 'utf8')).toBe('# Notes\nPlayer: src/player.ts\n');
     expect(changedSinceSnapshot).toBeNull();
+  });
+
+  it('does not snapshot a hard-linked file from outside the project', async () => {
+    const source = path.join(root, 'private');
+    await writeFile(source, 'outside marker');
+    await link(source, path.join(projectDir, 'AGENTS.md'));
+    expect((await stage()).files).toEqual([]);
   });
 
   it('takes the first name OpenCode looks for', async () => {

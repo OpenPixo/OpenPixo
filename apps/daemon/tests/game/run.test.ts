@@ -6,7 +6,7 @@ import express, { type Response } from 'express';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { EngineProfile, GameRunStatus } from '@openpixo/contracts';
 import { closeDatabase, insertProject, openDatabase } from '../../src/db.js';
-import { GAME_RUN_LOG_LIMIT, GameRunManager, gameRunUrlFromOutput, type GameRunContext } from '../../src/game/run.js';
+import { GAME_RUN_LOG_LIMIT, GameRunManager, gameWebServerArgs, gameRunUrlFromOutput, type GameRunContext } from '../../src/game/run.js';
 import { gameToolResolver } from '../../src/game/verify.js';
 import { requireLocalDaemonRequest } from '../../src/http/local-daemon-request.js';
 import { registerGameRunRoutes, type RegisterGameRunRoutesDeps } from '../../src/routes/game-run.js';
@@ -32,8 +32,8 @@ beforeEach(async () => {
     const descendant = cp.spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'inherit' });
     fs.writeFileSync(path.join(data, 'process.json'), JSON.stringify({ descendantPid: descendant.pid, args, data }));
     const at = args.indexOf('--port');
-    if (at >= 0) {
-      const port = Number(args[at + 1]);
+    if (at >= 0 || (args[0] === 'run' && process.env.PORT)) {
+      const port = Number(at >= 0 ? args[at + 1] : process.env.PORT);
       const server = http.createServer((_req, res) => res.end('game'));
       server.listen(port, '127.0.0.1', () => {
         process.stdout.write('x'.repeat(${GAME_RUN_LOG_LIMIT + 128}));
@@ -73,8 +73,19 @@ it('starts a game in its own mode, not the packaged daemon\u2019s', async () => 
   vi.stubEnv('NODE_ENV', 'production');
   const runs = manager();
   await runs.start('game', async () => context());
-  await vi.waitFor(() => expect(runs.status('game').status).toBe('running'), { timeout: 10_000 });
+  await vi.waitFor(() => {
+    const state = runs.status('game');
+    expect(state.status, state.message ?? state.logTail?.slice(-1200)).toBe('running');
+  }, { timeout: 10_000 });
   expect(JSON.parse(await readFile(path.join(dataDir, 'launch-mode.json'), 'utf8'))).toBeNull();
+  const records = path.join(dataDir, 'game-processes', 'active');
+  const filename = (await readdir(records)).find(name => name.endsWith('.json'));
+  expect(filename).toBeTruthy();
+  const record = JSON.parse(await readFile(path.join(records, filename!), 'utf8'));
+  expect(record).toMatchObject({ ownerPid: process.pid, pid: expect.any(Number), spawnedAtMs: expect.any(Number), ownerStartedAtMs: expect.any(Number) });
+  expect(record.spawnReturnedAtMs).toBeGreaterThanOrEqual(record.spawnedAtMs);
+  await runs.stop('game');
+  await vi.waitFor(async () => expect(await readdir(records)).toEqual([]));
 });
 
 // 2026-11-28 review: `--strictPort` is Vite's own flag; other dev servers refuse to start with it.
@@ -246,4 +257,17 @@ it('runs the HTTP lifecycle once per project, bounds logs, and stops the entire 
     if (descendantPid) { try { process.kill(descendantPid, 'SIGKILL'); } catch {} }
     server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); closeDatabase();
   }
+});
+
+it.each([
+  ['vite --configLoader native --host 127.0.0.1', ['--host', '127.0.0.1', '--port', '5001', '--strictPort']],
+  ['vite preview', ['--host', '127.0.0.1', '--port', '5001', '--strictPort']],
+  ['next dev', ['--hostname', '127.0.0.1', '--port', '5001']],
+  ['parcel index.html', ['--host', '127.0.0.1', '--port', '5001']],
+  ['node scripts/server.js', []],
+  ['react-scripts start', []],
+  ['echo vite && node serve.js', []],
+] as const)('selects only flags understood by %s', (script, extra) => {
+  expect(gameWebServerArgs(script, ['npm','run','dev'], 5001)).toEqual(['run','dev', ...(extra.length ? ['--'] : []), ...extra]);
+  expect(gameWebServerArgs(script, ['pnpm','run','dev'], 5001)).toEqual(['run','dev', ...extra]);
 });

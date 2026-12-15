@@ -1419,7 +1419,7 @@
         "en": "Item icon set",
         "zh-CN": "道具图标组"
       },
-      "version": "0.2.1",
+      "version": "0.3.0",
       "kind": "recipe",
       "source": "./plugins/_official/recipes/item-icon-set",
       "engines": [

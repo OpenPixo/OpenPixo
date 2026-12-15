@@ -34,13 +34,21 @@ const EN_LABEL = new RegExp(`${OPENING}stage\\s+(\\d{1,2})\\s*(?:of|\\/)\\s*(\\d
  */
 export function parseGameStageLabel(text: string | null | undefined): GameStageLabel | null {
   if (!text) return null;
-  const zh = ZH_LABEL.exec(text);
-  const match = zh ?? EN_LABEL.exec(text);
+  const opening = text.trimStart().replace(/^(?:hello|hi|hey|你好|您好|大家好)[!,，！.。]?\s+/iu, '');
+  const zh = ZH_LABEL.exec(opening);
+  const match = zh ?? EN_LABEL.exec(opening);
   if (!match) return null;
   const stage = Number(match[1]);
   const total = Number(match[2]);
   if (!Number.isInteger(stage) || !Number.isInteger(total) || stage < 1 || total < stage || total > GAME_STAGE_MAX) return null;
   return { stage, total, locale: match === zh ? 'zh-CN' : 'en' };
+}
+
+/** Explicit handoff signal. A stage heading can also appear on an unfinished turn. */
+export function finishedGameStage(text?: string | null): GameStageLabel | null {
+  if (!text) return null;
+  const body = text.replace(/<question-form\b[^>]*>[\s\S]*?<\/question-form>\s*$/iu, '').trimEnd();
+  return /\n(?:stage complete\.|阶段完成。)$/iu.test(body) ? parseGameStageLabel(body) : null;
 }
 
 /** The stage the next conversation builds, or null when the label was the last stage. */

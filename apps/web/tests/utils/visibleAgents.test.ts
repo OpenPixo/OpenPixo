@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { AgentInfo } from '../../src/types';
 import {
   availableVisibleAgentCount,
+  needsAgentPick,
+  pickAvailableAgentId,
   resolveAvailableAgentId,
   isVisibleLocalCliAgent,
 } from '../../src/utils/visibleAgents';
@@ -53,7 +55,17 @@ describe('availableVisibleAgentCount', () => {
 });
 
 describe('isVisibleLocalCliAgent', () => {
-  it('hides only the internal BYOK OpenCode runtime', () => {
+  it('keeps the hosted preference out of local setup and prefers a signed-in local CLI for backfill', () => {
+    const hosted = agent({ id: 'openpixo-agent', available: true });
+    expect(isVisibleLocalCliAgent(hosted)).toBe(false);
+    expect(availableVisibleAgentCount([hosted])).toBe(0);
+    expect(needsAgentPick({ mode: 'daemon', agentId: hosted.id, apiKey: '' })).toBe(false);
+    expect(pickAvailableAgentId([hosted])).toBe(hosted.id);
+    expect(pickAvailableAgentId([hosted, agent({ id: 'claude', available: true, authStatus: 'ok' })])).toBe('claude');
+    expect(resolveAvailableAgentId(hosted.id, [])).toBe(hosted.id);
+  });
+
+  it('hides the internal BYOK OpenCode runtime', () => {
     expect(isVisibleLocalCliAgent({ id: 'byok-opencode' })).toBe(false);
     expect(isVisibleLocalCliAgent({ id: 'opencode' })).toBe(true);
   });

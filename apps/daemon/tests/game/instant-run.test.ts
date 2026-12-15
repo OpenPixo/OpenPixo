@@ -142,6 +142,18 @@ it('plays the sample before its packages are there, then from its dev server, at
   expect(await (await fetch((await run()).url!)).text()).toBe('from source');
 });
 
+it('refuses stale cancellation and stops the specified dependency install without starting a game', async () => {
+  const current = await install('POST', 'other');
+  expect(current.status).toBe('installing');
+  expect(current.installId).toBeTruthy();
+  await installing();
+  const cancel = (installId: string) => fetch(`${base}/other/game/install-deps?installId=${encodeURIComponent(installId)}`, { method: 'DELETE' });
+  expect((await cancel('old')).status).toBe(409);
+  expect((await install('GET', 'other')).status).toBe('installing');
+  expect(await (await cancel(current.installId!)).json()).toMatchObject({ status: 'failed', reasonCode: 'INSTALL_CANCELLED' });
+  expect(await lines('servers.log')).toBe(0);
+});
+
 it('lets the user stop and start again while the packages are still coming', async () => {
   const first = await run('POST');
   await installing();

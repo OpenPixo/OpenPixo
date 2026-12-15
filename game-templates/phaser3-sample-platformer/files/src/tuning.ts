@@ -9,7 +9,7 @@ export interface TuningEntry<T extends number | boolean | string> {
   label?: string;
   group?: string;
 }
-const entries = JSON.parse(source) as Record<string, TuningEntry<number | boolean | string>>;
+const entries = JSON.parse(source.replace(/^\uFEFF/u, '')) as Record<string, TuningEntry<number | boolean | string>>;
 
 export function tuningNumber(key: string): number {
   const value = entries[key]?.value;

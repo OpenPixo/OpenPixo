@@ -15,6 +15,7 @@ import { listAssetProvenance } from '../src/assets/provenance-store.js';
 import { recipeDetail } from './fixtures/recipes.js';
 import type { ArtStyle, RecipeRun } from '@openpixo/contracts';
 import { discoverRecipes } from '../src/recipes/catalog.js';
+import { cutImageSheet } from '../src/media/image-sheet.js';
 
 let root: string, project: string, data: string, db: Database.Database;
 const model: MediaModel = { id: 'recipe-test-stub', provider: 'stub', caps: ['t2i', 'i2i'], label: 'Test stub', hint: '' };
@@ -34,7 +35,11 @@ it('stages stub candidates, postprocesses survivors, keeps failing checks, and a
   const postprocess = vi.fn(runAssetOp);
   let calls = 0;
   // The media stub's raster fixture is not decodable by libvips; its SVG branch exercises the real stub dispatcher and image ops.
-  const generate: typeof generateMedia = async args => { if (++calls === 1) throw new Error('One candidate failed'); return generateMedia({ ...args, output: 'primary.svg' }); };
+  const generate: typeof generateMedia = async args => {
+    if (++calls === 1) throw new Error('One candidate failed');
+    expect(args.resolvedImageRefs?.[0]?.dataUrl).toBe('data:image/png;base64,' + (await readFile(path.join(project, 'reference.png'))).toString('base64'));
+    return generateMedia({ ...args, output: 'primary.svg' });
+  };
   const deps = { runtimeDataDir: data, projectRoot: root, db, mediaTasks: createMediaTaskStore(db), postprocess, generate };
   const executor = new RecipeExecutor(deps);
   await sharp({ create: { width: 8, height: 8, channels: 4, background: 'red' } }).png().toFile(path.join(project, 'reference.png'));
@@ -42,7 +47,8 @@ it('stages stub candidates, postprocesses survivors, keeps failing checks, and a
   const ready = await executor.wait('p', started.id);
   expect(ready.status, JSON.stringify(ready)).toBe('ready'); expect(ready.candidates.some(candidate => candidate.error === 'One candidate failed')).toBe(true);
   const candidate = ready.candidates.find(candidate => !candidate.error)!;
-  expect(candidate.stagedFiles.every(file => file.ref.startsWith(data))).toBe(true);
+  const canonicalData = await realpath(data);
+  expect(candidate.stagedFiles.every(file => file.ref.startsWith(canonicalData + path.sep))).toBe(true);
   expect(candidate.checks).toContainEqual(expect.objectContaining({ check: 'dimensions', ok: false }));
   expect(postprocess.mock.calls.map(call => call[1].op)).toEqual(['resize', 'slice', 'pixelate']);
   expect(postprocess.mock.calls[0]?.[0].projectRoot).toContain(path.join('recipe-runs', started.id, candidate.id));
@@ -140,7 +146,7 @@ it('applies a pixel style to actual output pixels and preserves the declared pix
   expect(postprocess.mock.calls[0]![1].params).toMatchObject({ filter: 'nearest' });
   expect(postprocess.mock.calls.map(call => call[1].op)).toEqual(['resize', 'pixelate', 'palette']);
   const final = ready.candidates[0]!.stagedFiles.filter(file => file.ref.endsWith('.png')).at(-1)!;
-  const { data: rgba, info } = await sharp(final.ref).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const { data: rgba, info } = await sharp(await readFile(final.ref)).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   expect([info.width, info.height]).toEqual([12, 8]);
   const colors = new Set<string>();
   for (let y = 0; y < info.height; y++) for (let x = 0; x < info.width; x++) {
@@ -252,7 +258,7 @@ it('animates a walk sheet: one looping clip, intermediate frames kept out, one a
   const layout = JSON.parse(await readFile(candidate.stagedFiles[3]!.ref, 'utf8'));
   expect(layout).toEqual({ image: 'walk.png', cell: { width: 336, height: 384 }, columns: 21, rows: 8, fps: 24, loop: true,
     animations: ['down', 'down-right', 'right', 'up-right', 'up', 'up-left', 'left', 'down-left'] });
-  const { data: pixels, info } = await sharp(candidate.stagedFiles[1]!.ref).raw().toBuffer({ resolveWithObject: true });
+  const { data: pixels, info } = await sharp(await readFile(candidate.stagedFiles[1]!.ref)).raw().toBuffer({ resolveWithObject: true });
   for (let row = 0; row < 8; row++) {
     const offset = ((row * 384 + 200) * info.width + 10 * 336 + 168) * info.channels;
     const [r, g, b] = colors[row]!;
@@ -280,6 +286,87 @@ it('makes every bundled image recipe that promises alpha request transparency in
     expect(`${recipe.prompt}
 ${recipe.negative ?? ''}`, entry.id).not.toMatch(/magenta|#FF00FF/i);
     expect(recipe.postprocess?.map(step => step.op) ?? [], entry.id).not.toContain('remove-bg');
+  }
+});
+
+it.each([
+  { items: 'coin, bell, leaf, key', pixelGrid: false, expectedCells: [0, 2, 3] },
+  { items: '金币，铃铛、树叶', pixelGrid: true, expectedCells: [0, 2] },
+])('checks requested icon cells like direct sheets and saves only usable slices ($items)', async ({ items, pixelGrid, expectedCells }) => {
+  const detail = discoverRecipes(path.resolve(import.meta.dirname, '../../../plugins/_official')).find(r => r.id === 'item-icon-set')!;
+  // A good icon, an empty cell, an edge contact, and a fourth drawing (unrequested in the second case).
+  const block = { create: { width: 240, height: 240, channels: 4 as const, background: 'green' } };
+  const sheet = await sharp({ create: { width: 960, height: 960, channels: 4, background: '#00000000' } })
+    .composite([{ input: block, left: 120, top: 120 }, { input: block, left: 0, top: 600 }, { input: block, left: 600, top: 600 }])
+    .png().toBuffer();
+  const names = items.split(/[,，、]/).map(item => item.trim());
+  const direct = await cutImageSheet(sheet, { columns: 2, rows: 2, names, transparent: true, frames: false, pixelArt: pixelGrid, pieceSize: null });
+  const generate: typeof generateMedia = async args => {
+    const meta = await generateMedia(args);
+    await writeFile(path.join(args.projectsRoot, args.projectId, meta.name), sheet);
+    return meta;
+  };
+  const deps = { runtimeDataDir: data, projectRoot: root, db, mediaTasks: createMediaTaskStore(db), generate };
+  const executor = new RecipeExecutor(deps);
+  const request = { recipeId: detail.id, inputs: { items, setName: 'loot', grid: '2x2', iconSize: '64' }, count: 1 };
+  const start = await executor.start(detail, 'p', project, request, model, null, { artStyle: null, pixelGrid });
+  const run = await executor.wait('p', start.id);
+  const candidate = run.candidates[0]!;
+  expect(run.status, candidate.error).toBe('ready');
+  expect(candidate.checks.filter(c => !c.ok)).toMatchObject([
+    { check: 'icon-cell', cell: 2, item: names[1], issue: 'empty' },
+    { check: 'icon-cell', cell: 3, item: names[2], issue: 'edge' },
+  ]);
+  expect(candidate.checks.filter(c => c.check === 'icon-cell')).toMatchObject(direct.pieces.map(piece => ({
+    cell: piece.cell, item: piece.name, ok: !piece.empty && !piece.touchesEdge,
+  })));
+  const saved = await new RecipeExecutor(deps).adopt('p', run.id, [candidate.id], { projectId: 'p', root: project });
+  const paths = saved.candidates[0]!.adoptedPaths!;
+  expect(await readFile(path.join(project, paths[0]!))).toEqual(sheet);
+  expect(paths.slice(1).map(file => path.basename(file))).toEqual(expectedCells.map(i => `loot_frame-000${i}.png`));
+  for (const file of paths.slice(1)) {
+    const icon = sharp(await readFile(path.join(project, file)));
+    expect(await icon.metadata()).toMatchObject({ width: 64, height: 64 });
+    expect((await icon.stats()).channels.at(-1)!.max).toBe(255);
+  }
+});
+
+it.each([true, false])('checks all 16 final 32px icons with palette processing (drawn: %s)', async drawn => {
+  const detail = discoverRecipes(path.resolve(import.meta.dirname, '../../../plugins/_official')).find(r => r.id === 'item-icon-set')!;
+  const names = Array.from({ length: 16 }, (_, i) => `item ${i + 1}`);
+  const block = { create: { width: 120, height: 120, channels: 4 as const, background: 'red' } };
+  const sheet = await sharp({ create: { width: 960, height: 960, channels: 4, background: '#00000000' } })
+    .composite(drawn ? names.map((_, i) => ({ input: block, left: (i % 4) * 240 + 60, top: Math.floor(i / 4) * 240 + 60 })) : [])
+    .png().toBuffer();
+  const generate: typeof generateMedia = async args => {
+    const meta = await generateMedia(args);
+    await writeFile(path.join(args.projectsRoot, args.projectId, meta.name), sheet);
+    return meta;
+  };
+  const style: ArtStyle = { id: 'pixel-test', title: 'Pixel', description: '', dimension: ['2d'], medium: ['pixel'],
+    prompt: 'Pixel art', negativePrompt: '', palette: ['#000000', '#ffffff'], constraints: { pixelSize: 2 }, previews: [], license: 'Apache-2.0' };
+  const executor = new RecipeExecutor({ runtimeDataDir: data, projectRoot: root, db, mediaTasks: createMediaTaskStore(db), generate });
+  const inputs = { items: names.join('\n'), setName: 'loot', grid: '4x4', iconSize: '32' };
+  const start = await executor.start(detail, 'p', project, { recipeId: detail.id, inputs, count: 1 }, model, null, style);
+  const run = await executor.wait('p', start.id);
+  const candidate = run.candidates[0]!;
+  expect(run.status, candidate.error).toBe('ready');
+  expect(candidate.checks.filter(c => c.check === 'icon-cell')).toMatchObject(names.map((item, i) => ({
+    item, cell: i + 1, ok: drawn, ...(!drawn && { issue: 'empty' }),
+  })));
+  expect(candidate.checks.filter(c => c.check === 'dimensions' && c.ok)).toHaveLength(drawn ? 16 : 0);
+  expect(candidate.stagedFiles[0]?.role).toBe('primary');
+  for (const ext of ['.png', '.gpl', '.hex']) {
+    expect(candidate.stagedFiles.filter(f => f.role === 'derived' && f.ref.endsWith(ext))).toHaveLength(drawn ? 16 : 0);
+  }
+});
+
+it('refuses an empty or overfull icon list before submitting a render', async () => {
+  const detail = discoverRecipes(path.resolve(import.meta.dirname, '../../../plugins/_official')).find(r => r.id === 'item-icon-set')!;
+  const executor = new RecipeExecutor({ runtimeDataDir: data, projectRoot: root, db, mediaTasks: createMediaTaskStore(db) });
+  for (const items of [' , ， ', 'a, b, c, d, e']) {
+    await expect(executor.plan(detail, project, { recipeId: detail.id, inputs: { items, grid: '2x2', setName: 'loot' } }, model))
+      .rejects.toThrow(/1.*4.*items/i);
   }
 });
 
@@ -340,7 +427,7 @@ it('starts the pixel grid at each frame origin when a pixel unit does not divide
   const frames = ready.candidates[0]!.stagedFiles.filter(file => file.ref.endsWith('.png')).slice(-2);
   expect(frames).toHaveLength(2);
   for (const frame of frames) {
-    const { data: rgba, info } = await sharp(frame.ref).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    const { data: rgba, info } = await sharp(await readFile(frame.ref)).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
     expect([info.width, info.height]).toEqual([5, 5]);
     for (let y = 0; y < 5; y++) for (let x = 0; x < 5; x++) {
       const offset = (y * 5 + x) * 4, anchor = ((y - y % 3) * 5 + x - x % 3) * 4;
@@ -425,7 +512,7 @@ it('keys the painted backdrop out of a character turnaround, so the staged prima
     const candidate = ready.candidates[0]!;
     const primary = candidate.stagedFiles[0]!;
     expect(primary.role).toBe('primary');
-    const { data: rgba, info } = await sharp(primary.ref).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    const { data: rgba, info } = await sharp(await readFile(primary.ref)).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
     const pixel = (x: number, y: number) => [...rgba.subarray((y * info.width + x) * 4, (y * info.width + x) * 4 + 4)];
     expect(pixel(2, 2)[3]).toBe(0);
     expect(pixel(110, 90)[3]).toBe(0);

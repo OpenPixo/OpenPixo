@@ -169,7 +169,7 @@ export const opencodeAgentDef = {
         '--format',
         'json',
       ];
-      appendOpenCodePermissionBypass(args, 'opencode');
+      if (!runtimeContext.readOnlyTurn) appendOpenCodePermissionBypass(args, 'opencode');
       appendOpenCodeWorkspaceDir(args, runtimeContext.cwd);
       // Capture-style resume: OpenCode mints its own session id (reported on
       // the stream as `sessionID`, e.g. `ses_...`). On a follow-up turn the

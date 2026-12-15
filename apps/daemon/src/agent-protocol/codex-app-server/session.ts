@@ -90,6 +90,8 @@ export interface CodexAppServerSessionOptions {
   onPromptSendStart?: () => void;
   onPromptSendEnd?: () => void;
   onTurnComplete?: () => void;
+  /** Escalate against this child only. Report a signal only after it was delivered. */
+  onShutdownTimeout?: (onChildSignal: () => void) => void;
 }
 
 export interface CodexAppServerSession {
@@ -116,9 +118,20 @@ export interface CodexAppServerSession {
    * kill during teardown) is still recorded as a success.
    */
   completedSuccessfully(): boolean;
+  completionShutdownRequested(): boolean;
+  /** The prompt could already be running. Never resend it automatically. */
+  deliveryUncertain(): boolean;
   getDurableSessionId(): string | null;
   getLastSessionPath(): string | null;
   stats(): { unknownNotifications: number; unknownItems: number };
+}
+
+/** Keep both close decisions type-checked even when the bootstrap caller is untyped. */
+export function codexCloseEvidence(session: CodexAppServerSession | null) {
+  return {
+    protocolCleanCompletion: session?.completedSuccessfully() ?? false,
+    protocolCompletionShutdownRequested: session?.completionShutdownRequested() ?? false,
+  };
 }
 
 const APPROVAL_METHODS = new Set([
@@ -146,6 +159,10 @@ const REASONING_SUMMARY = 'detailed';
  * hung server and stays under the daemon's 10-minute inactivity watchdog.
  */
 const UNARCHIVE_TIMEOUT_MS = 5 * 60_000;
+// Time only the individual request/response exchanges. A running turn can be
+// long, and the separate inactivity watchdog owns that phase.
+const HANDSHAKE_TIMEOUT_MS = 90_000;
+const SHUTDOWN_GRACE_MS = 3_000;
 
 /** Paginated history reached app-server in 0.146.0; older and unknown servers keep their default. */
 function supportsPaginatedHistory(userAgent: unknown): boolean {
@@ -220,7 +237,10 @@ export function attachCodexAppServerSession(
     onTurnComplete,
   } = opts;
 
-  const normalizer = createCodexAppServerNormalizer(onAgentEvent, Date.now, cwd, () => threadId);
+  const normalizer = createCodexAppServerNormalizer((event) => {
+    if (event.type === 'error') fatalReported = true;
+    onAgentEvent(event);
+  }, Date.now, cwd, () => threadId);
   const pending = new Map<number, (frame: JsonObject) => void>();
   const steerWaiters = new Set<(outcome: CodexSteerOutcome) => void>();
   const approvals = new Map<string, { rpcId: string | number; request: CodexApprovalRequest; permissions?: JsonObject }>();
@@ -233,6 +253,7 @@ export function attachCodexAppServerSession(
   let rolloutPath: string | null = null;
   let cliReadySeen = false;
   let promptSent = false;
+  let turnRejected = false;
   let aborted = false;
   let fatalReported = false;
   let turnEnded = false;
@@ -241,7 +262,10 @@ export function attachCodexAppServerSession(
   let terminalReceived = false;
   let childClosed = false;
   let requestPaginatedHistory = false;
-  let unarchiveTimer: ReturnType<typeof setTimeout> | undefined;
+  let handshakeTimer: ReturnType<typeof setTimeout> | undefined;
+  let interruptTimer: ReturnType<typeof setTimeout> | undefined;
+  let shutdownTimer: ReturnType<typeof setTimeout> | undefined;
+  let forcedCompletionShutdown = false;
   const ownsThread = !resumeSessionId || opts.resumeSessionOwned === true;
   let patchStreaming = false;
 
@@ -345,8 +369,20 @@ export function attachCodexAppServerSession(
     onError?: (error: unknown) => void,
   ): boolean {
     const id = nextId++;
+    // Setup requests are sequential. Steering can run concurrently and has
+    // its own deadline that must never fail the whole turn.
+    const handshake = method !== 'turn/steer';
+    if (handshake) {
+      clearTimeout(handshakeTimer);
+      handshakeTimer = setTimeout(() => {
+        reportFatal('codex app-server ' + method + ' timed out');
+      }, method === 'thread/unarchive' ? UNARCHIVE_TIMEOUT_MS : HANDSHAKE_TIMEOUT_MS);
+      handshakeTimer.unref?.();
+    }
     pending.set(id, (frame) => {
+      if (handshake) clearTimeout(handshakeTimer);
       if (frame.error !== undefined) {
+        if (method === 'turn/start') turnRejected = true;
         if (onError) onError(frame.error);
         else reportFatal(rpcErrorText(method, frame.error));
         return;
@@ -354,7 +390,10 @@ export function attachCodexAppServerSession(
       onResult(isRecord(frame.result) ? frame.result : {});
     });
     const written = write({ jsonrpc: '2.0', id, method, params }, onWritten);
-    if (!written) pending.delete(id);
+    if (!written) {
+      pending.delete(id);
+      if (handshake) reportFatal('codex app-server could not send ' + method);
+    }
     return written;
   }
 
@@ -417,6 +456,7 @@ export function attachCodexAppServerSession(
     if (fatalReported || aborted) return;
     fatalReported = true;
     onAgentEvent({ type: 'error', message });
+    shutdown();
   }
 
   function startTurn(): void {
@@ -495,13 +535,7 @@ export function attachCodexAppServerSession(
           // Only a thread an earlier version archived reaches here; once
           // restored it is never archived again, so this runs once per thread.
           const unarchiveStartedAt = Date.now();
-          unarchiveTimer = setTimeout(() => {
-            reportFatal('codex app-server thread/unarchive timed out');
-            shutdown();
-          }, UNARCHIVE_TIMEOUT_MS);
           request('thread/unarchive', { threadId: resumeSessionId }, () => {
-            clearTimeout(unarchiveTimer);
-            unarchiveTimer = undefined;
             onAgentEvent({ type: 'diagnostic', name: 'codex_thread_unarchived',
               durationMs: Date.now() - unarchiveStartedAt });
             request('thread/resume', { ...shared, threadId: resumeSessionId }, onThread);
@@ -511,7 +545,6 @@ export function attachCodexAppServerSession(
             // Do not feed a cleanup error's "no rollout" wording into the
             // daemon's stale-resume detector, which would clear the cursor.
             reportFatal('codex app-server thread/unarchive failed');
-            shutdown();
           });
         },
       );
@@ -528,8 +561,18 @@ export function attachCodexAppServerSession(
   }
 
   function handleFrame(frame: JsonObject): void {
-    // Never reopen a finished or canceled turn.
-    if (turnEnded || childClosed) return;
+    if (childClosed) return;
+    if (turnEnded) {
+      // A terminal error can arrive in the same stdout chunk as completion.
+      // Drain that evidence, but never reopen a turn or process late requests.
+      if (terminalReceived && !aborted && !fatalReported && frame.method === 'error'
+          && frame.id == null && isRecord(frame.params) && frame.params.willRetry !== true
+          && (!frame.params.threadId || frame.params.threadId === threadId)
+          && (!frame.params.turnId || frame.params.turnId === turnId)) {
+        normalizer.handleNotification('error', frame.params);
+      }
+      return;
+    }
     if (!cliReadySeen) {
       cliReadySeen = true;
       onCliReady?.();
@@ -582,12 +625,22 @@ export function attachCodexAppServerSession(
       if (typeof turn.id === 'string') turnId = turn.id;
       else if (typeof params.turnId === 'string') turnId = params.turnId;
     }
-    if (frame.method === 'turn/completed' && terminalReceived) return;
+    if (frame.method === 'turn/completed' && rootThread) {
+      const completedId = isRecord(params.turn) ? params.turn.id ?? params.turnId : params.turnId;
+      if (terminalReceived || !promptSent || (turnId && completedId && completedId !== turnId)) return;
+    }
     normalizer.handleNotification(frame.method, frame.params);
+    if (frame.method === 'error' && rootThread && fatalReported) {
+      shutdown();
+      return;
+    }
     if (frame.method === 'turn/completed' && rootThread) {
       terminalReceived = true;
       const turn = isRecord(params.turn) ? params.turn : null;
-      turnSucceeded = turn?.status !== 'failed';
+      turnSucceeded = !aborted && turn?.status === 'completed';
+      if (!turnSucceeded && !aborted && turn?.status !== 'failed') {
+        reportFatal('codex app-server did not finish the turn successfully');
+      }
       onTurnComplete?.();
       shutdown();
     }
@@ -609,9 +662,20 @@ export function attachCodexAppServerSession(
     clearApprovals(false);
     turnEnded = true;
     closePendingSteers();
-    if (unarchiveTimer) clearTimeout(unarchiveTimer);
+    pending.clear();
+    clearTimeout(handshakeTimer);
+    clearTimeout(interruptTimer);
+    if (opts.onShutdownTimeout && !childClosed) {
+      shutdownTimer = setTimeout(() => {
+        if (childClosed) return;
+        opts.onShutdownTimeout?.(() => {
+          forcedCompletionShutdown = turnSucceeded && !aborted && !fatalReported;
+        });
+      }, SHUTDOWN_GRACE_MS);
+      shutdownTimer.unref?.();
+    }
     const stdin = child.stdin;
-    if (!stdin || stdin.destroyed) return;
+    if (!stdin || stdin.destroyed || childClosed) return;
     try {
       stdin.end();
     } catch {
@@ -641,8 +705,13 @@ export function attachCodexAppServerSession(
 
   child.once?.('close', () => {
     childClosed = true;
+    if (!terminalReceived && !fatalReported && !aborted) {
+      reportFatal('codex app-server closed before turn/completed');
+    }
     clearApprovals(false);
-    if (unarchiveTimer) clearTimeout(unarchiveTimer);
+    clearTimeout(handshakeTimer);
+    clearTimeout(interruptTimer);
+    clearTimeout(shutdownTimer);
     pending.clear();
     closePendingSteers();
   });
@@ -670,7 +739,7 @@ export function attachCodexAppServerSession(
 
   return {
     abort(): void {
-      if (aborted) return;
+      if (aborted || childClosed || turnEnded) return;
       aborted = true;
       clearApprovals(true);
       // Cancel the turn rather than only signalling the process: codex keeps
@@ -678,6 +747,10 @@ export function attachCodexAppServerSession(
       // `interrupted`, so a later resume still finds it.
       interruptTurn();
       if (!promptSent) shutdown();
+      else if (!turnEnded) {
+        interruptTimer = setTimeout(shutdown, SHUTDOWN_GRACE_MS);
+        interruptTimer.unref?.();
+      }
     },
     listApprovals(): CodexApprovalRequest[] {
       return [...approvals.values()].map(({ request }) => ({ ...request, paths: [...request.paths] }));
@@ -687,6 +760,12 @@ export function attachCodexAppServerSession(
     steer,
     completedSuccessfully(): boolean {
       return turnEnded && turnSucceeded && !fatalReported;
+    },
+    completionShutdownRequested(): boolean {
+      return forcedCompletionShutdown;
+    },
+    deliveryUncertain(): boolean {
+      return promptSent && !terminalReceived && !turnRejected;
     },
     getDurableSessionId(): string | null {
       return threadId;

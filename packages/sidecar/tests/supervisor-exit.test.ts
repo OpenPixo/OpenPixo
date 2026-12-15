@@ -1,7 +1,19 @@
 import { constants } from "node:os";
 import { describe, expect, it } from "vitest";
 
-import { signalFromSupervisorExitCode, supervisorExitCode } from "../src/supervisor-exit.js";
+import { ownerHasExited, signalFromSupervisorExitCode, supervisorExitCode } from "../src/supervisor-exit.js";
+
+describe("supervisor owner liveness", () => {
+  it("requires a missing process, not an access or transient probe failure", () => {
+    expect(ownerHasExited(123, () => true)).toBe(false);
+    for (const code of ["EPERM", "EACCES", "EAGAIN", "ESRCH"]) {
+      expect(ownerHasExited(123, (pid, signal) => {
+        expect([pid, signal]).toEqual([123, 0]);
+        throw Object.assign(new Error("probe"), { code });
+      })).toBe(code === "ESRCH");
+    }
+  });
+});
 
 describe("supervisorExitCode", () => {
   it("reports a target killed by an external SIGKILL as 128 + N, not a clean exit", () => {

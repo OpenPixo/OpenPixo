@@ -34,7 +34,7 @@ The user's selected files, requested transform and the project's asset conventio
 1. Resolve selected project-relative inputs with `pixo asset info <rel-path> --json`; `pixo asset list --kind image --json` helps locate named assets.
 2. Confirm the few parameters that affect the result: size or grid, transparency, loudness, format and destination. Infer only from explicit task or project evidence.
 3. Run one operation over those inputs. Use `--dry-run --json` first for large or uncertain batches.
-4. Read the real JSON report (`results[]`, `output`, `extraOutputs`); inspect processed images with `pixo look` (text-only runs; otherwise open the image yourself) and verify audio duration/loudness with `pixo asset info` (and ask the user to audition subtle loop seams in-game).
+4. Read the real JSON report (`results[]`, `output`, `extraOutputs`). Inspect images directly or with `pixo look` (text-only runs on OpenPixo credits only). Check audio duration and loudness with `pixo asset info` and ask the user to audition subtle loop seams in-game.
 5. Chain only successful relevant outputs into the next operation; report counts, preservation result and produced paths.
 
 Commands inherit `PIXO_PROJECT_ID`; otherwise add `--project <id>`. Inputs and `--out` are project-relative. Resolve attachments to actual project files; report inputs that are external or have not been imported rather than guessing their index paths.
@@ -68,7 +68,7 @@ All processing commands accept input paths plus `--out <rel-dir>`, `--dry-run` a
 | `pixelate` | `--size` or `--pixel-size`; `--palette`; `--dither none\|ordered`; `--sample average --small` for clean native-grid sprites with hard alpha |
 | `palette` | `--colors N` writes GPL and HEX; `--apply` also writes a quantized image copy |
 | `seamless-check` | Writes edge score and tiled preview; does not repair seams |
-| `remove-bg` | `--mode chroma --color RRGGBB\|auto --tolerance N --from-edges` (flood-fills from borders so interior whites/highlights survive); `--softness N --despill` for green/blue-screen. For complex hair, smoke or painted edges, run the 1-credit neural recipe `pixo recipe run act-cutout --input image=<path> --wait --json` |
+| `remove-bg` | `--mode chroma --color RRGGBB\|auto --tolerance N --from-edges` flood-fills from borders to preserve interior highlights. Use `--softness N --despill` for green/blue-screen. If fine edges are lost, offer hosted cutout separately. Only within the user's approved scope and spending rules, run `pixo recipe run act-cutout --input "source=<path>" --wait --json` and inspect the staged result before adoption. |
 | `audio normalize` | `--lufs <target>` (`-16` for SFX, `-14` for BGM); outputs `.wav` |
 | `audio trim` | `--silence-threshold <dB>` (`-40` strips leading dead air from generated SFX) |
 | `audio loop` | `--crossfade-ms <ms>`; outputs `.wav`—convert looped music to `.ogg` (never `.mp3`, which inserts encoder silence gaps!) |

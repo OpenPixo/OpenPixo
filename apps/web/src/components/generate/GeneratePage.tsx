@@ -80,6 +80,10 @@ export function GeneratePage({ routeProjectId, games, gamesLoading = false, onOp
   const [handoff, setHandoff] = useState<PageHandoff>({ projectId: null, references: [], request: 0, recipeId: null });
 
   useEffect(() => { if (routeProjectId) setPicked(routeProjectId); }, [routeProjectId]);
+  // The Tools tab reads the shared selection. Only remember a game from this workspace.
+  useEffect(() => {
+    if (routeProjectId && known(routeProjectId)) storeGame(routeProjectId);
+  }, [routeProjectId, known]);
   // A remembered game the list no longer has was deleted: it is not offered the next time either.
   useEffect(() => {
     if (picked && !projectId && !gamesLoading && storedGame() === picked) storeGame(null);

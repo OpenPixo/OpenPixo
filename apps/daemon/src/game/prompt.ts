@@ -14,7 +14,7 @@ export function composeGameSystemPrompt(input: GameProjectPromptInput & {
   return composeOpenPixoGamePrompt({
     ...input,
     planToolNote: input.planToolNote ?? planToolNoteForRuntime(input.agentId, input.streamFormat),
-    mediaContractBlock: renderGameMediaGenerationContract(input.mediaExecution, input.byokMediaDefaults, input.engineProfile, input.agentImageModel),
+    mediaContractBlock: renderGameMediaGenerationContract(input.mediaExecution, input.byokMediaDefaults, input.engineProfile, input.agentImageModel, input.gamePlan?.status === 'planning'),
   });
 }
 

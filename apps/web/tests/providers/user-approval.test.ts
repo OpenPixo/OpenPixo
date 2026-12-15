@@ -5,6 +5,7 @@ import { orderMotion } from '../../src/providers/motion';
 import { applyOpenPixoPlanChange, redeemOpenPixoCode } from '../../src/providers/openpixo-account';
 import { generateCloudMedia, quoteCloudMedia } from '../../src/providers/openpixo-cloud-media';
 import { quoteStudioRun, startStudioRun } from '../../src/providers/studio';
+import { setProjectStyleReference } from '../../src/providers/styles';
 import { approveArt, setArtBudget } from '../../src/state/art-budget';
 import { approveGamePlan } from '../../src/state/game-plan';
 import { purchaseStoreItem } from '../../src/state/store';
@@ -37,15 +38,29 @@ describe('user approvals on the web side', () => {
     return new Headers(init?.headers).get('x-pixo-user-approval');
   };
 
+  it('sends the same paid resolution and aspect for quote and generation', async () => {
+    const params = { prompt: 'a slime', resolution: '2k', aspect: '3:2' } as const;
+    await quoteCloudMedia('p1', 'openpixo-image', params);
+    await generateCloudMedia('p1', { service: 'openpixo-image', params, output: 'a.png', quoteId: 'q', cloudRequestId: 'cli-12345678' });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    for (const call of fetchMock.mock.calls) {
+      const init = (call as unknown as [string, RequestInit])[1];
+      expect(JSON.parse(String(init.body))).toMatchObject(params);
+    }
+  });
+
   it('signs each action for its own project in the desktop app', async () => {
+    vi.stubGlobal('window', new EventTarget());
     restoreHost = installMockOpenPixoHost({ host: { approval: { sign } } });
     const cases: Array<[() => Promise<unknown>, string]> = [
-      [() => approveGamePlan('p1'), 'signed:game-plan-approve:p1'],
+      [() => approveGamePlan('p1', { messageId: 'm', content: 'reviewed' }), 'signed:game-plan-approve:p1'],
       [() => setArtBudget('p1', 40), 'signed:art-budget-change:p1'],
       [() => approveArt('p1', 4), 'signed:art-approve:p1'],
       [() => quoteCloudMedia('p1', 'openpixo-image', { prompt: 'a slime' }), 'signed:media-quote:p1'],
       [() => generateCloudMedia('p1', { service: 'openpixo-image', params: { prompt: 'a slime' }, output: 'a.png', quoteId: 'q', cloudRequestId: 'cli-12345678' }), 'signed:media-generate:p1'],
       [() => quoteStudioRun('p1', { recipeId: 'r' } as never), 'signed:recipe-quote:p1'],
+      [() => setProjectStyleReference('p1', 'art/style.png', true), 'signed:style-reference:p1'],
+      [() => setProjectStyleReference('p1', null, false), 'signed:style-reference:p1'],
       [() => startStudioRun(null, { recipeId: 'r', quoteId: 'q' } as never), 'signed:recipe-run:-'],
       [() => priceCharacter({ kind: 'character', text: 'a cook' } as never), 'signed:character-brief:-'],
       [() => orderCharacter('b', 'request-1'), 'signed:character-order:-'],
@@ -61,22 +76,22 @@ describe('user approvals on the web side', () => {
     }
   });
 
-  it('sends a free run unsigned, and everything unsigned without a desktop host', async () => {
+  it('signs a desktop recipe without a quote and leaves browser confirmation to the daemon', async () => {
     restoreHost = installMockOpenPixoHost({ host: { approval: { sign } } });
     await startStudioRun('p1', { recipeId: 'r' } as never);
-    expect(sentHeader()).toBeNull();
+    expect(sentHeader()).toBe('signed:recipe-run:p1');
     restoreHost();
     restoreHost = null;
     sign.mockClear();
     fetchMock.mockClear();
-    await approveGamePlan('p1');
+    await approveGamePlan('p1', { messageId: 'm', content: 'reviewed' });
     expect(sentHeader()).toBeNull();
     expect(sign).not.toHaveBeenCalled();
   });
 
   it('still sends the request when the host could not sign', async () => {
     restoreHost = installMockOpenPixoHost({ host: { approval: { sign: async () => ({ ok: false as const, reason: 'handshake failed' }) } } });
-    await approveGamePlan('p1');
+    await approveGamePlan('p1', { messageId: 'm', content: 'reviewed' });
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(sentHeader()).toBeNull();
   });

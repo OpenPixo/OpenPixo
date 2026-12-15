@@ -32,7 +32,8 @@ export async function prepareHyperFramesAudio(html: string, compositionDir: stri
     if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
       throw new Error('HyperFrames audio must stay inside the composition');
     }
-    if (!(await stat(file)).isFile()) throw new Error('HyperFrames audio src must be a file');
+    const info = await stat(file);
+    if (!info.isFile() || info.nlink > 1) throw new Error('HyperFrames audio src must be an unshared file');
     const formats: Record<string, string> = { '.mp3': 'mp3', '.wav': 'wav', '.ogg': 'ogg', '.m4a': 'mov', '.mp4': 'mov', '.flac': 'flac', '.aac': 'aac', '.webm': 'matroska' };
     const format = formats[path.extname(file).toLowerCase()];
     if (!format) throw new Error('HyperFrames audio requires a supported media file, not a playlist');

@@ -25,7 +25,7 @@ export const openpixoAgentDef = {
       // Same reason as byok-opencode: keep Write/Edit inside the selected project.
       args.push('--dir', runtimeContext.cwd);
     }
-    appendOpenCodePermissionBypass(args, 'openpixo-agent');
+    if (!runtimeContext.readOnlyTurn) appendOpenCodePermissionBypass(args, 'openpixo-agent');
     if (typeof runtimeContext.resumeSessionId === 'string' && runtimeContext.resumeSessionId.length > 0) {
       args.push('-s', runtimeContext.resumeSessionId);
     }

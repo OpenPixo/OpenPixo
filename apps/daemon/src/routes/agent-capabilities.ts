@@ -1,6 +1,6 @@
 import type { Express } from 'express';
 import { RUNTIME_CAPABILITY_MATRIX } from '@openpixo/contracts';
-import { readAppConfig } from '../app-config.js';
+import { agentCliEnvForAgent, readAppConfig } from '../app-config.js';
 import { ensureDetectedRuntimeVersions } from '../runtimes/detection.js';
 import { overlayRuntimeCapabilityVersions } from '../runtimes/capability-matrix.js';
 import type { RouteDeps } from '../server-context.js';
@@ -12,7 +12,7 @@ export function registerAgentCapabilityRoutes(app: Express, ctx: RegisterAgentCa
     try {
       const config = await readAppConfig(ctx.paths.RUNTIME_DATA_DIR);
       const versions = await Promise.all(Object.keys(RUNTIME_CAPABILITY_MATRIX).map(async (id) => {
-        const detected = await ensureDetectedRuntimeVersions(id, config.agentCliEnv?.[id] ?? {});
+        const detected = await ensureDetectedRuntimeVersions(id, agentCliEnvForAgent(config.agentCliEnv, id));
         return [id, detected?.agentCliVersion] as const;
       }));
       res.json(overlayRuntimeCapabilityVersions(RUNTIME_CAPABILITY_MATRIX, Object.fromEntries(versions)));

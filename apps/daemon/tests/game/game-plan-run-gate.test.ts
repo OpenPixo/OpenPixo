@@ -1,3 +1,4 @@
+import { proposalContent } from './proposal-fixture.js';
 import type { Server } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -52,7 +53,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   else if (frame.method === 'turn/start') {
     fs.appendFileSync(${JSON.stringify(receipts)}, JSON.stringify({ thread, prompt: frame.params.input[0].text }) + '\\n');
     send({ id: frame.id, result: { turn: { id: 'plan-turn-1' } } });
-    send({ method: 'item/completed', params: { threadId: 'plan-thread-1', item: { type: 'agentMessage', id: 'message-1', text: 'Done.' } } });
+    send({ method: 'item/completed', params: { threadId: 'plan-thread-1', item: { type: 'agentMessage', id: 'message-1', text: ${JSON.stringify(proposalContent)} } } });
     send({ method: 'turn/completed', params: { threadId: 'plan-thread-1', turn: { id: 'plan-turn-1', status: 'completed', items: [] } } });
   }
 }).on('close', () => process.exit(0));
@@ -76,9 +77,9 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   expect(created.status).toBe(200);
   const { conversationId } = await created.json() as { conversationId: string };
 
-  async function runTurn(message: string): Promise<{ thread: { sandbox: string; approvalPolicy: string }; prompt: string }> {
+  async function runTurn(message: string, sessionMode?: 'plan'): Promise<{ thread: { sandbox: string; approvalPolicy: string }; prompt: string }> {
     const response = await post('/api/runs', {
-      projectId, conversationId, agentId: 'codex', message, currentPrompt: message,
+      projectId, conversationId, agentId: 'codex', sessionMode, message, currentPrompt: message,
       assistantMessageId: randomUUID(), clientRequestId: randomUUID(),
     });
     expect(response.status).toBe(202);
@@ -98,7 +99,9 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   expect(planning.prompt).toContain(GAME_EXPERIENCE_BLOCK_HEADING);
   expect(planning.prompt).toContain('New game, planning:');
 
-  expect((await post(`/api/projects/${projectId}/game-plan/approve`, {})).status).toBe(200);
+  const { proposal } = await (await fetch(`${started.url}/api/projects/${projectId}/game-plan`)).json() as { proposal: { messageId: string; content: string } };
+  expect(proposal.content).toBe(proposalContent);
+  expect((await post(`/api/projects/${projectId}/game-plan/approve`, { proposal })).status).toBe(200);
 
   const building = await runTurn('The plan is approved. Start building it.');
   // A fresh thread, so no runtime can carry the read-only sandbox past approval.
@@ -107,4 +110,9 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   expect(building.prompt).not.toContain('**Gameplay');
   expect(building.prompt).toContain('New game, building:');
   expect(building.prompt).toMatch(/Build only the current stage/);
+
+  const review = await runTurn('Review the next stage without building it.', 'plan');
+  expect(review.thread.sandbox).toBe('read-only');
+  expect(review.prompt).toContain('Approved plan for reference');
+  expect(review.prompt).not.toMatch(/New game, building:|media generate|--prompt-file/);
 }, 60_000);

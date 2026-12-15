@@ -69,12 +69,15 @@ describe("desktop updater host boundary", () => {
   it("keeps direct sidecar discovery and auth registration soft-failing", () => {
     const main = source("src/main/index.ts");
     const wiringStart = main.indexOf("discoverDaemonUrl: async () => {");
-    const wiringEnd = main.indexOf("const started = await runDesktopMain", wiringStart + 1);
+    const wiringEnd = main.indexOf("runtimeHandle = started;", wiringStart + 1);
     expect(wiringStart).toBeGreaterThanOrEqual(0);
-    const wiring = main.slice(wiringStart, wiringEnd > wiringStart ? wiringEnd : undefined);
+    expect(wiringEnd).toBeGreaterThan(wiringStart);
+    const wiring = main.slice(wiringStart, wiringEnd);
     expect(wiring).toContain("catch {\n              return null;");
     expect(wiring.match(/return null;/g)).toHaveLength(2);
-    expect(wiring).toContain("catch {\n              return false;");
+    expect(wiring).toContain("peer.call");
+    expect(wiring).toMatch(/catch \{\s*console\.warn\([^;]*\);\s*return false;/);
+    expect(wiring).not.toContain("error.message");
   });
 
   it("keeps obsolete installed-outer policy outside generic desktop while exposing the SHOW hook", () => {

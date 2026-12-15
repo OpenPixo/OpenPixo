@@ -2,9 +2,11 @@ import { useState } from 'react';
 import { Button, SegmentedTabs, Select } from '@openpixo/components';
 import type { RecipeCandidate, RecipeRun, RecipeSummary } from '@openpixo/contracts';
 import { useI18n } from '../../i18n';
+import { PartialBatch } from '../studio/RecipeFailure';
 import { stagedFileUrl } from '../studio/CandidateGrid';
 import { studioRunIsActive } from '../studio/RecipeRunner';
-import { localizedRecipeCopy } from '../studio/localization';
+import { iconCellWarning, localizedRecipeCopy } from '../studio/localization';
+import { Icon } from '../Icon';
 import { runSummary } from './generate-request';
 import { FadeImage, loadingFrame } from './FadeImage';
 import styles from './GenerateView.module.css';
@@ -31,14 +33,19 @@ function Tile({ run, candidate, label, onOpen }: { run: RecipeRun; candidate: Re
   const picture = file && !file.mime.startsWith('image/') && file.mime.startsWith('video/')
     ? candidate.stagedFiles.findIndex(entry => entry.mime.startsWith('image/')) : file?.mime.startsWith('image/') ? 0 : -1;
   const saved = Boolean(candidate.adoptedPaths?.length);
+  const warnings = candidate.checks.map(check => iconCellWarning(check, t)).filter(Boolean).join(' ');
+  const incomplete = candidate.checks.some(check => !check.ok && check.issue === 'empty');
   let body;
   if (candidate.error) body = <span className={styles.tileProblem}>{t('generate.candidateFailed')}</span>;
   else if (!file) body = <span className={styles.tilePending} aria-hidden="true" />;
   else if (picture >= 0) body = <FadeImage src={stagedFileUrl(run, candidate, picture)} className={styles.tileImage} loading="lazy" />;
   else body = <FadeImage src={`/generate-art/${coverOf(run, file.mime)}.webp`} className={styles.tileCover} loading="lazy" />;
   return <button type="button" className={`${styles.tile} ${loadingFrame}`} onClick={onOpen} aria-label={label} data-saved={saved || undefined}
-    data-testid="generate-tile">
+    title={warnings || undefined} data-testid="generate-tile">
     {body}
+    {warnings && <span className={`${styles.tileBadge} ${styles.tileWarning}`}>
+      <Icon name="alert-triangle" size={13} />{t(incomplete ? 'generate.incompleteSet' : 'generate.checkEdges')}
+    </span>}
     {saved && <span className={styles.tileBadge}>{t('generate.saved')}</span>}
   </button>;
 }
@@ -137,9 +144,10 @@ export function GenerateHistory({ runs, failed, recipes, gameNames, onRetry, onO
             {run.status === 'failed' && run.error && <p className={styles.problemText}>{run.error}</p>}
           </div>;
           return <li key={run.id} className={styles.run} data-testid="generate-run" data-status={run.status}>
-            {run.candidates.map(candidate => <div key={candidate.id} className={styles.result}>
+            {run.candidates.map((candidate, index) => <div key={candidate.id} className={styles.result}>
               <Tile run={run} candidate={candidate} label={t('generate.openResult', { title, n: candidate.index + 1 })} onOpen={() => onOpen(run.id, candidate.id)} />
               {meta}
+              {index === 0 && <PartialBatch className={styles.problemText} run={run} />}
             </div>)}
             {!run.candidates.length && <div className={styles.result}>
               {active ? <span className={styles.tileWaiting} aria-hidden="true" /> : <span className={styles.tileEmpty} aria-hidden="true" />}

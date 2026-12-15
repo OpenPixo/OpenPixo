@@ -1,17 +1,19 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { openMediaSettings } from '../../settings-navigation';
+import { QuoteNotice } from '../studio/QuoteNotice';
+import { confirmedPrice, usePricedStart } from '../tools/usePricedStart';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Button, Select } from '@openpixo/components';
-import { recipeActsOnResultOf, type RecipeCandidate, type RecipeRun, type RecipeRunQuote, type RecipeRunRequest, type RecipeSummary } from '@openpixo/contracts';
+import { recipeActsOnResultOf, type RecipeCandidate, type RecipeRun, type RecipeRunRequest, type RecipeSummary } from '@openpixo/contracts';
 import { useI18n } from '../../i18n';
-import { refreshOpenPixoCredits } from '../../hooks/useOpenPixoAccount';
-import { adoptStudioCandidates, quoteStudioRun, startStudioRun } from '../../providers/studio';
+import { adoptStudioCandidates, startStudioRun } from '../../providers/studio';
 import { formatCredits } from '../account/account-format';
-import { localizedRecipeCopy } from '../studio/localization';
+import { iconCellWarning, localizedRecipeCopy } from '../studio/localization';
 import { Icon } from '../Icon';
 import { ImageCanvas } from '../image-viewer/ImageCanvas';
 import { ImageLightbox, type LightboxImageItem } from '../image-viewer/ImageLightbox';
 import type { Size } from '../image-viewer/image-view';
 import { CandidateMedia, stagedFileUrl } from '../studio/CandidateGrid';
-import { RecipeFailure } from '../studio/RecipeFailure';
+import { PartialBatch, RecipeFailure } from '../studio/RecipeFailure';
 import { formFromRun, runSummary, type GenerateForm } from './generate-request';
 import { SpriteSheetPreview, spriteSheetFiles } from './SpriteSheetPreview';
 import styles from './GenerateView.module.css';
@@ -69,7 +71,7 @@ export interface GenerateGame { id: string; name: string }
  * same request back in the box (plain recipes only).
  */
 export function ResultDetail({ run, candidate, title, readOnly, games, defaultGameId, onBack, onSaved, onOpenFile, onSendToChat, onAgain, onEdit, onPickCandidate,
-  actions = [], onActionStarted }: {
+  actions = [], onOpenAccount, onActionStarted }: {
   run: RecipeRun;
   candidate: RecipeCandidate;
   title: string;
@@ -88,6 +90,7 @@ export function ResultDetail({ run, candidate, title, readOnly, games, defaultGa
   /** Shows another result of the same run. */
   onPickCandidate?: ((candidateId: string) => void) | undefined;
   /** Action recipes that act on this result (`resultActions`), e.g. animating a walk sheet. */
+  onOpenAccount?: (() => void) | undefined;
   actions?: readonly RecipeSummary[] | undefined;
   /** An action started a new run, for the same game as this result. */
   onActionStarted?: ((run: RecipeRun) => void) | undefined;
@@ -99,6 +102,8 @@ export function ResultDetail({ run, candidate, title, readOnly, games, defaultGa
   const [natural, setNatural] = useState<Size | null>(null);
   const [sheetMode, setSheetMode] = useState<'sprite' | 'sheet'>('sprite');
   const headingRef = useRef<HTMLHeadingElement | null>(null);
+  const checksId = useId();
+  const failedChecks = candidate.checks.filter(check => !check.ok);
   useEffect(() => {
     headingRef.current?.focus({ preventScroll: true });
     setNatural(null);
@@ -131,48 +136,10 @@ export function ResultDetail({ run, candidate, title, readOnly, games, defaultGa
     finally { setToolBusy(null); }
   }
 
-  // An action runs on this result before it is saved; a price is confirmed here first, like the box's.
-  const [action, setAction] = useState<{ kind: 'idle' } | { kind: 'working'; id: string }
-    | { kind: 'confirm'; id: string; quote: Extract<RecipeRunQuote, { paid: true }>; request: RecipeRunRequest }>({ kind: 'idle' });
-  useEffect(() => { setAction({ kind: 'idle' }); }, [run.id, candidate.id]);
-  // The result on screen now, read after an await: the user may have moved to another result meanwhile.
-  const shownRef = useRef({ runId: run.id, candidateId: candidate.id });
-  shownRef.current = { runId: run.id, candidateId: candidate.id };
-  /**
-   * An action spends on the result its request names, so a request may start, or be offered
-   * for confirmation, only while that result is the one shown. A price that comes back after
-   * the user moved on is for a result they are no longer looking at and is dropped.
-   */
-  const isShown = (source: RecipeRunRequest['sourceCandidate']) =>
-    source?.runId === shownRef.current.runId && source.candidateId === shownRef.current.candidateId;
-  async function startAction(request: RecipeRunRequest) {
-    if (!isShown(request.sourceCandidate)) { setAction({ kind: 'idle' }); return; }
-    setAction({ kind: 'working', id: request.recipeId }); setError('');
-    try {
-      const started = await startStudioRun(run.projectId, request);
-      if (!('candidates' in started)) throw new Error(t('generate.failed'));
-      if (request.quoteId) void refreshOpenPixoCredits();
-      setAction({ kind: 'idle' });
-      onActionStarted?.(started);
-    } catch (cause) { setAction({ kind: 'idle' }); setError(cause instanceof Error && cause.message ? cause.message : t('generate.failed')); }
-  }
-  async function act(recipe: RecipeSummary) {
-    if (readOnly || action.kind === 'working' || !usable) return;
-    const request: RecipeRunRequest = { recipeId: recipe.id, inputs: {}, sourceCandidate: { runId: run.id, candidateId: candidate.id } };
-    setAction({ kind: 'working', id: recipe.id }); setError('');
-    try {
-      const quote = await quoteStudioRun(run.projectId, request);
-      // Moved to another result while this was priced: its reset already left the actions idle.
-      if (!isShown(request.sourceCandidate)) return;
-      if (!quote.paid) { await startAction(request); return; }
-      void refreshOpenPixoCredits();
-      if (quote.available < quote.credits) { setAction({ kind: 'idle' }); setError(t('generate.actionShort', { count: formatCredits(quote.credits, locale) })); return; }
-      setAction({ kind: 'confirm', id: recipe.id, quote, request: { ...request, quoteId: quote.quoteId } });
-    } catch (cause) {
-      if (!isShown(request.sourceCandidate)) return;
-      setAction({ kind: 'idle' }); setError(cause instanceof Error && cause.message ? cause.message : t('generate.failed'));
-    }
-  }
+  // A late quote belongs only to the candidate and game that requested it.
+  const priced = usePricedStart(run.projectId, started => onActionStarted?.(started));
+  const { state: action, reset } = priced;
+  useEffect(() => { reset(); }, [reset, run.projectId, run.id, candidate.id, readOnly]);
 
   async function save() {
     if (readOnly || pending || !usable || saved.length || !target) return;
@@ -315,7 +282,8 @@ export function ResultDetail({ run, candidate, title, readOnly, games, defaultGa
     <aside className={styles.info}>
       <header className={styles.infoHeader}>
         <div className={styles.infoHeading}>
-          <h3 id="generate-detail-title" ref={headingRef} tabIndex={-1} className={styles.detailTitle}>{label}</h3>
+          <h3 id="generate-detail-title" ref={headingRef} tabIndex={-1} className={styles.detailTitle}
+            aria-describedby={failedChecks.length ? checksId : undefined}>{label}</h3>
           <p className={styles.detailMeta}>
             <span>{new Date(run.createdAt).toLocaleString(locale, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
             {natural ? <span>{t('fileViewer.imageViewer.dimensions', { width: natural.width, height: natural.height })}</span> : null}
@@ -325,10 +293,16 @@ export function ResultDetail({ run, candidate, title, readOnly, games, defaultGa
         <Button size="sm" variant="ghost" className={styles.close} onClick={onBack} aria-label={t('generate.closeResult')}>
           <Icon name="close" size={16} /></Button>
       </header>
+      <PartialBatch className={styles.problem} run={run} />
       {candidate.error && <div className={styles.problem} role="alert">
         <RecipeFailure error={candidate.error} errorCode={candidate.errorCode} errorReason={candidate.errorReason} /></div>}
-      {candidate.checks.some(check => !check.ok) && <ul className={styles.checks}>
-        {candidate.checks.filter(check => !check.ok).map((check, index) => <li key={`${check.check}-${index}`}>{check.check}{check.detail ? ` · ${check.detail}` : ''}</li>)}
+      {failedChecks.length > 0 && <ul className={styles.checks} id={checksId}>
+        {failedChecks.map((check, index) => {
+          const warning = iconCellWarning(check, t);
+          return <li key={`${check.check}-${index}`} className={warning ? styles.iconWarning : undefined}>
+            {warning ?? (check.detail ? `${check.check} · ${check.detail}` : check.check)}
+          </li>;
+        })}
       </ul>}
       {runSummary(run) && <figure className={styles.asked}>
         <figcaption className={styles.askedLabel}>{t('generate.askedFor')}</figcaption>
@@ -339,6 +313,7 @@ export function ResultDetail({ run, candidate, title, readOnly, games, defaultGa
         <dt>{t('generate.madeWith')}</dt><dd>{model}</dd>
         <dt>{t('generate.madeBy')}</dt><dd>{run.origin === 'agent' ? t('generate.byAgent') : t('generate.byYou')}</dd>
         <dt>{t('generate.game')}</dt><dd>{run.projectId ? gameName(run.projectId) : t('generate.noGame')}</dd>
+        {run.projectId && run.styleReference && <><dt>{t('studio.styleReference.title')}</dt><dd>{run.styleReference}</dd></>}
         {savedGame && (candidate.adoptedPaths?.length ?? 0) > 0 && <><dt>{t('generate.savedTo')}</dt><dd>
           {run.projectId === null && <span className={styles.savedGame}>{gameName(savedGame)}</span>}
           <ul className={styles.paths}>
@@ -359,15 +334,29 @@ export function ResultDetail({ run, candidate, title, readOnly, games, defaultGa
           {saved.length ? t('generate.saved') : savedGame && run.projectId === null ? t('generate.saveAnother') : t('generate.save')}</Button>
       </div>
       {usable && !readOnly && nextSteps.length > 0 && <div className={styles.detailActions} role="group" aria-label={t('generate.nextStep')}>
+        {action.kind === 'short' && <p role="alert">
+          {action.credits !== undefined ? t('generate.actionShort', { count: formatCredits(action.credits, locale) }) : t('tools.shortUnknown')}
+          {onOpenAccount && <Button size="sm" onClick={onOpenAccount}>{t('generate.topUp')}</Button>}
+        </p>}
+        {action.kind === 'noModel' && <p role="alert">{t('generate.noTool')}
+          <Button size="sm" onClick={openMediaSettings}>{t('generate.setUpTools')}</Button>
+        </p>}
+        {priced.error && <p role="alert">{priced.error}</p>}
         {nextSteps.map(recipe => {
           const name = localizedRecipeCopy(recipe, locale).title;
-          const confirming = action.kind === 'confirm' && action.id === recipe.id
-            && action.request.sourceCandidate?.runId === run.id && action.request.sourceCandidate.candidateId === candidate.id ? action : null;
+          const request: RecipeRunRequest = { recipeId: recipe.id, inputs: {}, sourceCandidate: { runId: run.id, candidateId: candidate.id } };
+          const confirming = confirmedPrice(action, recipe.id, request);
+          const press = () => { setError(''); void priced.press(recipe.id, request); };
           return confirming
-            ? <Button key={recipe.id} className={styles.saveButton} onClick={() => void startAction(confirming.request)} data-testid="generate-action-confirm">
-              {t('generate.actionConfirm', { name, count: formatCredits(confirming.quote.credits, locale) })}</Button>
-            : <Button key={recipe.id} className={styles.saveButton} onClick={() => void act(recipe)} disabled={action.kind === 'working'}
-              aria-busy={action.kind === 'working' && action.id === recipe.id} data-testid="generate-action" data-recipe-id={recipe.id}>
+            ? <div key={recipe.id}>
+              {recipe.verified !== true && <p role="note">{t('studio.panel.untestedNote')}</p>}
+              <QuoteNotice quote={confirming.quote} />
+              <Button className={styles.saveButton} onClick={press} data-testid="generate-action-confirm">
+                {confirming.quote.paid ? t('generate.actionConfirm', { name, count: formatCredits(confirming.quote.credits, locale) }) : t('studio.styleReference.confirmOwn')}
+              </Button>
+            </div>
+            : <Button key={recipe.id} className={styles.saveButton} onClick={press} disabled={action.kind === 'working'}
+              aria-busy={action.kind === 'working' && action.key === recipe.id} data-testid="generate-action" data-recipe-id={recipe.id}>
               <Icon name="play" size={15} />{name}</Button>;
         })}
       </div>}

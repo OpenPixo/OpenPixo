@@ -2,13 +2,13 @@ import type {
   CreateOpenPixoCheckoutResponse, OpenPixoBillingPortalResponse, OpenPixoCatalogResponse,
   OpenPixoCreditsSummary, OpenPixoEntitlement, OpenPixoLedgerEntry, OpenPixoLedgerResponse,
   OpenPixoPendingDowngrade, OpenPixoPendingUpgrade, OpenPixoPlanChangeOutcome, OpenPixoPlanChangeQuote,
-  OpenPixoPlanChangeResponse, OpenPixoStoreDownloadResponse, OpenPixoStorePurchaseResponse, OpenPixoSubscription,
+  OpenPixoPlanChangeRequest, OpenPixoPlanChangeResponse, OpenPixoStoreDownloadResponse, OpenPixoStorePurchaseResponse, OpenPixoSubscription,
   RedeemOpenPixoCodeResponse,
 } from '@openpixo/contracts';
 import { cloudServiceError } from './errors.js';
 import { record } from './supabase.js';
 
-/** Stripe's hosted invoice page, where a customer verifies a payment their bank questioned. */
+/** Stripe's hosted invoice page, where a customer confirms the upgrade payment. */
 const INVOICE_HOST = 'invoice.stripe.com';
 
 function invalid(): never { throw cloudServiceError(); }
@@ -108,7 +108,8 @@ function stripeUrl(value: unknown, hostname: string): string {
   try {
     const url = new URL(result);
     // Stripe-hosted Checkout URLs carry Stripe's own state in the fragment (`#fid…`), so a fragment is allowed.
-    if (url.protocol === 'https:' && url.hostname === hostname && !url.username && !url.password
+    if (hostname === INVOICE_HOST && (!url.pathname.startsWith('/i/') || url.pathname.length < 4 || url.hash)) invalid();
+    if (url.protocol === 'https:' && url.host === hostname && !url.username && !url.password
       && !url.searchParams.has('access_token') && !url.searchParams.has('refresh_token')) return result;
   } catch { /* Treat malformed cloud responses like an unavailable service. */ }
   return invalid();
@@ -128,9 +129,10 @@ export function portalResponse(value: unknown): OpenPixoBillingPortalResponse {
   return { url: stripeUrl(record(value).url, 'billing.stripe.com') };
 }
 
-export function planChangeQuote(value: unknown): OpenPixoPlanChangeQuote {
+export function planChangeQuote(value: unknown, expectedSku?: string): OpenPixoPlanChangeQuote {
   const item = record(value);
   const kind = item.kind;
+  if (expectedSku !== undefined && item.toSku !== expectedSku) invalid();
   if (kind !== 'upgrade' && kind !== 'downgrade' && kind !== 'undo_downgrade') invalid();
   return { kind, fromSku: text(item.fromSku, 128), toSku: text(item.toSku, 128), chargeNowMinor: integer(item.chargeNowMinor),
     currency: currency(item.currency), creditsNow: integer(item.creditsNow),
@@ -141,12 +143,18 @@ export function planChangeQuote(value: unknown): OpenPixoPlanChangeQuote {
 const PLAN_CHANGE_OUTCOMES: readonly OpenPixoPlanChangeOutcome[] = ['upgraded', 'downgrade_scheduled', 'downgrade_canceled',
   'payment_failed', 'payment_requires_action', 'payment_processing', 'canceled'];
 
-export function planChangeResponse(value: unknown): OpenPixoPlanChangeResponse {
+export function planChangeResponse(value: unknown, approval?: OpenPixoPlanChangeRequest): OpenPixoPlanChangeResponse {
   const item = record(value);
   const outcome = item.outcome as OpenPixoPlanChangeOutcome;
   if (!PLAN_CHANGE_OUTCOMES.includes(outcome)) invalid();
-  return { outcome, paymentUrl: item.paymentUrl === null ? null : stripeUrl(item.paymentUrl, INVOICE_HOST),
-    declineCode: item.declineCode === null ? null : text(item.declineCode, 128), credits: creditsSummary(item.credits) };
+  const credits = creditsSummary(item.credits);
+  const paymentUrl = item.paymentUrl === null ? null : stripeUrl(item.paymentUrl, INVOICE_HOST);
+  if (outcome === 'payment_requires_action') {
+    const pending = credits.subscription?.pendingUpgrade;
+    if (!approval || !paymentUrl || !pending || pending.paymentUrl !== paymentUrl
+      || pending.sku !== approval.sku || pending.chargeMinor !== approval.expectedChargeMinor) invalid();
+  } else if (paymentUrl) invalid();
+  return { outcome, paymentUrl, credits, declineCode: item.declineCode === null ? null : text(item.declineCode, 128) };
 }
 
 function entitlement(value: unknown): OpenPixoEntitlement {

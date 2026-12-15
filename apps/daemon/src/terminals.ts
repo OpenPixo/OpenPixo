@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
+import { projectCommandEnv } from './daemon-mode-env.js';
 import { loadNodePty } from './services/node-pty.js';
 
 export {
@@ -197,7 +198,7 @@ export function createTerminalService({
       cols,
       rows,
       cwd: meta.cwd,
-      env: { ...process.env } as Record<string, string>,
+      env: projectCommandEnv(process.env) as Record<string, string>,
     });
     const session = {
       id,

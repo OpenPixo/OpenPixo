@@ -38,6 +38,7 @@ import { dirname, join } from "node:path";
 
 import {
   resolveLogFilePath,
+  LaunchPeer,
   resolveRuntimeNamespaceRoot,
   SidecarFactory,
   type SidecarClient,
@@ -1053,6 +1054,11 @@ async function runDesktopMainWithTiming(
 }
 
 if (isDirectEntry()) {
+  const peer = LaunchPeer.consume();
+  const protectedActions = new Set<string>([
+    SIDECAR_MESSAGES.EXPORT_ARTIFACT, SIDECAR_MESSAGES.EXPORT_PDF, SIDECAR_MESSAGES.RENDER_FRAMES,
+    SIDECAR_MESSAGES.RENDER_SLIDES, SIDECAR_MESSAGES.CAPTURE_GAME,
+  ]);
   let runtimeHandle: DesktopMainHandle | null = null;
   const invoke = async (action: string, input: unknown) => {
     if (runtimeHandle == null) throw new Error("desktop sidecar is not running");
@@ -1072,7 +1078,9 @@ if (isDirectEntry()) {
       SIDECAR_MESSAGES.SCREENSHOT,
       SIDECAR_MESSAGES.SHOW,
       SIDECAR_MESSAGES.UPDATE,
-    ].map((action) => [action, (input: unknown) => invoke(action, input)])),
+    ].map((action) => [action, (input: unknown) => protectedActions.has(action)
+      ? peer.receive(action, input, value => invoke(action, value))
+      : invoke(action, input)])),
     lifecycle: {
       async start(resources) {
         if (client.stamp.app !== APP_KEYS.DESKTOP) throw new Error(`desktop sidecar cannot run stamp app ${client.stamp.app}`);
@@ -1102,15 +1110,12 @@ if (isDirectEntry()) {
           },
           registerDesktopAuth: async (secret, timeoutMs = REGISTER_DESKTOP_AUTH_TIMEOUT_MS) => {
             try {
-              const result = await client.invoke<RegisterDesktopAuthResult>(
-                APP_KEYS.DAEMON,
-                SIDECAR_MESSAGES.REGISTER_DESKTOP_AUTH,
-                { secret: secret.toString("base64") },
-                { timeoutMs },
-              );
+              const action = SIDECAR_MESSAGES.REGISTER_DESKTOP_AUTH;
+              const result = await peer.call<RegisterDesktopAuthResult>(action, { secret: secret.toString("base64") },
+                frame => client.invoke(APP_KEYS.DAEMON, action, frame, { timeoutMs }));
               return result.accepted === true;
-            } catch (error) {
-              console.warn(`[openpixo desktop] desktop auth registration failed after ${timeoutMs} ms: ${error instanceof Error ? error.message : String(error)}`);
+            } catch {
+              console.warn(`[openpixo desktop] desktop auth registration failed after ${timeoutMs} ms`);
               return false;
             }
           },

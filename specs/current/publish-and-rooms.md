@@ -51,7 +51,29 @@ Room Durable Object -> Supabase rooms-admit / rooms-settle   (open, every 10 min
 - Game responses carry a strict CSP: `default-src 'self' 'unsafe-inline' 'unsafe-eval' blob: data:; connect-src 'self' ws://<game host> wss://<game host> blob: data:; form-action 'none'; base-uri 'self'; frame-ancestors <wrapper origin>`, plus `X-Content-Type-Options: nosniff`.
 - The wrapper iframe uses `sandbox="allow-scripts allow-same-origin allow-pointer-lock"` and `allow="fullscreen; gamepad; autoplay; clipboard-write"`. No forms, popups or top navigation.
 
-### Upload rules (enforced server-side; the daemon's checks are only for faster errors)
+### Public files
+
+The playable HTML, hosting ZIP and public link share a file policy. A web
+project with a build command uses a separate output directory containing
+`index.html`. Keep only public content in that directory. The project backup
+is a separate archive and may include private source files.
+
+For static games, the creator selects the files for each action. The dialog
+includes only `index.html` initially. Select scripts, styles and dynamically
+loaded assets too. The daemon checks each selected path, size and SHA-256
+again before export or upload. A changed file requires another review.
+Agent tokens cannot confirm this selection. Hidden files, links, source
+maps and known credential files stay out of public output.
+
+In the CLI, run `pixo game export --project <id> --review-files` and save the
+JSON outside the project. Remove unwanted records from `files` and keep
+the other fields unchanged. Pass the result with `--public-files <file>`
+to `pixo game export` for offline HTML, `pixo game export --zip` for a web
+host, or `pixo publish` for a link. The review endpoint is
+`GET /api/projects/:id/game/export?review=1`. A null file list indicates
+that the project uses a build directory.
+
+### Server upload rules
 
 - Extension allowlist: html, js, mjs, css, json, map, wasm, png, jpg, jpeg, gif, webp, svg, avif, ico, mp3, ogg, wav, m4a, opus, webm, mp4, ttf, otf, woff, woff2, txt, xml, csv, atlas, fnt, tmx, tsx (data), tmj, tsj, ldtk, bin, glb, gltf, ktx2, hdr. Everything else is refused, with the path named.
 - Root `index.html` required.

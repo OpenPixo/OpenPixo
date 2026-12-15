@@ -18,12 +18,15 @@ import {
   resolveToolPackLauncherRoot,
 } from "../launcher/layout.js";
 import { readPackagedVersion } from "./manifest.js";
+import { resolveWinSigningCacheKey } from "./sign.js";
+import { verifyArchivedApp } from "./signed-archive.js";
+import { WIN_ARCHIVE_CACHE_VERSION } from "./builder.js";
 import { WIN_PAYLOAD_SEVEN_Z_CREATE_ARGS, resolveWinNsisOverlayRequiredPaths } from "./custom-installer.js";
 import type { WinBuiltAppManifest, WinPackTiming, WinPaths } from "./types.js";
 
 const execFileAsync = promisify(execFile);
-const WIN_LAUNCHER_PAYLOAD_BASE_CACHE_VERSION = 4;
-const WIN_LAUNCHER_PAYLOAD_ARCHIVE_CACHE_VERSION = 4;
+const WIN_LAUNCHER_PAYLOAD_BASE_CACHE_VERSION = 5;
+const WIN_LAUNCHER_PAYLOAD_ARCHIVE_CACHE_VERSION = 5;
 
 export type WinLauncherPayloadManifest = {
   channel: string;
@@ -211,6 +214,7 @@ export async function buildWinLauncherPayloadArchive(
         hashPath(builtApp.unpackedRoot, { ignoreDirectoryNames: [] }))
       : `cache-entry:${builtApp.cacheEntryPath}`;
     const configBody = await readFile(paths.packagedConfigPath, "utf8");
+    const signing = resolveWinSigningCacheKey(config);
     let baseArchivePath: string | null = null;
     const usesInstallerSeed = options.seedFromInstallerPayload === true && await pathExists(paths.installerBasePayloadPath);
     if (!usesInstallerSeed) {
@@ -226,6 +230,7 @@ export async function buildWinLauncherPayloadArchive(
           channel,
           namespace: config.namespace,
           node: "win.launcher-payload-base",
+          signing,
           sourceKey,
         }),
         outputs: ["payload-base.7z"],
@@ -267,7 +272,8 @@ export async function buildWinLauncherPayloadArchive(
         manifest,
         namespace: config.namespace,
         node: "win.launcher-payload",
-        seed: usesInstallerSeed ? "nsis-base" : "launcher-base",
+        seed: usesInstallerSeed ? { nsis: WIN_ARCHIVE_CACHE_VERSION } : "launcher-base",
+        signing,
         sourceKey,
       }),
       outputs: ["payload.7z"],
@@ -307,6 +313,8 @@ export async function validateWinLauncherPayloadArchive(input: {
   expectedVersion: string;
   namespace: string;
   payloadPath: string;
+  expectedApp?: WinBuiltAppManifest;
+  signed?: boolean;
   workspaceRoot: string;
 }): Promise<{ manifest: WinLauncherPayloadManifest; payloadPath: string; valid: true }> {
   if (process.platform !== "win32") throw new Error("Windows launcher payload validation must run on Windows");
@@ -336,6 +344,7 @@ export async function validateWinLauncherPayloadArchive(input: {
 
     await stat(join(extractRoot, archiveRelativePath("payload/OpenPixo.exe")));
     await stat(join(extractRoot, archiveRelativePath("payload/resources/openpixo-config.json")));
+    if (input.expectedApp != null) await verifyArchivedApp(join(extractRoot, "payload"), input.expectedApp, input.signed === true);
     return { manifest, payloadPath, valid: true };
   } finally {
     await rm(extractRoot, { force: true, recursive: true });

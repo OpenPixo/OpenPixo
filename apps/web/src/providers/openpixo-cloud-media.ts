@@ -29,13 +29,14 @@ export const fetchCloudMediaServices = (signal?: AbortSignal) =>
 /** Quotes through the project so reference images are uploaded and priced exactly as generate will send them. */
 export const quoteCloudMedia = async (projectId: string, service: string, params: OpenPixoGenerationParams, images: string[] = []) =>
   json<OpenPixoGenerationQuote>(`/api/projects/${encodeURIComponent(projectId)}/media/openpixo-quote`, { method: 'POST',
-    body: JSON.stringify({ service, prompt: params.prompt, ...(params.aspect ? { aspect: params.aspect } : {}),
+    body: JSON.stringify({ service, prompt: params.prompt, ...(params.resolution ? { resolution: params.resolution } : {}), ...(params.aspect ? { aspect: params.aspect } : {}),
       ...(params.style ? { style: params.style } : {}), ...(params.duration !== undefined ? { duration: params.duration } : {}), images }) },
   await userApprovalHeaders('media-quote', projectId));
 
 export async function generateCloudMedia(projectId: string, request: { service: string; surface?: 'image' | 'audio' | 'model3d'; params: OpenPixoGenerationParams; output: string; images?: string[] } & Omit<OpenPixoMediaGenerationFields, 'style'>) {
   const body: MediaGenerationRequest & OpenPixoMediaGenerationFields = {
     surface: request.surface ?? 'image', model: request.service, prompt: request.params.prompt, output: request.output,
+    ...(request.params.resolution ? { resolution: request.params.resolution } : {}),
     ...(request.params.aspect ? { aspect: request.params.aspect } : {}), ...(request.params.style ? { style: request.params.style } : {}),
     ...(request.params.duration !== undefined ? { duration: request.params.duration } : {}),
     ...(request.images?.length ? { images: request.images } : {}),

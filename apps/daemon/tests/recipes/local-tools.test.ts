@@ -35,7 +35,8 @@ async function picture(file: string, width = 64, height = 64): Promise<void> {
     .composite([{ input: square, left: Math.floor((width - 32) / 2), top: Math.floor((height - 32) / 2) }]).png().toFile(file);
 }
 async function pixels(file: string) {
-  const { data, info } = await sharp(file).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  // Let Node open long staged paths on Windows before decoding with libvips.
+  const { data, info } = await sharp(await readFile(file)).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   const at = (x: number, y: number) => Array.from(data.subarray((y * info.width + x) * 4, (y * info.width + x) * 4 + 4));
   const colors = new Set<string>(), alphas = new Set<number>();
   for (let i = 0; i < data.length; i += 4) { alphas.add(data[i + 3]!); if (data[i + 3]) colors.add(`${data[i]},${data[i + 1]},${data[i + 2]}`); }
@@ -61,12 +62,13 @@ describe('the free tools in the catalogue', () => {
     expect(summaries.find(entry => entry.id === 'sprite-walk-8dir')?.local).toBeUndefined();
   });
 
-  it('keeps the tools after the presets in the agent\'s short recipe list, with verified presets first', () => {
+  it('keeps the tools after the presets in the agent\'s short recipe list', () => {
     const listed = gameRecipePromptEntries(BUNDLED, 'phaser').map(entry => entry.id);
     // The paid cutout is an action on a result too, so it waits behind the presets as well.
     expect(listed.some(id => /\/act-/.test(id))).toBe(false);
-    expect(listed.slice(0, 2)).toEqual(['openpixo/sprite-walk-8dir', 'openpixo/sprite-walk-sheet-8dir']);
     expect(listed).toEqual(expect.arrayContaining([
+      'openpixo/sprite-walk-8dir',
+      'openpixo/sprite-walk-sheet-8dir',
       'openpixo/item-icon-set',
       'openpixo/tileset-seamless',
       'openpixo/ui-nine-slice',

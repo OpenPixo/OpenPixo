@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { PluginManifestSchema, type RecipeDetail, type RecipeRun } from '@openpixo/contracts';
+import { CandidateGrid } from '../../src/components/studio/CandidateGrid';
 import { RecipeRunner } from '../../src/components/studio/RecipeRunner';
 import { CharacterEditor } from '../../src/components/studio/CharacterEditor';
 import { resetStudioCacheForTests } from '../../src/components/studio/studio-cache';
@@ -37,8 +38,22 @@ beforeEach(resetStudioCacheForTests);
 afterEach(() => { cleanup(); sessionStorage.clear(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe('Studio', () => {
+  it('shows the affected icons without a row for each passing cell in the candidate preview', () => {
+    const run: RecipeRun = { ...ready, recipeId: 'item-icon-set', candidates: [{ ...ready.candidates[0]!, checks: [
+      { check: 'icon-cell', ok: true, item: 'coin', cell: 1 },
+      { check: 'icon-cell', ok: false, item: 'key', cell: 2, issue: 'empty' },
+      { check: 'icon-cell', ok: false, item: 'bell', cell: 3, issue: 'edge' },
+    ] }] };
+    render(<I18nProvider initial="zh-CN"><CandidateGrid run={run} pending={false} selected={[]}
+      onAdopt={vi.fn()} onOpenFile={vi.fn()} onSelect={vi.fn()} /></I18nProvider>);
+    expect(screen.getByText(/第 2 格（key）为空/)).toBeVisible();
+    expect(screen.getByText(/第 3 格（bell）的图标贴近边缘/)).toBeVisible();
+    expect(screen.queryByText(/icon-cell/)).toBeNull();
+  });
+
   it('shows model rejection, submits inputs, polls, and adopts only selected candidates', async () => {
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/generate/quote') return json({ paid: false, model: { provider: 'test', id: 'image-model' }, count: 3 });
       if (url === '/api/generate/runs') {
         const body = JSON.parse(String(init?.body));
         return body.recipeId === 'blocked' ? json({ error: { code: 'RECIPE_NO_MODEL', message: reason } }, 409)
@@ -63,8 +78,7 @@ describe('Studio', () => {
     const { rerender } = render(runner(blocked));
     fireEvent.change(await screen.findByLabelText(/Prompt/), { target: { value: 'fox' } });
     fireEvent.click(screen.getByRole('button', { name: 'Generate' }));
-    await waitFor(() => expect(onUnavailable).toHaveBeenCalledOnce());
-    rerender(runner(blocked, onUnavailable.mock.calls[0]![0]));
+    await screen.findByRole('button', { name: 'Set up provider' });
     expect(screen.queryByText(reason)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Generate' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Set up provider' })).toBeTruthy();

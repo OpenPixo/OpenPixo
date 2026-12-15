@@ -16,6 +16,13 @@ export interface PublishProjectContext {
   profile: EngineProfile;
   title: string;
   shareId?: string;
+  stillHolds?: () => boolean;
+}
+
+function checkApproval(context: PublishProjectContext): void {
+  if (context.stillHolds && !context.stillHolds()) {
+    throw new PublishBundleError('PUBLISH_REFUSED', 'The project or approval changed. Review the game before sharing it again.');
+  }
 }
 
 export interface PublishJobsDeps {
@@ -70,13 +77,13 @@ export class PublishJobs {
   constructor(private readonly deps: PublishJobsDeps) {}
 
   /** Returns the running job instead of starting a second one, so repeat clicks share it. */
-  start(projectId: string, request: PublishRequest): PublishJob {
+  start(projectId: string, request: PublishRequest, stillHolds?: () => boolean): PublishJob {
     const current = this.entries.get(projectId);
     if (current && !current.finished) return { ...current.job };
     const job: PublishJob = { id: randomUUID(), phase: request.skipBuild ? 'checking' : 'building', filesDone: 0, filesTotal: 0, startedAt: new Date().toISOString() };
     const entry: Entry = { job, finished: false, settled: Promise.resolve() };
     this.entries.set(projectId, entry);
-    entry.settled = this.run(projectId, entry, request)
+    entry.settled = this.run(projectId, entry, request, stillHolds)
       .catch(error => { job.phase = 'failed'; Object.assign(job, failure(error)); })
       .finally(() => { entry.finished = true; });
     return { ...job };
@@ -112,10 +119,11 @@ export class PublishJobs {
     await Promise.all([...this.entries.values()].map(entry => entry.settled));
   }
 
-  private async run(projectId: string, entry: Entry, request: PublishRequest): Promise<void> {
+  private async run(projectId: string, entry: Entry, request: PublishRequest, stillHolds?: () => boolean): Promise<void> {
     const { job } = entry;
     const phase = (next: PublishPhase) => { job.phase = next; };
-    const context = await this.deps.prepare(projectId);
+    const context = { ...await this.deps.prepare(projectId), ...(stillHolds ? { stillHolds } : {}) };
+    checkApproval(context);
     // Answer "paused", "needs a plan" or "accept the rules first" before a build the cloud would then refuse.
     const status = await this.deps.account.shareStatus(context.shareId).catch(error => {
       if (error instanceof PublishCloudError && error.code === 'SHARE_NOT_FOUND') return this.deps.account.shareStatus();
@@ -127,11 +135,15 @@ export class PublishJobs {
     // A full plan offers the extra game; the creator has to have agreed before a build the cloud would refuse.
     const extraCredits = extraGamePrice(status.publishPlan, status.game);
     if (extraCredits !== null && !request.payExtraGame) throw new PublishCloudError('PUBLISH_EXTRA_GAME_REQUIRED', undefined, undefined, extraCredits);
+    if (request.publicFiles && context.profile.commands.build) {
+      throw new PublishBundleError('PUBLISH_REFUSED', 'The game now has a build command. Review the game again.');
+    }
+    checkApproval(context);
     if (!request.skipBuild) await this.deps.build(context);
 
     phase('checking');
     const bundle = await collectBundle(await findBuildOutput(context.projectDir, webProjectCwd(context.profile), Boolean(context.profile.commands.build)),
-      { ...(status.publishPlan ? { maxTotalBytes: status.publishPlan.maxGameBytes } : {}) });
+      { ...(request.publicFiles ? { publicFiles: request.publicFiles } : {}), ...(status.publishPlan ? { maxTotalBytes: status.publishPlan.maxGameBytes } : {}) });
     job.filesTotal = bundle.files.length;
 
     const begun = await this.begin(projectId, context, bundle, request);
@@ -151,11 +163,14 @@ export class PublishJobs {
     const body = { title: request.title ?? context.title, ...(request.acceptTerms ? { acceptTerms: true } : {}),
       // Always explicit: the cloud reads a request without the field as an app that cannot pay, and answers PUBLISH_QUOTA.
       payExtraGame: request.payExtraGame === true, files: bundle.files };
+    // This is the first remote mutation and may charge for an extra game.
+    checkApproval(context);
     if (!context.shareId) return this.deps.account.publishBegin(body);
     try {
       return await this.deps.account.publishBegin({ ...body, shareId: context.shareId });
     } catch (error) {
       if (!(error instanceof PublishCloudError) || error.code !== 'SHARE_NOT_FOUND') throw error;
+      checkApproval(context);
       this.deps.saveShareId(projectId, null);
       return this.deps.account.publishBegin(body);
     }

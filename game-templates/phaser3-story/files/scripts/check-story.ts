@@ -28,7 +28,7 @@ for (const language of languages) {
 let characters: Record<string, unknown> = {};
 const charactersFile = path.join(storyRoot, 'characters.json');
 if (existsSync(charactersFile)) {
-  try { characters = JSON.parse(readFileSync(charactersFile, 'utf8')) as Record<string, unknown>; }
+  try { characters = JSON.parse(readFileSync(charactersFile, 'utf8').replace(/^\uFEFF/u, '')) as Record<string, unknown>; }
   catch (error) { console.error(`problem: story/characters.json is not valid JSON: ${(error as Error).message}`); process.exit(1); }
 }
 

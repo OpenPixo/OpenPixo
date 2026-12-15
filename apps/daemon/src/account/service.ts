@@ -431,15 +431,17 @@ export class OpenPixoAccountService {
   /** What changing to this plan would charge, grant and when. Reads only. */
   async planChangePreview(value: unknown) {
     this.assertConfigured();
-    return planChangeQuote(await this.edge('plan-change', 'POST', { action: 'preview', sku: assertPlanSku(value) }));
+    const sku = assertPlanSku(value);
+    return planChangeQuote(await this.edge('plan-change', 'POST', { action: 'preview', sku }), sku);
   }
 
-  /** Charges the saved card for an upgrade. The cloud refuses any charge other than `expectedChargeMinor`. */
+  /** Requests a plan change at the agreed price. The cloud refuses any charge other than `expectedChargeMinor`. */
   async planChangeApply(value: unknown, expectedChargeMinor: unknown) {
     this.assertConfigured();
-    if (!Number.isSafeInteger(expectedChargeMinor) || (expectedChargeMinor as number) < 0) throw new AccountError('BILLING_PLAN_QUOTE_CHANGED');
+    if (typeof expectedChargeMinor !== 'number' || !Number.isSafeInteger(expectedChargeMinor) || expectedChargeMinor < 0) throw new AccountError('BILLING_PLAN_QUOTE_CHANGED');
     try {
-      return planChangeResponse(await this.edge('plan-change', 'POST', { action: 'apply', sku: assertPlanSku(value), expectedChargeMinor }));
+      const approval = { sku: assertPlanSku(value), expectedChargeMinor };
+      return planChangeResponse(await this.edge('plan-change', 'POST', { action: 'apply', ...approval }), approval);
     } finally { this.creditsChanged(); }
   }
 

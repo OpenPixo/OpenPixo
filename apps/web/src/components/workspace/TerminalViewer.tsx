@@ -1,3 +1,4 @@
+import { TerminalStream } from '../../providers/terminal-stream';
 import { PRODUCT_NAME } from '@openpixo/contracts';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ITheme, Terminal } from '@xterm/xterm';
@@ -225,7 +226,7 @@ export function TerminalViewer({
 
     let disposed = false;
     let observer: ResizeObserver | null = null;
-    let source: EventSource | null = null;
+    let source: TerminalStream | null = null;
     let dataSub: { dispose: () => void } | null = null;
     let appearanceCleanup: (() => void) | null = null;
 
@@ -292,8 +293,8 @@ export function TerminalViewer({
 
       // SSE down. EventSource auto-reconnects with Last-Event-ID, so the daemon
       // replays buffered output we missed during a transient gap.
-      const es = new EventSource(
-        terminalStreamUrl(projectId, sessionId),
+      const es = new TerminalStream(
+        terminalStreamUrl(projectId, sessionId), projectId, sessionId,
       );
       source = es;
       es.addEventListener('open', () => {

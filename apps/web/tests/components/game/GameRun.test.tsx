@@ -71,6 +71,30 @@ it.each([
   expect(callsTo(fetchMock, '/game/run', 'POST')).toHaveLength(0);
 });
 
+it('shows walkthrough install progress and stops the accepted installation before starting a game', async () => {
+  const polled = deferred<Response>();
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(result({ status: 'failed', reasonCode: 'DEPENDENCIES_MISSING', installCommand: 'npm install' }))
+    .mockResolvedValueOnce(Response.json({ status: 'installing', installId: 'one', logTail: 'Resolving packages' }))
+    .mockReturnValueOnce(polled.promise)
+    .mockResolvedValueOnce(Response.json({ status: 'failed', reasonCode: 'INSTALL_CANCELLED' }));
+  vi.stubGlobal('fetch', fetchMock);
+  renderGameView({ controls: { ...runOnly.controls, guide: {
+    render: () => null, onPlayed: vi.fn(), onTuned: vi.fn(), stageRing: null, tuning: null,
+  } } });
+  await flush();
+  fireEvent.click(screen.getByRole('button', { name: 'Install and run' }));
+  await flush();
+  expect(screen.getByText('Resolving packages')).toBeTruthy();
+  await act(async () => vi.advanceTimersByTimeAsync(750));
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  await flush();
+  expect(fetchMock.mock.calls[3]).toEqual(['/api/projects/game/game/install-deps?installId=one', expect.objectContaining({ method: 'DELETE' })]);
+  await act(async () => polled.resolve(Response.json({ status: 'installed' })));
+  expect(callsTo(fetchMock, '/game/run', 'POST')).toHaveLength(0);
+  expect(screen.getByText('Package installation stopped. You can try again.')).toBeTruthy();
+});
+
 it('installs dependencies and starts only after installation succeeds', async () => {
   const installed = deferred<Response>();
   const fetchMock = vi.fn().mockResolvedValueOnce(result({ status: 'failed', reasonCode: 'DEPENDENCIES_MISSING', installCommand: 'pnpm install' }))
@@ -349,6 +373,21 @@ it('shows dependency fix and tool settings guidance inline', async () => {
   expect(screen.getByRole('link', { name: 'Download Godot' }).getAttribute('href')).toBe('https://godotengine.org/download');
   fireEvent.click(screen.getByRole('button', { name: 'Open game engine settings' }));
   expect(configure).toHaveBeenCalledOnce();
+});
+
+it('checks a hidden running game at the idle cadence and reads immediately on return', async () => {
+  const fetchMock = vi.fn(async () => result({ status: 'running', engine: 'phaser', url: 'http://127.0.0.1:5173/' }));
+  vi.stubGlobal('fetch', fetchMock);
+  const view = renderGameView(runOnly);
+  await flush();
+  const frame = screen.getByTestId('panel-game-frame');
+  view.rerenderGame({ hidden: true });
+  await act(async () => vi.advanceTimersByTimeAsync(15_000));
+  expect(callsTo(fetchMock, '/game/run')).toHaveLength(2);
+  view.rerenderGame({ hidden: false });
+  await flush();
+  expect(callsTo(fetchMock, '/game/run')).toHaveLength(3);
+  expect(screen.getByTestId('panel-game-frame')).toBe(frame);
 });
 
 it('polls a running game on the virtual clock and stops polling after unmount', async () => {

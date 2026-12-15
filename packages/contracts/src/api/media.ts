@@ -57,7 +57,9 @@ export interface MediaGenerationRequest {
   count?: number;
   prompt?: string;
   negativePrompt?: string;
-  /** Omission inherits the project default; null explicitly disables styling. */
+  /** Skip automatic use of the game's style image, preserving explicit input pictures. */
+  noReference?: boolean;
+  /** Omission inherits the project default; null explicitly disables the installed style. */
   styleId?: string | null;
   /**
    * `transparent` returns a PNG with a real alpha channel on every image

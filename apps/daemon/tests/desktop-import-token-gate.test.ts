@@ -356,7 +356,8 @@ describe('verifyDesktopImportToken (pure helper)', () => {
   const VALID_EXP = '2026-05-08T20:00:30.000Z';
 
   function mint(baseDir: string, nonce: string, exp: string): string {
-    const sig = createHmac('sha256', SECRET).update(`${baseDir}\n${nonce}\n${exp}`).digest('base64url');
+    const key = createHmac('sha256', SECRET).update('openpixo-folder-import-v2').digest();
+    const sig = createHmac('sha256', key).update(JSON.stringify([baseDir, nonce, exp])).digest('base64url');
     // `~` field separator mirrors the daemon's
     // DESKTOP_IMPORT_TOKEN_FIELD_SEP — ISO 8601 expiries embed `.` so
     // a `.` separator would split into four parts on parse.

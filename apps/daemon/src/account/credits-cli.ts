@@ -1,5 +1,5 @@
 import { formatAgentCredits, formatCostMultiplier, hostedModelCostMultipliers, OPENPIXO_AGENT_DEFAULT_MODEL, PRODUCT_CLI_NAME, type CreateOpenPixoCheckoutResponse, type OpenPixoAgentCatalogResponse,
-  type OpenPixoAgentRunUsageResponse, type OpenPixoBillingPortalResponse, type OpenPixoCatalogResponse, type OpenPixoCreditsSummary,
+  type OpenPixoAgentRunUsageResponse, type OpenPixoBillingPortalResponse, type OpenPixoCatalogResponse, type OpenPixoCreditsSummary, type OpenPixoUpgradePaymentResponse,
   type OpenPixoLedgerResponse, type OpenPixoPlanChangeQuote, type OpenPixoPlanChangeResponse, type RedeemOpenPixoCodeResponse } from '@openpixo/contracts';
 import { parseArgs } from 'node:util';
 import { accountCliApi, AccountCliError, openAccountBrowser, printAccountCliError } from './cli-common.js';
@@ -10,6 +10,7 @@ ${PRODUCT_CLI_NAME} credits catalog [--json]
 ${PRODUCT_CLI_NAME} credits buy <sku> [--payment-method card|alipay] [--no-browser] [--json]
 ${PRODUCT_CLI_NAME} credits redeem <code> [--json]
 ${PRODUCT_CLI_NAME} credits portal [--no-browser] [--json]
+${PRODUCT_CLI_NAME} credits payment [--no-browser] [--json]
 ${PRODUCT_CLI_NAME} credits plan [--json]
 ${PRODUCT_CLI_NAME} credits change-plan <sku> [--yes] [--no-browser] [--json]
 ${PRODUCT_CLI_NAME} credits undo-plan-change [--json]
@@ -18,8 +19,8 @@ ${PRODUCT_CLI_NAME} credits agent-usage <runId> [--json]
 All commands accept --daemon-url <url>. Catalog and agent-models are available without signing in.
 Run the agent on credits with: ${PRODUCT_CLI_NAME} run start --agent openpixo-agent [--model openpixo-agent-flash] [--reasoning low|medium|high] …
 Credits arrive after payment is confirmed / 支付确认后积分到账。
-change-plan shows the price first. An upgrade charges the saved card the difference between the plans as soon as --yes is given and takes effect now; a downgrade waits for the next renewal. Unused plan credits end at each renewal.
-change-plan 先显示价格。加 --yes 后，升级立即用已保存的银行卡扣两档差价并生效；降级在下次续费时生效。未用完的套餐积分在每次续费时清零。`;
+change-plan shows the price first. Use --yes to confirm the quoted difference. Finish any requested payment in the browser. An upgrade starts after payment. A downgrade starts at the next renewal. Unused plan credits end at each renewal.
+change-plan 先显示价格。加 --yes 确认两档差价。若需付款，请在浏览器中完成。升级在付款后生效，降级在下次续费时生效。未用完的套餐积分在每次续费时清零。`;
 
 function price(amountMinor: number, currency: string): string {
   const formatter = new Intl.NumberFormat('en', { style: 'currency', currency: currency.toUpperCase() });
@@ -43,17 +44,25 @@ export async function runCreditsCli(args: string[]): Promise<void> {
       'payment-method': { type: 'string' }, limit: { type: 'string' }, cursor: { type: 'string' }, yes: { type: 'boolean' },
     } });
     const paymentMethod = values['payment-method'];
-    if (!['balance', 'history', 'catalog', 'buy', 'redeem', 'portal', 'plan', 'change-plan', 'undo-plan-change', 'agent-models', 'agent-usage'].includes(command!)
+    if (!['balance', 'history', 'catalog', 'buy', 'redeem', 'portal', 'payment', 'plan', 'change-plan', 'undo-plan-change', 'agent-models', 'agent-usage'].includes(command!)
       || positionals.length !== (command === 'buy' || command === 'redeem' || command === 'agent-usage' || command === 'change-plan' ? 1 : 0)
       || (command !== 'history' && (values.limit !== undefined || values.cursor !== undefined))
       || (paymentMethod !== undefined && (command !== 'buy' || (paymentMethod !== 'card' && paymentMethod !== 'alipay')))
       || (values.yes && command !== 'change-plan')
-      || (values['no-browser'] && command !== 'buy' && command !== 'portal' && command !== 'change-plan')) throw new AccountCliError('BAD_REQUEST', USAGE);
+      || (values['no-browser'] && command !== 'buy' && command !== 'portal' && command !== 'payment' && command !== 'change-plan')) throw new AccountCliError('BAD_REQUEST', USAGE);
     const api = await accountCliApi(values['daemon-url']);
     if (command === 'balance') {
       const result = await api<OpenPixoCreditsSummary>('/credits');
       if (json) console.log(JSON.stringify(result, null, 2));
       else console.log(`Available / 可用: ${result.available}\nReserved / 预占: ${result.reserved}`);
+    } else if (command === 'payment') {
+      const pending = (await api<OpenPixoCreditsSummary>('/credits')).subscription?.pendingUpgrade;
+      if (!pending) throw new AccountCliError('BAD_REQUEST', 'No upgrade is waiting for payment. / 没有等待付款的升级。');
+      const result = await api<OpenPixoUpgradePaymentResponse>('/credits/plan-change/payment', 'POST', {
+        sku: pending.sku, expectedChargeMinor: pending.chargeMinor, currency: pending.currency,
+      });
+      console.log(json ? JSON.stringify(result, null, 2) : result.url);
+      await openAccountBrowser(result.url, values['no-browser']);
     } else if (command === 'history') {
       const limit = values.limit ?? '20';
       if (!/^\d{1,3}$/u.test(limit) || Number(limit) < 1 || Number(limit) > 100) throw new AccountCliError('BAD_REQUEST', '--limit must be an integer from 1 to 100.');
@@ -162,7 +171,7 @@ function describePlan(summary: OpenPixoCreditsSummary): string {
     `${plan.cancelAtPeriodEnd ? 'Ends / 结束于' : 'Renews / 续费于'}: ${plan.currentPeriodEnd}`];
   if (summary.planCredits) lines.push(`Plan credits ending then / 届时清零的套餐积分: ${summary.planCredits}`);
   if (plan.pendingDowngrade) lines.push(`Changes to / 将改为 ${plan.pendingDowngrade.sku} on / 于 ${plan.pendingDowngrade.effectiveAt}`);
-  if (plan.pendingUpgrade) lines.push(`Upgrade to ${plan.pendingUpgrade.sku} waits for verification / 升级等待验证付款: ${plan.pendingUpgrade.paymentUrl}`);
+  if (plan.pendingUpgrade) lines.push(`Upgrade to ${plan.pendingUpgrade.sku} waits for verification / 升级等待验证付款: ${PRODUCT_CLI_NAME} credits payment`);
   return lines.join('\n');
 }
 
@@ -170,9 +179,9 @@ function describeQuote(quote: OpenPixoPlanChangeQuote): string {
   if (quote.kind === 'undo_downgrade') return `Keep ${quote.fromSku}, cancel the pending downgrade / 保留当前套餐，撤销降级. Nothing is charged / 不扣款。`;
   const next = `Then / 之后: ${price(quote.nextChargeMinor, quote.currency)} and / 和 ${quote.nextMonthlyCredits} credits each month from / 每月，自 ${quote.nextRenewalAt}`;
   if (quote.kind === 'upgrade') {
-    return `Upgrade ${quote.fromSku} to ${quote.toSku}, effective now / 立即生效\nCharged now / 现在扣款: ${price(quote.chargeNowMinor, quote.currency)}\nCredits now / 立即到账: +${quote.creditsNow}\n${next}`;
+    return `Upgrade ${quote.fromSku} to ${quote.toSku}, effective after payment / 付款后生效\nAmount due / 应付金额: ${price(quote.chargeNowMinor, quote.currency)}\nCredits after payment / 付款后到账: +${quote.creditsNow}\n${next}`;
   }
-  return `Downgrade ${quote.fromSku} to ${quote.toSku} on / 降级生效于 ${quote.effectiveAt}\nCharged now / 现在扣款: nothing / 不扣款\nYou keep your plan and credits until then / 在此之前套餐和积分不变\n${next}`;
+  return `Downgrade ${quote.fromSku} to ${quote.toSku} on / 降级生效于 ${quote.effectiveAt}\nAmount due / 应付金额: nothing / 不扣款\nYou keep your plan and credits until then / 在此之前套餐和积分不变\n${next}`;
 }
 
 function describeOutcome(result: OpenPixoPlanChangeResponse): string {
@@ -182,7 +191,7 @@ function describeOutcome(result: OpenPixoPlanChangeResponse): string {
     case 'downgrade_scheduled': return `Downgrade scheduled / 降级已安排: ${result.credits.subscription?.pendingDowngrade?.effectiveAt}\n${balance}`;
     case 'downgrade_canceled': return `Downgrade undone / 已撤销降级\n${balance}`;
     case 'payment_failed': return `The card was declined${result.declineCode ? ` (${result.declineCode})` : ''}. Nothing changed / 扣款失败，套餐和积分都没有变化。`;
-    case 'payment_requires_action': return `Your bank wants to verify this payment / 银行需要验证这笔付款: ${result.paymentUrl}`;
+    case 'payment_requires_action': return `Confirm the upgrade payment in your browser / 请在浏览器中确认升级付款: ${result.paymentUrl}`;
     case 'payment_processing': return `The payment is still processing / 付款还在处理中。Check again with / 稍后查看: ${PRODUCT_CLI_NAME} credits plan`;
     default: return `Nothing is pending now / 没有待处理的变更。\n${balance}`;
   }

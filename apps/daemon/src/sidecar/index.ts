@@ -1,5 +1,5 @@
 import { APP_KEYS, SIDECAR_MESSAGES, isSidecarSource } from "@openpixo/sidecar-proto";
-import { SidecarFactory, type SidecarClient } from "@openpixo/sidecar";
+import { LaunchPeer, SidecarFactory, type SidecarClient } from "@openpixo/sidecar";
 
 import { startDaemonSidecar, type DaemonSidecarHandle } from "./server.js";
 import {
@@ -9,15 +9,17 @@ import {
 import { waitForParentMonitorRelease } from "./parent-monitor-gate.js";
 
 async function main(): Promise<void> {
+  const peer = LaunchPeer.consume();
   let runtimeHandle: DaemonSidecarHandle | null = null;
   const invoke = async (action: string, input: unknown) => {
     if (runtimeHandle == null) throw new Error("daemon sidecar is not running");
-    return await runtimeHandle.invoke(action, input);
+    const handle = runtimeHandle;
+    return await peer.receive(action, input, value => handle.invoke(action, value));
   };
   let client!: SidecarClient<DaemonSidecarHandle>;
   client = SidecarFactory.create<DaemonSidecarHandle>({
+    statusPeer: peer,
     handlers: {
-      [SIDECAR_MESSAGES.MINT_IMPORT_TOKEN]: (input) => invoke(SIDECAR_MESSAGES.MINT_IMPORT_TOKEN, input),
       [SIDECAR_MESSAGES.REGISTER_DESKTOP_AUTH]: (input) => invoke(SIDECAR_MESSAGES.REGISTER_DESKTOP_AUTH, input),
       [SIDECAR_MESSAGES.REGISTER_WEB_URL]: (input) => invoke(SIDECAR_MESSAGES.REGISTER_WEB_URL, input),
     },
@@ -35,7 +37,7 @@ async function main(): Promise<void> {
         }, {
           inheritedEnvironment: (baseEnv) => SidecarFactory.inheritedEnvironment(baseEnv),
           invokeDesktop: async <TResult>(action: string, input: unknown, timeoutMs: number) =>
-            await client.invoke<TResult>(APP_KEYS.DESKTOP, action, input, { timeoutMs }),
+            await peer.call<TResult>(action, input, frame => client.invoke(APP_KEYS.DESKTOP, action, frame, { timeoutMs })),
           port: resources.port,
           statusDesktop: async (timeoutMs: number) =>
             await client.status(APP_KEYS.DESKTOP, { timeoutMs }),

@@ -19,6 +19,9 @@ it.each([
   });
   const { modules } = JSON.parse(await readFile(path.join(target, 'src/openpixo-view.json'), 'utf8'));
   expect(modules).toContain(genre);
+  // PowerShell 5.1 emits a BOM on UTF-8 edits.
+  const config = path.join(target, 'src/openpixo-view.json');
+  await writeFile(config, '\uFEFF' + await readFile(config, 'utf8'));
   const { stdout } = await promisify(execFile)(process.execPath, ['checks/view.ts'], { cwd: target });
   expect(stdout).toContain('Phaser view checks passed');
 });

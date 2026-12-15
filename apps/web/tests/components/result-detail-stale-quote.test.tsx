@@ -62,6 +62,34 @@ describe('ResultDetail paid next step', () => {
     expect(started).toEqual([]);
   });
 
+  it('discloses the auto reference and pins the chosen tool before starting a variation', async () => {
+    render(detail(run.candidates[0]!));
+    fireEvent.click(screen.getByTestId('generate-action'));
+    await settle();
+    quotes[0]!.resolve(Response.json({ paid: false, model: { provider: 'example', id: 'image' }, count: 1,
+      selectionId: QUOTE_ID, styleReference: 'art/guide.png' }));
+    await settle();
+    expect(started).toEqual([]);
+    expect(screen.getByText(/art\/guide\.png/)).toBeTruthy();
+    expect(screen.getByText(/This version has not been verified end to end/)).toBeTruthy();
+    fireEvent.click(screen.getByTestId('generate-action-confirm'));
+    await settle();
+    expect(started).toEqual([{ ...quotes[0]!.body, selectionId: QUOTE_ID }]);
+  });
+
+  it('does not start a new own-tool route until the user sees the selected model', async () => {
+    render(detail(run.candidates[0]!));
+    fireEvent.click(screen.getByTestId('generate-action'));
+    await settle();
+    quotes[0]!.resolve(Response.json({ paid: false, selectionId: QUOTE_ID, model: { provider: 'own', id: 'example-edit' }, count: 1 }));
+    await settle();
+    expect(started).toEqual([]);
+    expect(screen.getByText(/example-edit/)).toBeTruthy();
+    fireEvent.click(screen.getByTestId('generate-action-confirm'));
+    await settle();
+    expect(started).toEqual([{ ...quotes[0]!.body, selectionId: QUOTE_ID }]);
+  });
+
   it('confirms and spends only on the result that is shown', async () => {
     const view = render(detail(run.candidates[0]!));
     fireEvent.click(screen.getByTestId('generate-action'));

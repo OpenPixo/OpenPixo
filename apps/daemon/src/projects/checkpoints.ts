@@ -3,7 +3,7 @@ import { checkpointRelativePath, literalPathspec, parseUnifiedDiff, splitFileDif
 import { CHECKPOINT_MAX_UNTRACKED_FILE_BYTES, checkpointStoreExcludes, exceedsCheckpointStoreLimits, type CheckpointStore, type CheckpointStoreLimits } from './checkpoint-store.js';
 import { isReservedProjectFilePath, RESERVED_PROJECT_FILE_SEGMENTS } from '../project-reserved-paths.js';
 import { isPackageStorePath, PACKAGE_STORE_DIR_NAMES } from '../project-ignored-dirs.js';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { access, copyFile, lstat, mkdir, mkdtemp, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -110,6 +110,25 @@ function projectKey(folder: string): string {
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 }
 
+const STORE_OWNER = 'openpixo.originalWorkspace';
+const folderScope = (folder: string) => createHash('sha256').update(projectKey(folder)).digest('hex');
+
+/** Before moving a legacy project, bind its existing "main" checkpoints to the old folder. */
+export async function bindLegacyCheckpointStore(store: CheckpointStore, folder: string): Promise<void> {
+  try {
+    if (!(await lstat(store.dir)).isDirectory()) throw new Error('Invalid checkpoint store');
+    await access(path.join(store.dir, 'HEAD'));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+    throw error;
+  }
+  const options = { gitDir: store.dir };
+  const owner = await runProjectGit(store.dir, ['config', '--local', '--default', 'unset', '--get', STORE_OWNER], options);
+  if (owner.trim() === 'unset') {
+    await runProjectGit(store.dir, ['config', '--local', STORE_OWNER, folderScope(folder)], options);
+  }
+}
+
 /** Hold until the physical run and its completion snapshot have both settled. */
 export async function markCheckpointRunActive(folder: string): Promise<() => void> {
   const key = projectKey(await realpath(folder));
@@ -155,7 +174,8 @@ async function pathExists(target: string): Promise<boolean> {
 /**
  * Only private refs and a disposable index are written for snapshots/restores.
  * Metadata is the checkpoint commit's message. Completion replaces that private
- * ref with the same tree/parent and frozen run changes; no branch is rewritten.
+ * ref with the same tree and frozen run changes. Snapshots are independent
+ * roots, so a retained checkpoint cannot keep expired history reachable.
  *
  * A folder that is its own repository root uses that repository. With a `store`,
  * any other folder uses the store (see checkpoint-store.ts). A store that exists
@@ -188,6 +208,7 @@ export class ProjectCheckpoints {
   private async initializeStore(gitDir: string): Promise<void> {
     await mkdir(path.dirname(gitDir), { recursive: true });
     await runProjectGit(this.folder, ['init', '--quiet'], { gitDir, signal: this.signal });
+    await this.git(['config', '--local', STORE_OWNER, folderScope(await realpath(this.folder))]);
     // Record exact bytes, whatever the user's global Git settings, so a restore is exact.
     for (const [key, value] of [['core.autocrlf', 'false'], ['core.safecrlf', 'false'], ['core.longpaths', 'true']] as const) {
       await runProjectGit(this.folder, ['config', key, value], { gitDir, signal: this.signal });
@@ -198,6 +219,13 @@ export class ProjectCheckpoints {
 
   private scope(): Promise<string> {
     this.scopeId ??= (async () => {
+      // The shadow repository belongs to a project ID, which can outlive a
+      // folder change. Only its original folder owns the historical main scope.
+      if (await this.gitDir()) {
+        const current = folderScope(await realpath(this.folder));
+        const owner = await this.git(['config', '--local', '--default', current, '--get', STORE_OWNER]);
+        return owner.trim() === current ? 'main' : current;
+      }
       const [gitDir, commonDir] = await Promise.all([
         this.git(['rev-parse', '--absolute-git-dir']), this.git(['rev-parse', '--git-common-dir']),
       ]);
@@ -325,7 +353,8 @@ export class ProjectCheckpoints {
    * snapshot finds it, and callers meanwhile wait for the same build instead of starting another.
    */
   private async workingTree(index: string): Promise<string> {
-    const cache = path.join(path.dirname(index), STAT_CACHE_FILE);
+    const scope = await this.gitDir() ? await this.scope() : 'main';
+    const cache = path.join(path.dirname(index), scope === 'main' ? STAT_CACHE_FILE : `${STAT_CACHE_FILE}-${scope}`);
     if (!await pathExists(cache)) await untilAborted(this.buildStatCache(cache), this.signal);
     let seeded = false;
     try { await copyFile(cache, index); seeded = true; } catch { /* Read from nothing below. */ }
@@ -520,8 +549,8 @@ export class ProjectCheckpoints {
     }
   }
 
-  private async writeCheckpoint(tree: string, parent: string, checkpoint: ProjectCheckpoint, oldOid?: string): Promise<void> {
-    const oid = (await this.git(['commit-tree', tree, ...(parent ? ['-p', parent] : [])], undefined,
+  private async writeCheckpoint(tree: string, checkpoint: ProjectCheckpoint, oldOid?: string): Promise<void> {
+    const oid = (await this.git(['commit-tree', tree], undefined,
       `${MESSAGE_PREFIX}${JSON.stringify({ ...checkpoint, scope: await this.scope() })}\n`)).trim();
     await this.git(['update-ref', `${REF_PREFIX}${checkpoint.id}`, oid, ...(oldOid ? [oldOid] : [])]);
   }
@@ -529,13 +558,19 @@ export class ProjectCheckpoints {
   private async prune(): Promise<void> {
     const records = await this.records();
     const old = records.slice(RETENTION);
-    if (old.length) await this.git(['update-ref', '--stdin'], undefined,
-      old.map(entry => `delete ${REF_PREFIX}${entry.checkpoint.id} ${entry.oid}\n`).join(''));
-    // End-state refs live exactly as long as their checkpoint.
-    const kept = new Set(records.slice(0, RETENTION).map(entry => entry.checkpoint.id));
-    const results = (await this.git(['for-each-ref', '--format=%(refname)', RESULT_REF_PREFIX])).split('\n')
-      .filter(ref => ref.startsWith(RESULT_REF_PREFIX) && !kept.has(ref.slice(RESULT_REF_PREFIX.length)));
-    if (results.length) await this.git(['update-ref', '--stdin'], undefined, results.map(ref => `delete ${ref}\n`).join(''));
+    if (!old.length) return;
+    // Migrate legacy chains on first eviction. Compare-and-swap only the
+    // identified private refs in this worktree, never branches or other scopes.
+    for (const entry of records.slice(0, RETENTION)) {
+      if (entry.parent) await this.writeCheckpoint(entry.tree, entry.checkpoint, entry.oid);
+    }
+    const expired = new Set(old.map(entry => entry.checkpoint.id));
+    const updates = old.map(entry => `delete ${REF_PREFIX}${entry.checkpoint.id} ${entry.oid}\n`);
+    for (const line of (await this.git(['for-each-ref', '--format=%(refname)%00%(objectname)', RESULT_REF_PREFIX])).split('\n')) {
+      const [ref, oid] = line.split('\0');
+      if (ref?.startsWith(RESULT_REF_PREFIX) && expired.has(ref.slice(RESULT_REF_PREFIX.length))) updates.push(`delete ${ref} ${oid}\n`);
+    }
+    await this.git(['update-ref', '--stdin'], undefined, updates.join(''));
   }
 
   private async resultTree(id: string): Promise<string | null> {
@@ -640,7 +675,7 @@ export class ProjectCheckpoints {
         kind: input.kind ?? 'run', changedFileCount: (await this.changes(parent || emptyTree, tree)).length,
         runChanges: null, completedAt: null,
       };
-      await this.writeCheckpoint(tree, parent, checkpoint);
+      await this.writeCheckpoint(tree, checkpoint);
       await this.prune();
       return checkpoint;
     });
@@ -654,14 +689,22 @@ export class ProjectCheckpoints {
   }
 
   async snapshot(input: SnapshotInput): Promise<ProjectCheckpoint | null> {
-    return this.exclusive(async () => {
-      const available = await this.availability(true);
-      if (available.status !== 'available') {
-        if (available.reason === 'not_git') return null;
-        throw new CheckpointError('CHECKPOINT_UNAVAILABLE', available.reason);
-      }
-      return this.snapshotInner(input);
-    });
+    return this.edit(snapshot => snapshot(input));
+  }
+
+  /** Keep the read, optional snapshot and final replacement in the same queue
+   * as restore. The callback must use its supplied snapshot to avoid reentry. */
+  async edit<T>(work: (snapshot: (input: SnapshotInput) => Promise<ProjectCheckpoint | null>) => Promise<T>): Promise<T> {
+    return this.exclusive(() => work(input => this.snapshotUnderLock(input)));
+  }
+
+  private async snapshotUnderLock(input: SnapshotInput): Promise<ProjectCheckpoint | null> {
+    const available = await this.availability(true);
+    if (available.status !== 'available') {
+      if (available.reason === 'not_git') return null;
+      throw new CheckpointError('CHECKPOINT_UNAVAILABLE', available.reason);
+    }
+    return this.snapshotInner(input);
   }
 
   async finish(id: string): Promise<ProjectCheckpoint> {
@@ -672,7 +715,7 @@ export class ProjectCheckpoints {
         const tree = await this.workingTree(index);
         const checkpoint = { ...entry.checkpoint, runChanges: await this.changes(entry.tree, tree), completedAt: new Date().toISOString() };
         await this.git(['update-ref', `${RESULT_REF_PREFIX}${checkpoint.id}`, tree]);
-        await this.writeCheckpoint(entry.tree, entry.parent, checkpoint, entry.oid);
+        await this.writeCheckpoint(entry.tree, checkpoint, entry.oid);
         return checkpoint;
       });
     });

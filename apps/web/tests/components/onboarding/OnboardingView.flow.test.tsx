@@ -328,6 +328,23 @@ describe('OnboardingView · own tools check', () => {
     expect(await screen.findByRole('heading', { name: 'Choose a plan' })).toBeTruthy();
   });
 
+  it('keeps a local choice visible and selected on the own-tools path even with a funded account', async () => {
+    routes({
+      'GET /api/openpixo/account': SIGNED_IN,
+      'GET /api/openpixo/credits': PLAN_CREDITS,
+      'GET /api/media/config': CODEX_READY,
+    });
+    const hosted = { id: 'openpixo-agent', name: 'OpenPixo', bin: 'opencode', available: true };
+    const flow = renderOnboarding({ agents: [hosted, CODEX] }, { agentId: hosted.id });
+    await screen.findByRole('button', { name: 'Continue' });
+    expect((await screen.findByTestId('onboarding-own-tools-found')).textContent).toContain('Codex');
+    fireEvent.click(screen.getByTestId('onboarding-own-tools'));
+    fireEvent.click(await screen.findByTestId('onboarding-step-continue'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Finish runtime setup' }));
+    fireEvent.click(await screen.findByTestId('onboarding-ready-start'));
+    await waitFor(() => expect(flow.last()).toMatchObject({ account: { mode: 'byok' }, agentId: 'codex' }));
+  });
+
   it('skips the check when an agent is already signed in on this computer', async () => {
     renderOnboarding({ agents: [CODEX] });
 

@@ -80,14 +80,14 @@ export function GameView({
   const runEnabled = Boolean(controls) && !held;
   const verifyEnabled = Boolean(controls?.verifyAvailable) && !held;
   const start = controls?.startRequest ?? null;
-  const run = useGameRunController({ projectId, enabled: runEnabled, startRequest: start?.kind === 'run-game' ? start.nonce : 0, agentRunning: agentRunning === true });
+  const run = useGameRunController({ projectId, hidden, enabled: runEnabled, startRequest: start?.kind === 'run-game' ? start.nonce : 0, agentRunning: agentRunning === true });
   // Playtests own the chosen screen size; Run + screenshot uses the same one.
   const playtest = useGamePlaytest({ projectId, enabled: verifyEnabled });
-  const verify = useGameVerify({ projectId, watch: !!agentRunning && !hidden, enabled: verifyEnabled, startRequest: start?.kind === 'verify' ? start.nonce : 0, viewport: playtest.viewport });
+  const verify = useGameVerify({ projectId, replayAt: playtest.completedAt, watch: !!agentRunning && !hidden, enabled: verifyEnabled, startRequest: start?.kind === 'verify' ? start.nonce : 0, viewport: playtest.viewport });
   const [editorOpen, setEditorOpen] = useState(false);
   const shareAvailable = useShareAvailable(projectId, runEnabled && !viewerOnly, refreshKey ?? 0);
   const [shareOpen, setShareOpen] = useState(false);
-  const now = useClock(verify.completedAt !== undefined || playtest.completedAt !== undefined);
+  const now = useClock(!hidden && (verify.completedAt !== undefined || playtest.completedAt !== undefined));
   // Editable projects can start a data table before the first tunable parameter exists.
   const canEditContent = runEnabled && !viewerOnly;
   const hasParameters = useHasTuningParameters(projectId, held || canEditContent, refreshKey ?? 0);
@@ -99,7 +99,7 @@ export function GameView({
   // A step that points at a setting opens 调参 for it; the user can still close it.
   const guideTuningKey = guide?.tuning?.key ?? null;
   useEffect(() => { if (guideTuningKey) setTuningOpen(true); }, [guideTuningKey]);
-  useGamePlayed(guide?.onPlayed ?? null);
+  useGamePlayed(!hidden && run.url ? guide?.onPlayed ?? null : null);
   // The divider exists while a bottom section is open; closed, the stage takes the room the rows leave.
   const splitOpen = (hasTuning && tuningOpen) || (Boolean(run.run.logTail) && logsOpen);
   const split = useGameSplit();
@@ -154,8 +154,7 @@ export function GameView({
       </div>
       <div ref={split.bodyRef} className={styles.body} style={split.style}>
         <div className={styles.top}>
-          {/* The walkthrough's card already says the game is starting; a beginner does not need the install command. */}
-          {runEnabled && !(guide && run.installing) ? <GameRunNotice controller={run} onOpenSettings={onOpenEngineSettings} /> : null}
+          {runEnabled ? <GameRunNotice controller={run} onOpenSettings={onOpenEngineSettings} /> : null}
           {verifyEnabled ? <GameVerifyNotice verify={verify} onOpenSettings={onOpenEngineSettings} /> : null}
           {verifyEnabled ? <GamePlaytestNotice playtest={playtest} onOpenSettings={onOpenEngineSettings} /> : null}
           <GameStage content={stage} onRun={runEnabled ? run.start : undefined} runDisabled={run.installing || !!run.busy} reloadKey={stageReload}
@@ -179,6 +178,7 @@ export function GameView({
                   projectId={projectId}
                   viewerOnly={viewerOnly}
                   active={open && !hidden}
+                  runningPreviewUrl={run.url}
                   highlight={guide?.tuning ?? undefined}
                   onRefreshFiles={async () => { guide?.onTuned(); await onRefreshFiles(); }}
                   onOpenFile={onOpenFileAtLine}
@@ -234,22 +234,33 @@ const GAME_PLAYED_AFTER_MS = 5_000;
 
 /**
  * Tells the walkthrough when the user has been in the running game for a while.
- * The game is another page in a frame and reports nothing, so what this page can
- * see is that the frame holds the focus. That alone is not playing: many engines
- * take the focus when they start, so it has to last.
+ * The game runs in another origin. Count sustained frame focus or gamepad
+ * input, since using a controller need never move focus into the frame.
  */
 function useGamePlayed(onPlayed: (() => void) | null): void {
   useEffect(() => {
     if (!onPlayed) return;
     let inGame = 0;
     const timer = window.setInterval(() => {
+      if (document.visibilityState === 'hidden') return;
       const active = document.activeElement;
-      if (!(active instanceof HTMLIFrameElement) || active.dataset.testid !== 'panel-game-frame') return;
+      const focused = active instanceof HTMLIFrameElement && active.dataset.testid === 'panel-game-frame';
+      if (!focused && !gamepadActive()) return;
       inGame += GAME_PLAYED_POLL_MS;
-      if (inGame >= GAME_PLAYED_AFTER_MS) onPlayed();
+      if (inGame >= GAME_PLAYED_AFTER_MS) {
+        window.clearInterval(timer);
+        onPlayed();
+      }
     }, GAME_PLAYED_POLL_MS);
     return () => window.clearInterval(timer);
   }, [onPlayed]);
+}
+
+function gamepadActive(): boolean {
+  try {
+    return Array.from(navigator.getGamepads?.() ?? []).some(pad =>
+      pad && (pad.buttons.some(button => button.pressed) || pad.axes.some(axis => Math.abs(axis) > 0.25)));
+  } catch { return false; } // Some browsers block gamepad access by policy.
 }
 
 /** Re-renders every 30 s while a relative time is on screen. */

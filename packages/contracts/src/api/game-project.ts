@@ -125,7 +125,7 @@ export interface GameRunStatus {
   exitedAt?: number;
   exitCode?: number | null;
   reasonCode?: 'UNSUPPORTED_ENGINE' | 'DEPENDENCIES_MISSING' | 'MISSING_TOOL'
-    | 'START_FAILED' | 'START_TIMEOUT' | 'PROCESS_EXITED' | 'NODE_MISSING' | 'PACKAGE_MANAGER_MISSING' | 'INSTALL_BUSY';
+    | 'START_FAILED' | 'START_TIMEOUT' | 'PROCESS_EXITED' | 'NODE_INCOMPATIBLE' | 'NODE_MISSING' | 'PACKAGE_MANAGER_MISSING' | 'INSTALL_BUSY';
   message?: string;
   installCommand?: string;
   packageManager?: GamePackageManager;
@@ -139,6 +139,8 @@ export interface GameRunStatus {
 }
 
 export interface GameVerifyResult {
+  /** Evidence for an approved first screen, independent of compilation or server startup. */
+  visualReview?: 'pending' | 'needs-replay' | 'reviewed' | 'stale';
   visual?: import('./game-visual.js').GameVisualReport;
   status: 'passed' | 'failed' | 'unavailable';
   steps: GameVerifyStep[];
@@ -394,6 +396,8 @@ export type GamePlaytestReason = 'UNSUPPORTED_ENGINE' | 'RUN_COMMAND_UNAVAILABLE
   | 'SCREENSHOT_HOST_UNAVAILABLE' | 'CAPTURE_UNAVAILABLE' | 'GODOT_CAPTURE_UNAVAILABLE';
 export interface GamePlaytestFrame extends GameVerifyScreenshot { atMs: number; label?: string }
 export interface GamePlaytestReport extends Omit<GameWebPlaytestCapture, 'frames'> {
+  /** At least one interaction was sent and the script ran to completion. */
+  inputReplayed?: boolean;
   frames: GamePlaytestFrame[]; inputSupported: boolean; reasonCode?: GamePlaytestReason;
   /** Evaluated by the daemon from the observed snapshots. */
   assertions?: GameAssertionReport;
@@ -540,14 +544,16 @@ export function gamePlaytestFps(timestamps: number[]): GamePlaytestFps | null {
 export type CreateGameFromTemplateResponse = import('./projects.js').ImportFolderResponse & { git: GameTemplateGitResult };
 export type GamePackageManager = 'npm' | 'pnpm' | 'yarn' | 'bun';
 
-/** GET/POST /api/projects/:id/game/install-deps. Commands are always daemon-owned. */
+/** GET/POST /api/projects/:id/game/install-deps. DELETE ?installId=<id> cancels that install only. */
 export interface GameInstallDepsResult {
   status: 'ready' | 'installing' | 'installed' | 'failed';
+  /** Identifies a daemon-owned attempt across progress, cancellation and completion. */
+  installId?: string;
   packageManager?: GamePackageManager;
   requestedPackageManager?: GamePackageManager;
   fallback?: boolean;
   installCommand?: string;
-  reasonCode?: 'NODE_MISSING' | 'PACKAGE_MANAGER_MISSING' | 'UNSUPPORTED_ENGINE'
+  reasonCode?: 'NODE_INCOMPATIBLE' | 'NODE_MISSING' | 'PACKAGE_MANAGER_MISSING' | 'UNSUPPORTED_ENGINE'
     | 'INSTALL_FAILED' | 'INSTALL_TIMEOUT' | 'INSTALL_CANCELLED' | 'INSTALL_BUSY';
   message?: string;
   exitCode?: number | null;

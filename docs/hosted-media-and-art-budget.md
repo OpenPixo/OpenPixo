@@ -14,11 +14,73 @@ Daemon paths below are under `apps/daemon/src/`.
 - Hosted files move straight between the app and the provider; the cloud only hands out links. `media/openpixo-hosted.ts` is the only place that holds such a link; it must not reach the UI, the CLI, task state, a project file or a log.
 - In the media adapter (`media/index.ts`) the missing-key error stays neutral. Regression tests scan the served catalogue, both locales and the rendered media contract.
 
+### Personal credentials
+
+Enter a media key in Settings or explicitly configure its provider environment variable.
+Media generation does not read another application's sign-in cache. A chat request never
+saves its key for later media generation. Existing media settings stay in place.
+Your own tool can incur charges or draw on a separate provider plan.
+
 ## The ledger and who sets a budget
 
 - A user with credits and no own image tool gets art from the agent through the project's art budget and per-batch art cards — kept strictly separate from game plan approval (`GamePlanBar` approves the plan only, never modifies credits). The ledger is two SQLite tables in `game/art-budget.ts`, never project metadata, because metadata is read-modify-written in many places.
-- Only the user sets a budget or approves spending: the independent art budget line above the composer (`apps/web/src/components/chat/ArtBudgetLine.tsx`, shown during both planning and build), one-click budget raise + approve on an `<art-request>` card (`ArtRequestCard.tsx`), or `pixo game plan budget`. `routes/art-budget.ts` takes the change for the user's only through `requireUserApproval` (see [Who is the user](#who-is-the-user)) and waits while the project has an active run.
+- Only the user sets a budget or approves spending: the independent art budget line above the composer (`apps/web/src/components/chat/ArtBudgetLine.tsx`, shown during both planning and build), a one-click budget raise on an `<art-request>` card (`ArtRequestCard.tsx`), or `pixo game plan budget`. `routes/art-budget.ts` takes the change for the user's only through `requireUserApproval` (see [Who is the user](#who-is-the-user)) and waits while the project has an active run.
 - A budget the user approves during planning (via an art card or the art budget line) pays for planning's style samples; audio and 3D still wait for plan approval.
+
+## Reuse a style image for game art
+
+In **Generate**, select a game and open **Set style reference**.
+Choose a project image or use **Choose file…**
+to import one. Review **Automatically reuse this image for game art** before saving.
+With it checked, OpenPixo sends the picture to the generator for supported image
+requests and image recipes in this game, including requests from agents. Leave it
+unchecked to keep the picture as a guide. Existing references and samples picked
+during planning stay advisory until you enable reuse. Duplicating the game or
+switching its project folder leaves the reference in manual mode.
+
+The same controls are available from the CLI. Use a project-relative path to a
+PNG, JPEG or WebP file up to 16 MiB.
+
+| Action | Command |
+| --- | --- |
+| Use this image automatically | `pixo style reference <projectId> concept/style-2.png --auto` |
+| Check the saved image and setting | `pixo style get <projectId> --json` |
+| Keep the image as a guide only | `pixo style reference <projectId> concept/style-2.png --manual` |
+| Clear the reference | `pixo style reference <projectId> none` |
+
+The CLI defaults to advisory when you set a path without either flag.
+Only the user can enable reuse or replace, disable or clear an automatic reference.
+When you enable reuse, OpenPixo records a fingerprint of the image. If you replace
+the file, review and save the new image before using it. If the image is missing,
+choose another one or skip the reference for that request.
+When active, `style get` returns the path in `referenceImage` and `autoReference: true`.
+Keep supplying any subject image, such as a character design. The host adds the
+style image separately. A hosted image with a reference can cost more than a
+text-only image. The usual quotes, budget and approvals still apply.
+
+To skip the automatic image once, add `--no-reference` to `pixo media generate`
+or `pixo recipe run`. For `pixo media quote` and `pixo recipe quote`, include the
+flag on both the quote and the run. Explicit images and the project's setting stay in place. Local
+tools, cutout, audio, 3D and video never receive an automatic style image.
+
+## Confirming the exact request
+
+Use the same project, image options, references and output on `pixo media quote`
+and `pixo media generate`. A sheet requires the same output name for its pieces.
+The daemon holds a quote for the project, final request and ordered image bytes.
+A retry uses the original request ID and output. After a restart check the
+existing job before requesting a new quote.
+
+For an own-tool recipe, pass the returned `selectionId` with
+`pixo recipe run … --selection <selectionId>`. This keeps the selected model,
+reference bytes and output fixed. Automatic style reuse requires that review
+for a user's own-tool run. The provider may charge for use of your key.
+Local image processing uses no OpenPixo credits.
+
+A batch quote shows the whole price. The daemon checks the available balance
+again before starting a confirmed batch. The cloud settles each candidate
+individually. If another purchase races the batch, inspect candidate results
+and retry only missing files.
 
 ## Pricing and settlement
 
@@ -47,16 +109,16 @@ Image, audio, 3D and looping-video recipes (not code) reach a hosted model only 
 Both price through `planHostedRequest` (`game/art-budget-spend.ts`). `configuredRecipeProviders` still leaves `openpixo` out.
 
 - The 生成 page's `/api/generate/*` serves the same runs with the game in the body. A user's run may have no game (`projectId: null`, references uploaded to `RUNTIME_DATA_DIR/generate`), and an agent's token reaches only its own game.
-- An action recipe (`acts`) may take a staged result as its `source` with `sourceCandidate` (`pixo recipe run … --source-run <runId> --candidate <id>`): the daemon copies that result's picture to the game's `.openpixo/sources/` (or a 生成 upload with no game) before pricing, so the quote and the run name the same file.
+- An action recipe (`acts`) may take a staged result as its `source` with `sourceCandidate` (`pixo recipe run … --source-run <runId> --candidate <id>`): the daemon reads the authorized staged bytes and assigns a content-based name before pricing. A staged action creates no hidden file in the game. With no game it uses a 生成 upload.
 
 ## Spending modes and art cards
 
-- Each project has a spending mode, `ask` (default) or `auto` (`ArtSpendingMode`), set on the art budget line or `pixo game plan budget --mode`. In `auto` the budget alone limits spending.
+- Each project has a spending mode, `ask` (default) or `auto` (`ArtSpendingMode`), set on the art budget line or `pixo game plan budget --mode`. In `auto` the budget alone limits spending. Switching modes clears outstanding approvals. Switching back to `ask` requires a new build card. Already reserved charges retain their request IDs.
 - In `ask` the agent spends only what the user approved on an art card: the agent ends its reply with `<art-request credits="N">` (`packages/contracts/src/api/art-request.ts`), the chat draws Approve, and the click calls `POST /api/projects/:id/art-budget/approve` (`pixo game plan approve-art`), which is the user's alone (see [Who is the user](#who-is-the-user)) and waits while the project has a run.
 - One approval pays one run at a time, the first that spends from it; `ArtBudgetLedger.reserve` checks and claims it in the same transaction as the budget.
 - When that run fails, the daemon shuts down under it, or it finishes after one of its paid requests did not deliver (refused by the cloud while pricing, released, or still open), what it left carries over to the next run, which finishes the list without a new card (`approvalCarriesOver`, decided at the run's end). A clean finish or the user's stop keeps it with the run.
 - Every run that held an approval counts against it, so it never pays more than approved, and a new approval replaces it rather than adding to it.
-- Planning's style samples need no card.
+- Planning images use the budget without further cards. A card shown while planning can raise the limit. It never grants build permission or changes the mode, and `approve-art` waits until planning ends. The first build batch in `ask` mode needs its own approval. Old planning approvals expire on upgrade, with all charges and genuine build retries preserved.
 
 ## Who is the user
 
@@ -64,7 +126,10 @@ Money and account actions are the user's alone: approving a plan, setting the ar
 
 - An agent's `pixott_` token is never the user, valid or not.
 - The request comes from this machine's own page or CLI.
-- In the desktop app the click is signed. The web UI asks the host (`signHostUserApproval`, IPC `pixo:user-approval:sign`, main frame only) for a signature over one action and one project (or none), and sends it as `X-Pixo-User-Approval`. The main process signs it with the desktop auth secret, which only it and the daemon hold (`apps/desktop/src/main/user-approval.ts`, `apps/daemon/src/desktop-auth.ts`); the text both sign, the action list and the header come from `packages/contracts/src/api/user-approval.ts`. A signature is valid for that action and project only, for a minute, once. A signed request is the user whatever runs in other projects; a signature that does not fit is refused with `403 USER_APPROVAL_INVALID`.
-- Every agent's shell can reach the daemon without a token and name any project, so an unsigned request (the user's own `pixo` in a terminal, the web UI in a browser) is the user only while no agent run is active in any project. Otherwise it gets `409 RUN_ACTIVE`, whose message says why and that the desktop app's button works at any time. A route that awaits before it writes checks again (`UserApproval.stillHolds`).
+- In the desktop app the click is signed. The web UI asks the host (`signHostUserApproval`, IPC `pixo:user-approval:sign`, main frame only) for a signature over one action and one project (or none), and sends it as `X-Pixo-User-Approval`. The main process signs it with a key derived for approvals. Folder picker tokens use a separate key. Desktop registration and web origin updates require an authenticated connection established by the launcher (`apps/desktop/src/main/user-approval.ts`, `apps/daemon/src/desktop-auth.ts`); the text both sign, the action list and the header come from `packages/contracts/src/api/user-approval.ts`. A signature is valid for that action and project only, for a minute, once. A signed request is the user whatever runs in other projects; a signature that does not fit is refused with `403 USER_APPROVAL_INVALID`.
+- A browser or CLI request without a signature must receive a separate confirmation from the operating system while all projects are idle. Decline any request you didn't initiate. A busy daemon returns `409 RUN_ACTIVE`. A refusal, timeout, unavailable dialog or conflicting confirmation fails closed. Linux browser and CLI users need Zenity and an interactive session. A route that awaits before it writes checks again (`UserApproval.stillHolds`). A missing or malfunctioning desktop signature cannot approve an action by itself.
+- The same checks cover sensitive host actions such as settings and MCP changes, terminal access, project file mutations, starting games, publishing and launching agents. The shared [route policy](../packages/contracts/src/api/user-approval.ts) pairs with the [daemon boundary](../apps/daemon/src/http/host-action-boundary.ts). Routine project reads remain available. A valid run token can still use its explicit project tools, subject to project access and Plan restrictions.
+- The terminal returns a separate capability in the `X-Pixo-Terminal-Session` response header on creation or approved reattachment. Only that session accepts it for input, resize, close or output streaming. Reattaching rotates the capability. Keep it in memory and out of URLs and project tabs.
+
 
 Plan approval, the art budget, the spending mode and art approval also wait while the same project has a run, for their own reasons: the plan recorded is the agent message the user just read, and a limit or an approval never moves under a run that spends it (`apps/daemon/tests/http/user-approval.test.ts`, `apps/daemon/tests/game/art-budget.test.ts`, `apps/daemon/tests/game/art-budget-recipes.test.ts`).

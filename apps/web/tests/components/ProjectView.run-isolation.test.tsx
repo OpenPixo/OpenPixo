@@ -113,21 +113,9 @@ vi.mock('../../src/providers/anthropic', () => ({
 
 
 
-// Only the HOOK is stubbed; every pure helper comes from the real module.
-//
-// This factory used to hand-list each export, and that cost three separate
-// debugging rounds: adding ONE export to `useProjectWorkspaceScope` made all 64
-// tests in this file fail with "not a function" at render, and the hand-written
-// copies were free to drift from the semantics under test. `importOriginal`
-// removes the whole failure mode — a new export is picked up automatically and
-// is always the real implementation.
-
-
-
-
-vi.mock('../../src/providers/daemon', () => ({
-  GENERIC_DAEMON_DISCONNECT_CODE: 'GENERIC_DAEMON_DISCONNECT',
-  GENERIC_DAEMON_DISCONNECT_MESSAGE: 'daemon stream disconnected before run completed',
+// Keep cancellation and disconnect semantics aligned with the real transport.
+vi.mock('../../src/providers/daemon', async importOriginal => ({
+  ...(await importOriginal<typeof import('../../src/providers/daemon')>()),
   fetchChatRunStatus: (...args: unknown[]) => fetchChatRunStatus(...args),
   fetchAmrWalletSnapshot: (...args: unknown[]) => fetchAmrWalletSnapshot(...args),
   listActiveChatRuns: (...args: unknown[]) => listActiveChatRuns(...args),
@@ -412,10 +400,7 @@ vi.mock('../../src/components/ChatPane', () => ({
           type="button"
           data-testid="send-message"
           onClick={() =>
-            onSend(
-              'hello from b',
-              [],
-            )
+            Promise.resolve(onSend('hello from b', [])).then(onComposerResult)
           }
           disabled={sendDisabled}
         >
@@ -495,6 +480,7 @@ vi.mock('../../src/components/ChatPane', () => ({
   },
 }));
 
+const onComposerResult = vi.fn();
 const config: AppConfig = {
   mode: 'daemon',
   apiKey: '',
@@ -1221,9 +1207,7 @@ describe('ProjectView conversation run isolation', () => {
         ]),
       );
     });
-    expect(screen.getByTestId('chat-error').textContent).toMatch(
-      /finished without producing a deliverable project file/i,
-    );
+    expect(screen.getByTestId('chat-error').textContent).toBe('chat.runError.artifactMissingMessage');
     expect(reattachDaemonRun).not.toHaveBeenCalled();
   });
 
@@ -2083,6 +2067,41 @@ describe('ProjectView conversation run isolation', () => {
     await waitFor(() => expect(playSound).toHaveBeenCalledWith('success-sound'));
   });
 
+  it.each([false, true])('retains a blocked hosted draft with signedIn=%s and no funds', async (signedIn) => {
+    listMessages.mockResolvedValue([]);
+    const { setOpenPixoAccountStatus, setOpenPixoCredits, resetOpenPixoAccountStoreForTests } =
+      await import('../../src/hooks/useOpenPixoAccount');
+    try {
+      setOpenPixoAccountStatus({ availability: 'available', signedIn } as Parameters<typeof setOpenPixoAccountStatus>[0]);
+      if (signedIn) setOpenPixoCredits({ available: 0 } as Parameters<typeof setOpenPixoCredits>[0]);
+      const onOpenSettings = vi.fn();
+      const id = 'openpixo-agent';
+      renderProjectView({ ...config, agentId: id }, project, [
+        { id, name: 'OpenPixo', bin: 'opencode', available: true, models: [] },
+      ], { onOpenSettings });
+      await waitFor(() => expect(screen.getByTestId('send-message')).toHaveProperty('disabled', false));
+      fireEvent.click(screen.getByTestId('send-message'));
+      await waitFor(() => expect(onComposerResult).toHaveBeenCalledWith('restore-draft'));
+      expect(onOpenSettings).toHaveBeenCalledWith('account', { modal: true });
+      expect(streamViaDaemon).not.toHaveBeenCalled();
+      expect(saveMessage).not.toHaveBeenCalled();
+    } finally {
+      resetOpenPixoAccountStoreForTests();
+    }
+  });
+
+  it('hands back a rejected composer draft for a missing runtime without creating a turn', async () => {
+    listMessages.mockResolvedValue([]);
+    const onOpenSettings = vi.fn();
+    renderProjectView({ ...config, agentId: null }, project, [], { onOpenSettings });
+    await waitFor(() => expect(screen.getByTestId('send-message')).toHaveProperty('disabled', false));
+    fireEvent.click(screen.getByTestId('send-message'));
+    await waitFor(() => expect(onComposerResult).toHaveBeenCalledWith('restore-draft'));
+    expect(onOpenSettings).toHaveBeenCalledWith('execution', { modal: true });
+    expect(streamViaDaemon).not.toHaveBeenCalled();
+    expect(saveMessage).not.toHaveBeenCalled();
+  });
+
   it.each([
     {
       mode: 'api' as const,
@@ -2138,7 +2157,8 @@ describe('ProjectView conversation run isolation', () => {
 
       fireEvent.click(screen.getByTestId('send-message'));
 
-      await waitFor(() => expect(onOpenSettings).toHaveBeenCalledWith('execution'));
+      await waitFor(() => expect(onOpenSettings).toHaveBeenCalledWith('execution', { modal: true }));
+      await waitFor(() => expect(onComposerResult).toHaveBeenCalledWith('restore-draft'));
       expect(analyticsTrackMock).toHaveBeenCalledWith(
         'byok_preflight_blocked',
         {

@@ -19,7 +19,6 @@ import {
   listMessages,
   loadTabs,
 } from '../../src/state/projects';
-import { } from '../../src/providers/registry';
 import {
   getHtmlSourceSnapshot,
   setHtmlSourceSnapshot,
@@ -54,9 +53,11 @@ vi.mock('../../src/providers/anthropic', () => ({
   streamMessage: vi.fn(),
 }));
 
-vi.mock('../../src/providers/daemon', () => ({
+vi.mock('../../src/providers/daemon', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/providers/daemon')>()),
   fetchChatRunStatus: vi.fn(),
   listActiveChatRuns: vi.fn().mockResolvedValue([]),
+  listProjectRuns: vi.fn().mockResolvedValue([]),
   publishDaemonRunFinishedEvent: vi.fn(),
   reattachDaemonRun: vi.fn(),
   streamViaDaemon: vi.fn(),
@@ -72,13 +73,8 @@ vi.mock('../../src/providers/registry', async () => {
   );
   return {
     ...actual,
-    deletePreviewComment: vi.fn(),
-    fetchPreviewComments: vi.fn(),
     fetchProjectFiles: vi.fn().mockResolvedValue([]),
     fetchSkill: vi.fn(),
-    getTemplate: vi.fn(),
-    patchPreviewCommentStatus: vi.fn(),
-    upsertPreviewComment: vi.fn(),
     writeProjectTextFile: vi.fn(),
   };
 });

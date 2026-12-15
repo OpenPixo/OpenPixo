@@ -94,7 +94,11 @@ export function Dialog({ children, open = true, onClose, onAfterClose, className
     syncDialogStack();
     const isTop = () => dialogs.at(-1) === node;
     const controls = () => Array.from(node.querySelectorAll<HTMLElement>(focusableSelector))
-      .filter(element => element.tabIndex >= 0 && !element.matches(':disabled, input[type="hidden"]') && !element.closest('[hidden], [inert], [aria-hidden="true"]') && getComputedStyle(element).display !== 'none' && getComputedStyle(element).visibility !== 'hidden');
+      .filter(element => {
+        if (element.tabIndex < 0 || element.matches(':disabled, input[type="hidden"]') || element.closest('[hidden], [inert], [aria-hidden="true"]')) return false;
+        const style = getComputedStyle(element);
+        return style.display !== 'none' && style.visibility !== 'hidden';
+      });
     const focusFirst = () => {
       const items = controls();
       const preferred = initialFocusRef?.current ?? node.querySelector<HTMLElement>('[autofocus]');

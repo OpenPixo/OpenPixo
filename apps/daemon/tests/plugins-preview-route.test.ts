@@ -143,6 +143,8 @@ describe('GET /api/plugins/:id/preview', () => {
     expect(resp.status).toBe(200);
     expect(resp.headers.get('content-type')).toMatch(/text\/html/);
     const csp = resp.headers.get('content-security-policy') ?? '';
+    expect(csp).toContain("sandbox allow-scripts;");
+    expect(resp.headers.get('permissions-policy')).toContain('camera=()');
     expect(csp).toContain("default-src 'none'");
     expect(csp).toContain("connect-src 'none'");
     expect(resp.headers.get('x-content-type-options')).toBe('nosniff');

@@ -84,7 +84,7 @@ test('a read-only turn denies every file write and never skips permissions', () 
   assert.equal(args.includes('--mode'), false);
   const settings = args[args.indexOf('--settings') + 1];
   assert.equal(settings, ANTIGRAVITY_READ_ONLY_SETTINGS);
-  assert.deepEqual(JSON.parse(settings!), { permissions: { deny: ['write_file(*)'] } });
+  assert.deepEqual(JSON.parse(settings!), { permissions: { deny: ['write_file(*)', 'run_command(*)', 'mcp(*)'] } });
 });
 
 test('a read-only turn on a build without --settings is refused instead of run unguarded', () => {

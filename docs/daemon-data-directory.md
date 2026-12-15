@@ -24,6 +24,28 @@ The daemon has one active data-root truth source:
 - `ARTIFACTS_DIR`, SQLite, app config, MCP config/tokens, plugin state, checkpoint stores, generated files, logs owned by sandbox mode, and agent runtime homes are daemon data and must remain under the resolved daemon data root unless this document names a specific exception.
 - Agent subprocesses receive the resolved daemon data root as `PIXO_DATA_DIR`. They must inherit the daemon's truth source instead of guessing their own data path.
 
+## Writer ownership and retention
+
+Only one daemon can own a resolved data root. Startup takes an exclusive
+SQLite lock before recovering interrupted runs and media tasks. A second
+daemon must use a separate root or wait for the first one to stop. A process
+exit releases the lock automatically. Do not remove the lock file.
+
+At startup the daemon log reports run journal counts, bytes and cleanup
+candidates. The default is a dry run. Set `PIXO_RUN_JOURNAL_GC=1` before
+starting the daemon to remove eligible event streams. This permanently
+removes detailed event replay for those runs. Run status, project files
+and messages are preserved. A stream must belong to a terminal,
+non-resumable run and have no message or media task reference. The run and
+stream must both have been inactive for at least 30 days. Active, recently
+updated and unrecognized records remain untouched.
+
+Snapshot maintenance separately reports eligible unreferenced chat artifacts.
+Set `PIXO_CHAT_ARTIFACT_GC=1` to enable that sweep. Referenced snapshots
+remain protected. By default a new capture can use up to 64 MiB per blob,
+2 GiB per project and 8 GiB total. Exceeding the limit prevents saving the
+new snapshot while the chat message can still finish.
+
 ## Development propagation
 
 - `tools-dev` consumes sidecar launch/discovery/lifecycle atomics and owns only developer orchestration policy.

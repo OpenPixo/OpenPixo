@@ -29,6 +29,28 @@ it('waits for installation and prints its final JSON, using the project environm
   expect(process.exitCode).toBeUndefined();
 });
 
+it('cancels only the running dependency install without launching another', async () => {
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ status: 'installing', installId: 'one' }))
+    .mockResolvedValueOnce(Response.json({ status: 'failed', reasonCode: 'INSTALL_CANCELLED' }));
+  vi.stubGlobal('fetch', fetcher);
+  await runGameCli(['install-deps', '--cancel', '--json']);
+  expect(fetcher.mock.calls.map(call => [call[0], call[1].method])).toEqual([
+    ['http://127.0.0.1:4555/api/projects/game%2Fid/game/install-deps', 'GET'],
+    ['http://127.0.0.1:4555/api/projects/game%2Fid/game/install-deps?installId=one', 'DELETE'],
+  ]);
+  expect(process.exitCode).toBeUndefined();
+});
+
+it('keeps agent tokens away from host installation controls', async () => {
+  vi.stubEnv('PIXO_TOOL_TOKEN', 'pixott_agent');
+  const fetcher = vi.fn();
+  vi.stubGlobal('fetch', fetcher);
+  await runGameCli(['install-deps', '--cancel', '--json']);
+  expect(fetcher).not.toHaveBeenCalled();
+  expect(installGameDependencies).not.toHaveBeenCalled();
+  expect(process.exitCode).toBe(1);
+});
+
 it('preserves Node-missing reasons and failure logs for machine consumers', async () => {
   const result = { status: 'failed', reasonCode: 'NODE_MISSING', message: 'Install Node.js' };
   vi.stubGlobal('fetch', vi.fn(async () => Response.json(result)));

@@ -12,7 +12,7 @@ export interface RecipeSummary {
   category: string;
   engines: string[];
   requires: string[];
-  /** True only after the recipe's real-provider evaluation has passed; absent means false. */
+  /** A current evaluation passed (local execution for tools, real generation for model recipes). */
   verified?: boolean;
   preview?: string;
   examples?: PluginManifest['examples'];
@@ -44,7 +44,16 @@ export interface RecipeCandidate {
   id: string;
   index: number;
   stagedFiles: Array<{ role: 'primary' | 'derived'; ref: string; mime: string }>;
-  checks: Array<{ check: string; ok: boolean; detail?: string }>;
+  checks: Array<{
+    check: string;
+    ok: boolean;
+    detail?: string;
+    /** Icon sheets use one-based cells in reading order, including missing requested items. */
+    cell?: number;
+    item?: string;
+    /** Empty icons are omitted from the saved slices. Edge contact is advisory. */
+    issue?: 'empty' | 'edge';
+  }>;
   adoptedPaths?: string[];
   /** The game `adoptedPaths` are in, for a run made with no game; a game's run is saved only into its own. */
   adoptedProjectId?: string;
@@ -69,6 +78,8 @@ export interface RecipeRun {
   /** Absent on runs recorded before the generator history existed. */
   origin?: RecipeRunOrigin;
   styleId?: string | null;
+  /** Project-relative style image actually included in this run, independent of its subject inputs. */
+  styleReference?: string;
   inputs: Record<string, unknown>;
   model: { provider: string; id: string };
   status: 'queued' | 'generating' | 'postprocessing' | 'ready' | 'failed' | 'cancelled';
@@ -85,12 +96,16 @@ export const RecipeRunRequestSchema = z.object({
   inputs: z.record(z.unknown()).default({}),
   model: z.string().min(1).optional(),
   styleId: z.string().min(1).nullable().optional(),
+  /** Skip the game's automatic style image for this run. Explicit image inputs are preserved. */
+  noReference: z.boolean().optional(),
   count: z.number().int().min(1).max(32).optional(),
   prompt: z.string().min(1).optional(),
   conversationId: z.string().optional(),
   agentId: z.string().optional(),
   /** A price the user confirmed (`POST …/recipe-runs/quote`); the run must ask for exactly what was priced. */
   quoteId: z.string().uuid().optional(),
+  /** Model and inputs reviewed for an own-tool run. */
+  selectionId: z.string().uuid().optional(),
   /**
    * For an action recipe: the staged result it acts on, by run and candidate, instead of a file
    * already in the game. The daemon fills the recipe's `source` input with that result's picture,
@@ -101,18 +116,19 @@ export const RecipeRunRequestSchema = z.object({
 export type RecipeRunRequest = z.infer<typeof RecipeRunRequestSchema>;
 
 /** What `POST /api/projects/:id/recipe-runs/quote` prices: a run request, without a quote or a chat. */
-export const RecipeQuoteRequestSchema = RecipeRunRequestSchema.omit({ quoteId: true, conversationId: true, agentId: true });
+export const RecipeQuoteRequestSchema = RecipeRunRequestSchema.omit({ quoteId: true, selectionId: true, conversationId: true, agentId: true });
 export type RecipeQuoteRequest = z.infer<typeof RecipeQuoteRequestSchema>;
 
 /**
  * The answer to a quote request. `paid: false` means a tool of the user's own makes
- * it and nothing is spent: run it without a quote. `paid: true` is a price for every
+ * it without OpenPixo credits. The provider may charge separately. Include a returned
+ * `selectionId` when starting to preserve the selection. `paid: true` is a price for every
  * candidate, held by the daemon until it expires; passing `quoteId` with the same
  * request spends exactly that, once.
  */
 export type RecipeRunQuote =
-  | { paid: false; model: { provider: string; id: string }; count: number }
-  | { paid: true; quoteId: string; model: { provider: string; id: string }; count: number;
+  | { paid: false; selectionId?: string; model: { provider: string; id: string }; count: number; styleReference?: string }
+  | { paid: true; quoteId: string; model: { provider: string; id: string }; count: number; styleReference?: string;
       /** Total of `candidates`. */
       credits: number;
       /** Credits the account had free when this was priced. */

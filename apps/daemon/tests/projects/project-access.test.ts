@@ -45,6 +45,12 @@ describe('local project access', () => {
     await expect(authorize({}, {} as never, 'redirected', { mode: 'write', capability: 'writeFiles' })).resolves.toBe(false);
     expect(sendApiError).toHaveBeenCalledWith({}, 403, 'FORBIDDEN', 'project directory is outside its storage root');
   });
+  it('rejects a canonical imported root later replaced by a junction', async () => {
+    const baseDir = path.join(root, 'game');
+    await symlink(root, baseDir, 'junction');
+    const { authorize } = fixture({ metadata: { baseDir } });
+    await expect(authorize({}, {} as never, 'game', { mode: 'read' })).resolves.toBe(false);
+  });
   it('rejects missing records and relative imported roots', async () => {
     const missing = fixture(null);
     await expect(missing.authorize({}, {} as never, 'missing', { mode: 'read' })).resolves.toBe(false);

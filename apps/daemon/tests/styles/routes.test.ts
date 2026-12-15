@@ -1,8 +1,10 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, truncate, writeFile } from 'node:fs/promises';
 import type { Server } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
+import sharp from 'sharp';
+import { USER_APPROVAL_HEADER } from '@openpixo/contracts';
 import type { PluginManifest, StylesResponse } from '@openpixo/contracts';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { closeDatabase, getProject, insertProject, openDatabase, updateProject } from '../../src/db.js';
@@ -13,6 +15,9 @@ import { registerStoreRoutes } from '../../src/routes/store.js';
 import { storeCatalog, storeItemDetail } from '../../src/store/catalog.js';
 import { getArtStyle, getProjectArtStyle, projectUsesPixelGrid, resolveArtStyleForGeneration, resolveArtStylePreview } from '../../src/styles/service.js';
 import { toolTokenRegistry } from '../../src/tool-tokens.js';
+import { automaticStyleReference, readAutomaticStyleReference } from '../../src/styles/reference.js';
+import { resetDesktopAuthForTests, setDesktopAuthSecret } from '../../src/desktop-auth.js';
+import { forgetSpentUserApprovalsForTests, signUserApproval } from '../../src/http/user-approval.js';
 
 let root: string;
 let db: ReturnType<typeof openDatabase>;
@@ -20,6 +25,7 @@ let server: Server;
 let base: string;
 let allowOrigin = true;
 let authorized = true;
+let activeRun = () => false;
 let styleFolder: string;
 const manifest: PluginManifest = {
   name: 'openpixo/pixel-test', version: '1.0.0', title: 'Pixel test', title_i18n: { 'zh-CN': '像素测试' },
@@ -45,9 +51,11 @@ beforeEach(async () => {
       description: manifest.description, version: manifest.version, kind: 'style', source: styleFolder, license: 'Apache-2.0' }] }) });
   if (!seeded.ok) throw new Error(seeded.message);
   allowOrigin = true; authorized = true;
+  activeRun = () => false;
   const app = express(); app.use(express.json());
   const deps: RegisterStyleRoutesDeps = { db, paths: { PROJECT_ROOT: root, PROJECTS_DIR: path.join(root, 'projects') } as RegisterStyleRoutesDeps['paths'],
-    http: { requireLocalDaemonRequest: (_req, _res, next) => next(), isLocalSameOrigin: () => allowOrigin, resolvedPortRef: { current: 0 } } as RegisterStyleRoutesDeps['http'],
+    http: { requireLocalDaemonRequest: (_req, _res, next) => next(), isLocalSameOrigin: () => allowOrigin,
+      anyAgentRunActive: () => activeRun(), resolvedPortRef: { current: 0 } } as RegisterStyleRoutesDeps['http'],
     authorizeProjectRequest: async (_req, res) => { if (!authorized) res.status(403).json({ error: { code: 'FORBIDDEN' } }); return authorized; },
     authorizeProjectToolRequest: async (_res, projectId) => authorized ? { projectId } : null };
   registerStyleRoutes(app, deps);
@@ -58,6 +66,8 @@ beforeEach(async () => {
 afterEach(async () => {
   server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve()));
   toolTokenRegistry.clear();
+  forgetSpentUserApprovalsForTests();
+  resetDesktopAuthForTests();
   closeDatabase(); await rm(root, { recursive: true, force: true });
 });
 const request = (url: string, styleId?: unknown) => fetch(`${base}${url}`, styleId === undefined ? {} : {
@@ -187,4 +197,106 @@ it('records a style reference only for an existing image inside the project', as
   expect((await put({ path: null })).status).toBe(403);
   allowOrigin = true;
   expect(await (await put({ path: null })).json()).toMatchObject({ referenceImage: null });
+});
+
+const putReference = (body: unknown, token?: string) => fetch(`${base}/api/projects/game/style-reference`, {
+  method: 'PUT', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+  body: JSON.stringify(body),
+});
+
+const pixels = () => sharp({ create: { width: 2, height: 2, channels: 4, background: 'green' } });
+
+it('validates image content, format, size and project scope on every automatic use', async () => {
+  const dir = path.join(root, 'projects', 'game');
+  await mkdir(dir, { recursive: true });
+  const file = path.join(dir, 'art.png');
+  const bytes = await pixels().png().toBuffer();
+  await writeFile(file, bytes);
+  expect(await readAutomaticStyleReference(dir, 'art.png')).toEqual({ bytes, ext: '.png' });
+  for (const ext of ['jpeg', 'jpg', 'webp'] as const) {
+    const encoded = await pixels().toFormat(ext === 'jpg' ? 'jpeg' : ext).toBuffer();
+    await writeFile(path.join(dir, 'art.' + ext), encoded);
+    expect(await readAutomaticStyleReference(dir, 'art.' + ext)).toEqual({ bytes: encoded, ext: '.' + ext });
+  }
+  await expect(readAutomaticStyleReference(dir, '../other.png')).rejects.toMatchObject({ status: 400 });
+  await writeFile(file, await pixels().jpeg().toBuffer());
+  expect((await putReference({ path: 'art.png', autoReference: true })).status).toBe(400);
+  await writeFile(file, bytes.subarray(0, 12));
+  await expect(readAutomaticStyleReference(dir, 'art.png')).rejects.toMatchObject({ status: 400 });
+  await truncate(file, 16 * 1024 * 1024 + 1);
+  await expect(readAutomaticStyleReference(dir, 'art.png')).rejects.toMatchObject({ status: 413 });
+});
+
+it('only a user can opt in, replace, disable or clear automatic image reuse', async () => {
+  const dir = path.join(root, 'projects', 'game');
+  await mkdir(dir, { recursive: true });
+  await writeFile(path.join(dir, 'art.png'), await pixels().png().toBuffer());
+  await writeFile(path.join(dir, 'another.png'), 'fixture');
+  const { token } = toolTokenRegistry.mint({ runId: 'style-run', projectId: 'game' });
+  const automatic = { path: 'art.png', autoReference: true };
+  expect((await putReference({ path: 'art.png' }, token)).status).toBe(200);
+  expect(automaticStyleReference(getProject(db, 'game')?.metadata)).toBeNull();
+  expect((await putReference(automatic, token)).status).toBe(403);
+  expect((await putReference({ path: null, autoReference: true })).status).toBe(400);
+  expect((await putReference({ path: 'missing.png', autoReference: true })).status).toBe(404);
+  activeRun = () => true;
+  expect((await putReference(automatic)).status).toBe(409);
+  activeRun = () => false;
+  expect(await (await putReference(automatic)).json()).toMatchObject({ referenceImage: 'art.png', autoReference: true });
+  expect(automaticStyleReference(getProject(db, 'game')?.metadata)).toEqual({ path: 'art.png', digest: expect.stringMatching(/^[a-f0-9]{64}$/u) });
+  for (const patch of [{ path: null }, { path: 'another.png' }, { ...automatic, autoReference: false }]) {
+    expect((await putReference(patch, token)).status).toBe(403);
+  }
+  expect(await (await request('/api/projects/game/art-style')).json()).toMatchObject({ referenceImage: 'art.png', autoReference: true });
+  expect((await putReference({ ...automatic, autoReference: false })).status).toBe(200);
+  expect(automaticStyleReference(getProject(db, 'game')?.metadata)).toBeNull();
+  expect(getProject(db, 'game')?.metadata).toMatchObject({ styleReference: 'art.png', imageModel: 'kept' });
+  expect(getProject(db, 'game')?.metadata?.styleReferenceDigest).toBeUndefined();
+  expect((await putReference(automatic)).status).toBe(200);
+  expect((await putReference({ path: null })).status).toBe(200);
+  expect(getProject(db, 'game')?.metadata?.styleReference).toBeNull();
+  expect(getProject(db, 'game')?.metadata?.styleReferenceDigest).toBeUndefined();
+  expect(automaticStyleReference(getProject(db, 'game')?.metadata)).toBeNull();
+});
+
+it('rechecks unsigned permission when an agent starts during reference validation', async () => {
+  const dir = path.join(root, 'projects', 'game');
+  await mkdir(dir, { recursive: true });
+  await writeFile(path.join(dir, 'art.png'), await pixels().png().toBuffer());
+  let checks = 0;
+  activeRun = () => ++checks > 1;
+  const response = await putReference({ path: 'art.png', autoReference: true });
+  expect(response.status).toBe(409);
+  expect(automaticStyleReference(getProject(db, 'game')?.metadata)).toBeNull();
+});
+
+it('does not overwrite a newer reference selected while image validation is pending', async () => {
+  const dir = path.join(root, 'projects', 'game');
+  await mkdir(dir, { recursive: true });
+  await writeFile(path.join(dir, 'art.png'), await pixels().png().toBuffer());
+  let checks = 0;
+  activeRun = () => {
+    if (++checks === 2) updateProject(db, 'game', { metadata: { styleReference: 'newer.png', styleReferenceAuto: true } });
+    return false;
+  };
+  const response = await putReference({ path: 'art.png', autoReference: true });
+  expect(response.status).toBe(409);
+  expect(automaticStyleReference(getProject(db, 'game')?.metadata)).toEqual({ path: 'newer.png', digest: null });
+});
+
+it('accepts one signed desktop selection for this game while a run is active', async () => {
+  const dir = path.join(root, 'projects', 'game');
+  await mkdir(dir, { recursive: true });
+  await writeFile(path.join(dir, 'art.png'), await pixels().png().toBuffer());
+  activeRun = () => true;
+  const secret = Buffer.alloc(32, 3);
+  setDesktopAuthSecret(secret);
+  const put = (project: string) => fetch(`${base}/api/projects/game/style-reference`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json', [USER_APPROVAL_HEADER]: signUserApproval(secret, 'style-reference', project,
+      { nonce: 'style-approval', exp: new Date(Date.now() + 30_000).toISOString() }) },
+    body: JSON.stringify({ path: 'art.png', autoReference: true }),
+  });
+  expect((await put('other')).status).toBe(403);
+  expect((await put('game')).status).toBe(200);
+  expect((await put('game')).status).toBe(403);
 });

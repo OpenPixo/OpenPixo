@@ -469,7 +469,7 @@ export async function daemonIsLive(): Promise<boolean> {
     'daemon-health',
     async () => {
       try {
-        const resp = await fetch('/api/health');
+        const resp = await fetch('/api/health', { cache: 'no-store', signal: AbortSignal.timeout(3000) });
         return resp.ok;
       } catch {
         return false;

@@ -79,7 +79,7 @@ export interface GenerateForm {
 export interface GeneratePreset { id: string; inputs: Record<string, unknown> }
 
 export function initialGenerateForm(kind: GenerateKind = 'image', references: readonly string[] = []): GenerateForm {
-  return { kind, text: '', references: references.slice(0, Math.max(KIND_SPECS[kind].maxReferences, 0)), aspect: '1:1', resolution: '1k', transparent: false,
+  return { kind, text: '', references: [...new Set(references)].slice(0, Math.max(KIND_SPECS[kind].maxReferences, 0)), aspect: '1:1', resolution: '1k', transparent: false,
     seconds: 1, voice: '', quality: OPENPIXO_MODEL3D_DEFAULT_QUALITY, count: KIND_SPECS[kind].defaultCount };
 }
 
@@ -280,7 +280,7 @@ export function formFromRun(run: Pick<RecipeRun, 'recipeId' | 'inputs' | 'candid
   const references = kind === 'model3d' ? [String(inputs.image ?? '')].filter(Boolean)
     : IMAGE_REFERENCE_INPUTS.map(name => inputs[name]).filter((value): value is string => typeof value === 'string' && value.length > 0);
   const quality = (Object.entries(OPENPIXO_MODEL3D_SERVICES).find(([, id]) => id === run.model.id)?.[0] ?? OPENPIXO_MODEL3D_DEFAULT_QUALITY) as OpenPixoModel3dQuality;
-  return { ...initialGenerateForm(kind), text, references, aspect: typeof inputs.aspect === 'string' ? inputs.aspect : '1:1',
+  return { ...initialGenerateForm(kind), text, references: [...new Set(references)], aspect: typeof inputs.aspect === 'string' ? inputs.aspect : '1:1',
     resolution: parseOpenPixoResolution(inputs.resolution) ?? '1k',
     transparent: inputs.transparent === true, seconds: typeof inputs.duration === 'number' ? inputs.duration : 1,
     voice: typeof inputs.voice === 'string' ? inputs.voice : '', quality, count: Math.max(1, run.candidates.length),

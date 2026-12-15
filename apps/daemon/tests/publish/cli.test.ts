@@ -1,4 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { runGameExportCli } from '../../src/game/export-cli.js';
 import { runPublishCli } from '../../src/publish/cli.js';
 import { runProjectBuild } from '../../src/publish/build.js';
 
@@ -36,6 +40,39 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs();
   process.exitCode = originalExitCode;
+});
+
+it('lists the static files without a publish and sends only the reviewed records', async () => {
+  const files = [{ path: 'index.html', size: 23, sha256: 'a'.repeat(64) }];
+  replies([200, { files }]);
+  await runPublishCli(['--review-files', '--json']);
+  expect(request.mock.calls).toHaveLength(1);
+  expect(request.mock.calls[0]![0]).toBe(ROUTE.replace('/publish', '/game/export?review=1'));
+  expect(JSON.parse(output.mock.calls[0]![0])).toEqual({ files });
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'openpixo-reviewed-'));
+  try {
+    const selection = path.join(dir, 'public-files.json');
+    await writeFile(selection, JSON.stringify({ files }));
+    replies([202, { job: finished }], [200, status(finished, { game })]);
+    await runPublishCli(['--public-files', selection, '--json']);
+    expect(JSON.parse(request.mock.calls[0]![1].body as string)).toEqual({ publicFiles: files });
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+it('exports a hosting ZIP from the same edited file list', async () => {
+  const files = [{ path: 'index.html', size: 23, sha256: 'a'.repeat(64) }];
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'openpixo-public-zip-'));
+  try {
+    const selection = path.join(dir, 'public-files.json');
+    const out = path.join(dir, 'game.zip');
+    await writeFile(selection, JSON.stringify({ files }));
+    const send = vi.fn(async (_url: string, _init?: RequestInit) => new Response('fixture ZIP'));
+    vi.stubGlobal('fetch', send);
+    await runGameExportCli(['export', '--zip', '--public-files', selection, '--out', out]);
+    expect(send.mock.calls[0]![0]).toBe(ROUTE.replace('/publish', '/game/export'));
+    expect(JSON.parse(String(send.mock.calls[0]![1]?.body))).toEqual({ format: 'zip', publicFiles: files });
+    expect(await readFile(out, 'utf8')).toEqual('fixture ZIP');
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
 it('publishes, waits for the job and prints the final status as JSON', async () => {

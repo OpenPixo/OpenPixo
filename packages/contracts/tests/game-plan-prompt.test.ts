@@ -105,7 +105,8 @@ describe('a new game is planned before it is built', () => {
     expect(gameplay).toMatch(/keeping the game as it is/);
     // Same test: two platformer runs searched for the file (the staged skill folder is hidden from
     // file search) at 4-5 credits a turn, and 5 of 8 replies printed the step label twice.
-    expect(gameplay).toMatch(/folder of the `SKILL\.md` path the skill list gives/);
+    expect(gameplay).toContain('if its text is available in this turn (skip missing references)');
+    expect(gameplay).not.toContain('open that path directly');
     expect(gameplay).toMatch(/do not repeat the label after it/);
     const plain = blockOf(composeOpenPixoGamePrompt({ gamePlan: planning, streamFormat: 'plain' }), GAME_PLAN_BLOCK_HEADING);
     expect(plain).not.toContain('design-lenses.md');
@@ -122,6 +123,19 @@ describe('a new game is planned before it is built', () => {
     expect(building).toMatch(/to-do or plan tool holds only this stage's own steps, never the later stages/);
   });
 
+  it('keeps planning to structured operations and defers build-only capabilities', () => {
+    const draft = composeOpenPixoGamePrompt({ gamePlan: planning, gameSetup: { scope: 'quick' }, imageLook: true,
+      cloudTools: [{ id: 'other', input: 'text', description: 'unavailable during planning' }] });
+    expect(draft).toContain('pixo_plan');
+    expect(draft).toContain('styleReference');
+    expect(draft).toContain('ask mode');
+    expect(draft).not.toMatch(/PIXO_BIN|<<'EOF'|media generate|--prompt-file|other.*unavailable during planning|Wire it in|Long renders/);
+    const build = composeOpenPixoGamePrompt({ gamePlan: { status: 'approved' }, gameSetup: { scope: 'quick' } });
+    expect(build).toContain('media generate');
+    expect(build).toContain('Wire it in');
+    expect(new TextEncoder().encode(draft).length).toBeLessThan(new TextEncoder().encode(build).length / 2);
+  });
+
   it('shows two or three style samples of the confirmed game and keeps the picked one as the reference', () => {
     expect(block).toContain('`pixel-16-bit`');
     expect(block).toContain('16-bit pixel');
@@ -130,18 +144,20 @@ describe('a new game is planned before it is built', () => {
     // samples asked for as "a mock gameplay screen" came back as posters, and the game copied them).
     expect(block).toMatch(/Each sample is a key image: a screenshot of the confirmed game in play/);
     expect(block).toContain('`game-key-image` skill');
-    expect(block).toContain('media generate --surface image');
-    expect(block).toContain('--output concept/style-<n>.png');
+    expect(block).toContain('pixo_plan');
+    expect(block).toContain('concept/style-<n>.png');
     // 2026-11-20 agent run: a sample passed --style <id>, the host appended the installed style's
     // own prompt, palette and "no text" list after the Style DNA, and the 960x540 size shrank the
     // render; the same prompt without either came out far richer.
-    expect(block).toContain('--size 1536x864');
-    expect(block).toContain('--style none');
+    expect(block).toContain('aspect: "16:9"');
+    expect(block).toContain('styleId: "none"');
     expect(block).not.toContain('960x540');
     // No count of planning images (owner, 2026-11-20); a round is still at most three.
     expect(block).not.toMatch(/capped at \d|allows \d+ before approval/);
     expect(block).toContain('at most 3 images a round');
     expect(block).toMatch(/The picked image is the game's style reference/);
+    expect(block).toContain('Unless `autoReference` is true, record the pick as advisory');
+    expect(block).not.toMatch(/style reference [^\n`]*--(?:auto|manual)/);
     expect(block).toMatch(/never impose a style's own palette/);
     // The style's own palette is only a suggestion; a palette the user set is the requirement.
     const styled = composeOpenPixoGamePrompt({ gamePlan: planning, artStyle: { id: 's', title: 'S', prompt: 'p', negativePrompt: 'n', palette: ['#112233'] } });
@@ -150,13 +166,15 @@ describe('a new game is planned before it is built', () => {
   });
 
   it('pays for samples via an art card without letting the agent set a budget', () => {
-    expect(block).toMatch(/costs the user nothing extra/);
+    expect(block).not.toMatch(/costs the user nothing extra/);
+    expect(block).toMatch(/provider may charge/);
     expect(block).toContain(`about ${ART_BUDGET_ESTIMATE_CREDITS.image} credits a sample`);
     expect(block).toContain(`(about ${3 * ART_BUDGET_ESTIMATE_CREDITS.image} credits)`);
     expect(block).toContain(`<art-request credits="${3 * ART_BUDGET_ESTIMATE_CREDITS.image}">`);
-    expect(block).toMatch(/without touching the game plan bar/);
+    expect(block).toMatch(/set the budget for planning images in one click/);
+    expect(block).toMatch(/In ask mode, build art still needs a new card/);
     expect(block).toMatch(/describe 2 or 3 candidate styles in words, using concrete differences in rendering, lighting and composition/);
-    expect(block).toMatch(/replaces the media section's sentence about no image model/);
+    expect(block).toContain('If generation is disabled, skip the card');
   });
 
   it('offers engines with what this machine really has, and asks for a recommendation', () => {
@@ -617,8 +635,8 @@ describe('the user reads their own language, at their own level', () => {
   });
 
   it('recognizes the approved concept in localized and Markdown plans without accepting traversal', () => {
-    expect(approvedVisualTarget('目标：[玻璃](concepts/玻璃 礁.png)\nmap concept/shop.png')).toBe('concepts/玻璃 礁.png');
-    expect(approvedVisualTarget('Plan\n`concept/combat.webp`')).toBe('concept/combat.webp');
+    expect(approvedVisualTarget('画面目标：concepts/玻璃 礁.png\nmap concept/shop.png')).toBe('concepts/玻璃 礁.png');
+    expect(approvedVisualTarget('Plan\nGameplay target: `concept/combat.webp`')).toBe('concept/combat.webp');
     expect(approvedVisualTarget('Plan\n../concept/wrong.png')).toBeUndefined();
     expect(approvedVisualTarget('Plan\nconcept/../../wrong.png')).toBeUndefined();
     expect(approvedVisualTarget('Plan\nNo sample')).toBeUndefined();

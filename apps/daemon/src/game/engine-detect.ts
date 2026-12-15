@@ -6,7 +6,7 @@ import { resolveOnPath } from '../runtimes/executables.js';
 import { discoverUnityBuild } from './verify-unity-build.js';
 import { findInstalledGodot, godotInConfiguredFolder } from './godot-locate.js';
 
-export const ENGINE_DETECTOR_VERSION = 4;
+export const ENGINE_DETECTOR_VERSION = 5;
 const MAX_ENGINE_SUBDIRECTORIES = 50;
 const SKIPPED_ENGINE_DIRECTORIES = new Set(['node_modules', '.git', 'library', 'temp', 'obj', 'bin', 'build', 'dist']);
 
@@ -134,13 +134,18 @@ function detectCandidates(projectDir: string): Candidate[] {
 
   const cocos = jsonObject(read('project.json'));
   const cocosSettings = jsonObject(read('settings/project.json'));
-  const cocosPackage = jsonObject(read('package.json'));
-  if (cocos?.creator || cocosSettings || cocosPackage?.creator) {
-    const creator = cocos?.creator ?? cocosPackage?.creator;
-    const creatorRecord = creator && typeof creator === 'object' ? creator as Record<string, unknown> : undefined;
-    const version = creatorRecord?.version ?? creator ?? cocosSettings?.engine ?? cocosSettings?.version;
+  const pkg = jsonObject(read('package.json'));
+  // A package author is often called "creator". Require an engine marker,
+  // never an arbitrary author field or a generic settings file.
+  const versionOf = (v: unknown) => typeof v === 'string' && /^\d+\.\d+(?:\.\d+)?(?:[-+][\w.-]+)?$/u.test(v) ? v : undefined;
+  const projectVersion = versionOf(object(cocos?.creator)?.version ?? cocos?.creator);
+  const packageVersion = versionOf(object(pkg?.creator)?.version);
+  const engine = cocosSettings?.engine;
+  const legacy = engine === 'cocos-creator' || engine === 'cocos2d-html5' || engine === 'cocos2d-js';
+  if (projectVersion || packageVersion || legacy) {
+    const version = projectVersion ?? packageVersion ?? versionOf(cocosSettings?.version);
     candidates.push({ engine: 'cocos-creator', ...(typeof version === 'string' ? { engineVersion: version } : {}),
-      confidence: 'certain', evidence: [...(cocos?.creator ? ['project.json'] : []), ...(cocosSettings ? ['settings/project.json'] : []), ...(cocosPackage?.creator ? ['package.json'] : [])],
+      confidence: 'certain', evidence: [...(projectVersion ? ['project.json'] : []), ...(legacy ? ['settings/project.json'] : []), ...(packageVersion ? ['package.json'] : [])],
       languages: ['TypeScript', 'JavaScript'], assetRoots: ['assets/'], importMetadata: 'none',
       commands: typeof version === 'string' && /^3\./.test(version) ? { build: {
         ...command(['cocosCreator', '--project', '.', '--build', 'platform=web-desktop;debug=true'], 600_000), successExitCodes: [36],
@@ -174,7 +179,6 @@ function detectCandidates(projectDir: string): Candidate[] {
   if (rpgFiles.length) candidates.push({ engine: 'rpg-maker', engineVersion: rpgFiles.some((name) => /\.rmmzproject$/i.test(name)) ? 'MZ' : 'MV',
     confidence: 'certain', evidence: rpgFiles, languages: ['JavaScript'], assetRoots: ['img/', 'audio/'], importMetadata: 'none', commands: {} });
 
-  const pkg = jsonObject(read('package.json'));
   if (pkg) {
     const deps = { ...object(pkg.devDependencies), ...object(pkg.dependencies) };
     const scripts = pkg.scripts && typeof pkg.scripts === 'object' ? pkg.scripts as Record<string, unknown> : {};

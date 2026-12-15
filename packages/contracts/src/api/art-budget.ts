@@ -76,6 +76,10 @@ export interface ArtBudgetApproval {
 
 /** GET /api/projects/:id/art-budget, and the reply to changing it. */
 export interface ArtBudgetResponse {
+  /** Planning images use the limit directly. An art card cannot authorize build spending yet. */
+  planning?: boolean;
+  /** Older cards cannot be used as build approvals. */
+  planApprovedAt?: number;
   /** Null until someone sets one. */
   budget: ProjectArtBudget | null;
   /** Absent from older daemons; read it as `ART_SPENDING_MODE_DEFAULT`. */
@@ -85,7 +89,7 @@ export interface ArtBudgetResponse {
   /** Changes wait while this project has an active run. */
   runActive: boolean;
   account?: ArtBudgetAccountFacts;
-  /** An own image tool is connected; those are used first and cost nothing extra. */
+  /** An own image tool is connected; its provider may charge separately. */
   ownImageTool?: boolean;
   suggestedCredits?: number;
 }
@@ -95,6 +99,8 @@ export interface ArtBudgetResponse {
  * credits. Either field may be left out, not both.
  */
 export interface SetArtBudgetRequest {
+  /** Guard a budget change initiated by a planning card against a concurrent plan approval. */
+  planning?: boolean;
   credits?: number;
   mode?: ArtSpendingMode;
 }

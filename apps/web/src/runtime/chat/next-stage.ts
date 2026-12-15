@@ -1,4 +1,4 @@
-import { nextGameStage, parseGameStageLabel, type GamePlanState, type NextGameStage } from '@openpixo/contracts';
+import { nextGameStage, finishedGameStage, type GamePlanState, type NextGameStage } from '@openpixo/contracts';
 
 /**
  * Whether to offer the next build stage in a fresh conversation, and which one.
@@ -8,6 +8,6 @@ import { nextGameStage, parseGameStageLabel, type GamePlanState, type NextGameSt
  */
 export function nextStageOffer(plan: GamePlanState | null | undefined, latestReply: string | null | undefined): NextGameStage | null {
   if (plan?.status !== 'approved') return null;
-  const label = parseGameStageLabel(latestReply);
-  return label ? nextGameStage(label, label.locale) : null;
+  const label = finishedGameStage(latestReply);
+  return label && (!plan.stageCount || label.total === plan.stageCount) ? nextGameStage(label, label.locale) : null;
 }

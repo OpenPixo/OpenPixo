@@ -296,3 +296,15 @@ it.each([
     { steps: ['check', 'build', 'run'], screenshot: true },
   ]);
 });
+
+it.each([
+  ['en', 'pending', 'Visual checks pending'],
+  ['zh-CN', 'needs-replay', '已完成截图对照'],
+  ['en', 'stale', 'The visual evidence is out of date'],
+  ['zh-CN', 'reviewed', '首屏已完成对照'],
+] as const)('explains visual review separately from a successful build in %s (%s)', async (locale, visualReview, text) => {
+  vi.stubGlobal('fetch', routeFetch(path => path.endsWith('/game/verify/latest') ? Response.json({ ...passed, visualReview }) : undefined));
+  renderGameView({}, locale);
+  const summary = await screen.findByTestId('game-verify-summary');
+  expect(within(summary).getByText(new RegExp(text))).toBeTruthy();
+});

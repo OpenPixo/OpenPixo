@@ -242,3 +242,60 @@ export function publicUpdateFeedUrl(channel: PublicReleaseChannel, origin: strin
   if (!isPublicReleaseChannel(channel)) throw new Error(`no public update feed for channel ${String(channel)}`);
   return `${origin.replace(/\/+$/, "")}/updates/${channel}/latest/metadata.json`;
 }
+
+/** Ed25519 SPKI (DER, base64). Provision public keys via a reviewed source
+ * change. Without pins, public releases retain the legacy HTTPS feed. */
+export const UPDATE_TRUST_ROOTS: readonly string[] = Object.freeze([]);
+export const UPDATE_SIGNATURE_LIFETIME_MS = 30 * 24 * 60 * 60 * 1_000;
+
+export type UpdateSignature = {
+  issuedAt: number;
+  expiresAt: number;
+  signature: string;
+};
+
+/** Sign all JSON fields, including both version floors, the content digests,
+ * and timestamps. Object order and presentation whitespace are immaterial. */
+export function updateSigningBytes(metadata: Record<string, unknown>, issuedAt: number, expiresAt: number): Uint8Array<ArrayBuffer> {
+  const { updateSignature: _old, ...body } = metadata;
+  const text = JSON.stringify(["openpixo-update/1", issuedAt, expiresAt, body], (_key, value: unknown) => {
+    if (value == null || typeof value !== "object" || Array.isArray(value)) return value;
+    return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
+  });
+  return new TextEncoder().encode(text);
+}
+
+function fromBase64(value: string): Uint8Array<ArrayBuffer> {
+  return Uint8Array.from(atob(value), (c) => c.charCodeAt(0));
+}
+
+/** Only callers handling an authenticated, immutable archive (for renewal)
+ * may use the issued time as the verification clock. Never trust feed keys. */
+export async function verifyUpdateMetadata(
+  metadata: Record<string, unknown>,
+  channel: string,
+  now: number,
+  roots: readonly string[] = UPDATE_TRUST_ROOTS,
+): Promise<UpdateSignature> {
+  const auth = metadata.updateSignature as UpdateSignature | undefined;
+  if (!auth || !Number.isSafeInteger(auth.issuedAt) || !Number.isSafeInteger(auth.expiresAt)
+    || typeof auth.signature !== "string" || !/^[A-Za-z0-9+/]{86}==$/.test(auth.signature)) {
+    throw new Error("Missing or malformed update signature");
+  }
+  if (!Number.isSafeInteger(now) || auth.issuedAt > now + 300_000 || auth.expiresAt <= now
+    || auth.expiresAt <= auth.issuedAt || auth.expiresAt - auth.issuedAt > UPDATE_SIGNATURE_LIFETIME_MS) {
+    throw new Error("Expired or invalid update signature lifetime");
+  }
+  if (!isPublicReleaseChannel(channel) || metadata.channel !== channel || metadata.version !== 1
+    || metadata.releaseState !== "complete" || typeof metadata.releaseVersion !== "string"
+    || !isPublicReleaseVersion(metadata.releaseVersion, channel)) {
+    throw new Error("Update does not match this release channel");
+  }
+  const data = updateSigningBytes(metadata, auth.issuedAt, auth.expiresAt);
+  const signature = fromBase64(auth.signature);
+  for (const root of roots) {
+    const key = await crypto.subtle.importKey("spki", fromBase64(root), "Ed25519", false, ["verify"]);
+    if (await crypto.subtle.verify("Ed25519", key, signature, data)) return auth;
+  }
+  throw new Error("Untrusted update signature");
+}

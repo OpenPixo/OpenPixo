@@ -54,6 +54,7 @@ export type WinSigningCacheKey = {
   certificateSha1?: string;
   digestAlgorithm?: string;
   enabled: boolean;
+  publisher?: string;
   endpoint?: string;
   method?: "azure-artifact-signing";
   timestampAlgorithm?: string;
@@ -75,9 +76,42 @@ export type WinSigningDetails = {
   verifyStdoutTail: string;
 };
 
-export type WinSigningOptions = {
-  verify?: boolean;
-};
+function expectedPublisher(): string {
+  const publisher = process.env.PIXO_WIN_SIGN_PUBLISHER?.trim();
+  if (!publisher) throw new Error("Signed Windows builds require PIXO_WIN_SIGN_PUBLISHER (full certificate subject)");
+  return publisher;
+}
+
+export function assertWinReleaseSigning(config: ToolPackConfig): void {
+  if (config.signed) resolveWinSigningCacheKey(config);
+}
+
+type WinPublisher = { status: string; subject: string; thumbprint: string; timestamped: boolean };
+
+export function assertWinPublisher(result: WinPublisher): void {
+  const signing = resolveWinSigningConfig();
+  if (result.status !== "Valid" || result.timestamped !== true || result.subject !== expectedPublisher()
+      || (signing.method === "certificate" && result.thumbprint !== signing.certificateSha1)) {
+    throw new Error("Windows Authenticode signature, timestamp or publisher mismatch");
+  }
+}
+
+/** Also runs on cache hits, where no signtool signing step took place. */
+export async function verifyWinPublisher(file: string): Promise<void> {
+  const script = [
+    '$ErrorActionPreference = "Stop"',
+    '$env:PSModulePath = "$PSHOME\\Modules"',
+    '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)',
+    '$sig = Get-AuthenticodeSignature -LiteralPath $env:PIXO_VERIFY_FILE',
+    '[pscustomobject]@{ status = [string]$sig.Status; subject = $sig.SignerCertificate.Subject; thumbprint = $sig.SignerCertificate.Thumbprint; timestamped = ($null -ne $sig.TimeStamperCertificate) } | ConvertTo-Json -Compress',
+  ].join("; ");
+  const { stdout } = await execFileAsync(
+    join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
+    ["-NoProfile", "-NonInteractive", "-Command", script],
+    { env: { ...process.env, PIXO_VERIFY_FILE: file }, timeout: 90_000, windowsHide: true },
+  );
+  assertWinPublisher(JSON.parse(stdout));
+}
 
 export function resolveWinSigningCacheKey(config: ToolPackConfig): WinSigningCacheKey {
   if (!config.signed) return { enabled: false };
@@ -85,6 +119,7 @@ export function resolveWinSigningCacheKey(config: ToolPackConfig): WinSigningCac
   const shared = {
     digestAlgorithm: signing.digestAlgorithm,
     enabled: true,
+    publisher: expectedPublisher(),
     timestampAlgorithm: signing.timestampAlgorithm,
     timestampUrl: signing.timestampUrl,
   };
@@ -200,11 +235,10 @@ export function winSignArgs(signing: WinSigningConfig, file: string, metadataPat
 
 export async function signAndVerifyWinFile(
   file: string,
-  options: WinSigningOptions = {},
 ): Promise<WinSigningDetails> {
+  expectedPublisher();
   const signing = resolveWinSigningConfig();
   const signtoolPath = await resolveSigntoolPath(signing.signtoolPath);
-  const verify = options.verify !== false;
   let metadataRoot: string | null = null;
   let args: string[];
   let result: { stderr: string; stdout: string };
@@ -220,10 +254,9 @@ export async function signAndVerifyWinFile(
   } finally {
     if (metadataRoot != null) await rm(metadataRoot, { force: true, recursive: true });
   }
-  const verifyArgs = verify ? ["verify", "/pa", "/v", file] : [];
-  const verifyResult = verify
-    ? await execFileAsync(signtoolPath, verifyArgs, { windowsHide: true })
-    : { stderr: "", stdout: "" };
+  const verifyArgs = ["verify", "/pa", "/v", "/tw", file];
+  const verifyResult = await execFileAsync(signtoolPath, verifyArgs, { windowsHide: true });
+  await verifyWinPublisher(file);
   return {
     args,
     command: signtoolPath,

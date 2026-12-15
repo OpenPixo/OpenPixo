@@ -1,5 +1,6 @@
 import path from 'node:path';
 import fs from 'node:fs';
+import { pathsOverlap } from './projects/path-policy.js';
 
 const BLOCKED_CANONICAL = (() => {
   const raw =
@@ -22,12 +23,7 @@ export function isFilesystemRoot(p: string): boolean {
 
 export function isBlocked(realPath: string): boolean {
   if (isFilesystemRoot(realPath)) return true;
-  return BLOCKED_CANONICAL.some(
-    (p: string) =>
-      realPath === p ||
-      realPath.startsWith(p + path.sep) ||
-      p.startsWith(realPath + path.sep),
-  );
+  return BLOCKED_CANONICAL.some((p) => pathsOverlap(realPath, p));
 }
 
 export function validateLinkedDirs(

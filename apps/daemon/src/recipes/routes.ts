@@ -1,6 +1,5 @@
-import { randomUUID } from 'node:crypto';
-import { createHash } from 'node:crypto';
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { skillFitsEngine } from '../game/default-skills.js';
 import type { Express, NextFunction, Request, Response } from 'express';
@@ -14,7 +13,7 @@ import type { AuthorizeProjectRequest, AuthorizeProjectToolRequest } from '../pr
 import { publicErrorMessage } from '../http/api-errors.js';
 import { sendValidatedFile } from '../http/send-file.js';
 import { bearerTokenFromRequest } from '../http/tool-request-auth.js';
-import { requireUserApproval } from '../http/user-approval.js';
+import { requireUserApproval, sendRunStarted, UNSIGNED_WHILE_RUNNING_MESSAGE } from '../http/user-approval.js';
 import { toolTokenRegistry, type ToolTokenGrant } from '../tool-tokens.js';
 import type { ArtBudgetLedger } from '../game/art-budget.js';
 import { planHostedRequest, prepareAgentHostedRequest, type AgentHostedRequest } from '../game/art-budget-spend.js';
@@ -23,7 +22,7 @@ import type { MediaModel } from '../media/models.js';
 import type { OpenPixoHostedMedia } from '../media/openpixo-hosted.js';
 import { resolveProjectExtensions } from '../services/project-extensions.js';
 import { discoverRecipes, findRecipe, recipeSummaries, resolveRecipeExamplePicture } from './catalog.js';
-import { ALL_GAMES, RecipeExecutor, RecipeSpendRefused, prepareRecipe, type RecipeHostedSpending, type RecipePricingInput, type RunScope } from './executor.js';
+import { ALL_GAMES, STAGED_RECIPE_SOURCE, RecipeExecutor, RecipeSpendRefused, prepareRecipe, type PreparedRecipe, type RecipeHostedSpending, type RecipePricingInput, type RecipePlan, type RunScope } from './executor.js';
 import { configuredRecipeProviders, hostedRecipeModelIds, LOCAL_RECIPE_MODEL, modelsForRecipe, RecipeNoModelError, selectRecipeModel } from './models.js';
 import { createCharacter, deleteCharacter, getCharacter, listCharacters, updateCharacter } from './characters.js';
 import { renderRecipeTemplate } from './template.js';
@@ -32,7 +31,7 @@ import { gameLookFromMetadata, type RecipeLook } from './game-look.js';
 import { registerGenerateRoutes } from './generate-routes.js';
 import { GAME_PLAN_NOT_APPROVED } from '../routes/game-plan.js';
 import { GENERATE_AREA_DIR, assertNoGameRequest, pictureType, saveGenerateReference } from './generate-area.js';
-import { recipePath } from './paths.js';
+import { imageRefFromBytes } from '../media/index.js';
 import { NOOP_GAME_FUNNEL, recipeCandidatesAdoptedProperties, recipeRunSettledProperties, type GameFunnelRecorder } from '../game/game-funnel.js';
 
 export interface RecipeRoutesDeps {
@@ -48,6 +47,7 @@ export interface RecipeRoutesDeps {
     ledger: ArtBudgetLedger;
     openpixoHosted: OpenPixoHostedMedia;
     hasSession: () => Promise<boolean>;
+    availableCredits: () => Promise<number>;
   } | undefined;
   /** Counts finished runs and kept candidates, with the user's consent; absent in tests. */
   gameFunnel?: GameFunnelRecorder;
@@ -55,10 +55,14 @@ export interface RecipeRoutesDeps {
 
 /** A price the user was shown for every candidate of one run, held until it is spent or expires. */
 interface HeldRecipeQuote {
+  styleImage?: PreparedRecipe['styleImage'];
   /** The game it was priced for, or null for a run with no game; a run elsewhere cannot spend it. */
   projectId: string | null;
   /** The request it priced, in canonical form; a run must ask for exactly this. */
   key: string;
+  snapshot: string;
+  credits: number;
+  available: number;
   model: MediaModel;
   requests: AgentHostedRequest[];
   expiresAt: number;
@@ -74,7 +78,15 @@ function canonical(value: unknown): string {
     : item && typeof item === 'object' ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b)).map(([key, entry]) => [key, sort(entry)])) : item;
   return JSON.stringify(sort(value));
 }
-const quotedRequest = (request: RecipeRunRequest) => { const { quoteId: _quote, conversationId: _conversation, agentId: _agent, ...rest } = request; return canonical(rest); };
+const quotedRequest = (request: RecipeRunRequest) => { const { quoteId: _quote, selectionId: _selection, conversationId: _conversation, agentId: _agent, ...rest } = request; return createHash('sha256').update(canonical(rest)).digest('hex'); };
+
+/** Hold hashes, never raw prompts or files. Image order, defaults and output all affect consent. */
+function recipeSnapshot(plan: RecipePlan, model: MediaModel, root: string): string {
+  const { resolvedImageRefs, ...pricing } = plan.pricing;
+  const digests = resolvedImageRefs?.map(ref => createHash('sha256').update(ref.dataUrl).digest('hex'));
+  return createHash('sha256').update(canonical({ root, provider: model.provider, id: model.id,
+    count: plan.count, output: plan.output, steps: plan.steps, pricing, digests, style: plan.prepared.styleImage })).digest('hex');
+}
 
 /** The request body a hosted candidate is shaped and priced from: only its shape is read. */
 function hostedBody(pricing: RecipePricingInput) {
@@ -171,8 +183,8 @@ export function registerRecipeRoutes(app: Express, ctx: RecipeRoutesDeps): Recip
   const engineOf = (target: RunTarget): EngineProfile | null | undefined => target.value?.metadata?.engineProfile;
   /**
    * An action recipe run on a result that is not saved yet (`sourceCandidate`): the result's
-   * final picture becomes the recipe's `source` input. A game keeps it under `.openpixo/sources/`
-   * (beside its character cards), named by content, so a quote and its run name the same file;
+   * final picture becomes the recipe's `source` input. For a game, the source is a virtual name
+   * tied to the staged bytes. Never open or create hidden user files to deliver a staged picture;
    * with no game it is an uploaded 生成 reference. An agent reaches only its own game's results.
    */
   async function withSource<T extends RecipeQuoteRequest>(target: RunTarget, request: T): Promise<T> {
@@ -186,22 +198,23 @@ export function registerRecipeRoutes(app: Express, ctx: RecipeRoutesDeps): Recip
     const candidate = made.candidates.find(item => item.id === source.candidateId);
     const index = candidate && !candidate.error ? candidate.stagedFiles.map(file => file.mime.startsWith('image/')).lastIndexOf(true) : -1;
     if (index < 0) throw Object.assign(new Error('That result has no picture to act on'), { code: 'ENOENT' });
-    const bytes = await readFile((await executor.stagedFile(scope, source.runId, source.candidateId, index)).file);
+    const { file } = await executor.stagedFile(scope, source.runId, source.candidateId, index);
+    const info = await stat(file);
+    if (!info.isFile() || info.nlink > 1) throw new Error('The staged picture is no longer available.');
+    const bytes = await readFile(file);
     let ref: string;
     if (target.id === null) ref = (await saveGenerateReference(target.root, bytes)).ref;
     else {
       const type = pictureType(bytes);
       if (!type) throw new Error('That result is not a PNG, JPEG or WebP picture');
       ref = `.openpixo/sources/${createHash('sha256').update(bytes).digest('hex')}.${type.ext}`;
-      const file = await recipePath(target.root, ref);
-      await mkdir(path.dirname(file), { recursive: true });
-      if (!await stat(file).then(() => true, () => false)) await writeFile(file, bytes);
     }
     // A tool's result keeps the name of what it was made from, so its file sits beside that one.
     const madeName = [made.inputs.name, made.inputs.setName].find((value): value is string => typeof value === 'string' && value.length > 0)
       ?? made.recipeId.slice(made.recipeId.lastIndexOf('/') + 1);
     const named = recipe.inputs.some(input => input.name === 'name') && request.inputs?.name === undefined ? { name: madeName } : {};
-    return { ...request, inputs: { ...request.inputs, ...named, source: ref } };
+    return { ...request, inputs: { ...request.inputs, ...named, source: ref },
+      [STAGED_RECIPE_SOURCE]: imageRefFromBytes(ref, file, bytes) };
   }
   /** An action run on a saved picture is named after that picture's file, unless the request names it. */
   function withToolName<T extends RecipeQuoteRequest>(request: T): T {
@@ -227,7 +240,7 @@ export function registerRecipeRoutes(app: Express, ctx: RecipeRoutesDeps): Recip
    * For the user, whenever they are signed in: the run then needs a price they
    * confirmed (`鈥?quote`).
    */
-  async function hostedFallback(detail: RecipeDetail, target: RunTarget, request: RecipeRunRequest, engine: EngineProfile | null | undefined): Promise<string[]> {
+  async function hostedFallback(detail: RecipeDetail, target: RunTarget, hasReferences: boolean): Promise<string[]> {
     const recipe = detail.manifest.pixo!.recipe!;
     if (!ctx.artBudget || recipe.surface === 'code') return [];
     if (target.grant) {
@@ -235,8 +248,7 @@ export function registerRecipeRoutes(app: Express, ctx: RecipeRoutesDeps): Recip
       if (!budget || budget.limitCredits === 0 || budget.remainingCredits <= 0) return [];
     }
     if (!await ctx.artBudget.hasSession().catch(() => false)) return [];
-    const { references } = await prepareRecipe(detail, target.root, request, engine);
-    return hostedRecipeModelIds(recipe, references.length > 0);
+    return hostedRecipeModelIds(recipe, hasReferences);
   }
   /** Prices and reserves each candidate as an agent's own hosted request would be. */
   function hostedSpending(target: RunTarget, grant: ToolTokenGrant, service: string, surface: string): RecipeHostedSpending {
@@ -247,21 +259,25 @@ export function registerRecipeRoutes(app: Express, ctx: RecipeRoutesDeps): Recip
       prepare: input => prepareAgentHostedRequest({ ledger, hosted: openpixoHosted, grant, projectId: target.id!,
         metadata: target.value?.metadata, projectDir: target.root, service, surface, prompt: input.prompt,
         // The executor resizes without pixel-art resampling, so it is priced that way too.
-        pixelArt: false, body: hostedBody(input), variant: input.variant }),
+        pixelArt: false, body: hostedBody(input), resolvedImageRefs: input.resolvedImageRefs, variant: input.variant }),
       releaseIfNeverSubmitted: requestId => ledger.releaseIfNeverSubmitted(requestId),
     };
   }
   /** The model a media recipe run would use, by the same rule the run itself applies. */
-  async function chooseModel(detail: RecipeDetail, target: RunTarget, request: RecipeRunRequest, engine: EngineProfile | null | undefined) {
+  async function chooseModel(detail: RecipeDetail, target: RunTarget, request: RecipeRunRequest, engine: EngineProfile | null | undefined, look: RecipeLook | null) {
     const recipe = detail.manifest.pixo!.recipe!;
     // A local tool runs on this computer whatever is configured, and is never paid.
     if (isLocalRecipe(recipe)) {
       if (request.model && request.model !== LOCAL_RECIPE_MODEL.id) throw new Error('A local tool runs on this computer; it takes no model');
-      return { model: LOCAL_RECIPE_MODEL, hosted: [] as string[] };
+      return { model: LOCAL_RECIPE_MODEL, hosted: [] as string[], prepared: undefined };
     }
     const config = await readMaskedConfig(ctx.paths.PROJECT_ROOT);
-    const hosted = await hostedFallback(detail, target, request, engine);
-    return { model: selectRecipeModel(recipe, modelsForRecipe(recipe), configuredRecipeProviders(config, process.env.NODE_ENV === 'test'), request.model, hosted), hosted };
+    const prepared = await prepareRecipe(detail, target.root, request, engine, look);
+    const hosted = await hostedFallback(detail, target, prepared.references.length > 0);
+    const override = prepared.styleImage && request.model === 'openpixo-image' ? 'openpixo-image-edit' : request.model;
+    const model = selectRecipeModel(recipe, modelsForRecipe(recipe), configuredRecipeProviders(config, process.env.NODE_ENV === 'test'),
+      override, hosted, prepared.styleImage ? prepared.references.length : 0);
+    return { model, hosted, prepared };
   }
   /**
    * The look an image recipe is made in (`recipes/game-look.ts`). With no game there is no
@@ -284,20 +300,37 @@ export function registerRecipeRoutes(app: Express, ctx: RecipeRoutesDeps): Recip
     const recipe = detail.manifest.pixo!.recipe!;
     if (recipe.surface === 'code') throw new Error('A code recipe starts an agent run and has no price here');
     const engine = engineOf(target);
-    const { model } = await chooseModel(detail, target, request, engine);
-    const plan = await executor.plan(detail, target.root, request, model, engine, await lookFor(detail, target, request));
-    if (model.provider !== 'openpixo') { const body: RecipeRunQuote = { paid: false, model: { provider: model.provider, id: model.id }, count: plan.count }; res.json(body); return; }
+    const look = await lookFor(detail, target, request);
+    const { model, prepared } = await chooseModel(detail, target, request, engine, look);
+    const plan = await executor.plan(detail, target.root, request, model, engine, look, prepared);
+    const { styleImage } = plan.prepared;
+    const style = styleImage ? { styleReference: styleImage.path } : {};
+    const snapshot = recipeSnapshot(plan, model, target.root);
+    if (model.provider !== 'openpixo') {
+      const selectionId = isLocalRecipe(recipe) ? null : randomUUID();
+      if (selectionId) {
+        pruneQuotes();
+        quotes.set(selectionId, { projectId: target.id, key: quotedRequest(request), model, requests: [],
+          snapshot, credits: 0, available: 0, expiresAt: Date.now() + 15 * 60_000, styleImage });
+      }
+      const body: RecipeRunQuote = { paid: false, model: { provider: model.provider, id: model.id }, count: plan.count,
+        ...(selectionId ? { selectionId } : {}), ...style };
+      res.json(body);
+      return;
+    }
     // The user's own price: the desktop app's signature, or no agent run anywhere.
-    if (!requireUserApproval(req, res, ctx.http, { action: 'recipe-quote', projectId: target.id, refusal: 'Only the user can ask for a price.' })) return;
+    const approval = await requireUserApproval(req, res, ctx.http, { action: 'recipe-quote', projectId: target.id, refusal: 'Only the user can ask for a price.' });
+    if (!approval) return;
     const { openpixoHosted } = ctx.artBudget!;
     const requests: AgentHostedRequest[] = [];
     const candidates: Array<{ credits: number }> = [];
-    let available = 0;
+    let available = Number.POSITIVE_INFINITY;
     let expiresAt = Number.POSITIVE_INFINITY;
+    const planned = await planHostedRequest({ hosted: openpixoHosted, service: model.id, surface: recipe.surface, prompt: plan.pricing.prompt,
+      pixelArt: false, body: hostedBody(plan.pricing), projectDir: target.root, resolvedImageRefs: plan.pricing.resolvedImageRefs });
+    if (!planned.ok) { sendApiError(res, planned.status, planned.code, planned.message); return; }
     for (let variant = 0; variant < plan.count; variant++) {
-      const planned = await planHostedRequest({ hosted: openpixoHosted, service: model.id, surface: recipe.surface, prompt: plan.pricing.prompt,
-        pixelArt: false, body: hostedBody(plan.pricing), projectDir: target.root });
-      if (!planned.ok) { sendApiError(res, planned.status, planned.code, planned.message); return; }
+      if (!approval.stillHolds()) { sendRunStarted(res); return; }
       const { prompt, aspect, resolution, style, duration, references, warnings } = planned.plan;
       let cloudQuote;
       try {
@@ -307,14 +340,17 @@ export function registerRecipeRoutes(app: Express, ctx: RecipeRoutesDeps): Recip
       requests.push({ quoteId: cloudQuote.quoteId, cloudRequestId: `recipe-${randomUUID()}`, prompt, aspect, ...(resolution ? { resolution } : {}),
         ...(style !== undefined ? { style } : {}), ...(duration !== undefined ? { duration } : {}), warnings });
       candidates.push({ credits: cloudQuote.credits });
-      available = cloudQuote.available;
+      available = Math.min(available, cloudQuote.available);
       expiresAt = Math.min(expiresAt, Date.parse(cloudQuote.expiresAt) || Date.now());
     }
+    if (!approval.stillHolds()) { sendRunStarted(res); return; }
     const quoteId = randomUUID();
     pruneQuotes();
-    quotes.set(quoteId, { projectId: target.id, key: quotedRequest(request), model, requests, expiresAt });
-    const body: RecipeRunQuote = { paid: true, quoteId, model: { provider: model.provider, id: model.id }, count: plan.count,
-      credits: candidates.reduce((sum, candidate) => sum + candidate.credits, 0), available, candidates,
+    const credits = candidates.reduce((sum, candidate) => sum + candidate.credits, 0);
+    quotes.set(quoteId, { projectId: target.id, key: quotedRequest(request), model, requests, expiresAt, styleImage, snapshot,
+      credits, available });
+    const body: RecipeRunQuote = { paid: true, quoteId, model: { provider: model.provider, id: model.id }, count: plan.count, ...style,
+      credits, available, candidates,
       expiresAt: new Date(expiresAt).toISOString(), warnings: [...new Set(requests.flatMap(entry => entry.warnings))] };
     res.json(body);
   }
@@ -325,6 +361,10 @@ export function registerRecipeRoutes(app: Express, ctx: RecipeRoutesDeps): Recip
     if (target.grant && gamePlanIsPending(target.value?.metadata)) {
       sendApiError(res, 409, GAME_PLAN_NOT_APPROVED, 'Asset recipes wait until the user approves the plan'); return;
     }
+    const approval = target.grant ? undefined : await requireUserApproval(req, res, ctx.http, {
+      action: 'recipe-run', projectId: target.id, refusal: 'Only the user can start this recipe.',
+    });
+    if (approval === null) return;
     request = await withSource(target, request);
     const detail = recipeFor(target, request);
     const recipe = detail.manifest.pixo!.recipe!;
@@ -352,32 +392,72 @@ export function registerRecipeRoutes(app: Express, ctx: RecipeRoutesDeps): Recip
         ...(request.model ? { model: request.model } : {}) };
       const json = res.json.bind(res);
       res.json = body => json(res.statusCode < 400 ? { ...body, query, missingSkills, status: 'started' } : body);
+      if (approval && !approval.stillHolds()) return sendRunStarted(res);
       req.url = '/api/runs'; next(); return;
     }
-    if (request.quoteId) {
+    if (request.quoteId || request.selectionId) {
       // The user confirmed this price; it pays for exactly the run it was given for, once.
       if (target.grant) { sendApiError(res, 403, 'GENERATION_CONFIRMATION_REQUIRED', 'A price the user confirmed cannot pay for an agent\'s run.'); return; }
-      if (!requireUserApproval(req, res, ctx.http, { action: 'recipe-run', projectId: target.id, refusal: 'Only the user can confirm a price.' })) return;
-      const held = heldQuote(request.quoteId);
+      if (!approval) return;
+      const held = heldQuote((request.quoteId ?? request.selectionId)!);
       if (!held || held.projectId !== target.id) { sendApiError(res, 409, 'RECIPE_QUOTE_UNKNOWN', 'This price has expired or was never given. Ask for a new one.'); return; }
-      if (held.key !== quotedRequest(request)) { sendApiError(res, 409, 'RECIPE_QUOTE_MISMATCH', 'This run asks for something other than what was priced. Ask for a new price.'); return; }
+      if (held.available < held.credits) { sendApiError(res, 402, 'INSUFFICIENT_CREDITS', 'Not enough credits for all candidates. Check your balance and ask for a new price.'); return; }
+      if (!!request.quoteId === !!request.selectionId || !!request.quoteId !== (held.model.provider === 'openpixo') || held.key !== quotedRequest(request)) { sendApiError(res, 409, 'RECIPE_QUOTE_MISMATCH', 'This run asks for something other than what was priced. Ask for a new price.'); return; }
       if (!held.started) {
-        const artStyle = await lookFor(detail, target, request);
-        held.started = executor.start(detail, target.id, target.root, request, held.model, engine, artStyle,
-          { kind: 'confirmed', media: ctx.artBudget!.openpixoHosted, requests: held.requests }, 'user');
+        // Claim the quote before resolving style metadata so two confirmations share one start.
+        const beforeStart = () => {
+          if (!approval.stillHolds()) throw new RecipeSpendRefused(409, 'RUN_ACTIVE', UNSIGNED_WHILE_RUNNING_MESSAGE);
+          if (held.expiresAt <= Date.now()) throw new RecipeSpendRefused(409, 'RECIPE_QUOTE_UNKNOWN', 'This price has expired. Ask for a new one.');
+        };
+        const confirmed: RecipeHostedSpending | undefined = request.quoteId ? {
+          kind: 'confirmed', media: ctx.artBudget!.openpixoHosted, requests: held.requests, styleImage: held.styleImage, beforeStart,
+        } : undefined;
+        held.started = lookFor(detail, target, request).then(async look => {
+          // Recheck the wallet only on the first start. Retries must still find a paid run.
+          if (confirmed && held.requests.length > 1) {
+            beforeStart();
+            let available;
+            try { available = await ctx.artBudget!.availableCredits(); }
+            catch (error) {
+              const failure = accountError(error);
+              throw new RecipeSpendRefused(failure.status, failure.code, failure.message);
+            }
+            beforeStart();
+            if (!Number.isSafeInteger(available) || available < held.credits) {
+              throw new RecipeSpendRefused(402, 'INSUFFICIENT_CREDITS', 'Not enough credits for all candidates. Reduce the count or add credits.');
+            }
+          }
+          const choice = confirmed ? { model: held.model, prepared: undefined } : await chooseModel(detail, target, request, engine, look);
+          if (choice.model.id !== held.model.id || choice.model.provider !== held.model.provider) {
+            throw new RecipeSpendRefused(409, 'RECIPE_QUOTE_MISMATCH', 'The selected model changed. Review the available tools and try again.');
+          }
+          return executor.start(detail, target.id, target.root, request, choice.model, engine, look, confirmed, 'user', choice.prepared, plan => {
+            beforeStart();
+            if (recipeSnapshot(plan, choice.model, target.root) !== held.snapshot) {
+              throw new RecipeSpendRefused(409, 'RECIPE_QUOTE_MISMATCH', 'The model, references or output changed. Review them and request a new price.');
+            }
+          });
+        });
         held.started.catch(() => { held.started = undefined; });
       }
       res.status(202).json(await held.started);
       return;
     }
-    const { model, hosted } = await chooseModel(detail, target, request, engine);
+    const artStyle = await lookFor(detail, target, request);
+    const { model, hosted, prepared } = await chooseModel(detail, target, request, engine, artStyle);
     if (model.provider === 'openpixo' && !target.grant) {
       sendApiError(res, 403, 'GENERATION_CONFIRMATION_REQUIRED', `This run spends credits. Price it first (\`${PRODUCT_CLI_NAME} recipe quote\`) and run it with that quote.`);
       return;
     }
-    const artStyle = await lookFor(detail, target, request);
+    if (!target.grant && prepared?.styleImage) {
+      sendApiError(res, 409, 'RECIPE_QUOTE_UNKNOWN', 'Review the automatic style reference with recipe quote and pass --selection to confirm.');
+      return;
+    }
     const spending = hosted.includes(model.id) && target.grant ? hostedSpending(target, target.grant, model.id, recipe.surface) : undefined;
-    res.status(202).json(await executor.start(detail, target.id, target.root, request, model, engine, artStyle, spending, target.grant ? 'agent' : 'user'));
+    if (approval && !approval.stillHolds()) return sendRunStarted(res);
+    res.status(202).json(await executor.start(detail, target.id, target.root, request, model, engine, artStyle, spending, target.grant ? 'agent' : 'user', prepared, () => {
+      if (approval && !approval.stillHolds()) throw new RecipeSpendRefused(409, 'RUN_ACTIVE', UNSIGNED_WHILE_RUNNING_MESSAGE);
+    }));
   }
 
   async function list(scope: RunScope, query: Request['query']): Promise<RecipeRunListResponse> {

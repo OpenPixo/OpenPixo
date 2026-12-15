@@ -66,6 +66,7 @@ beforeEach(() => {
       case '/api/openpixo/account': return Response.json({ availability: 'available', signedIn: true, user: { id: 'u1', email: 'dev@example.com', provider: 'email', displayName: 'Dev', avatarUrl: null } });
       case '/api/openpixo/credits': return Response.json({ available: 40, reserved: 0, subscription: null });
       case '/api/styles': return Response.json({ styles: [] });
+      case '/api/projects/styled/art-style': return Response.json({ styleId: null, style: null, referenceImage: 'guide.png', autoReference: true });
       case '/api/recipes/sprite-walk-sheet-8dir': return Response.json({ ...walkSheet, manifest: { name: 'openpixo/sprite-walk-sheet-8dir', version: '0.2.0', pixo: { kind: 'recipe', recipe: sheetRecipe } } });
       case '/api/recipes/sprite-walk-8dir': return Response.json({ ...walk, manifest: { name: 'openpixo/sprite-walk-8dir', version: '0.3.0', pixo: { kind: 'recipe', recipe: walkRecipe } } });
       case '/api/generate/references': if (api.referenceFails) return Response.json({ error: { code: 'RECIPE_INVALID', message: 'A reference picture can be at most 16 MB.' } }, { status: 400 });
@@ -76,7 +77,8 @@ beforeEach(() => {
       case '/api/recipes/model-from-image': return Response.json({ ...modelFromImage, manifest: { name: 'openpixo/model-from-image', version: '0.1.1', pixo: { kind: 'recipe', recipe: modelRecipe } } });
       case '/api/generate/quote': api.quoted.push(body!);
         if (api.quoteGate) await api.quoteGate;
-        return Response.json({ paid: true, quoteId: QUOTE_ID, model: { provider: 'openpixo', id: 'x' }, count: 1, credits: api.credits, available: 40,
+        return Response.json({ ...(body?.projectId === 'styled' && !body.noReference ? { styleReference: 'guide.png' } : {}),
+          paid: true, quoteId: QUOTE_ID, model: { provider: 'openpixo', id: 'x' }, count: 1, credits: api.credits, available: 40,
           candidates: [{ credits: api.credits }], expiresAt: '2026-12-08T13:00:00.000Z', warnings: [] });
       case '/api/generate/runs':
         if (init?.method === 'POST') {
@@ -307,6 +309,7 @@ describe('one tool', () => {
     expect(api.quoted).toEqual([expect.objectContaining({ recipeId: 'sprite-walk-sheet-8dir', projectId: null, inputs: { picture: 'references/abc.png' }, count: 2 })]);
     expect(api.started).toEqual([]);
     const confirm = await first.findByTestId('tools-confirm');
+    expect(first.getByText(/This version has not been verified end to end/)).toBeTruthy();
     expect(confirm.textContent).toBe('Confirm · 12 credits');
     await act(async () => { fireEvent.click(confirm); });
     expect(api.started).toEqual([expect.objectContaining({ recipeId: 'sprite-walk-sheet-8dir', quoteId: QUOTE_ID, inputs: { picture: 'references/abc.png' } })]);
@@ -385,6 +388,27 @@ describe('a price buys only what it was shown for', () => {
     expect(api.quoted.at(-1)).toMatchObject({ inputs: { picture: 'references/sprite-b.png' } });
     await act(async () => { fireEvent.click(await first.findByTestId('tools-confirm')); });
     expect(api.started).toEqual([expect.objectContaining({ quoteId: QUOTE_ID, inputs: { picture: 'references/sprite-b.png' } })]);
+  });
+
+  it('can skip the game style once for a walk sheet without replacing the character picture', async () => {
+    render(<I18nProvider initial="en"><ToolWorkspace tool={walkSheet} recipes={[walkSheet, walk]} projectId="styled"
+      files={[{ name: 'hero.png' }] as never} games={[{ id: 'styled', name: 'Game' }]}
+      onBack={vi.fn()} onOpenAccount={vi.fn()} onFilesChanged={vi.fn()} onOpenFile={vi.fn()} /></I18nProvider>);
+    const first = step(1);
+    const toggle = await screen.findByRole('checkbox', { name: 'Use game style reference' }) as HTMLInputElement;
+    expect(toggle.checked).toBe(true);
+    fireEvent.change(await screen.findByTestId('tools-game-picture'), { target: { value: 'hero.png' } });
+    await act(async () => { fireEvent.click(first.getByTestId('tools-run')); });
+    await first.findByTestId('tools-confirm');
+    expect(api.quoted[0]).not.toHaveProperty('noReference');
+    expect(first.getByText(/guide\.png/)).toBeTruthy();
+    fireEvent.click(toggle);
+    expect(first.queryByTestId('tools-confirm')).toBeNull();
+    await act(async () => { fireEvent.click(first.getByTestId('tools-run')); });
+    expect(api.quoted.at(-1)).toMatchObject({ noReference: true, inputs: { picture: 'hero.png' } });
+    await act(async () => { fireEvent.click(await first.findByTestId('tools-confirm')); });
+    expect(api.started).toMatchObject([{ quoteId: QUOTE_ID, noReference: true, inputs: { picture: 'hero.png' } }]);
+    await waitFor(() => expect(toggle.checked).toBe(true));
   });
 
   it('asks for a new price when another game picture is selected after step 1 was priced', async () => {

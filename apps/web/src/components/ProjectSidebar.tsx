@@ -117,7 +117,9 @@ export function ProjectSidebar({ conversationsReady = true, projects, activeProj
           view={null}
           open={railOpen}
           onToggleRail={toggle}
-          onViewChange={(view) => navigate({ kind: 'home', view })}
+          onViewChange={(view) => navigate(view === 'generate' && conversationsReady
+            ? { kind: 'home', view, generateProjectId: activeProjectId }
+            : { kind: 'home', view })}
           onNewProject={() => {
             requestEntryNewGame();
             navigate({ kind: 'home', view: 'home' });

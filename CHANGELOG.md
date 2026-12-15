@@ -1,5 +1,19 @@
 # Changelog
 
+## OpenPixo 1.1.0
+
+- **Plan and build in stages.** Review the exact proposal and chosen concept before the build starts. Game checks distinguish a playable build from one that still needs visual review.
+- **Choose what to share.** You can opt in to reuse a game's style reference. If a reference changes, select it again and check the new price. Approving a plan leaves your spending choices unchanged.
+- **Recover your work.** Interrupted chats keep your draft. Installation progress includes a cancel action. Project saves preserve independent settings and checkpoints keep a bounded history.
+- **Review game files before sharing.** For a static game, choose which files belong in the playable download or published game. Include assets loaded by scripts, such as level data. Keep a separate project backup for editing.
+- **Windows and preview changes.** Project previews have stricter permissions. Some local actions now ask for confirmation outside the browser. The Windows installer is unsigned and Windows may show “Unknown publisher.”
+
+- **分阶段规划与制作。** 开工前查看并确认具体方案和选中的概念图。游戏检查会区分已经可以运行的版本和仍需核对画面的版本。
+- **自行决定分享哪些图片。** 可主动开启游戏画风参考图复用。图片发生变化后，需重新选择并核对新报价。批准方案不会改变美术消费设置。
+- **继续之前的工作。** 对话中断时保留草稿。安装过程中可以查看进度或取消。保存项目时会保留其他设置，检查点只保留近期历史。
+- **分享前核对文件。** 静态游戏可以选择打包和发布的文件。请包含脚本动态加载的关卡数据等资源，并另存项目备份以便继续编辑。
+- **Windows 和预览。** 收紧了项目预览权限。部分本地操作需要在浏览器外确认。Windows 安装包未签名，系统可能显示“未知发布者”。
+
 ## OpenPixo 1.0.18
 
 - **Tools (工具): start from a picture you already have.** A new Tools page sits beside Generate. Drop in a picture and pick what it becomes: 8-direction or side-view walk, idle and attack sheets, a turnaround, a 3D model, or a quick fix such as trimming, cutting out or turning it into pixel art. Each tool shows a finished example and its real price, and every paid step waits for your own click. Moving characters (动态角色) now live under Tools too, with makers that start from an upload. Also from the CLI: `pixo recipe list --tools`.

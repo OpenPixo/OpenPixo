@@ -1,3 +1,4 @@
+import type { LaunchPeer } from "./launch-peer.js";
 import { createJsonIpcServer, requestJsonIpc } from "./json-ipc.js";
 import {
   isCurrentSidecarLauncher,
@@ -66,6 +67,7 @@ export type SidecarLifecycle<TRuntime> = {
 
 export type SidecarClientOptions<TRuntime> = {
   handlers?: SidecarHandlers;
+  statusPeer?: LaunchPeer | undefined;
   lifecycle: SidecarLifecycle<TRuntime>;
 };
 
@@ -148,7 +150,7 @@ export type SidecarDescription = Readonly<{
 type InvokeEnvelope = { action: string; app: string; input: unknown; type: typeof BUSINESS_INVOKE };
 type ControlEnvelope =
   | { type: typeof CONTROL_DESCRIBE }
-  | { targetPid: number | null; type: typeof CONTROL_STATUS }
+  | { targetPid: number | null; proof?: unknown; type: typeof CONTROL_STATUS }
   | { targetPids: readonly number[] | null; type: typeof CONTROL_STOP };
 
 export function normalizeSidecarLaunchResources(input: unknown): Omit<SidecarResources, "pid"> {
@@ -199,7 +201,7 @@ function assertEnvelope(message: unknown): InvokeEnvelope | ControlEnvelope {
     if (request.targetPid != null && (!Number.isSafeInteger(request.targetPid) || Number(request.targetPid) <= 0)) {
       throw new Error("invalid sidecar status target");
     }
-    return { targetPid: request.targetPid == null ? null : Number(request.targetPid), type: CONTROL_STATUS };
+    return { proof: request.proof, targetPid: request.targetPid == null ? null : Number(request.targetPid), type: CONTROL_STATUS };
   }
   if (request.type === CONTROL_STOP) {
     if (request.targetPids != null && (
@@ -220,6 +222,7 @@ export class SidecarClient<TRuntime> {
   readonly stamp: SidecarStamp;
 
   readonly #handlers: SidecarHandlers;
+  readonly #statusPeer: LaunchPeer | undefined;
   readonly #lifecycle: SidecarLifecycle<TRuntime>;
   #ipcServer: Awaited<ReturnType<typeof createJsonIpcServer>> | null = null;
   #runtime: TRuntime | null = null;
@@ -236,6 +239,7 @@ export class SidecarClient<TRuntime> {
     this.stamp = context.stamp;
     this.resources = readCurrentResources(context);
     this.#handlers = options.handlers ?? {};
+    this.#statusPeer = options.statusPeer;
     this.#lifecycle = options.lifecycle;
   }
 
@@ -271,6 +275,13 @@ export class SidecarClient<TRuntime> {
                 `sidecar endpoint belongs to generation ${this.resources.pid}, expected ${request.targetPid}`,
               );
             }
+            if (request.proof !== undefined) {
+              if (!this.#statusPeer) throw new Error("sidecar peer unavailable");
+              return await this.#statusPeer.receive(CONTROL_STATUS, request.proof, pid => {
+                if (pid !== request.targetPid) throw new Error("invalid sidecar generation proof");
+                return this.#lifecycle.status(runtime);
+              });
+            }
             return await this.#lifecycle.status(runtime);
           }
           if (request.type === CONTROL_STOP) {
@@ -282,7 +293,7 @@ export class SidecarClient<TRuntime> {
           }
           if (request.type !== BUSINESS_INVOKE) throw new Error("invalid sidecar request");
           if (request.app !== this.stamp.app) throw new Error(`sidecar request targets ${request.app}, not ${this.stamp.app}`);
-          const handler = this.#handlers[request.action];
+          const handler = Object.hasOwn(this.#handlers, request.action) ? this.#handlers[request.action] : undefined;
           if (handler == null) throw new Error(`unknown ${this.stamp.app} action: ${request.action}`);
           return await handler(request.input);
         },
@@ -297,7 +308,8 @@ export class SidecarClient<TRuntime> {
       this.#supervisorTimer = setInterval(() => {
         try {
           process.kill(this.resources.pid, 0);
-        } catch {
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ESRCH") return;
           if (this.#supervisorTimer != null) clearInterval(this.#supervisorTimer);
           this.#supervisorTimer = null;
           this.#stopAndExit();

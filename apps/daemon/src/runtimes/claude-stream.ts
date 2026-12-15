@@ -192,7 +192,8 @@ export function createClaudeStreamHandler(
   let suppressNextArtifactText = false;
   let suppressDuplicateArtifactText = false;
   let artifactOpenCandidate = '';
-  let pendingArtifactText = '';
+  let artifactTimer: ReturnType<typeof setTimeout> | undefined;
+  let artifactMessageId: string | null = null;
   let duplicateArtifactCandidate = '';
   const recentWriteContents: string[] = [];
   let wroteHtmlFileThisTurn = false;
@@ -257,6 +258,7 @@ export function createClaudeStreamHandler(
       if (turnEndEmittedForMessageIds.has(messageId)) return;
       turnEndEmittedForMessageIds.add(messageId);
     }
+    flushPendingArtifactText();
     onEvent({ type: 'turn_end', stopReason });
     if (stopReason !== 'tool_use') resetArtifactEchoDedupForNextTurn();
   }
@@ -274,6 +276,7 @@ export function createClaudeStreamHandler(
    * user turn, not one per process.
    */
   function resetArtifactEchoDedupForNextTurn(): void {
+    suppressNextArtifactText = false;
     recentWriteContents.length = 0;
     wroteHtmlFileThisTurn = false;
   }
@@ -551,9 +554,27 @@ export function createClaudeStreamHandler(
   // user-visible text channel is policed.
   function emitSafeText(msgId: string | null, text: string, eventType: string = 'text_delta') {
     if (eventType === 'text_delta') {
+      if (artifactTimer && artifactMessageId !== msgId) flushPendingArtifactText();
       text = stripDuplicateArtifactText(text);
+      // Echo matching is speculative. Never strand a partial tag behind a
+      // hung stream, or accumulate an unbounded body waiting for a close tag.
+      if (duplicateArtifactCandidate.length >= 128 * 1024) {
+        text += takePendingArtifactText();
+      } else if (artifactOpenCandidate || duplicateArtifactCandidate) {
+        if (!artifactTimer) {
+          artifactMessageId = msgId;
+          artifactTimer = setTimeout(flushPendingArtifactText, 1_000);
+          artifactTimer.unref?.();
+        }
+      } else {
+        clearArtifactTimer();
+      }
       if (!text) return;
     }
+    emitGuardedText(msgId, text, eventType);
+  }
+
+  function emitGuardedText(msgId: string | null, text: string, eventType: string) {
     if (eventType !== 'text_delta' || !msgId) {
       onEvent({ type: eventType, delta: text });
       return;
@@ -615,8 +636,7 @@ export function createClaudeStreamHandler(
     suppressDuplicateArtifactText = true;
     suppressNextArtifactText = false;
     duplicateArtifactCandidate = current.slice(openIndex);
-    const prefix = `${pendingArtifactText}${current.slice(0, openIndex)}`;
-    pendingArtifactText = '';
+    const prefix = current.slice(0, openIndex);
     return `${prefix}${stripDuplicateArtifactText('')}`;
   }
 
@@ -924,6 +944,8 @@ export function createClaudeStreamHandler(
     }
 
     if (obj.type === 'result') {
+      if (obj.parent_tool_use_id != null) return;
+      flushPendingArtifactText();
       // An is_error result is an error termination, not a clean turn: the CLI
       // is about to exit non-zero (error_during_execution, error_max_turns,
       // resume failures) and the human-readable cause lives in errors[], not
@@ -1195,17 +1217,25 @@ export function createClaudeStreamHandler(
     }
   }
 
-  function flushPendingArtifactText() {
-    const text = `${pendingArtifactText}${artifactOpenCandidate}${duplicateArtifactCandidate}`;
-    if (!text) return;
-    pendingArtifactText = '';
+  function clearArtifactTimer(): void {
+    if (artifactTimer) clearTimeout(artifactTimer);
+    artifactTimer = undefined;
+    artifactMessageId = null;
+  }
+
+  function takePendingArtifactText(): string {
+    clearArtifactTimer();
+    const text = artifactOpenCandidate + duplicateArtifactCandidate;
     artifactOpenCandidate = '';
     duplicateArtifactCandidate = '';
-    suppressNextArtifactText = false;
     suppressDuplicateArtifactText = false;
-    recentWriteContents.length = 0;
-    wroteHtmlFileThisTurn = false;
-    emitSafeText(currentMessageId, text);
+    return text;
+  }
+
+  function flushPendingArtifactText(): void {
+    const msgId = artifactMessageId;
+    const text = takePendingArtifactText();
+    if (text) emitGuardedText(msgId, text, 'text_delta');
   }
 
   function finishOpenChildEvidence(reason: ClaudeOpenChildTerminationReason): void {

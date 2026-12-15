@@ -60,6 +60,28 @@ export function isSameAppOrigin(url: string, appUrl: string | null): boolean {
 
 export type NavigationDecision = "allow" | "external" | "block";
 
+// The privileged app and generated assets share a protocol and host. Only
+// UI routes from the shell router can keep a privileged top-level document.
+const APP_ROUTES = new Set([
+  "", "index.html", "home", "onboarding", "projects", "store", "game-hub", "characters",
+  "motion", "tools", "generate", "plugins", "integrations", "settings", "drafts",
+  "marketplace", "all-projects", "board",
+]);
+
+export function isTrustedAppPage(url: string, appUrl: string | null): boolean {
+  if (!isSameAppOrigin(url, appUrl)) return false;
+  const path = new URL(url).pathname;
+  return path === "/" || (path.startsWith("/") && !path.startsWith("//") && APP_ROUTES.has(path.split("/")[1]!));
+}
+
+/** Both Chromium permission checks and permission prompts are default-deny. */
+export function isWindowPermissionAllowed(permission: string, trustedAppPage: boolean): boolean {
+  if (permission === "fullscreen" || permission === "pointerLock") return true;
+  return trustedAppPage && (
+    permission === "clipboard-read" || permission === "clipboard-sanitized-write" || permission === "notifications"
+  );
+}
+
 /**
  * A navigation the main window's page starts itself (a link, `location = …`,
  * a server redirect). Only the app's own origin loads there, because whatever
@@ -69,7 +91,7 @@ export type NavigationDecision = "allow" | "external" | "block";
  * before this by the caller.
  */
 export function decideMainWindowNavigation(url: string, appUrl: string | null): NavigationDecision {
-  if (isSameAppOrigin(url, appUrl)) return "allow";
+  if (isSameAppOrigin(url, appUrl)) return isTrustedAppPage(url, appUrl) ? "allow" : "block";
   return isHttpUrl(url) ? "external" : "block";
 }
 

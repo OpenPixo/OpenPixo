@@ -1,4 +1,16 @@
 import type { ExportFormat, ExportImageFormat, ExportResult } from "@openpixo/contracts";
+import { isPortableSegment } from './projects/path-policy.js';
+
+/** A server can suggest a display name, never a path or an executable extension. */
+export function suggestedExportFilename(disposition: string, ext: string): string {
+  const encoded = /(?:^|;)\s*filename\*=UTF-8''([^;]+)/iu.exec(disposition)?.[1];
+  let name = /(?:^|;)\s*filename="([^"]+)"/iu.exec(disposition)?.[1];
+  if (encoded) {
+    try { name = decodeURIComponent(encoded); } catch { /* try the plain filename */ }
+  }
+  return name && isPortableSegment(name) && !name.startsWith('.') && name.toLowerCase().endsWith('.' + ext)
+    ? name : 'artifact.' + ext;
+}
 
 export interface ExportCliRequestOptions {
   fileName: string;

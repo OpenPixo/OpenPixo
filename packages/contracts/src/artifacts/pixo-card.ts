@@ -1,3 +1,5 @@
+import { parseFormAnswersHeader } from './question-form.js';
+
 // Pure parser + payload types for inline <pixo-card>…</pixo-card> blocks.
 //
 // `<pixo-card>` is the display-only sibling of `<question-form>` (see
@@ -412,8 +414,7 @@ function parseRuleProposal(
 // ----- Form-answer parsing (onboarding → profile) -------------------------
 //
 // Discovery / task-type question-forms round-trip their answers back as the
-// next user message via `formatFormAnswers` (apps/web/src/artifacts/
-// question-form.ts), shaped as:
+// next user message via `formatFormAnswers` in question-form.ts, shaped as:
 //
 //   [form answers — discovery]
 //   - Platform: Responsive
@@ -429,7 +430,6 @@ export interface ParsedFormAnswers {
   pairs: PixoCardField[];
 }
 
-const FORM_ANSWERS_HEADER_RE = /^\s*\[form answers(?:\s*[—\-:]\s*([^\]]+))?\]\s*$/i;
 const FORM_ANSWERS_LINE_RE = /^\s*-\s+([^:]+):\s*(.*)$/;
 
 /**
@@ -438,22 +438,10 @@ const FORM_ANSWERS_LINE_RE = /^\s*-\s+([^:]+):\s*(.*)$/;
  * empty) are omitted so they don't overwrite known profile fields with blanks.
  */
 export function parseFormAnswers(message: string): ParsedFormAnswers | null {
-  if (typeof message !== 'string' || message.indexOf('[form answers') === -1) {
-    return null;
-  }
-  const lines = message.split(/\r?\n/);
-  let id = '';
-  let started = false;
+  const header = parseFormAnswersHeader(message);
+  if (!header) return null;
   const pairs: PixoCardField[] = [];
-  for (const line of lines) {
-    if (!started) {
-      const header = FORM_ANSWERS_HEADER_RE.exec(line);
-      if (header) {
-        started = true;
-        id = (header[1] ?? '').trim();
-      }
-      continue;
-    }
+  for (const line of header.body.split(/\r?\n/)) {
     const m = FORM_ANSWERS_LINE_RE.exec(line);
     if (!m) {
       // Blank line or a non-bullet line ends the block.
@@ -471,6 +459,5 @@ export function parseFormAnswers(message: string): ParsedFormAnswers | null {
     const cleanValue = value.replace(/\s*\[value:[^\]]*\]\s*$/i, '').trim();
     pairs.push({ label, value: cleanValue });
   }
-  if (!started) return null;
-  return { id, pairs };
+  return { id: header.id, pairs };
 }

@@ -29,6 +29,8 @@ export interface TuningPanelProps {
   projectId: string;
   viewerOnly?: boolean;
   active?: boolean;
+  /** Provided by the game stage, including null while stopped. Standalone panels read their own status. */
+  runningPreviewUrl?: string | null;
   onOpenFile: (path: string, line: number) => void;
   onRefreshFiles?: () => Promise<void>;
   /**
@@ -41,10 +43,11 @@ export interface TuningPanelProps {
   highlight?: { key: string; ring: string } | undefined;
 }
 
-export function TuningPanel({ projectId, viewerOnly, active = true, onOpenFile, onRefreshFiles, onReloadGame, highlight }: TuningPanelProps) {
+export function TuningPanel({ projectId, viewerOnly, active = true, runningPreviewUrl, onOpenFile, onRefreshFiles, onReloadGame, highlight }: TuningPanelProps) {
   const { locale, t } = useI18n();
   const tuning = useTuning(projectId, onRefreshFiles, active);
-  const url = useRunningPreview(projectId, active);
+  const standaloneUrl = useRunningPreview(projectId, active && runningPreviewUrl === undefined);
+  const url = runningPreviewUrl === undefined ? standaloneUrl : runningPreviewUrl;
   const [applying, setApplying] = useState(false);
   const [contentProject, setContentProject] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState(false);

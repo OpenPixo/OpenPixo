@@ -43,6 +43,7 @@ export interface GameMediaModelCatalog {
 }
 
 export interface GameMediaContractInput {
+  planning?: boolean | undefined;
   mediaExecution?: MediaExecutionPolicy | undefined;
   byokMediaDefaults?: ByokMediaDefaults | undefined;
   engineProfile?: EngineProfile | null | undefined;
@@ -101,12 +102,10 @@ keys out a flat backdrop, so do not describe a checkerboard or a "transparent
 background" in the prompt yourself. Omit the size flags only when nothing
 depends on the dimensions.
 
-New art has to look like the game's other art. When the image model takes
-reference images, pass the image it should match as the first \`--image\`: the
-style reference the plan names, or the closest existing asset of the game. In a
-game with a style reference (\`style get\`), an image request needs \`--image\` or,
-for art meant to look different (a background, UI, a new style),
-\`--no-reference\`; the host refuses one with neither before anything is spent.`;
+Check \`"$PIXO_NODE_BIN" "$PIXO_BIN" style get "$PIXO_PROJECT_ID" --json\` before making game art.
+- With \`autoReference: true\`, the host attaches \`referenceImage\` to supported image generation and image recipes. Do not pass it twice or overwrite it. Keep explicit subject images such as the character design. Only the user can enable, change or clear automatic use.
+- Otherwise a saved image is advisory. For matching art, pass it as \`--image <path>\` on a reference-capable model or use the recipe's declared image input. Without a saved image, match the plan or the closest existing art.
+- Use \`--no-reference\` on \`media generate\` or \`recipe run\` only for an intentional change of look on that request. It keeps explicit images. Never use it to bypass an error.`;
 
 export const GAME_SMALL_ART_SET_HEADING = '### Small art in one image';
 
@@ -306,17 +305,17 @@ const GAME_NO_IMAGE_MODEL_RULE = `**No image model can run right now**, which ov
  * to connect Codex sent a credits-only beginner off to install a tool they did not
  * need (2026-11-10 beginner audit); the budget is the one step between them and art.
  */
-const GAME_NO_IMAGE_MODEL_UNTIL_BUDGET_RULE = `**No image model can run right now**, which overrides the art rules above: the user is signed in and can pay for art with ${PRODUCT_NAME} credits, but has not set an art budget for this project, and only they can. Do not call \`media generate --surface image\`; it cannot succeed. Finish the parts of the request that do not depend on new art, do not reference a file that does not exist, and do not drop in a stand-in unless the user asked for placeholders. Tell the user once, in one sentence, where to set the budget. For Simplified Chinese use these sentences exactly: "I left the new art out: to make it with ${PRODUCT_NAME} credits, set an art budget for this project above the message box (on the approve bar while the plan is not approved yet), then ask me again." / 这次没有做新素材 —— 用积分出图要先给这个项目设一个美术预算(在输入框上方的「美术预算」,计划还没批准时在批准栏里),设好后叫我继续。`;
+const GAME_NO_IMAGE_MODEL_UNTIL_BUDGET_RULE = `**No image model can run right now**, which overrides the art rules above: the user is signed in and can pay for art with ${PRODUCT_NAME} credits, but has not set an art budget for this project, and only they can. Do not call \`media generate --surface image\`; it cannot succeed. Finish the parts of the request that do not depend on new art, do not reference a file that does not exist, and do not drop in a stand-in unless the user asked for placeholders. Tell the user once, in one sentence, where to set the budget. For Simplified Chinese use these sentences exactly: "I left the new art out: to make it with ${PRODUCT_NAME} credits, set an art budget for this project above the message box, then ask me again." / 这次没有做新素材 —— 用积分出图要先给这个项目设一个美术预算(在输入框上方的「美术预算」),设好后叫我继续。`;
 
 const GAME_MODEL3D_RULES =`\`--surface model3d\` turns one image into a textured \`.glb\`. Pass the image with \`--image <project-relative path>\`; \`--prompt\` is not needed. Use it only for a project with a 3D view that needs a prop or character it does not have. A model costs far more than an image and takes minutes, so make the image first, check it shows one object on a plain background in a three-quarter view, and make one model per asset. Write it under the engine's model folder, then load it in a scene and check it in a playtest: generated meshes can come in at the wrong scale.`;
 
 function gameBudgetImageRules(models: readonly string[], userChoice?: string | undefined): string {
   const order = userChoice && models.includes(userChoice)
-    ? `The user picked \`${userChoice}\` in Settings as the image model, so it is the default even though every other image model here costs nothing extra.`
-    : 'Every other image model here costs nothing extra, so use those first and use these only when nothing else can make the asset.';
+    ? `The user picked \`${userChoice}\` in Settings as the image model, so it is the default even when other models use no OpenPixo credits. Their providers may charge separately.`
+    : 'Use other image models first. They use no OpenPixo credits, but their providers may charge separately. Use these only when nothing else can make the asset.';
   return `### Images paid from the art budget
 
-${codeList(models)} spend ${PRODUCT_NAME} credits from the art budget the user approved for this project. ${order} Dispatch them like any other model: the host prices each request and charges the budget, so there is no quote, price or request id for you to pass. Each call spends real money, so make only the art the task needs: one call per asset, or one sheet for a set of small ones. \`openpixo-image-edit\` takes 1 to 4 \`--image\` references and \`openpixo-image\` takes none; the host sends a request with \`--image\` to \`openpixo-image-edit\` and one without to \`openpixo-image\`, so pass the style reference whenever new art must match the game. They render at the nearest shape the service offers; \`--size\` and \`--transparent\` still set the final file. Only the user can set or raise the budget, between turns. Do not try to change it, and do not reach these models any other way.`;
+${codeList(models)} spend ${PRODUCT_NAME} credits from the art budget the user approved for this project. ${order} Dispatch them like any other model: the host prices each request and charges the budget, so there is no quote, price or request id for you to pass. Each call spends real money, so make only the art the task needs: one call per asset, or one sheet for a set of small ones. The host uses \`openpixo-image-edit\` for 1 to 4 images including any automatic reference, and \`openpixo-image\` for none. Count automatic references when estimating edit costs. They render at the nearest shape the service offers; \`--size\` and \`--transparent\` still set the final file. Only the user can set or raise the budget, between turns. Do not try to change it, and do not reach these models any other way.`;
 }
 
 function gameBudgetAudioRules(models: readonly string[]): string {
@@ -351,14 +350,14 @@ The turn note says whether this project asks before spending. When it does, the 
 
 ${ART_REQUEST_EXAMPLE}
 
-Write one line per asset or group of assets in the user's language, saying how many images, sounds or models it is. \`credits\` is the total: about ${ART_BUDGET_ESTIMATE_CREDITS.image} credits a new image and ${ART_BUDGET_ESTIMATE_CREDITS.edit} an image made from references, rounded up by about a fifth for one remake; audio and 3D cost more, so allow more for them. A recipe paid from the budget costs one image per candidate. The chat shows the card with an Approve button. Only the user's click approves it, and it lets the next turn spend up to that total; whatever that turn does not spend stays in the budget. Do not also ask in words, and do not dispatch anything paid from the budget until a turn note says the art was approved. Art from a model that costs nothing extra needs no card.`;
+Write one line per asset or group of assets in the user's language, saying how many images, sounds or models it is. \`credits\` is the total: about ${ART_BUDGET_ESTIMATE_CREDITS.image} credits a new image and ${ART_BUDGET_ESTIMATE_CREDITS.edit} an image made from references, rounded up by about a fifth for one remake; audio and 3D cost more, so allow more for them. A recipe paid from the budget costs one image per candidate. The chat shows the card with an Approve button. Only the user's click approves it, and it lets the next turn spend up to that total; whatever that turn does not spend stays in the budget. Do not also ask in words, and do not dispatch anything paid from the budget until a turn note says the art was approved. Art made without OpenPixo credits needs no card. Its provider may charge separately.`;
 
 /** Which way this project spends its budget, for this turn's note. */
 export interface ArtBudgetTurnSpending {
   mode: ArtSpendingMode;
   /** The latest approval; only one no run has claimed yet can pay for this turn. */
   approval?: ArtBudgetApproval | null | undefined;
-  /** The plan is not approved yet: style samples need no card, and the host caps them. */
+  /** The plan is not approved yet: style samples draw directly from the budget. */
   planning?: boolean | undefined;
 }
 
@@ -373,11 +372,11 @@ export function renderArtBudgetTurnNote(budget: { limitCredits: number; usedCred
   if (budget.remainingCredits <= 0) {
     return `Art budget this turn: ${figures}. It is used up, and this replaces the rule about no image model being connected: do not dispatch a model that spends credits. Finish what does not depend on new art, then tell the user once with the \`raise-art-budget\` sentence from the media section.`;
   }
+  if (spending?.planning) {
+    return `Art budget this turn: ${figures}. Only style samples can use it. They need no art card, and there is no image count limit. Stay within the remaining credits.`;
+  }
   if (!spending || spending.mode === 'auto') {
     return `Art budget this turn: ${figures}. Keep the art, audio and 3D models you make within it.${spending ? ' This project spends within its budget without asking: say what you are making, then make it, with no art card.' : ''}`;
-  }
-  if (spending.planning) {
-    return `Art budget this turn: ${figures}. This project asks before spending, but the style samples planning asks for need no art card; the host caps them.`;
   }
   const approval = spending.approval;
   if (approval && approval.runId === null && approval.remainingCredits > 0) {
@@ -471,7 +470,7 @@ Branch on \`error.nextStep\` only, never on wording or HTTP status:
 
 - \`switch-model\`: dispatch once more with another allowed model for the same surface.
 - \`retry-later\`: dispatch the identical request once more.
-- \`revise-request\` with \`error.code: "STYLE_REFERENCE_CHOICE_REQUIRED"\`: pass the game's style reference with \`--image <path>\`, or \`--no-reference\` when the asset is meant to look different, and dispatch once more.
+- \`revise-request\` with \`error.code: "STYLE_REFERENCE_CHOICE_REQUIRED"\`: for an advisory reference, retry once with \`--image <path>\` or, only for a deliberate change of look, \`--no-reference\`. Leave automatic reuse enabled.
 - anything else: do not re-dispatch. It cannot change the outcome and may bill the user again.
 
 If the asset still failed, do not reference a file that does not exist and do
@@ -497,11 +496,37 @@ in one sentence. For Simplified Chinese use these sentences exactly:
 
 For video and audio swap the medium (视频 / 音频 for 图片).`;
 
+/** The read-only planning tools cannot dispatch build assets, recipes or commands. */
+function planningMediaContract(input: GameMediaContractInput): string {
+  const lines = [
+    GAME_MEDIA_CONTRACT_HEADING,
+    'For project and media operations, Plan mode permits only the host’s `pixo_plan` tool. Use its `plan` actions `list` and `read` with project-relative paths. No shell, scripts, direct provider calls, other tools or file edits. If the tool is unavailable, continue in words.',
+    '### Models',
+  ];
+  const { mediaExecution, modelCatalog } = input;
+  if (mediaExecution?.mode === 'disabled' ||
+      (mediaExecution?.allowedSurfaces?.length && !mediaExecution.allowedSurfaces.includes('image'))) {
+    return [...lines, 'Image generation is **disabled for this run**. Describe styles in words. Skip generation and budget cards.'].join('\n\n');
+  }
+  const allowed = mediaExecution?.allowedModels;
+  const images = modelCatalog?.image.filter(id => !allowed?.length || allowed.includes(id)) ?? [];
+  const paid = images.filter(id => modelCatalog?.budgetImageModels?.includes(id));
+  const preferred = input.byokMediaDefaults?.imageModel?.trim() || modelCatalog?.defaultImageModel;
+  lines.push(`- image: ${codeList(images)}. Use only these IDs. Never silently substitute a model.`);
+  if (images.length && modelCatalog?.unavailableImageChoice) lines.push(gameUnavailableImageChoiceRule(modelCatalog.unavailableImageChoice));
+  if (preferred && images.includes(preferred)) lines.push(`Default: \`${preferred}\` unless the user names another listed model.`);
+  if (paid.length) lines.push(`Paid from the project's art budget: ${codeList(paid)}. Style samples need no art card even in ask mode. Count edits and retries against remaining credits.`);
+  lines.push('Use `wait` with the returned task `id` until complete. Never resubmit a pending or uncertain charge. Show only completed samples. On failure, report the issue plainly without provider details and continue in words.',
+    'For `raise-art-budget`, stop paid requests. State the credits used and limit, and explain the user can raise the art budget after this turn.');
+  return lines.join('\n\n');
+}
+
 /**
  * Media generation contract for OpenPixo game projects. The caller renders it
  * and passes it into `composeOpenPixoGamePrompt` as `mediaContractBlock`.
  */
 export function renderGameMediaGenerationContract(input: GameMediaContractInput = {}): string {
+  if (input.planning) return planningMediaContract(input);
   if (input.mediaExecution?.mode === 'disabled') {
     const scope = gameMediaPolicyScope(input.mediaExecution);
     return [

@@ -1220,6 +1220,7 @@ function AssistantMessageImpl({
           assistantMessageId={message.id}
           isLastAssistant={!!isLast}
           latestTurn={!!isLast || !!isLastTurn}
+          assistantStartedAt={runStartedAt}
           streaming={streaming}
           nextUserContent={nextUserContent}
           suppressDirectionForms={suppressDirectionForms}
@@ -2892,6 +2893,7 @@ function ProseBlock({
   assistantMessageId,
   isLastAssistant,
   latestTurn,
+  assistantStartedAt,
   streaming,
   nextUserContent,
   suppressDirectionForms,
@@ -2911,6 +2913,7 @@ function ProseBlock({
   isLastAssistant: boolean;
   /** The latest turn, host cards after it skipped: only its art card can be approved. */
   latestTurn: boolean;
+  assistantStartedAt: number | undefined;
   streaming: boolean;
   nextUserContent?: string;
   suppressDirectionForms: boolean;
@@ -3128,6 +3131,7 @@ function ProseBlock({
               card={seg.card}
               projectId={projectId}
               latest={latestTurn && seg.key === approvableArtKey}
+              assistantStartedAt={assistantStartedAt}
               streaming={streaming}
               nextUserContent={nextUserContent}
               sendDisabled={questionFormSubmitDisabled}

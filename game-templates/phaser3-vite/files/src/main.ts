@@ -6,7 +6,7 @@ import { kitScene } from './kit-scene';
 import { actionScene } from './action-scene';
 import { platformScene } from './platform-scene';
 
-const setup = JSON.parse(config);
+const setup = JSON.parse(config.replace(/^\uFEFF/u, ''));
 const mode = readPerspective(setup.perspective);
 const action = platformScene(setup.modules) ?? actionScene(setup.modules, mode);
 const drawGrid = (lines: Phaser.GameObjects.Graphics, view: ReturnType<typeof createView>, step: number) => {

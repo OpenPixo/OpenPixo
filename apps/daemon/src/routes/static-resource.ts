@@ -17,6 +17,7 @@ import {
 } from '../skills.js';
 
 import { sendValidatedFile } from '../http/send-file.js';
+import { setRawProjectHeaders } from '../http/project-document-headers.js';
 import { parseFrontmatter } from '../services/frontmatter.js';
 import { catalogLocale, localizeExamples } from '../styles/service.js';
 
@@ -545,6 +546,7 @@ export function registerStaticResourceRoutes(app: Express, ctx: RegisterStaticRe
         res.header('Access-Control-Allow-Origin', '*');
       }
       // Rooted at the skill's assets: the request names the path below it.
+      setRawProjectHeaders(res);
       sendValidatedFile(res.type(mimeFor(target)), target, assetsRoot);
     } catch (err: any) {
       res.status(500).type('text/plain').send(String(err));

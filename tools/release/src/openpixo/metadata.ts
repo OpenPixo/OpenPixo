@@ -1,6 +1,7 @@
 import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, join, relative } from "node:path";
-import { OPENPIXO_DOWNLOADS_ORIGIN } from "@openpixo/release";
+import { OPENPIXO_DOWNLOADS_ORIGIN, type UpdateSignature } from "@openpixo/release";
+import { signPublicFeed } from "./feed-signature.ts";
 
 import { contentType, writeJson } from "../storage/common.ts";
 import { verifyAuthenticode, type AuthenticodeVerifier } from "./authenticode.ts";
@@ -44,8 +45,10 @@ export type ReleaseMetadata = {
   channel: Channel;
   releaseVersion: string;
   generatedAt: string;
+  updatedAt?: string;
   releaseState: "complete";
-  control?: { app: { version: MinimumVersion } };
+  control?: { app?: { version: MinimumVersion }; launcher?: { version: MinimumVersion } };
+  updateSignature?: UpdateSignature;
   platforms: { win: WinReleasePlatform };
 };
 
@@ -122,8 +125,17 @@ export async function generateMetadata(options: MetadataOptions): Promise<Releas
   };
   for (const entry of entries.values()) writeFileSync(join(options.artifactsDir, `${entry.name}.sha256`), `${entry.sha256}\n`);
   writeFileSync(join(options.artifactsDir, CHECKSUMS_FILE), checksumText([...entries.values()]));
-  writeJson(join(options.artifactsDir, "metadata.json"), metadata);
-  return metadata;
+  const result = process.env.PIXO_UPDATE_SIGNING_KEY_FILE && origin === OPENPIXO_DOWNLOADS_ORIGIN
+    && (winSignerMatches(metadata) || (!signature.signed && signature.status === "NotSigned" && signature.signer == null))
+    ? await signPublicFeed(metadata)
+    : metadata;
+  writeJson(join(options.artifactsDir, "metadata.json"), result);
+  return result;
+}
+
+function winSignerMatches(metadata: ReleaseMetadata): boolean {
+  const win = metadata.platforms.win;
+  return win.signed && !!win.signer && win.signer === process.env.PIXO_WIN_SIGN_PUBLISHER;
 }
 
 export function checksumText(artifacts: ReleaseArtifact[]): string {
@@ -141,7 +153,9 @@ export function parseMetadata(bytes: Buffer, version: string, channel: string): 
     throw new Error(`metadata must describe a complete ${channel} ${version} Windows release`);
   }
   if (metadata.control?.app?.version != null) validateMinimumVersion(metadata.control.app.version, version, channel);
-  validateUrls(metadata);
+  if (metadata.control?.launcher?.version != null) validateMinimumVersion(metadata.control.launcher.version, version, channel);
+  const { updateSignature: _signature, ...release } = metadata;
+  validateUrls(release);
   for (const artifact of Object.values(win.artifacts)) {
     if (typeof artifact.name !== "string" || !artifact.name || basename(artifact.name) !== artifact.name
       || /[\\\r\n]/.test(artifact.name) || !/^[a-f0-9]{64}$/.test(artifact.sha256)

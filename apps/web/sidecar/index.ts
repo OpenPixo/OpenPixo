@@ -1,11 +1,12 @@
 import { APP_KEYS } from "@openpixo/sidecar-proto";
-import { SidecarFactory, type SidecarClient } from "@openpixo/sidecar";
+import { LaunchPeer, SidecarFactory, type SidecarClient } from "@openpixo/sidecar";
 
 import { startWebSidecar, type WebSidecarHandle } from "./server.js";
 
 async function main(): Promise<void> {
   let client!: SidecarClient<WebSidecarHandle>;
   client = SidecarFactory.create<WebSidecarHandle>({
+    statusPeer: LaunchPeer.consumeOptional(),
     lifecycle: {
       async start(resources) {
         if (client.stamp.app !== APP_KEYS.WEB) throw new Error(`web sidecar cannot run stamp app ${client.stamp.app}`);

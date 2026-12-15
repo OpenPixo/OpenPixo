@@ -1,6 +1,5 @@
 import type { Express } from 'express';
 import type { RouteDeps } from '../server-context.js';
-import { seedProviderIfMissing } from '../media/config.js';
 import {
   buildLegacyMaxTokensParam,
   buildMaxCompletionTokensParam,
@@ -1445,7 +1444,7 @@ export function registerChatRoutes(app: Express, ctx: RegisterChatRoutesDeps) {
     }
     // The provider completion may immediately request a media tool that writes
     // into this project. Authorize the whole loop before URL resolution,
-    // upstream egress, credential seeding, or tool execution so a read-only
+    // upstream egress or tool execution so a read-only
     // Team member cannot spend a BYOK key or mutate the creator's files.
     //
     // The shared gate preserves the signed-out/local compatibility contract:
@@ -2096,31 +2095,8 @@ export function registerChatRoutes(app: Express, ctx: RegisterChatRoutesDeps) {
     );
 
     const sse = createSseResponse(res);
-    // These gateways issue one API key that works for both
-    // /v1/chat/completions and the image / TTS surfaces. Mirror the
-    // BYOK key into media-config so the CLI agent path (`pixo media
-    // generate`) picks it up automatically — fire-and-forget; the
-    // chat stream must not block on the disk write. seedProviderIfMissing
-    // is idempotent and preserves env-var-resolved keys.
-    seedProviderIfMissing(ctx.paths.PROJECT_ROOT, opts.providerId, {
-      apiKey,
-      baseUrl: effectiveBaseUrl,
-    })
-      .then((seeded) => {
-        if (seeded) {
-          console.log(
-            `[${opts.logTag}] seeded media-config.${opts.providerId} from BYOK key`,
-          );
-        }
-      })
-      .catch((err: unknown) => {
-        console.warn(
-          `[${opts.logTag}] seed media-config failed: ${
-            err instanceof Error ? err.message : String(err)
-          }`,
-        );
-      });
-
+    // A chat key belongs to this request. Persisting a separate media key
+    // requires the user's own explicit configuration in Settings.
     try {
       proxyDispatcher = await proxyDispatcherRequestInit();
       const signal = clientDisconnectSignal(res, req);

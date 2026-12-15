@@ -383,6 +383,37 @@ describe('OpenAI-compatible media providers', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['custom-image', 'gpt-image-2'])('sends the subject before the style reference to %s edits', async model => {
+    const provider = model === 'custom-image' ? 'custom-image' : 'openai';
+    await writeConfig({ providers: { [provider]: {
+      baseUrl: 'https://images.example.test/v1/images/generations?version=1',
+      apiKey: 'test-only',
+      ...(provider === 'custom-image' && { model: 'gpt-image-2' }),
+    } } });
+    const projectDir = path.join(projectsRoot, 'project-1');
+    await mkdir(projectDir, { recursive: true });
+    const style = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    await writeFile(path.join(projectDir, 'subject.png'), Buffer.from(PNG_BASE64, 'base64'));
+    await writeFile(path.join(projectDir, 'style.png'), Buffer.from(style, 'base64'));
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) =>
+      Response.json({ data: [{ b64_json: PNG_BASE64 }] }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await generateMedia({
+      projectRoot, projectsRoot, projectId: 'project-1', surface: 'image', model,
+      prompt: 'Draw this hero in the style of the second image.',
+      image: 'subject.png', images: ['subject.png', 'style.png'], output: 'hero.png',
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(String(url)).toBe('https://images.example.test/v1/images/edits?version=1');
+    const body = JSON.parse(String(init.body));
+    expect(body.model).toBe('gpt-image-2');
+    expect(body.images).toEqual([PNG_BASE64, style].map(base64 => ({ image_url: `data:image/png;base64,${base64}` })));
+    expect(body).not.toHaveProperty('response_format');
+  });
+
   it('routes custom-image reference-image requests through /v1/images/edits', async () => {
     await writeConfig({
       providers: {

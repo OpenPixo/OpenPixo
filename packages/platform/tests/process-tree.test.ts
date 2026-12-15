@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 
 import { describe, expect, it } from "vitest";
 
@@ -197,6 +197,25 @@ describe("processCommandExactlyRunsExecutable", () => {
 });
 
 describe("stopProcesses", () => {
+  it.runIf(process.platform === "win32")("rechecks the exact process handle before stopping a generation", async () => {
+    const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore", windowsHide: true });
+    const pid = child.pid!;
+    try {
+      const when = Number(execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+        "([DateTimeOffset](Get-Process -Id " + pid + ").StartTime.ToUniversalTime()).ToUnixTimeMilliseconds()"],
+      { windowsHide: true, timeout: 5000, encoding: "utf8" }));
+      expect(when).toBeGreaterThan(0);
+      const delivered: number[] = [];
+      const stop = (start: number) => stopProcesses([pid], {
+        expectedStarts: new Map([[pid, start]]), onSignal: target => delivered.push(target),
+      });
+      expect((await stop(when - 1)).stoppedPids).toEqual([]);
+      expect(isProcessAlive(pid)).toBe(true);
+      expect((await stop(when)).stoppedPids).toEqual([pid]);
+      expect(delivered).toEqual([pid]);
+      expect(await waitForProcessExit(pid, 1000)).toBe(true);
+    } finally { child.kill("SIGKILL"); }
+  }, 20_000);
   it.skipIf(process.platform === "win32")(
     "escalates to SIGKILL when a child ignores SIGTERM",
     async () => {

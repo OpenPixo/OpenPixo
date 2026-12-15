@@ -27,7 +27,7 @@ export const ANTIGRAVITY_SKIP_PERMISSIONS_FLAG = '--dangerously-skip-permissions
  * flow, and the plan here is written in chat.
  */
 export const ANTIGRAVITY_READ_ONLY_SETTINGS = JSON.stringify({
-  permissions: { deny: ['write_file(*)'] },
+  permissions: { deny: ['write_file(*)', 'run_command(*)', 'mcp(*)'] },
 });
 
 const ANTIGRAVITY_REASONING_OPTIONS: RuntimeModelOption[] = [
@@ -90,7 +90,7 @@ export const antigravityAgentDef = {
     if (caps.effort && options.reasoning && options.reasoning !== 'default') {
       args.push('--effort', options.reasoning);
     }
-    if (caps.addDir !== false) {
+    if (!runtimeContext.readOnlyTurn && caps.addDir !== false) {
       for (const dir of extraAllowedDirs) {
         if (typeof dir === 'string' && dir.length > 0) args.push('--add-dir', dir);
       }
@@ -105,7 +105,7 @@ export const antigravityAgentDef = {
     if (runtimeContext.readOnlyTurn) {
       // A build without `--settings` cannot be held read-only; refuse rather
       // than run a planning turn that could change the project.
-      if (caps.settings === false) {
+      if (caps.settings !== true) {
         throw new Error('This Antigravity CLI cannot keep a planning turn read-only. Update it with `agy update`.');
       }
       args.push('--settings', ANTIGRAVITY_READ_ONLY_SETTINGS);

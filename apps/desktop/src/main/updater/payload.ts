@@ -249,7 +249,9 @@ export async function prepareLauncherPayloadRelease(input: {
         // payload has fully validated. If validation fails below, the old root
         // remains available for forensic inspection or a later retry.
       }
-      if (existingVersionValid) {
+      // An existing tree passing layout checks has no proof of its bytes.
+      // Public releases always promote a fresh extraction from the verified archive.
+      if (existingVersionValid && !input.config.verifyPublicUpdates) {
         await cleanupLauncherPayloadRoots({
           config: input.config,
           currentRuntime,

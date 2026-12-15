@@ -64,6 +64,8 @@ export interface PublishPlan {
 }
 
 export interface PublishStatusResponse {
+  /** Static games require explicit selection before distribution. */
+  requiresFileReview?: boolean;
   available: boolean;
   unavailableReason?: PublishUnavailableReason;
   game: PublishedGame | null;
@@ -77,6 +79,8 @@ export interface PublishStatusResponse {
 }
 
 export interface PublishRequest {
+  /** Required for a static game. The daemon checks the selected paths, sizes and hashes again. */
+  publicFiles?: import('./game-export.js').PublicGameFile[];
   title?: string;
   acceptTerms?: boolean;
   /** Upload the existing build output without rebuilding. */

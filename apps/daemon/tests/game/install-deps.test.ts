@@ -289,3 +289,12 @@ it('installs a game that is a real member of its pnpm workspace through the work
   await writeFile(path.join(game, 'package.json'), JSON.stringify({ packageManager: 'pnpm@10.33.2', dependencies: { shared: 'workspace:*' } }));
   expect(await prepareGameDependencyInstall(game, resolveTool)).toMatchObject({ argv: ['install'], installCommand: 'pnpm install' });
 });
+
+it('probes direct TypeScript support only for a project that needs it, using the selected Node', async () => {
+  const manifest = (check: string) => writeFile(path.join(root, 'package.json'), '\uFEFF' + JSON.stringify({ scripts: { check } }));
+  await manifest('tsc --noEmit && node checks/view.ts');
+  expect(await prepareGameDependencyInstall(root, resolveTool)).toMatchObject({ status: 'failed', reasonCode: 'NODE_INCOMPATIBLE' });
+  expect(await prepareGameDependencyInstall(root, id => id === 'node' ? process.execPath : resolveTool(id))).toMatchObject({ status: 'ready' });
+  await manifest('node checks/view.js');
+  expect(await prepareGameDependencyInstall(root, resolveTool)).toMatchObject({ status: 'ready' });
+});

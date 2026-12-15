@@ -367,20 +367,13 @@ describe('classifyChatRunCloseStatus (#1451 close-handler classification)', () =
     ).toBe('canceled');
   });
 
-  it('returns succeeded on a non-zero NORMAL exit that produced an artifact this run', () => {
-    // Reproduction of the project-card bug (project c92897e1): the CLI
-    // exited 1 during teardown AFTER the HTML artifact was written with a
-    // successful tool_result. The deliverable exists on disk, so the run
-    // must report succeeded — not a red `failed` card — even though the
-    // turn-completed signal was not captured for that run.
-    expect(
-      classifyChatRunCloseStatus({
-        ...base,
-        code: 1,
-        signal: null,
-        artifactProducedThisRun: true,
-      }),
-    ).toBe('succeeded');
+  it('reports a failed exit even if a file was successfully written before the failure', () => {
+    expect(classifyChatRunCloseStatus({
+      ...base,
+      code: 1,
+      signal: null,
+      artifactProducedThisRun: true,
+    })).toBe('failed');
   });
 
   it('returns failed on a non-zero NORMAL exit with no artifact produced', () => {
@@ -395,7 +388,6 @@ describe('classifyChatRunCloseStatus (#1451 close-handler classification)', () =
   });
 
   it('returns failed on a signal kill even when an artifact was produced (no signal override)', () => {
-    // CRITICAL regression guard. The artifact carve-out is exit-code-only.
     // An external kill / OOM / container shutdown after an artifact write
     // (code === null, SIGKILL/SIGTERM, no daemon quiet-period flag) must
     // stay failed — an artifact must NOT flip a signal kill to succeeded.
@@ -419,6 +411,15 @@ describe('classifyChatRunCloseStatus (#1451 close-handler classification)', () =
 });
 
 describe('applyClaudeStreamJsonRunBookkeeping', () => {
+  it('revokes an earlier clean boundary on a late result error', () => {
+    const run = { stdinOpen: true, turnCompletedCleanly: false, child: { stdin: { end: vi.fn() } } };
+    applyClaudeStreamJsonRunBookkeeping(run, { type: 'turn_end', stopReason: 'end_turn' });
+    expect(run.turnCompletedCleanly).toBe(true);
+    applyClaudeStreamJsonRunBookkeeping(run, { type: 'usage', stopReason: null, isError: true });
+    expect(run.turnCompletedCleanly).toBe(false);
+    expect(run.child.stdin.end).toHaveBeenCalledTimes(1);
+  });
+
   it('records clean completion without re-ending an already-closed stdin', () => {
     const run = {
       stdinOpen: false,

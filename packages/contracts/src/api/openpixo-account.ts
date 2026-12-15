@@ -138,8 +138,18 @@ export interface OpenPixoPendingUpgrade {
   chargeMinor: number;
   currency: string;
   credits: number;
-  paymentUrl: string;
+  /** Returned only on the protected plan-change response. Balance polling omits this. */
+  paymentUrl?: string;
 }
+
+/** Reopen a pending invoice only while the displayed plan and price still match. */
+export interface OpenPixoUpgradePaymentRequest {
+  sku: string;
+  expectedChargeMinor: number;
+  currency: string;
+}
+
+export interface OpenPixoUpgradePaymentResponse { url: string }
 
 export interface OpenPixoSubscription {
   /** The plan in effect now, which a pending downgrade does not change until it takes effect. */
@@ -251,7 +261,7 @@ export interface OpenPixoBillingPortalResponse {
 }
 
 /**
- * Changing plan. An upgrade takes effect now and charges the difference between the two plans,
+ * Changing plan. An upgrade starts on payment of the difference between the two plans,
  * whatever the day of the month; a downgrade waits for the next renewal and keeps all credits.
  */
 export interface OpenPixoPlanChangeRequest {
@@ -264,12 +274,12 @@ export interface OpenPixoPlanChangeQuote {
   kind: 'upgrade' | 'downgrade' | 'undo_downgrade';
   fromSku: string;
   toSku: string;
-  /** Charged to the saved card now. Zero for a downgrade or undoing one. */
+  /** Due before an upgrade takes effect. Zero for a downgrade or undoing one. */
   chargeNowMinor: number;
   currency: string;
   /** Added to the balance as soon as the charge succeeds. */
   creditsNow: number;
-  /** When the change happens; null means now. */
+  /** When the change happens. Null means no scheduled date. */
   effectiveAt: string | null;
   nextRenewalAt: string;
   nextChargeMinor: number;
@@ -283,7 +293,7 @@ export type OpenPixoPlanChangeOutcome =
   | 'downgrade_canceled'
   /** The card was declined. Nothing changed and nothing was charged. */
   | 'payment_failed'
-  /** The bank wants the customer to verify: open `paymentUrl`. Nothing changes until then. */
+  /** Open `paymentUrl` for confirmation. The plan changes only after payment. */
   | 'payment_requires_action'
   /** The result is not known yet; it settles on its own and the balance shows it. */
   | 'payment_processing'

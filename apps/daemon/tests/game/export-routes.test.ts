@@ -7,6 +7,8 @@ import type { Server } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
+import JSZip from 'jszip';
+import type { PublicGameFile } from '@openpixo/contracts';
 import { GAME_EXPORT_FILES_HEADER, type GameExportStatusResponse } from '@openpixo/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { closeDatabase, openDatabase, updateProject } from '../../src/db.js';
@@ -83,6 +85,33 @@ describe('exporting a web game as one offline file', () => {
     const html = await response.text();
     expect(html).toContain('<script type="module">this.load.image("hero","art/hero.png")</script>');
     expect(html).toContain('"art/hero.png":["image/png"');
+  });
+
+  it('shares a sealed static selection between HTML and ZIP and refuses changed files', async () => {
+    await rm(path.join(projectDir, 'package.json'));
+    await rm(path.join(projectDir, 'dist'), { recursive: true });
+    await writeFile(path.join(projectDir, 'index.html'), '<script>fetch("level.json")</script>');
+    await writeFile(path.join(projectDir, 'level.json'), '[1]');
+    await writeFile(path.join(projectDir, 'notes.json'), 'private marker');
+    await writeFile(path.join(projectDir, 'credentials.json'), 'credential marker');
+    expect(await (await request()).json()).toMatchObject({ requiresFileReview: true });
+    expect((await request('POST', {})).status).toBe(422);
+    const review = await (await fetch(`${base}/api/projects/game/game/export?review=1`)).json() as { files: PublicGameFile[] };
+    expect(review.files.map(file => file.path)).toEqual(['index.html', 'level.json', 'notes.json']);
+    const publicFiles = review.files.filter(file => file.path !== 'notes.json');
+    const html = await (await request('POST', { publicFiles })).text();
+    expect(html).toContain('"level.json":["application/json","WzFd"]');
+    expect(html).not.toMatch(/notes\.json|credentials\.json/);
+    const response = await request('POST', { publicFiles, format: 'zip' });
+    expect(response.headers.get('content-type')).toContain('application/zip');
+    const archive = await JSZip.loadAsync(await response.arrayBuffer());
+    expect(Object.keys(archive.files)).toEqual(['index.html', 'level.json']);
+    expect(await archive.file('level.json')!.async('text')).toBe('[1]');
+    const grant = toolTokenRegistry.mint({ runId: 'run-review', projectId: 'game', allowedOperations: ['game:export'] });
+    tokens.push(grant.token);
+    expect((await request('POST', { skipBuild: true, publicFiles }, grant.token)).status).toBe(403);
+    await writeFile(path.join(projectDir, 'level.json'), '[2]');
+    expect((await request('POST', { publicFiles, format: 'zip' })).status).toBe(422);
   });
 
   it('says plainly when the build fails', async () => {

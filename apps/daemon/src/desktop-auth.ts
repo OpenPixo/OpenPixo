@@ -50,8 +50,10 @@ export function signDesktopImportToken(
   baseDir: string,
   options: { nonce: string; exp: string },
 ): string {
-  const signature = createHmac('sha256', secret)
-    .update(`${baseDir}\n${options.nonce}\n${options.exp}`)
+  if (!baseDir || /[\0\r\n]/u.test(baseDir)) throw new Error('invalid folder');
+  const importKey = createHmac('sha256', secret).update('openpixo-folder-import-v2').digest();
+  const signature = createHmac('sha256', importKey)
+    .update(JSON.stringify([baseDir, options.nonce, options.exp]))
     .digest('base64url');
   return [options.nonce, options.exp, signature].join(DESKTOP_IMPORT_TOKEN_FIELD_SEP);
 }
@@ -87,13 +89,12 @@ export function verifyDesktopImportToken(
   if (expMs <= now) {
     return { ok: false, reason: 'token expired' };
   }
-  if (expMs - now > DESKTOP_IMPORT_TOKEN_TTL_MS * 2) {
+  if (expMs - now > DESKTOP_IMPORT_TOKEN_TTL_MS) {
     return { ok: false, reason: 'token expiry exceeds permitted window' };
   }
-  const expected = createHmac('sha256', secret)
-    .update(`${baseDir}\n${nonce}\n${expISO}`)
-    .digest('base64url');
-  if (!timingSafeStringEquals(expected, signature)) {
+  if (!baseDir || /[\0\r\n]/u.test(baseDir)) return { ok: false, reason: 'invalid folder' };
+  const expected = signDesktopImportToken(secret, baseDir, { nonce, exp: expISO });
+  if (!timingSafeStringEquals(expected, token)) {
     return { ok: false, reason: 'token signature invalid' };
   }
   if (consumedNonces.has(nonce)) {

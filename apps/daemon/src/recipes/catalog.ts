@@ -10,14 +10,17 @@ export interface RecipeFilter { surface?: string; category?: string; engine?: st
   /** Only the Tools page's (工具) tools. */
   tools?: boolean }
 
-/** Only an explicit passing real-provider evaluation marks a recipe as verified. */
-export function recipeEvaluationVerified(evaluation: string): boolean {
-  const status = /^\s*Status:\s*([a-z-]+)/im.exec(evaluation)?.[1]?.toLowerCase();
-  return status === 'passed' || status === 'verified';
+/** Provider runs cover the recorded version. Local tool tests exercise the current manifest directly. */
+export function recipeEvaluationVerified(evaluation: string, version: string, local: boolean): boolean {
+  const status = /^[ \t]*Status:(.*)$/im.exec(evaluation)?.[1]?.trim();
+  if (!status) return false;
+  if (local && /^passed:\s*local tool\b/i.test(status)) return true;
+  const pass = /^(?:passed|verified)\s+\(([^)]+)\)(?=$|[\s.,:;])/i.exec(status);
+  return pass?.[1] === version;
 }
 
-function readVerification(folder: string): boolean {
-  try { return recipeEvaluationVerified(readFileSync(path.join(folder, 'evals', 'README.md'), 'utf8')); }
+function readVerification(folder: string, version: string, local: boolean): boolean {
+  try { return recipeEvaluationVerified(readFileSync(path.join(folder, 'evals', 'README.md'), 'utf8'), version, local); }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.warn(`[recipes] Cannot read evaluation for ${path.basename(folder)}`);
     return false;
@@ -46,12 +49,13 @@ export function discoverRecipes(bundledPluginsDir: string): RecipeDetail[] {
       const manifest = PluginManifestSchema.parse(JSON.parse(readFileSync(path.join(root, entry.name, 'pixo.json'), 'utf8')));
       const recipe = manifest.pixo?.recipe;
       if (manifest.pixo?.kind !== 'recipe' || !recipe) continue;
+      const local = isLocalRecipe(recipe);
       recipes.push({ id: entry.name, title: manifest.title ?? manifest.name, description: manifest.description ?? '',
         version: manifest.version, surface: recipe.surface, category: recipe.category, engines: recipe.engines,
-        requires: recipe.models?.requires ?? [], verified: readVerification(path.join(root, entry.name)),
+        requires: recipe.models?.requires ?? [], verified: readVerification(path.join(root, entry.name), manifest.version, local),
         ...(recipe.whenToUse ? { whenToUse: recipe.whenToUse } : {}), ...(recipe.dimension ? { dimension: recipe.dimension } : {}),
         ...(recipe.acts ? { acts: recipe.acts } : {}),
-        ...(isLocalRecipe(recipe) ? localToolFields(recipe) : {}),
+        ...(local ? localToolFields(recipe) : {}),
         ...(recipe.inputs.some(input => input.type === 'character-ref' && input.required) ? { needsGame: true } : {}),
         ...(manifest.pixo.preview?.poster ? { preview: manifest.pixo.preview.poster } : {}), manifest });
     } catch (error) { console.warn(`[recipes] Skipping invalid manifest ${entry.name}: ${error instanceof Error ? error.message : String(error)}`); }

@@ -531,7 +531,8 @@ describe('characters in a game', () => {
 /** The wire format of a desktop signature, pinned here apart from the daemon's own signer. */
 function signApproval(secret: Buffer, action: string, projectId: string | null): string {
   const nonce = randomBytes(16).toString('base64url'), exp = new Date(Date.now() + 60_000).toISOString();
-  return [nonce, exp, createHmac('sha256', secret).update(['openpixo-user-approval-v1', action, projectId ?? '', nonce, exp].join('\n')).digest('base64url')].join('~');
+  const approvalKey = createHmac('sha256', secret).update('openpixo-approval-key-v2').digest();
+  return [nonce, exp, createHmac('sha256', approvalKey).update(['openpixo-user-approval-v1', action, projectId ?? '', nonce, exp].join('\n')).digest('base64url')].join('~');
 }
 
 describe('spending while an agent runs somewhere', () => {

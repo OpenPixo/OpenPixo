@@ -757,3 +757,21 @@ describe('language', () => {
     }
   });
 });
+
+it('sends only the static files selected in the review dialog', async () => {
+  const files = ['index.html', 'level.json', 'notes.json'].map(path => ({ path, size: 1, sha256: 'a'.repeat(64) }));
+  stubDaemon({ requiresFileReview: true }, {}, {
+    '/game/export?review=1': () => Response.json({ files }),
+    '/publish': method => method === 'POST' ? Response.json({ job: job() }) : undefined,
+  });
+  render(dialogElement());
+  await flush();
+  fireEvent.click(screen.getByTestId('share-publish'));
+  await flush();
+  expect(calls('/publish', 'POST')).toHaveLength(0);
+  const dialog = within(screen.getByRole('dialog', { name: en['gameShare.filesTitle'] }));
+  fireEvent.click(dialog.getByRole('checkbox', { name: /level\.json/ }));
+  fireEvent.click(dialog.getByRole('button', { name: en['gameShare.publish'] }));
+  await flush();
+  expect(bodyOf(calls('/publish', 'POST')[0])).toEqual({ title: 'Slime Dash', publicFiles: files.slice(0, 2) });
+});

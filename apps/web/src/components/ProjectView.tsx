@@ -1,4 +1,5 @@
-import { PRODUCT_NAME } from '@openpixo/contracts';
+import { OPENPIXO_AGENT_ID, PRODUCT_NAME } from '@openpixo/contracts';
+import { hostedSendBlock } from '../hooks/useOpenPixoAccount';
 import { PRODUCT_CLI_NAME } from '@openpixo/contracts';
 import {
   subscribeProjectComposerPrefill,
@@ -648,8 +649,6 @@ export {
 // local literal to respect the web↔daemon boundary.
 
 
-const BYOK_PROVIDER_REQUIRED_MESSAGE =
-  'BYOK requires a provider, API key, and model. Complete BYOK settings before starting a run.';
 const BEDROCK_BYOK_UNSUPPORTED_MESSAGE =
   'AWS Bedrock BYOK chat requires AWS credential signing and is not supported by the current API-key proxy.';
 const CHAT_PANEL_KEYBOARD_STEP = 16;
@@ -3903,7 +3902,7 @@ export function ProjectView({
     () => messages.some((m) => m.role === 'assistant' && m.runId === latestWatchedRunId && isActiveRunStatus(m.runStatus)),
     [messages, latestWatchedRunId],
   );
-  const settleStaleRun = useCallback((runId: string, status: ChatRunStatusResponse) => {
+  const settleStaleRun = useCallback((runId: string, status: ChatRunStatusResponse | null) => {
     const conversationId = activeConversationIdRef.current;
     if (!conversationId || watchedRunId(messagesRef.current) !== runId) return;
     const message = messagesRef.current.find((m) => m.role === 'assistant' && m.runId === runId);
@@ -3919,6 +3918,25 @@ export function ProjectView({
       cancelRef.current = null;
       clearStreamingMarker(conversationId);
     }
+    if (!status) {
+      // The service confirmed NOT_FOUND twice. A retained conversation may
+      // still have its final turn. Never overwrite it with a local verdict.
+      completedReattachRunsRef.current.add(runId);
+      setReconnectView((prev) => prev?.runId === runId ? null : prev);
+      updateMessageById(message.id, (prev) => isActiveRunStatus(prev.runStatus)
+        ? { ...prev, runStatus: 'failed', endedAt: Date.now() }
+        : prev);
+      setRunError(t('chat.runMissing'), message.id);
+      void listMessages(project.id, conversationId).then((saved) => {
+        if (activeConversationIdRef.current !== conversationId || watchedRunId(messagesRef.current) !== runId) return;
+        const final = saved.find((row) => row.id === message.id && row.runId === runId && isTerminalRunStatus(row.runStatus));
+        if (!final) return;
+        updateMessageById(message.id, (prev) => prev.runId === runId ? final : prev);
+        setPaneError((prev) => prev?.sourceAssistantId === message.id ? null : prev);
+      }).catch(() => { /* The local partial transcript remains readable. */ });
+      return;
+    }
+    completedReattachRunsRef.current.delete(runId);
     updateMessageById(
       message.id,
       (prev) => (isActiveRunStatus(prev.runStatus)
@@ -3932,13 +3950,18 @@ export function ProjectView({
       true,
     );
     scheduleConversationMessageRefresh(conversationId);
-  }, [cancelSendTextBuffer, clearStreamingMarker, scheduleConversationMessageRefresh, updateMessageById]);
+  }, [cancelSendTextBuffer, clearStreamingMarker, scheduleConversationMessageRefresh, updateMessageById, project.id, setRunError, t]);
   useStaleRunWatchdog({
     runId: latestWatchedRunId,
     watching: config.mode === 'daemon'
       && daemonLive
       && (currentConversationStreaming || latestWatchedRunActive),
-    readStatus: fetchChatRunStatus,
+    readStatus: async (id) => {
+      let missing = false;
+      const status = await fetchChatRunStatus(id, { onMissing: () => { missing = true; } });
+      return missing ? 'missing' : status;
+    },
+    onMissing: (runId) => settleStaleRun(runId, null),
     onStale: settleStaleRun,
   });
 
@@ -4149,27 +4172,18 @@ export function ProjectView({
         if (!physicalStatus) {
           // A missing status response cannot invalidate persisted success.
           if (message.runStatus === 'succeeded') continue;
-          // A local retry seal is not a daemon terminal verdict. Keep this
-          // run's receipts for the existing manual reconnect action.
-          // `fetchChatRunStatus` returns null on ANY non-OK response or fetch
-          // exception (providers/daemon.ts:686), not only when the daemon has
-          // permanently forgotten the run.  For a spuriously-failed pending
-          // message we must keep this path retryable: a transient network or
-          // daemon hiccup during reload must not permanently suppress the
-          // reattach attempt for the rest of the session.
-          //
-          // Transient null-status retries are bounded; after MAX_TRANSIENT_RETRIES
-          // we treat the absence as authoritative completion to avoid spinning.
-          // Timers are tracked in transientRetryTimersRef and cleared on cleanup.
-          //
-          // For other message states (phantom running rows with no runId),
-          // fall through to the original mark-failed behaviour and seal the
-          // runId so we don't loop indefinitely.
-          if (spuriouslyFailedPending) {
+          // A transport failure cannot invalidate a saved active run. The
+          // watchdog confirms missing ids separately, after a grace period.
+          if (spuriouslyFailedPending || isActiveRunStatus(message.runStatus) || recoverableGenericDisconnectFailed) {
             const attempts = transientFailedRetriesRef.current.get(runId) ?? 0;
             if (attempts >= MAX_TRANSIENT_RETRIES) {
-              // Cap reached — treat as authoritative completion so we stop retrying.
-              // Clear the Map entry so it doesn't accumulate stale entries.
+              // Hand back control without declaring a terminal run status.
+              if (watchedRunId(messagesRef.current) === runId) {
+                pushReconnectSignal({
+                  kind: 'transport', runId, conversationId: reattachConversationId,
+                  phase: 'exhausted', attempt: attempts, max: MAX_TRANSIENT_RETRIES,
+                });
+              }
               transientFailedRetriesRef.current.delete(runId);
               genericDisconnectRetriesRef.current.delete(runId);
               completedReattachRunsRef.current.add(runId);
@@ -4252,9 +4266,12 @@ export function ProjectView({
             (prev) => ({
               ...prev,
               runStatus: status.status,
+              ...(isTerminalRunStatus(status.status) ? { endedAt: status.updatedAt } : {}),
               ...(status.resumable !== undefined ? { resumable: status.resumable } : {}),
             }),
-            true,
+            // The local row can hold just a prefix after an interrupted
+            // stream. Only persist success together with its full replay.
+            !(needsFullReplay && status.status === 'succeeded'),
           );
         }
 
@@ -4356,13 +4373,14 @@ export function ProjectView({
                     traceObjectFiles,
                   },
                   deliveryOutcome,
+                  t,
                   artifactPersistenceError,
                 ),
               true,
               { telemetryFinalized: true },
             );
             if (deliveryOutcome === 'no_result' || deliveryOutcome === 'delivery_failed') {
-              setError(artifactPersistenceError ?? DESIGN_RESULT_MISSING_DETAIL);
+              setError(deliveryFailureDetail(deliveryOutcome, t));
             }
             // Clear stale retry count for successfully recovered run.
             transientFailedRetriesRef.current.delete(runId);
@@ -4447,9 +4465,9 @@ export function ProjectView({
               content: '',
               events: [],
               producedFiles: undefined,
-              ...(spuriouslyFailedPending ? { endedAt: undefined } : {}),
+              ...(spuriouslyFailedPending && isActiveRunStatus(status.status) ? { endedAt: undefined } : {}),
             }),
-            true,
+            false,
           );
           // When the failed-message recovery moves back to running/succeeded,
           // clear any stale "daemon stream disconnected" error banner that the
@@ -4744,13 +4762,14 @@ export function ProjectView({
                         traceObjectFiles,
                       },
                       deliveryOutcome,
+                      t,
                       artifactPersistenceError,
                     ),
                   true,
                   { telemetryFinalized: true },
                 );
                 if (deliveryOutcome === 'no_result' || deliveryOutcome === 'delivery_failed') {
-                  setError(artifactPersistenceError ?? DESIGN_RESULT_MISSING_DETAIL);
+                  setError(deliveryFailureDetail(deliveryOutcome, t));
                 }
               })();
               onProjectsRefresh();
@@ -4773,7 +4792,7 @@ export function ProjectView({
               textBuffer.flush();
               textBuffer.cancel();
               unregisterTextBuffer();
-              if (runMayFinalize) {
+              if (runMayFinalize && !genericDisconnect) {
                 setRunError(err.message, message.id);
                 appendAssistantErrorEvent(
                   message.id,
@@ -4986,7 +5005,7 @@ export function ProjectView({
               manualFileWriteRegistration.release(keepManualFileWritesForRecovery);
               releaseReattachRuns();
               clearCurrentRunStreamingMarker(reattachConversationId, controller, cancelController);
-              if (!skipFinalPersistNow) persistNow({ telemetryFinalized: true });
+              if (!genericDisconnect && !skipFinalPersistNow) persistNow({ telemetryFinalized: true });
               if (shouldRetryAfterControllerCleanup && !shouldRefreshConversationAfterCleanup) {
                 setRecoveryTick((t) => t + 1);
               }
@@ -5523,8 +5542,8 @@ export function ProjectView({
           agent_provider_id: byokProtocolToTracking(config.apiProtocol) ?? 'unknown',
           model_id: config.model?.trim() || 'default',
         });
-        setError(BYOK_PROVIDER_REQUIRED_MESSAGE);
-        onOpenSettings('execution');
+        setError(t('chat.runError.configureProvider'));
+        onOpenSettings('execution', { modal: true });
         return false;
       }
       if (!retryTarget && meta?.queueOnly) {
@@ -5547,7 +5566,7 @@ export function ProjectView({
           attachments: effectiveAttachments,
           meta: { ...(meta ?? {}), sessionMode: runSessionMode, taskAnalytics },
         });
-        return meta?.acceptDurableQueue === true;
+        return meta?.acceptDurableQueue === true || meta?.composerOwnedDraft === true;
       }
       const runConversationId = activeConversationId;
       // This is the accepted retry boundary: all synchronous refusal paths are
@@ -5754,7 +5773,7 @@ export function ProjectView({
           onProjectChange(updated);
           void patchProject(project.id, {
             name: projectName,
-            ...(metadata ? { metadata } : {}),
+            ...(metadata ? { metadata: { nameSource: metadata.nameSource } } : {}),
           });
         }
       }
@@ -5800,7 +5819,7 @@ export function ProjectView({
           onProjectChange(updated);
           void patchProject(project.id, {
             name: agentTitle,
-            ...(metadata ? { metadata } : {}),
+            ...(metadata ? { metadata: { nameSource: metadata.nameSource } } : {}),
           });
         }
       };
@@ -6363,6 +6382,7 @@ export function ProjectView({
               const finalized = applyDesignDeliveryOutcome(
                 deliveryCandidate,
                 deliveryOutcome,
+                t,
                 artifactPersistenceError,
               );
               latestAssistantMsg = finalized;
@@ -6383,7 +6403,7 @@ export function ProjectView({
                 return updated;
               });
               if (deliveryOutcome === 'no_result' || deliveryOutcome === 'delivery_failed') {
-                setError(artifactPersistenceError ?? DESIGN_RESULT_MISSING_DETAIL);
+                setError(deliveryFailureDetail(deliveryOutcome, t));
               }
             } finally {
               clearTraceTouchedFilePaths();
@@ -6493,7 +6513,8 @@ export function ProjectView({
           // DESIGN_SYSTEM_ENRICHMENT_IN_PROGRESS). The surviving run is the one
           // the user asked for, so this is not a failure worth a global banner;
           // only the duplicate turn itself records why it went nowhere.
-          if (runMayFinalize) {
+          const disconnected = Boolean(currentRunId) && isGenericDaemonDisconnect(err);
+          if (runMayFinalize && !disconnected) {
             setRunError(err.message, assistantId);
             appendAssistantErrorEvent(
               assistantId,
@@ -6632,6 +6653,13 @@ export function ProjectView({
             controller,
             cancelController,
           );
+          if (disconnected && currentRunId && !completedReattachRunsRef.current.has(currentRunId)) {
+            // Keep both the partial answer and its active status. Recovery
+            // only reads the original run and never submits another turn.
+            clearTraceTouchedFilePaths(true);
+            if (ownsCurrentRun) setRecoveryTick((value) => value + 1);
+            return;
+          }
           if (ownsCurrentRun && !conversationFinalizedInline) {
             updateConversationLatestRun(finalRunStatusAfterError, endedAt);
           }
@@ -6862,9 +6890,8 @@ export function ProjectView({
             if (isTerminalRunStatus(runStatus)) {
               clearCurrentRunStreamingMarker(runConversationId, controller, cancelController);
               scheduleConversationMessageRefresh(runConversationId);
-              // Transport exhaustion reports failed before its generic error.
-              // Keep receipts until onError distinguishes that recoverable
-              // disconnect from an authoritative failure; cancel still forgets.
+              // Keep receipts until the failure handler can reconcile any
+              // deliverables. A canceled run releases them immediately.
               if (runStatus !== 'succeeded') clearTraceTouchedFilePaths(runStatus === 'failed');
             }
           },
@@ -7131,6 +7158,10 @@ export function ProjectView({
     [activeConversationId, currentConversationBusy, projectReadsHeld, project.id, refreshProjectFiles, handleSend],
   );
 
+  const openChatSettings = useCallback((section?: SettingsSection) => {
+    onOpenSettings(section, { modal: true });
+  }, [onOpenSettings]);
+
   const handleComposerSend = useCallback(
     async (
       prompt: string,
@@ -7138,18 +7169,25 @@ export function ProjectView({
       meta?: ChatSendMeta,
     ): Promise<ChatSendOutcome> => {
 
-      /*
-       * 等 `handleSend` 落定,好让**被余额拦下的那一发**把正文还回输入框
-       * (OPEND-2719)。以前这里是 `void handleSend(...)`:输入框立刻清空,
-       * 于是「不代管就会丢正文」变成了硬约束,拦截档只能拿队列去接。
-       *
-       * 这一等**只对 OpenPixo Cloud 有实际时长** —— 只有那一档在
-       * `POST /api/runs` 之前有一次预检往返;别的 agent 这条路上一个 await
-       * 都没有,promise 在微任务里就落定,输入框和以前一样立刻清空。
-       * 等待期间 `ChatComposer` 自己会把发送键换成「准备中」那枚不可点的
-       * 药丸(`composedSendPending`)—— 那套机制原本就是为这道预检写的,
-       * 只是在此之前没有宿主真的去等它。
-       */
+      // Refuse before painting a turn. Opening Settings as a modal keeps
+      // the composer (including attachments and quotes) mounted.
+      if (config.mode === 'daemon' && config.agentId !== 'byok-opencode') {
+        const agent = config.agentId ? agentsById.get(config.agentId) : undefined;
+        const hosted = config.agentId === OPENPIXO_AGENT_ID;
+        const accountBlock = hosted ? hostedSendBlock() : null;
+        if (accountBlock) {
+          setError(t(accountBlock === 'sign-in' ? 'chat.runError.hostedSignIn' : 'chat.runError.outOfCreditsMessage'));
+          onOpenSettings('account', { modal: true });
+          return 'restore-draft';
+        }
+        if (!config.agentId || agent?.available === false || (!hosted && agent?.authStatus === 'missing')) {
+          setError(agent?.authStatus === 'missing'
+            ? t('chat.runError.signInMessage.other', { agent: agent.name })
+            : t('settings.onboardingGateTooltipLocal'));
+          onOpenSettings('execution', { modal: true });
+          return 'restore-draft';
+        }
+      }
       const clientRequestId = meta?.clientRequestId ?? randomUUID();
       const started = await handleSend(prompt, attachments, {
         ...(meta ?? {}),
@@ -7158,12 +7196,9 @@ export function ProjectView({
         // `ProjectChatSendMeta.composerOwnedDraft`。
         composerOwnedDraft: true,
       });
-      if (started) return;
-      // 认领必须按请求 id:同一条会话里可能有别的发送也在这段时间被拒。
-
-
+      if (!started) return 'restore-draft';
     },
-    [activeConversationId, false, handleSend, project.id],
+    [agentsById, config, handleSend, onOpenSettings, t],
   );
 
   // Cancel every in-flight run for the current conversation (the user's own
@@ -9256,7 +9291,7 @@ export function ProjectView({
               onSelectConversation={handleSelectConversation}
               onDeleteConversation={handleDeleteConversation}
               config={config}
-              onOpenSettings={onOpenSettings}
+              onOpenSettings={openChatSettings}
 
 
               showByokRecoveryAction={
@@ -9893,24 +9928,24 @@ export function resolveSucceededRunStatus(status: ChatMessage['runStatus']): Cha
   return status === 'failed' || status === 'canceled' ? status : 'succeeded';
 }
 
-const DESIGN_RESULT_MISSING_DETAIL =
-  'The design run finished without producing a deliverable project file.';
-const DESIGN_RESULT_DELIVERY_FAILED_DETAIL =
-  `The design result was generated, but ${PRODUCT_NAME} could not save it to the project.`;
+function deliveryFailureDetail(
+  outcome: DesignDeliveryOutcome,
+  t: ReturnType<typeof useI18n>['t'],
+): string {
+  return t(outcome === 'delivery_failed' ? 'chat.runError.saveFilesFailed' : 'chat.runError.artifactMissingMessage');
+}
 
 function applyDesignDeliveryOutcome(
   message: ChatMessage,
   outcome: DesignDeliveryOutcome,
+  t: ReturnType<typeof useI18n>['t'],
   persistenceError?: string,
 ): ChatMessage {
   if (outcome === 'delivered') {
     return { ...message, resultDeliveryState: 'delivered' };
   }
   if (outcome !== 'no_result' && outcome !== 'delivery_failed') return message;
-  const detail =
-    outcome === 'delivery_failed'
-      ? persistenceError || DESIGN_RESULT_DELIVERY_FAILED_DETAIL
-      : DESIGN_RESULT_MISSING_DETAIL;
+  const detail = persistenceError || deliveryFailureDetail(outcome, t);
   const failed = {
     ...message,
     resultDeliveryState: outcome,

@@ -1,12 +1,14 @@
-import type { ArtStyle, ProjectArtStyleResponse, StylesResponse } from '@openpixo/contracts';
+import type { ArtStyle, ProjectArtStyleResponse, SetProjectStyleReferenceRequest, StylesResponse } from '@openpixo/contracts';
 import type { Locale } from '../i18n';
+import { userApprovalHeaders } from './user-approval';
 
 export const PROJECT_ART_STYLE_CHANGED = 'openpixo:project-art-style-changed';
 
-async function request<T>(url: string, init: RequestInit, locale?: Locale): Promise<T> {
+async function request<T>(url: string, init: RequestInit, locale?: Locale, approval?: Record<string, string>): Promise<T> {
   const response = await fetch(url, {
     ...init,
     headers: {
+      ...approval,
       ...(locale ? { 'Accept-Language': locale } : {}),
       ...(init.body ? { 'Content-Type': 'application/json' } : {}),
     },
@@ -33,10 +35,11 @@ export async function setProjectArtStyle(projectId: string, styleId: string | nu
 }
 
 /** Records the image new art should match, or clears it with null. */
-export async function setProjectStyleReference(projectId: string, path: string | null, signal?: AbortSignal, locale?: Locale) {
+export async function setProjectStyleReference(projectId: string, path: string | null, autoReference: boolean, locale?: Locale) {
+  const body: SetProjectStyleReferenceRequest = path ? { path, autoReference } : { path: null };
   const result = await request<ProjectArtStyleResponse>(`/api/projects/${encodeURIComponent(projectId)}/style-reference`, {
-    method: 'PUT', body: JSON.stringify({ path }), signal,
-  }, locale);
+    method: 'PUT', body: JSON.stringify(body),
+  }, locale, await userApprovalHeaders('style-reference', projectId));
   window.dispatchEvent(new CustomEvent(PROJECT_ART_STYLE_CHANGED, { detail: { projectId } }));
   return result;
 }

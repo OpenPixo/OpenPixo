@@ -10,14 +10,16 @@ const USAGE = `${PRODUCT_CLI_NAME} recipe list [--surface image|audio|video|mode
 ${PRODUCT_CLI_NAME} recipe show <id> [--json]
 ${PRODUCT_CLI_NAME} recipe quote <id> [--project <id> | --no-game] [same inputs and options as run] [--json]
 ${PRODUCT_CLI_NAME} recipe run <id> [--project <id> | --no-game] [--input k=v]... [--inputs-file <path|->] [--prompt-file <path|->]
-                     [--model <id>] [--style <id|none>] [--count N] [--quote <quoteId>] [--wait] [--timeout <seconds>] [--json]
-                     [--source-run <runId> --candidate <id>]
+                     [--model <id>] [--style <id|none>] [--count N] [--quote <quoteId> | --selection <selectionId>] [--wait] [--timeout <seconds>] [--json]
+                     [--source-run <runId> --candidate <id>] [--no-reference]
 ${PRODUCT_CLI_NAME} recipe runs [--project <id> | --no-game] [--surface image|audio|video|model3d] [--origin user|agent] [--limit N] [--json]
 ${PRODUCT_CLI_NAME} recipe status <runId> [--json]
 ${PRODUCT_CLI_NAME} recipe adopt <runId> --candidate <id>... --project <id> [--json]
 ${PRODUCT_CLI_NAME} recipe cancel <runId> [--json]
 ${PRODUCT_CLI_NAME} recipe reference <picture> [--json]
 Runs stage candidates only. Inspect candidates, then explicitly adopt them into a game.
+Use --no-reference on both quote and run to skip the game's automatic style image for this request.
+Any picture or character you supply stays attached.
 Without --project (or PIXO_PROJECT_ID), or with --no-game, a run belongs to no game, like one made on the
 Generate (生成) page: its references are pictures uploaded with \`reference\`, and \`adopt --project\` saves it into any game.
 \`runs\` with no game option lists every run on this machine.
@@ -42,11 +44,11 @@ export async function runRecipeCli(args: string[]): Promise<void> {
     const command = args[0];
     if (!['list', 'show', 'quote', 'run', 'runs', 'status', 'adopt', 'cancel', 'reference'].includes(command!)) throw new Error(USAGE);
     const { values, positionals } = parseArgs({ args: args.slice(1), allowPositionals: true, options: {
-      json: { type: 'boolean' }, project: { type: 'string' }, 'no-game': { type: 'boolean' }, 'daemon-url': { type: 'string' },
+      json: { type: 'boolean' }, project: { type: 'string' }, 'no-game': { type: 'boolean' }, 'no-reference': { type: 'boolean' }, 'daemon-url': { type: 'string' },
       surface: { type: 'string' }, category: { type: 'string' }, engine: { type: 'string' },
       input: { type: 'string', multiple: true }, 'inputs-file': { type: 'string' }, 'prompt-file': { type: 'string' },
       model: { type: 'string' }, style: { type: 'string' }, count: { type: 'string' }, candidate: { type: 'string', multiple: true },
-      wait: { type: 'boolean' }, timeout: { type: 'string' }, quote: { type: 'string' }, origin: { type: 'string' }, limit: { type: 'string' },
+      wait: { type: 'boolean' }, timeout: { type: 'string' }, quote: { type: 'string' }, selection: { type: 'string' }, origin: { type: 'string' }, limit: { type: 'string' },
       'source-run': { type: 'string' }, tools: { type: 'boolean' },
     } });
     json = values.json === true;
@@ -82,6 +84,7 @@ Use it as a reference input of a run with no game, e.g. --input reference=${refe
           ...(values['source-run'] ? { sourceCandidate: { runId: values['source-run'], candidateId: values.candidate![0]! } } : {}),
           ...(count !== undefined ? { count } : {}), ...(values.model ? { model: values.model } : {}),
           ...(values.style !== undefined ? { styleId: values.style === 'none' ? null : values.style } : {}),
+          ...(values['no-reference'] ? { noReference: true } : {}),
           ...(values['prompt-file'] ? { prompt: await recipeCliText(values['prompt-file']) } : {}) };
       };
       if (command === 'runs') {
@@ -95,22 +98,28 @@ Use it as a reference input of a run with no game, e.g. --input reference=${refe
       } else if (command === 'quote') {
         const quote = await api('/api/generate/quote', 'POST', await runBody()) as RecipeRunQuote;
         if (!json) {
+          if (quote.styleReference) console.log(`Game style image: ${quote.styleReference}`);
           console.log(quote.paid
             ? `${quote.credits} credits for ${quote.count} candidate${quote.count === 1 ? '' : 's'} (${quote.available} available, price held until ${quote.expiresAt}).\nRun it with the same inputs and options plus: --quote ${quote.quoteId}`
-            : `Free: ${quote.model.id} makes it with your own key. Run it without --quote.`);
+            : quote.model.provider === 'local' ? 'Runs locally without OpenPixo credits.'
+              : `${quote.model.id} uses your own tool. Your provider may charge you.${quote.selectionId ? ` Confirm with --selection ${quote.selectionId}.` : ''}`);
           return;
         }
         result = quote;
       } else if (command === 'run') {
         const timeout = values.timeout === undefined ? 300 : Number(values.timeout);
         if (!Number.isFinite(timeout) || timeout < 0 || timeout > 3600) throw new Error('--timeout must be 0..3600 seconds');
-        let run = await api(prefix, 'POST', { ...await runBody(), ...(values.quote ? { quoteId: values.quote } : {}) }) as RecipeRunResponse;
+        let run = await api(prefix, 'POST', { ...await runBody(), ...(values.quote ? { quoteId: values.quote } : {}), ...(values.selection ? { selectionId: values.selection } : {}) }) as RecipeRunResponse;
         result = run;
         if (values.wait && 'candidates' in run) {
           const deadline = Date.now() + timeout * 1000;
           while (recipeWaitExitCode(run.status) === 2 && Date.now() < deadline) {
             await delay(Math.min(1000, deadline - Date.now()));
             run = await api(`${prefix}/${encodeURIComponent(run.id)}`) as RecipeRun;
+          }
+          const failed = run.candidates.filter(candidate => candidate.error).length;
+          if (run.status === 'ready' && failed > 0 && !json) {
+            console.error(`${run.candidates.length - failed} of ${run.candidates.length} candidates completed. Inspect the results before retrying. Successful candidates may have been charged.`);
           }
           process.exitCode = recipeWaitExitCode(run.status);
           result = run;

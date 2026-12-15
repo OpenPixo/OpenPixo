@@ -34,21 +34,23 @@ function pollDelay(run: GameRunStatus, watchClosely: boolean): number {
   return watchClosely || run.status === 'starting' || run.status === 'running' ? POLL_MS : IDLE_POLL_MS;
 }
 
-/** Only a credential-free loopback http(s) URL may be framed or opened. */
+/** A live game may use storage and Workers only on its own loopback origin. */
 export function previewUrl(value?: string): string | null {
   if (!value) return null;
   try {
     const url = new URL(value);
     return ['http:', 'https:'].includes(url.protocol)
       && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)
+      && (typeof window === 'undefined' || url.origin !== window.location.origin)
       && !url.username && !url.password ? url.href : null;
   } catch { return null; }
 }
 
 const IDLE: GameRunStatus = { status: 'idle' };
 
-function useGameRun(projectId: string, enabled: boolean, watchClosely: boolean) {
+function useGameRun(projectId: string, enabled: boolean, watchClosely: boolean, hidden: boolean) {
   const sessionRef = useRef<Session | null>(null);
+  const hiddenRef = useRef(hidden);
   const watchRef = useRef(watchClosely);
   watchRef.current = watchClosely;
   const runRef = useRef<GameRunStatus>(IDLE);
@@ -63,6 +65,8 @@ function useGameRun(projectId: string, enabled: boolean, watchClosely: boolean) 
     sessionRef.current = session;
     runRef.current = IDLE;
     setSnapshot({ projectId, run: IDLE, busy: null, error: false });
+    const inBackground = () => hiddenRef.current || document.visibilityState === 'hidden';
+    const nextDelay = () => inBackground() ? IDLE_POLL_MS : pollDelay(runRef.current, watchRef.current);
     const refresh = async () => {
       clearTimeout(timer);
       timer = undefined;
@@ -77,15 +81,15 @@ function useGameRun(projectId: string, enabled: boolean, watchClosely: boolean) 
         }
       }
       // A newer read (refreshNow) may have armed the timer meanwhile; keep only one.
-      if (session.active && timer === undefined) timer = setTimeout(() => void refresh(), pollDelay(runRef.current, watchRef.current));
+      if (session.active && timer === undefined) timer = setTimeout(() => void refresh(), nextDelay());
     };
     session.refreshNow = () => { if (session.active) void refresh(); };
     session.reschedule = () => {
       if (!session.active) return;
       clearTimeout(timer);
-      timer = setTimeout(() => void refresh(), pollDelay(runRef.current, watchRef.current));
+      timer = setTimeout(() => void refresh(), nextDelay());
     };
-    const onVisible = () => { if (document.visibilityState !== 'hidden') session.refreshNow(); };
+    const onVisible = () => { if (inBackground()) session.reschedule(); else session.refreshNow(); };
     document.addEventListener('visibilitychange', onVisible);
     void refresh();
     return () => {
@@ -93,6 +97,13 @@ function useGameRun(projectId: string, enabled: boolean, watchClosely: boolean) 
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [projectId, base, enabled]);
+  // Slow background checks without discarding the live frame or interrupting a pending start.
+  useEffect(() => {
+    if (hiddenRef.current === hidden) return;
+    hiddenRef.current = hidden;
+    if (hidden || document.visibilityState === 'hidden') sessionRef.current?.reschedule();
+    else sessionRef.current?.refreshNow();
+  }, [hidden]);
   // An agent turn starting may start the game, and one ending may have left it
   // running or stopped it: look at once either way. The first render is skipped:
   // the session's own first read covers it.
@@ -128,7 +139,7 @@ function useGameRun(projectId: string, enabled: boolean, watchClosely: boolean) 
 export type GameRunController = ReturnType<typeof useGameRunController>;
 
 // The install endpoint reports progress, but only this view knows what to do next.
-type Installation = GameInstallDepsResult & { runAfter?: boolean };
+type Installation = GameInstallDepsResult & { runAfter?: boolean; cancelling?: boolean };
 
 /**
  * Run state for the 游戏 view (specs/current/openpixo-game-panel.md §4): the
@@ -138,13 +149,13 @@ type Installation = GameInstallDepsResult & { runAfter?: boolean };
  * checklist "run the game") starts an inactive game once.
  * Run means run: a start that finds dependencies missing installs them once and runs.
  */
-export function useGameRunController({ projectId, enabled = true, startRequest = 0, agentRunning = false }: {
-  projectId: string; enabled?: boolean; startRequest?: number;
+export function useGameRunController({ projectId, enabled = true, startRequest = 0, agentRunning = false, hidden = false }: {
+  projectId: string; enabled?: boolean; startRequest?: number; hidden?: boolean;
   /** An agent turn is in flight in this project; it may start or stop the game. */
   agentRunning?: boolean;
 }) {
   const t = useT();
-  const { run, busy, error, requestError, mutate } = useGameRun(projectId, enabled, agentRunning);
+  const { run, busy, error, requestError, mutate } = useGameRun(projectId, enabled, agentRunning, hidden);
   const [openFailed, setOpenFailed] = useState(false);
   const [installation, setInstallation] = useState<Installation | null>(null);
   const [installLogTail, setInstallLogTail] = useState('');
@@ -164,15 +175,20 @@ export function useGameRunController({ projectId, enabled = true, startRequest =
     void mutate('POST');
   };
   const stop = () => { autoInstallArmed.current = false; void mutate('DELETE'); };
-  async function installDependencies(runAfter: boolean) {
-    if (installController.current || busy) return;
+  async function installDependencies(runAfter: boolean, cancelId?: string) {
+    if (cancelId) {
+      // A late progress read must never restart the game after Cancel.
+      installController.current?.abort();
+    } else if (installController.current || busy) return;
     const controller = new AbortController(); installController.current = controller;
     setInstallRequestError(null);
-    setInstallLogTail('');
-    setInstallation({ status: 'installing', runAfter });
+    if (!cancelId) setInstallLogTail('');
+    setInstallation({ status: 'installing', runAfter, cancelling: !!cancelId });
     const endpoint = `/api/projects/${encodeURIComponent(projectId)}/game/install-deps`;
     try {
-      let result = await readGameResponse<GameInstallDepsResult>(await fetch(endpoint, { method: 'POST', signal: controller.signal }));
+      const url = cancelId ? `${endpoint}?installId=${encodeURIComponent(cancelId)}` : endpoint;
+      let result = await readGameResponse<GameInstallDepsResult>(await fetch(url, { method: cancelId ? 'DELETE' : 'POST', signal: controller.signal }));
+      const installId = result.installId;
       while (result.status === 'installing') {
         if (controller.signal.aborted) return;
         if (result.logTail) setInstallLogTail(result.logTail);
@@ -180,6 +196,7 @@ export function useGameRunController({ projectId, enabled = true, startRequest =
         await new Promise<void>(resolve => window.setTimeout(resolve, 750));
         if (controller.signal.aborted) return;
         result = await readGameResponse<GameInstallDepsResult>(await fetch(endpoint, { signal: controller.signal }));
+        if (installId && result.installId !== installId) throw new Error('Dependency installation has changed');
       }
       if (controller.signal.aborted) return;
       if (result.logTail) setInstallLogTail(result.logTail);
@@ -225,7 +242,8 @@ export function useGameRunController({ projectId, enabled = true, startRequest =
   };
 
   let statusLabel = '';
-  if (installing) statusLabel = t('gameRun.installing');
+  if (installing) statusLabel = t(installation.cancelling ? 'gameRun.stopping' : 'gameRun.installing');
+  else if (!active && installation?.reasonCode === 'INSTALL_CANCELLED') statusLabel = t('gameRun.status.exited');
   else if (!active && installation?.status === 'installed') statusLabel = t('gameRun.installed');
   else if (!active && installation?.status === 'failed') statusLabel = t('gameRun.installFailed');
   else if (run.reasonCode === 'DEPENDENCIES_MISSING') statusLabel = t('gameRun.packagesRequired');
@@ -234,6 +252,7 @@ export function useGameRunController({ projectId, enabled = true, startRequest =
   return {
     enabled, run, busy, error, requestError, installation, installLogTail, installRequestError, installing, active, url,
     openFailed, statusLabel, start, stop, installDependencies, openBrowser,
+    cancelInstallation: installation?.installId && installing ? () => installDependencies(false, installation.installId) : null,
   };
 }
 
@@ -265,7 +284,7 @@ export function GameRunNotice({ controller, disabled, onOpenSettings }: {
   const t = useT();
   const { run, busy, error, requestError, installation, installLogTail, installRequestError, installing, active, openFailed } = controller;
   const dependencyInfo = installation ?? run;
-  const nodeMissing = dependencyInfo.reasonCode === 'NODE_MISSING' || dependencyInfo.reasonCode === 'PACKAGE_MANAGER_MISSING';
+  const nodeMissing = dependencyInfo.reasonCode === 'NODE_INCOMPATIBLE' || dependencyInfo.reasonCode === 'NODE_MISSING' || dependencyInfo.reasonCode === 'PACKAGE_MANAGER_MISSING';
   const needsDependencies = run.reasonCode === 'DEPENDENCIES_MISSING' && installation?.status !== 'installed' && !active && !installing;
   const logTail = installation?.logTail ?? (needsDependencies ? installLogTail : '');
   const showInstallCommand = !active && (needsDependencies || installing || installation?.status === 'failed');
@@ -278,13 +297,15 @@ export function GameRunNotice({ controller, disabled, onOpenSettings }: {
   const content = error || reason || installing || installation?.reasonCode || nodeMissing || (showInstallCommand && installCommand)
     || detail || guidance.length || openFailed || needsDependencies || logTail;
   if (!content) return null;
-  const tone = !installing && (error || run.status === 'failed' || installation?.status === 'failed') ? 'danger' : undefined;
+  const tone = !installing && installation?.reasonCode !== 'INSTALL_CANCELLED'
+    && (error || run.status === 'failed' || installation?.status === 'failed') ? 'danger' : undefined;
   return <section className={styles.notice} data-tone={tone} data-testid="game-run-notice" aria-label={t('gameRun.title')}>
     {error ? <p role="alert">{t(requestError?.code ? gameRunErrorKey(requestError.code) : 'gameRun.requestFailed')}</p> : null}
     {reason ? <p>{reason}</p> : null}
     {installation?.reasonCode ? <p role="alert">{t(gameRunErrorKey(installRequestError?.code ?? installation.reasonCode))}</p> : null}
     {nodeMissing ? <p>{t('gameRun.nodeGuide')}{' '}<a href="https://nodejs.org/en/download" target="_blank" rel="noreferrer">{t('gameRun.nodeDownload')}</a></p> : null}
-    {installing ? <p>{t(installation?.runAfter ? 'gameRun.installAndRunHint' : 'gameRun.installOnlyHint')}</p> : null}
+    {installing && installation && !installation.cancelling ? <p>{t(installation.runAfter ? 'gameRun.installAndRunHint' : 'gameRun.installOnlyHint')}</p> : null}
+    {controller.cancelInstallation ? <Button size="sm" variant="secondary" onClick={controller.cancelInstallation}>{t('common.cancel')}</Button> : null}
     {!nodeMissing && showInstallCommand && installCommand ? <details className={styles.details}>
       <summary>{t('gameRun.installCommand')}</summary>
       <div className={styles.block}>

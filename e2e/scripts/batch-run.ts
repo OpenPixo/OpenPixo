@@ -4,7 +4,7 @@
 // --real runs the owner's own Codex instead (spends their quota; only with their go-ahead for
 // that run). The bundle gives only the start; the runner takes every recommendation:
 //   ... batch-run.ts --real --replay <bundle dir> [--copies 2] [--stages 2] [--model gpt-6.1-sol] [--reasoning high]
-//       [--codex <codex.cmd>] [--codex-home <~/.codex>] [--resume [--resume-message <text>]] [--only game-2] [--no-desktop]
+//       [--codex <codex.cmd>] [--codex-home <~/.codex>] [--resume [--resume-message <text>] [--approve-revision <sha256>]] [--only game-2] [--no-desktop]
 // --resume continues the games already in --out (same data folders) from their last question form.
 // Each real game also gets a hidden desktop window so the agent's playtest can capture the game;
 // --no-desktop leaves it out (the agent then cannot see its own screen).
@@ -64,6 +64,7 @@ if (process.argv.includes('--real')) {
     process.exit(2);
   }
   const copies = Number(flag('--copies') ?? 1);
+  const approveRevision = flag('--approve-revision');
   const common = {
     ...(quality ? { quality } : {}),
     replay: resolve(replay), stages: Number(flag('--stages') ?? 2),
@@ -71,6 +72,7 @@ if (process.argv.includes('--real')) {
     codexCommand: flag('--codex') ?? join(process.env.APPDATA ?? join(homedir(), 'AppData', 'Roaming'), 'npm', 'codex.cmd'),
     codexHome: flag('--codex-home') ?? join(homedir(), '.codex'),
     resume: process.argv.includes('--resume'),
+    ...(approveRevision ? { approveRevision } : {}),
     desktop: !process.argv.includes('--no-desktop'),
     ...(flag('--resume-message') ? { resumeMessage: flag('--resume-message')! } : {}),
   };
@@ -78,6 +80,10 @@ if (process.argv.includes('--real')) {
   const began = Date.now();
   const only = flag('--only');
   const picked = Array.from({ length: copies }, (_, i) => i).filter(i => !only || only.split(',').includes(`game-${i + 1}`));
+  if (process.argv.includes('--approve-revision') &&
+      (!common.resume || picked.length !== 1 || !approveRevision || !/^[a-f0-9]{64}$/iu.test(approveRevision))) {
+    throw new Error('--approve-revision <sha256> requires --resume and exactly one selected game.');
+  }
   const reports = await pool(picked, Number(flag('--parallel') ?? picked.length),
     (i) => runRealGame({ ...common, name: `game-${i + 1}` }, out, i));
   const meta = { mode: 'real', games: picked.length, ok: reports.filter(r => r.ok).length, wallMs: Date.now() - began, model: common.model, reasoning: common.reasoning, stages: common.stages };

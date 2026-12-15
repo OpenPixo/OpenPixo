@@ -24,7 +24,7 @@ export const byokOpenCodeAgentDef = {
       // root instead of the selected project.
       args.push('--dir', runtimeContext.cwd);
     }
-    appendOpenCodePermissionBypass(args, 'byok-opencode');
+    if (!runtimeContext.readOnlyTurn) appendOpenCodePermissionBypass(args, 'byok-opencode');
     const model = opencodeByokModelId(options.model);
     if (model) args.push('-m', model);
     return args;

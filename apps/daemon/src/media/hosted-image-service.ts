@@ -10,11 +10,8 @@ export function referenceImageCount(body: { image?: unknown; images?: unknown } 
 }
 
 /**
- * Why an agent's image request is refused before anything is priced: the game has a
- * style reference and the request neither passes it (or any image) as `--image` nor says
- * `--no-reference`. The agent still decides; it only has to say which (owner, 2026-11-11).
- * Not attaching it keeps backgrounds, UI and art meant to look different free. A note on
- * the result was ignored by DeepSeek V4.1 Flash in a real run; a refusal it must answer.
+ * An advisory reference still needs the agent to choose a picture or skip it.
+ * An automatic reference is attached separately before pricing.
  */
 export function styleReferenceRefusal(reference: string | null, referenceCount: number, noReference: unknown): string | null {
   if (!reference || referenceCount > 0 || noReference === true) return null;
@@ -34,8 +31,8 @@ export interface HostedImageModelChoice {
  * The agent's image model list shows only `openpixo-image`, so a weaker model asked to
  * match a style reference passed it there, where it cannot be used, or left it out
  * (2026-11-11 skill test on DeepSeek V4.1 Flash). Choosing the service from the
- * references keeps the style reference in the request. Only an agent's request is
- * changed: one the user confirmed must reach the cloud as it was quoted.
+ * references keeps the style reference in the request. For a user's automatic
+ * reference the same choice is made at quote time and when sending the request.
  */
 export function hostedImageModelForReferences(model: string, referenceCount: number): HostedImageModelChoice {
   if (model === OPENPIXO_IMAGE_MODEL && referenceCount > 0) {

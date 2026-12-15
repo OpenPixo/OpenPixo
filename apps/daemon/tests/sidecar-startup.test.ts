@@ -38,6 +38,28 @@ describe('daemon sidecar startup', () => {
     delete process.env.PIXO_WEB_PORT;
   });
 
+  it('refuses arbitrary folder minting and registration changes, and never resets spent proofs on retry', async () => {
+    const { startDaemonSidecar } = await import('../src/sidecar/server.js');
+    const { consumedImportNonces, getDesktopAuthSecret, signDesktopImportToken } = await import('../src/desktop-auth.js');
+    const handle = await startDaemonSidecar({ base: tmpdir(), namespace: 'auth' });
+    const secret = randomBytes(32);
+    const register = (value: Buffer) => handle.invoke(SIDECAR_MESSAGES.REGISTER_DESKTOP_AUTH, { secret: value.toString('base64') });
+    try {
+      await register(secret);
+      consumedImportNonces.set('spent', Date.now() + 50_000);
+      await register(secret);
+      expect(consumedImportNonces.has('spent')).toBe(true);
+      await expect(register(randomBytes(32))).rejects.toThrow();
+      expect(getDesktopAuthSecret()).toEqual(secret);
+      await expect(handle.invoke("mint-import-token", { baseDir: tmpdir() })).rejects.toThrow();
+      expect(() => signDesktopImportToken(secret, 'invalid\nfolder', {
+        nonce: 'nonce', exp: new Date(Date.now() + 50_000).toISOString(),
+      })).toThrow();
+    } finally {
+      await handle.stop();
+    }
+  });
+
   it('starts through the shared daemon startup path and reports live auth state', async () => {
     const { setDesktopAuthSecret } = await import('../src/desktop-auth.js');
     const { startDaemonSidecar } = await import('../src/sidecar/server.js');

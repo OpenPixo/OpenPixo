@@ -2465,18 +2465,17 @@ setInterval(() => {}, 1000);
     const captureDir = mkdtempSync(join(tmpdir(), 'pixo-form-answer-prompt-'));
     tempDirs.push(captureDir);
     const capturePath = join(captureDir, 'prompt.txt');
-    const previousCapturePath = process.env.PIXO_CAPTURE_PROMPT_PATH;
-    process.env.PIXO_CAPTURE_PROMPT_PATH = capturePath;
-    try {
-      await withFakeAgent(
+    await withFakeAgent(
         'opencode',
         `
+if (process.argv.includes('--version')) { console.log('1.0.0'); process.exit(0); }
+if (process.argv.includes('--help')) { console.log('opencode run --format json'); process.exit(0); }
 const fs = require('node:fs');
 let input = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (chunk) => { input += chunk; });
 process.stdin.on('end', () => {
-  fs.writeFileSync(process.env.PIXO_CAPTURE_PROMPT_PATH, input, 'utf8');
+  fs.writeFileSync(${JSON.stringify(capturePath)}, input, 'utf8');
   console.log(JSON.stringify({ type: 'text', part: { text: 'building now' } }));
 });
 `,
@@ -2521,7 +2520,7 @@ process.stdin.on('end', () => {
             'The user has answered the discovery form. Do not re-emit the answered form or repeat fields it already answered.',
           );
           expect(prompt).toContain(
-            'Apply the submitted answers and continue with RULE 2 / RULE 3 or the matching active workflow.',
+            'Apply the submitted answers and continue the current workflow at its next permitted step.',
           );
           expect(prompt).toContain(
             'Only if a new, materially blocking requirement remains unresolved',
@@ -2529,13 +2528,7 @@ process.stdin.on('end', () => {
           expect(prompt).toContain(formAnswers);
         },
       );
-    } finally {
-      if (previousCapturePath == null) {
-        delete process.env.PIXO_CAPTURE_PROMPT_PATH;
-      } else {
-        process.env.PIXO_CAPTURE_PROMPT_PATH = previousCapturePath;
-      }
-    }
+
   });
 });
 

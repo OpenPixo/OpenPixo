@@ -6,10 +6,20 @@ import { test } from "vitest";
 
 import {
   collectRelativeSpecifiers,
+  createsUncheckedFile,
   collectTsNocheckImportViolationsFromSource,
   hasLeadingTsNocheck,
   resolvesRelativeSpecifier,
 } from "../../../scripts/check-ts-nocheck-imports.ts";
+
+test("[P1] new unchecked sources are refused without blocking incremental migration", () => {
+  assert.equal(hasLeadingTsNocheck("// The other module uses @ts-nocheck\nexport const value = 1;"), false);
+  assert.equal(hasLeadingTsNocheck("/// @ts-nocheck\nexport const value = 1;"), true);
+  const unchecked = "// @ts-nocheck\nexport const a = 1;";
+  assert.equal(createsUncheckedFile("apps/daemon/src/new.ts", unchecked), true);
+  assert.equal(createsUncheckedFile("apps/daemon/src/server.ts", unchecked), false);
+  assert.equal(createsUncheckedFile("apps/daemon/src/new.ts", "const text = '@ts-nocheck';"), false);
+});
 
 test("hasLeadingTsNocheck detects a leading pragma, including after an author comment", () => {
   assert.equal(hasLeadingTsNocheck("// @ts-nocheck\nimport x from './x.js';"), true);

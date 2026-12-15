@@ -35,8 +35,8 @@
 // We DO mask keys when reading via the GET endpoint so the UI doesn't
 // echo secrets back into the DOM.
 
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import os from 'node:os';
+import { readFile } from 'node:fs/promises';
+import { writePrivateFileAtomic } from '../storage/private-file.js';
 import path from 'node:path';
 import { MEDIA_PROVIDERS, RENAMED_MEDIA_PROVIDERS, canonicalMediaModelId, findMediaModel } from './models.js';
 import type { MediaProviderAvailability } from '@openpixo/contracts';
@@ -44,7 +44,6 @@ import { codexImageProviderStatus } from './codex-image-runtime.js';
 import { expandHomePrefix } from '../home-expansion.js';
 import { resolveXAIBearer } from '../integrations/xai-credentials.js';
 import { getXAIToken, isXAITokenExpired } from '../integrations/xai-tokens.js';
-import { isSandboxModeEnabled } from '../sandbox-mode.js';
 
 const PROVIDER_IDS = MEDIA_PROVIDERS.map((p) => p.id);
 type ProviderEntry = { apiKey?: string; baseUrl?: string; model?: string };
@@ -237,7 +236,6 @@ async function writeStored(
   aliases?: ModelAliasMap,
 ): Promise<void> {
   const file = configFile(projectRoot);
-  await mkdir(path.dirname(file), { recursive: true });
   // Preserve any existing aliases when the caller doesn't pass them.
   // The Settings UI writes providers only; without this, every
   // provider edit would silently wipe the user's model aliases (issue
@@ -248,7 +246,7 @@ async function writeStored(
   if (Object.keys(resolvedAliases).length > 0) {
     body.aliases = resolvedAliases;
   }
-  await writeFile(file, JSON.stringify(body, null, 2), 'utf8');
+  await writePrivateFileAtomic(file, JSON.stringify(body, null, 2));
 }
 
 function readEnvAliases(): ModelAliasMap {
@@ -307,52 +305,12 @@ function readEnvKey(providerId: string): string | null {
   return null;
 }
 
-function readNestedString(obj: unknown, keys: string[]): string {
-  let cur: unknown = obj;
-  for (const key of keys) {
-    if (!isRecord(cur)) return '';
-    cur = cur[key];
-  }
-  return typeof cur === 'string' && cur.trim() ? cur.trim() : '';
-}
-
-async function readJsonIfPresent(file: string): Promise<JsonRecord | null> {
-  try {
-    const raw = await readFile(file, 'utf8');
-    const parsed = JSON.parse(raw);
-    return isRecord(parsed) ? parsed : null;
-  } catch (err) {
-    if (errorCode(err) === 'ENOENT') return null;
-    // Auth files are best-effort fallbacks. A malformed local auth cache
-    // should not break the Settings page or hide stored provider config.
-    return null;
-  }
-}
-
-function apiKeyFromCodexAuth(data: unknown): string {
-  return readNestedString(data, ['OPENAI_API_KEY']);
-}
-
-async function resolveOpenAIAuthFileCredential(): Promise<OAuthCredential | null> {
-  if (isSandboxModeEnabled(process.env)) return null;
-  const home = os.homedir();
-  const codexAuth = await readJsonIfPresent(
-    path.join(home, '.codex', 'auth.json'),
-  );
-  const apiKey = apiKeyFromCodexAuth(codexAuth);
-  if (apiKey) {
-    return { apiKey, source: 'codex-auth' };
-  }
-
-  return null;
-}
-
 async function resolveXAIOAuthCredential(
   projectRoot: string,
   refreshCredentials = true,
   resolvedDataDir?: string,
 ): Promise<OAuthCredential | null> {
-  // 1. OpenPixo-native xAI OAuth tokens (written by the daemon's own
+  // OpenPixo-native xAI OAuth tokens (written by the daemon's own
   //    xai-oauth.ts client when the user authorizes inside OpenPixo).
   // The media-only override affects media-config.json, never daemon-owned OAuth tokens.
   const dataDir = resolvedDataDir ?? mediaConfigDir(projectRoot);
@@ -370,48 +328,21 @@ async function resolveXAIOAuthCredential(
     };
   }
 
-  if (isSandboxModeEnabled(process.env)) return null;
-
-  // 2. Borrow the xAI OAuth token Hermes wrote to ~/.hermes/auth.json
-  //    when the user ran `hermes auth add xai-oauth`. A user who has already authorized
-  //    Hermes doesn't have to run a second OAuth dance inside OpenPixo.
-  //    (No proactive refresh here — Hermes itself maintains the token,
-  //    and we only borrow what is currently fresh.)
-  const home = os.homedir();
-  const hermesAuth = await readJsonIfPresent(
-    path.join(home, '.hermes', 'auth.json'),
-  );
-  const hermesXaiToken = readNestedString(hermesAuth, [
-    'providers',
-    'xai-oauth',
-    'tokens',
-    'access_token',
-  ]);
-  if (hermesXaiToken) {
-    return { apiKey: hermesXaiToken, source: 'oauth-hermes-xai' };
-  }
-
   return null;
 }
 
 /**
  * Resolve credentials for a provider. Env vars win, then stored config,
- * then provider-specific external credential stores. OpenAI only trusts
- * explicit API keys from Codex auth files; Codex/Hermes OAuth tokens are
- * not valid proof that the Images API can be called.
+ * then an OAuth session explicitly established in this app. Credentials
+ * belonging to other local clients are never read here.
  * Returns { apiKey, baseUrl } where either may be empty string.
  */
 export async function resolveProviderConfig(projectRoot: string, providerId: string): Promise<ProviderEntry> {
   const stored = await readStored(projectRoot);
   const entry = stored[providerId] || {};
   const envKey = readEnvKey(providerId);
-  const needsExternalCredential = !envKey && !entry.apiKey;
-  const externalCredential = needsExternalCredential
-    ? providerId === 'openai'
-      ? await resolveOpenAIAuthFileCredential()
-      : providerId === 'grok'
-        ? await resolveXAIOAuthCredential(projectRoot)
-        : null
+  const externalCredential = !envKey && !entry.apiKey && providerId === 'grok'
+    ? await resolveXAIOAuthCredential(projectRoot)
     : null;
   return {
     apiKey: envKey || entry.apiKey || externalCredential?.apiKey || '',
@@ -456,19 +387,14 @@ export async function readMaskedConfig(
     const entry = stored[id] || {};
     const envKey = readEnvKey(id);
     const hasStoredKey = typeof entry.apiKey === 'string' && entry.apiKey.length > 0;
-    const needsExternalCredential = !envKey && !hasStoredKey;
-    const externalCredential = needsExternalCredential
-      ? id === 'openai'
-        ? await resolveOpenAIAuthFileCredential()
-        : id === 'grok'
-          ? await resolveXAIOAuthCredential(projectRoot, options.refreshCredentials !== false, options.dataDir)
-          : null
+    const externalCredential = !envKey && !hasStoredKey && id === 'grok'
+      ? await resolveXAIOAuthCredential(projectRoot, options.refreshCredentials !== false, options.dataDir)
       : null;
     providers[id] = {
       configured: Boolean(envKey || hasStoredKey || externalCredential?.apiKey),
       source: envKey ? 'env' : hasStoredKey ? 'stored' : externalCredential?.source || 'unset',
       // Show last 4 chars only when stored locally; never echo env-var
-      // or borrowed auth-file/OAuth secrets so power users don't
+      // or OAuth secrets so power users don't
       // accidentally see them in the DOM.
       apiKeyTail: hasStoredKey && entry.apiKey ? entry.apiKey.slice(-4) : '',
       baseUrl: entry.baseUrl || '',
@@ -552,16 +478,13 @@ export async function writeConfig(projectRoot: string, body: unknown) {
 }
 
 /**
- * Idempotent "seed if empty" write for a single provider slot. The chat
- * proxy uses this to mirror a BYOK key into media-config so the agent's
- * image / TTS path picks up the same credential without the user having
- * to paste it twice. Strict rules:
+ * Idempotent write for explicitly configured media credentials. Never seed
+ * from a chat request or copy a key from another client's auth cache.
  *   * No-op when an apiKey is ALREADY stored for `providerId` (the user
  *     may have configured Media independently and we never overwrite).
  *   * No-op when an env-var key resolves for `providerId` (env wins
  *     regardless of disk state — seeding would be invisible).
- *   * No-op when the incoming `apiKey` is empty (we only seed values
- *     the chat layer has just verified upstream).
+ *   * No-op when the incoming `apiKey` is empty.
  *   * Otherwise merge `{ [providerId]: entry }` into the existing
  *     provider map and persist. All other provider slots and aliases
  *     are preserved byte-for-byte.

@@ -14,7 +14,7 @@ interface Piece {
   fps?: number;
 }
 type Surface = Phaser.GameObjects.Image | Phaser.GameObjects.Sprite;
-const inventory: { width: number; height: number; screens: { id: string; target: string; components: Piece[] }[] } = JSON.parse(source);
+const inventory: { width: number; height: number; screens: { id: string; target: string; components: Piece[] }[] } = JSON.parse(source.replace(/^\uFEFF/u, ''));
 
 function pieces(screen: string) {
   const spec = inventory.screens.find(s => s.id === screen);

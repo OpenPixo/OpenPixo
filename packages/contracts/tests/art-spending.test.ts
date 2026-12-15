@@ -80,7 +80,12 @@ describe('art budget turn note', () => {
   });
 
   it('needs no card for style samples while planning', () => {
-    expect(renderArtBudgetTurnNote(budget, { mode: 'ask', planning: true })).toContain('need no art card');
+    for (const mode of ['ask','auto'] as const) {
+      const note = renderArtBudgetTurnNote(budget, { mode, planning: true });
+      expect(note).toContain('need no art card');
+      expect(note).toContain('no image count limit');
+      expect(note).not.toMatch(/host caps|audio and 3D/);
+    }
   });
 
   it('says a used-up budget is used up in every mode', () => {

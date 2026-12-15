@@ -108,7 +108,7 @@ export function GenerateView({
     if (!referenceRequest || !referencePaths.length) return;
     setDetail(null);
     setForm(previous => ({ ...withKind(previous, previous.kind === 'model3d' ? 'model3d' : 'image'),
-      references: referencePaths.slice(0, previous.kind === 'model3d' ? 1 : 3) }));
+      references: [...new Set(referencePaths)].slice(0, previous.kind === 'model3d' ? 1 : 3) }));
     onSection('create');
   }, [referenceRequest, referencePaths]);
   useEffect(() => { if (initialRecipeId) { setPreset(initialRecipeId); onSection('create'); } }, [initialRecipeId]);
@@ -145,7 +145,7 @@ export function GenerateView({
   }, [toCreate]);
   const artStyles = useArtStyles(projectId);
   const pickStyle = useCallback((styleId: string) => { setForm(previous => withStyle(previous, styleId)); toCreate(); }, [toCreate]);
-  // What one costs, on every card: free when the user's own tools make it, else the cloud's price.
+  // What one costs, on every card: own tool when configured, else the cloud's price.
   const { value: media } = useCacheEntry(studioMedia());
   const { value: catalog } = useCacheEntry(studioServices());
   const priceFor = useCallback((capabilities: readonly string[], serviceId: string | null): string | null => {
@@ -153,7 +153,11 @@ export function GenerateView({
     const credits = serviceId ? catalog?.services.find(service => service.id === serviceId)?.credits : undefined;
     return credits === undefined ? null : t('generate.priceFrom', { count: formatCredits(credits, locale) });
   }, [media, catalog, t, locale]);
-  const presetPrice = useCallback((recipe: RecipeSummary) => priceFor(recipe.requires, presetServiceId(recipe.requires)), [priceFor]);
+  const automatic = Boolean(artStyles.projectStyle?.autoReference && artStyles.projectStyle.referenceImage);
+  const presetPrice = useCallback((recipe: RecipeSummary) => {
+    const requires = automatic && recipe.surface === 'image' ? ['i2i'] : recipe.requires;
+    return priceFor(requires, presetServiceId(requires));
+  }, [priceFor, automatic]);
   const [presetKind, setPresetKind] = useState<'all' | 'image' | 'audio'>('all');
   const imagePresets = presets.filter(recipe => recipe.surface === 'image');
   const audioPresets = presets.filter(recipe => recipe.surface === 'audio');
@@ -201,7 +205,7 @@ export function GenerateView({
 
     <Dialog open={Boolean(detail && run && candidate)} onClose={closeDetail} onAfterClose={() => setShownDetail(null)} size="lg" ariaLabelledBy="generate-detail-title" {...STUDIO_DIALOG}>
       {run && candidate && <ResultDetail run={run} candidate={candidate} title={runTitle(run, recipes, locale)} readOnly={viewerOnly}
-        games={games} defaultGameId={projectId}
+        games={games} defaultGameId={projectId} onOpenAccount={onOpenAccount}
         onBack={closeDetail} onSaved={savedInto} onOpenFile={onOpenFile} onSendToChat={onSendToChat}
         onAgain={next => { setForm(requestForGame(next, run, projectId)); setDetail(null); onSection('create'); setAgain(value => value + 1); }}
         onEdit={next => { setForm(requestForGame(next, run, projectId)); setDetail(null); toCreate(); }}
@@ -211,6 +215,7 @@ export function GenerateView({
     </Dialog>
     <Dialog open={preset !== null} onClose={closePreset} onAfterClose={() => setShownPreset(null)} size="lg" ariaLabelledBy="generate-preset-title" {...STUDIO_DIALOG}>
       {visiblePreset && <PresetDrawer recipeId={visiblePreset} projectId={projectId} files={files} uploads={uploads} onUploaded={addUpload} viewerOnly={viewerOnly}
+        onOpenAccount={onOpenAccount}
         onClose={closePreset} onStarted={next => { remember(next); setPreset(null); onSection('library'); }}
         onAdopted={async () => { if (projectId) await onFilesChanged(projectId); }}
         onOpenFile={path => { if (projectId) onOpenFile(projectId, path); }} onOpenExtensions={onOpenExtensions} />}
@@ -219,7 +224,8 @@ export function GenerateView({
       <DialogHeader><DialogTitle id="generate-game-style-title">{t('studio.panel.styleSummary')}</DialogTitle></DialogHeader>
       <DialogBody>
         <ProjectStyleGallery key={projectId} projectId={projectId} viewerOnly={viewerOnly} embedded
-          dimension={game.dimension} assets={game.assets} projectLoading={game.loading} />
+          dimension={game.dimension} assets={game.assets} files={files.map(file => file.name)}
+          projectLoading={game.loading} onImported={() => { void onFilesChanged(projectId); }} />
       </DialogBody>
     </Dialog>}
   </div>;

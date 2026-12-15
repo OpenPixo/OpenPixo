@@ -16,7 +16,7 @@ async function fileInside(root: string, name: string, limit: number) {
   const rel = path.relative(root, file);
   if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) throw new Error('Asset outside the game');
   const info = await stat(file);
-  if (!info.isFile() || info.size > limit) throw new Error('Invalid or oversized visual asset');
+  if (!info.isFile() || info.nlink !== 1 || info.size > limit) throw new Error('Invalid or oversized visual asset');
   return readFile(file);
 }
 
@@ -57,7 +57,7 @@ export async function auditVisualScreen(projectDir: string, probe: string | unde
       if ((error as NodeJS.ErrnoException).code === 'ENOENT' && !requiredTarget && !probe) return;
       throw new Error('Missing or invalid ' + GAME_VISUAL_FILE);
     }
-    const plan: unknown = JSON.parse(raw.toString('utf8'));
+    const plan: unknown = JSON.parse(raw.toString('utf8').replace(/^\uFEFF/u, ''));
     if (!record(plan) || plan.version !== 1 || !size(plan.width) || !size(plan.height) ||
         !Array.isArray(plan.screens) || plan.screens.length > 48) throw new Error('Invalid screen inventory');
     if (!plan.screens.length && !requiredTarget && !probe) return;
@@ -96,8 +96,17 @@ export async function auditVisualScreen(projectDir: string, probe: string | unde
       if (!w || !h || x + w > plan.width || y + h > plan.height) issue(key + ' is outside the screen');
       const frames = item.frames ?? 1, idle = item.idle ?? 0;
       if (!size(frames) || frames > 64 || (idle !== 0 && (!size(idle) || idle > frames))) throw new Error('Invalid frames for ' + key);
-      if (item.kind === 'button') for (const state of ['hover','pressed','disabled']) {
-        if (!Object.hasOwn(item.states, state)) issue(key + ' is missing its ' + state + ' skin');
+      if (item.kind === 'button') {
+        const skins = new Set<string>();
+        for (const state of ['normal', 'hover', 'pressed', 'disabled']) {
+          const skin = item.states[state];
+          if (!Object.hasOwn(item.states, state)) issue(key + ' is missing its ' + state + ' skin');
+          if (typeof skin === 'string') {
+            const normalized = process.platform === 'win32' ? skin.toLowerCase() : skin;
+            if (skins.has(normalized)) issue(key + ' needs distinct button skin files for ' + state);
+            skins.add(normalized);
+          }
+        }
       }
       for (const [state, source] of Object.entries(item.states)) {
         if (!id(state) || ++files > 192 || bytes > 96 * 1024 * 1024) throw new Error('Invalid state or excessive assets for one screen');
@@ -116,7 +125,13 @@ export async function auditVisualScreen(projectDir: string, probe: string | unde
             const m = item.slice;
             if (frames !== 1 || !tuple(m) || m[0]+m[2] >= Math.min(fw,w) || m[1]+m[3] >= Math.min(fh,h)) issue(key + ' has invalid nine-slice margins');
           }
-          if (idle && await baselineSpread(image, fw, frames, idle) > Math.max(2, fh * 0.03)) issue(key + ' idle baseline jumps in ' + name);
+          if (idle) {
+            if (await baselineSpread(image, fw, frames, idle) > Math.max(2, fh * 0.03)) issue(key + ' idle baseline jumps in ' + name);
+          } else if (state === 'normal' && frames === 1 && (meta.pages ?? 1) === 1 && meta.hasAlpha) {
+            // Phaser can report a visible object with a blank texture. Alternate states and animation frames may fade out.
+            const alpha = await image.extractChannel('alpha').raw().toBuffer();
+            if (alpha.every(value => value === 0)) issue(key + ' has a fully transparent normal skin in ' + name);
+          }
         } catch { issue(key + ' missing or invalid asset ' + String(source)); }
       }
     }

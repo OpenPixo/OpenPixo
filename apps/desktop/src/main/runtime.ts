@@ -60,6 +60,8 @@ import {
   guardWebContents,
   isAllowedChildWindowUrl,
   isHostMainFrameSender,
+  isWindowPermissionAllowed,
+  isTrustedAppPage,
   isHttpUrl,
   type GuardedWebContents,
   type HostIpcEvent,
@@ -291,8 +293,10 @@ export function signDesktopImportToken(
   baseDir: string,
   options: { nonce: string; exp: string },
 ): string {
-  const signature = createHmac("sha256", secret)
-    .update(`${baseDir}\n${options.nonce}\n${options.exp}`)
+  if (!baseDir || /[\0\r\n]/u.test(baseDir)) throw new Error("invalid folder");
+  const importKey = createHmac("sha256", secret).update("openpixo-folder-import-v2").digest();
+  const signature = createHmac("sha256", importKey)
+    .update(JSON.stringify([baseDir, options.nonce, options.exp]))
     .digest("base64url");
   return [options.nonce, options.exp, signature].join(DESKTOP_IMPORT_TOKEN_FIELD_SEP);
 }
@@ -1997,8 +2001,11 @@ export async function createDesktopRuntime(options: DesktopRuntimeOptions): Prom
   // Privileged host IPC answers only this runtime's main window, top frame
   // (`isHostMainFrameSender`). The handlers below are registered before the
   // window exists and only run after it does.
+  const ownsAppPage = (id: number): boolean =>
+    !window.isDestroyed() && window.webContents.id === id
+    && isTrustedAppPage(window.webContents.mainFrame.url, pendingUrl ?? currentUrl);
   const isHostSender = (event: HostIpcEvent): boolean =>
-    isHostMainFrameSender(event, (id) => !window.isDestroyed() && window.webContents.id === id);
+    isHostMainFrameSender(event, ownsAppPage);
   const requireHostSender = (event: HostIpcEvent): void => {
     if (!isHostSender(event)) {
       throw new Error(`host IPC is only available to the main ${PRODUCT_NAME} window`);
@@ -2322,6 +2329,13 @@ export async function createDesktopRuntime(options: DesktopRuntimeOptions): Prom
     width: 1280,
   });
   const mainWebContentsId = window.webContents.id;
+  // A subframe shares the main window's WebContents. Check both frame
+  // identity and the application URL before granting clipboard access.
+  session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) =>
+    isWindowPermissionAllowed(permission, Boolean(contents && details.isMainFrame && ownsAppPage(contents.id))));
+  session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
+    callback(isWindowPermissionAllowed(permission, details.isMainFrame && ownsAppPage(contents.id)));
+  });
   webviewHostIds.add(mainWebContentsId);
   window.webContents.once("destroyed", () => webviewHostIds.delete(mainWebContentsId));
   installWindowChromeCssHook(window);
@@ -2774,9 +2788,10 @@ export async function createDesktopRuntime(options: DesktopRuntimeOptions): Prom
   // origin may (`decideMainWindowNavigation`). Programmatic `loadURL` — the
   // app, the crash screen — does not raise these events.
   const leaveMainWindow = (event: { preventDefault(): void }, url: string): void => {
-    if (decideMainWindowNavigation(url, currentUrl ?? pendingUrl) === "allow") return;
+    const decision = decideMainWindowNavigation(url, currentUrl ?? pendingUrl);
+    if (decision === "allow") return;
     event.preventDefault();
-    if (isHttpUrl(url)) void shell.openExternal(url);
+    if (decision === "external") void shell.openExternal(url);
   };
   window.webContents.on("will-navigate", (event, url) => {
     // A `mailto:` never belongs in this window. Hand it to the local mail
@@ -2895,6 +2910,7 @@ export async function createDesktopRuntime(options: DesktopRuntimeOptions): Prom
   }
 
   let pendingUpdateDialogRequest: OpenPixoHostUpdaterOpenDialogRequest | null = null;
+  let appMounted = false;
   let revealed = false;
   let revealing = false;
 
@@ -2951,6 +2967,7 @@ export async function createDesktopRuntime(options: DesktopRuntimeOptions): Prom
     // A timeout/crash fallback can also reveal a window. Only a mounted,
     // healthy app is a successful updater desktop observation.
     if (mounted && !rendererFailed && revealed && !window.isDestroyed()) {
+      appMounted = true;
       try { options.onMainWindowReady?.(); } catch {}
     }
   };
@@ -3098,7 +3115,7 @@ export async function createDesktopRuntime(options: DesktopRuntimeOptions): Prom
   void tick();
 
   return {
-    ownsWebContents(id: number): boolean { return !window.isDestroyed() && window.webContents.id === id; },
+    ownsWebContents: ownsAppPage,
     async click(input) {
       if (window.isDestroyed()) return { clicked: false, found: false };
       const selector = JSON.stringify(input.selector);
@@ -3220,6 +3237,9 @@ export async function createDesktopRuntime(options: DesktopRuntimeOptions): Prom
         updatedAt: new Date().toISOString(),
         url: resolveDesktopStatusUrl(currentUrl, pendingUrl),
         windowVisible: !window.isDestroyed() && window.isVisible(),
+        rendererReady: appMounted && !rendererFailed && !window.isDestroyed() && !window.webContents.isDestroyed()
+          && !window.webContents.isCrashed() && !window.webContents.isLoadingMainFrame()
+          && window.webContents.getURL().startsWith("openpixo://app/"),
       };
     },
   };

@@ -7,6 +7,24 @@ import { codeRecipeWaitExitCode, recipeWaitExitCode } from '../src/recipes/recip
 import { renderRecipeParams, renderRecipeTemplate } from '../src/recipes/template.js';
 
 describe('recipe manifest and CLI contracts', () => {
+  it('requires icon checks to target a grid with one final image per cell', () => {
+    const manifest = recipeManifest();
+    const checks = [{ check: 'icon-cell', params: { items: 'coin, bell' } }];
+    const slice = { op: 'slice', params: { grid: '2x2' }, keep: false };
+    const resize = { op: 'resize', params: { width: 32, height: 32 } };
+    const recipe = { ...manifest.pixo.recipe, checks, postprocess: [slice, resize] };
+    const valid = (value: unknown) => PluginManifestSchema.safeParse({ ...manifest, pixo: { kind: 'recipe', recipe: value } }).success;
+    expect(valid(recipe)).toBe(true);
+    for (const invalid of [
+      { ...recipe, surface: 'audio' },
+      { ...recipe, checks: [{ check: 'icon-cell' }] },
+      { ...recipe, postprocess: [resize] },
+      { ...recipe, postprocess: [slice] },
+      { ...recipe, postprocess: [slice, slice, resize] },
+      { ...recipe, postprocess: [slice, { ...resize, keep: false }] },
+    ]) expect(valid(invalid)).toBe(false);
+  });
+
   it('accepts recipe manifests and rejects unknown variables, unsafe directories, and input types', () => {
     expect(PluginManifestSchema.safeParse(recipeManifest()).success).toBe(true);
     for (const value of [

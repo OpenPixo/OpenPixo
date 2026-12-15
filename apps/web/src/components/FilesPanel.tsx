@@ -281,16 +281,18 @@ export function FilesPanel({
     if (existing !== currentDir) openDir(existing);
   }, [files, folders, currentDir, openDir]);
 
+  const filesByName = useMemo(() => new Map(files.map((file) => [file.name, file])), [files]);
+  const fileNames = useMemo(() => [...filesByName.keys()], [filesByName]);
+
   // Prune selections that no longer exist (refresh / delete within the
   // project; the parent remounts the browser per project).
   useEffect(() => {
     setSelected((previous) => {
       if (previous.size === 0) return previous;
-      const names = new Set(files.map((file) => file.name));
-      const next = new Set([...previous].filter((name) => names.has(name)));
+      const next = new Set([...previous].filter((name) => filesByName.has(name)));
       return next.size === previous.size ? previous : next;
     });
-  }, [files]);
+  }, [filesByName]);
 
   // ---- The run's building preview --------------------------------------
   // The page the run is currently building, if it has produced one. Only HTML
@@ -331,7 +333,6 @@ export function FilesPanel({
   const dirCounts = useMemo(() => descendantFileCounts(files), [files]);
   const pluginFolders = usePluginFolders(files, hiddenPluginActionPaths);
   const showPluginFolders = !listing.flat && currentDir === '' && pluginFolders.length > 0;
-  const filesByName = useMemo(() => new Map(files.map((file) => [file.name, file])), [files]);
   const incremental = useIncrementalRender(
     layout === 'grid' ? GRID_RENDER_BATCH : LIST_RENDER_BATCH,
     `${layout}\u0000${currentDir}\u0000${typeFilter}\u0000${query}`,
@@ -726,7 +727,7 @@ export function FilesPanel({
       </div>
       {menu ? <EntryMenu projectId={projectId} position={menu} actions={menuActions(menu.name)} t={t} onClose={closeMenu} /> : null}
       {assets.render({
-        fileNames: files.map((file) => file.name),
+        fileNames,
         onOpenFile,
         onAddToChat: viewerOnly ? undefined : (path) => addToChat([path]),
         onImageSaved: imageSaved,

@@ -1,3 +1,6 @@
+import { randomBytes } from 'node:crypto';
+import { TERMINAL_SESSION_HEADER } from '@openpixo/contracts';
+import { recheckUserApproval, userApprovalForRequest } from '../http/user-approval.js';
 import type { Express } from 'express';
 import type { RouteDeps } from '../server-context.js';
 import type { createTerminalService } from '../terminals.js';
@@ -22,6 +25,8 @@ export interface RegisterTerminalRoutesDeps
 export function registerTerminalRoutes(app: Express, ctx: RegisterTerminalRoutesDeps) {
   const { db, terminals, authorizeProjectRequest } = ctx;
   const { sendApiError, createSseResponse } = ctx.http;
+  // A tab id and project id by themselves never grant control of a shell.
+  const grants = new WeakMap<object, { secret: string; stillHolds: () => boolean }>();
   const { PROJECTS_DIR } = ctx.paths;
   const { getProject } = ctx.projectStore;
   const { resolveProjectDir } = ctx.projectFiles;
@@ -38,8 +43,24 @@ export function registerTerminalRoutes(app: Express, ctx: RegisterTerminalRoutes
       sendApiError(res, 404, 'TERMINAL_NOT_FOUND', 'terminal not found');
       return null;
     }
+    const grant = grants.get(session);
+    if (!grant || req.get(TERMINAL_SESSION_HEADER) !== grant.secret || !grant.stillHolds()) {
+      sendApiError(res, 403, 'FORBIDDEN', 'Terminal session approval required');
+      return null;
+    }
     return session;
   };
+
+  app.post('/api/projects/:id/terminals/:tid/attach', async (req, res) => {
+    if (!await authorizeProjectRequest(req, res, req.params.id, { mode: 'write', capability: 'writeFiles' })) return;
+    const session = terminals.get(req.params.tid);
+    if (!session || session.projectId !== req.params.id) return sendApiError(res, 404, 'TERMINAL_NOT_FOUND', 'terminal not found');
+    const approval = userApprovalForRequest(req);
+    if (!approval || !approval.stillHolds()) return sendApiError(res, 403, 'FORBIDDEN', 'Terminal approval required');
+    const secret = randomBytes(32).toString('base64url');
+    grants.set(session, { secret, stillHolds: approval.stillHolds });
+    res.set('Cache-Control', 'no-store').set(TERMINAL_SESSION_HEADER, secret).json({ ok: true });
+  });
 
   app.get('/api/projects/:id/terminals', async (req, res) => {
     if (!getProject(db, req.params.id)) {
@@ -60,6 +81,11 @@ export function registerTerminalRoutes(app: Express, ctx: RegisterTerminalRoutes
       req.params.id,
       { mode: 'write', capability: 'writeFiles' },
     )) return;
+    const approval = userApprovalForRequest(req);
+    if (!approval || !recheckUserApproval(req, res)) {
+      if (!approval) sendApiError(res, 403, 'FORBIDDEN', 'Terminal approval required');
+      return;
+    }
     const body = req.body || {};
     const cwd = resolveProjectDir(PROJECTS_DIR, project.id, project.metadata);
     try {
@@ -70,7 +96,10 @@ export function registerTerminalRoutes(app: Express, ctx: RegisterTerminalRoutes
         rows: body.rows,
         shell: typeof body.shell === 'string' ? body.shell : null,
       });
-      res.json({ terminal: terminals.statusBody(session) });
+      if (!recheckUserApproval(req, res)) { terminals.kill(session, 'SIGTERM'); return; }
+      const secret = randomBytes(32).toString('base64url');
+      grants.set(session, { secret, stillHolds: approval.stillHolds });
+      res.set('Cache-Control', 'no-store').set(TERMINAL_SESSION_HEADER, secret).json({ terminal: terminals.statusBody(session) });
     } catch (err: any) {
       // The most common failure is a missing/uncompiled node-pty native
       // addon — surface it as a 500 with the underlying message so the

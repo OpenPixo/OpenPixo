@@ -147,10 +147,14 @@ export interface ProjectMetadata {
   artStyleId?: string | null;
   /**
    * Project-relative image new art should match, usually the style sample the user
-   * picked while planning. Only advisory: an agent's image request without a reference
-   * is told about it, never given it. Changed only through the style-reference endpoint.
+   * picked while planning. Advisory unless the user opts into automatic use.
+   * Style reference settings are changed only through the style-reference endpoint.
    */
   styleReference?: string | null;
+  /** Only the user can opt in to sending this image with new game artwork. */
+  styleReferenceAuto?: boolean;
+  /** SHA-256 of the bytes the user approved for automatic reuse. Set by the style-reference endpoint. */
+  styleReferenceDigest?: string;
   /** New-project wizard answers (genre, art direction, display, controls); an explicit prompt input. */
   gameSetup?: GameProjectSetup;
   /** Daemon-owned plan state of a new game; absent when the project needs no plan. */
@@ -418,7 +422,11 @@ export interface UpdateProjectRequest {
   name?: string;
   skillId?: string | null;
   pendingPrompt?: string | null;
-  metadata?: ProjectMetadata | null;
+  /** A field patch. Omitted fields survive. Clear lists with [] and an optional entry with null. */
+  metadata?: Omit<Partial<ProjectMetadata>, 'entryFile'> & { entryFile?: string | null };
+  /** Compare a full form to its read revision, or a folder picker to just its own field. */
+  expectedUpdatedAt?: number;
+  expectedLinkedDirs?: string[];
   customInstructions?: string | null;
 }
 

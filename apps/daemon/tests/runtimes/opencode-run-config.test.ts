@@ -24,7 +24,7 @@ describe('skills on the bundled OpenCode', () => {
     const permission = permissionOf(openCodeRunExtraConfig('openpixo-agent', PROVIDER, true));
     expect(permission.skill).toBe('deny');
     expect(permission.edit).toBe('deny');
-    // No shell until the read-only guard plugin loads and restores the checked rules.
+    // No shell, even when no guard plugin can load.
     expect(permission.bash).toBe('deny');
   });
 
@@ -56,11 +56,11 @@ describe('skills on the bundled OpenCode', () => {
     expect(openCodeRunExtraConfig('opencode', null, false)).toBeNull();
   });
 
-  it("does not change the user's own OpenCode CLI", () => {
+  it("keeps the user's own OpenCode config outside Plan", () => {
     expect(openCodeRunExtraConfig('opencode', null, false)).toBeNull();
     const readOnly = permissionOf(openCodeRunExtraConfig('opencode', null, true));
     expect(readOnly.edit).toBe('deny');
-    expect(readOnly.skill).toBeUndefined();
+    expect(readOnly.skill).toBe('deny');
   });
 
   it.each(['claude', 'codex'])('adds nothing for %s', (agentId) => {

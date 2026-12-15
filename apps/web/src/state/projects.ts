@@ -1,3 +1,4 @@
+import { forgetTerminal, rememberTerminal, terminalHeaders } from '../providers/terminal-stream';
 import { PRODUCT_NAME } from '@openpixo/contracts';
 // Project / conversation / message / tab persistence — backed by the
 // daemon's SQLite store. All writes round-trip through HTTP so projects
@@ -11,7 +12,7 @@ import { coalescedGet, evictCoalescedGet } from '../lib/coalesced-get';
 import { isDaemonProxyConnectionFailure } from '../runtime/daemon-proxy-failure';
 import { BackoffController, type BackoffOptions } from '../lib/backoff';
 
-import { API_ERROR_CODES, type ApiErrorCode } from '@openpixo/contracts';
+import { API_ERROR_CODES, type ApiErrorCode, type UpdateProjectRequest } from '@openpixo/contracts';
 import type { AppliedPluginSnapshot, ApplyResult, ChatSessionMode, CreateConversationRequest, CreateProjectExampleReference, DuplicateProjectResponse, CreatePluginShareProjectResponse, CreateTerminalRequest, ImportFolderRequest, ImportFolderResponse, InstalledPluginRecord, PluginDuplicateProjectResponse, PluginInstallOutcome, PluginShareAction, ProjectPluginFolderInstallRequest, TerminalSession } from '@openpixo/contracts';
 import { randomUUID } from '../utils/uuid';
 
@@ -507,10 +508,7 @@ export async function deleteTemplate(id: string): Promise<boolean> {
   }
 }
 
-type ProjectPatch = Omit<Partial<Project>, 'pendingPrompt' | 'customInstructions'> & {
-  pendingPrompt?: Project['pendingPrompt'] | null;
-  customInstructions?: string | null;
-};
+type ProjectPatch = UpdateProjectRequest & { updatedAt?: number };
 
 export async function patchProject(
   id: string,
@@ -981,7 +979,7 @@ export async function saveMessage(
 // Interactive PTY sessions rooted at the project working directory. The daemon
 // streams output down over SSE (`GET .../stream`) and accepts keystrokes /
 // resizes back up over plain POST — see `packages/contracts/src/api/terminals.ts`.
-// `<TerminalViewer>` drives `terminalStreamUrl` directly via EventSource; these
+// `<TerminalViewer>` uses an authenticated request to `terminalStreamUrl`; these
 // helpers cover the request/response endpoints.
 
 export async function createTerminal(
@@ -995,13 +993,13 @@ export async function createTerminal(
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...({}),
         },
         body: JSON.stringify(init ?? {}),
       },
     );
     if (!resp.ok) return null;
     const json = (await resp.json()) as { terminal: TerminalSession };
+    if (json.terminal?.id) rememberTerminal(projectId, json.terminal.id, resp);
     return json.terminal ?? null;
   } catch {
     return null;
@@ -1028,7 +1026,7 @@ export async function sendTerminalStdin(
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...({}),
+          ...await terminalHeaders(projectId, terminalId),
         },
         body: JSON.stringify({ data }),
       },
@@ -1052,7 +1050,7 @@ export async function resizeTerminal(
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...({}),
+          ...await terminalHeaders(projectId, terminalId),
         },
         body: JSON.stringify({ cols, rows }),
       },
@@ -1079,10 +1077,11 @@ export async function killTerminal(
       `/api/projects/${encodeURIComponent(projectId)}/terminals/${encodeURIComponent(terminalId)}/kill`,
       {
         method: 'POST',
-        ...({}),
+        headers: await terminalHeaders(projectId, terminalId),
         ...(options.keepalive ? { keepalive: true } : {}),
       },
     );
+    if (resp.ok) forgetTerminal(projectId, terminalId);
     return resp.ok;
   } catch {
     return false;

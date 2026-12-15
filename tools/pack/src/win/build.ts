@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFile, rm, stat, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { publicUpdateFeedUrl, releaseNamespace } from "@openpixo/release";
 
 import { ToolPackCache } from "../cache/index.js";
 import type { ToolPackConfig } from "../config/index.js";
@@ -12,12 +13,14 @@ import {
 } from "./app.js";
 
 import { pathExists } from "./fs.js";
-import { materializeCachedUnpackedForInstaller, runElectronBuilder } from "./builder.js";
+import { assertMaterializedUnpackedVersionConsistency, materializeCachedUnpackedForInstaller, runElectronBuilder } from "./builder.js";
 import {
   readBuiltAppManifest,
   readPackagedVersion,
 } from "./manifest.js";
-import { buildWinLauncherPayloadArchive } from "./payload.js";
+import { buildWinLauncherPayloadArchive, validateWinLauncherPayloadArchive } from "./payload.js";
+import { assertWinReleaseSigning } from "./sign.js";
+import { verifyWinDistribution } from "./signed-archive.js";
 import { resolveWinPaths } from "./paths.js";
 import {
   collectWinSizeReport,
@@ -59,6 +62,12 @@ async function writeLocalLatestYml(config: ToolPackConfig, paths: WinPaths): Pro
 }
 
 export async function packWin(config: ToolPackConfig): Promise<WinPackResult> {
+  assertWinReleaseSigning(config);
+  if (config.releaseChannel != null && (
+    config.namespace !== releaseNamespace(config.releaseChannel, "win")
+    || config.updateMetadataUrl !== publicUpdateFeedUrl(config.releaseChannel)
+    || !shouldBuildWinNsisInstaller(config.to)
+  )) throw new Error("Public Windows builds require the channel's exact namespace, update feed and NSIS installer");
   const paths = resolveWinPaths(config);
   const cache = new ToolPackCache(config.roots.cacheRoot);
   const timings: WinPackTiming[] = [];
@@ -86,10 +95,12 @@ export async function packWin(config: ToolPackConfig): Promise<WinPackResult> {
   };
 
   await runPhase("target-artifact-cleanup", async () => {
+    // A full installer cache hit never materializes the intermediate archives.
+    // Do not seed launcher updates from leftovers of a previous build.
+    await rm(paths.installerBasePayloadPath, { force: true });
+    await rm(paths.installerOverlayPayloadPath, { force: true });
     if (!hasNsisTarget) {
       await rm(paths.setupPath, { force: true });
-      await rm(paths.installerBasePayloadPath, { force: true });
-      await rm(paths.installerOverlayPayloadPath, { force: true });
       await rm(paths.latestYmlPath, { force: true });
     }
     if (!hasZipTarget) {
@@ -123,9 +134,6 @@ export async function packWin(config: ToolPackConfig): Promise<WinPackResult> {
     }, resourceTree);
     segments.push(...builderSegments);
   });
-  await runPhase("latest-yml", async () => {
-    await writeLocalLatestYml(config, paths);
-  });
   let builtApp = await readBuiltAppManifest(paths);
   if (hasLauncherPayloadTarget) {
     builtApp = await runPhase("payload-unpacked-materialize", async () => {
@@ -135,13 +143,28 @@ export async function packWin(config: ToolPackConfig): Promise<WinPackResult> {
         ? materializeCachedUnpackedForInstaller(paths, packagedVersion)
         : materializeCachedUnpackedForInstaller(builtApp.unpackedRoot, paths, packagedVersion);
     });
+    const target = builtApp;
+    await runPhase("verify-distribution", async () => {
+      await verifyWinDistribution(paths, target, { nsis: hasNsisTarget, zip: hasZipTarget, signed: config.signed });
+      await assertMaterializedUnpackedVersionConsistency(target.unpackedRoot, await readPackagedVersion(config));
+    });
     await runPhase("payload-artifact", async () => {
-      if (builtApp == null) throw new Error("cannot build Windows launcher payload without a built app manifest");
-      segments.push(...await buildWinLauncherPayloadArchive(config, paths, builtApp, cache, {
-        seedFromInstallerPayload: hasNsisTarget,
+      segments.push(...await buildWinLauncherPayloadArchive(config, paths, target, cache, {
+        seedFromInstallerPayload: hasNsisTarget && !config.signed,
       }));
+      await validateWinLauncherPayloadArchive({
+        expectedVersion: await readPackagedVersion(config),
+        namespace: config.namespace,
+        payloadPath: paths.launcherPayloadPath,
+        workspaceRoot: config.workspaceRoot,
+        expectedApp: target,
+        signed: config.signed,
+      });
     });
   }
+  await runPhase("latest-yml", async () => {
+    await writeLocalLatestYml(config, paths);
+  });
   const sizeReport = await runPhase("size-report", async () => collectWinSizeReport(config, paths, builtApp));
   return {
     blockmapPath: (await pathExists(paths.blockmapPath)) ? paths.blockmapPath : null,

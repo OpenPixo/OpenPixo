@@ -124,7 +124,7 @@ describe('the 生成 page surface', () => {
       http: { requireLocalDaemonRequest: (_req: express.Request, _res: express.Response, next: express.NextFunction) => next(), isLocalSameOrigin: () => true, resolvedPortRef: { current: 0 }, anyAgentRunActive: () => false,
         sendApiError: (res: express.Response, status: number, code: string, message: string) => res.status(status).json({ error: { code, message } }) } as never,
       authorizeProjectRequest: async () => true, authorizeProjectToolRequest: async () => true as never, resources: { listAllSkills: async () => [] },
-      artBudget: { ledger, openpixoHosted: hosted, hasSession: async () => true },
+      artBudget: { ledger, openpixoHosted: hosted, availableCredits: async () => 1000, hasSession: async () => true },
     });
     server = app.listen(0, '127.0.0.1');
     await new Promise(resolve => server.once('listening', resolve));

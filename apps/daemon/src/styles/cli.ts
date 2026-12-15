@@ -10,8 +10,14 @@ const USAGE = `${PRODUCT_CLI_NAME} style list [--json]
 ${PRODUCT_CLI_NAME} style info <id> [--json]
 ${PRODUCT_CLI_NAME} style set <projectId> <styleId|none> [--json]
 ${PRODUCT_CLI_NAME} style get <projectId> [--json]
-${PRODUCT_CLI_NAME} style reference <projectId> [<project-relative image>|none] [--json]
-  Show or set the image new art should match. An agent's image made without --image is told about it.`;
+${PRODUCT_CLI_NAME} style reference <projectId> [<project-relative image> [--auto|--manual]|none] [--json]
+  Show the reference, pick a project image or clear it with none.
+  --auto sends the image with supported game art requests. Only the user can enable this.
+  --manual (default) keeps the image for guidance only.`;
+
+function referenceText({ referenceImage, autoReference }: ProjectArtStyleResponse): string {
+  return `Style reference: ${referenceImage ?? 'none'}${autoReference ? ' (automatic)' : ''}`;
+}
 
 function styleText(style: ArtStyle): string {
   return [
@@ -32,11 +38,12 @@ export async function runStyleCli(args: string[]): Promise<void> {
     const command = args[0];
     if (!['list', 'info', 'set', 'get', 'reference'].includes(command!)) throw new Error(USAGE);
     const { values, positionals } = parseArgs({ args: args.slice(1), allowPositionals: true, options: {
-      json: { type: 'boolean' }, 'daemon-url': { type: 'string' },
+      json: { type: 'boolean' }, 'daemon-url': { type: 'string' }, auto: { type: 'boolean' }, manual: { type: 'boolean' },
     } });
     const expected = command === 'list' ? 0 : command === 'set' ? 2 : 1;
     const settingReference = command === 'reference' && positionals.length === 2;
     if (positionals.length !== expected && !settingReference) throw new Error(USAGE);
+    if ((values.auto || values.manual) && (!settingReference || positionals[1] === 'none' || (values.auto && values.manual))) throw new Error(USAGE);
     const base = (await resolveDaemonUrl({ flagUrl: values['daemon-url'] ?? null })).replace(/\/$/, '');
     const route = command === 'list' ? '/api/styles' : command === 'info'
       ? `/api/styles/${encodeURIComponent(positionals[0]!)}`
@@ -46,7 +53,8 @@ export async function runStyleCli(args: string[]): Promise<void> {
     if (process.env.PIXO_TOOL_TOKEN) headers.authorization = `Bearer ${process.env.PIXO_TOOL_TOKEN}`;
     const body: SetProjectArtStyleRequest | SetProjectStyleReferenceRequest | undefined = command === 'set'
       ? { styleId: positionals[1] === 'none' ? null : positionals[1]! }
-      : settingReference ? { path: positionals[1] === 'none' ? null : positionals[1]! } : undefined;
+      : settingReference ? { path: positionals[1] === 'none' ? null : positionals[1]!,
+          ...(values.auto || values.manual ? { autoReference: values.auto === true } : {}) } : undefined;
     const response = await fetch(`${base}${route}`, { method: body ? 'PUT' : 'GET', headers,
       ...(body ? { body: JSON.stringify(body) } : {}) });
     const result = await response.json();
@@ -58,11 +66,11 @@ export async function runStyleCli(args: string[]): Promise<void> {
     if (json) console.log(JSON.stringify(result, null, 2));
     else if (command === 'list') console.log((result as StylesResponse).styles.map(style => `${style.id}\t${style.title}`).join('\n'));
     else if (command === 'info') console.log(styleText((result as StyleResponse).style));
-    else if (command === 'reference') console.log(`Style reference: ${(result as ProjectArtStyleResponse).referenceImage ?? 'none'}`);
+    else if (command === 'reference') console.log(referenceText(result as ProjectArtStyleResponse));
     else {
-      const { styleId, style, referenceImage } = result as ProjectArtStyleResponse;
+      const { styleId, style } = result as ProjectArtStyleResponse;
       console.log(`Art style: ${style ? `${style.title} (${style.id})` : styleId ?? 'none'}`);
-      console.log(`Style reference: ${referenceImage ?? 'none'}`);
+      console.log(referenceText(result as ProjectArtStyleResponse));
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

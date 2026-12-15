@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Button, Input } from '@openpixo/components';
-import type { CharacterCard, ProjectFile, RecipeCodeRunResponse, RecipeDetail, RecipeRun } from '@openpixo/contracts';
+import { canUseGameStyleReference, type CharacterCard, type ProjectFile, type RecipeCodeRunResponse, type RecipeDetail, type RecipeRun } from '@openpixo/contracts';
 import { useI18n } from '../../i18n';
 import { codexImageReasonKey } from '../../media/codex-image-errors';
 import { openMediaSettings } from '../../settings-navigation';
 import { adoptStudioCandidates, getStudioRun, startStudioRun, StudioRequestError } from '../../providers/studio';
+import { formatCredits } from '../account/account-format';
+import { confirmedPrice, usePricedStart } from '../tools/usePricedStart';
+import { QuoteNotice } from './QuoteNotice';
 import { CandidateGrid } from './CandidateGrid';
 import { RecipeInputs } from './RecipeInputs';
 import { RecipeStylePicker } from './StylePicker';
@@ -23,13 +26,14 @@ export function studioRunErrorMessage(cause: unknown, fallback: string, codexMes
 }
 
 /** A recipe's form, its run and its results. The title and description above it belong to the detail view. */
-export function RecipeRunner({ projectId, saveTo, detail, files, fileLabels, initialInputs, characters, referencePaths, viewerOnly, unavailable, missingCapabilities = [], mediaReady = true, projectDimension, engineMismatch,
+export function RecipeRunner({ projectId, saveTo, detail, onOpenAccount, files, fileLabels, initialInputs, characters, referencePaths, viewerOnly, unavailable, missingCapabilities = [], mediaReady = true, projectDimension, engineMismatch,
   onOpenMediaSettings = openMediaSettings, onNewCharacter,
   onUnavailable, onAdopted, onOpenFile, onOpenExtensions, onBrowseStyles, onStarted }: {
   /** The game the run is for, or null for one made on 生成 with no game. */
   projectId: string | null;
   /** Where a run with no game is saved; null until a game is picked. Defaults to the run's own game. */
   saveTo?: string | null;
+  onOpenAccount?: (() => void) | undefined;
   detail: RecipeDetail; files: ProjectFile[];
   /** Names to show for references that are not game files (uploaded pictures). */
   fileLabels?: Readonly<Record<string, string>>;
@@ -56,16 +60,19 @@ export function RecipeRunner({ projectId, saveTo, detail, files, fileLabels, ini
   const [valid, setValid] = useState(false);
   const [count, setCount] = useState(recipe.generation?.count.default ?? 1);
   const [styleId, setStyleId] = useState<string | null | undefined>();
+  const canUseReference = !!projectId && canUseGameStyleReference(recipe);
+  const [referenceEnabled, setReferenceEnabled] = useState(true);
   const [run, setRun] = useState<RecipeRun | null>(null);
   const [codeRun, setCodeRun] = useState<RecipeCodeRunResponse | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
-  const [pending, setPending] = useState(false);
+  const [localPending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [pollError, setPollError] = useState('');
   const [pollRetry, setPollRetry] = useState(0);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
+    if (!referencePaths.length) return;
     const fields = recipe.inputs.filter(field => field.type === 'image-ref' || field.type === 'asset-ref');
     setInputs(previous => ({ ...previous, ...Object.fromEntries(fields.slice(0, referencePaths.length).map((field, index) => [field.name, referencePaths[index]])) }));
   }, [recipe, referencePaths]);
@@ -90,17 +97,38 @@ export function RecipeRunner({ projectId, saveTo, detail, files, fileLabels, ini
     return () => { controller.abort(); clearTimeout(timer); };
   }, [projectId, runId, active, pollRetry, copy.error]);
 
+  function started(result: RecipeRun) {
+    setReferenceEnabled(true); setSelected([]); setRun(result); setCodeRun(null); onStarted?.(result);
+  }
+
+  const request = useMemo(() => ({ recipeId: detail.id, inputs,
+    ...(recipe.surface === 'image' && styleId !== undefined ? { styleId } : {}),
+    ...(canUseReference && !referenceEnabled ? { noReference: true } : {}),
+    ...(recipe.surface !== 'code' && !hasCountInput ? { count } : {}),
+  }), [detail.id, inputs, recipe.surface, styleId, canUseReference, referenceEnabled, hasCountInput, count]);
+  const [referencePath, setReferencePath] = useState<string | null>(null);
+  const pricedReference = canUseReference && referenceEnabled ? referencePath : null;
+  // Only the quote endpoint knows whether a recipe uses an own tool or credits.
+  const priceRun = recipe.surface !== 'code';
+  const priced = usePricedStart(projectId, started, quote =>
+    (quote.styleReference ?? null) !== pricedReference ? t('studio.styleReference.changed') : undefined);
+  useEffect(() => { priced.reset(); }, [priced.reset, projectId, request, pricedReference]);
+  const confirmation = confirmedPrice(priced.state, detail.id, request);
+  const pending = localPending || priced.state.kind === 'working';
+  const blocked = priceRun ? (priced.state.kind === 'noModel' ? t('studio.noModel') : unavailable)
+    : missingCapabilities.length > 0 ? recipeNeedsSentence(missingCapabilities, locale) : unavailable;
+  const disabled = viewerOnly || pending || active || !valid || (!mediaReady && (priceRun || detail.requires.length > 0));
+
   async function generate(event: FormEvent) {
     event.preventDefault();
-    if (viewerOnly || pending || active || !valid || unavailable || missingCapabilities.length || (!mediaReady && detail.requires.length > 0)) return;
-    setPending(true); setError(''); setCodeRun(null); setPollError('');
+    if (disabled || blocked || confirmation) return;
+    setError(''); setCodeRun(null); setPollError('');
+    if (priceRun) { await priced.press(detail.id, request); return; }
+    setPending(true);
     try {
-      const result = await startStudioRun(projectId, { recipeId: detail.id, inputs,
-        ...(recipe.surface === 'image' && styleId !== undefined ? { styleId } : {}),
-        ...(recipe.surface !== 'code' && !hasCountInput ? { count } : {}) });
+      const result = await startStudioRun(projectId, request);
       if (!mounted.current) return;
-      setSelected([]);
-      if ('candidates' in result) { setRun(result); setCodeRun(null); onStarted?.(result); }
+      if ('candidates' in result) started(result);
       else { setRun(null); setCodeRun(result); }
     } catch (cause) {
       if (!mounted.current) return;
@@ -121,8 +149,6 @@ export function RecipeRunner({ projectId, saveTo, detail, files, fileLabels, ini
     finally { if (mounted.current) setPending(false); }
   }
 
-  const blocked = missingCapabilities.length > 0 ? recipeNeedsSentence(missingCapabilities, locale) : unavailable;
-
   return <div className={styles.runner}>
     {isStarterRecipe(detail) && <p className={styles.starterWarning} role="note">{t('studio.catalog.starterWarning')}</p>}
     {engineMismatch && <p className={styles.starterWarning} role="note">{t('studio.catalog.engineMismatch')}</p>}
@@ -137,12 +163,27 @@ export function RecipeRunner({ projectId, saveTo, detail, files, fileLabels, ini
       </fieldset>
       {/* Essentials above, the optional style override folded below them. */}
       {recipe.surface === 'image' && <RecipeStylePicker projectId={projectId} value={styleId} onChange={setStyleId}
+        reference={canUseReference ? { enabled: referenceEnabled, onChange: setReferenceEnabled, onPath: setReferencePath } : undefined}
         dimension={projectDimension} disabled={pending || active || viewerOnly} onBrowseStyles={onBrowseStyles} />}
       {referencePaths.length > 0 && <p className={styles.muted}>{copy.referenceHint}</p>}
-      {blocked && <p className={styles.providerMissing} role="status">{blocked}</p>}
-      {error && <p role="alert" className={styles.error}>{error}</p>}
+      {blocked && <p className={styles.providerMissing} role="status">{blocked}
+        {priced.state.kind === 'noModel' && <Button type="button" size="sm" onClick={priced.reset}>{copy.retry}</Button>}
+      </p>}
+      {priceRun && priced.state.kind === 'short' && <p role="status" className={styles.error}>
+        {priced.state.credits ? t('tools.short', { count: formatCredits(priced.state.credits, locale) }) : t('tools.shortUnknown')}
+        {onOpenAccount && <Button type="button" size="sm" onClick={onOpenAccount}>{t('generate.topUp')}</Button>}
+        <Button type="button" size="sm" onClick={onOpenMediaSettings}>{copy.setupProvider}</Button>
+      </p>}
+      {(error || priced.error) && <p role="alert" className={styles.error}>{error || priced.error}</p>}
+      {confirmation && <QuoteNotice className={styles.muted} quote={confirmation.quote} />}
       {blocked ? <Button type="button" variant="primary" className={styles.runAction} onClick={onOpenMediaSettings}>{copy.setupProvider}</Button> :
-      <Button type="submit" variant="primary" className={styles.runAction} disabled={!valid || pending || active || viewerOnly || (!mediaReady && detail.requires.length > 0)} aria-busy={pending || active}>
+      confirmation ? <div className={styles.runAction}>
+        <Button type="button" variant="ghost" onClick={priced.reset}>{t('studio.cloud.cancel')}</Button>
+        <Button type="button" variant="primary" disabled={disabled} onClick={() => void priced.press(detail.id, request)}>
+          {!confirmation.quote.paid ? t('studio.styleReference.confirmOwn') : t('studio.cloud.confirm', { count: formatCredits(confirmation.quote.credits, locale) })}
+        </Button>
+      </div> :
+      <Button type="submit" variant="primary" className={styles.runAction} disabled={disabled} aria-busy={pending || active}>
         {run ? copy.again : copy.generate}
       </Button>}
     </form>

@@ -372,7 +372,8 @@ function nextUpdatedAt(patched: unknown, existing: unknown): number {
   if (patched === SYNC_KEEPS_UPDATED_AT && typeof existing === 'number') {
     return existing;
   }
-  return Date.now();
+  // Two saves in one clock tick still need distinct read revisions.
+  return typeof existing === 'number' ? Math.max(Date.now(), existing + 1) : Date.now();
 }
 
 /**

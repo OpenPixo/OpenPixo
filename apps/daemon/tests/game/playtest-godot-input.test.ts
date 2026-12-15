@@ -122,3 +122,19 @@ func _input(event):
     await rm(scratch, { recursive: true, force: true });
   }
 });
+
+it('omits local secrets, editor state and unrelated output but preserves imported resources', async () => {
+  const scratch = await mkdtemp(path.join(tmpdir(), 'pixo-input-copy-'));
+  try {
+    const game = path.join(scratch, 'original');
+    for (const file of ['.env.local', 'export_credentials.cfg', '.godot/editor/layout.cfg', 'build/game.exe',
+      'project.godot', '.godot/imported/a.ctex', '.godot/uid_cache.bin', 'level.json', 'override.cfg']) {
+      await mkdir(path.dirname(path.join(game, file)), { recursive: true });
+      await writeFile(path.join(game, file), 'test');
+    }
+    const copy = await prepareGodotPlayback(game, scratch, parseGamePlaytestRequest({}));
+    expect((await readdir(copy.projectDir)).filter(name => !name.startsWith('pixo_input_')).sort())
+      .toEqual(['.godot', 'level.json', 'override.cfg', 'project.godot']);
+    expect((await readdir(path.join(copy.projectDir, '.godot'))).sort()).toEqual(['imported', 'uid_cache.bin']);
+  } finally { await rm(scratch, { recursive: true, force: true }); }
+});

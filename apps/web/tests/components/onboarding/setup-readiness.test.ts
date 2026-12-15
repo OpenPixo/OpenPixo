@@ -41,12 +41,20 @@ function config(patch: Partial<AppConfig> = {}): AppConfig {
 }
 
 describe('cloud spending', () => {
-  it('needs a session and either credits or a plan that still grants them', () => {
+  it('requires a usable balance even during a subscription', () => {
+    for (const status of ['active', 'past_due'] as const) {
+      const cloud = subscribed(status);
+      expect(readyAgentSource({ cloud, agents: [hostedAgent], config: config() })).toBeNull();
+      expect(readyImageSource({ cloud, codexImage: null, mediaProviders: {} })).toBeNull();
+    }
+  });
+
+  it('needs a signed-in and funded account', () => {
     expect(cloudCanSpend(SIGNED_OUT)).toBe(false);
     expect(cloudCanSpend(BROKE)).toBe(false);
     expect(cloudCanSpend(FUNDED)).toBe(true);
-    expect(cloudCanSpend(subscribed('active'))).toBe(true);
-    expect(cloudCanSpend(subscribed('past_due'))).toBe(true);
+    expect(cloudCanSpend(subscribed('active'))).toBe(false);
+    expect(cloudCanSpend(subscribed('past_due'))).toBe(false);
     expect(cloudCanSpend(subscribed('canceled'))).toBe(false);
     expect(cloudCanSpend(subscribed('incomplete'))).toBe(false);
     // Credits a signed-out snapshot still holds do not count.

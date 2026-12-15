@@ -77,6 +77,34 @@ const approve = () => screen.getByTestId('art-request-approve') as HTMLButtonEle
 const approveAlways = () => screen.getByTestId('art-request-approve-always') as HTMLButtonElement;
 
 describe('the art card in a reply', () => {
+  it('lets planning art use the limit without creating a build approval or enabling auto mode', async () => {
+    const { posts } = stubDaemon(budgetState({ planning: true, budget: null }));
+    const { onSubmitQuestionForm } = renderReply();
+    await waitFor(() => expect(approve().disabled).toBe(false));
+    expect(screen.getByTestId('art-request-card').textContent).toContain('Planning images use this budget without further approval');
+    fireEvent.click(approve());
+    await waitFor(() => expect(onSubmitQuestionForm).toHaveBeenCalled());
+    expect(posts()).toEqual([['/api/projects/p1/art-budget', { credits: 32, planning: true }]]);
+  });
+
+  it('shows no automatic spending action for a planning card within budget', async () => {
+    const { posts } = stubDaemon(budgetState({ planning: true }));
+    const { onSubmitQuestionForm } = renderReply();
+    await waitFor(() => expect(approve().disabled).toBe(false));
+    expect(screen.queryByTestId('art-request-approve-always')).toBeNull();
+    fireEvent.click(approve());
+    await waitFor(() => expect(onSubmitQuestionForm).toHaveBeenCalled());
+    expect(posts()).toEqual([]);
+  });
+
+  it('does not offer a historical planning card as build consent after reopening a project', async () => {
+    const { posts } = stubDaemon(budgetState({ planning: false, planApprovedAt: 3 }));
+    renderReply();
+    await waitFor(() => expect(screen.getByTestId('art-request-card').dataset.status).toBe('stale'));
+    expect(screen.queryByTestId('art-request-approve')).toBeNull();
+    expect(posts()).toEqual([]);
+  });
+
   it('draws the card from the message and never shows the raw block', async () => {
     stubDaemon(budgetState());
     const { container } = renderReply();

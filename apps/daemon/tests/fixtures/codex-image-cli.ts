@@ -1,6 +1,6 @@
 // Node 24 executes this TypeScript fixture directly. It never calls a provider.
 import { spawn } from 'node:child_process';
-import { mkdir, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 const args = process.argv.slice(2);
@@ -22,6 +22,8 @@ if (mode === 'hang') {
 }
 await writeFile(process.env.T6_CODEX_RECORD!, JSON.stringify({
   args, input, cwd: process.cwd(), entries: await readdir(process.cwd()),
+  references: await Promise.all((await readdir(process.cwd())).filter(name => /^reference-\d+\.png$/u.test(name))
+    .sort().map(async name => (await readFile(name)).toString('base64'))),
   pid: process.pid, childPid, dataRoot: process.env.PIXO_DATA_DIR,
 }));
 const event = JSON.stringify({ type: 'thread.started', thread_id: 't6-thread' }) + '\n';

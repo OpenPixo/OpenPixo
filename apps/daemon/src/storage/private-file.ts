@@ -15,14 +15,20 @@ import path from 'node:path';
  *
  * Windows ignores the POSIX bits; the data directory's ACLs apply there.
  */
-export async function writePrivateFileAtomic(file: string, contents: string): Promise<void> {
+export async function writePrivateFileAtomic(file: string, contents: string | Uint8Array): Promise<void> {
   await mkdir(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${randomBytes(4).toString('hex')}.tmp`;
+  const tmp = `${file}.${randomBytes(12).toString('hex')}.tmp`;
   try {
-    await writeFile(tmp, contents, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    await writeFile(tmp, contents, { mode: 0o600, flag: 'wx', flush: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') await rm(tmp, { force: true }).catch(() => {});
+    throw error;
+  }
+  try {
     await rename(tmp, file);
-  } finally {
+  } catch (error) {
     await rm(tmp, { force: true }).catch(() => {});
+    throw error;
   }
 }
 

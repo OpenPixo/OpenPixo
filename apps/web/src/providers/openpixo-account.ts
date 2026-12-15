@@ -1,3 +1,4 @@
+import type { OpenPixoUpgradePaymentRequest, OpenPixoUpgradePaymentResponse } from '@openpixo/contracts';
 import type {
   ExchangeRatesResponse,
   OpenPixoAgentCatalogResponse,
@@ -160,7 +161,7 @@ export function previewOpenPixoPlanChange(sku: string, signal?: AbortSignal) {
   return request<OpenPixoPlanChangeQuote>('/api/openpixo/credits/plan-change/preview', { ...post({ sku }), signal });
 }
 
-/** Charges the saved card for an upgrade, so `expectedChargeMinor` must be what the user just agreed to. */
+/** An upgrade can collect payment, so `expectedChargeMinor` must be what the user just agreed to. */
 export async function applyOpenPixoPlanChange(sku: string, expectedChargeMinor: number) {
   return request<OpenPixoPlanChangeResponse>('/api/openpixo/credits/plan-change', post({ sku, expectedChargeMinor }),
     await userApprovalHeaders('account-plan-change', null));
@@ -169,4 +170,10 @@ export async function applyOpenPixoPlanChange(sku: string, expectedChargeMinor: 
 /** Abandons an upgrade waiting for verification, or undoes a pending downgrade. */
 export async function cancelOpenPixoPlanChange() {
   return request<OpenPixoPlanChangeResponse>('/api/openpixo/credits/plan-change/cancel', post(), await userApprovalHeaders('account-plan-change', null));
+}
+
+export async function fetchOpenPixoUpgradePayment(input: OpenPixoUpgradePaymentRequest) {
+  const result = await request<OpenPixoUpgradePaymentResponse>('/api/openpixo/credits/plan-change/payment', post(input),
+    await userApprovalHeaders('account-upgrade-payment', null));
+  return result.url;
 }

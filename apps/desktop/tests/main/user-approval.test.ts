@@ -3,7 +3,7 @@ import { mintUserApproval, signUserApprovalToken } from "../../src/main/user-app
 
 const SECRET = Buffer.from("shared-test-secret");
 /** The same vector the daemon's test checks its verifier against. */
-const VECTOR = "n1~2026-12-11T00:01:00.000Z~cKosucVDwjasXfujPlZwuzvqBcCVgmR2o8BJory3T3k";
+const VECTOR = "n1~2026-12-11T00:01:00.000Z~ktuFGtsCCYhxc7IhTazUFbF6sj_QfAVqAAfRrDMeQIY";
 
 describe("user approvals signed in the main process", () => {
   it("signs exactly what the daemon verifies", () => {
@@ -30,6 +30,7 @@ describe("user approvals signed in the main process", () => {
     expect(await mintUserApproval(deps, { action: "delete-everything", projectId: "p1" })).toMatchObject({ ok: false });
     expect(await mintUserApproval(deps, { action: "game-plan-approve", projectId: "p1\nother" })).toMatchObject({ ok: false });
     expect(await mintUserApproval(deps, { action: "game-plan-approve", projectId: 5 })).toMatchObject({ ok: false });
+    expect(await mintUserApproval(deps, { action: "game-plan-approve", projectId: "p1", baseDir: "/project" })).toMatchObject({ ok: false });
     expect(await mintUserApproval(deps, null)).toMatchObject({ ok: false });
     expect(await mintUserApproval({ desktopAuthSecret: null }, { action: "game-plan-approve", projectId: "p1" })).toMatchObject({ ok: false });
     expect(await mintUserApproval({ desktopAuthSecret: SECRET, registerDesktopAuth: async () => false }, { action: "store-purchase", projectId: null }))

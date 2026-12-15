@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { describe, expect, it, vi } from 'vitest';
-import { attachCodexAppServerSession } from '../src/agent-protocol/codex-app-server/session.js';
+import { attachCodexAppServerSession, codexCloseEvidence } from '../src/agent-protocol/codex-app-server/session.js';
 
 type Frame = Record<string, any>;
 
@@ -733,7 +733,7 @@ describe('OpenPixo-owned Codex threads', () => {
     completed(h.child, status);
     expect(h.child.sent('thread/archive')).toBeUndefined();
     expect(h.child.stdinEnded).toBe(1);
-    expect(h.session.completedSuccessfully()).toBe(status !== 'failed');
+    expect(h.session.completedSuccessfully()).toBe(status === 'completed');
     expect(h.session.getDurableSessionId()).toBe('owned-1');
   });
 
@@ -870,5 +870,162 @@ describe('OpenPixo-owned Codex threads', () => {
     expect(h.open.params.historyMode).toBeUndefined();
     opened(h); completed(h.child);
     expect(h.session.completedSuccessfully()).toBe(true);
+  });
+});
+
+describe('Codex session deadlines', () => {
+  it('does not mark a requested escalation when the signal was never delivered', () => {
+    vi.useFakeTimers();
+    try {
+      const { child, session } = harness({ onShutdownTimeout: () => {} });
+      completeHandshake(child);
+      child.say({ method: 'turn/completed', params: { threadId: 'th-1', turn: { status: 'completed' } } });
+      vi.advanceTimersByTime(10_000);
+      expect(codexCloseEvidence(session)).toEqual({
+        protocolCleanCompletion: true,
+        protocolCompletionShutdownRequested: false,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not accept a completion for an old turn on the same thread', () => {
+    const { child, session } = harness();
+    completeHandshake(child);
+    child.say({ method: 'turn/completed', params: { threadId: 'th-1', turn: { status: 'completed', id: 'old' } } });
+    expect(child.stdinEnded).toBe(0);
+    expect(session.completedSuccessfully()).toBe(false);
+  });
+
+  it('bounds a terminal stream error even without a later completion', () => {
+    const { child, session } = harness();
+    completeHandshake(child);
+    child.say({ method: 'error', params: { threadId: 'th-1', turnId: 'tu-1', willRetry: false, error: { message: 'delivery failed' } } });
+    expect(child.stdinEnded).toBe(1);
+    expect(session.completedSuccessfully()).toBe(false);
+  });
+
+  it('does not suppress retries after an explicit turn rejection', () => {
+    const { child, session } = harness();
+    child.say({ id: child.sent('initialize')?.id, result: {} });
+    child.say({ id: child.sent('thread/start')?.id, result: { thread: { id: 'th-1' } } });
+    child.say({ id: child.sent('turn/start')?.id, error: { message: 'request rejected' } });
+    expect(session.deliveryUncertain()).toBe(false);
+  });
+
+  it('preserves an explicit late error before child close', () => {
+    const { child, session, agentEvents } = harness();
+    completeHandshake(child);
+    child.say({ method: 'turn/completed', params: { threadId: 'th-1', turn: { status: 'completed', id: 'tu-1' } } });
+    child.say({ method: 'error', params: { threadId: 'th-1', turnId: 'tu-1', willRetry: false, error: { message: 'delivery failed' } } });
+    expect(agentEvents).toContainEqual(expect.objectContaining({ type: 'error', message: 'delivery failed' }));
+    expect(session.completedSuccessfully()).toBe(false);
+  });
+
+  it('rejects an incomplete turn even if the child exits normally', () => {
+    const { child, session, agentEvents } = harness();
+    completeHandshake(child);
+    child.emit('close', 0, null);
+    expect(agentEvents).toContainEqual(expect.objectContaining({ type: 'error', message: expect.stringContaining('turn/completed') }));
+    expect(session.completedSuccessfully()).toBe(false);
+  });
+
+  it('never classifies a missing completion status as success', () => {
+    const { child, session, agentEvents } = harness();
+    completeHandshake(child);
+    child.say({ method: 'turn/completed', params: { threadId: 'th-1', turn: { id: 'tu-1' } } });
+    expect(agentEvents.some(e => e.type === 'error')).toBe(true);
+    expect(session.completedSuccessfully()).toBe(false);
+  });
+
+  it('finishes a rejected initialization without waiting for an inactivity watchdog', () => {
+    const { child, session } = harness();
+    child.say({ id: child.sent('initialize')?.id, error: { message: 'failed to initialize' } });
+    expect(child.stdinEnded).toBe(1);
+    expect(session.completedSuccessfully()).toBe(false);
+  });
+
+  it.each(['initialize', 'thread/start', 'thread/resume', 'turn/start'])(
+    'fails a stalled %s without accepting late replies or resending',
+    (method) => {
+      vi.useFakeTimers();
+      try {
+        const { child, session, agentEvents } = harness(method === 'thread/resume' ? { resumeSessionId: 'th-1' } : {});
+        if (method !== 'initialize') child.say({ id: child.sent('initialize')?.id, result: {} });
+        if (method === 'turn/start') {
+          child.say({ id: child.sent('thread/start')?.id, result: { thread: { id: 'th-1' } } });
+        }
+        const stalledId = child.sent(method)?.id;
+        expect(stalledId).toBeDefined();
+        const sent = child.written.length;
+        vi.advanceTimersByTime(120_000);
+        expect(agentEvents.filter(e => e.type === 'error')).toEqual([
+          { type: 'error', message: 'codex app-server ' + method + ' timed out' },
+        ]);
+        expect(child.stdinEnded).toBe(1);
+        child.say({ id: stalledId, result: { thread: { id: 'th-1' }, turn: { id: 'tu-1' } } });
+        expect(child.written).toHaveLength(sent);
+        expect(session.deliveryUncertain()).toBe(method === 'turn/start');
+        expect(session.completedSuccessfully()).toBe(false);
+        expect(session.completionShutdownRequested()).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it('only marks forced completion shutdown after an actual escalation', () => {
+    vi.useFakeTimers();
+    try {
+      const force = vi.fn((signal: () => void) => signal());
+      const { child, session } = harness({ onShutdownTimeout: force });
+      completeHandshake(child);
+      vi.advanceTimersByTime(5 * 60_000);
+      expect(child.stdinEnded).toBe(0);
+      child.say({ method: 'turn/completed', params: { threadId: 'th-1', turn: { status: 'completed', id: 'tu-1' } } });
+      expect(session.completionShutdownRequested()).toBe(false);
+      vi.advanceTimersByTime(10_000);
+      expect(force).toHaveBeenCalledTimes(1);
+      expect(session.completionShutdownRequested()).toBe(true);
+      expect(session.completedSuccessfully()).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not escalate a child that has closed', () => {
+    vi.useFakeTimers();
+    try {
+      const force = vi.fn((signal: () => void) => signal());
+      const { child, session } = harness({ onShutdownTimeout: force });
+      completeHandshake(child);
+      child.say({ method: 'turn/completed', params: { threadId: 'th-1', turn: { status: 'completed', id: 'tu-1' } } });
+      child.emit('close');
+      vi.runAllTimers();
+      expect(force).not.toHaveBeenCalled();
+      expect(session.completionShutdownRequested()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('bounds an unanswered interrupt and never counts it as a successful teardown', () => {
+    vi.useFakeTimers();
+    try {
+      const force = vi.fn((signal: () => void) => signal());
+      const { child, session, agentEvents } = harness({ onShutdownTimeout: force });
+      completeHandshake(child);
+      session.abort();
+      expect(child.sent('turn/interrupt')).toBeDefined();
+      expect(child.stdinEnded).toBe(0);
+      vi.advanceTimersByTime(15_000);
+      expect(child.stdinEnded).toBe(1);
+      expect(force).toHaveBeenCalledTimes(1);
+      expect(agentEvents.some(e => e.type === 'error')).toBe(false);
+      expect(session.completionShutdownRequested()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

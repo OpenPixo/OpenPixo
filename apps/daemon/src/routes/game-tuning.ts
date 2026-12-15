@@ -7,8 +7,13 @@ import { bearerTokenFromRequest } from '../http/tool-request-auth.js';
 import { resolveProjectDir } from '../projects.js';
 import type { RouteDeps } from '../server-context.js';
 import { toolTokenRegistry } from '../tool-tokens.js';
+import { recheckUserApproval } from '../http/user-approval.js';
+import type { ProjectMutations } from '../projects/mutations.js';
+import { publicFileMutationHandler } from './public-file-mutation-handler.js';
 
-export type RegisterGameTuningRoutesDeps = RouteDeps<'db' | 'http' | 'paths' | 'authorizeProjectRequest' | 'authorizeProjectToolRequest'>;
+export interface RegisterGameTuningRoutesDeps extends RouteDeps<'db' | 'http' | 'paths' | 'authorizeProjectRequest' | 'authorizeProjectToolRequest'> {
+  publicFileMutations?: ProjectMutations;
+}
 
 export function registerGameTuningRoutes(app: Express, ctx: RegisterGameTuningRoutesDeps): void {
   const { sendApiError, requireLocalDaemonRequest, isLocalSameOrigin, resolvedPortRef } = ctx.http;
@@ -44,9 +49,9 @@ export function registerGameTuningRoutes(app: Express, ctx: RegisterGameTuningRo
       res.setHeader('Cache-Control', 'no-store'); res.json(await discoverGameTuning(root));
     } catch (caught) { error(res, caught); }
   });
-  app.patch('/api/projects/:id/game/tuning', requireLocalDaemonRequest, async (req, res) => {
+  app.patch('/api/projects/:id/game/tuning', requireLocalDaemonRequest, publicFileMutationHandler(ctx.publicFileMutations, async (req, res) => {
     try {
-      const root = await authorize(req, res, true); if (!root) return;
+      const root = await authorize(req, res, true); if (!root || !recheckUserApproval(req, res)) return;
       const body: unknown = req.body;
       if (!body || typeof body !== 'object' || Array.isArray(body)
         || Object.keys(body).some(key => !['id', 'value', 'fileHash'].includes(key))
@@ -55,5 +60,5 @@ export function registerGameTuningRoutes(app: Express, ctx: RegisterGameTuningRo
       }
       res.setHeader('Cache-Control', 'no-store'); res.json(await setGameTuningValue(root, body as GameTuningSetRequest, { checkpointStore: checkpointStore(ctx.paths.RUNTIME_DATA_DIR, String(req.params.id)) }));
     } catch (caught) { error(res, caught); }
-  });
+  }));
 }

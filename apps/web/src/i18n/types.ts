@@ -579,6 +579,25 @@ export interface Dict {
   'studio.style.clearDefault': string;
   'studio.style.saveFailed': string;
   'studio.styleReference.title': string;
+  'studio.styleReference.automatic': string;
+  'studio.styleReference.automaticHint': string;
+  'studio.styleReference.sending': string;
+  'studio.styleReference.confirmOwn': string;
+  'studio.ownToolRoute': string;
+  'studio.quoteChanged': string;
+  'studio.partialBatch': string;
+  'studio.mediaFailed': string;
+  'studio.styleReference.manualHint': string;
+  'studio.styleReference.import': string;
+  'studio.styleReference.importAndSet': string;
+  'studio.styleReference.uploadFailed': string;
+  'studio.styleReference.invalid': string;
+  'studio.styleReference.use': string;
+  'studio.styleReference.skip': string;
+  'studio.styleReference.manage': string;
+  'studio.styleReference.pick': string;
+  'studio.styleReference.manual': string;
+  'studio.styleReference.changed': string;
   'studio.styleReference.description': string;
   'studio.styleReference.current': string;
   'studio.styleReference.none': string;
@@ -1872,6 +1891,8 @@ export interface Dict {
   'entry.navAllProjects': string;
   'entry.navBoard': string;
   'home.createFailed': string;
+  'home.serviceOffline': string;
+  'chat.runMissing': string;
   'home.daemonRecovering': string;
   /** Toast after POST /api/projects answered PROJECT_CREATE_PREPARATION_TIMEOUT. */
   'home.createTimedOut': string;
@@ -2437,6 +2458,9 @@ export interface Dict {
   'chat.runError.tierUpgradeRequiredMessage': string;
   'chat.runError.title.generic': string;
   'chat.runError.title.artifactMissing': string;
+  'chat.runError.hostedSignIn': string;
+  'chat.runError.saveFilesFailed': string;
+  'chat.runError.configureProvider': string;
   'chat.runError.signInMessage.other': string;
   'chat.runError.cliMissingMessage': string;
   'chat.runError.byokOpencodeUnavailableMessage': string;
@@ -3320,6 +3344,10 @@ export interface Dict {
   'generate.historyNoMatch': string;
   'generate.openResult': string;
   'generate.candidateFailed': string;
+  'generate.incompleteSet': string;
+  'generate.checkEdges': string;
+  'generate.emptyIcon': string;
+  'generate.iconAtEdge': string;
   'generate.saved': string;
   'generate.save': string;
   'generate.download': string;
@@ -3971,6 +3999,10 @@ export interface Dict {
   'fileViewer.exportDaemonUnreachable': string;
   'fileViewer.exportZip': string;
   'fileViewer.exportHtml': string;
+  "gameShare.filesTitle": string;
+  "gameShare.filesHint": string;
+  "gameShare.filesError": string;
+  "fileViewer.exportPlayableZip": string;
   'fileViewer.exportPlayable': string;
   'fileViewer.exportPlayableHint': string;
   'fileViewer.exportMd': string;
@@ -4451,10 +4483,15 @@ export interface Dict {
   'chat.record.viewAudio': string;
   'chat.record.viewVideo': string;
   /* 输入框上方那一行「现在整体在干什么」(`chat/RunStatusLine`,判据在 `runtime/chat/run-status.ts`) */
+  'chat.gamePlan.target': string;
   'chat.gamePlan.notice': string;
   'chat.gamePlan.title': string;
   'chat.gamePlan.tag': string;
   'chat.gamePlan.approve': string;
+  'chat.nextStage.checking': string;
+  'chat.nextStage.replay': string;
+  'chat.nextStage.compare': string;
+  'chat.nextStage.missing': string;
   'chat.nextStage.hint': string;
   'chat.nextStage.start': string;
   'chat.nextStage.startFirst': string;
@@ -4463,6 +4500,7 @@ export interface Dict {
   'chat.nextStage.approveHint': string;
   'chat.gamePlan.failed': string;
   'chat.gamePlan.startMessage': string;
+  'chat.artBudget.planning': string;
   'chat.artBudget.label': string;
   'chat.artBudget.credits': string;
   'chat.artBudget.balance': string;
@@ -5006,6 +5044,11 @@ export interface Dict {
   'gameRun.unknownError': string;
   'gameRun.localSessionRequired': string;
   'gameRun.projectMissing': string;
+  'gameRun.reason.NODE_INCOMPATIBLE': string;
+  'gameVerify.visual.pending': string;
+  'gameVerify.visual.needs-replay': string;
+  'gameVerify.visual.stale': string;
+  'gameVerify.visual.reviewed': string;
   'gameRun.reason.NODE_MISSING': string;
   'gameRun.reason.PACKAGE_MANAGER_MISSING': string;
   'gameRun.reason.INSTALL_BUSY': string;

@@ -7,13 +7,42 @@ tools through CLI and file contracts.
 
 OpenPixo's own Windows distribution uses `tools-release openpixo
 metadata|publish|rollback|site-manifest` and `site export` (publish/rollback dry-run unless
-`--execute`; unsigned installers refused unless `--allow-unsigned`; publish only
+`--execute`). An unsigned installer requires an explicit `--allow-unsigned`
+for publication and for the site manifest. See [update verification](UPDATE-TRUST.md).
+Publish only
 moves a channel's feed forward, with a conditional write over the pointer it read,
 re-running the live version leaves the feed alone, and an older version is refused
-so going back is always an explicit `rollback`). Its
+so going back is always an explicit `rollback`. Its
 channels, R2 layout, signing setup and checklist are in
 `openpixo-internal/docs/coordination/PACKAGING.md` ("Public Windows distribution"). The channel
 matrix below describes the inherited upstream lanes.
+
+## Verifying the Windows release candidate
+
+Build with a clean checkout of the exact commit that passed the full manual CI
+workflow. Run the packaged checks on those same files. For a workflow build,
+retain its run number. The manual publish action downloads that run's files
+without rebuilding.
+
+The publisher checks the public repository's annotated version tag against
+the current clean checkout before the first storage request. Its message is a
+JSON record with these fields.
+
+| Field | Value |
+| --- | --- |
+| `schema` | `1` |
+| `commit`, `version`, `channel` | Full commit SHA, release version without the v prefix, and channel |
+| `clean` | Boolean confirming a clean build |
+| `ciRun` | Numeric ID of a fresh successful full CI run on that SHA |
+| `metadataSha256` | SHA-256 of the exact bytes of metadata.json |
+| `artifacts` | Object mapping every artifact filename to its lowercase SHA-256 |
+| `checks` | Object mapping each [required acceptance check](src/openpixo/release-evidence.ts) to its observed result |
+
+Only record `passed` for completed checks. Keep the test logs and results
+with the build. Create the annotated tag after acceptance, using
+`git tag -a v<version> <commit> -F <record>`, then push that tag.
+The CLI verifies the tag, the job results and artifact bytes. A new build
+requires fresh acceptance. Never put credentials or local paths in a tag.
 
 ## Channel Architecture Snapshot
 

@@ -356,7 +356,7 @@ export const codexAgentDef = {
     ) => {
       // A platform cannot silently grant full filesystem access. An explicit
       // operator override is available for environments lacking a sandbox.
-      const needsDangerFullAccess = codexNeedsDangerFullAccessSandbox();
+      const needsDangerFullAccess = !runtimeContext.readOnlyTurn && codexNeedsDangerFullAccessSandbox();
       // Capture-style resume: when the daemon has a stored Codex thread id for
       // this conversation it asks the CLI to continue that session with
       // `exec resume <thread_id>` instead of `exec` (a fresh session). Codex
@@ -408,8 +408,8 @@ export const codexAgentDef = {
       if (runtimeContext.codexSuppressReasoningSummary !== true) args.push(...codexReasoningSummaryArgs());
       args.push(...(runtimeContext.codexProviderArgs ?? []));
       args.push(...codexUpdatePlanToolArgs());
-      args.push('--enable', 'multi_agent');
-      args.push(...codexProjectMcpArgs(runtimeContext.codexMcpServers));
+      if (runtimeContext.readOnlyTurn) args.push(...codexPlanArgs());
+      else args.push('--enable', 'multi_agent', ...codexProjectMcpArgs(runtimeContext.codexMcpServers));
       // `-C <cwd>` and `--add-dir <dir>` are CREATE-only flags: `codex exec
       // resume` rejects both (`error: unexpected argument '-C' found`), so
       // appending them on a resume turn would make the follow-up turn die
@@ -425,7 +425,7 @@ export const codexAgentDef = {
         const dirs = (extraAllowedDirs || []).filter(
           (d) => typeof d === 'string' && d.length > 0,
         );
-        for (const d of dirs) {
+        for (const d of runtimeContext.readOnlyTurn ? [] : dirs) {
           args.push('--add-dir', d);
         }
       }
@@ -581,12 +581,21 @@ export function resolveCodexTransport(opts: {
  * replaces. `workspace-write` and `danger-full-access` are the same two
  * `SandboxMode` values codex's own `--sandbox` flag accepts, and codex builds
  * the identical policy from either entry point. A read-only turn asks for
- * `read-only`. The operator override wins even then: it exists for machines
- * where Codex cannot create a sandbox at all.
+ * `read-only`. Operator overrides apply to ordinary turns only.
  */
 export function codexResolvedSandboxMode(options: { readOnlyTurn?: boolean } = {}): 'read-only' | 'workspace-write' | 'danger-full-access' {
-  if (codexNeedsDangerFullAccessSandbox()) return 'danger-full-access';
-  return options.readOnlyTurn ? 'read-only' : 'workspace-write';
+  if (options.readOnlyTurn) return 'read-only';
+  return codexNeedsDangerFullAccessSandbox() ? 'danger-full-access' : 'workspace-write';
+}
+
+// Do not inherit user MCP servers or expose general execution tools. Only
+// the host's planning server may be supplied separately, over private RPC.
+function codexPlanArgs(): string[] {
+  return [
+    'features.shell_tool=false', 'features.unified_exec=false', 'features.multi_agent=false',
+    'features.plugins=false', 'features.apps=false', 'features.js_repl=false', 'web_search="disabled"',
+    'approval_policy="never"', 'mcp_servers={}',
+  ].flatMap(value => ['-c', value]);
 }
 
 /**
@@ -627,9 +636,10 @@ function buildCodexAppServerArgs(
   // The plan tool has no `thread/start` or `turn/start` parameter, so unlike
   // the model / effort / summary knobs it stays on argv on this transport too.
   args.push(...codexUpdatePlanToolArgs());
-  args.push('--enable', 'multi_agent');
+  if (runtimeContext.readOnlyTurn) args.push(...codexPlanArgs());
+  else args.push('--enable', 'multi_agent');
   // Project MCP settings travel through private thread RPC, including credentials.
-  if (codexResolvedSandboxMode() === 'workspace-write') {
+  if (codexResolvedSandboxMode(runtimeContext) === 'workspace-write') {
     args.push('-c', 'sandbox_workspace_write.network_access=true');
     const dirs = (extraAllowedDirs || []).filter(
       (d) => typeof d === 'string' && d.length > 0,

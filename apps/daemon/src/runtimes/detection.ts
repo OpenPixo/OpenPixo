@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { stat } from 'node:fs/promises';
+import type { AgentLaunchResolution } from './launch.js';
 import { execAgentFile } from './invocation.js';
 import { AGENT_DEFS } from './registry.js';
 import {
@@ -105,7 +107,7 @@ const MAX_EXECUTABLE_ATTEMPTS = 8;
  * Record what a version probe learned. A probe that read no version says nothing new about a
  * binary whose version is already known (same scope), and one that ran out of time says nothing
  * at all, so neither replaces what is remembered: a later caller keeps the known version or
- * probes again. Callers that gate on the version (OpenCode's read-only guard on a planning turn)
+ * probes again. Callers that gate on the version (including optional OpenCode plugins)
  * would otherwise start without it whenever the agent list's own probe of every CLI ran slow.
  */
 function rememberRuntimeVersions(
@@ -146,11 +148,12 @@ export function getDetectedRuntimeVersions(
 export async function ensureDetectedRuntimeVersions(
   agentId: string | null | undefined,
   configuredAgentEnv: Record<string, string> = {},
+  selectedLaunch?: AgentLaunchResolution,
 ): Promise<DetectedRuntimeVersions | null> {
   if (!agentId) return null;
   const def = AGENT_DEFS.find((candidate) => candidate.id === agentId);
   if (!def) return null;
-  const context = await runtimeVersionProbeContext(def, configuredAgentEnv);
+  const context = await runtimeVersionProbeContext(def, configuredAgentEnv, [], selectedLaunch);
   if (!context) return null;
   const remembered = getDetectedRuntimeVersions(agentId);
   if (
@@ -193,11 +196,12 @@ export async function ensureDetectedRuntimeVersions(
 export async function ensureDetectedRuntimeCapabilities(
   agentId: string | null | undefined,
   configuredAgentEnv: Record<string, string> = {},
+  selectedLaunch?: AgentLaunchResolution,
 ): Promise<RuntimeCapabilityMap | null> {
   if (!agentId) return null;
   const def = AGENT_DEFS.find((candidate) => candidate.id === agentId);
   if (!def) return null;
-  const context = await runtimeVersionProbeContext(def, configuredAgentEnv);
+  const context = await runtimeVersionProbeContext(def, configuredAgentEnv, [], selectedLaunch);
   if (!context) return null;
   const remembered = agentCapabilities.get(agentId);
   if (
@@ -416,8 +420,9 @@ async function runtimeVersionProbeContext(
   def: RuntimeAgentDef,
   configuredEnv: Record<string, string>,
   skipPathCandidates: string[] = [],
+  selectedLaunch?: AgentLaunchResolution,
 ): Promise<RuntimeVersionProbeContext | null> {
-  const launch = await resolveAgentLaunch(def, configuredEnv, { skipPathCandidates });
+  const launch = selectedLaunch ?? await resolveAgentLaunch(def, configuredEnv, { skipPathCandidates });
   if (!launch.selectedPath || !launch.launchPath) return null;
   const probeEnv = await applyAgentLaunchEnv(
     await spawnEnvForAgent(
@@ -432,12 +437,15 @@ async function runtimeVersionProbeContext(
     ),
     launch,
   );
+  // A packaged update may replace the binary without changing the path.
+  const identity = await stat(launch.launchPath).then(s => [s.ino, s.size, s.mtimeMs, s.ctimeMs], () => null);
   return {
     selectedPath: launch.selectedPath,
     launchPath: launch.launchPath,
     probeEnv,
     scope: createHash('sha256').update(JSON.stringify({
       agentId: def.id,
+      identity,
       selectedPath: launch.selectedPath,
       launchPath: launch.launchPath,
     })).digest('hex'),

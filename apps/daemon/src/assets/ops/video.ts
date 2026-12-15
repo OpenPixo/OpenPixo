@@ -65,7 +65,7 @@ export async function planVideoFrames(source: string, file: string, params: Reco
   if (params.dropRepeatedEnd !== undefined && typeof params.dropRepeatedEnd !== 'boolean') throw new Error('dropRepeatedEnd must be boolean');
   const fps = params.fps === undefined ? undefined : numberParam(params, 'fps', undefined, 0.1, 120);
   const count = params.count === undefined ? undefined : integerParam(params, 'count', undefined, 1, 600);
-  const stream = await runFfmpeg(['-hide_banner', '-loglevel', 'error', '-protocol_whitelist', 'file,pipe', '-f', demuxer, '-i', file,
+  const stream = await runFfmpeg(['-hide_banner', '-loglevel', 'error', '-protocol_whitelist', 'file,pipe', '-f', demuxer, '-i', path.toNamespacedPath(file),
     '-map', '0:v:0', '-an', '-map_metadata', '-1', ...(fps ? ['-vf', `fps=${fps}`] : []), '-f', 'image2pipe', '-vcodec', 'png', 'pipe:1']);
   let frames = splitPngStream(stream);
   if (!frames.length) throw new Error('Video has no frames');

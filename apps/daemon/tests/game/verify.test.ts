@@ -8,7 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { EngineProfile, GameVerifyResult } from '@openpixo/contracts';
 import { gameToolResolver, verifyGame, VERIFY_LOG_LIMIT } from '../../src/game/verify.js';
 import { GODOT_HOME_DIRNAME } from '../../src/game/godot-home.js';
-import { firstScreenReviewed, gameVerifyArtifact, registerGameVerifyResult } from '../../src/game/verify-store.js';
+import { firstScreenReviewStatus, stageReplayPassed, firstScreenReviewed, gameVerifyArtifact, registerGameVerifyResult } from '../../src/game/verify-store.js';
 import { pruneGameVerifyArtifacts } from '../../src/game/frame-store.js';
 import { playtestGame } from '../../src/game/playtest.js';
 import { registerGameVerifyRoutes, type RegisterGameVerifyRoutesDeps } from '../../src/routes/game-verify.js';
@@ -86,7 +86,7 @@ it("does not fail a GDScript project on the .NET build's missing-SDK message", a
   // A real error in the same log still fails the check.
   vi.stubEnv('PIXO_VERIFY_TEST_GAME_ERROR', '1');
   const broken = await run(profile({ check: command('godotnet') }, 'godot'), { steps: ['check'] });
-  expect(broken).toMatchObject({ status: 'failed', steps: [{ status: 'failed', message: 'Godot reported errors; inspect the step log' }] });
+  expect(broken).toMatchObject({ status: 'failed', steps: [{ status: 'failed', message: expect.stringContaining('Identifier "speed" not declared') }] });
   vi.stubEnv('PIXO_VERIFY_TEST_GAME_ERROR', '');
   // A C# project needs the SDK, so there the message is the game's error.
   await writeFile(path.join(projectDir, 'Game.csproj'), '<Project Sdk="Godot.NET.Sdk/4.7.1" />');
@@ -189,8 +189,9 @@ it('keeps the approved first screen through pruning and rejects stale, missing o
       ...(screen ? { visualProbe: JSON.stringify({ screen, visible: ['background'], issues: [] }) } : {}) }),
   });
   const review = () => firstScreenReviewed(artifactDir, projectDir, target);
+  expect(await firstScreenReviewStatus(artifactDir, projectDir, target)).toBe('pending');
   const missing = await capture();
-  expect(missing.status).toBe('failed');
+  expect(missing).toMatchObject({ status: 'unavailable', visualReview: 'pending', steps: [{ name: 'run', status: 'passed' }] });
   expect(missing.screenshots).toHaveLength(1);
   await registerGameVerifyResult(artifactDir, missing, undefined, target);
   expect(await review()).toBe(false);
@@ -200,6 +201,7 @@ it('keeps the approved first screen through pruning and rejects stale, missing o
   await registerGameVerifyResult(artifactDir, result, undefined, target);
   // A matching still cannot unlock a playable milestone by itself.
   expect(await review()).toBe(false);
+  expect(await firstScreenReviewStatus(artifactDir, projectDir, target)).toBe('needs-replay');
   const replay = await playtestGame({
     visualTarget: target,
     profile: profile({ run: command('server') }, 'phaser'), projectDir, artifactDir, resolveTool: gameToolResolver(),
@@ -210,7 +212,14 @@ it('keeps the approved first screen through pruning and rejects stale, missing o
         fps: { min: 55, avg: 60, samples: 30 }, console: [], pageErrors: [] } }),
   });
   expect(replay.status).toBe('passed');
-  await registerGameVerifyResult(artifactDir, replay, undefined, target);
+  await registerGameVerifyResult(artifactDir, replay, 'test-run', target);
+  expect(await stageReplayPassed(artifactDir, 'test-run')).toBe(true);
+  expect(await stageReplayPassed(artifactDir, 'other-run')).toBe(false);
+  const altered = { ...replay, playtest: { ...replay.playtest, inputReplayed: false } };
+  await registerGameVerifyResult(artifactDir, altered, 'test-run', target);
+  expect(await stageReplayPassed(artifactDir, 'test-run')).toBe(false);
+  expect(await review()).toBe(false);
+  await registerGameVerifyResult(artifactDir, replay, 'test-run', target);
   expect(await review()).toBe(true);
   await registerGameVerifyResult(artifactDir, await run(profile({ check: command('ok') }), { steps: ['check'] }));
   await pruneGameVerifyArtifacts(artifactDir, { keep: 0, graceMs: 0, now: Date.now() + 5000 });
@@ -223,7 +232,24 @@ it('keeps the approved first screen through pruning and rejects stale, missing o
   const { default: sharp } = await import('sharp');
   await writeFile(asset, await sharp(image).negate().png().toBuffer());
   expect(await review()).toBe(false);
+  expect(await firstScreenReviewStatus(artifactDir, projectDir, target)).toBe('stale');
+  await rm(replay.screenshots[0]!.path!);
+  expect(await stageReplayPassed(artifactDir, 'test-run')).toBe(false);
 }, 30000);
+
+it('refuses to verify a TypeScript starter with a Node tool that cannot run the check', async () => {
+  await writeFile(path.join(projectDir, 'package.json'), '{"scripts":{"check":"node scripts/check-story.ts"}}');
+  const result = await verifyGame({ profile: profile({ check: { argv: ['npm','run','check'], cwd: '.', timeoutMs: 1000 } }),
+    projectDir, artifactDir, resolveTool: id => id === 'node' ? null : process.execPath });
+  expect(result).toMatchObject({ status: 'unavailable', missingTools: ['node'], steps: [] });
+});
+
+it('reports an unavailable screenshot separately from a passing check when there is no run command', async () => {
+  const result = await run(profile({ check: command('ok') }), { screenshot: true });
+  expect(result).toMatchObject({ status: 'unavailable', steps: [
+    { name: 'check', status: 'passed' }, { name: 'run', status: 'unavailable' },
+  ] });
+});
 
 it('captures a web URL then stops the server, and reports an absent desktop as unavailable', async () => {
   const p = profile({ run: command('server') }, 'phaser');

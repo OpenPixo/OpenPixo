@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { mkdir, stat, writeFile } from 'node:fs/promises';
+import { stat } from 'node:fs/promises';
+import { writePrivateFileAtomic } from '../storage/private-file.js';
 import path from 'node:path';
 import { crc32 } from 'node:zlib';
 import type Database from 'better-sqlite3';
@@ -80,6 +81,8 @@ export interface HostedGenerateArgs {
   params: OpenPixoGenerationParams;
   quoteId: string;
   cloudRequestId: string;
+  /** Synchronous authority check immediately before the first durable job record. */
+  beforeSubmit?: (() => void) | undefined;
   /** Reference images for an edit service, in the order they were quoted. */
   references?: HostedReferenceImage[] | undefined;
   /** Sanitized project-relative output path; the extension follows the artifact. */
@@ -155,6 +158,21 @@ function pricedParams(service: string, params: OpenPixoGenerationParams): OpenPi
 /** A delivery check this module wrote itself, so its words hold no link and may be logged. */
 class DeliveryProblem extends Error {}
 
+/**
+ * A file may echo its own delivery address in a text tag. Reject a known
+ * private address before writing or snapshotting it. Do not rewrite arbitrary
+ * tags, ownership records or signatures. This checks literal UTF-8 and UTF-16
+ * text only, not compressed or otherwise encoded metadata.
+ */
+function containsDeliveryAddress(bytes: Buffer, url: URL, cloudOrigin: string | null): boolean {
+  // The account service's own host can be public. Its signed link is private.
+  const text = url.origin === cloudOrigin || !url.hostname.includes('.') ? url.href : url.hostname;
+  if (bytes.includes(text)) return true;
+  const wide = Buffer.from(text, 'utf16le');
+  return bytes.includes(wide) || bytes.includes(wide.swap16());
+}
+
+
 /** The link itself says the file is not there, as opposed to a server or a network that failed for now. */
 class LinkGone extends DeliveryProblem {
   constructor(readonly status: number) { super(`artifact download answered ${status}`); }
@@ -229,6 +247,12 @@ export class HostedGenerationError extends Error {
   constructor(readonly code: string, message: string, readonly status = 502, readonly retryable?: boolean) {
     super(message);
     this.name = 'HostedGenerationError';
+  }
+}
+
+class PrivateDeliveryAddress extends HostedGenerationError {
+  constructor() {
+    super('OPENPIXO_DOWNLOAD_FAILED', 'This paid file failed a privacy check and was not saved. Contact support before ordering it again.', 502, false);
   }
 }
 
@@ -628,6 +652,7 @@ export class OpenPixoHostedMedia {
     // The last moment a cancel spends nothing. From the record on a job may exist, so it is
     // followed to its end; nothing awaits between this check, the record and the first submit.
     throwIfCancelled(args.signal);
+    args.beforeSubmit?.();
     const triedBefore = this.options.db.prepare('SELECT 1 FROM openpixo_cloud_jobs WHERE request_id = ? LIMIT 1').get(args.cloudRequestId) !== undefined;
     const writeRoot = args.writeRoot ? path.resolve(args.writeRoot) : null;
     // No record means nothing was sent (`ArtBudgetLedger.releaseIfNeverSubmitted`, and its
@@ -721,6 +746,10 @@ export class OpenPixoHostedMedia {
           return file;
         } catch (error) {
           // The job is paid and the file is waiting; only the local copy failed.
+          if (error instanceof PrivateDeliveryAddress) {
+            this.update(link.task_id, { state: 'failed', error_code: 'DOWNLOAD_PRIVATE_LINK', credits_charged: paid });
+            throw error;
+          }
           // Ask the cloud for the link again and retry; never resubmit, and never release:
           // the cloud proved the file when it charged for it.
           console.warn(`[media] openpixo artifact download failed for ${jobId}: ${deliveryFailureReason(error)}`);
@@ -749,7 +778,8 @@ export class OpenPixoHostedMedia {
     metadata: ProjectMetadata | undefined | null, onBytesWritten?: HostedGenerateArgs['onBytesWritten']) {
     const artifact = job.artifact!;
     if (!job.download) throw new DeliveryProblem('no artifact link');
-    const url = cloudGivenUrl(job.download.url, this.options.cloud.cloudOrigin());
+    const origin = this.options.cloud.cloudOrigin();
+    const url = cloudGivenUrl(job.download.url, origin);
     const response = await this.fetcher(url, { headers: { 'Accept-Encoding': 'identity' }, redirect: 'error', signal: AbortSignal.timeout(600_000) });
     if (LINK_GONE_ANSWERS.has(response.status)) throw new LinkGone(response.status);
     if (!response.ok) throw new DeliveryProblem(`artifact download answered ${response.status}`);
@@ -763,14 +793,14 @@ export class OpenPixoHostedMedia {
     // A cutout arrives signed with the vendor's name; it is dropped, the pixels are kept as delivered.
     const saved = isOpenPixoRemoveBgService(link.service) && artifact.mime === 'image/png' ? withoutPngMakerChunks(bytes) : bytes;
     if (!saved) throw new DeliveryProblem('artifact is not a well-formed PNG');
+    if (containsDeliveryAddress(saved, url, origin)) throw new PrivateDeliveryAddress();
     const savedHash = saved === bytes ? sha256 : createHash('sha256').update(saved).digest('hex');
     const stem = link.output.slice(0, link.output.length - path.posix.extname(link.output).length);
     const name = `${stem}${EXTENSIONS[artifact.mime]}`;
     const destination = link.write_root
       ? await resolveProjectWritePath(path.dirname(link.write_root), path.basename(link.write_root), name)
       : await resolveProjectWritePath(this.options.projectsRoot, link.project_id, name, metadata ?? undefined);
-    await mkdir(path.dirname(destination), { recursive: true });
-    await writeFile(destination, saved);
+    await writePrivateFileAtomic(destination, saved);
     const info = await stat(destination);
     const charged = job.creditsCharged ?? job.creditsReserved;
     const surface = artifact.mime === 'audio/mpeg' ? 'audio' as const : artifact.mime === 'model/gltf-binary' ? 'model3d' as const
@@ -827,6 +857,7 @@ export class OpenPixoHostedMedia {
     if ((PENDING as readonly string[]).includes(link.state)) return this.resume(link);
     if (link.state === 'delivered' && link.file_json) return Promise.resolve(JSON.parse(link.file_json) as HostedDeliveredFile);
     const code = link.error_code ?? 'GENERATION_FAILED';
+    if (code === 'DOWNLOAD_PRIVATE_LINK') return Promise.reject(new PrivateDeliveryAddress());
     return Promise.reject(code === 'DOWNLOAD_GONE'
       ? new HostedGenerationError('OPENPIXO_DOWNLOAD_FAILED', DOWNLOAD_GONE, 410, false)
       : new HostedGenerationError(`OPENPIXO_${code}`, FAILURES[code] ?? 'Hosted generation failed.'));

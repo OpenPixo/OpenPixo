@@ -45,6 +45,10 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
       let stopError: unknown = null;
       try {
         await toolsDev.startWeb({
+          // No interactive OS prompts in unattended workers. Limit the
+          // fixture to their isolated settings and managed project data.
+          NODE_OPTIONS: [process.env.NODE_OPTIONS, `--import=${new URL('./preview-confirmation.ts', import.meta.url).href}`]
+            .filter(Boolean).join(' '),
           // The hermetic Codex fixture emits the legacy `exec --json` stream.
           // Pin its matching transport here; app-server protocol coverage lives
           // in the daemon transport/parity suites, not in this fake-CLI worker.

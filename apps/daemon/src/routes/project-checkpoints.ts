@@ -2,6 +2,9 @@ import { readFile } from 'node:fs/promises';
 import nodePath from 'node:path';
 import type { Express, Request, Response } from 'express';
 import { bearerTokenFromRequest } from '../http/tool-request-auth.js';
+import { recheckUserApproval } from '../http/user-approval.js';
+import type { ProjectMutations } from '../projects/mutations.js';
+import { publicFileMutationHandler } from './public-file-mutation-handler.js';
 import { toolTokenRegistry } from '../tool-tokens.js';
 import { getProject } from '../db.js';
 import { recordRestoredProjectFileVersion } from '../project-file-versions.js';
@@ -16,6 +19,7 @@ export interface RegisterProjectCheckpointRoutesDeps extends RouteDeps<'db' | 'a
   http: Pick<HttpDeps, 'requireLocalDaemonRequest' | 'sendApiError' | 'isLocalSameOrigin' | 'resolvedPortRef'>;
   paths: Pick<PathDeps, 'PROJECTS_DIR' | 'RUNTIME_DATA_DIR'>;
   isProjectBusy: (projectId: string) => boolean;
+  publicFileMutations?: ProjectMutations;
 }
 
 /** The HTTP boundary authorizes the selected project before reading any Git data. */
@@ -51,6 +55,7 @@ export function registerProjectCheckpointRoutes(app: Express, ctx: RegisterProje
       }
       const folder = resolveProjectDir(ctx.paths.PROJECTS_DIR, projectId, project.metadata);
       const checkpoints = new ProjectCheckpoints(folder, writes ? undefined : abandoned.signal, checkpointStore(ctx.paths.RUNTIME_DATA_DIR, projectId));
+      if (writes && !recheckUserApproval(req, res)) return;
       if (writes && ctx.isProjectBusy(projectId)) {
         sendApiError(res, 409, 'CHECKPOINT_BUSY', 'Wait for the project agent runs to finish'); return;
       }
@@ -91,8 +96,8 @@ export function registerProjectCheckpointRoutes(app: Express, ctx: RegisterProje
   app.get(`${base}/:checkpointId`, requireLocalDaemonRequest, (req, res) => respond(req, res, 'show'));
   app.get(`${base}/:checkpointId/diff`, requireLocalDaemonRequest, (req, res) => respond(req, res, 'diff'));
   app.get(`${base}/:checkpointId/file`, requireLocalDaemonRequest, (req, res) => respond(req, res, 'file'));
-  app.post(`${base}/:checkpointId/restore`, requireLocalDaemonRequest, (req, res) => respond(req, res, 'restore'));
-  app.post(`${base}/enable`, requireLocalDaemonRequest, (req, res) => respond(req, res, 'enable'));
+  app.post(`${base}/:checkpointId/restore`, requireLocalDaemonRequest, publicFileMutationHandler(ctx.publicFileMutations, (req, res) => respond(req, res, 'restore')));
+  app.post(`${base}/enable`, requireLocalDaemonRequest, publicFileMutationHandler(ctx.publicFileMutations, (req, res) => respond(req, res, 'enable')));
 }
 
 /** The files are already back by now, so a history that cannot be updated never fails the undo. */

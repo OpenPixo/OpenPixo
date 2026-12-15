@@ -1167,13 +1167,23 @@ export async function reattachDaemonRun(options: DaemonReattachOptions): Promise
 }
 
 export async function fetchChatRunStatus(
-  runId: string
+  runId: string,
+  options?: { onMissing?: () => void },
 ): Promise<ChatRunStatusResponse | null> {
   try {
     const resp = await fetch(`/api/runs/${encodeURIComponent(runId)}`, {
-      ...({}),
+      signal: AbortSignal.timeout(8_000),
+      cache: 'no-store',
     });
-    if (!resp.ok) return null;
+    if (!resp.ok) {
+      if (resp.status === 404 && options?.onMissing) {
+        const body: unknown = await resp.json();
+        if (isRecord(body) && isRecord(body.error) && body.error.code === 'NOT_FOUND') {
+          options.onMissing();
+        }
+      }
+      return null;
+    }
     return (await resp.json()) as ChatRunStatusResponse;
   } catch {
     return null;
@@ -1481,7 +1491,9 @@ async function consumeDaemonPhysicalRun({
          * 分流交给 `daemonAnsweredWithError`:daemon 自己答的话是终局的,照旧立刻报错;
          * 没人答得上来的,就是掉线,按掉线走重连预算。
          */
-        if (!daemonAnsweredWithError(text)) {
+        // A missing event log is not a verdict on the turn. Reconcile with
+        // the status endpoint and persisted transcript before giving up.
+        if (resp.status === 404 || !daemonAnsweredWithError(text)) {
           reconnects += 1;
           noteReconnectAttempt();
           if (reconnects < DAEMON_STREAM_RECONNECT_LIMIT) await waitBeforeReconnect();
@@ -1779,7 +1791,7 @@ async function consumeDaemonPhysicalRun({
         // 在这里再发一次会让 blocked/canceled 的改写被旧值盖掉。
         clearReconnect();
       } else {
-        onRunStatus?.('failed');
+        // The browser has lost contact. Only the daemon may end a run.
         // 预算用尽、这一轮还没落终态 —— 组件 22-3:停止自动重连,交回给人。
         // 这条要在 onError 之前发:报错卡与重连行今天在抢同一件事(盘点 R9),
         // 先把「已经交回给人」这个事实摆出来,分流由消费方决定。

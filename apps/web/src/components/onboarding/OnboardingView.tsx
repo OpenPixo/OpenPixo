@@ -129,14 +129,20 @@ export function OnboardingView(props: OnboardingViewProps) {
   latestConfig.current = props.config;
 
   const cloudFacts = { signedIn, credits };
-  const canSpend = cloudCanSpend(cloudFacts);
+  const ownTools = { signedIn: false, credits: null };
+  const ownToolsAgent = readyAgentSource({ cloud: ownTools, agents: props.agents, config: props.config });
+  // A subscriber with an empty balance should see the checklist, never
+  // another plan prompt or a claim that a paid task can start.
+  const status = credits?.subscription?.status;
+  const skipPlan = cloudCanSpend(cloudFacts) || (signedIn && (status === 'active' || status === 'past_due'));
   const image = readyImageSource({
-    cloud: cloudFacts,
+    cloud: path === 'byok' ? ownTools : cloudFacts,
     codexImage: codex.status,
     mediaProviders: props.config.mediaProviders,
     preferCloud: path === 'cloud',
   });
-  const agent = readyAgentSource({ cloud: cloudFacts, agents: props.agents, config: props.config });
+  const agent = path === 'byok' ? ownToolsAgent
+    : readyAgentSource({ cloud: cloudFacts, agents: props.agents, config: props.config });
   const gate = setupGate(image, agent);
   const offerGuide = props.offerGuide === true && props.onStartGuide !== undefined;
   /** Where the credits road ends: the walkthrough's question for a new user, else the checklist. */
@@ -162,8 +168,8 @@ export function OnboardingView(props: OnboardingViewProps) {
 
   // A plan bought in the browser (or credits already there) ends the plan step.
   useEffect(() => {
-    if (stage === 'plan' && canSpend) goTo(cloudEnd);
-  }, [stage, canSpend]);
+    if (stage === 'plan' && skipPlan) goTo(cloudEnd);
+  }, [stage, skipPlan]);
 
   function goTo(next: Stage) {
     interacted.current = true;
@@ -173,8 +179,6 @@ export function OnboardingView(props: OnboardingViewProps) {
 
   // A signed-in agent CLI or a filled API key already shows the user has a
   // paid account and a terminal, so only everyone else sees the check.
-  const ownToolsAgent = agent && agent.kind !== 'hosted' ? agent : null;
-
   function chooseOwnTools() {
     setPath('byok');
     goTo(accountAvailable && !ownToolsAgent ? 'own-tools-check' : 'image');
@@ -198,7 +202,7 @@ export function OnboardingView(props: OnboardingViewProps) {
   /** Pays for a plan picked in the prices window first; otherwise a new user goes on to the free walkthrough. */
   function afterSignIn(sku: string | null = chosenSku) {
     setPath('cloud');
-    goTo(canSpend || (offerGuide && !sku) ? cloudEnd : 'plan');
+    goTo(skipPlan || (offerGuide && !sku) ? cloudEnd : 'plan');
   }
 
   /** The one question before a new user's first game; only a beginner is walked through it. */
@@ -294,7 +298,7 @@ export function OnboardingView(props: OnboardingViewProps) {
           {stage === 'agent' && (
             <>
               <AgentSetup {...props}
-                agents={canSpend ? props.agents : props.agents.filter((item) => item.id !== HOSTED_AGENT_ID)}
+                agents={path === 'cloud' && cloudCanSpend(cloudFacts) ? props.agents : props.agents.filter((item) => item.id !== HOSTED_AGENT_ID)}
                 onConfigPersist={(next) => props.onConfigPersist({
                   ...next,
                   onboardingCompleted: latestConfig.current.onboardingCompleted,

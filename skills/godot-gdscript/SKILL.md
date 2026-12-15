@@ -132,7 +132,7 @@ func load_game() -> Dictionary:
 ## Animation, recipes and movie-mode playtest
 
 - Prefer `pixo asset export-spritesheet <frames...> --out art/sprites/fox.png --format godot --fps 10 --json` (add `--no-loop` for one-shot attacks/deaths) to produce an atlas PNG and ready-to-use `SpriteFrames` `.tres`.
-- When generating art via `pixo recipe run <id>`, follow the project's Art Card budget and pass the style anchor (`ref_image=<anchor>` or `--image <anchor>`) before adopting candidates and re-running `pixo game verify --steps check --json` so Godot imports the new files.
+- Follow the project's art budget and approvals. Read `pixo recipe show <id> --json` and `pixo style get "$PIXO_PROJECT_ID" --json` before generating. The plain `image` recipe accepts `--input "reference=<anchor>"` for an advisory reference. Omit that anchor when `autoReference` is true. For a preset that accepts only a written style, pass `--input "style=<style line>"` and compare the result with the anchor. Adopt the reviewed candidate and run `pixo game verify --steps check --json` so Godot imports the new files.
 - Run `pixo game playtest --script - --duration 8 --json` with the following JSON on stdin. Adapt the keys and waits to the game's input map and opening screen. The example starts a game and checks movement through two labeled frames.
 
 ```json
@@ -164,4 +164,4 @@ Put HUD and menus in a `CanvasLayer` of Control nodes (`texture_filter = CanvasI
 
 - [ ] `pixo game verify --steps check --json` passes with zero GDScript/resource parse warnings, and every `Input.is_action_*` key exists in `project.godot`.
 - [ ] Signals connect once, physics callbacks use `set_deferred`/`call_deferred`, and saves use `SaveGame` / `user://`.
-- [ ] `pixo game playtest --script - --duration 8 --json` runs cleanly and the expected states appear in `playtest.overview.path`. Inspect the image directly or use `pixo look` (text-only runs only).
+- [ ] `pixo game playtest --script - --duration 8 --json` runs cleanly and the expected states appear in `playtest.overview.path`. Inspect the image directly or use `pixo look` (text-only runs on OpenPixo credits only).

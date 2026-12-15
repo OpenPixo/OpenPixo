@@ -1,4 +1,4 @@
-import { PRODUCT_NAME, gameExportFileName, type GameExportStatusResponse } from '@openpixo/contracts';
+import { PRODUCT_NAME, gameExportFileName, type GameExportRequest, type GameExportStatusResponse } from '@openpixo/contracts';
 // Client-side export helpers used by the Share menu in the HTML viewer.
 // Export formats run entirely in the browser:
 //   - PDF  : open the artifact in a popup window and trigger window.print().
@@ -164,11 +164,11 @@ export async function fetchGameExportStatus(projectId: string, signal?: AbortSig
  * Builds the web game and saves it as one HTML file that plays offline
  * (`POST /api/projects/:id/game/export`, the same route as `pixo game export`).
  */
-export async function exportPlayableGame(opts: { projectId: string; fallbackTitle: string }): Promise<DownloadExportResult> {
+export async function exportPlayableGame(opts: { projectId: string; fallbackTitle: string } & Pick<GameExportRequest, 'format' | 'publicFiles'>): Promise<DownloadExportResult> {
   const resp = await fetch(`/api/projects/${encodeURIComponent(opts.projectId)}/game/export`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({}),
+    body: JSON.stringify({ format: opts.format, publicFiles: opts.publicFiles }),
   });
   if (!resp.ok) {
     let message = `game export request failed (${resp.status})`;
@@ -181,7 +181,7 @@ export async function exportPlayableGame(opts: { projectId: string; fallbackTitl
     throw new Error(message);
   }
   const blob = await resp.blob();
-  const filename = filenameFromContentDisposition(resp) ?? gameExportFileName(opts.fallbackTitle);
+  const filename = filenameFromContentDisposition(resp) ?? gameExportFileName(opts.fallbackTitle).replace(/\.html$/u, opts.format === 'zip' ? '.zip' : '.html');
   return saveExportDownload(blob, filename);
 }
 

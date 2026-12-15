@@ -339,17 +339,70 @@ async function resolveMakensisCommand(config: ToolPackConfig): Promise<string> {
   throw new Error("makensis is required to build the Windows installer; install NSIS or populate the electron-builder NSIS cache");
 }
 
-function createRunningInstancesScript(): string {
+export function createRunningInstancesScript(): string {
   return `param(
-  [ValidateSet("detect", "close")]
+  [ValidateSet("detect", "close", "verify", "uninstall")]
   [string]$Action,
   [string]$Install,
-  [string]$Registered
+  [string]$Registered,
+  [string]$Versions,
+  [string]$Namespace,
+  [string]$Version,
+  [string]$Setup
 )
 
 $ErrorActionPreference = "Stop"
+$env:PSModulePath = "$PSHOME\\Modules"
 
-$roots = @($Install, $Registered) |
+function Assert-OwnedApplication([string]$Directory) {
+  if ((Get-Item -LiteralPath $Directory -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Linked install directory' }
+  $cfg = Get-Content -Raw -LiteralPath (Join-Path $Directory 'resources/openpixo-config.json') | ConvertFrom-Json
+  if ($cfg.namespace -cne $Namespace -or !(Test-Path -LiteralPath (Join-Path $Directory 'OpenPixo.exe') -PathType Leaf)) {
+    throw 'Install directory belongs to another application'
+  }
+}
+
+if ($Action -eq "verify" -or $Action -eq "uninstall") {
+  $backup = $Registered + '.previous'
+  if (Test-Path -LiteralPath $backup) {
+    Assert-OwnedApplication $backup
+    if (!(Test-Path -LiteralPath (Join-Path $backup '.openpixo-previous') -PathType Container)) {
+      throw 'Backup folder already exists and is not owned by this installer'
+    }
+  }
+}
+
+if ($Action -eq "uninstall") {
+  if ($Install -ne $Registered) { throw 'Installation registration belongs to another directory' }
+  Assert-OwnedApplication $Install
+}
+
+if ($Action -eq "verify") {
+  $exe = Join-Path $Install 'OpenPixo.exe'
+  $config = Get-Content -Raw -LiteralPath (Join-Path $Install 'resources/openpixo-config.json') | ConvertFrom-Json
+  if ($config.appVersion -cne $Version -or $config.namespace -cne $Namespace) { throw 'Incorrect application version or namespace' }
+  if (!(Test-Path -LiteralPath $exe -PathType Leaf) -or !(Test-Path -LiteralPath (Join-Path $Install 'resources/app/main.cjs') -PathType Leaf)) {
+    throw 'Incomplete staged application'
+  }
+  if ($Setup) {
+    $installer = Get-AuthenticodeSignature -LiteralPath $Setup
+    $app = Get-AuthenticodeSignature -LiteralPath $exe
+    if ($installer.Status -ne 'Valid' -or $app.Status -ne 'Valid' -or
+        !$app.TimeStamperCertificate -or !$installer.TimeStamperCertificate -or
+        $app.SignerCertificate.Subject -cne $installer.SignerCertificate.Subject) {
+      throw 'Publisher verification failed'
+    }
+  }
+  if (Test-Path -LiteralPath $Registered) {
+    if ((Get-Item -LiteralPath $Registered -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Linked install directory' }
+    if (Get-ChildItem -LiteralPath $Registered -Force | Select-Object -First 1) {
+      Assert-OwnedApplication $Registered
+    }
+  }
+  exit 0
+}
+
+$roots = @($Install, $Registered, $Versions) |
   Where-Object { $_ } |
   ForEach-Object {
     $root = $_.TrimEnd([char]92).ToLowerInvariant()
@@ -357,7 +410,7 @@ $roots = @($Install, $Registered) |
   } |
   Select-Object -Unique Exact, Prefix
 
-$matches = Get-CimInstance Win32_Process | Where-Object {
+$instances = Get-CimInstance Win32_Process -Filter "Name = 'OpenPixo.exe'" -OperationTimeoutSec 10 | Where-Object {
   $matched = $false
   $exe = $_.ExecutablePath
   if ($null -ne $exe) {
@@ -368,48 +421,25 @@ $matches = Get-CimInstance Win32_Process | Where-Object {
         break
       }
     }
-  } else {
-    $cmd = $_.CommandLine
-    if ($null -ne $cmd) {
-      $cmdLc = $cmd.ToLowerInvariant()
-      foreach ($root in $roots) {
-        if ($root.Prefix -and $cmdLc.Contains($root.Prefix)) {
-          $matched = $true
-          break
-        }
-      }
-    }
   }
   $matched
 }
 
-$ids = @($matches | ForEach-Object { $_.ProcessId })
 if ($Action -eq "close") {
-  foreach ($id in $ids) {
-    try { [void][System.Diagnostics.Process]::GetProcessById($id).CloseMainWindow() } catch {}
+  foreach ($instance in $instances) {
+    try {
+      $p = [System.Diagnostics.Process]::GetProcessById($instance.ProcessId)
+      if ($p.MainModule.FileName -eq $instance.ExecutablePath -and
+          [Math]::Abs(($p.StartTime - $instance.CreationDate).TotalMilliseconds) -lt 1) {
+        [void]$p.CloseMainWindow()
+      }
+    } catch {}
   }
   Start-Sleep -Milliseconds 1500
-  foreach ($id in $ids) {
-    try {
-      $p = [System.Diagnostics.Process]::GetProcessById($id)
-      if (-not $p.HasExited) {
-        Stop-Process -Id $id -Force -ErrorAction SilentlyContinue
-      }
-    } catch {}
-  }
-  foreach ($id in $ids) {
-    try {
-      $p = [System.Diagnostics.Process]::GetProcessById($id)
-      if (-not $p.HasExited) {
-        [void]$p.WaitForExit(5000)
-      }
-    } catch {}
-  }
 }
 
-if ($ids) {
-  $matches | ForEach-Object { [string]$_.ProcessId + [char]32 + $_.Name }
-}
+if ($instances -and $Action -eq "uninstall") { throw 'Close the application before uninstalling' }
+if ($instances) { $instances | ForEach-Object { [string]$_.ProcessId + [char]32 + $_.Name } }
 `;
 }
 
@@ -422,7 +452,11 @@ async function writeInstallerScript(config: ToolPackConfig, paths: WinPaths, pac
   const shortcutName = escapeNsisString(identity.shortcutName);
   const registryKey = escapeNsisString(identity.registryKey);
   const appPathsKey = escapeNsisString(identity.appPathsKey);
-  const inviteProtocolKey = "Software\\Classes\\openpixo";
+  const protocol = launcher.channel === "stable" ? "openpixo" : `openpixo-${launcher.channel}`;
+  const inviteProtocolKey = `Software\\Classes\\${protocol}`;
+  const versions = config.portable
+    ? `$APPDATA\\${PRODUCT_NAME}\\${escapeNsisString(relative(launcher.root, launcher.paths.versionsRoot))}`
+    : escapeNsisString(launcher.paths.versionsRoot);
   const inviteProtocolCommand = createNsisQuotedCommandLiteral([`$INSTDIR\\${exeName}`, "%1"]);
   const inviteProtocolExecutablePrefix = createNsisQuotedCommandLiteral([`$INSTDIR\\${exeName}`]);
   const namespace = escapeNsisString(config.namespace);
@@ -476,6 +510,7 @@ RequestExecutionLevel user
 !include "LogicLib.nsh"
 !include "nsDialogs.nsh"
 !include "WinMessages.nsh"
+!include "FileFunc.nsh"
 
 Name "${productName}"
 OutFile "\${OUTPUT_EXE}"
@@ -531,6 +566,9 @@ Var RemoveLocalDataState
 Var RunningInstancesOutput
 Var ExistingInstallLocation
 Var RunningInstancesInstallRoot
+Var StageDir
+Var BackupDir
+Var RetiredDir
 Var LE
 Var LT
 Var LX
@@ -622,22 +660,7 @@ Function DetectRunningInstances
   InitPluginsDir
   File "/oname=$PLUGINSDIR\\running-instances.ps1" "\${RUNNING_INSTANCES_PS1}"
 
-  ; Try pwsh.exe first (PowerShell 7)
-  nsExec::ExecToStack 'pwsh.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\\running-instances.ps1" detect "$RunningInstancesInstallRoot" "$ExistingInstallLocation"'
-  Pop $0
-  Pop $1
-
-  \${If} $0 == "0"
-    ; pwsh.exe succeeded
-    StrCpy $RunningInstancesOutput $1
-    Goto done
-  \${EndIf}
-
-  ; pwsh.exe failed, try powershell.exe (Windows PowerShell 5.1)
-  Push "pwsh.exe failed exit=$0, trying powershell.exe"
-  Call LogInstallerEvent
-
-  nsExec::ExecToStack 'powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\\running-instances.ps1" detect "$RunningInstancesInstallRoot" "$ExistingInstallLocation"'
+  nsExec::ExecToStack /TIMEOUT=30000 '"$SYSDIR\\WindowsPowerShell\\v1.0\\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\\running-instances.ps1" detect "$RunningInstancesInstallRoot" "$ExistingInstallLocation" "${versions}"'
   Pop $0
   Pop $1
 
@@ -647,9 +670,8 @@ Function DetectRunningInstances
     Goto done
   \${EndIf}
 
-  ; Both failed
   StrCpy $RunningInstancesOutput "__detection_failed__"
-  Push "running instance detection failed: both pwsh.exe and powershell.exe failed, last exit=$0 output=$1"
+  Push "running instance detection failed exit=$0 output=$1"
   Call LogInstallerEvent
 
 done:
@@ -665,23 +687,7 @@ Function CloseRunningInstances
   InitPluginsDir
   File "/oname=$PLUGINSDIR\\running-instances.ps1" "\${RUNNING_INSTANCES_PS1}"
 
-  ; Try pwsh.exe first (PowerShell 7)
-  nsExec::ExecToStack 'pwsh.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\\running-instances.ps1" close "$RunningInstancesInstallRoot" "$ExistingInstallLocation"'
-  Pop $0
-  Pop $1
-
-  \${If} $0 == "0"
-    ; pwsh.exe succeeded
-    Push "running instances close via pwsh.exe exit=$0 output=$1"
-    Call LogInstallerEvent
-    Goto done
-  \${EndIf}
-
-  ; pwsh.exe failed, try powershell.exe (Windows PowerShell 5.1)
-  Push "pwsh.exe failed exit=$0, trying powershell.exe"
-  Call LogInstallerEvent
-
-  nsExec::ExecToStack 'powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\\running-instances.ps1" close "$RunningInstancesInstallRoot" "$ExistingInstallLocation"'
+  nsExec::ExecToStack /TIMEOUT=30000 '"$SYSDIR\\WindowsPowerShell\\v1.0\\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\\running-instances.ps1" close "$RunningInstancesInstallRoot" "$ExistingInstallLocation" "${versions}"'
   Pop $0
   Pop $1
 
@@ -692,8 +698,7 @@ Function CloseRunningInstances
     Goto done
   \${EndIf}
 
-  ; Both failed
-  Push "running instances close failed: both pwsh.exe and powershell.exe failed, last exit=$0 output=$1"
+  Push "running instances close failed exit=$0 output=$1"
   Call LogInstallerEvent
 
 done:
@@ -830,15 +835,14 @@ Function CreateDesktopShortcut
   !insertmacro LOG_PATH_STATE "desktop_shortcut_after_create" "$DESKTOP\\${shortcutName}"
 FunctionEnd
 
-Function RemoveInstallDir
-  !insertmacro LOG_PATH_STATE "install_dir_before_remove" "$INSTDIR"
-  Push $0
-  nsExec::ExecToLog 'cmd.exe /d /s /c if exist "$INSTDIR" rmdir /s /q "\\\\?\\$INSTDIR"'
+Function VerifyStagedInstallation
+  nsExec::ExecToLog /TIMEOUT=120000 '"$SYSDIR\\WindowsPowerShell\\v1.0\\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\\running-instances.ps1" verify -Install "$StageDir" -Registered "$INSTDIR" -Namespace "${namespace}" -Version "\${APP_VERSION}"${config.signed ? ' -Setup "$EXEPATH"' : ''}'
   Pop $0
-  Push "install dir remove exit=$0"
+  Push "stage verification exit=$0"
   Call LogInstallerEvent
-  Pop $0
-  !insertmacro LOG_PATH_STATE "install_dir_after_remove" "$INSTDIR"
+  \${If} $0 != "0"
+    Abort "Application verification failed. Your existing installation was preserved."
+  \${EndIf}
 FunctionEnd
 
 Function un.UninstallOptionsPage
@@ -941,10 +945,6 @@ Section "Install"
   !insertmacro LOG_PATH_STATE "install_dir_before_install" "$INSTDIR"
   !insertmacro LOG_PATH_STATE "installed_exe_before_install" "$INSTDIR\\${exeName}"
 
-  IfFileExists "$INSTDIR\\${exeName}" 0 prepare_install_dir
-  Call RemoveInstallDir
-
-prepare_install_dir:
   InitPluginsDir
   SetOutPath "$PLUGINSDIR"
   File "/oname=$PLUGINSDIR\\payload-base.7z" "\${PAYLOAD_BASE_7Z}"
@@ -952,10 +952,21 @@ prepare_install_dir:
   File "/oname=$PLUGINSDIR\\7z.exe" "\${SEVEN_Z_EXE}"
   File "/oname=$PLUGINSDIR\\7z.dll" "\${SEVEN_Z_DLL}"
 
-  CreateDirectory "$INSTDIR"
+  ; Keep the working application untouched throughout extraction. A sibling
+  ; directory guarantees same-volume rename even when TEMP is another drive.
+  \${GetParent} "$INSTDIR" $1
+  ClearErrors
+  CreateDirectory "$1"
+  GetTempFileName $StageDir "$1"
+  IfErrors stage_error
+  Delete "$StageDir"
+  CreateDirectory "$StageDir"
+  IfErrors stage_error
+  StrCpy $BackupDir ""
+  StrCpy $RetiredDir ""
   Push "payload base extraction start"
   Call LogInstallerEvent
-  nsExec::ExecToLog '"$PLUGINSDIR\\7z.exe" x -y "$PLUGINSDIR\\payload-base.7z" "-o$INSTDIR"'
+  nsExec::ExecToLog '"$PLUGINSDIR\\7z.exe" x -y "$PLUGINSDIR\\payload-base.7z" "-o$StageDir"'
   Pop $0
   Push "payload base extraction exit=$0"
   Call LogInstallerEvent
@@ -966,7 +977,7 @@ prepare_install_dir:
 
   Push "payload overlay extraction start"
   Call LogInstallerEvent
-  nsExec::ExecToLog '"$PLUGINSDIR\\7z.exe" x -y "$PLUGINSDIR\\payload-overlay.7z" "-o$INSTDIR"'
+  nsExec::ExecToLog '"$PLUGINSDIR\\7z.exe" x -y "$PLUGINSDIR\\payload-overlay.7z" "-o$StageDir"'
   Pop $0
   Push "payload overlay extraction exit=$0"
   Call LogInstallerEvent
@@ -975,9 +986,52 @@ prepare_install_dir:
     Abort
   \${EndIf}
 
+  Call VerifyStagedInstallation
+  Call GuardRunningInstancesBeforeInstall
+  ClearErrors
+  WriteUninstaller "$StageDir\\${uninstallerName}"
+  IfErrors stage_error
+  IfFileExists "$INSTDIR\\${exeName}" backup_install
+  ; Remove only an empty destination, never recursively.
+  RMDir "$INSTDIR"
+  Goto activate_install
+backup_install:
+  StrCpy $BackupDir "$INSTDIR.previous"
+  IfFileExists "$INSTDIR.previous\\.openpixo-previous\\*.*" 0 backup_current
+  StrCpy $RetiredDir "$StageDir.retired"
+  ClearErrors
+  Rename "$INSTDIR.previous" "$RetiredDir"
+  IfErrors stage_error
+backup_current:
+  ClearErrors
+  Rename "$INSTDIR" "$BackupDir"
+  IfErrors restore_retired
+  CreateDirectory "$BackupDir\\.openpixo-previous"
+  IfErrors rollback_install
+  !insertmacro LOG_PATH_STATE "install_dir_backed_up" "$BackupDir"
+activate_install:
+  ClearErrors
+  Rename "$StageDir" "$INSTDIR"
+  IfErrors rollback_install install_active
+rollback_install:
+  StrCmp $BackupDir "" stage_error
+  RMDir "$BackupDir\\.openpixo-previous"
+  ClearErrors
+  Rename "$BackupDir" "$INSTDIR"
+  IfErrors recovery_required
+restore_retired:
+  StrCmp $RetiredDir "" stage_error
+  Rename "$RetiredDir" "$INSTDIR.previous"
+  Goto stage_error
+recovery_required:
+  Push "rollback failed; previous install retained at $BackupDir"
+  Call LogInstallerEvent
+  Abort "Restore the previous installation from $BackupDir."
+stage_error:
+  Abort "Could not replace the installation. Close the application and retry."
+install_active:
   !insertmacro LOG_PATH_STATE "install_dir_after_extract" "$INSTDIR"
   !insertmacro LOG_PATH_STATE "installed_exe_after_extract" "$INSTDIR\\${exeName}"
-  WriteUninstaller "$INSTDIR\\${uninstallerName}"
   !insertmacro LOG_PATH_STATE "uninstaller_after_write" "$INSTDIR\\${uninstallerName}"
   SetOutPath "$INSTDIR"
   IfSilent 0 skip_silent_desktop_shortcut
@@ -1002,6 +1056,12 @@ skip_silent_desktop_shortcut:
   Push "event=registry_after_write key=${registryKey} appPathsKey=${appPathsKey}"
   Call LogInstallerEvent
   Call SyncLauncherRuntime
+  ; Retain one verified, recoverable previous installation. Only its
+  ; predecessor is retired after the next successful switch.
+  \${If} $RetiredDir != ""
+    RMDir /r "$RetiredDir"
+    !insertmacro LOG_PATH_STATE "retired_install_after_cleanup" "$RetiredDir"
+  \${EndIf}
   Push "install section done"
   Call LogInstallerEvent
 SectionEnd
@@ -1010,6 +1070,17 @@ Section "Uninstall"
   SetShellVarContext current
   Push "uninstall section start"
   Call un.LogInstallerEvent
+  InitPluginsDir
+  File "/oname=$PLUGINSDIR\\running-instances.ps1" "\${RUNNING_INSTANCES_PS1}"
+  ReadRegStr $ExistingInstallLocation HKCU "${registryKey}" "InstallLocation"
+  nsExec::ExecToLog /TIMEOUT=30000 '"$SYSDIR\\WindowsPowerShell\\v1.0\\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\\running-instances.ps1" uninstall -Install "$INSTDIR" -Registered "$ExistingInstallLocation" -Versions "${versions}" -Namespace "${namespace}"'
+  Pop $0
+  \${If} $0 != "0"
+    Abort "Close the application and verify the installation location before uninstalling."
+  \${EndIf}
+  IfFileExists "$INSTDIR.previous\\.openpixo-previous\\*.*" 0 no_previous
+  RMDir /r "$INSTDIR.previous"
+no_previous:
   IfSilent delete_desktop_shortcut check_desktop_shortcut_state
 check_desktop_shortcut_state:
   \${If} $RemoveDesktopShortcutState == \${BST_CHECKED}

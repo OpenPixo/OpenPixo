@@ -61,6 +61,7 @@ export async function runGameCli(args: string[]): Promise<void> {
     if (json) process.stdout.write(`${JSON.stringify(registered, null, 2)}\n`);
     else {
       console.log(`Verification: ${registered.status}`);
+      if (registered.visualReview) console.log(`First screen: ${registered.visualReview}`);
       for (const step of registered.steps) {
         console.log(`${step.name}: ${step.status ?? (step.exitCode === 0 ? 'passed' : 'failed')} (exit ${step.exitCode}, ${step.durationMs} ms${step.timedOut ? ', timed out' : ''})`);
         if (step.message) console.log(step.message);

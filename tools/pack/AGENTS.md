@@ -46,11 +46,13 @@ Only `PUBLIC_RELEASE_CHANNELS` in `packages/release/src/index.ts` defines public
 | `stable` | `x.y.z` | `release-stable-win` | OpenPixo |
 | `beta` | `x.y.z-beta.N` | `release-beta-win` | OpenPixo Beta |
 
-Public builds require `--portable`. Keep app identities, OS protocol registrations, runtime namespaces, shortcuts and feeds independent. Never reuse upstream identity or endpoints. Inspect the resolved config for unintended feed or cloud overrides. Stable requires cloud configuration. Keep credentials out of logs and never put signing material in the cache.
+Public Windows builds require `--portable`, the channel namespace and feed, and NSIS. Verify extracted installer and update payload bytes against the materialized build, including on cache hits. Windows code signing is opt-in. When using `--signed`, set `PIXO_WIN_SIGN_PUBLISHER` to the exact certificate subject for the configured signing method and verify the timestamped signatures. Keep signing material out of the cache and credentials out of logs.
+
+Keep app identities, OS protocol registrations, runtime namespaces, shortcuts and feeds independent. Stable registers `openpixo`, Beta registers `openpixo-beta`. Never reuse upstream identity or endpoints. Inspect the resolved config for unintended feed or cloud overrides. Stable requires cloud configuration.
 
 ### Release metadata shape
 
-- `publicUpdateFeedUrl` supplies the public default at `https://downloads.openpixo.com/updates/<channel>/latest/metadata.json`. An explicit `PIXO_UPDATE_METADATA_URL` can override it at build or launch. The runtime accepts credential-free HTTPS or loopback HTTP and rejects upstream hosts. Without a valid feed, updates stay off.
+- Packaged desktop updates require the exact `publicUpdateFeedUrl` for the running release channel and [the release trust checks](../release/UPDATE-TRUST.md). Without the channel URL, updates stay off. Keep alternate feeds, version overrides and loopback HTTP confined to isolated fixtures.
 - `tools/release/src/openpixo/` owns the public Windows path. `pnpm tools-release openpixo metadata` writes local metadata and checksums. `publish`, `rollback` and `set-min-version` default to dry runs. Never infer permission to publish or override signature checks from local validation.
 - With a valid launcher context, prefer `platforms.<platform>.artifacts.payload`. Keep the installer (`installer` on Windows, `dmg` on macOS) for recovery. Require a checksum, preferably `sha256Url`. Verify the download and recheck before install.
 
@@ -84,7 +86,7 @@ Use the [local fixture service](../serve/AGENTS.md) before real-feed validation.
 pnpm tools-serve start updater --json --channel beta --version 99.0.0-beta.1 --platform win
 ```
 
-Use the returned loopback `metadataUrl` in an isolated packaged launch. Limit these variables to that launch and keep them out of release builds.
+Use the returned loopback `metadataUrl` in a development harness or explicitly injected desktop test fixture. Public packaged clients reject these overrides.
 
 ```text
 PIXO_UPDATE_METADATA_URL=<metadataUrl>

@@ -20,9 +20,10 @@ const NO_CHARACTERS: CharacterCard[] = [];
  * example fills the form with what made it. With no game, pictures for its reference
  * fields are uploaded here, and a result is saved into a game from its detail.
  */
-export function PresetDrawer({ recipeId, projectId, files, uploads, onUploaded, viewerOnly, onClose, onStarted, onAdopted, onOpenFile, onOpenExtensions }: {
+export function PresetDrawer({ recipeId, projectId, onOpenAccount, files, uploads, onUploaded, viewerOnly, onClose, onStarted, onAdopted, onOpenFile, onOpenExtensions }: {
   recipeId: string;
   projectId: string | null;
+  onOpenAccount?: (() => void) | undefined;
   files: ProjectFile[];
   uploads: readonly UploadedReference[];
   onUploaded: (upload: UploadedReference) => void;
@@ -36,7 +37,9 @@ export function PresetDrawer({ recipeId, projectId, files, uploads, onUploaded, 
   const { t, locale } = useI18n();
   const detailEntry = studioRecipeDetail(recipeId);
   const { value: detail, failed } = useCacheEntry(detailEntry);
-  const { value: media } = useCacheEntry(studioMedia());
+  const mediaEntry = studioMedia();
+  const { value: media, failed: mediaFailed } = useCacheEntry(mediaEntry);
+  useEffect(() => { if (!mediaEntry.get().value) void mediaEntry.refresh(); }, [mediaEntry]);
   const charactersEntry = projectId ? studioCharacters(projectId) : null;
   const { value: characterList } = useCacheEntry(charactersEntry);
   const characters = characterList ?? NO_CHARACTERS;
@@ -92,10 +95,14 @@ export function PresetDrawer({ recipeId, projectId, files, uploads, onUploaded, 
       {copy?.description && <p className={styles.drawerLine}>{copy.description}</p>}
     <div className={`${styles.drawerForm} ${styles.studioForm}`}>
     {!projectId && takesPictures && <ReferenceUpload disabled={viewerOnly} onUploaded={onUploaded} />}
+    {mediaFailed && !media && <p role="alert" className={styles.problem}>
+      {t('studio.mediaFailed')} <Button type="button" size="sm" onClick={() => void mediaEntry.refresh()}>{t('studio.style.retry')}</Button>
+    </p>}
     {failed && !detail ? <p className={styles.problem} role="alert">{t('generate.presetFailed')}</p>
       : detail ? <RecipeRunner key={`${projectId ?? 'none'}:${recipeId}:${example ?? 'default'}`} projectId={projectId} detail={detail}
         files={choices} fileLabels={labels} characters={characters} referencePaths={[]} viewerOnly={viewerOnly}
         initialInputs={picked ? { ...picked.inputs, ...(picked.prompt ? promptInput(detail.manifest.pixo?.recipe?.inputs ?? [], locale.startsWith('zh') ? picked.prompt_i18n?.['zh-CN'] ?? picked.prompt : picked.prompt) : {}) } : undefined}
+        onOpenAccount={onOpenAccount}
         unavailable={unavailable} mediaReady={media !== null} missingCapabilities={missingRecipeCapabilities(detail, media)}
         onUnavailable={setUnavailable} onAdopted={onAdopted} onOpenFile={onOpenFile} onOpenExtensions={onOpenExtensions} onStarted={onStarted}
         onNewCharacter={projectId && !viewerOnly ? () => setEditing(true) : undefined} />

@@ -54,7 +54,21 @@
       "packages/sidecar/",
       "packages/sidecar-proto/"
     ],
+    "shipped-content": [
+      "scripts/",
+      "assets/",
+      "skills/",
+      "plugins/",
+      "game-sdk/",
+      "game-templates/",
+      "prompt-templates/",
+      "design-templates/"
+    ],
     "daemon": [
+      "suite://shipped-content",
+      "mocks/",
+      "packages/download/",
+      "packages/metatool/",
       "suite://workspace-install",
       "apps/daemon/",
       "packages/agui-adapter/",
@@ -69,6 +83,7 @@
       "packages/sidecar-proto/"
     ],
     "web": [
+      "suite://shipped-content",
       "suite://workspace-install",
       "apps/web/",
       "packages/components/",
@@ -80,7 +95,11 @@
       "packages/sidecar-proto/"
     ],
     "windows-launcher-payload": [
-      "suite://workspace-install",
+      "suite://daemon",
+      "suite://web",
+      "apps/desktop/",
+      "apps/packaged/",
+      "packages/",
       "tools/pack/package.json",
       "tools/pack/tsconfig.json",
       "tools/pack/tsconfig.tests.json",
@@ -101,6 +120,12 @@
       "packages/sidecar-proto/"
     ],
     "e2e-runtime": [
+      "suite://shipped-content",
+      "mocks/",
+      "shells/terminal/",
+      "apps/closure/",
+      "tools/serve/",
+      "tools/release/",
       "suite://workspace-install",
       "apps/daemon/",
       "apps/desktop/",
@@ -115,13 +140,7 @@
       ".github/templates/"
     ],
     "ui-runtime": [
-      "suite://e2e-runtime",
-      "scripts/",
-      "assets/",
-      "skills/",
-      "prompt-templates/",
-      "design-templates/",
-      "mocks/"
+      "suite://e2e-runtime"
     ]
   },
   "workflows": {
@@ -241,7 +260,9 @@
         "windows_tools_pack_payload_tests": {
           "success": {
             "Windows tools-pack payload tests": [
-              "Windows launcher payload archive tests"
+              "Windows launcher payload archive tests",
+              "Windows desktop and packaged lifecycle tests",
+              "Windows runtime and file boundary tests"
             ]
           },
           "inputs": [

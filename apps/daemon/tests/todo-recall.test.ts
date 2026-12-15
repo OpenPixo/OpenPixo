@@ -193,6 +193,13 @@ describe('召回段进本轮 user 正文', () => {
     expect(prompt).not.toContain('## user\n换个配色');
   });
 
+  it('uses the same legacy answer header as chat replay and ignores trailing prose', () => {
+    const answer = '  \r\n[FORM ANSWERS for discovery]\r\n- Style: Simple';
+    const render = (turn: string) => composeChatUserRequestForAgent(turn, turn, { skipTranscript: true });
+    expect(render(answer)).toContain('The user has answered the discovery form.');
+    expect(render(answer.replace('discovery]', 'discovery] extra'))).not.toContain('The user has answered');
+  });
+
   it('答表单那一轮也带得上(transition 与召回段共存)', () => {
     const answers = '[form answers - discovery]\n- 风格: 极简';
     const prompt = composeChatUserRequestForAgent('## user\n' + answers, answers, {

@@ -415,7 +415,16 @@ describe('project file version routes', () => {
     await writeProjectFile(projectId, 'brand.html', '<html><body>new</body></html>');
 
     const stats = await getProjectFileVersionRootStats(projectsRoot(), projectId, 'brand.html');
-    await fs.chmod(stats.root, 0o555);
+    // Windows directory chmod does not block new files. Make the version
+    // directory unavailable only after the working file has been restored.
+    const backup = stats.root + '.saved';
+    let moved = false;
+    projectFileWriteTestHooks.afterCommit = async ({ safeName }) => {
+      if (safeName !== 'brand.html') return;
+      await fs.rename(stats.root, backup);
+      moved = true;
+      await fs.writeFile(stats.root, 'blocked');
+    };
     try {
       const restoreResponse = await fetch(
         `${baseUrl}/api/projects/${projectId}/files/brand.html/versions/${created.version.id}/restore`,
@@ -437,7 +446,11 @@ describe('project file version routes', () => {
       expect(rawResponse.status).toBe(200);
       expect(await rawResponse.text()).toBe('<html><body>old</body></html>');
     } finally {
-      await fs.chmod(stats.root, 0o755).catch(() => {});
+      projectFileWriteTestHooks.afterCommit = null;
+      if (moved) {
+        await fs.rm(stats.root, { force: true });
+        await fs.rename(backup, stats.root);
+      }
     }
   });
 

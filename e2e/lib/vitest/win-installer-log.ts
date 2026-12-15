@@ -10,24 +10,20 @@ const WORKING_OVERWRITE_MARKERS: InstallerLogMarker[] = [
     pattern: /existing installation found; silent install will overwrite it/,
   },
   {
-    label: 'install directory exists before removal',
-    pattern: /event=install_dir_before_remove .* exists=1/,
-  },
-  {
-    label: 'install directory removal succeeds',
-    pattern: /install dir remove exit=0/,
-  },
-  {
-    label: 'install directory is absent after removal',
-    pattern: /event=install_dir_after_remove .* exists=0/,
-  },
-  {
     label: 'base payload extraction succeeds',
     pattern: /payload base extraction exit=0/,
   },
   {
     label: 'overlay payload extraction succeeds',
     pattern: /payload overlay extraction exit=0/,
+  },
+  {
+    label: 'staged application verification succeeds',
+    pattern: /stage verification exit=0/,
+  },
+  {
+    label: 'previous installation is backed up',
+    pattern: /event=install_dir_backed_up .* exists=1/,
   },
   {
     label: 'install directory exists after extraction',

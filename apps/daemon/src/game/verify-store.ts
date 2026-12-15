@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile } from 'node:fs/promises';
+import { writePrivateFileAtomic } from '../storage/private-file.js';
 import path from 'node:path';
 import { parseGameCompareTarget, type GameVerifyResult, type GameVerifyScreenshot } from '@openpixo/contracts';
 import { VERIFY_LOG_LIMIT } from './verify.js';
@@ -19,7 +20,7 @@ export async function gameVerifyArtifact(dir: string, ref: string, kind: 'log' |
   if (!REF.test(ref)) throw new Error('Invalid verification artifact reference');
   const file = path.join(dir, `${ref}.${kind}`);
   const info = await lstat(file);
-  if (!info.isFile() || info.isSymbolicLink() || info.size > (kind === 'log' ? VERIFY_LOG_LIMIT : 20 * 1024 * 1024)) throw new Error('Invalid verification artifact');
+  if (!info.isFile() || info.nlink !== 1 || info.isSymbolicLink() || info.size > (kind === 'log' ? VERIFY_LOG_LIMIT : 20 * 1024 * 1024)) throw new Error('Invalid verification artifact');
   return file;
 }
 
@@ -74,32 +75,66 @@ export async function registerGameVerifyResult(dir: string, input: unknown, runI
     if (value.comparison !== undefined || value.comparisonSkipped?.reason !== 'missing') throw new Error('Invalid skipped comparison');
     result.comparisonSkipped = { target: parseGameCompareTarget(value.comparisonSkipped.target), reason: 'missing' };
   }
+  if (firstTarget) result.visualReview = result.visual?.target === firstTarget && result.status === 'passed' &&
+    result.comparison?.target === firstTarget ? 'needs-replay' : 'pending';
   await mkdir(dir, { recursive: true });
   // Keep every registration (including its runId) and a cheap toolbar read pointer.
   const record = randomUUID();
-  await writeFile(path.join(dir, `${record}.json`), JSON.stringify(result));
-  await writeFile(path.join(dir, value.playtest ? 'latest-playtest.json' : 'latest.json'), JSON.stringify(result));
+  const data = JSON.stringify(result);
+  await writePrivateFileAtomic(path.join(dir, `${record}.json`), data);
   if (firstTarget && result.visual?.target === firstTarget) {
-    await writeFile(path.join(dir, result.playtest ? 'first-input.json' : 'first-visual.json'), JSON.stringify(result));
+    await writePrivateFileAtomic(path.join(dir, result.playtest ? 'first-input.json' : 'first-visual.json'), data);
   }
+  await writePrivateFileAtomic(path.join(dir, value.playtest ? 'latest-playtest.json' : 'latest.json'), data);
   // Housekeeping must never cost the user a registered result.
   await pruneGameVerifyArtifacts(dir).catch(() => 0);
   return result;
 }
 
-/** Evidence is screen-specific. A later compile-only check cannot replace it. */
-export async function firstScreenReviewed(dir: string, projectDir: string, target: string): Promise<boolean> {
+/** A screenshot, an empty script, or an older turn cannot prove an interaction. */
+async function hasReplay(dir: string, result: GameVerifyResult): Promise<boolean> {
+  if (result.status !== 'passed' || !result.playtest?.completed || !result.playtest.inputSupported ||
+      !result.playtest.inputReplayed || !result.playtest.frames.length || result.visual?.issues.length ||
+      !result.steps.some(step => step.name === 'run' && step.status === 'passed' && step.exitCode === 0 && !step.timedOut)) return false;
+  const replay = normalizeGamePlaytestReport(result.playtest, result.screenshots);
+  if (replay.assertions?.ok === false || replay.pageErrors.length || replay.console.some(item => item.level === 'error')) return false;
+  for (const frame of replay.frames) await gameVerifyImage(dir, frame.ref);
+  return true;
+}
+
+/** Only registration with a validated, project-scoped tool token supplies run lineage. */
+export async function stageReplayPassed(dir: string, runId: string): Promise<boolean> {
   try {
-    const proof = JSON.parse(await readFile(path.join(dir, 'first-visual.json'), 'utf8')) as GameVerifyResult;
-    if (proof.status !== 'passed' || proof.comparison?.target !== target || !proof.visual || proof.visual.issues.length ||
-      !proof.steps.some(step => step.name === 'run' && step.exitCode === 0 && step.status === 'passed')) return false;
-    const played = JSON.parse(await readFile(path.join(dir, 'first-input.json'), 'utf8')) as GameVerifyResult;
-    if (played.status !== 'passed' || !played.playtest?.completed || !played.playtest.inputSupported ||
-        !played.playtest.frames.length || played.visual?.revision !== proof.visual.revision) return false;
-    await gameVerifyImage(dir, played.playtest.frames[0]!.ref);
+    const latest = JSON.parse(await readFile(path.join(dir, 'latest-playtest.json'), 'utf8')) as GameVerifyResult;
+    return Boolean(runId) && latest.runId === runId && await hasReplay(dir, latest);
+  } catch { return false; }
+}
+
+/** Evidence is screen-specific. A later compile-only check cannot replace it. */
+export async function firstScreenReviewStatus(dir: string, projectDir: string, target: string):
+  Promise<NonNullable<GameVerifyResult['visualReview']>> {
+  try {
+    const proof = JSON.parse(await readFile(path.join(dir, 'first-visual.json'), 'utf8').catch(error => {
+      if (error.code === 'ENOENT') return 'null';
+      throw error;
+    })) as GameVerifyResult | null;
+    if (!proof) return 'pending';
+    if (proof.status !== 'passed' || proof.comparison?.target !== target || proof.visual?.target !== target || proof.visual.issues.length ||
+      !proof.steps.some(step => step.name === 'run' && step.exitCode === 0 && step.status === 'passed')) return 'pending';
     await gameVerifyImage(dir, proof.comparison.image.ref);
+    await gameVerifyImage(dir, proof.screenshots[0]!.ref);
     const review = await auditVisualScreen(projectDir, JSON.stringify({ screen: proof.visual.screen,
       visible: proof.visual.visible, issues: [] }), target, target);
-    return !!review && review.revision === proof.visual.revision && !review.issues.length;
-  } catch { return false; }
+    if (!review || review.revision !== proof.visual.revision || review.issues.length) return 'stale';
+    const played = JSON.parse(await readFile(path.join(dir, 'first-input.json'), 'utf8').catch(error => {
+      if (error.code === 'ENOENT') return 'null';
+      throw error;
+    })) as GameVerifyResult | null;
+    if (!played || played.visual?.revision !== proof.visual.revision || !await hasReplay(dir, played)) return 'needs-replay';
+    return 'reviewed';
+  } catch { return 'stale'; }
+}
+
+export async function firstScreenReviewed(dir: string, projectDir: string, target: string): Promise<boolean> {
+  return await firstScreenReviewStatus(dir, projectDir, target) === 'reviewed';
 }

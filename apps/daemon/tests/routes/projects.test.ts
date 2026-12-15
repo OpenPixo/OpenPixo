@@ -16,6 +16,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdir, readdir, readFile, realpath, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import sharp from 'sharp';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 import { startServer } from '../../src/server.js';
@@ -49,6 +50,42 @@ describe('GET /api/projects/:id resolvedDir', () => {
     tempDirs.push(d);
     return d;
   }
+
+  it('keeps automatic style reference choices out of generic project creates and patches', async () => {
+    const id = `proj-style-ref-${Date.now()}`;
+    const projects = `${baseUrl}/api/projects`;
+    const send = (url: string, method: string, body: unknown) => fetch(url, {
+      method, headers: { 'Content-Type': 'application/json', Origin: new URL(baseUrl).origin }, body: JSON.stringify(body),
+    });
+    const create = { id, name: 'Style test', skillId: null };
+    expect((await send(projects, 'POST', { ...create, metadata: { styleReferenceAuto: true } })).status).toBe(400);
+    expect((await send(projects, 'POST', { ...create, metadata: { styleReferenceDigest: 'a'.repeat(64) } })).status).toBe(400);
+    expect((await send(projects, 'POST', create)).status).toBe(200);
+    const url = `${projects}/${id}`;
+    const patch = (metadata: unknown) => send(url, 'PATCH', { metadata });
+    expect((await patch({ styleReferenceAuto: true })).status).toBe(400);
+    const { resolvedDir } = await (await fetch(url + '?ensureDir=1')).json() as { resolvedDir: string };
+    await writeFile(path.join(resolvedDir, 'style.png'), await sharp({
+      create: { width: 2, height: 2, channels: 4, background: 'green' },
+    }).png().toBuffer());
+    expect((await send(url + '/style-reference', 'PUT', { path: 'style.png', autoReference: true })).status).toBe(200);
+    for (const change of [null, [], 'x', { styleReferenceAuto: false }, { styleReferenceDigest: 'b'.repeat(64) }, { styleReferenceDigest: null }, { styleReference: 'other.png' }]) {
+      expect((await patch(change)).status).toBe(400);
+    }
+    expect(await (await patch({ kind: 'prototype' })).json()).toMatchObject({
+      project: { metadata: { kind: 'prototype', styleReference: 'style.png', styleReferenceAuto: true, styleReferenceDigest: expect.stringMatching(/^[a-f0-9]{64}$/u) } },
+    });
+    const copy = await (await send(url + '/duplicate', 'POST', {})).json() as { project: { metadata: Record<string, unknown> } };
+    expect(copy.project.metadata.styleReference).toBe('style.png');
+    expect(copy.project.metadata.styleReferenceAuto).toBeUndefined();
+    expect(copy.project.metadata.styleReferenceDigest).toBeUndefined();
+    const other = makeFolder();
+    expect((await send(url + '/working-dir', 'POST', { baseDir: other })).status).toBe(200);
+    const moved = await (await fetch(url)).json() as { project: { metadata: Record<string, unknown> } };
+    expect(moved.project.metadata.styleReference).toBe('style.png');
+    expect(moved.project.metadata.styleReferenceAuto).toBeUndefined();
+    expect(moved.project.metadata.styleReferenceDigest).toBeUndefined();
+  });
 
   it('returns resolvedDir === metadata.baseDir for an imported-folder project', async () => {
     const folder = makeFolder();
@@ -1678,7 +1715,36 @@ describe('project locations routes', () => {
     expect(patchBody.project.metadata?.skipDiscoveryBrief).toBe(true);
   });
 
-  it('PATCH /api/projects/:id rejects metadata null for project-location projects', async () => {
+  it('merges metadata fields and rejects a stale form without losing newer fields', async () => {
+    const id = `patch-race-${Date.now()}`;
+    const send = (url: string, method: string, body: unknown) => fetch(url, {
+      method, headers: { 'Content-Type': 'application/json', Origin: baseUrl }, body: JSON.stringify(body),
+    });
+    const create = await send(`${baseUrl}/api/projects`, 'POST', {
+      id, name: 'Safety test', metadata: { kind: 'prototype', entryFile: 'play.html', templateLabel: 'Starter' },
+    });
+    expect(create.status).toBe(200);
+    const { project: original } = await create.json() as { project: { updatedAt: number; metadata: Record<string, unknown> } };
+    const url = `${baseUrl}/api/projects/${id}`;
+    const edited = await send(url, 'PATCH', { metadata: { linkedDirs: [] }, expectedUpdatedAt: original.updatedAt });
+    expect(edited.status).toBe(200);
+    const { project } = await edited.json() as { project: typeof original };
+    expect(project.metadata).toMatchObject({ ...original.metadata, linkedDirs: [] });
+    expect(project.updatedAt).toBeGreaterThan(original.updatedAt);
+    const stale = await send(url, 'PATCH', { metadata: original.metadata, name: 'Outdated', expectedUpdatedAt: original.updatedAt });
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({ error: { code: 'CONFLICT' } });
+    expect(await (await fetch(url)).json()).toMatchObject({ project });
+    const conflicting = await send(url, 'PATCH', { metadata: { linkedDirs: [] }, expectedLinkedDirs: ['old'] });
+    expect(conflicting.status).toBe(409);
+    const clear = await send(url, 'PATCH', { metadata: { entryFile: null }, expectedUpdatedAt: project.updatedAt });
+    expect(clear.status).toBe(200);
+    const { project: cleared } = await clear.json() as { project: typeof original };
+    expect(cleared.metadata).not.toHaveProperty('entryFile');
+    expect(cleared.metadata).toMatchObject({ templateLabel: 'Starter', linkedDirs: [] });
+  });
+
+  it.each([true, false])('PATCH /api/projects/:id rejects metadata null for project-location projects (planning %s)', async planning => {
     const extDir = makeTempDir();
     await putProjectLocations([{ id: 'patch-null-ext', name: 'Patch Null External', path: extDir }]);
 
@@ -1690,10 +1756,14 @@ describe('project locations routes', () => {
         id: projectId,
         name: 'Patch Null External Project',
         projectLocationId: 'patch-null-ext',
+        skipDiscoveryBrief: !planning,
       }),
     });
     expect(createResp.status).toBe(200);
 
+    const { project } = await createResp.json() as { project: { metadata: Record<string, unknown> } };
+    expect(!!project.metadata.gamePlan).toBe(planning);
+    expect(project.metadata.importedFrom).toBe('project-location');
     const patchResp = await fetch(`${baseUrl}/api/projects/${projectId}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -1702,7 +1772,8 @@ describe('project locations routes', () => {
     expect(patchResp.status).toBe(400);
     const patchBody = (await patchResp.json()) as { error?: { code?: string; message?: string } };
     expect(patchBody.error?.code).toBe('BAD_REQUEST');
-    expect(patchBody.error?.message).toMatch(/metadata cannot be cleared/i);
+    expect(patchBody.error?.message).toMatch(planning ? /gamePlan is daemon-owned/i : /metadata cannot be cleared for imported projects/i);
+    expect(await (await fetch(`${baseUrl}/api/projects/${projectId}`)).json()).toMatchObject({ project });
   });
 
   it('POST /api/projects with unknown projectLocationId returns 400', async () => {

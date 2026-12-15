@@ -62,7 +62,7 @@ export class PublishService {
   private async defaultBuild(context: PublishProjectContext, retry?: string): Promise<void> {
     const config = await readAppConfig(this.deps.dataDir);
     await runProjectBuild({ profile: context.profile, projectDir: context.projectDir, resolveTool: gameToolResolver({ ...(config.gameEnginePaths ?? {}) }),
-      ...(retry ? { retry } : {}) });
+      ...(retry ? { retry } : {}), ...(context.stillHolds ? { stillHolds: context.stillHolds } : {}) });
   }
 
   /** The project's own build for the creator, outside a publish (the offline export uses it). */
@@ -98,12 +98,16 @@ export class PublishService {
     }
   }
 
-  async start(projectId: string, request: PublishRequest): Promise<PublishJob> {
-    await this.webContext(projectId, 'be published');
+  async start(projectId: string, request: PublishRequest, stillHolds?: () => boolean): Promise<PublishJob> {
+    const { projectDir } = await this.webContext(projectId, 'be published');
     const account = this.account();
     if (!await account.hasSession()) throw new AccountError('ACCOUNT_SIGNED_OUT');
     this.cached.delete(projectId);
-    return this.jobs!.start(projectId, request);
+    return this.jobs!.start(projectId, request, () => {
+      if (stillHolds && !stillHolds()) return false;
+      const project = getProject(this.deps.db, projectId);
+      return Boolean(project && resolveProjectDir(this.deps.projectsDir, projectId, project.metadata) === projectDir);
+    });
   }
 
   async status(projectId: string): Promise<PublishStatusResponse> {
@@ -128,12 +132,13 @@ export class PublishService {
       return { available: true, game: this.jobs!.lastGame(projectId) ?? null, job, termsAccepted: false, termsUrl: '' };
     }
     if (status.paused.publish) return unavailable('paused', status);
-    return { available: true, game: status.game, job, termsAccepted: status.termsAccepted, termsUrl: status.termsUrl,
+    return { available: true, ...(!context.profile.commands.build ? { requiresFileReview: true } : {}), game: status.game, job, termsAccepted: status.termsAccepted, termsUrl: status.termsUrl,
       ...(status.publishPlan ? { publishPlan: status.publishPlan } : {}) };
   }
 
-  async remove(projectId: string): Promise<void> {
+  async remove(projectId: string, stillHolds?: () => boolean): Promise<void> {
     const { shareId } = await this.context(projectId);
+    if (stillHolds && !stillHolds()) throw new PublishRequestError(409, 'CONFLICT', 'The approval changed. Try again when runs have finished.');
     if (!shareId) throw new PublishRequestError(404, 'NOT_FOUND', 'This game has no public link.');
     if (this.jobs?.running(projectId)) throw new PublishRequestError(409, 'CONFLICT', 'A publish is running. Wait for it to finish, then remove the link.');
     try { await this.account().shareRemove(shareId); }

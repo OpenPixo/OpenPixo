@@ -7,21 +7,49 @@
  * a client request with timeout. Includes opt-in structured tracing (gated by
  * `PIXO_JSON_IPC_TRACE`) and stale-socket cleanup before binding. The trace
  * sequence counter is module-private singleton state. Depends on `node:fs`,
- * `node:net`, `node:path`, `node:string_decoder`, the shared net close helper,
+ * `node:net`, `node:path`, the shared net close helper,
  * the IPC-path recognizer, and the public IPC types.
  */
 
 import { chmod, lstat, mkdir, rm } from "node:fs/promises";
-import { createConnection } from "node:net";
-import { createServer as createNetServer } from "node:net";
+import { createConnection, createServer as createNetServer, type Socket } from "node:net";
 import { dirname } from "node:path";
-import { StringDecoder } from "node:string_decoder";
 
 import { isWindowsNamedPipePath } from "./ipc-path.js";
 import { closeServer } from "./net.js";
 import type { JsonIpcHandler, JsonIpcServerHandle } from "./types.js";
 
 type UnixSocketIdentity = Readonly<{ dev: number; ino: number }>;
+
+// Allow large HTML exports and image replies. A peer may lower either cap.
+const MAX_FRAME_BYTES = 64 * 1024 * 1024;
+const FRAME_DEADLINE_MS = 15_000;
+
+class FrameTooLarge extends Error {
+  constructor() { super("IPC frame too large"); }
+}
+
+function checkFrameLimit(limit: number): void {
+  if (!Number.isSafeInteger(limit) || limit <= 0 || limit > MAX_FRAME_BYTES) throw new Error("invalid IPC byte limit");
+}
+
+/** Scan only new bytes. Keep split UTF-8 code points intact across reads. */
+function frameReader(limit: number) {
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let text = "";
+  let bytes = 0;
+  return (chunk: Buffer): string | null => {
+    const newline = chunk.indexOf(10);
+    const body = newline === -1 ? chunk : chunk.subarray(0, newline);
+    bytes += body.length;
+    if (bytes > limit) throw new FrameTooLarge();
+    text += decoder.decode(body, { stream: newline === -1 });
+    if (newline === -1) return null;
+    const frame = text;
+    text = "";
+    return frame;
+  };
+}
 
 async function readUnixSocketIdentity(socketPath: string): Promise<UnixSocketIdentity | null> {
   if (isWindowsNamedPipePath(socketPath)) return null;
@@ -168,19 +196,37 @@ async function prepareIpcPath(socketPath: string): Promise<void> {
 export async function createJsonIpcServer({
   handler,
   socketPath,
+  maxRequestBytes = MAX_FRAME_BYTES,
 }: {
   handler: JsonIpcHandler;
   socketPath: string;
+  maxRequestBytes?: number;
 }): Promise<JsonIpcServerHandle> {
+  checkFrameLimit(maxRequestBytes);
   await prepareIpcPath(socketPath);
+  const reading = new Set<Socket>();
+  let pendingBytes = 0;
   const server = createNetServer((socket) => {
-    let buffer = "";
-    // Decode UTF-8 across chunk boundaries: a multibyte character (e.g. CJK,
-    // 3 bytes) can be split across two `data` events. `chunk.toString()` per
-    // chunk would turn each half into U+FFFD, corrupting the payload (observed
-    // as `???`/`◆?◆?◆?` in exported CJK artifacts). StringDecoder holds an
-    // incomplete trailing sequence until the next chunk completes it.
-    const decoder = new StringDecoder("utf8");
+    const readFrame = frameReader(maxRequestBytes);
+    reading.add(socket);
+    let bufferedBytes = 0;
+    // Absolute deadline, so trickling bytes cannot hold the connection open.
+    const deadline = setTimeout(() => socket.destroy(), FRAME_DEADLINE_MS);
+    deadline.unref();
+    const finishRead = () => {
+      clearTimeout(deadline);
+      if (reading.delete(socket)) pendingBytes -= bufferedBytes;
+    };
+    socket.once("close", finishRead);
+    function reply(payload: unknown) {
+      // The handler can be long-running. Bound socket lifetime only once
+      // its reply is ready, even if the requester stops reading.
+      const frame = JSON.stringify(payload);
+      const flushDeadline = setTimeout(() => socket.destroy(), FRAME_DEADLINE_MS);
+      flushDeadline.unref();
+      socket.once("close", () => clearTimeout(flushDeadline));
+      socket.end(`${frame}\n`);
+    }
     const traceId = nextJsonIpcTraceId();
     const startedAt = process.hrtime.bigint();
     traceJsonIpc("server.connection", { socketPath, traceId });
@@ -200,34 +246,34 @@ export async function createJsonIpcServer({
       });
     });
     socket.on("data", async (chunk) => {
+      if (!reading.has(socket)) return;
       traceJsonIpc("server.data", {
         bytes: chunk.byteLength,
         durationMs: jsonIpcTraceDurationMs(startedAt),
         socketPath,
         traceId,
       });
-      buffer += decoder.write(chunk);
-      const newlineIndex = buffer.indexOf("\n");
-      if (newlineIndex < 0) return;
-      const frame = buffer.slice(0, newlineIndex);
-      buffer = buffer.slice(newlineIndex + 1);
+      let frame: string | null = null;
       let message: unknown;
       try {
+        bufferedBytes += chunk.length;
+        pendingBytes += chunk.length;
+        if (pendingBytes > 2 * MAX_FRAME_BYTES) throw new FrameTooLarge();
+        frame = readFrame(chunk);
+        if (frame === null) return;
+        finishRead();
         message = JSON.parse(frame);
       } catch (error) {
+        finishRead();
+        // SyntaxError messages can include private frame contents.
+        const failure = error instanceof FrameTooLarge ? error : new Error("invalid IPC request");
         traceJsonIpc("server.frame_parse_failed", {
           durationMs: jsonIpcTraceDurationMs(startedAt),
-          error: error instanceof Error ? error.message : String(error),
-          frameBytes: Buffer.byteLength(frame),
+          error: failure.message,
           socketPath,
           traceId,
         });
-        socket.end(
-          `${JSON.stringify({
-            ok: false,
-            error: jsonIpcError(error),
-          })}\n`,
-        );
+        reply({ ok: false, error: jsonIpcError(failure) });
         return;
       }
       const messageSummary = summarizeJsonIpcMessage(message);
@@ -252,7 +298,7 @@ export async function createJsonIpcServer({
           socketPath,
           traceId,
         });
-        socket.end(`${JSON.stringify({ ok: true, result })}\n`);
+        reply({ ok: true, result });
       } catch (error) {
         traceJsonIpc("server.handler_failed", {
           durationMs: jsonIpcTraceDurationMs(startedAt),
@@ -261,12 +307,7 @@ export async function createJsonIpcServer({
           socketPath,
           traceId,
         });
-        socket.end(
-          `${JSON.stringify({
-            ok: false,
-            error: jsonIpcError(error),
-          })}\n`,
-        );
+        reply({ ok: false, error: jsonIpcError(error) });
       }
     });
   });
@@ -284,7 +325,9 @@ export async function createJsonIpcServer({
   return {
     async close() {
       await removeOwnedUnixSocket(socketPath, ownedSocket);
-      await closeServer(server);
+      const closing = closeServer(server);
+      for (const socket of reading) socket.destroy();
+      await closing;
     },
   };
 }
@@ -297,17 +340,17 @@ export async function createJsonIpcServer({
 export async function requestJsonIpc<T = any>(
   socketPath: string,
   payload: unknown,
-  { timeoutMs = 1500 }: { timeoutMs?: number } = {},
+  { timeoutMs = 1500, maxResponseBytes = MAX_FRAME_BYTES }: { timeoutMs?: number; maxResponseBytes?: number } = {},
 ): Promise<T> {
+  checkFrameLimit(maxResponseBytes);
+  // Serialize before opening a socket. Cyclic payloads must reject the promise.
+  const frame = `${JSON.stringify(payload)}\n`;
   return await new Promise<T>((resolveRequest, rejectRequest) => {
     const socket = createConnection(socketPath);
     const traceId = nextJsonIpcTraceId();
     const startedAt = process.hrtime.bigint();
     let settled = false;
-    let buffer = "";
-    // See the server reader above: decode UTF-8 across chunk boundaries so a
-    // multibyte character split across two `data` events is not corrupted.
-    const decoder = new StringDecoder("utf8");
+    const readFrame = frameReader(maxResponseBytes);
     const messageSummary = summarizeJsonIpcMessage(payload);
     traceJsonIpc("client.connect_start", { message: messageSummary, socketPath, timeoutMs, traceId });
     const settle = (callback: () => void) => {
@@ -335,7 +378,6 @@ export async function requestJsonIpc<T = any>(
         socketPath,
         traceId,
       });
-      const frame = `${JSON.stringify(payload)}\n`;
       traceJsonIpc("client.write_start", {
         bytes: Buffer.byteLength(frame),
         durationMs: jsonIpcTraceDurationMs(startedAt),
@@ -363,6 +405,7 @@ export async function requestJsonIpc<T = any>(
       }
     });
     socket.on("data", (chunk) => {
+      if (settled) return;
       traceJsonIpc("client.data", {
         bytes: chunk.byteLength,
         durationMs: jsonIpcTraceDurationMs(startedAt),
@@ -370,21 +413,29 @@ export async function requestJsonIpc<T = any>(
         socketPath,
         traceId,
       });
-      buffer += decoder.write(chunk);
-      const newlineIndex = buffer.indexOf("\n");
-      if (newlineIndex < 0) return;
-      socket.end();
+      let response: { error?: { message?: string }; ok: boolean; result?: T };
+      try {
+        const data = readFrame(chunk);
+        if (data === null) return;
+        response = JSON.parse(data);
+        if (typeof response?.ok !== "boolean") throw new Error("invalid IPC status");
+      } catch (error) {
+        socket.destroy();
+        settle(() => rejectRequest(error instanceof FrameTooLarge ? error : new Error("invalid IPC response")));
+        return;
+      }
+      socket.destroy();
       settle(() => {
-        const response = JSON.parse(buffer.slice(0, newlineIndex)) as { error?: { message?: string }; ok: boolean; result?: T };
         if (!response.ok) {
+          const message = typeof response.error?.message === "string" ? response.error.message : "IPC request failed";
           traceJsonIpc("client.response_error", {
             durationMs: jsonIpcTraceDurationMs(startedAt),
-            error: response.error?.message ?? "IPC request failed",
+            error: message,
             message: messageSummary,
             socketPath,
             traceId,
           });
-          rejectRequest(new Error(response.error?.message ?? "IPC request failed"));
+          rejectRequest(new Error(message));
           return;
         }
         traceJsonIpc("client.response_success", {
@@ -407,6 +458,7 @@ export async function requestJsonIpc<T = any>(
       settle(() => rejectRequest(error));
     });
     socket.on("close", () => {
+      settle(() => rejectRequest(new Error("IPC connection closed before a complete response")));
       traceJsonIpc("client.socket_close", {
         durationMs: jsonIpcTraceDurationMs(startedAt),
         message: messageSummary,

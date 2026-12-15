@@ -817,6 +817,68 @@ test('[P0] @critical HTML preview permits client-side form submission while isol
   }
 });
 
+test('[P0] @critical URL previews stay isolated from the first script through restoration, reload, and direct open', async ({ page }) => {
+  await routeMockAgents(page);
+  const projectId = await createProjectViaApi(page, 'Preview isolation');
+  const documentName = 'isolation.html';
+  await seedHtmlArtifact(page, projectId, documentName, `<!doctype html><html><body>
+    <output>Pending</output><script>
+      let parentReadable = false;
+      if (parent !== self) {
+        try { parentReadable = !!parent.document; } catch {}
+      }
+      const permissions = document.featurePolicy;
+      const devices = ['camera', 'microphone', 'geolocation'].some(name => permissions.allowsFeature(name));
+      document.querySelector('output').textContent = [
+        self.origin, parentReadable, devices, typeof window.__pixo__,
+      ].join('|');
+    </script></body></html>`);
+  await seedHtmlArtifact(page, projectId, 'other.html', '<!doctype html><h1>Other page</h1>');
+  await page.goto(`/projects/${projectId}`, { waitUntil: 'domcontentloaded' });
+  await expectWorkspaceReady(page);
+  await openPixoFile(page, documentName);
+  const preview = page.frameLocator('[data-testid="artifact-preview-frame"]');
+  const expected = 'null|false|false|undefined';
+  await expect(page.getByTestId('artifact-preview-frame')).toHaveAttribute('data-pixo-render-mode', 'url-load');
+  await expect(preview.locator('output')).toHaveText(expected);
+  await preview.locator('output').evaluate(node => { node.dataset.retained = 'true'; });
+  await openPanelFile(page, 'other.html');
+  await expect(preview.getByRole('heading', { name: 'Other page' })).toBeVisible();
+  await openPanelFile(page, documentName);
+  await expect(preview.locator('output')).toHaveText(expected);
+  await expect(preview.locator('output')).toHaveAttribute('data-retained', 'true');
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await expectWorkspaceReady(page);
+  await openPixoFile(page, documentName);
+  await expect(preview.locator('output')).toHaveText(expected);
+  await page.goto(`/api/projects/${projectId}/raw/${documentName}`, { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('output')).toHaveText(expected);
+});
+
+test('[P0] @critical powered previews keep sibling Workers on a separate restricted origin', async ({ page }) => {
+  await routeMockAgents(page);
+  const projectId = await createProjectViaApi(page, 'Worker isolation');
+  await seedProjectFile(page, projectId, 'worker.js', "postMessage('ready')");
+  await seedHtmlArtifact(page, projectId, 'powered.html', `<!doctype html><html><body>
+    <output>Pending</output><script>
+      const worker = new Worker('./worker.js');
+      worker.onmessage = event => {
+        const permissions = document.featurePolicy;
+        document.querySelector('output').textContent = [
+          event.data, permissions.allowsFeature('camera'), permissions.allowsFeature('microphone')
+        ].join('|');
+        worker.terminate();
+      };
+    </script></body></html>`);
+  await page.goto(`/projects/${projectId}`, { waitUntil: 'domcontentloaded' });
+  await expectWorkspaceReady(page);
+  await openPixoFile(page, 'powered.html');
+  const frame = page.getByTestId('artifact-preview-frame');
+  await expect(frame).toHaveAttribute('data-pixo-powered', 'true');
+  await expect(frame).toHaveAttribute('src', /^http:\/\/pixo-[a-f0-9]{32}\.localhost:/);
+  await expect(frame.contentFrame().locator('output')).toHaveText('ready|false|false');
+});
+
 test('[P0] @critical storage-backed HTML keeps project state isolated across preview reloads', async ({ page }) => {
   await routeMockAgents(page);
   const projectIds = [

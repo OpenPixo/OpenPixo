@@ -3,11 +3,13 @@ import { parseArgs } from 'node:util';
 import { resolveDaemonUrl } from '../daemon-url.js';
 import { gameToolResolver } from '../game/verify.js';
 import { runProjectBuild } from './build.js';
+import { FILE_REVIEW_USAGE, readPublicSelection } from './file-selection-cli.js';
 import { extraGamePrice } from './extra-game.js';
 import { isWebProject } from './web-project.js';
 
 const USAGE = `${PRODUCT_CLI_NAME} publish [--project <id>] [--title <text>] [--accept-terms] [--pay-extra-game] [--no-build] [--json]
     Put this web game on a public link, or update the link it already has. Waits and prints the link.
+    ${FILE_REVIEW_USAGE}
     --accept-terms is your agreement to the sharing rules, needed once per account.
     --pay-extra-game agrees to the one-time credit charge for a game beyond your plan's game count.
       Updates to that game stay free. Only the creator can give it, never an agent.
@@ -143,6 +145,7 @@ export async function runPublishCli(args: string[], options: PublishCliOptions =
     if (args.includes('--help') || args.includes('-h')) { console.log(USAGE); return; }
     const { values, positionals } = parseArgs({ args, allowPositionals: true, options: {
       json: { type: 'boolean' }, project: { type: 'string' }, share: { type: 'string' }, title: { type: 'string' }, 'accept-terms': { type: 'boolean' },
+      'review-files': { type: 'boolean' }, 'public-files': { type: 'string' },
       'pay-extra-game': { type: 'boolean' }, 'no-build': { type: 'boolean' }, 'daemon-url': { type: 'string' },
     } });
     json = values.json === true;
@@ -175,7 +178,12 @@ export async function runPublishCli(args: string[], options: PublishCliOptions =
       return;
     }
 
+    if (values['review-files']) {
+      console.log(JSON.stringify(await api('/game/export?review=1'), null, 2));
+      return;
+    }
     const request: PublishRequest = { ...(values.title !== undefined ? { title: values.title } : {}),
+      ...(values['public-files'] !== undefined ? { publicFiles: await readPublicSelection(values['public-files']) } : {}),
       ...(values['accept-terms'] ? { acceptTerms: true } : {}), ...(values['pay-extra-game'] ? { payExtraGame: true } : {}),
       ...(values['no-build'] ? { skipBuild: true } : {}) };
     if (process.env.PIXO_TOOL_TOKEN && !request.skipBuild) {

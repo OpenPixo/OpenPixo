@@ -29,6 +29,7 @@ spec (`e2e/specs/mac.spec.ts` / `win.spec.ts` via `release-smoke.ts`),
 | --- | --- | --- |
 | Scheduler cadence / backoff / stop-after-install | U | desktop `updater.test.ts` scheduler group |
 | Metadata fetch/parse/channel match, per-channel version fields | U, P, F | desktop unit; specs; real beta feed loop |
+| Public feed hashes, replay after restart, channel and origin, optional signatures and expiry | U | desktop `tests/main/updater/legacy-feed.test.ts` and `trust.test.ts` with generated fixture keys |
 | not-available / available / downloaded-stays-visible | U, P | desktop unit; specs |
 | Silent startup payload update (on unless allowSilentUpdates is false; refuses while a task runs) | U, P | desktop unit silent group; mac/win spec `applies a downloaded payload silently on the next cold start` |
 | Apply on next launch while quitting (no attempt written, one-shot per release) | U, M | desktop `updater/next-launch-and-required.test.ts`, `shutdown.test.ts`; `PACKAGING.md` local proof |
@@ -85,7 +86,7 @@ spec (`e2e/specs/mac.spec.ts` / `win.spec.ts` via `release-smoke.ts`),
 
 | Node | Coverage | Owning tests |
 | --- | --- | --- |
-| metadata.json composition + CAS latest publish | U | tools-serve `release-metadata-publish.test.ts`; tools-release `openpixo-release.test.ts` (dry-run default, unsigned refusal, `--allow-unsigned`, minimum version, `set-min-version`) |
+| metadata.json composition + CAS latest publish | U | tools-serve `release-metadata-publish.test.ts`; tools-release `openpixo-release.test.ts` and `unsigned-release.test.ts` (dry-run default, explicit unsigned publication, signed withdrawal, independent minimum versions) |
 | OpenPixo feed accepted by the desktop updater; release builds enabled by default | U | e2e `tests/openpixo/release-feed.test.ts`; tools-pack `config/update-metadata-url.test.ts` |
 | Launcher version floor channel policy (vars pairs, stable fallback, validation) | U | tools-release `launcher-version-floor.test.ts`; publish integration |
 | Workflow env passthrough (no YAML fallback) | U | tools-pack `release-workflows.test.ts` floor passthrough test |

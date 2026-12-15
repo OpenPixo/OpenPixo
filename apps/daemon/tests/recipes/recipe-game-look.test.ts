@@ -8,13 +8,14 @@
  * because the recipe's `style` input defaulted to "pixel art" and, once the user had set
  * the look, nothing else in the request named the game's style.
  */
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import sharp from 'sharp';
 import { mkdirSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import type { Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { ArtStyle, OpenPixoGenerationParams, RecipeDetail } from '@openpixo/contracts';
+import { canUseGameStyleReference, type ArtStyle, type OpenPixoGenerationParams, type RecipeDetail } from '@openpixo/contracts';
 import express from 'express';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { closeDatabase, getProject, insertProject, openDatabase } from '../../src/db.js';
@@ -85,7 +86,7 @@ describe('a recipe inside a game uses the game\'s look', () => {
       http: { requireLocalDaemonRequest: (_req: express.Request, _res: express.Response, next: express.NextFunction) => next(), isLocalSameOrigin: () => true, resolvedPortRef: { current: 0 }, anyAgentRunActive: () => false,
         sendApiError: (res: express.Response, status: number, code: string, message: string) => res.status(status).json({ error: { code, message } }) } as never,
       authorizeProjectRequest: async () => true, authorizeProjectToolRequest: async () => true as never, resources: { listAllSkills: async () => [] },
-      artBudget: { ledger, openpixoHosted: hosted, hasSession: async () => true },
+      artBudget: { ledger, openpixoHosted: hosted, availableCredits: async () => 1000, hasSession: async () => true },
     });
     server = app.listen(0, '127.0.0.1');
     await new Promise(resolve => server.once('listening', resolve));
@@ -118,6 +119,61 @@ describe('a recipe inside a game uses the game\'s look', () => {
     return String(cloud.quotes.at(-1)!.prompt);
   }
   const icons = { items: 'red health potion, brass key', setName: 'pickups' };
+
+  it('uses one game reference across the bundled image recipes and keeps character pictures first', async () => {
+    const png = (background: string) => sharp({ create: { width: 16, height: 16, channels: 3, background } }).png().toBuffer();
+    const style = await png('orange');
+    const digest = createHash('sha256').update(style).digest('hex');
+    const id = game({ styleReference: 'style.png', styleReferenceAuto: true, styleReferenceDigest: digest });
+    const root = path.join(projectsDir(), id);
+    await writeFile(path.join(root, 'style.png'), style);
+    await writeFile(path.join(root, 'hero.png'), await png('blue'));
+    const recipes = discoverRecipes(BUNDLED).filter(detail => canUseGameStyleReference(detail.manifest.pixo!.recipe!));
+    expect(recipes.map(r => r.id).sort()).toEqual([...IMAGE_RECIPES_WITH_STYLE, 'image'].sort());
+    for (const detail of recipes) {
+      const fields = detail.manifest.pixo!.recipe!.inputs;
+      const inputs: Record<string, string> = Object.fromEntries(fields.filter(f => f.required && f.default === undefined).map(f => [f.name, 'sample']));
+      const hero = fields.some(field => field.name === 'picture');
+      if (hero) inputs.picture = 'hero.png';
+      const plan = await executor.plan(detail, root, { recipeId: detail.id, inputs }, {
+        id: 'openpixo-image-edit', provider: 'openpixo', caps: ['i2i'], label: 'Edit', hint: '',
+      }, null, { artStyle: null, inGame: true, referenceImage: { path: 'style.png', digest } });
+      expect(plan.pricing.references, detail.id).toEqual(hero ? ['hero.png', 'style.png'] : ['style.png']);
+      expect(plan.prompt, detail.id).toContain(hero ? 'Game style reference: image 2 of 2' : 'Game style reference: image 1 of 1');
+    }
+  });
+
+  it('attaches a picked style to a text-only icon preset and lets the next request skip it', async () => {
+    const image = await sharp({ create: { width: 16, height: 16, channels: 3, background: 'orange' } }).png().toBuffer();
+    const digest = createHash('sha256').update(image).digest('hex');
+    const id = game({ styleReference: 'guide.png', styleReferenceAuto: true, styleReferenceDigest: digest, gameSetup: { art: { direction: DIRECTION } } });
+    await writeFile(path.join(projectsDir(), id, 'guide.png'), image);
+    const prompt = await pricedPrompt(id, 'item-icon-set', icons);
+    expect(prompt).toContain(DIRECTION);
+    expect(prompt).toContain('Game style reference: image 1 of 1');
+    expect(prompt).not.toContain('guide.png');
+    expect(cloud.quotes.at(-1)?.references).toEqual([digest]);
+    const replacement = await sharp({ create: { width: 16, height: 16, channels: 3, background: 'green' } }).png().toBuffer();
+    await writeFile(path.join(projectsDir(), id, 'guide.png'), replacement);
+    const replaced = await fetch(`${base}/api/generate/quote`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectId: id, recipeId: 'item-icon-set', inputs: icons }) });
+    expect(replaced.ok).toBe(false);
+    expect(cloud.quotes).toHaveLength(1);
+    const skipped = await fetch(`${base}/api/generate/quote`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectId: id, recipeId: 'item-icon-set', inputs: icons, noReference: true }) });
+    expect(await skipped.json()).toMatchObject({ model: { id: 'openpixo-image' } });
+    expect(cloud.quotes.at(-1)?.prompt).not.toContain('Game style reference:');
+    await writeFile(path.join(projectsDir(), id, 'guide.png'), image);
+    expect(await pricedPrompt(id, 'item-icon-set', icons)).toContain('Game style reference: image 1 of 1');
+  });
+
+  it('refuses a missing automatic style image before pricing it', async () => {
+    const id = game({ styleReference: 'gone.png', styleReferenceAuto: true });
+    const result = await fetch(`${base}/api/generate/quote`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectId: id, recipeId: 'item-icon-set', inputs: icons }) });
+    expect(result.ok).toBe(false);
+    expect(cloud.quotes).toHaveLength(0);
+  });
 
   it('[P0] writes the look the user set into a preset that was given no style, never the preset\'s own', async () => {
     const id = game({ gameSetup: { art: { direction: DIRECTION } } });

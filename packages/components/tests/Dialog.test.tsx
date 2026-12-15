@@ -143,6 +143,23 @@ describe('Dialog', () => {
 
 
 describe('Dialog accessibility and lifecycle', () => {
+  it('reads each control style once per Tab and rechecks visibility on the next Tab', () => {
+    render(<Dialog ariaLabel="Editor"><button>First</button><button>Last</button></Dialog>);
+    const first = screen.getByText('First');
+    const last = screen.getByText('Last');
+    const styles = vi.spyOn(globalThis, 'getComputedStyle');
+    try {
+      fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
+      expect(document.activeElement).toBe(last);
+      expect(styles.mock.calls.filter(([element]) => element === last)).toHaveLength(1);
+      first.style.visibility = 'hidden';
+      fireEvent.keyDown(document, { key: 'Tab' });
+      expect(document.activeElement).toBe(last);
+    } finally {
+      styles.mockRestore();
+    }
+  });
+
   it('traps both Tab directions, excludes disabled/negative/hidden controls and returns focus', () => {
     const trigger = document.createElement('button'); document.body.append(trigger); trigger.focus();
     const view = render(<Dialog ariaLabel="Editor"><button>First</button><button disabled tabIndex={0}>Disabled</button><input type="hidden" /><button tabIndex={-1}>Roving</button><button>Last</button></Dialog>);

@@ -9,7 +9,7 @@ import {
 import { getProject } from '../db.js';
 import { detectEngineProfile } from '../game/engine-detect.js';
 import { bearerTokenFromRequest, isAgentToken } from '../http/tool-request-auth.js';
-import { requireUserApproval } from '../http/user-approval.js';
+import { recheckUserApproval, requireUserApproval } from '../http/user-approval.js';
 import { sendValidatedFile } from '../http/send-file.js';
 import { ensureProject, resolveProjectDir } from '../projects.js';
 import { GAME_PLAN_NOT_APPROVED } from '../routes/game-plan.js';
@@ -82,17 +82,17 @@ export function registerMotionRoutes(app: Express, ctx: RegisterMotionRoutesDeps
   /** Reading, or one of the user's own actions (`requireUserApproval`). */
   type Access = 'read' | Extract<UserApprovalAction, `motion-${string}`>;
   /** Sends the refusal itself. */
-  function allowed(req: Request, res: Response, access: Access): boolean {
+  async function allowed(req: Request, res: Response, access: Access): Promise<boolean> {
     const refuse = (): false => { const error = new MotionError('MOTION_USER_ONLY'); res.status(error.status).json(error.response()); return false; };
     // reading goes with the right to make art for a game
     if (isAgentToken(req)) return access === 'read' && agentGrant(req).ok || refuse();
-    return access === 'read' || requireUserApproval(req, res, ctx.http, { action: access, projectId: null }) !== null;
+    return access === 'read' || await requireUserApproval(req, res, ctx.http, { action: access, projectId: null }) !== null;
   }
 
   function on(method: 'get' | 'post' | 'patch' | 'delete', route: string, access: Access, handler: (req: Request, res: Response) => Promise<unknown>): void {
     app[method](route, requireLocalDaemonRequest, async (req: Request, res: Response) => {
       try {
-        if (!allowed(req, res, access)) return;
+        if (!await allowed(req, res, access)) return;
         res.setHeader('Cache-Control', 'no-store');
         const result = await handler(req, res);
         // a file answers for itself
@@ -181,6 +181,7 @@ export function registerMotionRoutes(app: Express, ctx: RegisterMotionRoutesDeps
   // Paid per portrait, within a daily limit; only the user asks for one.
   on('post', '/api/motion/portraits', 'motion-portrait', async (req, res) => {
     const { o, given } = await readUploadedPicture(req, res);
+    if (!recheckUserApproval(req, res)) return;
     const mode = rigMode(o.mode);
     const requestId = o.requestId === undefined || o.requestId === '' ? randomUUID() : typeof o.requestId === 'string' && REQUEST_ID.test(o.requestId) ? o.requestId : invalid();
     return cloud.paint({ text: words(o.text, Boolean(given)), ...(mode ? { mode } : {}), ...(given ? { picture: given } : {}), requestId });
@@ -191,6 +192,7 @@ export function registerMotionRoutes(app: Express, ctx: RegisterMotionRoutesDeps
   // Direct pose-preserving Living CG from an uploaded illustration; only the user spends credits.
   on('post', '/api/motion/living-cg', 'motion-living-cg', async (req, res) => {
     const { o, given } = await readUploadedPicture(req, res);
+    if (!recheckUserApproval(req, res)) return;
     if (!given) throw new MotionError('MOTION_PICTURE_INVALID');
     const requestId = o.requestId === undefined || o.requestId === '' ? randomUUID() : typeof o.requestId === 'string' && REQUEST_ID.test(o.requestId) ? o.requestId : invalid();
     return cloud.orderLivingCg({
@@ -229,6 +231,7 @@ export function registerMotionRoutes(app: Express, ctx: RegisterMotionRoutesDeps
     const character = await cloud.get(id(req));
     if (character.state !== 'ready' || !character.file) throw new MotionError(character.state === 'failed' ? 'MOTION_NOT_FOUND' : 'MOTION_BUSY');
     const folder = await files.character(character.id, character), dir = await ensureProject(ctx.paths.PROJECTS_DIR, project.id, project.metadata) as string;
+    if (!recheckUserApproval(req, res)) return;
     return installMotionCharacter({ projectDir: dir, profile: detectEngineProfile(dir, { resolveOnPath: () => null }), sdkDir: ctx.sdkDir, character, folder, ...(o.slug ? { slug: o.slug as string } : {}) });
   });
 

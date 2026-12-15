@@ -10,6 +10,7 @@ import {
   getDetectedRuntimeVersions,
 } from '../../src/runtimes/detection.js';
 import { AGENT_DEFS } from '../../src/runtimes/registry.js';
+import { resolveAgentLaunchAsync } from '../../src/runtimes/launch.js';
 
 const roots: string[] = [];
 const originalPath = process.env.PATH;
@@ -68,6 +69,18 @@ function versionFromFile(name: string, options: { slowFirstCall?: boolean } = {}
 }
 
 describe('runtime version provenance', () => {
+  it.each(['opencode', 'openpixo-agent', 'byok-opencode'])('probes the selected %s launch without a second PATH search', async (id) => {
+    const selected = executable('selected', '1.18.35');
+    const other = executable('other', '1.16.0');
+    const def = AGENT_DEFS.find(candidate => candidate.id === id)!;
+    const launch = await resolveAgentLaunchAsync(def, { OPENCODE_BIN: selected });
+    const pinned = { ...launch, selectedPath: selected, launchPath: selected };
+    const env = { OPENCODE_BIN: other };
+    await expect(ensureDetectedRuntimeVersions(id, env, pinned))
+      .resolves.toEqual({ invocable: true, agentCliVersion: '1.18.35' });
+    await expect(ensureDetectedRuntimeVersions(id, env, { ...pinned, selectedPath: other, launchPath: other }))
+      .resolves.toEqual({ invocable: true, agentCliVersion: '1.16.0' });
+  });
   it.runIf(process.platform !== 'win32').each(['selected', 'picker'] as const)(
     'recovers a missing version cached by %s detection without a manual rescan', async (source) => {
       // Only Date is virtual: child-process completion remains real I/O.

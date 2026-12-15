@@ -51,7 +51,7 @@ function json(body: unknown): Response {
   return new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });
 }
 
-function mockStyleApi(initialStyle: ArtStyle | null = null) {
+function mockStyleApi(initialStyle: ArtStyle | null = null, referenceImage: string | null = null, autoReference = false) {
   let projectStyle = initialStyle;
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -63,8 +63,10 @@ function mockStyleApi(initialStyle: ArtStyle | null = null) {
         const { styleId } = JSON.parse(String(init.body)) as { styleId: string | null };
         projectStyle = styleId === pixelStyle.id ? pixelStyle : null;
       }
-      return json({ styleId: projectStyle?.id ?? null, style: projectStyle });
+      return json({ styleId: projectStyle?.id ?? null, style: projectStyle, referenceImage, autoReference });
     }
+    if (url === '/api/generate/quote') return json({ paid: false, model: { provider: 'test', id: 'image-model' }, count: 1,
+      ...(autoReference && !JSON.parse(String(init?.body)).noReference ? { styleReference: referenceImage } : {}) });
     if (url === '/api/generate/runs' && init?.method === 'POST') return json(readyRun());
     throw new Error(`Unexpected request: ${init?.method ?? 'GET'} ${url}`);
   });
@@ -94,6 +96,33 @@ afterEach(() => {
 });
 
 describe('Studio art styles', () => {
+  it('lets an image preset skip the game reference for just one run', async () => {
+    const fetchMock = mockStyleApi(null, 'look.png', true);
+    renderRecipe();
+    const toggle = await screen.findByRole('checkbox', { name: 'Use game style reference' });
+    expect(toggle).toBeChecked();
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole('button', { name: 'Generate' }));
+    const again = await screen.findByRole('button', { name: 'Generate again' });
+    expect(toggle).toBeChecked();
+    fireEvent.click(again);
+    fireEvent.click(await screen.findByRole('button', { name: 'Use my own tool' }));
+    const requests = () => fetchMock.mock.calls.filter(([url]) => url === '/api/generate/runs')
+      .map(([, init]) => JSON.parse(String(init?.body)));
+    await waitFor(() => expect(requests()).toHaveLength(2));
+    expect(requests()[0]).toMatchObject({ projectId: 'game', recipeId: 'good', noReference: true });
+    expect(requests()[1]).not.toHaveProperty('noReference');
+  });
+
+  it.each([false, true])('hides the reference toggle for advisory references or cutouts (cutout %s)', async cutout => {
+    mockStyleApi(pixelStyle, 'look.png', cutout);
+    const detail = imageRecipe();
+    if (cutout) detail.manifest.pixo!.recipe!.models!.requires = ['remove-bg'];
+    renderRecipe(detail);
+    await screen.findByRole('button', { name: 'Style Project default · 16-bit pixel' });
+    expect(screen.queryByRole('checkbox', { name: 'Use game style reference' })).not.toBeInTheDocument();
+  });
+
   it('puts Project default first and sends an explicitly selected style with an image run', async () => {
     const fetchMock = mockStyleApi();
     const { onBrowseStyles } = renderRecipe();

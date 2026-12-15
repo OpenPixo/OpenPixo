@@ -1,14 +1,13 @@
 import { realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type Database from 'better-sqlite3';
-import { projectHasUserArtDirection, type ApiErrorCode, type ArtStyle, type InstalledPluginRecord, type PluginExample, type PluginManifest, type ProjectArtStyleResponse } from '@openpixo/contracts';
+import { projectHasUserArtDirection, type ArtStyle, type InstalledPluginRecord, type PluginExample, type PluginManifest, type ProjectArtStyleResponse } from '@openpixo/contracts';
 import { getProject, updateProject } from '../db.js';
 import { listInstalledPlugins } from '../plugins/registry.js';
-import { projectStyleReference } from './reference.js';
+import { automaticStyleReference, projectStyleReference, type StyleReferenceSelection } from './reference.js';
+import { ArtStyleError } from './errors.js';
 
-export class ArtStyleError extends Error {
-  constructor(message: string, readonly status = 400, readonly code: ApiErrorCode = 'BAD_REQUEST') { super(message); }
-}
+export { ArtStyleError };
 
 /** The first requested language wins; English and absent translations use the original text. */
 export function catalogLocale(value: unknown): string | undefined {
@@ -68,35 +67,24 @@ export function getProjectArtStyle(db: Database.Database, _projectRoot: string, 
   const project = getProject(db, projectId);
   if (!project) throw new ArtStyleError('project not found', 404, 'PROJECT_NOT_FOUND');
   const styleId = typeof project.metadata?.artStyleId === 'string' ? project.metadata.artStyleId : null;
-  return { styleId, style: styleId ? getArtStyle(db, styleId, locale) : null, referenceImage: projectStyleReference(project.metadata) };
+  return { styleId, style: styleId ? getArtStyle(db, styleId, locale) : null, referenceImage: projectStyleReference(project.metadata),
+    ...(automaticStyleReference(project.metadata) ? { autoReference: true } : {}) };
 }
 
-
-const STYLE_REFERENCE_IMAGE = /\.(?:png|jpe?g|webp)$/iu;
-
-/**
- * Records the image new art should match. It must be an image inside the project
- * folder, named by a project-relative path, so a reference can never point outside it.
- */
-export async function setProjectStyleReference(db: Database.Database, projectDir: (projectId: string) => string,
-  projectId: string, reference: string | null, locale?: string): Promise<ProjectArtStyleResponse> {
+/** Commit a validated selection synchronously after the final approval check. */
+export function setProjectStyleReference(db: Database.Database, projectId: string, reference: StyleReferenceSelection | null,
+  locale?: string): ProjectArtStyleResponse {
   const project = getProject(db, projectId);
   if (!project) throw new ArtStyleError('project not found', 404, 'PROJECT_NOT_FOUND');
-  let stored: string | null = null;
-  if (reference !== null) {
-    const relative = reference.trim().replace(/\\/gu, '/').replace(/^\.\//u, '');
-    if (!relative || path.isAbsolute(relative) || /^[a-z]:/iu.test(relative) || relative.split('/').includes('..')) {
-      throw new ArtStyleError('The style reference must be a project-relative path');
-    }
-    if (!STYLE_REFERENCE_IMAGE.test(relative)) throw new ArtStyleError('The style reference must be a PNG, JPEG or WebP image');
-    const root = await realpath(projectDir(projectId)).catch(() => null);
-    const file = root ? await realpath(path.join(root, relative)).catch(() => null) : null;
-    if (!root || !file || (file !== root && !file.startsWith(root + path.sep)) || !(await stat(file)).isFile()) {
-      throw new ArtStyleError('The style reference must be an existing image in the project', 404, 'NOT_FOUND');
-    }
-    stored = relative;
+  const metadata = { ...project.metadata, styleReference: reference?.path ?? null };
+  if (reference?.digest) {
+    metadata.styleReferenceAuto = true;
+    metadata.styleReferenceDigest = reference.digest;
+  } else {
+    delete metadata.styleReferenceAuto;
+    delete metadata.styleReferenceDigest;
   }
-  updateProject(db, projectId, { metadata: { ...project.metadata, styleReference: stored } });
+  updateProject(db, projectId, { metadata });
   return getProjectArtStyle(db, '', projectId, locale);
 }
 

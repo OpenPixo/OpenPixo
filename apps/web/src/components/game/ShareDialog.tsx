@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { Button, ConfirmDialog, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Input, VisuallyHidden } from '@openpixo/components';
-import type { PublishedGame, PublishJob } from '@openpixo/contracts';
+import type { PublishedGame, PublishJob, PublishRequest } from '@openpixo/contracts';
 import { Check, Copy, ExternalLink, LoaderCircle, Share2 } from 'lucide-react';
 
 import { useOpenPixoCredits } from '../../hooks/useOpenPixoAccount';
@@ -14,6 +14,7 @@ import { SignInDialog } from '../account/SignInDialog';
 import { PLAN_TIER_NAMES, planTier } from '../onboarding/setup-readiness';
 import { shareErrorMessage } from './share-errors';
 import { extraGameShort, formatPlanMegabytes, isShareableEngine, publishSteps, safeHttpUrl, uploadFraction, type ExtraGameOffer } from './share-state';
+import { GameFilesDialog } from './GameFilesDialog';
 import { SharePlayTogether } from './SharePlayTogether';
 import { useShareState } from './useShareState';
 import styles from './ShareDialog.module.css';
@@ -97,11 +98,17 @@ export function ShareDialog({ projectId, projectName, open, onClose, onOpenAccou
   const credits = useOpenPixoCredits(offer !== null);
   const balance = credits.credits?.available ?? null;
   const offerShort = offer !== null && extraGameShort(offer, balance);
-  const publish = (publishTitle: string | undefined, payExtraGame = false) => void share.publish({
-    ...(publishTitle ? { title: publishTitle } : {}),
-    ...(termsChecked ? { acceptTerms: true } : {}),
-    ...(payExtraGame ? { payExtraGame: true } : {}),
-  });
+  const [review, setReview] = useState<{ project: string; request: PublishRequest } | null>(null);
+  useEffect(() => { if (!open) setReview(null); }, [open]);
+  const publish = (publishTitle: string | undefined, payExtraGame = false) => {
+    const request: PublishRequest = {
+      ...(publishTitle ? { title: publishTitle } : {}),
+      ...(termsChecked ? { acceptTerms: true } : {}),
+      ...(payExtraGame ? { payExtraGame: true } : {}),
+    };
+    if (status?.requiresFileReview) setReview({ project: projectId, request });
+    else void share.publish(request);
+  };
   const submitForm = (event: FormEvent) => {
     event.preventDefault();
     if (view.kind !== 'form' || busy || !title.trim() || (view.needsTerms && !termsChecked)) return;
@@ -243,6 +250,13 @@ export function ShareDialog({ projectId, projectName, open, onClose, onOpenAccou
           />
         )}
       </DialogBody>
+      {open && review?.project === projectId ? <GameFilesDialog key={projectId} projectId={projectId}
+        confirmLabel={review.request.payExtraGame && offer ? t('gameShare.extraPublish', { credits: offer.credits }) : t('gameShare.publish')}
+        onClose={() => setReview(null)}
+        onConfirm={publicFiles => {
+          setReview(null);
+          void share.publish({ ...review.request, publicFiles });
+        }} /> : null}
       <DialogFooter>
         <Button size="sm" onClick={onClose}>{t('common.close')}</Button>
       </DialogFooter>

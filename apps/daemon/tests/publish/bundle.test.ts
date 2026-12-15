@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { EngineProfile } from '@openpixo/contracts';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { collectBundle, findBuildOutput, htmlHasPasswordInput, publishPathProblem, PUBLISH_PRECHECK_CAPS, PublishBundleError } from '../../src/publish/bundle.js';
+import { collectBundle, reviewPublicFiles, findBuildOutput, htmlHasPasswordInput, publishPathProblem, PUBLISH_PRECHECK_CAPS, PublishBundleError } from '../../src/publish/bundle.js';
 import { isWebProject, unsupportedEngineMessage, webProjectCwd } from '../../src/publish/web-project.js';
 
 let root: string;
@@ -67,7 +67,14 @@ describe('finding the build output', () => {
 });
 
 describe('collecting a bundle', () => {
-  it('lists nested files with sizes and SHA-256, skips dotfiles and bundled pack/character docs, and keeps .pxmo and source maps', async () => {
+  it('never publishes a project directory as a static game without a reviewed file selection', async () => {
+    await write('index.html', '<script>fetch("level.json")</script>');
+    await write('level.json', '{"level": 1}');
+    await write('session.json', '{"private": true}');
+    await expect(collectBundle({ rootDir: root, staticRoot: true })).rejects.toMatchObject({ code: 'PUBLISH_REFUSED' });
+  });
+
+  it('lists nested files with sizes and SHA-256, skips dotfiles and bundled pack/character docs, and keeps .pxmo but omits source maps', async () => {
     await write('dist/index.html', '<canvas></canvas>');
     await write('dist/assets/game.js', 'run()');
     await write('dist/assets/game.js.map', '{}');
@@ -78,9 +85,9 @@ describe('collecting a bundle', () => {
     await write('dist/.DS_Store', 'junk');
     await write('dist/.git/config', 'secret');
     const bundle = await collectBundle(dist());
-    expect(bundle.files.map(file => file.path)).toEqual(['assets/characters/ren.pxmo', 'assets/game.js', 'assets/game.js.map', 'index.html']);
+    expect(bundle.files.map(file => file.path)).toEqual(['assets/characters/ren.pxmo', 'assets/game.js', 'index.html']);
     expect(bundle.files[1]).toEqual({ path: 'assets/game.js', size: 5, sha256: createHash('sha256').update('run()').digest('hex') });
-    expect(bundle.totalBytes).toBe(4 + 5 + 2 + 17);
+    expect(bundle.totalBytes).toBe(4 + 5 + 17);
   });
 
   it('refuses a bundle with no root index.html', async () => {
@@ -143,7 +150,7 @@ describe('collecting a bundle', () => {
     expect(error.message).toContain('outside the build');
   });
 
-  it('leaves project files out of a static game but still names unknown files', async () => {
+  it('only accepts reviewed eligible files and rejects stale selections', async () => {
     await write('index.html');
     await write('package.json', '{}');
     await write('pnpm-lock.yaml', '');
@@ -151,15 +158,39 @@ describe('collecting a bundle', () => {
     await write('node_modules/phaser/index.js');
     await write('game.js');
     const staticGame = { rootDir: root, staticRoot: true };
-    expect((await collectBundle(staticGame)).files.map(file => file.path)).toEqual(['game.js', 'index.html']);
     await write('notes.docx');
-    expect((await refusal(collectBundle(staticGame))).refusedFiles).toEqual(['notes.docx']);
+    await write('session.json', '{"notes": "do not share"}');
+    await write('assets/credentials.json', '{}');
+    await write('assets/.history/data.json');
+    await write('level.json', '[]');
+    const offered = await reviewPublicFiles(staticGame);
+    expect(offered.map(file => file.path)).toEqual(['game.js', 'index.html', 'level.json', 'session.json']);
+    const publicFiles = offered.filter(file => file.path !== 'session.json');
+    const bundle = await collectBundle(staticGame, { publicFiles });
+    expect(bundle.files).toEqual(publicFiles);
+    await write('level.json', '{}');
+    await expect(collectBundle(staticGame, { publicFiles })).rejects.toMatchObject({ code: 'PUBLISH_REFUSED', refusedFiles: ['level.json'] });
+    await expect(collectBundle(staticGame, { publicFiles: [...publicFiles, publicFiles[0]!] })).rejects.toMatchObject({ code: 'PUBLISH_REFUSED' });
+  });
+
+  it('rejects hidden and linked build roots even when configured by a project', async () => {
+    await write('.cache/output/index.html');
+    await write('vite.config.ts', "export default { build: { outDir: '.cache/output' } };");
+    await symlink(path.join(root, '.cache', 'output'), path.join(root, 'dist'), process.platform === 'win32' ? 'junction' : 'dir');
+    await expect(findBuildOutput(root, '.', true)).rejects.toMatchObject({ code: 'PUBLISH_NO_OUTPUT' });
+    await expect(findBuildOutput(root, '.cache/output', false)).rejects.toMatchObject({ code: 'PUBLISH_NO_OUTPUT' });
+    await expect(findBuildOutput(root, '..', false)).rejects.toMatchObject({ code: 'PUBLISH_NO_OUTPUT' });
   });
 });
 
 describe('rule checks', () => {
   it.each([
     ['assets/hero.png', null],
+    ['assets/token.png', null],
+    ['assets/secret-boss.png', null],
+    ['assets/CONOUT$.png', "a file name that can't be used"],
+    ['backups/state.json', 'a private file'],
+    ['assets/service-account.json', 'a private file'],
     ['assets/map.TMJ', null],
     ['maps/level.tsx', null],
     ['song.opus', null],

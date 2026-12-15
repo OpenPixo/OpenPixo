@@ -1,10 +1,10 @@
-import type { ApproveGamePlanRequest, ApproveGamePlanResponse, StartNextStageConversationRequest, StartNextStageConversationResponse } from '@openpixo/contracts';
+import type { GamePlanResponse, ApproveGamePlanRequest, ApproveGamePlanResponse, StartNextStageConversationRequest, StartNextStageConversationResponse } from '@openpixo/contracts';
 import { userApprovalHeaders } from '../providers/user-approval';
 import type { Project } from '../types';
 
 /** The user approves a new game's plan; same endpoint as `pixo game plan approve`. */
-export async function approveGamePlan(projectId: string, artBudgetCredits?: number): Promise<Project> {
-  const request: ApproveGamePlanRequest = artBudgetCredits === undefined ? {} : { artBudgetCredits };
+export async function approveGamePlan(projectId: string, proposal: ApproveGamePlanRequest['proposal']): Promise<Project> {
+  const request: ApproveGamePlanRequest = { proposal };
   const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/game-plan/approve`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...await userApprovalHeaders('game-plan-approve', projectId) },
@@ -29,4 +29,12 @@ export async function startNextStageConversation(projectId: string, fromConversa
   const body = await response.json() as StartNextStageConversationResponse & { error?: { message?: string } };
   if (!response.ok) throw new Error(body.error?.message ?? `Starting the next stage failed (${response.status})`);
   return body;
+}
+
+/** One check per candidate stage handoff. The daemon checks it again on submission. */
+export async function fetchStageReview(projectId: string, conversationId: string, signal: AbortSignal) {
+  const query = new URLSearchParams({ fromConversationId: conversationId });
+  const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/game-plan?${query}`, { signal });
+  if (!response.ok) throw new Error('Stage review unavailable');
+  return (await response.json() as GamePlanResponse).stageReview;
 }

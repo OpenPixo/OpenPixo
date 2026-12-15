@@ -5,11 +5,19 @@ import { join } from "node:path";
 import { cac } from "cac";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+const evidence = vi.hoisted(() => vi.fn());
+vi.mock("../src/openpixo/release-evidence.ts", () => ({ requireReleaseEvidence: evidence }));
 const storage = vi.hoisted(() => ({ getStorageObject: vi.fn(), putStorageObject: vi.fn(), putStorageObjectWithStatus: vi.fn() }));
+const fixtureKeys = await vi.hoisted(async () => (await import("node:crypto")).generateKeyPairSync("ed25519"));
+vi.mock("@openpixo/release", async (original) => ({
+  ...await original<typeof import("@openpixo/release")>(),
+  UPDATE_TRUST_ROOTS: [fixtureKeys.publicKey.export({ type: "spki", format: "der" }).toString("base64")],
+}));
 vi.mock("../src/storage/s3-upload.ts", () => storage);
 
 import { allowedUrl, compareVersions, validateRelease } from "../src/openpixo/common.ts";
 import { registerOpenPixoCommands } from "../src/openpixo/cli.ts";
+import { signPublicFeed, verifyPublicFeed } from "../src/openpixo/feed-signature.ts";
 import { generateMetadata, parseMetadata } from "../src/openpixo/metadata.ts";
 import { publishRelease, rollbackRelease, setMinimumVersion } from "../src/openpixo/publish.ts";
 import { hasEmbeddedSignature, type AuthenticodeResult } from "../src/openpixo/authenticode.ts";
@@ -29,11 +37,15 @@ afterEach(() => {
 async function fixture(version = "0.2.0-beta.1", verifySignature = valid) {
   const artifactsDir = mkdtempSync(join(tmpdir(), "openpixo-release-"));
   dirs.push(artifactsDir);
+  const key = join(artifactsDir, "fixture.pem");
+  writeFileSync(key, fixtureKeys.privateKey.export({ type: "pkcs8", format: "pem" }));
+  vi.stubEnv("PIXO_UPDATE_SIGNING_KEY_FILE", key);
+  vi.stubEnv("PIXO_WIN_SIGN_PUBLISHER", "CN=OpenPixo Fixture");
   writeFileSync(join(artifactsDir, "OpenPixo-setup.exe"), "fixture installer");
   writeFileSync(join(artifactsDir, "OpenPixo-portable.zip"), "fixture portable");
   const channel = version.includes("-beta.") ? "beta" : "stable";
   const options = { artifactsDir, version, channel, verifySignature };
-  const metadata = await generateMetadata({ ...options, publicOrigin: "https://downloads.example.test" });
+  const metadata = await generateMetadata(options);
   return { options, metadata };
 }
 
@@ -44,6 +56,14 @@ function storageEnv() {
 }
 
 describe("OpenPixo releases", () => {
+  it("refuses an untested build before reading storage", async () => {
+    const { options } = await fixture();
+    storageEnv();
+    evidence.mockRejectedValueOnce(new Error("missing release evidence"));
+    await expect(publishRelease(options)).rejects.toThrow(/release evidence/);
+    expect(storage.getStorageObject).not.toHaveBeenCalled();
+    expect(storage.putStorageObjectWithStatus).not.toHaveBeenCalled();
+  });
   it.each(['open-design.ai', 'RELEASES.OPEN-DESIGN.AI.', 's3.nexu.space', 'my-nexu.example.test'])
   ('rejects upstream release origins: %s', host => {
     expect(() => allowedUrl(`https://${host}/releases`)).toThrow(/upstream host is forbidden/);
@@ -72,7 +92,7 @@ describe("OpenPixo releases", () => {
     expect(metadata.platforms.win).toMatchObject({ arch: "x64", channel: "beta", enabled: true, platformKey: "win", signed: true, signer: "CN=OpenPixo Fixture" });
     expect(metadata.platforms.win.artifacts.installer).toMatchObject({
       sha256, size: Buffer.byteLength("fixture installer"),
-      url: "https://downloads.example.test/releases/0.2.0-beta.1/OpenPixo-setup.exe",
+      url: "https://downloads.openpixo.com/releases/0.2.0-beta.1/OpenPixo-setup.exe",
     });
     expect(readFileSync(join(options.artifactsDir, "SHA256SUMS.txt"), "utf8")).toContain(`${sha256}  OpenPixo-setup.exe\n`);
     expect(readFileSync(join(options.artifactsDir, "OpenPixo-setup.exe.sha256"), "utf8")).toBe(`${sha256}\n`);
@@ -104,7 +124,7 @@ describe("OpenPixo releases", () => {
     expect(plan.at(-1)?.objectKey).toBe("updates/beta/latest/metadata.json");
     const puts = log.mock.calls.map(([line]) => String(line)).filter((line) => line.startsWith("[dry-run] PUT "));
     expect(puts.at(-1)).toContain("updates/beta/latest/metadata.json");
-    expect(log.mock.calls.at(-1)?.[0]).toBe("[dry-run] signature: Valid. Re-run with --execute to upload.");
+    expect(log.mock.calls.at(-1)?.[0]).toBe("[dry-run] installer verified. Execution also requires the release checks.");
     expect(storage.putStorageObject).not.toHaveBeenCalled();
     expect(storage.putStorageObjectWithStatus).not.toHaveBeenCalled();
     expect(storage.getStorageObject).not.toHaveBeenCalled();
@@ -189,7 +209,7 @@ describe("OpenPixo releases", () => {
     expect(storage.putStorageObject).not.toHaveBeenCalled();
   });
 
-  it("rolls back exact published bytes with a conditional latest-pointer write", async () => {
+  it("rolls back only an authenticated archive with a fresh conditional latest-pointer signature", async () => {
     const { metadata: old } = await fixture("0.2.0-beta.1");
     const { metadata: current } = await fixture("0.2.0-beta.2");
     const bytes = (value: unknown) => Buffer.from(`${JSON.stringify(value)}\n`);
@@ -201,8 +221,12 @@ describe("OpenPixo releases", () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
     await rollbackRelease({ version: "0.2.0-beta.1", channel: "beta" });
     expect(storage.putStorageObject).toHaveBeenCalledWith(expect.objectContaining({
-      objectKey: "updates/beta/latest/metadata.json", body: oldBytes, headers: { "if-match": '"current"' },
+      objectKey: "updates/beta/latest/metadata.json", headers: { "if-match": '"current"' },
     }));
+    const withdrawn = JSON.parse(storage.putStorageObject.mock.calls[0]?.[0].body.toString());
+    expect(withdrawn.platforms).toEqual(old.platforms);
+    expect(withdrawn.updateSignature.issuedAt).toBeGreaterThan(current.updateSignature!.issuedAt);
+    await verifyPublicFeed(withdrawn);
     storage.getStorageObject.mockResolvedValueOnce({ bytes: currentBytes, text: currentBytes.toString(), etag: '"current"' });
     await expect(rollbackRelease({ version: "0.2.0-beta.3", channel: "beta" })).rejects.toThrow(/earlier/);
   });
@@ -213,8 +237,8 @@ describe("OpenPixo releases", () => {
       ...options,
       minimumVersion: { message: { en: "Saving is broken", "zh-CN": "保存有问题" }, min: "0.2.0-beta.2", url: "https://openpixo.com/download" },
     });
-    expect(metadata.control?.app.version.min).toBe("0.2.0-beta.2");
-    expect(parseMetadata(Buffer.from(JSON.stringify(metadata)), "0.2.0-beta.2", "beta").control?.app.version.message?.en).toBe("Saving is broken");
+    expect(metadata.control?.app?.version.min).toBe("0.2.0-beta.2");
+    expect(parseMetadata(Buffer.from(JSON.stringify(metadata)), "0.2.0-beta.2", "beta").control?.app?.version.message?.en).toBe("Saving is broken");
   });
 
   it("refuses a floor above the release, a wrong-channel floor, and a plain-http download page", async () => {
@@ -247,6 +271,19 @@ describe("OpenPixo releases", () => {
     await expect(setMinimumVersion({ channel: "beta", minimumVersion: { min: "0.2.0-beta.9" } })).rejects.toThrow(/no update could satisfy it/);
   });
 
+  it("preserves the independent launcher floor when clearing an app minimum", async () => {
+    const { metadata } = await fixture("0.2.0");
+    const launcher = { version: { min: "0.1.0" } };
+    const signed = await signPublicFeed({ ...metadata, control: { launcher, app: { version: { min: "0.2.0" } } } });
+    const bytes = Buffer.from(JSON.stringify(signed));
+    storageEnv();
+    storage.getStorageObject.mockResolvedValue({ bytes, etag: '"live"', text: bytes.toString() });
+    await setMinimumVersion({ channel: "stable", minimumVersion: null });
+    const updated = JSON.parse(storage.putStorageObject.mock.calls[0]?.[0].body.toString());
+    await verifyPublicFeed(updated);
+    expect(updated.control).toEqual({ launcher });
+  });
+
   it("refuses to publish an unsigned installer as a release before touching storage", async () => {
     const { options } = await fixture("0.2.0", unsigned);
     storageEnv();
@@ -257,40 +294,35 @@ describe("OpenPixo releases", () => {
     expect(storage.putStorageObject).not.toHaveBeenCalled();
     expect(storage.putStorageObjectWithStatus).not.toHaveBeenCalled();
     await publishRelease({ ...options, dryRun: true });
-    expect(log.mock.calls.at(-1)?.[0]).toBe("[dry-run] --execute would be refused: installer Authenticode status is NotSigned (--allow-unsigned publishes it anyway)");
-    await publishRelease({ ...options, allowUnsigned: true, dryRun: true });
-    expect(log.mock.calls.at(-1)?.[0]).toMatch(/WARNING: .*NotSigned.*UNSIGNED release/);
+    expect(log.mock.calls.at(-1)?.[0]).toBe("[dry-run] --execute would be refused: installer Authenticode status is NotSigned");
   });
 
-  it("publishes an unsigned installer only with --allow-unsigned, warning and recording signed: false", async () => {
-    const { options, metadata } = await fixture("0.2.0", unsigned);
-    expect(metadata.platforms.win.signed).toBe(false);
+  it("refuses a forged minimum, a stale signature and a different publisher before storage", async () => {
+    const { options, metadata } = await fixture("0.2.0");
     storageEnv();
-    vi.spyOn(console, "log").mockImplementation(() => {});
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    storage.putStorageObjectWithStatus.mockResolvedValue({ ok: true, status: 200 });
-    await publishRelease({ ...options, allowUnsigned: true });
-    expect(warn.mock.calls[0]?.[0]).toMatch(/publishing an UNSIGNED release.*signed: false/);
-    const latest = storage.putStorageObject.mock.calls.at(-1)?.[0];
-    expect(latest.objectKey).toBe("updates/stable/latest/metadata.json");
-    expect(JSON.parse(latest.body.toString()).platforms.win.signed).toBe(false);
-    // The flag never lets metadata claim a signature the installer lacks.
-    await expect(publishRelease({ ...options, allowUnsigned: true, verifySignature: valid })).rejects.toThrow(/regenerate/);
+    await expect(verifyPublicFeed(metadata, metadata.updateSignature!.expiresAt)).rejects.toThrow(/Expired/);
+    await expect(publishRelease({ ...options, verifySignature: async () => ({ signed: true, status: "Valid", signer: "CN=Other" }) })).rejects.toThrow(/publisher/);
+    const forged = { ...metadata, control: { app: { version: { min: "0.2.0" } } } };
+    writeFileSync(join(options.artifactsDir, "metadata.json"), JSON.stringify(forged));
+    await expect(publishRelease(options)).rejects.toThrow(/signature/);
+    expect(storage.getStorageObject).not.toHaveBeenCalled();
+    expect(storage.putStorageObjectWithStatus).not.toHaveBeenCalled();
   });
 
-  it("passes --allow-unsigned through the CLI and keeps dry-run as the default", async () => {
+  it("warns about explicit --allow-unsigned and keeps dry-run as the default", async () => {
     const { options } = await fixture("0.2.0", unsigned);
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     const cli = cac("tools-release");
     registerOpenPixoCommands(cli);
     cli.parse(["node", "tools-release", "openpixo", "publish", "--artifacts", options.artifactsDir, "--version", "0.2.0", "--channel", "stable", "--allow-unsigned"], { run: false });
     await cli.runMatchedCommand();
-    expect(log.mock.calls.at(-1)?.[0]).toMatch(/^\[dry-run\] WARNING: /);
+    expect(log.mock.calls.at(-1)?.[0]).toMatch(/WARNING: unsigned Windows/);
     expect(storage.putStorageObjectWithStatus).not.toHaveBeenCalled();
   });
 
   it("dry-runs publish by default from the CLI and prints the public URLs", async () => {
     const { options } = await fixture("0.2.0", unsigned);
+    await generateMetadata({ ...options, publicOrigin: "https://downloads.example.test" });
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     const cli = cac("tools-release");
     registerOpenPixoCommands(cli);
@@ -311,11 +343,11 @@ describe("OpenPixo releases", () => {
     expect(metadata.platforms.win.artifacts.installer.url).toBe("https://downloads.openpixo.com/releases/0.2.0/OpenPixo-setup.exe");
   });
 
-  it("promotes only signed stable releases onto the download page and keeps history newest first", async () => {
+  it("requires an explicit choice for unsigned stable releases and keeps history newest first", async () => {
     const { metadata: first } = await fixture("0.2.0");
     const { metadata: second } = await fixture("0.2.1");
     const once = promoteSiteRelease(EMPTY_SITE_MANIFEST, first);
-    expect(once.current).toMatchObject({ version: "0.2.0", downloadBaseUrl: "https://downloads.example.test/releases/0.2.0" });
+    expect(once.current).toMatchObject({ version: "0.2.0", downloadBaseUrl: "https://downloads.openpixo.com/releases/0.2.0" });
     expect(once.current?.artifacts).toEqual([{ fileName: "OpenPixo-setup.exe", size: first.platforms.win.artifacts.installer.size, sha256: first.platforms.win.artifacts.installer.sha256 }]);
     const twice = promoteSiteRelease(once, second);
     expect([twice.current?.version, ...twice.history.map((item) => item.version)]).toEqual(["0.2.1", "0.2.0"]);
@@ -324,9 +356,10 @@ describe("OpenPixo releases", () => {
     expect(() => promoteSiteRelease(twice, beta)).toThrow(/stable releases only/);
     const { metadata: unsignedRelease } = await fixture("0.3.0", unsigned);
     expect(() => promoteSiteRelease(twice, unsignedRelease)).toThrow(/unsigned/);
-    const listed = promoteSiteRelease(twice, unsignedRelease, { allowUnsigned: true });
-    expect(listed.current).toMatchObject({ signed: false, version: "0.3.0" });
-    expect(listed.history[0]).toMatchObject({ signed: true, version: "0.2.1" });
+    expect(promoteSiteRelease(twice, unsignedRelease, { allowUnsigned: true }).current?.signed).toBe(false);
+    expect(unsignedRelease.updateSignature).toBeDefined();
+    const { updateSignature: _missing, ...stripped } = unsignedRelease;
+    await expect(verifyPublicFeed(stripped)).rejects.toThrow(/signature/);
   });
 
   it("tells unsigned PE images apart from ones carrying a certificate table", async () => {

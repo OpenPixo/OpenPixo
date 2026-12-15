@@ -43,7 +43,7 @@ export function registerOpenPixoCommands(cli: CAC): void {
     .option("--public-origin <url>", "Public download base URL (default: RELEASE_PUBLIC_ORIGIN or the OpenPixo downloads origin)")
     .option("--execute", "publish/rollback: actually write to storage (default is a dry run)")
     .option("--dry-run", "publish/rollback: print the plan without writing remote objects (the default)")
-    .option("--allow-unsigned", "publish/site-manifest: accept an installer that is not Authenticode-signed (warned and recorded as signed: false)")
+    .option("--allow-unsigned", "publish/site-manifest: permit an unsigned Windows installer and mark it unsigned")
     .option("--min-version <version>", "metadata/set-min-version: minimum usable version; apps below it must update before they can be used")
     .option("--min-version-message-en <text>", "metadata/set-min-version: reason shown to English users")
     .option("--min-version-message-zh <text>", "metadata/set-min-version: reason shown to zh-CN users")
@@ -93,7 +93,7 @@ export function registerOpenPixoCommands(cli: CAC): void {
           minimumVersion: minimumVersionFrom(options),
         });
         console.log(`wrote ${options.artifacts}/metadata.json and SHA256SUMS.txt (installer signed: ${metadata.platforms.win.signed})`);
-        if (metadata.control != null) {
+        if (metadata.control?.app != null) {
           console.warn(`WARNING: apps below ${metadata.control.app.version.min} on the ${channel} channel will have to update before they can be used.`);
         }
       } else if (action === "publish") {
@@ -102,10 +102,10 @@ export function registerOpenPixoCommands(cli: CAC): void {
         await rollbackRelease({ version, channel, dryRun });
       } else if (action === "site-manifest") {
         const manifestPath = resolve(need(options.manifest, "--manifest"));
-        const manifest = updateSiteManifest({
+        const manifest = await updateSiteManifest({
           artifactsDir: need(options.artifacts, "--artifacts"), version, channel, manifestPath, allowUnsigned: options.allowUnsigned === true,
         });
-        if (manifest.current?.signed === false) console.warn("WARNING: the download page will list an UNSIGNED build, labelled as such.");
+        if (manifest.current?.signed === false) console.warn("WARNING: the download page will list an unsigned Windows installer.");
         console.log(`site manifest ${manifestPath} now lists ${manifest.current?.version}; run "npm run generate" in the website repository and review before deploying`);
       } else throw new Error("openpixo action must be metadata, publish, rollback, set-min-version, site-manifest, or registry");
     });

@@ -58,7 +58,7 @@ export function createBoardSession(rules: Rules, config: State = {}, modules: Bo
   const validStep = (value: unknown): value is number =>
     typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= rules.demoSteps.length;
   function readSave(raw: string) {
-    const parsed = JSON.parse(raw);
+    const parsed = JSON.parse(raw.replace(/^\uFEFF/u, ''));
     // Previous starters stored only the rules and the next suggested action.
     const legacy = parsed && Object.hasOwn(parsed, 'save') && Object.hasOwn(parsed, 'step') && Object.keys(parsed).length === 2;
     const data = persistence && !legacy ? persistence.loadModules(raw, {

@@ -29,17 +29,19 @@ pixo:
 
 # Matching game art set
 
-Art made one prompt at a time drifts: each image picks its own light, view, outline and detail level. This skill makes every new image from the same three inputs, so a set looks like one game:
+Keep lighting, view, outlines and detail consistent across the set. Use three shared inputs.
 
-1. **The anchor:** the style reference image the user picked in planning, passed as reference image 1.
-2. **The style line:** one sentence, copied word for word into every prompt.
-3. **A family template:** a fixed prompt shape per kind of asset.
+1. **The anchor** is the style image the user chose. Check how it is attached before using the examples below.
+2. **The style line** is one sentence to reuse verbatim in each prompt or recipe style field.
+3. **A family template** gives each kind of asset a consistent prompt.
 
 The media section of the system prompt owns how to call the tools: sizes, `--sheet` for small art, `--sheet --frames` for characters that move, `frames check`, and the art list and art card. Follow it. This skill only adds what goes into each prompt and how to check that the result matches the game. The user's choices and the approved plan come first.
 
 ## Quick path
 
-1. **Find the anchor.** `pixo style get "$PIXO_PROJECT_ID"` shows the project's style reference; otherwise use the path named in the approved plan (usually under `concept/`). If there is none, ask the user to pick one existing image or make key images first with `game-key-image`; do not invent a style. Record the one they pick with `pixo style reference "$PIXO_PROJECT_ID" <path>`.
+1. **Find the anchor.** Run `pixo style get "$PIXO_PROJECT_ID" --json`. Read `referenceImage` and `autoReference`.
+   - With `autoReference: true`, the host attaches the image to supported image generation and image recipes. Omit the anchor from the examples below. Keep explicit subject images such as the character design or layout. Only the user can enable, replace, disable or clear an automatic reference.
+   - Otherwise a saved image is advisory. Pass it as shown below when the model or recipe accepts a reference. With no saved image, check the plan. If it names none, ask the user to choose an existing image or use `game-key-image`. Record their pick as advisory with `pixo style reference "$PIXO_PROJECT_ID" <path>`.
 2. **Write or reuse `art/style-sheet.md`** (format below). Write it once per game; later stages read it and add only new families.
 3. **Write the asset list:** one row per image or sheet with id, family, concrete features, final size and output path. A new area or a changed look starts with its key image (`game-key-image`), listed first and made first; the area's tiles, props and characters are then made to add up to that screen. Choose the focal element for each screen from the player's current task. Reuse the game scene or an existing asset when it already tells the story. Request new art only where the current stage needs it. Keep changing values and interaction states out of the flattened artwork. A full-screen background is listed at the game's size in Game setup; when that exceeds the 1536 px long-edge cap, note that it renders at the cap and is upscaled with `pixo asset resize`. Show and confirm it exactly as the build rules in the system prompt say (art list, or the art card when it spends credits); this skill adds no approval step of its own.
 4. **Make the first image of each family, check it, then the rest.** A wrong first image is cheaper to fix than a wrong set.
@@ -87,7 +89,7 @@ The features go in the asset row and in the prompt, after the subject.
 
 ## Family templates
 
-Fill `<…>`, keep the rest as written. `<style line>` and `<avoid>` come from the sheet. Flags follow the media section; the ones shown are the usual ones.
+Fill `<…>` from the sheet. These examples assume a manual anchor. With automatic reuse, drop `--image <anchor>`. The host appends it after the subject. For a character state with one design, the design becomes image 1 and the anchor image 2.
 
 | Family | Prompt | Usual flags |
 | --- | --- | --- |
@@ -97,39 +99,57 @@ Fill `<…>`, keep the rest as written. `<style line>` and `<avoid>` come from t
 | Single prop | `<subject>, <features>. Single object, whole object visible, centered, <view>. Use Image 1 ONLY for rendering style. <style line> Plain flat background, no shadow, no text.` | `--image <anchor> --transparent` |
 | Tile / texture | `<surface>, <features>. Seamless tileable texture, top-down, flat even lighting, no perspective, no objects cut off at the edges. Use Image 1 ONLY for rendering style. <style line>` | `--image <anchor> --size <tile size>`, then `pixo asset seamless-check`  An isometric game uses floor blocks instead ([references/isometric-kit.md](references/isometric-kit.md)). |
 | Background layer | `<place>, <features>. <far / middle> layer only, wide view, no characters, nothing in the foreground. <style line>` | `--image <anchor> --background scene`; nearer layers `--transparent` |
-| 3D concept | `<subject>, <features>. Front view, A-pose with arms 40 degrees from the body, legs slightly apart, whole body visible, plain light-grey background, even lighting, no shadow. <style line>` | `--image <anchor>`, then `--surface model3d --model openpixo-model3d --image <concept>` (`openpixo-model3d-draft` only if user asks for a fast draft) |
+| 3D concept | `<subject>, <features>. Front view, A-pose with arms 40 degrees from the body, legs slightly apart, whole body visible, plain light-grey background, even lighting, no shadow. <style line>` | `--image <anchor>`, then use the approved concept in `model-from-image` if the stage includes a 3D model |
 
 Keep on-screen proportions coherent across families: typically `player ≈ 1.5× tile`, `common enemy ≈ 0.75–1.0× tile`, `boss ≈ 2.2–3.0× tile`, `pickup ≈ 0.45× tile`. A new variant of an approved asset passes that asset as image 2 and describes only the change ("the same slime, but blue and twice as wide").
 
 ## Generating, Workshop packs, and character tools
 
-Commands inherit `PIXO_PROJECT_ID`; otherwise add `--project <id>`. Before spending credits on generic tiles, icons or VFX, check installed **Workshop packs** (`assets/packs/<pack>/PACK.md`), or search free/owned packs with `pixo store list --kind asset-pack --json` and `pixo store install <name> --json`. Also check **Animated Characters** (`pixo character sample|mine --json`) and **Pixo Motion** (`pixo motion list --json`) when rigged characters or talking portraits fit the stage.
+Media and recipe commands inherit `PIXO_PROJECT_ID`. Otherwise add `--project <id>`. Before spending credits on generic tiles, icons or VFX, check installed **Workshop packs** (`assets/packs/<pack>/PACK.md`), or search free/owned packs with `pixo store list --kind asset-pack --json` and `pixo store install <name> --json`. When the host offers these features and the stage calls for them, check **Animated Characters** (`pixo character sample --json` or `pixo character mine --json`) and **Pixo Motion** (`pixo motion list --json`).
+
+This example passes an advisory reference. Omit `--image concept/style-2.png` when automatic.
 
 ```text
 pixo media generate --surface image --model <id-from-system-prompt-Models> --prompt-file art/prompts/slime.txt --image concept/style-2.png --transparent --size 96x96 --output public/assets/enemies/slime.png --json
 ```
 
-- Pick `--model` from the system prompt's `### Models` list (or `pixo media capabilities --surface image --json`) and **always pass `--image <anchor>`** once the project has a style reference (or `--no-reference` only when deliberately creating an unreferenced asset). If a tool call returns `STYLE_REFERENCE_CHOICE_REQUIRED`, add `--image <anchor>` (or `--no-reference`) and dispatch once more.
+- Pick a reference-capable image model from the Models list. Use `--no-reference` on `media generate` or `recipe run` only when this asset should deliberately depart from the game's look. It skips the automatic image once and keeps explicit inputs. Never use it to bypass an error.
 - Put each prompt in `art/prompts/<id>.txt`, so a retry or variant starts from the exact text.
-- Once the game has a style reference, the style line + `--image` carry the look: omit `--style` unless the user asks for one.
+- Once the game has a style reference, omit `--style` unless the user asks for one.
 - A slow model returns a `taskId` after ~25 s: wait with `pixo media wait <taskId> --since <nextSince>`. Keep at most 2 image jobs in flight after a family's first image passes review.
 
 ## Recipes and character cards
 
-- **Environment & 3D recipes:** `tileset-seamless`, `parallax-layers`, `ui-nine-slice`, `vfx-sequence`, `character-turnaround`, `model-from-image`, `pbr-texture`, `skybox`. Read `pixo recipe show <id> --json` first, pass `"style=<style line>"` (and `ref_image=<anchor>` where supported), inspect staged candidates with `pixo look` (text-only runs on OpenPixo credits only, otherwise inspect the image directly), then `pixo recipe adopt <runId> --candidate <id> --json`.
-- **Two-step animated sprite recipes:** save an approved character design first with `pixo character create <slug> --name "<name>" --description "<features>" --reference <approved-design.png>`, then run `sprite-walk-8dir`, `sprite-idle-8dir`, `sprite-attack-8dir`, `sprite-cast-8dir`, `sprite-hit-8dir`, `sprite-death-8dir` (top-down/iso) or `sprite-walk-side`, `sprite-idle-side`, `sprite-jump-side`, `sprite-attack-side` (side-view).
-- **Neural cutout (`act-cutout`):** when an approved sprite or prop has intricate hair, smoke or semi-transparent edges that `--transparent` chroma keying clips, follow the host’s current budget and approval rules, then run `pixo recipe run act-cutout --input image=<path> --wait --json` and adopt the clean cutout.
+Read `pixo recipe show <id> --json` first. Supply only its declared inputs. Follow the host's art budget and approval rules for each step, including retries.
+
+- For a manual anchor, the plain `image` recipe takes `--input "reference=<anchor>"`. The presets `item-icon-set`, `tileset-seamless`, `parallax-layers`, `ui-nine-slice`, `vfx-sequence`, `pbr-texture` and `skybox` take `--input "style=<style line>"` as text. The host handles automatic images separately. Local tools, cutout, audio, video and 3D generation get no automatic image.
+- For `model-from-image`, pass the approved subject with `--input "image=<concept>" --input name=<name>`. For `character-turnaround` and the animation sheets below, supply either `--input "picture=<approved-design.png>"` or `--input character=<slug>` for a saved character card.
+- For fine edges lost to chroma keying, the hosted cutout takes a project picture with `pixo recipe run act-cutout --input "source=<path>" --wait --json`. Inspect the edges before adoption.
+
+Choose animation recipes by how many directions the character faces. Draw the sheet first, check every facing and the character's proportions, then animate the chosen sheet. For example, run `pixo recipe run sprite-walk-sheet-8dir --input character=<slug> --wait --json`, then `pixo recipe run sprite-walk-8dir --source-run <sheetRunId> --candidate <sheetCandidateId> --wait --json`.
+
+| Motion | Sheet | Animation |
+| --- | --- | --- |
+| Eight-direction walk | `sprite-walk-sheet-8dir` | `sprite-walk-8dir` |
+| Eight-direction idle | `sprite-idle-sheet-8dir` | `sprite-idle-8dir` |
+| Side walk | `sprite-walk-sheet-side` | `sprite-walk-side` |
+| Side idle | `sprite-idle-sheet-side` | `sprite-idle-side` |
+| Side attack, same `--input "attack=<action>"` on both steps | `sprite-attack-sheet-side` | `sprite-attack-side` |
+
+For other states such as a jump, use the character state template with `--sheet <grid> --frames`. Check the frames and export them with `pixo asset export-spritesheet`.
+
+Review the staged files and check results. A `ready` run can contain failed checks. Adopt only the reviewed result with `pixo recipe adopt <runId> --candidate <id> --json` and use the returned paths. For an animation these IDs belong to the second run.
 
 ## Review every result
 
 Inspect every generated sheet or candidate with `pixo look <path> --question "Does this match the style anchor's outline/lighting, is the whole subject centered without cropped edges, and is alpha clean with no background halo or text?"` (text-only runs on OpenPixo credits only, otherwise inspect the image directly):
 
 - [ ] Next to the anchor and the other approved images, it looks like the same game: light direction, outline, texture and detail level.
-- [ ] The whole subject is visible and centred in the sheet's view; no piece is marked `touchesEdge` or `empty` in `file.pieces`.
-- [ ] Cutouts report `transparent: true`, with no stray shadow, ground patch, frame, text or watermark.
+- [ ] Every requested cell contains the intended subject. Check direct sheets for `empty` or `touchesEdge` in `file.pieces`. On recipe results, check the sliced files as well as the original sheet.
+- [ ] Cutouts show the full subject against both light and dark backgrounds with no stray shadow, ground patch, frame, text or watermark.
 - [ ] Size matches the sheet and height matches the heights row.
 - [ ] Every feature in the row is visible.
-- [ ] Animation frames: `pixo asset frames check <frames in order...> --json` reports `ok`, or its issues are deliberate (a crouch is meant to be shorter).
+- [ ] For loose frames, run `pixo asset frames check <frames in order...> --json` and review `summary.ok` and `summary.issues`. A crouch may deliberately be shorter.
 
 If it fails, change one thing in the prompt (usually a missing feature or a stronger "no …") and follow the same approval rules for any regeneration. Do not paint over or crop a bad image to save it; `frames align` is for frames that are right but placed unevenly.
 
@@ -142,7 +162,7 @@ If it fails, change one thing in the prompt (usually a missing feature or a stro
 | Six pickups as six calls | One `--sheet` with `--names`, which costs one image |
 | Several unrelated assets in one prompt without `--sheet` | `--sheet` lays out and cuts the grid; a free-form group image loses edges and sizes |
 | Generating the whole list, then looking | First image of each family, check, then the rest |
-| A character state without the design as image 2 | Pass the design, or every state shows a slightly different character |
+| A character state without its design | Pass the design, or every state shows a slightly different character |
 | Characters with different sizes on screen | Use the heights row and the sheet's sizes, then check them in the game |
 | Arms down on a 3D concept | A-pose at 40°; arms against the body fuse in the 3D model |
 

@@ -26,7 +26,6 @@ export async function runGameTemplateProjectCli(
   deps: {
     base: string;
     requestHeaders: Record<string, string>;
-    mintImportToken: (baseDir: string) => Promise<string | null>;
   },
 ): Promise<void> {
   try {
@@ -64,9 +63,6 @@ ${GAME_SETUP_CLI_USAGE}`);
       endpoint = '/api/projects/game-from-template/check';
     }
     if (input) {
-      // The check inspects the token without spending it; create spends it.
-      const token = await deps.mintImportToken(input.parentDir);
-      if (token) headers['x-pixo-desktop-import-token'] = token;
       headers['Content-Type'] = 'application/json';
     }
     const response = await fetch(`${deps.base}${endpoint}`, {

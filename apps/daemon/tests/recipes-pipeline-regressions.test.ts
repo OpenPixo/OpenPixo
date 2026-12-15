@@ -40,19 +40,30 @@ it('keeps every selectable grid divisible with the square cells promised by its 
   }
 });
 
-it('derives verified from an explicit passing evaluation status, defaulting to false', async () => {
+it('verifies model recipes and ranks them first only for a passing evaluation of this version', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'recipe-verification-'));
   try {
     const folder = path.join(root, 'recipes/test-sprite');
     await mkdir(path.join(folder, 'evals'), { recursive: true });
-    await writeFile(path.join(folder, 'pixo.json'), JSON.stringify(recipeManifest()));
-    for (const [status, expected] of [[null, false], ['pending', false], ['failed', false], ['passed', true], ['verified', true], ['pending\nA test passed locally.', false]] as const) {
+    const manifest = recipeManifest();
+    await writeFile(path.join(folder, 'pixo.json'), JSON.stringify(manifest));
+    const other = path.join(root, 'recipes/another-sprite');
+    await mkdir(other);
+    await writeFile(path.join(other, 'pixo.json'), JSON.stringify({ ...manifest, name: 'openpixo/another-sprite' }));
+    for (const [status, expected] of [
+      [null, false], ['pending', false], ['failed (0.1.0)', false], ['passed (0.0.9)', false],
+      ['passed (0.1.0), 2026-11-15, on a test model.', true], ['verified (0.1.0)', true],
+      ['passed', false], ['verified', false], ['passed: local tool, model `local`', false],
+      ['passed\n(0.1.0)', false], ['pending\nStatus: passed (0.1.0)', false],
+    ] as const) {
       if (status === null) await rm(path.join(folder, 'evals/README.md'), { force: true });
       else await writeFile(path.join(folder, 'evals/README.md'), `# Evaluation\n\nStatus: ${status}\n`);
       const details = discoverRecipes(root);
-      expect(details[0]?.verified, String(status)).toBe(expected);
-      expect(recipeSummaries(details)[0]?.verified, String(status)).toBe(expected);
-      expect(gameRecipePromptEntries(root, 'phaser')[0]?.verified, String(status)).toBe(expected);
+      expect(details.find(entry => entry.id === 'test-sprite')?.verified, String(status)).toBe(expected);
+      expect(recipeSummaries(details).find(entry => entry.id === 'test-sprite')?.verified, String(status)).toBe(expected);
+      const entries = gameRecipePromptEntries(root, 'phaser');
+      expect(entries.find(entry => entry.id === manifest.name)?.verified, String(status)).toBe(expected);
+      expect(entries[0]?.id, String(status)).toBe(expected ? manifest.name : 'openpixo/another-sprite');
     }
     const { verified: _verified, ...legacy } = discoverRecipes(root)[0]!;
     expect(recipeSummaries([legacy])[0]?.verified).toBe(false);
@@ -175,13 +186,12 @@ it('leaves room in front of a side-view attack and names the strike in both step
   expect(clip.prompt).toMatch(/same hand/);
 });
 
-// Accepted only after real-provider runs recorded in the recipe's evals/README.md.
-// Each names the real provider and model it was accepted on.
-const ACCEPTED_RECIPES: Record<string, RegExp> = {
-  'sprite-walk-sheet-8dir': /`codex-image`/,
-  'sprite-walk-8dir': /`h3-max-turbo-gateway`/,
+// Preserve historical evidence even after a manifest changes.
+const RECORDED_PASSES: Record<string, { version?: string; evidence: RegExp }> = {
+  'sprite-walk-sheet-8dir': { version: '0.1.0', evidence: /`codex-image`/ },
+  'sprite-walk-8dir': { version: '0.3.0', evidence: /`h3-max-turbo-gateway`/ },
   // Local tools run no model; their test runs the real manifest on real pictures.
-  ...Object.fromEntries(['act-pixel-art', 'act-reduce-colors', 'act-remove-bg', 'act-resize', 'act-trim'].map(id => [id, /local-tools\.test\.ts/])),
+  ...Object.fromEntries(['act-pixel-art', 'act-reduce-colors', 'act-remove-bg', 'act-resize', 'act-trim'].map(id => [id, { evidence: /local-tools\.test\.ts/ }])),
 };
 
 it('publishes honest acceptance status for the bundled catalogue and meaningful code categories', async () => {
@@ -189,10 +199,11 @@ it('publishes honest acceptance status for the bundled catalogue and meaningful 
   expect(recipes).toHaveLength(48);
   for (const recipe of recipes) {
     const evaluation = await readFile(path.join(bundled, 'recipes', recipe.id, 'evals/README.md'), 'utf8');
-    if (ACCEPTED_RECIPES[recipe.id]) {
-      expect(evaluation).toMatch(/^Status: passed/m);
-      expect(evaluation).toMatch(ACCEPTED_RECIPES[recipe.id]!);
-      expect(recipe.verified).toBe(true);
+    const pass = RECORDED_PASSES[recipe.id];
+    if (pass) {
+      expect(evaluation).toContain(pass.version ? `Status: passed (${pass.version})` : 'Status: passed: local tool');
+      expect(evaluation).toMatch(pass.evidence);
+      expect(recipe.verified, recipe.id).toBe(pass.version ? pass.version === recipe.version : recipe.local === true);
     } else {
       expect(evaluation).toMatch(/Status: pending/);
       expect(recipe.verified).toBe(false);

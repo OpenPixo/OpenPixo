@@ -20,6 +20,7 @@ import {
 } from "@openpixo/sidecar-proto";
 import {
   findSidecarProcesses,
+  LaunchPeer,
   invokeSidecar,
   launchSidecar,
   restartSidecar,
@@ -86,6 +87,8 @@ type CliOptions = ToolDevOptions & {
 };
 
 const TOOLS_DEV_PARENT_PID_ENV = SIDECAR_ENV.TOOLS_DEV_PARENT_PID;
+// Only the daemon and desktop started together get this control channel.
+const desktopPeer = LaunchPeer.create();
 
 function formatError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -427,6 +430,7 @@ async function spawnDaemonRuntime(
       config,
       env: {
         [SIDECAR_ENV.DAEMON_PORT]: String(daemonPort ?? 0),
+        ...desktopPeer.environment(),
         ...(webPort == null ? {} : { [SIDECAR_ENV.WEB_PORT]: String(webPort) }),
         ...(options.parentPid == null ? {} : { [TOOLS_DEV_PARENT_PID_ENV]: String(options.parentPid) }),
         ...(spawnOptions.requireDesktopAuth ? { PIXO_REQUIRE_DESKTOP_AUTH: "1" } : {}),
@@ -598,6 +602,7 @@ async function spawnDesktopRuntime(config: ToolDevConfig, options: CliOptions): 
     await logHandle.write(`[tools-dev] launching desktop at ${new Date().toISOString()}\n`);
     const spawnEnv: NodeJS.ProcessEnv = {
       ...process.env,
+      ...desktopPeer.environment(),
       ...(options.parentPid == null ? {} : { [TOOLS_DEV_PARENT_PID_ENV]: String(options.parentPid) }),
     };
     // ELECTRON_RUN_AS_NODE=1 makes Electron boot as plain Node and skip

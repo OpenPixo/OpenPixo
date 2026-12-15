@@ -1,8 +1,11 @@
 import { isSubmitEnter } from '../../utils/ime';
+import { QuoteNotice } from '../studio/QuoteNotice';
+import { withSelection } from '../tools/usePricedStart';
 import { CreditsNotice } from '../account/CreditsNotice';
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type Dispatch, type SetStateAction } from 'react';
 import { Button, Input, SegmentedTabs, Select, Textarea, VisuallyHidden } from '@openpixo/components';
 import {
+  canUseGameStyleReference,
   OPENPIXO_MODEL3D_QUALITIES,
   OPENPIXO_MODEL3D_SERVICES,
   type InputField,
@@ -26,6 +29,7 @@ import { localizedRecipeCopy, localizedRecipeInputs } from '../studio/localizati
 import { missingRecipeCapabilities } from '../studio/media-capabilities';
 import { studioMedia, studioRecipeDetail, studioServices, useCacheEntry } from '../studio/studio-cache';
 import { StyleChoices, StyleThumbnail } from '../studio/StylePicker';
+import { StyleReferenceToggle } from '../studio/StyleReferenceToggle';
 import type { useArtStyles } from '../studio/useArtStyles';
 import { leadExample, PresetCards, recipeExampleUrl, type PresetSample } from './PresetCards';
 import { ReferenceUpload, type UploadedReference } from './ReferenceUpload';
@@ -44,8 +48,8 @@ const PAUSED_RECHECK_MS = 30_000;
 type Phase =
   | { kind: 'edit' }
   | { kind: 'working' }
-  /** The cloud's price came back above the number on the button: nothing is spent until the user says so. */
-  | { kind: 'confirm'; quote: Extract<RecipeRunQuote, { paid: true }>; request: RecipeRunRequest }
+  /** A different charge, route or automatic picture requires a separate confirmation. */
+  | { kind: 'confirm'; quote: RecipeRunQuote; request: RecipeRunRequest }
   /** Not enough credits; carries the quote's numbers when the price was known, for the meter. */
   | { kind: 'short'; needed?: number; available?: number }
   | { kind: 'noTool' };
@@ -75,9 +79,8 @@ const pillLabel = (label: string) => label.replace(/\s*[（(].*$/u, '').trim() |
  * the page sits in the box as a tag, and the description then fills its text field.
  *
  * It never spends more than it showed. The click asks the daemon for a price of
- * every candidate; a tool of the user's own makes it free, a price at or below the
- * button's number is spent at once (the click was the confirmation of that
- * number), and a higher price or a short balance stops and asks. The run carries
+ * every candidate. Only an exact match with the displayed price can start immediately.
+ * An automatic picture is disclosed separately, even at the same price. The run carries
  * the price's id, so a retry finds the run it already paid for.
  *
  * Laid out on one grid: kind tabs on top; reference pictures, the description and
@@ -92,7 +95,7 @@ export function GenerateBox({ projectId, files, uploads, onUploaded, form, onFor
   uploads: readonly UploadedReference[];
   onUploaded: (upload: UploadedReference) => void;
   form: GenerateForm;
-  onFormChange: (form: GenerateForm) => void;
+  onFormChange: Dispatch<SetStateAction<GenerateForm>>;
   readOnly?: boolean;
   /** 再来一次 from a result: generate what the box now holds, once per nonce. */
   againRequest?: number;
@@ -117,10 +120,11 @@ export function GenerateBox({ projectId, files, uploads, onUploaded, form, onFor
   const signedIn = cloudAvailable && Boolean(account.status?.signedIn);
   const mediaEntry = studioMedia();
   const servicesEntry = studioServices();
-  const { value: media } = useCacheEntry(mediaEntry);
+  const { value: media, failed: mediaFailed } = useCacheEntry(mediaEntry);
   const { value: catalog } = useCacheEntry(servicesEntry);
   const [phase, setPhase] = useState<Phase>({ kind: 'edit' });
   const [error, setError] = useState('');
+  const [skipReference, setSkipReference] = useState(false);
   const [panel, setPanel] = useState<Panel>(null);
   const [side, setSide] = useState<Side>('style');
   const estimateId = useId();
@@ -155,11 +159,19 @@ export function GenerateBox({ projectId, files, uploads, onUploaded, form, onFor
     const timer = paused ? window.setInterval(recheck, PAUSED_RECHECK_MS) : undefined;
     return () => { window.removeEventListener('focus', recheck); window.clearInterval(timer); };
   }, [cloudAvailable, paused, mediaEntry, servicesEntry]);
+  const recipe = presetDetail?.manifest.pixo?.recipe;
+  const canReference = form.kind === 'image' && (!presetId || (recipe && canUseGameStyleReference(recipe)));
+  const projectPicture = projectId && canReference ? artStyles.projectStyle?.referenceImage : null;
+  const automatic = artStyles.projectStyle?.autoReference ? projectPicture : null;
+  const applied = skipReference ? null : automatic;
+  useEffect(() => { setSkipReference(false); }, [projectId, automatic]);
   // Any edit makes it a different request: a price it was stopped on, or the last one's error, no longer applies.
   useEffect(() => {
     setPhase(previous => previous.kind === 'edit' || previous.kind === 'working' ? previous : { kind: 'edit' });
+  }, [form, projectId, applied]);
+  useEffect(() => {
     setError('');
-  }, [form]);
+  }, [form, projectId, skipReference]);
   // Esc closes an open panel.
   useEffect(() => {
     if (!panel) return;
@@ -178,11 +190,16 @@ export function GenerateBox({ projectId, files, uploads, onUploaded, form, onFor
   });
 
   const services = catalog?.services ?? [];
-  const ownTool = presetId
+  // Estimate with the same image count as the daemon. The style is resolved by the game,
+  // separately from the subject slots, so never write it into the form or the request.
+  const priced = applied ? { ...form, references: [...new Set([...(presetId ? [] : form.references), applied])] } : form;
+  const ownTool = presetId && !applied
     ? Boolean(media && presetSummary && presetSummary.requires.length && !missingRecipeCapabilities(presetSummary, media).length)
-    : ownToolMakes(form, media);
-  const estimate = ownTool ? null : presetId ? presetEstimate(form, presetSummary?.requires ?? [], services) : generateEstimate(form, services);
-  const ready = presetId ? Boolean(presetRecipe && presetReady(form, presetRecipe)) : generateFormReady(form);
+    : ownToolMakes(priced, media);
+  const estimate = ownTool ? null : presetId && !applied ? presetEstimate(form, presetSummary?.requires ?? [], services) : generateEstimate(priced, services);
+  const ready = media !== null && (presetId ? Boolean(presetRecipe && presetReady(form, presetRecipe)) : generateFormReady(form));
+  const latest = useRef({ projectId, form, applied, readOnly });
+  latest.current = { projectId, form, applied, readOnly };
   const busy = phase.kind === 'working';
   const spec = KIND_SPECS[form.kind];
   const maxReferences = presetId ? 0 : spec.maxReferences;
@@ -190,16 +207,17 @@ export function GenerateBox({ projectId, files, uploads, onUploaded, form, onFor
   const takesCount = !presetRecipe?.fields.some(field => field.type === 'count');
   const tab = tabOfKind(form.kind);
   // An own tool takes any shape and size; credits buy what the hosted service sells.
-  const imageService = ownTool ? undefined : services.find(entry => entry.id === hostedServiceId(form));
+  const imageService = ownTool ? undefined : services.find(entry => entry.id === hostedServiceId(priced));
   const offer = sizeOffer(form, imageService);
   const set = (patch: Partial<GenerateForm>) => onFormChange({ ...form, ...patch });
   const setPresetInput = (name: string, value: unknown) => form.preset && set({ preset: { ...form.preset, inputs: { ...form.preset.inputs, [name]: value } } });
   const gameImages = projectId ? files.map(file => file.name).filter(name => REFERENCE_IMAGE.test(name)) : [];
   const referenceName = (ref: string) => uploads.find(upload => upload.ref === ref)?.name ?? ref;
   const referencePreview = (ref: string) => projectId ? projectRawUrl(projectId, ref) : uploads.find(upload => upload.ref === ref)?.preview;
-  const gameStyle = artStyles.projectStyle?.style ?? null;
+  const gameStyle = automatic ? null : artStyles.projectStyle?.style ?? null;
+  const stylePicture = projectId && applied && form.styleId === undefined ? projectRawUrl(projectId, applied) : null;
   const pickedStyle = form.styleId ? artStyles.styles.find(style => style.id === form.styleId) ?? null : null;
-  const styleLabel = form.styleId === null ? t('studio.style.none')
+  const styleLabel = stylePicture ? t('studio.styleReference.title') : form.styleId === null ? t('studio.style.none')
     : form.styleId ? pickedStyle?.title ?? form.styleId
     : projectId ? gameStyle ? t('generate.gameStyleNamed', { name: gameStyle.title }) : t('studio.style.projectDefault') : t('generate.noStyle');
   const shownStyle = form.styleId === undefined ? (projectId ? gameStyle : null) : pickedStyle;
@@ -221,19 +239,35 @@ export function GenerateBox({ projectId, files, uploads, onUploaded, form, onFor
 
   async function generate(event?: FormEvent) {
     event?.preventDefault();
-    if (readOnly || busy || !ready) return;
+    if (readOnly || busy || phase.kind === 'confirm' || !ready) return;
     setError('');
     setPanel(null);
     const request = presetId && presetRecipe ? presetRequest(form, presetRecipe) : generateRequest(form, { ownTool });
+    if (automatic && skipReference) request.noReference = true;
     setPhase({ kind: 'working' });
     try {
       const quote = await quoteStudioRun(projectId, request);
       if (!mounted.current) return;
-      if (!quote.paid) { await start(request); return; }
+      if (latest.current.projectId !== projectId || latest.current.form !== form || latest.current.applied !== applied || latest.current.readOnly) {
+        setPhase({ kind: 'edit' });
+        return;
+      }
+      if ((quote.styleReference ?? null) !== (applied ?? null)) {
+        artStyles.retry();
+        setError(t('studio.styleReference.changed'));
+        setPhase({ kind: 'edit' });
+        return;
+      }
+      if (!quote.paid) {
+        const selected = withSelection(request, quote);
+        if (applied || (!ownTool && quote.selectionId)) setPhase({ kind: 'confirm', quote, request: selected });
+        else await start(selected);
+        return;
+      }
       void refreshOpenPixoCredits();
       if (quote.available < quote.credits) { setPhase({ kind: 'short', needed: quote.credits, available: quote.available }); return; }
       const paid = { ...request, quoteId: quote.quoteId };
-      if (estimate === null || quote.credits > estimate) { setPhase({ kind: 'confirm', quote, request: paid }); return; }
+      if (applied || quote.credits !== estimate) { setPhase({ kind: 'confirm', quote, request: paid }); return; }
       await start(paid);
     } catch (cause) { fail(cause); }
   }
@@ -245,6 +279,7 @@ export function GenerateBox({ projectId, files, uploads, onUploaded, form, onFor
       if (!('candidates' in run)) throw new Error('A code recipe has no results here');
       if (request.quoteId) void refreshOpenPixoCredits();
       onStarted(run);
+      setSkipReference(false);
       setPhase({ kind: 'edit' });
     } catch (cause) { fail(cause); }
   }
@@ -254,13 +289,14 @@ export function GenerateBox({ projectId, files, uploads, onUploaded, form, onFor
     if (code === 'INSUFFICIENT_CREDITS') { setPhase({ kind: 'short' }); void refreshOpenPixoCredits(); return; }
     if (code === 'RECIPE_NO_MODEL') { setPhase({ kind: 'noTool' }); return; }
     setPhase({ kind: 'edit' });
-    setError(cause instanceof Error && cause.message.trim() ? cause.message : t('generate.failed'));
+    setError(code === 'RECIPE_QUOTE_MISMATCH' || code === 'RECIPE_QUOTE_UNKNOWN' ? t('studio.quoteChanged')
+      : cause instanceof Error && cause.message.trim() ? cause.message : t('generate.failed'));
   }
 
   // 再来一次 runs the box as it now stands, once per request.
   const lastAgain = useRef(againRequest);
   useEffect(() => {
-    if (againRequest === undefined || againRequest === lastAgain.current) return;
+    if (!media || againRequest === undefined || againRequest === lastAgain.current) return;
     lastAgain.current = againRequest;
     void generate();
   });
@@ -336,6 +372,14 @@ export function GenerateBox({ projectId, files, uploads, onUploaded, form, onFor
       <SegmentedTabs className={styles.kindTabs} label={t('studio.cloud.make')} value={tab}
         items={tabs.map(item => ({ ...item, disabled: busy }))}
         onValueChange={value => onFormChange(withKind(form, value === 'audio' ? (AUDIO_KINDS.includes(form.kind) ? form.kind : 'sfx') : value as GenerateKind))} />
+      {projectId && canReference && onOpenGameStyle && <div className={styles.gameReference}>
+        {automatic && <StyleReferenceToggle projectId={projectId} path={automatic} enabled={!skipReference}
+          onChange={enabled => setSkipReference(!enabled)} disabled={busy || readOnly} />}
+        <Button type="button" variant="ghost" size="sm" disabled={busy || readOnly || artStyles.loading}
+          onClick={() => { setPanel(null); onOpenGameStyle(); }} title={t('generate.gameStyleSettings')}>
+          {t(automatic ? 'studio.styleReference.manage' : projectPicture ? 'studio.styleReference.manual' : 'studio.styleReference.pick')}
+        </Button>
+      </div>}
       {tab === 'audio' && !presetId && <SegmentedTabs className={styles.subTabs} label={t('generate.audio')} value={form.kind}
         items={AUDIO_KINDS.map(kind => ({ value: kind, label: t(KIND_LABEL[kind]), disabled: busy }))}
         onValueChange={value => onFormChange(withKind(form, value as GenerateKind))} />}
@@ -363,7 +407,11 @@ export function GenerateBox({ projectId, files, uploads, onUploaded, form, onFor
                 <span className={styles.plus} aria-hidden="true" /><span>{form.kind === 'model3d' ? t('studio.cloud.model3dPicture') : t('generate.addPicture')}</span></Button>
               : <ReferenceUpload className={styles.addTile} disabled={busy || readOnly} onUploaded={upload => {
                 onUploaded(upload);
-                if (form.references.length < maxReferences) set({ references: maxReferences === 1 ? [upload.ref] : [...form.references, upload.ref] });
+                if (latest.current.projectId !== projectId || latest.current.readOnly) return;
+                onFormChange(current => {
+                  if (current.preset || current.kind !== form.kind || current.references.includes(upload.ref) || current.references.length >= maxReferences) return current;
+                  return { ...current, references: [...current.references, upload.ref] };
+                });
               }}><span className={styles.plus} aria-hidden="true" /><span>{form.kind === 'model3d' ? t('studio.cloud.model3dPicture') : t('generate.addPicture')}</span></ReferenceUpload>)}
           </fieldset>
         </div>}
@@ -396,9 +444,9 @@ export function GenerateBox({ projectId, files, uploads, onUploaded, form, onFor
           </div> : <span className={styles.columnLabel} aria-hidden="true">{shownSide === 'style' ? t('studio.style.title') : t('generate.presetsTitle')}</span>}
           {shownSide === 'style' ? <Button type="button" variant="ghost" className={styles.sideTile} aria-expanded={shownPanel === 'styles'}
             aria-label={t('generate.styleChip', { name: styleLabel })} onClick={() => toggle('styles')} data-testid="generate-style">
-            <span className={styles.sideArt} data-styles={!shownStyle && styleCover.length > 1 || undefined}>
-              {shownStyle ? <StyleThumbnail style={shownStyle} /> : styleCover.map(style => <StyleThumbnail key={style.id} style={style} />)}</span>
-            <span className={styles.sideName}>{shownStyle ? styleLabel : t('generate.pickStyle')}</span>
+            <span className={styles.sideArt} data-styles={!stylePicture && !shownStyle && styleCover.length > 1 || undefined}>
+              {stylePicture ? <img src={stylePicture} alt="" /> : shownStyle ? <StyleThumbnail style={shownStyle} /> : styleCover.map(style => <StyleThumbnail key={style.id} style={style} />)}</span>
+            <span className={styles.sideName}>{stylePicture || shownStyle ? styleLabel : t('generate.pickStyle')}</span>
           </Button> : <Button type="button" variant="ghost" className={styles.sideTile} aria-expanded={shownPanel === 'presets'}
             onClick={() => toggle('presets')} data-testid="generate-presets-tile">
             <span className={styles.sideArt} data-collage={presetCover.length > 1 || undefined}>
@@ -442,10 +490,10 @@ export function GenerateBox({ projectId, files, uploads, onUploaded, form, onFor
         </div>
 
         {phase.kind === 'confirm' ? <div className={styles.go}>
-          <span className={styles.realPrice} role="status">{t('studio.cloud.realPrice', { count: formatCredits(phase.quote.credits, locale) })}</span>
+          <span className={styles.realPrice} role="status">{phase.quote.paid ? t('studio.cloud.realPrice', { count: formatCredits(phase.quote.credits, locale) }) : t('generate.ownTool')}</span>
           <Button type="button" variant="ghost" onClick={() => setPhase({ kind: 'edit' })}>{t('studio.cloud.cancel')}</Button>
           <Button type="button" className={styles.submit} data-testid="generate-confirm" onClick={() => { void start(phase.request); }}>
-            {t('studio.cloud.confirm', { count: formatCredits(phase.quote.credits, locale) })}</Button>
+            {phase.quote.paid ? t('studio.cloud.confirm', { count: formatCredits(phase.quote.credits, locale) }) : t('studio.styleReference.confirmOwn')}</Button>
         </div> : <div className={styles.go}>
           <span id={estimateId} className={styles.estimate} data-testid="generate-estimate">{priceLine}</span>
           <Button type="submit" className={styles.submit} aria-describedby={estimateId} disabled={busy || readOnly || !ready} aria-busy={busy} data-testid="generate-submit">
@@ -458,6 +506,12 @@ export function GenerateBox({ projectId, files, uploads, onUploaded, form, onFor
       </div>
     </fieldset>
 
+    {mediaFailed && !media && <div className={styles.problem} role="alert">
+      {t('studio.mediaFailed')} <Button type="button" size="sm" onClick={() => void mediaEntry.refresh()}>{t('studio.style.retry')}</Button>
+    </div>}
+    {presetId && presetDetail?.id === presetId && presetDetail.verified !== true &&
+      <p className={styles.note} role="note">{t('studio.panel.untestedNote')}</p>}
+    {phase.kind === 'confirm' && <QuoteNotice quote={phase.quote} className={styles.note} />}
     {!ownTool && (signedIn || form.kind === 'music') ? <div className={styles.notes}>
       {!ownTool && signedIn && paused && <p className={styles.muted} role="status">{t('studio.cloud.paused')}</p>}
       {form.kind === 'music' && !ownTool && !presetId && <p className={styles.note}>{t('studio.cloud.musicNote')}</p>}

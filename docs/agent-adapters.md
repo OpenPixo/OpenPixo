@@ -116,24 +116,29 @@ it and continues later turns with `--conversation <id>`. Models come from
 `--model`; reasoning goes out with `--effort`. Windows installs `agy.exe` under
 `%LOCALAPPDATA%\agy\bin`. Detection searches this directory. `AGY_BIN` overrides it.
 
-Headless agy cannot ask for a permission, so it refuses shell commands and MCP
-calls that nothing allows. A normal turn passes `--dangerously-skip-permissions`
-(gated on `--help`). A read-only turn passes instead
-`--settings '{"permissions":{"deny":["write_file(*)"]}}'`: agy checks that
-permission for every file write and edit tool, and with no skip flag every
-command is refused too, so a planning turn cannot change the project or make
-concept art through the host CLI. A build without `--settings` refuses the
-read-only turn rather than run it unguarded. Not `--mode plan`: that runs agy's
-own plan document flow, while the plan here is written in chat. agy is not a
+Headless agy cannot ask for a permission. A normal turn passes
+`--dangerously-skip-permissions` if the CLI advertises it. A read-only turn
+requires an affirmative `--settings` probe, omits that bypass and supplies deny
+rules for file writes, commands and MCP. It cannot make concept art through the
+host CLI. The plan is written in chat. Antigravity is not a
 steering runtime. Tool steps map onto the canonical cards (`Write`, `Edit`,
 `Read`, `Bash`, and `update_steps` as `TodoWrite`). Recordings:
 `apps/daemon/tests/fixtures/antigravity-cli-recordings/`.
+
+## Planning tools
+
+[Plan mode](game-planning.md#plan-state-and-the-gate) excludes external servers,
+shell commands and writable directory grants. Codex app-server, Claude with
+MCP support and OpenCode get a project-scoped planning tool. Its stdio
+transport never accepts shell input. The local and bundled OpenCode variants
+probe the executable selected for the actual launch. The guard and preview
+plugins use that version, and loading the guard leaves the shell disabled.
 
 ## Shared prompt, files and run lifecycle
 
 Every runtime receives `composeOpenPixoGamePrompt`, the resolved project cwd,
 enabled skills, extension inputs, engine/media guidance and conversation
-context. Selected skills are staged as project-private copies where possible;
+context. Outside Plan mode selected skills are staged as project-private copies where possible, and
 their bodies and read-only side-file guidance enter the same prompt. See
 [prompt composition](prompt-composition.md) for the host protocols.
 

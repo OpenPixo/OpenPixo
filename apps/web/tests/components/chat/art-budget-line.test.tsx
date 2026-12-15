@@ -161,12 +161,12 @@ describe('the art budget line', () => {
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
   });
 
-  it('says it did not work, calmly, when the daemon refuses', async () => {
+  it('explains that a new run must end before the budget can be saved', async () => {
     stubDaemon(state(), () => new Response(JSON.stringify({ error: { code: 'RUN_ACTIVE', message: 'busy' } }), { status: 409 }));
     renderLine();
     fireEvent.click(await waitFor(() => { expect(isOpen()).toBe(true); return screen.getByTestId('art-budget-change'); }));
     fireEvent.click(screen.getByTestId('art-budget-save'));
-    expect((await screen.findByRole('status')).textContent).toBe(en['chat.artBudget.failed']);
+    expect((await screen.findByRole('status')).textContent).toBe(en['chat.artBudget.busy']);
     expect(screen.queryByRole('alert')).toBeNull();
   });
 

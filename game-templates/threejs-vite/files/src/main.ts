@@ -14,7 +14,7 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 document.body.appendChild(renderer.domElement);
 
-const modules: string[] = JSON.parse(rawView).modules ?? [];
+const modules: string[] = JSON.parse(rawView.replace(/^\uFEFF/u, '')).modules ?? [];
 const kit = mountKit(scene, camera, renderer.domElement, modules, view === 'first-person-3d' || (!view && modules.includes('exploration')));
 
 function basicScene() {

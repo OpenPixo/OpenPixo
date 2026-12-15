@@ -164,3 +164,29 @@ it('installs even where the note cannot be written', async () => {
   expect(execute).toHaveBeenCalledOnce();
   expect(await readFile(path.join(game, 'node_modules'), 'utf8')).toContain('a file');
 });
+
+it('rejects a recycled owner PID even when the note is recent', async () => {
+  await addPackage('phaser');
+  await writeFile(marker(), JSON.stringify({ pid: process.pid, startedAt: Date.now(), ownerStartedAtMs: 1, fresh: false }));
+  expect(await gameInstallState(game)).toBe('unfinished');
+});
+
+it('does not remove the next install note on late completion', async () => {
+  const next = JSON.stringify({ pid: process.pid, startedAt: Date.now(), fresh: false, installId: 'new' });
+  await installGameDependencies(game, data, resolveTool, { execute: async () => {
+    await writeFile(marker(), next);
+    return { exitCode: 0, timedOut: false };
+  } });
+  expect(await readFile(marker(), 'utf8')).toBe(next);
+});
+
+it('never spawns the package manager after cancellation during setup', async () => {
+  const controller = new AbortController();
+  const execute = vi.fn(async () => ({ exitCode: 0, timedOut: false }));
+  const result = await installGameDependencies(game, data, id => {
+    controller.abort(); return resolveTool(id);
+  }, { execute, signal: controller.signal });
+  expect(execute).not.toHaveBeenCalled();
+  expect(result.reasonCode).toBe('INSTALL_CANCELLED');
+  expect(await gameInstallState(game)).toBe('idle');
+});

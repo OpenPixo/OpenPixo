@@ -340,7 +340,8 @@ describe('spending while an agent runs somewhere', () => {
   afterEach(() => { runsActive = false; resetDesktopAuthForTests(); });
   const sign = (secret: Buffer, action: string): string => {
     const nonce = randomBytes(16).toString('base64url'), exp = new Date(Date.now() + 60_000).toISOString();
-    return [nonce, exp, createHmac('sha256', secret).update(['openpixo-user-approval-v1', action, '', nonce, exp].join('\n')).digest('base64url')].join('~');
+    const approvalKey = createHmac('sha256', secret).update('openpixo-approval-key-v2').digest();
+    return [nonce, exp, createHmac('sha256', approvalKey).update(['openpixo-user-approval-v1', action, '', nonce, exp].join('\n')).digest('base64url')].join('~');
   };
   const send = (route: string, body: unknown, headers: Record<string, string> = {}) =>
     fetch(`${base}/api${route}`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });

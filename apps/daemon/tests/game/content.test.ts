@@ -20,6 +20,8 @@ vi.mock('../../src/db.js', () => ({ getProject }));
 
 let temp: string;
 let root: string;
+// Simulate the underlying snapshot, leaving the real per-project lock in place.
+const checkpointIo = ProjectCheckpoints.prototype as unknown as { snapshotUnderLock: ProjectCheckpoints['snapshot'] };
 const store = () => checkpointStore(path.join(temp, 'data'), 'game');
 const generated = () => previewGameContent({ document: createGameContent(), action: 'generate', kind: 'enemies', count: 10, seed: 12 });
 const save = (document = generated().document, fileHash: string | null = null) =>
@@ -46,7 +48,7 @@ it('keeps previews, validation failures and stale saves off disk and serializes 
   expect((await save(invalid)).issues.length).toBeGreaterThan(0);
   expect((await readGameContent(root)).fileHash).toBeNull();
   expect(await readdir(root)).toEqual([]);
-  const snapshot = vi.spyOn(ProjectCheckpoints.prototype, 'snapshot').mockResolvedValue(null);
+  const snapshot = vi.spyOn(checkpointIo, 'snapshotUnderLock').mockResolvedValue(null);
   const first = await save();
   const writes = await Promise.allSettled([save(document, first.fileHash), save(preview.document, first.fileHash)]);
   expect(writes.filter(w => w.status === 'fulfilled')).toHaveLength(1);
@@ -57,7 +59,7 @@ it('keeps previews, validation failures and stale saves off disk and serializes 
 
 it('detects an external save while checkpointing and aborts if the checkpoint failed', async () => {
   const file = path.join(root, GAME_CONTENT_PATH);
-  const snapshot = vi.spyOn(ProjectCheckpoints.prototype, 'snapshot').mockRejectedValueOnce(new Error('fault'));
+  const snapshot = vi.spyOn(checkpointIo, 'snapshotUnderLock').mockRejectedValueOnce(new Error('fault'));
   await expect(save()).rejects.toMatchObject({ code: 'CONTENT_CHECKPOINT_FAILED' });
   expect(await readdir(root)).toEqual([]);
   snapshot.mockImplementationOnce(async () => {

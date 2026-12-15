@@ -3,30 +3,29 @@
  * disk. Same route as the export menu (`routes/game-export.ts`). Under an agent's
  * token it builds here first, so the build runs inside the agent's sandbox.
  */
-import { mkdir, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { GAME_EXPORT_FILES_HEADER, PRODUCT_CLI_NAME, gameExportFileName, type GameExportRequest, type GameVerifyContext } from '@openpixo/contracts';
+import { GAME_EXPORT_FILES_HEADER, PRODUCT_CLI_NAME, type GameExportRequest, type GameVerifyContext } from '@openpixo/contracts';
 import { resolveDaemonUrl } from '../daemon-url.js';
+import { suggestedExportFilename } from '../export-cli-request.js';
+import { FILE_REVIEW_USAGE, readPublicSelection } from '../publish/file-selection-cli.js';
 import { runProjectBuild } from '../publish/build.js';
 import { isWebProject } from '../publish/web-project.js';
 import { gameToolResolver } from './verify.js';
 
-export const GAME_EXPORT_USAGE = `${PRODUCT_CLI_NAME} game export [--project <id>] [--out <file.html>] [--no-build] [--json]
+export const GAME_EXPORT_USAGE = `${PRODUCT_CLI_NAME} game export [--project <id>] [--out <file>] [--zip] [--no-build] [--json]
   Builds the web game and writes it as one HTML file that plays offline (double-click it, or send it).
+  --zip writes the same public files as a ZIP for hosting.
+  ${FILE_REVIEW_USAGE}
   Default output: exports/<game title>.html under the current folder.`;
-
-function fileNameFromDisposition(header: string | null): string | null {
-  const encoded = header ? /filename\*=UTF-8''([^;]+)/iu.exec(header)?.[1] : undefined;
-  if (!encoded) return null;
-  try { return decodeURIComponent(encoded); } catch { return null; }
-}
 
 export async function runGameExportCli(args: string[]): Promise<void> {
   let json = args.includes('--json');
   try {
     if (args.includes('--help') || args.includes('-h')) { console.log(GAME_EXPORT_USAGE); return; }
     const { values, positionals } = parseArgs({ args: args.slice(1), allowPositionals: true, options: {
+      zip: { type: 'boolean' }, 'review-files': { type: 'boolean' }, 'public-files': { type: 'string' },
       project: { type: 'string' }, out: { type: 'string' }, 'no-build': { type: 'boolean' }, json: { type: 'boolean' }, 'daemon-url': { type: 'string' },
     } });
     json = values.json === true;
@@ -37,7 +36,18 @@ export async function runGameExportCli(args: string[]): Promise<void> {
     const headers: Record<string, string> = { 'Content-Type': 'application/json', Origin: new URL(base).origin };
     if (process.env.PIXO_TOOL_TOKEN) headers.authorization = `Bearer ${process.env.PIXO_TOOL_TOKEN}`;
     const project = `${base}/api/projects/${encodeURIComponent(projectId)}`;
-    const request: GameExportRequest = values['no-build'] ? { skipBuild: true } : {};
+    if (values['review-files']) {
+      const response = await fetch(`${project}/game/export?review=1`, { headers });
+      const result = await response.json() as { error?: { message?: string } };
+      if (!response.ok) throw new Error(result.error?.message ?? 'Cannot review the game files.');
+      console.log(JSON.stringify(result, null, 2));
+      return;
+    }
+    const request: GameExportRequest = {
+      ...(values['no-build'] ? { skipBuild: true } : {}),
+      ...(values.zip ? { format: 'zip' } : {}),
+      ...(values['public-files'] !== undefined ? { publicFiles: await readPublicSelection(values['public-files']) } : {}),
+    };
 
     if (process.env.PIXO_TOOL_TOKEN && !request.skipBuild) {
       // The daemon will not run project commands for an agent's token: build here, in its sandbox.
@@ -58,14 +68,19 @@ export async function runGameExportCli(args: string[]): Promise<void> {
       const body = await response.json().catch(() => null) as { error?: { message?: string; code?: string } } | null;
       throw Object.assign(new Error(body?.error?.message ?? `The export failed (${response.status})`), { code: body?.error?.code });
     }
-    const html = Buffer.from(await response.arrayBuffer());
-    const name = fileNameFromDisposition(response.headers.get('content-disposition')) ?? gameExportFileName('game');
-    const out = path.resolve(values.out ?? path.join('exports', name));
-    await mkdir(path.dirname(out), { recursive: true });
-    await writeFile(out, html);
+    const bytes = Buffer.from(await response.arrayBuffer());
+    const name = suggestedExportFilename(response.headers.get('content-disposition') ?? '', values.zip ? 'zip' : 'html');
+    const out = values.out === undefined ? path.join(await realpath('.'), 'exports', name) : path.resolve(values.out);
+    const dir = path.dirname(out);
+    await mkdir(dir, { recursive: true });
+    if (values.out === undefined && (!(await lstat(dir)).isDirectory() || await realpath(dir) !== dir)) {
+      throw new Error('The default exports folder is a link. Choose a destination with --out.');
+    }
+    await writeFile(out, bytes, { flag: values.out === undefined ? 'wx' : 'w' });
     const files = Number(response.headers.get(GAME_EXPORT_FILES_HEADER) ?? 0);
-    if (json) process.stdout.write(`${JSON.stringify({ path: out, bytes: html.length, files }, null, 2)}\n`);
-    else console.log(`Exported: ${out} (${(html.length / (1024 * 1024)).toFixed(1)} MB, ${files} files inside). Double-click it to play; it needs no internet.`);
+    if (json) process.stdout.write(`${JSON.stringify({ path: out, bytes: bytes.length, files }, null, 2)}\n`);
+    else if (values.zip) console.log(`Exported: ${out} (${files} files for hosting).`);
+    else console.log(`Exported: ${out} (${(bytes.length / (1024 * 1024)).toFixed(1)} MB, ${files} files inside). Double-click it to play; it needs no internet.`);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (json) process.stdout.write(`${JSON.stringify({ error: { message, code: (error as { code?: string }).code } })}\n`);

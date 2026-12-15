@@ -17,7 +17,7 @@ import { Button, Input } from '@openpixo/components';
 import type { ArtSpendingMode, GamePlanState, SetArtBudgetRequest } from '@openpixo/contracts';
 import { useT } from '../../i18n';
 import { artBudgetLine, artSpendingMode, budgetDraft, unclaimedApprovalCredits } from '../../runtime/chat/art-budget';
-import { setArtBudget } from '../../state/art-budget';
+import { ArtBudgetRequestError, setArtBudget } from '../../state/art-budget';
 import { ProgressBar, budgetTone } from './primitives/ProgressBar';
 import { useArtBudget } from './useArtBudget';
 import styles from './ArtBudgetLine.module.css';
@@ -39,7 +39,7 @@ export function ArtBudgetLine({
   const [draft, setDraft] = useState<string | null>(null);
   const [modeDraft, setModeDraft] = useState<ArtSpendingMode | null>(null);
   const [saving, setSaving] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<'chat.artBudget.failed' | 'chat.artBudget.busy' | null>(null);
   const line = enabled ? artBudgetLine(state) : { kind: 'hidden' as const };
   const open = line.kind !== 'hidden';
   const busy = streaming || state?.runActive === true;
@@ -49,7 +49,7 @@ export function ArtBudgetLine({
   const approvedCredits = mode === 'ask' ? unclaimedApprovalCredits(state) : null;
 
   function startEditing() {
-    setFailed(false);
+    setFailed(null);
     setModeDraft(mode);
     setDraft(String(line.kind === 'usage' ? line.limit : Math.min(state?.suggestedCredits ?? 0, maxCredits ?? Infinity)));
   }
@@ -65,13 +65,13 @@ export function ArtBudgetLine({
       ...(modeChanged ? { mode: modeDraft } : {}),
     };
     setSaving(true);
-    setFailed(false);
+    setFailed(null);
     try {
       setState(await setArtBudget(projectId, change));
       setDraft(null);
     } catch (error) {
       console.warn('Failed to change the art budget', error);
-      setFailed(true);
+      setFailed(error instanceof ArtBudgetRequestError && error.code === 'RUN_ACTIVE' ? 'chat.artBudget.busy' : 'chat.artBudget.failed');
     } finally {
       setSaving(false);
     }
@@ -127,7 +127,7 @@ export function ArtBudgetLine({
             <p className={styles.hint} data-testid="art-budget-approved">{t('chat.artBudget.approvedWaiting', { credits: approvedCredits })}</p>
           ) : null}
           {busy ? <p className={styles.hint} data-testid="art-budget-busy">{t('chat.artBudget.busy')}</p> : null}
-          {failed ? <p className={styles.hint} role="status">{t('chat.artBudget.failed')}</p> : null}
+          {failed ? <p className={styles.hint} role="status">{t(failed)}</p> : null}
           {editing ? (
             <form className={styles.form} onSubmit={(event) => { void save(event); }}>
               <div className={styles.row}>
@@ -144,6 +144,8 @@ export function ArtBudgetLine({
                   <span>{t('chat.artBudget.credits')}</span>
                 </span>
               </div>
+              {state?.planning ? <p className={styles.hint}>{t('chat.artBudget.planning')}</p> : null}
+              {state?.ownImageTool ? <p className={styles.hint}>{t('chat.artBudget.ownTool')}</p> : null}
               <label className={styles.row}>
                 <span className={styles.rowText}>
                   <span className={styles.rowLabel}>{t('chat.artBudget.askToggle')}</span>

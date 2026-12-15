@@ -70,7 +70,7 @@ import type {
 } from "./types.js";
 
 const execFileAsync = promisify(execFile);
-const WIN_ARCHIVE_CACHE_VERSION = 5;
+export const WIN_ARCHIVE_CACHE_VERSION = 6;
 const WIN_ELECTRON_BUILDER_DIR_CACHE_VERSION = 13;
 const WIN_NSIS_BASE_PAYLOAD_INPUT_HASH_CACHE_VERSION = 3;
 
@@ -383,7 +383,7 @@ async function rewriteUnpackedAppPackageVersion(unpackedRoot: string, packagedVe
   await writeFile(packageJsonPath, `${JSON.stringify(packageJson, null, 2)}\n`, "utf8");
 }
 
-async function assertMaterializedUnpackedVersionConsistency(
+export async function assertMaterializedUnpackedVersionConsistency(
   unpackedRoot: string,
   packagedVersion: string,
 ): Promise<void> {
@@ -872,9 +872,7 @@ export async function runElectronBuilder(
       if (!config.signed || signedUnpacked) return;
       const signingDetails: Record<string, unknown> = {};
       await runSegment("windows-sign:unpacked-exe", async () => {
-        // The final installer still gets a full sign+verify pass; skip the
-        // redundant local verify on the intermediate unpacked exe.
-        Object.assign(signingDetails, await signAndVerifyWinFile(materialized.executablePath, { verify: false }));
+        Object.assign(signingDetails, await signAndVerifyWinFile(materialized.executablePath));
       }, signingDetails);
       signedUnpacked = true;
     };
@@ -892,6 +890,7 @@ export async function runElectronBuilder(
           invalidate: async () => null,
           key: hashJson({
             archiveCacheVersion: WIN_ARCHIVE_CACHE_VERSION,
+            builderKey: key,
             namespace: config.namespace,
             packagedAppKey,
             packagedConfigBody,

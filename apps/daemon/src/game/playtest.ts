@@ -147,6 +147,10 @@ export async function playtestGame(options: {
           pngBase64: (await readFile(path.join(movieDir!, file))).toString('base64'), width: 0, height: 0,
           atMs, ...(label ? { label } : {}) }))) });
     }
+    if (result.playtest.inputSupported && result.playtest.completed && request.script.some(input =>
+      'key' in input || 'click' in input || 'mouseDown' in input || 'drag' in input || 'move' in input)) {
+      result.playtest.inputReplayed = true;
+    }
     const unmet = result.playtest.assertions?.checks.find(check => !check.ok);
     if (unmet && !step.message) step.message = `Gameplay check failed at ${unmet.step} (${unmet.path}): ${unmet.message}`;
     const failed = !result.playtest.completed || result.playtest.assertions?.ok === false

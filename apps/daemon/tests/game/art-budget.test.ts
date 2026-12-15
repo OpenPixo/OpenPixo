@@ -6,12 +6,13 @@
  * `cloud.charged` says what the user would really have paid.
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import type { Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { OPENPIXO_MODEL3D_PROMPT, type ArtBudgetResponse, type ApproveGamePlanResponse, type OpenPixoCloudGenerationJob, type OpenPixoGenerationParams } from '@openpixo/contracts';
 import express from 'express';
+import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AccountError } from '../../src/account/errors.js';
 import { closeDatabase, getProject, insertProject, openDatabase, updateProject } from '../../src/db.js';
@@ -24,16 +25,19 @@ import { OpenPixoHostedMedia, type HostedCloud } from '../../src/media/openpixo-
 import { confirmOpenPixoHosted } from '../../src/media/openpixo-hosted-cli.js';
 import { createMediaTaskStore } from '../../src/media/task-store.js';
 import { isLocalSameOrigin } from '../../src/origin-validation.js';
+import { seedPlanProposal } from './proposal-fixture.js';
 import { registerArtBudgetRoutes } from '../../src/routes/art-budget.js';
 import { registerGamePlanRoutes } from '../../src/routes/game-plan.js';
 import { registerMediaRoutes } from '../../src/routes/media.js';
 import { resolveProjectDir } from '../../src/projects.js';
+import * as styleReferences from '../../src/styles/reference.js';
 import { toolTokenRegistry } from '../../src/tool-tokens.js';
 
 const styleForTest = vi.hoisted(() => ({ current: null as Record<string, unknown> | null }));
 vi.mock('../../src/styles/service.js', () => ({ resolveArtStyleForGeneration: async () => styleForTest.current, projectUsesPixelGrid: () => false }));
 
-const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(120, 7)]);
+// A valid sample so size-specific requests exercise post-processing as well as billing.
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
 const PNG_SHA = createHash('sha256').update(PNG).digest('hex');
 const MP3 = Buffer.concat([Buffer.from('ID3'), Buffer.alloc(120, 9)]);
 const MP3_SHA = createHash('sha256').update(MP3).digest('hex');
@@ -101,7 +105,7 @@ function fakeCloud() {
         cloud.quotes.push({ service, params });
         if (cloud.quoteGate) await cloud.quoteGate;
         return { quoteId: randomUUID(), service, credits: cloud.price, priceVersion: 1, paramsDigest: 'a'.repeat(64),
-          expiresAt: '2026-11-05T01:00:00.000Z', available: cloud.available, breakdown: { base: cloud.price, longPrompt: 0, extraReferences: 0 } };
+          expiresAt: new Date(Date.now() + 3_600_000).toISOString(), available: cloud.available, breakdown: { base: cloud.price, longPrompt: 0, extraReferences: 0 } };
       },
       generationSubmit: async (input: { quoteId: string; idempotencyKey: string; service: string; params: OpenPixoGenerationParams }) => {
         cloud.submits.push(input);
@@ -177,7 +181,7 @@ describe('the art budget', () => {
     const artBudget = { ledger, account, isProjectBusy: (id: string) => busy.has(id) };
     const app = express();
     app.use(express.json());
-    registerGamePlanRoutes(app, { db, http, paths, artBudget, templatesRoot: '', isProjectBusy: (id: string) => busy.has(id),
+    registerGamePlanRoutes(app, { db, http, paths, templatesRoot: '', isProjectBusy: (id: string) => busy.has(id),
       authorizeProjectRequest: async () => true, authorizeProjectToolRequest: async () => true } as never);
     registerArtBudgetRoutes(app, { db, http, ...artBudget, readImageTools: async () => ownImageTool ? ['openai'] : [],
       authorizeProjectRequest: async () => true } as never);
@@ -243,6 +247,11 @@ describe('the art budget', () => {
   }
   const planning = () => project({ kind: 'other', gamePlan: { status: 'planning', startedAt: 1 } });
   const token = (projectId: string, runId = `run_${randomUUID()}`) => toolTokenRegistry.mint({ runId, projectId }).token;
+  const quoteFor = async (id: string, model: string, body: Record<string, unknown>) => {
+    const response = await post(`/api/projects/${id}/media/openpixo-quote`, { ...body, service: model });
+    expect(response.status, await response.clone().text()).toBe(200);
+    return (await response.json() as { quoteId: string }).quoteId;
+  };
   const post = (route: string, body: unknown = {}, headers: Record<string, string> = {}) => fetch(`${harness.base}${route}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', Origin: harness.base, ...headers }, body: JSON.stringify(body),
   });
@@ -661,30 +670,41 @@ describe('the art budget', () => {
       expect(getProject(db, id)!.metadata?.gamePlan?.status).toBe('planning');
     });
 
-    it('sets the budget together with the approval', async () => {
+    it('never sets a budget from plan approval, including a repeat approval', async () => {
+      for (const id of [planning(), project()]) {
+        const response = await post(`/api/projects/${id}/game-plan/approve`, { ...seedPlanProposal(db, id), artBudgetCredits: 80 });
+        expect(response.status).toBe(400);
+        expect((await errorOf(response)).code).toBe('BAD_REQUEST');
+        expect(await budget(id)).toBeNull();
+      }
+    });
+
+    it('keeps planning cards out of ask-mode build approvals', async () => {
       const id = planning();
-      const response = await post(`/api/projects/${id}/game-plan/approve`, { artBudgetCredits: 80 });
+      expect((await post(`/api/projects/${id}/art-budget`, { credits: 32, planning: true })).status).toBe(200);
+      expect(await state(id)).toMatchObject({ mode: 'ask', planning: true, approval: null });
+      const premature = await approveArt(id, 12);
+      expect(premature.status).toBe(409);
+      expect((await errorOf(premature)).code).toBe('GAME_PLAN_NOT_APPROVED');
+      expect((await finished(await agentGenerate(token(id), 'sample'))).status).toBe('done');
+      const response = await post(`/api/projects/${id}/game-plan/approve`, seedPlanProposal(db, id));
       expect(response.status).toBe(200);
       expect((await response.json() as ApproveGamePlanResponse).plan.status).toBe('approved');
-      expect((await budget(id))?.limitCredits).toBe(80);
-      // A budget set this way asks before spending, like every project, until the user says otherwise.
-      expect((await state(id)).mode).toBe('ask');
-      expect((await errorOf(await agentGenerate(token(id)))).code).toBe('ART_APPROVAL_REQUIRED');
-      expect((await post(`/api/projects/${id}/art-budget`, { mode: 'auto' })).status).toBe(200);
-      expect((await budget(id))?.limitCredits).toBe(80);
-      await finished(await agentGenerate(token(id)));
-      expect((await budget(id))?.usedCredits).toBe(4);
+      expect(await state(id)).toMatchObject({ planning: false, approval: null, budget: { limitCredits: 32, usedCredits: 4 } });
+      const stale = await post(`/api/projects/${id}/art-budget`, { credits: 45, planning: true });
+      expect(stale.status).toBe(409);
+      expect((await errorOf(stale)).code).toBe('ART_PHASE_CHANGED');
+      expect((await budget(id))?.limitCredits).toBe(32);
+      expect((await errorOf(await agentGenerate(token(id), 'hero'))).code).toBe('ART_APPROVAL_REQUIRED');
+      expect(cloud.charged).toBe(4);
+      expect((await approveArt(id, 4)).status).toBe(200);
+      expect((await finished(await agentGenerate(token(id), 'hero'))).status).toBe('done');
+      expect(cloud.charged).toBe(8);
     });
 
-    it('can change the budget of an approved plan through the approval route too', async () => {
-      const id = project();
-      expect((await post(`/api/projects/${id}/game-plan/approve`, { artBudgetCredits: 20 })).status).toBe(200);
-      expect((await budget(id))?.limitCredits).toBe(20);
-    });
-
-    it('leaves plan approval as it was when no budget is sent', async () => {
+    it('leaves the budget unset after a plan approval', async () => {
       const id = planning();
-      expect((await post(`/api/projects/${id}/game-plan/approve`)).status).toBe(200);
+      expect((await post(`/api/projects/${id}/game-plan/approve`, seedPlanProposal(db, id))).status).toBe(200);
       expect(await budget(id)).toBeNull();
     });
 
@@ -731,7 +751,7 @@ describe('the art budget', () => {
         account: { signedIn: true, availableCredits: 240, maxCredits: 240, imageCredits: 4 } });
     });
 
-    it('suggests 0 when an own image tool is connected, since those cost nothing extra', async () => {
+    it('suggests 0 credits when an own image tool is connected', async () => {
       ownImageTool = true;
       const state = await (await fetch(`${harness.base}/api/projects/${project()}/art-budget`)).json() as ArtBudgetResponse;
       expect(state).toMatchObject({ ownImageTool: true, suggestedCredits: 0 });
@@ -837,6 +857,111 @@ describe('the art budget', () => {
       const matched = await finished(await agentGenerate(token(id), 'a slime', { images: ['other.png'] }));
       expect(matched.status).toBe('done');
       expect(cloud.quotes[1]!.service).toBe('openpixo-image-edit');
+    });
+
+    async function saveGameLook(id: string) {
+      const dir = path.join(projectsDir(), id);
+      await mkdir(dir, { recursive: true });
+      const png = await sharp({ create: { width: 8, height: 8, channels: 4, background: 'green' } }).png().toBuffer();
+      await writeFile(path.join(dir, 'look.png'), png);
+      const digest = createHash('sha256').update(png).digest('hex');
+      updateProject(db, id, { metadata: { ...getProject(db, id)!.metadata, styleReference: 'look.png', styleReferenceAuto: true, styleReferenceDigest: digest } });
+      return digest;
+    }
+
+    it('prices and sends the automatic game reference after a subject, just once', async () => {
+      const id = project();
+      expect((await setBudget(id, 100)).status).toBe(200);
+      const dir = path.join(projectsDir(), id);
+      const styleSha = await saveGameLook(id);
+      await writeFile(path.join(dir, 'subject.png'), PNG);
+
+      await copyFile(path.join(dir, 'look.png'), path.join(dir, 'look-copy.png'));
+      for (const images of [[], ['subject.png', './look.png'], ['look-copy.png']]) {
+        const task = await finished(await agentGenerate(token(id), 'a jumping slime', { image: 'subject.png', images }));
+        expect(task.status).toBe('done');
+        const quote = cloud.quotes.at(-1)!;
+        expect(quote).toMatchObject({ service: 'openpixo-image-edit', params: { references: [PNG_SHA, styleSha] } });
+        expect(quote.params.prompt).toContain('a jumping slime');
+        expect(quote.params.prompt).toContain('style reference: image 2 of 2');
+        expect(cloud.submits.at(-1)).toMatchObject(quote);
+      }
+      const task = await finished(await agentGenerate(token(id), 'a new look', { noReference: true, images: ['subject.png'] }));
+      expect(task.status).toBe('done');
+      expect(cloud.quotes.at(-1)).toMatchObject({ service: 'openpixo-image-edit', params: { prompt: 'a new look', references: [PNG_SHA] } });
+    });
+
+    it('delivers exactly the automatic game reference priced even if the file changes during pricing', async () => {
+      const id = project();
+      expect((await setBudget(id, 100)).status).toBe(200);
+      const styleSha = await saveGameLook(id);
+      let open!: () => void;
+      cloud.quoteGate = new Promise<void>(resolve => { open = resolve; });
+      const response = agentGenerate(token(id), 'a lantern');
+      try {
+        await vi.waitFor(() => expect(cloud.quotes).toHaveLength(1), { timeout: 5000 });
+        await writeFile(path.join(projectsDir(), id, 'look.png'), PNG);
+      } finally { open(); }
+      expect((await finished(await response)).status).toBe('done');
+      expect(cloud.quotes[0]!.params.references).toEqual([styleSha]);
+      expect(cloud.submits[0]!.params).toEqual(cloud.quotes[0]!.params);
+    });
+
+    it('rechecks user authority if an agent starts while reading the automatic game reference for a quote', async () => {
+      const id = project();
+      await saveGameLook(id);
+      const read = styleReferences.readAutomaticStyleReference;
+      const spy = vi.spyOn(styleReferences, 'readAutomaticStyleReference').mockImplementationOnce(async (...args) => {
+        const image = await read(...args);
+        busy.add(id);
+        return image;
+      });
+      try {
+        const quote = await post(`/api/projects/${id}/media/openpixo-quote`, { service: 'openpixo-image', prompt: 'a garden' });
+        expect(quote.status).toBe(409);
+        expect((await errorOf(quote)).code).toBe('RUN_ACTIVE');
+        expect(cloud.quotes).toHaveLength(0);
+      } finally { spy.mockRestore(); }
+    });
+
+    it('uses the automatic game reference in both the user quote and confirmed generation', async () => {
+      const id = project();
+      const styleSha = await saveGameLook(id);
+      for (const noReference of [false, true]) {
+        const params = { prompt: 'a meadow', noReference };
+        const quoted = await post(`/api/projects/${id}/media/openpixo-quote`, { ...params, service: 'openpixo-image' });
+        expect(quoted.status, await quoted.clone().text()).toBe(200);
+        const { quoteId } = await quoted.json() as { quoteId: string };
+        const quote = cloud.quotes.at(-1)!;
+        expect(quote.service).toBe(noReference ? 'openpixo-image' : 'openpixo-image-edit');
+        if (noReference) expect(quote.params).toEqual({ prompt: params.prompt });
+        else expect(quote.params.references).toEqual([styleSha]);
+        const task = await finished(await post(`/api/projects/${id}/media/generate`, { ...params, surface: 'image', model: 'openpixo-image',
+          output: 'meadow.png', quoteId, cloudRequestId: `studio-${randomUUID()}` }));
+        expect(task.status).toBe('done');
+        expect(cloud.submits.at(-1)).toMatchObject(quote);
+      }
+      expect(await budget(id)).toBeNull();
+    });
+
+    it('refuses missing or excess automatic game references before spending and offers a one-off opt-out', async () => {
+      const id = project();
+      expect((await setBudget(id, 100)).status).toBe(200);
+      const dir = path.join(projectsDir(), id);
+      await mkdir(dir, { recursive: true });
+      updateProject(db, id, { metadata: { ...getProject(db, id)!.metadata, styleReference: 'look.png', styleReferenceAuto: true } });
+      const missing = await agentGenerate(token(id), 'an icon');
+      expect(missing.status).toBe(400);
+      expect((await errorOf(missing)).message).toContain('--no-reference');
+      await saveGameLook(id);
+      for (const file of ['1.png', '2.png', '3.png', '4.png']) await writeFile(path.join(dir, file), PNG);
+      for (const options of [{ images: ['1.png', '2.png', '3.png', '4.png'] }, { model: 'dall-e-3' }]) {
+        const refused = await agentGenerate(token(id), 'an icon', options);
+        expect(refused.status).toBe(400);
+        expect((await errorOf(refused)).message).toContain('--no-reference');
+      }
+      expect(cloud.quotes).toHaveLength(0);
+      expect((await budget(id))?.usedCredits).toBe(0);
     });
 
     it('lets an agent image without --image through in a game with no style reference', async () => {
@@ -1040,17 +1165,21 @@ describe('the art budget', () => {
 
     it('sends a user\'s confirmed request exactly as quoted, with no budget involved', async () => {
       const id = project();
-      const confirm = { surface: 'audio', prompt: 'a coin', quoteId: randomUUID(), cloudRequestId: `studio-${randomUUID()}` };
-      const sfx = await finished(await post(`/api/projects/${id}/media/generate`, { ...confirm, model: 'openpixo-sfx', output: 'audio/coin.mp3', duration: 3, aspect: '1:1' }));
+      const submit = async (model: string, options: Record<string, unknown>) => {
+        const body = { surface: 'audio', model, prompt: 'a coin', ...options };
+        return finished(await post(`/api/projects/${id}/media/generate`, { ...body, quoteId: await quoteFor(id, model, body),
+          cloudRequestId: `studio-${randomUUID()}` }));
+      };
+      const sfx = await submit('openpixo-sfx', { output: 'audio/coin.mp3', duration: 3, aspect: '1:1' });
       expect(sfx.file).toMatchObject({ name: 'audio/coin.mp3', surface: 'audio' });
       expect(cloud.submits.at(-1)!.params).toEqual({ prompt: 'a coin', duration: 3 });
-      await finished(await post(`/api/projects/${id}/media/generate`, { ...confirm, model: 'openpixo-voice', cloudRequestId: `studio-${randomUUID()}`, output: 'audio/a.mp3', style: 'Aria' }));
+      await submit('openpixo-voice', { output: 'audio/a.mp3', style: 'Aria' });
       expect(cloud.submits.at(-1)!.params).toEqual({ prompt: 'a coin', style: 'Aria' });
-      await finished(await post(`/api/projects/${id}/media/generate`, { ...confirm, model: 'openpixo-voice', cloudRequestId: `studio-${randomUUID()}`, output: 'audio/b.mp3', voice: 'Rachel' }));
+      await submit('openpixo-voice', { output: 'audio/b.mp3', voice: 'Rachel' });
       expect(cloud.submits.at(-1)!.params).toEqual({ prompt: 'a coin', style: 'Rachel' });
-      await finished(await post(`/api/projects/${id}/media/generate`, { ...confirm, model: 'openpixo-music', cloudRequestId: `studio-${randomUUID()}`, output: 'audio/m.mp3', audioKind: 'sfx' }));
+      await submit('openpixo-music', { output: 'audio/m.mp3', audioKind: 'sfx' });
       expect(cloud.submits.at(-1)!.params).toEqual({ prompt: 'a coin' });
-      expect(cloud.quotes).toHaveLength(0);
+      expect(cloud.quotes).toHaveLength(4);
       expect(await budget(id)).toBeNull();
     });
   });
@@ -1082,7 +1211,7 @@ describe('the art budget', () => {
         cloud.direct = true;
         const id = project();
         const task = await finished(await post(`/api/projects/${id}/media/generate`, { surface: 'audio', model, prompt, ...extra, output: 'audio/mine.mp3',
-          quoteId: randomUUID(), cloudRequestId: `studio-${randomUUID()}` }));
+          quoteId: await quoteFor(id, model, { prompt, ...extra }), cloudRequestId: `studio-${randomUUID()}` }));
         expect(task.status, JSON.stringify(task.error)).toBe('done');
         expect(task.file).toMatchObject({ name: 'audio/mine.mp3', surface: 'audio' });
       });
@@ -1194,7 +1323,7 @@ describe('the art budget', () => {
       expect(quoted.status, await quoted.clone().text()).toBe(200);
       expect(cloud.quotes.at(-1)!.params).toEqual({ prompt: OPENPIXO_MODEL3D_PROMPT, references: [PNG_SHA] });
       const task = await finished(await post(`/api/projects/${id}/media/generate`, { surface: 'model3d', model: 'openpixo-model3d', images: ['art/chest.png'], output: 'models/mine.glb',
-        quoteId: randomUUID(), cloudRequestId: `studio-${randomUUID()}` }));
+        quoteId: (await quoted.json() as { quoteId: string }).quoteId, cloudRequestId: `studio-${randomUUID()}` }));
       expect(task.file).toMatchObject({ name: 'models/mine.glb', surface: 'model3d' });
       expect(cloud.submits.at(-1)!.params).toEqual(cloud.quotes.at(-1)!.params);
       expect(await budget(id)).toBeNull();
@@ -1203,22 +1332,66 @@ describe('the art budget', () => {
 
   describe('the user\'s own paths do not change', () => {
     const confirmed =(extra: Record<string, unknown> = {}) => ({ surface: 'image', model: 'openpixo-image', prompt: 'a pixel slime', aspect: '1:1',
-      output: 'sprites/mine.png', quoteId: randomUUID(), cloudRequestId: `studio-${randomUUID()}`, ...extra });
+      output: 'sprites/mine.png', quoteId: String(randomUUID()), cloudRequestId: `studio-${randomUUID()}`, ...extra });
+
+    it('stops a user task if an unrelated agent starts before the cloud job is recorded', async () => {
+      const id = project();
+      const body = confirmed();
+      body.quoteId = await quoteFor(id, body.model, body);
+      const generate = harness.hosted.generate.bind(harness.hosted);
+      const spy = vi.spyOn(harness.hosted, 'generate').mockImplementationOnce(args => {
+        busy.add('other-project');
+        return generate(args);
+      });
+      try {
+        const task = await finished(await post(`/api/projects/${id}/media/generate`, body));
+        expect(task.status).toBe('failed');
+        expect(cloud.submits).toHaveLength(0);
+        expect(db.prepare('SELECT count(*) AS n FROM openpixo_cloud_jobs').get()).toEqual({ n: 0 });
+      } finally { spy.mockRestore(); }
+    });
+
+    it('holds a project quote against changed reference bytes, output scope and request identity', async () => {
+      const id = project();
+      const file = path.join(projectsDir(), id, 'subject.png');
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, PNG);
+      const body = { prompt: 'a sprite', images: ['subject.png'], width: 384, height: 288, resolution: '2k', output: 'sprite.png' };
+      const quoted = await post(`/api/projects/${id}/media/openpixo-quote`, { service: 'openpixo-image-edit', ...body });
+      expect(quoted.status).toBe(200);
+      expect(cloud.quotes.at(-1)?.params).toMatchObject({ aspect: '4:3', resolution: '2k' });
+      const { quoteId } = await quoted.json() as { quoteId: string };
+      const submit = (extra = {}) => post(`/api/projects/${id}/media/generate`, { ...body, surface: 'image', model: 'openpixo-image-edit',
+        quoteId, cloudRequestId: 'direct-request-1', ...extra });
+      expect((await submit({ output: 'other.png' })).status).toBe(409);
+      await writeFile(file, Buffer.concat([PNG, Buffer.from('changed')]));
+      expect((await submit()).status).toBe(409);
+      expect(cloud.submits).toHaveLength(0);
+      await writeFile(file, PNG);
+      expect((await finished(await submit())).status).toBe('done');
+      expect(cloud.submits[0]!.params).toEqual(cloud.quotes[0]!.params);
+      expect((await submit({ cloudRequestId: 'direct-request-2' })).status).toBe(409);
+      expect(cloud.charged).toBe(4);
+    });
 
     it('spends a user-confirmed quote without touching any budget', async () => {
       const id = project();
       expect((await setBudget(id, 10)).status).toBe(200);
       const body = confirmed();
+      body.quoteId = await quoteFor(id, body.model, body);
       const task = await finished(await post(`/api/projects/${id}/media/generate`, body));
       expect(task.status).toBe('done');
-      expect(cloud.quotes).toHaveLength(0);
+      expect(cloud.quotes).toHaveLength(1);
       expect(cloud.submits[0]).toMatchObject({ quoteId: body.quoteId, idempotencyKey: body.cloudRequestId });
       expect(await budget(id)).toMatchObject({ limitCredits: 10, usedCredits: 0 });
       expect(db.prepare('SELECT COUNT(*) AS n FROM project_art_budget_charges WHERE project_id = ?').get(id)).toEqual({ n: 0 });
     });
 
     it('works with no budget at all and while the plan is pending, as it does today', async () => {
-      const task = await finished(await post(`/api/projects/${planning()}/media/generate`, confirmed()));
+      const id = planning();
+      const body = confirmed();
+      body.quoteId = await quoteFor(id, body.model, body);
+      const task = await finished(await post(`/api/projects/${id}/media/generate`, body));
       expect(task.status).toBe('done');
     });
 
@@ -1481,13 +1654,19 @@ describe('the art budget', () => {
       }
     }
 
-    it('approves with a budget, reads it and changes it as the user', async () => {
+    it('requires a separate budget command and explains planning samples', async () => {
       const id = planning();
       const approved = await cli(['plan', 'approve', '--project', id, '--art-budget', '60']);
-      expect(approved.body.plan.status).toBe('approved');
-      expect((await cli(['plan', 'budget', '--project', id])).body.budget.limitCredits).toBe(60);
+      expect(approved.exitCode).toBe(1);
+      expect(approved.body.error.code).toBe('BAD_REQUEST');
+      expect((await cli(['plan', 'budget', '--project', id])).body.budget).toBeNull();
+      const output: string[] = [];
+      const spy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => { output.push(String(chunk)); return true; });
+      try { await runGamePlanCli(['plan', 'budget', '--project', id, '--daemon-url', harness.base]); }
+      finally { spy.mockRestore(); }
+      expect(output.join('')).toContain('During planning, images use the budget without art cards.');
       expect((await cli(['plan', 'budget', '--project', id, '--credits', '90'])).body.budget.limitCredits).toBe(90);
-      expect(GAME_PLAN_USAGE).toContain('--art-budget');
+      expect(GAME_PLAN_USAGE).not.toContain('--art-budget');
       expect(GAME_PLAN_USAGE).toContain('--credits');
     });
 

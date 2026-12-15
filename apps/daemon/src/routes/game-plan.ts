@@ -2,12 +2,13 @@ import { mkdir } from 'node:fs/promises';
 import type Database from 'better-sqlite3';
 import type { Express, NextFunction, Request, Response } from 'express';
 import {
-  approvedVisualTarget,
+  finishedGameStage,
+  gamePlanProposal,
+  type GamePlanProposal,
+  type GameStageReview,
   gamePlanIsPending,
   nextGameStage,
   nextStageConversationTitle,
-  parseArtBudgetCredits,
-  parseGameStageLabel,
   renderNextStageKickoff,
   type Conversation,
   type StartNextStageConversationRequest,
@@ -20,8 +21,8 @@ import {
   type Project,
 } from '@openpixo/contracts';
 import { readAppConfig } from '../app-config.js';
-import { randomUUID } from 'node:crypto';
-import { getConversation, getProject, insertConversation, listMessages, updateProject } from '../db.js';
+import { createHash, randomUUID } from 'node:crypto';
+import { getConversation, getProject, insertConversation, updateProject } from '../db.js';
 import { detectEngineProfile } from '../game/engine-detect.js';
 import { approvedPlanText, folderHoldsExistingWork } from '../game/plan.js';
 import { copyGameTemplateInto, GameTemplateError, gameTemplateErrorCode, listGameTemplates, requireGameTemplate } from '../game/templates.js';
@@ -29,26 +30,38 @@ import { bearerTokenFromRequest, isAgentToken } from '../http/tool-request-auth.
 import { requireUserApproval, sendRunStarted } from '../http/user-approval.js';
 import { resolveProjectDir } from '../projects.js';
 import type { RouteDeps } from '../server-context.js';
-import { firstScreenReviewed, gameVerifyArtifactDir } from '../game/verify-store.js';
+import { firstScreenReviewed, gameVerifyArtifactDir, stageReplayPassed } from '../game/verify-store.js';
 import { seedVisualInventory } from '../game/visual-inventory.js';
 import { toolTokenRegistry } from '../tool-tokens.js';
-import { setArtBudgetForUser, type ArtBudgetDeps } from './art-budget.js';
 import { gamePlanApprovedProperties, type GameFunnelRecorder } from '../game/game-funnel.js';
 
 export const GAME_PLAN_NOT_APPROVED = 'GAME_PLAN_NOT_APPROVED';
 
-/**
- * The plan the user approves: the newest non-empty agent message in any of the
- * project's conversations that is not a `/compact` summary. A summary restates
- * the conversation, so approving right after `/compact` must still record the
- * agent's last real reply.
- */
-export function latestPlanMessage(db: Database.Database, projectId: string): string | null {
-  const row = db.prepare(`SELECT m.content FROM messages m JOIN conversations c ON c.id = m.conversation_id
-    WHERE c.project_id = ? AND m.role = 'assistant' AND TRIM(m.content) != ''
+interface ReviewTurn {
+  id: string;
+  content: string;
+  role: string;
+  runStatus?: string | null;
+  runId?: string | null;
+  resultDeliveryState?: string | null;
+}
+
+/** Read the latest turn before checking eligibility. Never fall back past a failed turn. */
+export function latestReviewTurn(db: Database.Database, projectId: string, conversationId?: string): ReviewTurn | null {
+  return db.prepare(`SELECT m.id, m.content, m.role, m.run_id AS runId, m.run_status AS runStatus,
+      m.result_delivery_state AS resultDeliveryState
+    FROM messages m JOIN conversations c ON c.id = m.conversation_id
+    WHERE c.project_id = ? AND (? IS NULL OR c.id = ?) AND m.role IN ('assistant', 'user')
+      AND NOT (m.role = 'user' AND TRIM(m.content) = '/compact')
       AND m.id NOT IN (SELECT message_id FROM conversation_compactions)
-    ORDER BY m.created_at DESC, m.position DESC LIMIT 1`).get(projectId) as { content?: unknown } | undefined;
-  return typeof row?.content === 'string' ? row.content : null;
+    ORDER BY m.rowid DESC LIMIT 1`).get(projectId, conversationId ?? null, conversationId ?? null) as ReviewTurn | undefined ?? null;
+}
+
+export function reviewedProposal(projectId: string, turn: ReviewTurn | null): GamePlanProposal | undefined {
+  const proposal = gamePlanProposal(turn);
+  if (!proposal) return;
+  const revision = createHash('sha256').update(JSON.stringify([projectId, proposal.messageId, proposal.content])).digest('hex');
+  return { ...proposal, revision };
 }
 
 interface ProjectStore {
@@ -60,10 +73,8 @@ interface ProjectStore {
    * the read-only one from planning.
    */
   forgetAgentSessions(projectId: string): void;
-  /** The plan being approved; see `latestPlanMessage`. */
-  latestAgentMessage(projectId: string): string | null;
-  /** The agent messages of one of the project's conversations, oldest first; null when it is not this project's. */
-  conversationAgentMessages(projectId: string, conversationId: string): string[] | null;
+  latestTurn(projectId: string, conversationId?: string): ReviewTurn | null;
+  ownsConversation(projectId: string, conversationId: string): boolean;
   createConversation(projectId: string, title: string): Conversation;
 }
 
@@ -76,8 +87,6 @@ export interface RegisterGamePlanRoutesDeps extends RouteDeps<'db' | 'http' | 'p
   isProjectBusy: (projectId: string) => boolean;
   /** Defaults to the project table; route tests stub it. */
   store?: ProjectStore;
-  /** The user may approve an art budget together with the plan. */
-  artBudget: ArtBudgetDeps;
 }
 
 /**
@@ -95,13 +104,10 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
     forgetAgentSessions: (projectId) => {
       ctx.db.prepare(`DELETE FROM agent_sessions WHERE conversation_id IN (SELECT id FROM conversations WHERE project_id = ?)`).run(projectId);
     },
-    latestAgentMessage: (projectId) => latestPlanMessage(ctx.db, projectId),
-    conversationAgentMessages: (projectId, conversationId) => {
+    latestTurn: (projectId, conversationId) => latestReviewTurn(ctx.db, projectId, conversationId),
+    ownsConversation: (projectId, conversationId) => {
       const conversation = getConversation(ctx.db, conversationId) as { projectId?: string } | null;
-      if (!conversation || conversation.projectId !== projectId) return null;
-      return (listMessages(ctx.db, conversationId) as Array<{ role?: string; content?: unknown }>)
-        .filter(message => message.role === 'assistant' && typeof message.content === 'string')
-        .map(message => message.content as string);
+      return conversation?.projectId === projectId;
     },
     createConversation: (projectId, title) => {
       const now = Date.now();
@@ -109,20 +115,42 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
     },
   };
 
+  async function reviewStage(project: Project, turn: ReviewTurn): Promise<GameStageReview> {
+    const id = project.id;
+    const target = project.metadata?.gamePlan?.visualTarget;
+    const artifacts = gameVerifyArtifactDir(ctx.paths.ARTIFACTS_DIR, id);
+    if (target && project.metadata?.templateId === 'phaser3-vite') {
+      const dir = resolveProjectDir(ctx.paths.PROJECTS_DIR, id, project.metadata);
+      if (!await firstScreenReviewed(artifacts, dir, target)) return 'needs-comparison';
+    }
+    return turn.runId && await stageReplayPassed(artifacts, turn.runId) ? 'ready' : 'needs-replay';
+  }
+
   app.get('/api/projects/:id/game-plan', http.requireLocalDaemonRequest, async (req, res) => {
     const id = String(req.params.id);
     const project = store.get(id);
     if (!project) return http.sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'project not found');
     if (!await ctx.authorizeProjectRequest(req, res, id, { mode: 'read' })) return;
     res.setHeader('Cache-Control', 'no-store');
-    const body: GamePlanResponse = { plan: project.metadata?.gamePlan ?? null };
+    const plan = project.metadata?.gamePlan ?? null;
+    const proposal = plan?.status === 'planning' && !ctx.isProjectBusy(id) ? reviewedProposal(id, store.latestTurn(id)) : undefined;
+    const body: GamePlanResponse = { plan, ...(proposal && { proposal }) };
+    const from = req.query.fromConversationId;
+    if (plan?.status === 'approved' && typeof from === 'string' && from && !ctx.isProjectBusy(id)) {
+      const turn = store.latestTurn(id, from);
+      const label = turn?.role === 'assistant' && turn.runStatus === 'succeeded' &&
+        (!turn.resultDeliveryState || turn.resultDeliveryState === 'delivered') ? finishedGameStage(turn.content) : null;
+      if (turn && label && (!plan.stageCount || label.total === plan.stageCount)) {
+        body.stageReview = { messageId: turn.id, status: await reviewStage(project, turn) };
+      }
+    }
     return res.json(body);
   });
 
   app.post('/api/projects/:id/game-plan/approve', http.requireLocalDaemonRequest, async (req, res) => {
     const id = String(req.params.id);
     if (!store.get(id)) return http.sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'project not found');
-    const approval = requireUserApproval(req, res, http, { action: 'game-plan-approve', projectId: id, refusal: 'Only the user can approve the plan' });
+    const approval = await requireUserApproval(req, res, http, { action: 'game-plan-approve', projectId: id, refusal: 'Only the user can approve the plan' });
     if (!approval) return;
     if (!await ctx.authorizeProjectRequest(req, res, id, { mode: 'write', capability: 'writeFiles' })) return;
     // Read after the await, and again before the write: other metadata changes must survive the approval.
@@ -130,13 +158,6 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
     if (!project) return http.sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'project not found');
     const plan = project.metadata?.gamePlan;
     if (!plan) return http.sendApiError(res, 400, 'BAD_REQUEST', 'This project has no plan to approve');
-    const requested = (req.body as ApproveGamePlanRequest | undefined)?.artBudgetCredits;
-    const credits = requested === undefined ? undefined : parseArtBudgetCredits(requested);
-    if (credits === null) return http.sendApiError(res, 400, 'BAD_REQUEST', 'artBudgetCredits must be a whole number');
-    if (plan.status === 'approved' && credits === undefined) {
-      const body: ApproveGamePlanResponse = { plan, project };
-      return res.json(body);
-    }
     const canApprove = () => {
       if (!approval.stillHolds()) { sendRunStarted(res); return false; }
       if (!ctx.isProjectBusy(id)) return true;
@@ -144,33 +165,40 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
       return false;
     };
     if (!canApprove()) return;
-    if (credits !== undefined) {
-      const outcome = await setArtBudgetForUser(ctx.artBudget, id, credits, approval);
-      if (!outcome.ok) return http.sendApiError(res, outcome.status, outcome.code, outcome.message);
+    if (req.body?.artBudgetCredits !== undefined) {
+      return http.sendApiError(res, 400, 'BAD_REQUEST', 'Set an art budget separately from plan approval');
     }
+    const requested = (req.body as Partial<ApproveGamePlanRequest> | undefined)?.proposal;
+    const current = () => reviewedProposal(id, store.latestTurn(id));
+    const proposal = current();
+    const stale = () => http.sendApiError(res, 409, 'BAD_REQUEST', 'Review the latest complete plan before approving it');
+    if (!proposal || proposal.messageId !== requested?.messageId || proposal.content !== requested.content) return stale();
     if (plan.status === 'approved') {
+      if (plan.approvedRevision !== proposal.revision) return stale();
       const body: ApproveGamePlanResponse = { plan, project };
       return res.json(body);
     }
-    // Approval waits for the run to end, so the newest agent message is the one the user just read.
-    const recorded = approvedPlanText(store.latestAgentMessage(id));
-    const visualTarget = approvedVisualTarget(recorded);
-    const approved = { ...plan, status: 'approved' as const, approvedAt: Date.now(), ...(recorded ? { approvedPlan: recorded } : {}),
-      ...(visualTarget ? { visualTarget } : {}) };
+    const { visualTarget, stageCount, revision } = proposal;
+    const recorded = approvedPlanText(proposal.content);
+    if (!recorded) return stale();
+    const approved = { ...plan, status: 'approved' as const, approvedAt: Date.now(), approvedPlan: recorded,
+      approvedRevision: revision, stageCount, ...(visualTarget ? { visualTarget } : {}) };
+    const stillCurrent = () => current()?.revision === revision &&
+      store.get(id)?.metadata?.gamePlan?.status === 'planning';
     if (visualTarget && project.metadata?.templateId === 'phaser3-vite') {
       await seedVisualInventory(resolveProjectDir(ctx.paths.PROJECTS_DIR, id, project.metadata), visualTarget, project.metadata.gameSetup,
-        () => approval.stillHolds() && !ctx.isProjectBusy(id));
+        () => approval.stillHolds() && !ctx.isProjectBusy(id) && stillCurrent());
     }
-    // A run can start during the balance check or visual setup. Recheck before committing the plan.
     if (!canApprove()) return;
     const latest = store.get(id);
     if (!latest) return http.sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'project not found');
+    if (!stillCurrent() || latest.metadata?.gamePlan?.startedAt !== plan.startedAt) return stale();
     const updated = store.update(id, { metadata: { ...latest.metadata!, gamePlan: approved } });
     if (!updated) return http.sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'project not found');
     store.forgetAgentSessions(id);
     ctx.gameFunnel?.record(req, 'game_plan_approved', gamePlanApprovedProperties({
       setup: project.metadata?.gameSetup, startedAt: plan.startedAt, now: approved.approvedAt,
-      recordedPlan: Boolean(recorded), artBudgetCredits: credits }));
+      recordedPlan: Boolean(recorded), artBudgetCredits: undefined }));
     const body: ApproveGamePlanResponse = { plan: approved, project: updated };
     return res.json(body);
   });
@@ -190,21 +218,33 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
     }
     const { fromConversationId, locale } = (req.body ?? {}) as Partial<StartNextStageConversationRequest>;
     if (typeof fromConversationId !== 'string' || !fromConversationId) return http.sendApiError(res, 400, 'BAD_REQUEST', 'fromConversationId required');
-    const replies = store.conversationAgentMessages(id, fromConversationId);
-    if (!replies) return http.sendApiError(res, 404, 'NOT_FOUND', 'conversation not found in this project');
+    if (!store.ownsConversation(id, fromConversationId)) return http.sendApiError(res, 404, 'NOT_FOUND', 'conversation not found in this project');
     if (ctx.isProjectBusy(id)) return http.sendApiError(res, 409, 'RUN_ACTIVE', 'A new conversation can start when the current run has ended');
-    let latest = null;
-    for (let index = replies.length - 1; index >= 0 && !latest; index -= 1) latest = parseGameStageLabel(replies[index]);
+    const turn = store.latestTurn(id, fromConversationId);
+    const plan = project.metadata.gamePlan;
+    const initial = !!plan.approvedRevision && reviewedProposal(id, turn)?.revision === plan.approvedRevision;
+    const latest = turn?.role === 'assistant' && turn.runStatus === 'succeeded' &&
+      (!turn.resultDeliveryState || turn.resultDeliveryState === 'delivered') ? finishedGameStage(turn.content) : null;
+    if (!initial && (!latest || (plan.stageCount && latest.total !== plan.stageCount))) {
+      return http.sendApiError(res, 409, 'BAD_REQUEST', 'Finish the current stage and report the passing playtest before moving on');
+    }
+    if (latest && turn) {
+      const status = await reviewStage(project, turn);
+      if (status === 'needs-comparison') {
+        return http.sendApiError(res, 409, 'BAD_REQUEST', 'Compare the first playable screen against ' + plan.visualTarget + ' and complete a short playtest with a click or keypress on that screen before continuing.');
+      }
+      if (status === 'needs-replay') {
+        return http.sendApiError(res, 409, 'BAD_REQUEST', 'Run a passing input replay for this stage before continuing');
+      }
+      const current = store.latestTurn(id, fromConversationId);
+      if (ctx.isProjectBusy(id) || current?.id !== turn.id || current.runId !== turn.runId ||
+          current.content !== turn.content || current.runStatus !== 'succeeded' || current.resultDeliveryState !== turn.resultDeliveryState ||
+          store.get(id)?.metadata?.gamePlan?.approvedRevision !== plan.approvedRevision) {
+        return http.sendApiError(res, 409, 'BAD_REQUEST', 'The stage changed during review');
+      }
+    }
     const next = nextGameStage(latest, typeof locale === 'string' ? locale : null);
     if (!next) return http.sendApiError(res, 409, 'LAST_STAGE_DONE', 'The last stage of the plan is already built');
-    const target = project.metadata.gamePlan.visualTarget;
-    if (next.stage > 1 && target && project.metadata.templateId === 'phaser3-vite') {
-      const dir = resolveProjectDir(ctx.paths.PROJECTS_DIR, id, project.metadata);
-      if (!await firstScreenReviewed(gameVerifyArtifactDir(ctx.paths.ARTIFACTS_DIR, id), dir, target)) {
-        return http.sendApiError(res, 409, 'BAD_REQUEST', 'Compare the first playable screen against ' + target + ' and complete a short playtest with a click or keypress on that screen before continuing.');
-      }
-      if (ctx.isProjectBusy(id)) return http.sendApiError(res, 409, 'RUN_ACTIVE', 'Wait for the current run to finish');
-    }
     const conversation = store.createConversation(id, nextStageConversationTitle(next));
     const body: StartNextStageConversationResponse = { conversation, firstMessage: renderNextStageKickoff(next), stage: next.stage, total: next.total };
     return res.json(body);
