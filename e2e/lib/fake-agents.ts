@@ -92,6 +92,14 @@ const { join } = require('node:path');
 if (args.includes('--version')) {
   process.stdout.write(agentId + '-e2e 0.0.0\\n');
   process.exitCode = 0;
+} else if (agentId === 'codex' && args.includes('--help')) {
+  process.stdout.write('Usage: codex app-server --json --sandbox --add-dir --model\\n');
+} else if (agentId === 'codex' && args[0] === 'debug' && args[1] === 'models') {
+  process.stdout.write('[]\\n');
+} else if ((agentId === 'codex' && args[0] === 'login' || agentId === 'claude' && args[0] === 'auth') && args[1] === 'status') {
+  process.stdout.write('Logged in\\n');
+} else if (agentId === 'claude' && args.includes('__pixo_capability_probe__')) {
+  process.exitCode = 1;
 } else if (agentId === 'claude' && args[0] === '-p' && args.includes('--help')) {
   process.stdout.write('--add-dir --include-partial-messages\\n');
   process.exitCode = 0;

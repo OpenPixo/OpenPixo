@@ -14,7 +14,7 @@
 // through the production HTTP API. A real codex run starts a fake CLI (a
 // CommonJS script behind a `codex` shim placed FIRST on PATH; the spec
 // checks the daemon resolved exactly that shim before it starts the run, so a
-// real agent CLI is never launched). The daemon is SIGABRTed right after the
+// real agent CLI is never launched). The daemon is killed right after the
 // spawn, before the agent reads its stdin, and then:
 //   (a) the agent reads the COMPLETE prompt: the whole user message, whose
 //       last line is the latest request, not a 64 KiB prefix;
@@ -171,6 +171,7 @@ describe.skipIf(process.platform === 'win32')('leftover agent after a daemon abo
         const daemonPid = status.apps?.daemon?.pid;
         expect(daemonUrl).toMatch(/^http:\/\//);
         expect(daemonPid).toBeTypeOf('number');
+        expect(daemonPid).toBeGreaterThan(1);
 
         await requestJson(daemonUrl!, '/api/app-config', {
           body: {
@@ -240,8 +241,11 @@ describe.skipIf(process.platform === 'win32')('leftover agent after a daemon abo
         expect(marker.script).toBe(script);
         expect(marker.argv[0]).toBe('exec');
 
-        // The daemon dies the way it did in production: abort, no JS handlers.
-        process.kill(daemonPid!, 'SIGABRT');
+        // Reproduce the abort's abrupt death without waiting for a host core
+        // dump. Kill only the daemon, leaving the detached agent group alive.
+        process.kill(daemonPid!, 'SIGKILL');
+        // Its supervisor reaps this child. Even a zombie still answers signal
+        // zero, so wait for the PID to disappear before releasing stdin.
         await waitFor(() => (alive(daemonPid) ? null : true), 10_000, 'the daemon to die');
 
         // Only now does the agent read its stdin, like the incident's orphan.

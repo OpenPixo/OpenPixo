@@ -68,7 +68,7 @@ test('[P0] @critical entry chrome exposes the primary home creation surface and 
 });
 
 test('[P0] @critical home hero submit creates a project and lands on a usable workspace', async ({ page }) => {
-  await routeSuccessfulRuns(page, { runIdPrefix: 'home-entry-workspace-smoke' });
+  const runs = await routeSuccessfulRuns(page, { runIdPrefix: 'home-entry-workspace-smoke' });
 
   await gotoImageTaskHome(page);
   const prompt = 'Create a risk dashboard workspace smoke.';
@@ -84,7 +84,8 @@ test('[P0] @critical home hero submit creates a project and lands on a usable wo
   expect(projectBody.metadata?.kind).toBe('image');
   expect(projectBody.name).toBe('Risk Dashboard Workspace Smoke');
 
-  await expect(page).toHaveURL(/\/projects\//, { timeout: 15_000 });
+  await expectCreatedProject(page, projectRequest);
+  await runs.expectCount(1, { timeout: T.long });
   // The project is named from the prompt and titled at the head of the chat column.
   await expect(page.getByRole('heading', { level: 1, name: /Risk Dashboard Workspace Smoke/i })).toBeVisible();
   await expect(page.getByTestId('chat-composer')).toBeVisible();
@@ -871,7 +872,7 @@ test('[P0] @critical clearing the home working directory removes folder context 
 });
 
 test('[P0] @critical home hero input keeps Shift+Enter as a newline and submits on Enter', async ({ page }) => {
-  await routeSuccessfulRuns(page, { runIdPrefix: 'home-multiline' });
+  const runs = await routeSuccessfulRuns(page, { runIdPrefix: 'home-multiline' });
   await gotoImageTaskHome(page);
 
   const input = page.getByTestId('home-hero-input');
@@ -896,17 +897,15 @@ test('[P0] @critical home hero input keeps Shift+Enter as a newline and submits 
   await expect(submit).toBeEnabled();
 
   const projectRequestPromise = page.waitForRequest(isCreateProjectRequest);
-  const runRequestPromise = page.waitForRequest(isCreateRunRequest);
   await input.press('Enter');
 
   const projectRequest = await projectRequestPromise;
   const projectBody = projectRequest.postDataJSON() as { pendingPrompt?: string };
   expect(projectBody.pendingPrompt?.replace(/^@HandoffIllustration\s+/, '')).toBe('Line one\nLine two');
 
-  const runRequest = await runRequestPromise;
-  const runBody = runRequest.postDataJSON() as { message?: string };
-  expect(runBody.message).toContain('Line one\nLine two');
-  await expect(page).toHaveURL(/\/projects\//);
+  await expectCreatedProject(page, projectRequest);
+  await runs.expectCount(1, { timeout: T.long });
+  expect(runs.bodies[0]?.message).toContain('Line one\nLine two');
 });
 
 test('[P0] signed-out Local setup can apply a plugin from the Home composer', async ({ page }) => {
@@ -1109,9 +1108,14 @@ async function createProject(page: Page, name: string) {
 }
 
 
-function isCreateRunRequest(request: Request): boolean {
-  const url = new URL(request.url());
-  return url.pathname === '/api/runs' && request.method() === 'POST';
+async function expectCreatedProject(page: Page, request: Request) {
+  // The optimistic workspace can be visible before the daemon accepts the skill.
+  const response = await request.response();
+  if (!response) throw new Error('Home project creation did not receive a response');
+  expect(response.ok(), await response.text()).toBeTruthy();
+  const { project } = await response.json() as { project: { id: string } };
+  await expect(page).toHaveURL(url => url.pathname.split('/')[1] === 'projects'
+    && url.pathname.split('/')[2] === project.id, { timeout: T.medium });
 }
 
 function isCreateProjectRequest(request: Request): boolean {

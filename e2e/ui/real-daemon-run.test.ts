@@ -491,8 +491,10 @@ test('[P0] real daemon run restores a delayed artifact turn after reload', async
   await expectProjectFileToContain(page, projectId, DELAYED_FILE, 'Generated after a delayed daemon turn.');
 
   await expectRestoredDelayedAssistantMessage(page, projectId, conversationId, {
+    // The fixture skips the discovery brief. Reload must not duplicate the turn.
     expectedUserMessages: 1,
-    expectedAssistantMessages: 2,
+    expectedAssistantMessages: 1,
+    requireRunId: true,
     expectedThinking: false,
   });
 });
@@ -660,9 +662,12 @@ test('[P0] empty daemon output fails cleanly, persists after reload, and does no
 });
 
 test('[P0] separate projects keep daemon artifacts isolated across recent-project navigation', async ({ page }) => {
+  test.setTimeout(2 * T.xlong); // Two complete real-daemon turns and two restores.
+  const fileButton = (name: string) => page.getByTestId('file-workspace')
+    .getByRole('button', { name: name + ' HTML page', exact: true });
   await createProject(page, 'Real daemon isolation alpha');
   await expectWorkspaceReady(page);
-  await sendPrompt(page, 'Create a deterministic smoke artifact');
+  await sendAndFinish(page, 'Create a deterministic smoke artifact');
   const alpha = await currentProjectContext(page);
   await expectProjectFilesToContain(page, alpha.projectId, [GENERATED_FILE]);
 
@@ -670,23 +675,27 @@ test('[P0] separate projects keep daemon artifacts isolated across recent-projec
 
   await createProject(page, 'Real daemon isolation beta');
   await expectWorkspaceReady(page);
-  await sendPrompt(page, 'Create a follow-up deterministic smoke artifact');
+  await sendAndFinish(page, 'Create a follow-up deterministic smoke artifact');
   const beta = await currentProjectContext(page);
   await expectProjectFilesToContain(page, beta.projectId, [FOLLOW_UP_FILE]);
   expect(beta.projectId).not.toBe(alpha.projectId);
 
   await leaveProjectForEntry(page);
-  await openProjectFromProjectsView(page, alpha.projectId);
+  await page.getByTestId('project-conversation-group').getByText('Real daemon isolation alpha', { exact: true }).click();
   await expectWorkspaceReady(page);
-  await expect(page.getByTestId('file-workspace').getByText(GENERATED_FILE, { exact: true })).toBeVisible();
-  await expect(page.getByText(FOLLOW_UP_FILE, { exact: true })).toHaveCount(0);
+  expect((await currentProjectContext(page)).projectId).toBe(alpha.projectId);
+  await openAllProjectFiles(page);
+  await expect(fileButton(GENERATED_FILE)).toBeVisible();
+  await expect(fileButton(FOLLOW_UP_FILE)).toHaveCount(0);
   expect((await listProjectFiles(page, alpha.projectId)).map((file) => file.name)).toEqual([GENERATED_FILE]);
 
   await leaveProjectForEntry(page);
-  await openProjectFromProjectsView(page, beta.projectId);
+  await page.getByTestId('project-conversation-group').getByText('Real daemon isolation beta', { exact: true }).click();
   await expectWorkspaceReady(page);
-  await expect(page.getByTestId('file-workspace').getByText(FOLLOW_UP_FILE, { exact: true })).toBeVisible();
-  await expect(page.getByText(GENERATED_FILE, { exact: true })).toHaveCount(0);
+  expect((await currentProjectContext(page)).projectId).toBe(beta.projectId);
+  await openAllProjectFiles(page);
+  await expect(fileButton(FOLLOW_UP_FILE)).toBeVisible();
+  await expect(fileButton(GENERATED_FILE)).toHaveCount(0);
   expect((await listProjectFiles(page, beta.projectId)).map((file) => file.name)).toEqual([FOLLOW_UP_FILE]);
 });
 
@@ -966,38 +975,14 @@ async function openProjectFromProjectsView(page: Page, projectId: string) {
   await waitForLoadingToClear(page);
 }
 
-/**
- * Leave the open project through the UI and land back on the entry surface.
- *
- * This used to be `getByRole('button', { name: /back to projects/i })`, which
- * no longer resolves to anything on a project surface. #5517 (884ed1085) gave
- * ChatPane's top-left slot to the pane-collapse control — `onCollapse` wins
- * over `onBack` there, and ProjectView passes both — and the standalone
- * `AppChromeHeader` that owned the `app-chrome-back` "Back to projects" button
- * is no longer mounted anywhere (only its portal-id constants are still
- * imported). The single remaining "Back to projects" label lives inside the
- * avatar menu's popover, which is closed by default, so the old locator just
- * hung until the test timed out.
- *
- * The surviving way out of a project is the pinned entry tab in the workspace
- * tabs bar: `WorkspaceTabsBar.openTab` always sends that tab home, whatever
- * entry section it last showed. Coverage is unchanged — this still exercises
- * "leave the project through real chrome", which is what the isolation
- * journey below depends on.
- */
 async function leaveProjectForEntry(page: Page) {
-  // In docked project mode the state-bearing pinned tab remains mounted in
-  // the hidden dock strip while `workspace-home-chrome` is its visible,
-  // interactive stand-in in the top chrome.
-  const dockedHome = page.getByTestId('workspace-home-chrome');
-  if (await dockedHome.isVisible().catch(() => false)) {
-    await dockedHome.click();
-    await expect(page.getByTestId('file-workspace')).toHaveCount(0);
-    return;
-  }
-  const pinnedEntryTab = page.locator('.workspace-tab.is-pinned');
-  await expect(pinnedEntryTab).toBeVisible();
-  await pinnedEntryTab.locator('.workspace-tab__main').click();
+  const sidebar = page.locator('[data-sidebar-ready="true"]');
+  await expect(sidebar).toBeVisible();
+  const toggle = sidebar.getByTestId('entry-nav-rail-toggle');
+  if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await sidebar.getByTestId('entry-nav-home').click();
+  await expect(page.getByTestId('home-hero')).toBeVisible();
   await expect(page.getByTestId('file-workspace')).toHaveCount(0);
 }
 
@@ -1334,6 +1319,25 @@ async function resetDaemonAppConfig(page: Page) {
   expect(response.ok()).toBeTruthy();
 }
 
+// App configuration changes require an idle daemon. A file can appear before
+// the turn is committed, so wait for the actual run before switching projects.
+async function sendAndFinish(page: Page, prompt: string) {
+  const response = await sendPrompt(page, prompt);
+  const { runId } = await response.json() as { runId: string };
+  await expectRunSucceeded(page, runId);
+}
+
+async function expectRunSucceeded(page: Page, runId: string) {
+  await expect
+    .poll(async () => {
+      const status = await page.request.get(`/api/runs/${runId}`);
+      if (!status.ok()) return `http-${status.status()}`;
+      const body = (await status.json()) as { status: string };
+      return body.status;
+    }, { timeout: 60_000 })
+    .toBe('succeeded');
+}
+
 async function startRunAndWaitForSuccess(
   page: Page,
   options: {
@@ -1361,14 +1365,7 @@ async function startRunAndWaitForSuccess(
   expect(response.ok(), `POST /api/runs returned ${response.status()}`).toBeTruthy();
   const { runId } = (await response.json()) as { runId: string };
 
-  await expect
-    .poll(async () => {
-      const status = await page.request.get(`/api/runs/${runId}`);
-      if (!status.ok()) return `http-${status.status()}`;
-      const body = (await status.json()) as { status: string };
-      return body.status;
-    }, { timeout: 60_000 })
-    .toBe('succeeded');
+  await expectRunSucceeded(page, runId);
 
   if (options.expectedOutput) {
     const events = await page.request.get(`/api/runs/${runId}/events`);
