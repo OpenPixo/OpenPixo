@@ -1,22 +1,6 @@
 // @vitest-environment jsdom
 /**
- * 回合末尾那排按钮的**静音色档**,以及「选中态必须保住语义绿 / 红」这条红线
- * (交付稿组件 15 · 第 80 格前后那七格 / PR #7170 `components.css`)。
- *
- * ## 稿子改了什么
- *
- *     .msg-act, .fb, .fork-note { --message-muted-ink: #a3a3a3; }
- *     .fb button        { color: var(--message-muted-ink) }
- *     .fb button:hover  { background: var(--bg-fill-secondary); color: var(--message-muted-ink) }
- *     .fb button.is-on          { color: var(--brand-text); … }
- *     .fb button.is-on.mod-down { color: var(--red); … }
- *
- * 也就是三件事:① 未选中的图标从「全局次级文字」换到一枚**专用**静音色;
- * ② hover **只换底、不换字色**;③ 选中之后跳到语义绿 / 红,静音档**不许**盖过去。
- *
- * `chat.css` 那一半(用户气泡的时间 / 复制、fork 脚注)已经落地,token 就定义在
- * `.msg, .fork-note` 上。助手页脚这一排住在 `viewer/theater.css`,是同一档的另一半 ——
- * 这个文件盯的就是这一半。
+ * 默认图标和分叉脚注共享消息静音色。悬停只换底色，已选反馈保持各自的主题色。
  *
  * ## 为什么按「层叠算出来的那条声明」判,而不是 `getComputedStyle().color`
  *
@@ -45,10 +29,9 @@ import type { ChatMessage } from '../../../src/types';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SRC = resolve(HERE, '../../../src');
 
-/** 稿子那一档的字面值 —— 判据的锚,不从实现里读回来 */
-const MUTED_INK = '#a3a3a3';
-/** 今天未选中图标用的全局次级文字。稿子明说这一档「不联动全局次级文字」 */
-const GLOBAL_SOFT = '#848484';
+const MUTED_INK = '#5c5c66';
+const POSITIVE_INK = '#6c4bff';
+const NEGATIVE_INK = '#bd3455';
 
 beforeAll(() => {
   const store = new Map<string, string>();
@@ -309,13 +292,11 @@ function ink(el: Element, all: Rule[], state: { hover?: boolean } = {}): string 
 /* ── 稿子 15-1 … 15-7 ──────────────────────────────────────────────── */
 
 describe('回合末尾这一排 · 未选中是静音档', () => {
-  it('15-1 默认 · 赞 / 踩都落在 #a3a3a3,不是全局次级文字', () => {
+  it('15-1 默认 · 赞和踩使用浅色主题的消息静音色', () => {
     const root = renderTurn(turn({}));
     const all = cascade();
     expect(ink(up(root)!, all)).toBe(MUTED_INK);
     expect(ink(down(root)!, all)).toBe(MUTED_INK);
-    // 反面:静音档不是把 --text-soft 挪一挪。两个值真的不同,断言才有意义。
-    expect(MUTED_INK).not.toBe(GLOBAL_SOFT);
   });
 
   it('15-2 hover · 只换底,不换字色', () => {
@@ -347,18 +328,18 @@ describe('回合末尾这一排 · 选中态保住语义色', () => {
     const all = cascade();
     expect(down(root)!.getAttribute('data-selected')).toBe('true');
     const color = ink(down(root)!, all);
-    expect(color).toBe('#f04142');
+    expect(color).toBe(NEGATIVE_INK);
     expect(color).not.toBe(MUTED_INK);
     // 同一排里没被选中的那枚仍在静音档 —— 语义色不许外溢
     expect(ink(up(root)!, all)).toBe(MUTED_INK);
   });
 
-  it('15-4 赞被选中 · 绿,而且不是静音档', () => {
+  it('15-4 赞被选中 · 品牌色,而且不是静音档', () => {
     const root = renderTurn(turn({ feedback: { rating: 'positive', createdAt: 1 } }));
     const all = cascade();
     expect(up(root)!.getAttribute('data-selected')).toBe('true');
     const color = ink(up(root)!, all);
-    expect(color).toBe('#0d5400');
+    expect(color).toBe(POSITIVE_INK);
     expect(color).not.toBe(MUTED_INK);
     expect(ink(down(root)!, all)).toBe(MUTED_INK);
   });
@@ -372,13 +353,13 @@ describe('回合末尾这一排 · 选中态保住语义色', () => {
   it('选中 + hover · 踩仍然是红', () => {
     const root = renderTurn(turn({ feedback: { rating: 'negative', createdAt: 1 } }));
     const all = cascade();
-    expect(ink(down(root)!, all, { hover: true })).toBe('#f04142');
+    expect(ink(down(root)!, all, { hover: true })).toBe(NEGATIVE_INK);
   });
 
-  it('选中 + hover · 赞仍然是绿', () => {
+  it('选中 + hover · 赞仍然是品牌色', () => {
     const root = renderTurn(turn({ feedback: { rating: 'positive', createdAt: 1 } }));
     const all = cascade();
-    expect(ink(up(root)!, all, { hover: true })).toBe('#0d5400');
+    expect(ink(up(root)!, all, { hover: true })).toBe(POSITIVE_INK);
   });
 
   /*
@@ -393,8 +374,8 @@ describe('回合末尾这一排 · 选中态保住语义色', () => {
       turn({ feedback: { rating: 'negative', createdAt: 1, reasonsSubmittedAt: 2 } }),
     );
     const all = cascade();
-    expect(ink(down(root)!, all)).toBe('#f04142');
-    expect(ink(down(root)!, all, { hover: true })).toBe('#f04142');
+    expect(ink(down(root)!, all)).toBe(NEGATIVE_INK);
+    expect(ink(down(root)!, all, { hover: true })).toBe(NEGATIVE_INK);
   });
 });
 
@@ -419,21 +400,21 @@ describe('回合末尾这一排 · 静音档管不到的那两格', () => {
 });
 
 describe('静音档的出处', () => {
-  it('这一排消费的是 chat.css 那枚共享 token,不是又抄了一个 #a3a3a3', () => {
-    const theater = readFileSync(resolve(SRC, 'styles/viewer/theater.css'), 'utf-8');
-    const chat = readFileSync(resolve(SRC, 'styles/chat.css'), 'utf-8');
-    // 值只许有一个出处
-    expect(chat).toMatch(/--chat-message-muted-ink:\s*#a3a3a3/i);
-    expect(theater.replace(/\/\*[\s\S]*?\*\//g, '')).not.toMatch(/#a3a3a3/i);
-    expect(theater).toMatch(/var\(--chat-message-muted-ink/);
+  it('替换主题次级文字时，两个按钮跟随主题色', () => {
+    const root = renderTurn(turn({}));
+    root.style.setProperty('--text-soft', '#546789');
+    const all = cascade();
+    expect(ink(up(root)!, all)).toBe('#546789');
+    expect(ink(down(root)!, all, { hover: true })).toBe('#546789');
   });
 
-  it('token 的作用域够得着这一排 —— 它是从 `.msg` 继承下来的', () => {
-    const root = renderTurn(turn({}));
-    expect(up(root)!.closest('.msg'), '赞键不在 `.msg` 里,token 继承不到').toBeTruthy();
-    expect(
-      getComputedStyle(up(root)!).getPropertyValue('--chat-message-muted-ink').trim(),
-    ).toBe(MUTED_INK);
+  it('消息静音色可以独立覆盖，已选反馈仍使用品牌色', () => {
+    const root = renderTurn(turn({ feedback: { rating: 'positive', createdAt: 1 } }));
+    const all = cascade();
+    const negative = down(root)!;
+    negative.style.setProperty('--chat-message-muted-ink', '#425363');
+    expect(ink(negative, all)).toBe('#425363');
+    expect(ink(negative, all, { hover: true })).toBe('#425363');
+    expect(ink(up(root)!, all)).toBe(POSITIVE_INK);
   });
 });
-

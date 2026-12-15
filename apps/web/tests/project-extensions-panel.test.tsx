@@ -69,20 +69,25 @@ describe('ProjectExtensionsPanel', () => {
     expect(fetchMock).toHaveBeenLastCalledWith('/api/projects/project-a/extensions/skill/image-batch', { method: 'DELETE' });
   });
 
-  it('keeps source input and installed extensions when an import is rejected', async () => {
+  it.each([
+    ['zh-CN', '添加技能或 MCP 服务器', '本地路径或 GitHub 地址', '导入到项目', '停用 Image batch', '技能文件夹中包含符号链接。请选择不含符号链接的文件夹。'],
+    ['en', 'Add a skill or MCP server', 'Local path or GitHub URL', 'Import to project', 'Disable Image batch', 'Skill symbolic links are not supported'],
+  ] as const)('explains a rejected skill import in %s and keeps the source and installed extensions', async (
+    locale, add, location, submit, disable, expected,
+  ) => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(response(listing([extension()])))
-      .mockResolvedValueOnce(response({ error: { code: 'BAD_REQUEST', message: 'Skill folder contains a symbolic link.' } }, 400));
+      .mockResolvedValueOnce(response({ error: { code: 'PROJECT_EXTENSION_INVALID', message: 'Skill symbolic links are not supported' } }, 400));
     vi.stubGlobal('fetch', fetchMock);
-    render(<ProjectExtensionsPanel projectId="game" locale="zh-CN" />);
+    render(<ProjectExtensionsPanel projectId="game" locale={locale} />);
 
-    fireEvent.click(await screen.findByRole('button', { name: '添加技能或 MCP 服务器' }));
-    const source = screen.getByRole('textbox', { name: '本地路径或 GitHub 地址' });
+    fireEvent.click(await screen.findByRole('button', { name: add }));
+    const source = screen.getByRole('textbox', { name: location });
     fireEvent.change(source, { target: { value: 'C:\\skills\\unsafe' } });
-    fireEvent.click(screen.getByRole('button', { name: '导入到项目' }));
-    expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'Skill folder contains a symbolic link.');
+    fireEvent.click(screen.getByRole('button', { name: submit }));
+    expect(await screen.findByRole('alert')).toHaveProperty('textContent', expected);
     expect((source as HTMLInputElement).value).toBe('C:\\skills\\unsafe');
-    expect(screen.getByRole('button', { name: '停用 Image batch' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: disable })).toBeTruthy();
     expect(fetchMock).toHaveBeenLastCalledWith('/api/projects/game/extensions', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ kind: 'skill', source: 'C:\\skills\\unsafe' }),

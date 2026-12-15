@@ -94,7 +94,7 @@
   border-radius: 11px;
   color: var(--hero-ink);
   background: rgb(255 255 255 / 10%);
-  font: 650 16px/1 var(--sans);
+  font: 600 16px/1 var(--sans);
   letter-spacing: -.01em;
   font-variant-numeric: tabular-nums;
   gap: .5em;

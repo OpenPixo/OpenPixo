@@ -89,9 +89,9 @@ const DRAFT = {
   /** `--bg-fill-secondary` tokens.css:43 —— 底栏 hover 唯一变的那一样 */
   fillSecondary: 'rgba(0, 0, 0, 0.06)',
   /** `--plan-current-text` components.css:2008 —— 当前这一步 / 收起药丸 */
-  planCurrent: '#353535',
+  planCurrent: 'var(--text)',
   /** `--plan-other-text`  components.css:2009 —— 非当前的那几步 */
-  planOther: '#848484',
+  planOther: '#5c5c66',
 } as const;
 
 /* ── 产品的表,顺序照 `src/index.css` + `app/layout.tsx` ────────────────
@@ -442,15 +442,16 @@ describe('② 当前这一步 / 收起药丸的墨色 —— 稿子 `--plan-curr
     );
   });
 
-  it('② 那枚别名在亮暗两个作用域里都是稿子的字面 #353535', () => {
+  it('② 当前步骤沿用各主题的正文颜色', () => {
     const decls = [...SEAM.matchAll(new RegExp(`${PLAN_CURRENT_ALIAS}:\\s*([^;]+);`, 'g'))].map(
       (m) => m[1]!.trim().toLowerCase(),
     );
     expect(decls.length, '接缝里没有两处声明(亮 + 暗各一次)').toBe(2);
     for (const value of decls) expect(value).toBe(DRAFT.planCurrent);
+    expect(TOKENS['--text']?.toLowerCase()).toBe('#26262b');
   });
 
-  it('反向对照:非当前的那几步一格没动,仍是 --chat-text-soft,且它就是稿子的 #848484', () => {
+  it('非当前步骤使用次要文字颜色', () => {
     const root = mountPlan();
     // 「没开始」那一档 `className` 是 `undefined`(PlanPill.tsx:114),所以按「没有类名的 li」找。
     const pending = pick(root, 'ol[class] > li:not([class])');
@@ -458,7 +459,7 @@ describe('② 当前这一步 / 收起药丸的墨色 —— 稿子 `--plan-curr
     expect(CSS.resolved(pending)['color']).toBe('var(--chat-text-soft)');
     expect(PLAN_CSS).toMatch(/\.steps li\s*\{[^{}]*color:\s*var\(--chat-text-soft\)/);
     expect(PLAN_CSS).toMatch(/\.steps li\.done\s*\{[^{}]*color:\s*var\(--chat-text-soft\)/);
-    // 那枚别名在亮暗两个作用域都映射到 `--text-soft`,而 `--text-soft` 就是稿子的 #848484。
+    // 那枚别名在亮暗两个作用域都映射到 `--text-soft`,同时核对亮色主题的实际颜色。
     const soft = [...SEAM.matchAll(/--chat-text-soft:\s*([^;]+);/g)].map((m) => m[1]!.trim());
     expect(soft.length, '接缝里没有两处声明(亮 + 暗各一次)').toBe(2);
     for (const value of soft) expect(value).toBe('var(--text-soft)');

@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as xaiTokens from '../../src/integrations/xai-tokens.js';
 import { readMaskedConfig, type MaskedConfigResponse } from '../../src/media/config.js';
 import { AUDIO_MODELS_BY_KIND, hostedAudioKind, IMAGE_MODELS, MEDIA_PROVIDERS, MODEL3D_MODELS, VIDEO_MODELS, type MediaModel } from '../../src/media/models.js';
-import { configuredRecipeProviders, modelsForRecipe, RecipeNoModelError, selectRecipeModel } from '../../src/recipes/models.js';
+import { configuredRecipeProviders, hostedRecipeModelIds, modelsForRecipe, RecipeNoModelError, selectRecipeModel } from '../../src/recipes/models.js';
 import { registerMediaRoutes } from '../../src/routes/media.js';
 
 const roots: string[] = [];
@@ -135,8 +135,14 @@ async function capabilitiesResponse(
   return { root, dataRoot, statusCode, headers, body: body as GetMediaCapabilitiesResponse };
 }
 
-describe('hosted audio and recipes', () => {
-  // A recipe run carries no quote, so credits alone must not look like an audio provider.
+describe('hosted audio and 3D recipes', () => {
+  function mediaRecipe(surface: 'audio' | 'model3d', capability: string, recommendation: string): Recipe {
+    return {
+      surface, category: 'test', engines: ['any'], inputs: [], prompt: 'An effect', output: { dir: 'assets', name: 'effect' },
+      models: { requires: [capability], recommended: [recommendation], fallback: [] },
+    };
+  }
+
   it('does not make a credit-only user look configured for audio', async () => {
     const readConfig = vi.fn(async () => config({ openpixo: provider() }));
     const response = await capabilitiesResponse(readConfig, AUDIO_MODELS_BY_KIND as typeof audioModels);
@@ -145,24 +151,35 @@ describe('hosted audio and recipes', () => {
     expect(response.body.capabilities.music).toEqual({ configured: false, providers: [] });
   });
 
-  it('never lets a recipe select a hosted audio model, even when asked for by name', () => {
+  it.each([
+    ['sfx', 'openpixo-sfx'],
+    ['tts', 'openpixo-voice'],
+    ['music', 'openpixo-music'],
+  ])('only selects a hosted %s model on the eligible hosted path', (capability, id) => {
     const available = configuredRecipeProviders(config({ openpixo: provider() }), false);
     expect(available.has('openpixo')).toBe(false);
-    const recipe = { surface: 'audio', models: { recommended: ['openpixo-sfx'] } } as unknown as Recipe;
-    for (const id of ['openpixo-sfx', 'openpixo-voice', 'openpixo-music']) {
-      expect(() => selectRecipeModel(recipe, modelsForRecipe(recipe), available, id)).toThrow(RecipeNoModelError);
-    }
-    expect(() => selectRecipeModel(recipe, modelsForRecipe(recipe), new Set(['elevenlabs']))).not.toThrow();
-    expect(selectRecipeModel(recipe, modelsForRecipe(recipe), new Set(['elevenlabs'])).provider).toBe('elevenlabs');
+    const recipe = mediaRecipe('audio', capability, id);
+    const models = modelsForRecipe(recipe);
+    expect(() => selectRecipeModel(recipe, models, available, id)).toThrow(RecipeNoModelError);
+    expect(() => selectRecipeModel(recipe, models, new Set(['openpixo']))).toThrow(RecipeNoModelError);
+    const hosted = hostedRecipeModelIds(recipe, false);
+    expect(selectRecipeModel(recipe, models, available, undefined, hosted).id).toBe(id);
+    const ownProvider = capability === 'music' ? 'suno' : 'elevenlabs';
+    const own = new Set([ownProvider]);
+    expect(selectRecipeModel(recipe, models, own, undefined, hosted).provider).toBe(ownProvider);
+    expect(selectRecipeModel(recipe, models, own, id, hosted).id).toBe(id);
   });
 
-  it('never lets a recipe select the hosted 3D model, and still finds one on a user\'s own key', () => {
-    const recipe = { surface: 'model3d', models: { requires: ['image-to-3d'], recommended: ['openpixo-model3d'] } } as unknown as Recipe;
-    expect(modelsForRecipe(recipe).map(model => model.id)).not.toContain('openpixo-model3d');
-    // Even with the provider present, by name or by preference.
-    expect(() => selectRecipeModel(recipe, modelsForRecipe(recipe), new Set(['openpixo']), 'openpixo-model3d')).toThrow(RecipeNoModelError);
-    expect(() => selectRecipeModel(recipe, modelsForRecipe(recipe), configuredRecipeProviders(config({ openpixo: provider() }), false))).toThrow(RecipeNoModelError);
-    expect(selectRecipeModel(recipe, modelsForRecipe(recipe), new Set(['media-gateway'])).provider).toBe('media-gateway');
+  it('requires a reference and hosted eligibility for 3D, even with an explicit model', () => {
+    const recipe = mediaRecipe('model3d', 'image-to-3d', 'openpixo-model3d');
+    const models = modelsForRecipe(recipe);
+    const available = configuredRecipeProviders(config({ openpixo: provider() }), false);
+    expect(() => selectRecipeModel(recipe, models, new Set(['openpixo']), 'openpixo-model3d')).toThrow(RecipeNoModelError);
+    expect(() => selectRecipeModel(recipe, models, available, undefined, hostedRecipeModelIds(recipe, false))).toThrow(RecipeNoModelError);
+    const hosted = hostedRecipeModelIds(recipe, true);
+    expect(selectRecipeModel(recipe, models, available, undefined, hosted).id).toBe('openpixo-model3d');
+    expect(selectRecipeModel(recipe, models, available, 'openpixo-model3d-high', hosted).id).toBe('openpixo-model3d-high');
+    expect(selectRecipeModel(recipe, models, new Set(['media-gateway']), undefined, hosted).provider).toBe('media-gateway');
   });
 
   it('gives each hosted audio model the kind and neutral naming the catalogue promises', () => {
@@ -332,11 +349,12 @@ describe('GET /api/media/capabilities for a signed-in credits user', () => {
     expect(capabilities.sfx?.hosted?.services).toEqual(['openpixo-sfx']);
     expect(capabilities.tts?.hosted?.services).toEqual(['openpixo-voice']);
     expect(capabilities.music?.hosted?.services).toEqual(['openpixo-music']);
+    expect(capabilities['remove-bg']?.hosted).toEqual({ paidWith: 'credits', services: ['openpixo-remove-bg'], recipesOnly: true });
     expect([...capabilities['image-to-3d']?.hosted?.services ?? []].sort()).toEqual(['openpixo-model3d', 'openpixo-model3d-draft', 'openpixo-model3d-high']);
     for (const [capability, status] of Object.entries(capabilities)) {
       expect(status.configured).toBe(false);
       expect(status.providers).not.toContain('openpixo');
-      if (capability !== 'i2v-loop') expect(status.hosted?.recipesOnly).toBeUndefined();
+      if (capability !== 'i2v-loop' && capability !== 'remove-bg') expect(status.hosted?.recipesOnly).toBeUndefined();
     }
   });
 

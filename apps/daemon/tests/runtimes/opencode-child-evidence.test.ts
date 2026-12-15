@@ -168,7 +168,16 @@ describe('native OpenCode child evidence', () => {
       'child_failure_parent_recovers',
       'resume',
     ]);
-    const [success, failure, resume] = seed.cases;
+    // This immutable recording predates the adapter rename. Authenticate the
+    // exact original first and translate only the fixture's version label.
+    // Live verification must continue rejecting candidates from other adapters.
+    expect(seed.recordingDigest).toBe('sha256:40ca60cfb9768087bef4e6ce7f775d8c9cc1f5e00eba71871fc7f14c466dbd11');
+    const [success, failure, resume] = seed.cases.map(entry => {
+      expect(verifyOpenCodeChildExport({
+        candidate: entry.candidate, sanitizedExport: entry.sanitizedChildExport,
+      })).toEqual([]);
+      return { ...entry, candidate: { ...entry.candidate, adapterVersion: OPENCODE_CHILD_EVIDENCE_ADAPTER_VERSION } };
+    });
     expect(success).toMatchObject({
       variant: 'high',
       candidate: {

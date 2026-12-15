@@ -42,7 +42,7 @@
  *
  * ── 量法照 `question-form-maxed-option-hover.test.tsx` ────────────────────
  * 不用 CSS Module 代理;按 `index.css` 的顺序注入整条样式链自己算层叠
- * (`primitives.css` 里还有一条全局 `button { font-weight: 500 }` 在跟选项行抢
+ * (`primitives.css` 里还有一条全局 `:where(button) { font-weight: 600 }` 在跟选项行抢
  *  同一个属性,少注它就量不出「到底是谁给的」);hover 用真事件并**当场核实**
  * 指针位置;断言盯具体值。
  */
@@ -199,7 +199,7 @@ const OPT_AT_REST_WEIGHT = '400';
 const OPT_WEIGHT = '500';
 const OPT_WEIGHT_ON = '500'; // `.opt.is-on { font-weight: 500 }`(`361b78253e:1410-1412`)
 const STALE_WEIGHT_ON = '600'; // 上一版稿子 `1bbdce0b06:1524` 的旧值,选项行已经不在这儿了
-const BOX_HOVER = '#848484'; // `.opt:hover .box { border-color: var(--text-soft) }`(`:1438`)
+const BOX_HOVER = '#5C5C66'; // `.opt:hover .box { border-color: var(--text-soft) }`(`:1438`)
 const BOX_ON = 'transparent'; // `.opts.mod-* .opt.is-on .box { border-color: transparent }`
 
 describe('① 选中的选项行照最新稿的 500,不是上一版稿子的 600', () => {
@@ -208,7 +208,7 @@ describe('① 选中的选项行照最新稿的 500,不是上一版稿子的 600
     // 下面「静息档是谁给的」就无从分辨,几条断言会在解析器瞎了的时候假绿。
     const container = mount(FORM);
     const sources = CSS.declaring(options(container)[0]!, 'font-weight').map((r) => r.selector);
-    expect(sources).toContain('button');
+    expect(sources).toContain(':where(button)');
   });
 
   it('没选中那一档是稿子的 400(比较的另一端不是空读数)', () => {

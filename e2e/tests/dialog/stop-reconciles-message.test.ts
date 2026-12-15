@@ -34,7 +34,7 @@ type ProjectResponse = {
 
 describe('dialog stop reconciles message endedAt', () => {
   test('canceling a run sets the message endedAt even when the web client never saves the cancel', async () => {
-    const suite = await createSmokeSuite('dialog-stop-reconciles-message');
+    const suite = await createSmokeSuite('dialog-stop-reconciles-message', { consent: 'dialog' });
 
     await suite.with.toolsDev(async ({ webUrl }) => {
       const fakeAgents = await createFakeAgentRuntimes({

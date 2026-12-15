@@ -99,22 +99,13 @@ function resolveVars(value: string, map: Map<string, string>, depth = 0): string
 }
 
 /**
- * 稿子那几个值的**字面值** —— 验收判据是「算出来的和稿子逐字节相同」,
- * 不是「用了某支 token」。出处 `361b78253e:docs/design/chat-panel/src/tokens.css`
- * (稿子 `tokens.css` 三版 md5 相同,一处没动):
- *
- *   :131  --duration-normal: 200ms;
- *   :138  --curve-decelerate-mid: cubic-bezier(0, 0, 0, 1);
- *   :140  --ease-out: var(--curve-decelerate-mid);
- *
- * 位移 / 透明度 / 延迟直接写在规则里,不走 token:
- *   translateY(-4px) → none、opacity 0 → 1、animation-delay: 60ms、fill-mode both。
+ * 对照应用的标准入场时长和缓动曲线，确保分叉提示沿用同一个动画节奏。
  */
-const DESIGN_DURATION = '200ms';
-const DESIGN_EASING = 'cubic-bezier(0, 0, 0, 1)';
+const ENTRY_DURATION = '200ms';
+const ENTRY_EASING = 'cubic-bezier(0.23, 1, 0.32, 1)';
 
 const TOKENS = lightTokens();
-/** 我们同名 token 解出来的值 —— 和稿子分叉时单独红出来,好指认是 token 漂了。 */
+/** 我们同名 token 解出来的值 —— 单独检查主题动画规范。 */
 const OUR_DURATION = resolveVars('var(--duration-normal)', TOKENS);
 const OUR_EASING = resolveVars('var(--ease-out)', TOKENS);
 
@@ -206,16 +197,16 @@ describe('分叉分界 · 入场', () => {
     expect(keyframes('msg-enter'), '连 msg-enter 的关键帧都找不到,量法没对准').toBeTruthy();
   });
 
-  it('我们的两支 token 和稿子同值(先把 token 漂移排除掉)', () => {
-    expect(OUR_DURATION, '--duration-normal 和稿子对不上了').toBe(DESIGN_DURATION);
-    expect(OUR_EASING, '--ease-out 和稿子对不上了').toBe(DESIGN_EASING);
+  it('使用应用的标准入场时长和缓动曲线', () => {
+    expect(OUR_DURATION, '--duration-normal 偏离应用的动画规范').toBe(ENTRY_DURATION);
+    expect(OUR_EASING, '--ease-out 偏离应用的动画规范').toBe(ENTRY_EASING);
   });
 
-  it('挂了 .is-new 的分界线会「落」一下:200ms / cubic-bezier(0, 0, 0, 1) / both', () => {
+  it('挂了 .is-new 的分界线会「落」一下:200ms / cubic-bezier(0.23, 1, 0.32, 1) / both', () => {
     expect(
       css('sep-new').animation,
       '稿子 `.fork-sep.is-new { animation: fork-in var(--duration-normal) var(--ease-out) both }` 整段没搬',
-    ).toBe(`fork-in ${DESIGN_DURATION} ${DESIGN_EASING} both`);
+    ).toBe(`fork-in ${ENTRY_DURATION} ${ENTRY_EASING} both`);
   });
 
   it('线里的文案跟着线一起落 —— 它没有自己的动画,也没有自己的延迟', () => {

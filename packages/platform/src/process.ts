@@ -553,7 +553,7 @@ export async function captureStampedProcessSetSnapshot<
   };
 }
 
-/** Query stamped Windows roots and only their descendant trees in one shell. */
+/** Return only stamped roots and descendants from a single Windows snapshot. */
 async function captureWindowsStampedProcessTrees<
   TStamp extends ProcessStampShape,
   TCriteria extends Partial<TStamp>,
@@ -568,27 +568,40 @@ async function captureWindowsStampedProcessTrees<
       const value = normalized[field];
       if (typeof value !== "string") return [];
       const needle = `${contract.stampFlags[field]}=${value}`.replaceAll("'", "''");
-      return [`CommandLine LIKE '%${needle}%'`];
+      return [`($line.IndexOf('${needle}', [StringComparison]::OrdinalIgnoreCase) -ge 0)`];
     });
-    return fields.length === 0 ? "CommandLine IS NOT NULL" : `(${fields.join(" AND ")})`;
+    return fields.length === 0 ? "$true" : `(${fields.join(" -and ")})`;
   });
-  const rootFilter = [...new Set(clauses)].join(" OR ");
-  const powershellRootFilter = `'${rootFilter.replaceAll("'", "''")}'`;
+  const rootFilter = [...new Set(clauses)].join(" -or ");
+  // CIM walks the process table even for a parent-id filter. Repeating it
+  // per generation both exhausts the time budget and mixes process lifetimes.
+  // Keep unrelated command lines inside the helper. The caller still verifies
+  // the exact argv stamp and the invocation time for every potential match.
   const command = [
     "$ErrorActionPreference = 'Stop'",
-    `$roots = @(Get-CimInstance Win32_Process -Filter ${powershellRootFilter})`,
+    "$rows = Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CommandLine,CreationDate",
+    "$children = @{}",
+    "$queue = [System.Collections.Generic.Queue[object]]::new()",
+    "foreach ($row in $rows) {",
+    "  if ($row.ProcessId -eq $PID) { continue }",
+    "  $parentId = [int]$row.ParentProcessId",
+    "  if (!$children.ContainsKey($parentId)) { $children[$parentId] = [System.Collections.Generic.List[object]]::new() }",
+    "  $children[$parentId].Add($row)",
+    "  $line = [string]$row.CommandLine",
+    `  if ($line -and (${rootFilter})) { $queue.Enqueue($row) }`,
+    "}",
     "$all = [System.Collections.Generic.List[object]]::new()",
     "$seen = @{}",
-    "$frontier = [System.Collections.Generic.List[int]]::new()",
-    "foreach ($process in $roots) { $pidValue = [int]$process.ProcessId; if (-not $seen.ContainsKey($pidValue)) { $seen[$pidValue] = $true; $all.Add($process); $frontier.Add($pidValue) } }",
-    "while ($frontier.Count -gt 0) {",
-    "  $childFilter = (($frontier | ForEach-Object { \"ParentProcessId = $_\" }) -join ' OR ')",
-    "  $frontier = [System.Collections.Generic.List[int]]::new()",
-    "  $children = @(Get-CimInstance Win32_Process -Filter $childFilter)",
-    "  foreach ($process in $children) { $pidValue = [int]$process.ProcessId; if (-not $seen.ContainsKey($pidValue)) { $seen[$pidValue] = $true; $all.Add($process); $frontier.Add($pidValue) } }",
+    "while ($queue.Count) {",
+    "  $row = $queue.Dequeue()",
+    "  $id = [int]$row.ProcessId",
+    "  if ($seen.ContainsKey($id)) { continue }",
+    "  $seen[$id] = $true",
+    "  $all.Add($row)",
+    "  foreach ($child in $children[$id]) { $queue.Enqueue($child) }",
     "}",
     "$all | Select-Object ProcessId, ParentProcessId, CommandLine, @{Name='StartedAtMs';Expression={([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds()}} | ConvertTo-Json -Compress",
-  ].join("; ");
+  ].join("\n");
   const stdout = await new Promise<string>((resolveList, rejectList) => {
     execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command], { encoding: "utf8", maxBuffer: 8 * 1024 * 1024, windowsHide: true, ...snapshotBudget({}) }, (error, out) => {
       if (error) rejectList(error);

@@ -3,12 +3,12 @@ import type { ChildProcess, ExecFileOptions, ExecFileOptionsWithStringEncoding }
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({ mode: "hang", child: undefined as ChildProcess | undefined,
-  calls: [] as Array<{ command: string; options: ExecFileOptions }> }));
+  calls: [] as Array<{ command: string; query: string; options: ExecFileOptions }> }));
 vi.mock("node:child_process", async (load) => {
   const actual = await load<typeof import("node:child_process")>();
   return { ...actual, execFile: ((command: string, _args: string[], options: ExecFileOptionsWithStringEncoding,
     callback: (error: Error | null, stdout: string, stderr: string) => void) => {
-    state.calls.push({ command, options });
+    state.calls.push({ command, query: _args.at(-1) ?? "", options });
     // Real bounded child, with the Windows query command intercepted only at
     // the OS launch boundary. No CIM claim is made by this cross-platform test.
     state.child = actual.execFile(process.execPath, ["-e", state.mode === "hang"
@@ -18,12 +18,33 @@ vi.mock("node:child_process", async (load) => {
     return state.child;
   }) as typeof actual.execFile };
 });
-import { captureProcessSnapshot, captureProcessSnapshotsByPids } from "../src/process.js";
+import { captureProcessSnapshot, captureProcessSnapshotsByPids, captureStampedProcessSetSnapshot } from "../src/process.js";
 
 const platformDescriptor = Object.getOwnPropertyDescriptor(process, "platform")!;
 afterEach(() => { Object.defineProperty(process, "platform", platformDescriptor); state.calls = []; });
 
 describe("explicit Windows snapshot budget", () => {
+  it("uses one generation of the process table for every depth of a stamped tree", async () => {
+    Object.defineProperty(process, "platform", { value: "win32", configurable: true });
+    state.mode = "success";
+    const stamp = { label: "worker's" };
+    const snapshot = await captureStampedProcessSetSnapshot<typeof stamp>([stamp], {
+      normalizeStamp: (input) => {
+        if ((input as { label?: string })?.label !== stamp.label) throw new Error("missing label");
+        return stamp;
+      },
+      normalizeStampCriteria: () => stamp,
+      stampFields: ["label"],
+      stampFlags: { label: "--fixture-label" },
+    });
+    expect(snapshot.entries[0]?.matches).toEqual([]);
+    expect(state.calls).toHaveLength(1);
+    const [probe] = state.calls;
+    expect(probe!.options.timeout).toBe(5000);
+    expect(probe!.query.match(/Get-CimInstance/g)).toHaveLength(1);
+    expect(probe!.query).toContain("--fixture-label=worker''s");
+  });
+
   it("kills the actual query child and rejects within a caller-supplied budget", async () => {
     Object.defineProperty(process, "platform", { value: "win32", configurable: true });
     state.mode = "hang";

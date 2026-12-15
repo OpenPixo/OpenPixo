@@ -95,7 +95,9 @@ describe('codex live thinking-token reading', () => {
     // signal that `chat-run-messages.ts` deliberately does not store. Replacing
     // one with the other would silently drop a run's cost accounting.
     const events = drive(realTokenUsageFrames().slice(0, 1));
-    expect(events.map((e) => e.type)).toEqual(['usage', 'thinking_tokens']);
+    expect(events.map((e) => e.type)).toEqual(['usage', 'context_usage', 'thinking_tokens']);
+    expect(events[1]).toMatchObject({ usedTokens: 16276, limitTokens: 258400 });
+    expect(events[2]).toMatchObject({ tokens: 28 });
     expect((events[0] as { usage: Record<string, number> }).usage.thought_tokens).toBe(28);
   });
 

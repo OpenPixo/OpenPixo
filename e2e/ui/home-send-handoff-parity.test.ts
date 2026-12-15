@@ -2,7 +2,7 @@ import { expect, test } from '@/playwright/suite';
 import type { Page } from '@playwright/test';
 import { PNG } from 'pngjs';
 
-import { gotoEntryHome } from '@/playwright/local-project';
+import { gotoImageTaskHome, holdProjectCreate, sendFromHome } from '@/playwright/home-send';
 import { comparePngBuffers } from '@/playwright/artifact-render-parity';
 import { applyStandardMocks, routeSuccessfulRuns, suppressWhatsNew } from '@/playwright/mock-factory';
 import { T } from '@/timeouts';
@@ -50,46 +50,6 @@ function deferred() {
     resolve = r;
   });
   return { promise, resolve };
-}
-
-/**
- * Hold POST /api/projects until released so the pending phase can be captured
- * at rest. Records the client-minted project id and every request the page
- * makes before the create answers.
- */
-async function holdProjectCreate(page: Page) {
-  const release = deferred();
-  let requested = false;
-  let projectId: string | null = null;
-  let answered = false;
-  const beforeAnswer: string[] = [];
-  page.on('request', (request) => {
-    if (answered) return;
-    const url = new URL(request.url());
-    beforeAnswer.push(`${request.method()} ${url.pathname}${url.search}`);
-  });
-  page.on('response', (response) => {
-    const request = response.request();
-    if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/projects') {
-      answered = true;
-    }
-  });
-  await page.route('**/api/projects', async (route) => {
-    if (route.request().method() !== 'POST') {
-      await route.fallback();
-      return;
-    }
-    requested = true;
-    projectId = (route.request().postDataJSON() as { id?: string } | null)?.id ?? null;
-    await release.promise;
-    await route.continue();
-  });
-  return {
-    release: release.resolve,
-    requested: () => requested,
-    projectId: () => projectId,
-    requestsBeforeAnswer: () => [...beforeAnswer],
-  };
 }
 
 /**
@@ -175,15 +135,6 @@ async function installMountLog(page: Page): Promise<void> {
   });
 }
 
-async function sendFromHome(page: Page, prompt: string): Promise<void> {
-  const input = page.getByTestId('home-hero-input');
-  await expect(input).toBeVisible({ timeout: T.medium });
-  await input.fill(prompt);
-  const submit = page.getByTestId('home-hero-submit');
-  await expect(submit).toBeEnabled();
-  await submit.click();
-}
-
 /** Rows of a PNG that differ, bucketed into contiguous bands (top → bottom). */
 function diffBands(diffPng: Buffer): Array<{ top: number; bottom: number }> {
   const png = PNG.sync.read(diffPng);
@@ -252,8 +203,8 @@ test.beforeEach(async ({ page }) => {
 test('[P0] the chat and workspace columns do not change across the Home → project hand-off', async ({ page }) => {
   await applyStandardMocks(page);
   const create = await holdProjectCreate(page);
-  await routeSuccessfulRuns(page, { runId: 'home-handoff-parity', events: 'pending' });
-  await gotoEntryHome(page);
+  const runs = await routeSuccessfulRuns(page, { runId: 'home-handoff-parity', events: 'pending' });
+  await gotoImageTaskHome(page);
   await page.addStyleTag({ content: FREEZE_CSS });
   await sendFromHome(page, 'Gamified habit app: draft the onboarding flow.');
 
@@ -274,6 +225,7 @@ test('[P0] the chat and workspace columns do not change across the Home → proj
   // are still held, so nothing but the hand-off itself can have changed.
   await expect(pending).toHaveCount(0, { timeout: T.medium });
   await expect(page).toHaveURL(/\/conversations\//, { timeout: T.long });
+  await runs.expectCount(1, { timeout: T.long });
   await expect(page.locator('[data-testid="chat-log"] .msg.user').first()).toBeVisible({ timeout: T.long });
   await page.waitForTimeout(600);
   const after = {
@@ -297,8 +249,8 @@ test('[P0] the chat and workspace columns do not change across the Home → proj
 test('[P0] the assistant status row shows one label with one class set from the click to the first content', async ({ page }) => {
   await applyStandardMocks(page);
   const create = await holdProjectCreate(page);
-  await routeSuccessfulRuns(page, { runId: 'home-handoff-status', events: 'pending' });
-  await gotoEntryHome(page);
+  const runs = await routeSuccessfulRuns(page, { runId: 'home-handoff-status', events: 'pending' });
+  await gotoImageTaskHome(page);
   await sendFromHome(page, 'Gamified habit app: draft the streak screen.');
 
   // Hold the create long enough that the pending phase is sampled at all.
@@ -307,6 +259,7 @@ test('[P0] the assistant status row shows one label with one class set from the 
   await page.waitForTimeout(600);
   create.release();
   await expect(page.locator('[data-creation-phase="pending"]')).toHaveCount(0, { timeout: T.medium });
+  await runs.expectCount(1, { timeout: T.long });
   await expect(page.locator('[data-testid="chat-log"] .msg.user').first()).toBeVisible({ timeout: T.long });
   // Let the real view's status row settle before reading the log.
   await page.waitForTimeout(800);
@@ -333,8 +286,8 @@ test('[P0] the first turn enters once and nothing remounts or reloads after the 
   await installMountLog(page);
   await applyStandardMocks(page);
   const create = await holdProjectCreate(page);
-  await routeSuccessfulRuns(page, { runId: 'home-handoff-mounts', events: 'pending' });
-  await gotoEntryHome(page);
+  const runs = await routeSuccessfulRuns(page, { runId: 'home-handoff-mounts', events: 'pending' });
+  await gotoImageTaskHome(page);
   await sendFromHome(page, 'Gamified habit app: draft the rewards screen.');
 
   await expect(page.locator('[data-creation-phase="pending"]')).toBeVisible({ timeout: T.short });
@@ -346,6 +299,7 @@ test('[P0] the first turn enters once and nothing remounts or reloads after the 
   // first turn on screen.
   await expect(page.locator('[data-creation-phase="pending"]')).toHaveCount(0, { timeout: T.medium });
   await expect(page).toHaveURL(/\/conversations\//, { timeout: T.long });
+  await runs.expectCount(1, { timeout: T.long });
   await expect(page.locator('[data-testid="chat-log"] .msg.user').first()).toBeVisible({ timeout: T.long });
   await page.waitForTimeout(800);
 
@@ -384,7 +338,7 @@ test('[P0] the first turn stays on screen while the Home uploads outlive the cre
   // vanish until they finished. The turn belongs to the view, not the record.
   await installMountLog(page);
   await applyStandardMocks(page);
-  await routeSuccessfulRuns(page, { runId: 'home-handoff-slow-upload', events: 'pending' });
+  const runs = await routeSuccessfulRuns(page, { runId: 'home-handoff-slow-upload', events: 'pending' });
   const release = deferred();
   let uploadHeld = false;
   await page.route('**/api/projects/*/upload', async (route) => {
@@ -396,7 +350,7 @@ test('[P0] the first turn stays on screen while the Home uploads outlive the cre
     await release.promise;
     await route.continue();
   });
-  await gotoEntryHome(page);
+  await gotoImageTaskHome(page);
   await page.getByTestId('home-hero-file-input').setInputFiles({
     name: 'brief.txt',
     mimeType: 'text/plain',
@@ -408,7 +362,9 @@ test('[P0] the first turn stays on screen while the Home uploads outlive the cre
   await expect.poll(() => uploadHeld, { timeout: T.medium }).toBe(true);
   // Past App's 8s record deadline with the upload still held.
   await page.waitForTimeout(9_500);
+  expect(runs.bodies).toHaveLength(0);
   release.resolve();
+  await runs.expectCount(1, { timeout: T.long });
   await expect(page.locator('[data-testid="chat-log"] .msg.user').first()).toBeVisible({ timeout: T.long });
   await page.waitForTimeout(800);
 

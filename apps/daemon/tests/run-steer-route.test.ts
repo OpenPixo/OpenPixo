@@ -27,6 +27,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { signedHeaders } from './http/signed-request.js';
 import { startServer } from '../src/server.js';
 
 type StartedServer = {
@@ -46,6 +47,8 @@ const TERMINAL = new Set(['succeeded', 'failed', 'canceled']);
 
 describe('POST /api/runs/:id/steer', () => {
   const originalEnv = {
+    CLAUDE_BIN: process.env.CLAUDE_BIN,
+    CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR,
     PIXO_USAGE_EVENTS_URL: process.env.PIXO_USAGE_EVENTS_URL,
     POSTHOG_HOST: process.env.POSTHOG_HOST,
     LANGFUSE_PUBLIC_KEY: process.env.LANGFUSE_PUBLIC_KEY,
@@ -147,8 +150,11 @@ describe('POST /api/runs/:id/steer', () => {
     const bin = await writeParkedClaude(binDir, readyPath, sinkPath);
 
     clearTelemetryEnv();
+    // The startup probe and the configured launch must use the same fixture.
+    process.env.CLAUDE_BIN = bin;
+    process.env.CLAUDE_CONFIG_DIR = binDir;
     started = await startServer({ port: 0, returnServer: true }) as StartedServer;
-    await putConfig(started.url, 'claude', { CLAUDE_BIN: bin });
+    await putConfig(started.url, 'claude', { CLAUDE_BIN: bin, CLAUDE_CONFIG_DIR: binDir });
 
     const project = await createProject(started.url);
     const runId = await startRun(started.url, project, 'anything', 'claude');
@@ -305,6 +311,9 @@ async function writeParkedClaude(dir: string, readyPath: string, sinkPath: strin
   return executable(dir, 'claude-parked', `#!/usr/bin/env node
 const fs = require('node:fs');
 function w(s) { fs.writeSync(1, s); }
+// Only park a real turn. The hidden-flag probe has no chat stream.
+if (process.argv.includes('__pixo_capability_probe__')) { process.exit(1); }
+if (process.argv[2] === 'auth' && process.argv[3] === 'status') { w('Logged in'); process.exit(0); }
 if (process.argv.includes('--version')) { w('claude-code 1.0.0-b11-steer\\n'); process.exit(0); }
 if (process.argv.includes('--help')) { w('Usage: claude -p [--include-partial-messages] [--add-dir DIR]\\n'); process.exit(0); }
 w(JSON.stringify({ type: 'system', subtype: 'init', model: 'claude-b11-steer', session_id: 's-b11' }) + '\\n');
@@ -399,7 +408,7 @@ async function startRun(
 function postSteer(url: string, runId: string, text: string): Promise<Response> {
   return fetch(`${url}/api/runs/${encodeURIComponent(runId)}/steer`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { ...signedHeaders('agent-steer'), 'content-type': 'application/json' },
     body: JSON.stringify({ text }),
   });
 }

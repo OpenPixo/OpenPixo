@@ -53,7 +53,8 @@ export function selectRecipeModel(recipe: Recipe, models: MediaModel[], availabl
     'codex-image'];
   for (const id of own) {
     const model = find(id);
-    if (fits(model) && availableProviders.has(model.provider)) return model;
+    // A configured provider must never substitute for hosted eligibility.
+    if (fits(model) && model.provider !== 'openpixo' && availableProviders.has(model.provider)) return model;
   }
   for (const id of override ? [override] : hosted) {
     const model = find(id);
@@ -65,8 +66,8 @@ export function selectRecipeModel(recipe: Recipe, models: MediaModel[], availabl
   throw new RecipeNoModelError('No usable model: configure a provider with the required capabilities in Settings → Media providers.');
 }
 export function configuredRecipeProviders(config: { providers: Record<string, { configured: boolean; baseUrl?: string; available?: boolean; keyless?: boolean }> }, testMode: boolean): Set<string> {
-  // Hosted models spend credits, so they are never "configured": the recipe route adds
-  // them for an agent's image recipe only, priced and reserved against the art budget.
+  // Hosted models spend credits. The route supplies them separately for
+  // user-confirmed quotes and budgeted agent requests.
   return new Set(MEDIA_PROVIDERS.filter(provider => provider.integrated && provider.id !== 'hyperframes' && provider.id !== 'openpixo'
     && (provider.id === 'stub' ? testMode : provider.id === 'codex-cli' ? config.providers[provider.id]?.available === true : config.providers[provider.id]?.configured
       || (provider.id === 'custom-image' && Boolean(config.providers[provider.id]?.baseUrl))))

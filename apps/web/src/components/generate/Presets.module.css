@@ -40,7 +40,7 @@ ul.stripCards { grid-auto-columns: clamp(180px, 14.5vw, 236px); }
 .cardTitle { color: #fff; font-size: 15px; font-weight: 700; line-height: 1.3; letter-spacing: -.01em; }
 /* 做同款 · price: shown on hover (in place of the title), and kept on the one in the box. */
 .use { position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 3; display: flex; align-items: center; justify-content: center; gap: 8px; height: 38px;
-  border-radius: 999px; color: var(--studio-on-lime, #141128); background: var(--lime); font-size: 13px; font-weight: 750;
+  border-radius: 999px; color: var(--studio-on-lime, #141128); background: var(--lime); font-size: 13px; font-weight: 700;
   box-shadow: 0 10px 24px -10px rgba(196, 245, 66, 0.85); opacity: 0; transform: translateY(6px);
   transition: opacity 200ms cubic-bezier(0.23, 1, 0.32, 1), transform 200ms cubic-bezier(0.23, 1, 0.32, 1); }
 .usePrice { padding: 2px 8px; border-radius: 999px; background: rgba(20, 17, 40, 0.14); font-size: 12px; font-weight: 700; }
@@ -78,7 +78,7 @@ ul.stripCards { grid-auto-columns: clamp(180px, 14.5vw, 236px); }
 
 .panel { display: flex; flex-direction: column; gap: 10px; min-width: 0; max-height: 80vh; padding: 24px 24px 22px; overflow-y: auto; scrollbar-width: thin; }
 .drawerHeader { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-.drawerTitle { margin: 0; color: #fff; font: 750 24px/1.2 var(--sans); letter-spacing: -.03em; outline: none; }
+.drawerTitle { margin: 0; color: #fff; font: 700 24px/1.2 var(--sans); letter-spacing: -.03em; outline: none; }
 .drawerClose { flex: none; width: 34px; height: 34px; min-height: 0; margin: -4px -6px 0 0; padding: 0; border-radius: 17px; color: var(--ink-2); }
 .drawerLine { margin: 0 0 8px; color: var(--ink-2); font-size: 13.5px; line-height: 1.6; }
 .drawerForm { display: flex; flex: 1; flex-direction: column; gap: 14px; min-width: 0; }
@@ -110,7 +110,7 @@ ul.stripCards { grid-auto-columns: clamp(180px, 14.5vw, 236px); }
   outline: none; border: 0; background-color: rgba(255, 255, 255, 0.07); box-shadow: inset 0 0 0 1px var(--violet), 0 0 0 4px var(--violet-soft); }
 .drawer .studioForm select option { color: var(--ink); background: var(--bg-elevated); }
 /* Generate: the lime button, full width at the foot of the form. */
-.drawer .studioForm button[type='submit'] { width: 100%; height: 48px; margin-top: auto; border: 0; border-radius: 999px; color: var(--studio-on-lime, #141128); font-size: 15px; font-weight: 750;
+.drawer .studioForm button[type='submit'] { width: 100%; height: 48px; margin-top: auto; border: 0; border-radius: 999px; color: var(--studio-on-lime, #141128); font-size: 15px; font-weight: 700;
   background: linear-gradient(120deg, #D6FF5C, var(--lime) 55%, #9BE84A);
   box-shadow: 0 0 0 1px rgba(196, 245, 66, 0.4), 0 14px 34px -12px rgba(196, 245, 66, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.5);
   transition: transform 200ms cubic-bezier(0.23, 1, 0.32, 1), filter 200ms cubic-bezier(0.23, 1, 0.32, 1); }

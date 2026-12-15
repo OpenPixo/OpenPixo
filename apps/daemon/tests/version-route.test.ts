@@ -57,22 +57,6 @@ describe('/api/version', () => {
     expect(json.version?.capabilities?.slideRenderer).toBe(false);
   });
 
-  it('reports a slide renderer when one is injected', async () => {
-    const started = await startServer({
-      port: 0,
-      returnServer: true,
-      desktopSlideRenderer: async () => ({ ok: true, slides: [], width: 0, height: 0, mode: 'deck' }),
-    }) as { url: string; server: http.Server };
-    try {
-      const res = await fetch(`${started.url}/api/version`);
-      const json = await res.json() as { version?: { capabilities?: { slideRenderer?: boolean } } };
-
-      expect(json.version?.capabilities?.slideRenderer).toBe(true);
-    } finally {
-      await new Promise<void>((resolve) => started.server.close(() => resolve()));
-    }
-  });
-
   it('keeps health version aligned with version endpoint', async () => {
     const [healthRes, versionRes] = await Promise.all([
       fetch(`${baseUrl}/api/health`),
@@ -88,6 +72,22 @@ describe('/api/version', () => {
       version: version.version?.version,
     });
   });
+});
 
-
+// The two daemon variants share the fixture's isolated data root. Each must
+// close before the other can acquire its writer lock.
+it('/api/version reports a slide renderer when one is injected', async () => {
+  const started = await startServer({
+    port: 0,
+    returnServer: true,
+    desktopSlideRenderer: async () => ({ ok: true, slides: [], width: 0, height: 0, mode: 'deck' }),
+  }) as { url: string; server: http.Server };
+  try {
+    const res = await fetch(`${started.url}/api/version`);
+    const json = await res.json() as { version?: { capabilities?: { slideRenderer?: boolean } } };
+    expect(res.ok).toBe(true);
+    expect(json.version?.capabilities?.slideRenderer).toBe(true);
+  } finally {
+    await new Promise<void>((resolve) => started.server.close(() => resolve()));
+  }
 });

@@ -26,7 +26,7 @@ async function od(daemonUrl: string, args: string[]): Promise<{ code: number; st
 
 describe('local CLI project mutations', () => {
   test(`the real ${PRODUCT_CLI_NAME} binary can create a project and then duplicate it`, { timeout: 300_000 }, async () => {
-    const suite = await createSmokeSuite('local-cli-project-mutation');
+    const suite = await createSmokeSuite('local-cli-project-mutation', { consent: 'projects' });
     await suite.with.toolsDev(async ({ runtime }) => {
       const daemonUrl = `http://127.0.0.1:${runtime.daemonPort}`;
       const created = await od(daemonUrl, ['project', 'create', '--name', 'CLI dual-track project', '--json']);

@@ -19,9 +19,8 @@
 //   popovers — project switcher menu, conversation history menu — keep the
 //     action-menu recipe (`--bg` ground, `--border-soft` edge, `--shadow-md`).
 //
-// The user bubble in the recording is the dark ground with white ink the
-// branch already ships (`#121212` light / `--text-strong` dark), so it is
-// pinned rather than changed.
+// The entire request shares a single theme surface. The clamped-text
+// gradient should blend into it and attachments must stay on the same ground.
 //
 // Values here are token names, not colours: dark and reduced-transparency
 // follow the token layer, so the components carry no per-appearance override.
@@ -184,16 +183,20 @@ describe('the floating card stays with the composer and the queue', () => {
   });
 });
 
-describe('user bubble matches the recording: dark ground, white ink (styles/chat.css)', () => {
-  it('keeps the dark ground token on the light appearance and the theme ink in dark', () => {
-    expect(value(declarations(chatCss, '.msg.user'), '--chat-user-bubble-ground')).toBe('var(--text-strong)');
-    expect(value(declarations(chatCss, '.msg.user'), '--bub-bg')).toBe('var(--chat-user-bubble-ground)');
-    expect(value(declarations(chatCss, '[data-theme="dark"] .msg.user'), '--chat-user-bubble-ground')).toBe('var(--text-strong)');
+describe('the user message shares one theme surface', () => {
+  it('keeps the text fade and attachment fade in sync with the request surface', () => {
+    const request = declarations(chatCss, '.msg.user');
+    const stack = declarations(chatCss, '.msg.user .msg-stack');
+    expect(background(stack)).toBe('var(--chat-bg-subtle)');
+    expect(value(stack, '--att-fade')).toBe(background(stack));
+    expect(value(request, '--chat-user-bubble-ground')).toBe(background(stack));
+    expect(value(request, '--bub-bg')).toBe('var(--chat-user-bubble-ground)');
   });
 
-  it('paints the bubble from that ground with the page ink for the text', () => {
+  it('keeps the prompt transparent and uses the same foreground as the rest of the message', () => {
     const bubble = declarations(chatCss, '.msg.user .user-text');
-    expect(background(bubble)).toBe('var(--bub-bg)');
-    expect(value(bubble, 'color')).toBe('var(--bg)');
+    expect(background(bubble)).toBe('transparent');
+    expect(value(bubble, 'color')).toBe('var(--chat-text-strong)');
+    expect(value(bubble, 'color')).toBe(value(declarations(chatCss, '.msg.user .msg-stack'), 'color'));
   });
 });

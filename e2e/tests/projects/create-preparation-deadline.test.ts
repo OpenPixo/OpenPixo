@@ -17,7 +17,7 @@ type ProjectListResponse = { projects: Array<{ id: string }> };
 
 describe('project create preparation deadline', () => {
   test('a stalled create answers 504 PROJECT_CREATE_PREPARATION_TIMEOUT and persists nothing', async () => {
-    const suite = await createSmokeSuite('project-create-preparation-deadline');
+    const suite = await createSmokeSuite('project-create-preparation-deadline', { consent: 'projects' });
 
     await suite.with.toolsDev(async ({ webUrl }) => {
       const base = webUrl.replace(/\/$/, '');

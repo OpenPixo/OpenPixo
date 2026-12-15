@@ -35,7 +35,7 @@ function delay(ms: number): Promise<void> {
 
 describe('dialog task completeness (#1247)', () => {
   test('unfinished / stopped / truncated runs never read as Completed', async () => {
-    const suite = await createSmokeSuite('dialog-task-completeness');
+    const suite = await createSmokeSuite('dialog-task-completeness', { consent: 'dialog' });
 
     await suite.with.toolsDev(async ({ webUrl }) => {
       const fakeAgents = await createFakeAgentRuntimes({

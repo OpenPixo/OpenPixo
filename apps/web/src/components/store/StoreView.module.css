@@ -52,7 +52,7 @@
 .installError { color: var(--red); }
 
 .gridHead { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; margin: 32px 0 16px; }
-.gridHead h2 { margin: 0; font: 650 20px var(--sans); letter-spacing: -.02em; }
+.gridHead h2 { margin: 0; font: 600 20px var(--sans); letter-spacing: -.02em; }
 .gridHead p { flex-basis: 100%; margin: 0; color: var(--text-muted); font-size: 14px; }
 .gridCount { color: var(--faint); font: 400 13px var(--mono); }
 .items { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin: 0; padding: 0; list-style: none; }

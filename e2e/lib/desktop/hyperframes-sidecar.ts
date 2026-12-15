@@ -4,12 +4,13 @@ import { join } from 'node:path';
 import {
   bootstrapSidecarProcess,
   isCurrentSidecarLauncher,
+  LaunchPeer,
   readCurrentSidecarStamp,
   SidecarFactory,
 } from '@openpixo/sidecar';
 import {
   SIDECAR_MESSAGES,
-  type DesktopRenderFramesInput,
+  normalizeDesktopSidecarMessage,
 } from '@openpixo/sidecar-proto';
 import { PNG } from 'pngjs';
 
@@ -31,30 +32,37 @@ if (isCurrentSidecarLauncher() && await bootstrapSidecarProcess(stamp, resources
   process.exit(0);
 }
 
+const peer = LaunchPeer.consume();
 const framePng = solidPng(320, 180);
 const client = SidecarFactory.create({
   handlers: {
     async [SIDECAR_MESSAGES.RENDER_FRAMES](rawInput) {
-      const input = rawInput as DesktopRenderFramesInput;
-      await Promise.all([
-        mkdir(input.outputDir, { recursive: true }),
-        writeFile(capturePath!, input.html, 'utf8'),
-      ]);
-      for (let frame = 0; frame < 3; frame += 1) {
-        await writeFile(
-          join(input.outputDir, `frame-${String(frame).padStart(8, '0')}.png`),
-          framePng,
-        );
-      }
-      return {
-        duration: 0.1,
-        fps: 30,
-        frameCount: 3,
-        framePattern: join(input.outputDir, 'frame-%08d.png'),
-        height: 180,
-        ok: true,
-        width: 320,
-      };
+      const type = SIDECAR_MESSAGES.RENDER_FRAMES;
+      return peer.receive(type, rawInput, async payload => {
+        const request = normalizeDesktopSidecarMessage({ type, input: payload });
+        if (request.type !== type) throw new Error('Expected a frame render request');
+        const { input } = request;
+        if (input.width !== 320 || input.height !== 180 || input.fps !== 30) throw new Error('Unexpected fixture frame size or rate');
+        await Promise.all([
+          mkdir(input.outputDir, { recursive: true }),
+          writeFile(capturePath!, input.html, 'utf8'),
+        ]);
+        for (let frame = 0; frame < 3; frame += 1) {
+          await writeFile(
+            join(input.outputDir, `frame-${String(frame).padStart(8, '0')}.png`),
+            framePng,
+          );
+        }
+        return {
+          duration: 0.1,
+          fps: 30,
+          frameCount: 3,
+          framePattern: join(input.outputDir, 'frame-%08d.png'),
+          height: 180,
+          ok: true,
+          width: 320,
+        };
+      });
     },
   },
   lifecycle: {

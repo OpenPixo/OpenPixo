@@ -339,26 +339,23 @@ function resolved(el: Element): Record<Prop, string> {
   return out;
 }
 
-/* ── 交付稿的九项(真机量出,见文件头) ─────────────────────────────── */
+/* ── 共享小号按钮与表单底栏的组合 ─────────────────────────────── */
 
 const DESIGN_SKIP: Record<Prop, string> = {
   'background-color': 'transparent',
   'border-top-width': '0px',
   'border-top-style': 'none',
-  // 稿子那颗是 `currentcolor`(它的 `.btn` 一条描边都不写),我们从
-  // `primitives.css` 的 `button.ghost { border-color: transparent }` 拿到 transparent。
-  // 宽度两边都是 0,这一项画不出来 —— 留在表里只为把「两态一致」比全。
-  'border-top-color': 'transparent',
-  'border-radius': '999px',
+  'border-top-color': 'currentcolor',
+  'border-radius': '10px',
   'padding-top': '4px',
   'padding-right': '0px',
   'padding-bottom': '4px',
   'padding-left': '0px',
   'font-weight': '600',
-  'font-size': '12px',
-  color: '#5c5c5c',
-  height: 'auto',
-  'box-shadow': '<unset>',
+  'font-size': '13px',
+  color: '#5C5C66',
+  height: '28px',
+  'box-shadow': 'var(--button-shadow)',
 };
 
 const DESIGN_RIGHT_GHOST: Record<Prop, string> = {
@@ -408,11 +405,11 @@ describe('question-form 底栏「跳过」两态一致', () => {
     // (`.btn:disabled { background: var(--bg-subtle) }`)。解析器要是瞎了,
     // 这条会掉成 transparent,而「两态一致」就会假绿。
     const busy = resolved(submitButton(mount(FLAT, true)));
-    expect(busy['background-color']).toBe('#ededed');
-    expect(busy.color).toBe('#bdbdbd');
+    expect(busy['background-color']).toBe('#F6F6F7');
+    expect(busy.color).toBe('#5C5C66');
   });
 
-  it('终态逐项对上交付稿', () => {
+  it('终态逐项对齐共享小号按钮', () => {
     const idle = resolved(skipButton(mount(FLAT, false)));
     expect(idle).toEqual(DESIGN_SKIP);
   });

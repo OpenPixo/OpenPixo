@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -80,7 +80,7 @@ describe("resolveSigntoolPath", () => {
 const azureEnv = {
   PIXO_WIN_SIGN_PUBLISHER: "CN=Example",
   PIXO_WIN_SIGN_AZURE_ACCOUNT: "openpixo-signing",
-  PIXO_WIN_SIGN_AZURE_DLIB: "C:\\tools\\artifact-signing\\bin\\x64\\Azure.CodeSigning.Dlib.dll",
+  PIXO_WIN_SIGN_AZURE_DLIB: resolve("artifact-signing", "bin", "x64", "Azure.CodeSigning.Dlib.dll"),
   PIXO_WIN_SIGN_AZURE_ENDPOINT: "https://eus.codesigning.azure.net/",
   PIXO_WIN_SIGN_AZURE_PROFILE: "openpixo-public",
 };
@@ -164,6 +164,7 @@ describe("resolveWinSigningConfig", () => {
   });
 
   it("keys signed caches by the Artifact Signing account and profile, not a rotating thumbprint", () => {
+    vi.stubEnv("PIXO_WIN_SIGN_METHOD", "azure-artifact-signing");
     for (const [key, value] of Object.entries(azureEnv)) vi.stubEnv(key, value);
     const config = { signed: true } as ToolPackConfig;
     const key = resolveWinSigningCacheKey(config);

@@ -4,6 +4,8 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { WIN_PREBUNDLE_RUNTIME_DEPENDENCIES } from "@/win/prebundle.js";
+
 import type { ToolPackConfig } from "@/config/index.js";
 import { INTERNAL_PACKAGES } from "@/win/constants.js";
 import { createWinPackagedAppCacheKey, createWorkspaceTarballsCacheKey } from "@/win/app.js";
@@ -180,8 +182,8 @@ describe("createWinPackagedAppCacheKey", () => {
         { fileName: "platform.tgz", packageName: "@openpixo/platform" },
       ])).resolves.not.toBe(baseline);
       await expect(createWinPackagedAppCacheKey(config, "tarballs-a", packedTarballs, {
-        "hyperframes": "0.8.1",
-        "sharp": "0.35.4",
+        ...WIN_PREBUNDLE_RUNTIME_DEPENDENCIES,
+        "playwright-core": "1.59.0",
       })).resolves.not.toBe(baseline);
       await expect(createWinPackagedAppCacheKey(
         createConfig(root, "server"),

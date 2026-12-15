@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { signedHeaders } from './http/signed-request.js';
+
 type StartedServer = {
   url: string;
   server: http.Server;
@@ -58,6 +60,9 @@ type RunResultPackageBody = {
   artifacts: Array<unknown>;
 };
 
+// The signed request fixture and the dynamically loaded server share desktop auth.
+vi.hoisted(() => vi.resetModules());
+
 describe('daemon startup route smoke', () => {
   let started: StartedServer;
   let dataDir: string;
@@ -66,7 +71,6 @@ describe('daemon startup route smoke', () => {
   beforeAll(async () => {
     dataDir = await mkdtemp(join(tmpdir(), 'pixo-server-startup-smoke-'));
     process.env.PIXO_DATA_DIR = dataDir;
-    vi.resetModules();
     const { startServer } = await import('../src/server.js') as ServerModule;
     started = await startServer({ port: 0, returnServer: true });
   });
@@ -76,7 +80,8 @@ describe('daemon startup route smoke', () => {
     await new Promise<void>((resolve) => started.server.close(() => resolve()));
     const { closeDatabase } = await import('../src/db.js');
     closeDatabase();
-    await rmRecursiveWithRetry(dataDir);
+    // A finishing automatic checkpoint can still hold the project folder open on Windows.
+    await rm(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     if (originalDataDir === undefined) delete process.env.PIXO_DATA_DIR;
     else process.env.PIXO_DATA_DIR = originalDataDir;
     vi.resetModules();
@@ -751,7 +756,7 @@ async function createProject(url: string, caseId: string): Promise<{
   const projectId = `startup-run-${caseId}`;
   const projectResponse = await fetch(`${url}/api/projects`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { ...signedHeaders('project-create'), 'content-type': 'application/json' },
     body: JSON.stringify({
       id: projectId,
       name: `Startup run smoke ${caseId}`,
@@ -798,7 +803,7 @@ async function createRunForProject(url: string, input: {
   const assistantMessageId = `assistant-${input.caseId}`;
   const runResponse = await fetch(`${url}/api/runs`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { ...signedHeaders('agent-start', input.projectId), 'content-type': 'application/json' },
     body: JSON.stringify({
       projectId: input.projectId,
       conversationId: input.conversationId,
@@ -892,6 +897,12 @@ async function cancelRun(url: string, runId: string): Promise<RunStatus> {
   return body.run;
 }
 
+const CLAUDE_FIXTURE = `#!/usr/bin/env node
+if (process.argv[2] === 'auth' && process.argv[3] === 'status') {
+  console.log('Logged in');
+  process.exit(0);
+}`;
+
 async function executableFixture(bin: string): Promise<string> {
   if (process.platform !== 'win32') return bin;
   const command = `${bin}.cmd`;
@@ -901,7 +912,7 @@ async function executableFixture(bin: string): Promise<string> {
 
 async function writeFailingClaudeBin(dir: string, name: string, stderr: string): Promise<string> {
   const bin = join(dir, name);
-  await writeFile(bin, `#!/usr/bin/env node
+  await writeFile(bin, `${CLAUDE_FIXTURE}
 if (process.argv.includes('--version')) {
   console.log('claude 0.0.0-smoke');
   process.exit(0);
@@ -919,7 +930,7 @@ process.exit(1);
 
 async function writeHangingClaudeBin(dir: string, name: string): Promise<string> {
   const bin = join(dir, name);
-  await writeFile(bin, `#!/usr/bin/env node
+  await writeFile(bin, `${CLAUDE_FIXTURE}
 if (process.argv.includes('--version')) {
   console.log('claude 0.0.0-smoke');
   process.exit(0);
@@ -941,7 +952,7 @@ async function writeCancelErrorClaudeBin(
   errorTiming: 'before-cancel' | 'after-cancel' = 'after-cancel',
 ): Promise<string> {
   const bin = join(dir, name);
-  await writeFile(bin, `#!/usr/bin/env node
+  await writeFile(bin, `${CLAUDE_FIXTURE}
 const fs = require('node:fs');
 function writeFrame(frame) {
   fs.writeSync(1, JSON.stringify(frame) + '\\n');
@@ -991,7 +1002,7 @@ setInterval(() => {}, 1000);
 
 async function writeSuccessfulClaudeBin(dir: string, name: string): Promise<string> {
   const bin = join(dir, name);
-  await writeFile(bin, `#!/usr/bin/env node
+  await writeFile(bin, `${CLAUDE_FIXTURE}
 if (process.argv.includes('--version')) {
   console.log('claude 0.0.0-smoke');
   process.exit(0);
@@ -1081,18 +1092,4 @@ async function waitForFile(filePath: string): Promise<void> {
     }
   }
   throw new Error(`file did not appear: ${filePath}`);
-}
-
-async function rmRecursiveWithRetry(target: string): Promise<void> {
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    try {
-      await rm(target, { recursive: true, force: true });
-      return;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOTEMPTY' || attempt === 4) {
-        throw error;
-      }
-      await delay(100 * (attempt + 1));
-    }
-  }
 }

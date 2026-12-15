@@ -125,18 +125,13 @@ const BASELINE_WEIGHT = '500';
  * 旁边那两处 `BASELINE_WEIGHT` 仍是 500,因为稿子在 `.ak` / `.own-ta` 上**亲自写了** 500。
  */
 const OPT_AT_REST_WEIGHT = '400';
-/** `--text-muted`(稿子 tokens.css:63)。 */
-const TEXT_MUTED = '#5c5c5c';
-/** `--text-strong`(稿子 tokens.css:62)。 */
-const TEXT_STRONG = '#202020';
-/** `--text-soft`(稿子 tokens.css:64)。 */
-const TEXT_SOFT = '#848484';
-/** `--brand-text`(稿子 tokens.css:76)。 */
-const BRAND_TEXT = '#0d5400';
-/** `--sans`(稿子 tokens.css:155);jsdom 把逗号后的空格吃掉,比较前统一归一。 */
-const SANS = '"Albert Sans", "PingFang SC", "Microsoft YaHei", sans-serif';
-/** `--mono`(稿子 tokens.css:156)。 */
-const MONO = '"JiduMono Pro", ui-monospace, "SFMono-Regular", monospace';
+// 当前亮色主题。字号与字重覆盖组件的实际层叠，颜色和字体跟随应用主题。
+const TEXT_MUTED = '#5C5C66';
+const TEXT_STRONG = '#111114';
+const TEXT_SOFT = '#5C5C66';
+const BRAND_TEXT = '#6C4BFF';
+const SANS = 'var(--font-geist-sans, "Geist"), "PingFang SC", "Microsoft YaHei", system-ui, sans-serif';
+const MONO = 'var(--font-geist-mono, "Geist Mono"), "PingFang SC", "Microsoft YaHei", ui-monospace, monospace';
 const tidy = (v: string): string => v.replace(/\s*,\s*/g, ', ').trim();
 
 function mount(form: QuestionForm, over: Record<string, unknown> = {}): HTMLElement {
@@ -226,7 +221,7 @@ describe('① 字号 / 字色 1:1 —— 逐格对着稿子那条规则读', () 
     expect(measured['font-size'], 'token 没解开 —— 下面全组的比较都不成立').toBe(T_BODY);
   });
 
-  it('分组标签 —— 稿子 `361b78253e:1530-1533`(12px / #5c5c5c / 500)', () => {
+  it('分组标签采用当前主题', () => {
     //   .language-group-label { display:block; padding:7px 10px 3px;
     //     color: var(--text-muted); font-size: var(--t-cap); font-weight: 500; }
     const measured = CSS.resolved(pick(mount(SELECT_FORM), '.qf-select-group-label'));
@@ -235,7 +230,7 @@ describe('① 字号 / 字色 1:1 —— 逐格对着稿子那条规则读', () 
     expect(measured['font-weight']).toBe('500');
   });
 
-  it('行尾副标 —— 稿子 `361b78253e:1543-1547`(12px / #5c5c5c)', () => {
+  it('行尾副标采用当前主题', () => {
     //   .language-option .language-code { margin-inline-start:auto;
     //     color: var(--text-muted); font-size: var(--t-cap); font-variant-numeric: tabular-nums; }
     const measured = CSS.resolved(pick(mount(SELECT_FORM), '.qf-select-trailing'));
@@ -243,7 +238,7 @@ describe('① 字号 / 字色 1:1 —— 逐格对着稿子那条规则读', () 
     expect(measured['color']).toBe(TEXT_MUTED);
   });
 
-  it('颜色那两句小标题 —— 稿子 `361b78253e:1566-1570`(12px / #202020)', () => {
+  it('颜色那两句小标题采用当前主题', () => {
     //   .color-field legend, .color-label { display:block; margin:0 0 6px;
     //     font-size: var(--t-mini); font-weight: 600; color: var(--text-strong); }
     const legends = [...mount(COLOR_FORM).querySelectorAll('.qf-color-legend')];
@@ -274,7 +269,7 @@ describe('① 字号 / 字色 1:1 —— 逐格对着稿子那条规则读', () 
     expect(CSS.resolved(label)['font-weight']).toBe('600');
   });
 
-  it('色值输入框 —— 稿子 `361b78253e:1594-1599`(12px / #202020 / mono)', () => {
+  it('色值输入框采用当前主题', () => {
     //   .color-hex { …; color: var(--text-strong);
     //     font-family: var(--mono); font-size: var(--t-mini); }
     const container = mount(COLOR_FORM);
@@ -287,7 +282,7 @@ describe('① 字号 / 字色 1:1 —— 逐格对着稿子那条规则读', () 
     expect(tidy(getComputedStyle(hex).getPropertyValue('--mono'))).toBe(MONO);
   });
 
-  it('颜色实时预览 —— 稿子 `361b78253e:1603-1608`(12px / min-height 48px)', () => {
+  it('颜色实时预览采用当前主题', () => {
     //   .color-preview { min-height:48px; display:flex; align-items:center;
     //     padding:9px 11px; border:1px solid var(--border); border-radius: var(--radius);
     //     background: color-mix(in srgb, var(--choice-color) 12%, var(--bg));
@@ -298,7 +293,7 @@ describe('① 字号 / 字色 1:1 —— 逐格对着稿子那条规则读', () 
     expect(measured['min-height']).toBe('48px');
   });
 
-  it('滑杆两端的数字 —— 稿子 `361b78253e:1770-1773`(12px / #5c5c5c)', () => {
+  it('滑杆两端的数字采用当前主题', () => {
     //   .amount-limits { display:flex; justify-content:space-between;
     //     color: var(--text-muted); font-size: var(--t-cap); font-variant-numeric: tabular-nums; }
     const measured = CSS.resolved(pick(mount(AMOUNT_FORM), '.qf-amount-limits'));
@@ -368,7 +363,7 @@ describe('③⑦ 「已确认」陈述块跟上最新稿', () => {
     return pick(container, '.answered');
   };
 
-  it('③ 关键词 `.ak` —— 稿子 `361b78253e:2099`(500 / #848484)', () => {
+  it('③ 关键词 `.ak`采用当前主题', () => {
     //   .answered .ak { margin-inline-end:6px; color: var(--text-soft); font-weight: 500; }
     // 三版稿子(`8015870095` / `853da24ea5` / `361b78253e`)同值,这一格没分叉。
     const measured = CSS.resolved(pick(answered(), '.ak'));
@@ -376,7 +371,7 @@ describe('③⑦ 「已确认」陈述块跟上最新稿', () => {
     expect(measured['color']).toBe(TEXT_SOFT);
   });
 
-  it('⑦ 「已确认」那个词 —— 稿子 `361b78253e:2081`(14px / #0d5400)', () => {
+  it('⑦ 「已确认」那个词采用当前主题', () => {
     //   .answered .k { margin-bottom:3px; font-size: var(--t-lead); color: var(--brand-text); }
     // 字号那一条是 `853da24ea5` 才补上的,交付稿 `8015870095:2124` 还没有。跟最新版。
     const measured = CSS.resolved(pick(answered(), '.k'));
@@ -453,7 +448,7 @@ describe('⑤ 选项行一族跟上 500 基线', () => {
     const container = mount(RADIO_FORM);
     const chip = pick(container, '.qf-chip');
     const sources = CSS.declaring(chip, 'font-weight').map((r) => r.selector);
-    expect(sources, '样式链没注全 —— 全局原语那条不在,这一量不成立').toContain('button');
+    expect(sources, '样式链没注全 —— 全局原语那条不在,这一量不成立').toContain(':where(button)');
     expect(sources, '`.qf-chip` 自己没给字重,静息档是从全局原语漏下来的').toContain('.qf-chip');
     expect(CSS.resolved(chip)['font-weight']).toBe(OPT_AT_REST_WEIGHT);
   });
@@ -498,7 +493,7 @@ describe('⑥ 数值滑块照最新稿 —— 数字框成框、轨道换圆角�
     return pick<HTMLInputElement>(container, '.qf-amount-value');
   };
 
-  it('读数行 —— 稿子 `361b78253e:1722-1725`(min-height 42px / #202020)', () => {
+  it('读数行采用当前主题', () => {
     //   .amount-readout { min-height:42px; display:flex; align-items:flex-start;
     //     justify-content:center; gap:4px; color: var(--text-strong);
     //     font-variant-numeric: tabular-nums; }
@@ -538,7 +533,7 @@ describe('⑥ 数值滑块照最新稿 —— 数字框成框、轨道换圆角�
     const measured = CSS.resolved(box());
     expect(measured['border-top-style'], '还是无边的那一版').toBe('solid');
     expect(measured['border-top-width']).toBe('1px');
-    expect(measured['border-top-color']).toBe('#dbdbdb');
+    expect(measured['border-top-color']).toBe('rgba(17, 17, 20, 0.12)');
   });
 
   it('描边之后尺寸按边框盒算 —— 不然 1.35em 会连描边一起往外长', () => {
@@ -551,7 +546,7 @@ describe('⑥ 数值滑块照最新稿 —— 数字框成框、轨道换圆角�
     const el = box();
     fireEvent.mouseOver(el);
     if (!el.matches(':hover')) throw new Error('指针没停上去 —— 这一量是假的');
-    expect(CSS.resolved(el)['border-top-color']).toBe('#bdbdbd');
+    expect(CSS.resolved(el)['border-top-color']).toBe('rgba(17, 17, 20, 0.2)');
   });
 
   /*
@@ -566,9 +561,9 @@ describe('⑥ 数值滑块照最新稿 —— 数字框成框、轨道换圆角�
     el.focus();
     if (!el.matches(':focus-visible')) throw new Error('没聚焦上 —— 这一量是假的');
     const measured = CSS.resolved(el);
-    expect(measured['border-top-color']).toBe('#353535');
+    expect(measured['border-top-color']).toBe(BRAND_TEXT);
     expect(measured['box-shadow']).toBe(
-      '0px 0px 0px 2px color-mix(in srgb, #353535 12%, transparent)',
+      '0px 0px 0px 2px #F1EEFF',
     );
   });
 

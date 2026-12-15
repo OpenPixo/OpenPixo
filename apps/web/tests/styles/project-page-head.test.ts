@@ -6,9 +6,7 @@
 //   product recording on OPEND-3178).
 // - The project card's footer keeps the relative time whole: the creator
 //   ellipsises, the time never shrinks (OPEND-3201).
-// - The 全部项目 head is the Demo grid — title on row 1, the collection tabs
-//   and the toolbar cluster on row 2, toolbar right-aligned (OPEND-3108; the
-//   I2 #8186 PR noted `justify-content: flex-end` as the S-series gap).
+// - The projects header wraps search and filters below the title and creation action.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
@@ -84,35 +82,38 @@ describe('project card footer keeps the time whole (OPEND-3201)', () => {
   });
 });
 
-describe('全部项目 page head (OPEND-3108)', () => {
-  it('lays the title on row 1 and the tabs + toolbar on row 2, toolbar right-aligned', () => {
-    const head = declarations(recentProjectsCss, '.recent-projects__head--personal');
-    expect(lastValue(head, 'display')).toBe('grid');
-    expect(lastValue(head, 'grid-template-columns')).toBe('minmax(0, 1fr) auto');
+describe('full-page projects header', () => {
+  const headerCss = readFileSync(new URL('../../src/components/RecentProjectsStrip.module.css', import.meta.url), 'utf8');
 
-    const title = declarations(recentProjectsCss, '.recent-projects__head--personal .recent-projects__title-block');
-    expect(lastValue(title, 'grid-row')).toBe('1');
-    expect(lastValue(title, 'grid-column')).toBe('1 / -1');
-
-    const tabs = declarations(recentProjectsCss, '.recent-projects__collection-switch');
-    expect(lastValue(tabs, 'grid-row')).toBe('2');
-    expect(lastValue(tabs, 'grid-column')).toBe('1');
-
-    const controls = declarations(recentProjectsCss, '.recent-projects__head--personal .recent-projects__controls');
-    expect(lastValue(controls, 'grid-row')).toBe('2');
-    expect(lastValue(controls, 'grid-column')).toBe('2');
-    expect(lastValue(controls, 'justify-self')).toBe('end');
+  it('keeps the title and creation action together above a flexible search and right-aligned controls', () => {
+    const head = declarations(headerCss, '.head');
+    expect(lastValue(head, 'display')).toBe('flex');
+    expect(lastValue(head, 'flex-wrap')).toBe('wrap');
+    expect(lastValue(head, 'justify-content')).toBe('space-between');
+    const title = declarations(headerCss, '.titleRow');
+    expect(lastValue(title, 'display')).toBe('flex');
+    expect(lastValue(title, 'flex')).toBe('1 0 100%');
+    expect(lastValue(title, 'justify-content')).toBe('space-between');
+    const search = declarations(headerCss, '.search');
+    expect(lastValue(search, 'flex')).toBe('1 1 180px');
+    expect(lastValue(search, 'min-width')).toBe('0');
+    expect(lastValue(declarations(headerCss, '.search input'), 'min-width')).toBe('0');
+    expect(lastValue(declarations(headerCss, '.head :global(.recent-projects__controls)'), 'flex-wrap')).toBe('wrap');
     expect(lastValue(declarations(recentProjectsCss, '.recent-projects__controls'), 'justify-content')).toBe('flex-end');
   });
 
-  it('draws a tab as a transparent pill that fills only when hovered or current', () => {
-    const option = declarations(recentProjectsCss, '.recent-projects__collection-option');
-    expect(lastValue(option, 'background')).toBe('transparent');
-    // `height: auto` is load-bearing: primitives.css's bare `button { height: 36px }`
-    // would otherwise pin the box and swallow the padding.
-    expect(lastValue(option, 'height')).toBe('auto');
-    expect(lastValue(option, 'border-radius')).toBe('var(--radius-pill)');
-    const current = declarations(recentProjectsCss, '.recent-projects__collection-option[aria-checked="true"]');
-    expect(lastValue(current, 'background')).toBe('var(--bg-subtle)');
+  it('keeps the filter pill transparent until hover and marks the current menu choice', () => {
+    const filter = declarations(recentProjectsCss, '.recent-projects__filter');
+    expect(lastValue(filter, 'background')).toBe('transparent');
+    expect(lastValue(filter, 'height')).toBe('auto');
+    expect(lastValue(filter, 'border-radius')).toBe('var(--radius-pill)');
+    expect(lastValue(declarations(recentProjectsCss, '.recent-projects__filter:hover'), 'background')).toBe('var(--bg-subtle)');
+    const option = '.recent-projects__filter-menu button';
+    expect(lastValue(declarations(recentProjectsCss, option), 'background')).toBe('transparent');
+    for (const state of [':hover', '.is-active']) {
+      const choice = declarations(recentProjectsCss, option + state);
+      expect(lastValue(choice, 'background')).toBe('var(--bg-subtle)');
+      expect(lastValue(choice, 'color')).toBe('var(--accent)');
+    }
   });
 });

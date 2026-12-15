@@ -317,83 +317,72 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-test('[P0] cold-start Home keeps creation pills styled and disabled while plugins settle', async ({ page }, testInfo) => {
-  await page.addInitScript(() => {
-    window.localStorage.removeItem('pixo:home-composer:chip');
-  });
-  for (const viewport of [
-    { width: 1280, height: 900 },
-    { width: 800, height: 900 },
-    { width: 540, height: 900 },
-  ]) {
-    await page.setViewportSize(viewport);
-    await page.unroute('**/api/plugins');
+// Plugin selection now lives in the composer's @ menu. Game creation is
+// independent of this catalogue, so only plugin choices wait for a response.
+async function openPluginSearch(page: Page) {
+  const input = page.getByTestId('home-hero-input');
+  await input.click();
+  await page.keyboard.type('@HyperFrames');
+  const picker = page.getByTestId('home-hero-plugin-picker');
+  await expect(picker).toBeVisible();
+  await picker.getByRole('tab', { name: /^Plugins/ }).click();
+  return picker;
+}
 
+test('[P0] cold-start Home keeps the composer usable and withholds plugin choices while loading', async ({ page }, testInfo) => {
+  for (const width of [1280, 800, 540]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.unroute('**/api/plugins');
     let releasePlugins!: () => void;
-    const pluginsReady = new Promise<void>((resolve) => {
-      releasePlugins = resolve;
-    });
-    await page.route('**/api/plugins', async (route) => {
-      await pluginsReady;
+    const ready = new Promise<void>(resolve => { releasePlugins = resolve; });
+    await page.route('**/api/plugins', async route => {
+      await ready;
       await route.fulfill({ json: { plugins: HOME_PLUGINS } });
     });
 
-    await page.goto('/', { waitUntil: 'domcontentloaded' });
-    await waitForLoadingToClear(page);
-    const typeRow = homeTemplateTrigger(page);
+    await gotoEntryHome(page);
+    const picker = page.getByTestId('home-hero-plugin-picker');
     try {
-      await expect(typeRow).toBeVisible();
-      await expect(page.getByTestId('home-hero-examples-loading')).toHaveCount(0);
-      await expect(page.getByTestId('home-hero-plugin-presets')).toHaveCount(0);
-      await expect(typeRow).toBeDisabled();
-      const primaryPill = page.getByTestId('home-hero-type-pill-image');
-      await expect(primaryPill).toBeDisabled();
-      const pillBackground = await primaryPill.evaluate((element) => getComputedStyle(element).backgroundColor);
-      await expect(typeRow).toHaveCSS('background-color', pillBackground);
-      await expect(typeRow).toHaveCSS('border-top-width', '1px');
-      await expect(typeRow).toHaveCSS('box-shadow', 'none');
-      await expect(page.getByTestId('home-hero-template-picker')).toHaveCount(0);
       await expect(page.getByTestId('home-hero-submit')).toBeDisabled();
-      await testInfo.attach(`home-type-loading-${viewport.width}`, {
+      await expect(page.getByTestId('home-hero-input')).toBeEditable();
+      await openPluginSearch(page);
+      await expect(picker.getByText('Loading context…')).toBeVisible();
+      await expect(picker.getByRole('option')).toHaveCount(0);
+      await expect(picker).toBeInViewport();
+      await testInfo.attach(`home-plugins-loading-${width}`, {
         body: await page.screenshot(), contentType: 'image/png',
       });
     } finally {
       releasePlugins();
     }
-
-    await waitForLoadingToClear(page);
-    await expect(typeRow).toBeEnabled();
-    await expect(page.getByTestId('home-hero-type-pills')).toBeVisible();
-    await expect(page.getByTestId('home-hero-template-picker')).toHaveCount(0);
-
-    await pickHomeTemplate(page, 'image');
-    await expect(page.getByTestId('home-hero-plugin-presets')).toBeVisible();
-    await expect(typeRow).toBeVisible();
-    await pickHomeTemplate(page, 'audio');
+    const choice = picker.getByRole('option', { name: /HyperFrames/i });
+    await expect(choice).toBeEnabled();
+    await choice.click();
+    await expect(picker).toBeHidden();
+    await expect(page.getByTestId('home-hero-input')).toContainText(/HyperFrames/i);
   }
 });
 
-test('[P0] failed initial catalog releases the type picker without claiming a default selection', async ({ page }) => {
+test('[P0] failed initial catalog leaves the plugin search empty until a successful reload', async ({ page }) => {
   let failCatalog = true;
-  await page.route('**/api/plugins', async (route) => {
+  await page.route('**/api/plugins', async route => {
     await route.fulfill(failCatalog
       ? { status: 503, json: { error: 'Catalog temporarily unavailable' } }
       : { json: { plugins: HOME_PLUGINS } });
   });
-  await page.goto('/', { waitUntil: 'domcontentloaded' });
-  await waitForLoadingToClear(page);
-  await expect(homeTemplateTrigger(page)).toBeEnabled();
-  await expect(page.getByTestId('home-hero-template-picker')).toHaveCount(0);
-  const menu = await openHomeTemplates(page);
-  await expect(menu.locator('[aria-selected="true"]')).toHaveCount(0);
+  await gotoEntryHome(page);
+  const picker = await openPluginSearch(page);
+  await expect(picker.getByText(/No results for/)).toBeVisible();
+  await expect(picker.getByRole('option')).toHaveCount(0);
   await page.keyboard.press('Escape');
+  await expect(picker).toBeHidden();
+  await expect(page.getByTestId('home-hero-input')).toBeEditable();
 
   failCatalog = false;
   await page.reload({ waitUntil: 'domcontentloaded' });
   await waitForLoadingToClear(page);
-  await expect(homeTemplateTrigger(page)).toBeEnabled();
-  await expect(page.getByTestId('home-hero-type-pills')).toBeVisible();
-  await expect(page.getByTestId('home-hero-template-picker')).toHaveCount(0);
+  const reloaded = await openPluginSearch(page);
+  await expect(reloaded.getByRole('option', { name: /HyperFrames/i })).toBeEnabled();
 });
 
 test('[P1] last project list row keeps its overflow menu inside the viewport', async ({ page }) => {

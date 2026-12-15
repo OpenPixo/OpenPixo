@@ -215,15 +215,15 @@ const clickUpdaterRailExpression = `
 const packagedOnboardingExpression = `
   (() => {
     const onboardingShell = document.querySelector('.entry-shell--onboarding');
-    const onboardingModal = document.querySelector('.entry-onboarding-modal');
-    // Identity is the first gate; runtime selection follows Cloud sign-in.
-    const cloudSignIn = document.querySelector('.onboarding-cloud__primary');
+    const ownTools = document.querySelector('[data-testid="onboarding-own-tools"]');
+    const cloudSignIn = document.querySelector('[data-testid="onboarding-credits-choice"]');
 
     return {
-      cloudSignInVisible: cloudSignIn instanceof HTMLElement,
+      cloudSignInVisible: cloudSignIn instanceof HTMLElement && cloudSignIn.getClientRects().length > 0
+        && ownTools instanceof HTMLElement && ownTools.getClientRects().length > 0,
       href: location.href,
-      onboardingVisible: onboardingShell instanceof HTMLElement && onboardingModal instanceof HTMLElement,
-      text: onboardingModal?.textContent?.trim().slice(0, 2000) ?? null,
+      onboardingVisible: onboardingShell instanceof HTMLElement && onboardingShell.getClientRects().length > 0,
+      text: onboardingShell?.textContent?.trim().slice(0, 2000) ?? null,
       title: document.title,
     };
   })()

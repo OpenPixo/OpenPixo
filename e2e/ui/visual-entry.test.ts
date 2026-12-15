@@ -1,22 +1,16 @@
 import { expect, test } from '@/playwright/suite';
-import { ensureRailOpen } from '@/playwright/rail';
+import type { Locator, Page } from '@playwright/test';
 import { T } from '@/timeouts';
 import {
   captureVisual,
   captureVisualTarget,
   configureVisualPage,
   gotoVisualHome,
-  scrollVisualLocatorIntoStableView,
   VISUAL_CLI_AGENTS,
   waitForVisualFonts,
   waitForVisualProjects,
 } from '@/playwright/visual';
 
-// The step past sign-in had no baseline at all, so the one surface whose whole
-// job is to line up a two-column grid of detected CLIs was invisible to the
-// visual suite. `visual-avatar-local-agent-list` covers the avatar menu's agent
-// list — a different component — and stayed 0px through an alignment change to
-// this one.
 test('[P2] captures the onboarding Local Agent CLI list surface', async ({ page }) => {
   test.setTimeout(T.xlong);
 
@@ -33,16 +27,17 @@ test('[P2] captures the onboarding Local Agent CLI list surface', async ({ page 
 
   await page.getByRole('button', { name: /^(Get started|开始使用)$/ }).click();
 
-  // One list of AI rows: each detected agent, then "Use an API key".
+  // The image setup step precedes the agent list. No provider check is needed.
+  await page.getByTestId('onboarding-skip').or(page.getByTestId('onboarding-step-continue')).click();
+
   const panel = page.getByRole('radiogroup', { name: /How OpenPixo runs tasks|OpenPixo 的运行方式/ });
   await expect(panel).toBeVisible({ timeout: T.medium });
   const chips = panel.getByTestId('onboarding-agent-card');
-  // More than one card is the point: a single card cannot show whether the
-  // column shares an alignment line.
-  await expect(chips.first()).toBeVisible();
-  expect(await chips.count()).toBeGreaterThan(1);
-  // Setup never validates on its own, so the archived surface is the resting
-  // state with the "what verifying costs" note under the panel.
+  await expect(chips).toHaveCount(VISUAL_CLI_AGENTS.length);
+  for (const agent of VISUAL_CLI_AGENTS) {
+    await expect(chips.filter({ hasText: agent.name })).toBeVisible();
+  }
+  await expect(panel.getByTestId('onboarding-byok-choice')).toBeVisible();
   await waitForVisualFonts(page);
 
   await captureVisual(page, 'visual-onboarding-local-agent');
@@ -60,74 +55,62 @@ test('[P2] captures the visual home harness', async ({ page }) => {
   await captureVisual(page, 'visual-home');
 });
 
-test('[P2] captures the home plugin catalog surface', async ({ page }) => {
-  test.setTimeout(90_000);
-
-  await configureVisualPage(page);
-  const plugins = await openVisualPluginsCatalog(page);
-
-  const catalog = plugins.locator('.plugin-marketplace__catalog');
-  await expect(catalog).toBeVisible();
-  await scrollVisualLocatorIntoStableView(page, catalog);
-  await expect(pluginMarketplaceCard(plugins, 'Prototype Starter')).toBeVisible();
-  await expect(pluginMarketplaceCard(plugins, 'Deck Writer')).toBeVisible();
-  await expect(plugins.locator('.plugin-marketplace__search input')).toBeVisible();
+test('[P2] captures the installed plugin catalog surface', async ({ page }) => {
+  const marketplace = await openVisualPluginsCatalog(page);
+  const catalog = marketplace.getByTestId('marketplace-grid');
+  await expect(catalog.getByRole('button', { name: /Prototype Starter/ })).toBeVisible();
+  await expect(catalog.getByRole('button', { name: /Deck Writer/ })).toBeVisible();
+  await expect(marketplace.getByRole('button', { name: 'All', exact: true })).toHaveAttribute('data-active', 'true');
+  await expect(marketplace.getByTestId('marketplace-catalogs')).toBeVisible();
 
   await captureVisual(page, 'visual-home-catalog');
 });
 
-test('[P2] captures the home plugin filtered surface', async ({ page }) => {
-  await configureVisualPage(page);
-  const plugins = await openVisualPluginsCatalog(page);
-
-  await plugins.locator('.plugin-marketplace__search input').fill('Deck');
-  await expect(pluginMarketplaceCard(plugins, 'Deck Writer')).toBeVisible();
-  await expect(pluginMarketplaceCard(plugins, 'Prototype Starter')).toHaveCount(0);
+test('[P2] captures the installed plugin trust filter', async ({ page }) => {
+  const marketplace = await openVisualPluginsCatalog(page);
+  const restricted = marketplace.getByRole('button', { name: 'Restricted', exact: true });
+  await restricted.click();
+  await expect(restricted).toHaveAttribute('data-active', 'true');
+  const catalog = marketplace.getByTestId('marketplace-grid');
+  await expect(catalog.getByRole('button')).toHaveCount(1);
+  await expect(catalog.getByRole('button', { name: /Figma Importer/ })).toBeVisible();
+  await expect(catalog.getByRole('button', { name: /Prototype Starter/ })).toHaveCount(0);
 
   await captureVisual(page, 'visual-home-plugin-filter');
 });
 
-test('[P2] captures the home plugin detail surface', async ({ page }) => {
-  await configureVisualPage(page);
-  const plugins = await openVisualPluginsCatalog(page);
-
-  const card = pluginMarketplaceCard(plugins, 'Prototype Starter');
-  await expect(card).toBeVisible();
-  await card.locator('.plugin-marketplace__more').click();
-  await expect(card.locator('.plugin-marketplace__menu[role="menu"]')).toBeVisible();
+test('[P2] captures plugin details and the sandboxed preview', async ({ page }) => {
+  const marketplace = await openVisualPluginsCatalog(page);
+  const detail = await openPluginDetail(page, marketplace, 'visual-deck-writer', 'Deck Writer');
+  const preview = detail.getByTestId('plugin-detail-preview-iframe');
+  await expect(preview).toHaveAttribute('sandbox', 'allow-scripts');
+  await expect(preview.contentFrame().getByRole('heading', { name: 'visual-deck-writer preview' })).toBeVisible();
 
   await captureVisual(page, 'visual-plugin-details');
 });
 
 test('[P2] captures the plugin detail share menu surface', async ({ page }) => {
-  await configureVisualPage(page);
-  const plugins = await openVisualPluginsCatalog(page);
-
-  const card = pluginMarketplaceCard(plugins, 'Deck Writer');
-  await expect(card).toBeVisible();
-  const trigger = card.locator('.plugin-marketplace__more');
+  const marketplace = await openVisualPluginsCatalog(page);
+  const chip = await stagePlugin(page, marketplace, 'visual-prototype-starter', 'Prototype Starter');
+  await chip.getByRole('button', { name: 'Prototyp…' }).click();
+  const share = page.getByTestId('plugin-details-modal').getByTestId('plugin-share-visual-prototype-starter');
+  const trigger = share.getByRole('button');
   await trigger.click();
-  const popover = card.locator('.plugin-marketplace__menu[role="menu"]');
-  await expect(popover).toBeVisible();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  const popover = share.getByRole('menu');
+  await expect(popover.getByRole('menuitem', { name: 'Copy plugin ID' })).toBeVisible();
+  await expect(popover.getByRole('menuitem', { name: 'Copy install command' })).toBeVisible();
 
   await captureVisual(page, 'visual-plugin-share-menu');
   await captureVisualTarget(page, 'visual-plugin-share-menu-popover', [trigger, popover]);
 });
 
 test('[P2] plugin detail owns vertical scrolling inside the fixed workspace shell', async ({ page }) => {
-  await configureVisualPage(page);
-  const plugins = await openVisualPluginsCatalog(page);
-  // Navigate with the standard visual viewport; shrink only the detail page so
-  // the assertion owns the detail scroller rather than the responsive nav.
+  const marketplace = await openVisualPluginsCatalog(page);
+  const detail = await openPluginDetail(page, marketplace, 'visual-deck-writer', 'Deck Writer');
+  // A preview makes the detail taller than this viewport even with short copy.
   await page.setViewportSize({ width: 960, height: 600 });
-
-  const card = plugins.getByTestId('plugins-card-visual-prototype-starter');
-  await expect(card).toBeVisible();
-  await card.locator('.plugin-marketplace__row-main').click();
-  await expect(page).toHaveURL(/\/marketplace\/visual-prototype-starter$/);
-
-  const detail = page.locator('.plugin-suite-detail');
-  await expect(detail).toBeVisible();
+  await expect(detail.getByTestId('plugin-detail-preview-iframe')).toBeVisible();
   await expect(detail).toHaveCSS('overflow-y', 'auto');
   const before = await detail.evaluate((element) => ({
     clientHeight: element.clientHeight,
@@ -170,100 +153,66 @@ test('[P2] captures the home staged attachment surface', async ({ page }) => {
 });
 
 test('[P2] captures the home plugin use staged surface', async ({ page }) => {
-  await configureVisualPage(page);
-  // #5517 removed Home's own plugin grid; the catalog lives on /plugins
-  // instead. The journey this capture
-  // exists for is unchanged — narrow the catalog, open the plugin's details,
-  // Use it — and Use still hands the plugin to Home's hero, which is the
-  // state being captured.
-  const plugins = await openVisualPluginsCatalog(page);
-
-  // Category chips are derived from the same `extractCategories` taxonomy the
-  // old Home pills used, so the fixture still lands under Prototype; the chips
-  // carry no per-slug testid, only the taxonomy's `Prototype` label.
-  await plugins
-    .getByTestId('plugins-category-tags')
-    .getByRole('button', { name: 'Prototype', exact: true })
-    .click();
-  // The filter has to really bite: Deck Writer is the deck-mode fixture.
-  await expect(pluginMarketplaceCard(plugins, 'Deck Writer')).toHaveCount(0);
-
-  const card = plugins.getByTestId('plugins-card-visual-prototype-starter');
-  await expect(card).toBeVisible();
-  // The row's own "Try it" button stops propagation, so target the row body —
-  // clicking the card anywhere else is what opens the plugin's details.
-  await card.locator('.plugin-marketplace__row-main').click();
-  // #5517 turned plugin details into a full-page route: `openCardDetail` calls
-  // navigate({ kind: 'marketplace-detail' }) for plugin records, so the details
-  // surface is `PluginDetailView` at /marketplace/<id> — not a role="dialog"
-  // overlay — and its Use control is the single `plugin-detail-use` button
-  // rather than a per-slug `plugin-details-use-<id>` menu item.
-  // Assert on the Use control rather than the `plugin-detail` shell: the shell
-  // also renders for the loading and load-failed states, so it would go green
-  // on a detail that never resolved.
-  await expect(page).toHaveURL(/\/marketplace\/visual-prototype-starter$/);
-  const usePlugin = page.getByTestId('plugin-detail-use');
-  await expect(usePlugin).toBeVisible();
-  await usePlugin.click();
-  // The lead chip cuts the title to eight code points (#7635).
-  await expect(page.getByTestId('home-hero-active-plugin')).toContainText('Prototyp…');
-  await expect(page.getByTestId('home-hero-input')).toBeVisible();
+  const marketplace = await openVisualPluginsCatalog(page);
+  await marketplace.getByRole('button', { name: 'Trusted', exact: true }).click();
+  await expect(marketplace.getByRole('button', { name: /Figma Importer/ })).toHaveCount(0);
+  const chip = await stagePlugin(page, marketplace, 'visual-prototype-starter', 'Prototype Starter');
+  await expect(chip).toContainText('Prototyp…');
+  await expect(page.getByTestId('home-hero-input')).toHaveText('');
 
   await captureVisual(page, 'visual-home-plugin-use-staged');
 });
 
 test('[P2] captures the home plugin use with query surface', async ({ page }) => {
-  await configureVisualPage(page);
-  const plugins = await openVisualPluginsCatalog(page);
-
-  await plugins.locator('.plugin-marketplace__search input').fill('Deck');
-  const card = pluginMarketplaceCard(plugins, 'Deck Writer');
-  await expect(card).toBeVisible();
-  await card.getByRole('button', { name: 'Try it' }).click();
-  await expect(page.getByTestId('home-hero-active-plugin')).toContainText('Deck Wri…');
-  await expect(page.getByTestId('home-hero-input')).toBeVisible();
+  const marketplace = await openVisualPluginsCatalog(page);
+  const chip = await stagePlugin(page, marketplace, 'visual-deck-writer', 'Deck Writer');
+  await chip.getByRole('button', { name: 'Deck Wri…' }).click();
+  await page.getByTestId('plugin-details-use-visual-deck-writer').click();
+  await expect(page.getByTestId('plugin-details-use-visual-deck-writer')).toBeHidden();
+  await expect(chip).toContainText('Deck Wri…');
+  await expect(page.getByTestId('home-hero-input')).toHaveText('Draft a topic deck.');
 
   await captureVisual(page, 'visual-home-plugin-use-with-query');
 });
 
-async function openVisualPluginsCatalog(page: import('@playwright/test').Page) {
-  await gotoVisualHome(page);
-  await ensureRailOpen(page);
-  await page.getByTestId('entry-nav-plugins').click();
-  await expect(page).toHaveURL(/\/plugins$/);
-  const plugins = page.getByTestId('entry-view-plugins');
-  // The view renders `entry.navPlugins`: #5517 briefly called this surface
-  // 扩展/Extensions, then reverted to 插件/Plugins to match the @-mention picker.
-  await expect(plugins.getByRole('heading', { name: 'Plugins', exact: true })).toBeVisible();
-  // The marketplace opens on the 官方 scope, which is fed by `/api/marketplaces`
-  // — empty in this harness. The visual fixture plugins are user-installed, so
-  // switch to 个人; it is also the only scope whose cards carry the per-card
-  // overflow menu (share / unshare / uninstall) the menu captures need.
-  await plugins.getByTestId('plugins-tab-installed').click();
-  return plugins;
+async function openVisualPluginsCatalog(page: Page) {
+  await configureVisualPage(page);
+  // The Settings entry point has its own navigation test. Each catalog test can
+  // start at the canonical route without carrying state over from another one.
+  await page.goto('/marketplace', { waitUntil: 'domcontentloaded' });
+  await expect(page).toHaveURL(/\/marketplace$/);
+  const marketplace = page.getByTestId('marketplace-view');
+  await expect(marketplace.getByRole('heading', { name: 'Plugins marketplace' })).toBeVisible();
+  await expect(marketplace.getByTestId('marketplace-grid').getByRole('button')).toHaveCount(4);
+  return marketplace;
 }
 
-function pluginMarketplaceCard(root: import('@playwright/test').Locator, title: string) {
-  return root.locator('article.plugin-marketplace__item').filter({ hasText: title }).first();
+async function openPluginDetail(page: Page, marketplace: Locator, id: string, title: string) {
+  const card = marketplace.getByTestId('marketplace-grid').locator(`[data-plugin-id="${id}"]`);
+  await expect(card).toContainText(title);
+  await card.click();
+  await expect(page).toHaveURL(`/marketplace/${id}`);
+  const detail = page.getByTestId('plugin-detail');
+  await expect(detail.getByRole('heading', { name: title, exact: true })).toBeVisible();
+  await expect(detail.getByTestId('plugin-detail-use')).toBeEnabled();
+  return detail;
 }
 
-async function expectInsideViewport(
-  page: import('@playwright/test').Page,
-  locator: import('@playwright/test').Locator,
-): Promise<void> {
-  const viewport = page.viewportSize();
-  expect(viewport).not.toBeNull();
-  await expect.poll(async () => {
-    const box = await locator.boundingBox();
-    if (!box || !viewport) return null;
-    return {
-      left: Math.max(0, -box.x),
-      top: Math.max(0, -box.y),
-      right: Math.max(0, box.x + box.width - (viewport.width + 1)),
-      bottom: Math.max(0, box.y + box.height - (viewport.height + 1)),
-    };
-  }, {
-    message: 'expected locator bounds to settle inside the viewport',
-    timeout: T.short,
-  }).toEqual({ left: 0, top: 0, right: 0, bottom: 0 });
+async function stagePlugin(page: Page, marketplace: Locator, id: string, title: string) {
+  const detail = await openPluginDetail(page, marketplace, id, title);
+  // The detail applies by ID. Home binds the exact installed source before use.
+  const apply = (path: 'apply' | 'apply-local') => page.waitForResponse(response =>
+    response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/plugins/${id}/${path}`,
+  { timeout: T.medium });
+  const [applied, bound] = await Promise.all([
+    apply('apply'),
+    apply('apply-local'),
+    detail.getByTestId('plugin-detail-use').click(),
+  ]);
+  expect(applied.ok()).toBe(true);
+  expect(bound.ok()).toBe(true);
+  await expect(page.getByTestId('home-hero-input')).toBeVisible();
+  const chip = page.getByTestId('home-hero-active-plugin');
+  await expect(chip).toBeVisible();
+  return chip;
 }

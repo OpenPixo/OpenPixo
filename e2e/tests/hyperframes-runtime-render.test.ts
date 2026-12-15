@@ -8,10 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 import ffmpegInstaller from '@ffmpeg-installer/ffmpeg';
 import ffprobeInstaller from '@ffprobe-installer/ffprobe';
-import {
-  convergeSidecarLaunch,
-  stopSidecar,
-} from '@openpixo/sidecar';
+import { stopSidecar } from '@openpixo/sidecar';
 import {
   APP_KEYS,
   SIDECAR_MODES,
@@ -22,11 +19,11 @@ import { describe, expect, test } from 'vitest';
 import { createSmokeSuite } from '@/vitest/suite';
 
 const pixoBin = fileURLToPath(new URL(`../../apps/daemon/bin/${PRODUCT_CLI_NAME}.mjs`, import.meta.url));
-const desktopFixture = fileURLToPath(new URL('../lib/desktop/hyperframes-sidecar.ts', import.meta.url));
+const launchFixture = new URL('../lib/desktop/hyperframes-launch.ts', import.meta.url);
 
 describe('HyperFrames bundled runtime end-to-end', () => {
   test(`[P0] real ${PRODUCT_CLI_NAME} media generate renders MP4 through the daemon-owned HyperFrames runtime`, async () => {
-    const suite = await createSmokeSuite('hyperframes-runtime-render');
+    const suite = await createSmokeSuite('hyperframes-runtime-render', { consent: 'render' });
     const desktopStamp = {
       app: APP_KEYS.DESKTOP,
       channel: 'local',
@@ -35,25 +32,6 @@ describe('HyperFrames bundled runtime end-to-end', () => {
       source: SIDECAR_SOURCES.TOOLS_DEV,
     };
     const capturedFrameDocument = join(suite.dataDir, 'captured-frame-document.html');
-    await convergeSidecarLaunch({
-      args: ['--import', 'tsx', desktopFixture],
-      command: process.execPath,
-      env: {
-        ...process.env,
-        PIXO_TEST_CAPTURED_FRAME_DOCUMENT: capturedFrameDocument,
-        PIXO_TEST_SIDECAR_DATA_ROOT: suite.dataDir,
-        PIXO_TEST_SIDECAR_RUNTIME_ROOT: join(suite.dataDir, 'runtime'),
-      },
-      logFd: null,
-      resources: {
-        dataRoot: suite.dataDir,
-        ownerPid: null,
-        port: 0,
-        runtimeRoot: join(suite.dataDir, 'runtime'),
-      },
-      stamp: desktopStamp,
-    }, { stabilityMs: 100, timeoutMs: 10_000 });
-
     try {
       await suite.with.env(
         {
@@ -129,7 +107,7 @@ window.__timelines.main={duration:function(){return .1},seek:function(){}};
             expect(outputStat.size).toBe(payload.file?.size);
             expect(bytes.subarray(4, 8).toString('ascii')).toBe('ftyp');
             expect(await readFile(capturedFrameDocument, 'utf8')).toContain('window.__pixoFrameRenderer');
-          });
+          }, { env: { NODE_OPTIONS: [process.env.NODE_OPTIONS, '--import=' + launchFixture.href].filter(Boolean).join(' ') } });
         },
       );
     } finally {

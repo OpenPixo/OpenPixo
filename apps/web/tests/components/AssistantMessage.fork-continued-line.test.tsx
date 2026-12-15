@@ -152,7 +152,9 @@ describe('分叉后的来源提示', () => {
 describe('分叉脚注的静音色(层叠意义上的)', () => {
   beforeAll(() => {
     const style = document.createElement('style');
-    style.textContent = CHAT_CSS;
+    style.textContent = readFileSync(
+      resolve(dirname(fileURLToPath(import.meta.url)), '../../src/styles/tokens.css'), 'utf-8',
+    ) + CHAT_CSS;
     document.head.appendChild(style);
   });
 
@@ -162,6 +164,7 @@ describe('分叉脚注的静音色(层叠意义上的)', () => {
 
     expect(getComputedStyle(note).color).toBe('var(--chat-message-muted-ink)');
     expect(getComputedStyle(note).getPropertyValue('--chat-message-muted-ink').trim())
-      .toBe('#a3a3a3');
+      .toBe('var(--text-soft)');
+    expect(getComputedStyle(note).getPropertyValue('--text-soft').trim().toLowerCase()).toBe('#5c5c66');
   });
 });

@@ -29,26 +29,44 @@ async function withFakeAgent<T>(
   run: () => Promise<T>,
 ): Promise<T> {
   const dir = await fsp.mkdtemp(join(tmpdir(), 'pixo-chat-route-bin-'));
-  const oldPath = process.env.PATH;
+  // Detection probes receive no prompt. Only a real turn should run the scripted response.
+  script = [
+    "if (process.argv[2] === '--version') { console.log('1.0.0'); process.exit(0); }",
+    "if (process.argv.includes('--help')) { console.log('Usage: fake agent'); process.exit(0); }",
+    script,
+  ].join('\n');
+  const bin = join(dir, process.platform === 'win32' ? `${binName}.cmd` : binName);
+  // Detection also searches per-user toolchains outside PATH. Keep probes,
+  // retries and the actual launch confined to this fixture.
+  const env = {
+    [`${binName.toUpperCase()}_BIN`]: bin,
+    PIXO_AGENT_HOME: dir,
+    CODEX_HOME: join(dir, 'codex-home'),
+    CLAUDE_CONFIG_DIR: join(dir, 'claude-home'),
+    PATH: `${dir}${delimiter}${process.env.PATH ?? ''}`,
+  };
+  const previous = new Map(Object.keys(env).map(key => [key, process.env[key]]));
   try {
     if (process.platform === 'win32') {
       const runner = join(dir, `${binName}-test-runner.cjs`);
       await fsp.writeFile(runner, script);
       await fsp.writeFile(
-        join(dir, `${binName}.cmd`),
-        `@echo off\r\nnode "${runner}" %*\r\n`,
+        bin,
+        `@echo off\r\n"${process.execPath}" "${runner}" %*\r\n`,
       );
     } else {
-      const bin = join(dir, binName);
       await fsp.writeFile(bin, `#!/usr/bin/env node\n${script}`);
       await fsp.chmod(bin, 0o755);
     }
-    process.env.PATH = `${dir}${delimiter}${oldPath ?? ''}`;
+    Object.assign(process.env, env);
     return await run();
   } finally {
-    process.env.PATH = oldPath;
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
     killProcessesUsingPath(dir);
-    await fsp.rm(dir, { recursive: true, force: true });
+    await fsp.rm(dir, { recursive: true, force: true, maxRetries: 4 });
   }
 }
 
@@ -2468,8 +2486,6 @@ setInterval(() => {}, 1000);
     await withFakeAgent(
         'opencode',
         `
-if (process.argv.includes('--version')) { console.log('1.0.0'); process.exit(0); }
-if (process.argv.includes('--help')) { console.log('opencode run --format json'); process.exit(0); }
 const fs = require('node:fs');
 let input = '';
 process.stdin.setEncoding('utf8');

@@ -1050,13 +1050,12 @@ async function sendPrompt(page: Page, prompt: string, responseTimeout = T.medium
     if (isCreateRunRequest(request)) createRunRequestSent = true;
   };
   page.on('request', markRequest);
+  let response: Response;
   try {
-    const [response] = await Promise.all([
+    [response] = await Promise.all([
       page.waitForResponse(isCreateRunResponse, { timeout: responseTimeout }),
       sendButton.click(),
     ]);
-    expect(response.ok()).toBeTruthy();
-    return response;
   } catch (error) {
     throw new Error(
       `sendPrompt did not observe a create-run response (POST /api/runs ${
@@ -1067,6 +1066,8 @@ async function sendPrompt(page: Page, prompt: string, responseTimeout = T.medium
   } finally {
     page.off('request', markRequest);
   }
+  expect(response.ok(), `POST /api/runs returned ${response.status()}`).toBeTruthy();
+  return response;
 }
 
 async function sendPromptAndReloadBeforeCreateResponse(page: Page, prompt: string) {
@@ -1357,7 +1358,7 @@ async function startRunAndWaitForSuccess(
       reasoning: 'default',
     },
   });
-  expect(response.ok()).toBeTruthy();
+  expect(response.ok(), `POST /api/runs returned ${response.status()}`).toBeTruthy();
   const { runId } = (await response.json()) as { runId: string };
 
   await expect

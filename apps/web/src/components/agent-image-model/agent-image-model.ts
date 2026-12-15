@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   AGENT_IMAGE_MODEL_AUTOMATIC,
+  AGENT_IMAGE_MODEL_UNAVAILABLE_REASONS,
   type AgentImageModelsResponse,
   type UpdateAppConfigRequest,
 } from '@openpixo/contracts';
@@ -14,11 +15,26 @@ import {
 /** Fired after a pick is saved, so every open select and chip shows it. */
 export const AGENT_IMAGE_MODEL_CHANGED_EVENT = 'pixo:agent-image-model-changed';
 
+// Both the composer and Settings treat malformed model lists as unavailable.
+function isModelList(value: unknown): value is AgentImageModelsResponse {
+  if (!value || typeof value !== 'object') return false;
+  const data = value as Partial<AgentImageModelsResponse>;
+  return (data.selected === null || typeof data.selected === 'string')
+    && (data.automatic === null || typeof data.automatic === 'string')
+    && (data.selectedUnavailable === undefined || AGENT_IMAGE_MODEL_UNAVAILABLE_REASONS.includes(data.selectedUnavailable))
+    && Array.isArray(data.options)
+    && data.options.every(option => option && typeof option.id === 'string' && option.id.length > 0
+      && typeof option.label === 'string' && typeof option.provider === 'string'
+      && typeof option.providerLabel === 'string' && typeof option.hosted === 'boolean'
+      && typeof option.available === 'boolean');
+}
+
 export async function fetchAgentImageModels(signal?: AbortSignal): Promise<AgentImageModelsResponse | null> {
   try {
     const response = await fetch('/api/media/agent-image-models', { signal: signal ?? AbortSignal.timeout(5000) });
     if (!response.ok) return null;
-    return await response.json() as AgentImageModelsResponse;
+    const data: unknown = await response.json();
+    return isModelList(data) ? data : null;
   } catch {
     return null;
   }

@@ -40,7 +40,17 @@ beforeEach(async () => {
   toolCalls = [];
   completions = 0;
   const cloud: AgentCloud = {
-    agentCompletion: async () => { completions++; return new Response('{}', { status: 500 }); },
+    agentCompletion: async () => {
+      completions++;
+      return new Response(JSON.stringify({
+        choices: [{ index: 0, message: { role: 'assistant', content: 'The score fits.' }, finish_reason: 'stop' }],
+      }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json', 'x-openpixo-usage': JSON.stringify({
+          ...USAGE, requestId: 'b761e852-7227-4730-adc1-efc298da0f6c',
+        }) },
+      });
+    },
     agentTool: async (runKey, tool, body) => {
       toolCalls.push({ runKey, tool, body: JSON.parse(Buffer.from(body).toString('utf8')) });
       if (tool === 'balance-check') return answer('Gold income doubles every level; cap it at level 10.');
@@ -120,7 +130,9 @@ describe('pixo tool', () => {
     expect(completions).toBe(0);
 
     tools = tools.filter((tool) => tool.id !== 'look');
-    await post('/api/tools/look', token, { path: 'art/hud.png', question: 'Is the score cut off?' });
+    const fallback = await post('/api/tools/look', token, { path: 'art/hud.png', question: 'Is the score cut off?' });
+    expect(fallback.status).toBe(200);
+    expect(await fallback.json()).toMatchObject({ answer: 'The score fits.' });
     expect(completions).toBe(1);
     expect(toolCalls).toHaveLength(1);
   });

@@ -5,7 +5,19 @@ import type { ReleaseMetadata } from "../src/openpixo/metadata.ts";
 const commit = "a".repeat(40);
 const run = { id: 31, head_sha: commit, path: ".github/workflows/ci.yml", event: "workflow_dispatch",
   conclusion: "success", run_attempt: 1, head_repository: { full_name: "OpenPixo/OpenPixo" } };
-const jobs = releaseJobs.map(name => ({ name, conclusion: "success", head_sha: commit, run_id: 31 }));
+// The REST API returns the displayed matrix job names, including the UI prefix.
+// Keep this example independent from the list we use to authorize a release.
+const jobs = [
+  "Resolve runner profiles", "Plan validation workloads", "Static gate", "Preflight",
+  "Workspace unit tests", "Windows tools-pack payload tests",
+  "[build] packages/platform", "[test] packages/platform", "E2E Vitest",
+  "Web workspace tests (1/2)", "Web workspace tests (2/2)",
+  "Daemon tests (1/4)", "Daemon tests (2/4)", "Daemon tests (3/4)", "Daemon tests (4/4)",
+  "UI P0 (entry-settings)", "UI P0 (project-workspace)", "UI P0 (project-workspace-editor)",
+  "UI P0 (project-runtime)", "UI P0 (workspace-restoration)",
+  "Playwright visual (entry-navigation)", "Playwright visual (settings-workspace)",
+  "Validate workspace",
+].map(name => ({ name, conclusion: "success", head_sha: commit, run_id: 31 }));
 const artifacts = { installer: { name: "setup.exe", sha256: "1".repeat(64) }, payload: { name: "payload.7z", sha256: "2".repeat(64) } };
 const metadata = { releaseVersion: "1.1.0", channel: "stable", platforms: { win: { artifacts } } } as ReleaseMetadata;
 const record = { schema: 1, commit, version: "1.1.0", channel: "stable", clean: true, ciRun: 31,

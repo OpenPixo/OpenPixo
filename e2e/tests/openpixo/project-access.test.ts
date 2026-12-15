@@ -12,7 +12,7 @@ const execFileAsync = promisify(execFile);
 const PIXO_BIN = fileURLToPath(new URL(`../../../apps/daemon/bin/${PRODUCT_CLI_NAME}.mjs`, import.meta.url));
 
 test('[P0] local project mutations work without browser identity headers', { timeout: 300_000 }, async () => {
-  const suite = await createSmokeSuite('local-project-mutation');
+  const suite = await createSmokeSuite('local-project-mutation', { consent: 'projects' });
   await suite.with.toolsDev(async ({ runtime }) => {
     const daemonUrl = `http://127.0.0.1:${runtime.daemonPort}`;
     const created = await requestJson<CreatedProject>(daemonUrl, '/api/projects', { body: {
@@ -32,7 +32,7 @@ test('[P0] local project mutations work without browser identity headers', { tim
 });
 
 test(`[P0] the real ${PRODUCT_CLI_NAME} binary creates and duplicates a local project`, { timeout: 300_000 }, async () => {
-  const suite = await createSmokeSuite('local-project-cli');
+  const suite = await createSmokeSuite('local-project-cli', { consent: 'projects' });
   await suite.with.toolsDev(async ({ runtime }) => {
     const env = { ...process.env, PIXO_DAEMON_URL: `http://127.0.0.1:${runtime.daemonPort}` };
     const created = await execFileAsync(process.execPath, [PIXO_BIN, 'project', 'create', '--name', 'CLI local project', '--json'], { env });

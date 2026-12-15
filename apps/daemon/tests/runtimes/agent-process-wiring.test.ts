@@ -1,8 +1,8 @@
 // The chat-run launcher in server.ts really uses the agent-process spawn path.
 //
 // The agent-process specs prove the helpers; this one proves the wiring: a run
-// started through the production HTTP API for cursor-agent (the 2026-09-14
-// incident runtime, a plain-text stdin reader) gets its composed prompt as a
+// started through the production HTTP API for OpenCode (a plain-text
+// stdin reader) gets its composed prompt as a
 // complete file-backed stdin and leaves a durable process record exactly while
 // it runs. The agent is a fake script.
 import fs from 'node:fs';
@@ -42,14 +42,14 @@ function readJson<T>(filePath: string): T | null {
   }
 }
 
-function fakeCursorAgent(reportPath: string, releasePath: string, sentinel: string): string {
+function fakeOpenCode(reportPath: string, releasePath: string, sentinel: string): string {
   return `#!/usr/bin/env node
 const fs = require('node:fs');
 const args = process.argv.slice(2);
-if (args.includes('--version')) { console.log('2026.09.14-fake'); process.exit(0); }
-if (args.includes('--help')) { console.log('Usage: cursor-agent --print --output-format stream-json'); process.exit(0); }
-if (args[0] === 'status') { console.log('Logged in'); process.exit(0); }
-if (args[0] === 'models') { console.log('auto - Auto'); process.exit(0); }
+if (args.includes('--version')) { console.log('1.18.35'); process.exit(0); }
+if (args.includes('--help')) { console.log('Usage: opencode run --format json'); process.exit(0); }
+if (args[0] === 'models') { console.log('fake/test'); process.exit(0); }
+if (args[0] !== 'run') process.exit(2);
 const stdinIsFile = fs.fstatSync(0).isFile();
 const body = fs.readFileSync(0);
 fs.writeFileSync(${JSON.stringify(reportPath)}, JSON.stringify({
@@ -57,9 +57,9 @@ fs.writeFileSync(${JSON.stringify(reportPath)}, JSON.stringify({
 }));
 const emit = (value) => process.stdout.write(JSON.stringify(value) + '\\n');
 const finish = () => {
-  emit({ type: 'system', subtype: 'init', model: 'fake-cursor' });
-  emit({ type: 'assistant', timestamp_ms: 1, message: { role: 'assistant', content: [{ type: 'text', text: 'done' }] } });
-  emit({ type: 'result', duration_ms: 1, usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 } });
+  emit({ type: 'step_start', sessionID: 'ses_stdin', part: { type: 'step-start' } });
+  emit({ type: 'text', sessionID: 'ses_stdin', part: { type: 'text', text: 'done' } });
+  emit({ type: 'step_finish', sessionID: 'ses_stdin', part: { type: 'step-finish', reason: 'stop' } });
   process.exit(0);
 };
 const deadline = Date.now() + 20000;
@@ -92,8 +92,8 @@ describe.skipIf(process.platform === 'win32')('chat-run launcher uses the agent-
     const reportPath = path.join(binDir, 'stdin-report.json');
     const releasePath = path.join(binDir, 'release');
     const sentinel = `LATEST-REQUEST-SENTINEL-${randomUUID()}`;
-    const bin = path.join(binDir, 'cursor-agent');
-    await writeFile(bin, fakeCursorAgent(reportPath, releasePath, sentinel), 'utf8');
+    const bin = path.join(binDir, 'opencode');
+    await writeFile(bin, fakeOpenCode(reportPath, releasePath, sentinel), 'utf8');
     await chmod(bin, 0o755);
 
     started = await startServer({ port: 0, returnServer: true }) as StartedServer;
@@ -102,8 +102,8 @@ describe.skipIf(process.platform === 'win32')('chat-run launcher uses the agent-
       method: 'PUT',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        agentId: 'cursor-agent',
-        agentCliEnv: { 'cursor-agent': { CURSOR_AGENT_BIN: bin } },
+        agentId: 'opencode',
+        agentCliEnv: { 'opencode': { OPENCODE_BIN: bin } },
         onboardingCompleted: true,
       }),
     });
@@ -136,7 +136,7 @@ describe.skipIf(process.platform === 'win32')('chat-run launcher uses the agent-
         userMessageId: `user_${randomUUID()}`,
         assistantMessageId: `assistant_${randomUUID()}`,
         clientRequestId: `client_${randomUUID()}`,
-        agentId: 'cursor-agent',
+        agentId: 'opencode',
         message,
         currentPrompt: message,
       }),

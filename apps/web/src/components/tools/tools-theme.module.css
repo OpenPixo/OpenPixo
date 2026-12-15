@@ -48,7 +48,7 @@
 }
 
 /* The one paid action on a page: lime, with the price on it. */
-.payButton { gap: 8px; height: 50px; border-radius: 13px; font-size: 15.5px; font-weight: 800; color: #111214; background: var(--lime);
+.payButton { gap: 8px; height: 50px; border-radius: 13px; font-size: 15.5px; font-weight: 700; color: #111214; background: var(--lime);
   box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.16); }
 .payButton:hover:not(:disabled) { color: #111214; background: var(--lime); filter: brightness(1.05); }
 .payButton:disabled { color: var(--studio-muted); background: var(--studio-raised); box-shadow: none; }

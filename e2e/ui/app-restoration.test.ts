@@ -367,7 +367,7 @@ test('[P0] returning from an uploaded design file route to the project root keep
 
   await gotoProjectRoute(page, `/projects/${projectId}/files/${encodeURIComponent(uploadedName!)}`);
   await expect(fileItem).toBeVisible();
-  await navigateProjectRouteInApp(page, `/projects/${projectId}`);
+  await returnToProjectRoot(page, projectId, { fileName: uploadedName! });
 
   await expect(page.getByTestId('file-workspace')).toBeVisible();
   await expect(fileItem).toBeVisible();
@@ -400,7 +400,7 @@ test('[P0] returning from an artifact file route to the project root keeps the a
     throw new Error(`unexpected project route: ${current.pathname}`);
   }
 
-  await navigateProjectRouteInApp(page, `/projects/${projectId}`);
+  await returnToProjectRoot(page, projectId, { fileName: 'root-restored-artifact.html' });
 
   await expect(page.getByTestId('file-workspace')).toBeVisible();
   await expect(artifactItem).toBeVisible();
@@ -437,7 +437,7 @@ test('[P0] @critical returning from an older conversation route to the project r
   await expect(routeHistoryList).toBeVisible();
   await expect(routeHistoryList.locator('.chat-conv-item').filter({ hasText: firstPrompt }).first()).toBeVisible();
 
-  await navigateProjectRouteInApp(page, `/projects/${firstContext.projectId}`);
+  await returnToProjectRoot(page, firstContext.projectId, { conversationId: firstContext.conversationId });
   await expect(page.getByTestId('chat-composer')).toBeVisible();
 });
 
@@ -901,7 +901,7 @@ test('[P0] returning from workspace surfaces keeps the older conversation reacha
   if (projects !== 'projects' || !projectId) {
     throw new Error(`unexpected project route: ${current.pathname}`);
   }
-  await navigateProjectRouteInApp(page, `/projects/${projectId}`);
+  await returnToProjectRoot(page, projectId, { conversationId: firstContext.conversationId });
 
   await expect(page.getByTestId('chat-composer')).toBeVisible();
   await page.getByTestId('conversation-history-trigger').click();
@@ -1146,7 +1146,7 @@ test('[P0] returning from a file deep-link to the project root keeps the chosen 
   await expect(fileItem).toBeVisible();
   await expectAllProjectFilesInactive(page);
 
-  await navigateProjectRouteInApp(page, `/projects/${projectId}`);
+  await returnToProjectRoot(page, projectId, { fileName: uploadedName! });
 
   await expect(page.getByTestId('file-workspace')).toBeVisible();
   await expect(fileItem).toBeVisible();
@@ -1175,7 +1175,7 @@ test('[P0] returning from an artifact deep-link to the project root keeps the ar
     }),
   ).toBeVisible();
 
-  await navigateProjectRouteInApp(page, `/projects/${projectId}`);
+  await returnToProjectRoot(page, projectId, { fileName: 'conversation-root-artifact.html' });
 
   await expect(page.getByTestId('file-workspace')).toBeVisible();
   await expect(panelFileLabel(page, /conversation-root-artifact\.html/i)).toBeVisible();
@@ -2220,18 +2220,13 @@ function escapeRegExp(value: string): string {
  * journey still leaves through real chrome rather than a URL jump.
  */
 async function leaveProjectForEntry(page: Page) {
-  // In docked project mode the state-bearing pinned tab remains mounted in
-  // the hidden dock strip while `workspace-home-chrome` is its visible,
-  // interactive stand-in in the top chrome.
-  const dockedHome = page.getByTestId('workspace-home-chrome');
-  if (await dockedHome.isVisible().catch(() => false)) {
-    await dockedHome.click();
-    await expect(page.getByTestId('file-workspace')).toHaveCount(0);
-    return;
-  }
-  const pinnedEntryTab = page.locator('.workspace-tab.is-pinned');
-  await expect(pinnedEntryTab).toBeVisible();
-  await pinnedEntryTab.locator('.workspace-tab__main').click();
+  const sidebar = page.locator('[data-sidebar-ready="true"]');
+  await expect(sidebar).toBeVisible();
+  const toggle = sidebar.getByTestId('entry-nav-rail-toggle');
+  if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await sidebar.getByTestId('entry-nav-home').click();
+  await expect(page.getByTestId('home-hero')).toBeVisible();
   await expect(page.getByTestId('file-workspace')).toHaveCount(0);
 }
 
@@ -2494,12 +2489,22 @@ async function gotoProjectRoute(page: Page, path: string) {
   await waitForLoadingToClear(page);
 }
 
-async function navigateProjectRouteInApp(page: Page, path: string) {
-  await page.evaluate((target) => {
+async function returnToProjectRoot(page: Page, projectId: string, selection: { fileName: string } | { conversationId: string }) {
+  const root = `/projects/${projectId}`;
+  // ProjectView fills a bare project route back in with the selected conversation
+  // and active file. Wait for initial hydration before testing the round trip.
+  const conversation = 'conversationId' in selection ? escapeRegExp(selection.conversationId) : '[^/]+';
+  const file = 'fileName' in selection ? `/files/${escapeRegExp(encodeURIComponent(selection.fileName))}` : '';
+  await expect(page).toHaveURL(new RegExp(`${escapeRegExp(root)}/conversations/${conversation}${file}$`));
+  const selectedUrl = page.url();
+  const requested = await page.evaluate((target) => {
     window.history.pushState(null, '', target);
+    const pathname = window.location.pathname;
     window.dispatchEvent(new PopStateEvent('popstate'));
-  }, path);
-  await expect(page).toHaveURL(new RegExp(`${escapeRegExp(path)}$`));
+    return pathname;
+  }, root);
+  expect(requested).toBe(root);
+  await expect(page).toHaveURL(selectedUrl);
 }
 
 async function reloadCurrentRoute(page: Page) {
@@ -2515,23 +2520,11 @@ function uniqueProjectName(base: string): string {
   return `${base} ${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-/**
- * Assert we are on a surface that lists the workspace's projects.
- *
- * Home lists the catalogue in the rail's 最近项目 section on both branches
- * (OPEND-2683 / OPEND-3140), and the rail's 全部项目 item opens the browsable
- * page (OPEND-3108: 最近浏览过 / 个人项目 / 团队项目 tabs on one page).
- */
 async function expectProjectsView(page: Page) {
-  const legacyProjectsToolbar = page.locator('.tab-panel-toolbar');
-  if (await legacyProjectsToolbar.isVisible().catch(() => false)) return;
-
   await ensureRailOpen(page);
   await expect(page.getByTestId('entry-nav-recent-toggle')).toBeVisible();
-  // One 全部项目 entry in every workspace (OPEND-3108); a team workspace
-  // reaches its shared projects through the page's 团队项目 tab.
   await page.getByTestId('entry-nav-drafts').click();
-  await expect(page.getByTestId('recent-projects-strip')).toBeVisible();
+  await expect(page.getByTestId('entry-view-projects').getByTestId('recent-projects-strip')).toBeVisible();
 }
 
 async function waitForLoadingToClear(page: Page) {

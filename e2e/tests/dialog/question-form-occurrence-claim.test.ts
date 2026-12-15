@@ -56,9 +56,9 @@ function delay(ms: number): Promise<void> {
 
 describe('inline question form occurrence claim (OPEND-2367)', () => {
   test('two concurrent answers for one occurrence leave one row and one run that agree', async () => {
-    const suite = await createSmokeSuite('question-form-occurrence-claim');
+    const suite = await createSmokeSuite('question-form-occurrence-claim', { consent: 'parallel-dialog' });
 
-    await suite.with.toolsDev(async ({ webUrl }) => {
+    await suite.with.toolsDev(async ({ webUrl, approveRun }) => {
       const fakeAgents = await createFakeAgentRuntimes({
         root: join(suite.scratchDir, 'fake-agents'),
         runtimeIds: ['claude'],
@@ -106,7 +106,7 @@ describe('inline question form occurrence claim (OPEND-2367)', () => {
           reasoning: 'default',
           skillId: null,
           userMessageId,
-        });
+        }, approveRun(projectId));
 
       // Race them: neither awaits the other, exactly as two tabs would.
       const results = await Promise.allSettled([
@@ -161,7 +161,7 @@ describe('inline question form occurrence claim (OPEND-2367)', () => {
   // lineage, written once by the client PUT before the run is created; losing
   // it detaches an accepted clarification from its logical task after a reload.
   test('the run seed keeps the answer row\'s recovery lineage', async () => {
-    const suite = await createSmokeSuite('question-form-answer-lineage');
+    const suite = await createSmokeSuite('question-form-answer-lineage', { consent: 'dialog' });
 
     await suite.with.toolsDev(async ({ webUrl }) => {
       const fakeAgents = await createFakeAgentRuntimes({

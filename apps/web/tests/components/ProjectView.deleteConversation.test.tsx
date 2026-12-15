@@ -103,7 +103,8 @@ vi.mock('../../src/router', () => ({
   navigate: vi.fn(),
 }));
 
-vi.mock('../../src/state/projects', () => ({
+vi.mock('../../src/state/projects', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/state/projects')>()),
   ProjectConversationsHttpError: class ProjectConversationsHttpError extends Error {
     constructor(readonly status: number, message = `conversations ${status}`) {
       super(message);

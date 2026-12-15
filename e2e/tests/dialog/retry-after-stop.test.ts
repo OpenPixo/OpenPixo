@@ -21,7 +21,7 @@ const PROMPT_RETRY = 'Create a deterministic smoke artifact';
 
 describe('dialog retry after stop', () => {
   test('retried turn keeps its own startedAt and does not merge with the previously stopped run', async () => {
-    const suite = await createSmokeSuite('dialog-retry-after-stop');
+    const suite = await createSmokeSuite('dialog-retry-after-stop', { consent: 'dialog' });
 
     await suite.with.toolsDev(async ({ webUrl }) => {
       const fakeAgents = await createFakeAgentRuntimes({

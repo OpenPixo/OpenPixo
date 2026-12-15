@@ -619,7 +619,7 @@ test('[P0] project detail composer model switch carries into the next daemon run
   await pickComposerModel(page, /^GPT 5\.5$/i);
 
   // The composer no longer carries a session-mode picker (#7635): every turn
-  // runs in the conversation's stored mode, which is design for a new project.
+  // runs in the conversation's stored mode, which is design for this workspace.
   await expect(page.getByTestId('chat-composer').getByTestId('composer-mode-trigger')).toHaveCount(0);
 
   const input = page.getByTestId('chat-composer-input');
@@ -2359,9 +2359,10 @@ async function createProject(
 ) {
   const response = await createProjectViaApi(page, projectName, options);
   const body = (await response.json()) as {
-    project: { id: string };
+    project: { id: string; metadata: { skipDiscoveryBrief?: boolean } };
     conversationId: string;
   };
+  expect(body.project.metadata.skipDiscoveryBrief).toBe(true);
   await page.goto(`/projects/${body.project.id}/conversations/${body.conversationId}`);
 }
 
@@ -2380,6 +2381,9 @@ async function createProjectViaApi(
       id: `project-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       name: projectName,
       skillId: null,
+      // These tests open an existing workspace, as in playwright/local-project.
+      // The empty-state creation test uses the real new-game wizard separately.
+      skipDiscoveryBrief: true,
       metadata: {
         kind: 'prototype',
         nameSource: 'user',

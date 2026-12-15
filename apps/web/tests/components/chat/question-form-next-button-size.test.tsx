@@ -78,7 +78,7 @@ const DESIGN = {
   fontSize: '13px',
   fontWeight: '600',
   /** `.btn { border-radius: var(--radius-pill) }` */
-  borderRadius: '999px',
+  borderRadius: '10px',
 } as const;
 
 const TARGETS = [

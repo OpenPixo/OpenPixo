@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 
@@ -40,6 +40,19 @@ function complete(text: string, status = 'completed') {
   notify('item/completed', { item });
   notify('turn/completed', { turn: { id: turnId, status, items: [item], error: null } });
   record('completed', { status });
+}
+
+// Native Codex receives the project index and reads the staged workflow on demand.
+// Only follow the test skill's advertised, project-relative reading copy.
+function assetSkillReceipt(prompt: string) {
+  const canary = 'OPENPIXO_ASSET_SKILL_CANARY';
+  const line = prompt.split('\n').find(value => value.startsWith('- ') && value.includes('Verify game assets without changing originals.'));
+  const file = line?.match(/\| SKILL\.md: "(\.pixo-skills\/[a-zA-Z0-9_-]+\/SKILL\.md)"\s*$/u)?.[1];
+  return {
+    assetSkillListed: !!line,
+    assetSkillInlined: prompt.includes(canary),
+    hasSkillCanary: !!file && readFileSync(join(cwd, file), 'utf8').includes(canary),
+  };
 }
 
 function finishApproved() {
@@ -84,7 +97,7 @@ lines.on('line', (line) => {
       const input = Array.isArray(params.input) ? params.input as Array<{ text?: string }> : [];
       const prompt = input.map((item) => item.text ?? '').join('\n');
       scenario = prompt.includes('OPENPIXO_APPROVE') ? 'approval' : prompt.includes('OPENPIXO_HOLD') ? 'hold' : 'complete';
-      record('turn-scenario', { scenario, cwd, hasSkillCanary: prompt.includes('OPENPIXO_ASSET_SKILL_CANARY') });
+      record('turn-scenario', { scenario, cwd, ...assetSkillReceipt(prompt) });
       reply({ turn: { id: turnId, status: 'inProgress', items: [] } });
       notify('turn/started', { turn: { id: turnId, status: 'inProgress' } });
       if (scenario === 'approval') {

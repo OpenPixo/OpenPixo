@@ -601,13 +601,16 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
       if (budgetRequestId) ctx.media.artBudget.releaseIfNeverSubmitted(budgetRequestId);
     };
     let task: ReturnType<typeof createMediaTask> | null = null;
+    let closeUnusedProxy: (() => Promise<void>) | undefined;
     try {
       const taskId = randomUUID();
       const analyticsContext = await mediaAnalyticsContext(req, options.grant);
       const proxyDispatcher = await proxyDispatcherRequestInit(process.env, {
         headersTimeout: LONG_MEDIA_PROXY_TIMEOUT_MS,
         bodyTimeout: LONG_MEDIA_PROXY_TIMEOUT_MS,
-      });
+      }).catch((error: unknown) => ({ error }));
+      // Even a failed setup must pass the authority and output checks before it gets a task.
+      if ('requestInit' in proxyDispatcher) closeUnusedProxy = () => proxyDispatcher.close();
       if (approval && !approval.stillHolds()) return sendRunStarted(res);
       let providerRequestSummary:
         | (ImageGenerationRequestSummary & { providerId: string })
@@ -616,7 +619,7 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
         releaseUnsentBudgetCharge();
         return;
       }
-      if (confirmedPlan && hosted) {
+      if (confirmedPlan && hosted && 'requestInit' in proxyDispatcher) {
         try { projectQuotes.confirm(confirmedPlan, hosted.quoteId, hosted.cloudRequestId); }
         catch (error) { const failure = accountError(error); return res.status(failure.status).json(failure.response()); }
       }
@@ -626,6 +629,8 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
         runId: options.grant?.runId,
         ...(outputKey ? { outputKey } : {}),
       });
+      // Persist a failed attempt and notify its run without consuming a quote or sending media.
+      if ('error' in proxyDispatcher) throw proxyDispatcher.error;
       const requestedProviderId = mediaProviderId(model);
       const diagnosticContext = {
         taskId,
@@ -826,6 +831,7 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
           reportFailureToRun(taskId, task.error);
         })
         .finally(() => proxyDispatcher.close());
+      closeUnusedProxy = undefined; // The dispatched request owns it now.
 
       return res.status(202).json({
         taskId,
@@ -860,6 +866,8 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
         reportFailureToRun(task.id, task.error);
       }
       throw err;
+    } finally {
+      await closeUnusedProxy?.();
     }
   };
 

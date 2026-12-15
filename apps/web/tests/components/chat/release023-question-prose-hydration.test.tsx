@@ -78,10 +78,12 @@ describe('release023 question prose during server hydration and pending local fl
     </I18nProvider>);
     const form = container.querySelector(`[data-form-id="${fixture.formId}"]`);
     expect(form).not.toBeNull();
-    // This is the observed failure shape: collapsed history shows a form and
-    // then duplicated earlier prose, while its original copy stays in shell.
-    expect(container.querySelector('.prose-block')?.textContent).not.toContain(READING);
-    for (const details of container.querySelectorAll<HTMLDetailsElement>('.assistant-flow details')) {
+    expect(container.querySelectorAll(`[data-form-id="${fixture.formId}"]`)).toHaveLength(1);
+    // A contiguous introduction now belongs beside the form. A stale flush
+    // must not repeat it after the form or hide a second copy in history.
+    const intro = within(container).getByText(READING, { exact: true });
+    expect(intro.compareDocumentPosition(form!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    for (const details of container.querySelectorAll<HTMLDetailsElement>('details')) {
       details.open = true;
       fireEvent(details, new Event('toggle', { bubbles: false }));
     }

@@ -154,12 +154,15 @@ describe('executeGenerateImage', () => {
     expect(result.ok).toBe(true);
   });
 
-  it('falls back to ctx.defaultImageModel when args.model is missing', async () => {
+  it.each([
+    ['doubao-seedream-5-0-260128', 'doubao-seedream-5-0-260128'],
+    ['senseaudio-image-1.0-260319', 'senseaudio-image-2.0-260319'],
+  ])('uses the current wire model for saved %s when args.model is missing', async (saved, expected) => {
     const pngBytes = Buffer.from([0x89, 0x50]);
     const fetchMock = vi.fn(async (input: unknown, init?: RequestInit) => {
       const url = String(input);
       if (url.endsWith('/v1/image/sync')) {
-        expect(JSON.parse(String(init?.body)).model).toBe('senseaudio-image-1.0-260319');
+        expect(JSON.parse(String(init?.body)).model).toBe(expected);
         return new Response(
           JSON.stringify({ url: 'https://93.184.216.34/std.png' }),
           { status: 200, headers: { 'content-type': 'application/json' } },
@@ -171,7 +174,7 @@ describe('executeGenerateImage', () => {
 
     const result = await executeGenerateImage(
       { prompt: 'standard' },
-      { ...baseCtx(), defaultImageModel: 'senseaudio-image-1.0-260319' },
+      { ...baseCtx(), defaultImageModel: saved },
     );
     expect(result.ok).toBe(true);
   });
@@ -182,7 +185,7 @@ describe('executeGenerateImage', () => {
       const url = String(input);
       if (url.endsWith('/v1/image/sync')) {
         // Falls through to ctx.defaultImageModel (registry-valid).
-        expect(JSON.parse(String(init?.body)).model).toBe('senseaudio-image-1.0-260319');
+        expect(JSON.parse(String(init?.body)).model).toBe('doubao-seedream-5-0-260128');
         return new Response(
           JSON.stringify({ url: 'https://93.184.216.34/x.png' }),
           { status: 200, headers: { 'content-type': 'application/json' } },
@@ -194,7 +197,7 @@ describe('executeGenerateImage', () => {
 
     const result = await executeGenerateImage(
       { prompt: 'spoofed', model: 'evil-model-id' },
-      { ...baseCtx(), defaultImageModel: 'senseaudio-image-1.0-260319' },
+      { ...baseCtx(), defaultImageModel: 'doubao-seedream-5-0-260128' },
     );
     expect(result.ok).toBe(true);
   });
@@ -1071,23 +1074,23 @@ describe('executeAIHubMixGenerateVideo', () => {
     let downloadHeaders: any = null;
     const fetchMock = vi.fn(async (input: unknown, init?: RequestInit) => {
       const url = String(input);
-      if (url === 'https://aihubmix.com/v1/videos') {
+      if (url === 'https://93.184.216.34/v1/videos') {
         return new Response(JSON.stringify({ id: 'v-auth' }), {
           status: 200,
           headers: { 'content-type': 'application/json' },
         });
       }
-      if (url === 'https://aihubmix.com/v1/videos/v-auth') {
+      if (url === 'https://93.184.216.34/v1/videos/v-auth') {
         return new Response(
           JSON.stringify({
             status: 'completed',
             // completed-video URL on the AIHubMix origin → needs auth
-            video_url: 'https://aihubmix.com/v1/videos/v-auth/file.mp4',
+            video_url: 'https://93.184.216.34/v1/videos/v-auth/file.mp4',
           }),
           { status: 200, headers: { 'content-type': 'application/json' } },
         );
       }
-      if (url === 'https://aihubmix.com/v1/videos/v-auth/file.mp4') {
+      if (url === 'https://93.184.216.34/v1/videos/v-auth/file.mp4') {
         downloadHeaders = init?.headers;
         // Without auth the gateway 401s; the executor must send the key.
         const auth = (init?.headers as any)?.authorization;
@@ -1100,7 +1103,10 @@ describe('executeAIHubMixGenerateVideo', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    const result = await executeAIHubMixGenerateVideo({ prompt: 'clip' }, baseCtx());
+    // Exercise the real URL validator without requiring a live DNS lookup.
+    const result = await executeAIHubMixGenerateVideo({ prompt: 'clip' }, {
+      ...baseCtx(), upstreamBaseUrl: 'https://93.184.216.34/v1',
+    });
     expect(result.ok).toBe(true);
     expect(downloadHeaders).toMatchObject({
       authorization: 'Bearer ahm-byok-key',

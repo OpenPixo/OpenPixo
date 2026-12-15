@@ -1270,11 +1270,11 @@ export const HomeHero = forwardRef<HomeHeroHandle, Props>(function HomeHero(
                 onClearActivePlugin();
                 return true;
               }}
-              popoverOpen={pickerOpen && visiblePickerOptions.length > 0}
+              popoverOpen={pickerOpen}
               onPopoverKey={handlePopoverKey}
               comboboxAria={{
                 expanded: pickerOpen,
-                activeId: pickerOpen ? `home-hero-option-${selectedIndex}` : null,
+                activeId: pickerOpen && visiblePickerOptions[selectedIndex] ? `home-hero-option-${selectedIndex}` : null,
               }}
             />
           </div>

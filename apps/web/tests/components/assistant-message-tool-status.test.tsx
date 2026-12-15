@@ -52,6 +52,16 @@ function activateExecutionRecord(container: HTMLElement): void {
   fireEvent.click(summary);
 }
 
+/** Finished tools can share a summary. Inspect the individual rows after expanding it. */
+function expandFinishedTools(container: HTMLElement): HTMLElement {
+  const summary = recordBody(container)?.querySelector('[data-testid="folded-steps"]')?.closest('summary');
+  if (!summary) throw new Error('Expected a summary for completed tools');
+  fireEvent.click(summary);
+  const body = summary.closest('details')?.querySelector<HTMLElement>(':scope > div');
+  if (!body) throw new Error('Expected individual tool rows after expanding the group');
+  return body;
+}
+
 const bodyText = (container: HTMLElement): string => recordBody(container)?.textContent ?? '';
 
 /** 壳里的行数:工具行、清单行、过程叙述各算一行 */
@@ -195,6 +205,9 @@ describe('AssistantMessage 执行记录', () => {
 
     expect(recordHead(container)).toContain('Done');
     activateExecutionRecord(container);
+    expect(bodyText(container)).toContain('Read 2 files');
+    const tools = expandFinishedTools(container);
+    expect(tools.children.length).toBe(2);
     expect(bodyText(container)).toContain('missing.ts');
     expect(bodyText(container)).toContain('source.ts');
 
@@ -213,12 +226,12 @@ describe('AssistantMessage 执行记录', () => {
      *    少了这一句,万一哪天写法二把失败态一起丢了,只看文字是发现不了的。
      */
     expect(bodyText(container)).toContain('File not found');
-    const failRow = [...recordBody(container)!.children]
+    const failRow = [...tools.children]
       .find((n) => (n.textContent ?? '').includes('missing.ts'));
     expect(failRow, '失败那一行还在记录里').toBeTruthy();
     expect(failRow!.className, '那一行要挂着失败态').toMatch(/fail/i);
     // 反向守卫:成功那一行没有被一起染成失败
-    const okRow = [...recordBody(container)!.children]
+    const okRow = [...tools.children]
       .find((n) => (n.textContent ?? '').includes('source.ts'));
     expect(okRow!.className).not.toMatch(/fail/i);
   });
@@ -328,7 +341,8 @@ describe('AssistantMessage 执行记录', () => {
 
     activateExecutionRecord(container);
     expect(container.querySelectorAll('[data-testid="assistant-flow"] > details')).toHaveLength(1);
-    expect(rowCount(container)).toBe(3);
+    expect(rowCount(container)).toBe(1);
+    expect(expandFinishedTools(container).children.length).toBe(3);
     const body = bodyText(container);
     expect(body).toContain('source.ts');
     expect(body).toContain('result.ts');

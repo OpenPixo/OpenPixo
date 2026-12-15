@@ -1,3 +1,4 @@
+import { SIDECAR_SOURCES } from "@openpixo/sidecar-proto";
 import { describe, expect, it } from "vitest";
 
 import type { ToolPackConfig } from "@/config/index.js";
@@ -17,7 +18,9 @@ describe("packaged sidecar resource declaration", () => {
 
     expect(stamps).toHaveLength(12);
     expect(new Set(stamps.map(({ channel }) => channel))).toEqual(new Set(["beta"]));
-    expect(new Set(stamps.map(({ source }) => source))).toEqual(new Set(["tools-pack", "packaged"]));
+    expect(new Set(stamps.map(({ source }) => source))).toEqual(
+      new Set([SIDECAR_SOURCES.TOOLS_PACK, SIDECAR_SOURCES.PACKAGED]),
+    );
     expect(stamps.filter(({ app, mode }) => app === "desktop" && mode === "runtime")).toHaveLength(2);
     expect(stamps.filter(({ app, mode }) => app === "desktop" && mode === "headless")).toHaveLength(2);
     expect(stamps.filter(({ app, mode }) => app === "web" && mode === "runtime")).toHaveLength(2);

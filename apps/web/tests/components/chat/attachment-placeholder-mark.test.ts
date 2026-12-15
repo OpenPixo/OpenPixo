@@ -181,10 +181,10 @@ const css = (id: string) => {
  * 稿子那一层底色的**字面值** —— 验收判据是「算出来的和稿子逐字节相同」,
  * 不是「用了某个 token」。
  *
- * `361b78253e:docs/design/chat-panel/src/tokens.css:41`  --bg-muted: #dbdbdb;
+ * `361b78253e:docs/design/chat-panel/src/tokens.css:41`  --bg-muted: #ececef;
  * (稿子 `tokens.css` 三版 md5 相同,这一支没动过。)
  */
-const DESIGN_BG_MUTED = '#dbdbdb';
+const DESIGN_BG_MUTED = '#ececef';
 /** jsdom 把颜色归一成 rgb() 再交出来。 */
 const BG_MUTED = (() => {
   const n = Number.parseInt(DESIGN_BG_MUTED.slice(1), 16);
@@ -278,10 +278,10 @@ describe('附件占位 · 产品标底图', () => {
     expect(svg).toContain('M212.654 292.409L166.921 172.061');
   });
 
-  it('底下那层灰留着,而且逐字节等于稿子的 #dbdbdb', () => {
+  it('占位图的底色沿用当前亮色主题的 --bg-muted', () => {
     expect(
       OUR_BG_MUTED?.toLowerCase(),
-      '我们的 --bg-muted 和稿子对不上了 —— token 漂移,不是这条规则的事',
+      '亮色主题的附件底色已变化，请核对 --bg-muted',
     ).toBe(DESIGN_BG_MUTED);
     expect(css('user-mini').backgroundColor).toBe(BG_MUTED);
     expect(css('composer-mini').backgroundColor).toBe(BG_MUTED);

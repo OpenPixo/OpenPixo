@@ -168,6 +168,8 @@ export function agentIdToTracking(agentId: string | null | undefined): TrackingC
       return 'byok_opencode';
     case 'openpixo-agent':
       return 'openpixo_agent';
+    case 'antigravity':
+      return 'antigravity';
     default:
       return 'other';
   }

@@ -2,7 +2,7 @@
 .shelf { margin-top: 44px; }
 .head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
 .copy { min-width: 0; }
-.copy h2 { display: flex; align-items: baseline; gap: 10px; margin: 0; font: 650 20px/1.2 var(--sans); letter-spacing: -.02em; color: var(--ink); }
+.copy h2 { display: flex; align-items: baseline; gap: 10px; margin: 0; font: 600 20px/1.2 var(--sans); letter-spacing: -.02em; color: var(--ink); }
 .count { color: var(--faint); font: 400 13px var(--mono); letter-spacing: 0; }
 .copy p { margin: 4px 0 0; color: var(--text-muted); font-size: 14px; line-height: 1.5; }
 .controls { display: flex; align-items: center; gap: 6px; flex: none; }

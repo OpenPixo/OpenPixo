@@ -82,7 +82,7 @@ describe('opencode native session resume', () => {
     expect(turn1.status).toBe('succeeded');
 
     const turn2 = await sendRunAndWait(started.url, conversationId, 'second user request please');
-    expect(turn2.status).toBe('succeeded');
+    expect(turn2.status, turn2.error ?? undefined).toBe('succeeded');
 
     const runs = await readChatTurnRuns(logPath, conversationId);
     expect(runs).toHaveLength(2);
@@ -127,7 +127,7 @@ describe('opencode native session resume', () => {
     // TRANSPARENTLY re-runs the same turn as a fresh `run` (full transcript),
     // within this one run. The user sees a succeeded turn — no turn 3.
     const turn2 = await sendRunAndWait(started.url, conversationId, 'second request');
-    expect(turn2.status).toBe('succeeded');
+    expect(turn2.status, turn2.error ?? undefined).toBe('succeeded');
 
     const events = await readRunEvents(turn2.eventsLogPath);
     expect(events.filter((e) => e.event === 'error')).toEqual([]);
@@ -166,7 +166,10 @@ describe('opencode native session resume', () => {
     const [projectId, cid] = conversationId.split('::') as [string, string];
 
     expect((await sendRunAndWait(started.url, conversationId, 'first request')).status).toBe('succeeded');
-    const compact = await sendRunAndWait(started.url, conversationId, '/compact', { purpose: 'compact' });
+    // The web client pins both turns. An assistant-only pin deliberately
+    // leaves user-message persistence to an existing conversation writer.
+    const userMessageId = randomUUID();
+    const compact = await sendRunAndWait(started.url, conversationId, '/compact', { purpose: 'compact', userMessageId });
     expect(compact.status).toBe('succeeded');
 
     // The daemon records the summary when the run ends.
@@ -180,7 +183,8 @@ describe('opencode native session resume', () => {
     }
     expect(messages.find((message) => message.id === compact.assistantMessageId)?.compaction).toBe(true);
     expect(messages.filter((message) => message.compaction)).toHaveLength(1);
-    expect(messages.some((message) => message.role === 'user' && message.content === '/compact')).toBe(true);
+    expect(messages.filter(message => message.role === 'user' && message.content === '/compact'))
+      .toEqual([expect.objectContaining({ id: userMessageId })]);
 
     expect((await sendRunAndWait(started.url, conversationId, 'third request')).status).toBe('succeeded');
 
@@ -262,8 +266,7 @@ async function writeCapturingOpencode(
     }),
     'utf8',
   );
-  await chmod(bin, 0o755);
-  return { bin, logPath };
+  return { bin: await executableFixture(bin), logPath };
 }
 
 // Fake opencode CLI: succeeds on a create turn (persisting the session), but a
@@ -292,8 +295,7 @@ async function writeMissingSessionOpencode(
     }),
     'utf8',
   );
-  await chmod(bin, 0o755);
-  return { bin, logPath };
+  return { bin: await executableFixture(bin), logPath };
 }
 
 // Fake opencode CLI: succeeds but never stamps `sessionID` on stream events.
@@ -316,8 +318,17 @@ async function writeNoHandleOpencode(
     }),
     'utf8',
   );
-  await chmod(bin, 0o755);
-  return { bin, logPath };
+  return { bin: await executableFixture(bin), logPath };
+}
+
+async function executableFixture(script: string): Promise<string> {
+  if (process.platform === 'win32') {
+    const wrapper = script + '.cmd';
+    await writeFile(wrapper, '@echo off\r\n"' + process.execPath + '" "' + script + '" %*\r\nexit /b %ERRORLEVEL%\r\n');
+    return wrapper;
+  }
+  await chmod(script, 0o755);
+  return script;
 }
 
 function fakeOpencodeSource(opts: { logPath: string; body: string }): string {

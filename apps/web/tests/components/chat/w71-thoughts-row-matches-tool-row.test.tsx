@@ -355,10 +355,10 @@ describe('这把尺子看得见缺陷', () => {
     for (const [what, slots] of [['顶层', p.topTool], ['抽屉', p.subTool]] as const) {
       const a = axes(slots.title);
       expect(a.weight, `${what}工具行标题的字重`).toBe('400');
-      expect(a.size, `${what}工具行标题的字号`).toBe('13px');
-      expect(a.color, `${what}工具行标题的颜色`).toBe('#202020');
+      expect(a.size, `${what}工具行标题的字号`).toBe('14px');
+      expect(a.color, `${what}工具行标题的颜色`).toBe('#111114');
       expect(a.family, `${what}工具行标题的字体`).not.toBe(UNSET);
-      expect(a.family, `${what}工具行标题的字体`).toContain('albert sans');
+      expect(a.family, `${what}工具行标题的字体`).toContain('geist');
     }
   });
 

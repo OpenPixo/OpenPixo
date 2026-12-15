@@ -604,8 +604,9 @@ describe('isPathLikeChatHref (suppresses the detached home-window fallback)', ()
     expect(isPathLikeChatHref(`${window.location.origin}/deck-outline.md`)).toBe(true);
   });
 
-  it('false for extensionless SPA routes — their default open renders real content', () => {
-    expect(isPathLikeChatHref('/automations')).toBe(false);
+  it('suppresses retired routes but lets active project routes open', () => {
+    expect(isPathLikeChatHref('/automations')).toBe(true);
+    expect(isPathLikeChatHref('/settings')).toBe(false);
     expect(isPathLikeChatHref('/projects/abc123')).toBe(false);
   });
 

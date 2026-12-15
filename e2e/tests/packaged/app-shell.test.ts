@@ -98,14 +98,11 @@ const HOME_SHELL: readonly FixtureNode[] = [
   { attributes: { 'data-testid': 'entry-nav-updater' }, classes: ['entry-nav__item'] },
 ];
 
-// The auth-first surface a fresh install or a completed but signed-out core
-// run comes up on: EntryShell's onboarding shell wrapping OnboardingView's
-// identity gate. Runtime selection intentionally follows Cloud sign-in.
+// A fresh installation offers sign-in and the user's own tools together.
 const CLOUD_SIGN_IN_LANDING: readonly FixtureNode[] = [
   { classes: ['entry-shell', 'entry-shell--no-header', 'entry-shell--onboarding'] },
-  { classes: ['entry-onboarding-modal'] },
-  { classes: ['onboarding-view', 'onboarding-view--cloud'] },
-  { classes: ['onboarding-cloud__primary'] },
+  { attributes: { 'data-testid': 'onboarding-credits-choice' } },
+  { attributes: { 'data-testid': 'onboarding-own-tools' } },
 ];
 
 describe('packaged app-shell probe', () => {
@@ -118,21 +115,25 @@ describe('packaged app-shell probe', () => {
   it('ships a self-contained expression that reads the globals the renderer has', () => {
     expect(packagedAppShellExpression).toContain('(document, HTMLElement)');
     expect(packagedAppShellExpression).toContain('[data-testid="entry-nav-home"]');
-    expect(packagedAppShellExpression).toContain('.onboarding-cloud__primary');
+    expect(packagedAppShellExpression).toContain('[data-testid="onboarding-credits-choice"]');
   });
 
-  it('tracks the identity gate rendered by the current onboarding shell', async () => {
-    const [entryShellSource, macSpecSource, winSpecSource] = await Promise.all([
+  it('tracks both choices rendered by the current onboarding shell', async () => {
+    const [entryShellSource, onboardingSource, macSpecSource, winSpecSource] = await Promise.all([
       readFile(new URL('../../../apps/web/src/components/EntryShell.tsx', import.meta.url), 'utf8'),
+      readFile(new URL('../../../apps/web/src/components/onboarding/OnboardingView.tsx', import.meta.url), 'utf8'),
       readFile(new URL('../../specs/mac.spec.ts', import.meta.url), 'utf8'),
       readFile(new URL('../../specs/win.spec.ts', import.meta.url), 'utf8'),
     ]);
-    const identityProbe = "querySelector('.onboarding-cloud__primary')";
-
-    expect(entryShellSource).toContain('className="onboarding-cloud__primary"');
-    expect(packagedAppShellExpression).toContain('.onboarding-cloud__primary');
-    expect(macSpecSource).toContain(identityProbe);
-    expect(winSpecSource).toContain(identityProbe);
+    expect(entryShellSource).toContain('entry-shell--onboarding');
+    expect(entryShellSource).toContain('<OnboardingView');
+    for (const id of ['onboarding-credits-choice', 'onboarding-own-tools']) {
+      expect(onboardingSource).toContain(`data-testid="${id}"`);
+      const probe = `querySelector('[data-testid="${id}"]')`;
+      expect(packagedAppShellExpression).toContain(probe);
+      expect(macSpecSource).toContain(probe);
+      expect(winSpecSource).toContain(probe);
+    }
   });
 
   it('reports home for the main shell', () => {
@@ -143,7 +144,7 @@ describe('packaged app-shell probe', () => {
     });
   });
 
-  it('reports the cloud sign-in identity gate', () => {
+  it('reports the welcome screen with both choices', () => {
     expect(probe(renderFixture(CLOUD_SIGN_IN_LANDING))).toMatchObject({
       cloudSignInVisible: true,
       homeVisible: false,
@@ -155,6 +156,12 @@ describe('packaged app-shell probe', () => {
     expect(
       probe(renderFixture([{ attributes: { 'data-testid': 'entry-nav-home' }, rects: 0 }])).homeVisible,
     ).toBe(false);
+  });
+
+  it.each(['onboarding-credits-choice', 'onboarding-own-tools'])('[P0] rejects a hidden %s', (id) => {
+    const snapshot = probe(renderFixture(CLOUD_SIGN_IN_LANDING.map(node =>
+      node.attributes?.['data-testid'] === id ? { ...node, rects: 0 } : node)));
+    expect(packagedAppShellSettled(snapshot, { acceptOnboardingLanding: true })).toBe(false);
   });
 
   it('reports nothing for a blank window', () => {
@@ -175,13 +182,8 @@ describe('packaged app-shell terminal state', () => {
     expect(packagedAppShellSettled(snapshot, { acceptOnboardingLanding: true })).toBe(true);
   });
 
-  // The bug this file exists for. A packaged first run that nobody signs in to
-  // comes to rest on the cloud sign-in landing — `connectStepRuntimeReady` in
-  // EntryShell.tsx will not advance without a signed-in cloud account, an
-  // installed local CLI, or a verified BYOK key, none of which a release runner
-  // has. Treating that as "not settled" made the Windows smoke wait 45s for a
-  // home shell that can never arrive, which is why the 0.18.0 stable cut had to
-  // fall back to `win_x64_smoke_mode: skip`.
+  // The smoke never signs in or chooses a tool. A painted first-run
+  // landing is the expected final surface for an unseeded profile.
   it('settles on the cloud sign-in landing when the profile only needs a rendered surface', () => {
     const snapshot = probe(renderFixture(CLOUD_SIGN_IN_LANDING));
 
@@ -215,7 +217,6 @@ describe('packaged app-shell terminal state', () => {
     const snapshot = probe(
       renderFixture([
         { classes: ['entry-shell', 'entry-shell--onboarding'] },
-        { classes: ['entry-onboarding-modal'] },
       ]),
     );
 

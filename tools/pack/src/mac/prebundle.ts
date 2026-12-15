@@ -31,6 +31,8 @@ export const MAC_PREBUNDLE_RUNTIME_DEPENDENCIES = {
   "hyperframes": "0.8.1",
   "gsap": "3.14.2",
   "node-pty": "1.1.0",
+  // Playwright loads its own drivers and metadata relative to the module root.
+  "playwright-core": "1.60.0",
   "sharp": "0.35.5",
 } as const;
 
@@ -65,7 +67,7 @@ export const MAC_PREBUNDLE_POLICIES = {
     label: "packaged main",
   },
   daemonCli: {
-    externals: ["@ffmpeg-installer/ffmpeg", "@openpixo/sidecar", "better-sqlite3", "blake3-wasm", "fsevents", "hyperframes", "gsap", "node-pty"],
+    externals: ["@ffmpeg-installer/ffmpeg", "@openpixo/sidecar", "better-sqlite3", "blake3-wasm", "fsevents", "hyperframes", "gsap", "node-pty", "playwright-core"],
     forbiddenInputs: [
       "/node_modules/@openpixo/daemon/",
       "/node_modules/@ffmpeg-installer/ffmpeg/",
@@ -77,6 +79,7 @@ export const MAC_PREBUNDLE_POLICIES = {
       "/node_modules/gsap/",
       "/node_modules/next/",
       "/node_modules/node-pty/",
+      "/node_modules/playwright-core/",
       "/node_modules/openai/",
       "/node_modules/react/",
       "/node_modules/react-dom/",
@@ -84,7 +87,7 @@ export const MAC_PREBUNDLE_POLICIES = {
     label: "daemon cli",
   },
   daemonSidecar: {
-    externals: ["@ffmpeg-installer/ffmpeg", "@openpixo/sidecar", "better-sqlite3", "blake3-wasm", "fsevents", "hyperframes", "gsap", "node-pty"],
+    externals: ["@ffmpeg-installer/ffmpeg", "@openpixo/sidecar", "better-sqlite3", "blake3-wasm", "fsevents", "hyperframes", "gsap", "node-pty", "playwright-core"],
     forbiddenInputs: [
       "/node_modules/@openpixo/daemon/",
       "/node_modules/@ffmpeg-installer/ffmpeg/",
@@ -96,6 +99,7 @@ export const MAC_PREBUNDLE_POLICIES = {
       "/node_modules/gsap/",
       "/node_modules/next/",
       "/node_modules/node-pty/",
+      "/node_modules/playwright-core/",
       "/node_modules/openai/",
       "/node_modules/react/",
       "/node_modules/react-dom/",

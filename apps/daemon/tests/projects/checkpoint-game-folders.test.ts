@@ -5,7 +5,7 @@
 // (0xC0000005) while the agent kept writing (C23, 2026-11-21). No agent or model runs here.
 
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -33,16 +33,28 @@ function checkpoints(): ProjectCheckpoints {
   return new ProjectCheckpoints(folder, undefined, store);
 }
 
-/** Another program holding a file open without sharing it, as Godot does with an export it writes. */
-function denyReading(relative: string): () => void {
+/** Fail a fresh Git read without changing the recorded file's stat data. */
+async function denyReading(relative: string): Promise<() => void> {
   const target = path.join(folder, relative);
+  // chmod on POSIX changes ctime, so Git correctly invalidates the cached entry.
+  // A required clean filter in this disposable repository catches any re-index,
+  // including when the test runs as a user that can read mode-000 files.
+  const gitDir = checkpointsGitDir();
+  await mkdir(path.join(gitDir, 'info'), { recursive: true });
+  await writeFile(path.join(gitDir, 'info', 'attributes'), `${relative} filter=locked\n`);
+  const args = [`--git-dir=${gitDir}`, `--work-tree=${folder}`];
+  git(folder, ...args, 'config', '--local', 'filter.locked.clean', 'git rev-parse --verify refs/heads/locked-fixture');
+  git(folder, ...args, 'config', '--local', 'filter.locked.required', 'true');
+  expect(() => execFileSync('git', [...args, 'hash-object', `--path=${relative}`, relative],
+    { cwd: folder, windowsHide: true, env: { ...process.env, LC_ALL: 'C' }, stdio: 'pipe' })).toThrow(/clean filter 'locked' failed/);
+
+  // Also exercise a real Windows read denial, as with a file held by an engine.
   if (process.platform === 'win32') {
     const user = process.env.USERNAME ?? '';
     execFileSync('icacls', [target, '/deny', `${user}:(RD)`], { windowsHide: true, stdio: 'ignore' });
     return () => execFileSync('icacls', [target, '/reset'], { windowsHide: true, stdio: 'ignore' });
   }
-  execFileSync('chmod', ['000', target]);
-  return () => execFileSync('chmod', ['644', target]);
+  return () => {};
 }
 
 beforeEach(async () => {
@@ -100,8 +112,11 @@ describe.each(layouts)('%s', (_name, prepare) => {
 
   it('does not read a recorded file again when it has not changed, so a file held open by another program does not fail the checkpoint', async () => {
     await write('art/hero.png', Buffer.from('not really a png'));
+    // Keep even coarse file timestamps older than the first snapshot's index.
+    const earlier = new Date(Date.now() - 5_000);
+    await utimes(path.join(folder, 'art/hero.png'), earlier, earlier);
     const checkpoint = (await checkpoints().snapshot(input))!;
-    const allow = denyReading('art/hero.png');
+    const allow = await denyReading('art/hero.png');
     try {
       await write('scripts/player.gd', 'extends CharacterBody2D\n');
       const finished = await checkpoints().finish(checkpoint.id);

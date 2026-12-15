@@ -72,7 +72,7 @@ describe('screenshot export desktop renderer file handoff', () => {
       body: JSON.stringify({ fileName: 'index.html' }),
     });
 
-  beforeAll(async () => {
+  async function startDefaultRenderer() {
     const started = (await startServer({
       port: 0,
       returnServer: true,
@@ -80,7 +80,16 @@ describe('screenshot export desktop renderer file handoff', () => {
     })) as { url: string; server: http.Server };
     baseUrl = started.url;
     server = started.server;
+  }
 
+  // The project and its historical files live in one data root. Release its
+  // writer before replacing the renderer, and restore it after the test.
+  async function closeDaemon(active: http.Server) {
+    await new Promise<void>((resolve) => active.close(() => resolve()));
+  }
+
+  beforeAll(async () => {
+    await startDefaultRenderer();
     // Export authorization resolves registered projects, not arbitrary folders.
     const created = await fetch(`${baseUrl}/api/projects`, {
       method: 'POST',
@@ -144,6 +153,7 @@ describe('screenshot export desktop renderer file handoff', () => {
       await writeFile(second, JPEG);
       return { ok: true, slideFiles: [first, second], width: 1440, height: 1000, mode: 'page' };
     };
+    await closeDaemon(server);
     const srv = (await startServer({
       port: 0,
       returnServer: true,
@@ -158,7 +168,8 @@ describe('screenshot export desktop renderer file handoff', () => {
       expect(res.status).toBe(502);
       expect(await res.text()).toContain('single-image export');
     } finally {
-      await new Promise<void>((resolve) => srv.server.close(() => resolve()));
+      await closeDaemon(srv.server);
+      await startDefaultRenderer();
     }
   });
 
@@ -281,6 +292,7 @@ describe('screenshot export desktop renderer file handoff', () => {
       error: 'slide index 4 is out of range (deck has 2 slide(s))',
       errorCode: 'SLIDE_INDEX_OUT_OF_RANGE',
     });
+    await closeDaemon(server);
     const srv = (await startServer({
       port: 0,
       returnServer: true,
@@ -297,7 +309,8 @@ describe('screenshot export desktop renderer file handoff', () => {
       expect(body.error?.code).toBe('BAD_REQUEST');
       expect(body.error?.message).toContain('out of range');
     } finally {
-      await new Promise<void>((resolve) => srv.server.close(() => resolve()));
+      await closeDaemon(srv.server);
+      await startDefaultRenderer();
     }
   });
 
@@ -324,6 +337,7 @@ describe('screenshot export desktop renderer file handoff', () => {
       await writeFile(file, PNG);
       return { ok: true, path: file, mime: 'image/png', bytes: PNG.length };
     };
+    await closeDaemon(server);
     const srv = (await startServer({
       port: 0,
       returnServer: true,
@@ -345,7 +359,8 @@ describe('screenshot export desktop renderer file handoff', () => {
         title: 'index',
       });
     } finally {
-      await new Promise<void>((resolve) => srv.server.close(() => resolve()));
+      await closeDaemon(srv.server);
+      await startDefaultRenderer();
     }
   });
 
@@ -361,6 +376,7 @@ describe('screenshot export desktop renderer file handoff', () => {
       await writeFile(file, Buffer.from('%PDF-legacy'));
       return { ok: true, path: file, mime: 'application/pdf' };
     };
+    await closeDaemon(server);
     const srv = (await startServer({
       port: 0,
       returnServer: true,
@@ -377,7 +393,8 @@ describe('screenshot export desktop renderer file handoff', () => {
       expect(await res.text()).toContain('screenshot export is only available');
       expect(seenLegacyInputs).toHaveLength(0);
     } finally {
-      await new Promise<void>((resolve) => srv.server.close(() => resolve()));
+      await closeDaemon(srv.server);
+      await startDefaultRenderer();
     }
   });
 
@@ -410,6 +427,7 @@ describe('screenshot export desktop renderer file handoff', () => {
       if (input.outputDir) await mkdir(input.outputDir, { recursive: true });
       return { ok: true, slideFiles: [secret], width: 1920, height: 1080, mode: 'page' };
     };
+    await closeDaemon(server);
     const srv = (await startServer({
       port: 0,
       returnServer: true,
@@ -425,7 +443,8 @@ describe('screenshot export desktop renderer file handoff', () => {
       const body = await res.text();
       expect(body).not.toContain('TOP SECRET');
     } finally {
-      await new Promise<void>((resolve) => srv.server.close(() => resolve()));
+      await closeDaemon(srv.server);
+      await startDefaultRenderer();
     }
   });
 

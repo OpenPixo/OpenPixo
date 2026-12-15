@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm, stat, symlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, realpath, rm, stat, symlink } from 'node:fs/promises';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterEach, beforeEach, expect, it } from 'vitest';
@@ -18,16 +18,18 @@ it("falls back to the home folder's Documents when Electron cannot resolve Docum
 });
 it('authorizes exactly the default games root after explicit creation intent without writing it', async () => {
   await expect(authorization.authorizeCreate({ baseDir: games, createParent: false })).rejects.toThrow();
-  expect(await authorization.authorizeCreate({ baseDir: games, createParent: true })).toBe(games);
+  // Windows may expose an 8.3 TEMP path. Keep the input as given and expect the canonical result.
+  const canonicalGames = path.join(await realpath(documents), 'OpenPixo Games');
+  expect(await authorization.authorizeCreate({ baseDir: games, createParent: true })).toBe(canonicalGames);
   await expect(stat(games)).rejects.toMatchObject({ code: 'ENOENT' });
   for (const baseDir of [documents, games + '-other', path.join(root, 'elsewhere'), path.join(games, 'nested', 'games')]) {
     await expect(authorization.authorizeCreate({ baseDir, createParent: true })).rejects.toThrow();
   }
-  expect(await authorization.authorizeCreate({ baseDir: path.join(games, 'child'), createParent: true })).toBe(path.join(games, 'child'));
+  expect(await authorization.authorizeCreate({ baseDir: path.join(games, 'child'), createParent: true })).toBe(path.join(canonicalGames, 'child'));
 });
 it('authorizes a direct child of a picked directory, without granting sibling or recursive access', async () => {
   const picked = path.join(root, 'chosen'); await mkdir(picked); await authorization.recordPickedParent(picked);
-  expect(await authorization.authorizeCreate({ baseDir: path.join(picked, 'new'), createParent: true })).toBe(path.join(picked, 'new'));
+  expect(await authorization.authorizeCreate({ baseDir: path.join(picked, 'new'), createParent: true })).toBe(path.join(await realpath(picked), 'new'));
   await expect(authorization.authorizeCreate({ baseDir: path.join(picked, 'new', 'nested'), createParent: true })).rejects.toThrow();
   await expect(authorization.authorizeCreate({ baseDir: path.join(root, 'sibling'), createParent: true })).rejects.toThrow();
 });
@@ -35,7 +37,7 @@ it('keeps a picked folder authorized for a fresh token, and nothing beside it', 
   const picked = path.join(root, 'RageGame'); await mkdir(picked);
   await expect(authorization.authorizeCreate({ baseDir: picked, createParent: true })).rejects.toThrow();
   await authorization.recordPickedParent(picked);
-  expect(await authorization.authorizeCreate({ baseDir: picked, createParent: true })).toBe(picked);
+  expect(await authorization.authorizeCreate({ baseDir: picked, createParent: true })).toBe(await realpath(picked));
   await expect(authorization.authorizeCreate({ baseDir: `${picked}-other`, createParent: true })).rejects.toThrow();
 });
 it('refuses junction or symlink escapes from the default and picked parents', async () => {

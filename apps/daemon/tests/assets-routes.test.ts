@@ -25,8 +25,8 @@ it('serves the query CLI through the project API and enforces token scope and pa
     .run('game', 'Game', JSON.stringify({ kind: 'other', baseDir: projectRoot }));
   await mkdir(projectRoot);
   await sharp({ create: { width: 16, height: 16, channels: 4, background: '#ff0000' } }).png().toFile(path.join(projectRoot, 'hero.png'));
-  const projectFiles = ['.gitignore', 'main.tscn', 'player.gd', 'project.godot'];
-  await Promise.all(projectFiles.map(name => writeFile(path.join(projectRoot, name), 'project source')));
+  const projectFiles = ['main.tscn', 'player.gd', 'project.godot'];
+  await Promise.all([...projectFiles, '.gitignore', '.env.local'].map(name => writeFile(path.join(projectRoot, name), 'project source')));
   const lifecycle = registerProjectAssetRoutes(app, {
     db, paths: { PROJECTS_DIR: path.join(dir, 'managed'), RUNTIME_DATA_DIR: path.join(dir, 'daemon') },
     http: {

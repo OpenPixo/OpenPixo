@@ -12,8 +12,9 @@ export const releaseJobs = [
   ...[1, 2, 3, 4].map(n => `Daemon tests (${n}/4)`),
   "Web workspace tests (1/2)", "Web workspace tests (2/2)", "E2E Vitest",
   "[build] packages/platform", "[test] packages/platform",
-  "entry-settings", "project-workspace", "project-workspace-editor", "project-runtime",
-  "workspace-restoration", "Playwright visual (entry-navigation)", "Playwright visual (settings-workspace)",
+  "UI P0 (entry-settings)", "UI P0 (project-workspace)", "UI P0 (project-workspace-editor)",
+  "UI P0 (project-runtime)", "UI P0 (workspace-restoration)",
+  "Playwright visual (entry-navigation)", "Playwright visual (settings-workspace)",
   "Validate workspace",
 ];
 export const acceptance = ["clean-install", "upgrade", "recovery", "uninstall", "preview-isolation",

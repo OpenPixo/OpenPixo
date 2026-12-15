@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { signedHeaders } from './http/signed-request.js';
 import { startServer } from '../src/server.js';
 
 type StartedServer = {
@@ -187,7 +188,7 @@ describe('POST /api/runs headless fallbacks', () => {
     const clientId = `client-pin-${randomUUID()}`;
     const run2 = await fetch(`${started.url}/api/runs`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { ...signedHeaders('agent-start', projectId), 'Content-Type': 'application/json' },
       body: JSON.stringify({
         agentId: `missing-agent-${randomUUID()}`,
         projectId,

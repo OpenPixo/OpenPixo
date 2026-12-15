@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // Plugin details modal — preview-kind dispatch contract.
 //
 // The home gallery routes every plugin tile to a kind-specific
@@ -9,6 +10,7 @@
 // variants into one.
 
 import { renderToStaticMarkup } from 'react-dom/server';
+import { render as mount } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { InstalledPluginRecord } from '@openpixo/contracts';
 
@@ -77,7 +79,8 @@ function render(
     onDuplicate?: (record: InstalledPluginRecord) => void;
   } = {},
 ): string {
-  return renderToStaticMarkup(
+  // Preview dialogs mount through a portal. Inspect their actual owner document.
+  const view = mount(
     <I18nProvider>
       <PluginDetailsModal
         record={record}
@@ -88,6 +91,9 @@ function render(
       />
     </I18nProvider>,
   );
+  const html = view.baseElement.innerHTML;
+  view.unmount();
+  return html;
 }
 
 describe('PluginDetailsModal dispatch', () => {

@@ -22,6 +22,21 @@ export async function assertPackagedSidecarRuntime(appRoot: string, entries: rea
   const manifest = JSON.parse(await readFile(join(root, "package.json"), "utf8")) as {
     dependencies?: Record<string, string>; optionalDependencies?: Record<string, string>;
   };
+  // Standalone daemon entries dynamically import Playwright for browser
+  // fallback. Check the collected package itself, including on cache hits.
+  const playwrightVersion = manifest.dependencies?.["playwright-core"];
+  if (playwrightVersion) {
+    const resolve = createRequire(join(root, "package.json")).resolve;
+    const packagePath = await ownedFile(resolve("playwright-core/package.json"));
+    const installed = JSON.parse(await readFile(packagePath, "utf8"));
+    if (installed.name !== "playwright-core" || installed.version !== playwrightVersion) {
+      throw new Error("Packaged playwright-core does not match the runtime manifest");
+    }
+    await ownedFile(resolve("playwright-core"));
+    for (const asset of ["index.mjs", "browsers.json", "lib/coreBundle.js", "lib/utilsBundle.js", "lib/serverRegistry.js"]) {
+      await ownedFile(join(dirname(packagePath), asset));
+    }
+  }
   for (const [name, value] of Object.entries({...manifest.dependencies, ...manifest.optionalDependencies})) {
     if (value.startsWith("file:")) throw new Error(`build-only runtime dependency remains: ${name}`);
   }

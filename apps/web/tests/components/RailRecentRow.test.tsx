@@ -59,12 +59,19 @@ describe('RailRecentRow thumbnail and timestamp', () => {
     expect(screen.getByRole('img', { name: 'Running' })).toBeTruthy();
   });
 
-  it('keeps the distinctive tail of long names visible with a middle ellipsis', () => {
-    const name = '20261031-153012-platformer-boss-fight';
+  it('keeps the numbered tail of long names visible with a middle ellipsis', () => {
+    const name = '20261031-153012-platformer-boss-fight-03';
     const { container } = render(<I18nProvider initial="en"><RailRecentRow project={project({ name })} /></I18nProvider>);
     expect(screen.getByRole('button', { name })).toBeTruthy();
     expect(container.querySelector(`[title="${name}"]`)).toBeTruthy();
-    expect(container.querySelector('[class*="nameTail"]')?.textContent).toBe('ss-fight');
+    expect(container.querySelector('[class*="nameTail"]')?.textContent).toBe('fight-03');
+  });
+
+  it('leaves a descriptive name without a numbered tail intact for end truncation', () => {
+    const name = '20261031-153012-platformer-boss-fight';
+    const { container } = render(<I18nProvider initial="en"><RailRecentRow project={project({ name })} /></I18nProvider>);
+    expect(screen.getByRole('button', { name }).textContent).toBe(name);
+    expect(container.querySelector('[class*="nameTail"]')).toBeNull();
   });
 
   it('omits malformed timestamps instead of throwing during render', () => {

@@ -81,6 +81,7 @@ describe("mac standalone prebundle policy", () => {
       "hyperframes",
       "gsap",
       "node-pty",
+      "playwright-core",
     ]);
     expect(MAC_PREBUNDLE_POLICIES.daemonSidecar.externals).toEqual([
       "@ffmpeg-installer/ffmpeg",
@@ -91,6 +92,7 @@ describe("mac standalone prebundle policy", () => {
       "hyperframes",
       "gsap",
       "node-pty",
+      "playwright-core",
     ]);
     expect(MAC_PREBUNDLE_POLICIES.webSidecar.externals).toEqual(["@openpixo/sidecar"]);
     expect(MAC_DAEMON_PREBUNDLE_ESM_REQUIRE_BANNER).toContain("createRequire");
@@ -104,6 +106,7 @@ describe("mac standalone prebundle policy", () => {
       "hyperframes": "0.8.1",
       "gsap": "3.14.2",
       "node-pty": "1.1.0",
+      "playwright-core": "1.60.0",
       "sharp": "0.35.5",
     });
     expect(MAC_PREBUNDLE_COPIED_RUNTIME_DEPENDENCIES).toEqual({ "fsevents": "2.3.3" });

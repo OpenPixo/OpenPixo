@@ -363,7 +363,7 @@ describe('动作胶囊的字形', () => {
     }).toEqual({
       paddingBlock: ['4px', '4px'],
       paddingInline: ['8px', '8px'],
-      fontSize: '12px',
+      fontSize: '13px',
       fontWeight: '600',
       lineHeight: 'normal',
       gap: '6px',

@@ -65,7 +65,7 @@ const R = recordStyles as unknown as Record<string, string>;
 
 function hashOf(mod: unknown): string {
   const probe = (mod as Record<string, string>).pixoHashProbe;
-  const m = /^_odHashProbe_(.+)$/.exec(probe ?? '');
+  const m = /^_pixoHashProbe_(.+)$/.exec(probe ?? '');
   if (!m?.[1]) throw new Error(`拿不到 CSS Module 哈希:${String(probe)}`);
   return m[1];
 }

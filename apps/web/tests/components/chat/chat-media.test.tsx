@@ -7,7 +7,10 @@ import { VideoArtifact } from '../../../src/components/chat/VideoArtifact';
 import type { TurnAsset } from '../../../src/runtime/chat/turn-assets';
 import { peaksToWave } from '../../../src/runtime/chat/audio-wave';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 const asset = (path: string, kind: TurnAsset['kind']): TurnAsset => ({ path, source: 'media', kind });
 const gallery = (assets: TurnAsset[], onOpenFile = vi.fn()) => (
@@ -128,6 +131,16 @@ describe('AssetGallery', () => {
   });
 
   it('enlarges an image, sharp when it is pixel art, and opens the file it came from', () => {
+    // The shared image canvas uses sharper sampling only when zoomed in.
+    // Give jsdom a viewport so fitting the sprite really enlarges it.
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private readonly callback: ResizeObserverCallback) {}
+      observe() {
+        this.callback([{ contentRect: { width: 848, height: 648 } } as ResizeObserverEntry], this as unknown as ResizeObserver);
+      }
+      disconnect() {}
+      unobserve() {}
+    });
     const onOpenFile = vi.fn();
     render(gallery([asset('art/hero.png', 'image')], onOpenFile));
     fireEvent.click(screen.getByTestId('chat-asset-art/hero.png'));
@@ -137,7 +150,8 @@ describe('AssetGallery', () => {
     Object.defineProperty(image, 'naturalHeight', { value: 32 });
     fireEvent.load(image);
     expect(viewer).toHaveTextContent('32 × 32');
-    expect(image.className).toMatch(/pixel/);
+    expect(Number.parseFloat(image.style.width)).toBeGreaterThan(32);
+    expect(image.className).toMatch(/pixelated/);
     fireEvent.click(within(viewer).getByRole('button', { name: 'Open in files' }));
     expect(onOpenFile).toHaveBeenCalledWith('art/hero.png');
   });
@@ -147,7 +161,8 @@ describe('AssetGallery', () => {
     fireEvent.click(screen.getByTestId('chat-asset-art/hero.png'));
     const viewer = screen.getByTestId('chat-asset-viewer');
     fireEvent.error(within(viewer).getByRole('img', { name: 'art/hero.png' }));
-    expect(within(viewer).getByRole('status')).toHaveTextContent('could not be loaded');
+    expect(within(viewer).getByText('This image could not be shown.')).toHaveAttribute('role', 'status');
+    expect(within(viewer).queryByRole('img', { name: 'art/hero.png' })).toBeNull();
   });
 
   it('keeps a turn that wrote hundreds of files from flooding the chat', () => {

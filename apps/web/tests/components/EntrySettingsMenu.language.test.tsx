@@ -3,6 +3,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { PRODUCT_RELEASES_URL, PRODUCT_SUPPORT_URL } from '@openpixo/contracts';
 import { EntrySettingsMenu } from '../../src/components/EntrySettingsMenu';
 import { I18nProvider, type Locale } from '../../src/i18n';
 import type { AppConfig } from '../../src/types';
@@ -61,35 +62,41 @@ afterEach(() => {
 });
 
 describe('EntrySettingsMenu language picker a11y', () => {
-  it.each(['zh-CN'] as const)('%s shows pending links without community or share requests', (locale) => {
-    renderMenu(locale);
+  it('links to support and releases without community or share requests', () => {
+    renderMenu('zh-CN');
     fireEvent.click(screen.getByTestId('entry-settings-menu-trigger'));
-    const link = screen.getByRole('menuitem', { name: 'OpenPixo 源码' });
-    expect(link.getAttribute('href')).toBeNull();
-    expect(link.getAttribute('aria-disabled')).toBe('true');
-    expect(screen.getByRole('menuitem', { name: '问题反馈与功能建议' }).getAttribute('href')).toBeNull();
+    const link = screen.getByRole('menuitem', { name: '获取支持' });
+    expect(link.getAttribute('href')).toBe(PRODUCT_SUPPORT_URL);
+    const releases = screen.getByRole('menuitem', { name: '更新日志' });
+    expect(releases.getAttribute('href')).toBe(PRODUCT_RELEASES_URL);
+    for (const destination of [link, releases]) {
+      expect(destination.getAttribute('target')).toBe('_blank');
+      expect(destination.getAttribute('rel')?.split(' ')).toEqual(expect.arrayContaining(['noopener', 'noreferrer']));
+    }
     expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes('/api/community/discord'))).toHaveLength(0);
     fireEvent.click(link);
-    expect(screen.queryByTestId('entry-settings-menu')).not.toBeNull();
+    expect(screen.queryByTestId('entry-settings-menu')).toBeNull();
     expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes('/api/social-share'))).toHaveLength(0);
   });
 
-  it('keeps the pending destinations while changing English to Chinese and back', async () => {
+  it('preserves both destinations while changing English to Chinese and back', async () => {
     globalThis.fetch = vi.fn(async () => jsonResponse({ onlineCount: 123, memberCount: 456 })) as typeof fetch;
     renderMenu();
     fireEvent.click(screen.getByTestId('entry-settings-menu-trigger'));
-    expect(screen.getByRole('menuitem', { name: 'OpenPixo on GitHub' }).getAttribute('href')).toBeNull();
+    expect(screen.getByRole('menuitem', { name: 'Get support' }).getAttribute('href')).toBe(PRODUCT_SUPPORT_URL);
 
     fireEvent.click(screen.getByRole('menuitem', { name: 'English' }));
     fireEvent.click(screen.getByRole('menuitemradio', { name: '简体中文' }));
     fireEvent.click(screen.getByTestId('entry-settings-menu-trigger'));
-    expect(screen.getByRole('menuitem', { name: 'OpenPixo 源码' }).getAttribute('href')).toBeNull();
+    expect(screen.getByRole('menuitem', { name: '获取支持' }).getAttribute('href')).toBe(PRODUCT_SUPPORT_URL);
+    expect(screen.getByRole('menuitem', { name: '更新日志' }).getAttribute('href')).toBe(PRODUCT_RELEASES_URL);
     expect(screen.queryByText('123 online')).toBeNull();
 
     fireEvent.click(screen.getByRole('menuitem', { name: '简体中文' }));
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'English' }));
     fireEvent.click(screen.getByTestId('entry-settings-menu-trigger'));
-    await waitFor(() => expect(screen.getByRole('menuitem', { name: 'OpenPixo on GitHub' }).getAttribute('href')).toBeNull());
+    await waitFor(() => expect(screen.getByRole('menuitem', { name: 'Get support' }).getAttribute('href')).toBe(PRODUCT_SUPPORT_URL));
+    expect(screen.getByRole('menuitem', { name: 'Changelog' }).getAttribute('href')).toBe(PRODUCT_RELEASES_URL);
     expect(screen.queryByText('123 online')).toBeNull();
     expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes('/api/community/discord'))).toHaveLength(0);
   });

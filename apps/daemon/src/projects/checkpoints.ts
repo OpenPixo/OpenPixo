@@ -558,19 +558,30 @@ export class ProjectCheckpoints {
   private async prune(): Promise<void> {
     const records = await this.records();
     const old = records.slice(RETENTION);
-    if (!old.length) return;
+    // Result refs can also outlive their checkpoint after an interrupted cleanup.
     // Migrate legacy chains on first eviction. Compare-and-swap only the
     // identified private refs in this worktree, never branches or other scopes.
-    for (const entry of records.slice(0, RETENTION)) {
+    if (old.length) for (const entry of records.slice(0, RETENTION)) {
       if (entry.parent) await this.writeCheckpoint(entry.tree, entry.checkpoint, entry.oid);
     }
     const expired = new Set(old.map(entry => entry.checkpoint.id));
     const updates = old.map(entry => `delete ${REF_PREFIX}${entry.checkpoint.id} ${entry.oid}\n`);
-    for (const line of (await this.git(['for-each-ref', '--format=%(refname)%00%(objectname)', RESULT_REF_PREFIX])).split('\n')) {
-      const [ref, oid] = line.split('\0');
-      if (ref?.startsWith(RESULT_REF_PREFIX) && expired.has(ref.slice(RESULT_REF_PREFIX.length))) updates.push(`delete ${ref} ${oid}\n`);
+    // records() is scoped to this worktree. Check the entire namespace
+    // before declaring a result orphaned, including refs from other worktrees.
+    const refs = (await this.git(['for-each-ref', '--format=%(refname)%00%(objectname)%00%(objecttype)', REF_PREFIX, RESULT_REF_PREFIX]))
+      .split('\n').map(line => line.split('\0'));
+    const live = new Set(refs.map(([ref]) => ref));
+    for (const [ref, oid, type] of refs) {
+      if (!ref?.startsWith(RESULT_REF_PREFIX) || !oid || type !== 'tree') continue;
+      const id = ref.slice(RESULT_REF_PREFIX.length);
+      if (!expired.has(id)) {
+        if (!/^[a-z0-9]+-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u.test(id) || live.has(REF_PREFIX + id)) continue;
+        // Abort the transaction if the parent reappears before deletion.
+        updates.push(`verify ${REF_PREFIX}${id} ${'0'.repeat(oid.length)}\n`);
+      }
+      updates.push(`delete ${ref} ${oid}\n`);
     }
-    await this.git(['update-ref', '--stdin'], undefined, updates.join(''));
+    if (updates.length) await this.git(['update-ref', '--stdin'], undefined, updates.join(''));
   }
 
   private async resultTree(id: string): Promise<string | null> {

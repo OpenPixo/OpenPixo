@@ -1,7 +1,7 @@
 import { expect, test } from '@/playwright/suite';
 import type { Page } from '@playwright/test';
 
-import { gotoEntryHome } from '@/playwright/local-project';
+import { gotoImageTaskHome, holdProjectCreate, sendFromHome } from '@/playwright/home-send';
 import { applyStandardMocks, routeSuccessfulRuns, suppressWhatsNew } from '@/playwright/mock-factory';
 import { T } from '@/timeouts';
 
@@ -54,15 +54,6 @@ async function installSplitWidthProbe(page: Page): Promise<void> {
   });
 }
 
-async function sendFromHome(page: Page, prompt: string): Promise<void> {
-  const input = page.getByTestId('home-hero-input');
-  await expect(input).toBeVisible({ timeout: T.medium });
-  await input.fill(prompt);
-  const submit = page.getByTestId('home-hero-submit');
-  await expect(submit).toBeEnabled();
-  await submit.click();
-}
-
 /**
  * Every chat-column width sampled from the first hand-off paint through the
  * frame the user turn appears, plus the widths that followed it, so a shift
@@ -96,9 +87,13 @@ test.beforeEach(async ({ page }) => {
 
 test('[P0] a Home send with no saved chat width keeps one column width from the hand-off frame to the first turn', async ({ page }) => {
   await applyStandardMocks(page);
-  await routeSuccessfulRuns(page, { runId: 'home-split-width-default' });
-  await gotoEntryHome(page);
+  const create = await holdProjectCreate(page);
+  const runs = await routeSuccessfulRuns(page, { runId: 'home-split-width-default' });
+  await gotoImageTaskHome(page);
   await sendFromHome(page, 'Gamified habit app: draft the onboarding flow.');
+  await expect.poll(() => page.evaluate(() => window.__pixoSplitWidthLog?.some(entry => entry.pending && entry.user)), { timeout: T.medium }).toBe(true);
+  create.release();
+  await runs.expectCount(1, { timeout: T.long });
   await expectStableSplitWidth(page);
 });
 
@@ -107,8 +102,12 @@ test('[P0] a Home send with a saved chat width shows that width from the hand-of
   await page.addInitScript((key: string) => {
     window.localStorage.setItem(key, '380');
   }, CHAT_PANEL_WIDTH_STORAGE_KEY);
-  await routeSuccessfulRuns(page, { runId: 'home-split-width-saved' });
-  await gotoEntryHome(page);
+  const create = await holdProjectCreate(page);
+  const runs = await routeSuccessfulRuns(page, { runId: 'home-split-width-saved' });
+  await gotoImageTaskHome(page);
   await sendFromHome(page, 'Gamified habit app: draft the streak screen.');
+  await expect.poll(() => page.evaluate(() => window.__pixoSplitWidthLog?.some(entry => entry.pending && entry.user)), { timeout: T.medium }).toBe(true);
+  create.release();
+  await runs.expectCount(1, { timeout: T.long });
   await expectStableSplitWidth(page, 380);
 });

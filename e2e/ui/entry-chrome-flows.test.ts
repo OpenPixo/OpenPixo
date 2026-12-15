@@ -1,6 +1,7 @@
 import { expect, test } from '@/playwright/suite';
 import { ensureRailOpen } from '@/playwright/rail';
 import { settingsSurface } from '@/playwright/local-project';
+import { gotoImageTaskHome, sendFromHome } from '@/playwright/home-send';
 import { expectStableCount } from '@/playwright/assertions';
 import type { Page, Request } from '@playwright/test';
 import {
@@ -69,21 +70,19 @@ test('[P0] @critical entry chrome exposes the primary home creation surface and 
 test('[P0] @critical home hero submit creates a project and lands on a usable workspace', async ({ page }) => {
   await routeSuccessfulRuns(page, { runIdPrefix: 'home-entry-workspace-smoke' });
 
-  await gotoEntryHome(page);
-
-  const input = page.getByTestId('home-hero-input');
-  await input.fill('Create a risk dashboard workspace smoke.');
-  await expect(page.getByTestId('home-hero-submit')).toBeEnabled();
-
+  await gotoImageTaskHome(page);
+  const prompt = 'Create a risk dashboard workspace smoke.';
   const projectRequestPromise = page.waitForRequest(isCreateProjectRequest);
-  await page.getByTestId('home-hero-submit').click();
+  await sendFromHome(page, prompt);
   const projectRequest = await projectRequestPromise;
   const projectBody = projectRequest.postDataJSON() as {
     pendingPrompt?: string;
+    name?: string;
     metadata?: { kind?: string };
   };
-  expect(projectBody.pendingPrompt).toBe('Create a risk dashboard workspace smoke.');
-  expect(typeof projectBody.metadata?.kind).toBe('string');
+  expect(projectBody.pendingPrompt?.replace(/^@HandoffIllustration\s+/, '')).toBe(prompt);
+  expect(projectBody.metadata?.kind).toBe('image');
+  expect(projectBody.name).toBe('Risk Dashboard Workspace Smoke');
 
   await expect(page).toHaveURL(/\/projects\//, { timeout: 15_000 });
   // The project is named from the prompt and titled at the head of the chat column.
@@ -561,32 +560,32 @@ test('[P1] Settings BYOK connection failures emit a classified analytics error c
   );
 
   await page.route('**/api/app-config', async (route) => {
-    if (route.request().method() !== 'GET') {
-      await route.continue();
-      return;
-    }
     await route.fulfill({ json: { config: byokConfig } });
   });
+  await page.route('**/api/provider/models', async (route) => {
+    await route.fulfill({
+      json: { ok: true, kind: 'success', latencyMs: 1, models: [{ id: byokConfig.model, label: byokConfig.model }] },
+    });
+  });
   await page.route('**/api/analytics/config', async (route) => {
-    const origin = new URL(route.request().url()).origin;
     await route.fulfill({
       json: {
         enabled: true,
-        key: 'phc_e2e',
-        host: origin,
-        env: 'test',
+        available: true,
+        env: 'e2e',
         installationId: 'e2e-byok-error-device',
       },
     });
   });
 
-  const analyticsPayloads: string[] = [];
-  for (const pattern of ['**/e/**', '**/batch/**', '**/capture/**', '**/decide/**']) {
-    await page.route(pattern, async (route) => {
-      analyticsPayloads.push(route.request().postData() ?? route.request().url());
-      await route.fulfill({ json: { status: 1 } });
-    });
-  }
+  const usageEvents: Array<{ event: string; properties: Record<string, unknown> }> = [];
+  await page.route('**/api/analytics/events', async (route) => {
+    expect(route.request().method()).toBe('POST');
+    const body = route.request().postDataJSON();
+    if (Array.isArray(body.events)) usageEvents.push(...body.events);
+    else if (typeof body.event === 'string') usageEvents.push(body);
+    await route.fulfill({ json: { ok: true } });
+  });
 
   await page.route('**/api/test/connection', async (route) => {
     expect(route.request().method()).toBe('POST');
@@ -611,22 +610,20 @@ test('[P1] Settings BYOK connection failures emit a classified analytics error c
   });
 
   await gotoEntryHome(page);
-  await page.getByTestId('entry-settings-menu-trigger').click();
-  await page.getByTestId('entry-settings-open-details').click();
-  const dialog = page.getByRole('dialog');
-  await expect(dialog).toBeVisible();
-
+  await page.getByTestId('entry-settings-button').click();
+  const dialog = settingsSurface(page);
+  await dialog.getByTestId('settings-nav-execution').click();
   const connectionTest = dialog.locator('.settings-byok-connection-test');
   await expect(connectionTest).toBeVisible();
   await connectionTest.getByRole('button', { name: /^Test$/ }).click();
   await expect(dialog.getByRole('alert')).toContainText(/insufficient credits/i);
 
   await expect
-    .poll(() => analyticsPayloads.join('\n'), { timeout: 15_000 })
-    .toContain('settings_byok_test_result');
-  const captured = analyticsPayloads.join('\n');
-  expect(captured).toContain('HTTP_402');
-  expect(captured).toContain('unknown');
+    .poll(() => usageEvents.find(({ event }) => event === 'settings_byok_test_result')?.properties, { timeout: 15_000 })
+    .toMatchObject({ result: 'failed', error_code: 'HTTP_402', error_kind: 'unknown' });
+  const captured = JSON.stringify(usageEvents);
+  expect(captured).not.toContain(byokConfig.apiKey);
+  expect(captured).not.toContain('provider reported insufficient credits');
 });
 
 
@@ -770,8 +767,10 @@ test('[P0] signed-out Local setup can navigate the rail and return to the Home m
   await expect(page.getByTestId('inline-model-switcher-popover')).toBeHidden();
 });
 
-test('[P0] @critical home working directory creates the project with linked dirs instead of importing files', async ({ page }) => {
+test('[P0] @critical home working directory is handed off as the writable folder after project creation', async ({ page }) => {
   const workingDir = '/Users/mac/Projects/Dashboard-UI-Liquid-Glass';
+  await routeSuccessfulRuns(page, { runIdPrefix: 'home-working-dir' });
+  await page.route('**/api/projects/*/working-dir', route => route.fulfill({ json: { ok: true } }));
   await page.route('**/api/recent-dirs', async (route) => {
     await route.fulfill({ json: { dirs: [workingDir] } });
   });
@@ -802,22 +801,29 @@ test('[P0] @critical home working directory creates the project with linked dirs
   await input.fill('Create a premium dashboard for operations review.');
 
   const projectRequestPromise = page.waitForRequest(isCreateProjectRequest);
+  const handoff = page.waitForRequest(request =>
+    request.method() === 'POST' && /\/api\/projects\/[^/]+\/working-dir$/.test(new URL(request.url()).pathname));
   await page.getByTestId('home-hero-submit').click();
 
   const request = await projectRequestPromise;
   const body = request.postDataJSON() as {
+    id: string;
     metadata?: { linkedDirs?: string[]; baseDir?: string; userWorkingDir?: string };
     pendingPrompt?: string;
     conversationMode?: string;
   };
   expect(body.pendingPrompt).toBe('Create a premium dashboard for operations review.');
   expect(body.conversationMode).toBe('design');
-  expect(body.metadata?.linkedDirs).toEqual([workingDir]);
+  expect(body.metadata?.linkedDirs).toBeUndefined();
   expect(body.metadata?.baseDir).toBeUndefined();
-  expect(body.metadata?.userWorkingDir).toBeUndefined();
+  expect(body.metadata?.userWorkingDir).toBe(workingDir);
+  const move = await handoff;
+  expect(new URL(move.url()).pathname).toBe(`/api/projects/${body.id}/working-dir`);
+  expect(move.postDataJSON()).toEqual({ baseDir: workingDir });
 });
 
-test('[P0] @critical clearing the home working directory removes linked dirs from project creation', async ({ page }) => {
+test('[P0] @critical clearing the home working directory removes folder context from project creation', async ({ page }) => {
+  await routeSuccessfulRuns(page, { runIdPrefix: 'home-cleared-working-dir' });
   const workingDir = '/Users/mac/Projects/Dashboard-UI-Liquid-Glass';
   await page.route('**/api/recent-dirs', async (route) => {
     await route.fulfill({ json: { dirs: [workingDir] } });
@@ -839,7 +845,7 @@ test('[P0] @critical clearing the home working directory removes linked dirs fro
     await route.fallback();
   });
 
-  await gotoEntryHome(page);
+  await gotoImageTaskHome(page);
 
   await page.getByTestId('working-dir-trigger').click();
   await page.getByTestId('working-dir-pick').click();
@@ -849,31 +855,35 @@ test('[P0] @critical clearing the home working directory removes linked dirs fro
   await page.getByTestId('working-dir-clear').click();
   await expect(page.getByTestId('working-dir-trigger')).toContainText('Working directory');
 
-  await page.getByTestId('home-hero-input').fill('Create a premium dashboard without local folder context.');
-
+  const prompt = 'Create a premium dashboard without local folder context.';
   const projectRequestPromise = page.waitForRequest(isCreateProjectRequest);
-  await page.getByTestId('home-hero-submit').click();
+  await sendFromHome(page, prompt);
 
   const request = await projectRequestPromise;
   const body = request.postDataJSON() as {
     metadata?: { linkedDirs?: string[]; baseDir?: string; userWorkingDir?: string };
     pendingPrompt?: string;
   };
-  expect(body.pendingPrompt).toBe('Create a premium dashboard without local folder context.');
+  expect(body.pendingPrompt?.replace(/^@HandoffIllustration\s+/, '')).toBe(prompt);
   expect(body.metadata?.linkedDirs).toBeUndefined();
   expect(body.metadata?.baseDir).toBeUndefined();
   expect(body.metadata?.userWorkingDir).toBeUndefined();
 });
 
 test('[P0] @critical home hero input keeps Shift+Enter as a newline and submits on Enter', async ({ page }) => {
-  await gotoEntryHome(page);
+  await routeSuccessfulRuns(page, { runIdPrefix: 'home-multiline' });
+  await gotoImageTaskHome(page);
 
   const input = page.getByTestId('home-hero-input');
   const submit = page.getByTestId('home-hero-submit');
 
   await expect(submit).toBeDisabled();
   await input.click();
-  await input.fill('Line one');
+  await input.fill('@HandoffIllustration');
+  await page.getByTestId('home-hero-plugin-picker').getByRole('option', { name: /HandoffIllustration/ }).click();
+  await expect(page.getByTestId('home-hero-active-skill')).toBeVisible();
+  await input.press('End');
+  await page.keyboard.insertText(' Line one');
   await input.press('Shift+Enter');
   await input.type('Line two');
   // Lexical renders the soft break as separate block nodes, so the editor's
@@ -891,7 +901,7 @@ test('[P0] @critical home hero input keeps Shift+Enter as a newline and submits 
 
   const projectRequest = await projectRequestPromise;
   const projectBody = projectRequest.postDataJSON() as { pendingPrompt?: string };
-  expect(projectBody.pendingPrompt).toBe('Line one\nLine two');
+  expect(projectBody.pendingPrompt?.replace(/^@HandoffIllustration\s+/, '')).toBe('Line one\nLine two');
 
   const runRequest = await runRequestPromise;
   const runBody = runRequest.postDataJSON() as { message?: string };

@@ -183,9 +183,9 @@ function fillToCap(container: HTMLElement): {
 /* ── 稿子的原值(light,`8015870095` 的 `.opt` 一族) ─────────────────── */
 
 const OPT_BG_REST = 'transparent'; // `.opt { background: transparent }`
-const OPT_BG_HOVER = '#fafafa'; // `.opt:hover { background: var(--bg-panel) }`
-const BOX_REST = '#bdbdbd'; // `.opt .box { border: 1.5px solid var(--border-strong) }`
-const BOX_HOVER = '#848484'; // `.opt:hover .box { border-color: var(--text-soft) }`
+const OPT_BG_HOVER = '#ffffff'; // `.opt:hover { background: var(--bg-panel) }`
+const BOX_REST = 'rgba(17, 17, 20, 0.2)'; // `.opt .box { border: 1.5px solid var(--border-strong) }`
+const BOX_HOVER = '#5C5C66'; // `.opt:hover .box { border-color: var(--text-soft) }`
 
 describe('选满之后,选不了的选项不再对鼠标有反应', () => {
   it('机制:禁用的 `<button>` **照样**吃 `:hover` —— 光 disabled 挡不住样式', () => {
@@ -221,7 +221,7 @@ describe('选满之后,选不了的选项不再对鼠标有反应', () => {
     const container = mount(CAPPED);
     const { maxed } = fillToCap(container);
     const sources = CSS.declaring(maxed[0]!, 'background-color').map((r) => r.selector);
-    expect(sources).toContain('button:disabled');
+    expect(sources).toContain(':where(button:disabled)');
   });
 
   it('选满之后,多出来的选项**真的**点不动(不是只做了个灰样子)', () => {
