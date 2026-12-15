@@ -26,7 +26,7 @@ import { detectEngineProfile } from '../game/engine-detect.js';
 import { approvedPlanText, folderHoldsExistingWork } from '../game/plan.js';
 import { copyGameTemplateInto, GameTemplateError, gameTemplateErrorCode, listGameTemplates, requireGameTemplate } from '../game/templates.js';
 import { bearerTokenFromRequest, isAgentToken } from '../http/tool-request-auth.js';
-import { requireUserApproval } from '../http/user-approval.js';
+import { requireUserApproval, sendRunStarted } from '../http/user-approval.js';
 import { resolveProjectDir } from '../projects.js';
 import type { RouteDeps } from '../server-context.js';
 import { firstScreenReviewed, gameVerifyArtifactDir } from '../game/verify-store.js';
@@ -137,7 +137,13 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
       const body: ApproveGamePlanResponse = { plan, project };
       return res.json(body);
     }
-    if (ctx.isProjectBusy(id)) return http.sendApiError(res, 409, 'RUN_ACTIVE', 'The plan can be approved when the current run has ended');
+    const canApprove = () => {
+      if (!approval.stillHolds()) { sendRunStarted(res); return false; }
+      if (!ctx.isProjectBusy(id)) return true;
+      http.sendApiError(res, 409, 'RUN_ACTIVE', 'The plan can be approved when the current run has ended');
+      return false;
+    };
+    if (!canApprove()) return;
     if (credits !== undefined) {
       const outcome = await setArtBudgetForUser(ctx.artBudget, id, credits, approval);
       if (!outcome.ok) return http.sendApiError(res, outcome.status, outcome.code, outcome.message);
@@ -152,9 +158,11 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
     const approved = { ...plan, status: 'approved' as const, approvedAt: Date.now(), ...(recorded ? { approvedPlan: recorded } : {}),
       ...(visualTarget ? { visualTarget } : {}) };
     if (visualTarget && project.metadata?.templateId === 'phaser3-vite') {
-      await seedVisualInventory(resolveProjectDir(ctx.paths.PROJECTS_DIR, id, project.metadata), visualTarget, project.metadata.gameSetup);
+      await seedVisualInventory(resolveProjectDir(ctx.paths.PROJECTS_DIR, id, project.metadata), visualTarget, project.metadata.gameSetup,
+        () => approval.stillHolds() && !ctx.isProjectBusy(id));
     }
-    // Setting the budget awaited the cloud; write onto the metadata as it is now.
+    // A run can start during the balance check or visual setup. Recheck before committing the plan.
+    if (!canApprove()) return;
     const latest = store.get(id);
     if (!latest) return http.sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'project not found');
     const updated = store.update(id, { metadata: { ...latest.metadata!, gamePlan: approved } });
