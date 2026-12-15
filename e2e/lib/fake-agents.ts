@@ -89,10 +89,20 @@ const { mkdir, writeFile: writeFileFs } = require('node:fs/promises');
 const { readFileSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 
+function recordInvocation(event, extra = {}) {
+  if (!invocation) return;
+  require('node:fs').appendFileSync(invocation.path, JSON.stringify({
+    nonce: invocation.nonce, pid: process.pid,
+    mode: codexAppServer ? 'app-server' : 'exec-json', event, ...extra,
+  }) + '\\n');
+}
+
 if (args.includes('--version')) {
   process.stdout.write(agentId + '-e2e 0.0.0\\n');
   process.exitCode = 0;
 } else if (agentId === 'codex' && args.includes('--help')) {
+  // Keep the probe receipt distinct from a completed app-server turn.
+  recordInvocation('started');
   process.stdout.write('Usage: codex app-server --json --sandbox --add-dir --model\\n');
 } else if (agentId === 'codex' && args[0] === 'debug' && args[1] === 'models') {
   process.stdout.write('[]\\n');
@@ -166,14 +176,6 @@ if (process.stdin.isTTY) {
   prompt = args.join(' ');
   void emitRun(prompt).catch(failUnhandled);
 }
-}
-
-function recordInvocation(event, extra = {}) {
-  if (!invocation) return;
-  require('node:fs').appendFileSync(invocation.path, JSON.stringify({
-    nonce: invocation.nonce, pid: process.pid,
-    mode: codexAppServer ? 'app-server' : 'exec-json', event, ...extra,
-  }) + '\\n');
 }
 
 function notifyCodex(method, params) {

@@ -137,7 +137,7 @@ describe("resolvePackagedLauncherRuntime", () => {
       const executable = join(physicalRoot, "OpenPixo.app", "Contents", "MacOS", "OpenPixo");
       await mkdir(dirname(executable), { recursive: true });
       await writeFile(executable, "");
-      await symlink(physicalRoot, aliasRoot, "dir");
+      await symlink(physicalRoot, aliasRoot, process.platform === "win32" ? "junction" : "dir");
 
       await expect(sameExecutablePath(
         join(aliasRoot, "OpenPixo.app", "Contents", "MacOS", "OpenPixo"),

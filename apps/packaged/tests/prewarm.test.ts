@@ -16,7 +16,7 @@
  */
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, normalize } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {
@@ -99,44 +99,44 @@ describe('detectFuseBackedPath', () => {
 describe('resolveDaemonPrewarmTargets', () => {
   it('includes the bundled node binary, the daemon dist dir and the bundled plugins', () => {
     const targets = resolveDaemonPrewarmTargets({
-      nodeCommand: '/res/openpixo/bin/node',
-      daemonSidecarEntry: '/res/app/node_modules/@openpixo/daemon/dist/sidecar/index.js',
-      resourceRoot: '/res/openpixo',
+      nodeCommand: normalize('/res/openpixo/bin/node'),
+      daemonSidecarEntry: normalize('/res/app/node_modules/@openpixo/daemon/dist/sidecar/index.js'),
+      resourceRoot: normalize('/res/openpixo'),
     });
     expect(targets).toEqual([
-      { kind: 'file', path: '/res/openpixo/bin/node' },
-      { kind: 'dir', path: '/res/app/node_modules/@openpixo/daemon/dist' },
-      { kind: 'dir', path: '/res/openpixo/plugins' },
+      { kind: 'file', path: normalize('/res/openpixo/bin/node') },
+      { kind: 'dir', path: normalize('/res/app/node_modules/@openpixo/daemon/dist') },
+      { kind: 'dir', path: normalize('/res/openpixo/plugins') },
     ]);
   });
 
   it('omits the node binary when the sidecar would run under Electron-as-node', () => {
     const targets = resolveDaemonPrewarmTargets({
       nodeCommand: null,
-      daemonSidecarEntry: '/res/app/node_modules/@openpixo/daemon/dist/sidecar/index.js',
-      resourceRoot: '/res/openpixo',
+      daemonSidecarEntry: normalize('/res/app/node_modules/@openpixo/daemon/dist/sidecar/index.js'),
+      resourceRoot: normalize('/res/openpixo'),
     });
     expect(targets).toEqual([
-      { kind: 'dir', path: '/res/app/node_modules/@openpixo/daemon/dist' },
-      { kind: 'dir', path: '/res/openpixo/plugins' },
+      { kind: 'dir', path: normalize('/res/app/node_modules/@openpixo/daemon/dist') },
+      { kind: 'dir', path: normalize('/res/openpixo/plugins') },
     ]);
   });
 
   it('omits the plugins dir when the resource root is unknown', () => {
     const targets = resolveDaemonPrewarmTargets({
-      nodeCommand: '/res/openpixo/bin/node',
-      daemonSidecarEntry: '/res/app/node_modules/@openpixo/daemon/dist/sidecar/index.js',
+      nodeCommand: normalize('/res/openpixo/bin/node'),
+      daemonSidecarEntry: normalize('/res/app/node_modules/@openpixo/daemon/dist/sidecar/index.js'),
       resourceRoot: null,
     });
     expect(targets).toEqual([
-      { kind: 'file', path: '/res/openpixo/bin/node' },
-      { kind: 'dir', path: '/res/app/node_modules/@openpixo/daemon/dist' },
+      { kind: 'file', path: normalize('/res/openpixo/bin/node') },
+      { kind: 'dir', path: normalize('/res/app/node_modules/@openpixo/daemon/dist') },
     ]);
   });
 });
 
 describe('resolveWebPrewarmTargets', () => {
-  const entry = '/res/app/node_modules/@openpixo/web/dist/sidecar/index.js';
+  const entry = normalize('/res/app/node_modules/@openpixo/web/dist/sidecar/index.js');
 
   it('covers the web sidecar, Next server chunks and framework server code in server mode', () => {
     // next/dist/compiled (~107 MB) is intentionally excluded: only a small
@@ -145,22 +145,22 @@ describe('resolveWebPrewarmTargets', () => {
     const targets = resolveWebPrewarmTargets({
       webSidecarEntry: entry,
       webStandaloneRoot: null,
-      resolveNextPackageRoot: () => '/res/app/node_modules/next',
+      resolveNextPackageRoot: () => normalize('/res/app/node_modules/next'),
     });
     expect(targets).toEqual([
-      { kind: 'dir', path: '/res/app/node_modules/@openpixo/web/dist/sidecar' },
-      { kind: 'dir', path: '/res/app/node_modules/@openpixo/web/.next/server' },
-      { kind: 'dir', path: '/res/app/node_modules/next/dist/server' },
+      { kind: 'dir', path: normalize('/res/app/node_modules/@openpixo/web/dist/sidecar') },
+      { kind: 'dir', path: normalize('/res/app/node_modules/@openpixo/web/.next/server') },
+      { kind: 'dir', path: normalize('/res/app/node_modules/next/dist/server') },
     ]);
   });
 
   it('falls back to the standalone bundle root in standalone mode', () => {
     const targets = resolveWebPrewarmTargets({
       webSidecarEntry: entry,
-      webStandaloneRoot: '/res/openpixo-web-standalone',
-      resolveNextPackageRoot: () => '/res/app/node_modules/next',
+      webStandaloneRoot: normalize('/res/openpixo-web-standalone'),
+      resolveNextPackageRoot: () => normalize('/res/app/node_modules/next'),
     });
-    expect(targets).toEqual([{ kind: 'dir', path: '/res/openpixo-web-standalone' }]);
+    expect(targets).toEqual([{ kind: 'dir', path: normalize('/res/openpixo-web-standalone') }]);
   });
 
   it('skips the Next framework dirs when next cannot be resolved', () => {
@@ -170,8 +170,8 @@ describe('resolveWebPrewarmTargets', () => {
       resolveNextPackageRoot: () => null,
     });
     expect(targets).toEqual([
-      { kind: 'dir', path: '/res/app/node_modules/@openpixo/web/dist/sidecar' },
-      { kind: 'dir', path: '/res/app/node_modules/@openpixo/web/.next/server' },
+      { kind: 'dir', path: normalize('/res/app/node_modules/@openpixo/web/dist/sidecar') },
+      { kind: 'dir', path: normalize('/res/app/node_modules/@openpixo/web/.next/server') },
     ]);
   });
 
@@ -190,7 +190,10 @@ describe('collectPrewarmFiles', () => {
     writeFileSync(join(dir, 'a.js'), 'aaa');
     writeFileSync(join(dir, 'nested', 'b.js'), 'bbbbb');
     writeFileSync(join(root, 'node.bin'), 'nn');
-    symlinkSync(join(dir, 'a.js'), join(dir, 'link.js'));
+    // Directory junctions exercise the same no-follow rule on Windows
+    // without requiring the account's symbolic-link privilege.
+    if (process.platform === 'win32') symlinkSync(join(dir, 'nested'), join(dir, 'link'), 'junction');
+    else symlinkSync(join(dir, 'a.js'), join(dir, 'link.js'));
 
     const resolved = await collectPrewarmFiles([
       { kind: 'dir', path: dir },
@@ -235,9 +238,8 @@ describe('prewarmPackagedFiles', () => {
   });
 
   it('skips when the payload is not backed by a FUSE mount', async () => {
-    const root = makeTempRoot();
-    writeFileSync(join(root, 'node.bin'), 'nn');
-    const report = await prewarmPackagedFiles([{ kind: 'file', path: join(root, 'node.bin') }], {
+    // This path belongs to the injected Linux mount table, even on Windows.
+    const report = await prewarmPackagedFiles([{ kind: 'file', path: '/usr/bin/node' }], {
       platform: 'linux',
       mountsContent: MOUNTS_FIXTURE,
     });
@@ -252,7 +254,7 @@ describe('prewarmPackagedFiles', () => {
     writeFileSync(join(fuseRoot, 'node.bin'), Buffer.alloc(4096, 3));
     const mounts = MOUNTS_FIXTURE.replaceAll('/tmp/.mount_Open\\040DePl0rQ', fuseRoot.replaceAll(' ', '\\040'));
 
-    const report = await prewarmPackagedFiles([{ kind: 'file', path: join(fuseRoot, 'node.bin') }], {
+    const report = await prewarmPackagedFiles([{ kind: 'dir', path: fuseRoot }], {
       platform: 'linux',
       mountsContent: mounts,
     });
