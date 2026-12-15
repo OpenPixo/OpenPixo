@@ -3502,6 +3502,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         : normalizeConversationSessionMode(conversationSession?.sessionMode);
     if (gamePlanPending) run.sessionMode = runSessionMode;
     const readOnlyTurn = runSessionMode === 'plan';
+    const reviewOnly = readOnlyTurn && !gamePlanPending;
     run.readOnlyTurn = readOnlyTurn;
     // Single choke point for the codex transport switch. Every other
     // agent — and codex with the switch off — gets back the identical
@@ -3714,7 +3715,9 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         activeChatRunHandles.delete(sinkRunId);
       };
     }
-    const runtimeToolPrompt = readOnlyTurn
+    const runtimeToolPrompt = reviewOnly
+      ? '## Planning tools\nInspect project files with the structured plan tool (pixo_plan) when available. No shell, external tools or project changes.'
+      : readOnlyTurn
       ? '## Planning tools\nUse only the structured plan tool (pixo_plan) for project inspection, concept images, style and look. Translate any CLI examples into its named actions. No shell or external tools. If the tool is unavailable, continue in chat and explain which samples or checks are missing.'
       : createAgentRuntimeToolPrompt(daemonUrl, toolTokenGrant);
 
@@ -4070,7 +4073,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     };
   };
 
-  const artBudgetFacts = run?.mediaExecution?.mode === 'disabled' || (def?.streamFormat ?? 'plain') === 'plain'
+  const artBudgetFacts = reviewOnly || run?.mediaExecution?.mode === 'disabled' || (def?.streamFormat ?? 'plain') === 'plain'
       ? { budgetImages: false, budgetUnset: false, turnNote: '' }
       : await artBudgetRunFacts({ ledger: artBudgetLedger, hasSession: () => openPixoAccount.hasSession(), projectId, metadata: projectRecord?.metadata });
   const promptContext = await composeDaemonSystemPrompt({
@@ -4801,7 +4804,8 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         hostProtocol.artifactFocus,
         artBudgetFacts.turnNote,
         // Static per plan status, but resumed sessions skip the stable prompt: see `renderGamePlanTurnNote`.
-        renderGamePlanTurnNote(projectRecord?.metadata?.gamePlan?.status, typeof locale === 'string' ? locale : undefined),
+        reviewOnly ? 'Plan mode: review only. Wait for the user to request execution.'
+          : renderGamePlanTurnNote(projectRecord?.metadata?.gamePlan?.status, typeof locale === 'string' ? locale : undefined),
         renderProjectNotesTurnNote(openCodeProjectNotes.changedSinceSnapshot),
         includeStableForPayload ? systemPrompt : '',
       ]

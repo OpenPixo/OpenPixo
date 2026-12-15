@@ -1,5 +1,8 @@
 import type { ProjectMutations } from './projects/mutations.js';
 import { pendingFileRetirements } from './projects/file-retirements.js';
+import { checkpointStore } from './projects/checkpoint-store.js';
+import { bindLegacyCheckpointStore } from './projects/checkpoints.js';
+import { recheckUserApproval } from './http/user-approval.js';
 import { createFolderImporter } from './services/folder-import.js';
 import { containsPath, pathsOverlap } from './projects/path-policy.js';
 import { folderHoldsExistingWork } from './game/plan.js';
@@ -223,8 +226,18 @@ export function registerImportRoutes(app: Express, ctx: RegisterImportRoutesDeps
 
       const entryFile = await detectEntryFile(normalizedPath);
       const folderHoldsGame = await folderHoldsExistingWork(normalizedPath);
-      const previousRoot = await fs.promises.realpath(existing.metadata?.baseDir ?? projectDir(PROJECTS_DIR, projectId)).catch(() => null);
+      // Validate the id before resolving a private store, including for an imported project.
+      const managedRoot = projectDir(PROJECTS_DIR, projectId);
+      const previousRoot = await fs.promises.realpath(existing.metadata?.baseDir ?? managedRoot).catch(() => null);
       const replacing = previousRoot !== normalizedPath;
+      if (replacing) {
+        const original = previousRoot ?? existing.metadata?.baseDir ?? managedRoot;
+        await bindLegacyCheckpointStore(checkpointStore(RUNTIME_DATA_DIR_CANONICAL, projectId), original);
+      }
+      if (!recheckUserApproval(req, res)) return;
+      if (ctx.isProjectBusy?.(projectId)) {
+        return sendApiError(res, 409, 'RUN_ACTIVE', 'The project folder can be changed when the current run has ended');
+      }
       const pendingRetirements = pendingFileRetirements(db, projectId);
       if (!replacing && pendingRetirements.some(row => !row.committed)) throw new Error('FILE_RETIREMENT_PENDING');
       let updated: ReturnType<typeof updateProject> = null;

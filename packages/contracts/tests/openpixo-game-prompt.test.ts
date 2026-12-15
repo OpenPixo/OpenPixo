@@ -198,6 +198,13 @@ describe('OpenPixo imported game project prompt', () => {
     const plan = composeOpenPixoGamePrompt({ baseDir: '/g', sessionMode: 'plan' });
     expect(plan).toContain('Project notes: `AGENTS.md`');
     expect(plan).not.toContain('update the notes');
+    expect(plan).not.toMatch(/PIXO_BIN|media generate|--prompt-file|Wire it in/);
+    const review = composeOpenPixoGamePrompt({
+      baseDir: '/g', sessionMode: 'plan',
+      gamePlan: { status: 'approved', approvedPlan: 'Build the orchard puzzle' },
+    });
+    expect(review).toContain('Build the orchard puzzle');
+    expect(review).not.toMatch(/PIXO_BIN|media generate|--prompt-file|Wire it in/);
     expect(composeOpenPixoGamePrompt({ baseDir: '/g', streamFormat: 'plain' })).not.toContain('Project notes');
   });
 

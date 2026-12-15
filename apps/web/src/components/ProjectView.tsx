@@ -4266,9 +4266,12 @@ export function ProjectView({
             (prev) => ({
               ...prev,
               runStatus: status.status,
+              ...(isTerminalRunStatus(status.status) ? { endedAt: status.updatedAt } : {}),
               ...(status.resumable !== undefined ? { resumable: status.resumable } : {}),
             }),
-            true,
+            // The local row can hold just a prefix after an interrupted
+            // stream. Only persist success together with its full replay.
+            !(needsFullReplay && status.status === 'succeeded'),
           );
         }
 
@@ -4462,9 +4465,9 @@ export function ProjectView({
               content: '',
               events: [],
               producedFiles: undefined,
-              ...(spuriouslyFailedPending ? { endedAt: undefined } : {}),
+              ...(spuriouslyFailedPending && isActiveRunStatus(status.status) ? { endedAt: undefined } : {}),
             }),
-            true,
+            false,
           );
           // When the failed-message recovery moves back to running/succeeded,
           // clear any stale "daemon stream disconnected" error banner that the
@@ -6887,9 +6890,8 @@ export function ProjectView({
             if (isTerminalRunStatus(runStatus)) {
               clearCurrentRunStreamingMarker(runConversationId, controller, cancelController);
               scheduleConversationMessageRefresh(runConversationId);
-              // Transport exhaustion reports failed before its generic error.
-              // Keep receipts until onError distinguishes that recoverable
-              // disconnect from an authoritative failure; cancel still forgets.
+              // Keep receipts until the failure handler can reconcile any
+              // deliverables. A canceled run releases them immediately.
               if (runStatus !== 'succeeded') clearTraceTouchedFilePaths(runStatus === 'failed');
             }
           },

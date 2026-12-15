@@ -3,7 +3,7 @@ import { checkpointRelativePath, literalPathspec, parseUnifiedDiff, splitFileDif
 import { CHECKPOINT_MAX_UNTRACKED_FILE_BYTES, checkpointStoreExcludes, exceedsCheckpointStoreLimits, type CheckpointStore, type CheckpointStoreLimits } from './checkpoint-store.js';
 import { isReservedProjectFilePath, RESERVED_PROJECT_FILE_SEGMENTS } from '../project-reserved-paths.js';
 import { isPackageStorePath, PACKAGE_STORE_DIR_NAMES } from '../project-ignored-dirs.js';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { access, copyFile, lstat, mkdir, mkdtemp, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -110,6 +110,25 @@ function projectKey(folder: string): string {
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 }
 
+const STORE_OWNER = 'openpixo.originalWorkspace';
+const folderScope = (folder: string) => createHash('sha256').update(projectKey(folder)).digest('hex');
+
+/** Before moving a legacy project, bind its existing "main" checkpoints to the old folder. */
+export async function bindLegacyCheckpointStore(store: CheckpointStore, folder: string): Promise<void> {
+  try {
+    if (!(await lstat(store.dir)).isDirectory()) throw new Error('Invalid checkpoint store');
+    await access(path.join(store.dir, 'HEAD'));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+    throw error;
+  }
+  const options = { gitDir: store.dir };
+  const owner = await runProjectGit(store.dir, ['config', '--local', '--default', 'unset', '--get', STORE_OWNER], options);
+  if (owner.trim() === 'unset') {
+    await runProjectGit(store.dir, ['config', '--local', STORE_OWNER, folderScope(folder)], options);
+  }
+}
+
 /** Hold until the physical run and its completion snapshot have both settled. */
 export async function markCheckpointRunActive(folder: string): Promise<() => void> {
   const key = projectKey(await realpath(folder));
@@ -189,6 +208,7 @@ export class ProjectCheckpoints {
   private async initializeStore(gitDir: string): Promise<void> {
     await mkdir(path.dirname(gitDir), { recursive: true });
     await runProjectGit(this.folder, ['init', '--quiet'], { gitDir, signal: this.signal });
+    await this.git(['config', '--local', STORE_OWNER, folderScope(await realpath(this.folder))]);
     // Record exact bytes, whatever the user's global Git settings, so a restore is exact.
     for (const [key, value] of [['core.autocrlf', 'false'], ['core.safecrlf', 'false'], ['core.longpaths', 'true']] as const) {
       await runProjectGit(this.folder, ['config', key, value], { gitDir, signal: this.signal });
@@ -199,6 +219,13 @@ export class ProjectCheckpoints {
 
   private scope(): Promise<string> {
     this.scopeId ??= (async () => {
+      // The shadow repository belongs to a project ID, which can outlive a
+      // folder change. Only its original folder owns the historical main scope.
+      if (await this.gitDir()) {
+        const current = folderScope(await realpath(this.folder));
+        const owner = await this.git(['config', '--local', '--default', current, '--get', STORE_OWNER]);
+        return owner.trim() === current ? 'main' : current;
+      }
       const [gitDir, commonDir] = await Promise.all([
         this.git(['rev-parse', '--absolute-git-dir']), this.git(['rev-parse', '--git-common-dir']),
       ]);
@@ -326,7 +353,8 @@ export class ProjectCheckpoints {
    * snapshot finds it, and callers meanwhile wait for the same build instead of starting another.
    */
   private async workingTree(index: string): Promise<string> {
-    const cache = path.join(path.dirname(index), STAT_CACHE_FILE);
+    const scope = await this.gitDir() ? await this.scope() : 'main';
+    const cache = path.join(path.dirname(index), scope === 'main' ? STAT_CACHE_FILE : `${STAT_CACHE_FILE}-${scope}`);
     if (!await pathExists(cache)) await untilAborted(this.buildStatCache(cache), this.signal);
     let seeded = false;
     try { await copyFile(cache, index); seeded = true; } catch { /* Read from nothing below. */ }

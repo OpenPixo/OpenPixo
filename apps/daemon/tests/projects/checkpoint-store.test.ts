@@ -37,6 +37,23 @@ afterEach(async () => {
 });
 
 describe('a project that is not its own repository', () => {
+  it('isolates checkpoint history across folder changes without losing the original history', async () => {
+    const original = new ProjectCheckpoints(folder, undefined, store);
+    const before = (await original.snapshot(input))!;
+    const next = path.join(root, 'replacement');
+    await mkdir(next);
+    await writeFile(path.join(next, 'other.js'), 'new game');
+    const changed = new ProjectCheckpoints(next, undefined, store);
+    await expect(changed.restore(before.id)).rejects.toMatchObject({ code: 'CHECKPOINT_NOT_FOUND' });
+    expect((await changed.list()).checkpoints).toEqual([]);
+    expect(await readFile(path.join(next, 'other.js'), 'utf8')).toBe('new game');
+    expect(await exists(path.join(next, 'game.js'))).toBe(false);
+    const after = (await changed.snapshot(input))!;
+    const returned = new ProjectCheckpoints(folder, undefined, store);
+    expect((await returned.list()).checkpoints.map(item => item.id)).toEqual([before.id]);
+    await expect(returned.restore(after.id)).rejects.toMatchObject({ code: 'CHECKPOINT_NOT_FOUND' });
+  });
+
   it('records a run, shows its diff and undoes it, without writing anything into the folder', async () => {
     const before = new ProjectCheckpoints(folder, undefined, store);
     expect(await before.list()).toEqual({ status: 'available', checkpoints: [], busy: false });

@@ -2465,18 +2465,17 @@ setInterval(() => {}, 1000);
     const captureDir = mkdtempSync(join(tmpdir(), 'pixo-form-answer-prompt-'));
     tempDirs.push(captureDir);
     const capturePath = join(captureDir, 'prompt.txt');
-    const previousCapturePath = process.env.PIXO_CAPTURE_PROMPT_PATH;
-    process.env.PIXO_CAPTURE_PROMPT_PATH = capturePath;
-    try {
-      await withFakeAgent(
+    await withFakeAgent(
         'opencode',
         `
+if (process.argv.includes('--version')) { console.log('1.0.0'); process.exit(0); }
+if (process.argv.includes('--help')) { console.log('opencode run --format json'); process.exit(0); }
 const fs = require('node:fs');
 let input = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (chunk) => { input += chunk; });
 process.stdin.on('end', () => {
-  fs.writeFileSync(process.env.PIXO_CAPTURE_PROMPT_PATH, input, 'utf8');
+  fs.writeFileSync(${JSON.stringify(capturePath)}, input, 'utf8');
   console.log(JSON.stringify({ type: 'text', part: { text: 'building now' } }));
 });
 `,
@@ -2529,13 +2528,7 @@ process.stdin.on('end', () => {
           expect(prompt).toContain(formAnswers);
         },
       );
-    } finally {
-      if (previousCapturePath == null) {
-        delete process.env.PIXO_CAPTURE_PROMPT_PATH;
-      } else {
-        process.env.PIXO_CAPTURE_PROMPT_PATH = previousCapturePath;
-      }
-    }
+
   });
 });
 

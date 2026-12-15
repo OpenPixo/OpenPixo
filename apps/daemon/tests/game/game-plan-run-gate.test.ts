@@ -77,9 +77,9 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   expect(created.status).toBe(200);
   const { conversationId } = await created.json() as { conversationId: string };
 
-  async function runTurn(message: string): Promise<{ thread: { sandbox: string; approvalPolicy: string }; prompt: string }> {
+  async function runTurn(message: string, sessionMode?: 'plan'): Promise<{ thread: { sandbox: string; approvalPolicy: string }; prompt: string }> {
     const response = await post('/api/runs', {
-      projectId, conversationId, agentId: 'codex', message, currentPrompt: message,
+      projectId, conversationId, agentId: 'codex', sessionMode, message, currentPrompt: message,
       assistantMessageId: randomUUID(), clientRequestId: randomUUID(),
     });
     expect(response.status).toBe(202);
@@ -110,4 +110,9 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   expect(building.prompt).not.toContain('**Gameplay');
   expect(building.prompt).toContain('New game, building:');
   expect(building.prompt).toMatch(/Build only the current stage/);
+
+  const review = await runTurn('Review the next stage without building it.', 'plan');
+  expect(review.thread.sandbox).toBe('read-only');
+  expect(review.prompt).toContain('Approved plan for reference');
+  expect(review.prompt).not.toMatch(/New game, building:|media generate|--prompt-file/);
 }, 60_000);

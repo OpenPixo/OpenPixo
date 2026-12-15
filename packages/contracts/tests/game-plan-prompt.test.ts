@@ -105,7 +105,8 @@ describe('a new game is planned before it is built', () => {
     expect(gameplay).toMatch(/keeping the game as it is/);
     // Same test: two platformer runs searched for the file (the staged skill folder is hidden from
     // file search) at 4-5 credits a turn, and 5 of 8 replies printed the step label twice.
-    expect(gameplay).toMatch(/folder of the `SKILL\.md` path the skill list gives/);
+    expect(gameplay).toContain('if its text is available in this turn (skip missing references)');
+    expect(gameplay).not.toContain('open that path directly');
     expect(gameplay).toMatch(/do not repeat the label after it/);
     const plain = blockOf(composeOpenPixoGamePrompt({ gamePlan: planning, streamFormat: 'plain' }), GAME_PLAN_BLOCK_HEADING);
     expect(plain).not.toContain('design-lenses.md');

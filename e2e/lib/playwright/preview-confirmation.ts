@@ -1,9 +1,9 @@
 /**
  * Test double for the OS confirmation dialog in an isolated Playwright daemon.
- * Only the two preview seeds can create a project and write their own files.
+ * Allow bootstrap settings and managed project seeds in this worker only.
  * The real origin, caller, agent and active-run checks still run.
  */
-import { register } from 'node:module';
+import { register, type ResolveHook } from 'node:module';
 import { isMainThread } from 'node:worker_threads';
 
 const data = process.env.PIXO_DATA_DIR?.replaceAll('\\', '/');
@@ -13,28 +13,32 @@ const fixture = !!run && !!data?.includes(`/.tmp/e2e/${run}-w`) && data.endsWith
 
 if (isMainThread && fixture) register(import.meta.url);
 
-export async function resolve(specifier: string, context: { parentURL?: string }, next: Function) {
-  if (specifier === './confirm-native-action.js' && context.parentURL?.endsWith('/http/user-approval.ts')) {
+export const resolve: ResolveHook = async (specifier, context, next) => {
+  // tsx may already have mapped the .js import to the .ts source URL.
+  if (/\/confirm-native-action\.[jt]s$/.test(specifier) && context.parentURL?.endsWith('/http/user-approval.ts')) {
     return { shortCircuit: true, url: import.meta.url };
   }
   return next(specifier, context);
+};
+
+export function createProjectFixtureConfirmation() {
+  const projects = new Set<string>();
+  return async (
+    scope: { action: string; projectId: string | null },
+    method: string,
+    body?: Record<string, unknown>,
+  ): Promise<boolean> => {
+    if (scope.action === 'settings-change') return method === 'PUT';
+    const metadata = body?.metadata;
+    if (body?.projectLocationId != null || (metadata && typeof metadata === 'object'
+      && ('baseDir' in metadata || 'originalBaseDir' in metadata || 'importedFrom' in metadata))) return false;
+    if (scope.action === 'project-create' && method === 'POST' && typeof body?.id === 'string') {
+      projects.add(body.id);
+      return true;
+    }
+    if (!scope.projectId || !projects.has(scope.projectId)) return false;
+    return ['project-write', 'project-delete-file', 'project-change', 'project-delete'].includes(scope.action);
+  };
 }
 
-const seeds = new Map<string, Set<string>>();
-
-export async function confirmNativeAction(
-  scope: { action: string; projectId: string | null },
-  method: string,
-  body: Record<string, unknown>,
-) {
-  if (!fixture || method !== 'POST' || !body) return false;
-  if (scope.action === 'project-create' && typeof body.id === 'string' && /^markdown-plan-\d+-[a-z0-9]+$/.test(body.id)) {
-    const names = body.name === 'Preview isolation' ? ['isolation.html', 'other.html']
-      : body.name === 'Worker isolation' ? ['powered.html', 'worker.js'] : [];
-    if (!names.length || seeds.has(body.id)) return false;
-    seeds.set(body.id, new Set(names));
-    return true;
-  }
-  return scope.action === 'project-write' && typeof body.name === 'string'
-    && seeds.get(scope.projectId ?? '')?.delete(body.name) === true;
-}
+export const confirmNativeAction = fixture ? createProjectFixtureConfirmation() : async () => false;

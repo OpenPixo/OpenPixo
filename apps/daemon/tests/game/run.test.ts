@@ -73,7 +73,10 @@ it('starts a game in its own mode, not the packaged daemon\u2019s', async () => 
   vi.stubEnv('NODE_ENV', 'production');
   const runs = manager();
   await runs.start('game', async () => context());
-  await vi.waitFor(() => expect(runs.status('game').status).toBe('running'), { timeout: 10_000 });
+  await vi.waitFor(() => {
+    const state = runs.status('game');
+    expect(state.status, state.message ?? state.logTail?.slice(-1200)).toBe('running');
+  }, { timeout: 10_000 });
   expect(JSON.parse(await readFile(path.join(dataDir, 'launch-mode.json'), 'utf8'))).toBeNull();
   const records = path.join(dataDir, 'game-processes', 'active');
   const filename = (await readdir(records)).find(name => name.endsWith('.json'));

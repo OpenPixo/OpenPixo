@@ -7,6 +7,9 @@ import express from 'express';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { getProject, insertConversation, insertProject, openDatabase, setTabs, updateProject } from '../src/db.js';
 import { registerImportRoutes } from '../src/import-export-routes.js';
+import { checkpointStore } from '../src/projects/checkpoint-store.js';
+import { ProjectCheckpoints } from '../src/projects/checkpoints.js';
+import { runProjectGit } from '../src/projects/git.js';
 
 /**
  * Changing a project's folder drops a pending plan when the new folder holds a game,
@@ -74,6 +77,23 @@ describe('POST /api/projects/:id/working-dir guards', () => {
 
   const move = (id: string, baseDir: string, headers: Record<string, string> = {}) => fetch(`${base}/api/projects/${id}/working-dir`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify({ baseDir }),
+  });
+
+  it('binds legacy shadow history to its original folder across moves and a return', async () => {
+    const id = 'history-move';
+    const { oldDir, gameDir } = await planningProject(id);
+    const store = checkpointStore(path.join(root, 'data'), id);
+    await writeFile(path.join(oldDir, 'original.js'), 'original');
+    const snapshot = (await new ProjectCheckpoints(oldDir, undefined, store).snapshot({ summary: 'Original' }))!;
+    // Earlier versions kept unqualified main refs with no workspace key.
+    await runProjectGit(oldDir, ['config', '--local', '--unset', 'openpixo.originalWorkspace'], { gitDir: store.dir });
+    expect((await move(id, gameDir)).status).toBe(200);
+    const replacement = new ProjectCheckpoints(gameDir, undefined, store);
+    expect((await replacement.list()).checkpoints).toEqual([]);
+    await expect(replacement.restore(snapshot.id)).rejects.toMatchObject({ code: 'CHECKPOINT_NOT_FOUND' });
+    expect((await move(id, oldDir)).status).toBe(200);
+    const returned = await new ProjectCheckpoints(oldDir, undefined, store).list();
+    expect(returned.checkpoints.map(item => item.id)).toEqual([snapshot.id]);
   });
 
   it('refuses an agent token, so an agent cannot end planning by moving its project', async () => {

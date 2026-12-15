@@ -61,7 +61,7 @@ describe('what a run is told about the art budget', () => {
     const draft = (mediaExecution: object) => composeGameSystemPrompt({
       gamePlan: { status: 'planning' }, baseDir: '/game', mediaExecution: mediaExecution as never,
     });
-    const sample = draft({ mode: 'enabled', usableProviders: ['codex'], allowedModels: ['codex-image'], budgetImages: true });
+    const sample = draft({ mode: 'enabled', usableProviders: ['codex-cli'], allowedModels: ['codex-image'], budgetImages: true });
     expect(sample).toContain('- image: `codex-image`.');
     expect(sample).not.toMatch(/media generate|PIXO_BIN|audio ·|Paid from the project's art budget/);
     expect(draft({ mode: 'enabled', usableProviders: [], budgetImages: true })).toContain("Paid from the project's art budget");

@@ -855,7 +855,7 @@ export function renderGamePlanBlock(
     '',
     '1. **Gameplay** (玩法), as many turns as it takes. Cover what the player does second to second, the goal or signs of progress, any win or loss conditions, the controls, what makes it fun or different, and how big the first version is. Ask with concrete examples to pick from (for a platformer: "stomp enemies to beat them" or "dodge enemies and collect stars"), not abstract questions. When the user leaves gameplay open, propose a small, recognizable interaction grounded in their idea. Use genre conventions to suggest options. Include only features that serve the agreed experience. When the genre is its scale (a football match, a city, a real-time battle) and the size the user chose cannot hold it, say in one line what the first version is instead (这一版是射门挑战，不是完整比赛) and offer the full-scale version as the other option. When it is clear, write a short "one minute of play" (玩一分钟是这样的): why the player acts, what they see and do, and what visibly changes in their first minute, in plain words. Ask the user to confirm it or correct it, and revise until they confirm. When the user picks a bigger first version than the one you recommended (more content, more systems), tell them plainly what that means: more stages, more time and more credits before they can play it, and more that can go wrong. Then recommend starting with the small version and adding the rest as later stages, and ask once which they want. Say it once; if they still want the bigger version, plan for it without arguing.',
     ...(canRunTools ? ['   When `game-flow-review` is listed in Project skills, read it before settling the first minute and use it to decide what the style samples need to show. Keep this within the current planning steps.'] : []),
-    ...(canRunTools ? ['   Before your first gameplay form, when the `game-design-doc` skill is listed, read `references/design-lenses.md` in the folder of the `SKILL.md` path the skill list gives (open that path directly; a file search does not see that folder), and offer the optional twists it describes as options in that form, with keeping the game as it is among them. The step label still appears once, at the very start of your reply: a line you write before reading the file is that start, so do not repeat the label after it.'] : []),
+    ...(canRunTools ? ['   Before your first gameplay form, when the `game-design-doc` skill is listed, read `references/design-lenses.md` if its text is available in this turn (skip missing references), and offer the optional twists it describes as options in that form, with keeping the game as it is among them. The step label still appears once, at the very start of your reply: a line you write before reading the file is that start, so do not repeat the label after it.'] : []),
   ];
 
   const art = canRunTools
@@ -1064,36 +1064,44 @@ export function renderCloudToolsBlock(tools: readonly CloudToolInfo[] | undefine
 export function composeOpenPixoGamePrompt(input: GameProjectPromptInput): string {
   const parts = renderGameBaseRules(input);
   const planning = input.gamePlan?.status === 'planning';
+  const reviewOnly = input.sessionMode === 'plan' && !planning;
+  const canBuild = input.streamFormat !== 'plain' && !planning && !reviewOnly;
   parts.push(QUESTION_FORM_CONTRACT);
   // Project extension skills can be appended by the host after composition.
-  if (input.streamFormat !== 'plain' && !planning) parts.push(SKILL_WRITE_BOUNDARY);
+  if (canBuild) parts.push(SKILL_WRITE_BOUNDARY);
+  else if (input.streamFormat !== 'plain') parts.push('Use only skill text provided in this turn. Skip unavailable references and do not search hidden folders or use shell commands to read them.');
   // A text-only provider has no shell, so dispatcher and verify commands would
   // only contradict the limitation stated in the base rules.
   const canRunTools = input.streamFormat !== 'plain';
   // A new project has no engine to inspect; the plan block asks for one instead.
-  if (!planning || engineIsKnown(input.engineProfile)) parts.push(renderEngineProfileBlock(input.engineProfile, canRunTools && !planning));
-  const artStyleBlock = renderGameArtStyleBlock(input.artStyle, canRunTools && !planning);
+  if (!planning || engineIsKnown(input.engineProfile)) parts.push(renderEngineProfileBlock(input.engineProfile, canBuild));
+  const artStyleBlock = renderGameArtStyleBlock(input.artStyle, canBuild);
   if (artStyleBlock) parts.push(artStyleBlock);
-  const setupBlock = renderGameSetupBlock(input.gameSetup, canRunTools, planning, input.engineProfile?.engine);
+  const setupBlock = renderGameSetupBlock(input.gameSetup, canRunTools && !reviewOnly, planning || reviewOnly, input.engineProfile?.engine);
   if (setupBlock) parts.push(setupBlock);
   const experienceBlock = renderGameExperienceBlock(input.gameExperience);
   if (experienceBlock) parts.push(experienceBlock);
-  const planBlock = renderGamePlanBlock(input.gamePlan, input.engineProfile, canRunTools, input.gameSetup, input.gameExperience);
+  // A read-only review of an existing project must not start the next approved stage.
+  const approved = input.gamePlan?.approvedPlan?.trim();
+  const planBlock = reviewOnly
+    ? (approved ? `## Approved plan for reference\n\n${approved}` : '')
+    : renderGamePlanBlock(input.gamePlan, input.engineProfile, canRunTools, input.gameSetup, input.gameExperience);
+  if (reviewOnly && canRunTools) parts.push('Inspect project files with the `pixo_plan` tool’s `list` and `read` actions when available. Do not run commands, write files, generate assets or start a build.');
   if (planBlock) parts.push(planBlock);
-  parts.push(renderGameShapeBlock(canRunTools));
-  if (canRunTools && input.imageLook) parts.push(planning
+  parts.push(renderGameShapeBlock(canRunTools && !reviewOnly));
+  if (canRunTools && !reviewOnly && input.imageLook) parts.push(planning
     ? 'To inspect a sample, use the `pixo_plan` action `look` with a project-relative `path` and a specific `question`. It uses task credits. If it fails, say you could not inspect the image.'
     : renderImageLookBlock());
-  const cloudToolsBlock = canRunTools && !planning ? renderCloudToolsBlock(input.cloudTools) : '';
+  const cloudToolsBlock = canBuild ? renderCloudToolsBlock(input.cloudTools) : '';
   if (cloudToolsBlock) parts.push(cloudToolsBlock);
-  if (canRunTools) parts.push(input.mediaContractBlock?.trim() ?? renderGameMediaGenerationContract({ engineProfile: input.engineProfile, planning }));
-  const recipesBlock = canRunTools && !planning ? renderGameRecipesBlock(input.recipes) : '';
+  if (canRunTools && !reviewOnly) parts.push(input.mediaContractBlock?.trim() ?? renderGameMediaGenerationContract({ engineProfile: input.engineProfile, planning }));
+  const recipesBlock = canBuild ? renderGameRecipesBlock(input.recipes) : '';
   if (recipesBlock) parts.push(recipesBlock);
-  const charactersBlock = canRunTools && !planning ? renderGameCharactersBlock(input.characters) : '';
+  const charactersBlock = canBuild ? renderGameCharactersBlock(input.characters) : '';
   if (charactersBlock) parts.push(charactersBlock);
-  const motionBlock = canRunTools && !planning ? renderGameMotionBlock(input.motion) : '';
+  const motionBlock = canBuild ? renderGameMotionBlock(input.motion) : '';
   if (motionBlock) parts.push(motionBlock);
-  if (canRunTools && !planning) parts.push(renderGameVerificationBlock());
+  if (canBuild) parts.push(renderGameVerificationBlock());
   const blocks: Array<[string, string | null | undefined]> = [
     ['Runtime planning tool', canRunTools ? input.planToolNote : null],
     ['User instructions', input.userInstructions],
