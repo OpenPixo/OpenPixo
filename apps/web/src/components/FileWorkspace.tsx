@@ -1504,22 +1504,25 @@ export function FileWorkspace({
               onOpenFileAtLine={(path, line) => openFileAtLine(path, line)}
               onRefreshFiles={refreshFilesWithoutResult}
             />
-            <ChangesView
-              key={`changes:${projectId}`}
-              projectId={projectId}
-              hidden={!(panelView === 'changes' && designFilesTabActive)}
-              active={panelView === 'changes'}
-              conversationId={conversationId}
-              messages={messages}
-              runInFlight={runInFlight}
-              refreshKey={filesRefreshKey}
-              files={visibleFiles}
-              resolvedDir={resolvedDir}
-              viewerOnly={viewerOnly}
-              toolbarActions={changesActions}
-              onOpenItem={(item) => openInPanel(item, 'changes')}
-              onBadgeChange={setChangesViewBadge}
-            />
+            {/* Even while hidden, ChangesView reads checkpoints for its badge. */}
+            {!projectReadsHeld && (
+              <ChangesView
+                key={`changes:${projectId}`}
+                projectId={projectId}
+                hidden={!(panelView === 'changes' && designFilesTabActive)}
+                active={panelView === 'changes'}
+                conversationId={conversationId}
+                messages={messages}
+                runInFlight={runInFlight}
+                refreshKey={filesRefreshKey}
+                files={visibleFiles}
+                resolvedDir={resolvedDir}
+                viewerOnly={viewerOnly}
+                toolbarActions={changesActions}
+                onOpenItem={(item) => openInPanel(item, 'changes')}
+                onBadgeChange={setChangesViewBadge}
+              />
+            )}
             <LibraryView
               key={`library:${projectId}`}
               hidden={!libraryRootShown}

@@ -77,7 +77,10 @@ export function GameView({
 }) {
   const t = useT();
   const held = probeHeld === true;
-  const runEnabled = Boolean(controls) && !held;
+  // Keep the workbench geometry stable while the daemon creates the row.
+  // The controls reserve their normal space, with probes and actions off.
+  const showRun = Boolean(controls);
+  const runEnabled = showRun && !held;
   const verifyEnabled = Boolean(controls?.verifyAvailable) && !held;
   const start = controls?.startRequest ?? null;
   const run = useGameRunController({ projectId, hidden, enabled: runEnabled, startRequest: start?.kind === 'run-game' ? start.nonce : 0, agentRunning: agentRunning === true });
@@ -91,7 +94,7 @@ export function GameView({
   // Editable projects can start a data table before the first tunable parameter exists.
   const canEditContent = runEnabled && !viewerOnly;
   const hasParameters = useHasTuningParameters(projectId, held || canEditContent, refreshKey ?? 0);
-  const hasTuning = canEditContent || hasParameters;
+  const hasTuning = canEditContent || hasParameters || (held && showRun);
   const [tuningOpen, setTuningOpen] = useState(false);
   const [logsOpen, setLogsOpen] = useState(false);
   const [stageReload, setStageReload] = useState(0);
@@ -125,17 +128,17 @@ export function GameView({
   ];
 
   return (
-    <div className={toolbar.view} hidden={hidden} data-testid="panel-game-view">
+    <div className={toolbar.view} hidden={hidden} data-testid="panel-game-view" aria-busy={held || undefined}>
       <div className={toolbar.toolbar} role="toolbar" aria-label={t('panel.game.toolbar')}>
-        {runEnabled ? <GameRunButton controller={run} /> : null}
-        {verifyEnabled ? (
+        {showRun ? <GameRunButton controller={run} disabled={held} /> : null}
+        {controls?.verifyAvailable ? (
           <>
-            <Button size="sm" variant="secondary" disabled={verify.busy} data-testid="game-verify"
+            <Button size="sm" variant="secondary" disabled={!verifyEnabled || verify.busy} data-testid="game-verify"
               onClick={() => { void verify.verify(); }}>{t('gameVerify.verify')}</Button>
-            <GameToolbarMenu label={t('panel.game.playtestMenu')} trigger={t('gamePlaytest.open')} disabled={playtest.busy}
+            <GameToolbarMenu label={t('panel.game.playtestMenu')} trigger={t('gamePlaytest.open')} disabled={!verifyEnabled || playtest.busy}
               testId="game-playtest-menu" items={playtestItems}
               openSignal={start?.kind === 'playtest' ? start.nonce : 0} />
-            <GameViewportSelect className={styles.viewport} value={playtest.viewport} disabled={playtest.busy || verify.busy}
+            <GameViewportSelect className={styles.viewport} value={playtest.viewport} disabled={!verifyEnabled || playtest.busy || verify.busy}
               onChange={playtest.changeViewport} />
           </>
         ) : null}
@@ -157,7 +160,7 @@ export function GameView({
           {runEnabled ? <GameRunNotice controller={run} onOpenSettings={onOpenEngineSettings} /> : null}
           {verifyEnabled ? <GameVerifyNotice verify={verify} onOpenSettings={onOpenEngineSettings} /> : null}
           {verifyEnabled ? <GamePlaytestNotice playtest={playtest} onOpenSettings={onOpenEngineSettings} /> : null}
-          <GameStage content={stage} onRun={runEnabled ? run.start : undefined} runDisabled={run.installing || !!run.busy} reloadKey={stageReload}
+          <GameStage content={stage} onRun={showRun ? run.start : undefined} runDisabled={!runEnabled || run.installing || !!run.busy} reloadKey={stageReload}
             startingLabel={runEnabled && (run.installing || run.run.status === 'starting') ? run.statusLabel : undefined}
             ring={stage.kind === 'live' ? guide?.stageRing ?? undefined : undefined} />
           {guide ? guide.render(run.installing ? 'installing' : run.run.status === 'starting' ? 'starting'
@@ -172,7 +175,7 @@ export function GameView({
           {verifyEnabled ? <GameVerifySummary verify={verify} now={now} /> : null}
           {verifyEnabled ? <GamePlaytestSummary playtest={playtest} now={now} /> : null}
           {hasTuning ? (
-            <Disclosure label={t('gameTuning.tab')} testId="panel-game-tuning-toggle" open={tuningOpen} onToggle={() => setTuningOpen((value) => !value)}>
+            <Disclosure label={t('gameTuning.tab')} testId="panel-game-tuning-toggle" disabled={held} open={!held && tuningOpen} onToggle={() => setTuningOpen((value) => !value)}>
               {(open) => (
                 <TuningPanel
                   projectId={projectId}
@@ -308,7 +311,8 @@ function useGameSplit() {
 }
 
 /** A bottom-of-view disclosure (调参, 日志): content mounts on first open and stays. */
-function Disclosure({ label, testId, open, onToggle, children }: {
+function Disclosure({ label, testId, open, disabled, onToggle, children }: {
+  disabled?: boolean;
   label: string;
   testId: string;
   open: boolean;
@@ -323,6 +327,7 @@ function Disclosure({ label, testId, open, onToggle, children }: {
       <button
         type="button"
         className={styles.disclosureToggle}
+        disabled={disabled}
         aria-expanded={open}
         aria-controls={id}
         data-testid={testId}

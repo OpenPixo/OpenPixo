@@ -67,6 +67,18 @@ describe('composer daily-use conveniences', () => {
     expect(screen.getByTestId('chat-composer-input')).not.toHaveAttribute('aria-describedby');
   });
 
+  it('reserves the running hint row during creation without announcing a disabled key', async () => {
+    const { container, rerender, props } = setup({ streaming: true, sendDisabled: true });
+    await flushMounts();
+    const space = container.querySelector('p[aria-hidden="true"]');
+    expect(space).toHaveStyle({ visibility: 'hidden' });
+    expect(screen.queryByTestId('chat-send-hint')).toBeNull();
+    rerender(<ChatComposer {...props} sendDisabled={false} />);
+    const hint = screen.getByTestId('chat-send-hint');
+    expect(hint).toBeVisible();
+    expect(hint.className).toBe(space?.className);
+  });
+
   it('adds a dropped project file as the same reference and attachment as the file picker', async () => {
     const { props } = setup({ projectFiles: [{ ...FILE, path: 'alternate/player.ts' }] });
     await flushMounts();

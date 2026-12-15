@@ -100,6 +100,7 @@ vi.mock('../../src/analytics/error-tracking', async (importOriginal) => ({
   reportSafetyEvent: vi.fn(),
 }));
 
+const entryProjectSeen = vi.hoisted(() => vi.fn<(id: string) => void>());
 vi.mock('../../src/components/EntryView', () => ({
   EntryView: ({
     onCreateProject,
@@ -338,7 +339,7 @@ vi.mock('../../src/components/EntryView', () => ({
         ))}
       </div>
       {projects.map((project) => (
-        <div key={project.id} data-testid={`entry-project-${project.id}`}>
+        <div key={project.id} data-testid={`entry-project-${project.id}`} ref={node => { if (node) entryProjectSeen(project.id); }}>
           <span>{project.name}</span>
           <button type="button" onClick={() => onOpenProject(project.id)}>
             Open {project.name}
@@ -1193,6 +1194,9 @@ describe('App project creation routing', () => {
       .mock.calls.filter(([input]) =>
         String(input).includes(`/api/projects/${requestedProjectId}`),
       );
+    // A single Home render would already start reading the thumbnail and next steps.
+    expect(requestedProjectId).toBeTruthy();
+    expect(entryProjectSeen).not.toHaveBeenCalledWith(requestedProjectId);
     expect(projectScopedCalls).toHaveLength(0);
     expect(mockedUploadProjectFiles).toHaveBeenCalledTimes(0);
     expect(mockedReplaceProjectWorkingDir).toHaveBeenCalledTimes(0);

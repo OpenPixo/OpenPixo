@@ -86,6 +86,17 @@ function openLibraryCard(name: string) {
 }
 
 describe('panel view switcher', () => {
+  it('holds the Changes badge read until the project exists, even when Changes is hidden', async () => {
+    const reads = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      new Response(JSON.stringify({ status: 'available', checkpoints: [], busy: false })));
+    const checkpointReads = () => reads.mock.calls.filter(([url]) =>
+      String(url).includes('/api/projects/pending-game/checkpoints'));
+    const workspace = render(<Harness projectId="pending-game" projectReadsHeld />);
+    expect(checkpointReads()).toHaveLength(0);
+    workspace.rerender(<Harness projectId="pending-game" projectReadsHeld={false} />);
+    await waitFor(() => expect(checkpointReads()).toHaveLength(1));
+  });
+
   it('opens on 游戏 by default, with one header row and no file tabs', () => {
     render(<Harness />);
     expect(selectedView()).toBe('Game');
