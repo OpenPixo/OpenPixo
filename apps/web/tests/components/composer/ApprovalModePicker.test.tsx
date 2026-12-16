@@ -72,6 +72,18 @@ describe('composer approval mode', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('marks Antigravity unavailable on its own, since its build turns skip permissions', async () => {
+    // The chip said "Ask before acting" while every Antigravity build turn ran with
+    // --dangerously-skip-permissions (Ricochet Dungeon, 2026-12-16).
+    const fetchMock = serveConfig({ agentApprovalModes: { antigravity: 'in-app' } });
+    render(<ApprovalModePicker agentId="antigravity" />);
+    await settle();
+    expect(chip().disabled).toBe(true);
+    expect(chip().textContent).toBe('Approvals unavailable');
+    expect(screen.getByTestId('approval-mode-picker').title).toContain("can't ask for approval");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('keeps the saved mode and reports a failed write', async () => {
     vi.stubGlobal('fetch', vi.fn(async (_url: string, options?: RequestInit) => options?.method === 'PUT'
       ? new Response('{}', { status: 500 })
