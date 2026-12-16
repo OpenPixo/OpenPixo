@@ -50,6 +50,18 @@ export function Screenshot({ url, headers, index, alt }: { url: string; headers:
 export type GameVerifyController = ReturnType<typeof useGameVerify>;
 
 /**
+ * Whether two results are the same verification. Every run writes new step logs
+ * and screenshots under fresh refs, so the refs identify it; the stored result has
+ * no timestamp. A check or build alone has no screenshot, and comparing screenshots
+ * only kept a stale failure on screen after later passes (2026-12-16).
+ */
+function sameVerification(a: GameVerifyResult, b: GameVerifyResult): boolean {
+  const refs = (result: GameVerifyResult) => JSON.stringify([result.status, result.missingTools ?? [],
+    result.steps.map(step => step.logRef), (result.screenshots ?? []).map(shot => shot.ref)]);
+  return refs(a) === refs(b);
+}
+
+/**
  * Verification for the 游戏 view (specs/current/openpixo-game-panel.md §4):
  * `POST /game/verify` as before, plus `GET /game/verify/latest` once so the
  * view can show the last result (and its screenshot) the CLI or an earlier
@@ -67,7 +79,8 @@ export function useGameVerify({ projectId, watch = false, enabled = true, startR
   const [state, setState] = useState<{ result: GameVerifyResult; completedAt?: number; fresh: boolean } | null>(null);
   const [error, setError] = useState<ReturnType<typeof gameRequestError> | null>(null);
   const consumedStartRequest = useRef(0);
-  const ranRef = useRef(false);
+  // Bumped when a verification here starts and ends: a poll that overlapped one may have read the stored result before it.
+  const localRuns = useRef(0);
   const headers = useMemo<Record<string, string>>(() => ({}), []);
   const base = `/api/projects/${encodeURIComponent(projectId)}/game/verify`;
   useEffect(() => {
@@ -75,20 +88,19 @@ export function useGameVerify({ projectId, watch = false, enabled = true, startR
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const refresh = async () => {
-      const started = ranRef.current;
+      const started = localRuns.current;
       try {
         const response = await fetch(`${base}/latest`, { signal: controller.signal, ...(watch ? { headers: { 'X-OpenPixo-Live': '1' } } : {}) });
         const latest = await readGameResponse<GameVerifyResult | null>(response);
-        if (controller.signal.aborted || started !== ranRef.current || !latest || !Array.isArray(latest.steps)) return;
-        const ref = latest.screenshots?.at(-1)?.ref;
-        if (ranRef.current && !ref && !latest.visualReview) return;
+        if (controller.signal.aborted || started !== localRuns.current || !latest || !Array.isArray(latest.steps)) return;
         setState(old => {
-          if (old && (!ref || old.result.screenshots.at(-1)?.ref === ref)) {
+          if (old && sameVerification(old.result, latest)) {
             return old.result.visualReview === latest.visualReview ? old :
               { ...old, result: { ...old.result, visualReview: latest.visualReview } };
           }
+          // Another verification was stored since this view loaded one: it has just finished.
           return { result: { ...latest, screenshots: latest.screenshots ?? [], missingTools: latest.missingTools ?? [] },
-            fresh: false, ...(old && ref ? { completedAt: Date.now() } : {}) };
+            fresh: false, ...(old ? { completedAt: Date.now() } : {}) };
         });
       } catch { /* A build can be between registrations. Keep the last visible frame. */ }
       finally { if (watch && !controller.signal.aborted) timer = setTimeout(refresh, 2000); }
@@ -98,7 +110,7 @@ export function useGameVerify({ projectId, watch = false, enabled = true, startR
   }, [base, enabled, watch, replayAt]);
   const verify = async (screenshot = false) => {
     if (!enabled) return;
-    ranRef.current = true;
+    localRuns.current++;
     setBusy(true); setError(null);
     try {
       // A screenshot compared with a screen's layout image (`--compare`) keeps being compared with it.
@@ -111,7 +123,7 @@ export function useGameVerify({ projectId, watch = false, enabled = true, startR
       setState({ result: await readGameResponse<GameVerifyResult>(response), completedAt: Date.now(), fresh: true });
       notifyStarterFactsChanged(projectId);
     } catch (cause) { setError(gameRequestError(cause)); }
-    finally { setBusy(false); }
+    finally { localRuns.current++; setBusy(false); }
   };
   useEffect(() => {
     if (!startRequest || startRequest === consumedStartRequest.current || !enabled) return;

@@ -49,6 +49,53 @@ it('refreshes a playable preview during a build, showing its issues without star
   } finally { vi.useRealTimers(); }
 });
 
+it('replaces a stored failure with a later result that has no screenshot', async () => {
+  // Stage 1 of Ricochet Dungeon (2026-12-16): `game verify` failed three times, then
+  // `--steps check,build` passed, yet 上次验证 kept showing the first failure.
+  vi.useFakeTimers();
+  try {
+    const step = (name: 'check' | 'build', status: 'passed' | 'failed', logRef: string) =>
+      ({ name, status, argv: [], exitCode: status === 'passed' ? 0 : 1, durationMs: 1, logRef, timedOut: false });
+    let polls = 0;
+    vi.stubGlobal('fetch', routeFetch(path => {
+      if (!path.endsWith('/game/verify/latest')) return undefined;
+      return Response.json(++polls === 1
+        ? { ...passed, status: 'failed', steps: [step('check', 'failed', 'check-1')] }
+        : { ...passed, steps: [step('check', 'passed', 'check-4'), step('build', 'passed', 'build-4')] });
+    }));
+    const view = renderGameView({ agentRunning: true });
+    await flush();
+    const summary = () => within(screen.getByTestId('game-verify-summary'));
+    expect(summary().getByTitle('Check: Failed')).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(2500));
+    expect(summary().getByTitle('Check: Passed')).toBeTruthy();
+    expect(summary().getByTitle('Build: Passed')).toBeTruthy();
+    expect(summary().queryByTitle('Check: Failed')).toBeNull();
+    view.unmount();
+  } finally { vi.useRealTimers(); }
+});
+
+it('keeps a result verified here, with its time, while the stored copy of it is polled', async () => {
+  vi.useFakeTimers();
+  try {
+    const result = { ...passed, steps: [{ name: 'check', status: 'passed', argv: [], exitCode: 0, durationMs: 1, logRef: 'local-check', timedOut: false }] };
+    let stored: unknown = null;
+    vi.stubGlobal('fetch', routeFetch((path, method) => {
+      if (path.endsWith('/game/verify') && method === 'POST') { stored = result; return Response.json(result); }
+      if (path.endsWith('/game/verify/latest')) return Response.json(stored);
+      return undefined;
+    }));
+    const view = renderGameView({ agentRunning: true });
+    await flush();
+    fireEvent.click(verifyButton());
+    await flush();
+    expect(screen.getByTestId('game-verify-summary').querySelector('time')).not.toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(4500));
+    expect(screen.getByTestId('game-verify-summary').querySelector('time')).not.toBeNull();
+    view.unmount();
+  } finally { vi.useRealTimers(); }
+});
+
 it.each([
   ['en', 'Verify', 'Open the OpenPixo desktop app or install Chrome or Edge for local game capture.', 'The build was verified successfully.'],
   ['zh-CN', '验证', '请打开 OpenPixo 桌面应用，或安装 Chrome 或 Edge 后重试游戏截图。', '构建已验证通过。'],
