@@ -5,6 +5,7 @@ import type { EngineCommand, EngineProfile, EngineToolStatus, GameEnginePaths } 
 import { resolveOnPath } from '../runtimes/executables.js';
 import { discoverUnityBuild } from './verify-unity-build.js';
 import { findInstalledGodot, godotInConfiguredFolder } from './godot-locate.js';
+import { findUnityEditor } from './unity-locate.js';
 
 export const ENGINE_DETECTOR_VERSION = 5;
 const MAX_ENGINE_SUBDIRECTORIES = 50;
@@ -28,13 +29,16 @@ function executableFile(file: string): boolean {
   } catch { return false; }
 }
 
-function toolStatus(id: string, opts: EngineDetectOptions): EngineToolStatus {
+function toolStatus(id: string, opts: EngineDetectOptions, engineVersion?: string): EngineToolStatus {
   const configured = (id === 'godot' || id === 'unity' || id === 'cocosCreator') ? opts.enginePaths?.[id]?.trim() : undefined;
   if (configured) return { id, resolved: executableFile(configured) || (id === 'godot' && Boolean(godotInConfiguredFolder(configured))), source: 'settings' };
-  // An injected lookup is the whole answer (tests); the real one also finds Godot off PATH on Windows.
+  // An injected lookup is the whole answer (tests); the real one also finds Godot off PATH on Windows,
+  // and finds the Unity Editor for this version rather than the Unity CLI that shares its name.
   const resolved = opts.resolveOnPath
     ? Boolean(opts.resolveOnPath(id === 'cocosCreator' ? 'CocosCreator' : id))
-    : Boolean(resolveOnPath(id === 'cocosCreator' ? 'CocosCreator' : id) ?? (id === 'godot' ? findInstalledGodot() : null));
+    : id === 'unity'
+      ? Boolean(findUnityEditor(engineVersion))
+      : Boolean(resolveOnPath(id === 'cocosCreator' ? 'CocosCreator' : id) ?? (id === 'godot' ? findInstalledGodot() : null));
   return { id, resolved, ...(resolved ? { source: 'path' as const } : {}) };
 }
 
@@ -215,7 +219,7 @@ function hasRootGameProject(projectDir: string, candidates: Candidate[]): boolea
  * removes an engine. Never launches tools.
  */
 export function withCurrentToolStatus(profile: EngineProfile, opts: EngineDetectOptions = {}): EngineProfile {
-  return { ...profile, tools: (profile.tools ?? []).map((tool) => toolStatus(tool.id, opts)) };
+  return { ...profile, tools: (profile.tools ?? []).map((tool) => toolStatus(tool.id, opts, profile.engineVersion)) };
 }
 
 /** Reads root markers first, then at most one level of subdirectories. Never launches tools. */
@@ -252,5 +256,5 @@ export function detectEngineProfile(projectDir: string, opts: EngineDetectOption
   return { ...selected, detectorVersion: ENGINE_DETECTOR_VERSION,
     confidence: candidates.length > 1 ? 'likely' : selected.confidence,
     evidence: [...new Set(candidates.flatMap((candidate) => candidate.evidence))],
-    tools: toolIds.map((id) => toolStatus(id, opts)), detectedAt: Date.now() };
+    tools: toolIds.map((id) => toolStatus(id, opts, selected.engineVersion)), detectedAt: Date.now() };
 }

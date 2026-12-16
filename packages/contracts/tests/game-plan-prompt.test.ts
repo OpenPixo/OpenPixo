@@ -461,6 +461,26 @@ describe('after approval, and for games that already exist', () => {
     expect(block).toMatch(/When a starter is a kit for the approved game's genre, begin from it/);
   });
 
+  it('says how to make a Unity project, which has no starter, in a subfolder with the Unity CLI', () => {
+    const unity: GameEngineOption = { engine: 'unity', name: 'Unity', templates: [], available: true, missingTools: [] };
+    const block = blockOf(composeOpenPixoGamePrompt({ gamePlan: { status: 'approved', engineOptions: [...engineOptions, unity] } }), GAME_PLAN_BLOCK_HEADING);
+    expect(block).toContain('Unity: no OpenPixo starter; ready on this machine.');
+    // The CLI refuses an existing folder, so the project goes in a new subfolder that engine detection finds.
+    expect(block).toContain('`unity projects create <Name> --path . --no-cloud --with-pipeline --template <template> --non-interactive --json`');
+    expect(block).toContain('`com.unity.template.universal-2d`');
+    expect(block).toContain('`com.unity.template.urp-blank`');
+    expect(block).toMatch(/Exit code 198 or a license error means the user has to sign in to Unity Hub/);
+    expect(block).toContain('game verify --steps check --json');
+    // The CLI passes the Unity account's access token to the Editor, which logs it.
+    expect(block).toMatch(/do not use `unity run`, `unity build` or `unity test`/);
+
+    const withoutUnity = blockOf(composeOpenPixoGamePrompt({ gamePlan: { status: 'approved', engineOptions } }), GAME_PLAN_BLOCK_HEADING);
+    expect(withoutUnity).not.toContain('unity projects create');
+    const unityProject: EngineProfile = { ...phaser, engine: 'unity', evidence: ['Game/ProjectSettings/ProjectVersion.txt'], languages: ['C#'] };
+    const built = blockOf(composeOpenPixoGamePrompt({ gamePlan: { status: 'approved', engineOptions: [unity] }, engineProfile: unityProject }), GAME_PLAN_BLOCK_HEADING);
+    expect(built).not.toContain('unity projects create');
+  });
+
   it('labels each stage, builds only it, says how to try it and waits for the user', () => {
     const block = blockOf(composeOpenPixoGamePrompt({ gamePlan: { status: 'approved' }, engineProfile: phaser }), GAME_PLAN_BLOCK_HEADING);
     expect(block).toContain('"阶段 1 / 共 4：能玩的最小版本" / "Stage 1 of 4: the smallest playable version"');

@@ -329,6 +329,11 @@ follow while no engine exists. Both planning and building use the same catalogue
 filter. The composer matches the saved genre with `gameGenreId` and checks view and
 systems with `gameTemplateMatchesSetup`. Engines whose starters all conflict drop
 out of the list. Installed engines without a starter keep their explicit label.
+When Unity is among them, the block adds how to create the project with the Unity CLI
+(`unity projects create <Name> --path .`). The CLI refuses an existing folder, so the
+project goes in a subfolder, which engine detection reads. The block also tells the
+agent to hand license failures to the user and to stay out of the Editor logs the CLI
+writes, which contain the Unity account's access token.
 If there are no compatible choices, the agent explains the mismatch and asks how
 to proceed. A starter whose `template.json` lists `genres` is labelled as a kit
 with its view and systems. The approved plan and later changes from the user take

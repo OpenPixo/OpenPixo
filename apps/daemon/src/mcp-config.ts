@@ -551,6 +551,19 @@ export const MCP_TEMPLATES: McpTemplate[] = [
     }],
   },
   {
+    // Unity's own server. It replaced the deprecated in-Editor server of the AI Assistant package.
+    id: 'unity-cli-mcp',
+    label: 'Unity (official, Unity CLI)',
+    description:
+      "Unity's own MCP server in the Unity CLI, over stdio. It drives the open Unity Editor through the commands the Unity Pipeline package registers. Free, with no Unity AI subscription. Dependency checks: unity --version prints a Unity CLI version, a Unity 6.0+ Editor has the project open, and the project has com.unity.pipeline (create it with unity projects create --with-pipeline, or run unity pipeline install in the project folder). Install manually: winget install Unity.CLI on Windows, or the latest Unity Hub. Restart OpenPixo after PATH changes. OpenPixo already connects it to runs in Unity projects that have the Pipeline package; add the preset to use it elsewhere.",
+    transport: 'stdio',
+    category: 'game-engine',
+    homepage: 'https://docs.unity.com/en-us/unity-cli/replace-mcp-server-unity-cli',
+    example: 'Read the open Unity Editor console and report any compile errors.',
+    command: 'unity',
+    args: ['mcp'],
+  },
+  {
     id: 'unity-mcp',
     label: 'MCP for Unity (CoplayDev)',
     description:

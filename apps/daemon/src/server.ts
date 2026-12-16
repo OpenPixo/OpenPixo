@@ -511,6 +511,8 @@ import { registerGameSetupRoutes } from './routes/game-setup.js';
 import { registerGamePlanRoutes } from './routes/game-plan.js';
 import { gameEngineOptions, gamePlanPromptInput } from './game/plan.js';
 import { gameToolResolver } from './game/verify.js';
+import { detectEngineProfile } from './game/engine-detect.js';
+import { engineMcpServers } from './game/engine-mcp.js';
 import { openCodeRunExtraConfig } from './runtimes/opencode-permissions.js';
 import { stageOpenCodeProjectNotes } from './runtimes/opencode-project-notes.js';
 import { planMcpServers, restrictPlanningEnv, READ_ONLY_TURN_TOOL_OPERATIONS } from './runtimes/read-only-turn.js';
@@ -5701,6 +5703,19 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       return token && !Object.keys(server.headers ?? {}).some((key) => key.toLowerCase() === 'authorization')
         ? { ...server, headers: { ...server.headers, Authorization: `Bearer ${token}` } } : server;
     });
+    // A Unity project gets Unity's own MCP server, so the agent can work in the Editor the user has open.
+    if (!readOnlyTurn && !SANDBOX_RUNTIME.enabled && projectId && cwd) {
+      try {
+        const stored = projectRecord?.metadata?.engineProfile;
+        const engineProfile = stored && stored.engine !== 'unknown'
+          ? stored : detectEngineProfile(cwd, { enginePaths: appConfigForRun?.gameEnginePaths ?? {} });
+        projectMcpServers.push(...engineMcpServers({
+          profile: engineProfile, projectDir: cwd, configured: [...enabledExternalMcp, ...projectMcpServers],
+        }));
+      } catch (err) {
+        console.warn('[engine-mcp] not connected:', err && err.message ? err.message : err);
+      }
+    }
     let extensionPlan: RuntimeExtensionPlan | null = null;
     let runScratchDir: string | null = null;
     const runSecrets = def.extensionInjector ? []

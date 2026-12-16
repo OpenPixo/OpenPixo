@@ -28,7 +28,7 @@ describe('MCP template CLI', () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     await runMcpTemplateCli(['templates', '--category', 'game-engine', ...flags]);
     const output = JSON.parse(String(log.mock.calls[0]?.[0]));
-    expect(output.templates.map((entry: { id: string }) => entry.id)).toEqual(['godot-mcp', 'unity-mcp', 'blender-mcp']);
+    expect(output.templates.map((entry: { id: string }) => entry.id)).toEqual(['godot-mcp', 'unity-cli-mcp', 'unity-mcp', 'blender-mcp']);
     expect(fetchMock).toHaveBeenCalledExactlyOnceWith('http://daemon.test/api/mcp/servers');
   });
 

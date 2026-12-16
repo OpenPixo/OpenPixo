@@ -258,6 +258,61 @@ describe('isolated MCP config for Claude Code', () => {
     });
   }, 30_000);
 
+  it('connects Unity\'s own MCP server to runs in a Unity project with the Pipeline package', async () => {
+    await withFakeClaude(async (capture) => {
+      // A Unity project in a subfolder, as `unity projects create Game --path .` makes it.
+      const externalDir = await fsp.mkdtemp(join(tmpdir(), 'pixo-mcp-unity-'));
+      await fsp.mkdir(join(externalDir, 'Game', 'ProjectSettings'), { recursive: true });
+      await fsp.mkdir(join(externalDir, 'Game', 'Assets'), { recursive: true });
+      await fsp.mkdir(join(externalDir, 'Game', 'Packages'), { recursive: true });
+      await fsp.writeFile(join(externalDir, 'Game', 'ProjectSettings', 'ProjectVersion.txt'), 'm_EditorVersion: 6000.6.6f1\n');
+      await fsp.writeFile(join(externalDir, 'Game', 'Packages', 'manifest.json'), JSON.stringify({ dependencies: { 'com.unity.pipeline': '0.9.1-exp.1' } }));
+      // A stand-in Unity CLI first on PATH; the fake Claude never starts MCP servers, so it never runs.
+      const cliDir = await fsp.mkdtemp(join(tmpdir(), 'pixo-mcp-unity-cli-'));
+      tempDirs.push(cliDir);
+      const cli = join(cliDir, process.platform === 'win32' ? 'unity.cmd' : 'unity');
+      await fsp.writeFile(cli, process.platform === 'win32' ? '@echo off\r\nexit /b 1\r\n' : '#!/bin/sh\nexit 1\n');
+      if (process.platform !== 'win32') await fsp.chmod(cli, 0o755);
+      const pathBefore = process.env.PATH;
+      process.env.PATH = `${cliDir}${delimiter}${pathBefore ?? ''}`;
+      let projectId: string | null = null;
+      try {
+        const imported = await fetch(`${baseUrl}/api/import/folder`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ baseDir: externalDir }),
+        });
+        expect(imported.ok).toBe(true);
+        const { project } = (await imported.json()) as { project: { id: string } };
+        projectId = project.id;
+
+        const chatRes = await fetch(`${baseUrl}/api/runs`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ agentId: 'claude', projectId: project.id, message: 'check the scene' }),
+        });
+        expect(chatRes.status).toBe(202);
+        const { runId } = (await chatRes.json()) as { runId: string };
+        expect((await waitForRunStatus(baseUrl, runId)).status).toBe('succeeded');
+
+        const written = await capture();
+        // PATH lookup spells the extension as PATHEXT does (`unity.CMD`).
+        expect(String((written.mcpServers.unity as { command?: string } | undefined)?.command).toLowerCase()).toBe(cli.toLowerCase());
+        expect(written.mcpServers.unity).toMatchObject({
+          args: ['mcp', '--project-path', expect.stringMatching(/[\\/]Game$/u)],
+          env: { UNITY_NO_BANNER: '1', UNITY_NON_INTERACTIVE: '1' },
+        });
+        // Nothing is written into the user's folder.
+        expect(existsSync(join(externalDir, '.mcp.json'))).toBe(false);
+      } finally {
+        process.env.PATH = pathBefore;
+        // Close the project first; Windows can still hold the folder for a moment after the run.
+        if (projectId) await fetch(`${baseUrl}/api/projects/${projectId}`, { method: 'DELETE' }).catch(() => {});
+        await fsp.rm(externalDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => {});
+      }
+    });
+  }, 30_000);
+
   it('fails sandbox runs for imported-folder projects before writing MCP config', async () => {
     await withFakeClaude(async () => {
       const putRes = await fetch(`${baseUrl}/api/mcp/servers`, {
