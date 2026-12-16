@@ -14,7 +14,9 @@ import type { GameInstallDepsResult, GamePackageManager } from '@openpixo/contra
 
 export const GAME_INSTALL_LOG_LIMIT = 64 * 1024;
 const INSTALL_TIMEOUT_MS = 5 * 60_000;
-export type GameToolResolver = (id: string) => string | null | Promise<string | null>;
+/** What a lookup may know about the project, e.g. the Unity version it must open with. */
+export interface GameToolContext { engineVersion?: string | undefined }
+export type GameToolResolver = (id: string, context?: GameToolContext) => string | null | Promise<string | null>;
 
 /** package.json as npm reads it: a byte-order mark (Windows PowerShell 5.1 writes one) is not content. */
 async function readPackageManifest(cwd: string): Promise<Record<string, unknown>> {
@@ -99,7 +101,7 @@ export async function resolveGamePackageManager(requested: GamePackageManager, r
  * manager takes `run <script>` the same way. Any other command needs its own tool.
  * Null names `argv[0]` as the missing tool.
  */
-export async function resolveGameCommandTool(argv: readonly string[], resolveTool: GameToolResolver):
+export async function resolveGameCommandTool(argv: readonly string[], resolveTool: GameToolResolver, context?: GameToolContext):
   Promise<{ executable: string; argv: string[] } | null> {
   const [tool, ...rest] = argv;
   if (!tool) return null;
@@ -107,7 +109,7 @@ export async function resolveGameCommandTool(argv: readonly string[], resolveToo
     const resolved = await resolveGamePackageManager(tool as GamePackageManager, resolveTool);
     return resolved && { executable: resolved.executable, argv: [resolved.packageManager, ...rest] };
   }
-  const executable = await resolveTool(tool);
+  const executable = await resolveTool(tool, context);
   return executable ? { executable, argv: [...argv] } : null;
 }
 

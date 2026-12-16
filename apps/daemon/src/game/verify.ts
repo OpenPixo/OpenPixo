@@ -6,7 +6,7 @@ import { GAME_SCREENSHOT_HOST_UNAVAILABLE, parseGameCompareTarget, type EnginePr
   type GameVerifyStep, type GameVerifyStepName, type GameWebCaptureRequest, type GameWebCaptureResult } from '@openpixo/contracts';
 import { resolveOnPath } from '../runtimes/executables.js';
 import { missingGameToolGuidance } from './verify-tools.js';
-import { resolveGameCommandDirectory, resolveGameCommandTool, supportsGameScripts } from './install-deps.js';
+import { resolveGameCommandDirectory, resolveGameCommandTool, supportsGameScripts, type GameToolContext, type GameToolResolver } from './install-deps.js';
 import { executeGameProcess, GameCommandTimeout, VERIFY_LOG_LIMIT } from './verify-process.js';
 import sharp from 'sharp';
 import { GAME_VISUAL_TIMEOUT_MS } from '@openpixo/contracts';
@@ -15,6 +15,7 @@ import { saveGameComparison, saveGameFrame } from './frame-store.js';
 import { godotMovieArgs } from './playtest-godot.js';
 import { godotHomeEnv } from './godot-home.js';
 import { findInstalledGodot, godotInConfiguredFolder } from './godot-locate.js';
+import { findUnityEditor } from './unity-locate.js';
 import { createGodotErrorCollector, godotProjectUsesCSharp } from './playtest-diagnostics.js';
 export { gameLocalUrl, VERIFY_LOG_LIMIT } from './verify-process.js';
 export type GameWebCapture = (input: GameWebCaptureRequest) => Promise<GameWebCaptureResult>;
@@ -23,10 +24,14 @@ export type GameWebCapture = (input: GameWebCaptureRequest) => Promise<GameWebCa
  * Where a game tool's executable is: the path set in Settings, else PATH, and
  * for Godot also where Windows users unpack or install it (`godot-locate.ts`).
  * A Godot path in Settings may name the folder Godot was unpacked into.
+ * `unity` is the Editor, never the Unity CLI of the same name: the one on PATH
+ * when it is an Editor, else Unity Hub's editor for the project's version
+ * (`unity-locate.ts`).
  */
-export function gameToolResolver(overrides: Partial<Record<string, string>> = {}): (id: string) => string | null {
-  return id => {
+export function gameToolResolver(overrides: Partial<Record<string, string>> = {}): (id: string, context?: GameToolContext) => string | null {
+  return (id, context) => {
     const configured = overrides[id]?.trim();
+    if (!configured && id === 'unity') return findUnityEditor(context?.engineVersion);
     if (!configured) return resolveOnPath(id === 'cocosCreator' ? 'CocosCreator' : id) ?? (id === 'godot' ? findInstalledGodot() : null);
     if (id === 'godot') {
       const inFolder = godotInConfiguredFolder(configured);
@@ -91,7 +96,7 @@ async function gameCompareFile(projectDir: string, compare: string | undefined, 
 /** argv is exclusively the detected profile; capture flags are host-owned constants. */
 export async function verifyGame(options: {
   profile: EngineProfile; projectDir: string; artifactDir: string; request?: GameVerifyRequest;
-  resolveTool: (id: string) => string | null | Promise<string | null>; captureWeb?: GameWebCapture;
+  resolveTool: GameToolResolver; captureWeb?: GameWebCapture;
   /** What a `compare` target that is not in the project does: stop before anything runs (default), or skip the comparison. */
   whenCompareMissing?: 'fail' | 'skip';
   visualTarget?: string;
@@ -112,7 +117,7 @@ export async function verifyGame(options: {
   for (const name of names) {
     const argv = profile.commands[name]?.argv;
     if (!argv?.[0]) continue;
-    const command = await resolveGameCommandTool(argv, resolveTool);
+    const command = await resolveGameCommandTool(argv, resolveTool, { engineVersion: profile.engineVersion });
     if (!command) result.missingTools.push(argv[0]); else resolved.set(name, command);
   }
   const scriptGroups = new Map<string, string[]>();

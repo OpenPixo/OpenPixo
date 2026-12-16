@@ -2,11 +2,15 @@
 name: unity-csharp
 en_name: Unity 6 C# development
 zh_name: Unity 6 C# 开发
-description: Implement or debug Unity 6 C# gameplay with the installed Input System, data and assembly conventions and real batch verification; not for other engines or art-only tasks.
-en_description: Implement or debug Unity 6 C# gameplay with the installed Input System, data and assembly conventions and real batch verification; not for other engines or art-only tasks.
-zh_description: 按已安装的 Input System、数据与程序集约定实现或修复 Unity 6 C# 玩法，并执行真实批处理验证；不用于其他引擎或纯美术任务。
+description: Start a Unity 6 project with the Unity CLI, then implement or debug its C# gameplay with the installed Input System, data and assembly conventions and real batch verification; not for other engines or art-only tasks.
+en_description: Start a Unity 6 project with the Unity CLI, then implement or debug its C# gameplay with the installed Input System, data and assembly conventions and real batch verification; not for other engines or art-only tasks.
+zh_description: 用 Unity CLI 新建 Unity 6 项目，再按已安装的 Input System、数据与程序集约定实现或修复 C# 玩法，并执行真实批处理验证；不用于其他引擎或纯美术任务。
 triggers:
   - Unity 6
+  - new Unity project
+  - Unity CLI
+  - Unity MCP
+  - 新建 Unity 项目
   - Unity C# gameplay
   - Unity Input System
   - ScriptableObject
@@ -41,7 +45,64 @@ A component fix does not require new assemblies, data assets, tests or build ent
 5. Run existing EditMode/PlayMode tests when present, and list concrete Editor play-mode steps for the user to try.
 
 Commands assume `PIXO_PROJECT_ID`; otherwise add `--project <id>`.
-Configure the installed editor through OpenPixo engine settings; `unity` in a detected command is a tool identifier, not a guessed executable path.
+`unity` in a detected command is a tool identifier for the Unity Editor, not a guessed executable path. OpenPixo uses the Editor set in engine settings, else the Unity Hub Editor for the version in `ProjectSettings/ProjectVersion.txt`. The `unity` command on PATH is usually the Unity CLI, a separate program.
+
+## New project
+
+When the approved engine is Unity and the folder has no Unity project yet:
+
+1. `unity --version` must print a Unity CLI version (1.x). Without it, ask the user to install the Unity CLI (`winget install Unity.CLI`, or the latest Unity Hub) and a Unity 6 Editor.
+2. From the game folder, run `unity projects create <Name> --path . --no-cloud --with-pipeline --template com.unity.template.universal-2d --non-interactive --json`. Use `com.unity.template.urp-blank` for 3D; `unity templates list --installed --json` lists what is installed. The CLI refuses a folder that already exists, so the project goes in a new `<Name>` subfolder, where OpenPixo detects it. `--with-pipeline` adds `com.unity.pipeline`, which the Unity MCP server needs; OpenPixo connects that server from the next message on.
+3. Exit code 198 is a license failure. The user signs in to Unity Hub and activates a license; delete the half-made `<Name>` folder before trying again.
+4. Run `"$PIXO_NODE_BIN" "$PIXO_BIN" game verify --steps check --json`. The first import takes several minutes.
+5. Keep the template's `Assets/Scenes/SampleScene.unity` as the first scene; it is already in the build list. Build the first screen from C#, as below, rather than editing scene YAML.
+6. Add the `GameBuild.BuildWindows` entry from [OpenPixo verification and builds](#openpixo-verification-and-builds), so `--steps check,build` makes a Windows player.
+7. Tell the user to open `<Name>` from Unity Hub's project list (the CLI registered it) and press Play, and say which keys do what.
+
+Do not open or print the Editor logs the Unity CLI writes, and do not use `unity run`, `unity build` or `unity test`: the CLI hands the Unity account's access token to the Editor, which writes it into those logs. Check and build with `game verify`.
+
+A first screen built from code, `Assets/Scripts/GameBootstrap.cs`. It reads the project-wide `Player/Move` action from the template's Input System actions:
+
+```csharp
+using UnityEngine;
+using UnityEngine.InputSystem;
+
+public sealed class GameBootstrap : MonoBehaviour
+{
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    private static void Boot()
+    {
+        if (FindFirstObjectByType<GameBootstrap>() == null) new GameObject("Game").AddComponent<GameBootstrap>();
+    }
+
+    [SerializeField] private float speed = 5f;
+    private Transform player;
+    private InputAction move;
+
+    private void Start()
+    {
+        player = new GameObject("Player").transform;
+        player.gameObject.AddComponent<SpriteRenderer>().sprite =
+            Sprite.Create(Texture2D.whiteTexture, new Rect(0, 0, 4, 4), new Vector2(0.5f, 0.5f), 4);
+        move = InputSystem.actions?.FindAction("Player/Move");
+    }
+
+    private void Update()
+    {
+        var input = move != null ? move.ReadValue<Vector2>() : Vector2.zero;
+        player.position += (Vector3)(input * speed * Time.deltaTime);
+    }
+}
+```
+
+Replace the white square with the planned art and move the player logic into its own component once there is more than one thing on screen.
+
+## With the Editor open
+
+An Editor that has the project open locks it against `-batchmode`, so `game verify` fails. Ask the user to close the Editor before a check, or use the Editor itself:
+
+- OpenPixo connects Unity's own MCP server, named `unity`, to every run in a Unity project that has `com.unity.pipeline` when the Unity CLI is installed. Its tools appear while the Editor has the project open. Use them to read compile errors and the console, inspect the scene hierarchy and run Editor commands. If it lists no tools, ask the user to open the project in Unity and continue in their next message. Other Unity MCP servers the user added in Settings → External MCP work the same way.
+- `unity status --json` lists the Editors the Unity CLI can reach, and `unity recompile --json` recompiles an open Editor and reports compile errors. Both need `com.unity.pipeline`.
 
 ## Choose the owner
 
@@ -150,7 +211,7 @@ Use the actual target, name, scenes and options. If Build Profiles own scenes an
 Keep one discoverable entry; a failed BuildReport must produce a failing batch result.
 ## Focused tests and player acceptance
 
-Read the configured Unity Editor path from `pixo game status --json` (`detectedTools`), then run Test Framework from the game root (sequentially, omitting `-quit` so Test Framework finishes):
+Use the Editor set in OpenPixo's engine settings, or the Unity Hub Editor for the version in `ProjectSettings/ProjectVersion.txt` (by default `C:\Program Files\Unity\Hub\Editor\<version>\Editor\Unity.exe` on Windows), then run Test Framework from the game root (sequentially, omitting `-quit` so Test Framework finishes):
 
 ```powershell
 New-Item -ItemType Directory -Force -Path .\TestResults | Out-Null

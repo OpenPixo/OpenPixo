@@ -259,7 +259,7 @@ export function renderEngineProfileBlock(profile?: EngineProfile | null | undefi
 /** State supported playtest inputs up front so agents stay inside the capture host. */
 const ENGINE_PLAYTEST_FACTS: Partial<Record<GameEngineId, string>> = {
   godot: `\`${PRODUCT_CLI_NAME} game playtest\` replays \`--script\` or \`--preset\` in a private copy of the Godot 4 project at a fixed 30 fps. Use the project's window size. Keep the input driver out of the game and never use system key presses or desktop screen capture.`,
-  unity: `\`${PRODUCT_CLI_NAME} game playtest\` is not available for Unity (\`UNSUPPORTED_ENGINE\`); do not try it or work around it with screen capture. Use \`game verify\` and tell the user what to try in the editor.`,
+  unity: `\`${PRODUCT_CLI_NAME} game playtest\` is not available for Unity (\`UNSUPPORTED_ENGINE\`); do not try it or work around it with screen capture. Use \`game verify\` and tell the user what to try in the editor. While the user has the project open in the Unity Editor, batch checks cannot open it: ask them to close it, or use a connected Unity MCP server to read the Editor's compile errors and console.`,
   unreal: `\`${PRODUCT_CLI_NAME} game playtest\` is not available for Unreal Engine (\`UNSUPPORTED_ENGINE\`); do not try it or work around it with screen capture. Use \`game verify\` and tell the user what to try in the editor.`,
   bevy: `\`${PRODUCT_CLI_NAME} game playtest\` is not available for Bevy (\`UNSUPPORTED_ENGINE\`); do not try it or work around it with screen capture. Use \`game verify\` and the project's own tests, and tell the user what to try.`,
 };
@@ -726,6 +726,21 @@ function compatibleEngineOptions(options: readonly GameEngineOption[], setup?: G
 
 const NO_MATCHING_STARTER = 'No compatible starter matches this setup. Explain the mismatch and ask the user how to proceed. Never silently change the camera, systems or engine.';
 
+/**
+ * Unity has no OpenPixo starter: the agent makes the project with the Unity CLI.
+ * The CLI will not create a project in a folder that exists, so the project goes
+ * in a new subfolder, which engine detection finds. Editor logs that the CLI
+ * writes carry the Unity account's access token, so the agent stays out of them.
+ */
+const UNITY_NEW_PROJECT = [
+  'Unity has no OpenPixo starter. When the approved engine is Unity, make the project with the Unity CLI from this folder:',
+  '- Run `unity --version`. It must print a Unity CLI version (1.x). If `unity` is missing or is not the Unity CLI, ask the user to install the Unity CLI (`winget install Unity.CLI` on Windows, or the latest Unity Hub) and a Unity 6 Editor, then stop.',
+  '- Run `unity projects create <Name> --path . --no-cloud --with-pipeline --template <template> --non-interactive --json`. It makes the Unity project in a new `<Name>` folder here, so the files already in this folder stay. Pick a short ASCII `<Name>` from the game\'s title. Use `com.unity.template.universal-2d` for a 2D game and `com.unity.template.urp-blank` for 3D. `unity templates list --installed --json` lists the templates on this machine.',
+  '- Exit code 198 or a license error means the user has to sign in to Unity Hub and activate a license (`unity license status` shows its state). Tell them, delete the half-made `<Name>` folder, and try again only after they say it is done.',
+  `- Then run \`${HOST_CLI} game verify --steps check --json\`; the host finds the Unity project in its folder. Follow the \`unity-csharp\` skill for the first scene, the build entry and what the user tries in the Editor.`,
+  '- Do not open or print the Editor logs the Unity CLI writes, and do not use `unity run`, `unity build` or `unity test`. They hand the Unity account\'s access token to the Editor, which writes it into those logs. Check and build with `game verify`.',
+];
+
 function renderEngineOption(option: GameEngineOption, canRunTools: boolean): string {
   const templates = option.templates.map(template => {
     const kit = template.genres?.length ? [
@@ -953,6 +968,7 @@ function renderApprovedPlanBlock(
   } else if (!engineChosen && !options.length && plan.engineOptions?.length) {
     lines.push('', NO_MATCHING_STARTER);
   }
+  if (!engineChosen && canRunTools && options.some(option => option.engine === 'unity')) lines.push('', ...UNITY_NEW_PROJECT);
   return lines.join('\n');
 }
 

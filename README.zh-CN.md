@@ -121,7 +121,7 @@ Phaser 和 Three.js 的[网页基础模板](game-templates/README.md#web-starter
 | --- | --- | --- | --- | --- |
 | Godot 4 | `project.godot` | 无界面导入、按预设导出、运行 | 仅 MovieMaker 录制 | 2D、3D、剧情套件 |
 | Phaser、three.js、普通网页 | `package.json`、`index.html` | 项目自己的 `check`、`build`、`dev`（或 `preview`）脚本 | ✓（应用内浏览器） | Phaser 2D、平台跳跃示例、剧情和割草生存套件、Three.js 3D |
-| Unity | `ProjectSettings/ProjectVersion.txt` | 批处理模式检查；项目有编辑器构建方法时构建 | — | — |
+| Unity | `ProjectSettings/ProjectVersion.txt` | 用 Unity Hub 中与项目版本一致的编辑器做批处理模式检查；项目有编辑器构建方法时构建 | — | 代理用 Unity CLI 新建 Unity 6 项目 |
 | Bevy | `Cargo.toml` | `cargo check`、`cargo run` | — | — |
 | Cocos Creator 3 | `project.json` | 命令行构建 | — | — |
 | Unreal、RPG Maker | `.uproject`、`.rmmzproject` | 能识别；用项目自己的工具 | — | — |

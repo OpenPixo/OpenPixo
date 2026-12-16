@@ -803,12 +803,14 @@ describe('MCP_TEMPLATES', () => {
     }
   });
 
-  it('includes three game-engine stdio presets without automatic installers', () => {
+  it('includes four game-engine stdio presets without automatic installers', () => {
     const templates = MCP_TEMPLATES.filter((template) => template.category === 'game-engine');
-    expect(templates.map((template) => template.id)).toEqual(['godot-mcp', 'unity-mcp', 'blender-mcp']);
-    expect(templates.map((template) => template.command)).toEqual([process.platform === 'win32' ? 'cmd' : 'godot-mcp', 'mcp-for-unity', 'mcp-for-blender']);
+    expect(templates.map((template) => template.id)).toEqual(['godot-mcp', 'unity-cli-mcp', 'unity-mcp', 'blender-mcp']);
+    expect(templates.map((template) => template.command)).toEqual([process.platform === 'win32' ? 'cmd' : 'godot-mcp', 'unity', 'mcp-for-unity', 'mcp-for-blender']);
     expect(templates[0]?.args).toEqual(process.platform === 'win32' ? ['/d', '/c', 'godot-mcp'] : []);
-    expect(templates[1]?.args).toEqual(['--transport', 'stdio']);
+    // Unity's official server is the Unity CLI's stdio mode, not an Editor flag.
+    expect(templates[1]?.args).toEqual(['mcp']);
+    expect(templates[2]?.args).toEqual(['--transport', 'stdio']);
     for (const template of templates) {
       expect(template.transport).toBe('stdio');
       expect(template.description).toContain('Dependency checks:');
