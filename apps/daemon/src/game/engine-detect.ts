@@ -7,7 +7,7 @@ import { discoverUnityBuild } from './verify-unity-build.js';
 import { findInstalledGodot, godotInConfiguredFolder } from './godot-locate.js';
 import { findUnityEditor } from './unity-locate.js';
 
-export const ENGINE_DETECTOR_VERSION = 5;
+export const ENGINE_DETECTOR_VERSION = 6;
 const MAX_ENGINE_SUBDIRECTORIES = 50;
 const SKIPPED_ENGINE_DIRECTORIES = new Set(['node_modules', '.git', 'library', 'temp', 'obj', 'bin', 'build', 'dist']);
 

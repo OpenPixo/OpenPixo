@@ -1,5 +1,6 @@
 import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
+import { resolveDocumentsDirectory } from '@openpixo/platform';
 
 const key = (value: string) => process.platform === 'win32' ? value.toLowerCase() : value;
 
@@ -25,14 +26,12 @@ async function prospectiveDirectory(value: string): Promise<string> {
  * `<home>/Documents` instead of failing.
  */
 export function defaultGamesRoot(documentsPath: () => string, homeDir: string): string {
-  let documents: string;
+  let knownFolder = '';
   try {
-    documents = documentsPath();
-    if (!documents || !path.isAbsolute(documents)) throw new Error('documents path is not absolute');
-  } catch {
-    documents = path.join(homeDir, 'Documents');
-  }
-  return path.join(documents, 'OpenPixo Games');
+    knownFolder = documentsPath();
+  } catch { /* A profile without Documents may throw. */ }
+  const isolated = /^(1|true|yes|on)$/i.test(process.env.PIXO_SANDBOX_MODE?.trim() ?? '');
+  return path.join(resolveDocumentsDirectory(knownFolder, homeDir, isolated), 'OpenPixo Games');
 }
 
 /** A renderer may create exactly the default root or one child of an authorized parent. */
@@ -53,17 +52,19 @@ export class GameParentAuthorization {
     }
     const requested = path.resolve(value.baseDir);
     const defaultRoot = path.resolve(this.defaultGamesRoot);
-    const defaultCanonical = path.join(await prospectiveDirectory(path.dirname(defaultRoot)), path.basename(defaultRoot));
     const parent = await prospectiveDirectory(path.dirname(requested));
     const expected = path.join(parent, path.basename(requested));
     // A folder the user picked in this run stays authorized: its token is
     // short-lived and single-use, and Home spends it only when the message is sent.
-    const pickedItself = this.picked.has(key(expected));
-    if (!pickedItself && key(requested) !== key(defaultRoot) && key(parent) !== key(defaultCanonical) && !this.picked.has(key(parent))) {
-      throw new Error('Choose this parent with the folder picker first');
+    const picked = this.picked.has(key(expected)) || this.picked.has(key(parent));
+    if (!picked) {
+      const defaultCanonical = path.join(await prospectiveDirectory(path.dirname(defaultRoot)), path.basename(defaultRoot));
+      if (key(requested) === key(defaultRoot) ? key(expected) !== key(defaultCanonical) : key(parent) !== key(defaultCanonical)) {
+        throw new Error('Choose this parent with the folder picker first');
+      }
     }
     const canonical = await prospectiveDirectory(requested);
-    if (key(canonical) !== key(expected) || (key(requested) === key(defaultRoot) && key(canonical) !== key(defaultCanonical))) {
+    if (key(canonical) !== key(expected)) {
       throw new Error('Game parent redirects outside the authorized path');
     }
     return canonical;

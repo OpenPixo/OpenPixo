@@ -99,14 +99,15 @@ export function ChoiceCard({ role = 'radio', checked, onSelect, title, meta, hin
  * inert, so focus and screen readers skip it. `reveal` opens it when something
  * inside needs the user (a missing answer).
  */
-export function MoreSettings({ children, label, defaultOpen = false, reveal = false, testId }: {
-  children: ReactNode; label?: string; defaultOpen?: boolean; reveal?: boolean; testId?: string;
+export function MoreSettings({ children, label, defaultOpen = false, reveal = false, openRequest, testId }: {
+  children: ReactNode; label?: string; defaultOpen?: boolean; reveal?: boolean; openRequest?: number; testId?: string;
 }) {
   const t = useT();
   const id = useId();
   const [open, setOpen] = useState(defaultOpen);
   const bodyRef = useRef<HTMLDivElement>(null);
   useEffect(() => { if (reveal) setOpen(true); }, [reveal]);
+  useEffect(() => { if (openRequest) setOpen(true); }, [openRequest]);
   useEffect(() => {
     const body = bodyRef.current;
     if (!body) return;

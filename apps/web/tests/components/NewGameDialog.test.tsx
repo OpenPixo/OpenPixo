@@ -19,7 +19,7 @@ import {
 } from '../../src/components/new-game-target';
 import { checkGameTarget, fetchGameTemplates, GameTemplateRequestError } from '../../src/state/game-templates';
 import { createGameFromTemplate } from '../../src/components/NewGameDialog.api';
-import { fetchProjectLocations } from '../../src/state/project-locations';
+import { fetchDaemonConfig } from '../../src/state/config';
 import { fetchStoreCatalog, installStoreItem } from '../../src/state/store';
 import { fetchMotionCharacters, installMotion } from '../../src/providers/motion';
 import { saveGameSetup, uploadReferences } from '../../src/components/new-game/game-setup-api';
@@ -39,7 +39,7 @@ vi.mock('../../src/i18n', () => ({
 }));
 vi.mock('../../src/state/projects', () => ({ pickLocalFolderPath: vi.fn() }));
 vi.mock('../../src/components/NewGameDialog.api', () => ({ createGameFromTemplate: vi.fn() }));
-vi.mock('../../src/state/project-locations', () => ({ fetchProjectLocations: vi.fn() }));
+vi.mock('../../src/state/config', () => ({ fetchDaemonConfig: vi.fn() }));
 vi.mock('../../src/state/store', async importOriginal => ({
   ...(await importOriginal<typeof import('../../src/state/store')>()),
   fetchStoreCatalog: vi.fn(),
@@ -107,7 +107,7 @@ beforeEach(() => {
   sessionStorage.clear();
   localeState.locale = 'en';
   vi.mocked(isOpenPixoHostAvailable).mockReturnValue(true);
-  vi.mocked(fetchProjectLocations).mockResolvedValue([]);
+  vi.mocked(fetchDaemonConfig).mockResolvedValue(null);
   vi.mocked(fetchStoreCatalog).mockResolvedValue({ items: [] });
   vi.mocked(fetchMotionCharacters).mockResolvedValue({ characters: [], suggestions: [] });
   vi.mocked(fetchGameTemplates).mockResolvedValue({
@@ -436,6 +436,100 @@ describe('NewGameDialog (1-screen launcher)', () => {
     expect((await screen.findByRole('alert')).textContent).toBe(en['game.createFailed']);
     expect(screen.getByText('disk full').closest('details')?.open).toBe(false);
     expect((await screen.findByRole('radio', { name: sampleTemplate.name })).getAttribute('aria-checked')).toBe('true');
+  });
+
+  it.each([false, true])('starts at the configured external default and lets the user return to the games folder (host: %s)', async host => {
+    vi.mocked(isOpenPixoHostAvailable).mockReturnValue(host);
+    localStorage.setItem('pixo:new-game-parent', 'C:\\Old');
+    vi.mocked(fetchDaemonConfig).mockResolvedValue({
+      projectLocations: [{ id: 'other', name: 'First', path: 'C:\\First' }, { id: 'chosen', name: 'Games', path: 'D:\\Games' }],
+      defaultProjectLocationId: 'chosen',
+    });
+    render(<NewGameDialog onClose={vi.fn()} onCreated={vi.fn()} />);
+    await screen.findByRole('radio', { name: 'Phaser 3 · 2D' });
+    fireEvent.click(screen.getByRole('button', { name: en['game.launcher.moreSettings'] }));
+    expect(screen.getByTestId('new-game-target').textContent).toBe('D:\\Games\\my-game');
+    fireEvent.click(screen.getByRole('button', { name: 'Use default games folder' }));
+    expect(screen.getByTestId('new-game-target').textContent).toBe('C:\\Games\\my-game');
+  });
+
+  it('only remembers a successfully created parent and never the game folder or a cancelled edit', async () => {
+    const previous = 'C:\\Old';
+    const chosen = 'D:\\新游戏';
+    localStorage.setItem('pixo:new-game-parent', previous);
+    vi.mocked(pickHostWorkingDir).mockResolvedValue({ ok: true, baseDir: chosen, token: pickerToken });
+    vi.mocked(createGameFromTemplate).mockResolvedValue(created);
+    render(<NewGameDialog onClose={vi.fn()} onCreated={vi.fn()} />);
+    await screen.findByRole('radio', { name: 'Phaser 3 · 2D' });
+    fireEvent.click(screen.getByRole('button', { name: en['game.launcher.moreSettings'] }));
+    fireEvent.change(screen.getByLabelText(en['game.dialog.location']), { target: { value: 'D:\\unfinished' } });
+    expect(localStorage.getItem('pixo:new-game-parent')).toBe(previous);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: en['game.dialog.browse'] })); });
+    expect(localStorage.getItem('pixo:new-game-parent')).toBe(previous);
+    await act(async () => { fireEvent.click(screen.getByTestId('new-game-submit')); });
+    expect(createGameFromTemplate).toHaveBeenCalledWith(expect.objectContaining({ parentDir: chosen, name: 'my-game' }), pickerToken);
+    expect(localStorage.getItem('pixo:new-game-parent')).toBe(chosen);
+  });
+
+  it('checks and authorizes a remembered desktop location before an immediate submit', async () => {
+    const parentDir = 'D:\\Games';
+    localStorage.setItem('pixo:new-game-parent', parentDir);
+    vi.mocked(checkGameTarget).mockImplementation(async (_input, token) => token ? { status: 'available' } : { status: 'picker-required' });
+    vi.mocked(authorizeHostGameParent).mockResolvedValue({ ok: true, baseDir: parentDir, token: pickerToken });
+    vi.mocked(createGameFromTemplate).mockResolvedValue(created);
+    render(<NewGameDialog onClose={vi.fn()} onCreated={vi.fn()} />);
+    await screen.findByRole('radio', { name: 'Phaser 3 · 2D' });
+    await act(async () => { fireEvent.click(screen.getByTestId('new-game-submit')); });
+    expect(createGameFromTemplate).toHaveBeenCalledWith(expect.objectContaining({ parentDir }), pickerToken);
+    expect(pickHostWorkingDir).not.toHaveBeenCalled();
+  });
+
+  it('does not submit an unconfirmed typed parent while the location check is pending', async () => {
+    vi.useFakeTimers();
+    vi.mocked(checkGameTarget).mockResolvedValue({ status: 'picker-required' });
+    vi.mocked(authorizeHostGameParent).mockResolvedValue({ ok: false, reason: 'Choose this parent first' });
+    render(<NewGameDialog onClose={vi.fn()} onCreated={vi.fn()} />);
+    await act(async () => {});
+    fireEvent.change(screen.getByLabelText(en['game.dialog.location']), { target: { value: 'D:\\Unconfirmed' } });
+    await act(async () => { fireEvent.click(screen.getByTestId('new-game-submit')); });
+    expect(createGameFromTemplate).not.toHaveBeenCalled();
+    expect(screen.getByText(en['game.dialog.locationPicker'])).toBeTruthy();
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: en['game.dialog.browse'] }));
+  });
+
+  it.each([false, true])('refreshes a selected location after its one-use desktop token expires (suspended: %s)', async suspended => {
+    vi.useFakeTimers({ now: new Date('2026-12-05T10:00:00Z') });
+    const parentDir = 'D:\\Games';
+    const first = 'old~2026-12-05T10:01:00Z~sig';
+    const renewed = 'new~2026-12-05T10:02:00Z~sig';
+    vi.mocked(pickHostWorkingDir).mockResolvedValue({ ok: true, baseDir: parentDir, token: first });
+    vi.mocked(authorizeHostGameParent).mockResolvedValue({ ok: true, baseDir: parentDir, token: renewed });
+    vi.mocked(checkGameTarget).mockImplementation(async (_input, token) => token ? { status: 'available' } : { status: 'picker-required' });
+    vi.mocked(createGameFromTemplate).mockResolvedValue(created);
+    render(<NewGameDialog onClose={vi.fn()} onCreated={vi.fn()} />);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('button', { name: en['game.launcher.moreSettings'] }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: en['game.dialog.browse'] })); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    if (suspended) vi.setSystemTime(new Date('2026-12-05T10:01:01Z'));
+    else await act(async () => { await vi.advanceTimersByTimeAsync(61_000); });
+    await act(async () => { fireEvent.click(screen.getByTestId('new-game-submit')); });
+    expect(createGameFromTemplate).toHaveBeenCalledWith(expect.objectContaining({ parentDir }), renewed);
+    expect(pickHostWorkingDir).toHaveBeenCalledTimes(1);
+  });
+
+  it('can reopen the location from the footer after More settings was collapsed', async () => {
+    render(<NewGameDialog onClose={vi.fn()} onCreated={vi.fn()} />);
+    await screen.findByRole('radio', { name: 'Phaser 3 · 2D' });
+    const toggle = screen.getByRole('button', { name: en['game.launcher.moreSettings'] });
+    const saveTo = screen.getByTitle('C:\\Games\\my-game');
+    fireEvent.click(saveTo);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(saveTo);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
   });
 
   it.each([false, true])('automatically creates a missing daemon default parent (host: %s)', async hostMode => {

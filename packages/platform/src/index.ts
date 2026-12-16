@@ -75,7 +75,7 @@ export type {
   RemovePathBestEffortOptions,
   RemovePathBestEffortResult,
 } from "./fs.js";
-export { atomicCopyFile, pathContains, readLogTail, removePathBestEffort } from "./fs.js";
+export { atomicCopyFile, pathContains, readLogTail, removePathBestEffort, resolveDocumentsDirectory } from "./fs.js";
 
 export type { HttpWaitOptions } from "./http.js";
 export { waitForHttpOk } from "./http.js";

@@ -41,6 +41,45 @@ it('finds the official zip where Explorer unpacks it in Downloads, not its conso
   expect(find()).toBe(editor);
 });
 
+it.each(['Software', 'Tools'])('finds a portable .NET editor under %s with an isolated home and no PATH shim', async parent => {
+  const drive = path.join(root, 'secondary');
+  const folder = path.join(drive, parent, 'Godot');
+  await file(folder, 'Godot_v4.7.1-stable_mono_win64_console.exe');
+  const editor = await file(folder, 'Godot_v4.7.1-stable_mono_win64.exe');
+  expect(findInstalledGodot(env, 'win32', [drive])).toBe(editor);
+});
+
+it('recognizes versioned executables in a Godot folder on PATH without walking arbitrary PATH trees', async () => {
+  const tools = path.join(root, 'Other tools');
+  const folder = path.join(root, 'Engines', 'Godot 4');
+  await file(tools, 'Godot', 'Godot_v4.7.2-stable_win64.exe');
+  const editor = await file(folder, 'Godot_v4.7.1-stable_win64.exe');
+  expect(findInstalledGodot({ ...env, PATH: `${tools};"${folder}"` }, 'win32', [])).toBe(editor);
+});
+
+it('does not let a versioned Godot 3 on PATH hide a portable Godot 4 editor', async () => {
+  const old = path.join(root, 'Godot 3');
+  await file(old, 'Godot_v3.5.3-stable_win64.exe');
+  const editor = await file(env.SystemDrive, 'Software', 'Godot', 'Godot_v4.7.1-stable_mono_win64.exe');
+  expect(findInstalledGodot({ ...env, PATH: old }, 'win32', [env.SystemDrive])).toBe(editor);
+});
+
+it('uses only the supplied profile for WinGet when LOCALAPPDATA is absent', async () => {
+  const editor = await file(env.USERPROFILE, 'AppData', 'Local', 'Microsoft', 'WinGet', 'Links', 'godot.exe');
+  expect(findInstalledGodot({ USERPROFILE: env.USERPROFILE }, 'win32', [])).toBe(editor);
+});
+
+it('finds Steam on the system drive without ProgramFiles environment variables', async () => {
+  const editor = await file(env.SystemDrive, 'Program Files (x86)', 'Steam', 'steamapps', 'common', 'Godot Engine', 'godot.windows.opt.tools.64.exe');
+  expect(findInstalledGodot({ SystemDrive: env.SystemDrive }, 'win32', [env.SystemDrive])).toBe(editor);
+});
+
+it('sees a new install on the next check without waiting for a cached miss to expire', async () => {
+  expect(find()).toBeNull();
+  const editor = await file(env.USERPROFILE, 'Downloads', 'Godot_v4.7.1-stable_win64.exe');
+  expect(find()).toBe(editor);
+});
+
 it('finds a Steam install, including one in another Steam library', async () => {
   const library = path.join(root, 'games');
   await mkdir(path.join(env['ProgramFiles(x86)'], 'Steam', 'steamapps'), { recursive: true });

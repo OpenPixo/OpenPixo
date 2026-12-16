@@ -4575,6 +4575,7 @@ export const zhCN: Dict = {
   "game.dialog.locationPlaceholder": "粘贴文件夹路径，或点击浏览",
   "game.dialog.locationHint": "选择要在哪个文件夹里创建游戏。",
   "game.dialog.locationSuggested": "已从你的项目位置中预填。",
+  "game.dialog.useDefaultFolder": "使用默认游戏目录",
   "game.dialog.browse": "浏览…",
   "game.dialog.target": "将创建于",
   "game.dialog.targetPending": "选择位置后，这里会显示完整路径。",

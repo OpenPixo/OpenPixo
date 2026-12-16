@@ -21,10 +21,10 @@ const NOT_EDITOR = /console|mcp|server|export|template|setup|install/i;
 const GODOT_DIR = /godot/i;
 /** Folder depth below a search root that is still read, and only through Godot-named folders. */
 const MAX_DEPTH = 2;
-/** Results are kept briefly: a burst of lookups reads the disk once, and "check again" still sees a new install. */
+/** Successful lookups can be reused briefly across requests. */
 const CACHE_MS = 3_000;
 
-export type GodotSearchEnv = Partial<Record<'USERPROFILE' | 'LOCALAPPDATA' | 'ProgramFiles' | 'ProgramFiles(x86)' | 'SystemDrive', string>>;
+export type GodotSearchEnv = Partial<Record<'USERPROFILE' | 'LOCALAPPDATA' | 'ProgramFiles' | 'ProgramFiles(x86)' | 'SystemDrive' | 'PATH' | 'Path', string>>;
 
 export function isGodotEditorExecutable(fileName: string): boolean {
   return GODOT_EXE.test(fileName) && !NOT_EDITOR.test(fileName);
@@ -67,17 +67,23 @@ function steamLibraries(steamRoot: string): string[] {
   return [...new Set(libraries)];
 }
 
-/** Folders to read, in order of preference: package managers, Steam, then where people unpack zips. */
 /** Local drives whose top-level Godot folders are read; later letters are usually network drives, which can stall a read. */
 const LOCAL_DRIVES = ['C:', 'D:', 'E:', 'F:'];
 
+/** Versioned editors on PATH, package managers, Steam, then common ZIP locations. */
 export function godotSearchRoots(env: GodotSearchEnv, drives: readonly string[] = LOCAL_DRIVES): string[] {
   const roots: string[] = [];
   const home = env.USERPROFILE?.trim();
-  const local = env.LOCALAPPDATA?.trim();
-  const programFiles = env.ProgramFiles?.trim();
-  const programFilesX86 = env['ProgramFiles(x86)']?.trim();
-  const systemDrive = (env.SystemDrive?.trim() || 'C:').toUpperCase();
+  // A minimal desktop environment may supply only the profile and system drive.
+  const systemDrive = env.SystemDrive?.trim() || 'C:';
+  const local = env.LOCALAPPDATA?.trim() || (home && path.join(home, 'AppData', 'Local'));
+  const programFiles = env.ProgramFiles?.trim() || (drives.length > 0 && path.join(systemDrive + path.sep, 'Program Files'));
+  const programFilesX86 = env['ProgramFiles(x86)']?.trim() || (drives.length > 0 && path.join(systemDrive + path.sep, 'Program Files (x86)'));
+  // A versioned editor in a Godot folder has no literal godot.exe for the PATH lookup.
+  for (const entry of (env.PATH ?? env.Path ?? '').split(';')) {
+    const dir = entry.trim().replace(/^"(.*)"$/, '$1');
+    if (path.isAbsolute(dir) && !/^[\\/]{2}/.test(dir) && GODOT_DIR.test(path.basename(dir))) roots.push(dir);
+  }
   if (local) roots.push(path.join(local, 'Microsoft', 'WinGet', 'Links'), path.join(local, 'Microsoft', 'WinGet', 'Packages'));
   if (home) roots.push(path.join(home, 'scoop', 'apps', 'godot', 'current'), path.join(home, 'scoop', 'shims'));
   if (programFilesX86) {
@@ -87,8 +93,11 @@ export function godotSearchRoots(env: GodotSearchEnv, drives: readonly string[] 
   if (programFiles) roots.push(programFiles);
   if (programFilesX86) roots.push(programFilesX86);
   if (home) roots.push(path.join(home, 'Downloads'), path.join(home, 'Desktop'), path.join(home, 'Documents'), home);
-  // Top-level Godot folders such as `D:\Godot`.
-  for (const drive of drives.length ? [systemDrive, ...drives] : []) roots.push(drive + path.sep);
+  // Portable editors are also commonly unpacked one level below the drive root.
+  for (const drive of drives.length ? [systemDrive, ...drives] : []) {
+    const root = drive + path.sep;
+    roots.push(root, path.join(root, 'Software'), path.join(root, 'Tools'));
+  }
   return [...new Set(roots)];
 }
 
@@ -130,10 +139,16 @@ export function findInstalledGodot(
   if (cache && cache.key === key && now - cache.at < CACHE_MS) return cache.value;
   let value: string | null = null;
   for (const root of roots) {
-    value = findGodotIn(root);
-    if (value) break;
+    const editor = findGodotIn(root);
+    // A leftover Godot 3 download cannot run the Godot 4 starters.
+    if (editor && version(editor)[0]! >= 4) {
+      value = editor;
+      break;
+    }
   }
   cache = { key, at: now, value };
+  // Share a miss across the synchronous template loop, but let the next "check again" rescan.
+  if (!value) queueMicrotask(() => { if (cache?.value === null) cache = null; });
   return value;
 }
 

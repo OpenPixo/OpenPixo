@@ -4671,6 +4671,7 @@ export interface Dict {
   "game.dialog.locationPlaceholder": string;
   "game.dialog.locationHint": string;
   "game.dialog.locationSuggested": string;
+  "game.dialog.useDefaultFolder": string;
   "game.dialog.browse": string;
   "game.dialog.target": string;
   "game.dialog.targetPending": string;
