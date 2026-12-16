@@ -60,17 +60,36 @@ export interface GamePlanProposal extends PlanProposal {
   stageCount: number;
 }
 
-/** Preserve the exact turn for optimistic concurrency. A heading alone may be a partial reply. */
-export function gamePlanProposal(turn: {
+/** The latest turn of a planning conversation, as the plan bar and the daemon read it. */
+export interface GamePlanReviewTurn {
   id: string; content: string; role: string; runStatus?: string | null | undefined; resultDeliveryState?: string | null | undefined;
-} | null | undefined): (PlanProposal & { stageCount: number; visualTarget?: string }) | null {
-  if (!turn?.id || turn.role !== 'assistant' || turn.runStatus !== 'succeeded' ||
-    (turn.resultDeliveryState && turn.resultDeliveryState !== 'delivered') ||
-    !turn.content || turn.content.length > GAME_PLAN_RECORD_MAX_CHARS || /<question-form\b/iu.test(turn.content)) return null;
-  const content = turn.content.replace(/<pixo-title>[\s\S]*?<\/pixo-title>|<pixo-[a-z-]+\b[^>]*\/>/giu, '').trim();
-  const lines = content.split(/\r?\n/u).map(line => line.trim().replace(/^(?:#{1,6}\s*|[-*]\s+)?(?:\*\*)?/u, '').replace(/\*\*$/u, '').trim());
-  if (!/^(?:step\s+4\s+of\s+5\b|第\s*4\s*步\s*[/／]\s*共\s*5\s*步)/iu.test(lines[0] ?? '') ||
-      !/^(?:ready for approval\.|等待批准。)$/iu.test(lines[lines.length - 1] ?? '')) return null;
+}
+
+/** A finished, delivered assistant reply that asks no question: the only kind that can be a proposal. */
+function settledReply(turn: GamePlanReviewTurn | null | undefined): turn is GamePlanReviewTurn {
+  return !!turn?.id && turn.role === 'assistant' && turn.runStatus === 'succeeded' &&
+    (!turn.resultDeliveryState || turn.resultDeliveryState === 'delivered') &&
+    !!turn.content && !/<question-form\b/iu.test(turn.content);
+}
+
+/** The reply's text without host markers, one trimmed line each, markdown heading and emphasis removed. */
+function proposalLines(content: string): { content: string; lines: string[] } {
+  const text = content.replace(/<pixo-title>[\s\S]*?<\/pixo-title>|<pixo-[a-z-]+\b[^>]*\/>/giu, '').trim();
+  const lines = text.split(/\r?\n/u).map(line => line.trim().replace(/^(?:#{1,6}\s*|[-*]\s+)?(?:\*\*)?/u, '').replace(/\*\*$/u, '').trim());
+  return { content: text, lines };
+}
+
+/** Opens with the step 4 heading and ends with the approval line, as the prompt asks of a complete proposal. */
+function framedAsProposal(lines: readonly string[]): boolean {
+  return /^(?:step\s+4\s+of\s+5\b|第\s*4\s*步\s*[/／]\s*共\s*5\s*步)/iu.test(lines[0] ?? '') &&
+    /^(?:ready for approval\.|等待批准。)$/iu.test(lines[lines.length - 1] ?? '');
+}
+
+/** Preserve the exact turn for optimistic concurrency. A heading alone may be a partial reply. */
+export function gamePlanProposal(turn: GamePlanReviewTurn | null | undefined): (PlanProposal & { stageCount: number; visualTarget?: string }) | null {
+  if (!settledReply(turn) || turn.content.length > GAME_PLAN_RECORD_MAX_CHARS) return null;
+  const { content, lines } = proposalLines(turn.content);
+  if (!framedAsProposal(lines)) return null;
   const stages = lines.map(line => /^(?:stage\s+|阶段\s*)(\d+)(?:\s*(?:of\s+|[/／]\s*(?:共\s*)?)(\d+))?\s*[:：]\s*\S/iu.exec(line)).filter(m => !!m);
   if (stages.length < 3 || stages.length > 6 || stages.some((m, i) => Number(m[1]) !== i + 1 ||
     (m[2] !== undefined && Number(m[2]) !== stages.length))) return null;
@@ -79,10 +98,34 @@ export function gamePlanProposal(turn: {
   return { messageId: turn.id, content: turn.content, stageCount: stages.length, ...(visualTarget ? { visualTarget } : {}) };
 }
 
+/** Why the latest reply, written as a complete proposal, is not offered for approval. */
+export interface GamePlanProposalProblem {
+  reason: 'too-long';
+  /** Characters in the reply, as the limit counts them. */
+  length: number;
+  /** `GAME_PLAN_RECORD_MAX_CHARS`. */
+  max: number;
+}
+
+/**
+ * The reason a reply framed as a complete step 4 proposal gets no approve button, or null.
+ * A proposal over the length the daemon records is never offered, and without a reason
+ * the plan bar stayed closed while the agent told the user to press it: an 8,700-character
+ * plan left the user with no way forward (2026-12-16). Whenever `gamePlanProposal` refuses
+ * such a reply for its length, this names the length so the user can ask for a shorter one.
+ */
+export function gamePlanProposalProblem(turn: GamePlanReviewTurn | null | undefined): GamePlanProposalProblem | null {
+  if (!settledReply(turn) || turn.content.length <= GAME_PLAN_RECORD_MAX_CHARS) return null;
+  if (!framedAsProposal(proposalLines(turn.content).lines)) return null;
+  return { reason: 'too-long', length: turn.content.length, max: GAME_PLAN_RECORD_MAX_CHARS };
+}
+
 /** GET /api/projects/:id/game-plan. Only complete proposals are offered for review. */
 export interface GamePlanResponse {
   plan: GamePlanState | null;
   proposal?: GamePlanProposal;
+  /** Set instead of `proposal` when the latest reply is a complete proposal that cannot be offered. */
+  proposalProblem?: GamePlanProposalProblem;
   /** Requested for a single turn when offering a conversation handoff. */
   stageReview?: { messageId: string; status: GameStageReview };
 }

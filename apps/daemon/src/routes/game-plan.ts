@@ -4,6 +4,7 @@ import type { Express, NextFunction, Request, Response } from 'express';
 import {
   finishedGameStage,
   gamePlanProposal,
+  gamePlanProposalProblem,
   type GamePlanProposal,
   type GameStageReview,
   gamePlanIsPending,
@@ -133,8 +134,11 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
     if (!await ctx.authorizeProjectRequest(req, res, id, { mode: 'read' })) return;
     res.setHeader('Cache-Control', 'no-store');
     const plan = project.metadata?.gamePlan ?? null;
-    const proposal = plan?.status === 'planning' && !ctx.isProjectBusy(id) ? reviewedProposal(id, store.latestTurn(id)) : undefined;
-    const body: GamePlanResponse = { plan, ...(proposal && { proposal }) };
+    const latest = plan?.status === 'planning' && !ctx.isProjectBusy(id) ? store.latestTurn(id) : undefined;
+    const proposal = latest !== undefined ? reviewedProposal(id, latest) : undefined;
+    // A complete proposal that cannot be offered says why, so the user is not left without a button.
+    const proposalProblem = latest !== undefined && !proposal ? gamePlanProposalProblem(latest) : null;
+    const body: GamePlanResponse = { plan, ...(proposal && { proposal }), ...(proposalProblem && { proposalProblem }) };
     const from = req.query.fromConversationId;
     if (plan?.status === 'approved' && typeof from === 'string' && from && !ctx.isProjectBusy(id)) {
       const turn = store.latestTurn(id, from);

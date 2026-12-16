@@ -64,13 +64,17 @@ function reviewText(text: string): string {
     value => '\\u' + value.charCodeAt(0).toString(16).padStart(4, '0'));
 }
 
-function planLines({ plan, proposal }: GamePlanResponse): string {
+function planLines({ plan, proposal, proposalProblem }: GamePlanResponse): string {
   if (!plan) return 'This project needs no plan.';
   const lines = [`Plan: ${plan.status}`];
   if (proposal) {
     lines.push(`Proposal: ${reviewText(proposal.messageId)}`, reviewText(proposal.content));
     if (proposal.visualTarget) lines.push(`Visual target: ${reviewText(proposal.visualTarget)}`);
     lines.push(`Revision: ${reviewText(proposal.revision)}`);
+  } else if (proposalProblem?.reason === 'too-long') {
+    const count = (n: number) => n.toLocaleString('en-US');
+    lines.push(`No proposal to approve: the plan is ${count(proposalProblem.length)} characters, over the ${count(proposalProblem.max)} that can be approved. `
+      + 'Ask the agent to shorten it and send the complete step 4 reply again.');
   }
   return lines.join('\n');
 }

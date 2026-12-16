@@ -3,6 +3,7 @@ import { GAME_PLAN_APPROVE_LABELS } from '@openpixo/contracts';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GamePlanBar } from '../../../src/components/chat/GamePlanBar';
+import { I18nProvider } from '../../../src/i18n';
 import { en } from '../../../src/i18n/locales/en';
 import { zhCN } from '../../../src/i18n/locales/zh-CN';
 import type { Project } from '../../../src/types';
@@ -58,6 +59,26 @@ describe('the plan approval bar', () => {
     renderBar(props);
     expect(screen.getByTestId('game-plan-bar').className).not.toContain(' open');
     expect(button()?.getAttribute('tabindex')).toBe('-1');
+  });
+
+  it.each([
+    ['en', en, 'The plan is too long to approve: 8,700 of 8,000 characters.'],
+    ['zh-CN', zhCN, '计划太长，无法批准：8,700 / 8,000 字。'],
+  ] as const)('explains an over-long plan instead of staying silent and offers to ask for a shorter one (%s)', (locale, dict, notice) => {
+    // A complete step 4 reply over the length the daemon records is never offered (2026-12-16).
+    const long = { ...latestTurn, content: latestTurn.content.replace('Run', 'x'.repeat(8700 - latestTurn.content.length + 3)) };
+    expect(long.content).toHaveLength(8700);
+    const onAskForShorterPlan = vi.fn();
+    render(
+      <I18nProvider initial={locale}>
+        <GamePlanBar projectId="p1" plan={planning} latestTurn={long} streaming={false} onApproved={vi.fn()} onAskForShorterPlan={onAskForShorterPlan} />
+      </I18nProvider>,
+    );
+    expect(screen.getByTestId('game-plan-bar').className).toContain('open');
+    expect(screen.getByRole('alert').textContent).toBe(notice);
+    expect(button()).toBeNull();
+    fireEvent.click(screen.getByTestId('game-plan-ask-shorter'));
+    expect(onAskForShorterPlan).toHaveBeenCalledWith(dict['chat.gamePlan.shortenRequest'].replaceAll('{length}', '8,700').replaceAll('{max}', '8,000'));
   });
 
   it('approves only the plan through the daemon without touching art credits', async () => {

@@ -3316,6 +3316,7 @@ export function ChatPane({
         onProjectMetadataChange?.(project);
         void onSend(t('chat.gamePlan.startMessage'), []);
       }}
+      onAskForShorterPlan={(message) => { void onSend(message, []); }}
       {...(onStartNextStageConversation ? {
         onApprovedInNewConversation: async (project: Project) => {
           onProjectMetadataChange?.(project);

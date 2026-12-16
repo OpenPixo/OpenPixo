@@ -4500,6 +4500,9 @@ export interface Dict {
   'chat.nextStage.approveHint': string;
   'chat.gamePlan.failed': string;
   'chat.gamePlan.startMessage': string;
+  'chat.gamePlan.tooLong': string;
+  'chat.gamePlan.askShorter': string;
+  'chat.gamePlan.shortenRequest': string;
   'chat.artBudget.planning': string;
   'chat.artBudget.label': string;
   'chat.artBudget.credits': string;

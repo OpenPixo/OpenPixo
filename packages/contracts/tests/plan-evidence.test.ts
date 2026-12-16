@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { approvedVisualTarget } from '../src/api/game-visual.js';
 import { parseGameStageLabel, finishedGameStage } from '../src/api/game-stage.js';
-import { gamePlanProposal } from '../src/api/game-plan.js';
+import { GAME_PLAN_RECORD_MAX_CHARS, gamePlanProposal, gamePlanProposalProblem } from '../src/api/game-plan.js';
 
 describe('explicit planning evidence', () => {
   const turn = {
@@ -28,6 +28,19 @@ describe('explicit planning evidence', () => {
     }
     const zh = '第 4 步 / 共 5 步：计划\n阶段 1：跳\n阶段 2：战斗\n阶段 3：结局\n等待批准。';
     expect(gamePlanProposal({ ...turn, content: zh })).toMatchObject({ content: zh });
+  });
+
+  it('says why a complete proposal over the recorded length is not offered, instead of nothing', () => {
+    // Gemini 4 Neon's step 4 reply on 2026-12-16: 8,700 characters, a host marker first.
+    const long = `<pixo-done key="k"/>\n${turn.content.replace('Jump', 'x'.repeat(8700 - 21 - (turn.content.length - 'Jump'.length)))}`;
+    expect(long).toHaveLength(8700);
+    expect(gamePlanProposal({ ...turn, content: long })).toBeNull();
+    expect(gamePlanProposalProblem({ ...turn, content: long })).toEqual({ reason: 'too-long', length: 8700, max: GAME_PLAN_RECORD_MAX_CHARS });
+    // An offered proposal, an unfinished turn and a long reply that is not a proposal have nothing to explain.
+    expect(gamePlanProposalProblem(turn)).toBeNull();
+    for (const runStatus of ['failed', 'running']) expect(gamePlanProposalProblem({ ...turn, content: long, runStatus })).toBeNull();
+    expect(gamePlanProposalProblem({ ...turn, content: 'x'.repeat(9000) })).toBeNull();
+    expect(gamePlanProposalProblem({ ...turn, content: long.replace('Ready for approval.', 'Thoughts?') })).toBeNull();
   });
 
   it('handles greetings and requires separate stage completion evidence', () => {
