@@ -9,6 +9,7 @@
  * runtime surface.
  */
 import { copyFile, mkdir, readFile, rename, rm, stat } from "node:fs/promises";
+import { userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 /** @internal Extract a Node `error.code` as a string, or `null` when the value carries no code. */
@@ -54,6 +55,22 @@ export function pathContains(root: string, target: string): boolean {
   const resolvedTarget = resolve(target);
   const rel = relative(resolvedRoot, resolvedTarget);
   return rel === "" || (rel.length > 0 && !rel.startsWith("..") && !isAbsolute(rel));
+}
+
+/**
+ * Windows expands the default Documents known folder against USERPROFILE.
+ * A launcher profile inside the account's Documents can therefore add a
+ * second Documents tree. Keep redirected known folders and isolated homes.
+ */
+export function resolveDocumentsDirectory(knownFolder: string, home: string, isolated: boolean): string {
+  const fallback = join(home, "Documents");
+  const documents = isAbsolute(knownFolder) ? knownFolder : fallback;
+  if (process.platform !== "win32" || isolated || relative(fallback, documents) !== "") return documents;
+  try {
+    const accountDocuments = join(userInfo().homedir, "Documents");
+    if (pathContains(accountDocuments, home)) return accountDocuments;
+  } catch { /* The account may be unavailable to a service process. */ }
+  return documents;
 }
 
 /** @internal Build an `EEXIST` error for a destination that already exists when overwrite is not allowed. */

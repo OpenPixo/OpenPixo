@@ -4,6 +4,8 @@ import { cp, mkdir, readFile, readdir, realpath, stat, writeFile } from 'node:fs
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { resolveDocumentsDirectory } from '@openpixo/platform';
+import { isSandboxModeEnabled } from '../sandbox-mode.js';
 import {
   GAME_ENGINE_IDS,
   GAME_PERSPECTIVES,
@@ -68,17 +70,16 @@ export function gameTemplateErrorCode(error: unknown): GameCreationReasonCode {
 
 /** Windows Known Folder resolution includes OneDrive and redirected Documents. */
 export async function defaultGameParentDir(): Promise<string> {
-  let documents = path.join(homedir(), 'Documents');
+  let knownFolder = '';
   if (process.platform === 'win32') {
     try {
       const result = await exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
         '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; [Environment]::GetFolderPath([Environment+SpecialFolder]::MyDocuments)'],
       { windowsHide: true, timeout: 5000, encoding: 'utf8' });
-      const resolved = result.stdout.trim();
-      if (path.isAbsolute(resolved)) documents = resolved;
+      knownFolder = result.stdout.trim();
     } catch { /* The daemon also works without a desktop host or PowerShell. */ }
   }
-  return path.join(documents, 'OpenPixo Games');
+  return path.join(resolveDocumentsDirectory(knownFolder, homedir(), isSandboxModeEnabled()), 'OpenPixo Games');
 }
 
 export async function listGameTemplates(templatesRoot: string): Promise<GameTemplateSummary[]> {

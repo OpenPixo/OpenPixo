@@ -4439,6 +4439,7 @@ export const en: Dict = {
   "game.dialog.locationPlaceholder": "Paste a folder path, or browse",
   "game.dialog.locationHint": "Choose the folder your game will be created in.",
   "game.dialog.locationSuggested": "Suggested from your project locations.",
+  "game.dialog.useDefaultFolder": "Use default games folder",
   "game.dialog.browse": "Browse…",
   "game.dialog.target": "Will be created at",
   "game.dialog.targetPending": "Pick a location to see the full path.",

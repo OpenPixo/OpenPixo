@@ -1,14 +1,28 @@
 import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, readdir, realpath, rm, writeFile, mkdir } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { tmpdir, userInfo } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { afterEach, expect, it } from 'vitest';
-import { copyGameTemplate, copyGameTemplateInto, listGameTemplates, resolveGameTemplateCover } from '../../src/game/templates.js';
+import { afterEach, expect, it, vi } from 'vitest';
+import { copyGameTemplate, copyGameTemplateInto, defaultGameParentDir, listGameTemplates, resolveGameTemplateCover } from '../../src/game/templates.js';
 import { discoverGameTuning, setGameTuningValue } from '../../src/game/tuning.js';
 
 const templatesRoot = fileURLToPath(new URL('../../../../game-templates/', import.meta.url));
+
+it.runIf(process.platform === 'win32')('keeps the Windows default game location stable under a nested launcher profile', async () => {
+  const documents = path.join(userInfo().homedir, 'Documents');
+  const profile = path.join(documents, 'workspace', 'temporary-home');
+  vi.stubEnv('USERPROFILE', profile);
+  vi.stubEnv('PIXO_SANDBOX_MODE', undefined);
+  // Force the fallback without relying on this machine's redirected known folders.
+  vi.stubEnv('PATH', '');
+  try {
+    expect(await defaultGameParentDir()).toBe(path.join(documents, 'OpenPixo Games'));
+    vi.stubEnv('PIXO_SANDBOX_MODE', '1');
+    expect(await defaultGameParentDir()).toBe(path.join(profile, 'Documents', 'OpenPixo Games'));
+  } finally { vi.unstubAllEnvs(); }
+});
 
 it.each([
   ['platformer', 'side-2d'], ['survival-craft', 'isometric-2d'],

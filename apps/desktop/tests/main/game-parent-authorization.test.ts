@@ -1,6 +1,6 @@
-import { mkdtemp, mkdir, realpath, rm, stat, symlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { tmpdir } from 'node:os';
+import { tmpdir, userInfo } from 'node:os';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { defaultGamesRoot, GameParentAuthorization } from '../../src/main/game-parent-authorization.js';
 let root: string, documents: string, games: string, authorization: GameParentAuthorization;
@@ -15,6 +15,15 @@ it("falls back to the home folder's Documents when Electron cannot resolve Docum
   // What Electron throws on a Windows profile without a Documents folder.
   expect(defaultGamesRoot(() => { throw new Error("Failed to get 'documents' path"); }, root)).toBe(games);
   expect(defaultGamesRoot(() => '', root)).toBe(games);
+});
+it.runIf(process.platform === 'win32')('uses the Windows account Documents when a temporary profile nests it twice', () => {
+  const accountDocuments = path.join(userInfo().homedir, 'Documents');
+  const profile = path.join(accountDocuments, 'workspace', 'temporary-home');
+  const expected = path.join(accountDocuments, 'OpenPixo Games');
+  expect(defaultGamesRoot(() => path.join(profile, 'Documents'), profile)).toBe(expected);
+  expect(defaultGamesRoot(() => '', profile)).toBe(expected);
+  const redirected = path.join(root, 'OneDrive', 'Documents');
+  expect(defaultGamesRoot(() => redirected, profile)).toBe(path.join(redirected, 'OpenPixo Games'));
 });
 it('authorizes exactly the default games root after explicit creation intent without writing it', async () => {
   await expect(authorization.authorizeCreate({ baseDir: games, createParent: false })).rejects.toThrow();
@@ -39,6 +48,14 @@ it('keeps a picked folder authorized for a fresh token, and nothing beside it', 
   await authorization.recordPickedParent(picked);
   expect(await authorization.authorizeCreate({ baseDir: picked, createParent: true })).toBe(await realpath(picked));
   await expect(authorization.authorizeCreate({ baseDir: `${picked}-other`, createParent: true })).rejects.toThrow();
+});
+it('renews a picked folder even when the default Documents path is unusable', async () => {
+  const file = path.join(root, 'file');
+  await writeFile(file, '');
+  const auth = new GameParentAuthorization(path.join(file, 'OpenPixo Games'));
+  await auth.recordPickedParent(documents);
+  expect(await auth.authorizeCreate({ baseDir: documents, createParent: true })).toBe(await realpath(documents));
+  await expect(auth.authorizeCreate({ baseDir: root, createParent: true })).rejects.toThrow();
 });
 it('refuses junction or symlink escapes from the default and picked parents', async () => {
   const outside = path.join(root, 'outside'); await mkdir(outside);

@@ -229,6 +229,12 @@
 
 /* ---------- location ---------- */
 
+.locationLabel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
 .locationRow {
   display: flex;
   gap: var(--spacing-8, 8px);

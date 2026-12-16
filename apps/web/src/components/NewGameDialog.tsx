@@ -42,18 +42,17 @@ import { Check, ChevronDown, ImagePlus, Package, Search, Sparkles, X } from 'luc
 import {
   isOpenPixoHostAvailable,
   pickHostWorkingDir,
-  authorizeHostGameParent,
   type OpenPixoHostProjectImportSuccess,
 } from '@openpixo/host';
 
 import { useI18n } from '../i18n';
 import type { Dict } from '../i18n/types';
 import {
-  checkGameTarget,
   fetchGameTemplates,
   GameTemplateRequestError,
 } from '../state/game-templates';
-import { fetchProjectLocations } from '../state/project-locations';
+import { fetchDaemonConfig } from '../state/config';
+import { checkLocation } from './new-game/check-location';
 import { pickLocalFolderPath } from '../state/projects';
 import { fetchStoreCatalog, installStoreItem } from '../state/store';
 import { fetchMotionCharacters, installMotion, motionPoster } from '../providers/motion';
@@ -221,20 +220,21 @@ export function NewGameDialog({
   const [engines, setEngines] = useState<GameEngineOption[] | undefined>(undefined);
   const [recheck, setRecheck] = useState<'idle' | 'checking' | 'still-missing'>('idle');
   const [loading, setLoading] = useState(true);
-  const [parentPath, setParentPath] = useState(rememberedGameParent);
+  const [parentPath, setParentPath] = useState('');
   const [createParent, setCreateParent] = useState(false);
+  const [autoCreateDefault, setAutoCreateDefault] = useState(true);
   const [parentSuggested, setParentSuggested] = useState(false);
   const [picked, setPicked] = useState<PickedParent | null>(null);
   const [tokenExpired, setTokenExpired] = useState(false);
   const [picking, setPicking] = useState(false);
-  const [authorizingParent, setAuthorizingParent] = useState(false);
   const [creating, setCreating] = useState(false);
   /** A game that was made while some reference images were not: it opens once the user has read why. */
   const [made, setMade] = useState<OpenPixoHostProjectImportSuccess | null>(null);
   const [closing, setClosing] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [nameTouched, setNameTouched] = useState(false);
-  const [moreOpenOverride, setMoreOpenOverride] = useState(false);
+  const [openRequest, setOpenRequest] = useState(0);
+  const openMore = () => setOpenRequest(count => count + 1);
   const [check, setCheck] = useState<CheckState | null>(null);
   const [error, setError] = useState<{ message: string; detail?: string } | null>(() =>
     initialError ? localizedError(initialError, 'game.createFailed') : null,
@@ -248,10 +248,8 @@ export function NewGameDialog({
   const refInputRef = useRef<HTMLInputElement>(null);
   const radioRefs = useRef(new Map<string, HTMLButtonElement>());
   const pickSeq = useRef(0);
-  const parentAuthSeq = useRef(0);
-  const userEditedParent = useRef(Boolean(parentPath));
+  const userEditedParent = useRef(false);
   const defaultParent = useRef('');
-  const hostVouchedDefault = useRef<string | null>(null);
   const name = draft.name;
   const packTitle = selectedPack ? itemTitle(selectedPack, locale) : '';
   const derivedTitle = draft.title.trim() || (packTitle ? packTitle.slice(0, 32) : '');
@@ -259,8 +257,13 @@ export function NewGameDialog({
   const trimmedParent = parentPath.trim();
   const nameProblem = gameFolderNameProblem(trimmedName);
   const parentAbsolute = isAbsoluteFolderPath(trimmedParent);
-  const token = picked && picked.path === trimmedParent && !tokenExpired ? picked.token : undefined;
-  const checkKey = `${trimmedParent}\n${trimmedName}\n${token ?? ''}${createParent ? '\ncreate-parent' : ''}`;
+  // A suspended window can accept a click before its expiry timer runs.
+  function currentToken() {
+    if (!picked || picked.path !== trimmedParent || tokenExpired) return undefined;
+    return picked.expiresAt !== null && picked.expiresAt <= Date.now() ? undefined : picked.token;
+  }
+  const token = currentToken();
+  const checkKey = JSON.stringify([trimmedParent, trimmedName, token, createParent]);
 
   function localizedError(caught: unknown, fallback: keyof Dict) {
     const code = caught instanceof GameTemplateRequestError ? caught.code : undefined;
@@ -283,13 +286,12 @@ export function NewGameDialog({
   }
 
   function changeParent(value: string) {
-    parentAuthSeq.current++;
-    setAuthorizingParent(false);
     userEditedParent.current = true;
     setParentPath(value);
     setParentSuggested(false);
+    setAutoCreateDefault(true);
     setCreateParent(false);
-    if (isAbsoluteFolderPath(value.trim())) rememberGameParent(value.trim());
+    setError(null);
   }
 
   const requestClose = useCallback(() => setClosing(true), []);
@@ -297,12 +299,16 @@ export function NewGameDialog({
   // Load templates and machine engines. The current setup determines the suggestion.
   useEffect(() => {
     const controller = new AbortController();
-    void fetchGameTemplates(controller.signal).then(({ templates: items, engines: machine, defaultParentDir }) => {
+    void Promise.all([fetchGameTemplates(controller.signal), fetchDaemonConfig()]).then(([catalog, config]) => {
       if (controller.signal.aborted) return;
-      defaultParent.current = defaultParentDir ?? '';
-      setTemplates(items);
-      setEngines(machine);
-      if (defaultParentDir && !userEditedParent.current) setParentPath(defaultParentDir);
+      defaultParent.current = catalog.defaultParentDir ?? '';
+      setTemplates(catalog.templates);
+      setEngines(catalog.engines);
+      if (!userEditedParent.current) {
+        const preferred = config?.projectLocations?.find(location => location.id === config.defaultProjectLocationId);
+        setParentPath(preferred?.path || rememberedGameParent() || defaultParent.current);
+        setParentSuggested(Boolean(preferred?.path));
+      }
     }).catch(err => {
       if (!controller.signal.aborted) setError(localizedError(err, 'game.loadFailed'));
     }).finally(() => {
@@ -335,73 +341,65 @@ export function NewGameDialog({
     return () => { alive = false; };
   }, [isSampleFallback, locale]);
 
-  // Default parent from configured project locations when not in desktop host mode.
-  useEffect(() => {
-    if (hostMode) return;
-    let alive = true;
-    void fetchProjectLocations().then(locations => {
-      const external = locations.find(location => !location.builtIn && location.path.trim());
-      if (!alive || !external || userEditedParent.current) return;
-      setParentPath(current => current || external.path);
-      setParentSuggested(true);
-    }).catch(() => {});
-    return () => { alive = false; };
-  }, [hostMode]);
-
   // Picker token expiry tracking.
   useEffect(() => {
     setTokenExpired(false);
     if (!picked?.expiresAt) return;
-    const lapse = () => {
-      if (hostVouchedDefault.current === picked.path) hostVouchedDefault.current = null;
-      setTokenExpired(true);
-    };
+    const lapse = () => setTokenExpired(true);
     const remaining = picked.expiresAt - Date.now();
     if (remaining <= 0) { lapse(); return; }
     const timer = window.setTimeout(lapse, remaining);
     return () => window.clearTimeout(timer);
   }, [picked]);
 
-  // Debounced target preflight (and desktop host auto-vouching for the default games folder).
+  // A pending check never owns the input. Editing, browsing or submitting cancels it.
+  const result = check?.key === checkKey && check.phase === 'done' ? check.result : null;
+  const checking = check?.key === checkKey && check.phase === 'checking';
+
+  async function preflight(signal?: AbortSignal) {
+    const atDefault = isDefaultParent(trimmedParent);
+    const checked = await checkLocation(
+      { parentDir: trimmedParent, name: trimmedName, ...(createParent ? { createParent: true } : {}) },
+      {
+        hostMode, token: currentToken(), createDefault: atDefault && autoCreateDefault,
+        renew: atDefault || !userEditedParent.current || picked?.path === trimmedParent || createParent,
+      },
+      signal,
+    );
+    signal?.throwIfAborted();
+    const { target, token: grant } = checked;
+    if (grant && grant !== token) {
+      if (atDefault) defaultParent.current = target.parentDir;
+      setParentPath(target.parentDir);
+      setPicked({ path: target.parentDir, token: grant, expiresAt: pickerTokenExpiry(grant), byUser: picked?.byUser ?? false });
+      setTokenExpired(false);
+    }
+    setCreateParent(Boolean(target.createParent));
+    setCheck({
+      key: JSON.stringify([target.parentDir, target.name, grant, Boolean(target.createParent)]),
+      phase: 'done', result: checked.result,
+    });
+    return checked;
+  }
+
   useEffect(() => {
     if (nameProblem || !parentAbsolute || picking) { setCheck(null); return; }
+    if (creating || result) return;
     const controller = new AbortController();
     setCheck({ key: checkKey, phase: 'checking' });
     const timer = window.setTimeout(() => {
-      void checkGameTarget(
-        { parentDir: trimmedParent, name: trimmedName, ...(createParent ? { createParent: true } : {}) },
-        token,
-        controller.signal,
-      ).then(result => {
-        if (controller.signal.aborted) return;
-        const atDefault = isDefaultParent(trimmedParent);
-        if (result.status === 'picker-required' && hostMode && !token && atDefault
-          && hostVouchedDefault.current !== trimmedParent) {
-          hostVouchedDefault.current = trimmedParent;
-          void vouchForDefaultParent(trimmedParent, () => setCheck({ key: checkKey, phase: 'done', result }));
-          return;
-        }
-        if (result.status === 'invalid-parent' && result.reasonCode === 'PARENT_NOT_FOUND'
-          && !createParent && atDefault) {
-          void changeCreateParent(true);
-          return;
-        }
-        setCheck({ key: checkKey, phase: 'done', result });
-      }).catch(() => {
+      void preflight(controller.signal).catch(() => {
         if (!controller.signal.aborted) setCheck(null);
       });
     }, CHECK_DEBOUNCE_MS);
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [checkKey, nameProblem, parentAbsolute, picking, token, trimmedName, trimmedParent, createParent]);
+  }, [checkKey, nameProblem, parentAbsolute, picking, creating, result]);
 
   useEffect(() => {
     if (picking) stopRef.current?.focus();
   }, [picking]);
 
   useReleaseReferenceUrls(references);
-
-  const result = check?.key === checkKey && check.phase === 'done' ? check.result : null;
-  const checking = check?.key === checkKey && check.phase === 'checking';
 
   const showNameProblem = nameProblem && (nameTouched || submitted || nameProblem !== 'empty');
   const nameMessage = showNameProblem
@@ -428,7 +426,7 @@ export function NewGameDialog({
     && (!gameCreationErrorKey(result.reasonCode) || result.reasonCode === 'PARENT_UNREADABLE') ? result.message : null;
 
   const blocked = Boolean(nameProblem) || !parentAbsolute || Boolean(nameMessage) || Boolean(locationMessage);
-  const busy = creating || closing || authorizingParent;
+  const busy = creating || closing;
   /** Once the game exists, the only way out is to open it. */
   const closeLocked = busy || Boolean(made);
 
@@ -465,7 +463,7 @@ export function NewGameDialog({
   const missingEngine = starterEngineMissing(templateId, templates, engines);
   const alternative = missingEngine ? runnableAlternative({ ...draft, templateId }, starters, engines) : null;
 
-  const moreNeedsAttention = Boolean(nameMessage || locationMessage || moreOpenOverride || (isSampleFallback && error));
+  const moreNeedsAttention = Boolean(nameMessage || locationMessage || (isSampleFallback && error));
 
   async function recheckEngines() {
     const engine = missingEngine?.engine;
@@ -476,40 +474,6 @@ export function NewGameDialog({
       setRecheck(machine?.find(item => item.engine === engine)?.available === false ? 'still-missing' : 'idle');
     } catch {
       setRecheck('still-missing');
-    }
-  }
-
-  async function vouchForDefaultParent(parent: string, refused: () => void) {
-    const sequence = ++parentAuthSeq.current;
-    try {
-      const approved = await authorizeHostGameParent(parent);
-      if (sequence !== parentAuthSeq.current) return;
-      if (!approved.ok) { refused(); return; }
-      defaultParent.current = approved.baseDir;
-      hostVouchedDefault.current = approved.baseDir;
-      setParentPath(approved.baseDir);
-      setPicked({ path: approved.baseDir, token: approved.token, expiresAt: pickerTokenExpiry(approved.token), byUser: false });
-    } catch {
-      if (sequence === parentAuthSeq.current) refused();
-    }
-  }
-
-  async function changeCreateParent(checked: boolean) {
-    const sequence = ++parentAuthSeq.current;
-    setCreateParent(checked);
-    if (!checked || !hostMode || token) return;
-    setAuthorizingParent(true);
-    setError(null);
-    try {
-      const approved = await authorizeHostGameParent(trimmedParent);
-      if (sequence !== parentAuthSeq.current) return;
-      if (!approved.ok) throw new Error('reason' in approved ? approved.reason : 'Game parent authorization failed');
-      setParentPath(approved.baseDir);
-      setPicked({ path: approved.baseDir, token: approved.token, expiresAt: pickerTokenExpiry(approved.token), byUser: false });
-    } catch (cause) {
-      if (sequence === parentAuthSeq.current) setError(localizedError(cause, 'game.dialog.targetRejected'));
-    } finally {
-      if (sequence === parentAuthSeq.current) setAuthorizingParent(false);
     }
   }
 
@@ -549,13 +513,13 @@ export function NewGameDialog({
     window.setTimeout(() => browseRef.current?.focus(), 0);
   }
 
-  function focusBlockedField() {
+  function focusBlockedField(outcome = result) {
     setSubmitted(true);
-    setMoreOpenOverride(true);
+    openMore();
     window.setTimeout(() => {
-      if (nameProblem || nameMessage) nameRef.current?.focus();
-      else if (locationMessage && result?.status === 'picker-required') browseRef.current?.focus();
-      else if (!trimmedParent || !parentAbsolute || locationMessage) parentRef.current?.focus();
+      if (nameProblem || outcome?.status === 'exists' || outcome?.status === 'invalid-name') nameRef.current?.focus();
+      else if (outcome?.status === 'picker-required') browseRef.current?.focus();
+      else parentRef.current?.focus();
     }, 0);
   }
 
@@ -602,19 +566,15 @@ export function NewGameDialog({
     setCreating(true);
     setError(null);
     try {
+      const checked = result?.status === 'available' && token === currentToken()
+        ? { target: { parentDir: trimmedParent, name: trimmedName, ...(createParent ? { createParent: true } : {}) }, token, result }
+        : await preflight();
+      if (checked.result.status !== 'available') { focusBlockedField(checked.result); return; }
       const enrichedDraft = withSuggestedSetup({ ...draft, scope: draft.scope || 'crafted' }, templateId);
       if (!supportsModules) delete enrichedDraft.modules;
       const setup = draftToSetup(enrichedDraft);
-      const created = await createGameFromTemplate(
-        {
-          templateId,
-          parentDir: trimmedParent,
-          name: trimmedName,
-          ...(createParent ? { createParent: true } : {}),
-          setup,
-        },
-        token,
-      );
+      const created = await createGameFromTemplate({ templateId, ...checked.target, setup }, checked.token);
+      if (userEditedParent.current) rememberGameParent(checked.target.parentDir);
       const projectId = created.project.id;
 
       // Upload references if any; a picture that is not written or not listed is missing, and the user is told.
@@ -676,10 +636,12 @@ export function NewGameDialog({
       await onCreated(response);
       requestClose();
     } catch (err) {
-      if (token) setPicked(null);
+      // Creation may have consumed the single-use grant. Recheck before retrying.
+      setTokenExpired(true);
+      setCheck(null);
       if (err instanceof GameTemplateRequestError && (err.code === 'TARGET_EXISTS' || /already exists/i.test(err.message))) {
-        setCheck({ key: `${trimmedParent}\n${trimmedName}\n${createParent ? '\ncreate-parent' : ''}`, phase: 'done', result: { status: 'exists' } });
-        setMoreOpenOverride(true);
+        setCheck({ key: JSON.stringify([trimmedParent, trimmedName, undefined, createParent]), phase: 'done', result: { status: 'exists' } });
+        openMore();
         window.setTimeout(() => nameRef.current?.focus(), 0);
       } else {
         setError(localizedError(err, 'game.createFailed'));
@@ -1162,6 +1124,7 @@ export function NewGameDialog({
             <MoreSettings
               label={t('game.launcher.moreSettings')}
               reveal={moreNeedsAttention}
+              openRequest={openRequest}
               defaultOpen={isSampleFallback}
               testId="new-game-more"
             >
@@ -1293,7 +1256,15 @@ export function NewGameDialog({
               </div>
 
               <div className={styles.section}>
-                <label className={styles.label} htmlFor={`${id}-parent`}>{t('game.dialog.location')}</label>
+                <div className={styles.locationLabel}>
+                  <label className={styles.label} htmlFor={`${id}-parent`}>{t('game.dialog.location')}</label>
+                  {defaultParent.current && !isDefaultParent(trimmedParent) ? (
+                    <Button size="sm" variant="ghost" disabled={busy || picking}
+                      onClick={() => changeParent(defaultParent.current)}>
+                      {t('game.dialog.useDefaultFolder')}
+                    </Button>
+                  ) : null}
+                </div>
                 <div className={styles.locationRow}>
                   <Input
                     ref={parentRef}
@@ -1302,7 +1273,7 @@ export function NewGameDialog({
                     value={parentPath}
                     placeholder={t('game.dialog.locationPlaceholder')}
                     onChange={event => changeParent(event.target.value)}
-                    disabled={busy}
+                    disabled={busy || picking}
                     autoComplete="off"
                     spellCheck={false}
                     aria-invalid={locationInvalid ? true : undefined}
@@ -1342,7 +1313,10 @@ export function NewGameDialog({
                       type="checkbox"
                       checked={createParent}
                       disabled={busy}
-                      onChange={event => void changeCreateParent(event.target.checked)}
+                      onChange={event => {
+                        setAutoCreateDefault(false);
+                        setCreateParent(event.target.checked);
+                      }}
                     />
                     {t('game.dialog.createParent')}
                   </label>
@@ -1391,7 +1365,10 @@ export function NewGameDialog({
                 type="button"
                 className={styles.footerTargetBtn}
                 data-invalid={Boolean(nameMessage || locationMessage) || undefined}
-                onClick={() => setMoreOpenOverride(true)}
+                onClick={() => {
+                  openMore();
+                  window.setTimeout(() => parentRef.current?.focus(), 0);
+                }}
                 title={targetPath || t('game.dialog.locationPlaceholder')}
               >
                 <FolderGlyph />
