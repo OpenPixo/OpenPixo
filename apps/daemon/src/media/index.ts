@@ -1,5 +1,5 @@
 import { readMotionExportSpec, assertMotionExport } from '../artifacts/motion-delivery.js';
-import { generateCodexImageFiles } from './codex-image.js';
+import { codexImageCanvas, generateCodexImageFiles } from './codex-image.js';
 import { TRANSPARENT_BACKGROUND_CONSTRAINT } from './art-style.js';
 import { finalSizeInstruction, keyedBackgroundInstruction, planImageOutput, planNeedsShaping, shapeImageOutput, type ImageOutputPlan } from './image-output.js';
 import { imageGenerationNote, writeImageSheetPieces, type ImageSheetPlan } from './image-sheet.js';
@@ -635,8 +635,9 @@ async function generateMediaFile(args: {
       output: safeOut, prompt: prompt ?? '', negativePrompt: args.negativePrompt, background: args.background,
       aspect: effectiveAspect, resolution, count: args.count, signal: args.signal, references: imageRefs,
       finalSize: imagePlan?.size ?? undefined, keyColor: imagePlan?.keyColor,
-      // Codex is asked to paint the margins a crop cuts as bars (`letterboxInstruction`).
-      shape: imagePlan && planNeedsShaping(imagePlan) ? (bytes: Buffer) => shapeImageOutput(bytes, { ...imagePlan, letterbox: true }) : undefined,
+      // Codex is asked to paint the margins a crop of its canvas cuts as bars (`letterboxInstruction`).
+      shape: imagePlan && planNeedsShaping(imagePlan) ? (bytes: Buffer) => shapeImageOutput(bytes, {
+        ...imagePlan, letterbox: imagePlan.size ? codexImageCanvas(imagePlan.size) : undefined }) : undefined,
       onBytesWritten: args.onBytesWritten, onProgress: args.onProgress });
   }
   if (def.provider === 'openpixo') {

@@ -109,7 +109,30 @@ describe('image output shaping', () => {
       return sharp({ create: { width: 1536, height: 1024, channels: 3, background: { r: 255, g: 0, b: 255 } } })
         .composite([{ input: scene, left: 0, top: bar }]).png().toBuffer();
     }
-    const plan = (letterbox: boolean) => ({ ...planImageOutput({ width: 1536, height: 864, prompt: 'a battle' }), ...(letterbox ? { letterbox: true } : {}) });
+    /** Bars were asked for on the 1536x1024 canvas image_gen is assumed to draw a 16:9 image on. */
+    const plan = (letterbox: boolean) => ({ ...planImageOutput({ width: 1536, height: 864, prompt: 'a battle' }),
+      ...(letterbox ? { letterbox: { width: 1536, height: 1024 } } : {}) });
+    const near = (rgba: number[], rgb: readonly number[]) => rgb.every((channel, i) => Math.abs(rgba[i]! - channel) <= 8);
+
+    it('looks for the bars even when the render already has the final shape', async () => {
+      // With a 16:9 reference image attached, image_gen drew 1672x941 instead of 1536x1024 and still
+      // painted the bars it was asked for; the shape matched, so no bars were looked for (2026-12-16).
+      const bar = 64;
+      const scene = await sharp({ create: { width: 1672, height: 941 - 2 * bar, channels: 3, background: { r: 20, g: 40, b: 90 } } })
+        .composite([{ input: await sharp({ create: { width: 1672, height: 6, channels: 3, background: { r: 250, g: 210, b: 30 } } }).png().toBuffer(), left: 0, top: 0 }])
+        .png().toBuffer();
+      const render = await sharp({ create: { width: 1672, height: 941, channels: 3, background: { r: 251, g: 1, b: 252 } } })
+        .composite([{ input: scene, left: 0, top: bar }]).png().toBuffer();
+      const shaped = await shapeImageOutput(render, plan(true));
+      expect(shaped).toMatchObject({ width: 1536, height: 864, sourceWidth: 1672, sourceHeight: 941, letterboxed: true });
+      expect(near((await pixel(shaped.bytes, 768, 0)).rgba, [250, 210, 30])).toBe(true);
+      for (const y of [0, 863]) expect(near((await pixel(shaped.bytes, 0, y)).rgba, MAGENTA)).toBe(false);
+      // An unbarred render of the final shape is left whole.
+      const plain = await sharp({ create: { width: 1672, height: 941, channels: 3, background: { r: 20, g: 40, b: 90 } } }).png().toBuffer();
+      const unbarred = await shapeImageOutput(plain, plan(true));
+      expect(unbarred).toMatchObject({ width: 1536, height: 864 });
+      expect(unbarred.letterboxed).toBeUndefined();
+    });
 
     it('cuts exactly the bars away, so a HUD drawn right under them survives', async () => {
       const shaped = await shapeImageOutput(await letterboxed(80), plan(true));
