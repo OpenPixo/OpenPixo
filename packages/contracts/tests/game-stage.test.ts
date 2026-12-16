@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { nextGameStage, parseGameStageLabel, renderNextStageKickoff } from '../src/api/game-stage.js';
+import { finishedGameStage, nextGameStage, parseGameStageLabel, renderNextStageKickoff } from '../src/api/game-stage.js';
 
 describe('a build reply\'s stage label', () => {
   it('reads the label the agent opens a build reply with, in either language', () => {
@@ -19,6 +19,38 @@ describe('a build reply\'s stage label', () => {
     expect(parseGameStageLabel('阶段 5 / 共 3：x')).toBeNull();
     expect(parseGameStageLabel('剑光改亮了。')).toBeNull();
     expect(parseGameStageLabel(null)).toBeNull();
+  });
+
+  it('finds a finished stage\'s label after progress notes streamed into the same reply', () => {
+    // Antigravity joins its interim messages and the final report into one reply (Ricochet Dungeon, 2026-12-16).
+    const zh = [
+      '正在等待 `telegraph-vfx-sheet.png` 与 `iron-slime.png` 生成完成……',
+      '继续等待 `telegraph-vfx-sheet.png` 与 `iron-slime.png` 完成……',
+      '', '正在运行阶段 1 真实输入试玩（拖拽蓄力、发射弹射）……', '', '',
+      '阶段 1 / 共 6：可玩的苔藓古墓战斗房', '',
+      '已完成阶段 1 全部美术生成、场景实现、对照校验与实机试玩。', '', '### 本阶段生成与接入的资产', '- 铁甲史莱姆', '',
+      '阶段完成。', '', '<question-form id="next">{"questions":[]}</question-form>', '',
+    ].join('\n');
+    expect(finishedGameStage(zh)).toEqual({ stage: 1, total: 6, locale: 'zh-CN' });
+    const en = [
+      'Waiting for `concept/layout-upgrade.png` and `concept/layout-result.png` to finish rendering.',
+      'Running Stage 2 full-loop playtest (room clear, Upgrade overlay, Boss 1).', '',
+      'Running final clean real-input playtest.', '',
+      'Stage 2 of 6: Complete Environment 1 (Rooms 1–5 + Catacomb Warden Boss)', '',
+      'Stage 2 is built, verified, and playtested.', '', '### What Changed', '- Stage 3 of 6: the foundry comes next', '',
+      'Stage complete.',
+    ].join('\n');
+    expect(finishedGameStage(en)).toEqual({ stage: 2, total: 6, locale: 'en' });
+    // Stage 4 of the same run: the report began right after the last note, with no blank line.
+    const tight = 'Running clean Room 1 playtest on the final build.\nCompleting clean Room 1 playtest across launch and restart.\n'
+      + 'Stage 4 of 6: Environment 3 (Arcane Crystal Sanctum)\n\nAll rooms built.\n\nStage complete.';
+    expect(finishedGameStage(tight)).toEqual({ stage: 4, total: 6, locale: 'en' });
+  });
+
+  it('still requires the completion line and a label that opens its own line', () => {
+    expect(finishedGameStage('Running the playtest.\n\nStage 2 of 6: Rooms\n\nAll built.')).toBeNull();
+    expect(finishedGameStage('Running the playtest. Stage 2 of 6: Rooms are done.\nStage complete.')).toBeNull();
+    expect(finishedGameStage('Rooms are done.\n\nStage complete.')).toBeNull();
   });
 
   it('names the next stage, or none after the last', () => {
