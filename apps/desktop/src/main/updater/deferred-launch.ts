@@ -21,10 +21,20 @@ import { HELPERS_DIR, ensureOwnedSubdir } from "./store.js";
 export const DEFERRED_INSTALLER_TIMEOUT_MS = 10 * 60 * 1000;
 
 export type DetachedProcess = Pick<ReturnType<typeof spawn>, "once" | "unref">;
+
+async function detachAfterSpawn(child: DetachedProcess): Promise<void> {
+  // spawn() can return a ChildProcess and report failure asynchronously.
+  await new Promise<void>((resolveSpawn, rejectSpawn) => {
+    child.once("spawn", () => resolveSpawn());
+    child.once("error", rejectSpawn);
+  });
+  child.unref();
+}
+
 export type SpawnInstallerHelper = (
   command: string,
   args: string[],
-  options: { cwd?: string; detached?: true; env?: NodeJS.ProcessEnv; stdio: "ignore"; windowsHide: true },
+  options: { cwd?: string; detached?: true; env?: NodeJS.ProcessEnv; stdio: "ignore"; timeout?: number; windowsHide: true },
 ) => DetachedProcess;
 
 export type DeferredInstallerLaunchInput = {
@@ -214,7 +224,7 @@ export async function launchMacInstallerAfterQuit(
       [scriptPath, input.appPid.toString(), input.installerPath, timeoutSeconds],
       { cwd: input.cwd, detached: true, stdio: "ignore", windowsHide: true },
     );
-    child.unref();
+    await detachAfterSpawn(child);
     return "";
   } catch (error) {
     return error instanceof Error ? error.message : String(error);
@@ -257,10 +267,17 @@ export async function launchWindowsInstallerAfterQuit(
         "-LogPath",
         logPath,
       ],
-      { cwd: input.cwd, detached: true, stdio: "ignore", windowsHide: true },
+      { cwd: input.cwd, stdio: "ignore", timeout: 30_000, windowsHide: true },
     );
-    child.unref();
-    return "";
+    // Detached Windows PowerShell can exit successfully without executing
+    // -File. Keep the short-lived launcher attached until Start-Process
+    // returns. Only the second helper waits for the desktop to quit.
+    return await new Promise<string>((resolveLaunch, rejectLaunch) => {
+      child.once("error", rejectLaunch);
+      child.once("exit", (code, signal) => resolveLaunch(
+        code === 0 ? "" : `Installer launcher failed (${signal ?? code})`,
+      ));
+    });
   } catch (error) {
     return error instanceof Error ? error.message : String(error);
   }
@@ -285,11 +302,7 @@ export async function launchPayloadAppAfterQuit(
         windowsHide: true,
       },
     );
-    await new Promise<void>((resolveSpawn, rejectSpawn) => {
-      child.once("spawn", () => resolveSpawn());
-      child.once("error", rejectSpawn);
-    });
-    child.unref();
+    await detachAfterSpawn(child);
     return {};
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) };

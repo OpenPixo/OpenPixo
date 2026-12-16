@@ -70,6 +70,8 @@ spec (`e2e/specs/mac.spec.ts` / `win.spec.ts` via `release-smoke.ts`),
 | Node | Coverage | Owning tests |
 | --- | --- | --- |
 | win NSIS reinstall over the same registry key + transaction contract | P | win spec installer fallback acceptance |
+| Interrupted external installer, delayed poll, same-release retry and newer offer | U | desktop `updater.test.ts` and `updater/legacy-feed.test.ts` |
+| Installer helper fails to spawn | U | desktop `updater.test.ts` missing executable |
 | mac dry-run installer open | P | mac spec recovery segment |
 | mac real DMG open via the deferred helper script | U, M | desktop unit fake-spawn; human acceptance |
 

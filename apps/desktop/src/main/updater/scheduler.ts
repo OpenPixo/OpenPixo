@@ -97,6 +97,9 @@ export function createDesktopUpdaterScheduler(
     timer.unref?.();
   };
 
+  const openedThisSession = () =>
+    updater.snapshot().installResult != null && updater.restoredInstallerDelayMs?.() == null;
+
   const tick = async () => {
     if (!running || tickRunning) return;
     tickRunning = true;
@@ -140,7 +143,11 @@ export function createDesktopUpdaterScheduler(
         }
       }
       if (status.installResult != null) {
-        stop("installer-opened");
+        // A previous desktop may still be handing off to its installer.
+        // Recheck when the guard expires even if this desktop stays open.
+        const remaining = updater.restoredInstallerDelayMs?.();
+        if (remaining == null) stop("installer-opened");
+        else schedule(status.error == null ? Math.max(1, remaining) : nextDelay(status));
         return;
       }
     } catch (error) {
@@ -155,10 +162,10 @@ export function createDesktopUpdaterScheduler(
     isRunning: () => running,
     start() {
       if (running) return;
-      if (updater.snapshot().installResult != null) return;
+      if (openedThisSession()) return;
       running = true;
       unsubscribe = updater.subscribe(() => {
-        if (updater.snapshot().installResult != null) stop("installer-opened");
+        if (openedThisSession()) stop("installer-opened");
       });
       schedule(options.initialDelayMs);
     },
