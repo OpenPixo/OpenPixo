@@ -62,12 +62,12 @@ describe('the plan approval bar', () => {
   });
 
   it.each([
-    ['en', en, 'The plan is too long to approve: 8,700 of 8,000 characters.'],
-    ['zh-CN', zhCN, '计划太长，无法批准：8,700 / 8,000 字。'],
+    ['en', en, 'The plan is too long to approve: 16,700 of 16,000 characters.'],
+    ['zh-CN', zhCN, '计划太长，无法批准：16,700 / 16,000 字。'],
   ] as const)('explains an over-long plan instead of staying silent and offers to ask for a shorter one (%s)', (locale, dict, notice) => {
     // A complete step 4 reply over the length the daemon records is never offered (2026-12-16).
-    const long = { ...latestTurn, content: latestTurn.content.replace('Run', 'x'.repeat(8700 - latestTurn.content.length + 3)) };
-    expect(long.content).toHaveLength(8700);
+    const long = { ...latestTurn, content: latestTurn.content.replace('Run', 'x'.repeat(16700 - latestTurn.content.length + 3)) };
+    expect(long.content).toHaveLength(16700);
     const onAskForShorterPlan = vi.fn();
     render(
       <I18nProvider initial={locale}>
@@ -78,7 +78,7 @@ describe('the plan approval bar', () => {
     expect(screen.getByRole('alert').textContent).toBe(notice);
     expect(button()).toBeNull();
     fireEvent.click(screen.getByTestId('game-plan-ask-shorter'));
-    expect(onAskForShorterPlan).toHaveBeenCalledWith(dict['chat.gamePlan.shortenRequest'].replaceAll('{length}', '8,700').replaceAll('{max}', '8,000'));
+    expect(onAskForShorterPlan).toHaveBeenCalledWith(dict['chat.gamePlan.shortenRequest'].replaceAll('{length}', '16,700').replaceAll('{max}', '16,000'));
   });
 
   it('approves only the plan through the daemon without touching art credits', async () => {

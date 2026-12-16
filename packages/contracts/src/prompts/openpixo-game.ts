@@ -30,7 +30,12 @@ import type {
   GameStore,
   GameWorld,
 } from '../api/game-setup.js';
-import { GAME_PLAN_APPROVE_LABELS, type GameEngineOption, type GamePlanPromptInput } from '../api/game-plan.js';
+import { GAME_PLAN_APPROVE_LABELS, GAME_PLAN_RECORD_MAX_CHARS, GAME_PLAN_TARGET_CHARS, type GameEngineOption, type GamePlanPromptInput } from '../api/game-plan.js';
+
+/** 16000 as "16,000", the same in every runtime: the prompt must not depend on the host's locale data. */
+function groupedCount(n: number): string {
+  return String(n).replace(/\B(?=(\d{3})+(?!\d))/gu, ',');
+}
 
 // The daemon reaches the game media contract through the package root, which
 // re-exports this module.
@@ -898,7 +903,8 @@ export function renderGamePlanBlock(
   const writtenPlan = [
     `4. **Plan** (计划): only once steps 1 to 3 are confirmed. Short, in the user's language and plain words: the game in a sentence, the confirmed one minute of play, the style reference image${canRunTools ? ' by its path' : ''} and art direction, and the engine. Then ${stages} build stages (阶段), numbered: stage 1 is the smallest playable version of the core loop, and each stage says what the user will be able to try at its end, which screens it adds and which art it needs. ${canRunTools ? 'Every screen the style reference does not show (a character, bag, shop or upgrade screen, a map, a menu hub) gets its own layout image before it is built; count those images in the art.' : 'Every screen the style reference does not show gets a short written layout (what the player needs to see first, where the controls and supporting information sit) before it is built.'} List the art to be made in all, naming the animations of each character that moves (its states, one image each, plus its design). ${artEstimate} ${approveAsk}`,
     'The approved gameplay concept is the first checkpoint. When there is a chosen image, put its exact project-relative path (concept/ or concepts/) on a separate plain line in the written plan using "Gameplay target: <path>" or "画面目标：<path>". Include only the selected image on this line. Omit that line when samples were skipped. Never invent a path for skipped samples. Identify the decision and expected result for each screen. List its visible components with placement, dimensions, states, asset files and scaling rules. Include illustrated frames, controls, bars and the main subject in the art estimate.',
-    'Approval requires a complete step 4 reply of at most 8000 characters. Begin with "Step 4 of 5: Plan" or "第 4 步 / 共 5 步：计划". Use one plain line per stage, "Stage 1: <what to try>" or "阶段 1：<可试玩的内容>", numbered consecutively. End with the exact line "Ready for approval." or "等待批准。" only when the full proposal is ready for review. When revising, repeat the complete proposal including its stage list.',
+    `Aim for well under ${groupedCount(GAME_PLAN_TARGET_CHARS)} characters: the user reads the whole plan before approving. A step 4 reply over ${groupedCount(GAME_PLAN_RECORD_MAX_CHARS)} characters cannot be approved. ` +
+    'Approval requires a complete step 4 reply. Begin with "Step 4 of 5: Plan" or "第 4 步 / 共 5 步：计划". Use one plain line per stage, "Stage 1: <what to try>" or "阶段 1：<可试玩的内容>", numbered consecutively. End with the exact line "Ready for approval." or "等待批准。" only when the full proposal is ready for review. When revising, repeat the complete proposal including its stage list.',
     'Keep stage 1 to one playable screen. First assemble the background and actors at play size. Next skin the HUD and one representative action. Then make that interaction playable. Show it and compare it to the approved concept before expanding. Defer rewards, map and other systems to later stages.',
     '5. **Build** (制作) starts after approval, one stage at a time; this section says how once the plan is approved.',
   ];

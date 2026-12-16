@@ -10,8 +10,16 @@ import type { Project, ProjectMetadata } from './projects.js';
 export const GAME_PLAN_STATUSES = ['planning', 'approved'] as const;
 export type GamePlanStatus = (typeof GAME_PLAN_STATUSES)[number];
 
-/** The longest approved plan the daemon records; a plan is meant to be short. */
-export const GAME_PLAN_RECORD_MAX_CHARS = 8000;
+/**
+ * The longest step 4 proposal that can be approved, and the most the daemon records of it.
+ * The recorded plan sits in the cached part of every build turn's prompt, so a long plan
+ * costs little; the limit only stops a runaway reply from riding along in every turn.
+ * 8,000 refused an ordinary 8,700-character plan for a six-stage game (2026-12-16).
+ */
+export const GAME_PLAN_RECORD_MAX_CHARS = 16000;
+
+/** The length the prompt asks a plan to stay well under, because the user reads all of it before approving. */
+export const GAME_PLAN_TARGET_CHARS = 8000;
 
 /** The complete sample game: it is already a game, so it has nothing to plan. */
 export const GAME_SAMPLE_TEMPLATE_ID = 'phaser3-sample-platformer';

@@ -255,17 +255,35 @@ describe('the plan state at the daemon HTTP boundary', () => {
       expect(review.stageReview).toEqual({ messageId: 'ns4', status: 'needs-replay' });
     });
 
-    it('says why a complete proposal over the recorded length is not offered', async () => {
-      const id = await create();
+    async function seedPlanOf(id: string, length: number) {
       const messageId = randomUUID();
-      const content = proposalContent.replace('Jump', 'x'.repeat(GAME_PLAN_RECORD_MAX_CHARS + 700 - proposalContent.length + 4));
+      const content = proposalContent.replace('Jump', 'x'.repeat(length - proposalContent.length + 4));
+      expect(content).toHaveLength(length);
       const put = await fetch(`${base}/api/projects/${id}/conversations/${firstConversation.get(id)}/messages/${messageId}`, {
         method: 'PUT', headers: { ...json, Origin: base }, body: JSON.stringify({ ...pendingTurn, id: messageId, content }),
       });
       expect(put.status, await put.clone().text()).toBe(200);
+      return { messageId, content };
+    }
+
+    it('approves and records a plan of 8,700 characters whole', async () => {
+      // Gemini 4 Neon's Ricochet Dungeon plan, refused by the old 8,000 limit (2026-12-16).
+      const id = await create();
+      const { messageId, content } = await seedPlanOf(id, 8700);
+      const state = await (await fetch(`${base}/api/projects/${id}/game-plan`)).json() as GamePlanResponse;
+      expect(state.proposal?.messageId).toBe(messageId);
+      expect(state.proposalProblem).toBeUndefined();
+      const approved = await post(`/api/projects/${id}/game-plan/approve`, { proposal: { messageId, content } });
+      expect(approved.status, await approved.clone().text()).toBe(200);
+      expect((await approved.json() as ApproveGamePlanResponse).plan.approvedPlan).toBe(content);
+    });
+
+    it('says why a complete proposal over the recorded length is not offered', async () => {
+      const id = await create();
+      const { messageId, content } = await seedPlanOf(id, GAME_PLAN_RECORD_MAX_CHARS + 700);
       const state = await (await fetch(`${base}/api/projects/${id}/game-plan`)).json() as GamePlanResponse;
       expect(state.proposal).toBeUndefined();
-      expect(state.proposalProblem).toEqual({ reason: 'too-long', length: 8700, max: GAME_PLAN_RECORD_MAX_CHARS });
+      expect(state.proposalProblem).toEqual({ reason: 'too-long', length: 16700, max: 16000 });
       expect((await post(`/api/projects/${id}/game-plan/approve`, { proposal: { messageId, content } })).status).toBe(409);
     });
 
@@ -385,12 +403,12 @@ describe('the plan state at the daemon HTTP boundary', () => {
         method: 'PUT', headers: { ...json, Origin: base }, body: JSON.stringify({ ...pendingTurn, id: messageId, content }),
       });
       expect(put.status).toBe(200);
-      expect((await cli(['plan', '--project', id])).body.proposalProblem).toEqual({ reason: 'too-long', length: 8700, max: GAME_PLAN_RECORD_MAX_CHARS });
+      expect((await cli(['plan', '--project', id])).body.proposalProblem).toEqual({ reason: 'too-long', length: 16700, max: 16000 });
       const chunks: string[] = [];
       const spy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => { chunks.push(String(chunk)); return true; });
       const exit = process.exitCode;
       try { await runGamePlanCli(['plan', '--project', id, '--daemon-url', base]); } finally { spy.mockRestore(); process.exitCode = exit; }
-      expect(chunks.join('')).toContain('No proposal to approve: the plan is 8,700 characters, over the 8,000 that can be approved.');
+      expect(chunks.join('')).toContain('No proposal to approve: the plan is 16,700 characters, over the 16,000 that can be approved.');
     });
 
     it('opens the next stage from the CLI, as the user only', async () => {
