@@ -197,11 +197,16 @@ function renderGameBaseRules(input: GameProjectPromptInput): string[] {
  * end of a turn so the turn works from one version; the daemon keeps the copy in
  * OpenCode's instructions fixed for the whole conversation, so the edit does not
  * change the cached prompt either (see `renderProjectNotesTurnNote`).
+ *
+ * The notes stay a short index: longer detail (the art bible, the asset list) goes
+ * in files the notes name, which a turn opens when its task touches them. A model
+ * reads a file its instructions name and skips one they do not (2026-12-02), and
+ * the notes are the part of the instructions the agent writes for itself.
  */
 export function renderProjectNotesRule(canWrite: boolean): string {
-  const read = 'Project notes: `AGENTS.md` in the project folder holds short notes for whoever works on this game next. When it exists, its text is usually already in your instructions; if it is not, read the file before exploring. Trust it, check only what the task touches, and do not list or search the whole project to rediscover what it says.';
+  const read = 'Project notes: `AGENTS.md` in the project folder holds short notes for whoever works on this game next. When it exists, its text is usually already in your instructions; if it is not, read the file before exploring. Trust it, check only what the task touches, and do not list or search the whole project to rediscover what it says. When the notes name a detail file for what your task touches, such as the art bible or the asset list, open it before working on that part.';
   if (!canWrite) return read;
-  return `${read} When a turn taught you something lasting about the project, update the notes as the last step of the turn, never in the middle: which files hold the main scenes, the player, animations and asset manifests; which layout image each screen is built to match; how assets are made and loaded; how to check, run and playtest the game, including playtest inputs that get past menus into play; and traps you hit. The notes describe the game and how to work on it; they are not a checklist every later turn must run, a record of this turn's evidence or screenshots, or a history of changes. Keep the file under about 60 lines, replace what is out of date instead of appending a log of this turn, keep anything the user wrote there, and leave it unchanged when nothing lasting changed.`;
+  return `${read} When a turn taught you something lasting about the project, update the notes as the last step of the turn, never in the middle: which files hold the main scenes, the player, animations and asset manifests; which layout image each screen is built to match; how assets are made and loaded; how to check, run and playtest the game, including playtest inputs that get past menus into play; and traps you hit. The notes describe the game and how to work on it; they are not a checklist every later turn must run, a record of this turn's evidence or screenshots, or a history of changes. Keep the file under about 60 lines as an index: put longer detail, such as the art bible, the asset list or notes for one screen, in its own file in the project and name that file in the notes with one line on what it holds, instead of growing the notes. Detail files follow the same rules and change when what they describe changes. Replace what is out of date instead of appending a log of this turn, keep anything the user wrote there, and leave the notes unchanged when nothing lasting changed.`;
 }
 
 /**
