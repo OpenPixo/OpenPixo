@@ -1,3 +1,4 @@
+import { ChildProcess, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
@@ -30,6 +31,7 @@ import {
   resolveInstalledOuterVersion,
 } from "../../src/main/updater.js";
 import { installerObservationSummaryPath } from "../../src/main/installer-observations.js";
+import { DEFERRED_INSTALLER_TIMEOUT_MS, launchWindowsInstallerAfterQuit } from "../../src/main/updater/deferred-launch.js";
 
 type FixtureServer = {
   artifactRequests: () => number;
@@ -235,6 +237,12 @@ function serverAddress(server: Server): string {
 
 function makeRoot(): string {
   return mkdtempSync(join(tmpdir(), "pixo-updater-test-"));
+}
+
+function spawnedHelper(unref = vi.fn()) {
+  const child = Object.assign(new ChildProcess(), { unref });
+  queueMicrotask(() => child.emit("spawn"));
+  return child;
 }
 
 function updaterEnv(metadataUrl: string, platform = "darwin"): NodeJS.ProcessEnv {
@@ -2806,7 +2814,7 @@ describe("desktop updater", () => {
           processPid: 4242,
           spawnDetached: (command, args, options) => {
             spawned.push({ args, command, options });
-            return { unref: vi.fn() } as never;
+            return spawnedHelper();
           },
         },
       );
@@ -2830,6 +2838,51 @@ describe("desktop updater", () => {
     } finally {
       await fixture.close();
       rmSync(root, { force: true, recursive: true });
+    }
+  });
+
+  it("does not freeze the updater when the installer helper fails to spawn", async () => {
+    const root = makeRoot();
+    const fixture = await createUpdaterFixture({ platform: "win" });
+    try {
+      const updater = createDesktopUpdater({
+        arch: "x64", downloadRoot: root, source: SIDECAR_SOURCES.TOOLS_PACK,
+        env: { ...updaterEnv(fixture.metadataUrl, "win32"), [DESKTOP_UPDATE_ENV.OPEN_DRY_RUN]: "0" },
+      }, {
+        spawnDetached: (_command, args, options) => spawn(join(root, "missing-helper.exe"), args, options),
+      });
+      await updater.checkForUpdates();
+      const failed = await updater.installUpdate();
+      expect(failed.error).toMatchObject({ code: "open-installer-failed", message: expect.stringContaining("ENOENT") });
+      expect(failed.installResult).toBeUndefined();
+      expect((await updater.checkForUpdates()).state).toBe(DESKTOP_UPDATE_STATES.DOWNLOADED);
+      expect(fixture.metadataRequests()).toBe(2);
+    } finally {
+      await fixture.close();
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
+  it.runIf(process.platform === "win32")("runs the Windows launcher and reports a failed helper handoff", async () => {
+    const root = makeRoot();
+    try {
+      const result = await launchWindowsInstallerAfterQuit({
+        appPid: process.pid, cwd: root, installerPath: join(root, "unused.exe"), root, timeoutMs: 1000,
+      }, {
+        now: () => new Date(),
+        spawnDetached: (command, args, options) => {
+          // Run the actual launcher but give it no executable for the second
+          // stage. Detached Windows PowerShell can exit 0 without running -File.
+          args[args.indexOf("-PowerShellPath") + 1] = join(root, "missing powershell.exe");
+          return spawn(command, args, options);
+        },
+      });
+      expect(result).toMatch(/launcher.*1/i);
+      const helpers = join(root, "helpers");
+      const log = (await readdir(helpers)).find(name => name.endsWith(".log"));
+      expect(await readFile(join(helpers, log!), "utf8")).toContain("launcher failed:");
+    } finally {
+      await rm(root, { force: true, recursive: true, maxRetries: 5 });
     }
   });
 
@@ -2857,7 +2910,9 @@ describe("desktop updater", () => {
           processPid: 4242,
           spawnDetached: (command, args, options) => {
             spawned.push({ args, command, options });
-            return { unref } as never;
+            const child = spawnedHelper(unref);
+            queueMicrotask(() => child.emit("exit", 0, null));
+            return child;
           },
         },
       );
@@ -2868,9 +2923,9 @@ describe("desktop updater", () => {
       expect(installed.installResult?.path).toBe(checked.downloadPath);
       expect(openPath).not.toHaveBeenCalled();
       expect(spawned).toHaveLength(1);
-      expect(unref).toHaveBeenCalledTimes(1);
+      expect(unref).not.toHaveBeenCalled();
       expect(spawned[0]?.command).toEqual(expect.stringContaining(join("System32", "WindowsPowerShell", "v1.0", "powershell.exe")));
-      expect(spawned[0]?.options).toEqual({ cwd: runtimeBase, detached: true, stdio: "ignore", windowsHide: true });
+      expect(spawned[0]?.options).toEqual({ cwd: runtimeBase, stdio: "ignore", timeout: 30_000, windowsHide: true });
       const args = spawned[0]?.args ?? [];
       const launcherPath = args.at(args.indexOf("-File") + 1);
       const scriptPath = args.at(args.indexOf("-HelperPath") + 1);
@@ -3511,9 +3566,10 @@ describe("desktop updater", () => {
     }
   });
 
-  it("restores installer-open freeze before polling on cold start", async () => {
+  it("protects a recent installer handoff and resumes scheduled checks without another restart", async () => {
     const root = makeRoot();
     const fixture = await createUpdaterFixture();
+    let scheduler: ReturnType<typeof createDesktopUpdaterScheduler> | undefined;
     try {
       const updater = createDesktopUpdater({
         arch: "arm64",
@@ -3533,12 +3589,33 @@ describe("desktop updater", () => {
         env: updaterEnv(fixture.metadataUrl),
         source: SIDECAR_SOURCES.TOOLS_PACK,
       });
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      vi.setSystemTime(Date.parse(installed.installResult!.openedAt) + DEFERRED_INSTALLER_TIMEOUT_MS - 100);
+      // A direct install can be the first action before a status request.
+      expect((await restarted.installUpdate()).installResult).toEqual(installed.installResult);
       const checked = await restarted.checkForUpdates();
 
       expect(checked.state).toBe(DESKTOP_UPDATE_STATES.DOWNLOADED);
       expect(checked.installResult?.path).toBe(downloaded.downloadPath);
       expect(fixture.metadataRequests()).toBe(metadataRequestsBeforeRestart);
+      const check = vi.spyOn(restarted, "checkForUpdates");
+      scheduler = createDesktopUpdaterScheduler(restarted, {
+        initialDelayMs: 10, intervalMs: 3600000, backoffInitialMs: 100, backoffMaxMs: 1000,
+      });
+      scheduler.start();
+      await vi.advanceTimersByTimeAsync(99);
+      expect(check).toHaveBeenCalledTimes(1);
+      expect(fixture.metadataRequests()).toBe(metadataRequestsBeforeRestart);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(check).toHaveBeenCalledTimes(2);
+      const resumed = await check.mock.results[1]!.value;
+      expect(resumed.installResult).toBeUndefined();
+      expect(resumed.downloadPath).toBe(downloaded.downloadPath);
+      expect(fixture.metadataRequests()).toBe(metadataRequestsBeforeRestart + 1);
+      expect(scheduler.isRunning()).toBe(true);
     } finally {
+      scheduler?.stop();
+      vi.useRealTimers();
       await fixture.close();
       rmSync(root, { force: true, recursive: true });
     }

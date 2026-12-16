@@ -196,6 +196,8 @@ export type DesktopUpdater = {
   handle(action: DesktopUpdateAction): Promise<DesktopUpdateStatusSnapshot>;
   installUpdate(options?: ActionOptions): Promise<DesktopUpdateStatusSnapshot>;
   recordLifecycle?(event: UpdateLifecycleObservation): Promise<void>;
+  /** Remaining grace period for an installer started by the previous desktop. */
+  restoredInstallerDelayMs?(): number | null;
   shouldAutoCheck(): boolean;
   snapshot(): DesktopUpdateStatusSnapshot;
   status(): Promise<DesktopUpdateStatusSnapshot>;
@@ -490,6 +492,7 @@ export function createDesktopUpdater(
   let lastCheckedAt: string | undefined;
   let installResult: DesktopUpdateStatusSnapshot["installResult"];
   let installFrozen = false;
+  let restoredInstallerOpenedAt: number | null = null;
   let observationHandle: InstallerObservationHandle | null = null;
   let metricHandle: InstallerObservationHandle | null = null;
   let metricTrigger: UpdateStageMetric['trigger'] = 'unknown';
@@ -691,6 +694,26 @@ export function createDesktopUpdater(
     }
   }
 
+  function restoredInstallerDelayMs(openedAt = restoredInstallerOpenedAt): number | null {
+    if (openedAt == null) return null;
+    const age = now().getTime() - openedAt;
+    // Invalid timestamps and clock changes must never strand the updater.
+    return age >= 0 && age < DEFERRED_INSTALLER_TIMEOUT_MS ? DEFERRED_INSTALLER_TIMEOUT_MS - age : 0;
+  }
+
+  async function expireRestoredInstaller(): Promise<void> {
+    if (restoredInstallerDelayMs() !== 0) return;
+    const written = await writeMetadataPatch(current => ({
+      ...current, installFrozen: undefined, installResult: undefined,
+    }));
+    if (written == null) return;
+    restoredInstallerOpenedAt = null;
+    installFrozen = false;
+    installResult = undefined;
+    logUpdateEvent("restore-cleared-stale-installer-freeze", { version: activeRelease?.ref.version });
+    emit();
+  }
+
   async function restoreStoreState(): Promise<DesktopUpdateStatusSnapshot | null> {
     const opened = await openStore();
     if (!opened.ok) return opened.status;
@@ -754,7 +777,16 @@ export function createDesktopUpdater(
       !clearedAppliedRelease &&
       restoredMetadata.installResult?.activeVersion != null &&
       compareVersions(restoredMetadata.installResult.activeVersion, config.currentVersion) > 0;
-    if (clearedAppliedRelease || staleRelaunchFreeze) {
+    // Opening an external installer only arms a helper. A quick restart may
+    // overlap that handoff. Only a previous session's guard can expire.
+    const type = activeRelease?.ref.artifact.type;
+    const installerOpenedAt = (type === "installer" || type === "dmg")
+      && (restoredMetadata.installFrozen || restoredMetadata.installResult != null)
+      ? Date.parse(restoredMetadata.installResult?.openedAt ?? "")
+      : null;
+    const staleInstaller = restoredInstallerDelayMs(installerOpenedAt) === 0;
+    const clearFreeze = clearedAppliedRelease || staleRelaunchFreeze || staleInstaller;
+    if (clearFreeze) {
       await writeStoreMetadata(opened.root, {
         ...restoredMetadata,
         ...(clearedAppliedRelease ? { active: undefined } : {}),
@@ -767,10 +799,13 @@ export function createDesktopUpdater(
         logUpdateEvent("restore-cleared-stale-relaunch-freeze", {
           promisedVersion: restoredMetadata.installResult?.activeVersion,
         });
+      } else if (staleInstaller) {
+        logUpdateEvent("restore-cleared-stale-installer-freeze", { version: storedActive?.version });
       }
     }
-    installFrozen = clearedAppliedRelease || staleRelaunchFreeze ? false : restoredMetadata.installFrozen === true;
-    installResult = clearedAppliedRelease || staleRelaunchFreeze ? undefined : restoredMetadata.installResult;
+    installFrozen = !clearFreeze && restoredMetadata.installFrozen === true;
+    installResult = clearFreeze ? undefined : restoredMetadata.installResult;
+    restoredInstallerOpenedAt = clearFreeze ? null : installerOpenedAt;
     lastCheckedAt = restoredMetadata.lastCheckedAt;
     metadata = activeRelease?.ref.metadata ?? null;
     candidate = null;
@@ -857,6 +892,7 @@ export function createDesktopUpdater(
   async function checkForCandidate(options: ActionOptions = {}): Promise<DesktopUpdateStatusSnapshot> {
     const unsupported = unsupportedStatus();
     if (unsupported != null) return unsupported;
+    await expireRestoredInstaller();
     if (installFrozen || installResult != null) return snapshot();
     if (state === DESKTOP_UPDATE_STATES.IDLE) {
       const restored = await restoreStoreStateOnce();
@@ -1028,6 +1064,7 @@ export function createDesktopUpdater(
   async function downloadUpdate(): Promise<DesktopUpdateStatusSnapshot> {
     const unsupported = unsupportedStatus();
     if (unsupported != null) return unsupported;
+    await expireRestoredInstaller();
     if (installFrozen || installResult != null) return snapshot();
     if (candidate == null) {
       const checked = await checkForCandidate({ autoDownload: false });
@@ -1318,16 +1355,14 @@ export function createDesktopUpdater(
   async function installUpdate(options: ActionOptions = {}): Promise<DesktopUpdateStatusSnapshot> {
     const unsupported = unsupportedStatus();
     if (unsupported != null) return unsupported;
-    if (installResult != null) {
-      installFrozen = true;
-      return snapshot();
-    }
     if (activeRelease == null) {
       const restored = await restoreStoreStateOnce();
       if (restored == null || activeRelease == null) {
         return setState(DESKTOP_UPDATE_STATES.ERROR, createError("update-not-downloaded", "no downloaded update package is available"));
       }
     }
+    await expireRestoredInstaller();
+    if (installFrozen || installResult != null) return snapshot();
     const opened = await openStore();
     if (!opened.ok) return opened.status;
     const resolvedDownload = activeRelease.path;
@@ -1575,6 +1610,7 @@ export function createDesktopUpdater(
     activeRelease = null;
     candidate = null;
     incomingRelease = null;
+    restoredInstallerOpenedAt = null;
     installFrozen = false;
     installResult = undefined;
     progress = undefined;
@@ -1640,11 +1676,13 @@ export function createDesktopUpdater(
     },
     installUpdate: (options) => serialized(() => installUpdate(options)),
     recordLifecycle: (event) => recordUpdateLifecycle(installResult != null ? observationHandle : null, event),
+    restoredInstallerDelayMs,
     shouldAutoCheck: () => config.enabled && config.autoCheck,
     snapshot,
     async status() {
       const unsupported = unsupportedStatus();
       if (unsupported != null) return unsupported;
+      if (restoredInstallerDelayMs() === 0) await serialized(expireRestoredInstaller);
       if (state === DESKTOP_UPDATE_STATES.IDLE) {
         const restored = await restoreStoreStateOnce();
         if (restored != null) return restored;
