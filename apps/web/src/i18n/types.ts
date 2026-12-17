@@ -307,6 +307,7 @@ export interface Dict {
   'approval.refused.unavailable': string;
   'approval.refused.body': string;
   'approval.refused.retry': string;
+  'approval.refused.request': string;
   'game.launcher.removeReference': string;
   'game.launcher.moreSettings': string;
   'game.launcher.optionalTitle': string;

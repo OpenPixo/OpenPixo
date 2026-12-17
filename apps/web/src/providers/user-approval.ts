@@ -32,5 +32,5 @@ export async function fetchAsUser(approval: UserApprovalSignRequest, input: stri
     for (const [name, value] of Object.entries(await userApprovalHeaders(approval.action, approval.projectId))) headers.set(name, value);
     return fetch(input, { ...init, headers });
   }
-  return confirmAsUser(() => fetch(input, markConfirming(init)), { signal: init.signal, retryable: canResend(init.body) });
+  return confirmAsUser(() => fetch(input, markConfirming(init)), { signal: init.signal, retryable: canResend(init.body), action: approval.action });
 }

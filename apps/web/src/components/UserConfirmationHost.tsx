@@ -55,6 +55,9 @@ export function UserConfirmationHost() {
         onCancel={() => { if (prompt) answerUserConfirmationRefusal(false, prompt.id); }}
       >
         <p className={styles.explanation}>{t('approval.refused.body')}</p>
+        {prompt?.action ? (
+          <p className={styles.request}>{t('approval.refused.request', { action: prompt.action.replaceAll('-', ' ') })}</p>
+        ) : null}
         {prompt?.message ? <p className={styles.reason}>{prompt.message}</p> : null}
       </ConfirmDialog>
     </>

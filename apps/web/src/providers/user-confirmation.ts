@@ -24,6 +24,8 @@ export interface UserConfirmationRefusalPrompt {
   reason: UserConfirmationRefusal | null;
   /** The daemon's own words. */
   message: string;
+  /** The action the request was for, as the system dialog names it; null when the caller did not say. */
+  action: string | null;
 }
 
 export interface UserConfirmationState {
@@ -46,7 +48,8 @@ const BUSY_GIVE_UP_MS = USER_APPROVAL_TTL_MS + 5000;
 let state: UserConfirmationState = IDLE;
 let inFlight = 0;
 let nextId = 1;
-let answer: ((retry: boolean) => void) | null = null;
+/** Refusals waiting for the user, oldest first; the first one is on screen. */
+let prompts: Array<{ prompt: UserConfirmationRefusalPrompt; settle: (retry: boolean) => void }> = [];
 const listeners = new Set<() => void>();
 
 function publish(next: UserConfirmationState): void {
@@ -73,23 +76,24 @@ export function useUserConfirmationState(): UserConfirmationState {
  * back. With `id`, it answers only that refusal, so a late click cannot answer a newer one.
  */
 export function answerUserConfirmationRefusal(retry: boolean, id?: number): void {
-  if (id !== undefined && state.refusal?.id !== id) return;
-  const resolve = answer;
-  answer = null;
-  publish({ ...state, refusal: null });
-  resolve?.(retry);
+  const current = prompts[0];
+  if (!current || (id !== undefined && current.prompt.id !== id)) return;
+  prompts = prompts.slice(1);
+  publish({ ...state, refusal: prompts[0]?.prompt ?? null });
+  current.settle(retry);
 }
 
 export function resetUserConfirmationsForTests(): void {
-  answer?.(false);
-  answer = null;
+  const waiting = prompts;
+  prompts = [];
+  for (const entry of waiting) entry.settle(false);
   inFlight = 0;
   state = IDLE;
   for (const listener of listeners) listener();
 }
 
 /** The daemon's refusal of an unconfirmed request, or null for any other answer. */
-async function readRefusal(response: Response): Promise<Omit<UserConfirmationRefusalPrompt, 'id'> | null> {
+async function readRefusal(response: Response): Promise<Omit<UserConfirmationRefusalPrompt, 'id' | 'action'> | null> {
   if (response.status !== 403) return null;
   const body = await response.clone().json().catch(() => null) as
     { error?: { code?: unknown; message?: unknown; details?: { reason?: unknown } | null } } | null;
@@ -101,16 +105,25 @@ async function readRefusal(response: Response): Promise<Omit<UserConfirmationRef
   };
 }
 
+/** Queue the refusal behind any already on screen; resolves with the user's choice. */
 function ask(refusal: Omit<UserConfirmationRefusalPrompt, 'id'>, signal: AbortSignal | null | undefined): Promise<boolean> {
   return new Promise(resolve => {
-    const id = nextId++;
-    const settle = (retry: boolean) => {
-      signal?.removeEventListener('abort', giveUp);
-      resolve(retry);
+    const entry = {
+      prompt: { id: nextId++, ...refusal },
+      settle: (retry: boolean) => {
+        signal?.removeEventListener('abort', giveUp);
+        resolve(retry);
+      },
     };
-    const giveUp = () => { if (state.refusal?.id === id) answerUserConfirmationRefusal(false); };
-    answer = settle;
-    publish({ ...state, refusal: { id, ...refusal } });
+    // A caller that gives up takes its refusal off the queue, on screen or not.
+    function giveUp() {
+      if (!prompts.includes(entry)) return;
+      prompts = prompts.filter(item => item !== entry);
+      publish({ ...state, refusal: prompts[0]?.prompt ?? null });
+      entry.settle(false);
+    }
+    prompts = [...prompts, entry];
+    publish({ ...state, refusal: prompts[0]!.prompt });
     signal?.addEventListener('abort', giveUp, { once: true });
   });
 }
@@ -139,10 +152,10 @@ async function sendPastBusy(send: () => Promise<Response>, signal: AbortSignal |
   }
 }
 
-async function attempt(send: () => Promise<Response>, signal: AbortSignal | null | undefined, retryable: boolean): Promise<Response> {
+async function attempt(send: () => Promise<Response>, options: ConfirmOptions): Promise<Response> {
   for (;;) {
-    const { response, refusal } = await sendPastBusy(send, signal, retryable);
-    if (!refusal || !await ask(refusal, signal)) return response;
+    const { response, refusal } = await sendPastBusy(send, options.signal, options.retryable ?? true);
+    if (!refusal || !await ask({ ...refusal, action: options.action ?? null }, options.signal)) return response;
   }
 }
 
@@ -167,9 +180,14 @@ export function canResend(body: BodyInit | null | undefined): boolean {
  * must be safe to call again: a retry sends the same request anew. Resolves with
  * the daemon's last answer, a refusal included when the user gives up.
  */
-export function confirmAsUser(
-  send: () => Promise<Response>,
-  options: { signal?: AbortSignal | null; retryable?: boolean } = {},
-): Promise<Response> {
-  return attempt(send, options.signal, options.retryable ?? true);
+export function confirmAsUser(send: () => Promise<Response>, options: ConfirmOptions = {}): Promise<Response> {
+  return attempt(send, options);
+}
+
+export interface ConfirmOptions {
+  signal?: AbortSignal | null;
+  /** False for a request that cannot be sent twice; its refusal goes straight back. */
+  retryable?: boolean;
+  /** The action the daemon asks about, shown with a refusal so the user knows which request it was. */
+  action?: string;
 }

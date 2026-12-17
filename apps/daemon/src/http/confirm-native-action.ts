@@ -37,33 +37,50 @@ export function confirmationMessage(scope: UserApprovalSignRequest, method: stri
   return lines.join('\n');
 }
 
+/** The Windows box closes itself this long after it opens, before the daemon stops waiting. */
+export const WINDOWS_BOX_TIMEOUT_SECONDS = Math.max(10, Math.floor(USER_APPROVAL_TTL_MS / 1000) - 5);
+
 /**
- * The Windows box. MB_TOPMOST | MB_SETFOREGROUND (0x50000) keeps it above other
- * windows and asks for the foreground, which Windows grants only when its focus
- * rules allow; otherwise the taskbar button flashes. WinForms hands options it
- * does not name straight to MessageBox. Only base64 data enters this static
- * script, and "No" is the default.
+ * The Windows box. The daemon runs in the background, and Windows applies
+ * MB_TOPMOST and MB_SETFOREGROUND only for a process that may take the
+ * foreground, so a box of its own can open behind other windows. Windows itself
+ * shows a box sent with WTSSendMessage to the user's session: it stays above
+ * other windows and closes itself after its timeout, answering IDTIMEOUT
+ * (32000), so none is left behind once the daemon has stopped waiting. Without
+ * that API it falls back to a box of its own (MB_TOPMOST | MB_SETFOREGROUND,
+ * 0x50000, which WinForms passes through). Style 0x50134 is Yes/No, a warning
+ * icon and No as the default. Only base64 data enters this static script.
+ * Exit 0 is Yes, 1 No, 2 no answer in time and 3 no box.
  */
 export function windowsConfirmationScript(message: string): string {
   const text = Buffer.from(message, 'utf8').toString('base64');
   return [
     "$ErrorActionPreference = 'Stop'",
-    'Add-Type -AssemblyName System.Windows.Forms',
     "$text = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + text + "'))",
-    '$options = [Enum]::ToObject([Windows.Forms.MessageBoxOptions], 0x50000)',
-    "if ([Windows.Forms.MessageBox]::Show($text, 'OpenPixo', 'YesNo', 'Warning', 'Button2', $options) -eq 'Yes') { exit 0 }",
+    "$title = 'OpenPixo'",
+    '$answer = $null',
+    'try { Add-Type -Namespace OpenPixoConfirm -Name Session -MemberDefinition '
+      + `'[DllImport("wtsapi32.dll", CharSet = CharSet.Unicode)] public static extern bool WTSSendMessageW(IntPtr server, int session, string title, int titleBytes, string message, int messageBytes, int style, int timeoutSeconds, out int response, bool wait);'`
+      + '; $response = 0'
+      + '; if ([OpenPixoConfirm.Session]::WTSSendMessageW([IntPtr]::Zero, [Diagnostics.Process]::GetCurrentProcess().SessionId, $title, $title.Length * 2, $text, $text.Length * 2, 0x50134, '
+      + WINDOWS_BOX_TIMEOUT_SECONDS + ', [ref]$response, $true)) { $answer = $response } } catch { }',
+    'if ($null -eq $answer) { try { Add-Type -AssemblyName System.Windows.Forms'
+      + "; $answer = [int][Windows.Forms.MessageBox]::Show($text, $title, 'YesNo', 'Warning', 'Button2', [Enum]::ToObject([Windows.Forms.MessageBoxOptions], 0x50000)) } catch { exit 3 } }",
+    'if ($answer -eq 6) { exit 0 }',
+    'if ($answer -eq 32000) { exit 2 }',
     'exit 1',
   ].join('; ');
 }
 
 /**
  * Exit 0 is Yes and exit 1 is No for every platform's helper (PowerShell,
- * osascript's Deny, zenity's No). A helper killed at the time limit was not
- * answered in time. Anything else means no dialog could be shown.
+ * osascript's Deny, zenity's No). Exit 2 from the Windows helper, or a helper
+ * killed at the time limit, was not answered in time. Anything else means no
+ * dialog could be shown.
  */
 export function confirmationOutcome(error: (Error & { code?: unknown; killed?: boolean; signal?: unknown }) | null): UserConfirmationOutcome {
   if (!error) return 'approved';
-  if (error.killed || (typeof error.signal === 'string' && error.signal.length > 0)) return 'timeout';
+  if (error.killed || (typeof error.signal === 'string' && error.signal.length > 0) || error.code === 2) return 'timeout';
   return error.code === 1 ? 'denied' : 'unavailable';
 }
 

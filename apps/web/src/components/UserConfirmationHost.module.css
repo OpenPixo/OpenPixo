@@ -50,8 +50,13 @@
   margin: 0;
 }
 
-.reason {
+.request {
   margin: 8px 0 0;
+  font-size: 13px;
+}
+
+.reason {
+  margin: 4px 0 0;
   color: var(--text-muted);
   font-size: 13px;
 }

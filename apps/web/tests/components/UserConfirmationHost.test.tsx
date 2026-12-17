@@ -45,9 +45,11 @@ describe('UserConfirmationHost', () => {
       .mockResolvedValueOnce(refused('timeout', 'The OpenPixo system dialog was not answered within 60 seconds.'))
       .mockResolvedValueOnce(Response.json({ ok: true }));
     let result!: Promise<Response>;
-    act(() => { result = confirmAsUser(send); });
+    act(() => { result = confirmAsUser(send, { action: 'project-create' }); });
     const dialog = await screen.findByRole('alertdialog');
     expect(dialog.textContent).toContain(en['approval.refused.timeout']);
+    // The same words as the system dialog's own line for the request.
+    expect(dialog.textContent).toContain('Request: project create');
     expect(dialog.textContent).toContain('The OpenPixo system dialog was not answered within 60 seconds.');
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: en['approval.refused.retry'] })); });
     expect((await result).status).toBe(200);

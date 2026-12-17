@@ -122,6 +122,18 @@ describe('confirmAsUser', () => {
     }
   });
 
+  it('asks about two refusals one after the other, and answers each its own', async () => {
+    const first = confirmAsUser(async () => refused('denied', 'first'));
+    const second = confirmAsUser(async () => refused('timeout', 'second'));
+    await vi.waitFor(() => expect(getUserConfirmationState().refusal?.message).toBe('first'));
+    answerUserConfirmationRefusal(false);
+    expect((await first).status).toBe(403);
+    await vi.waitFor(() => expect(getUserConfirmationState().refusal?.message).toBe('second'));
+    answerUserConfirmationRefusal(false);
+    expect((await second).status).toBe(403);
+    expect(getUserConfirmationState().refusal).toBeNull();
+  });
+
   it('drops a refusal prompt when the caller gives up', async () => {
     const controller = new AbortController();
     const result = confirmAsUser(async () => refused(), { signal: controller.signal });
@@ -140,7 +152,7 @@ describe('the browser transport', () => {
     const wrapped = withUserConfirmations(send, app);
     const body = JSON.stringify({ templateId: 'phaser3-vite' });
     const result = wrapped('/api/projects/game-from-template', { method: 'POST', body });
-    await vi.waitFor(() => expect(getUserConfirmationState().refusal).not.toBeNull());
+    await vi.waitFor(() => expect(getUserConfirmationState().refusal?.action).toBe('project-create'));
     answerUserConfirmationRefusal(true);
     expect((await result).status).toBe(200);
     expect(send).toHaveBeenCalledTimes(2);
@@ -167,7 +179,7 @@ describe('fetchAsUser', () => {
     await settle();
     expect(getUserConfirmationState().waiting).toBe(true);
     answer.resolve(refused());
-    await vi.waitFor(() => expect(getUserConfirmationState().refusal).not.toBeNull());
+    await vi.waitFor(() => expect(getUserConfirmationState().refusal?.action).toBe('game-plan-approve'));
     answerUserConfirmationRefusal(false);
     expect((await result).status).toBe(403);
     expect(send).toHaveBeenCalledOnce();

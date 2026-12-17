@@ -47,15 +47,15 @@ export function withUserConfirmations(send: typeof fetch, app: URL): typeof fetc
     const request = typeof Request !== 'undefined' && input instanceof Request ? input : undefined;
     const url = new URL(request?.url ?? String(input), app);
     const method = init?.method ?? request?.method ?? 'GET';
-    if (isConfirming(init) || url.protocol !== app.protocol || url.host !== app.host || !url.pathname.startsWith('/api/')
-      || !hostActionScope(method, url.pathname) || new Headers(init?.headers ?? request?.headers).has(USER_APPROVAL_HEADER)) {
-      return send(input, init);
-    }
+    const route = isConfirming(init) || url.protocol !== app.protocol || url.host !== app.host || !url.pathname.startsWith('/api/')
+      ? null : hostActionScope(method, url.pathname);
+    if (!route || new Headers(init?.headers ?? request?.headers).has(USER_APPROVAL_HEADER)) return send(input, init);
     // A Request is read once; keep an unread copy for every retry.
     const template = request?.clone();
     return confirmAsUser(() => send(template ? template.clone() : input, init), {
       signal: init?.signal ?? request?.signal,
       retryable: canResend(init?.body),
+      action: route.action,
     });
   };
 }

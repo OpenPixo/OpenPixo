@@ -60,8 +60,8 @@ export const UNSIGNED_WHILE_RUNNING_MESSAGE =
 /** What the user reads when an unsigned request was not confirmed; `details.reason` names the case. */
 const CONFIRMATION_REFUSED: Record<UserConfirmationRefusal, string> = {
   denied: 'You chose No in the OpenPixo system dialog, so this was not done.',
-  timeout: `The OpenPixo system dialog was not answered within ${USER_APPROVAL_TTL_MS / 1000} seconds. `
-    + 'It may be behind other windows; try again and answer it, or use the desktop app.',
+  timeout: 'The OpenPixo system dialog was not answered in time; it closes after about a minute. '
+    + 'Try again and answer it, or use the desktop app.',
   busy: 'Another OpenPixo system dialog is still waiting for an answer. Answer it, then try again.',
   unavailable: 'OpenPixo could not open a system dialog on this computer. Use the desktop app.',
 };
