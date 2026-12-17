@@ -321,6 +321,7 @@ const SUBCOMMAND_MAP = {
   look: async (args) => (await import('./openpixo-agent/look-cli.js')).runLookCli(args),
   tool: async (args) => (await import('./openpixo-agent/cloud-tool-cli.js')).runToolCli(args),
   'cloud-skills': async (args) => (await import('./cloud-skills/cli.js')).runCloudSkillsCli(args),
+  sound: async (args) => (await import('./sound-library/cli.js')).runSoundCli(args),
   game: async (args) => {
     const [{ runGameContentDispatch }, { runGameTuningDispatch }, { runGameCli }] = await Promise.all([
       import('./game/content-cli.js'),
@@ -751,6 +752,9 @@ function printRootHelp() {
 
   ${PRODUCT_CLI_NAME} cloud-skills list|sync [--json]
       See or update the skills OpenPixo serves from its cloud for its own models.
+
+  ${PRODUCT_CLI_NAME} sound search|filters|add [opts] [--json]
+      Search OpenPixo's free music and sound effects and add them to a game. Downloads need a signed-in account.
 
   ${PRODUCT_CLI_NAME} publish [status|remove] [--project <id>] [--title <text>] [--accept-terms] [--no-build] [--json]
       Put a web game on a public link anyone can play, update it, or take it down. Only when the creator asks.

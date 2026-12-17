@@ -2,16 +2,21 @@
 name: sfx-and-music-integration
 en_name: SFX and music integration
 zh_name: 音效与音乐接入
-description: Integrate existing or recipe-generated game audio and fix voices, ducking, loops, saved mix preferences or browser unlock in Godot 4, Unity 6, Phaser 3 or Three.js.
-en_description: Integrate existing or recipe-generated game audio and fix voices, ducking, loops, saved mix preferences or browser unlock in Godot 4, Unity 6, Phaser 3 or Three.js.
-zh_description: 在 Godot 4、Unity 6、Phaser 3 或 Three.js 中接入游戏音频，修复声部、闪避、无缝循环、混音偏好与浏览器解锁。
+description: Find music and sound effects in OpenPixo's free sound library, integrate them or other game audio, and fix voices, ducking, loops, saved mix preferences or browser unlock in Godot 4, Unity 6, Phaser 3 or Three.js.
+en_description: Find music and sound effects in OpenPixo's free sound library, integrate them or other game audio, and fix voices, ducking, loops, saved mix preferences or browser unlock in Godot 4, Unity 6, Phaser 3 or Three.js.
+zh_description: 从 OpenPixo 免费音效库挑选音乐和音效，在 Godot 4、Unity 6、Phaser 3 或 Three.js 中接入游戏音频，修复声部、闪避、无缝循环、混音偏好与浏览器解锁。
 triggers:
+  - sound library
+  - game music
+  - sound effects
   - game audio integration
   - audio buses
   - music ducking
   - web audio unlock
   - Unity AudioMixer
   - 游戏音频接入
+  - 音效库
+  - 背景音乐
   - 音乐闪避
 license: Apache-2.0
 pixo:
@@ -30,12 +35,13 @@ pixo:
 
 # SFX and music integration
 
-Wire existing audio into Godot 4, Unity 6 or Phaser 3 gameplay or fix voices, loops, clipping and browser silence.
+Find music and sound effects for a game, wire audio into Godot 4, Unity 6 or Phaser 3 gameplay, or fix voices, loops, clipping and browser silence.
 Project conventions, installed versions, architecture, audio ownership and explicit user choices take precedence.
 Use the current audio and settings service. A clip fix does not require a new manager, asset-generation call or complete mix redesign.
 
 ## Quick path
 
+0. If the game needs a sound or track it does not have, search the [sound library](#openpixo-sound-library) first. Do not synthesize sound in code or generate it before that.
 1. Locate the real audio files and events; inspect `pixo asset info <path> --json` (duration, format). Identify which playback events can be verified in this runtime.
 2. Reproduce the issue: first gesture, busy encounter, loop boundary, mute or restart.
 3. Choose the relevant branch below; derive new files only when preparation is actually needed.
@@ -64,7 +70,7 @@ Reserve mix headroom; several individually clean sounds can clip when summed.
 
 - **Never use `.mp3` for looping music or ambience** in any engine (Phaser, Godot, Unity, Web): MP3 encoders pad frame boundaries with silence, causing an audible click/gap every loop! Convert loops to `.ogg` (Vorbis) or `.wav`.
 - **Healthy starting mix & cooldowns:** default BGM `0.35–0.45`, combat/jump SFX `0.70–0.80` with `±4%` pitch jitter and a `60 ms` per-cue cooldown (`performance.now() - lastPlayedMs >= 60`) so simultaneous hits never clip, UI hover/click `0.45`.
-- **Audio recipes & Workshop packs:** check installed Workshop packs (`assets/packs/`) first; when generating new audio on an approved Art Card, OpenPixo ships `bgm-loop`, `sound-effect`, `ui-sfx-pack` and `npc-voice-lines`.
+- **Where new audio comes from:** the [sound library](#openpixo-sound-library) first. Generate only what it lacks, or what the user asks to have made: the recipes `bgm-loop`, `sound-effect`, `ui-sfx-pack` and `npc-voice-lines` spend credits, on an approved Art Card in ask mode. Workshop asset packs hold images and models, not audio.
 
 ```sh
 pixo asset audio trim audio/raw_hit.wav --silence-threshold -40 --out derived/audio --json
@@ -74,6 +80,38 @@ pixo asset audio convert derived/ambience-loop/audio/ambience.wav --format ogg -
 ```
 
 `audio normalize`, `audio trim` and `audio loop` emit `.wav` under `<out>/<input-rel-dir>/`—always read `results[].output` from the JSON report and run `audio convert --format ogg` for web/Godot loops. On Godot 4, set `(stream as AudioStreamOggVorbis).loop = true` when loading an OGG loop in code; on Phaser 3, guard `if (this.cache.audio.exists(key))` before `this.sound.play(key)` so an absent optional clip never crashes gameplay!
+
+## OpenPixo sound library
+
+About 200 music tracks, by kind of game, genre and mood, and about 800 sound effects, by style, category, group, feel and length, the ones on openpixo.com/audio. Adding them costs nothing but needs the user signed in to OpenPixo. The user can also browse them in the app: 生成 → 音效库.
+
+```sh
+pixo sound filters --json                                   # every style, genre, mood, category, group and feel key
+pixo sound search footsteps --kind sfx --style cartoon --max-seconds 1 --json
+pixo sound search rain --kind sfx --loop --json             # seamless loops only
+pixo sound search --kind music --style horror --mood tense --json
+pixo sound add character-step-grass-1 character-step-grass-2 --json
+pixo sound add ui-soft-tap --folder src/assets/sounds --json   # where this game already keeps audio
+```
+
+- Words match titles in English and Chinese, ids and every filter label, so `雨`, `rain` and `weather` all work. A filter takes the key `filters` prints.
+- `add` takes up to 20 ids and puts each MP3 in the engine's usual audio folder unless `--folder` names another:
+
+  | Engine | Music | Sound effects |
+  | --- | --- | --- |
+  | Phaser, three.js, plain web | `public/assets/audio/music/` (load `assets/audio/music/…`) | `public/assets/audio/sfx/` |
+  | Godot | `audio/music/` | `audio/sfx/` |
+  | Unity | `Assets/Audio/Music/` | `Assets/Audio/SFX/` |
+  | Unreal | `Content/Audio/Music/` (import before use) | `Content/Audio/SFX/` |
+  | RPG Maker | `audio/bgm/` | `audio/se/` |
+  | Others | `assets/audio/music/` | `assets/audio/sfx/` |
+
+- Each folder gets a `sound-library.json` that records every added file's id, title and download address. Keep it with the files. A file already there from an earlier add is left as it is.
+- `"notice": "signed-out"` means nothing was added: tell the user once that signing in to OpenPixo gives the game free music and sound effects, then fall back for this turn.
+- Everything is MP3. Convert a loop or ambience to OGG with `pixo asset audio convert <file> --format ogg --out <folder> --json` before looping it (see below). RPG Maker MV and MZ read only OGG and M4A, so convert every file there.
+- Several takes of common sounds exist (`-2` to `-4`, footsteps `-1` to `-4`): add two or three and rotate them instead of pitch-shifting one.
+- Not every file has been listened to. Choose by title and filters, then list what you added and where it plays so the user can listen.
+- OpenPixo has not published usage terms for the library yet. Do not promise any; if the user asks, point them to https://openpixo.com/terms.
 
 ## Godot 4: buses and owned voices
 

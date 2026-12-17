@@ -654,6 +654,15 @@ export class OpenPixoAccountService {
     return cloudSkillCatalog(await this.edge('skill-catalog', 'POST', {}));
   }
 
+  /**
+   * The free sound library's list, for any signed-in account. Returned unparsed: `sound-library/wire.ts`
+   * rebuilds it field by field (docs/sound-library.md).
+   */
+  async audioLibrary(): Promise<unknown> {
+    this.assertConfigured();
+    return this.edge('audio-library', 'POST', {});
+  }
+
   // --- Animated characters. The cloud makes, prices and settles; `character/cloud.ts` reads the answers.
 
   /** Null in a build without a character service. */

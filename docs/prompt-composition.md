@@ -573,6 +573,16 @@ one sentence per problem, so a model that cannot see images can judge them. Ever
 what was rendered, what the file became and what it cost (sizes and credits only, never a vendor or link).
 The "Small art in one image" and "Characters that move" sections teach only these commands.
 
+## Music and sound effects
+
+Owner decision (2026-12-17, after the 毒茶 test game shipped with Web Audio synthesis only): the media
+contract's `Music and sound effects` section (`GAME_SOUND_LIBRARY_RULES`) sends the agent to OpenPixo's
+free [sound library](sound-library.md) with `pixo sound search` and `pixo sound add` before it generates,
+synthesizes in code or leaves a game silent. The planning contract says the build can count on the library.
+Both are stable text. Whether the user is signed in changes between turns, so neither states it. The
+commands answer `notice: "signed-out"`, and the rule says what to tell the user then. The rule also tells
+the agent to state no usage terms, because none are published yet.
+
 ## Host contracts that remain
 
 | Contract | Single source and consumer |

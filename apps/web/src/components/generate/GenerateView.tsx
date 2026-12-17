@@ -17,6 +17,7 @@ import { PresetDrawer } from './PresetDrawer';
 import type { UploadedReference } from './ReferenceUpload';
 import { ResultDetail, resultActions, type GenerateGame } from './ResultDetail';
 import { StyleCards, StyleWall } from './Showcase';
+import { SoundLibrary } from './SoundLibrary';
 import { useRunHistory } from './useRunHistory';
 import styles from './GenerateView.module.css';
 import theme from './studio-theme.module.css';
@@ -41,8 +42,11 @@ function requestForGame(form: GenerateForm, run: Pick<RecipeRun, 'projectId'>, p
 /** The studio's dialogs render outside the page, so each carries the studio's dark theme itself. */
 const STUDIO_DIALOG = { className: `${theme.studio} ${styles.dialog}`, 'data-theme': 'dark' } as const;
 
-/** The page's two parts: 创作, the box with everything it can make, and 我的作品, what was made. */
-export type GenerateSection = 'create' | 'library';
+/**
+ * The page's parts: 创作, the box with everything it can make; 我的作品, what was made; and 音效库,
+ * OpenPixo's free music and sound effects to add to the game picked at the top.
+ */
+export type GenerateSection = 'create' | 'library' | 'sounds';
 
 /**
  * 生成 (specs/current/asset-generator.md §6): the one generator, for a game or for none.
@@ -159,6 +163,9 @@ export function GenerateView({
     return priceFor(requires, presetServiceId(requires));
   }, [priceFor, automatic]);
   const [presetKind, setPresetKind] = useState<'all' | 'image' | 'audio'>('all');
+  // The library is read the first time it is opened, then kept, so a search survives a visit to 创作.
+  const [soundsOpened, setSoundsOpened] = useState(section === 'sounds');
+  useEffect(() => { if (section === 'sounds') setSoundsOpened(true); }, [section]);
   const imagePresets = presets.filter(recipe => recipe.surface === 'image');
   const audioPresets = presets.filter(recipe => recipe.surface === 'audio');
 
@@ -201,6 +208,11 @@ export function GenerateView({
         <GenerateHistory runs={runs} failed={history.failed} recipes={recipes} gameNames={projectId ? undefined : gameNames}
           onRetry={() => void history.refresh()} onOpen={openResult} onCreate={toCreate} />
       </div>
+    </div>
+
+    <div className={styles.scroll} hidden={section !== 'sounds'} data-testid="generate-sounds">
+      {soundsOpened && <SoundLibrary projectId={projectId} gameName={projectId ? gameNames[projectId] : undefined} readOnly={viewerOnly} active={section === 'sounds'}
+        onFilesChanged={onFilesChanged} onOpenAccount={onOpenAccount} />}
     </div>
 
     <Dialog open={Boolean(detail && run && candidate)} onClose={closeDetail} onAfterClose={() => setShownDetail(null)} size="lg" ariaLabelledBy="generate-detail-title" {...STUDIO_DIALOG}>

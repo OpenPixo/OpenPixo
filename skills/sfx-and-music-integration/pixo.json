@@ -5,10 +5,10 @@
   "version": "0.1.0",
   "title": "SFX and music integration",
   "title_i18n": { "en": "SFX and music integration", "zh-CN": "音效与音乐接入" },
-  "description": "Wire existing game audio with voice limits, variation, separate mix preferences, music ducking, clean loops and browser unlock handling.",
+  "description": "Find music and sound effects in OpenPixo's free sound library and wire game audio with voice limits, variation, separate mix preferences, music ducking, clean loops and browser unlock handling.",
   "description_i18n": {
-    "en": "Wire existing game audio with voice limits, variation, separate mix preferences, music ducking, clean loops and browser unlock handling.",
-    "zh-CN": "接入已有游戏音频，处理声部上限、音色变化、独立混音偏好、音乐闪避、循环接缝与浏览器解锁。"
+    "en": "Find music and sound effects in OpenPixo's free sound library and wire game audio with voice limits, variation, separate mix preferences, music ducking, clean loops and browser unlock handling.",
+    "zh-CN": "从 OpenPixo 免费音效库挑选音乐和音效，接入游戏音频，处理声部上限、音色变化、独立混音偏好、音乐闪避、循环接缝与浏览器解锁。"
   },
   "license": "Apache-2.0",
   "author": { "name": "OpenPixo" },
@@ -17,6 +17,12 @@
   "compat": { "agentSkills": [{ "path": "./SKILL.md" }] },
   "pixo": { "kind": "skill", "mode": "utility", "category": "game-development" },
   "examples": [
+    {
+      "title": "Give a quiet game music and sound effects",
+      "title_i18n": { "zh-CN": "给没有声音的游戏配上音乐和音效" },
+      "prompt": "This game has no sound. Search OpenPixo's sound library for a menu track, background music that fits the game, and effects for clicks, hits and pickups; add them, convert loops to OGG, wire them to their events with a saved volume setting, and list what each file is for.",
+      "prompt_i18n": { "zh-CN": "这个游戏还没有声音。在 OpenPixo 音效库里找一首菜单音乐、一首合适的背景音乐，以及点击、命中和拾取的音效；加入项目，把循环转成 OGG，接到对应事件并保存音量设置，最后列出每个文件的用途。" }
+    },
     {
       "title": "Improve the platformer's sound effects",
       "title_i18n": { "zh-CN": "改进平台跳跃游戏的音效" },
