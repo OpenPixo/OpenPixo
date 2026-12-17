@@ -59,10 +59,21 @@ function newSidecarGenerationEnvironment(env: NodeJS.ProcessEnv): NodeJS.Process
 export type SidecarHandler = (input: unknown) => unknown | Promise<unknown>;
 export type SidecarHandlers = Readonly<Record<string, SidecarHandler>>;
 
+/**
+ * Why a sidecar runtime is being stopped. A runtime that logs it can explain an
+ * otherwise silent, orderly exit.
+ * - `stop-request`: a stop arrived over the private IPC endpoint (a lifecycle
+ *   tool, a restart, or the supervisor after its owner exited).
+ * - `supervisor-exited`: the supervising generation root disappeared.
+ * - `signal:SIGINT` / `signal:SIGTERM`: the process received that signal.
+ * - `requested`: code in this process called `SidecarClient.stop()`.
+ */
+export type SidecarStopReason = "stop-request" | "supervisor-exited" | "signal:SIGINT" | "signal:SIGTERM" | "requested";
+
 export type SidecarLifecycle<TRuntime> = {
   start(resources: SidecarResources): Promise<TRuntime>;
   status(runtime: TRuntime): unknown | Promise<unknown>;
-  stop(runtime: TRuntime): Promise<void>;
+  stop(runtime: TRuntime, reason: SidecarStopReason): Promise<void>;
 };
 
 export type SidecarClientOptions<TRuntime> = {
@@ -229,7 +240,10 @@ export class SidecarClient<TRuntime> {
   #startPromise: Promise<void> | null = null;
   #stopPromise: Promise<void> | null = null;
   #supervisorTimer: NodeJS.Timeout | null = null;
-  readonly #signalHandler = () => { this.#stopAndExit(); };
+  readonly #signalHandlers = {
+    SIGINT: () => { this.#stopAndExit("signal:SIGINT"); },
+    SIGTERM: () => { this.#stopAndExit("signal:SIGTERM"); },
+  } as const;
   #resolveStopped!: () => void;
   readonly #stopped = new Promise<void>((resolve) => { this.#resolveStopped = resolve; });
 
@@ -288,7 +302,7 @@ export class SidecarClient<TRuntime> {
             if (request.targetPids != null && !request.targetPids.includes(this.resources.pid)) {
               return { accepted: false };
             }
-            setImmediate(() => { this.#stopAndExit(); });
+            setImmediate(() => { this.#stopAndExit("stop-request"); });
             return { accepted: true };
           }
           if (request.type !== BUSINESS_INVOKE) throw new Error("invalid sidecar request");
@@ -301,7 +315,7 @@ export class SidecarClient<TRuntime> {
       runtime = await this.#lifecycle.start(this.resources);
       runtimeStarted = true;
       this.#runtime = runtime;
-      for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, this.#signalHandler);
+      for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, this.#signalHandlers[signal]);
       // The supervisor is the durable generation root. If it disappears
       // unexpectedly, the inner runtime quick-fails instead of surviving as
       // an ownerless process whose argv may no longer expose any identity.
@@ -312,14 +326,14 @@ export class SidecarClient<TRuntime> {
           if ((error as NodeJS.ErrnoException).code !== "ESRCH") return;
           if (this.#supervisorTimer != null) clearInterval(this.#supervisorTimer);
           this.#supervisorTimer = null;
-          this.#stopAndExit();
+          this.#stopAndExit("supervisor-exited");
         }
       }, 1_000);
       this.#supervisorTimer.unref();
       this.#publishEndpoint();
     } catch (error) {
       this.#runtime = null;
-      if (runtimeStarted) await this.#lifecycle.stop(runtime).catch(() => undefined);
+      if (runtimeStarted) await this.#lifecycle.stop(runtime, "requested").catch(() => undefined);
       await this.#ipcServer?.close().catch(() => undefined);
       this.#ipcServer = null;
       this.#clearEndpoint();
@@ -337,24 +351,25 @@ export class SidecarClient<TRuntime> {
     }
   }
 
-  stop(): Promise<void> {
-    this.#stopPromise ??= this.#stop();
+  /** Stops the runtime once; the first caller's reason is the one it receives. */
+  stop(reason: SidecarStopReason = "requested"): Promise<void> {
+    this.#stopPromise ??= this.#stop(reason);
     return this.#stopPromise;
   }
 
-  #stopAndExit(): void {
-    void this.stop().finally(() => process.exit(0));
+  #stopAndExit(reason: SidecarStopReason): void {
+    void this.stop(reason).finally(() => process.exit(0));
   }
 
-  async #stop(): Promise<void> {
+  async #stop(reason: SidecarStopReason): Promise<void> {
     try {
       await this.#startPromise?.catch(() => undefined);
-      for (const signal of ["SIGINT", "SIGTERM"] as const) process.off(signal, this.#signalHandler);
+      for (const signal of ["SIGINT", "SIGTERM"] as const) process.off(signal, this.#signalHandlers[signal]);
       if (this.#supervisorTimer != null) clearInterval(this.#supervisorTimer);
       this.#supervisorTimer = null;
       await this.#ipcServer?.close();
       this.#ipcServer = null;
-      if (this.#runtime != null) await this.#lifecycle.stop(this.#runtime);
+      if (this.#runtime != null) await this.#lifecycle.stop(this.#runtime, reason);
       this.#runtime = null;
     } finally {
       this.#clearEndpoint();

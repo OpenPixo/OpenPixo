@@ -19,11 +19,11 @@ function shutdownHarness(options: {
     using snapshot = compiler.updateSnapshot({ openFiles: [file] });
     const ast = snapshot.getDefaultProjectForFile(file)?.program.getSourceFile(file);
     if (!ast) throw new Error(`Native TypeScript could not parse ${file}`);
-    const names = new Set(["shuttingDown", "shutdownPromise", "shutdownComplete", "shutdownRequestCount", "shutdown", "shutdownAndExit"]);
+    const names = new Set(["shuttingDown", "shutdownPromise", "shutdownComplete", "shutdownRequestCount", "shutdownReason", "shutdown", "shutdownAndExit"]);
     function visit(node: ts.Node): void {
       if (ts.isExpressionStatement(node) && ts.isCallExpression(node.expression) &&
           node.expression.expression.getText(ast) === "app.on" &&
-          node.expression.arguments[0]?.getText(ast) === '"before-quit"') {
+          ['"before-quit"', '"window-all-closed"'].includes(node.expression.arguments[0]?.getText(ast) ?? "")) {
         declarations.push(node.getText(ast));
         return;
       }
@@ -53,9 +53,11 @@ function shutdownHarness(options: {
   const quiesceRendererTransport = vi.fn(async () => {
     options.onRendererTransportQuiesced?.();
   });
-  let beforeQuit!: (event: { preventDefault(): void }) => void;
+  const listeners = new Map<string, (event: { preventDefault(): void }) => void>();
+  const beforeQuit = (event: { preventDefault(): void }) => listeners.get("before-quit")?.(event);
+  const windowAllClosed = () => listeners.get("window-all-closed")?.({ preventDefault: () => undefined });
   const quit = vi.fn();
-  const on = (_event: string, listener: typeof beforeQuit) => { beforeQuit = listener; };
+  const on = (event: string, listener: (event: { preventDefault(): void }) => void) => { listeners.set(event, listener); };
   const exit = vi.fn();
   const endSession = vi.fn();
   const recordHostEvent = vi.fn();
@@ -74,11 +76,12 @@ function shutdownHarness(options: {
     endDesktopSessionCleanly: endSession, recordDesktopHostEvent: recordHostEvent,
     sessionStatePath: "test-session", console: { info: vi.fn(), error: vi.fn() },
   };
+  const log = sandbox.console;
   const code = stripTypeScriptTypes(declarations.join("\n"));
   const api = runInNewContext(`${code}\n({ shutdown, shutdownAndExit })`, sandbox) as {
-    shutdown(): Promise<void>; shutdownAndExit(): void;
+    shutdown(reason?: string): Promise<void>; shutdownAndExit(reason?: string): void;
   };
-  return { ...api, memorySampler: sandbox.memorySampler, beforeShutdown, close, quiesceRendererTransport, quit, exit, endSession, finishCleanup, beforeQuit, recordLifecycle, recordHostEvent };
+  return { ...api, memorySampler: sandbox.memorySampler, beforeShutdown, close, quiesceRendererTransport, quit, exit, endSession, finishCleanup, beforeQuit, windowAllClosed, recordLifecycle, recordHostEvent, log };
 }
 
 async function flushPromises() {
@@ -201,6 +204,50 @@ describe("desktop shutdown", () => {
       { stage: "renderer_quiesced", outcome: "completed" },
       { stage: "shutdown_completed", outcome: "completed", repeated_quit_count: 1, duration_ms: expect.any(Number) },
     ]);
+  });
+
+  // D6: a hidden desktop shut down cleanly with nothing in the log saying who
+  // asked. Every quit entry point must name itself, with the time.
+  it("logs why and when it is quitting", async () => {
+    const h = shutdownHarness();
+    const pending = h.shutdown("sidecar-stop-request");
+    await flushPromises();
+    expect(h.log.info).toHaveBeenCalledWith("[openpixo desktop] shutdown started", {
+      at: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/),
+      reason: "sidecar-stop-request",
+    });
+    h.finishCleanup();
+    await pending;
+  });
+
+  it("logs a later quit request with its own reason and keeps one cleanup", async () => {
+    const h = shutdownHarness();
+    const pending = h.shutdown("main-window-closed");
+    await flushPromises();
+    void h.shutdown("window-all-closed");
+    expect(h.log.info).toHaveBeenCalledWith("[openpixo desktop] quit requested during shutdown", {
+      firstReason: "main-window-closed",
+      reason: "window-all-closed",
+    });
+    expect(h.beforeShutdown).toHaveBeenCalledTimes(1);
+    h.finishCleanup();
+    await pending;
+  });
+
+  it("names native quit and the last window closing as distinct reasons", async () => {
+    const quitHarness = shutdownHarness();
+    quitHarness.beforeQuit({ preventDefault: vi.fn() });
+    await flushPromises();
+    expect(quitHarness.log.info).toHaveBeenCalledWith("[openpixo desktop] shutdown started",
+      expect.objectContaining({ reason: "before-quit" }));
+    quitHarness.finishCleanup();
+
+    const closedHarness = shutdownHarness();
+    closedHarness.windowAllClosed();
+    await flushPromises();
+    expect(closedHarness.log.info).toHaveBeenCalledWith("[openpixo desktop] shutdown started",
+      expect.objectContaining({ reason: "window-all-closed" }));
+    closedHarness.finishCleanup();
   });
 
   it("records caught cleanup failures without preventing the existing exit behavior", async () => {

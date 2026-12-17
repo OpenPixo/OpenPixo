@@ -44,6 +44,7 @@ export type {
   SidecarGenerationHandoffRequest,
   SidecarLifecycle,
   SidecarResources,
+  SidecarStopReason,
 } from "./client.js";
 export { handoffCurrentSidecarGeneration, SidecarClient, SidecarFactory } from "./client.js";
 export type { SidecarLifecycleLockOptions } from "./lifecycle-lock.js";

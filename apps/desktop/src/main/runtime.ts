@@ -68,6 +68,7 @@ import {
 } from "./window-confinement.js";
 import type { PrintReadyPdfOptions } from "./pdf-export.js";
 import type { DesktopUpdater } from "./updater.js";
+import type { DesktopQuitReason } from "./quit-reason.js";
 import { parseDesktopUpdateMenuLabels } from "./update-menu.js";
 import {
   checkUpdateRestartSafety,
@@ -479,7 +480,8 @@ export type DesktopRuntimeOptions = {
    * otherwise only live in DevTools.
    */
   rendererLogPath?: string | null;
-  requestQuit?: () => void;
+  /** Ends the app; `reason` names the caller in the shutdown log. */
+  requestQuit?: (reason: DesktopQuitReason) => void;
   onMainWindowReady?: () => void;
   /**
    * Optional pre-created splash window. The packaged entry creates the splash
@@ -1766,12 +1768,12 @@ export function attachNonDarwinMainWindowCloseShutdown(
   window: MainWindowCloseSurface,
   options: {
     isStopped: () => boolean;
-    requestQuit?: () => void;
+    requestQuit?: (reason: DesktopQuitReason) => void;
   },
 ): void {
   window.on("closed", () => {
     if (options.isStopped()) return;
-    options.requestQuit?.();
+    options.requestQuit?.("main-window-closed");
   });
 }
 
@@ -2656,7 +2658,7 @@ export async function createDesktopRuntime(options: DesktopRuntimeOptions): Prom
     if (options.requestQuit == null) {
       return { ok: false, reason: "desktop quit is not available" };
     }
-    setTimeout(() => options.requestQuit?.(), 0);
+    setTimeout(() => options.requestQuit?.("update-install-quit"), 0);
     return { ok: true };
   });
   ipcMain.handle("pixo:update:restart-safety", async (event): Promise<OpenPixoHostActionResult> => {
@@ -2809,6 +2811,17 @@ export async function createDesktopRuntime(options: DesktopRuntimeOptions): Prom
   });
   window.webContents.on("will-redirect", (details) => {
     if (details.isMainFrame) leaveMainWindow(details, details.url);
+  });
+
+  // A close the app did not start (its button, a close message from another
+  // process, the page) is the first step of a quit on Windows and Linux. Say
+  // so, and whether anyone could see the window.
+  window.on("close", () => {
+    console.info("[openpixo desktop] main window close requested", {
+      at: new Date().toISOString(),
+      stopped,
+      visible: window.isVisible(),
+    });
   });
 
   if (process.platform === "darwin") {
