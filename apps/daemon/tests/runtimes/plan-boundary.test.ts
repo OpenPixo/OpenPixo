@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import { composeGameSystemPrompt } from '../../src/game/prompt.js';
 import { agentCapabilities } from '../../src/runtimes/capabilities.js';
 import { antigravityAgentDef } from '../../src/runtimes/defs/antigravity.js';
 import { codexAgentDef, codexResolvedSandboxMode, withCodexTransport } from '../../src/runtimes/defs/codex.js';
 import { getAgentDef } from '../../src/runtimes/registry.js';
-import { planMcpServers, restrictPlanningEnv, readOnlyTurnClaudeDecision, readOnlyTurnOpenCodeConfig } from '../../src/runtimes/read-only-turn.js';
+import {
+  planMcpServers, readOnlyTurnClaudeDecision, readOnlyTurnHasPlanTool, readOnlyTurnOpenCodeConfig, restrictPlanningEnv,
+} from '../../src/runtimes/read-only-turn.js';
 
 describe('Plan mode runtime boundaries', () => {
   it('does not allow a local override to remove the Codex sandbox on either transport', () => {
@@ -53,6 +56,53 @@ describe('Plan mode runtime boundaries', () => {
 
   it('refuses to assume that an unprobed Antigravity supports the required settings', () => {
     expect(() => antigravityAgentDef.buildArgs('', [], [], {}, { readOnlyTurn: true })).toThrow(/read-only/);
+  });
+});
+
+describe('Plan mode host planning tool', () => {
+  const run = { toolToken: 'fake-grant', cwd: 'workspace', projectId: 'p' };
+
+  it.each(['claude', 'opencode', 'byok-opencode', 'openpixo-agent'])('gives %s the run-scoped pixo_plan server', (id) => {
+    expect(readOnlyTurnHasPlanTool({ def: getAgentDef(id)!, ...run })).toBe(true);
+  });
+
+  it('gives Codex the server only on the app-server transport', () => {
+    expect(readOnlyTurnHasPlanTool({ def: withCodexTransport(codexAgentDef, 'app-server'), ...run })).toBe(true);
+    expect(readOnlyTurnHasPlanTool({ def: withCodexTransport(codexAgentDef, 'exec-json'), ...run })).toBe(false);
+  });
+
+  // 毒茶 run D3 (2026-12-17). agy 1.5.32 takes MCP servers only from config files and
+  // ranks Deny > Ask > Allow with no exclusion, so `mcp(*)` cannot spare one server
+  // (docs/agent-adapters.md). Its planning prompt must not promise the tool.
+  it('gives Antigravity no server and keeps every MCP call denied', () => {
+    expect(readOnlyTurnHasPlanTool({ def: antigravityAgentDef, ...run })).toBe(false);
+    agentCapabilities.set('antigravity', { settings: true });
+    try {
+      const args = antigravityAgentDef.buildArgs('', [], [], {}, { readOnlyTurn: true });
+      const settings = JSON.parse(args[args.indexOf('--settings') + 1]!);
+      expect(settings.permissions.deny).toContain('mcp(*)');
+      expect(settings.permissions.allow).toBeUndefined();
+    } finally {
+      agentCapabilities.delete('antigravity');
+    }
+  });
+
+  it('tells an Antigravity planning turn that the samples come in stage 1, not to call pixo_plan', () => {
+    const draft = (planTool: boolean) => composeGameSystemPrompt({
+      agentId: 'antigravity', streamFormat: antigravityAgentDef.streamFormat, baseDir: '/game', planTool,
+      gamePlan: { status: 'planning' }, mediaExecution: { mode: 'enabled', usableProviders: ['codex-cli'] } as never,
+    });
+    const withoutTool = draft(readOnlyTurnHasPlanTool({ def: antigravityAgentDef, ...run }));
+    expect(withoutTool).not.toContain('pixo_plan');
+    expect(withoutTool).toMatch(/stage 1 begins by making 2 or 3 style samples/);
+    expect(draft(true)).toContain('pixo_plan');
+  });
+
+  it('gives no server without the run grant, a folder and a project', () => {
+    const def = getAgentDef('claude')!;
+    expect(readOnlyTurnHasPlanTool({ def, ...run, toolToken: null })).toBe(false);
+    expect(readOnlyTurnHasPlanTool({ def, ...run, cwd: null })).toBe(false);
+    expect(readOnlyTurnHasPlanTool({ def, ...run, projectId: null })).toBe(false);
   });
 });
 

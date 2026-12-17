@@ -25,6 +25,11 @@ export const ANTIGRAVITY_SKIP_PERMISSIONS_FLAG = '--dangerously-skip-permissions
  * permission agy checks for `write_to_file`, `edit_file` and the other edit
  * tools. Not `--mode plan`: that runs agy's own plan document and approval
  * flow, and the plan here is written in chat.
+ *
+ * `mcp(*)` also outranks the user's saved allow grants for MCP tools. It stays
+ * whole, so these turns get no `pixo_plan` server: agy 1.5.32 loads servers only
+ * from config files and ranks Deny > Ask > Allow with no exclusion, so no rule
+ * can spare one server (docs/agent-adapters.md, "No planning tool in Plan mode").
  */
 export const ANTIGRAVITY_READ_ONLY_SETTINGS = JSON.stringify({
   permissions: { deny: ['write_file(*)', 'run_command(*)', 'mcp(*)'] },
