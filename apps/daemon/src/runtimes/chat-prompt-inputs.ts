@@ -160,15 +160,21 @@ export async function chatToolOutputDirs(
  *
  * The invariant: every absolute path the composed prompt advertises to the
  * agent has to appear here. `withSkillRootPreamble()` names the skill's own
- * directory as the "absolute fallback" skill root, and `skillsDir` only covers
- * the skills that ship in the repository — a skill installed under the daemon
- * data dir, or a plugin-local `SKILL.md` loaded from the bundled plugin folder,
- * resolves to a root that is outside every entry below. The agent then reads a
+ * directory as the "absolute fallback" skill root, and a skill installed under
+ * the daemon data dir or a plugin-local `SKILL.md` loaded from the bundled
+ * plugin folder resolves to a root outside the project. The agent then reads a
  * path we told it to read and the runtime treats it as an unapproved external
  * directory: OpenCode raises `permission.external_directory`, which a headless
  * run surfaces as a rejected tool call rather than as the staging gap it is.
  * Passing `activeSkillDirs` keeps the allowlist keyed on the roots actually in
- * play for this turn instead of on a fixed subset of them.
+ * play for this turn.
+ *
+ * The bundled skills tree as a whole is never granted. Default skills are read
+ * from their staged copies in the project and are indexed only when staged.
+ * Antigravity lists every granted folder to its model: handed the whole tree
+ * (2026-12-17 毒茶 run, D7), it read skills the project never enabled from the
+ * OpenPixo checkout, found the checkout's own CLI and Electron beside it, and
+ * built the game against them.
  *
  * Codex is excluded from those read-only roots because it treats allowlisted
  * directories as writable, and skill roots are shipped read-only resources
@@ -179,14 +185,12 @@ export async function chatToolOutputDirs(
  */
 export function resolveChatExtraAllowedDirs({
   agentId,
-  skillsDir,
   linkedDirs = [],
   activeSkillDirs = [],
   toolOutputDirs = [],
   existsSync = fs.existsSync,
 }: {
   agentId?: string | null;
-  skillsDir?: string | null;
   linkedDirs?: Array<string | null | undefined>;
   activeSkillDirs?: Array<string | null | undefined>;
   toolOutputDirs?: Array<string | null | undefined>;
@@ -197,7 +201,6 @@ export function resolveChatExtraAllowedDirs({
   const readOnlyRoots = isCodex
     ? []
     : [
-        skillsDir,
         ...(Array.isArray(linkedDirs) ? linkedDirs : []),
         ...(Array.isArray(activeSkillDirs) ? activeSkillDirs : []),
       ];

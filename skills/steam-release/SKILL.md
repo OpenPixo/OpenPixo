@@ -138,6 +138,8 @@ For Steam's **AI-Generated Content Disclosure** in the partner survey, run `pixo
 
 Read existing AppBuild and depot VDFs before editing. Map App ID → depot → package entitlement → target branch.
 Stage runtime files only; exclude credentials, development saves and unwanted source.
+Build the depot from the project folder alone. Keep what ships inside the project at an exact version: the Steamworks redistributables, the wrapper and any packaging tool (a web game's desktop wrapper such as `electron` is an exact devDependency; see `publish-game`). Keep VDFs in a project folder such as `steam/`, where `ContentRoot` and `BuildOutput` are relative to the VDF.
+Never point a script or VDF outside the project folder, for example at OpenPixo's own runtime or `node_modules`, another project or a global cache; `pixo game verify` fails a project that does.
 Use a permitted build account and interactive or approved credential handling. Keep passwords and Steam Guard codes out of generated files and history.
 
 Authorized upload command shape and safe dry-run (`"Preview" "1"`, omitting `"SetLive"` until branch promotion is requested):
@@ -179,6 +181,7 @@ Patch notes should name the tested build, player-visible changes, save compatibi
 | Wrong | Right, and why |
 | --- | --- |
 | Sample App ID or unchecked wrapper calls | Real application mapping and installed-version API |
+| Build script finds a runtime or SDK by searching this computer (OpenPixo's own Electron, a parent folder, a global cache) | Pin it in the project at an exact version and load it from the project; a clean machine has none of those |
 | Reuse remembered capsule sizes | Download current slot templates and check portal requirements |
 | Assume upload only transfers bytes | Inspect SetLive; it can also activate a beta branch |
 | Developer account can launch, therefore testers can | Test intended package and depot entitlements on a clean client |

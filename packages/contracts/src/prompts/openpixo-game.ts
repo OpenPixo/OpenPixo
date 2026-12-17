@@ -177,6 +177,7 @@ function renderGameBaseRules(input: GameProjectPromptInput): string[] {
   if (input.streamFormat === 'plain') {
     parts.push('This provider is text-only in this run: it has no filesystem or tool execution. Explain that limit when asked to modify the project, and provide reviewable code or instructions without claiming files were written.');
   } else {
+    if (!planning && input.sessionMode !== 'plan') parts.push(GAME_HOST_CLI_RULE, GAME_PROJECT_BOUNDARY_RULE);
     parts.push(renderProjectNotesRule(!planning && input.sessionMode !== 'plan'));
     if (!planning) {
       parts.push('For a new screen, a flow review or a rule change across screens, read `game-flow-review` if listed in Project skills. Trace the affected player action from its entry point through the existing rules to the visible outcome. Keep unrelated flows intact.');
@@ -684,7 +685,7 @@ function renderReleaseRequirements(setup: GameProjectSetup, canRunTools: boolean
   if (setup.title) rules.push('Use the title above for the window title and the engine project name.');
   if (languages.length > 1) rules.push(`Put every player-facing string in a string table from the start, and use fonts that cover ${languages.map(id => LANGUAGE_NAMES[id]).join(', ')}.`);
   if (desktop) {
-    rules.push('The deliverable is a desktop build. A web engine needs a desktop wrapper such as Electron; say so in the plan rather than treating a browser tab as the finished game.');
+    rules.push('The deliverable is a desktop build. A web engine needs a desktop wrapper such as Electron; say so in the plan rather than treating a browser tab as the finished game. The wrapper goes in the game\'s own devDependencies at an exact version and the build loads it from the project, never OpenPixo\'s own copy or any other folder outside the project.');
     rules.push('Include a settings screen with fullscreen and windowed modes and volume, plus key rebinding when the game uses a keyboard, and a way to quit to the desktop.');
     rules.push('Keep saves and settings in the per-user data folder, never beside the game files.');
   }
@@ -707,6 +708,16 @@ export const GAME_PLAN_BLOCK_HEADING = '## New game plan';
 export const GAME_SHAPE_BLOCK_HEADING = '## A game is a game';
 /** How an agent's shell reaches the host CLI; the same form the verification block teaches. */
 const HOST_CLI = '"$PIXO_NODE_BIN" "$PIXO_BIN"';
+
+/**
+ * Base rules, so they sit near the top of the prompt. Antigravity compacts a long
+ * conversation to a verbatim prefix of its first message, which drops the tool
+ * environment, the skill index and the verification block at the end (2026-12-17
+ * 毒茶 run, D7). The agent then ran a bare `pixo`, searched the disk for the CLI,
+ * kept the checkout path it found and built the game with OpenPixo's own Electron.
+ */
+const GAME_HOST_CLI_RULE = `OpenPixo's CLI: run it as \`${HOST_CLI} <command>\` (PowerShell: \`& $env:PIXO_NODE_BIN $env:PIXO_BIN <command>\`), also where a skill, a note or these instructions write \`${PRODUCT_CLI_NAME} <command>\`. \`${PRODUCT_CLI_NAME}\` is not on PATH. Never search the disk for the CLI or type out the paths these variables hold. Read a skill at the path Project skills gives (a staged copy in the project's \`.pixo-skills/\` folder); do not browse OpenPixo's own folders for skills or tools.`;
+const GAME_PROJECT_BOUNDARY_RULE = 'Keep the game self-contained. Everything it needs to check, build, run or package lives in the project folder and is declared there: a tool such as a bundler or a desktop wrapper (for example `electron`) goes in the game\'s own dependencies at an exact version and is loaded from the project. Game code, scripts and configs use paths inside the project folder. Never point them outside the project folder, whether at OpenPixo\'s own files, its `node_modules`, the folder `$PIXO_BIN` is in or anywhere else on this computer: such a build works only here, and `game verify` fails it.';
 
 function engineIsKnown(profile: EngineProfile | null | undefined): profile is EngineProfile {
   return Boolean(profile) && profile!.engine !== 'unknown' && profile!.confidence !== 'unknown';

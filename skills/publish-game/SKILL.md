@@ -2,9 +2,9 @@
 name: publish-game
 en_name: Publish a web game
 zh_name: 发布网页游戏
-description: "Put a web game on a public link anyone can play with pixo publish, update it, read refusals and report the link. Only when the creator asks. Not for Godot, Unity or Unreal builds, Steam or itch.io."
-en_description: "Put a web game on a public link anyone can play with pixo publish, update it, read refusals and report the link. Only when the creator asks. Not for Godot, Unity or Unreal builds, Steam or itch.io."
-zh_description: "在创作者要求时用 pixo publish 把网页游戏放到任何人都能玩的公开链接上，更新链接、解读拒绝原因并汇报链接；不用于 Godot、Unity、Unreal 构建，也不用于 Steam 或 itch.io。"
+description: "Put a web game on a public link anyone can play with pixo publish, update it, read refusals and report the link, or package it as a Windows desktop build. Only when the creator asks. Not for Godot, Unity or Unreal builds, or for Steam or itch.io uploads."
+en_description: "Put a web game on a public link anyone can play with pixo publish, update it, read refusals and report the link, or package it as a Windows desktop build. Only when the creator asks. Not for Godot, Unity or Unreal builds, or for Steam or itch.io uploads."
+zh_description: "在创作者要求时用 pixo publish 把网页游戏放到任何人都能玩的公开链接上，更新链接、解读拒绝原因并汇报链接，或把网页游戏打包成 Windows 桌面版；不用于 Godot、Unity、Unreal 构建，也不用于上传 Steam 或 itch.io。"
 triggers:
   - publish my game
   - publish the game
@@ -14,6 +14,9 @@ triggers:
   - 发布游戏
   - 分享游戏
   - 公开链接
+  - Windows desktop build
+  - desktop exe
+  - Windows 桌面版打包
 license: Apache-2.0
 pixo:
   mode: utility
@@ -41,7 +44,7 @@ pixo:
 
 Add `--project <id>` when `PIXO_PROJECT_ID` is absent, `--title <text>` (up to 80 characters) to name the game, and `--no-build` to upload the existing build output as it is. Never pass `--accept-terms` or `--pay-extra-game` yourself: they are the creator's agreement and the creator's credits.
 
-To send a single offline file instead of a link, `pixo game export --out releases/game.html --json` bundles a single-page web build into one standalone HTML file.
+To send a single offline file instead of a link, `pixo game export --out releases/game.html --json` bundles a single-page web build into one standalone HTML file. For a Windows app, see [A Windows desktop build](#a-windows-desktop-build).
 
 Other commands:
 
@@ -90,8 +93,20 @@ A refusal saying only web games can be published means the project is Godot, Uni
 
 For friends playing together on the link, use the `multiplayer-networking` skill, which adds `pixo rooms`. For leaderboards, saves, async battles and racing ghosts, the same skill adds `pixo online`. Publishing a game adds neither, and a game that already has them needs no change to publish: the same code uses the hosted backend on the link. Online features are included in the creator's plan. `pixo online status --json` shows this month's use after publishing.
 
+## A Windows desktop build
+
+When the creator asks for a desktop app (for example 「Windows 桌面版打包」), wrap the web build in Electron inside the project. The build must work from a fresh copy of the project on another computer, so everything it uses comes from the project folder.
+
+1. Declare the wrapper in the game. Add `electron` to `devDependencies` in `package.json` at an exact version (no `^` or `~`), for example with `pnpm add -D -E electron@<version>`. Electron downloads its runtime in an install script, and pnpm runs that only for allowed packages, so a pnpm project also needs `"pnpm": { "onlyBuiltDependencies": ["electron"] }` in `package.json`. Then run `pixo game install-deps --json`. A packager such as `@electron/packager` or `electron-builder` is fine too; it also goes in `devDependencies` at an exact version.
+2. Add the main process inside the project, for example `desktop/main.cjs`. It opens a `BrowserWindow` and loads the built `index.html` with `loadFile`, by a path relative to its own folder.
+3. The window loads files from disk, so build the desktop copy with relative asset paths: add `--base ./ --outDir dist-desktop` to the project's own `vite build` command. Leave `base: '/'` in the Vite config for the public link.
+4. Write the packaging script inside the project, for example `scripts/build-windows.ts`, run by a `build:win` script in `package.json`. Copy Electron's runtime from the project's own `node_modules/electron/dist`, rename `electron.exe` to the game's name, and put the main process, a `package.json` whose `main` names it, and the desktop build in `resources/app`. Keep Electron's `LICENSE` and `LICENSES.chromium.html` beside the exe. Write the result to `release/`.
+5. Resolve every path from the project root. When `node_modules/electron/dist/electron.exe` is missing, run `pixo game install-deps --json` and stop if it still fails. Never search for another copy. Never point a script or config outside the project folder, whether at OpenPixo's own Electron or `node_modules`, the folder `$PIXO_BIN` is in, a global cache or a parent folder: that build works only on this computer.
+6. Check with `pixo game verify --steps check,build --json`. It fails when a script or config points outside the project folder. Start the exe from `release/` once. Tell the creator the folder size and that the exe is unsigned, so Windows SmartScreen may warn on other computers until it is code-signed.
+
 ## Done when
 
-- [ ] The creator asked for this publish.
+- [ ] The creator asked for this publish or desktop build.
+- [ ] A desktop build declares `electron` at an exact version, builds from the project folder alone and passed `pixo game verify --steps check,build --json`.
 - [ ] `pixo publish` exited 0 and you reported `game.url`.
 - [ ] Report anything you could not check. A successful upload does not prove the game plays on the link; say so unless you or the creator opened it.
