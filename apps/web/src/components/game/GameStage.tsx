@@ -47,8 +47,8 @@ export function GameStage({ content, onRun, runDisabled, reloadKey = 0, starting
   /** Absent when this project cannot run here (no Run button then). */
   onRun?: () => void;
   runDisabled?: boolean;
-  /** Changing it reloads the live game (after tuning writes new values). */
-  reloadKey?: number;
+  /** Changing it reloads the live game (after tuning writes new values, or an agent run changed its files). */
+  reloadKey?: number | string;
   /** The walkthrough's class while it points at the stage. */
   ring?: string | undefined;
 }) {

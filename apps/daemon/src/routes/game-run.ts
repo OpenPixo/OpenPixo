@@ -30,6 +30,8 @@ export interface GameRunRoutesHandle {
     start(projectId: string): Promise<GameRunStatus>;
     /** Ends the project's game and any dependency install, and waits for both. */
     stop(projectId: string): Promise<void>;
+    /** Makes the game Run started serve these changed files (relative to its folder) and reloads its view. */
+    refresh(projectId: string, files: readonly string[]): Promise<boolean>;
   };
 }
 
@@ -207,5 +209,6 @@ export function registerGameRunRoutes(app: Express, ctx: RegisterGameRunRoutesDe
       install?.controller.abort();
       await Promise.allSettled([manager.stop(projectId), install?.pending]);
     },
+    refresh: (projectId: string, files: readonly string[]) => manager.refresh(projectId, files),
   } });
 }

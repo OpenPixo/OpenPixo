@@ -113,6 +113,11 @@ toolbar: [▶ 运行 | ■ 停止]  [验证]  [试玩 ▾preset]          status
   `/game/verify/latest` or the last playtest. Native engines (Unity, Godot,
   desktop) run in their own window; the stage says so and keeps the last
   screenshot.
+- **After an agent run** that changed files, the daemon sets each changed
+  file's modification time to now (from the run's checkpoint diff, content
+  untouched) so the running web game's dev server sees every change even if
+  its watcher missed the write, then sets `GameRunStatus.refreshedAt`. A new
+  value reloads the iframe once. Projects without checkpoints get neither.
 - **Run / Verify / Playtest** keep their behaviour and daemon calls; only
   their container changes from `Dialog` to inline sections. Dependency
   install, missing-tool guidance and error details render inline under the

@@ -136,6 +136,11 @@ export interface GameRunStatus {
   logRef?: string;
   /** Bounded recent output, also available after the process exits. */
   logTail?: string;
+  /**
+   * When the daemon last made the running web game serve an agent run's changed files.
+   * A view showing the game reloads it when this changes.
+   */
+  refreshedAt?: number;
 }
 
 export interface GameVerifyResult {
