@@ -2,8 +2,8 @@ import type { SidecarStopReason } from "@openpixo/sidecar";
 
 /**
  * Why desktop main is shutting down. Every quit entry point passes one and the
- * shutdown log names it, so an orderly exit nobody asked for (a hidden window
- * that closed during a long run) can be traced to its trigger.
+ * shutdown log names it, so an orderly exit nobody expected (a desktop that
+ * closed by itself during a long run) can be traced to its trigger.
  *
  * - `before-quit`: Electron quit from outside the shutdown path (the OS, a menu
  *   role, Electron itself).
