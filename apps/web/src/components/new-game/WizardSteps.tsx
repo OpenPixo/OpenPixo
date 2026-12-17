@@ -17,13 +17,14 @@ import {
   type GameScope,
 } from '@openpixo/contracts';
 import { Check, ChevronDown, Gamepad2, ImagePlus, Mountain, Plus, Sparkles, Sprout, Trophy, X, Zap } from 'lucide-react';
-import { useT } from '../../i18n';
+import { useI18n, useT } from '../../i18n';
 import type { Dict } from '../../i18n/types';
 import {
   FEATURED_GENRES,
   GENRE_GROUPS,
   PIXEL_SIZES,
-  REFERENCE_MAX_BYTES,
+  admitReferences,
+  describeRefusedReferences,
   draftResolution,
   genreValue,
   integerScaleTo1080p,
@@ -440,7 +441,7 @@ export function ArtStep({ draft, update, showProblems, styleList, stylesLoading,
   onReferences: (next: WizardReference[]) => void; onReferenceError: (message: string | null) => void;
   beginner?: boolean;
 }) {
-  const t = useT();
+  const { t, locale } = useI18n();
   const id = useId();
   const fileRef = useRef<HTMLInputElement>(null);
   const colorRef = useRef<HTMLInputElement>(null);
@@ -455,16 +456,12 @@ export function ArtStep({ draft, update, showProblems, styleList, stylesLoading,
 
   function addFiles(files: FileList | null) {
     if (!files) return;
-    const room = referenceRoom;
-    const accepted: WizardReference[] = [];
-    let rejected: string | null = null;
-    for (const file of [...files].slice(0, Math.max(0, room))) {
-      if (!file.type.startsWith('image/')) continue;
-      if (file.size > REFERENCE_MAX_BYTES) { rejected = t('game.wizard.referenceTooLarge', { name: file.name }); continue; }
-      accepted.push({ id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, file, url: URL.createObjectURL(file) });
+    const { accepted, refused } = admitReferences([...files], Math.max(0, referenceRoom));
+    const notice = describeRefusedReferences(t, locale, refused);
+    onReferenceError(notice.length ? notice.join(' ') : null);
+    if (accepted.length) {
+      onReferences([...references, ...accepted.map(file => ({ id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, file, url: URL.createObjectURL(file) }))]);
     }
-    onReferenceError(rejected);
-    if (accepted.length) onReferences([...references, ...accepted]);
   }
 
   const styleInvalid = showProblems && !draft.styleId;

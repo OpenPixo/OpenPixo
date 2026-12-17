@@ -16,8 +16,24 @@ export const USER_APPROVAL_TTL_MS = 60_000;
 /** The fields of a signature, in order: nonce, expiry (ISO 8601), HMAC. */
 export const USER_APPROVAL_TOKEN_SEPARATOR = '~';
 
-/** The error code for a signature that is not valid for the request it came with. */
+/**
+ * The error code for a signature that is not valid for the request it came with,
+ * and for an unsigned request the user did not confirm in the system dialog.
+ */
 export const USER_APPROVAL_INVALID = 'USER_APPROVAL_INVALID';
+
+/**
+ * Why an unsigned request was not confirmed, in `error.details.reason` of a
+ * `USER_APPROVAL_INVALID` refusal: the user chose No, nobody answered in time,
+ * another confirmation was still open, or no system dialog could be shown.
+ */
+export const USER_CONFIRMATION_REFUSALS = ['denied', 'timeout', 'busy', 'unavailable'] as const;
+
+export type UserConfirmationRefusal = (typeof USER_CONFIRMATION_REFUSALS)[number];
+
+export function isUserConfirmationRefusal(value: unknown): value is UserConfirmationRefusal {
+  return typeof value === 'string' && (USER_CONFIRMATION_REFUSALS as readonly string[]).includes(value);
+}
 
 /** Every action a signature can be made for; a signature for one never passes for another. */
 export const USER_APPROVAL_ACTIONS = [

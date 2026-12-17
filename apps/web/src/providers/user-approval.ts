@@ -1,5 +1,6 @@
-import { USER_APPROVAL_HEADER, type UserApprovalAction } from '@openpixo/contracts';
+import { USER_APPROVAL_HEADER, type UserApprovalAction, type UserApprovalSignRequest } from '@openpixo/contracts';
 import { isOpenPixoHostAvailable, signHostUserApproval } from '@openpixo/host';
+import { canResend, confirmAsUser, markConfirming } from './user-confirmation';
 
 /**
  * The header that tells the daemon a money or account action is the user's own
@@ -17,4 +18,19 @@ export async function userApprovalHeaders(action: UserApprovalAction, projectId:
 /** Whether there is a desktop host to ask; without one a caller can send at once, unsigned. */
 export function canSignUserApprovals(): boolean {
   return isOpenPixoHostAvailable();
+}
+
+/**
+ * Send one of the user's own actions. In the desktop app it carries the
+ * signature for this action and project. In a browser the daemon asks in a system
+ * dialog instead, and the page says so while it waits and offers a retry when the
+ * user did not confirm (`confirmAsUser`).
+ */
+export async function fetchAsUser(approval: UserApprovalSignRequest, input: string, init: RequestInit = {}): Promise<Response> {
+  if (canSignUserApprovals()) {
+    const headers = new Headers(init.headers);
+    for (const [name, value] of Object.entries(await userApprovalHeaders(approval.action, approval.projectId))) headers.set(name, value);
+    return fetch(input, { ...init, headers });
+  }
+  return confirmAsUser(() => fetch(input, markConfirming(init)), { signal: init.signal, retryable: canResend(init.body) });
 }

@@ -1,5 +1,5 @@
 import type { ApproveArtRequest, ArtBudgetResponse, ArtSpendingMode, SetArtBudgetRequest } from '@openpixo/contracts';
-import { userApprovalHeaders } from '../providers/user-approval';
+import { fetchAsUser } from '../providers/user-approval';
 
 /** The same endpoints as `pixo game plan budget`. */
 function route(projectId: string): string {
@@ -20,11 +20,11 @@ export async function fetchArtBudget(projectId: string, signal?: AbortSignal): P
   return await response.json() as ArtBudgetResponse;
 }
 
-/** Signed in the desktop app as the user's own change (`userApprovalHeaders`). */
+/** The user's own change: signed in the desktop app, confirmed in the system dialog elsewhere (`fetchAsUser`). */
 async function post(projectId: string, url: string, request: unknown, what: string, action: 'art-budget-change' | 'art-approve'): Promise<ArtBudgetResponse> {
-  const response = await fetch(url, {
+  const response = await fetchAsUser({ action, projectId }, url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...await userApprovalHeaders(action, projectId) },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(request),
   });
   const body = await response.json().catch(() => ({})) as ArtBudgetResponse & { error?: { code?: string; message?: string } };

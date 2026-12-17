@@ -78,14 +78,34 @@ describe('SetupStep resolution', () => {
 describe('ArtStep references', () => {
   const image = (name: string) => new File(['png'], name, { type: 'image/png' });
 
-  function References({ existing, onReferences }: { existing: number; onReferences: (next: unknown[]) => void }) {
+  function References({ existing, onReferences, onReferenceError = vi.fn() }: {
+    existing: number; onReferences: (next: unknown[]) => void; onReferenceError?: (message: string | null) => void;
+  }) {
     const [draft, setDraft] = useState<WizardDraft>(emptyDraft('t'));
     return (
       <ArtStep draft={draft} update={patch => setDraft(current => ({ ...current, ...patch }))} showProblems={false}
         styleList={[]} stylesLoading={false} stylesFailed={false} onRetryStyles={vi.fn()}
-        references={[]} existingReferences={existing} onReferences={onReferences} onReferenceError={vi.fn()} />
+        references={[]} existingReferences={existing} onReferences={onReferences} onReferenceError={onReferenceError} />
     );
   }
+
+  it('names every picture it could not add, not only the last one', () => {
+    vi.stubGlobal('URL', { ...URL, createObjectURL: vi.fn(() => 'blob:x'), revokeObjectURL: vi.fn() });
+    try {
+      const onReferences = vi.fn();
+      const onReferenceError = vi.fn();
+      const huge = image('huge.png');
+      Object.defineProperty(huge, 'size', { value: 9 * 1024 * 1024 });
+      const { container } = render(<References existing={4} onReferences={onReferences} onReferenceError={onReferenceError} />);
+      fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [huge, image('a.png'), image('b.png'), image('c.png'), image('d.png')] } });
+      expect(onReferences.mock.calls[0]![0]).toHaveLength(2);
+      const message = String(onReferenceError.mock.calls.at(-1)![0]);
+      for (const name of ['huge.png', 'c.png', 'd.png']) expect(message).toContain(name);
+      expect(message).not.toContain('a.png');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 
   it('counts the pictures the game already has, so the total never passes the limit', () => {
     vi.stubGlobal('URL', { ...URL, createObjectURL: vi.fn(() => 'blob:x'), revokeObjectURL: vi.fn() });

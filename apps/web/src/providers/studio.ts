@@ -1,5 +1,5 @@
-import { userApprovalHeaders } from './user-approval';
-import type { CharacterCard, CharacterListResponse, CharacterUpdateRequest, GenerateReferenceResponse, RecipeDetail, RecipeListResponse, RecipeQuoteRequest, RecipeRun, RecipeRunListResponse, RecipeRunQuote, RecipeRunRequest, RecipeRunResponse } from '@openpixo/contracts';
+import { fetchAsUser } from './user-approval';
+import type { CharacterCard, CharacterListResponse, CharacterUpdateRequest, GenerateReferenceResponse, RecipeDetail, RecipeListResponse, RecipeQuoteRequest, RecipeRun, RecipeRunListResponse, RecipeRunQuote, RecipeRunRequest, RecipeRunResponse, UserApprovalSignRequest } from '@openpixo/contracts';
 
 
 export class StudioRequestError extends Error {
@@ -8,11 +8,9 @@ export class StudioRequestError extends Error {
 
 const projectUrl = (id: string) => `/api/projects/${encodeURIComponent(id)}`;
 
-async function request<T>(url: string, init?: RequestInit, extraHeaders: Record<string, string> = {}): Promise<T> {
-  const response = await fetch(url, {
-    ...init,
-    headers: { ...extraHeaders, ...(init?.body ? { 'Content-Type': 'application/json' } : {}) },
-  });
+async function request<T>(url: string, init?: RequestInit, approval?: UserApprovalSignRequest): Promise<T> {
+  const sent: RequestInit = { ...init, headers: init?.body ? { 'Content-Type': 'application/json' } : {} };
+  const response = approval ? await fetchAsUser(approval, url, sent) : await fetch(url, sent);
   const body = await response.json();
   // Code recipes return their actionable result with HTTP 409.
   if (!response.ok && !(response.status === 409 && body.status === 'missing-skills')) {
@@ -45,12 +43,12 @@ const runUrl = (runId: string) => `${GENERATE}/runs/${encodeURIComponent(runId)}
 /** A run at a price the user confirmed (`quoteId`) carries the desktop app's signature; a free run needs none. */
 export async function startStudioRun(projectId: string | null, body: RecipeRunRequest) {
   return request<RecipeRunResponse>(`${GENERATE}/runs`, { method: 'POST', body: JSON.stringify({ ...body, projectId }) },
-    await userApprovalHeaders('recipe-run', projectId));
+    { action: 'recipe-run', projectId });
 }
 /** Prices a run for the user to confirm; `paid: false` means their own tool makes it. Nothing is spent. */
 export async function quoteStudioRun(projectId: string | null, body: RecipeQuoteRequest) {
   return request<RecipeRunQuote>(`${GENERATE}/quote`, { method: 'POST', body: JSON.stringify({ ...body, projectId }) },
-    await userApprovalHeaders('recipe-quote', projectId));
+    { action: 'recipe-quote', projectId });
 }
 /** Runs on this machine, newest first, the user's and the agent's: one game's, or every run when no game is given. */
 export function listStudioRuns(projectId: string | null, signal?: AbortSignal) {

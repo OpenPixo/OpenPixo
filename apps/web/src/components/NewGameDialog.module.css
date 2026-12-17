@@ -633,6 +633,36 @@
   background: var(--bg-fill-tertiary);
 }
 
+.refControls {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--spacing-8, 8px);
+}
+
+.refLimit {
+  color: var(--text-muted);
+  font-size: var(--font-size-12, 12px);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.refNotice {
+  margin-top: var(--spacing-8, 8px);
+}
+
+.refNoticeLine {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.alertReason {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-size: var(--font-size-13, 13px);
+}
+
 .refThumbs {
   display: flex;
   flex-wrap: wrap;
