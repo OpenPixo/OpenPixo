@@ -24,6 +24,8 @@ import { fetchStoreCatalog, installStoreItem } from '../../src/state/store';
 import { fetchMotionCharacters, installMotion } from '../../src/providers/motion';
 import { saveGameSetup, uploadReferences } from '../../src/components/new-game/game-setup-api';
 import { openExternalUrl } from '../../src/providers/registry';
+import { confirmAsUser, resetUserConfirmationsForTests } from '../../src/providers/user-confirmation';
+import { UserConfirmationHost } from '../../src/components/UserConfirmationHost';
 import { en } from '../../src/i18n/locales/en';
 import { zhCN } from '../../src/i18n/locales/zh-CN';
 
@@ -675,6 +677,112 @@ describe('NewGameDialog (1-screen launcher)', () => {
     expect(onCreated).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: en['game.launcher.openGame'] }));
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ ok: true, projectId: 'game-id' })));
+  });
+
+  describe('reference image limit', () => {
+    const pictures = (count: number, from = 1) =>
+      Array.from({ length: count }, (_, index) => new File(['png'], `screen-${from + index}.png`, { type: 'image/png' }));
+    const pick = (files: File[]) => {
+      const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+      fireEvent.change(input, { target: { files } });
+    };
+    beforeEach(() => {
+      vi.stubGlobal('URL', { ...URL, createObjectURL: vi.fn((file: File) => `blob:${file.name}`), revokeObjectURL: vi.fn() });
+    });
+
+    it('shows the limit beside the button and names every picture that did not fit', async () => {
+      localeState.locale = 'zh-CN';
+      render(<NewGameDialog onClose={vi.fn()} onCreated={vi.fn()} />);
+      await screen.findByRole('radio', { name: 'Phaser 3 · 2D' });
+      expect(screen.getByTestId('new-game-reference-limit').textContent).toBe(translate('game.launcher.referenceLimit', { max: '6' }));
+
+      pick(pictures(10));
+
+      expect(screen.getAllByAltText(/^screen-\d+\.png$/u)).toHaveLength(6);
+      expect(screen.getByTestId('new-game-reference-limit').textContent).toBe(translate('game.launcher.referenceCount', { count: '6', max: '6' }));
+      const notice = screen.getByTestId('new-game-references-skipped');
+      expect(notice.getAttribute('role')).toBe('status');
+      expect(notice.textContent).toContain(translate('game.references.overLimit', { max: '6', names: '' }).replace(/[:：]\s*$/u, ''));
+      for (const name of ['screen-7.png', 'screen-8.png', 'screen-9.png', 'screen-10.png']) expect(notice.textContent).toContain(name);
+      expect(notice.textContent).not.toContain('screen-6.png');
+    });
+
+    it('names pictures that are too large, and clears the notice once dismissed', async () => {
+      render(<NewGameDialog onClose={vi.fn()} onCreated={vi.fn()} />);
+      await screen.findByRole('radio', { name: 'Phaser 3 · 2D' });
+      const huge = new File(['png'], 'huge.png', { type: 'image/png' });
+      Object.defineProperty(huge, 'size', { value: 9 * 1024 * 1024 });
+
+      pick([huge, ...pictures(1)]);
+
+      expect(screen.getAllByAltText(/^screen-\d+\.png$/u)).toHaveLength(1);
+      const notice = screen.getByTestId('new-game-references-skipped');
+      expect(notice.textContent).toContain('huge.png');
+      fireEvent.click(within(notice).getByRole('button', { name: en['common.dismiss'] }));
+      expect(screen.queryByTestId('new-game-references-skipped')).toBeNull();
+    });
+
+    it('says which pictures attached on Home were left out', async () => {
+      render(<NewGameDialog initialFiles={pictures(8)} onClose={vi.fn()} onCreated={vi.fn()} />);
+      await screen.findByRole('radio', { name: 'Phaser 3 · 2D' });
+      expect(screen.getAllByAltText(/^screen-\d+\.png$/u)).toHaveLength(6);
+      const notice = screen.getByTestId('new-game-references-skipped');
+      expect(notice.textContent).toContain('screen-7.png');
+      expect(notice.textContent).toContain('screen-8.png');
+    });
+  });
+
+  describe('outside the desktop app, where the daemon asks in a system dialog', () => {
+    const refusal = (reason: string, message: string) =>
+      Response.json({ error: { code: 'USER_APPROVAL_INVALID', message, details: { reason } } }, { status: 403 });
+    beforeEach(() => {
+      vi.mocked(isOpenPixoHostAvailable).mockReturnValue(false);
+      resetUserConfirmationsForTests();
+    });
+    afterEach(() => resetUserConfirmationsForTests());
+
+    it('tells the user to answer the OpenPixo system dialog while creation waits, then retries a missed one', async () => {
+      localeState.locale = 'zh-CN';
+      const answers: Array<(response: Response) => void> = [];
+      vi.mocked(createGameFromTemplate).mockImplementation(async () => {
+        const response = await confirmAsUser(() => new Promise<Response>(resolve => answers.push(resolve)));
+        const body = await response.json();
+        if (!response.ok) throw new GameTemplateRequestError(body.error.message, response.status, body.error.code);
+        return body as CreateGameFromTemplateResponse;
+      });
+      const onCreated = vi.fn();
+      render(<><NewGameDialog onClose={vi.fn()} onCreated={onCreated} /><UserConfirmationHost /></>);
+      await screen.findByRole('radio', { name: 'Phaser 3 · 2D' });
+      fireEvent.click(screen.getByTestId('new-game-submit'));
+
+      await waitFor(() => expect(screen.getByTestId('new-game-submit').textContent).toBe(zhCN['game.launcher.waitingForConfirmation']));
+      expect(screen.getByTestId('user-confirmation-waiting').textContent).toContain(zhCN['approval.waiting.title']);
+
+      await act(async () => { answers[0]!(refusal('timeout', 'The OpenPixo system dialog was not answered within 60 seconds.')); });
+      const prompt = await screen.findByRole('alertdialog');
+      expect(prompt.textContent).toContain(zhCN['approval.refused.timeout']);
+      expect(prompt.textContent).toContain('The OpenPixo system dialog was not answered within 60 seconds.');
+      fireEvent.click(within(prompt).getByRole('button', { name: zhCN['approval.refused.retry'] }));
+
+      await waitFor(() => expect(answers).toHaveLength(2));
+      await act(async () => { answers[1]!(Response.json(created)); });
+      await waitFor(() => expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ ok: true, projectId: 'game-id' })));
+    });
+
+    it('shows the daemon reason in the dialog when the user gives up, and keeps Create available', async () => {
+      vi.mocked(createGameFromTemplate).mockRejectedValue(
+        new GameTemplateRequestError('You chose No in the OpenPixo system dialog.', 403, 'USER_APPROVAL_INVALID'));
+      render(<NewGameDialog onClose={vi.fn()} onCreated={vi.fn()} />);
+      await screen.findByRole('radio', { name: 'Phaser 3 · 2D' });
+      fireEvent.click(screen.getByTestId('new-game-submit'));
+
+      const alert = await screen.findByRole('alert');
+      expect(alert.textContent).toContain(en['game.dialog.confirmationRefused']);
+      expect(alert.textContent).not.toBe(en['game.createFailed']);
+      const reason = screen.getByText('You chose No in the OpenPixo system dialog.');
+      expect(reason.closest('details')).toBeNull();
+      await waitFor(() => expect((screen.getByTestId('new-game-submit') as HTMLButtonElement).disabled).toBe(false));
+    });
   });
 
   it('keeps reference thumbnails under StrictMode and lets go of them on unmount', async () => {

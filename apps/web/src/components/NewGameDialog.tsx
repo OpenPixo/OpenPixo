@@ -16,6 +16,7 @@ import {
   DialogFooter,
   DialogTitle,
   Input,
+  Notice,
   Select,
   Textarea,
   VisuallyHidden,
@@ -29,6 +30,7 @@ import {
   gameStarterKit,
   gameStarterModules,
   gameTemplateConflicts,
+  USER_APPROVAL_INVALID,
   type CheckGameTargetResponse,
   type GameEngineOption,
   type GameFolderNameProblem,
@@ -57,6 +59,7 @@ import { pickLocalFolderPath } from '../state/projects';
 import { fetchStoreCatalog, installStoreItem } from '../state/store';
 import { fetchMotionCharacters, installMotion, motionPoster } from '../providers/motion';
 import { openExternalUrl } from '../providers/registry';
+import { useUserConfirmationState } from '../providers/user-confirmation';
 import {
   isAbsoluteFolderPath,
   pickerTokenExpiry,
@@ -77,9 +80,10 @@ import { itemTitle } from './store/workshop-catalog';
 import {
   GENRE_GROUPS,
   SAMPLE_TEMPLATE_ID,
+  admitReferences,
   buildKickoffMessage,
-  canBecomeReference,
   clearDraft,
+  describeRefusedReferences,
   draftToSetup,
   emptyDraft,
   engineInstallHelp,
@@ -101,6 +105,7 @@ import {
   withSuggestedLanguages,
   withSuggestedSetup,
   type GenrePreset,
+  type RefusedReference,
   type WizardDraft,
   type WizardReference,
 } from './new-game/wizard-state';
@@ -205,9 +210,15 @@ export function NewGameDialog({
     () => withSuggestedLanguages(ownDraft, suggestedLanguages(locale, false)),
     [ownDraft, locale],
   );
+  // Home attachments obey the same limit, and the ones left out are named like any other pick.
+  const [initialAdmission] = useState(() => admitReferences(initialFiles ?? [], GAME_SETUP_LIMITS.references));
   const [references, setReferences] = useState<WizardReference[]>(() =>
-    initialFiles?.length ? referencesFromFiles(initialFiles) : [],
+    initialAdmission.accepted.length ? referencesFromFiles(initialAdmission.accepted) : [],
   );
+  /** Pictures from the last pick that were not added, named in a notice until the next pick or a dismissal. */
+  const [refusedReferences, setRefusedReferences] = useState<RefusedReference[]>(initialAdmission.refused);
+  /** Outside the desktop app the daemon asks in a system dialog; the button says so while it waits. */
+  const { waiting: awaitingConfirmation } = useUserConfirmationState();
   const [selectedPack, setSelectedPack] = useState<StoreCatalogItem | null>(initialPack ?? null);
   const [availablePacks, setAvailablePacks] = useState<StoreCatalogItem[]>(() => (initialPack ? [initialPack] : []));
   const [motionItems, setMotionItems] = useState<MotionCharacter[]>([]);
@@ -236,7 +247,7 @@ export function NewGameDialog({
   const [openRequest, setOpenRequest] = useState(0);
   const openMore = () => setOpenRequest(count => count + 1);
   const [check, setCheck] = useState<CheckState | null>(null);
-  const [error, setError] = useState<{ message: string; detail?: string } | null>(() =>
+  const [error, setError] = useState<{ message: string; detail?: string; reason?: string } | null>(() =>
     initialError ? localizedError(initialError, 'game.createFailed') : null,
   );
 
@@ -267,6 +278,10 @@ export function NewGameDialog({
 
   function localizedError(caught: unknown, fallback: keyof Dict) {
     const code = caught instanceof GameTemplateRequestError ? caught.code : undefined;
+    // The daemon's own reason (said No, no answer in time…) is the useful part, so it stays in view.
+    if (code === USER_APPROVAL_INVALID && caught instanceof Error) {
+      return { message: t('game.dialog.confirmationRefused'), ...(caught.message ? { reason: caught.message } : {}) };
+    }
     const key = gameCreationErrorKey(code);
     return {
       message: t(key ?? fallback),
@@ -524,14 +539,12 @@ export function NewGameDialog({
   }
 
   function handleAddReferences(event: ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(event.target.files ?? []).filter(canBecomeReference);
+    const files = Array.from(event.target.files ?? []);
     event.target.value = '';
     if (!files.length) return;
-    setReferences(current => {
-      const remaining = Math.max(0, GAME_SETUP_LIMITS.references - current.length);
-      if (!remaining) return current;
-      return [...current, ...referencesFromFiles(files.slice(0, remaining))];
-    });
+    const { accepted, refused } = admitReferences(files, Math.max(0, GAME_SETUP_LIMITS.references - references.length));
+    setRefusedReferences(refused);
+    if (accepted.length) setReferences(current => [...current, ...referencesFromFiles(accepted)]);
   }
 
   function removeReference(refId: string) {
@@ -745,6 +758,8 @@ export function NewGameDialog({
   };
   const targetPath = preview && preview.name ? `${preview.parent}${preview.name}` : '';
   const hasInstallingAssets = Boolean(selectedPack || selectedMotionIds.length > 0 || references.length > 0);
+  const refusedNotice = describeRefusedReferences(t, locale, refusedReferences);
+  const referenceLimitId = `${id}-reference-limit`;
 
   return (
     <div onKeyDown={event => { if (event.key === 'Escape' && picking) { event.preventDefault(); stopWaiting(); } }}>
@@ -783,7 +798,10 @@ export function NewGameDialog({
           <DialogBody className={styles.launcherBody}>
             {error ? (
               <div>
-                <p className={styles.alert} role="alert">{error.message}</p>
+                <p className={styles.alert} role="alert">
+                  {error.message}
+                  {error.reason ? <span className={styles.alertReason}>{error.reason}</span> : null}
+                </p>
                 {error.detail ? <details className={styles.details}><summary>{t('game.errorDetails')}</summary><pre>{error.detail}</pre></details> : null}
               </div>
             ) : null}
@@ -821,15 +839,23 @@ export function NewGameDialog({
                     hidden
                     onChange={handleAddReferences}
                   />
-                  <button
-                    type="button"
-                    className={styles.refTrigger}
-                    disabled={busy || references.length >= GAME_SETUP_LIMITS.references}
-                    onClick={() => refInputRef.current?.click()}
-                  >
-                    <ImagePlus size={14} aria-hidden="true" />
-                    {t('game.launcher.addReference')}
-                  </button>
+                  <div className={styles.refControls}>
+                    <span id={referenceLimitId} className={styles.refLimit} data-testid="new-game-reference-limit">
+                      {references.length
+                        ? t('game.launcher.referenceCount', { count: String(references.length), max: String(GAME_SETUP_LIMITS.references) })
+                        : t('game.launcher.referenceLimit', { max: String(GAME_SETUP_LIMITS.references) })}
+                    </span>
+                    <button
+                      type="button"
+                      className={styles.refTrigger}
+                      disabled={busy || references.length >= GAME_SETUP_LIMITS.references}
+                      aria-describedby={referenceLimitId}
+                      onClick={() => refInputRef.current?.click()}
+                    >
+                      <ImagePlus size={14} aria-hidden="true" />
+                      {t('game.launcher.addReference')}
+                    </button>
+                  </div>
                 </div>
                 <Textarea
                   ref={ideaRef}
@@ -859,6 +885,21 @@ export function NewGameDialog({
                       </div>
                     ))}
                   </div>
+                ) : null}
+                {refusedNotice.length ? (
+                  <Notice
+                    tone="warning"
+                    className={styles.refNotice}
+                    data-testid="new-game-references-skipped"
+                    action={(
+                      <Button variant="ghost" size="sm" aria-label={t('common.dismiss')} title={t('common.dismiss')}
+                        onClick={() => setRefusedReferences([])}>
+                        <X size={12} aria-hidden="true" />
+                      </Button>
+                    )}
+                  >
+                    {refusedNotice.map(line => <span key={line} className={styles.refNoticeLine}>{line}</span>)}
+                  </Notice>
                 ) : null}
               </div>
             ) : null}
@@ -1397,7 +1438,8 @@ export function NewGameDialog({
                 {made
                   ? t('game.launcher.openGame')
                   : creating
-                    ? t(hasInstallingAssets ? 'game.launcher.installingAssets' : 'game.creating')
+                    ? t(awaitingConfirmation ? 'game.launcher.waitingForConfirmation'
+                      : hasInstallingAssets ? 'game.launcher.installingAssets' : 'game.creating')
                     : t(startsPlanning ? 'game.wizard.createAndPlan' : 'game.create')}
               </Button>
             </div>

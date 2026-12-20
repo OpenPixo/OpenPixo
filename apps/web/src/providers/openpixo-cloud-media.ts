@@ -1,18 +1,18 @@
 import type {
   MediaGenerationRequest, OpenPixoGenerationParams, OpenPixoGenerationQuote, OpenPixoGenerationServicesResponse,
-  OpenPixoMediaGenerationFields,
+  OpenPixoMediaGenerationFields, UserApprovalSignRequest,
 } from '@openpixo/contracts';
 import { OpenPixoAccountRequestError } from './openpixo-account';
-import { userApprovalHeaders } from './user-approval';
+import { fetchAsUser } from './user-approval';
 
 /**
  * Hosted generation paid with credits. Quotes come from the daemon's cloud-media
  * routes; spending happens only through the shared media generate route with the
  * quote the user just confirmed and a request id reused by every retry.
  */
-async function json<T>(url: string, init?: RequestInit, extraHeaders: Record<string, string> = {}): Promise<T> {
-  const response = await fetch(url, { cache: 'no-store', ...init,
-    headers: init?.body ? { 'Content-Type': 'application/json', ...extraHeaders } : extraHeaders });
+async function json<T>(url: string, init?: RequestInit, approval?: UserApprovalSignRequest): Promise<T> {
+  const sent: RequestInit = { cache: 'no-store', ...init, headers: init?.body ? { 'Content-Type': 'application/json' } : {} };
+  const response = approval ? await fetchAsUser(approval, url, sent) : await fetch(url, sent);
   const body = await response.json().catch(() => null) as { error?: { code?: unknown; message?: unknown; reason?: unknown } | string } | null;
   if (!response.ok) {
     const error = typeof body?.error === 'object' ? body.error : null;
@@ -31,7 +31,7 @@ export const quoteCloudMedia = async (projectId: string, service: string, params
   json<OpenPixoGenerationQuote>(`/api/projects/${encodeURIComponent(projectId)}/media/openpixo-quote`, { method: 'POST',
     body: JSON.stringify({ service, prompt: params.prompt, ...(params.resolution ? { resolution: params.resolution } : {}), ...(params.aspect ? { aspect: params.aspect } : {}),
       ...(params.style ? { style: params.style } : {}), ...(params.duration !== undefined ? { duration: params.duration } : {}), images }) },
-  await userApprovalHeaders('media-quote', projectId));
+  { action: 'media-quote', projectId });
 
 export async function generateCloudMedia(projectId: string, request: { service: string; surface?: 'image' | 'audio' | 'model3d'; params: OpenPixoGenerationParams; output: string; images?: string[] } & Omit<OpenPixoMediaGenerationFields, 'style'>) {
   const body: MediaGenerationRequest & OpenPixoMediaGenerationFields = {
@@ -43,7 +43,7 @@ export async function generateCloudMedia(projectId: string, request: { service: 
     quoteId: request.quoteId, cloudRequestId: request.cloudRequestId,
   };
   return json<{ taskId: string }>(`/api/projects/${encodeURIComponent(projectId)}/media/generate`, { method: 'POST', body: JSON.stringify(body) },
-    await userApprovalHeaders('media-generate', projectId));
+    { action: 'media-generate', projectId });
 }
 
 export interface MediaTaskWait {

@@ -1,0 +1,83 @@
+/* Above the dialog stack (dialogs start at z-index 1500), so it shows over the
+   new-game dialog that sent the request. A short delay keeps an instant answer
+   such as RUN_ACTIVE from flashing it. */
+.waiting {
+  position: fixed;
+  top: 16px;
+  left: 50%;
+  z-index: 2400;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: max-content;
+  max-width: min(440px, calc(100vw - 32px));
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+  -webkit-backdrop-filter: var(--glass-backdrop);
+  backdrop-filter: var(--glass-backdrop);
+  box-shadow: var(--shadow-md);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.45;
+  transform: translateX(-50%);
+  animation: waiting-in 200ms cubic-bezier(0.23, 1, 0.32, 1) 250ms both;
+  pointer-events: none;
+}
+
+.icon {
+  display: inline-flex;
+  margin-top: 2px;
+  color: var(--accent, currentColor);
+}
+
+.text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.title {
+  font-weight: 600;
+}
+
+.body {
+  color: var(--text-muted);
+}
+
+.explanation {
+  margin: 0;
+}
+
+.request {
+  margin: 8px 0 0;
+  font-size: 13px;
+}
+
+.reason {
+  margin: 4px 0 0;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+@keyframes waiting-in {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .waiting {
+    animation: waiting-fade 1ms linear 250ms both;
+  }
+  @keyframes waiting-fade {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+}

@@ -1,8 +1,11 @@
 import { execFile } from 'node:child_process';
 import path from 'node:path';
-import { USER_APPROVAL_TTL_MS, type UserApprovalSignRequest } from '@openpixo/contracts';
+import { USER_APPROVAL_TTL_MS, type UserApprovalSignRequest, type UserConfirmationRefusal } from '@openpixo/contracts';
 
-export type UserConfirmation = (scope: UserApprovalSignRequest, method: string, body: unknown) => Promise<boolean>;
+/** How a confirmation ended. A broker may answer `true` for approved and `false` for denied. */
+export type UserConfirmationOutcome = 'approved' | UserConfirmationRefusal;
+
+export type UserConfirmation = (scope: UserApprovalSignRequest, method: string, body: unknown) => Promise<boolean | UserConfirmationOutcome>;
 
 // Never display prompts, arbitrary command text, credentials or raw request data.
 export function confirmationMessage(scope: UserApprovalSignRequest, method: string, input: unknown): string {
@@ -34,32 +37,71 @@ export function confirmationMessage(scope: UserApprovalSignRequest, method: stri
   return lines.join('\n');
 }
 
+/** The Windows box closes itself this long after it opens, before the daemon stops waiting. */
+export const WINDOWS_BOX_TIMEOUT_SECONDS = Math.max(10, Math.floor(USER_APPROVAL_TTL_MS / 1000) - 5);
+
+/**
+ * The Windows box. The daemon runs in the background, and Windows applies
+ * MB_TOPMOST and MB_SETFOREGROUND only for a process that may take the
+ * foreground, so a box of its own can open behind other windows. Windows itself
+ * shows a box sent with WTSSendMessage to the user's session: it stays above
+ * other windows and closes itself after its timeout, answering IDTIMEOUT
+ * (32000), so none is left behind once the daemon has stopped waiting. Without
+ * that API it falls back to a box of its own (MB_TOPMOST | MB_SETFOREGROUND,
+ * 0x50000, which WinForms passes through). Style 0x50134 is Yes/No, a warning
+ * icon and No as the default. Only base64 data enters this static script.
+ * Exit 0 is Yes, 1 No, 2 no answer in time and 3 no box.
+ */
+export function windowsConfirmationScript(message: string): string {
+  const text = Buffer.from(message, 'utf8').toString('base64');
+  return [
+    "$ErrorActionPreference = 'Stop'",
+    "$text = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + text + "'))",
+    "$title = 'OpenPixo'",
+    '$answer = $null',
+    'try { Add-Type -Namespace OpenPixoConfirm -Name Session -MemberDefinition '
+      + `'[DllImport("wtsapi32.dll", CharSet = CharSet.Unicode)] public static extern bool WTSSendMessageW(IntPtr server, int session, string title, int titleBytes, string message, int messageBytes, int style, int timeoutSeconds, out int response, bool wait);'`
+      + '; $response = 0'
+      + '; if ([OpenPixoConfirm.Session]::WTSSendMessageW([IntPtr]::Zero, [Diagnostics.Process]::GetCurrentProcess().SessionId, $title, $title.Length * 2, $text, $text.Length * 2, 0x50134, '
+      + WINDOWS_BOX_TIMEOUT_SECONDS + ', [ref]$response, $true)) { $answer = $response } } catch { }',
+    'if ($null -eq $answer) { try { Add-Type -AssemblyName System.Windows.Forms'
+      + "; $answer = [int][Windows.Forms.MessageBox]::Show($text, $title, 'YesNo', 'Warning', 'Button2', [Enum]::ToObject([Windows.Forms.MessageBoxOptions], 0x50000)) } catch { exit 3 } }",
+    'if ($answer -eq 6) { exit 0 }',
+    'if ($answer -eq 32000) { exit 2 }',
+    'exit 1',
+  ].join('; ');
+}
+
+/**
+ * Exit 0 is Yes and exit 1 is No for every platform's helper (PowerShell,
+ * osascript's Deny, zenity's No). Exit 2 from the Windows helper, or a helper
+ * killed at the time limit, was not answered in time. Anything else means no
+ * dialog could be shown.
+ */
+export function confirmationOutcome(error: (Error & { code?: unknown; killed?: boolean; signal?: unknown }) | null): UserConfirmationOutcome {
+  if (!error) return 'approved';
+  if (error.killed || (typeof error.signal === 'string' && error.signal.length > 0) || error.code === 2) return 'timeout';
+  return error.code === 1 ? 'denied' : 'unavailable';
+}
+
 let pending = false;
 
-/** A missing GUI, failure, timeout, or concurrent request is a refusal. */
+/** A missing GUI, failure, timeout, or concurrent request is a refusal, and says which. */
 export const confirmNativeAction: UserConfirmation = async (scope, method, body) => {
-  if (pending) return false;
+  if (pending) return 'busy';
   pending = true;
   try {
     const message = confirmationMessage(scope, method, body);
     const { SystemRoot, WINDIR, DISPLAY, WAYLAND_DISPLAY, XDG_RUNTIME_DIR, HOME, USERPROFILE, TEMP, TMP } = process.env;
     const env = { SystemRoot, WINDIR, DISPLAY, WAYLAND_DISPLAY, XDG_RUNTIME_DIR, HOME, USERPROFILE, TEMP, TMP };
-    const run = (executable: string, args: string[]) => new Promise<boolean>(resolve => {
+    const run = (executable: string, args: string[]) => new Promise<UserConfirmationOutcome>(resolve => {
       execFile(executable, args, { windowsHide: true, env, timeout: USER_APPROVAL_TTL_MS, maxBuffer: 1024 },
-        error => resolve(!error));
+        error => resolve(confirmationOutcome(error)));
     });
     if (process.platform === 'win32') {
-      if (!SystemRoot || !path.isAbsolute(SystemRoot)) return false;
+      if (!SystemRoot || !path.isAbsolute(SystemRoot)) return 'unavailable';
       const shell = path.join(SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-      // Only base64 data enters this static script. "No" is the default.
-      const text = Buffer.from(message, 'utf8').toString('base64');
-      return await run(shell, ['-NoProfile', '-NonInteractive', '-Sta', '-Command', [
-        "$ErrorActionPreference = 'Stop'",
-        'Add-Type -AssemblyName System.Windows.Forms',
-        "$text = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + text + "'))",
-        "if ([Windows.Forms.MessageBox]::Show($text, 'OpenPixo', 'YesNo', 'Warning', 'Button2') -eq 'Yes') { exit 0 }",
-        'exit 1',
-      ].join('; ')]);
+      return await run(shell, ['-NoProfile', '-NonInteractive', '-Sta', '-Command', windowsConfirmationScript(message)]);
     }
     if (process.platform === 'darwin') {
       return await run('/usr/bin/osascript', ['-e', 'on run argv',

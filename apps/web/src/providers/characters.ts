@@ -5,7 +5,7 @@ import {
   type CharacterTuning, type CharacterUpdate, type CharacterWear, type InstalledCharacter, type LocalCharacter, type UserApprovalAction,
 } from '@openpixo/contracts';
 import { isCloudAccountAvailable, useOpenPixoAccount } from '../hooks/useOpenPixoAccount';
-import { canSignUserApprovals, userApprovalHeaders } from './user-approval';
+import { fetchAsUser } from './user-approval';
 
 /** Daemon client for animated characters. The daemon is the only one that talks to the cloud. */
 export class CharacterRequestError extends Error {
@@ -18,15 +18,14 @@ export class CharacterRequestError extends Error {
 const KNOWN = new Set<string>(CHARACTER_ERROR_CODES);
 export const characterErrorCode = (error: unknown): CharacterErrorCode | null => error instanceof CharacterRequestError ? error.code : null;
 
-/** `approval`: one of the user's own actions, signed in the desktop app (`userApprovalHeaders`). */
+/** `approval`: one of the user's own actions (`fetchAsUser`). */
 async function send(url: string, method: string, body?: unknown, signal?: AbortSignal, approval?: UserApprovalAction): Promise<Response> {
   let response: Response;
   try {
-    // Without a desktop host the request starts at once, as it always did.
     const action = approval ?? (method !== 'GET' && url.startsWith('/api/characters/') ? 'character-manage' : undefined);
-    const signed = action && canSignUserApprovals() ? await userApprovalHeaders(action, null) : {};
-    response = await fetch(url, { method, cache: 'no-store', ...(signal ? { signal } : {}),
-      ...(body === undefined ? { headers: signed } : { headers: { 'Content-Type': 'application/json', ...signed }, body: JSON.stringify(body) }) });
+    const init: RequestInit = { method, cache: 'no-store', ...(signal ? { signal } : {}),
+      ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) };
+    response = action ? await fetchAsUser({ action, projectId: null }, url, init) : await fetch(url, init);
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') throw error;
     throw new CharacterRequestError('The daemon could not be reached.', null, 0);

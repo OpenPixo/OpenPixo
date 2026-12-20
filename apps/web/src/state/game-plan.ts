@@ -1,13 +1,13 @@
 import type { GamePlanResponse, ApproveGamePlanRequest, ApproveGamePlanResponse, StartNextStageConversationRequest, StartNextStageConversationResponse } from '@openpixo/contracts';
-import { userApprovalHeaders } from '../providers/user-approval';
+import { fetchAsUser } from '../providers/user-approval';
 import type { Project } from '../types';
 
 /** The user approves a new game's plan; same endpoint as `pixo game plan approve`. */
 export async function approveGamePlan(projectId: string, proposal: ApproveGamePlanRequest['proposal']): Promise<Project> {
   const request: ApproveGamePlanRequest = { proposal };
-  const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/game-plan/approve`, {
+  const response = await fetchAsUser({ action: 'game-plan-approve', projectId }, `/api/projects/${encodeURIComponent(projectId)}/game-plan/approve`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...await userApprovalHeaders('game-plan-approve', projectId) },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(request),
   });
   const body = await response.json() as ApproveGamePlanResponse & { error?: { message?: string } };

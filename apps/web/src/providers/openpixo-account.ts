@@ -1,4 +1,4 @@
-import type { OpenPixoUpgradePaymentRequest, OpenPixoUpgradePaymentResponse } from '@openpixo/contracts';
+import type { OpenPixoUpgradePaymentRequest, OpenPixoUpgradePaymentResponse, UserApprovalSignRequest } from '@openpixo/contracts';
 import type {
   ExchangeRatesResponse,
   OpenPixoAgentCatalogResponse,
@@ -18,7 +18,7 @@ import type {
   StartGoogleSignInResponse,
 } from '@openpixo/contracts';
 import { OPENPIXO_ACCOUNT_ERROR_CODES } from '@openpixo/contracts';
-import { userApprovalHeaders } from './user-approval';
+import { fetchAsUser } from './user-approval';
 
 /**
  * Daemon client for the OpenPixo account and credits routes. The daemon holds
@@ -46,12 +46,10 @@ export function accountErrorCode(error: unknown): OpenPixoAccountErrorCode | nul
   return error instanceof OpenPixoAccountRequestError ? error.code : null;
 }
 
-async function request<T>(url: string, init?: RequestInit, extraHeaders: Record<string, string> = {}): Promise<T> {
-  const response = await fetch(url, {
-    cache: 'no-store',
-    ...init,
-    headers: init?.body ? { 'Content-Type': 'application/json', ...extraHeaders } : extraHeaders,
-  });
+/** `approval`: one of the user's own actions (`fetchAsUser`). */
+async function request<T>(url: string, init?: RequestInit, approval?: UserApprovalSignRequest): Promise<T> {
+  const sent: RequestInit = { cache: 'no-store', ...init, headers: init?.body ? { 'Content-Type': 'application/json' } : {} };
+  const response = approval ? await fetchAsUser(approval, url, sent) : await fetch(url, sent);
   const body = await response.json().catch(() => null) as
     | { error?: { code?: unknown; message?: unknown; retryAfterSec?: unknown; reason?: unknown } }
     | null;
@@ -150,7 +148,7 @@ export function createOpenPixoCheckout(sku: string, paymentMethod?: OpenPixoChec
 }
 
 export async function redeemOpenPixoCode(code: string) {
-  return request<RedeemOpenPixoCodeResponse>('/api/openpixo/credits/redeem', post({ code }), await userApprovalHeaders('account-redeem', null));
+  return request<RedeemOpenPixoCodeResponse>('/api/openpixo/credits/redeem', post({ code }), { action: 'account-redeem', projectId: null });
 }
 
 export function createOpenPixoBillingPortal() {
@@ -164,16 +162,16 @@ export function previewOpenPixoPlanChange(sku: string, signal?: AbortSignal) {
 /** An upgrade can collect payment, so `expectedChargeMinor` must be what the user just agreed to. */
 export async function applyOpenPixoPlanChange(sku: string, expectedChargeMinor: number) {
   return request<OpenPixoPlanChangeResponse>('/api/openpixo/credits/plan-change', post({ sku, expectedChargeMinor }),
-    await userApprovalHeaders('account-plan-change', null));
+    { action: 'account-plan-change', projectId: null });
 }
 
 /** Abandons an upgrade waiting for verification, or undoes a pending downgrade. */
 export async function cancelOpenPixoPlanChange() {
-  return request<OpenPixoPlanChangeResponse>('/api/openpixo/credits/plan-change/cancel', post(), await userApprovalHeaders('account-plan-change', null));
+  return request<OpenPixoPlanChangeResponse>('/api/openpixo/credits/plan-change/cancel', post(), { action: 'account-plan-change', projectId: null });
 }
 
 export async function fetchOpenPixoUpgradePayment(input: OpenPixoUpgradePaymentRequest) {
   const result = await request<OpenPixoUpgradePaymentResponse>('/api/openpixo/credits/plan-change/payment', post(input),
-    await userApprovalHeaders('account-upgrade-payment', null));
+    { action: 'account-upgrade-payment', projectId: null });
   return result.url;
 }

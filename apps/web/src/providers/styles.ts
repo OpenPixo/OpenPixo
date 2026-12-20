@@ -1,18 +1,18 @@
-import type { ArtStyle, ProjectArtStyleResponse, SetProjectStyleReferenceRequest, StylesResponse } from '@openpixo/contracts';
+import type { ArtStyle, ProjectArtStyleResponse, SetProjectStyleReferenceRequest, StylesResponse, UserApprovalSignRequest } from '@openpixo/contracts';
 import type { Locale } from '../i18n';
-import { userApprovalHeaders } from './user-approval';
+import { fetchAsUser } from './user-approval';
 
 export const PROJECT_ART_STYLE_CHANGED = 'openpixo:project-art-style-changed';
 
-async function request<T>(url: string, init: RequestInit, locale?: Locale, approval?: Record<string, string>): Promise<T> {
-  const response = await fetch(url, {
+async function request<T>(url: string, init: RequestInit, locale?: Locale, approval?: UserApprovalSignRequest): Promise<T> {
+  const sent: RequestInit = {
     ...init,
     headers: {
-      ...approval,
       ...(locale ? { 'Accept-Language': locale } : {}),
       ...(init.body ? { 'Content-Type': 'application/json' } : {}),
     },
-  });
+  };
+  const response = approval ? await fetchAsUser(approval, url, sent) : await fetch(url, sent);
   const body = await response.json();
   if (!response.ok) throw new Error(body.error?.message ?? body.message ?? `HTTP ${response.status}`);
   return body as T;
@@ -39,7 +39,7 @@ export async function setProjectStyleReference(projectId: string, path: string |
   const body: SetProjectStyleReferenceRequest = path ? { path, autoReference } : { path: null };
   const result = await request<ProjectArtStyleResponse>(`/api/projects/${encodeURIComponent(projectId)}/style-reference`, {
     method: 'PUT', body: JSON.stringify(body),
-  }, locale, await userApprovalHeaders('style-reference', projectId));
+  }, locale, { action: 'style-reference', projectId });
   window.dispatchEvent(new CustomEvent(PROJECT_ART_STYLE_CHANGED, { detail: { projectId } }));
   return result;
 }

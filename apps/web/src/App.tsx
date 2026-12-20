@@ -32,6 +32,7 @@ import { MarketplaceView } from './components/MarketplaceView';
 import { PluginDetailView } from './components/PluginDetailView';
 import type { CreateInput } from './components/create-project-input';
 import { Toast } from './components/Toast';
+import { UserConfirmationHost } from './components/UserConfirmationHost';
 
 
 import { CenteredLoader } from './components/Loading';
@@ -535,6 +536,8 @@ export function App() {
       <IframeKeepAliveProvider>
         {null}
         <AppInner />
+        {/* Outside the desktop app: "answer the system dialog" and its refusals, for every screen. */}
+        <UserConfirmationHost />
       </IframeKeepAliveProvider>
     </MotionConfig>
   );

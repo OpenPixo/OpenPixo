@@ -5,14 +5,16 @@ import {
   USER_APPROVAL_INVALID,
   USER_APPROVAL_TOKEN_SEPARATOR,
   USER_APPROVAL_TTL_MS,
+  isUserConfirmationRefusal,
   userApprovalSigningText,
   type ApiErrorCode,
   type UserApprovalAction,
+  type UserConfirmationRefusal,
 } from '@openpixo/contracts';
 import { getDesktopAuthSecret } from '../desktop-auth.js';
 import { sendApiError } from './api-errors.js';
 import { isAgentToken } from './tool-request-auth.js';
-import { confirmNativeAction, type UserConfirmation } from './confirm-native-action.js';
+import { confirmNativeAction, type UserConfirmation, type UserConfirmationOutcome } from './confirm-native-action.js';
 
 /** What the guard needs from the HTTP layer; `HttpDeps` carries all of it. */
 export interface UserApprovalHttp {
@@ -49,11 +51,27 @@ export interface UserApproval {
 
 export type UserApprovalCheck =
   | ({ ok: true } & UserApproval)
-  | { ok: false; status: number; code: string; message: string };
+  | { ok: false; status: number; code: string; message: string; details?: { reason: UserConfirmationRefusal } };
 
 export const UNSIGNED_WHILE_RUNNING_MESSAGE =
   'An agent is working right now, and requests from outside the OpenPixo desktop app wait until every agent run has ended, '
   + 'because an agent could send them too. The button in the desktop app works at any time.';
+
+/** What the user reads when an unsigned request was not confirmed; `details.reason` names the case. */
+const CONFIRMATION_REFUSED: Record<UserConfirmationRefusal, string> = {
+  denied: 'You chose No in the OpenPixo system dialog, so this was not done.',
+  timeout: 'The OpenPixo system dialog was not answered in time; it closes after about a minute. '
+    + 'Try again and answer it, or use the desktop app.',
+  busy: 'Another OpenPixo system dialog is still waiting for an answer. Answer it, then try again.',
+  unavailable: 'OpenPixo could not open a system dialog on this computer. Use the desktop app.',
+};
+
+/** Anything but a clear Yes is a refusal; an answer the guard does not know fails closed. */
+function confirmationAnswer(answer: unknown): UserConfirmationOutcome {
+  if (answer === true || answer === 'approved') return 'approved';
+  if (answer === false) return 'denied';
+  return isUserConfirmationRefusal(answer) ? answer : 'unavailable';
+}
 
 /** Spent signatures by nonce, kept until they expire. One daemon process, one set. */
 const spentNonces = new Map<string, number>();
@@ -142,11 +160,11 @@ async function checkUserApproval(req: Request, http: UserApprovalHttp, scope: Us
   }
   if (anyRunActive()) return { ok: false, status: 409, code: 'RUN_ACTIVE', message: UNSIGNED_WHILE_RUNNING_MESSAGE };
   const confirm = http.confirmUserAction ?? confirmNativeAction;
-  let approved = false;
-  try { approved = await confirm(scope, req.method, req.body); } catch { /* Refuse when the broker is unavailable. */ }
-  if (!approved || req.aborted || req.socket?.destroyed || Date.now() - now >= USER_APPROVAL_TTL_MS) {
-    return { ok: false, status: 403, code: USER_APPROVAL_INVALID,
-      message: 'Confirm this action in the OpenPixo system dialog, or use the desktop app.' };
+  let outcome: UserConfirmationOutcome = 'unavailable';
+  try { outcome = confirmationAnswer(await confirm(scope, req.method, req.body)); } catch { /* Refuse when the broker is unavailable. */ }
+  if (outcome === 'approved' && (req.aborted || req.socket?.destroyed || Date.now() - now >= USER_APPROVAL_TTL_MS)) outcome = 'timeout';
+  if (outcome !== 'approved') {
+    return { ok: false, status: 403, code: USER_APPROVAL_INVALID, message: CONFIRMATION_REFUSED[outcome], details: { reason: outcome } };
   }
   if (anyRunActive()) return { ok: false, status: 409, code: 'RUN_ACTIVE', message: UNSIGNED_WHILE_RUNNING_MESSAGE };
   return { ok: true, signed: false, stillHolds: () => !anyRunActive() };
@@ -156,7 +174,7 @@ async function checkUserApproval(req: Request, http: UserApprovalHttp, scope: Us
 export async function requireUserApproval(req: Request, res: Response, http: UserApprovalHttp, scope: UserApprovalScope): Promise<UserApproval | null> {
   const check = await checkUserApproval(req, http, scope);
   if (!check.ok) {
-    sendApiError(res, check.status, check.code as ApiErrorCode, check.message);
+    sendApiError(res, check.status, check.code as ApiErrorCode, check.message, check.details ? { details: check.details } : {});
     return null;
   }
   requestApprovals.set(req, check);

@@ -4,7 +4,7 @@ import {
   type InstalledMotionCharacter, type MotionApiErrorCode, type MotionCharacter, type MotionCharactersResponse, type MotionJob, type MotionPortrait, type MotionRigMode, type MotionStatus, type UserApprovalAction,
 } from '@openpixo/contracts';
 import { isCloudAccountAvailable, useOpenPixoAccount } from '../hooks/useOpenPixoAccount';
-import { canSignUserApprovals, userApprovalHeaders } from './user-approval';
+import { fetchAsUser } from './user-approval';
 
 /** Daemon client for moving characters (Pixo Motion). The daemon is the only one that talks to the cloud. */
 export class MotionRequestError extends Error {
@@ -17,14 +17,14 @@ export class MotionRequestError extends Error {
 const KNOWN = new Set<string>(MOTION_API_ERROR_CODES);
 export const motionErrorCode = (error: unknown): MotionApiErrorCode | null => error instanceof MotionRequestError ? error.code : null;
 
-/** `approval`: one of the user's own actions, signed in the desktop app (`userApprovalHeaders`). */
+/** `approval`: one of the user's own actions (`fetchAsUser`). */
 async function send(url: string, method: string, body?: unknown, approval?: UserApprovalAction): Promise<Response> {
   let response: Response;
   const form = body instanceof FormData;
   try {
-    const signed = approval && canSignUserApprovals() ? await userApprovalHeaders(approval, null) : {};
-    response = await fetch(url, { method, cache: 'no-store', headers: body === undefined || form ? signed : { 'Content-Type': 'application/json', ...signed },
-      ...(body === undefined ? {} : form ? { body } : { body: JSON.stringify(body) }) });
+    const init: RequestInit = { method, cache: 'no-store', headers: body === undefined || form ? {} : { 'Content-Type': 'application/json' },
+      ...(body === undefined ? {} : form ? { body } : { body: JSON.stringify(body) }) };
+    response = approval ? await fetchAsUser({ action: approval, projectId: null }, url, init) : await fetch(url, init);
   } catch {
     throw new MotionRequestError('The daemon could not be reached.', null, 0);
   }
