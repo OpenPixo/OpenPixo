@@ -2316,6 +2316,9 @@ function AppInner() {
     void patchProject(projectId, { pendingPrompt: null });
   }, [route]);
 
+  // A send moves its project up the list here only. The daemon bumps updatedAt
+  // when the send saves its message; a PATCH of its own is a protected project
+  // change, which outside the desktop app opens a system dialog the user did not ask for.
   const handleTouchProject = useCallback(() => {
     const projectId = route.kind === 'project' ? route.projectId : null;
     if (!projectId) return;
@@ -2323,7 +2326,6 @@ function AppInner() {
     setProjects((curr) =>
       curr.map((p) => (p.id === projectId ? { ...p, updatedAt } : p)),
     );
-    void patchProject(projectId, { updatedAt });
   }, [route]);
 
   const handleProjectChange = useCallback((updated: Project) => {
