@@ -37,7 +37,7 @@ export function renderProjectSkillIndex(skills: readonly ProjectSkillIndexEntry[
 
 // Pure UTF-8 accounting, including supplementary characters and lone surrogates.
 // Keep Node Buffer and browser TextEncoder out of the shared contract.
-function utf8Bytes(value: string): number {
+export function utf8Bytes(value: string): number {
   let bytes = 0;
   for (const character of value) {
     const code = character.codePointAt(0)!;

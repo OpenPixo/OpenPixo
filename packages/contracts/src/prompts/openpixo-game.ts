@@ -1,5 +1,6 @@
 import { GAME_MEDIA_CONTRACT_HEADING, renderGameMediaGenerationContract } from './media-contract.js';
 import { normalizePromptLocale, promptLanguageName } from './ui-locale.js';
+import { utf8Bytes } from './skill-index.js';
 import { INTEGRATIONS } from '../settings-nav.js';
 import { PRODUCT_CLI_NAME, PRODUCT_NAME } from '../product.js';
 import { ART_BUDGET_ESTIMATE_CREDITS } from '../api/art-budget.js';
@@ -392,6 +393,17 @@ ${cli} suggest --text "<one sentence>" --project <project id> --json
 - You cannot make or order one. When the game needs one, propose it with \`suggest\` or tell the user about the Moving character page.`;
 }
 
+/** The host's check commands, shared by the Verification block and the standing rules. */
+const GAME_VERIFY_COMMANDS = [
+  '"$PIXO_NODE_BIN" "$PIXO_BIN" game verify --steps check --json',
+  '"$PIXO_NODE_BIN" "$PIXO_BIN" game verify --steps check,build,run --screenshot --json',
+  '"$PIXO_NODE_BIN" "$PIXO_BIN" game playtest --script playtest.json --duration 8 --json',
+  '"$PIXO_NODE_BIN" "$PIXO_BIN" game playtest --preset <id> [--seed <n>] --json',
+  '"$PIXO_NODE_BIN" "$PIXO_BIN" game playtest --list-presets --json',
+] as const;
+const GAME_VERIFY_PLAIN_COMMAND_RULE = 'Run each check as its own plain command, as written above: do not chain it with other commands, pipe or redirect its output, or assign it to a variable. To keep the JSON in a file, add `--report <file>`; the command saves the same JSON it prints.';
+const GAME_VERIFY_EVIDENCE_RULE = 'Never say the game builds, runs, or is verified unless a step in this run exited 0 for it.';
+
 /** Block 4: verify through the host and never claim a check that did not run. */
 export function renderGameVerificationBlock(): string {
   return `${GAME_VERIFICATION_BLOCK_HEADING}
@@ -399,23 +411,19 @@ export function renderGameVerificationBlock(): string {
 After changing code, scenes, or assets, verify through the host:
 
 \`\`\`bash
-"$PIXO_NODE_BIN" "$PIXO_BIN" game verify --steps check --json
-"$PIXO_NODE_BIN" "$PIXO_BIN" game verify --steps check,build,run --screenshot --json
-"$PIXO_NODE_BIN" "$PIXO_BIN" game playtest --script playtest.json --duration 8 --json
-"$PIXO_NODE_BIN" "$PIXO_BIN" game playtest --preset <id> [--seed <n>] --json
-"$PIXO_NODE_BIN" "$PIXO_BIN" game playtest --list-presets --json
+${GAME_VERIFY_COMMANDS.join('\n')}
 \`\`\`
 
 PowerShell: \`& $env:PIXO_NODE_BIN $env:PIXO_BIN game verify ...\`. Use \`--steps check\` for a quick pass while iterating, and the full form with \`--screenshot\` once the change is visible on screen (sprites, UI, layout, camera, effects). For web games, \`--viewport <WIDTHxHEIGHT>\` (default 1280x720) sets the window size of \`game verify --screenshot\` and \`game playtest\`: a portrait or mobile game checks its phone size (\`--viewport 540x960\`), and a desktop game that supports wide screens checks one wide size (\`--viewport 1920x1080\`). When the screen has a target picture (its layout image, or the style reference for the main screen), add \`--compare <path>\` (relative to the project folder): the report's \`comparison.image.path\` shows the target and the screenshot side by side at one height. Judge the layout against it (what the eye lands on first, the place, the biggest thing, where everything sits) before any detail.
 
-Run each check as its own plain command, as written above: do not chain it with other commands, pipe or redirect its output, or assign it to a variable. To keep the JSON in a file, add \`--report <file>\`; the command saves the same JSON it prints.
+${GAME_VERIFY_PLAIN_COMMAND_RULE}
 
 Keep visual evaluation within 60 to 90 seconds total. Publish the playable preview as soon as input works. Use one comparison for the changed screen and one short input replay. Local capture falls back to an installed browser. Do not start another vision provider, retry unavailable tools, or queue a gallery of reviews. If time runs out, leave the preview available, name any unchecked part and stop evaluating.
 
 - Read the JSON: \`status\` is \`passed\`, \`failed\`, or \`unavailable\`; each step has \`exitCode\` and \`timedOut\`; \`missingTools\` names engine tools the host could not find.
 - \`failed\`: read the failing step's log, fix the cause, and run it again. Do not re-run unchanged code hoping for a different result.
 - \`unavailable\`, or the command cannot run (missing tool, sandbox refusal, no display): say which step did not run and why. You may run the project's own scripts instead, but report them by name, not as verification.
-- Never say the game builds, runs, or is verified unless a step in this run exited 0 for it.
+- ${GAME_VERIFY_EVIDENCE_RULE}
 - If you can view images, inspect the single comparison, or choose one frame from \`screenshots[].path\` when there is no target. If you cannot, say the screenshot was not inspected and judge only by exit codes.
 - Size the checking to the request. A small change (one screen, one value, one bug) gets one full verify, one look at its screenshot, a fix for whatever looks wrong, and then your reply. Do not hunt for more to polish: put further ideas in the reply and let the user choose. Test the part you changed (for a menu, open the menu and use it), not the rest of the game unless your change can affect it. Give a one-off playtest script on stdin (\`--script -\`) instead of saving it, and do not copy screenshots into the project unless the user asks. A build stage still ends with the playtest below.
 - Difficulty, balance, pacing and win rates over many runs or seeds are measured with a rules-only simulation: a script that runs the game's own formulas with seeds and no rendering, hundreds of runs in seconds (the \`game-balance-data\` skill). Never play the whole game in real time to measure them: one such run takes minutes. Play one real run at the end of a stage to check that the simulation matches the game, and rerun the simulation after tuning. If a change affects a visible rule or interaction, also check just that action in play. A script of your own that plays the game is only for what the playtest command cannot do; say what that is in the reply and run it once per stage, not after every change.
@@ -1170,4 +1178,94 @@ export function composeOpenPixoGamePrompt(input: GameProjectPromptInput): string
     if (block.trim()) parts.push(block);
   }
   return parts.join('\n\n');
+}
+
+/**
+ * agy truncates a rule file past 24,000 bytes, on line boundaries. The standing
+ * rules stay under this cap so the daemon's frontmatter still fits.
+ */
+export const OPENPIXO_STANDING_RULES_MAX_BYTES = 20_000;
+
+export interface OpenPixoStandingRulesInput extends GameProjectPromptInput {
+  /** Absolute path of the file that holds this conversation's complete instructions. */
+  instructionsPath: string;
+  /** The `## Project skills` index exactly as the complete instructions carry it. */
+  skillIndex?: string | undefined;
+}
+
+/**
+ * What a run must not lose when its runtime compacts the conversation.
+ *
+ * Antigravity sends OpenPixo's instructions as the first user message, and its
+ * compaction replaces the history with a summary that keeps only a prefix of
+ * each earlier request: about 10k characters of a 98k prompt (毒茶 run, agy
+ * 1.5.32; reproduced on 1.6.1). The CLI form, the skill index and the verify
+ * block came later and were lost, so the agent searched the disk for the CLI and
+ * built the game against OpenPixo's checkout. Workspace rules sit in agy's
+ * system instruction, which a compaction leaves unchanged, so the daemon writes
+ * this text as a rule beside a file holding the complete instructions
+ * (docs/agent-adapters.md, "Instructions that survive compaction").
+ *
+ * Built from the same input and rules as `composeOpenPixoGamePrompt`, so it
+ * never says more than the turn allows: read-only turns get no CLI or build
+ * rules. The skill index goes last, cut on whole lines to fit.
+ */
+export function composeOpenPixoStandingRules(input: OpenPixoStandingRulesInput): string {
+  if (input.streamFormat === 'plain') return '';
+  const planning = input.gamePlan?.status === 'planning';
+  const reviewOnly = input.sessionMode === 'plan' && !planning;
+  const canBuild = !planning && !reviewOnly;
+  const sections = planning
+    ? `"${GAME_PLAN_BLOCK_HEADING}"`
+    : canBuild
+    ? `"${GAME_VERIFICATION_BLOCK_HEADING}" or "${GAME_MEDIA_CONTRACT_HEADING}"`
+    : `"${GAME_ENGINE_BLOCK_HEADING}"`;
+  const parts = [
+    '# OpenPixo standing instructions',
+    `OpenPixo, the game workbench the user works in, sent its complete instructions as the first message of this conversation. When the conversation is compacted, only the start of that message is kept; these rules stay. The complete instructions are saved in ${JSON.stringify(input.instructionsPath)}. Once a summary of earlier conversation has replaced the history, read from that file the sections the current work needs before you go on (for example ${sections}): they still apply. Leave that file and its folder unchanged.`,
+    `The selected project folder is ${input.baseDir ? JSON.stringify(input.baseDir) : 'the runtime working directory'}. Work directly in it.`,
+    renderLanguageRule(input.locale),
+    planning
+      ? `This run is read-only: the host keeps the project unchanged until the user approves the plan. Plan the game with the user as "${GAME_PLAN_BLOCK_HEADING}" in the complete instructions describes.`
+      : reviewOnly
+      ? 'This conversation is in Plan mode, and the host keeps this run read-only. Inspect and propose; wait for the user to request execution before editing files.'
+      : '',
+    'Ask the user with an inline <question-form> whose body is JSON, as "## Essential questions" in the complete instructions describes. The host returns the answers as the next user message.',
+  ];
+  if (canBuild) {
+    parts.push(
+      GAME_HOST_CLI_RULE,
+      GAME_PROJECT_BOUNDARY_RULE,
+      [
+        'After changing code, scenes or assets, check the game through the host:',
+        '',
+        '```bash',
+        ...GAME_VERIFY_COMMANDS.slice(0, 3),
+        '```',
+        '',
+        GAME_VERIFY_PLAIN_COMMAND_RULE,
+        '',
+        `${GAME_VERIFY_EVIDENCE_RULE} A build stage ends with a playtest that drives its core loop with real input; a passing screenshot alone does not make it playable.`,
+      ].join('\n'),
+    );
+  }
+  const rules = parts.filter(Boolean).join('\n\n');
+  const index = input.skillIndex?.trim();
+  if (!index) return rules;
+  return `${rules}\n\n${fitSkillIndex(index, OPENPIXO_STANDING_RULES_MAX_BYTES - utf8Bytes(rules) - 2)}`;
+}
+
+/** Whole lines of the index, from the top, then a note that more are in the complete instructions. */
+function fitSkillIndex(index: string, budget: number): string {
+  if (utf8Bytes(index) <= budget) return index;
+  const note = '- More skills than fit here are listed in the complete instructions file, under the same heading.';
+  const kept: string[] = [];
+  let used = utf8Bytes(note);
+  for (const line of index.split('\n')) {
+    const cost = utf8Bytes(line) + 1;
+    if (used + cost > budget) break;
+    kept.push(line);
+    used += cost;
+  }
+  return [...kept, note].join('\n');
 }

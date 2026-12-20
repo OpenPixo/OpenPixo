@@ -80,6 +80,7 @@ export {
 } from './http/api-errors.js';
 import { applyBakedPreviews, PLUGIN_PREVIEWS_ROUTE } from './plugins/plugin-preview-bakes.js';
 import { userFacingAgentLabel } from './user-facing-agent-label.js';
+import { stageAntigravityStandingRules } from './runtimes/antigravity-standing-rules.js';
 import { UPLOAD_DIR, composeChatAgentTextPayload, composeLiveInstructionPrompt, formatDesignFilesWorkspaceHint, formatProjectAttachmentHint, resolveChatExtraAllowedDirs, chatToolOutputDirs, describeStablePromptCache, resolveResearchCommandContract, resolveSafeProjectAttachments, resolveSafePromptImagePaths } from './runtimes/chat-prompt-inputs.js';
 import {
   recordPromptDeliveredAtSpawn,
@@ -4671,6 +4672,28 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       .map((part) => (typeof part === 'string' ? part.trim() : ''))
       .join('\n\n---\n\n');
     const currentStableHash = hashStableInstructions(stableInstructionFingerprint);
+    // Antigravity compacts a long conversation to a prefix of this prompt. A rules
+    // folder in daemon data keeps what a build must not lose, beside the complete
+    // stable instructions (runtimes/antigravity-standing-rules.ts).
+    let standingRulesDir: string | null = null;
+    if (def?.standingRulesFolder) {
+      try {
+        standingRulesDir = await stageAntigravityStandingRules({
+          dataDir: RUNTIME_DATA_DIR,
+          projectId,
+          conversationId: run.conversationId,
+          runId: run.id,
+          promptInput: selectedSkillSectionInputs,
+          skillIndex: projectSkillContext.stablePrompt,
+          instructions: [daemonSystemPrompt, runtimeToolPrompt, systemPrompt]
+            .map((part) => (typeof part === 'string' ? part.trim() : ''))
+            .filter(Boolean)
+            .join('\n\n---\n\n'),
+        });
+      } catch (err) {
+        console.warn(`[pixo] standing rules skipped: ${err?.message ?? err}`);
+      }
+    }
     // Per-section digests of the SAME inputs the fingerprint is built from, so a
     // drift event can name which one moved. `currentStableHash` above stays the
     // sole re-send decider — these only label a decision already made.
@@ -5820,6 +5843,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
           cwd: effectiveCwd,
           approvalMode,
           readOnlyTurn,
+          standingRulesDir,
           resumeSessionId: agentResumePromptPolicy.resumeSessionId,
           newSessionId: agentResumeCtx.newSessionId,
           codexProviderArgs: nativeCodexProvider?.configArgs,

@@ -36,6 +36,12 @@ export type RuntimeContext = {
   approvalMode?: AgentApprovalMode;
   /** Plan mode, including a new game before its plan is approved: the turn must not change the project. */
   readOnlyTurn?: boolean;
+  /**
+   * The daemon-owned folder of OpenPixo's standing rules for a runtime with
+   * `standingRulesFolder` (runtimes/antigravity-standing-rules.ts). Outside the
+   * project, so it goes out on read-only turns too.
+   */
+  standingRulesDir?: string | null;
   /** Enabled project MCP connections; supplied per process without changing user config. */
   codexMcpServers?: readonly McpServerConfig[];
   /** Validated non-secret native provider config overrides for this process. */
@@ -130,6 +136,14 @@ export type RuntimeAgentDef = {
   supportsCustomModel?: boolean;
   // The runtime retains a native conversation across process invocations.
   resumesSessionViaCli?: boolean;
+  /**
+   * The runtime compacts a long conversation down to a prefix of its first
+   * message but loads the rules of a workspace folder into its system prompt
+   * on every request. The daemon stages OpenPixo's standing rules in a folder
+   * it owns and passes it as `runtimeContext.standingRulesDir`
+   * (docs/agent-adapters.md, "Instructions that survive compaction").
+   */
+  standingRulesFolder?: boolean;
   // Codex and OpenCode report their own native session id in stream status.
   capturesSessionIdFromStream?: boolean;
   // Side-effect-free runtime auth status probe.

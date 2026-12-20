@@ -1,4 +1,5 @@
 import { PRODUCT_CLI_NAME } from '../src/product.js';
+import { renderProjectSkillIndex } from '../src/prompts/skill-index.js';
 import { describe, expect, it } from 'vitest';
 import type { EngineProfile } from '../src/api/game-project.js';
 import { projectHasUserArtDirection, type ProjectArtStylePromptInput } from '../src/api/styles.js';
@@ -6,6 +7,9 @@ import { GAME_ART_DECISION_HEADING, renderArtBudgetTurnNote, renderGameMediaGene
 import { IMAGE_OUTPUT_MAX_EDGE } from '../src/api/media.js';
 import {
   composeOpenPixoGamePrompt,
+  composeOpenPixoStandingRules,
+  OPENPIXO_STANDING_RULES_MAX_BYTES,
+  renderGameVerificationBlock,
   GAME_ART_STYLE_BLOCK_HEADING,
   GAME_ENGINE_BLOCK_HEADING,
   GAME_MEDIA_CONTRACT_HEADING,
@@ -519,5 +523,94 @@ describe('the host CLI and the project folder', () => {
     expect(block).toContain('desktop wrapper such as Electron');
     expect(block).toMatch(/devDependencies at an exact version/);
     expect(block).toMatch(/never OpenPixo's own copy/);
+  });
+});
+
+describe('standing rules for a runtime that compacts the first message', () => {
+  /*
+   * Antigravity (agy 1.5.32 in the 2026-12-17 毒茶 run, 1.6.1 checked offline on
+   * 2026-12-21) compacts a long conversation into a summary that keeps only a
+   * prefix of each earlier user message: about 10k characters of OpenPixo's 98k
+   * first message. Workspace rules sit in agy's system instruction, which the
+   * compaction leaves alone, so these rules carry what a build cannot lose.
+   */
+  const SKILLS = renderProjectSkillIndex([
+    { id: 'phaser-game-dev', name: 'Phaser game development', description: 'Build Phaser games.', triggers: ['phaser'], skillPath: '.pixo-skills/a1/phaser-game-dev/SKILL.md' },
+    { id: 'publish-game', name: 'Publish a game', description: 'Share or package the game.', triggers: ['publish', 'exe'], skillPath: '.pixo-skills/b2/publish-game/SKILL.md' },
+  ]);
+  const INSTRUCTIONS = 'C:/data/agent-runtime/antigravity/standing-rules/p1/c1/openpixo-instructions.md';
+  const bytes = (value: string) => new TextEncoder().encode(value).length;
+
+  it('keeps the CLI form, the project boundary, verification and the skill paths on a build turn', () => {
+    const rules = composeOpenPixoStandingRules({
+      baseDir: 'C:/Games/Tea', engineProfile: PHASER_PROFILE, locale: 'zh-CN',
+      instructionsPath: INSTRUCTIONS, skillIndex: SKILLS,
+    });
+    expect(rules).toContain(JSON.stringify(INSTRUCTIONS));
+    expect(rules).toContain(JSON.stringify('C:/Games/Tea'));
+    expect(rules).toContain('"$PIXO_NODE_BIN" "$PIXO_BIN" <command>');
+    expect(rules).toContain('& $env:PIXO_NODE_BIN $env:PIXO_BIN <command>');
+    expect(rules).toContain('not on PATH');
+    expect(rules).toMatch(/outside the project folder/);
+    expect(rules).toContain('"$PIXO_NODE_BIN" "$PIXO_BIN" game verify --steps check --json');
+    expect(rules).toContain('"$PIXO_NODE_BIN" "$PIXO_BIN" game verify --steps check,build,run --screenshot --json');
+    expect(rules).toMatch(/exited 0/);
+    expect(rules).toContain('<question-form>');
+    expect(rules).toContain('Simplified Chinese');
+    // The skill index goes in verbatim and last, so agy's line-boundary cut would take skills, not rules.
+    expect(rules.endsWith(SKILLS)).toBe(true);
+    expect(rules).toContain('.pixo-skills/b2/publish-game/SKILL.md');
+    // Small enough to send with every request: everything but the skill index.
+    expect(bytes(rules) - bytes(SKILLS)).toBeLessThan(6000);
+  });
+
+  it('points at the sections a compaction drops instead of copying them', () => {
+    const rules = composeOpenPixoStandingRules({ baseDir: '/g', instructionsPath: INSTRUCTIONS });
+    expect(rules).toMatch(/compact/i);
+    expect(rules).toContain(GAME_VERIFICATION_BLOCK_HEADING);
+    expect(rules).toContain(GAME_MEDIA_CONTRACT_HEADING);
+    expect(rules).not.toContain('## Project skills');
+  });
+
+  it('repeats the verify commands exactly as the Verification block gives them', () => {
+    const rules = composeOpenPixoStandingRules({ baseDir: '/g', instructionsPath: INSTRUCTIONS });
+    const commands = rules.split('\n').filter((line) => line.startsWith('"$PIXO_NODE_BIN" "$PIXO_BIN" game '));
+    expect(commands.length).toBeGreaterThanOrEqual(3);
+    for (const command of commands) expect(renderGameVerificationBlock()).toContain(command);
+  });
+
+  it('gives read-only turns no CLI or build rules but still says the run is read-only', () => {
+    for (const input of [
+      { baseDir: '/g', sessionMode: 'plan' as const },
+      { baseDir: '/g', gamePlan: { status: 'planning' as const } },
+    ]) {
+      const rules = composeOpenPixoStandingRules({ ...input, instructionsPath: INSTRUCTIONS, skillIndex: SKILLS });
+      expect(rules).toMatch(/read-only/);
+      expect(rules).toContain(JSON.stringify(INSTRUCTIONS));
+      expect(rules).toContain('<question-form>');
+      expect(rules).not.toContain('`pixo <command>`');
+      expect(rules).not.toContain('game verify');
+      expect(rules).not.toMatch(/outside the project folder/);
+    }
+  });
+
+  it('is empty for a text-only provider, which has no tools and no rules folder', () => {
+    expect(composeOpenPixoStandingRules({ baseDir: '/g', streamFormat: 'plain', instructionsPath: INSTRUCTIONS })).toBe('');
+  });
+
+  it('cuts a long skill index on whole lines to stay under agy\'s per-file rule cap', () => {
+    const many = renderProjectSkillIndex(Array.from({ length: 400 }, (_, i) => ({
+      id: `skill-${i}`, name: `Skill ${i}`, description: 'A skill with a description long enough to add up over many lines.',
+      triggers: ['one', 'two'], skillPath: `.pixo-skills/x${i}/skill-${i}/SKILL.md`,
+    })));
+    const rules = composeOpenPixoStandingRules({ baseDir: '/g', instructionsPath: INSTRUCTIONS, skillIndex: many });
+    expect(bytes(rules)).toBeLessThanOrEqual(OPENPIXO_STANDING_RULES_MAX_BYTES);
+    // agy truncates a rule file over 24,000 bytes; the cap leaves room for the frontmatter.
+    expect(OPENPIXO_STANDING_RULES_MAX_BYTES).toBeLessThan(24_000);
+    expect(rules).toContain('- "skill-0"');
+    expect(rules).not.toContain('- "skill-399"');
+    expect(rules).toMatch(/more skills/i);
+    expect(rules).toContain(JSON.stringify(INSTRUCTIONS));
+    for (const line of rules.split('\n').filter((l) => l.startsWith('- "skill-'))) expect(line).toMatch(/SKILL\.md"$/);
   });
 });

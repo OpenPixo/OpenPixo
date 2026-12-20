@@ -132,7 +132,67 @@ rules for file writes, commands and MCP. It has no planning tool, so its style
 samples wait for stage 1 (see below). The plan is written in chat. Antigravity is not a
 steering runtime. Tool steps map onto the canonical cards (`Write`, `Edit`,
 `Read`, `Bash`, and `update_steps` as `TodoWrite`). Recordings:
-`apps/daemon/tests/fixtures/antigravity-cli-recordings/`.
+`apps/daemon/tests/fixtures/antigravity-cli-recordings/`. Every turn also
+gets a rules folder in daemon data, so the instructions a build needs survive
+agy's compaction (see below).
+
+### Instructions that survive compaction
+
+Decision of 2026-12-21, checked offline on agy 1.6.1 after the 毒茶 run (D7).
+OpenPixo's instructions reach agy as the first user message. When a
+conversation grows, agy replaces the history with a summary that keeps only a
+prefix of each earlier request. Of a 98k-character prompt it kept about 22k,
+then about 10k, so the tool environment, the skill index and the verify block
+were lost. The agent then searched the disk for the CLI and built the game
+against OpenPixo's checkout.
+
+agy loads the rules of every workspace folder into its system instruction,
+including folders passed with `--add-dir`. A compaction leaves the system
+instruction unchanged. Each Antigravity turn therefore stages a folder in
+daemon data (`runtimes/antigravity-standing-rules.ts`), one per project and
+conversation, and passes it with `--add-dir`. The folder holds:
+
+- `.agents/rules/openpixo.md`, an always-on rule with
+  `composeOpenPixoStandingRules`. It gives the project folder, language,
+  question forms, the CLI form, the project boundary, the main verify commands
+  and the skill index. A read-only turn gets the read-only rule instead of the
+  CLI and build rules. The text stays under 20,000 bytes, below agy's 24,000-byte
+  cap per rule file. If the skill index is too long, its last lines are dropped.
+  The real 毒茶 rule, with 28 skills, was 19.6 KB.
+- `openpixo-instructions.md`, the complete stable instructions. The rule tells
+  the agent to reread the sections it needs after a compaction.
+
+Both files are rewritten every turn. The folder sits outside the game, so a
+read-only turn gets it too. Its deny rules still stop every write. The rule
+counts against agy's shared 20,000-token budget for rules. If the user's own
+global rules use that budget, agy turns ours into a pointer to the file.
+
+Evidence: agy 1.6.1 runs against a local recorder that stands in for the
+Gemini API. Set `modelProvider: "gemini"` with `--settings`, plus
+`GEMINI_API_KEY` and `GOOGLE_GEMINI_BASE_URL`, under a separate home folder.
+`AGY_CLI_AUTO_COMPACT_OVERRIDE` and a large reported `promptTokenCount` force a
+compaction. With the 毒茶 first message, the request after the checkpoint kept
+9.9k characters of conversation and none of the verify block, skill index or
+tool environment. The 34k-character system instruction was byte-identical
+before and after, and carried the whole rule. A Plan turn with the deny
+settings loaded the read-only rule. These runs made no model call.
+
+Rejected options:
+
+- **Settings or a system-prompt flag.** agy has neither. `agy -p "/config"`
+  lists no settings key for rules or instructions.
+- **A custom agent** (`--agent`) can carry its own system prompt. It replaces
+  agy's own prompt and toolset, however, and an agent without a `tools` list
+  gets only a small read-only toolset.
+- **Global rules or a plugin** would change every agy session of the user.
+- **Workspace rules in the game** would write into the user's project, including
+  during read-only turns.
+- **Reordering the prompt** cannot fit what a build needs into about 10k
+  characters. A long first message is also cut differently once other
+  requests share the summary budget.
+
+Revisit when agy offers a per-session system prompt, or when its compaction or
+rule loading changes. Rerun the offline check after an agy update.
 
 ### No planning tool in Plan mode
 

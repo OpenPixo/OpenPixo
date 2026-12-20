@@ -87,6 +87,29 @@ test('a read-only turn denies every file write and never skips permissions', () 
   assert.deepEqual(JSON.parse(settings!), { permissions: { deny: ['write_file(*)', 'run_command(*)', 'mcp(*)'] } });
 });
 
+/*
+ * The standing rules folder (runtimes/antigravity-standing-rules.ts) is how
+ * OpenPixo's instructions outlive agy's compaction. It sits in daemon data, not
+ * in the game, so a read-only turn gets it too; the deny rules still stop writes.
+ */
+test('every turn, read-only included, adds the standing rules folder as a workspace', () => {
+  agentCapabilities.set('antigravity', ALL_CAPS);
+  const rulesDir = 'C:/data/agent-runtime/antigravity/standing-rules/p1/c1';
+  const normal = antigravityAgentDef.buildArgs('', [], ['D:/assets'], {}, { standingRulesDir: rulesDir });
+  assert.deepEqual(normal.slice(normal.indexOf('--add-dir')), [
+    '--add-dir', 'D:/assets', '--add-dir', rulesDir, ANTIGRAVITY_SKIP_PERMISSIONS_FLAG,
+  ]);
+  const readOnly = antigravityAgentDef.buildArgs('', [], ['D:/assets'], {}, { readOnlyTurn: true, standingRulesDir: rulesDir });
+  assert.deepEqual(readOnly.filter((_arg, i) => readOnly[i - 1] === '--add-dir'), [rulesDir]);
+  assert.equal(readOnly.includes(ANTIGRAVITY_READ_ONLY_SETTINGS), true);
+});
+
+test('a CLI without --add-dir gets no standing rules folder', () => {
+  agentCapabilities.set('antigravity', { ...ALL_CAPS, addDir: false });
+  const args = antigravityAgentDef.buildArgs('', [], [], {}, { standingRulesDir: 'C:/rules' });
+  assert.equal(args.includes('--add-dir'), false);
+});
+
 test('a read-only turn on a build without --settings is refused instead of run unguarded', () => {
   agentCapabilities.set('antigravity', { ...ALL_CAPS, settings: false });
   assert.throws(() => antigravityAgentDef.buildArgs('', [], [], {}, { readOnlyTurn: true }), /read-only/);
