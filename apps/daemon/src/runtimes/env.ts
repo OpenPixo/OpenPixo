@@ -1,3 +1,4 @@
+import { mkdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -84,8 +85,21 @@ export async function spawnEnvForAgentAsync(
   systemProxyEnv?: RuntimeEnvMap,
   options: SpawnEnvOptions = {},
 ): Promise<NodeJS.ProcessEnv> {
-  return spawnEnvForAgent(agentId, baseEnv, configuredEnv,
+  const env = spawnEnvForAgent(agentId, baseEnv, configuredEnv,
     systemProxyEnv ?? await runtimeSystemProxyEnv(), options);
+  // OpenCode opens the file but does not make its folder ("unable to open database file").
+  const database = usesBundledOpenCode(agentId) ? env.OPENCODE_DB : undefined;
+  if (database && path.isAbsolute(database)) await mkdir(path.dirname(database), { recursive: true }).catch(() => {});
+  return env;
+}
+
+/**
+ * The bundled OpenCode's own session database, under the daemon data root. Left to its
+ * default it shares one file with any OpenCode the user installed, and refuses to start
+ * when another release's schema is in it ("Database is not empty and has no session table").
+ */
+export function bundledOpenCodeDatabasePath(dataDir: string): string {
+  return path.join(dataDir, 'agent-runtime', 'opencode', 'opencode.db');
 }
 
 /** Pure environment shaping; runtime callers await OS discovery through the async entry point. */
@@ -149,6 +163,12 @@ export function spawnEnvForAgent(
     // Someone's own CLI keeps a value they set explicitly.
     if (usesBundledOpenCode(agentId) || !env.OPENCODE_DISABLE_AUTOUPDATE?.trim()) {
       env.OPENCODE_DISABLE_AUTOUPDATE = 'true';
+    }
+    // The bundled copy's sessions are daemon data, kept apart from the user's own OpenCode,
+    // whose database another release may have written (see bundledOpenCodeDatabasePath).
+    const dataDir = usesBundledOpenCode(agentId) ? env.PIXO_DATA_DIR?.trim() : undefined;
+    if (dataDir) {
+      env.OPENCODE_DB = bundledOpenCodeDatabasePath(resolveProjectRelativePath(dataDir, RUNTIME_MODULE_PROJECT_ROOT));
     }
     return finalizeRuntimeEnv(env, sandboxRuntime);
   }

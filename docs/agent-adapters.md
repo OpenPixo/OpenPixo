@@ -87,6 +87,15 @@ later turns. Bundled OpenCode remains a supported executable source.
 Run-scoped `OPENCODE_CONFIG_CONTENT` supplies project/global MCP, directory
 permissions and provider configuration.
 
+Bundled OpenCode (`openpixo-agent` and `byok-opencode`) keeps its sessions in
+its own SQLite file under the daemon data root, set through `OPENCODE_DB`
+(`bundledOpenCodeDatabasePath` in `runtimes/env.ts`). Left to its default, it
+would share one database with any OpenCode the user installed. A different
+OpenCode release can leave a schema there that the pinned copy refuses at
+startup ("Database is not empty and has no session table"). A user's own
+`opencode` runtime keeps its own database. Conversations from before the
+switch hit "Session not found" once and resume by reseeding the transcript.
+
 `byok-opencode` shares this execution path. Provider credentials and model
 selection become OpenCode configuration; OpenCode still owns model calls,
 filesystem operations and tool execution. DeepSeek, OpenRouter and other
