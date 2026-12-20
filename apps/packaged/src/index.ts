@@ -554,8 +554,8 @@ async function main(): Promise<void> {
         return started;
       },
       status: (started) => started.status(),
-      async stop(started) {
-        await started.stop();
+      async stop(started, reason) {
+        await started.stop(reason);
         desktopHandle = null;
       },
     },

@@ -172,6 +172,8 @@ describe('attachNonDarwinMainWindowCloseShutdown', () => {
     emitClosed();
 
     expect(requestQuit).toHaveBeenCalledTimes(1);
+    // The log must be able to tell a closed window from any other quit (D6).
+    expect(requestQuit).toHaveBeenCalledWith('main-window-closed');
   });
 
   test('ignores close events triggered by the explicit shutdown path', () => {

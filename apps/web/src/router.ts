@@ -370,6 +370,7 @@ function handlePopstate(): void {
   }
 
   const previous = acceptedHistoryLocation ?? target;
+  reportUnpromptedProjectExit('history', previous.pathname, target.pathname);
   const sourceRoute = parseRoute(previous.pathname);
   const targetRoute = parseRoute(target.pathname);
   const timingId = observeNavigation(() => targetRoute.kind !== 'project' && navigationPage(sourceRoute) !== navigationPage(targetRoute)
@@ -406,9 +407,25 @@ interface NavigationOptions {
   onCancel?: (reason: 'guard_rejected' | 'superseded' | 'same_route') => void;
 }
 
+/**
+ * The desktop once left a running chat for Home with no input and nothing
+ * said which code moved it (D5). Its renderer log keeps the page's warnings,
+ * so a project exit with no user input behind it names the route change and
+ * the stack that made it. A click or key press a moment earlier is the normal
+ * way out of a project and stays quiet.
+ */
+function reportUnpromptedProjectExit(via: 'navigate' | 'history', fromPath: string, toPath: string): void {
+  if (parseRoute(fromPath).kind !== 'project' || parseRoute(toPath).kind === 'project') return;
+  const activation = (window.navigator as Navigator & { userActivation?: { isActive?: boolean } }).userActivation;
+  if (activation?.isActive !== false) return;
+  const stack = new Error('route change').stack?.split('\n').slice(1).join('\n') ?? '';
+  console.warn(`[openpixo] left a project without user input (${via}) ${fromPath} -> ${toPath}\n${stack}`);
+}
+
 function commitNavigation(route: Route, opts: NavigationOptions = {}): void {
   const target = buildPath(route);
   if (target === window.location.pathname) { observeNavigation(() => opts.onCancel?.('same_route')); return; }
+  reportUnpromptedProjectExit('navigate', window.location.pathname, target);
   const index = readHistoryIndex();
   // `replace` keeps the current depth (it swaps the entry in place); a push
   // adds one level so the entry we are leaving becomes the "previous layer".

@@ -68,6 +68,7 @@ import {
 } from "./window-confinement.js";
 import type { PrintReadyPdfOptions } from "./pdf-export.js";
 import type { DesktopUpdater } from "./updater.js";
+import type { DesktopQuitReason } from "./quit-reason.js";
 import { parseDesktopUpdateMenuLabels } from "./update-menu.js";
 import {
   checkUpdateRestartSafety,
@@ -479,7 +480,8 @@ export type DesktopRuntimeOptions = {
    * otherwise only live in DevTools.
    */
   rendererLogPath?: string | null;
-  requestQuit?: () => void;
+  /** Ends the app; `reason` names the caller in the shutdown log. */
+  requestQuit?: (reason: DesktopQuitReason) => void;
   onMainWindowReady?: () => void;
   /**
    * Optional pre-created splash window. The packaged entry creates the splash
@@ -1619,6 +1621,21 @@ function normalizeScreenshotPath(filePath: string): string {
   return isAbsolute(filePath) ? filePath : resolve(process.cwd(), filePath);
 }
 
+/**
+ * The level a renderer console message is kept under. Electron reports it as
+ * a word ("warning") where it once sent a number; both mean `warn` here, or
+ * renderer.log silently loses every warning.
+ */
+export function rendererConsoleLevel(level: number | string | undefined): string {
+  if (typeof level === "number") return mapConsoleLevel(level);
+  return level === "warning" ? "warn" : (level ?? "log");
+}
+
+/** Whether a renderer console message goes to renderer.log. */
+export function persistsRendererConsoleLevel(level: string): boolean {
+  return level === "error" || level === "warn";
+}
+
 function mapConsoleLevel(level: number): string {
   switch (level) {
     case 0:
@@ -1766,12 +1783,12 @@ export function attachNonDarwinMainWindowCloseShutdown(
   window: MainWindowCloseSurface,
   options: {
     isStopped: () => boolean;
-    requestQuit?: () => void;
+    requestQuit?: (reason: DesktopQuitReason) => void;
   },
 ): void {
   window.on("closed", () => {
     if (options.isStopped()) return;
-    options.requestQuit?.();
+    options.requestQuit?.("main-window-closed");
   });
 }
 
@@ -1981,6 +1998,26 @@ async function showDirectoryPickerForSender(
 ): Promise<Electron.OpenDialogReturnValue> {
   const parent =
     BrowserWindow.fromWebContents(sender) ?? BrowserWindow.getFocusedWindow();
+  return await showDirectoryPicker(parent, {
+    showOpenDialog: (owner, options) => owner ? dialog.showOpenDialog(owner, options) : dialog.showOpenDialog(options),
+  });
+}
+
+export type DirectoryPickerParent = Pick<BrowserWindow, "isDestroyed" | "isVisible">;
+
+/**
+ * A picker modal to a window nobody can see (hidden, or minimized) is never
+ * answered: the page that asked waits for ever, its button stuck on
+ * 「正在打开文件夹…」, and the window stays disabled under the picker. Such a
+ * window cannot have had the click that asks for one, so the request is
+ * answered as cancelled.
+ */
+export async function showDirectoryPicker<TParent extends DirectoryPickerParent>(
+  parent: TParent | null,
+  deps: {
+    showOpenDialog: (parent: TParent | null, options: Electron.OpenDialogOptions) => Promise<Electron.OpenDialogReturnValue>;
+  },
+): Promise<Electron.OpenDialogReturnValue> {
   const pickerOptions: Electron.OpenDialogOptions = {
     // `dontAddToRecent` avoids shell recent-items / jump-list writes against
     // the browsed folder. Combined with not seeding a cloud-backed default
@@ -1988,9 +2025,11 @@ async function showDirectoryPickerForSender(
     // OneDrive-backed folders (see AppHangB1 note in diagnostics.ts).
     properties: ["openDirectory", "createDirectory", "dontAddToRecent"],
   };
-  return parent
-    ? dialog.showOpenDialog(parent, pickerOptions)
-    : dialog.showOpenDialog(pickerOptions);
+  if (parent != null && !parent.isDestroyed() && !parent.isVisible()) {
+    console.warn("[openpixo desktop] folder picker refused: window not visible", { at: new Date().toISOString() });
+    return { canceled: true, filePaths: [] };
+  }
+  return await deps.showOpenDialog(parent, pickerOptions);
 }
 
 export async function createDesktopRuntime(options: DesktopRuntimeOptions): Promise<DesktopRuntime> {
@@ -2379,6 +2418,13 @@ export async function createDesktopRuntime(options: DesktopRuntimeOptions): Prom
       url: window.webContents.getURL(),
     });
   });
+  // The web app routes with the History API, so only this event shows a route
+  // change in the main log (D5: the page left a running chat for Home and the
+  // log could not say when).
+  window.webContents.on("did-navigate-in-page", (_event, url, isMainFrame) => {
+    if (!isMainFrame) return;
+    console.info("[openpixo desktop] main window did-navigate-in-page", { at: new Date().toISOString(), url });
+  });
   window.webContents.on("dom-ready", () => {
     console.info("[openpixo desktop] main window dom-ready", {
       title: window.getTitle(),
@@ -2656,7 +2702,7 @@ export async function createDesktopRuntime(options: DesktopRuntimeOptions): Prom
     if (options.requestQuit == null) {
       return { ok: false, reason: "desktop quit is not available" };
     }
-    setTimeout(() => options.requestQuit?.(), 0);
+    setTimeout(() => options.requestQuit?.("update-install-quit"), 0);
     return { ok: true };
   });
   ipcMain.handle("pixo:update:restart-safety", async (event): Promise<OpenPixoHostActionResult> => {
@@ -2811,6 +2857,18 @@ export async function createDesktopRuntime(options: DesktopRuntimeOptions): Prom
     if (details.isMainFrame) leaveMainWindow(details, details.url);
   });
 
+  // A close the app did not start (its button, Alt+F4, a close message from
+  // another process) is the first step of a quit on Windows and Linux. Say so,
+  // and whether anyone could see the window. The page's own window.close()
+  // skips this event, so `main-window-closed` without this line came from the page.
+  window.on("close", () => {
+    console.info("[openpixo desktop] main window close requested", {
+      at: new Date().toISOString(),
+      stopped,
+      visible: window.isVisible(),
+    });
+  });
+
   if (process.platform === "darwin") {
     // Track the in-flight fullscreen-enter window so the close handler can
     // tell mid-transition apart from "definitely not fullscreen". HTML
@@ -2868,7 +2926,7 @@ export async function createDesktopRuntime(options: DesktopRuntimeOptions): Prom
   };
   const persistRendererEntry = async (entry: DesktopConsoleEntry): Promise<void> => {
     if (rendererLogPath == null) return;
-    if (entry.level !== "error" && entry.level !== "warn") return;
+    if (!persistsRendererConsoleLevel(entry.level)) return;
     try {
       await ensureRendererLogDir();
       const line = `${JSON.stringify({ timestamp: entry.timestamp, level: entry.level, text: entry.text })}\n`;
@@ -2879,7 +2937,7 @@ export async function createDesktopRuntime(options: DesktopRuntimeOptions): Prom
   };
 
   (window.webContents as any).on("console-message", (event: { level?: number | string; message?: string }) => {
-    const level = typeof event.level === "number" ? mapConsoleLevel(event.level) : (event.level ?? "log");
+    const level = rendererConsoleLevel(event.level);
     const entry: DesktopConsoleEntry = {
       level,
       text: event.message ?? "",

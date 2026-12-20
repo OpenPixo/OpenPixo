@@ -43,9 +43,11 @@ import {
   SidecarFactory,
   type SidecarClient,
   type SidecarRuntimeContext,
+  type SidecarStopReason,
 } from "@openpixo/sidecar";
 
 import { createDesktopRuntime, type DesktopRuntime } from "./runtime.js";
+import { desktopQuitReasonForSidecarStop, type DesktopQuitReason } from "./quit-reason.js";
 
 
 import { setUpDesktopCrashReporter, writeDesktopGpuInfo } from "./crash-diagnostics.js";
@@ -251,7 +253,8 @@ export type DesktopMainOptions = {
 export type DesktopMainHandle = {
   invoke(action: string, input: unknown): Promise<unknown>;
   status(): Promise<DesktopStatusSnapshot>;
-  stop(): Promise<void>;
+  /** `reason` is why the owning sidecar client is stopping; it is logged. */
+  stop(reason?: SidecarStopReason): Promise<void>;
 };
 
 function isDirectEntry(): boolean {
@@ -712,7 +715,11 @@ async function runDesktopMainWithTiming(
         app.on("browser-window-created", (_created, window) => window.on(event as "session-end", listener));
       },
     },
-    record: (event) => recordDesktopHostEvent({ stateFilePath: sessionStatePath }, event),
+    record: (event) => {
+      // The marker is overwritten by the next launch; the log keeps the event.
+      console.info("[openpixo desktop] host event", { at: new Date().toISOString(), ...event });
+      recordDesktopHostEvent({ stateFilePath: sessionStatePath }, event);
+    },
   });
 
   let desktop: DesktopRuntime | null = null;
@@ -723,6 +730,7 @@ async function runDesktopMainWithTiming(
   let shutdownPromise: Promise<void> | null = null;
   let shutdownComplete = false;
   let shutdownRequestCount = 0;
+  let shutdownReason: DesktopQuitReason | null = null;
   let pendingUpdateDialogRequest = false;
 
   async function snapshotUpdateForStatus(): Promise<{
@@ -774,16 +782,22 @@ async function runDesktopMainWithTiming(
   }
 
   // Every quit entry point joins the same cleanup, including repeated updater
-  // requests while sidecars are still draining.
-  function shutdown(): Promise<void> {
+  // requests while sidecars are still draining. Each one names itself, so the
+  // log says who asked for an exit nobody expected.
+  function shutdown(reason: DesktopQuitReason): Promise<void> {
     memorySampler.stop();
     startupTiming.finish("cancelled", "quit_before_ready");
     shutdownRequestCount += 1;
-    if (shutdownPromise == null) recordDesktopHostEvent({ stateFilePath: sessionStatePath }, { kind: "quit-requested" });
-    shutdownPromise ??= Promise.resolve().then(async () => {
+    if (shutdownPromise != null) {
+      console.info("[openpixo desktop] quit requested during shutdown", { firstReason: shutdownReason, reason });
+      return shutdownPromise;
+    }
+    shutdownReason = reason;
+    recordDesktopHostEvent({ stateFilePath: sessionStatePath }, { kind: "quit-requested" });
+    shutdownPromise = Promise.resolve().then(async () => {
       const startedAt = Date.now();
       let shutdownFailed = false;
-      console.info("[openpixo desktop] shutdown started");
+      console.info("[openpixo desktop] shutdown started", { at: new Date().toISOString(), reason });
       updateScheduler?.stop("shutdown");
       await updater.recordLifecycle?.({ stage: "shutdown_started", outcome: "started" });
       // Before the renderer and daemon go away: the opt-out lives in the daemon.
@@ -829,8 +843,8 @@ async function runDesktopMainWithTiming(
     return shutdownPromise;
   }
 
-  function shutdownAndExit(): void {
-    void shutdown().finally(() => process.exit(0));
+  function shutdownAndExit(reason: DesktopQuitReason): void {
+    void shutdown(reason).finally(() => process.exit(0));
   }
 
   async function invoke(action: string, messageInput: unknown): Promise<unknown> {
@@ -1027,7 +1041,7 @@ async function runDesktopMainWithTiming(
         const safety = await checkUpdateRestartSafety({ discoverDaemonBaseUrl: discoverUpdaterAppConfigBaseUrl });
         return safety.state === "clear";
       },
-      requestQuit: shutdownAndExit,
+      requestQuit: () => shutdownAndExit("silent-update-restart"),
     },
   });
   if (updater.shouldAutoCheck()) updateScheduler.start();
@@ -1035,11 +1049,11 @@ async function runDesktopMainWithTiming(
   app.on("before-quit", (event) => {
     if (shutdownComplete) return;
     event.preventDefault();
-    void shutdown().finally(() => process.exit(0));
+    void shutdown("before-quit").finally(() => process.exit(0));
   });
 
   app.on("window-all-closed", () => {
-    shutdownAndExit();
+    shutdownAndExit("window-all-closed");
   });
 
   app.on("activate", () => {
@@ -1049,7 +1063,7 @@ async function runDesktopMainWithTiming(
   return {
     invoke,
     status: () => desktopStatusSnapshot(desktop),
-    stop: shutdown,
+    stop: (reason) => shutdown(desktopQuitReasonForSidecarStop(reason)),
   };
 }
 
@@ -1126,8 +1140,8 @@ if (isDirectEntry()) {
       async status(runtime) {
         return await runtime.status();
       },
-      async stop(runtime) {
-        await runtime.stop();
+      async stop(runtime, reason) {
+        await runtime.stop(reason);
         runtimeHandle = null;
       },
     },
