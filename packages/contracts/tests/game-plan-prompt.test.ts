@@ -11,6 +11,7 @@ import {
   composeOpenPixoGamePrompt,
   GAME_ENGINE_BLOCK_HEADING,
   GAME_EXPERIENCE_BLOCK_HEADING,
+  GAME_MEDIA_CONTRACT_HEADING,
   GAME_PLAN_STEPS,
   renderGameExperienceBlock,
   renderGamePlanTurnNote,
@@ -393,6 +394,60 @@ it('requires an inventory before art, a single playable screen and a bounded com
   expect(prompt).toContain('90 seconds');
   expect(prompt).toContain('one comparison');
   expect(prompt).toContain('visual sign-off');
+});
+
+// 毒茶 run D3 (2026-12-17): on Antigravity, which cannot load the host planning tool,
+// step 2 was told to make samples with `pixo_plan`, found no such tool and confirmed
+// the look in words, so a user with no pictures of their own approved a plan unseen.
+describe('a runtime without the host planning tool makes the style samples first thing after approval', () => {
+  const prompt = composeOpenPixoGamePrompt({ gamePlan: planning, planTool: false });
+  const block = blockOf(prompt, GAME_PLAN_BLOCK_HEADING);
+  const art = block.slice(block.indexOf('2. **Art**'), block.indexOf('3. **Engine and tech**'));
+  const written = block.slice(block.indexOf('4. **Plan**'));
+
+  it('promises no tool the run lacks', () => {
+    expect(prompt).not.toContain('pixo_plan');
+    expect(prompt).not.toContain('action: "concept"');
+    expect(prompt).not.toContain('styleReference');
+    expect(prompt).not.toContain('<art-request');
+    expect(prompt).not.toMatch(/only images can be made/);
+    expect(blockOf(prompt, GAME_MEDIA_CONTRACT_HEADING)).toMatch(/no image tool/);
+    const review = composeOpenPixoGamePrompt({ gamePlan: { status: 'approved', approvedPlan: '阶段 1：跳跃' }, sessionMode: 'plan', planTool: false });
+    expect(review).not.toContain('pixo_plan');
+  });
+
+  it('says plainly that the samples come right after approval, then settles the look in words', () => {
+    expect(art).toMatch(/no image tool/);
+    expect(art).toMatch(/Say so plainly/);
+    expect(art).toMatch(/right after they approve the plan, stage 1 begins by making 2 or 3 style samples/);
+    expect(art).toMatch(/before any other art or screen/);
+    expect(art).toMatch(/describe 2 or 3 candidate looks .* in words, using concrete differences in rendering, lighting and composition/);
+    expect(art).toContain('`pixel-16-bit`');
+    expect(art).toMatch(/never impose a style's own palette/);
+    const quick = blockOf(composeOpenPixoGamePrompt({ gamePlan: planning, gameSetup: { scope: 'quick' }, planTool: false }), GAME_PLAN_BLOCK_HEADING);
+    expect(quick).toMatch(/stage 1 begins by making 2 style samples/);
+  });
+
+  it('opens stage 1 of the written plan with the samples and counts them in the art', () => {
+    expect(written).toMatch(/Stage 1 opens with the style samples/);
+    expect(written).toMatch(/count them in the art/);
+    expect(written).not.toMatch(/style reference image by its path/);
+    expect(block).toMatch(/Omit that line when samples were skipped/);
+  });
+
+  it('builds stage 1 from the samples once the plan defers them, waiting for the user to pick one', () => {
+    const building = blockOf(composeOpenPixoGamePrompt({ gamePlan: { status: 'approved' } }), GAME_PLAN_BLOCK_HEADING);
+    expect(building).toMatch(/If the plan defers the style samples to stage 1/);
+    expect(building).toMatch(/end the turn with a <question-form> asking the user to pick one/);
+    expect(building).toContain('style reference "$PIXO_PROJECT_ID" <path>');
+  });
+
+  it('keeps runtimes that have the tool on the samples before approval', () => {
+    const withTool = composeOpenPixoGamePrompt({ gamePlan: planning, planTool: true });
+    expect(withTool).toBe(composeOpenPixoGamePrompt({ gamePlan: planning }));
+    expect(withTool).toContain('action: "concept"');
+    expect(withTool).not.toMatch(/Stage 1 opens with the style samples/);
+  });
 });
 
 describe('a quick game keeps every step, each one short', () => {

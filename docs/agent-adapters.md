@@ -128,17 +128,44 @@ it and continues later turns with `--conversation <id>`. Models come from
 Headless agy cannot ask for a permission. A normal turn passes
 `--dangerously-skip-permissions` if the CLI advertises it. A read-only turn
 requires an affirmative `--settings` probe, omits that bypass and supplies deny
-rules for file writes, commands and MCP. It cannot make concept art through the
-host CLI. The plan is written in chat. Antigravity is not a
+rules for file writes, commands and MCP. It has no planning tool, so its style
+samples wait for stage 1 (see below). The plan is written in chat. Antigravity is not a
 steering runtime. Tool steps map onto the canonical cards (`Write`, `Edit`,
 `Read`, `Bash`, and `update_steps` as `TodoWrite`). Recordings:
 `apps/daemon/tests/fixtures/antigravity-cli-recordings/`.
+
+### No planning tool in Plan mode
+
+Decision of 2026-12-17, checked offline on agy 1.5.32 after the 毒茶 run (D3).
+A Plan turn cannot be given the run-scoped `pixo_plan` server without failing open.
+
+- agy loads MCP servers only from `~/.gemini/config/mcp_config.json`, a workspace
+  `.agents/mcp_config.json` (behind workspace trust) and plugins. `--settings`
+  takes settings.json keys alone: `agy -p "/config"` lists them, with no MCP key.
+  No flag or environment variable defines a server. A workspace file would mean
+  writing into the user's project during a read-only turn.
+- Rules rank Deny > Ask > Allow, and `mcp(...)` takes `server/tool`, `server/*` or
+  `*` with no exclusion (agy CLI permissions and settings docs). An allow for
+  `pixo_plan` loses to `mcp(*)`, and no deny can mean "all servers but one".
+- Dropping `mcp(*)` is unsafe. `agy -p "/permissions"` shows the `--settings` rules
+  as a `global` scope beside the user's saved `shared` grants, which can allow
+  other MCP tools by name. Such a tool would run in Plan mode. Denying each other
+  server by name misses any server the list does not know about.
+
+So Plan turns keep `mcp(*)`. `readOnlyTurnHasPlanTool` reports no tool for
+Antigravity, and the prompt gets `planTool: false`. Step 2 then settles the look
+in words and says the samples come right after approval. Stage 1 makes them and
+waits for the user's pick ([game planning](game-planning.md#plan-state-and-the-gate)).
+Revisit when agy gains a per-session MCP server or an exclusion rule. That change
+needs a new recording.
 
 ## Planning tools
 
 [Plan mode](game-planning.md#plan-state-and-the-gate) excludes external servers,
 shell commands and writable directory grants. Codex app-server, Claude with
-MCP support and OpenCode get a project-scoped planning tool. Its stdio
+MCP support and OpenCode get a project-scoped planning tool; Antigravity does not
+(see above). `readOnlyTurnHasPlanTool` decides both the injection and what the
+prompt promises. Its stdio
 transport never accepts shell input. The local and bundled OpenCode variants
 probe the executable selected for the actual launch. The guard and preview
 plugins use that version, and loading the guard leaves the shell disabled.

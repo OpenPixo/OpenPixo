@@ -1,4 +1,6 @@
 import type { ClaudeApprovalInput, ClaudeApprovalResult, McpServerConfig } from '@openpixo/contracts';
+import { CODEX_APP_SERVER_STREAM_FORMAT } from './defs/codex.js';
+import type { RuntimeAgentDef } from './types.js';
 
 export const READ_ONLY_TURN_MESSAGE = 'OpenPixo keeps this project read-only until the user approves the plan. Use the plan tool for project files, styles and concept images when available. No shell commands can run.';
 
@@ -35,6 +37,22 @@ export function readOnlyTurnOpenCodeConfig(extraConfig: Record<string, unknown> 
     snapshot: false,
     permission: { ...OPEN_CODE_PLAN_PERMISSIONS },
   };
+}
+
+/**
+ * Whether a read-only turn gets the run-scoped `pixo_plan` server, which the host
+ * injects through a runtime's extension injector. Antigravity has none: agy reads MCP
+ * servers only from config files, and its deny rules cannot spare one server, so its
+ * Plan turns keep every MCP call denied (docs/agent-adapters.md). The planning prompt
+ * reads the same answer, so it never promises a tool the turn lacks.
+ */
+export function readOnlyTurnHasPlanTool(input: {
+  def: Pick<RuntimeAgentDef, 'id' | 'extensionInjector' | 'streamFormat'>;
+  toolToken: string | null | undefined; cwd: string | null | undefined; projectId: string | null | undefined;
+}): boolean {
+  const { def } = input;
+  return Boolean(def.extensionInjector && input.toolToken && input.cwd && input.projectId)
+    && (def.id !== 'codex' || def.streamFormat === CODEX_APP_SERVER_STREAM_FORMAT);
 }
 
 /** Plan mode cannot inherit any project, session, or global MCP definitions. */
