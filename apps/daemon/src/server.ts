@@ -482,6 +482,8 @@ import {
 import { registerImageLookRoutes } from './routes/image-look.js';
 import { registerCloudSkillsRoutes } from './cloud-skills/routes.js';
 import { CloudSkillsService } from './cloud-skills/service.js';
+import { registerSoundLibraryRoutes } from './sound-library/routes.js';
+import { SoundLibraryService } from './sound-library/service.js';
 import { chooseOpenPixoAutoRunModel } from './openpixo-agent/auto-model.js';
 import { contextLimitsForRun } from './runtimes/context-limits.js';
 import { gameRecipePromptEntries } from './recipes/catalog.js';
@@ -751,6 +753,8 @@ const PROJECTS_DIR = path.join(RUNTIME_DATA_DIR, 'projects');
 const USER_SKILLS_DIR = path.join(RUNTIME_DATA_DIR, 'skills');
 // Skills OpenPixo serves from its cloud; only hosted-model runs use them (`cloud-skills/service.ts`).
 const CLOUD_SKILLS_DIR = path.join(RUNTIME_DATA_DIR, 'cloud-skills');
+// The free sound library's list as the cloud last sent it (`sound-library/service.ts`).
+const SOUND_LIBRARY_DIR = path.join(RUNTIME_DATA_DIR, 'sound-library');
 const PLUGIN_REGISTRY_ROOTS = registryRootsForDataDir(RUNTIME_DATA_DIR);
 // Disk cache + same-origin proxy for external preview media (cross-border CDN
 // images/videos referenced by plugin example.html). See plugin-asset-cache.ts.
@@ -2067,6 +2071,14 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     localSkillIds: async () => (await listAllSkillLikeEntries()).map((skill) => skill.id),
   });
   cloudSkills.start();
+  const soundLibrary = new SoundLibraryService({
+    dir: SOUND_LIBRARY_DIR,
+    account: {
+      configured: () => { try { openPixoAccount.assertConfigured(); return true; } catch { return false; } },
+      hasSession: () => openPixoAccount.hasSession(),
+      audioLibrary: () => openPixoAccount.audioLibrary(),
+    },
+  });
 
   // Chrome may strip the port from the Origin header on same-origin GET
   // requests. Only use this as a fallback for safe, idempotent GET requests;
@@ -3358,6 +3370,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     marketplaceRegistryIdFromUrl,
   });
   registerCloudSkillsRoutes(app, { http: httpDeps, cloudSkills });
+  registerSoundLibraryRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, soundLibrary });
   registerStoreRoutes(app, {
     db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, account: openPixoAccount,
     builtInSkills: async () => builtInSkills(await listAllSkills(), (await readAppConfig(RUNTIME_DATA_DIR)).disabledSkills),

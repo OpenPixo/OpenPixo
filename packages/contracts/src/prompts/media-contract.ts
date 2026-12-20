@@ -107,6 +107,34 @@ Check \`"$PIXO_NODE_BIN" "$PIXO_BIN" style get "$PIXO_PROJECT_ID" --json\` befor
 - Otherwise a saved image is advisory. For matching art, pass it as \`--image <path>\` on a reference-capable model or use the recipe's declared image input. Without a saved image, match the plan or the closest existing art.
 - Use \`--no-reference\` on \`media generate\` or \`recipe run\` only for an intentional change of look on that request. It keeps explicit images. Never use it to bypass an error.`;
 
+export const GAME_SOUND_LIBRARY_HEADING = '### Music and sound effects';
+
+/**
+ * OpenPixo's free sound library (docs/sound-library.md). Stable text: whether the user is signed in
+ * changes between turns, so the commands report it and this never states it.
+ */
+const GAME_SOUND_LIBRARY_RULES = `${GAME_SOUND_LIBRARY_HEADING}
+
+Before you generate music or a sound effect, synthesize sound in code (Web Audio
+oscillators, procedural beeps) or leave a game silent, search ${PRODUCT_NAME}'s free
+sound library: about 200 music tracks by kind of game, genre and mood, and about
+800 sound effects by style, category, group, feel and length. Adding from it costs
+nothing, but needs the user signed in to ${PRODUCT_NAME}.
+
+\`\`\`bash
+"$PIXO_NODE_BIN" "$PIXO_BIN" sound search rain --kind sfx --loop --json
+"$PIXO_NODE_BIN" "$PIXO_BIN" sound search --kind music --style horror --mood tense --json
+"$PIXO_NODE_BIN" "$PIXO_BIN" sound add <id> --project "$PIXO_PROJECT_ID" --json
+\`\`\`
+
+- When either command answers \`"notice": "signed-out"\`, tell the user once that signing in to ${PRODUCT_NAME} gives the game free music and sound effects, and use another way for this turn.
+- \`sound filters --json\` lists the style, genre, category, group, feel and mood keys. Words match titles in English and Chinese and every filter label.
+- \`add\` takes up to 20 ids, writes each MP3 into the engine's usual audio folder, or \`--folder <project-relative folder>\` where the game already keeps audio, and records where each came from in that folder's \`sound-library.json\`.
+- Convert a loop to OGG (\`"$PIXO_NODE_BIN" "$PIXO_BIN" asset audio convert <file> --format ogg --out <folder> --json\`) before looping it.
+- Not every file has been listened to: list what you added and where it plays, so the user can listen.
+- Generate or synthesize sound only for what the library lacks, or when the user asks for it.
+- Do not state usage terms for these files. If asked, say ${PRODUCT_NAME} has not published them yet.`;
+
 export const GAME_SMALL_ART_SET_HEADING = '### Small art in one image';
 
 /**
@@ -501,6 +529,7 @@ function planningMediaContract(input: GameMediaContractInput): string {
   const lines = [
     GAME_MEDIA_CONTRACT_HEADING,
     'For project and media operations, Plan mode permits only the host’s `pixo_plan` tool. Use its `plan` actions `list` and `read` with project-relative paths. No shell, scripts, direct provider calls, other tools or file edits. If the tool is unavailable, continue in words.',
+    `Sound: ${PRODUCT_NAME}'s free sound library (music by kind of game and mood, sound effects by style and category) is open to the build when the user is signed in. Plan the game's music and sound effects from it first, and plan generated or code-synthesized sound only for what it lacks.`,
     '### Models',
   ];
   const { mediaExecution, modelCatalog } = input;
@@ -579,6 +608,8 @@ ${gameAssetRootsLine(input.engineProfile)}
 ${sidecar ? `${sidecar}\n` : ''}- Size, transparency and a sheet's grid are flags, not prompt words. Put other exact needs in the prompt: tileable edges, loopable audio. Do not read the generated binary back into your context; the returned \`file.width\` / \`file.height\` are the written size.
 
 ${GAME_ART_DECISION_RULES}
+
+${GAME_SOUND_LIBRARY_RULES}
 
 ${GAME_SMALL_ART_SET_RULES}
 

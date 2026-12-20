@@ -14,6 +14,7 @@ export const PRODUCT_SUPPORT_URL = 'https://openpixo.com/support';
 export const PRODUCT_RELEASES_URL = 'https://openpixo.com/changelog';
 export const PRODUCT_ISSUES_URL = PRODUCT_REPOSITORY_URL ? `${PRODUCT_REPOSITORY_URL}/issues` : '';
 export const PRODUCT_PRIVACY_URL = 'https://openpixo.com/privacy';
+export const PRODUCT_TERMS_URL = 'https://openpixo.com/terms';
 
 /** The site's Chinese pages are the English address with a `.zh` suffix. */
 export function localizedProductPage(url: string, locale: string): string {

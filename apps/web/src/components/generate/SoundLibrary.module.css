@@ -1,0 +1,55 @@
+/*
+ * 音效库 on 生成: a search over OpenPixo's free music and sound effects. Flat rows like a music
+ * catalogue, one lime accent for what is playing, on the studio's dark ground.
+ */
+.library { display: flex; flex-direction: column; gap: 18px; width: 100%; max-width: 1080px; min-width: 0; margin: 0 auto;
+  padding: 84px clamp(20px, 3vw, 48px) 48px; color: var(--ink); }
+.header { display: flex; flex-direction: column; gap: 6px; }
+.title { margin: 0; color: #fff; font: 700 clamp(26px, 2.6vw, 34px)/1.1 var(--sans); letter-spacing: -.04em; }
+.lead { max-width: 640px; margin: 0; color: var(--ink-2); font-size: 14px; line-height: 1.6; }
+.hint { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.55; }
+.banner { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 16px; padding: 12px 16px; border-radius: 14px;
+  color: var(--ink); font-size: 13.5px; line-height: 1.5; background: rgba(255, 255, 255, 0.05); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1); }
+
+.controls { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.kinds { padding: 3px; gap: 2px; border: 0; border-radius: 999px; background: rgba(255, 255, 255, 0.05); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08); }
+.kinds [role='tab'] { height: 32px; padding: 0 16px; border-radius: 999px; color: var(--muted); font-size: 13px; }
+.kinds [role='tab']:hover:not(:disabled) { color: var(--ink); }
+.kinds [role='tab'][aria-selected='true'], .kinds [role='tab'][aria-selected='true']:hover:not(:disabled) { color: var(--ink); background: rgba(255, 255, 255, 0.12); box-shadow: none; }
+.search { flex: 1 1 260px; min-width: 0; height: 38px; border-radius: 999px; padding: 0 16px; }
+
+.filters { display: flex; flex-wrap: wrap; gap: 8px; }
+.filter { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding-left: 12px; border-radius: 999px; color: var(--muted); font-size: 12.5px;
+  background: rgba(255, 255, 255, 0.05); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08); }
+.filterLabel { white-space: nowrap; }
+.select { width: auto; max-width: 220px; height: 32px; padding-top: 0; padding-bottom: 0; padding-left: 0; border: 0; color: var(--ink);
+  background-color: transparent; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.select:focus { border: 0; box-shadow: none; }
+.select option { color: var(--ink); background: var(--bg-elevated); }
+
+.rows { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.row { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto auto; align-items: center; gap: 14px; padding: 10px 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
+.row[data-playing] .name { color: var(--lime); }
+.play { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 999px;
+  color: var(--ink); font-size: 11px; background: rgba(255, 255, 255, 0.08); cursor: pointer;
+  transition: background-color 200ms cubic-bezier(0.23, 1, 0.32, 1), color 200ms cubic-bezier(0.23, 1, 0.32, 1); }
+.play:hover { background: rgba(255, 255, 255, 0.14); }
+.play[aria-pressed='true'] { color: var(--studio-on-lime, #141128); background: var(--lime); }
+.what { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.name { overflow: hidden; color: var(--ink); font-size: 14px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.meta { overflow: hidden; color: var(--muted); font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
+.added { color: var(--lime); font-size: 12px; overflow-wrap: anywhere; }
+.failed { color: var(--red); font-size: 12px; overflow-wrap: anywhere; }
+.length { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.add { min-width: 64px; }
+
+.more { display: flex; align-items: center; justify-content: center; gap: 14px; }
+.count { color: var(--muted); font-size: 12.5px; }
+.terms { margin: 6px 0 0; color: var(--muted); font-size: 12px; line-height: 1.55; }
+
+@media (max-width: 640px) {
+  .library { padding: 76px 16px 32px; }
+  .row { grid-template-columns: 34px minmax(0, 1fr) auto; }
+  .length { display: none; }
+}

@@ -128,7 +128,8 @@ export function GeneratePage({ routeProjectId, games, gamesLoading = false, onOp
         </Select>
       </label>
       <SegmentedTabs className={styles.sections} label={t('generate.pageTitle')} value={section} onValueChange={value => setSection(value as GenerateSection)}
-        items={[{ value: 'create', label: t('generate.tabCreate') }, { value: 'library', label: t('generate.tabLibrary') }]} />
+        items={[{ value: 'create', label: t('generate.tabCreate') }, { value: 'library', label: t('generate.tabLibrary') },
+          { value: 'sounds', label: t('generate.tabSounds') }]} />
       <div className={styles.right}>
         {credits && <button type="button" className={styles.credits} onClick={onOpenAccount} data-testid="generate-credits">
           <span className={styles.creditsDot} aria-hidden="true" />
