@@ -515,7 +515,7 @@ import { detectEngineProfile } from './game/engine-detect.js';
 import { engineMcpServers } from './game/engine-mcp.js';
 import { openCodeRunExtraConfig } from './runtimes/opencode-permissions.js';
 import { stageOpenCodeProjectNotes } from './runtimes/opencode-project-notes.js';
-import { planMcpServers, restrictPlanningEnv, READ_ONLY_TURN_TOOL_OPERATIONS } from './runtimes/read-only-turn.js';
+import { planMcpServers, readOnlyTurnHasPlanTool, restrictPlanningEnv, READ_ONLY_TURN_TOOL_OPERATIONS } from './runtimes/read-only-turn.js';
 
 import { TranscriptExportLockedError } from './transcript-export.js';
 import { registerChatRoutes } from './routes/chat.js';
@@ -3820,6 +3820,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     imageLook = false,
     hostedRun = false,
     cloudTools = [],
+    planTool = true,
     projectExtensions: suppliedProjectExtensions = null,
   }) => {
     const project =
@@ -4031,6 +4032,8 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       userInstructions, projectInstructions,
       ...(imageLook ? { imageLook: true } : {}),
       ...(cloudTools.length ? { cloudTools } : {}),
+      // A planning turn on a runtime without the host tool defers the style samples to stage 1.
+      ...(planTool ? {} : { planTool: false }),
     };
     const prompt = composeGameSystemPrompt(systemPromptInputs);
     const defaultSkills = projectId && cwd && streamFormat !== 'plain'
@@ -4092,6 +4095,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         imageLook: openpixoAgentImageLook,
         hostedRun: Boolean(openpixoAgentRunModel),
         cloudTools: openpixoAgentRunModel && toolTokenGrant ? await cloudSkills.toolsForHostedRun() : [],
+        planTool: Boolean(def) && readOnlyTurnHasPlanTool({ def, toolToken: toolTokenGrant?.token, cwd, projectId }),
         // Plan §3.M2 / §3.V1 — forward the run's snapshot id so the
         // prompt composer can splice in `## Active stage` blocks.
         // Default ON; set PIXO_BUNDLED_ATOM_PROMPTS=0 to opt out.
@@ -5745,8 +5749,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       }
       if (def.extensionInjector) {
         runScratchDir = path.join(RUNTIME_DATA_DIR, 'runs', run.id, 'extensions', randomUUID());
-        if (readOnlyTurn && toolTokenGrant && cwd && projectId
-          && (def.id !== 'codex' || def.streamFormat === CODEX_APP_SERVER_STREAM_FORMAT)) {
+        if (readOnlyTurn && readOnlyTurnHasPlanTool({ def, toolToken: toolTokenGrant?.token, cwd, projectId })) {
           projectMcpServers.push(...planMcpServers({
             cli: PIXO_BIN, dataDir: RUNTIME_DATA_DIR, daemonUrl, project: cwd, projectId, token: toolTokenGrant.token,
           }));
