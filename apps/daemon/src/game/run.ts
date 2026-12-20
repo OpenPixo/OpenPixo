@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { stopGameProcess, superviseGameProcess } from './process.js';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, stat, utimes, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import path from 'node:path';
 import { createCommandInvocation } from '@openpixo/platform';
@@ -12,10 +12,17 @@ import { withEnv } from './child-env.js';
 import { projectCommandEnv } from '../daemon-mode-env.js';
 import { gameDependenciesInstalled, prepareGameDependencyInstall, resolveGameCommandDirectory } from './install-deps.js';
 import { playsBeforeInstall, startInstantServer, warmUpDevServer, type InstantServer } from './instant-server.js';
+import { resolveSafeReal } from '../projects.js';
 import type { InstantPackages } from './templates.js';
 
 export const GAME_RUN_LOG_LIMIT = 64 * 1024;
 const GAME_RUN_STOP_TIMEOUT_MS = 5000;
+/**
+ * After touching a run's changes, how long a dev server gets to take them in before a view
+ * reloads the game: a watcher event and its invalidation take milliseconds, and a bundler
+ * that rebuilds holds requests until it is done.
+ */
+export const GAME_RUN_REFRESH_SETTLE_MS = 500;
 
 /** What a game needs to play while its packages are installed; see `instant-server.ts`. */
 export interface InstantGame {
@@ -35,6 +42,8 @@ export interface GameRunContext {
 
 interface RunEntry {
   state: GameRunStatus;
+  /** The game's folder, resolved; the only place `refresh` touches. */
+  projectDir?: string;
   log: Buffer;
   logFile?: string;
   logWrite?: Promise<void>;
@@ -151,6 +160,34 @@ export class GameRunManager {
     return this.status(projectId);
   }
 
+  /**
+   * Makes a running web game serve what an agent run changed (D4). A dev server keeps the
+   * modules it has read until its watcher reports a change, and on Windows a write can go
+   * unreported: the module stays old while the file on disk is new. Setting each changed
+   * file's modification time to now gives every watching server (Vite, webpack, Parcel, a
+   * custom one) a fresh change to see, without restarting it or knowing which it is. Content
+   * is never touched. When the server has had time to take the changes in, `refreshedAt`
+   * tells a view showing the game to reload it.
+   * `files` are relative to the game's folder; anything outside it, linked or gone is skipped.
+   */
+  async refresh(projectId: string, files: readonly string[]): Promise<boolean> {
+    const entry = this.entries.get(projectId);
+    const root = entry?.projectDir;
+    const live = () => this.entries.get(projectId) === entry && entry?.state.status === 'running' && !!entry.state.url && !entry.stopRequested;
+    if (!entry || !root || !live() || !files.length) return false;
+    const now = new Date();
+    for (const file of new Set(files)) {
+      try {
+        const target = await resolveSafeReal(root, file);
+        if ((await stat(target)).isFile()) await utimes(target, now, now);
+      } catch { /* Outside the game, linked, deleted or busy: nothing a touch can do. */ }
+    }
+    await new Promise(resolve => setTimeout(resolve, GAME_RUN_REFRESH_SETTLE_MS).unref());
+    if (!live()) return false;
+    entry.state = { ...entry.state, refreshedAt: Math.max(Date.now(), (entry.state.refreshedAt ?? 0) + 1) };
+    return true;
+  }
+
   async dispose(): Promise<void> {
     this.disposed = true;
     await Promise.all([...this.entries.keys()].map(id => this.stop(id)));
@@ -192,6 +229,7 @@ export class GameRunManager {
         this.fail(entry, 'UNSUPPORTED_ENGINE', 'Running this engine is not supported'); return;
       }
       const projectDir = await realpath(inputDir);
+      entry.projectDir = projectDir;
       const cwd = await resolveGameCommandDirectory(projectDir, command.cwd);
       if (web && instant && !await gameDependenciesInstalled(cwd) && await playsBeforeInstall(cwd, instant.packages)) {
         await this.launchInstant(projectId, entry, { command, cwd, projectDir, instant, resolveTool }); return;

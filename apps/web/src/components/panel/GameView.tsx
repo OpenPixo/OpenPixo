@@ -97,6 +97,7 @@ export function GameView({
   const hasTuning = canEditContent || hasParameters || (held && showRun);
   const [tuningOpen, setTuningOpen] = useState(false);
   const [logsOpen, setLogsOpen] = useState(false);
+  // Tuning bumps it; the daemon's `refreshedAt` reloads the game once it serves an agent run's changes.
   const [stageReload, setStageReload] = useState(0);
   const guide = controls?.guide;
   // A step that points at a setting opens 调参 for it; the user can still close it.
@@ -160,7 +161,8 @@ export function GameView({
           {runEnabled ? <GameRunNotice controller={run} onOpenSettings={onOpenEngineSettings} /> : null}
           {verifyEnabled ? <GameVerifyNotice verify={verify} onOpenSettings={onOpenEngineSettings} /> : null}
           {verifyEnabled ? <GamePlaytestNotice playtest={playtest} onOpenSettings={onOpenEngineSettings} /> : null}
-          <GameStage content={stage} onRun={showRun ? run.start : undefined} runDisabled={!runEnabled || run.installing || !!run.busy} reloadKey={stageReload}
+          <GameStage content={stage} onRun={showRun ? run.start : undefined} runDisabled={!runEnabled || run.installing || !!run.busy}
+            reloadKey={`${stageReload}:${run.run.refreshedAt ?? ''}`}
             startingLabel={runEnabled && (run.installing || run.run.status === 'starting') ? run.statusLabel : undefined}
             ring={stage.kind === 'live' ? guide?.stageRing ?? undefined : undefined} />
           {guide ? guide.render(run.installing ? 'installing' : run.run.status === 'starting' ? 'starting'

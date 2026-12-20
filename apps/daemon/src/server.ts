@@ -2436,12 +2436,16 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       runRetryEventsForAnalytics,
     },
   });
+  // The game routes register below. A run that ends makes the game Run started there serve
+  // what it changed (D4); before they exist there is no such game.
+  let refreshGamePreview: ((projectId: string, files: readonly string[]) => Promise<boolean>) | null = null;
   const internalRunCreation = createInternalRunCreationService({
     runs: design.runs,
     claimAssistantMessage: (run, options) =>
       pinAssistantMessageOnRunCreate(db, run, options),
     analyticsLifecycle: runAnalyticsLifecycle,
-    checkpointRun: createRunCheckpointHook({ projectDirectory: checkpointProjectDirectoryResolver({ db, PROJECTS_DIR }), store: (projectId) => checkpointStore(RUNTIME_DATA_DIR, projectId), runs: design.runs }),
+    checkpointRun: createRunCheckpointHook({ projectDirectory: checkpointProjectDirectoryResolver({ db, PROJECTS_DIR }), store: (projectId) => checkpointStore(RUNTIME_DATA_DIR, projectId), runs: design.runs,
+      onRunChanges: ({ projectId, changes }) => refreshGamePreview?.(projectId, changes.map(change => change.path)) }),
   });
   // Runs are process-local, but their terminal obligations are durable. On a
   // fresh daemon boot, repair stale message rows and replay any PostHog or
@@ -2818,6 +2822,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
   );
   const gameSdkRoot = resolveDaemonResourceDir(DAEMON_RESOURCE_ROOT, 'game-sdk', path.join(PROJECT_ROOT, 'game-sdk'));
   const stopGameRuns = registerGameRunRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, templatesRoot: gameTemplatesRoot });
+  refreshGamePreview = stopGameRuns.control.refresh;
   registerGameTuningRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, publicFileMutations });
   registerGameContentRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, publicFileMutations });
   const publishService = registerPublishRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, account: openPixoAccount });

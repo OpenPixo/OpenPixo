@@ -350,6 +350,24 @@ it('keeps the same live iframe while the view is hidden and shown again (no game
   expect(screen.getByTestId('panel-game-frame')).toBe(frame);
 });
 
+// D4: after an agent run the daemon makes the preview serve the run's changes, then says so.
+it('reloads the live game once when the daemon has refreshed it after an agent run', async () => {
+  let refreshedAt: number | undefined;
+  vi.stubGlobal('fetch', vi.fn(async () => result({ status: 'running', engine: 'phaser', url: 'http://127.0.0.1:5173/', ...(refreshedAt ? { refreshedAt } : {}) })));
+  renderGameView(runOnly);
+  await flush();
+  const first = screen.getByTestId('panel-game-frame');
+  await act(async () => vi.advanceTimersByTimeAsync(1_500));
+  expect(screen.getByTestId('panel-game-frame')).toBe(first);
+  refreshedAt = 1_797_450_000_000;
+  await act(async () => vi.advanceTimersByTimeAsync(1_500));
+  const reloaded = screen.getByTestId('panel-game-frame');
+  expect(reloaded).not.toBe(first);
+  expect(reloaded.getAttribute('src')).toBe('http://127.0.0.1:5173/');
+  await act(async () => vi.advanceTimersByTimeAsync(3_000));
+  expect(screen.getByTestId('panel-game-frame')).toBe(reloaded);
+});
+
 it.each(['https://example.com/', 'http://localhost.example.com/', 'javascript:alert(1)', 'http://user@127.0.0.1/'])(
   'does not frame or offer unsafe preview URL %s', async url => {
     vi.stubGlobal('fetch', vi.fn(async () => result({ status: 'running', engine: 'threejs', url })));

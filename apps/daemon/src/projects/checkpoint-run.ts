@@ -1,3 +1,4 @@
+import type { CheckpointFileChange } from '@openpixo/contracts';
 import { getProject } from '../db.js';
 import { ensureProject } from '../projects.js';
 import type { RunAnalyticsFacts } from '../services/run-analytics-lifecycle.js';
@@ -36,6 +37,11 @@ interface RunCheckpointDependencies {
   store?: (projectId: string) => CheckpointStore;
   runs: { wait: (run: CheckpointRun) => Promise<unknown>; isTerminal: (status: string) => boolean };
   warn?: (message: string, detail: unknown) => void;
+  /**
+   * Told what a finished run changed, when it changed anything: paths are relative to the
+   * project's folder. An observer like the snapshot itself: it can never fail the run.
+   */
+  onRunChanges?: (event: { projectId: string; runId: string; changes: CheckpointFileChange[] }) => unknown;
 }
 
 /**
@@ -68,11 +74,20 @@ export function createRunCheckpointHook(deps: RunCheckpointDependencies) {
       warnCheckpointFailureOnce(warn, folder ?? run.projectId, '[checkpoints] automatic snapshot failed; continuing agent run', { runId: run.id }, error);
     }
 
+    const notifyChanges = (changes: CheckpointFileChange[]): void => {
+      const projectId = run.projectId;
+      if (!deps.onRunChanges || !projectId) return;
+      void (async () => deps.onRunChanges!({ projectId, runId: run.id, changes }))()
+        .catch(error => warn('[checkpoints] a run-changes observer failed', { runId: run.id, error }));
+    };
     let completion: Promise<void> | undefined;
     const finish = (): Promise<void> => {
       completion ??= (async () => {
         try {
-          if (folder && checkpointId) await new ProjectCheckpoints(folder, AbortSignal.timeout(20_000), store).finish(checkpointId);
+          if (folder && checkpointId) {
+            const checkpoint = await new ProjectCheckpoints(folder, AbortSignal.timeout(20_000), store).finish(checkpointId);
+            if (checkpoint.runChanges?.length) notifyChanges(checkpoint.runChanges);
+          }
         } catch (error) {
           warnCheckpointFailureOnce(warn, folder ?? run.projectId ?? '', '[checkpoints] could not record completed run changes', { runId: run.id }, error);
         }
