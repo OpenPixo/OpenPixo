@@ -82,6 +82,7 @@ import { useStartupReady } from './observability/startup-ready';
 import {
   APP_CONFIG_CHANGED_EVENT,
   fetchDaemonConfig,
+  changesDaemonConfig,
   DEFAULT_CONFIG,
   DEFAULT_NOTIFICATIONS,
   fetchMediaProvidersFromDaemon,
@@ -1179,10 +1180,10 @@ function AppInner() {
             daemonProviders: daemonMediaProvidersLoaded,
           });
         }
-        // Migrate localStorage prefs to daemon on first boot with the new
-        // endpoint. If daemon already had values the merge above used them;
-        // writing back is idempotent and keeps both sides in sync.
-        void syncConfigToDaemon(next);
+        // Migrate localStorage prefs to the daemon. Write only what it does not
+        // hold yet: outside the desktop app every settings write opens a system
+        // dialog, and with no answer from the daemon a write could overwrite it.
+        if (changesDaemonConfig(next, daemonConfig)) void syncConfigToDaemon(next);
         latestPersistedConfigRef.current = next;
         setConfig(next);
         // No answer from the daemon says nothing about the walkthrough; it is not "never offered".
@@ -2315,6 +2316,9 @@ function AppInner() {
     void patchProject(projectId, { pendingPrompt: null });
   }, [route]);
 
+  // A send moves its project up the list here only. The daemon bumps updatedAt
+  // when the send saves its message; a PATCH of its own is a protected project
+  // change, which outside the desktop app opens a system dialog the user did not ask for.
   const handleTouchProject = useCallback(() => {
     const projectId = route.kind === 'project' ? route.projectId : null;
     if (!projectId) return;
@@ -2322,7 +2326,6 @@ function AppInner() {
     setProjects((curr) =>
       curr.map((p) => (p.id === projectId ? { ...p, updatedAt } : p)),
     );
-    void patchProject(projectId, { updatedAt });
   }, [route]);
 
   const handleProjectChange = useCallback((updated: Project) => {

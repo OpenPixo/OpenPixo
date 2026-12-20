@@ -359,6 +359,7 @@ vi.mock('../../src/components/ProjectView', () => ({
     onDuplicateProject,
     onProjectsRefresh,
     onProjectChange,
+    onTouchProject,
     onProjectRenameStarted,
     onProjectRenameSettled,
     project,
@@ -384,6 +385,7 @@ vi.mock('../../src/components/ProjectView', () => ({
     ) => Promise<void> | void;
     onProjectsRefresh: () => Promise<void>;
     onProjectChange: (project: Project) => void;
+    onTouchProject?: () => void;
     onProjectRenameStarted?: (project: Project) => ProjectRenameFenceToken | null;
     onProjectRenameSettled?: (
       token: ProjectRenameFenceToken | null,
@@ -447,6 +449,10 @@ vi.mock('../../src/components/ProjectView', () => ({
       <button type="button" onClick={() => void onProjectsRefresh()}>
         Refresh projects
       </button>
+      <button type="button" onClick={() => onTouchProject?.()}>
+        Touch project
+      </button>
+      <span data-testid="project-updated-at">{project.updatedAt}</span>
       <button
         type="button"
         onClick={() => {
@@ -1100,6 +1106,23 @@ describe('App project creation routing', () => {
 
     expect(screen.getByTestId('project-title').textContent).toBe('Fresh project');
     expect(window.location.pathname).toBe('/projects/project-new');
+  });
+
+  // Every chat send touches the project so it moves up the list. Outside the desktop
+  // app a project PATCH opens a system dialog, and the daemon already bumps
+  // updatedAt when the send saves its message, so the touch stays on the page.
+  it('moves a touched project up the list without asking the daemon', async () => {
+    mockedListProjects.mockResolvedValue([]);
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Create project' }));
+    await waitFor(() => expect(screen.getByTestId('project-title').textContent).toBe('Fresh project'));
+    const before = Number(screen.getByTestId('project-updated-at').textContent);
+    mockedPatchProject.mockClear();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Touch project' }));
+
+    await waitFor(() => expect(Number(screen.getByTestId('project-updated-at').textContent)).toBeGreaterThan(before));
+    expect(mockedPatchProject).not.toHaveBeenCalled();
   });
 
   it('stores the Home auto-send prompt outside the project projection before a refresh can drop it', async () => {

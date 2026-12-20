@@ -10,6 +10,7 @@ import {
   planGameArt,
   planGameComposition,
   parseGameProjectSetup,
+  parseNewGameFollowUps,
   type CheckGameTargetRequest,
   type CheckGameTargetResponse,
   type CreateGameFromTemplateRequest,
@@ -18,7 +19,9 @@ import {
 } from '@openpixo/contracts';
 import type { Express } from 'express';
 import { copyGameTemplate, defaultGameParentDir, GameTemplateError, gameTemplateErrorCode, initializeGameTemplateGit, listGameTemplates, requireGameTemplate, resolveGameTemplateCover, resolveGameTemplateParent } from '../game/templates.js';
+import { mintNewGameFollowUpPasses } from '../http/follow-up-passes.js';
 import { sendValidatedFile } from '../http/send-file.js';
+import { userApprovalForRequest } from '../http/user-approval.js';
 import type { FolderImporter } from '../services/folder-import.js';
 import type { RouteDeps } from '../server-context.js';
 
@@ -145,6 +148,8 @@ export function registerGameTemplateRoutes(app: Express, ctx: RegisterGameTempla
       // The setup is validated before authorization spends a picker token or anything is copied.
       const setup = input.setup === undefined ? undefined : parseGameProjectSetup(input.setup);
       if (setup && !setup.ok) return sendApiError(res, 400, 'BAD_REQUEST', setup.message, { details: { reasonCode: 'INVALID_REQUEST' } });
+      const followUps = input.followUps === undefined ? undefined : parseNewGameFollowUps(input.followUps);
+      if (followUps && !followUps.ok) return sendApiError(res, 400, 'BAD_REQUEST', followUps.message, { details: { reasonCode: 'INVALID_REQUEST' } });
       const styleId = setup?.ok ? setup.setup.art?.styleId : undefined;
       if (styleId && !ctx.artStyleExists?.(styleId)) {
         return sendApiError(res, 400, 'BAD_REQUEST', 'Art style is not installed', { details: { reasonCode: 'INVALID_REQUEST' } });
@@ -159,8 +164,14 @@ export function registerGameTemplateRoutes(app: Express, ctx: RegisterGameTempla
       }, catalog, ctx.sdkRoot);
       const git = await initializeGameTemplateGit(baseDir, input.templateId);
       // Folder registration owns its response; this creation route adds only its own result.
+      // Outside the desktop app the system dialog listed the declared follow-ups, and
+      // the user's Yes covers them: one pass each (`http/follow-up-passes.ts`).
+      const approval = userApprovalForRequest(req);
+      const passesFor = (projectId: unknown) => followUps?.ok && approval && !approval.signed && approval.stillHolds() && typeof projectId === 'string'
+        ? { followUpPasses: mintNewGameFollowUpPasses(projectId, followUps.followUps) } : {};
       const json = res.json;
-      res.json = body => json.call(res, body && typeof body === 'object' && 'project' in body ? { ...body, git } : body);
+      res.json = body => json.call(res, body && typeof body === 'object' && 'project' in body
+        ? { ...body, git, ...passesFor((body as { project?: { id?: unknown } }).project?.id) } : body);
       const extraMetadata = { templateId: input.templateId,
         ...(setup?.ok ? { gameSetup: setup.setup, ...(styleId ? { artStyleId: styleId } : {}) } : {}) };
       try { return await ctx.folderImporter.importFolder(req, res, { baseDir, name: setup?.ok && setup.setup.title ? setup.setup.title : input.name }, authorized, extraMetadata); }

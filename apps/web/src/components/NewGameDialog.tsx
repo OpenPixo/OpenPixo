@@ -30,6 +30,7 @@ import {
   gameStarterKit,
   gameStarterModules,
   gameTemplateConflicts,
+  parseNewGameFollowUps,
   USER_APPROVAL_INVALID,
   type CheckGameTargetResponse,
   type GameEngineOption,
@@ -60,6 +61,7 @@ import { fetchStoreCatalog, installStoreItem } from '../state/store';
 import { fetchMotionCharacters, installMotion, motionPoster } from '../providers/motion';
 import { openExternalUrl } from '../providers/registry';
 import { useUserConfirmationState } from '../providers/user-confirmation';
+import { holdFollowUpPasses } from '../providers/follow-up-passes';
 import {
   isAbsoluteFolderPath,
   pickerTokenExpiry,
@@ -586,7 +588,17 @@ export function NewGameDialog({
       const enrichedDraft = withSuggestedSetup({ ...draft, scope: draft.scope || 'crafted' }, templateId);
       if (!supportsModules) delete enrichedDraft.modules;
       const setup = draftToSetup(enrichedDraft);
-      const created = await createGameFromTemplate({ templateId, ...checked.target, setup }, checked.token);
+      // Outside the desktop app the one system dialog for the game lists these, and the
+      // daemon answers with a pass for each, so none of them asks again.
+      const declared = parseNewGameFollowUps({
+        ...(references.length ? { references: references.length, setup: true } : {}),
+        ...(selectedPack ? { pack: { name: selectedPack.name } } : {}),
+        ...(selectedMotionIds.length ? { characters: selectedMotionIds } : {}),
+        ...(firstMessage || draft.kickoff ? { firstMessage: true } : {}),
+      });
+      const followUps = declared.ok && Object.keys(declared.followUps).length ? { followUps: declared.followUps } : {};
+      const created = await createGameFromTemplate({ templateId, ...checked.target, setup, ...followUps }, checked.token);
+      holdFollowUpPasses(created.followUpPasses);
       if (userEditedParent.current) rememberGameParent(checked.target.parentDir);
       const projectId = created.project.id;
 

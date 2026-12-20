@@ -100,6 +100,39 @@ export interface AppConfigResponse {
 
 export type UpdateAppConfigRequest = Partial<AppConfigPrefs>;
 
+/** Absent, null, an empty object and an empty list all leave a setting unset. */
+function isUnsetPref(value: unknown): boolean {
+  if (value === undefined || value === null) return true;
+  if (Array.isArray(value)) return value.length === 0;
+  return typeof value === 'object' && Object.keys(value).length === 0;
+}
+
+function samePref(a: unknown, b: unknown): boolean {
+  if (isUnsetPref(a) && isUnsetPref(b)) return true;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, index) => samePref(item, b[index]));
+  }
+  if (a && b && typeof a === 'object' && typeof b === 'object') {
+    const left = a as Record<string, unknown>, right = b as Record<string, unknown>;
+    return Object.keys({ ...left, ...right }).every(key => samePref(left[key], right[key]));
+  }
+  return a === b;
+}
+
+/**
+ * Whether `PUT /api/app-config` with `write` would change what `GET` returned
+ * as `held`. The daemon merges key by key, so a key the write leaves out
+ * changes nothing. Outside the desktop app each write opens a system dialog,
+ * so a write that changes nothing is not sent.
+ */
+export function appConfigWriteChanges(
+  write: { [Key in keyof AppConfigPrefs]?: AppConfigPrefs[Key] | undefined },
+  held: AppConfigPrefs,
+): boolean {
+  const next = write as Record<string, unknown>, current = held as Record<string, unknown>;
+  return Object.keys(next).some(key => next[key] !== undefined && !samePref(next[key], current[key]));
+}
+
 /** Response body for `GET /api/recent-dirs` — recent working directories
  *  pruned to those that still exist on disk, most-recent-first. */
 export interface RecentLinkedDirsResponse {
