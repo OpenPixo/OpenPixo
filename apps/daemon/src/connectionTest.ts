@@ -860,7 +860,11 @@ export function redactSecrets(
 }
 
 type ProviderConnectionInput = ProviderTestRequest & { signal?: AbortSignal };
-type AgentConnectionInput = AgentTestRequest & { signal?: AbortSignal };
+type AgentConnectionInput = AgentTestRequest & {
+  signal?: AbortSignal;
+  /** The daemon's resolved data root, handed to the agent as a run's is (`PIXO_DATA_DIR`). */
+  dataDir?: string;
+};
 
 function appendVersionedApiPath(baseUrl: string, suffix: string): string {
   const url = new URL(baseUrl);
@@ -2551,7 +2555,7 @@ async function testAgentConnectionInternal(
         ...process.env,
         ...(def.env || {}),
       },
-      configuredAgentEnv,
+      input.dataDir ? { ...configuredAgentEnv, PIXO_DATA_DIR: input.dataDir } : configuredAgentEnv,
       undefined,
       { resolvedBin: executableResolution.selectedPath },
     );

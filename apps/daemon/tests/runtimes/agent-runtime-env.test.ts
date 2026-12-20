@@ -1,3 +1,4 @@
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -11,7 +12,7 @@ import {
   resolveOpenPixoNodeBin,
 } from '../../src/server.js';
 import { applyAgentLaunchEnv } from '../../src/runtimes/launch.js';
-import { spawnEnvForAgent } from '../../src/runtimes/env.js';
+import { spawnEnvForAgent, spawnEnvForAgentAsync } from '../../src/runtimes/env.js';
 import { withPlatform } from './helpers/test-helpers.js';
 
 describe('agent runtime tool environment', () => {
@@ -403,5 +404,54 @@ describe('OpenCode auto-update', () => {
 
   it.each(['claude', 'codex'])('is not set for %s', (agentId) => {
     expect(spawnEnvForAgent(agentId, { PATH: '/bin' }).OPENCODE_DISABLE_AUTOUPDATE).toBeUndefined();
+  });
+});
+
+describe("the bundled OpenCode's database", () => {
+  // OpenCode keeps sessions in one SQLite file in its user data folder, and it refuses to start
+  // when that file has tables but no `session` table ("Database is not empty and has no session
+  // table"), which is what a different OpenCode release the user installed leaves there.
+  const userDatabase = path.join(os.tmpdir(), 'user-opencode-data', 'opencode.db');
+
+  it.each(['byok-opencode', 'openpixo-agent'])('%s uses its own file under the daemon data root', (agentId) => {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), 'pixo-opencode-db-'));
+    try {
+      const env = spawnEnvForAgent(agentId, { PATH: '/bin', OPENCODE_DB: userDatabase }, { PIXO_DATA_DIR: dataDir });
+      expect(env.OPENCODE_DB).toBe(path.join(dataDir, 'agent-runtime', 'opencode', 'opencode.db'));
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it('wins over a database the user configured for their own OpenCode CLI', () => {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), 'pixo-opencode-db-'));
+    try {
+      const env = spawnEnvForAgent('openpixo-agent', { PATH: '/bin', PIXO_DATA_DIR: dataDir }, { OPENCODE_DB: userDatabase });
+      expect(env.OPENCODE_DB).toBe(path.join(dataDir, 'agent-runtime', 'opencode', 'opencode.db'));
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it("leaves the user's own OpenCode CLI on the database it chose", () => {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), 'pixo-opencode-db-'));
+    try {
+      expect(spawnEnvForAgent('opencode', { PATH: '/bin', PIXO_DATA_DIR: dataDir }).OPENCODE_DB).toBeUndefined();
+      expect(spawnEnvForAgent('opencode', { PATH: '/bin', PIXO_DATA_DIR: dataDir, OPENCODE_DB: userDatabase }).OPENCODE_DB)
+        .toBe(userDatabase);
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it('has its folder made before the bundled OpenCode starts, which does not make it', async () => {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), 'pixo-opencode-db-'));
+    try {
+      const env = await spawnEnvForAgentAsync('openpixo-agent', { PATH: '/bin' }, { PIXO_DATA_DIR: dataDir }, {});
+      expect(env.OPENCODE_DB).toBeDefined();
+      expect(existsSync(path.dirname(env.OPENCODE_DB!))).toBe(true);
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true });
+    }
   });
 });

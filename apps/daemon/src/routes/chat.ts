@@ -300,6 +300,7 @@ export function registerChatRoutes(app: Express, ctx: RegisterChatRoutesDeps) {
                 ? body.agentCliEnv
                 : undefined,
             signal: controller.signal,
+            dataDir: ctx.paths.RUNTIME_DATA_DIR,
           });
           return res.json(result);
         } catch (err: any) {
