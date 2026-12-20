@@ -14,6 +14,9 @@ import type { RuntimeAgentDef, RuntimeModelOption } from '../types.js';
  * - Headless agy cannot ask for a permission, so it refuses whatever needs one
  *   (shell commands, MCP tools). A normal turn therefore runs with
  *   `--dangerously-skip-permissions`, as every other runtime runs unattended.
+ * - A long conversation is compacted to a prefix of the first message, so the
+ *   daemon also hands agy a rules folder of its own (`standingRulesFolder`,
+ *   runtimes/antigravity-standing-rules.ts; measured on 1.6.1).
  */
 
 export const ANTIGRAVITY_SKIP_PERMISSIONS_FLAG = '--dangerously-skip-permissions';
@@ -100,6 +103,12 @@ export const antigravityAgentDef = {
         if (typeof dir === 'string' && dir.length > 0) args.push('--add-dir', dir);
       }
     }
+    // OpenPixo's standing rules: agy keeps a workspace folder's rules in its
+    // system instruction through a compaction. The folder is daemon data, not
+    // the game, so a read-only turn gets it too; its deny rules still stop writes.
+    if (runtimeContext.standingRulesDir && caps.addDir !== false) {
+      args.push('--add-dir', runtimeContext.standingRulesDir);
+    }
     const resumeSessionId =
       typeof runtimeContext.resumeSessionId === 'string' && runtimeContext.resumeSessionId.length > 0
         ? runtimeContext.resumeSessionId
@@ -122,6 +131,7 @@ export const antigravityAgentDef = {
   promptViaStdin: true,
   resumesSessionViaCli: true,
   capturesSessionIdFromStream: true,
+  standingRulesFolder: true,
   streamFormat: 'json-event-stream',
   eventParser: 'antigravity',
   supportsCustomModel: false,

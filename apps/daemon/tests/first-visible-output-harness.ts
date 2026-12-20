@@ -174,7 +174,7 @@ export async function writeFakeStreamingAgent(
 const SESSION = 'ses_first_visible_output_0001';
 const argv = process.argv.slice(2);
 if (argv.includes('--version')) { console.log('1.17.7'); process.exit(0); }
-if (argv.includes('--help')) { console.log('agy --output-format --settings'); process.exit(0); }
+if (argv.includes('--help')) { console.log('agy --output-format --settings --add-dir'); process.exit(0); }
 if (argv[0] === 'models') process.exit(0);
 let stdin = '';
 let done = false;
