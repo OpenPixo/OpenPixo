@@ -185,3 +185,23 @@ function writeFixtureSkill(root: string): void {
   writeFileSync(path.join(dir, 'references', 'child.md'),
     '---\nen_name: Fixture child name\nzh_name: 夹具子技能名\n---\n\n# Child\n');
 }
+
+describe('packaging guidance in shipped skills', () => {
+  // 2026-12-17 毒茶 run (D7): a Windows build used OpenPixo's own Electron by a path out of the game.
+  it('makes the packager an exact dependency of the game and keeps the build inside the project', () => {
+    const publish = readFileSync(path.join(SKILLS_ROOT, 'publish-game', 'SKILL.md'), 'utf8');
+    expect(publish).toMatch(/^## A Windows desktop build$/m);
+    expect(publish).toContain('pnpm add -D -E electron@');
+    expect(publish).toContain('"onlyBuiltDependencies": ["electron"]');
+    expect(publish).toMatch(/require\.resolve\('electron'\)|node_modules\/electron\/dist/);
+    const frontmatter = publish.match(/^---\r?\n([\s\S]*?)\r?\n---/)?.[1] ?? '';
+    expect(frontmatter).toMatch(/^ {2}- Windows desktop build$/m);
+    expect(frontmatter).toMatch(/^ {2}- .*桌面版/m);
+    const steam = readFileSync(path.join(SKILLS_ROOT, 'steam-release', 'SKILL.md'), 'utf8');
+    for (const [id, text] of [['publish-game', publish], ['steam-release', steam]] as const) {
+      expect(text, id).toMatch(/exact version/);
+      expect(text, id).toMatch(/outside the project folder/);
+      expect(text, id).toMatch(/OpenPixo's own/);
+    }
+  });
+});

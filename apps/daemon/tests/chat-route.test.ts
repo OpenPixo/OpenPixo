@@ -2756,7 +2756,6 @@ describe('chat prompt helpers', () => {
   it('does not grant media-specific extra directories to Codex', () => {
     const dirs = resolveChatExtraAllowedDirs({
       agentId: '  CoDeX  ',
-      skillsDir: '/repo/skills',
       linkedDirs: ['/linked/reference'],
       existsSync: () => true,
     });
@@ -2764,22 +2763,43 @@ describe('chat prompt helpers', () => {
     expect(dirs).toEqual([]);
   });
 
-  it('keeps resource and linked dirs for non-Codex agents', () => {
+  it('keeps linked dirs and the active skill roots for non-Codex agents', () => {
     const existingDirs = new Set([
       '/repo/skills',
+      '/repo/skills/phaser-game-dev',
       '/linked/reference',
     ]);
     const dirs = resolveChatExtraAllowedDirs({
       agentId: 'claude',
-      skillsDir: '/repo/skills',
       linkedDirs: ['/linked/reference'],
+      activeSkillDirs: ['/repo/skills/phaser-game-dev'],
       existsSync: (dir: string) => existingDirs.has(dir),
     });
 
     expect(dirs).toEqual([
-      '/repo/skills',
       '/linked/reference',
+      '/repo/skills/phaser-game-dev',
     ]);
+  });
+
+  /*
+   * 2026-12-17 毒茶 run (D7): Antigravity lists every folder it is given to its
+   * model. Handed the whole bundled skills tree, it read skills the project never
+   * enabled from the OpenPixo checkout, then found the checkout's own CLI and
+   * Electron next to it and built the game against them. Skills reach a run as
+   * staged copies in the project or through their own folder in activeSkillDirs.
+   */
+  it('never hands a runtime the whole bundled skills tree', () => {
+    const input = {
+      agentId: 'antigravity',
+      skillsDir: '/repo/skills',
+      linkedDirs: [],
+      activeSkillDirs: ['/repo/skills/phaser-game-dev'],
+      existsSync: () => true,
+    };
+    for (const agentId of ['antigravity', 'claude', 'opencode']) {
+      expect(resolveChatExtraAllowedDirs({ ...input, agentId })).toEqual(['/repo/skills/phaser-game-dev']);
+    }
   });
 
   /*
@@ -2792,12 +2812,12 @@ describe('chat prompt helpers', () => {
     for (const agentId of ['codex', 'claude']) {
       const dirs = resolveChatExtraAllowedDirs({
         agentId,
-        skillsDir: '/repo/skills',
+        activeSkillDirs: ['/repo/skills/phaser-game-dev'],
         toolOutputDirs: ['/data/artifacts/game-verify/abc'],
         existsSync: () => true,
       });
       expect(dirs).toContain('/data/artifacts/game-verify/abc');
-      if (agentId === 'codex') expect(dirs).not.toContain('/repo/skills');
+      if (agentId === 'codex') expect(dirs).not.toContain('/repo/skills/phaser-game-dev');
     }
   });
 

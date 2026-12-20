@@ -479,3 +479,45 @@ describe('game art decisions in the media contract', () => {
     expect(renderGameMediaGenerationContract({ mediaExecution: { mode: 'disabled' } })).not.toContain(GAME_ART_DECISION_HEADING);
   });
 });
+
+describe('the host CLI and the project folder', () => {
+  /*
+   * 2026-12-17 毒茶 run (D7). Antigravity compacts a long conversation to a verbatim
+   * prefix of its first message (about 22k characters, then about 10k). The CLI form,
+   * the skill index and the verify block sat later and were lost. The agent ran a bare
+   * `pixo`, searched the disk for the CLI, hard-coded the checkout path from then on,
+   * and packaged the game with OpenPixo's own electron.exe.
+   */
+  it('states the CLI form, where skills are and the project boundary near the top', () => {
+    const prompt = composeOpenPixoGamePrompt({ baseDir: '/games/phaser', engineProfile: PHASER_PROFILE });
+    const head = prompt.slice(0, prompt.indexOf('## Essential questions'));
+    expect(head).toContain('"$PIXO_NODE_BIN" "$PIXO_BIN" <command>');
+    expect(head).toContain('& $env:PIXO_NODE_BIN $env:PIXO_BIN <command>');
+    expect(head).toContain('`pixo <command>`');
+    expect(head).toContain('not on PATH');
+    expect(head).toContain('.pixo-skills/');
+    expect(head).toMatch(/exact version/);
+    expect(head).toMatch(/outside the project folder/);
+    expect(head).toMatch(/electron/);
+    // Well inside the prefix the second compaction kept.
+    expect(prompt.indexOf('outside the project folder')).toBeLessThan(8000);
+  });
+
+  it('leaves them out of runs that cannot run commands or edit', () => {
+    for (const prompt of [
+      composeOpenPixoGamePrompt({ baseDir: '/g', streamFormat: 'plain' }),
+      composeOpenPixoGamePrompt({ baseDir: '/g', sessionMode: 'plan' }),
+      composeOpenPixoGamePrompt({ baseDir: '/g', gamePlan: { status: 'planning' } }),
+    ]) {
+      expect(prompt).not.toContain('`pixo <command>`');
+      expect(prompt).not.toMatch(/outside the project folder/);
+    }
+  });
+
+  it('makes a desktop build of a web game declare its wrapper inside the project', () => {
+    const block = renderGameSetupBlock({ release: { stores: ['steam'] } }, true, false, 'phaser');
+    expect(block).toContain('desktop wrapper such as Electron');
+    expect(block).toMatch(/devDependencies at an exact version/);
+    expect(block).toMatch(/never OpenPixo's own copy/);
+  });
+});

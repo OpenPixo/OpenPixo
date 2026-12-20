@@ -552,3 +552,95 @@ it('sends --compare from the CLI and prints the comparison path', async () => {
   expect(JSON.parse(String(output.mock.calls[0]?.[0]))).toHaveProperty('error.message', expect.stringMatching(/add --screenshot/));
   expect(process.exitCode).toBe(1);
 });
+
+/*
+ * 2026-12-17 毒茶 run (D7): asked for a Windows desktop build, the agent wrote
+ * `scripts/build-windows.ts` with Electron candidates that climb out of the game into
+ * the OpenPixo checkout and copied that electron.exe into the release. The game never
+ * declared electron, so the build worked only on that PC. These lines are from it.
+ */
+const D7_BUILD_SCRIPT = [
+  "import path from 'node:path';",
+  "import { fileURLToPath } from 'node:url';",
+  "const __dirname = path.dirname(fileURLToPath(import.meta.url));",
+  "const PROJECT_ROOT = path.resolve(__dirname, '..');",
+  "function findElectronDist(): string {",
+  "  const candidates: string[] = [path.join(PROJECT_ROOT, 'node_modules', 'electron', 'dist')];",
+  "  const pnpmRoots = [",
+  "    path.resolve(PROJECT_ROOT, '..', '..', '..', '..', 'OpenPixo', '.claude', 'worktrees', 'ducha-run', 'node_modules', '.pnpm'),",
+  "    path.resolve(PROJECT_ROOT, '..', '..', '..', '..', 'OpenPixo', 'node_modules', '.pnpm'),",
+  "  ];",
+  "  return candidates[0] ?? pnpmRoots[0]!;",
+  "}",
+].join('\n');
+
+it('fails the check when a game script reaches outside the project folder, naming each place', async () => {
+  await mkdir(path.join(projectDir, 'scripts'));
+  await writeFile(path.join(projectDir, 'scripts', 'build-windows.ts'), D7_BUILD_SCRIPT);
+  await writeFile(path.join(projectDir, 'package.json'), JSON.stringify({
+    scripts: { 'build:win': 'node scripts/build-windows.ts', pack: 'node ../../OpenPixo/apps/daemon/dist/cli.js game verify' },
+    devDependencies: { electron: 'file:../../OpenPixo/node_modules/electron' },
+  }, null, 2));
+  await writeFile(path.join(projectDir, 'vite.config.ts'), "export default { build: { outDir: 'C:\\\\Users\\\\someone\\\\OpenPixo\\\\release' } };\n");
+  const result = await run(profile({ check: command('envdump'), build: command('ok') }));
+  expect(result.status).toBe('failed');
+  expect(result.steps.map(step => [step.name, step.status])).toEqual([['check', 'failed']]);
+  const message = result.steps[0]!.message ?? '';
+  expect(message).toMatch(/outside the project folder/);
+  expect(message).toContain('scripts/build-windows.ts:8: ../../../../OpenPixo/.claude/worktrees/ducha-run/node_modules/.pnpm');
+  expect(message).toContain('scripts/build-windows.ts:9: ../../../../OpenPixo/node_modules/.pnpm');
+  // PROJECT_ROOT itself (`path.resolve(__dirname, '..')` from scripts/) stays inside.
+  expect(message).not.toContain('build-windows.ts:4');
+  expect(message).toMatch(/package\.json:\d+: \.\.\/\.\.\/OpenPixo\/apps\/daemon\/dist\/cli\.js/);
+  expect(message).toMatch(/package\.json:\d+: \.\.\/\.\.\/OpenPixo\/node_modules\/electron/);
+  expect(message).toMatch(/vite\.config\.ts:1: C:\\Users\\someone\\OpenPixo\\release/);
+  expect(message).toMatch(/exact version/);
+  expect((await readFile(path.join(artifactDir, `${result.steps[0]!.logRef}.log`), 'utf8'))).toContain('build-windows.ts:8');
+});
+
+it('looks for outside paths on build when check is not requested, and not on a run alone', async () => {
+  await mkdir(path.join(projectDir, 'scripts'));
+  await writeFile(path.join(projectDir, 'scripts', 'build-windows.ts'), D7_BUILD_SCRIPT);
+  const build = await run(profile({ check: command('ok'), build: command('ok') }), { steps: ['build'] });
+  expect(build.status).toBe('failed');
+  expect(build.steps[0]).toMatchObject({ name: 'build', status: 'failed' });
+  expect(build.steps[0]!.message).toContain('scripts/build-windows.ts:8');
+  const noCommand = await run(profile({}), { steps: ['check'] });
+  expect(noCommand.status).toBe('failed');
+  expect(noCommand.steps[0]!.message).toContain('scripts/build-windows.ts:8');
+});
+
+it('passes a project whose paths stay inside it', async () => {
+  await mkdir(path.join(projectDir, 'scripts'));
+  await mkdir(path.join(projectDir, 'src', 'scenes'), { recursive: true });
+  await writeFile(path.join(projectDir, 'scripts', 'build-windows.ts'), [
+    "import path from 'node:path';",
+    "const root = path.resolve(import.meta.dirname, '..');",
+    "const electron = path.join(root, 'node_modules', 'electron', 'dist');",
+    "// Older notes copied from C:\\Users\\someone\\Downloads stay comments.",
+    "const out = path.join(root, 'release', '..', 'release');",
+  ].join('\n'));
+  await writeFile(path.join(projectDir, 'src', 'scenes', 'Title.ts'), [
+    "import { COLORS } from '../../game/colors';",
+    "this.load.image('bg', '/assets/title/bg.png');",
+    "const docs = 'https://phaser.io/home/docs';",
+    "const save = 'user://save.json';",
+  ].join('\n'));
+  await writeFile(path.join(projectDir, 'package.json'), JSON.stringify({
+    scripts: { 'build:win': 'node scripts/build-windows.ts' }, devDependencies: { electron: '41.3.0' },
+  }));
+  const result = await run(profile({ check: command('ok') }));
+  expect(result.status).toBe('passed');
+  expect(result.steps[0]!.message).toBeUndefined();
+});
+
+it('lets a project inside a git repository use the rest of that repository, never an absolute path', async () => {
+  await mkdir(path.join(root, '.git'));
+  await writeFile(path.join(root, 'tsconfig.base.json'), '{}');
+  await writeFile(path.join(projectDir, 'tsconfig.json'), JSON.stringify({ extends: '../tsconfig.base.json' }));
+  expect((await run(profile({ check: command('ok') }))).status).toBe('passed');
+  await writeFile(path.join(projectDir, 'build.ps1'), "Copy-Item 'D:/tools/electron/electron.exe' release\n");
+  const result = await run(profile({ check: command('ok') }));
+  expect(result.status).toBe('failed');
+  expect(result.steps[0]!.message).toContain('build.ps1:1: D:/tools/electron/electron.exe');
+});

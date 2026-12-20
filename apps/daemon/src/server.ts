@@ -4431,7 +4431,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     const extraAllowedDirs = [
       ...resolveChatExtraAllowedDirs({
         agentId,
-        skillsDir: SKILLS_DIR,
         linkedDirs,
         activeSkillDirs,
         toolOutputDirs,

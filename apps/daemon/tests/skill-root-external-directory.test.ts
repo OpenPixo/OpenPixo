@@ -24,7 +24,6 @@ import { buildOpenCodeMcpConfigContent } from '../src/mcp-config.js';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../../..');
 const PLUGIN_DIR = mkdtempSync(path.join(tmpdir(), 'pixo-local-skill-allowlist-'));
-const SKILLS_DIR = path.join(REPO_ROOT, 'skills');
 const PROJECT_CWD = path.join(REPO_ROOT, '.tmp/pixo-external-directory-fixture');
 
 const manifest: PluginManifest = {
@@ -120,7 +119,6 @@ describe('run-scoped external_directory allowlist — skill roots', () => {
 
     const extraAllowedDirs = resolveChatExtraAllowedDirs({
       agentId: 'opencode',
-      skillsDir: SKILLS_DIR,
       linkedDirs: [],
       activeSkillDirs: [localSkill!.dir],
     });
@@ -143,8 +141,7 @@ describe('run-scoped external_directory allowlist — skill roots', () => {
     expect(
       resolveChatExtraAllowedDirs({
         agentId: 'codex',
-        skillsDir: SKILLS_DIR,
-        linkedDirs: [],
+          linkedDirs: [],
         activeSkillDirs: [PLUGIN_DIR],
         existsSync: () => true,
       }),

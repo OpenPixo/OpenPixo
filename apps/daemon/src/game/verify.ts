@@ -17,6 +17,7 @@ import { godotHomeEnv } from './godot-home.js';
 import { findInstalledGodot, godotInConfiguredFolder } from './godot-locate.js';
 import { findUnityEditor } from './unity-locate.js';
 import { createGodotErrorCollector, godotProjectUsesCSharp } from './playtest-diagnostics.js';
+import { findOutsideProjectReferences, formatOutsideProjectReferences } from './project-boundary.js';
 export { gameLocalUrl, VERIFY_LOG_LIMIT } from './verify-process.js';
 export type GameWebCapture = (input: GameWebCaptureRequest) => Promise<GameWebCaptureResult>;
 
@@ -133,6 +134,9 @@ export async function verifyGame(options: {
   result.missingTools = [...new Set(result.missingTools)];
   if (result.missingTools.length) { result.missingToolGuidance = missingGameToolGuidance(result.missingTools); return result; }
   await mkdir(artifactDir, { recursive: true });
+  // Scripts and configs that reach outside the project fail the first check or build step.
+  const boundaryStep = names.find(name => name === 'check' || name === 'build');
+  const outside = boundaryStep ? await findOutsideProjectReferences(options.projectDir) : [];
   let executed = false, unavailable = false;
   const projectUsesCSharp = profile.engine === 'godot' ? await godotProjectUsesCSharp(options.projectDir) : true;
   const engineEnv = profile.engine === 'godot' ? await godotHomeEnv(artifactDir) : {};
@@ -217,6 +221,10 @@ export async function verifyGame(options: {
       step.status = 'failed'; step.timedOut = error instanceof GameCommandTimeout;
       step.message = error instanceof Error ? error.message : String(error);
     } finally {
+      if (name === boundaryStep && outside.length) {
+        step.status = 'failed';
+        step.message = [step.message, formatOutsideProjectReferences(outside)].filter(Boolean).join('\n');
+      }
       step.durationMs = Date.now() - started; if (step.message) append('\n' + step.message + '\n');
       await writeFile(path.join(artifactDir, logRef + '.log'), log);
       if (movieDir) await rm(movieDir, { recursive: true, force: true });
