@@ -1,6 +1,9 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { Request, Response } from 'express';
 import {
+  FOLLOW_UP_PASS_HEADER,
+  FOLLOW_UP_PASS_INVALID,
+  followUpPassTarget,
   USER_APPROVAL_HEADER,
   USER_APPROVAL_INVALID,
   USER_APPROVAL_TOKEN_SEPARATOR,
@@ -15,6 +18,7 @@ import { getDesktopAuthSecret } from '../desktop-auth.js';
 import { sendApiError } from './api-errors.js';
 import { isAgentToken } from './tool-request-auth.js';
 import { confirmNativeAction, type UserConfirmation, type UserConfirmationOutcome } from './confirm-native-action.js';
+import { spendFollowUpPass } from './follow-up-passes.js';
 
 /** What the guard needs from the HTTP layer; `HttpDeps` carries all of it. */
 export interface UserApprovalHttp {
@@ -139,6 +143,8 @@ export function verifyUserApproval(
  * 3. With the desktop app's signature, it is the user, whatever runs in other projects;
  *    the signature must name this action and project, be unexpired and unused.
  * 4. Without one, require an independent confirmation while every project is idle.
+ *    A follow-up pass from the confirmation of a new game counts as one, once, for
+ *    the one action on that game it was made for (`follow-up-passes.ts`).
  *
  * A route keeps its own reasons to wait for a run in the same project.
  */
@@ -159,6 +165,15 @@ async function checkUserApproval(req: Request, http: UserApprovalHttp, scope: Us
     return { ok: true, signed: true, stillHolds: () => secret === getDesktopAuthSecret() };
   }
   if (anyRunActive()) return { ok: false, status: 409, code: 'RUN_ACTIVE', message: UNSIGNED_WHILE_RUNNING_MESSAGE };
+  const pass = req.get(FOLLOW_UP_PASS_HEADER);
+  if (typeof pass === 'string' && pass.length > 0) {
+    const target = followUpPassTarget(req.method, req.path, req.body);
+    const used = target && target.action === scope.action && target.projectId === scope.projectId
+      ? spendFollowUpPass(pass, target, now)
+      : { ok: false as const, reason: 'no pass covers this request' };
+    if (!used.ok) return { ok: false, status: 403, code: FOLLOW_UP_PASS_INVALID, message: `This follow-up pass was refused: ${used.reason}.` };
+    return { ok: true, signed: false, stillHolds: () => !anyRunActive() };
+  }
   const confirm = http.confirmUserAction ?? confirmNativeAction;
   let outcome: UserConfirmationOutcome = 'unavailable';
   try { outcome = confirmationAnswer(await confirm(scope, req.method, req.body)); } catch { /* Refuse when the broker is unavailable. */ }

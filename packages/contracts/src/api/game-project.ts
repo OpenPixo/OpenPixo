@@ -266,6 +266,11 @@ export interface CreateGameFromTemplateRequest {
   createParent?: boolean;
   /** Wizard answers stored as `metadata.gameSetup`; `art.styleId` also sets the project art style and `title` names the project. */
   setup?: GameProjectSetup;
+  /**
+   * The requests that follow outside the desktop app. The system dialog lists
+   * them and a Yes returns `followUpPasses`, so they do not ask again.
+   */
+  followUps?: import('./follow-up-passes.js').NewGameFollowUps;
 }
 
 /**
@@ -541,7 +546,11 @@ export function gamePlaytestFps(timestamps: number[]): GamePlaytestFps | null {
   return { min: 1000 / Math.max(...deltas), avg: deltas.length * 1000 / deltas.reduce((sum, ms) => sum + ms, 0), samples: deltas.length };
 }
 
-export type CreateGameFromTemplateResponse = import('./projects.js').ImportFolderResponse & { git: GameTemplateGitResult };
+export type CreateGameFromTemplateResponse = import('./projects.js').ImportFolderResponse & {
+  git: GameTemplateGitResult;
+  /** Present when the request was confirmed in a system dialog and declared follow-ups. */
+  followUpPasses?: import('./follow-up-passes.js').NewGameFollowUpPasses;
+};
 export type GamePackageManager = 'npm' | 'pnpm' | 'yarn' | 'bun';
 
 /** GET/POST /api/projects/:id/game/install-deps. DELETE ?installId=<id> cancels that install only. */

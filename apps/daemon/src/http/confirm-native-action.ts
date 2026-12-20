@@ -1,6 +1,12 @@
 import { execFile } from 'node:child_process';
 import path from 'node:path';
-import { USER_APPROVAL_TTL_MS, type UserApprovalSignRequest, type UserConfirmationRefusal } from '@openpixo/contracts';
+import {
+  FOLLOW_UP_PASS_TTL_MS,
+  parseNewGameFollowUps,
+  USER_APPROVAL_TTL_MS,
+  type UserApprovalSignRequest,
+  type UserConfirmationRefusal,
+} from '@openpixo/contracts';
 
 /** How a confirmation ended. A broker may answer `true` for approved and `false` for denied. */
 export type UserConfirmationOutcome = 'approved' | UserConfirmationRefusal;
@@ -33,6 +39,20 @@ export function confirmationMessage(scope: UserApprovalSignRequest, method: stri
   }
   if (scope.action === 'terminal-open') field('Shell / 终端', body.shell ?? 'default');
   if (scope.action === 'recipe-run' || scope.action === 'media-generate') field('Quote / 报价', body.quoteId);
+  // A new game names what follows it; the Yes covers exactly these (`follow-up-passes.ts`).
+  const declared = scope.action === 'project-create' && body.followUps !== undefined ? parseNewGameFollowUps(body.followUps) : null;
+  const followUps = declared?.ok ? declared.followUps : null;
+  if (followUps && Object.keys(followUps).length) {
+    lines.push('', `Then, for ${FOLLOW_UP_PASS_TTL_MS / 60_000} minutes, without asking again:`, `随后 ${FOLLOW_UP_PASS_TTL_MS / 60_000} 分钟内不再询问：`);
+    field('Reference images / 参考图', followUps.references);
+    if (followUps.setup) lines.push('Save the game setup / 保存游戏设定');
+    field('Install pack / 安装素材包', followUps.pack?.name);
+    for (const id of followUps.characters ?? []) field('Install moving character / 安装动态角色', id);
+    if (followUps.firstMessage) {
+      lines.push('Start the agent with your first message. The OpenPixo agent spends credits.',
+        '用你的第一条消息启动智能体。OpenPixo 智能体会消耗积分。');
+    }
+  }
   lines.push('', 'Deny requests you did not initiate.', '若非本人操作，请拒绝。');
   return lines.join('\n');
 }

@@ -8,13 +8,26 @@
 
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { hostActionScope, type MotionCharacter, type StoreCatalogItem } from '@openpixo/contracts';
+import {
+  FOLLOW_UP_PASS_HEADER,
+  followUpPassTarget,
+  followUpPassTargets,
+  hostActionScope,
+  parseNewGameFollowUps,
+  sameFollowUpPassTarget,
+  type FollowUpPassTarget,
+  type MotionCharacter,
+  type StoreCatalogItem,
+} from '@openpixo/contracts';
 import { isOpenPixoHostAvailable } from '@openpixo/host';
 import { NewGameDialog } from '../../src/components/NewGameDialog';
 import { checkGameTarget, fetchGameTemplates } from '../../src/state/game-templates';
 import { fetchDaemonConfig } from '../../src/state/config';
 import { fetchStoreCatalog } from '../../src/state/store';
 import { fetchMotionCharacters } from '../../src/providers/motion';
+import { withUserConfirmations } from '../../src/providers/host-approvals';
+import { forgetFollowUpPassesForTests } from '../../src/providers/follow-up-passes';
+import { resetUserConfirmationsForTests } from '../../src/providers/user-confirmation';
 import { en } from '../../src/i18n/locales/en';
 
 function translate(key: keyof typeof en, vars?: Record<string, string>) {
@@ -61,19 +74,33 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 
 /**
  * The daemon as a browser meets it: every protected request opens one system
- * dialog, answered Yes here, and is then served.
+ * dialog, answered Yes here, and is then served, unless it carries an unspent
+ * pass made for it (`apps/daemon/src/http/follow-up-passes.ts` holds the real rule).
  */
 function browserDaemon() {
   const asked: string[] = [];
+  const passes = new Map<string, FollowUpPassTarget>();
   const send = vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
     const url = new URL(String(input), 'http://127.0.0.1:7456');
     const method = (init.method ?? 'GET').toUpperCase();
     let body: unknown;
     if (typeof init.body === 'string') body = JSON.parse(init.body);
     const scope = hostActionScope(method, url.pathname, body);
-    if (scope) asked.push(`${scope.action} ${scope.projectId ?? '-'}`);
+    const pass = new Headers(init.headers).get(FOLLOW_UP_PASS_HEADER);
+    const target = followUpPassTarget(method, url.pathname, body);
+    const held = pass ? passes.get(pass) : undefined;
+    if (held && target && sameFollowUpPassTarget(held, target)) passes.delete(pass!);
+    else if (scope) asked.push(`${scope.action} ${scope.projectId ?? '-'}`);
     if (url.pathname === '/api/projects/game-from-template') {
-      return json({ project: { id: 'game-id', name: 'my-game', skillId: null, createdAt: 1, updatedAt: 1 }, conversationId: 'c1', entryFile: 'index.html' });
+      const declared = parseNewGameFollowUps((body as { followUps?: unknown }).followUps ?? {});
+      const minted = declared.ok ? followUpPassTargets('game-id', declared.followUps).map((item, index) => {
+        passes.set(`pass-${index}`, item);
+        return { action: item.action, ...(item.item ? { item: item.item } : {}), token: `pass-${index}` };
+      }) : [];
+      return json({
+        project: { id: 'game-id', name: 'my-game', skillId: null, createdAt: 1, updatedAt: 1 }, conversationId: 'c1', entryFile: 'index.html',
+        followUpPasses: { projectId: 'game-id', expiresAt: new Date(Date.now() + 180_000).toISOString(), passes: minted },
+      });
     }
     if (url.pathname === '/api/projects/game-id/files') {
       return json({ file: { name: (init.body as FormData).get('name') } });
@@ -87,7 +114,7 @@ function browserDaemon() {
     }
     return json({ error: { code: 'NOT_FOUND', message: url.pathname } }, 404);
   });
-  return { asked, send };
+  return { asked, passes, send };
 }
 
 beforeEach(() => {
@@ -104,12 +131,21 @@ beforeEach(() => {
   vi.mocked(checkGameTarget).mockImplementation(async input => ({ status: 'available', target: `${input.parentDir}\\${input.name}` }));
 });
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.resetAllMocks(); });
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.resetAllMocks();
+  forgetFollowUpPassesForTests();
+  resetUserConfirmationsForTests();
+});
+
+/** The page's own fetch outside the desktop app (`installHostApprovals`). */
+const inBrowser = (send: typeof fetch) => withUserConfirmations(send, new URL('http://127.0.0.1:7456/'));
 
 describe('making a game outside the desktop app', () => {
   it('asks once for the game, its reference images, setup, pack and moving characters', async () => {
     const daemon = browserDaemon();
-    vi.stubGlobal('fetch', daemon.send);
+    vi.stubGlobal('fetch', inBrowser(daemon.send as typeof fetch));
     const pictures = [1, 2, 3].map(n => new File(['png'], `mood-${n}.png`, { type: 'image/png' }));
     const onCreated = vi.fn();
 
@@ -121,5 +157,7 @@ describe('making a game outside the desktop app', () => {
 
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ ok: true, projectId: 'game-id' })));
     expect(daemon.asked).toEqual(['project-create -']);
+    // The first message is the one pass left, for the chat to start the agent with.
+    expect([...daemon.passes.values()]).toEqual([{ action: 'agent-start', projectId: 'game-id' }]);
   });
 });

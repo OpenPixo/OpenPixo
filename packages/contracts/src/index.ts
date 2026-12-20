@@ -77,6 +77,7 @@ export * from './product.js';
 export * from './api/terminals.js';
 export * from './api/version.js';
 export * from './api/user-approval.js';
+export * from './api/follow-up-passes.js';
 export * from './api/whats-new.js';
 export * from './api/workspaces.js';
 export * from './examples.js';
