@@ -125,7 +125,10 @@ function samePref(a: unknown, b: unknown): boolean {
  * changes nothing. Outside the desktop app each write opens a system dialog,
  * so a write that changes nothing is not sent.
  */
-export function appConfigWriteChanges(write: UpdateAppConfigRequest, held: AppConfigPrefs): boolean {
+export function appConfigWriteChanges(
+  write: { [Key in keyof AppConfigPrefs]?: AppConfigPrefs[Key] | undefined },
+  held: AppConfigPrefs,
+): boolean {
   const next = write as Record<string, unknown>, current = held as Record<string, unknown>;
   return Object.keys(next).some(key => next[key] !== undefined && !samePref(next[key], current[key]));
 }
