@@ -178,7 +178,7 @@ describe('app-config', () => {
     // The web skips a settings write that would change nothing here, since outside the
     // desktop app each write opens a system dialog. What it wrote once must read back
     // as unchanged, or every page load would ask again.
-    it.each([
+    it.each<[string, (dir: string) => UpdateAppConfigRequest]>([
       ['a returning user', () => ({})],
       ['a configured user', (dir: string) => ({
         agentModels: { codex: { model: 'gpt-5.5', reasoning: 'high' } },
@@ -195,7 +195,7 @@ describe('app-config', () => {
         projectLocations: [{ id: 'games', name: 'Games', path: dir }],
         defaultProjectLocationId: 'games',
       })],
-    ])('reads back the settings the web writes as unchanged for %s', async (_name, overrides: (dir: string) => UpdateAppConfigRequest) => {
+    ])('reads back the settings the web writes as unchanged for %s', async (_name, overrides) => {
       const write: UpdateAppConfigRequest = {
         onboardingCompleted: true,
         agentId: 'claude',
