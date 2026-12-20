@@ -13,6 +13,7 @@ import {
   it,
 } from 'vitest';
 
+import { appConfigWriteChanges, type UpdateAppConfigRequest } from '@openpixo/contracts';
 import { agentCliEnvForAgent, readAppConfig, readMetricsConsent, writeAppConfig } from '../src/app-config.js';
 import { isLocalSameOrigin } from '../src/origin-validation.js';
 
@@ -172,6 +173,50 @@ describe('app-config', () => {
       expect((await readAppConfig(dataDir)).gameEnginePaths).toEqual({ cocosCreator: 'C:\\Cocos\\Creator.exe', godot: 'godot' });
       await writeAppConfig(dataDir, { gameEnginePaths: { cocosCreator: 'bad\0path' } });
       expect((await readAppConfig(dataDir)).gameEnginePaths).toEqual({});
+    });
+
+    // The web skips a settings write that would change nothing here, since outside the
+    // desktop app each write opens a system dialog. What it wrote once must read back
+    // as unchanged, or every page load would ask again.
+    it.each([
+      ['a returning user', () => ({})],
+      ['a configured user', (dir: string) => ({
+        agentModels: { codex: { model: 'gpt-5.5', reasoning: 'high' } },
+        agentApprovalModes: { claude: 'skip' },
+        agentCliEnv: { claude: { CLAUDE_CONFIG_DIR: '~/.claude-2' } },
+        gameEnginePaths: { godot: 'C:\\Godot\\godot.exe' },
+        gameExperience: 'some',
+        skillId: 'game-design',
+        disabledSkills: ['image-gen'],
+        installationId: 'install-1',
+        telemetry: { metrics: true },
+        allowSilentUpdates: true,
+        customInstructions: 'Short replies.',
+        projectLocations: [{ id: 'games', name: 'Games', path: dir }],
+        defaultProjectLocationId: 'games',
+      })],
+    ])('reads back the settings the web writes as unchanged for %s', async (_name, overrides: (dir: string) => UpdateAppConfigRequest) => {
+      const write: UpdateAppConfigRequest = {
+        onboardingCompleted: true,
+        agentId: 'claude',
+        agentModels: {},
+        agentApprovalModes: {},
+        agentCliEnv: {},
+        agentCliEnvIntent: {},
+        gameEnginePaths: {},
+        skillId: null,
+        disabledSkills: [],
+        telemetry: { metrics: false },
+        privacyDecisionAt: 1778244000000,
+        customInstructions: null,
+        projectLocations: [],
+        defaultProjectLocationId: 'default',
+        ...overrides(dataDir),
+      };
+      await writeAppConfig(dataDir, write as Record<string, unknown>);
+      const held = await readAppConfig(dataDir);
+      expect(appConfigWriteChanges(write, held)).toBe(false);
+      expect(appConfigWriteChanges({ ...write, agentId: 'codex' }, held)).toBe(true);
     });
 
     it('persists per-runtime approval modes and drops unsupported values', async () => {

@@ -2,6 +2,7 @@ import {
   isRetiredOpenPixoAgentModel,
   OPENPIXO_AGENT_AUTO_MODEL,
   OPENPIXO_AGENT_ID,
+  appConfigWriteChanges,
   type AppConfigPrefs,
 } from '@openpixo/contracts';
 import { MEDIA_PROVIDERS } from '../media/models';
@@ -1263,14 +1264,12 @@ export async function fetchDaemonConfig(): Promise<AppConfigPrefs | null> {
   }
 }
 
-export async function syncConfigToDaemon(
+/** The body `syncConfigToDaemon` sends for `config`. */
+export function appConfigPrefsFor(
   config: AppConfig,
-  options?: {
-    throwOnError?: boolean;
-    allowOnboardingReset?: boolean;
-  },
-): Promise<void> {
-  const prefs: AppConfigPrefs = {
+  options?: { allowOnboardingReset?: boolean },
+): AppConfigPrefs {
+  return {
     ...(config.onboardingCompleted === true
       ? { onboardingCompleted: true }
       : options?.allowOnboardingReset
@@ -1295,6 +1294,25 @@ export async function syncConfigToDaemon(
     projectLocations: config.projectLocations ?? [],
     defaultProjectLocationId: config.defaultProjectLocationId ?? 'default',
   };
+}
+
+/**
+ * Whether saving `config` would change what the daemon returned as `held`.
+ * Without the daemon's answer it says no: a write made blind could replace
+ * what the daemon keeps (CLI keys never reach localStorage) with this copy.
+ */
+export function changesDaemonConfig(config: AppConfig, held: AppConfigPrefs | null): boolean {
+  return held !== null && appConfigWriteChanges(appConfigPrefsFor(config), held);
+}
+
+export async function syncConfigToDaemon(
+  config: AppConfig,
+  options?: {
+    throwOnError?: boolean;
+    allowOnboardingReset?: boolean;
+  },
+): Promise<void> {
+  const prefs = appConfigPrefsFor(config, options);
   try {
     const response = await fetch('/api/app-config', {
       method: 'PUT',
