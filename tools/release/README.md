@@ -19,10 +19,11 @@ matrix below describes the inherited upstream lanes.
 
 ## Verifying the Windows release candidate
 
-Build with a clean checkout of the exact commit that passed the full manual CI
-workflow. Run the packaged checks on those same files. For a workflow build,
-retain its run number. The manual publish action downloads that run's files
-without rebuilding.
+Build with a clean checkout of the exact commit you verified. Releases are
+verified locally by default: guard, typecheck, the focused tests and the packaged
+smoke run on that clean checkout and on the built files. A maintainer may ask
+for the full manual CI workflow instead. For a workflow build, retain its run
+number. The manual publish action downloads that run's files without rebuilding.
 
 The publisher checks the public repository's annotated version tag against
 the current clean checkout before the first storage request. Its message is a
@@ -30,21 +31,25 @@ JSON record with these fields.
 
 | Field | Value |
 | --- | --- |
-| `schema` | `1` |
+| `schema` | `2` for a local record, `1` for a CI record |
 | `commit`, `version`, `channel` | Full commit SHA, release version without the v prefix, and channel |
 | `clean` | Boolean confirming a clean build |
-| `ciRun` | Numeric ID of a fresh successful full CI run on that SHA |
+| `local` | Schema 2 only. Each of [`localChecks`](src/openpixo/release-evidence.ts) (`guard`, `typecheck`, `tests`, `packaged-smoke`) as `{ "command": "<what ran>", "result": "passed" }` |
+| `ciRun` | Schema 1 only. Numeric ID of a fresh successful full CI run on that SHA |
 | `metadataSha256` | SHA-256 of the exact bytes of metadata.json |
 | `artifacts` | Object mapping every artifact filename to its lowercase SHA-256 |
 | `checks` | Optional record of the complete [manual acceptance checklist](src/openpixo/release-evidence.ts) |
 
-Omit `checks` for a release verified by CI and packaged smoke tests alone.
-An attached manual checklist must be complete and all checks must have passed.
-Keep actual test results and outstanding verification with the build.
+Write each local command as it ran, so anyone can rerun it on the tagged
+commit. A local record names no CI run. Omit `checks` unless the manual
+acceptance checklist was actually done: an attached checklist must be complete
+and all checks must have passed. Keep actual test results and outstanding
+verification with the build.
 Create the annotated tag for the verified files using
 `git tag -a v<version> <commit> -F <record>`, then push that tag.
-The CLI verifies the tag, the job results and artifact bytes. A new build
-requires fresh verification. Never put credentials or local paths in a tag.
+The CLI verifies the tag and artifact bytes, and for a CI record the job
+results. A new build requires fresh verification. Never put credentials or
+local paths in a tag.
 
 ## Channel Architecture Snapshot
 

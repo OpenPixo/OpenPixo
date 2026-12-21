@@ -19,6 +19,11 @@ export const releaseJobs = [
 ];
 export const acceptance = ["clean-install", "upgrade", "recovery", "uninstall", "preview-isolation",
   "plan-to-export", "authority", "packaged-smoke"];
+// A release verified on the maintainer's machine instead of CI (schema 2) names each check and the
+// exact command that ran on the clean checkout, so anyone can rerun it on the tagged commit.
+export const localChecks = ["guard", "typecheck", "tests", "packaged-smoke"];
+
+export type ReleaseProof = { kind: "ci"; run: number } | { kind: "local" };
 
 type Run = { id: number; head_sha: string; path: string; event: string; conclusion: string;
   run_attempt: number; head_repository: { full_name: string } };
@@ -40,12 +45,23 @@ export function verifyRun(run: Run, jobs: Job[], commit: string, runId: number) 
   }
 }
 
-export function verifyTag(tag: Tag, commit: string, metadata: ReleaseMetadata, metadataDigest: string): number {
+export function verifyTag(tag: Tag, commit: string, metadata: ReleaseMetadata, metadataDigest: string): ReleaseProof {
   if (tag.object?.type !== "commit" || tag.object.sha !== commit) refuse("tag does not identify HEAD");
   const proof = JSON.parse(tag.message);
-  if (proof?.schema !== 1 || proof.commit !== commit || proof.version !== metadata.releaseVersion ||
-      proof.channel !== metadata.channel || proof.metadataSha256 !== metadataDigest ||
-      !Number.isSafeInteger(proof.ciRun) || proof.ciRun <= 0 || proof.clean !== true) refuse("tested candidate mismatch");
+  if ((proof?.schema !== 1 && proof?.schema !== 2) || proof.commit !== commit || proof.version !== metadata.releaseVersion ||
+      proof.channel !== metadata.channel || proof.metadataSha256 !== metadataDigest || proof.clean !== true) refuse("tested candidate mismatch");
+  let result: ReleaseProof;
+  if (proof.schema === 1) {
+    if (!Number.isSafeInteger(proof.ciRun) || proof.ciRun <= 0) refuse("tested candidate mismatch");
+    result = { kind: "ci", run: proof.ciRun };
+  } else {
+    if (proof.ciRun !== undefined) refuse("a local record names no CI run");
+    for (const name of localChecks) {
+      const check = proof.local?.[name];
+      if (typeof check?.command !== "string" || !check.command.trim() || check.result !== "passed") refuse("missing local check " + name);
+    }
+    result = { kind: "local" };
+  }
   for (const artifact of Object.values(metadata.platforms.win.artifacts)) {
     if (proof.artifacts?.[artifact.name] !== artifact.sha256) refuse("untested artifact " + artifact.name);
   }
@@ -57,7 +73,7 @@ export function verifyTag(tag: Tag, commit: string, metadata: ReleaseMetadata, m
       if (proof.checks?.[check] !== "passed") refuse("missing acceptance " + check);
     }
   }
-  return proof.ciRun;
+  return result;
 }
 
 // Verify independently against the public repository. A local JSON file or a
@@ -83,11 +99,13 @@ export async function requireReleaseEvidence(metadata: ReleaseMetadata, bytes: B
   const ref = await read("/git/ref/tags/v" + metadata.releaseVersion) as Pick<Tag, "object">;
   if (ref.object?.type !== "tag" || !/^[a-f0-9]{40}$/.test(ref.object.sha)) refuse("expected annotated release tag");
   const tag = await read("/git/tags/" + ref.object.sha) as Tag;
-  const id = verifyTag(tag, commit, metadata, createHash("sha256").update(bytes).digest("hex"));
-  const base = "/actions/runs/" + id;
-  const run = await read(base) as Run;
-  const result = await read(base + "/jobs?per_page=100") as { jobs: Job[] };
-  verifyRun(run, result.jobs, commit, id);
+  const proof = verifyTag(tag, commit, metadata, createHash("sha256").update(bytes).digest("hex"));
+  if (proof.kind === "ci") {
+    const base = "/actions/runs/" + proof.run;
+    const run = await read(base) as Run;
+    const result = await read(base + "/jobs?per_page=100") as { jobs: Job[] };
+    verifyRun(run, result.jobs, commit, proof.run);
+  }
   if (git("rev-parse", "HEAD") !== commit || git("status", "--porcelain=v1", "--untracked-files=all")) {
     refuse("checkout changed during verification");
   }

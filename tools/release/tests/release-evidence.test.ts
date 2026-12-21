@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { acceptance, releaseJobs, verifyRun, verifyTag } from "../src/openpixo/release-evidence.ts";
+import { acceptance, localChecks, releaseJobs, verifyRun, verifyTag } from "../src/openpixo/release-evidence.ts";
 import type { ReleaseMetadata } from "../src/openpixo/metadata.ts";
 
 const commit = "a".repeat(40);
@@ -42,11 +42,11 @@ describe("public release evidence", () => {
   it("accepts CI and exact artifact evidence without claiming manual acceptance", () => {
     const candidate = tag({ checks: undefined });
     expect(JSON.parse(candidate.message)).not.toHaveProperty("checks");
-    expect(verifyTag(candidate, commit, metadata, record.metadataSha256)).toBe(31);
+    expect(verifyTag(candidate, commit, metadata, record.metadataSha256)).toEqual({ kind: "ci", run: 31 });
   });
   it("rejects changed binaries, mismatched source, dirty builds and incomplete attached checklists", () => {
     const check = (candidate: ReturnType<typeof tag>) => verifyTag(candidate, commit, metadata, record.metadataSha256);
-    expect(check(tag())).toBe(31);
+    expect(check(tag())).toEqual({ kind: "ci", run: 31 });
     expect(() => check(tag({}, "other"))).toThrow(/HEAD/);
     for (const patch of [{ clean: false }, { version: "1.0.18" }, { commit: "other" }, { channel: "beta" },
       { artifacts: { ...record.artifacts, "payload.7z": "other" } }, { metadataSha256: "other" }, { ciRun: null },
@@ -54,5 +54,22 @@ describe("public release evidence", () => {
       ...acceptance.map(key => ({ checks: { ...record.checks, [key]: "skipped" } }))]) {
       expect(() => check(tag(patch))).toThrow(/evidence/);
     }
+  });
+  it("accepts a local record that names every check and its command, with no CI run", () => {
+    const local = Object.fromEntries(localChecks.map(name => [name, { command: "pnpm " + name, result: "passed" }]));
+    const localTag = (patch: object = {}) => tag({ schema: 2, ciRun: undefined, checks: undefined, local, ...patch });
+    const check = (candidate: ReturnType<typeof tag>) => verifyTag(candidate, commit, metadata, record.metadataSha256);
+    expect(check(localTag())).toEqual({ kind: "local" });
+    for (const patch of [{ ciRun: 31 }, { local: undefined }, { local: {} }, { clean: false }, { commit: "other" },
+      { artifacts: { ...record.artifacts, "setup.exe": "other" } }, { metadataSha256: "other" }, { schema: 3 },
+      ...localChecks.flatMap(name => [
+        { local: { ...local, [name]: undefined } },
+        { local: { ...local, [name]: { command: "pnpm " + name, result: "skipped" } } },
+        { local: { ...local, [name]: { command: " ", result: "passed" } } },
+      ])]) {
+      expect(() => check(localTag(patch))).toThrow(/evidence/);
+    }
+    // Manual acceptance stays separate: a local record may attach it only complete.
+    expect(() => check(localTag({ checks: {} }))).toThrow(/acceptance/);
   });
 });
