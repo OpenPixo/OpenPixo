@@ -144,6 +144,13 @@ describe('game setup prompt inputs', () => {
     expect(plain).toContain('- Reference images (project-relative): art/references/01-cave.png');
     expect(plain).not.toContain('Open them before creating art.');
   });
+
+  // 2026-12-22: finished target screens the user supplied were rebuilt from shared pieces instead of their own layers.
+  it('tells tool runs that a finished reference screen is a target to break into layers', () => {
+    const prompt = composeGameSystemPrompt({ baseDir: '/game',
+      gameSetup: { art: { references: ['art/references/02-combat-hud.png'] } } });
+    expect(prompt).toContain('A reference that shows a finished screen of this game is that screen\'s target: break it into layers before building the screen (`game-key-image`, screen breakdown).');
+  });
 });
 
 describe('pixo project setup flags', () => {

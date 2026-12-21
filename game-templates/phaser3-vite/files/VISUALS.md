@@ -2,10 +2,12 @@
 
 Use the approved gameplay image as the target. A new Phaser project may have an editable draft in `src/visuals.json`. Check it against the picture before writing scene code. Replace the suggested positions, sizes and filenames with the real ones. A draft does not order any art.
 
+First break the target into layers, as the `game-key-image` skill's screen breakdown (拆图) says, and build the inventory from its rows: one component per backdrop, sprite, frame and ornament.
+
 1. Place the illustrated background, player and one opponent at the scale and anchors in the picture. Preview this layer.
 2. Add the complete HUD and one illustrated action. In a deckbuilder, assemble a card from its illustrated frame, artwork, cost orb and live labels. Include health bars, intent and resource indicators, and button states. Preview the result.
 3. Make one action playable with real input, show its effect and let the player take another turn. Start directly on this screen for review.
-4. Show the actual comparison and playable preview. Wait for the user to accept the look before starting another screen. Then add the reward screen, the branching map and finally the other systems. Give each screen its own target when it is ready.
+4. Show the actual comparison and playable preview. Wait for the user to accept the look before starting another screen. Then add the reward screen, the branching map and finally the other systems. Give each screen its own target and breakdown when it is ready.
 
 ## Inventory
 
@@ -55,4 +57,4 @@ For a health bar, provide a `normal` track and a `fill` skin at the same size. U
 
 ## Review
 
-Run `pixo game verify --steps run --screenshot --json`. The live screen selects its target. Inspect the one side-by-side comparison at playing size. Check the composition, illustrated details, readable labels and action states. Exercise the interaction with a short input replay. Aim for 60–90 seconds total. Report any unchecked part if time runs out. A clean automatic check alone cannot establish visual fidelity.
+Run `pixo game verify --steps run --screenshot --json`. The live screen selects its target. Inspect the one side-by-side comparison at playing size and go through the breakdown row by row: matching, different or dropped. Check readable labels and action states too. Exercise the interaction with a short input replay. Aim for 60–90 seconds total. Report any unchecked part if time runs out. A clean automatic check alone cannot establish visual fidelity.

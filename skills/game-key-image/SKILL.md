@@ -2,9 +2,9 @@
 name: game-key-image
 en_name: Game key image
 zh_name: 游戏效果图
-description: Make the game's key image first, one believable gameplay screen that becomes the style master, then grow the style bible, UI kit and UI components from it. Use for planning's style samples, for a new area or a changed look before its art is made, for the game's UI art, and when the user names a game whose look they want.
-en_description: Make the game's key image first, one believable gameplay screen that becomes the style master, then grow the style bible, UI kit and UI components from it. Use for planning's style samples, for a new area or a changed look before its art is made, for the game's UI art, and when the user names a game whose look they want.
-zh_description: 先做游戏的效果图：一张像真实游戏画面的图，作为风格母版；再从它延展出风格圣经、UI 规范板和界面组件。用于规划时的画风样图、新区域或新画风开始做美术之前、游戏的界面美术，以及用户说想要某个游戏那样的画面时。
+description: Make the game's key image first, one believable gameplay screen that becomes the style master, then grow the style bible, UI kit and UI components from it. Use for planning's style samples, for a new area or a changed look before its art is made, for the game's UI art, before each screen's code to break its target into layers (拆图), and when the user names a game whose look they want.
+en_description: Make the game's key image first, one believable gameplay screen that becomes the style master, then grow the style bible, UI kit and UI components from it. Use for planning's style samples, for a new area or a changed look before its art is made, for the game's UI art, before each screen's code to break its target into layers (拆图), and when the user names a game whose look they want.
+zh_description: 先做游戏的效果图：一张像真实游戏画面的图，作为风格母版；再从它延展出风格圣经、UI 规范板和界面组件。用于规划时的画风样图、新区域或新画风开始做美术之前、游戏的界面美术、每个画面写代码前把它的目标图拆成图层（拆图），以及用户说想要某个游戏那样的画面时。
 triggers:
   - key image
   - style sample
@@ -17,6 +17,8 @@ triggers:
   - 风格母版
   - 游戏界面美术
   - 像真的游戏
+  - screen breakdown
+  - 拆图
 license: Apache-2.0
 pixo:
   mode: utility
@@ -42,6 +44,7 @@ The user's words, the confirmed one minute of play, the actual rules and Game se
 | [references/screen-layouts.md](references/screen-layouts.md) | At step 3: build methods, HUD rules, each genre's screen; at step 6, before each other screen: the other screens' usual layouts |
 | [references/prompt-templates.md](references/prompt-templates.md) | Before every prompt: the Style DNA, the templates, the Avoid line, text rules |
 | [references/ui-kit.md](references/ui-kit.md) | At step 6: UI component groups, states, sheets and 9-slice |
+| [references/screen-breakdown.md](references/screen-breakdown.md) | At step 6, before each screen's code: break its target into layers (拆图), make them from the target, review row by row |
 
 **When each part runs.** Planning (read-only) runs steps 1–5 through structured planning actions only. Do not run shell commands or write `art/` files. Once the plan is approved, Stage 1 writes `art/style-bible.md` and builds the stage's core gameplay art (`game-art-set`). Build UI kit and component sheets (step 6 / `references/ui-kit.md`, `ui-nine-slice`, or installed Workshop UI packs) in the stage that adds styled HUD/menu chrome. The same stage makes a layout image for each screen it adds that the master does not show, before that screen's code (step 6). A new area runs steps 3–5 with the master (`concept/key-<area>.png`). Use `--no-reference` only for a request that deliberately explores a different look, never to bypass an error.
 
@@ -84,7 +87,7 @@ The user's words, the confirmed one minute of play, the actual rules and Game se
    - Write `art/style-bible.md` first, with the picked DNA word for word.
    - **Every other screen gets a layout image before its code.** When a stage adds a screen the master does not show (character, inventory, shop, upgrade, map, results, a menu hub, a second mode), make one image per screen from the master at the game's aspect with `--background scene`, saved as `concept/screen-<name>.png`. First identify what brought the player here, what they can decide from the available data and where each action leads. Draw that state as a real screenshot, using [screen-layouts.md](references/screen-layouts.md#other-screens) and template 3. Check it against that task. List these images with the stage's art. The one the user accepts is that screen's target. Name each target in the game's notes (`AGENTS.md`: screen → image path) and build the screen to match it.
    - When a stage adds styled menus, panels or HUD frames and no Workshop UI pack in `assets/packs/` covers them, generate only the groups that stage needs. For direct image generation follow [ui-kit.md](references/ui-kit.md) and save each prompt in `art/prompts/<id>.txt`. The `ui-nine-slice` recipe takes the master's written Style DNA via `--input "style=<style line>"`. Compare each result with the master directly or with `pixo look` (text-only runs on OpenPixo credits only) before continuing.
-   - Before a screen's code, lay the sliced pieces it will use over its backdrop once, as a still mock, and compare it with the screen's layout image. A piece the layout needs and the kit lacks (the screen's backdrop, a panel, a tab) is made then, not improvised in code.
+   - Before a screen's code, break its target into layers ([screen-breakdown.md](references/screen-breakdown.md)). This covers the master, each layout image and every finished screen the user supplied. The art the screen needs comes from its breakdown rows; make each missing layer from the target before the code uses it.
    - These follow the art list and the art card; this skill adds no approval of its own.
 
 7. **Report** what was made, by path, what failed or is missing, and what it cost.
