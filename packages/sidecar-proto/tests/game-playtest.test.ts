@@ -14,6 +14,15 @@ describe('game playtest transport', () => {
     const viewport = { width: 540, height: 960 };
     expect(normalizeDesktopSidecarMessage({ type: SIDECAR_MESSAGES.CAPTURE_GAME, input: { ...input, viewport } })).toEqual({ type: SIDECAR_MESSAGES.CAPTURE_GAME, input: { ...input, viewport } });
   });
+  it('carries a later capture: a longer delay and the game state to wait for', () => {
+    // `pixo game verify --screenshot --wait-for phaseName=prepare --delay 2.5` for a game that opens on an intro.
+    const later = { ...input, waitMs: 30_000, waitFor: { path: 'phaseName', equals: 'prepare' } };
+    expect(normalizeDesktopSidecarMessage({ type: SIDECAR_MESSAGES.CAPTURE_GAME, input: later })).toEqual({ type: SIDECAR_MESSAGES.CAPTURE_GAME, input: later });
+    const normalize = (extra: object) => normalizeDesktopSidecarMessage({ type: SIDECAR_MESSAGES.CAPTURE_GAME, input: { ...input, ...extra } });
+    expect(() => normalize({ waitMs: 30_001 })).toThrow(/capture input/);
+    expect(() => normalize({ waitFor: 'phaseName' })).toThrow(/condition/);
+    expect(() => normalize({ waitFor: { path: 'x'.repeat(2000) } })).toThrow(/condition/);
+  });
   it('rejects a remote page and malformed or oversized script envelopes', () => {
     const normalize = (extra: object) => normalizeDesktopSidecarMessage({ type: SIDECAR_MESSAGES.CAPTURE_GAME, input: { ...input, ...extra } });
     expect(() => normalize({ url: 'https://example.com' })).toThrow(/loopback/);

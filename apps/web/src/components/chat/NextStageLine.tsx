@@ -12,8 +12,9 @@
 import { useEffect, useState } from 'react';
 import { fetchStageReview } from '../../state/game-plan';
 import { Button } from '@openpixo/components';
-import type { GamePlanState, GameStageReview } from '@openpixo/contracts';
+import type { GameFirstScreenReview, GamePlanState, GameStageReview } from '@openpixo/contracts';
 import { useT } from '../../i18n';
+import { firstScreenChangedText } from '../game/first-screen-text';
 import { nextStageOffer } from '../../runtime/chat/next-stage';
 import styles from './NextStageLine.module.css';
 
@@ -41,22 +42,28 @@ export function NextStageLine({
   const [failed, setFailed] = useState(false);
   const offer = onStart && !viewerOnly ? nextStageOffer(plan, latestReply) : null;
   const open = Boolean(offer) && !streaming;
-  const [evidence, setEvidence] = useState<{ id: string; text: string; status: GameStageReview | 'missing' }>();
-  const status = evidence && evidence.id === messageId && evidence.text === latestReply ? evidence.status : null;
+  const [evidence, setEvidence] = useState<{ id: string; text: string; status: GameStageReview | 'missing'; firstScreen?: GameFirstScreenReview }>();
+  const current = evidence && evidence.id === messageId && evidence.text === latestReply ? evidence : null;
+  const status = current?.status ?? null;
   useEffect(() => {
     setEvidence(undefined);
     setFailed(false);
     if (!open || !projectId || !conversationId || !messageId) return;
     const abort = new AbortController();
-    const report = (value: GameStageReview | 'missing') => {
-      if (!abort.signal.aborted) setEvidence({ id: messageId, text: latestReply, status: value });
+    const report = (value: GameStageReview | 'missing', firstScreen?: GameFirstScreenReview) => {
+      if (!abort.signal.aborted) setEvidence({ id: messageId, text: latestReply, status: value, ...(firstScreen ? { firstScreen } : {}) });
     };
     void fetchStageReview(projectId, conversationId, abort.signal)
-      .then(review => report(review?.messageId === messageId ? review.status : 'missing'), () => report('missing'));
+      .then(review => review?.messageId === messageId ? report(review.status, review.firstScreen) : report('missing'), () => report('missing'));
     return () => abort.abort();
   }, [open, projectId, conversationId, messageId, latestReply]);
 
-  const hint = status === 'ready' ? t('chat.nextStage.hint') : status === 'needs-comparison' ? t('chat.nextStage.compare')
+  // A stale first-screen proof says which screen and what changed, so the user knows what to ask the agent for.
+  const stale = status === 'needs-comparison' && current?.firstScreen?.status === 'stale' ? current.firstScreen : null;
+  const hint = status === 'ready' ? t('chat.nextStage.hint')
+    : stale ? t('chat.nextStage.compareStale', { screen: stale.screen ? t('chat.nextStage.screenName', { screen: stale.screen }) : '',
+      changed: firstScreenChangedText(t, stale.changed) })
+    : status === 'needs-comparison' ? t('chat.nextStage.compare')
     : status === 'needs-replay' ? t('chat.nextStage.replay') : status === 'missing' ? t('chat.nextStage.missing') : t('chat.nextStage.checking');
 
   async function start() {

@@ -9,6 +9,7 @@ import {
 } from './game-assertions.js';
 import type { GameModuleId } from './game-composition.js';
 import { parseGameViewport, type GameViewport } from './game-viewport.js';
+import { parseGameUrlQuery } from './game-capture.js';
 
 export const GAME_ENGINE_IDS = [
   'godot',
@@ -84,6 +85,15 @@ export interface GameVerifyRequest {
   viewport?: GameViewport;
   /** Project-relative path of the screen's target image, put beside the screenshot (`parseGameCompareTarget`); needs `screenshot`. */
   compare?: string;
+  /**
+   * Screenshot delay in milliseconds after the canvas appears (and after `waitFor` holds),
+   * up to `GAME_CAPTURE_WAIT_MAX_MS`; absent means one second. A Godot capture records this long.
+   */
+  waitMs?: number;
+  /** Web games: take the screenshot once `window.openpixoState()` reports this, for a game that opens on an intro. */
+  waitFor?: import('./game-capture.js').GameCaptureCondition;
+  /** Web games: URL parameters the game opens with (`parseGameUrlQuery`), such as `layout=example`. */
+  query?: string;
 }
 
 export interface GameVerifyStep {
@@ -143,9 +153,31 @@ export interface GameRunStatus {
   refreshedAt?: number;
 }
 
+/** What changed since the first screen's comparison: its `src/visuals.json` entry, the target picture or the pieces' images. */
+export type GameFirstScreenChange = 'inventory' | 'target' | 'images';
+
+/**
+ * The approved first screen's proof, and why it no longer counts. Before this was
+ * reported a later stage's shared pieces made the proof stale without a word to the
+ * user or the agent (合兵守堤 run, 2026-12-21).
+ */
+export interface GameFirstScreenReview {
+  status: NonNullable<GameVerifyResult['visualReview']>;
+  /** The screen the stored comparison captured, as its id in `src/visuals.json`. */
+  screen?: string;
+  /** For `stale`: what changed since that comparison, when the proof recorded enough to tell. */
+  changed?: GameFirstScreenChange[];
+  /** For `stale`: what the recheck finds wrong with that screen now. */
+  issues?: string[];
+}
+
 export interface GameVerifyResult {
   /** Evidence for an approved first screen, independent of compilation or server startup. */
   visualReview?: 'pending' | 'needs-replay' | 'reviewed' | 'stale';
+  /** Set by the daemon beside `visualReview`: which screen's proof it is and, when stale, why. */
+  firstScreen?: GameFirstScreenReview;
+  /** How the screenshot was taken, when it was not the default one second after the canvas appeared. */
+  capture?: import('./game-capture.js').GameCaptureSettings;
   visual?: import('./game-visual.js').GameVisualReport;
   status: 'passed' | 'failed' | 'unavailable';
   steps: GameVerifyStep[];
@@ -202,7 +234,10 @@ export interface GameVerifyRegisterRequest {
 export interface GameWebCaptureRequest {
   url: string;
   timeoutMs: number;
+  /** After the canvas appears, and after `waitFor` holds; at most `GAME_CAPTURE_WAIT_MAX_MS`. */
   waitMs: number;
+  /** Poll `GAME_STATE_PROBE` until this holds, then wait `waitMs` and capture. Not with `playtest`. */
+  waitFor?: import('./game-capture.js').GameCaptureCondition;
   playtest?: GamePlaytestRequest;
   /** Capture window size; absent means the playtest's viewport, else 1280x720. */
   viewport?: GameViewport;
@@ -387,6 +422,8 @@ export interface GamePlaytestRequest {
   assertions?: GameAssertion[];
   /** Web capture window size; pointer steps must lie inside it. Absent means 1280x720. */
   viewport?: GameViewport;
+  /** Web games: URL parameters the game opens with (`parseGameUrlQuery`), such as `layout=example`. */
+  query?: string;
 }
 export interface ParsedGamePlaytestRequest extends GamePlaytestRequest {
   script: GamePlaytestStep[]; durationMs: number; captureIntervalMs: number;
@@ -417,6 +454,8 @@ export interface GamePlaytestReport extends Omit<GameWebPlaytestCapture, 'frames
   preset?: GamePlaytestPresetId; seed?: number;
   /** The web capture window size the request asked for; absent for the 1280x720 default and for Godot. */
   viewport?: GameViewport;
+  /** URL parameters the web game opened with; replaying needs the same ones. */
+  query?: string;
 }
 export interface GamePlaytestResult extends GameVerifyResult { playtest: GamePlaytestReport }
 
@@ -486,7 +525,7 @@ export function parseGamePlaytestRequest(input: unknown): ParsedGamePlaytestRequ
   const fail = (): never => { throw new Error('Invalid game playtest input script or limits'); };
   if (!input || typeof input !== 'object' || Array.isArray(input)) return fail();
   const value = input as Record<string, unknown>;
-  if (Object.keys(value).some(key => !['script', 'durationMs', 'captureIntervalMs', 'preset', 'seed', 'viewport', 'assertGenre', 'assertions'].includes(key))) return fail();
+  if (Object.keys(value).some(key => !['script', 'durationMs', 'captureIntervalMs', 'preset', 'seed', 'viewport', 'assertGenre', 'assertions', 'query'].includes(key))) return fail();
   const viewport = parseGameViewport(value.viewport);
   const durationMs = value.durationMs ?? 5000;
   const captureIntervalMs = value.captureIntervalMs ?? gamePlaytestDefaultCaptureInterval(durationMs);
@@ -537,12 +576,14 @@ export function parseGamePlaytestRequest(input: unknown): ParsedGamePlaytestRequ
   return { durationMs: durationMs as number, captureIntervalMs: captureIntervalMs as number, script,
     ...parsePlaytestAssertions(value, script),
     ...(preset !== undefined ? { preset } : {}), ...(seeded ? { seed: seed as number } : {}),
-    ...(value.viewport !== undefined ? { viewport } : {}) };
+    ...(value.viewport !== undefined ? { viewport } : {}),
+    ...(value.query !== undefined ? { query: parseGameUrlQuery(value.query) } : {}) };
 }
 
 export * from './game-playtest-presets.js';
 export * from './game-viewport.js';
 export * from './game-compare.js';
+export * from './game-capture.js';
 
 /** Use total measured time rather than averaging reciprocal frame intervals. */
 export function gamePlaytestFps(timestamps: number[]): GamePlaytestFps | null {

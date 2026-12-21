@@ -27,6 +27,33 @@ it('uses a hidden sandboxed window, waits for canvas, captures, and destroys it'
   expect(events).toEqual(['load', 'canvas', 'capture', 'probe', 'destroy']);
 });
 
+it('waits for the game state the request names before the delay and the screenshot', async () => {
+  const events: string[] = [];
+  const states = ['{"phaseName":"tide"}', '{"phaseName":"tide"}', '{"phaseName":"prepare"}'];
+  const contents = {
+    setFrameRate: vi.fn(), setWindowOpenHandler: vi.fn(), on: vi.fn(),
+    session: { webRequest: { onBeforeRequest: vi.fn() }, setPermissionRequestHandler: vi.fn() },
+    executeJavaScript: vi.fn(async (script: string) => {
+      if (script.includes('window.openpixoState')) { events.push('state'); return states.shift() ?? '{"phaseName":"prepare"}'; }
+      if (script.includes('window.openpixoVisuals')) { events.push('probe'); return null; }
+      events.push(script.includes('setTimeout(resolve, 0)') ? 'canvas-now' : 'canvas-delayed');
+    }),
+    capturePage: vi.fn(async () => { events.push('capture'); return { getSize: () => ({ width: 1280, height: 720 }), toPNG: () => Buffer.from('png') }; }),
+  };
+  mocks.create.mockImplementation(function () { return { webContents: contents, loadURL: async () => {}, isDestroyed: () => false, destroy: () => {} }; });
+  expect(await captureGamePage({ url: 'http://localhost:5199/?layout=example', timeoutMs: 10_000, waitMs: 20,
+    waitFor: { path: 'phaseName', equals: 'prepare' } })).toMatchObject({ status: 'passed' });
+  expect(events).toEqual(['canvas-now', 'state', 'state', 'state', 'capture', 'probe']);
+  states.push(...Array(200).fill('{"phaseName":"tide"}'));
+  events.length = 0;
+  const stuck = await captureGamePage({ url: 'http://localhost:5199/', timeoutMs: 3300, waitMs: 0, waitFor: { path: 'phaseName', equals: 'prepare' } });
+  expect(stuck).toMatchObject({ status: 'failed', message: expect.stringMatching(/phaseName = "prepare"; the game last reported "tide"/) });
+  expect(events).not.toContain('capture');
+  for (const bad of [{ waitFor: 'phaseName' }, { waitMs: 30_001 }, { waitFor: { path: 'a' }, playtest: { script: [] } }]) {
+    expect(await captureGamePage({ url: 'http://localhost:5199/', timeoutMs: 1000, waitMs: 0, ...bad })).toMatchObject({ status: 'failed' });
+  }
+});
+
 it('refuses non-local targets without creating a window', async () => {
   expect(await captureGamePage({ url: 'https://example.com/', timeoutMs: 1000, waitMs: 10 })).toMatchObject({ status: 'failed' });
   expect(mocks.create).not.toHaveBeenCalled();

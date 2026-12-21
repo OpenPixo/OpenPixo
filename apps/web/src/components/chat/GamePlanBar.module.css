@@ -63,6 +63,18 @@
   color: var(--chat-text-muted);
 }
 
+/* Why the latest reply cannot be approved: a lead line, then one reason per item. */
+.problemLead {
+  margin: 0 0 4px;
+  color: var(--chat-text-strong);
+}
+
+.problems {
+  margin: 0;
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
+
 /* The budget: one row between hairlines. */
 .budget {
   display: flex;

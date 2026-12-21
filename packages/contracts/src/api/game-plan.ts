@@ -3,8 +3,8 @@
 // then built one stage per turn. The state lives on `metadata.gamePlan`, is
 // daemon-owned, and is absent on projects that never needed planning (an
 // imported game, a project from before the rule).
-import { approvedVisualTarget, gameVisualTargetLines } from './game-visual.js';
-import type { GameEngineId, GameTemplateSummary } from './game-project.js';
+import { approvedVisualTarget, gameVisualTargetLines, gameVisualTargetValue } from './game-visual.js';
+import type { GameEngineId, GameFirstScreenReview, GameTemplateSummary } from './game-project.js';
 import type { Project, ProjectMetadata } from './projects.js';
 
 export const GAME_PLAN_STATUSES = ['planning', 'approved'] as const;
@@ -60,31 +60,86 @@ export interface GamePlanProposal extends PlanProposal {
   stageCount: number;
 }
 
-/** Preserve the exact turn for optimistic concurrency. A heading alone may be a partial reply. */
-export function gamePlanProposal(turn: {
+/**
+ * Why a reply that reads as a written plan cannot be approved. Before these were reported
+ * the bar just stayed closed while the agent told the user to click approve (合兵守堤 run,
+ * 2026-12-21: an 8324-character revision, and a target line naming the user's own
+ * reference outside concept/). The bar and `pixo game plan` list every one, so the user
+ * can ask the agent to fix them in one message.
+ */
+export type GamePlanProposalProblem =
+  /** The reply is longer than the plan the daemon records. */
+  | { code: 'too-long'; length: number; max: number }
+  /** It ends waiting for approval but its first line is not the step 4 label. */
+  | { code: 'heading' }
+  /** It opens step 4 and lists stages but its last line is not the approval line. */
+  | { code: 'ending' }
+  /** Not 3 to 6 stage lines. */
+  | { code: 'stages'; found: number }
+  /** The stage lines are not numbered 1, 2, 3… or name a different total. */
+  | { code: 'stage-numbers' }
+  /** More than one target line, or one whose path is not an image inside the project. */
+  | { code: 'visual-target'; reason: 'several' | 'path'; target?: string };
+
+type PlanTurn = {
   id: string; content: string; role: string; runStatus?: string | null | undefined; resultDeliveryState?: string | null | undefined;
-} | null | undefined): (PlanProposal & { stageCount: number; visualTarget?: string }) | null {
+};
+
+export type GamePlanProposalCheck =
+  | { proposal: PlanProposal & { stageCount: number; visualTarget?: string }; problems: [] }
+  /** No problems: the turn is not a written plan at all (a question, a failed turn, another step). */
+  | { proposal: null; problems: GamePlanProposalProblem[] };
+
+const STEP_4_LABEL = /^(?:step\s+4\s+of\s+5\b|第\s*4\s*步\s*[/／]\s*共\s*5\s*步)/iu;
+const READY_LINE = /^(?:ready for approval\.|等待批准。)$/iu;
+const STAGE_LINE = /^(?:stage\s+|阶段\s*)(\d+)(?:\s*(?:of\s+|[/／]\s*(?:共\s*)?)(\d+))?\s*[:：]\s*\S/iu;
+
+/**
+ * The approvable proposal in a turn, or why a turn that reads as one is not. Preserve the
+ * exact turn for optimistic concurrency. A heading alone may be a partial reply: a reply
+ * reads as a plan when it ends waiting for approval, or opens step 4 and lists stages.
+ */
+export function gamePlanProposalCheck(turn: PlanTurn | null | undefined): GamePlanProposalCheck {
   if (!turn?.id || turn.role !== 'assistant' || turn.runStatus !== 'succeeded' ||
     (turn.resultDeliveryState && turn.resultDeliveryState !== 'delivered') ||
-    !turn.content || turn.content.length > GAME_PLAN_RECORD_MAX_CHARS || /<question-form\b/iu.test(turn.content)) return null;
+    !turn.content || /<question-form\b/iu.test(turn.content)) return { proposal: null, problems: [] };
   const content = turn.content.replace(/<pixo-title>[\s\S]*?<\/pixo-title>|<pixo-[a-z-]+\b[^>]*\/>/giu, '').trim();
   const lines = content.split(/\r?\n/u).map(line => line.trim().replace(/^(?:#{1,6}\s*|[-*]\s+)?(?:\*\*)?/u, '').replace(/\*\*$/u, '').trim());
-  if (!/^(?:step\s+4\s+of\s+5\b|第\s*4\s*步\s*[/／]\s*共\s*5\s*步)/iu.test(lines[0] ?? '') ||
-      !/^(?:ready for approval\.|等待批准。)$/iu.test(lines[lines.length - 1] ?? '')) return null;
-  const stages = lines.map(line => /^(?:stage\s+|阶段\s*)(\d+)(?:\s*(?:of\s+|[/／]\s*(?:共\s*)?)(\d+))?\s*[:：]\s*\S/iu.exec(line)).filter(m => !!m);
-  if (stages.length < 3 || stages.length > 6 || stages.some((m, i) => Number(m[1]) !== i + 1 ||
-    (m[2] !== undefined && Number(m[2]) !== stages.length))) return null;
+  const heading = STEP_4_LABEL.test(lines[0] ?? '');
+  const ending = READY_LINE.test(lines[lines.length - 1] ?? '');
+  const stages = lines.map(line => STAGE_LINE.exec(line)).filter(m => !!m);
+  if (!ending && !(heading && stages.length)) return { proposal: null, problems: [] };
+  const problems: GamePlanProposalProblem[] = [];
+  if (turn.content.length > GAME_PLAN_RECORD_MAX_CHARS) problems.push({ code: 'too-long', length: turn.content.length, max: GAME_PLAN_RECORD_MAX_CHARS });
+  if (!heading) problems.push({ code: 'heading' });
+  if (!ending) problems.push({ code: 'ending' });
+  if (stages.length < 3 || stages.length > 6) problems.push({ code: 'stages', found: stages.length });
+  else if (stages.some((m, i) => Number(m[1]) !== i + 1 || (m[2] !== undefined && Number(m[2]) !== stages.length))) problems.push({ code: 'stage-numbers' });
+  const targetLines = gameVisualTargetLines(content);
   const visualTarget = approvedVisualTarget(content);
-  if (gameVisualTargetLines(content).length && !visualTarget) return null;
-  return { messageId: turn.id, content: turn.content, stageCount: stages.length, ...(visualTarget ? { visualTarget } : {}) };
+  if (targetLines.length && !visualTarget) {
+    problems.push(targetLines.length > 1 ? { code: 'visual-target', reason: 'several' }
+      : { code: 'visual-target', reason: 'path', target: gameVisualTargetValue(targetLines[0]!).slice(0, 200) });
+  }
+  if (problems.length) return { proposal: null, problems };
+  return { proposal: { messageId: turn.id, content: turn.content, stageCount: stages.length, ...(visualTarget ? { visualTarget } : {}) }, problems: [] };
+}
+
+/** The approvable proposal in a turn, or null. See `gamePlanProposalCheck` for why one is not. */
+export function gamePlanProposal(turn: PlanTurn | null | undefined): (PlanProposal & { stageCount: number; visualTarget?: string }) | null {
+  return gamePlanProposalCheck(turn).proposal;
 }
 
 /** GET /api/projects/:id/game-plan. Only complete proposals are offered for review. */
 export interface GamePlanResponse {
   plan: GamePlanState | null;
   proposal?: GamePlanProposal;
+  /** While planning: the latest reply reads as a written plan but cannot be approved, and why. */
+  proposalProblems?: GamePlanProposalProblem[];
   /** Requested for a single turn when offering a conversation handoff. */
-  stageReview?: { messageId: string; status: GameStageReview };
+  stageReview?: { messageId: string; status: GameStageReview;
+    /** For `needs-comparison`: the first screen's proof, and why it no longer counts. */
+    firstScreen?: GameFirstScreenReview };
 }
 
 export type GameStageReview = 'needs-replay' | 'needs-comparison' | 'ready';

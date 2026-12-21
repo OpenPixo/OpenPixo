@@ -3,8 +3,10 @@ import type Database from 'better-sqlite3';
 import type { Express, NextFunction, Request, Response } from 'express';
 import {
   finishedGameStage,
-  gamePlanProposal,
+  gamePlanProposalCheck,
+  type GameFirstScreenReview,
   type GamePlanProposal,
+  type GamePlanProposalProblem,
   type GameStageReview,
   gamePlanIsPending,
   nextGameStage,
@@ -30,7 +32,7 @@ import { bearerTokenFromRequest, isAgentToken } from '../http/tool-request-auth.
 import { requireUserApproval, sendRunStarted } from '../http/user-approval.js';
 import { resolveProjectDir } from '../projects.js';
 import type { RouteDeps } from '../server-context.js';
-import { firstScreenReviewed, gameVerifyArtifactDir, stageReplayPassed } from '../game/verify-store.js';
+import { firstScreenReview, gameVerifyArtifactDir, stageReplayPassed } from '../game/verify-store.js';
 import { seedVisualInventory } from '../game/visual-inventory.js';
 import { toolTokenRegistry } from '../tool-tokens.js';
 import { gamePlanApprovedProperties, type GameFunnelRecorder } from '../game/game-funnel.js';
@@ -58,10 +60,25 @@ export function latestReviewTurn(db: Database.Database, projectId: string, conve
 }
 
 export function reviewedProposal(projectId: string, turn: ReviewTurn | null): GamePlanProposal | undefined {
-  const proposal = gamePlanProposal(turn);
-  if (!proposal) return;
+  return reviewedProposalCheck(projectId, turn).proposal;
+}
+
+/** The approvable proposal with its fingerprint, or why the latest reply that reads as one is not. */
+export function reviewedProposalCheck(projectId: string, turn: ReviewTurn | null): { proposal?: GamePlanProposal; problems: GamePlanProposalProblem[] } {
+  const { proposal, problems } = gamePlanProposalCheck(turn);
+  if (!proposal) return { problems };
   const revision = createHash('sha256').update(JSON.stringify([projectId, proposal.messageId, proposal.content])).digest('hex');
-  return { ...proposal, revision };
+  return { proposal: { ...proposal, revision }, problems: [] };
+}
+
+/** What the user and `pixo game plan next-stage` read when the first screen's proof is missing or stale. */
+export function firstScreenComparisonMessage(target: string | undefined, review: GameFirstScreenReview | undefined): string {
+  const compare = 'Compare the first playable screen against ' + target + ' and complete a short playtest with a click or keypress on that screen before continuing.';
+  if (review?.status !== 'stale') return compare;
+  const what = { inventory: 'its entry in src/visuals.json', target: 'its target picture', images: 'its pieces\' images' };
+  const changed = review.changed?.length ? review.changed.map(part => what[part]).join(', ') : 'its inventory, target or images';
+  return 'The first screen' + (review.screen ? ' (' + review.screen + ')' : '') + ' was compared before ' + changed + ' changed, so that proof no longer counts. '
+    + compare + ' If the game opens on an intro, capture with --wait-for <state field>=<value> or --delay <seconds>.';
 }
 
 interface ProjectStore {
@@ -115,15 +132,16 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
     },
   };
 
-  async function reviewStage(project: Project, turn: ReviewTurn): Promise<GameStageReview> {
+  async function reviewStage(project: Project, turn: ReviewTurn): Promise<{ status: GameStageReview; firstScreen?: GameFirstScreenReview }> {
     const id = project.id;
     const target = project.metadata?.gamePlan?.visualTarget;
     const artifacts = gameVerifyArtifactDir(ctx.paths.ARTIFACTS_DIR, id);
     if (target && project.metadata?.templateId === 'phaser3-vite') {
       const dir = resolveProjectDir(ctx.paths.PROJECTS_DIR, id, project.metadata);
-      if (!await firstScreenReviewed(artifacts, dir, target)) return 'needs-comparison';
+      const firstScreen = await firstScreenReview(artifacts, dir, target);
+      if (firstScreen.status !== 'reviewed') return { status: 'needs-comparison', firstScreen };
     }
-    return turn.runId && await stageReplayPassed(artifacts, turn.runId) ? 'ready' : 'needs-replay';
+    return { status: turn.runId && await stageReplayPassed(artifacts, turn.runId) ? 'ready' : 'needs-replay' };
   }
 
   app.get('/api/projects/:id/game-plan', http.requireLocalDaemonRequest, async (req, res) => {
@@ -133,15 +151,16 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
     if (!await ctx.authorizeProjectRequest(req, res, id, { mode: 'read' })) return;
     res.setHeader('Cache-Control', 'no-store');
     const plan = project.metadata?.gamePlan ?? null;
-    const proposal = plan?.status === 'planning' && !ctx.isProjectBusy(id) ? reviewedProposal(id, store.latestTurn(id)) : undefined;
-    const body: GamePlanResponse = { plan, ...(proposal && { proposal }) };
+    const check = plan?.status === 'planning' && !ctx.isProjectBusy(id) ? reviewedProposalCheck(id, store.latestTurn(id)) : undefined;
+    const proposal = check?.proposal;
+    const body: GamePlanResponse = { plan, ...(proposal && { proposal }), ...(check?.problems.length ? { proposalProblems: check.problems } : {}) };
     const from = req.query.fromConversationId;
     if (plan?.status === 'approved' && typeof from === 'string' && from && !ctx.isProjectBusy(id)) {
       const turn = store.latestTurn(id, from);
       const label = turn?.role === 'assistant' && turn.runStatus === 'succeeded' &&
         (!turn.resultDeliveryState || turn.resultDeliveryState === 'delivered') ? finishedGameStage(turn.content) : null;
       if (turn && label && (!plan.stageCount || label.total === plan.stageCount)) {
-        body.stageReview = { messageId: turn.id, status: await reviewStage(project, turn) };
+        body.stageReview = { messageId: turn.id, ...await reviewStage(project, turn) };
       }
     }
     return res.json(body);
@@ -229,9 +248,9 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
       return http.sendApiError(res, 409, 'BAD_REQUEST', 'Finish the current stage and report the passing playtest before moving on');
     }
     if (latest && turn) {
-      const status = await reviewStage(project, turn);
+      const { status, firstScreen } = await reviewStage(project, turn);
       if (status === 'needs-comparison') {
-        return http.sendApiError(res, 409, 'BAD_REQUEST', 'Compare the first playable screen against ' + plan.visualTarget + ' and complete a short playtest with a click or keypress on that screen before continuing.');
+        return http.sendApiError(res, 409, 'BAD_REQUEST', firstScreenComparisonMessage(plan.visualTarget, firstScreen));
       }
       if (status === 'needs-replay') {
         return http.sendApiError(res, 409, 'BAD_REQUEST', 'Run a passing input replay for this stage before continuing');

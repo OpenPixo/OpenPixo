@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { GAME_PLAYTEST_LIMITS, GAME_VISUAL_TIMEOUT_MS, evaluateGameAssertions, gameAssertionsFor, gamePlaytestPreset, parseGamePlaytestRequest, type EngineProfile, type GamePlaytestReason,
+import { GAME_PLAYTEST_LIMITS, GAME_VISUAL_TIMEOUT_MS, evaluateGameAssertions, gameAssertionsFor, gamePlaytestPreset, gameUrlWithQuery, parseGamePlaytestRequest, type EngineProfile, type GamePlaytestReason,
   type GamePlaytestRequest, type ParsedGamePlaytestRequest, type GamePlaytestResult, type GameVerifyStep, type GameWebCaptureResult, type GameWebPlaytestCapture } from '@openpixo/contracts';
 import type { GameWebCapture } from './verify.js';
 import { missingGameToolGuidance } from './verify-tools.js';
@@ -36,11 +36,12 @@ export async function playtestGame(options: {
   const inputSupported = web || profile.engine === 'godot';
   // Godot opens at its project's window size, so a requested viewport is reported only for web games.
   const provenance = { ...(request.preset ? { preset: request.preset } : {}), ...(request.seed !== undefined ? { seed: request.seed } : {}),
-    ...(web && request.viewport ? { viewport: request.viewport } : {}) };
+    ...(web && request.viewport ? { viewport: request.viewport } : {}), ...(web && request.query ? { query: request.query } : {}) };
   const result: GamePlaytestResult = { status: 'unavailable', steps: [], screenshots: [], missingTools: [],
     playtest: { completed: false, durationMs: 0, frames: [], console: [], pageErrors: [], fps: null, inputSupported, ...provenance } };
   const unavailable = (reasonCode: GamePlaytestReason) => { result.status = 'unavailable'; result.playtest.reasonCode = reasonCode; return result; };
   if (!web && profile.engine !== 'godot') return unavailable('UNSUPPORTED_ENGINE');
+  if (request.query && !web) throw new Error(`--query passes URL parameters to a web game; this project runs in ${profile.engine}`);
   const command = profile.commands.run;
   if (!command?.argv[0]) return unavailable('RUN_COMMAND_UNAVAILABLE');
   if (web && !options.captureWeb) return unavailable('SCREENSHOT_HOST_UNAVAILABLE');
@@ -101,7 +102,7 @@ export async function playtestGame(options: {
     const env = web ? {} : await godotHomeEnv(artifactDir);
     const outcome = await executeGameProcess<GameWebCaptureResult>({ projectDir: playback?.projectDir ?? options.projectDir, command: { ...command, cwd: playback ? '.' : command.cwd, timeoutMs }, argv, executable, output: append, env,
       ...(web ? { action: async ({ urlReady, remainingMs }) => {
-        const url = await urlReady; return options.captureWeb!({ url, timeoutMs: remainingMs(), waitMs: 0, playtest: request,
+        const url = gameUrlWithQuery(await urlReady, request.query); return options.captureWeb!({ url, timeoutMs: remainingMs(), waitMs: 0, playtest: request,
           ...(request.viewport ? { viewport: request.viewport } : {}) });
       } } : {}) });
     if (web) {

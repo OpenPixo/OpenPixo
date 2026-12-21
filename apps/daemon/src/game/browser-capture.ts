@@ -1,7 +1,8 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Browser, Page } from 'playwright-core';
-import { GAME_ASSERTION_LIMITS, GAME_PLAYTEST_LIMITS as limits, GAME_SCREENSHOT_HOST_UNAVAILABLE,
-  GAME_VISUAL_INPUT_PROBE, GAME_VISUAL_PROBE, GAME_VISUAL_TIMEOUT_MS, gamePlaytestFps, isGameSnapshot, parseGamePlaytestRequest,
+import { GAME_ASSERTION_LIMITS, GAME_PLAYTEST_LIMITS as limits, GAME_SCREENSHOT_HOST_UNAVAILABLE, GAME_STATE_PROBE,
+  GAME_VISUAL_INPUT_PROBE, GAME_VISUAL_PROBE, GAME_VISUAL_TIMEOUT_MS, gameCaptureConditionDeadline, gamePlaytestFps, isGameSnapshot,
+  parseGameCaptureCondition, parseGameCaptureWait, parseGamePlaytestRequest, waitForGameCaptureCondition,
   parseGameViewport, sameGameViewport, type GamePlaytestConsole, type GameSnapshot, type GameWebPlaytestCapture,
   type ParsedGamePlaytestRequest, type GameWebCaptureResult } from '@openpixo/contracts';
 import type { GameWebCapture } from './verify.js';
@@ -9,10 +10,16 @@ import { gameLocalUrl } from './verify-process.js';
 
 export function captureWithBrowserFallback(desktop?: GameWebCapture | null, fallback: GameWebCapture = browserCapture): GameWebCapture {
   return async input => {
-    if (!gameLocalUrl(input.url) || !Number.isInteger(input.timeoutMs) || input.timeoutMs < 1 || input.timeoutMs > 120_000
-      || !Number.isInteger(input.waitMs) || input.waitMs < 0 || input.waitMs > 5000) {
+    if (!gameLocalUrl(input.url) || !Number.isInteger(input.timeoutMs) || input.timeoutMs < 1 || input.timeoutMs > 120_000) {
       return { status: 'failed', message: 'Invalid local capture request' };
     }
+    try {
+      parseGameCaptureWait(input.waitMs);
+      if (input.waitFor !== undefined) {
+        if (input.playtest !== undefined) throw new Error('A playtest capture cannot also wait for a condition');
+        parseGameCaptureCondition(input.waitFor);
+      }
+    } catch (error) { return { status: 'failed', message: error instanceof Error ? error.message : String(error) }; }
     const timeoutMs = Math.min(GAME_VISUAL_TIMEOUT_MS, input.timeoutMs);
     const end = Date.now() + timeoutMs;
     if (desktop) {
@@ -71,6 +78,9 @@ const browserCapture: GameWebCapture = async input => {
       }
       await page.goto(input.url);
       await page.locator('canvas').first().waitFor({ state: 'attached' });
+      if (input.waitFor) {
+        await waitForGameCaptureCondition(() => page.evaluate(GAME_STATE_PROBE), input.waitFor, gameCaptureConditionDeadline(end, input.waitMs));
+      }
       await delay(input.waitMs);
       const visualProbe: unknown = await page.evaluate(GAME_VISUAL_PROBE);
       const pngBase64 = (await page.screenshot({ timeout: Math.max(1, end - Date.now()) })).toString('base64');

@@ -1,4 +1,5 @@
-import { PRODUCT_CLI_NAME, parseGameCompareTarget, parseGameViewportText } from '@openpixo/contracts';
+import { PRODUCT_CLI_NAME, gameCaptureConditionText, parseGameCaptureConditionText, parseGameCaptureDelayText, parseGameCompareTarget, parseGameUrlQuery,
+  parseGameViewportText, type GameFirstScreenReview } from '@openpixo/contracts';
 import { parseArgs } from 'node:util';
 import type { GameVerifyContext, GameVerifyRegisterRequest, GameVerifyResult, GameVerifyStepName, GameWebCaptureResult } from '@openpixo/contracts';
 import { resolveDaemonUrl } from '../daemon-url.js';
@@ -8,7 +9,21 @@ import { GAME_PLAYTEST_USAGE, runGamePlaytestCli } from './playtest-cli.js';
 import { GAME_PLAN_USAGE, runGamePlanCli } from './plan-cli.js';
 import { gameReportPathFromArgs, writeGameErrorReport, writeGameReport } from './cli-report.js';
 
-const USAGE = `${PRODUCT_CLI_NAME} game verify [--project <id>] [--steps check,build,run] [--screenshot [--viewport <WIDTHxHEIGHT>] [--compare <image>]] [--json] [--report <file>]\n${GAME_RUN_USAGE}`;
+const USAGE = `${PRODUCT_CLI_NAME} game verify [--project <id>] [--steps check,build,run] [--screenshot [--viewport <WIDTHxHEIGHT>] [--compare <image>] [--wait-for <state field[=value]>] [--delay <seconds>] [--query <name=value&…>]] [--json] [--report <file>]
+    --wait-for waits until window.openpixoState() reports the field (any truthy value, or the one after =) before the screenshot, for a game that opens on an intro; for example --wait-for phaseName=prepare.
+    --delay sets the wait after the canvas appears and after --wait-for holds (default 1, at most 30 seconds).
+    --query opens the web game with these URL parameters, for example --query layout=example.\n${GAME_RUN_USAGE}`;
+
+/** One line on the approved first screen's proof: which screen, and why it no longer counts. */
+export function firstScreenLine(review: GameFirstScreenReview | undefined, status: string): string {
+  const screen = review?.screen ? ` (screen ${review.screen})` : '';
+  if (status !== 'stale') return `First screen: ${status}${screen}`;
+  const what = { inventory: 'its entry in src/visuals.json', target: 'its target picture', images: 'its pieces\' images' };
+  const changed = review?.changed?.length ? review.changed.map(part => what[part]).join(', ') : 'its inventory, target or images';
+  return `First screen: stale${screen}. The comparison was taken before ${changed} changed`
+    + (review?.issues?.length ? `, and the screen now has issues: ${review.issues.join('; ')}` : '')
+    + '. Compare it again with --screenshot --compare <target>, adding --wait-for or --delay if the game opens on an intro, then replay one input on it.';
+}
 
 /** Verification runs in the agent's CLI child; game lifecycle stays daemon-owned. */
 export async function runGameCli(args: string[]): Promise<void> {
@@ -24,6 +39,7 @@ export async function runGameCli(args: string[]): Promise<void> {
     const { values } = parseArgs({ args: args.slice(1), options: {
       project: { type: 'string' }, steps: { type: 'string' }, screenshot: { type: 'boolean' }, json: { type: 'boolean' },
       viewport: { type: 'string' }, compare: { type: 'string' }, report: { type: 'string' }, 'daemon-url': { type: 'string' },
+      delay: { type: 'string' }, 'wait-for': { type: 'string' }, query: { type: 'string' },
     } });
     json = values.json === true;
     const projectId = values.project ?? process.env.PIXO_PROJECT_ID;
@@ -36,6 +52,13 @@ export async function runGameCli(args: string[]): Promise<void> {
     // The screen's target picture beside the capture, path relative to the project folder.
     if (values.compare !== undefined && !values.screenshot) throw new Error('--compare puts a target image beside the screenshot; add --screenshot');
     const compare = values.compare === undefined ? undefined : parseGameCompareTarget(values.compare);
+    // When the screenshot is taken, and the URL parameters a web game opens with.
+    for (const flag of ['delay', 'wait-for', 'query'] as const) {
+      if (values[flag] !== undefined && !values.screenshot) throw new Error(`--${flag} sets how the screenshot is taken; add --screenshot`);
+    }
+    const waitMs = values.delay === undefined ? undefined : parseGameCaptureDelayText(values.delay);
+    const waitFor = values['wait-for'] === undefined ? undefined : parseGameCaptureConditionText(values['wait-for']);
+    const query = values.query === undefined ? undefined : parseGameUrlQuery(values.query);
     const base = (await resolveDaemonUrl({ flagUrl: values['daemon-url'] ?? null })).replace(/\/$/, '');
     const prefix = `${base}/api/projects/${encodeURIComponent(projectId)}/game/verify`;
     const headers: Record<string, string> = { 'Content-Type': 'application/json', Origin: new URL(base).origin };
@@ -51,7 +74,7 @@ export async function runGameCli(args: string[]): Promise<void> {
     const runId = prepared.runId ?? process.env.PIXO_RUN_ID;
     const result = await verifyGame({ ...prepared, request: { ...(steps ? { steps } : {}),
       ...(values.screenshot !== undefined ? { screenshot: values.screenshot } : {}), ...(runId ? { runId } : {}), ...(viewport ? { viewport } : {}),
-      ...(compare ? { compare } : {}) },
+      ...(compare ? { compare } : {}), ...(waitMs !== undefined ? { waitMs } : {}), ...(waitFor ? { waitFor } : {}), ...(query ? { query } : {}) },
       resolveTool: gameToolResolver(prepared.toolPaths),
       ...(prepared.webCaptureAvailable ? { captureWeb: input => api<GameWebCaptureResult>('/capture', input) } : {}),
     });
@@ -61,7 +84,13 @@ export async function runGameCli(args: string[]): Promise<void> {
     if (json) process.stdout.write(`${JSON.stringify(registered, null, 2)}\n`);
     else {
       console.log(`Verification: ${registered.status}`);
-      if (registered.visualReview) console.log(`First screen: ${registered.visualReview}`);
+      if (registered.visualReview) console.log(firstScreenLine(registered.firstScreen, registered.visualReview));
+      const capture = registered.capture;
+      if (capture) {
+        console.log('Captured' + (capture.waitFor ? ` once openpixoState() ${gameCaptureConditionText(capture.waitFor)},` : '')
+          + ` ${(capture.waitMs ?? 1000) / 1000} s after ${capture.waitFor ? 'that' : 'the canvas appeared'}`
+          + (capture.query ? `, opened with ?${capture.query}` : ''));
+      }
       for (const step of registered.steps) {
         console.log(`${step.name}: ${step.status ?? (step.exitCode === 0 ? 'passed' : 'failed')} (exit ${step.exitCode}, ${step.durationMs} ms${step.timedOut ? ', timed out' : ''})`);
         if (step.message) console.log(step.message);

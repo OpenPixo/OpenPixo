@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { accessSync, constants, statSync } from 'node:fs';
 import { mkdir, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { GAME_SCREENSHOT_HOST_UNAVAILABLE, parseGameCompareTarget, type EngineProfile, type GameVerifyRequest, type GameVerifyResult,
-  type GameVerifyStep, type GameVerifyStepName, type GameWebCaptureRequest, type GameWebCaptureResult } from '@openpixo/contracts';
+import { GAME_CAPTURE_WAIT_DEFAULT_MS, GAME_SCREENSHOT_HOST_UNAVAILABLE, gameUrlWithQuery, parseGameCompareTarget, type EngineProfile, type GameCaptureSettings,
+  type GameVerifyRequest, type GameVerifyResult, type GameVerifyStep, type GameVerifyStepName, type GameWebCaptureRequest, type GameWebCaptureResult } from '@openpixo/contracts';
 import { resolveOnPath } from '../runtimes/executables.js';
 import { missingGameToolGuidance } from './verify-tools.js';
 import { resolveGameCommandDirectory, resolveGameCommandTool, supportsGameScripts, type GameToolContext, type GameToolResolver } from './install-deps.js';
@@ -111,6 +111,15 @@ export async function verifyGame(options: {
   const result: GameVerifyResult = { status: 'unavailable', steps: [], screenshots: [], missingTools: [], ...(request.runId ? { runId: request.runId } : {}) };
   if (options.visualTarget) result.visualReview = 'pending';
   if (request.compare !== undefined && !request.screenshot) throw new Error('--compare puts a target image beside the screenshot; add --screenshot');
+  if ((request.waitMs !== undefined || request.waitFor !== undefined || request.query !== undefined) && !request.screenshot) {
+    throw new Error('--delay, --wait-for and --query set how the screenshot is taken; add --screenshot');
+  }
+  if ((request.waitFor !== undefined || request.query !== undefined) && !web) {
+    throw new Error(`--wait-for and --query apply to web games; this project runs in ${profile.engine}`);
+  }
+  const capture: GameCaptureSettings = { ...(request.waitMs !== undefined ? { waitMs: request.waitMs } : {}),
+    ...(request.waitFor ? { waitFor: request.waitFor } : {}), ...(request.query ? { query: request.query } : {}) };
+  if (Object.keys(capture).length) result.capture = capture;
   const { file: compareFile, skipped: comparisonSkipped } = await gameCompareFile(options.projectDir, request.compare, options.whenCompareMissing ?? 'fail');
   if (comparisonSkipped) result.comparisonSkipped = comparisonSkipped;
   // Every step's tool is found before any runs, so a missing one stops nothing halfway.
@@ -169,15 +178,16 @@ export async function verifyGame(options: {
       let argv = [...tool.argv];
       if (name === 'run' && profile.engine === 'godot') {
         movieDir = path.join(artifactDir, randomUUID()); await mkdir(movieDir);
-        argv = godotMovieArgs(argv, path.join(movieDir, 'frame.png'), 1000);
+        argv = godotMovieArgs(argv, path.join(movieDir, 'frame.png'), Math.max(100, request.waitMs ?? GAME_CAPTURE_WAIT_DEFAULT_MS));
       }
       step.argv = argv; executed = true;
       const bounded = { ...command, timeoutMs: Math.min(command.timeoutMs, Math.max(1, deadline - Date.now())) };
       const outcome = await executeGameProcess<GameWebCaptureResult | undefined>({ projectDir: options.projectDir, command: bounded, argv,
         executable: tool.executable, output: append, env: engineEnv,
         ...(name === 'run' && web ? { action: async ({ urlReady, remainingMs }) => {
-          const url = await urlReady;
-          return request.screenshot ? options.captureWeb!({ url, timeoutMs: remainingMs(), waitMs: 1000,
+          const url = gameUrlWithQuery(await urlReady, request.query);
+          return request.screenshot ? options.captureWeb!({ url, timeoutMs: remainingMs(), waitMs: request.waitMs ?? GAME_CAPTURE_WAIT_DEFAULT_MS,
+            ...(request.waitFor ? { waitFor: request.waitFor } : {}),
             ...(request.viewport ? { viewport: request.viewport } : {}) }) : undefined;
         } } : {}),
       });

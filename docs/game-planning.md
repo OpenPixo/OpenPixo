@@ -77,7 +77,7 @@ steps in the project's own playtest.
 - The plan lists 3–6 stages, each with the screens it adds. Every screen the style reference does not show gets its own layout image before it is built, and is checked beside it with `pixo game verify --screenshot --compare <image>` (2026-12-06: screens built from element lists came out as webpages). After approval the agent builds one stage per turn ("阶段 1 / 共 4：…", read from the conversation, no daemon state), says how to try it, ends with a `<question-form>` and waits. It lists art before generating it.
 - A quick game keeps every step, short. A game that already exists is not interviewed.
 - Text: `renderGamePlanBlock` and the per-turn `renderGamePlanTurnNote` (`packages/contracts/src/prompts/openpixo-game.ts`). App config `gameExperience` reaches the prompt as an explicit input.
-- Approval binds the full text and message ID of the displayed proposal. A complete proposal starts with the step 4 label, includes 3–6 consecutive lines beginning with `Stage 1:` or `阶段 1：` and ends with `Ready for approval.` or `等待批准。` on its own line. A question, a failed turn or another reply cannot grant approval. Review the proposal and the selected image before approval. For the CLI, inspect `pixo game plan --project <id>`, then pass the displayed fingerprint to `pixo game plan approve --project <id> --revision <sha256>`. Approving the plan never changes the art budget. Use `pixo game plan budget` separately.
+- Approval binds the full text and message ID of the displayed proposal. A complete proposal starts with the step 4 label, includes 3–6 consecutive lines beginning with `Stage 1:` or `阶段 1：` and ends with `Ready for approval.` or `等待批准。` on its own line. A question, a failed turn or another reply cannot grant approval. When the latest successful reply ends waiting for approval, or opens step 4 and lists stages, but fails a check (longer than 8000 characters, no step label or approval line, not 3–6 consecutive stages, or a target line that is not one image inside the project), `gamePlanProposalCheck` lists every reason. The bar opens with them and its buttons disabled, `GET /api/projects/:id/game-plan` returns them as `proposalProblems`, and `pixo game plan` prints them, so the user can ask the agent to fix the plan in one message. Review the proposal and the selected image before approval. For the CLI, inspect `pixo game plan --project <id>`, then pass the displayed fingerprint to `pixo game plan approve --project <id> --revision <sha256>`. Approving the plan never changes the art budget. Use `pixo game plan budget` separately.
 - The user can build the next stage in a fresh conversation of the project (`POST /api/projects/:id/game-plan/next-stage-conversation`, `pixo game plan next-stage`). Its first message names the stage. Stage progress stays in the conversation. To hand off a finished stage, the successful turn needs a matching stage label and an explicit final line of `Stage complete.` or `阶段完成。` before the question form. The daemon checks the passing input replay from this run, plus any required comparison. Older conversations can ask the agent to replay the current stage and submit a fresh handoff.
 
 ### Reviewing player flow
@@ -120,7 +120,7 @@ Offline replay can reproduce a recorded approval only when the replayed turn suc
 
 ## Reviewing the first screen
 
-Identify the chosen gameplay image with one plain line in the plan, `Gameplay target: concept/hero.png` or `画面目标：concept/hero.png`. Other images in the proposal are never selected implicitly. When no image was selected, omit that line. The Phaser starter seeds an editable `src/visuals.json` when the plan is approved
+Identify the chosen gameplay image with one plain line in the plan, `Gameplay target: concept/hero.png` or `画面目标：concept/hero.png`. Any PNG, JPEG or WebP inside the project counts, including the user's own reference such as `references/ui/combat-hud.png` (2026-12-22; only `concept/` and `art/` counted before, and such a plan could never be approved). Other images in the proposal are never selected implicitly. When no image was selected, omit that line. The Phaser starter seeds an editable `src/visuals.json` when the plan is approved
 or the starter is copied, whichever happens last. The agent checks placement, states and
 scaling against the picture before coding. See the [Phaser visual kit](../game-templates/phaser3-vite/files/VISUALS.md).
 
@@ -133,7 +133,10 @@ For a Phaser starter with a recorded target, opening the next stage in a fresh c
 requires a successful live screenshot comparison and a passing input replay on the same
 revision. The kit records the visible components at the first click or keypress before
 an action can change scenes. The daemon rechecks the first screen's
-inventory, images and target against that evidence. Projects without a selected image keep
+inventory, images and target against that evidence. When one changed since (a later stage adding
+shared pieces, say), the proof is stale: the next-stage line, `pixo game verify`, the game view and
+the agent's per-turn note (`renderFirstScreenProofTurnNote`) name the screen and what changed. A game
+that opens on an intro captures that screen again with `--wait-for <state field>=<value>` or `--delay`. Projects without a selected image keep
 their existing workflow. The agent asks for visual acceptance before advancing in chat.
 The player decides whether the result matches the reference.
 

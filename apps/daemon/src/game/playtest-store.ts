@@ -1,4 +1,4 @@
-import { GAME_ASSERTION_LIMITS, GAME_PLAYTEST_LIMITS, GAME_PLAYTEST_SEEDED_PRESETS, isGamePlaytestPresetId, isGamePlaytestSeed, isGameSnapshot, parseGameViewport,
+import { GAME_ASSERTION_LIMITS, GAME_PLAYTEST_LIMITS, GAME_PLAYTEST_SEEDED_PRESETS, isGamePlaytestPresetId, isGamePlaytestSeed, isGameSnapshot, parseGameUrlQuery, parseGameViewport,
   type GameAssertionReport, type GameSnapshot,
   type GamePlaytestReport, type GameVerifyScreenshot } from '@openpixo/contracts';
 
@@ -62,6 +62,8 @@ export function normalizeGamePlaytestReport(value: GamePlaytestReport, shots: Ga
   if (seeded ? !isGamePlaytestSeed(value.seed) : value.seed !== undefined) return invalid();
   let viewport;
   try { viewport = value.viewport === undefined ? undefined : parseGameViewport(value.viewport); } catch { return invalid(); }
+  let query: string | undefined;
+  try { query = value.query === undefined ? undefined : parseGameUrlQuery(value.query); } catch { return invalid(); }
   if ((value.snapshots === undefined) !== (value.assertions === undefined)) return invalid();
   const snapshots = checkedSnapshots(value.snapshots ?? []);
   return { completed: value.completed, inputSupported: value.inputSupported, durationMs: value.durationMs,
@@ -70,5 +72,5 @@ export function normalizeGamePlaytestReport(value: GamePlaytestReport, shots: Ga
     frames, console: messages, pageErrors: value.pageErrors, fps: fps ? { min: fps.min, avg: fps.avg, samples: fps.samples } : null,
     ...(value.reasonCode ? { reasonCode: value.reasonCode } : {}), ...(overview ? { overview } : {}),
     ...(value.preset !== undefined ? { preset: value.preset } : {}), ...(seeded ? { seed: value.seed! } : {}),
-    ...(viewport ? { viewport } : {}) };
+    ...(viewport ? { viewport } : {}), ...(query ? { query } : {}) };
 }

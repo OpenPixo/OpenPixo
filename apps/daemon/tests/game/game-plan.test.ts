@@ -255,6 +255,37 @@ describe('the plan state at the daemon HTTP boundary', () => {
       expect(review.stageReview).toEqual({ messageId: 'ns4', status: 'needs-replay' });
     });
 
+    it('says why the latest reply cannot be approved, and accepts the user\'s own reference as the target (H8)', async () => {
+      const id = await create();
+      const conversationId = firstConversation.get(id)!;
+      const put = (mid: string, content: string) => fetch(`${base}/api/projects/${id}/conversations/${conversationId}/messages/${mid}`, {
+        method: 'PUT', headers: { ...json, Origin: base }, body: JSON.stringify({ id: mid, role: 'assistant', runStatus: 'succeeded', content }),
+      });
+      const plan = (extra: string, target = 'references/ui/combat-hud.png') =>
+        `第 4 步 / 共 5 步：计划\n画面目标：${target}\n阶段 1：棋盘\n阶段 2：经济\n阶段 3：潮汐\n${extra}\n等待批准。`;
+      const read = async () => await (await fetch(`${base}/api/projects/${id}/game-plan`)).json() as GamePlanResponse;
+      const long = plan('说明'.repeat(4200), 'references/ui/combat-hud.png（战斗）');
+      expect((await put('long', long)).ok).toBe(true);
+      expect(await read()).toMatchObject({ plan: { status: 'planning' }, proposalProblems: [
+        { code: 'too-long', length: long.length, max: GAME_PLAN_RECORD_MAX_CHARS },
+        { code: 'visual-target', reason: 'path', target: 'references/ui/combat-hud.png（战斗）' }] });
+      expect((await read()).proposal).toBeUndefined();
+      const refused = await post(`/api/projects/${id}/game-plan/approve`, { proposal: { messageId: 'long', content: long } });
+      expect(refused.status).toBe(409);
+      const lines: string[] = [];
+      const log = vi.spyOn(process.stdout, 'write').mockImplementation(chunk => { lines.push(String(chunk)); return true; });
+      try { await runGamePlanCli(['plan', '--project', id, '--daemon-url', base]); } finally { log.mockRestore(); }
+      expect(lines.join('\n')).toContain('The latest reply reads as a plan but cannot be approved. Ask the agent to fix it:\n'
+        + `- The reply is ${long.length} characters; a plan can have at most ${GAME_PLAN_RECORD_MAX_CHARS}.`);
+      const fixed = plan('说明');
+      expect((await put('fixed', fixed)).ok).toBe(true);
+      const ready = await read();
+      expect(ready.proposalProblems).toBeUndefined();
+      expect(ready.proposal).toMatchObject({ messageId: 'fixed', visualTarget: 'references/ui/combat-hud.png', stageCount: 3 });
+      const approved = await (await post(`/api/projects/${id}/game-plan/approve`, { proposal: { messageId: 'fixed', content: fixed } })).json() as ApproveGamePlanResponse;
+      expect(approved.plan).toMatchObject({ status: 'approved', visualTarget: 'references/ui/combat-hud.png' });
+    });
+
     it('keeps the plan pending when no proposal has been delivered', async () => {
       const id = await create();
       const response = await post(`/api/projects/${id}/game-plan/approve`);
@@ -476,6 +507,15 @@ describe('the plan state at the daemon HTTP boundary', () => {
       const held = await post(`/api/projects/${id}/game-plan/next-stage-conversation`, { fromConversationId: conversationId });
       expect(held.status).toBe(409);
       expect(await held.text()).toContain('first playable screen');
+      // A proof that went stale says which screen and what changed, to the user and in the refusal (H13).
+      const stale = vi.spyOn(verification, 'firstScreenReview').mockResolvedValue({ status: 'stale', screen: 'combat', changed: ['inventory'] });
+      try {
+        const review = await (await fetch(`${base}/api/projects/${id}/game-plan?fromConversationId=${conversationId}`)).json() as GamePlanResponse;
+        expect(review.stageReview).toMatchObject({ status: 'needs-comparison', firstScreen: { status: 'stale', screen: 'combat', changed: ['inventory'] } });
+        const refused = await post(`/api/projects/${id}/game-plan/next-stage-conversation`, { fromConversationId: conversationId });
+        expect(refused.status).toBe(409);
+        expect(await refused.text()).toContain('The first screen (combat) was compared before its entry in src/visuals.json changed, so that proof no longer counts.');
+      } finally { stale.mockRestore(); }
     });
 
     it('still scaffolds when planning left concept art in the folder', async () => {

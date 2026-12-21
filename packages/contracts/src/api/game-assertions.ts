@@ -205,7 +205,7 @@ export function isGameAssertion(value: unknown): value is GameAssertion {
 }
 
 /** Only read data fields. Never evaluate project expressions or follow inherited properties. */
-function read(state: GameSnapshot['state'], path: string): unknown {
+export function gameStateValue(state: GameSnapshot['state'], path: string): unknown {
   let current: unknown = state;
   for (const key of path.split('.')) {
     if (typeof current !== 'object' || current === null) return undefined;
@@ -279,9 +279,9 @@ export function evaluateGameAssertions(snapshots: readonly GameSnapshot[], asser
     else if (observed.index < lastIndex) message = 'Snapshot is out of order.';
     else {
       lastIndex = observed.index;
-      const actual = read(observed.state, path);
+      const actual = gameStateValue(observed.state, path);
       const earlier = from ? byStep.get(from) : undefined;
-      const operand = earlier ? read(earlier.state, path) : value;
+      const operand = earlier ? gameStateValue(earlier.state, path) : value;
       if (actual === undefined) message = 'Missing or invalid state field.';
       else if (from && (!earlier || earlier.index >= observed.index)) message = 'Expected an earlier snapshot for ' + from + '.';
       else if (operand === undefined) message = 'Missing or invalid state field at ' + from + '.';
