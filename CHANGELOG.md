@@ -20,7 +20,7 @@ This build is not code signed yet. Windows may show "Unknown publisher" the firs
 
 - **Plan and build in stages.** Review the exact proposal and chosen concept before the build starts. Game checks distinguish a playable build from one that still needs visual review.
 - **Choose what to share.** You can opt in to reuse a game's style reference. If a reference changes, select it again and check the new price. Approving a plan leaves your spending choices unchanged.
-- **Recover your work.** Interrupted chats keep your draft. Installation progress includes a cancel action. Project saves preserve independent settings and checkpoints keep a bounded history.
+- **Recover your work.** If a chat is interrupted, you keep your unsent message. Installation progress includes a cancel action. Project saves preserve independent settings and checkpoints keep a bounded history.
 - **Review game files before sharing.** For a static game, choose which files belong in the playable download or published game. Include assets loaded by scripts, such as level data. Keep a separate project backup for editing.
 - **Windows and preview changes.** Project previews have stricter permissions. Some local actions now ask for confirmation outside the browser. The Windows installer is unsigned and Windows may show “Unknown publisher.”
 
