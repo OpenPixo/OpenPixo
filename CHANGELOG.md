@@ -1,5 +1,21 @@
 # Changelog
 
+## OpenPixo 1.1.1
+
+- **Free music and sound effects.** Generate has a new Sound library tab. Search OpenPixo's free tracks and effects by kind of game, genre, mood or sound type, listen, and add them to a game. The AI can do the same with `pixo sound`. You need to be signed in to OpenPixo. Usage terms are not published yet, so check openpixo.com/terms before you release a game that uses them.
+- **Unity projects.** The AI can create a new Unity project and checks it with the Unity Editor. When Unity's own MCP server is available, runs in that project connect to it.
+- **Fewer confirmation boxes outside the desktop app.** Making a new game in a browser asks once for the game, its reference images, setup, Workshop pack, characters and first message. The box says that the first message starts the AI and spends credits, and it now appears above other windows.
+- **Fixes.** OpenCode runs no longer fail with "Database is not empty and has no session table". Updates resume after an interrupted install. Portable Godot is found, and new games go in the folder you pick. The running preview refreshes after the AI edits files. Game builds stay inside the game folder. Antigravity keeps OpenPixo's instructions in long conversations. The new game dialog names reference images it left out. A folder picker no longer gets stuck behind a hidden window.
+
+This build is not code signed yet. Windows may show "Unknown publisher" the first time you run the installer; choose **More info**, then **Run anyway**. Windows with Smart App Control turned on will block it.
+
+- **免费音乐与音效。** 「生成」新增「音效库」。按游戏类型、曲风、情绪或声音类型搜索 OpenPixo 的免费音乐和音效，试听后加入游戏。AI 也能用 `pixo sound` 做同样的事。需要登录 OpenPixo 账号。使用条款尚未发布，发布用到这些文件的游戏前，请先查看 openpixo.com/terms。
+- **Unity 项目。** AI 可以新建 Unity 项目，并用 Unity 编辑器检查项目。有 Unity 自带的 MCP 服务器时，这个项目里的任务会连上它。
+- **在桌面应用外少弹确认框。** 在浏览器里新建游戏只确认一次，参考图、设置、工坊素材包、角色和第一条消息都包含在内。确认框会说明第一条消息会启动 AI 并消耗积分，并且显示在其他窗口上方。
+- **修复。** OpenCode 任务不再因 "Database is not empty and has no session table" 失败。安装中断后可以继续更新。能找到免安装版 Godot，新游戏会建在你选的文件夹里。AI 改完文件后，正在运行的预览会刷新。游戏打包只用游戏文件夹里的文件。Antigravity 在长对话里保留 OpenPixo 的说明。新建游戏对话框会列出没加进去的参考图。文件夹选择框不会再卡在隐藏的窗口后面。
+
+这个版本还没有代码签名。第一次运行安装包时，Windows 可能提示“未知发布者”，请点“更多信息”，再点“仍要运行”。开启了智能应用控制（Smart App Control）的 Windows 会直接拦截。
+
 ## OpenPixo 1.1.0
 
 - **Plan and build in stages.** Review the exact proposal and chosen concept before the build starts. Game checks distinguish a playable build from one that still needs visual review.
