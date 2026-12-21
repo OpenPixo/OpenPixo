@@ -20,6 +20,12 @@ export interface RuntimeExtensionInput {
   openCodeConfig?: OpenCodeConfigBuildOptions;
   codexProviderKey?: string;
   claudeApprovalServer?: { command: string; args: string[]; env: Record<string, string> };
+  /**
+   * Codex-only: tools of OpenPixo's own servers that run without an approval
+   * prompt, keyed by server id. A Plan turn runs Codex with approval policy
+   * `never`, which refuses any MCP call still marked as needing approval.
+   */
+  codexApprovedTools?: Readonly<Record<string, readonly string[]>>;
 }
 
 export interface RuntimeExtensionPlan {
@@ -47,12 +53,16 @@ export type CodexProjectMcpServer = {
   env?: Record<string, string>;
   url?: string;
   http_headers?: Record<string, string>;
+  tools?: Record<string, { approval_mode: 'approve' }>;
 };
 
 export type CodexProjectMcpConfig = { mcp_servers?: Record<string, CodexProjectMcpServer> };
 
 /** Native thread RPC configuration; credentials must never be serialized to argv. */
-export function codexProjectMcpConfig(servers: readonly McpServerConfig[] = []): CodexProjectMcpConfig {
+export function codexProjectMcpConfig(
+  servers: readonly McpServerConfig[] = [],
+  approvedTools: Readonly<Record<string, readonly string[]>> = {},
+): CodexProjectMcpConfig {
   const configured: Record<string, CodexProjectMcpServer> = {};
   for (const server of servers) {
     if (!server.enabled) continue;
@@ -70,6 +80,8 @@ export function codexProjectMcpConfig(servers: readonly McpServerConfig[] = []):
     } else {
       throw new Error(`Project MCP ${server.id}: Codex requires a stdio command or streamable HTTP URL`);
     }
+    const approved = Object.hasOwn(approvedTools, server.id) ? approvedTools[server.id]! : [];
+    if (approved.length) value.tools = Object.fromEntries(approved.map((tool) => [tool, { approval_mode: 'approve' as const }]));
     configured[`openpixo_${server.id}`] = value;
   }
   return Object.keys(configured).length ? { mcp_servers: configured } : {};
@@ -112,7 +124,7 @@ export const runtimeExtensionInjectors: Record<RuntimeExtensionInjector['id'], R
         rpcConfig: codexProjectMcpConfig([
           ...globalServers.filter((server) => server.transport !== 'sse'),
           ...input.projectMcpServers,
-        ]),
+        ], input.codexApprovedTools),
         secrets: codexOutputSecrets([...globalServers, ...input.projectMcpServers], input.codexProviderKey),
         unsupported: unsupportedGlobal ? ['global-mcp'] : [],
       };

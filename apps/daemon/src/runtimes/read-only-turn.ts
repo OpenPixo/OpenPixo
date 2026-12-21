@@ -55,12 +55,21 @@ export function readOnlyTurnHasPlanTool(input: {
     && (def.id !== 'codex' || def.streamFormat === CODEX_APP_SERVER_STREAM_FORMAT);
 }
 
+export const PLAN_MCP_SERVER_ID = 'pixo_plan';
+
+/**
+ * Codex refuses an MCP call that needs approval when the approval policy is
+ * `never`, as on every Plan turn, so the host's own plan tool is pre-approved.
+ * Claude and OpenCode allow it through their own rules above.
+ */
+export const PLAN_CODEX_APPROVED_TOOLS: Readonly<Record<string, readonly string[]>> = { [PLAN_MCP_SERVER_ID]: ['plan'] };
+
 /** Plan mode cannot inherit any project, session, or global MCP definitions. */
 export function planMcpServers(input: {
   cli: string; dataDir: string; daemonUrl: string; project: string; projectId: string; token: string;
 }): McpServerConfig[] {
   return [{
-    id: 'pixo_plan', enabled: true, transport: 'stdio',
+    id: PLAN_MCP_SERVER_ID, enabled: true, transport: 'stdio',
     command: process.execPath, args: [input.cli, 'mcp', 'plan'],
     env: {
       PIXO_DAEMON_URL: input.daemonUrl, PIXO_TOOL_TOKEN: input.token,

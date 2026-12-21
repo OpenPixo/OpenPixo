@@ -13,6 +13,16 @@ describe('project MCP native thread RPC configuration', () => {
     } });
   });
 
+  it('pre-approves only the named tools of the named server', () => {
+    const result = codexProjectMcpConfig([
+      { id: 'pixo_plan', transport: 'stdio', enabled: true, command: 'node', args: ['pixo.ts', 'mcp', 'plan'] },
+      { id: 'game-assets', transport: 'stdio', enabled: true, command: 'node' },
+    ], { pixo_plan: ['plan'] });
+    expect(result.mcp_servers?.openpixo_pixo_plan?.tools).toEqual({ plan: { approval_mode: 'approve' } });
+    expect(result.mcp_servers?.['openpixo_game-assets']).not.toHaveProperty('tools');
+    expect(codexProjectMcpConfig([{ id: 'toString', transport: 'stdio', enabled: true, command: 'node' }], {}).mcp_servers?.openpixo_toString).not.toHaveProperty('tools');
+  });
+
   it('adds no runtime inputs for empty or disabled project extensions', () => {
     expect(codexProjectMcpConfig()).toEqual({});
     expect(codexProjectMcpConfig([{ id: 'disabled', transport: 'stdio', enabled: false, command: 'bad' }])).toEqual({});

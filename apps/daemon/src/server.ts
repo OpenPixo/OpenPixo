@@ -518,7 +518,7 @@ import { detectEngineProfile } from './game/engine-detect.js';
 import { engineMcpServers } from './game/engine-mcp.js';
 import { openCodeRunExtraConfig } from './runtimes/opencode-permissions.js';
 import { stageOpenCodeProjectNotes } from './runtimes/opencode-project-notes.js';
-import { planMcpServers, readOnlyTurnHasPlanTool, restrictPlanningEnv, READ_ONLY_TURN_TOOL_OPERATIONS } from './runtimes/read-only-turn.js';
+import { PLAN_CODEX_APPROVED_TOOLS, planMcpServers, readOnlyTurnHasPlanTool, restrictPlanningEnv, READ_ONLY_TURN_TOOL_OPERATIONS } from './runtimes/read-only-turn.js';
 
 import { TranscriptExportLockedError } from './transcript-export.js';
 import { registerChatRoutes } from './routes/chat.js';
@@ -5789,15 +5789,17 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       }
       if (def.extensionInjector) {
         runScratchDir = path.join(RUNTIME_DATA_DIR, 'runs', run.id, 'extensions', randomUUID());
-        if (readOnlyTurn && readOnlyTurnHasPlanTool({ def, toolToken: toolTokenGrant?.token, cwd, projectId })) {
+        const planTool = readOnlyTurn && readOnlyTurnHasPlanTool({ def, toolToken: toolTokenGrant?.token, cwd, projectId });
+        if (planTool) {
           projectMcpServers.push(...planMcpServers({
-            cli: PIXO_BIN, dataDir: RUNTIME_DATA_DIR, daemonUrl, project: cwd, projectId, token: toolTokenGrant.token,
+            cli: PIXO_BIN, dataDir: RUNTIME_DATA_DIR, daemonUrl, project: cwd, projectId, token: toolTokenGrant!.token,
           }));
         }
         extensionPlan = runtimeExtensionInjectors[def.extensionInjector].plan({
           runId: run.id,
           runScratchDir,
           projectMcpServers,
+          ...(planTool ? { codexApprovedTools: PLAN_CODEX_APPROVED_TOOLS } : {}),
           globalMcpServers: enabledExternalMcp,
           globalMcpTokens: oauthTokensForSpawn,
           projectSkills: readOnlyTurn ? [] : projectExtensions.skills,
