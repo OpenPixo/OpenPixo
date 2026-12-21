@@ -21,6 +21,7 @@ import {
   applyJsonInstall,
   removeJsonInstall,
 } from './mcp-agent-install.js';
+import { concurrentRunsWarning } from './projects/concurrent-runs.js';
 
 function redactSecrets(text, exactSecrets = []) {
   if (typeof text !== 'string' || text.length === 0) return '';
@@ -6152,6 +6153,9 @@ Common options:
         return process.stdout.write(serializeRunCliJson(data, byokProvider?.apiKey, 2) + '\n');
       }
       console.log(redactSecrets(`[run] started ${data.runId}`, [byokProvider?.apiKey]));
+      if (Array.isArray(data.concurrentRuns) && data.concurrentRuns.length) {
+        console.error(concurrentRunsWarning(data.concurrentRuns));
+      }
       if (flags.follow) await streamRunEvents(base, data.runId, requestHeaders, byokProvider?.apiKey);
       return;
     }

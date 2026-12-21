@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import type { Express, Request } from 'express';
 import type {
   GetMediaCapabilitiesResponse,
@@ -65,6 +66,7 @@ import { mediaOutputKey, type LiveMediaTask } from '../media/task-store.js';
 import { sanitizePath } from '../projects.js';
 import type { ImageSheetPlan } from '../media/image-sheet.js';
 import { mergeImageArtStyle } from '../media/art-style.js';
+import { noteRunFileWrites } from '../projects/run-file-writes.js';
 import { projectUsesPixelGrid, resolveArtStyleForGeneration } from '../styles/service.js';
 
 
@@ -741,6 +743,8 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
           kind: string;
           mtime: number;
         }) => {
+          // The run's own write, which its agent's tool calls never name (it ran `pixo media generate`).
+          noteRunFileWrites(options.grant?.runId, [path.resolve(resolveProjectDir(PROJECTS_DIR, projectId, project.metadata), written.name)]);
           await captureChatArtifactSnapshotFromBytes(
             { db, blobs: chatArtifactBlobs, quota: chatArtifactQuota },
             {

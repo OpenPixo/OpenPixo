@@ -23,10 +23,11 @@ with the same endpoints behind the web UI and `pixo project checkpoint …`.
 | --- | --- | --- |
 | Isolated Git runner | `apps/daemon/src/projects/git.ts` | Runs `git` with the shell's `GIT_DIR`/`GIT_WORK_TREE`/index stripped, no hooks, no signing, identity `OpenPixo <openpixo@local.invalid>`, optional `--git-dir` so the repository can live outside the folder. |
 | Automatic checkpoint per run | `checkpoint-run.ts`, `checkpoints.ts` | Before every agent run, the folder is written as a tree to a disposable index and committed to `refs/openpixo/checkpoints/<id>`; at the end, the result tree goes to `refs/openpixo/checkpoint-results/<id>` with the frozen list of changed files. HEAD, branches and the user's index are never touched. |
+| Runs at the same time | `checkpoints.ts` `attributeRunChanges`, `run-file-writes.ts` | Two conversations can run agents in one folder at once (H16, 2026-12-22). A run's frozen list then holds only its own files: those its tool calls or the daemon's writes for it name, and those that changed while it was the only run (told apart by the other runs' checkpoint and end trees). A file two runs report is in both lists and in `overlap.shared`; a file nobody reported while several ran is in `overlap.unattributed`, in neither list. A run that ran alone keeps the whole window, as before. |
 | Where checkpoints live | `checkpoint-store.ts` | A folder that is its own repo root: in that repo, as private refs. Anything else (managed project, imported folder without `.git`, folder inside someone else's repo): a private store at `<RUNTIME_DATA_DIR>/checkpoint-stores/<projectId>`, folder as work tree. Dependencies and engine output are excluded; over 30,000 files or 2 GiB reports `project_too_large`. |
 | Worktree awareness | `checkpoints.ts` `scope()` | Checkpoint metadata carries the Git worktree it was taken in, so a linked worktree already gets its own checkpoint list. Nothing creates worktrees yet. |
 | Diff and file sides | `checkpoints.ts` `diff`, `fileVersion` | Per-run unified diff with line/file caps (`CHECKPOINT_DIFF_LIMITS`), binary detection, raw before/after bytes of one file. |
-| Restore | `checkpoints.ts` `restore` | Puts the whole folder back to a checkpoint. Takes a `before_restore` checkpoint first, refuses while a run is active, refuses to overwrite ignored files. |
+| Restore | `checkpoints.ts` `restore` | Puts the whole folder back to a checkpoint. Takes a `before_restore` checkpoint first, refuses while a run is active, refuses to overwrite ignored files. With `scope: 'run'` (the chat's 撤销, `pixo project checkpoint restore --run`) it undoes one run: files only runs overlapping it changed are kept, and the confirm step names the files it shares with them. |
 | Conversation rewind | `routes/project/conversation-rewind.ts` | Files first, then removes the messages after a point and drops the agent session. |
 | Opt-in `git init` | `checkpoints.ts` `enable` | Creates a real `.git` in the folder with one commit. Rarely needed since the store exists. |
 | Web | `components/panel/ChangesView.tsx`, `components/changes/*`, `components/checkpoints/*`, `chat/TurnChanges.tsx`, `chat/RunCheckpointUndo.tsx`, `chat/UndoLastTurnDialog.tsx` | 改动 view with 本轮 / 本会话, diff viewer, snapshot history (⟲), per-turn 撤销, `/undo`. Specified in `specs/current/openpixo-game-panel.md` §5. |
@@ -53,7 +54,8 @@ In order of how many users notice it:
    HEAD, or its log, and cannot commit.
 6. **No parallel attempts.** Two conversations in one project write to one folder;
    undo is refused while any run is active. There is no "try it, then keep or
-   throw away".
+   throw away". Starting a run while another goes now warns, and each run's changes
+   and undo are its own, but a file both edit is still one file.
 7. **Large files are untested.** No LFS handling at all; what `git add` does in an
    LFS repo through the disposable index (clean filter, missing `git-lfs`) is not
    covered by a test.

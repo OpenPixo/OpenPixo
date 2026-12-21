@@ -167,6 +167,7 @@ import {
   type RunEventRecord,
   type SseClient,
 } from '../runtimes/chat-run-records.js';
+import { concurrentRunsFor } from '../projects/concurrent-runs.js';
 
 // Keep in sync with the web uploader's `looksLikeImage` (apps/web registry):
 // omit-pin seeds must classify the same extensions as `image` so reload chips
@@ -1491,6 +1492,8 @@ export function registerRunRoutes(app: Express, ctx: RegisterRunRoutesDeps) {
         // Linking is best-effort here; in-memory run still carries the id.
       }
     }
+    // Another conversation's agent already working in this project's folder: say so (H16).
+    const concurrentRuns = concurrentRunsFor(design.runs, run);
     const body = {
       runId: run.id,
       conversationId: run.conversationId ?? null,
@@ -1498,6 +1501,7 @@ export function registerRunRoutes(app: Express, ctx: RegisterRunRoutesDeps) {
       clientRequestId: run.clientRequestId ?? null,
       reused: preparedRun.creationKind === 'reused',
       resumed,
+      ...(concurrentRuns.length ? { concurrentRuns } : {}),
       ...(analyticsAttributionMismatch
         ? { analyticsAttributionMismatch: true }
         : {}),

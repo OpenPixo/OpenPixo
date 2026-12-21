@@ -68,11 +68,13 @@ import {
   filterProjectFilesByMinMtime,
   finalizeTurn,
   provenProjectRelativeToolPath,
+  reportedRunFiles,
   resolveAgentTouchedFileNames,
   TURN_POLICIES,
   type TurnPorts,
 } from '../runtime/chat/turn-finalizer';
 import { resolveRecoveryActionBlockReason } from '../runtime/chat/recovery-gating';
+import { concurrentRunsDetail } from '../runtime/chat/concurrent-runs';
 import { listNamesConversation, routedConversationVerdict } from '../runtime/chat/routed-conversation';
 import { loadConversationTranscript } from '../state/load-conversation-transcript';
 import { agentSupportsMidTurnSteering, CONVERSATION_COMPACT_COMMAND, nativeCodexProviderForConfig, type ChatRunPurpose } from '@openpixo/contracts';
@@ -4344,6 +4346,7 @@ export function ProjectView({
                 }),
                 readTouchedPaths: () => extractTouchedFilePathsFromEvents(message.events),
                 readAuthoritativeArtifactPaths: () => status.artifactPaths,
+                readArtifactPathsExclusive: () => status.concurrentRun === true,
                 readManualWrites: () =>
                   findDetachedManualFileWrites(reattachConversationId, runId)?.files
                     ?? new Map<string, ProjectFile>(),
@@ -4501,6 +4504,7 @@ export function ProjectView({
         let daemonArtifactCount = status.artifactCount;
         let latestReattachRunStatus: ChatMessage['runStatus'] = status.status;
         let authoritativeReattachArtifactPaths = status.artifactPaths;
+        let reattachArtifactPathsExclusive = status.concurrentRun === true;
         const applyContentDelta = (delta: string) => {
           for (const ev of parser.feed(delta)) {
             if (ev.type === 'artifact:start') {
@@ -4580,8 +4584,9 @@ export function ProjectView({
           initialLastEventId:
             needsFullReplay ? null : message.lastRunEventId ?? null,
           publishRunFinishedEvent: shouldPublishRunFinishedEvent,
-          onArtifactPaths: (paths) => {
+          onArtifactPaths: (paths, options) => {
             authoritativeReattachArtifactPaths = paths;
+            reattachArtifactPathsExclusive = options?.concurrent === true;
           },
           handlers: {
             onDelta: (delta) => {
@@ -4732,6 +4737,7 @@ export function ProjectView({
                       needsFullReplay ? replayedEvents : message.events,
                     ),
                     readAuthoritativeArtifactPaths: () => authoritativeReattachArtifactPaths,
+                    readArtifactPathsExclusive: () => reattachArtifactPathsExclusive,
                     readManualWrites: () => manualFileWrites,
                   },
                   TURN_POLICIES.reattachDone,
@@ -4831,6 +4837,7 @@ export function ProjectView({
                         }),
                         readTouchedPaths: () => extractTouchedFilePathsFromEvents(replayedEvents),
                         readAuthoritativeArtifactPaths: () => latestRunStatus?.artifactPaths,
+                        readArtifactPathsExclusive: () => latestRunStatus?.concurrentRun === true,
                         readManualWrites: () => manualFileWrites,
                       },
                       TURN_POLICIES.reattachError,
@@ -5262,6 +5269,7 @@ export function ProjectView({
               readOutput: () => ({ artifact: artifactToPersist, sourceText }),
               readTouchedPaths: () => extractTouchedFilePathsFromEvents(message.events),
               readAuthoritativeArtifactPaths: () => latestRunStatus?.artifactPaths,
+              readArtifactPathsExclusive: () => latestRunStatus?.concurrentRun === true,
               readManualWrites: () => retainReceipt(runId)?.files ?? new Map<string, ProjectFile>(),
             },
             TURN_POLICIES.recovery,
@@ -6132,6 +6140,7 @@ export function ProjectView({
       );
       const cancelController = new AbortController();
       let authoritativeArtifactPaths: string[] | undefined;
+      let artifactPathsExclusive = false;
       // onDone is delivered for a canceled run too; onRunStatus says which.
       let runReportedCanceled = false;
       abortRef.current = controller;
@@ -6353,6 +6362,7 @@ export function ProjectView({
                   },
                   readTouchedPaths: () => traceTouchedFilePaths,
                   readAuthoritativeArtifactPaths: () => authoritativeArtifactPaths,
+                  readArtifactPathsExclusive: () => artifactPathsExclusive,
                   readManualWrites: () => manualFileWrites,
                   readLiveWrittenFiles: provenTraceTouchedFiles,
                 },
@@ -6568,6 +6578,7 @@ export function ProjectView({
                 const latestRunStatus = await fetchChatRunStatus(runIdForGenericDisconnect).catch(() => null);
                 if (latestRunStatus?.artifactPaths) {
                   authoritativeArtifactPaths = latestRunStatus.artifactPaths;
+                  artifactPathsExclusive = latestRunStatus.concurrentRun === true;
                 }
                 if (!latestRunStatus || isActiveRunStatus(latestRunStatus.status)) {
                 } else if (latestRunStatus.status === 'succeeded') {
@@ -6679,9 +6690,12 @@ export function ProjectView({
             await preTurnBaseline.ready;
             const nextFiles = await refreshProjectFiles({ fresh: true, afterChange: true });
             if (authoritativeArtifactPaths === undefined) return;
-            const ownedFiles = attributableRunFiles(
+            const attributedFiles = attributableRunFiles(
               nextFiles, manualFileWrites, authoritativeTouchedPaths, project.id, projectDetail.resolvedDir,
             );
+            const ownedFiles = artifactPathsExclusive
+              ? reportedRunFiles(attributedFiles, authoritativeTouchedPaths, project.id, projectDetail.resolvedDir)
+              : attributedFiles;
             const produced = computeProducedFiles(
               beforeFileNames,
               ownedFiles,
@@ -6857,8 +6871,19 @@ export function ProjectView({
               lastRunEventId: undefined,
             }));
           },
-          onArtifactPaths: (paths) => {
+          onArtifactPaths: (paths, options) => {
             authoritativeArtifactPaths = paths;
+            artifactPathsExclusive = options?.concurrent === true;
+          },
+          onConcurrentRuns: (others) => {
+            // Another conversation's agent is already working in this game's folder (H16).
+            setProjectActionsToast({
+              message: t('chat.concurrentRunWarning', { count: others.length }),
+              details: concurrentRunsDetail(others, conversationsRef.current, t),
+              tone: 'default',
+              ttlMs: 9000,
+              scope: 'chat-pane',
+            });
           },
           onRunStatus: (runStatus) => {
             // streamViaDaemon reports `failed` before onError when POST

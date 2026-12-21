@@ -18,6 +18,7 @@ import {
   isPreviewModulePath,
 } from './runtimes/run-artifacts.js';
 import { parsePersistedManifest } from './artifacts/manifest.js';
+import { projectRelativeWritePath, reportedWriteKeys, writePathKey } from './projects/run-file-writes.js';
 
 // A file worth fingerprinting for run-finish bookkeeping: a user-facing
 // artifact (HTML / image / video / audio) OR a design-system marker
@@ -457,6 +458,21 @@ export function diffRunArtifacts(
     ...(snapshotCoverage.get(before) !== true || snapshotCoverage.get(after) !== true
       ? { filesWrittenUnknown: true as const } : {}),
   };
+}
+
+/**
+ * The touched paths of a folder diff that one run itself wrote, for a run that shared its folder
+ * with another run at the same time (`RunArtifactBaseline.contended`): the diff holds both runs'
+ * files, so only those the run reports writing (its tool calls and the daemon's writes for it, see
+ * projects/run-file-writes.ts) are its own. Absolute paths, in the diff's order.
+ */
+export function ownRunTouchedPaths(touchedPaths: readonly string[], projectRoot: string, reported: Iterable<string>): string[] {
+  const folders = [projectRoot];
+  const own = reportedWriteKeys(folders, reported);
+  return touchedPaths.filter((filePath) => {
+    const relative = projectRelativeWritePath(folders, filePath);
+    return relative !== null && own.has(writePathKey(relative));
+  });
 }
 
 export type PrimaryArtifactChange = 'none' | 'created' | 'modified';

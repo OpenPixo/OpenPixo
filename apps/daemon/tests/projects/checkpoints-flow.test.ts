@@ -131,6 +131,23 @@ describe('checkpoint HTTP and physical run boundaries', () => {
     expect((await new ProjectCheckpoints(folder).list()).checkpoints[0]!.runChanges).toEqual([{ path: 'game.txt', status: 'modified' }]);
   }, 15_000);
 
+  it('previews and restores with the run scope over HTTP, and refuses an unknown scope', async () => {
+    const { url } = await http();
+    const store = checkpointStore(temporaryRoot, 'project-1');
+    const checkpoint = (await new ProjectCheckpoints(folder, undefined, store).snapshot({ runId: 'run-1', summary: 'Change the game' }))!;
+    await writeFile(path.join(folder, 'game.txt'), 'after\n');
+    await new ProjectCheckpoints(folder, undefined, store).finish(checkpoint.id, { reportedWrites: ['game.txt'] });
+    expect((await fetch(`${url}/${checkpoint.id}?scope=everything`)).status).toBe(400);
+    const shown = await (await fetch(`${url}/${checkpoint.id}?scope=run`)).json() as GetProjectCheckpointResponse;
+    expect(shown).toMatchObject({ scope: 'run', currentChanges: [{ path: 'game.txt', status: 'modified' }], overlapFiles: [], keptFiles: [] });
+    const origin = new URL(url).origin;
+    const restored = await fetch(`${url}/${checkpoint.id}/restore`, { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ confirmed: true, scope: 'run' }) });
+    expect(restored.status).toBe(200);
+    expect(await restored.json()).toMatchObject({ restoredFiles: [{ path: 'game.txt', status: 'modified' }], keptFiles: [] });
+    expect(await readFile(path.join(folder, 'game.txt'), 'utf8')).toBe('before\n');
+  }, 25_000);
+
   it('rejects writes while the registry reports an active run even without a checkpoint', async () => {
     const { post, setActive } = await http();
     setActive(true);

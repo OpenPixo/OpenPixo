@@ -19,11 +19,14 @@ function mockApi(initiallyAvailable = true) {
   let available = initiallyAvailable;
   let busy = false;
   const posts: string[] = [];
+  const bodies: unknown[] = [];
+  const reads: string[] = [];
   const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (init?.method === 'POST') {
       posts.push(url);
-      expect(JSON.parse(String(init.body))).toEqual({ confirmed: true });
+      bodies.push(JSON.parse(String(init.body)));
+      expect(JSON.parse(String(init.body))).toMatchObject({ confirmed: true });
       if (url.endsWith('/enable')) available = true;
       return new Response(JSON.stringify(url.endsWith('/enable') ? { status: 'available', checkpoints: [], busy: false }
         : { checkpoint, backupCheckpoint: { ...checkpoint, id: 'backup', kind: 'before_restore' }, restoredFiles: [] }));
@@ -31,12 +34,13 @@ function mockApi(initiallyAvailable = true) {
     if (url.endsWith('/checkpoints')) return new Response(JSON.stringify(available
       ? { status: 'available', checkpoints: initiallyAvailable ? [checkpoint] : [], busy }
       : { status: 'unavailable', reason: 'not_git', checkpoints: [] }));
+    reads.push(url);
     return new Response(JSON.stringify({ checkpoint, busy, currentChanges: [
       { path: 'game.ts', status: 'modified' }, { path: 'later edit.ts', status: 'added' },
     ] }));
   });
   vi.stubGlobal('fetch', fetcher);
-  return { fetcher, posts, setBusy(value: boolean) { busy = value; } };
+  return { fetcher, posts, bodies, reads, setBusy(value: boolean) { busy = value; } };
 }
 
 describe('project snapshot UI', () => {
@@ -50,7 +54,43 @@ describe('project snapshot UI', () => {
     expect(api.posts).toEqual([]);
     fireEvent.click(within(popover).getByRole('button', { name: 'Restore snapshot' }));
     await waitFor(() => expect(api.posts).toEqual([`/api/projects/${projectId}/checkpoints/checkpoint-1/restore`]));
+    // The chat's undo is of one run: it previews and restores with the run scope.
+    expect(api.reads).toEqual([`/api/projects/${projectId}/checkpoints/checkpoint-1?scope=run`]);
+    expect(api.bodies).toEqual([{ confirmed: true, scope: 'run' }]);
     expect(await screen.findByRole('status')).toHaveTextContent('Snapshot restored');
+  });
+
+  it('names the files an undo shares with runs that went at the same time, and what it keeps', async () => {
+    const overlapped: ProjectCheckpoint = { ...checkpoint, summary: 'Add attack effects',
+      runChanges: [{ path: 'src/attackFx.ts', status: 'added' }, { path: 'src/clash.ts', status: 'modified' }],
+      overlap: {
+        runs: [{ runId: 'run-sound', conversationId: 'conversation-2', summary: 'Add sound to the clash' }],
+        shared: [{ path: 'src/clash.ts', runIds: ['run-sound'] }],
+        unattributed: [{ path: 'src/shapes.json', status: 'added', runIds: ['run-sound'] }],
+      } };
+    const api = mockApi();
+    api.fetcher.mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (init?.method === 'POST') { api.posts.push(url); api.bodies.push(JSON.parse(String(init.body))); return Response.json({}); }
+      if (url.endsWith('/checkpoints')) return Response.json({ status: 'available', checkpoints: [overlapped], busy: false });
+      return Response.json({ checkpoint: overlapped, busy: false, scope: 'run',
+        currentChanges: [{ path: 'src/attackFx.ts', status: 'added' }, { path: 'src/clash.ts', status: 'modified' }, { path: 'src/shapes.json', status: 'added' }],
+        overlapFiles: [{ path: 'src/clash.ts', runIds: ['run-sound'], kind: 'shared' }, { path: 'src/shapes.json', runIds: ['run-sound'], kind: 'unattributed' }],
+        keptFiles: [{ path: 'src/sound.ts', status: 'added' }] });
+    });
+    render(<I18nProvider initial="zh-CN"><RunCheckpointUndo projectId={projectId} runId="run-1" /></I18nProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: '撤销这次运行的改动' }));
+    const popover = await screen.findByRole('dialog');
+    const notes = await within(popover).findByTestId('checkpoint-overlap');
+    expect(notes).toHaveTextContent('「Add sound to the clash」也改过这些文件');
+    expect(within(notes).getByText('src/clash.ts')).toBeTruthy();
+    expect(notes).toHaveTextContent('这些文件是在「Add sound to the clash」同时运行时改的');
+    expect(within(notes).getByText('src/shapes.json')).toBeTruthy();
+    expect(notes).toHaveTextContent('保持不变（1 个）');
+    expect(within(notes).getByText('src/sound.ts')).toBeTruthy();
+    // Cancelling changes nothing.
+    fireEvent.click(within(popover).getByRole('button', { name: '取消' }));
+    expect(api.posts).toEqual([]);
   });
 
   it('shows unavailable non-git protection and initializes only after explicit confirmation', async () => {

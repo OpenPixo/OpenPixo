@@ -2,6 +2,10 @@
 .summary { overflow-wrap: anywhere; font-weight: 600; }
 .files { max-height: 220px; overflow: auto; padding-left: 20px; font-size: 13px; }
 .files code { overflow-wrap: anywhere; }
+/* Files an undo shares with runs that went at the same time (CheckpointOverlapNotes). */
+.overlap { display: grid; gap: 6px; margin: 8px 0; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--amber-border); background: var(--amber-bg); color: var(--amber-ink); font-size: 13px; }
+.overlap p { margin: 0; }
+.overlap .files { max-height: 120px; margin: 4px 0 0; }
 .history { margin: 0; padding: 0; list-style: none; max-height: 440px; overflow: auto; }
 .history > li { display: flex; align-items: flex-start; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--border); }
 .entry { display: grid; flex: 1; min-width: 0; gap: 5px; }

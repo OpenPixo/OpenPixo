@@ -1,4 +1,4 @@
-import type { EnableProjectCheckpointsResponse, GetProjectCheckpointResponse, ListProjectCheckpointsResponse, RestoreProjectCheckpointResponse } from '@openpixo/contracts';
+import type { CheckpointRestoreScope, EnableProjectCheckpointsResponse, GetProjectCheckpointResponse, ListProjectCheckpointsResponse, RestoreProjectCheckpointResponse } from '@openpixo/contracts';
 
 export const CHECKPOINTS_CHANGED = 'pixo:checkpoints-changed';
 export const CHECKPOINT_RESTORED = 'pixo:checkpoint-restored';
@@ -53,8 +53,10 @@ export function lastProjectCheckpoints(projectId: string): ListProjectCheckpoint
   return lastLists.get(projectId);
 }
 
-export function getProjectCheckpoint(projectId: string, id: string, signal?: AbortSignal) {
-  return request<GetProjectCheckpointResponse>(`${base(projectId)}/${encodeURIComponent(id)}`, { signal });
+/** `run`: what undoing only this checkpoint's run would put back (see `CheckpointRestoreScope`). */
+export function getProjectCheckpoint(projectId: string, id: string, signal?: AbortSignal, scope: CheckpointRestoreScope = 'project') {
+  const query = scope === 'run' ? '?scope=run' : '';
+  return request<GetProjectCheckpointResponse>(`${base(projectId)}/${encodeURIComponent(id)}${query}`, { signal });
 }
 
 /** Tell open checkpoint lists, and with `restored` the file views, that the project changed. */
@@ -64,9 +66,10 @@ export function checkpointsChanged(projectId: string, restored = false) {
   if (restored) window.dispatchEvent(new CustomEvent(CHECKPOINT_RESTORED, { detail: { projectId } }));
 }
 
-export async function restoreProjectCheckpoint(projectId: string, id: string) {
+export async function restoreProjectCheckpoint(projectId: string, id: string, scope: CheckpointRestoreScope = 'project') {
   const result = await request<RestoreProjectCheckpointResponse>(`${base(projectId)}/${encodeURIComponent(id)}/restore`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirmed: true }),
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(scope === 'run' ? { confirmed: true, scope } : { confirmed: true }),
   });
   checkpointsChanged(projectId, true);
   return result;

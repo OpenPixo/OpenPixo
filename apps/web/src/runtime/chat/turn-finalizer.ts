@@ -172,6 +172,12 @@ export interface TurnFacts {
   readOutput(): { artifact: Artifact | null; sourceText: string };
   readTouchedPaths(): Iterable<string>;
   readAuthoritativeArtifactPaths(): readonly string[] | undefined;
+  /**
+   * The daemon's list is the run's whole own output: another run worked in the same folder at the
+   * same time (`ChatRunStatusResponse.concurrentRun`), so a file new since the turn began may be
+   * that run's. Absent or false: a new file counts as this turn's, as before.
+   */
+  readArtifactPathsExclusive?(): boolean;
   readManualWrites(): ReadonlyMap<string, ProjectFile>;
   /** Only `autoOpen: 'turn-artifacts-ranked-with-live-writes'` reads this. */
   readLiveWrittenFiles?(): ReadonlyArray<{ name: string; path?: string; mtime?: number }>;
@@ -297,7 +303,10 @@ export async function finalizeTurn(
   const attributeFiles = (candidates: ProjectFile[]) => attributableRunFiles(
     candidates, manualWrites, agentPaths, projectId, projectRoot, provenArtifactName,
   );
-  const owned = attributeFiles(files);
+  const exclusive = authoritativePaths !== undefined && facts.readArtifactPathsExclusive?.() === true;
+  const owned = exclusive
+    ? reportedRunFiles(attributeFiles(files), agentPaths, projectId, projectRoot, provenArtifactName)
+    : attributeFiles(files);
 
   const diff = (policy.authoritativePathsReachProduced
     ? computeProducedFiles(before, owned, authoritativePaths, projectId, projectRoot)
@@ -624,6 +633,27 @@ export function attributableRunFiles(
     return !manual || provenNames.has(file.name)
       || manual.mtime !== file.mtime || manual.size !== file.size;
   });
+}
+
+/**
+ * Of `files`, only those the run is known to have written: named by its own tool calls or the
+ * daemon's list (`agentPaths`), or the artifact it saved. For a run that shared its folder with
+ * another run at the same time, where a file that is new since the turn began may be the other's.
+ */
+export function reportedRunFiles(
+  files: ProjectFile[],
+  agentPaths: Iterable<string>,
+  projectId: string,
+  projectRoot: string | null | undefined,
+  provenName?: string | null,
+): ProjectFile[] {
+  const proven = new Set<string>();
+  for (const path of agentPaths) {
+    const file = findTouchedProjectFile(path, files, projectId, projectRoot);
+    if (file) proven.add(file.name);
+  }
+  if (provenName) proven.add(provenName);
+  return files.filter((file) => proven.has(file.name));
 }
 
 export function computeProducedFiles(

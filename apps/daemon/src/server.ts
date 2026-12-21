@@ -268,6 +268,7 @@ import { reapLeftoverAgentProcesses, spawnAgentProcess } from './runtimes/agent-
 
 import { createInternalRunCreationService } from './services/internal-run-service.js';
 import { createRunCheckpointHook, checkpointProjectDirectoryResolver, checkpointProjectBusyReader } from './projects/checkpoint-run.js';
+import { reportedRunFileWrites } from './projects/run-file-writes.js';
 import { checkpointStore } from './projects/checkpoint-store.js';
 import { createRunAnalyticsLifecycle } from './services/run-analytics-lifecycle.js';
 import { runtimeResumesSessionById } from './runtimes/types.js';
@@ -295,6 +296,7 @@ import { createRunPerRequestUsageLedger, foldEventIntoPerRequestUsageLedger, sca
 import {
   createRunArtifactBaselines,
   diffRunArtifacts,
+  ownRunTouchedPaths,
   snapshotProjectArtifacts,
   snapshotProjectArtifactsAsync,
 } from './run-artifact-fs.js';
@@ -2458,6 +2460,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       pinAssistantMessageOnRunCreate(db, run, options),
     analyticsLifecycle: runAnalyticsLifecycle,
     checkpointRun: createRunCheckpointHook({ projectDirectory: checkpointProjectDirectoryResolver({ db, PROJECTS_DIR }), store: (projectId) => checkpointStore(RUNTIME_DATA_DIR, projectId), runs: design.runs,
+      reportedWrites: (run) => reportedRunFileWrites(run),
       onRunChanges: ({ projectId, changes }) => refreshGamePreview?.(projectId, changes.map(change => change.path)) }),
   });
   // Runs are process-local, but their terminal obligations are durable. On a
@@ -4224,8 +4227,26 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         filesWrittenUnknown: true,
       });
       let outcome;
-      if (!artifactBaseline || artifactBaseline.contended) {
+      if (!artifactBaseline) {
         outcome = fallbackOutcome();
+      } else if (artifactBaseline.contended) {
+        // Another run worked in the same folder at the same time, so the folder diff holds its
+        // files too (H16). The counts stay the tool stream's; the files are only this run's own.
+        outcome = fallbackOutcome();
+        run.concurrentRun = true;
+        try {
+          const ownTouchedPaths = ownRunTouchedPaths(
+            diffRunArtifacts(artifactBaseline.before, afterSnapshot ?? snapshotProjectArtifacts(artifactBaseline.cwd)).touchedPaths,
+            artifactBaseline.cwd,
+            reportedRunFileWrites(run),
+          );
+          outcome = { ...outcome, projectRoot: artifactBaseline.cwd, ownTouchedPaths };
+          run.artifactPaths = ownTouchedPaths
+            .map((filePath) => path.relative(artifactBaseline.cwd, filePath).replaceAll('\\', '/'))
+            .filter((filePath) => filePath.length > 0 && filePath !== '..' && !filePath.startsWith('../') && !path.isAbsolute(filePath));
+        } catch {
+          // The tool-stream counts above still stand.
+        }
       } else {
         try {
           const diff = diffRunArtifacts(
@@ -4263,7 +4284,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     const resolveRunArtifactOutcomeBeforeFinishAsync = async () => {
       if (!run?.id || run.artifactOutcome) return resolveRunArtifactOutcomeBeforeFinish();
       const artifactBaseline = runArtifactBaselines.peek(run.id);
-      if (!artifactBaseline || artifactBaseline.contended) {
+      if (!artifactBaseline) {
         return resolveRunArtifactOutcomeBeforeFinish();
       }
       // Keep the baseline registered until the async read completes. A direct
@@ -4311,7 +4332,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         const outcome = await resolveRunArtifactOutcomeBeforeFinishAsync();
         const touchedPaths = Array.isArray(outcome?.diff?.touchedPaths)
           ? outcome.diff.touchedPaths
-          : [];
+          : Array.isArray(outcome?.ownTouchedPaths) ? outcome.ownTouchedPaths : [];
         if (!outcome?.projectRoot || touchedPaths.length === 0) return;
         // Attach the turn's deliverable to the turn, before anything else here
         // can fail. `produced_files_json` otherwise has exactly one writer — a

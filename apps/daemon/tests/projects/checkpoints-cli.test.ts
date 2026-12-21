@@ -84,3 +84,38 @@ describe('pixo project checkpoint diff / file', () => {
     expect(process.exitCode).toBe(1);
   });
 });
+
+describe('pixo project checkpoint --run (undo one run of several at once)', () => {
+  it('asks for the run scope on show and restore, and says what the undo shares and keeps', async () => {
+    const shown = {
+      checkpoint: { id: 'snapshot-1', runId: 'run-attack', summary: 'Add attack effects', runChanges: [{ path: 'src/attackFx.ts', status: 'added' }],
+        overlap: { runs: [{ runId: 'run-sound', conversationId: 'c2', summary: 'Add sound' }], shared: [], unattributed: [] } },
+      currentChanges: [{ path: 'src/attackFx.ts', status: 'added' }, { path: 'src/clash.ts', status: 'modified' }], busy: false, scope: 'run',
+      overlapFiles: [{ path: 'src/clash.ts', runIds: ['run-sound'], kind: 'shared' }],
+      keptFiles: [{ path: 'src/sound.ts', status: 'added' }],
+    };
+    const fetcher = vi.fn(async (_input: string, _init?: RequestInit) => Response.json(shown));
+    vi.stubGlobal('fetch', fetcher);
+    vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const notes = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    await runProjectCheckpointCli(['show', 'game', 'snapshot-1', '--run', '--daemon-url', 'http://127.0.0.1:19342']);
+    expect(fetcher.mock.calls[0]?.[0]).toBe('http://127.0.0.1:19342/api/projects/game/checkpoints/snapshot-1?scope=run');
+    const said = notes.mock.calls.map(call => String(call[0])).join('');
+    expect(said).toContain('Also changed by "Add sound"');
+    expect(said).toContain('src/clash.ts');
+    expect(said).toContain('Kept as they are (only runs going at the same time changed them): src/sound.ts');
+
+    fetcher.mockClear();
+    await runProjectCheckpointCli(['restore', 'game', 'snapshot-1', '--run', '--yes', '--json', '--daemon-url', 'http://127.0.0.1:19342']);
+    expect(fetcher.mock.calls[0]?.[1]).toMatchObject({ method: 'POST', body: JSON.stringify({ confirmed: true, scope: 'run' }) });
+  });
+
+  it('refuses --run where it means nothing', async () => {
+    const fetcher = vi.fn();
+    vi.stubGlobal('fetch', fetcher);
+    vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    await runProjectCheckpointCli(['list', 'game', '--run', '--json']);
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(process.exitCode).toBe(1);
+  });
+});
