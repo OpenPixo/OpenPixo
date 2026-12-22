@@ -144,7 +144,7 @@ else bgm.play();
 this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => bgm.stop());
 ```
 
-- When `.ogg` SFX are not generated yet, synthesize crisp zero-asset feedback through Phaser's `WebAudioSoundManager` (`context.createOscillator()` + `createGain()` exponential ramp over `0.08s`) guarded by `if ('context' in this.sound && this.sound.context.state === 'running')`.
+- For a sound the game does not have, search OpenPixo's free library first (`pixo sound search`, covered by `sfx-and-music-integration`). When nothing there fits or the library cannot be used, a cue synthesized through Phaser's `WebAudioSoundManager` (`context.createOscillator()` + a short `createGain()` ramp) can stand in, guarded by `if ('context' in this.sound && this.sound.context.state === 'running')`.
 
 ## Pitfalls: wrong → right
 
