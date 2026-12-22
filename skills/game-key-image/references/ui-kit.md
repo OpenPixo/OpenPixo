@@ -6,6 +6,8 @@ A game whose HUD is plain rectangles and system text reads as a debug overlay, w
 
 Each group below is a sheet example. Choose only pieces and states this stage actually renders. Use a smaller group or a single component for a short list. Check installed Workshop UI packs and `ui-nine-slice` before requesting new art.
 
+The screen's breakdown ([screen-breakdown.md](screen-breakdown.md)) lists the frames and ornaments it needs. Each look in the targets gets its own piece: an orange tab and a cream panel are two pieces even on one screen, and a frame shared across screens looks the same in each of their targets.
+
 | Group | Pieces | Tier | Grid |
 | --- | --- | --- | --- |
 | `buttons` | primary normal, hover, pressed, disabled; secondary normal, pressed (the secondary keeps the shape with a plainer, darker face, so it reads as the second choice) | core | 3x2 |
