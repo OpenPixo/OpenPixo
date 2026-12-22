@@ -329,6 +329,22 @@ const REGISTRY: readonly Entry[] = [
     why: 'The requested review covers gaps between gameplay and screen flows and reports its findings.',
   },
 
+  {
+    file: 'packages/contracts/src/prompts/openpixo-game.ts',
+    match: 'is not available for Unity (',
+    chars: [411],
+    verdict: 'self-report',
+    why: 'A fixed limit of what the agent can check in a Unity game, not a host outage. '
+      + 'The user is told what to try in the editor, and to close it when it holds the project.',
+  },
+  {
+    file: 'skills/game-feel-review/SKILL.md',
+    match: 'Frames cannot tell you about sound, vibration, smoothness',
+    chars: [165],
+    verdict: 'self-report',
+    why: 'The agent says what its own review could not judge and which moment to play.',
+  },
+
   // ---- Keyword coincidence. ----
   {
     file: 'design-templates/audio-jingle/SKILL.md',
