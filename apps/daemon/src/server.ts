@@ -515,7 +515,7 @@ import { registerImportRoutes, registerProjectExportRoutes } from './import-expo
 import { registerGameTemplateRoutes } from './routes/game-templates.js';
 import { registerGameSetupRoutes } from './routes/game-setup.js';
 import { registerGamePlanRoutes } from './routes/game-plan.js';
-import { gameEngineOptions, gamePlanPromptInput } from './game/plan.js';
+import { gameEngineOptions, gamePlanPromptInput, planArtStyles } from './game/plan.js';
 import { gameToolResolver } from './game/verify.js';
 import { detectEngineProfile } from './game/engine-detect.js';
 import { engineMcpServers } from './game/engine-mcp.js';
@@ -4030,7 +4030,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     const gamePlan = await gamePlanPromptInput(metadata, {
       engineKnown: Boolean(planEngineProfile && planEngineProfile.engine !== 'unknown' && planEngineProfile.confidence !== 'unknown'),
       engineOptions: () => gameEngineOptions(gameTemplatesRoot, gameToolResolver(gameEnginePaths)),
-      artStyles: () => listArtStyles(db, typeof locale === 'string' ? locale : undefined).map(({ id, title }) => ({ id, title })),
+      artStyles: () => planArtStyles(listArtStyles(db, typeof locale === 'string' ? locale : undefined), metadata?.gameSetup),
     });
     const systemPromptInputs = {
       baseDir: cwd ?? PROJECT_ROOT,

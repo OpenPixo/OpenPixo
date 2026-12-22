@@ -5,9 +5,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type ChangeEvent,
-  type CSSProperties,
-  type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 import {
   Button,
@@ -17,14 +14,9 @@ import {
   DialogTitle,
   Input,
   Notice,
-  Select,
-  Textarea,
-  VisuallyHidden,
 } from '@openpixo/components';
 import {
-  GAME_PERSPECTIVES,
   GAME_HELPER_IDS,
-  GAME_SCOPES,
   GAME_SETUP_LIMITS,
   gameFolderNameProblem,
   gameStarterKit,
@@ -35,13 +27,13 @@ import {
   type CheckGameTargetResponse,
   type GameEngineOption,
   type GameFolderNameProblem,
-  type GamePerspective,
   type GameScope,
+  type GameTemplateConflict,
   type GameTemplateSummary,
   type MotionCharacter,
   type StoreCatalogItem,
 } from '@openpixo/contracts';
-import { Check, ChevronDown, ImagePlus, Package, Search, Sparkles, X } from 'lucide-react';
+import { Check, ChevronDown, Package, Search, Sparkles, X } from 'lucide-react';
 import {
   isOpenPixoHostAvailable,
   pickHostWorkingDir,
@@ -72,25 +64,32 @@ import {
 import styles from './NewGameDialog.module.css';
 import { createGameFromTemplate } from './NewGameDialog.api';
 import { gameCreationErrorKey, rememberedGameParent, rememberGameParent } from './NewGameDialog.errors';
-import { MoreSettings, ToggleRow } from './new-game/WizardSteps';
-import { ArchitectureFields, architectureLabels, kitRequirements } from './new-game/ArchitectureFields';
+import { architectureLabels, conflictingAnswers, kitRequirements } from './new-game/ArchitectureFields';
+import { EnginePicker, useStarterText } from './new-game/EnginePicker';
+import { GameDetailFields } from './new-game/GameDetailFields';
+import { IdeaField } from './new-game/IdeaField';
+import { LookPicker } from './new-game/LookPicker';
+import { ScopePicker } from './new-game/ScopePicker';
+import { MoreSettings, ToggleRow } from './new-game/SetupFields';
+import { orderLooks } from './new-game/style-order';
 import { saveGameSetup, uploadReferences } from './new-game/game-setup-api';
 import { useReleaseReferenceUrls } from './new-game/reference-urls';
 import { closeSetupGate } from './new-game/setup-routing';
 import { StoreCover } from './store/StoreCover';
+import { useArtStyles } from './studio/useArtStyles';
 import { itemTitle } from './store/workshop-catalog';
 import {
-  GENRE_GROUPS,
   SAMPLE_TEMPLATE_ID,
   admitReferences,
   buildKickoffMessage,
-  clearDraft,
-  describeRefusedReferences,
   draftToSetup,
   emptyDraft,
+  engineChoices,
   engineInstallHelp,
   folderNameFromTitle,
   isKitFor,
+  lookDimension,
+  perspectiveDimension,
   recommendedStarter,
   referencesFromFiles,
   rememberScope,
@@ -101,13 +100,13 @@ import {
   starterEngineMissing,
   starterSetup,
   startersFor,
+  startingStarter,
   suggestedLanguages,
   templateDimension,
   templateDraftDefaults,
   withSuggestedLanguages,
+  withStarter,
   withSuggestedSetup,
-  type GenrePreset,
-  type RefusedReference,
   type WizardDraft,
   type WizardReference,
 } from './new-game/wizard-state';
@@ -130,14 +129,6 @@ export interface NewGameDialogProps {
   /** Settings → Game engines, where an installed engine's location is set. */
   onOpenEngineSettings?: () => void;
 }
-
-const FRIENDLY_ENGINE_DESC: Partial<Record<string, keyof Dict>> = {
-  'phaser3-vite': 'game.launcher.engine.phaser3-vite',
-  'threejs-vite': 'game.launcher.engine.threejs-vite',
-  'godot4-2d': 'game.launcher.engine.godot4-2d',
-  'godot4-3d': 'game.launcher.engine.godot4-3d',
-  'phaser3-sample-platformer': 'game.template.phaser3-sample-platformer',
-};
 
 const NAME_PROBLEMS: Record<GameFolderNameProblem, keyof Dict> = {
   empty: 'game.dialog.nameEmpty',
@@ -187,8 +178,6 @@ function createInitialDraft(initialTemplateId: string, initialPrompt: string): W
   };
 }
 
-const ALL_GENRES: readonly GenrePreset[] = GENRE_GROUPS.flatMap(group => group.genres);
-
 export function NewGameDialog({
   onClose,
   onCreated,
@@ -217,10 +206,12 @@ export function NewGameDialog({
   const [references, setReferences] = useState<WizardReference[]>(() =>
     initialAdmission.accepted.length ? referencesFromFiles(initialAdmission.accepted) : [],
   );
-  /** Pictures from the last pick that were not added, named in a notice until the next pick or a dismissal. */
-  const [refusedReferences, setRefusedReferences] = useState<RefusedReference[]>(initialAdmission.refused);
   /** Outside the desktop app the daemon asks in a system dialog; the button says so while it waits. */
   const { waiting: awaitingConfirmation } = useUserConfirmationState();
+  const { styles: installedLooks, loading: looksLoading, failed: looksFailed, retry: retryLooks } = useArtStyles(null);
+  const [engineOpen, setEngineOpen] = useState(false);
+  /** Answers the last engine pick could not keep, and the draft from before it. */
+  const [reopened, setReopened] = useState<{ conflicts: GameTemplateConflict[]; before: WizardDraft } | null>(null);
   const [selectedPack, setSelectedPack] = useState<StoreCatalogItem | null>(initialPack ?? null);
   const [availablePacks, setAvailablePacks] = useState<StoreCatalogItem[]>(() => (initialPack ? [initialPack] : []));
   const [motionItems, setMotionItems] = useState<MotionCharacter[]>([]);
@@ -258,8 +249,6 @@ export function NewGameDialog({
   const parentRef = useRef<HTMLInputElement>(null);
   const browseRef = useRef<HTMLButtonElement>(null);
   const stopRef = useRef<HTMLButtonElement>(null);
-  const refInputRef = useRef<HTMLInputElement>(null);
-  const radioRefs = useRef(new Map<string, HTMLButtonElement>());
   const pickSeq = useRef(0);
   const userEditedParent = useRef(false);
   const defaultParent = useRef('');
@@ -321,6 +310,7 @@ export function NewGameDialog({
       defaultParent.current = catalog.defaultParentDir ?? '';
       setTemplates(catalog.templates);
       setEngines(catalog.engines);
+      if (config?.gameExperience === 'experienced') setEngineOpen(true);
       if (!userEditedParent.current) {
         const preferred = config?.projectLocations?.find(location => location.id === config.defaultProjectLocationId);
         setParentPath(preferred?.path || rememberedGameParent() || defaultParent.current);
@@ -451,14 +441,22 @@ export function NewGameDialog({
     ? splitTarget(result.target)
     : parentAbsolute ? previewGameTarget(trimmedParent, trimmedName) : null;
 
-  const templateLabel = (template: GameTemplateSummary) => locale === 'zh-CN' ? template.nameZhCN || template.name : template.name;
+  const starterText = useStarterText();
+  const templateLabel = starterText.name;
+  const look = lookDimension(draft, installedLooks);
+  const looks = useMemo(() => orderLooks(installedLooks, {
+    dimension: perspectiveDimension(draft.perspective), genre: draft.genre, perspective: draft.perspective, picked: draft.styleIds,
+  }), [installedLooks, draft.perspective, draft.genre, draft.styleIds]);
   const starters = startersFor(draft, templates);
   const packStarters = starters.filter(item => item.id !== SAMPLE_TEMPLATE_ID && selectedPack?.engines.includes(item.engine));
-  const recommended = recommendedStarter(draft, packStarters.length ? packStarters : starters, engines);
-  // Store only deliberate choices. Display and submit the same visible starter even
-  // when changing the genre or perspective hides a previously selected kit.
-  const starter = starters.find(item => item.id === draft.templateId) ?? starters.find(item => item.id === recommended);
+  const recommended = recommendedStarter(draft, packStarters.length ? packStarters : starters, engines, look);
+  // Store only deliberate choices, and submit the same starter the engine row names.
+  const starter = startingStarter(draft, templates, recommended, engines, look);
   const templateId = starter?.id ?? '';
+  // The user's own engine cannot do an answer given since: say so instead of swapping it quietly.
+  const pickedStarter = templates.find(item => item.id === draft.templateId);
+  const replaced = pickedStarter && starter && starter.engine !== pickedStarter.engine
+    ? gameTemplateConflicts(pickedStarter, starterSetup(draft)) : [];
   const supportsModules = templateId === 'phaser3-vite' || templateId === 'threejs-vite';
   const previewSetup = starterSetup(draft);
   const starterModules = gameStarterModules(templateId, previewSetup);
@@ -478,7 +476,7 @@ export function NewGameDialog({
     perspective: draft.perspective || undefined, architecture: draft.architecture,
   })) : '';
   const missingEngine = starterEngineMissing(templateId, templates, engines);
-  const alternative = missingEngine ? runnableAlternative({ ...draft, templateId }, starters, engines) : null;
+  const alternative = missingEngine ? runnableAlternative({ ...draft, templateId }, starters, engines, look) : null;
 
   const moreNeedsAttention = Boolean(nameMessage || locationMessage || (isSampleFallback && error));
 
@@ -540,21 +538,18 @@ export function NewGameDialog({
     }, 0);
   }
 
-  function handleAddReferences(event: ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(event.target.files ?? []);
-    event.target.value = '';
-    if (!files.length) return;
-    const { accepted, refused } = admitReferences(files, Math.max(0, GAME_SETUP_LIMITS.references - references.length));
-    setRefusedReferences(refused);
-    if (accepted.length) setReferences(current => [...current, ...referencesFromFiles(accepted)]);
+  /** Edit an answer. Whatever the last engine pick reopened is settled by then. */
+  function update(patch: Partial<WizardDraft>) {
+    if ('perspective' in patch || 'architecture' in patch || 'templateId' in patch) setReopened(null);
+    setDraftState(current => ({ ...current, ...patch }));
   }
 
-  function removeReference(refId: string) {
-    setReferences(current => {
-      const target = current.find(item => item.id === refId);
-      if (target) URL.revokeObjectURL(target.url);
-      return current.filter(item => item.id !== refId);
-    });
+  /** The latest pick holds: an engine that cannot do an earlier answer opens that answer again, with a way back. */
+  function pickStarter(template: GameTemplateSummary) {
+    const { draft: next, conflicts } = withStarter(ownDraft, template);
+    setRecheck('idle');
+    setReopened(conflicts.length ? { conflicts, before: ownDraft } : null);
+    setDraftState(next);
   }
 
   function toggleMotion(charId: string) {
@@ -585,7 +580,7 @@ export function NewGameDialog({
         ? { target: { parentDir: trimmedParent, name: trimmedName, ...(createParent ? { createParent: true } : {}) }, token, result }
         : await preflight();
       if (checked.result.status !== 'available') { focusBlockedField(checked.result); return; }
-      const enrichedDraft = withSuggestedSetup({ ...draft, scope: draft.scope || 'crafted' }, templateId);
+      const enrichedDraft = withSuggestedSetup({ ...draft, scope: draft.scope || 'crafted' }, templateId, installedLooks);
       if (!supportsModules) delete enrichedDraft.modules;
       const setup = draftToSetup(enrichedDraft);
       // Outside the desktop app the one system dialog for the game lists these, and the
@@ -648,8 +643,7 @@ export function NewGameDialog({
 
       rememberStudio(draft.studio);
       rememberScope(enrichedDraft.scope);
-      clearDraft();
-      // The user just finished the 1-screen launcher; skip the legacy 6-step in-project setup gate so kickoff runs immediately.
+      // Everything the setup popup would ask was just offered here, so the project opens straight into its first turn.
       closeSetupGate(projectId);
       onMade?.({ projectId, templateId });
       const response: OpenPixoHostProjectImportSuccess = { ok: true, projectId, conversationId: created.conversationId, entryFile: created.entryFile };
@@ -674,31 +668,6 @@ export function NewGameDialog({
     } finally {
       setCreating(false);
     }
-  }
-
-  function selectTemplate(next: string, focus: boolean) {
-    setRecheck('idle');
-    setDraftState(current => ({ ...current, templateId: next }));
-    if (focus) radioRefs.current.get(next)?.focus();
-  }
-
-  function onTemplateKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
-    if (!starters.length) return;
-    const index = Math.max(0, starters.findIndex(template => template.id === templateId));
-    let next: number | null = null;
-    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = (index + 1) % starters.length;
-    else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = (index - 1 + starters.length) % starters.length;
-    else if (event.key === 'Home') next = 0;
-    else if (event.key === 'End') next = starters.length - 1;
-    if (next == null) return;
-    event.preventDefault();
-    selectTemplate(starters[next]!.id, true);
-  }
-
-  function engineDescription(template: GameTemplateSummary): string {
-    const friendlyKey = FRIENDLY_ENGINE_DESC[template.id];
-    if (friendlyKey) return t(friendlyKey);
-    return (locale === 'zh-CN' ? template.descriptionZhCN : undefined) || template.description;
   }
 
   function engineMissingPanel(machine: GameEngineOption) {
@@ -728,7 +697,7 @@ export function NewGameDialog({
             <Button size="sm" variant="ghost" onClick={() => { requestClose(); onOpenEngineSettings(); }}>{t('game.wizard.engineLocate')}</Button>
           ) : null}
           {alternative ? (
-            <Button size="sm" variant="ghost" onClick={() => selectTemplate(alternative.id, false)}>
+            <Button size="sm" variant="ghost" onClick={() => pickStarter(alternative)}>
               {t('game.wizard.engineSwitch', { engine: alternativeName })}
             </Button>
           ) : null}
@@ -770,9 +739,6 @@ export function NewGameDialog({
   };
   const targetPath = preview && preview.name ? `${preview.parent}${preview.name}` : '';
   const hasInstallingAssets = Boolean(selectedPack || selectedMotionIds.length > 0 || references.length > 0);
-  const refusedNotice = describeRefusedReferences(t, locale, refusedReferences);
-  const referenceLimitId = `${id}-reference-limit`;
-
   return (
     <div onKeyDown={event => { if (event.key === 'Escape' && picking) { event.preventDefault(); stopWaiting(); } }}>
       <Dialog
@@ -838,170 +804,41 @@ export function NewGameDialog({
               </div>
             ) : null}
 
-            {/* 1. Idea / Pitch */}
             {!isSampleFallback ? (
-              <div className={styles.section}>
-                <div className={styles.fieldRowHead}>
-                  <label className={styles.label} htmlFor={`${id}-idea`}>{t('game.launcher.ideaLabel')}</label>
-                  <input
-                    ref={refInputRef}
-                    type="file"
-                    accept="image/*"
-                    multiple
-                    hidden
-                    onChange={handleAddReferences}
-                  />
-                  <div className={styles.refControls}>
-                    <span id={referenceLimitId} className={styles.refLimit} data-testid="new-game-reference-limit">
-                      {references.length
-                        ? t('game.launcher.referenceCount', { count: String(references.length), max: String(GAME_SETUP_LIMITS.references) })
-                        : t('game.launcher.referenceLimit', { max: String(GAME_SETUP_LIMITS.references) })}
-                    </span>
-                    <button
-                      type="button"
-                      className={styles.refTrigger}
-                      disabled={busy || references.length >= GAME_SETUP_LIMITS.references}
-                      aria-describedby={referenceLimitId}
-                      onClick={() => refInputRef.current?.click()}
-                    >
-                      <ImagePlus size={14} aria-hidden="true" />
-                      {t('game.launcher.addReference')}
-                    </button>
-                  </div>
-                </div>
-                <Textarea
-                  ref={ideaRef}
-                  id={`${id}-idea`}
-                  data-testid="new-game-idea"
-                  className={styles.ideaTextarea}
-                  rows={3}
-                  maxLength={GAME_SETUP_LIMITS.pitch}
-                  value={draft.pitch}
-                  placeholder={t('game.launcher.ideaPlaceholder')}
-                  disabled={busy}
-                  onChange={event => setDraftState(current => ({ ...current, pitch: event.target.value }))}
-                />
-                {references.length > 0 ? (
-                  <div className={styles.refThumbs}>
-                    {references.map(ref => (
-                      <div key={ref.id} className={styles.refThumb}>
-                        <img src={ref.url} alt={ref.file.name} />
-                        <button
-                          type="button"
-                          className={styles.refRemove}
-                          aria-label={t('game.launcher.removeReference')}
-                          onClick={() => removeReference(ref.id)}
-                        >
-                          <X size={11} aria-hidden="true" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                ) : null}
-                {refusedNotice.length ? (
-                  <Notice
-                    tone="warning"
-                    className={styles.refNotice}
-                    data-testid="new-game-references-skipped"
-                    action={(
-                      <Button variant="ghost" size="sm" aria-label={t('common.dismiss')} title={t('common.dismiss')}
-                        onClick={() => setRefusedReferences([])}>
-                        <X size={12} aria-hidden="true" />
-                      </Button>
-                    )}
-                  >
-                    {refusedNotice.map(line => <span key={line} className={styles.refNoticeLine}>{line}</span>)}
-                  </Notice>
-                ) : null}
-              </div>
+              <>
+                <IdeaField inputRef={ideaRef} value={draft.pitch} onChange={pitch => update({ pitch })} disabled={busy}
+                  references={references} onReferences={setReferences} initialRefused={initialAdmission.refused} />
+                <LookPicker looks={looks} loading={looksLoading} failed={looksFailed} onRetry={retryLooks} disabled={busy}
+                  picked={draft.styleIds} onPick={styleIds => update({ styleIds })}
+                  direction={draft.direction} onDirection={direction => update({ direction })}
+                  startsIn={starter ? templateDimension(starter) : null} />
+                <ScopePicker value={draft.scope || 'crafted'} onChange={scope => update({ scope })} disabled={busy} />
+              </>
             ) : null}
 
-            {/* 2. Scope (3 compact pills, never blocking) */}
-            {!isSampleFallback ? (
-              <fieldset className={styles.section} disabled={busy}>
-                <legend className={styles.label}>{t('game.launcher.scopeLabel')}</legend>
-                <div className={styles.scopeGroup} role="radiogroup" aria-label={t('game.launcher.scopeLabel')}>
-                  {GAME_SCOPES.map(scopeValue => {
-                    const checked = (draft.scope || 'crafted') === scopeValue;
-                    return (
-                      <button
-                        key={scopeValue}
-                        type="button"
-                        role="radio"
-                        aria-checked={checked}
-                        className={styles.scopePill}
-                        onClick={() => setDraftState(current => ({ ...current, scope: scopeValue }))}
-                      >
-                        <span className={styles.scopePillTitle}>{t(`game.wizard.scope.${scopeValue}` as keyof Dict)}</span>
-                        <span className={styles.scopePillMeta}>{t(`game.wizard.scopeTime.${scopeValue}` as keyof Dict)} · {t(`game.wizard.scopeHint.${scopeValue}` as keyof Dict)}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </fieldset>
-            ) : null}
-
-            {/* 3. Engine / Starter (All 2D & 3D engines always visible) */}
-            <fieldset className={styles.section} disabled={busy}>
-              <legend id={`${id}-engine`} className={styles.label}>{t('game.launcher.engineLabel')}</legend>
-              {loading ? (
-                <div className={styles.grid} role="status" aria-label={t('game.loading')}>
-                  {[0, 1, 2, 3].map(index => <span key={index} className={styles.skeleton} />)}
-                </div>
-              ) : starters.length ? (
-                <div className={styles.grid} role="radiogroup" aria-labelledby={`${id}-engine`} onKeyDown={onTemplateKeyDown}>
-                  {starters.map((template, index) => {
-                    const selected = template.id === templateId;
-                    const sample = template.id === SAMPLE_TEMPLATE_ID;
-                    const label = templateLabel(template);
-                    const { engine } = splitTemplateName(label);
-                    const dimensionTag = templateDimension(template).toUpperCase();
-                    const description = engineDescription(template);
-                    const machine = engines?.find(item => item.engine === template.engine);
-                    return (
-                      <button
-                        key={template.id}
-                        ref={node => { if (node) radioRefs.current.set(template.id, node); else radioRefs.current.delete(template.id); }}
-                        type="button"
-                        role="radio"
-                        aria-checked={selected}
-                        aria-label={label}
-                        aria-describedby={`${id}-${template.id}-desc`}
-                        tabIndex={selected || (!starters.some(item => item.id === templateId) && index === 0) ? 0 : -1}
-                        disabled={busy}
-                        className={styles.card}
-                        style={{ ['--i' as string]: index } as CSSProperties}
-                        data-engine={template.engine}
-                        onClick={() => selectTemplate(template.id, false)}
-                      >
-                        <span className={styles.art} aria-hidden="true">
-                          {sample ? <PlatformerGlyph /> : dimensionTag === '3D' ? <CubeGlyph /> : <SpriteGlyph />}
-                        </span>
-                        <span className={styles.cardText}>
-                          <span className={styles.cardTitle}>
-                            <span className={styles.engine}>{engine}</span>
-                            {sample ? <span className={styles.tag}>{t('game.template.sampleTag')}</span> : <span className={styles.tag}>{dimensionTag}</span>}
-                            {template.id === recommended ? <span className={styles.recommended}>{t('game.wizard.suggested')}</span> : null}
-                          </span>
-                          <span id={`${id}-${template.id}-desc`} className={styles.cardDescription}>{description}</span>
-                          {machine && !machine.available ? (
-                            <span className={styles.machineMissing}>
-                              {t('game.wizard.engineMissing', { tool: machine.name })}
-                            </span>
-                          ) : null}
-                        </span>
-                        <span className={styles.tick} aria-hidden="true"><Check size={12} strokeWidth={3} /></span>
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : !error ? (
-                <p className={styles.empty} role="status">{t('game.noTemplates')}</p>
+            <EnginePicker choices={engineChoices(draft, templates)} starter={starter} recommended={recommended}
+              chosen={Boolean(pickedStarter && starter && starter.engine === pickedStarter.engine)} engines={engines} loading={loading}
+              open={engineOpen} onOpen={setEngineOpen} onPick={pickStarter} disabled={busy}
+              onAuto={() => { setRecheck('idle'); update({ templateId: '' }); }}>
+              {replaced.length && pickedStarter && starter ? (
+                <Notice tone="warning" className={styles.engineNotice} data-testid="engine-replaced"
+                  action={<Button size="sm" variant="ghost" onClick={() => pickStarter(pickedStarter)}>{t('game.engine.keep', { engine: templateLabel(pickedStarter) })}</Button>}>
+                  {t('game.engine.replaced', { chosen: templateLabel(pickedStarter), answers: conflictingAnswers(t, replaced, locale), engine: templateLabel(starter) })}
+                </Notice>
+              ) : null}
+              {reopened && starter ? (
+                <Notice className={styles.engineNotice} data-testid="engine-reopened"
+                  action={<Button size="sm" variant="ghost" onClick={() => {
+                    const { templateId: engine, perspective, architecture } = reopened.before;
+                    update({ templateId: engine, perspective, architecture });
+                  }}>{t('game.engine.undo')}</Button>}>
+                  {t('game.engine.reopened', { engine: templateLabel(starter), answers: conflictingAnswers(t, reopened.conflicts, locale) })}
+                </Notice>
               ) : null}
               {missingEngine ? engineMissingPanel(missingEngine) : null}
-            </fieldset>
+            </EnginePicker>
 
-            {/* 4. Starter Assets (Collapsed 1-row bar by default; expands on demand with search & scroll) */}
+            {/* Starter assets (collapsed 1-row bar by default; expands on demand with search & scroll) */}
             {hasAssetsSection ? (
               <section className={styles.assetsBar} data-testid="new-game-assets" aria-label={t('game.launcher.assetsLabel')}>
                 <div className={styles.assetsBarRow}>
@@ -1173,7 +1010,6 @@ export function NewGameDialog({
               </section>
             ) : null}
 
-            {/* 5. Collapsible More Settings (optional title/genre/view/art + folder location + kickoff) */}
             <MoreSettings
               label={t('game.launcher.moreSettings')}
               reveal={moreNeedsAttention}
@@ -1183,64 +1019,7 @@ export function NewGameDialog({
             >
               {!isSampleFallback ? (
                 <div className={styles.optionalGrid}>
-                  <div className={styles.optionalField}>
-                    <label htmlFor={`${id}-title-input`}>{t('game.launcher.optionalTitle')}</label>
-                    <Input
-                      id={`${id}-title-input`}
-                      value={draft.title}
-                      maxLength={GAME_SETUP_LIMITS.title}
-                      placeholder={t('game.launcher.optionalTitlePlaceholder')}
-                      disabled={busy}
-                      onChange={event => setDraftState(current => ({ ...current, title: event.target.value }))}
-                    />
-                  </div>
-                  <div className={styles.optionalField}>
-                    <label htmlFor={`${id}-genre`}>{t('game.launcher.optionalGenre')}</label>
-                    <Select
-                      id={`${id}-genre`}
-                      value={draft.genre === 'custom' ? '' : draft.genre}
-                      disabled={busy}
-                      onChange={event => setDraftState(current => ({ ...current, genre: event.target.value as GenrePreset | '' }))}
-                    >
-                      <option value="">{t('game.launcher.optionalGenreAny')}</option>
-                      {ALL_GENRES.map(g => (
-                        <option key={g} value={g}>{t(`game.wizard.genre.${g}` as keyof Dict)}</option>
-                      ))}
-                    </Select>
-                  </div>
-                  <div className={styles.optionalField}>
-                    <label htmlFor={`${id}-perspective`}>{t('game.launcher.optionalPerspective')}</label>
-                    <Select
-                      id={`${id}-perspective`}
-                      value={draft.perspective}
-                      disabled={busy}
-                      onChange={event => {
-                        const perspective = event.target.value as GamePerspective | '';
-                        setDraftState(current => ({ ...current, perspective }));
-                      }}
-                    >
-                      <option value="">{t('game.launcher.optionalPerspectiveAny')}</option>
-                      {GAME_PERSPECTIVES.map(view => (
-                        <option key={view} value={view}>{t(`game.wizard.perspective.${view}` as keyof Dict)}</option>
-                      ))}
-                    </Select>
-                  </div>
-                  <div className={styles.optionalField}>
-                    <label htmlFor={`${id}-direction`}>{t('game.launcher.optionalDirection')}</label>
-                    <Input
-                      id={`${id}-direction`}
-                      value={draft.direction}
-                      maxLength={GAME_SETUP_LIMITS.direction}
-                      placeholder={t('game.launcher.optionalDirectionPlaceholder')}
-                      disabled={busy}
-                      onChange={event => setDraftState(current => ({ ...current, direction: event.target.value }))}
-                    />
-                  </div>
-                  <ArchitectureFields
-                    value={draft.architecture}
-                    disabled={busy}
-                    onChange={architecture => setDraftState(current => ({ ...current, architecture }))}
-                  />
+                  <GameDetailFields draft={draft} update={update} disabled={busy} />
                   {supportsModules && (
                     <details className={styles.modulePicker}>
                       <summary>{t('game.launcher.modules.customize')}</summary>
@@ -1271,7 +1050,7 @@ export function NewGameDialog({
                         <strong>{templateLabel(starter)}</strong>{' '}
                         <span>{kitFeatures.length
                           ? t('game.launcher.architecture.kit', { features: kitFeatures.join(' · ') })
-                          : starter.genres?.length ? engineDescription(starter) : t('game.launcher.architecture.plain')}</span>
+                          : starter.genres?.length ? starterText.description(starter) : t('game.launcher.architecture.plain')}</span>
                         {excludedKit && requirements && (
                           <span>{' '}{t('game.launcher.architecture.excluded', { kit: templateLabel(excludedKit), requirements })}</span>
                         )}
@@ -1456,53 +1235,9 @@ export function NewGameDialog({
               </Button>
             </div>
           </DialogFooter>
-          <VisuallyHidden>{t('game.dialog.engine')}</VisuallyHidden>
         </div>
       </Dialog>
     </div>
-  );
-}
-
-/** A little pixel sprite standing on the ground: 2D. */
-function SpriteGlyph() {
-  const pixels = [
-    [2, 0], [3, 0], [4, 0],
-    [1, 1], [2, 1], [3, 1], [4, 1], [5, 1],
-    [1, 2], [3, 2], [5, 2],
-    [1, 3], [2, 3], [3, 3], [4, 3], [5, 3],
-    [2, 4], [4, 4],
-    [1, 5], [5, 5],
-  ];
-  return (
-    <svg width="28" height="28" viewBox="0 0 28 28">
-      {pixels.map(([x, y]) => (
-        <rect key={`${x}-${y}`} x={5 + x! * 3} y={3 + y! * 3} width="3" height="3" fill="currentColor" />
-      ))}
-      <rect x="3" y="23" width="22" height="2" rx="1" fill="currentColor" opacity=".35" />
-    </svg>
-  );
-}
-
-/** Platforms, a coin, and a goal flag: a playable sample. */
-function PlatformerGlyph() {
-  return (
-    <svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M3 24h8m3-6h10M20 17V4l6 3-6 3" />
-      <circle cx="10" cy="8" r="2.5" />
-      <path d="M5 19v-5h4v5m-5 1h2m2 0h2" />
-    </svg>
-  );
-}
-
-/** A shaded isometric cube: 3D. */
-function CubeGlyph() {
-  return (
-    <svg width="28" height="28" viewBox="0 0 28 28" strokeLinejoin="round">
-      <path d="M14 3.5 24 9v11l-10 5.5L4 20V9Z" fill="currentColor" opacity=".18" />
-      <path d="M14 14.5 24 9v11l-10 5.5Z" fill="currentColor" opacity=".45" />
-      <path d="M14 3.5 24 9l-10 5.5L4 9Z" fill="currentColor" opacity=".8" />
-      <path d="M14 3.5 24 9v11l-10 5.5L4 20V9Zm0 11v11M4 9l10 5.5L24 9" fill="none" stroke="currentColor" strokeWidth="1.4" />
-    </svg>
   );
 }
 

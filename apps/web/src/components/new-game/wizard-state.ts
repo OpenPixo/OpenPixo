@@ -1,25 +1,24 @@
-// Pure state behind the new-game setup and the in-project "finish setup"
-// dialog: the draft shape, which screens the dialog shows and what each one
-// requires, what each screen suggests from the earlier answers, the draft that
-// survives closing the dialog, and the GameProjectSetup the daemon stores.
+// Pure state behind the new-game popup and the in-project setup popup: the
+// draft shape, the starter and technical defaults suggested from what the user
+// did answer, and the GameProjectSetup the daemon stores. No answer is required.
 import {
   GAME_GENRE_VALUES,
-  GAME_PERSPECTIVES,
   GAME_SETUP_LIMITS,
   GAME_SETUP_SUGGESTED_FIELDS,
   gameFolderNameProblem,
   gameGenreId,
   gamePlatformsForStores,
+  gameSetupStyleIds,
   gameStarterKit,
-  isGameHelperId,
+  gameTemplateConflicts,
   gameTemplateMatchesGenre,
   gameTemplateMatchesSetup,
+  type ArtStyle,
   type GameArchitecture,
   type GameArtSource,
   type GameControlScheme,
   type GameEngineOption,
   type GameHelperId,
-  type GameExperience,
   type GameLanguage,
   type GameMilestone,
   type GameOsTarget,
@@ -34,30 +33,11 @@ import {
   type GameSteamFeature,
   type GameStore,
   type GameTargetPlatform,
+  type GameTemplateConflict,
   type GameTemplateSummary,
 } from '@openpixo/contracts';
 import type { Dict } from '../../i18n/types';
 import { splitTemplateName } from '../new-game-target';
-
-/**
- * Every screen the dialog can show, in order. One main question each:
- * - experience: asked once, on the first new game, then remembered in app config;
- * - size: how big this game is, asked every time with the last answer chosen;
- * - concept: name, genre and who plays (languages under "More settings");
- * - view: how the player sees the game;
- * - art: the look;
- * - setup: the engine (create) and the technical defaults under "More settings";
- * - review: a short summary, where it goes, and what happens next.
- * Where to sell, systems, Steam features, milestone, playtime and price are no
- * longer asked; older setups keep them (see `legacy` fields below).
- */
-export const WIZARD_STEP_IDS = ['experience', 'size', 'concept', 'view', 'art', 'setup', 'review'] as const;
-export type WizardStepId = (typeof WIZARD_STEP_IDS)[number];
-
-/** The screens for this dialog: an existing project, or a user who already answered, is not asked about experience. */
-export function wizardSteps(mode: WizardMode, askExperience = false): WizardStepId[] {
-  return WIZARD_STEP_IDS.filter(id => id !== 'experience' || (mode === 'create' && askExperience));
-}
 
 export const SAMPLE_TEMPLATE_ID = 'phaser3-sample-platformer';
 
@@ -72,25 +52,8 @@ export const GENRE_GROUPS = [
 ] as const;
 export type GenrePreset = (typeof GENRE_GROUPS)[number]['genres'][number];
 
-/**
- * The genres everyone sees first, as picture cards in this order; each has an
- * image at `/new-game/genres/<id>.webp` (apps/web/public). Every other genre,
- * and "something else", sits under "More types".
- */
-export const FEATURED_GENRES: readonly GenrePreset[] = [
-  'platformer', 'metroidvania', 'survivors', 'roguelike', 'deckbuilder', 'puzzle',
-  'tower-defense', 'life-sim', 'idle', 'shooter', 'turn-based-rpg', 'visual-novel',
-];
-
-/** Whether a genre is one of the picture cards rather than a chip under "More types". */
-export function isFeaturedGenre(genre: WizardDraft['genre']): boolean {
-  return (FEATURED_GENRES as readonly string[]).includes(genre);
-}
-
 /** English genre words stored in the setup, so the agent reads the same value in every UI locale. */
 export const GENRE_VALUES: Record<GenrePreset, string> = GAME_GENRE_VALUES;
-
-export const PIXEL_SIZES = [8, 16, 32, 48, 64] as const;
 
 export const RESOLUTION_PRESETS = [
   { id: '320x180', width: 320, height: 180 },
@@ -139,12 +102,12 @@ export interface WizardDraft {
   /** Target platforms an older setup stored without stores. */
   platforms: GameTargetPlatform[];
   artSource: GameArtSource | '';
-  /** Installed style id, 'custom' for a written direction only, or '' until chosen. */
-  styleId: string;
+  /** Installed looks picked: none leaves it to chat, one is a starting point, several are compared. */
+  styleIds: string[];
   direction: string;
-  /** Only colours the user added; picking a style does not fill it, so an empty palette leaves colour to the style and the chosen sample. */
+  /** Colours an older setup or the CLI stored; carried through, never filled in by a look. */
   palette: string[];
-  /** 0 means "not pixel art". */
+  /** The pixel grid an older setup or the CLI stored; a pixel look only shapes the suggested screen size (`lookPixelSize`). */
   pixelSize: number;
   /**
    * The retired "generate a style sample first" toggle. Planning now always
@@ -179,7 +142,7 @@ export function emptyDraft(templateId = ''): WizardDraft {
     genre: '', genreCustom: '', perspective: '', pitch: '', comparables: '',
     players: ['single'], languages: ['en'],
     stores: [], os: [], steamAppId: '', steamFeatures: [], milestone: '', playtime: '', price: '', platforms: [],
-    artSource: '', styleId: '', direction: '', palette: [], pixelSize: 0, sample: false,
+    artSource: '', styleIds: [], direction: '', palette: [], pixelSize: 0, sample: false,
     resolution: '', customWidth: '', customHeight: '', scaling: 'fit', controls: [], notes: '',
     name: '', kickoff: true, edited: [],
   };
@@ -187,9 +150,8 @@ export function emptyDraft(templateId = ''): WizardDraft {
 
 /**
  * The game's languages until the user picks them: the UI's language, plus English
- * for anyone who is shown the choice. A first-timer is not asked (`ConceptStep`),
- * so their game is made in the UI's language alone instead of gaining one they
- * never saw.
+ * for anyone who is shown the choice. A first-timer's game is made in the UI's
+ * language alone instead of gaining one they never saw.
  */
 export function suggestedLanguages(uiLocale: string, beginner: boolean): GameLanguage[] {
   const own: GameLanguage = uiLocale === 'zh-CN' ? 'zh-Hans' : 'en';
@@ -207,32 +169,12 @@ export function withSuggestedLanguages(draft: WizardDraft, languages: readonly G
 export function templateDraftDefaults(templateId: string): Partial<WizardDraft> {
   // What the sample ships with (its own 16-bit art, an 800x450 FIT canvas, keyboard), so its setup is complete.
   if (templateId === SAMPLE_TEMPLATE_ID) {
-    return { title: 'Pixel Platformer', scope: 'quick', genre: 'platformer', perspective: 'side-2d', platforms: ['web'], styleId: 'pixel-16-bit',
+    return { title: 'Pixel Platformer', scope: 'quick', genre: 'platformer', perspective: 'side-2d', platforms: ['web'], styleIds: ['pixel-16-bit'],
       languages: ['en', 'zh-Hans'], resolution: 'custom', customWidth: '800', customHeight: '450', scaling: 'fit', controls: ['keyboard'], kickoff: false,
       // The sample's own languages, screen and controls are facts about that game, not defaults.
       edited: ['languages', 'display', 'controls'] };
   }
   return {};
-}
-
-/** The screens the wizard shows; an existing project has no folder or starter to choose. */
-export type WizardMode = 'create' | 'edit';
-
-export interface StepContext {
-  mode: WizardMode;
-  /** Create mode: the daemon preflight and location rules block Create. */
-  locationReady?: boolean;
-  /** Create mode: the chosen starter's engine is not on this computer (`starterEngineMissing`). */
-  engineMissing?: boolean;
-  /** Create mode: the answer to "have you made a game before?", saved or just chosen. */
-  experience?: GameExperience | null;
-  /** Create mode: the starters a first-timer may pick (`startersFor`), to refuse one restored from an older draft. */
-  allowedTemplateIds?: readonly string[];
-}
-
-/** A first-timer making a new game gets suggestions without losing any engine choices. */
-export function isBeginner(context: Pick<StepContext, 'mode' | 'experience'>): boolean {
-  return context.mode === 'create' && context.experience === 'first';
 }
 
 export function genreValue(draft: WizardDraft): string {
@@ -251,17 +193,9 @@ export function perspectiveDimension(perspective: WizardDraft['perspective']): '
   return perspective.endsWith('-3d') ? '3d' : '2d';
 }
 
-/** The views on offer: every perspective stays available (beginners get a 2D recommendation badge, not a lock). */
-export function perspectivesFor(_beginner: boolean): readonly GamePerspective[] {
-  return GAME_PERSPECTIVES;
-}
-
 export function templateDimension(template: GameTemplateSummary): '2d' | '3d' {
   return splitTemplateName(template.name).dimension === '3D' || template.engine === 'threejs' ? '3d' : '2d';
 }
-
-/** Engines recommended first for beginners (still never hiding 3D or other engines). */
-export const BEGINNER_ENGINES = ['phaser', 'godot'] as const;
 
 /** Whether a starter is a kit for the chosen genre: one that already has that genre's systems built. */
 export function isKitFor(template: GameTemplateSummary, genre: WizardDraft['genre'] | undefined): boolean {
@@ -284,13 +218,11 @@ export function starterSetup(draft: StarterChoices): GameProjectSetup {
 /**
  * The starters that fit the chosen perspective. The sample is a finished game,
  * not a place to start, so it only appears when it is the current choice. A
- * kit (a starter with `genres`) appears only for its genres. Beginners are no
- * longer hidden from 3D or Three.js starters.
+ * kit (a starter with `genres`) appears only for its genres.
  */
 export function startersFor(
   draft: StarterChoices,
   templates: readonly GameTemplateSummary[],
-  _beginner = false,
 ): GameTemplateSummary[] {
   const setup = starterSetup(draft);
   return templates.filter(template => {
@@ -298,6 +230,50 @@ export function startersFor(
     if (template.genres?.length && !isKitFor(template, draft.genre)) return false;
     return gameTemplateMatchesSetup(template, setup);
   });
+}
+
+/**
+ * The engines the user can pick: every starter that fits, and every plain
+ * starter besides. One that cannot do the chosen view still shows, because
+ * picking it is how the user changes their mind (`withStarter`).
+ */
+export function engineChoices(draft: StarterChoices, templates: readonly GameTemplateSummary[]): GameTemplateSummary[] {
+  const fitting = startersFor(draft, templates);
+  return templates.filter(template => fitting.includes(template) || (template.id !== SAMPLE_TEMPLATE_ID && !template.genres?.length));
+}
+
+/** The answers a starter cannot do, opened again so the user's latest pick holds. */
+export function withStarter(draft: WizardDraft, template: GameTemplateSummary): { draft: WizardDraft; conflicts: GameTemplateConflict[] } {
+  const conflicts = gameTemplateConflicts(template, starterSetup(draft));
+  const reopened = conflicts.map(conflict => conflict.field);
+  const next: WizardDraft = { ...draft, templateId: template.id };
+  if (reopened.includes('perspective')) next.perspective = '';
+  if (draft.architecture) {
+    const kept = Object.entries(draft.architecture).filter(([field]) => !reopened.includes(field as GameTemplateConflict['field']));
+    if (kept.length) next.architecture = Object.fromEntries(kept);
+    else delete next.architecture;
+  }
+  return { draft: next, conflicts };
+}
+
+/** What the setup rules read of an installed look. */
+export type LookFacts = Pick<ArtStyle, 'id' | 'dimension' | 'medium' | 'constraints'>;
+
+const pickedLooks = (draft: Pick<WizardDraft, 'styleIds'>, looks: readonly LookFacts[]) =>
+  draft.styleIds.flatMap(id => looks.filter(look => look.id === id));
+
+/** 2D or 3D when every picked look is only that; null when they differ, work in both, or none is picked. */
+export function lookDimension(draft: Pick<WizardDraft, 'styleIds'>, looks: readonly LookFacts[]): '2d' | '3d' | null {
+  const picked = pickedLooks(draft, looks);
+  return (['2d', '3d'] as const).find(dimension => picked.length > 0
+    && picked.every(look => look.dimension.length === 1 && look.dimension[0] === dimension)) ?? null;
+}
+
+/** The pixel grid the picked looks share, or 0 when one of them is not pixel art. */
+export function lookPixelSize(draft: Pick<WizardDraft, 'styleIds'>, looks: readonly LookFacts[]): number {
+  const picked = pickedLooks(draft, looks);
+  const sizes = picked.map(look => look.constraints?.pixelSize ?? (look.medium.includes('pixel') ? 16 : 0));
+  return sizes.length && sizes.every(size => size > 0) ? sizes[0]! : 0;
 }
 
 /** Whether this game should start on an engine with native desktop exports. */
@@ -312,19 +288,22 @@ function wantsNativeBuild(draft: Pick<WizardDraft, 'stores' | 'steamLater' | 'sc
  * at once and is the easiest to share as a link, unless a long project means to
  * reach Steam (or an older setup sells on a desktop store), which favours native
  * exports. Either way a starter this machine can run comes before one it cannot.
+ * With no view chosen, `look` (`lookDimension`) decides between 2D and 3D, and 2D
+ * leads when that is open too.
  */
 export function recommendedStarter(
   draft: StarterPreferences,
   templates: readonly GameTemplateSummary[],
   engines: readonly GameEngineOption[] | undefined,
-  beginner = false,
+  look: '2d' | '3d' | null = null,
 ): string {
-  const starters = startersFor(draft, templates, beginner).filter(template => template.id !== SAMPLE_TEMPLATE_ID);
+  const starters = startersFor(draft, templates).filter(template => template.id !== SAMPLE_TEMPLATE_ID);
   const runnable = (template: GameTemplateSummary) => engines?.find(engine => engine.engine === template.engine)?.available !== false;
   const pick = (pool: readonly GameTemplateSummary[]) => {
-    const prefer2d = !perspectiveDimension(draft.perspective);
-    const ordered = prefer2d
-      ? [...pool.filter(t => templateDimension(t) === '2d'), ...pool.filter(t => templateDimension(t) === '3d')]
+    const view = perspectiveDimension(draft.perspective);
+    const wanted = view === '2d' || view === '3d' ? null : look ?? (view ? null : '2d');
+    const ordered = wanted
+      ? [...pool.filter(t => templateDimension(t) === wanted), ...pool.filter(t => templateDimension(t) !== wanted)]
       : pool;
     const native = ordered.find(template => template.engine === 'godot' && runnable(template));
     const web = ordered.find(template => template.engine !== 'godot' && runnable(template));
@@ -334,6 +313,25 @@ export function recommendedStarter(
   const dedicated = pick(starters.filter(template => isKitFor(template, draft.genre)));
   const modular = pick(starters.filter(template => gameStarterKit(template.id, setup)));
   return (dedicated ?? modular ?? pick(starters))?.id ?? starters[0]?.id ?? '';
+}
+
+/**
+ * What the game starts on: the user's own pick while it fits, else the closest
+ * thing to it (another starter on the same engine), else the recommendation.
+ */
+export function startingStarter(
+  draft: StarterPreferences,
+  templates: readonly GameTemplateSummary[],
+  recommended: string,
+  engines: readonly GameEngineOption[] | undefined,
+  look: '2d' | '3d' | null = null,
+): GameTemplateSummary | undefined {
+  const fitting = startersFor(draft, templates);
+  const picked = templates.find(template => template.id === draft.templateId);
+  const sameEngine = picked && !fitting.includes(picked)
+    ? recommendedStarter(draft, fitting.filter(template => template.engine === picked.engine), engines, look) : '';
+  const id = [draft.templateId, sameEngine, recommended].find(candidate => fitting.some(template => template.id === candidate));
+  return fitting.find(template => template.id === id);
 }
 
 /**
@@ -372,12 +370,12 @@ export function runnableAlternative(
   draft: StarterPreferences,
   templates: readonly GameTemplateSummary[],
   engines: readonly GameEngineOption[] | undefined,
-  beginner = false,
+  look: '2d' | '3d' | null = null,
 ): GameTemplateSummary | null {
   const runs = (template: GameTemplateSummary) => engines?.find(engine => engine.engine === template.engine)?.available === true;
-  const candidates = startersFor(draft, templates, beginner)
+  const candidates = startersFor(draft, templates)
     .filter(template => template.id !== SAMPLE_TEMPLATE_ID && template.id !== draft.templateId && runs(template));
-  const recommended = recommendedStarter(draft, templates, engines, beginner);
+  const recommended = recommendedStarter(draft, templates, engines, look);
   return candidates.find(template => template.id === recommended) ?? candidates[0] ?? null;
 }
 
@@ -390,80 +388,10 @@ export function draftResolution(draft: WizardDraft): { width: number; height: nu
   return ok(width) && ok(height) ? { width, height } : null;
 }
 
-export type StepProblem =
-  | 'experience' | 'scope' | 'title' | 'genre' | 'perspective' | 'players' | 'languages'
-  | 'style' | 'direction' | 'template' | 'engine' | 'resolution' | 'controls' | 'name';
-
-/**
- * The required answers a screen is still missing, in field order. Continue
- * (and Create) is enabled only when this is empty. It asks more of a new game
- * than the daemon's `gameSetupStepComplete` asks of a stored setup, which
- * keeps older projects and scripted setups from being called unfinished.
- */
-export function stepProblems(draft: WizardDraft, step: WizardStepId, context: StepContext): StepProblem[] {
-  const problems: StepProblem[] = [];
-  const create = context.mode === 'create';
-  switch (step) {
-    case 'experience':
-      if (!context.experience) problems.push('experience');
-      break;
-    case 'size':
-      // An older project that already names its platforms was complete without a size, and stays so.
-      if (!draft.scope && (create || (!draft.stores.length && !draft.platforms.length))) problems.push('scope');
-      break;
-    case 'concept':
-      if (create && !draft.title.trim()) problems.push('title');
-      if (!genreValue(draft)) problems.push('genre');
-      if (!draft.players.length) problems.push('players');
-      if (!draft.languages.length) problems.push('languages');
-      break;
-    case 'view':
-      // A first-timer's view must be one they were offered; an older draft may hold a 3D one.
-      if (create && (!draft.perspective || (draft.perspective && !perspectivesFor(isBeginner(context)).includes(draft.perspective)))) problems.push('perspective');
-      break;
-    case 'art':
-      if (!draft.styleId) problems.push('style');
-      else if (draft.styleId === 'custom' && !draft.direction.trim()) problems.push('direction');
-      break;
-    case 'setup':
-      if (create && (!draft.templateId || (context.allowedTemplateIds && !context.allowedTemplateIds.includes(draft.templateId)))) problems.push('template');
-      // A starter the agent could not run or check on this computer would be built blind.
-      else if (create && context.engineMissing) problems.push('engine');
-      if (!draftResolution(draft)) problems.push('resolution');
-      if (!draft.controls.length) problems.push('controls');
-      break;
-    case 'review':
-      for (const earlier of WIZARD_STEP_IDS) {
-        // The experience question is not about this game, and its own screen already gates it.
-        if (earlier === 'review' || earlier === 'experience') continue;
-        problems.push(...stepProblems(draft, earlier, context));
-      }
-      if (create && gameFolderNameProblem(gameFolderName(draft))) problems.push('name');
-      break;
-  }
-  return problems;
-}
-
-export function stepComplete(draft: WizardDraft, step: WizardStepId, context: StepContext): boolean {
-  return stepProblems(draft, step, context).length === 0 && (step !== 'review' || context.mode === 'edit' || context.locationReady === true);
-}
-
-/** The furthest screen a user may open: every screen before it must be complete. */
-export function furthestReachableStep(draft: WizardDraft, context: StepContext, steps: readonly WizardStepId[] = wizardSteps(context.mode)): number {
-  let index = 0;
-  while (index < steps.length - 1 && stepComplete(draft, steps[index]!, context)) index++;
-  return index;
-}
-
 /** A title as a folder name. A title that leaves nothing usable falls back rather than blocking. */
 export function folderNameFromTitle(title: string): string {
   const name = title.replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').replace(/\.{2,}/g, '.').trim().replace(/[. ]+$/, '');
   return name && !gameFolderNameProblem(name) ? name : 'my-game';
-}
-
-/** The folder the game is created in: the user's own name, or one made from the title. */
-export function gameFolderName(draft: Pick<WizardDraft, 'name' | 'title'>): string {
-  return draft.name.trim() || folderNameFromTitle(draft.title);
 }
 
 export function parseComparables(value: string): string[] {
@@ -473,10 +401,9 @@ export function parseComparables(value: string): string[] {
 /** The stored setup. References are added once their files are in the project. */
 export function draftToSetup(draft: WizardDraft, references: readonly string[] = []): GameProjectSetup {
   const display = draftResolution(draft);
-  const styleId = draft.styleId && draft.styleId !== 'custom' ? draft.styleId : undefined;
   const art: NonNullable<GameProjectSetup['art']> = {
     ...(draft.artSource ? { source: draft.artSource } : {}),
-    ...(styleId ? { styleId } : {}),
+    ...(draft.styleIds.length === 1 ? { styleId: draft.styleIds[0]! } : draft.styleIds.length ? { styleOptions: [...draft.styleIds] } : {}),
     ...(draft.direction.trim() ? { direction: draft.direction.trim() } : {}),
     ...(draft.palette.length ? { palette: draft.palette } : {}),
     ...(draft.pixelSize > 0 ? { pixelSize: draft.pixelSize } : {}),
@@ -541,7 +468,7 @@ function suggestedFields(draft: WizardDraft, present: Record<GameSetupSuggestedF
 }
 
 /**
- * Open an existing project's setup in the wizard; unknown genre words become
+ * Open an existing project's setup in the popup; unknown genre words become
  * custom text. Release answers an older setup has are carried through unseen.
  */
 export function setupToDraft(setup: GameProjectSetup | null | undefined): WizardDraft {
@@ -576,7 +503,7 @@ export function setupToDraft(setup: GameProjectSetup | null | undefined): Wizard
     languages: release?.languages ?? draft.languages,
     platforms: release?.stores?.length ? [] : setup.platforms ?? [],
     artSource: setup.art?.source ?? '',
-    styleId: setup.art?.styleId ?? (setup.art?.direction ? 'custom' : ''),
+    styleIds: [...gameSetupStyleIds(setup)],
     direction: setup.art?.direction ?? '',
     palette: setup.art?.palette ?? [],
     pixelSize: setup.art?.pixelSize ?? 0,
@@ -598,11 +525,11 @@ function mobileOnly(draft: Pick<WizardDraft, 'stores' | 'platforms'>): boolean {
 }
 
 /** Sizes worth offering for this game: low integer-scaled sizes for pixel art, display sizes otherwise. */
-export function resolutionChoices(draft: WizardDraft): string[] {
+export function resolutionChoices(draft: WizardDraft, looks: readonly LookFacts[] = []): string[] {
   const deck = draft.stores.includes('steam') && draft.os.includes('steam-deck');
   let choices: string[];
   if (mobileOnly(draft)) choices = ['720x1280', '1080x1920', '1280x720'];
-  else if (draft.pixelSize > 0 && perspectiveDimension(draft.perspective) !== '3d') choices = ['320x180', '384x216', '480x270', '640x360'];
+  else if ((draft.pixelSize || lookPixelSize(draft, looks)) > 0 && perspectiveDimension(draft.perspective) !== '3d') choices = ['320x180', '384x216', '480x270', '640x360'];
   else choices = ['1280x720', ...(deck ? ['1280x800'] : []), '1920x1080', '2560x1440'];
   // A size chosen earlier stays visible when later answers would hide it.
   if (draft.resolution && draft.resolution !== 'custom' && !choices.includes(draft.resolution)) choices = [...choices, draft.resolution];
@@ -618,13 +545,14 @@ export function integerScaleTo1080p(id: string): number | null {
 }
 
 /**
- * Suggestions for the engine screen, derived from earlier answers. They are
+ * Screen size and controls, derived from the other answers. They are
  * only applied to fields the user has not answered yet. A new game plays on a
  * computer: keyboard, plus mouse where the view needs pointing, plus a gamepad
  * when a long project means to reach Steam. Older setups' stores still count.
  */
-export function suggestedSetup(draft: WizardDraft): Pick<WizardDraft, 'resolution' | 'scaling' | 'controls'> {
-  const pixel = draft.pixelSize > 0 && perspectiveDimension(draft.perspective) !== '3d';
+export function suggestedSetup(draft: WizardDraft, looks: readonly LookFacts[] = []): Pick<WizardDraft, 'resolution' | 'scaling' | 'controls'> {
+  const pixelSize = draft.pixelSize || lookPixelSize(draft, looks);
+  const pixel = pixelSize > 0 && perspectiveDimension(draft.perspective) !== '3d';
   const controls: GameControlScheme[] = [];
   if (!mobileOnly(draft)) {
     controls.push('keyboard');
@@ -634,7 +562,7 @@ export function suggestedSetup(draft: WizardDraft): Pick<WizardDraft, 'resolutio
   if (steam && draft.perspective !== 'ui-2d') controls.push('gamepad');
   if (draft.os.includes('steam-deck') && !controls.includes('gamepad')) controls.push('gamepad');
   if (draft.stores.includes('mobile') || mobileOnly(draft)) controls.push('touch');
-  const pixelResolution = draft.pixelSize <= 8 ? '320x180' : draft.pixelSize <= 16 ? '480x270' : '640x360';
+  const pixelResolution = pixelSize <= 8 ? '320x180' : pixelSize <= 16 ? '480x270' : '640x360';
   return {
     resolution: mobileOnly(draft) ? '720x1280' : pixel ? pixelResolution : '1920x1080',
     scaling: pixel ? 'pixel-perfect' : 'fit',
@@ -642,8 +570,8 @@ export function suggestedSetup(draft: WizardDraft): Pick<WizardDraft, 'resolutio
   };
 }
 
-export function withSuggestedSetup(draft: WizardDraft, templateId?: string): WizardDraft {
-  const suggestion = suggestedSetup(draft);
+export function withSuggestedSetup(draft: WizardDraft, templateId?: string, looks: readonly LookFacts[] = []): WizardDraft {
+  const suggestion = suggestedSetup(draft, looks);
   return {
     ...draft,
     ...(templateId !== undefined ? { templateId } : {}),
@@ -653,50 +581,10 @@ export function withSuggestedSetup(draft: WizardDraft, templateId?: string): Wiz
   };
 }
 
-// ---------- draft persistence ----------
+// ---------- remembered between games ----------
 
-// v3: the release screen is gone, so a v2 draft's Steam defaults must not become answers.
-const DRAFT_KEY = 'pixo:new-game-draft.v3';
-const STEP_KEY = 'pixo:new-game-draft-step.v3';
-const RETIRED_KEYS = ['pixo:new-game-draft', 'pixo:new-game-draft-step', 'pixo:new-game-draft.v2', 'pixo:new-game-draft-step.v2'];
 const STUDIO_KEY = 'pixo:new-game-studio';
 const SCOPE_KEY = 'pixo:new-game-last-scope';
-let memoryReferences: WizardReference[] = [];
-
-/** The draft survives closing the dialog and reloading; a broken or foreign value starts fresh. */
-export interface StoredDraft { draft: WizardDraft; step: WizardStepId }
-
-export function loadDraft(): StoredDraft | null {
-  try {
-    for (const key of RETIRED_KEYS) localStorage.removeItem(key);
-    const raw = localStorage.getItem(DRAFT_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<WizardDraft>;
-    if (!parsed || typeof parsed !== 'object') return null;
-    const draft = { ...emptyDraft(), ...parsed };
-    if (draft.modules !== undefined) {
-      if (!Array.isArray(draft.modules)) delete draft.modules;
-      else draft.modules = [...new Set(draft.modules.filter(isGameHelperId))];
-    }
-    const step = localStorage.getItem(STEP_KEY) ?? '';
-    return { draft, step: (WIZARD_STEP_IDS as readonly string[]).includes(step) ? step as WizardStepId : 'size' };
-  } catch {
-    return null;
-  }
-}
-
-export function saveDraft(draft: WizardDraft, step: WizardStepId): void {
-  try {
-    localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
-    localStorage.setItem(STEP_KEY, step);
-  } catch { /* The wizard works without browser storage; the draft is then lost on close. */ }
-}
-
-export function clearDraft(): void {
-  try { localStorage.removeItem(DRAFT_KEY); localStorage.removeItem(STEP_KEY); } catch { /* nothing stored */ }
-  for (const reference of memoryReferences) URL.revokeObjectURL(reference.url);
-  memoryReferences = [];
-}
 
 /** A developer's name is the same on their next game. */
 export function rememberedStudio(): string {
@@ -716,11 +604,8 @@ export function rememberedScope(): GameScope | '' {
 }
 
 export function rememberScope(scope: WizardDraft['scope']): void {
-  try { if (scope) localStorage.setItem(SCOPE_KEY, scope); } catch { /* the next game asks without a preselection */ }
+  try { if (scope) localStorage.setItem(SCOPE_KEY, scope); } catch { /* the next game starts at the middle size */ }
 }
-
-export function draftReferences(): WizardReference[] { return memoryReferences; }
-export function setDraftReferences(references: WizardReference[]): void { memoryReferences = references; }
 
 /** A Windows- and engine-safe file name under `art/references/`. */
 export function referencePath(file: File, index: number): string {

@@ -9,7 +9,7 @@ import {
 } from '@openpixo/contracts';
 import { useT } from '../../i18n';
 import type { Dict } from '../../i18n/types';
-import styles from './GameSetupWizard.module.css';
+import styles from './SetupFields.module.css';
 
 const fields = [
   ['world', GAME_WORLDS],
@@ -30,6 +30,12 @@ export function kitRequirements(t: ReturnType<typeof useT>, conflicts: readonly 
     const options = supported.map(value => t(`${prefix}.${value}` as keyof Dict)).join(' / ');
     return t('game.launcher.architecture.requirement', { label, options });
   }).join(' · ');
+}
+
+/** The answers a starter cannot do, in the words the user picked them by. */
+export function conflictingAnswers(t: ReturnType<typeof useT>, conflicts: readonly GameTemplateConflict[], locale: string): string {
+  return new Intl.ListFormat(locale).format(conflicts.map(({ field, requested }) =>
+    t(`${field === 'perspective' ? 'game.wizard.perspective' : `game.launcher.architecture.${field}`}.${requested}` as keyof Dict)));
 }
 
 /** These optional choices describe the desired game even if it needs a plain starter. */

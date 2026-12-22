@@ -1,67 +1,67 @@
-// Which installed art styles the setup dialog offers, and in what order.
+// Which installed looks the new-game popups offer, and in what order.
 import type { ArtStyle, GamePerspective } from '@openpixo/contracts';
 import type { GenrePreset } from './wizard-state';
 
-/** The 2D looks, most common first. `sprite-diorama` is 2D and 3D and keeps this place whenever 2D shows. */
-export const WIZARD_STYLE_ORDER_2D = [
-  'pixel-16-bit', 'pixel-8-bit', 'isometric-pixel', 'sprite-diorama', 'crt-card-table', 'cel-anime', 'chibi-cute',
-  'cozy-pastel', 'flat-vector', 'watercolor-storybook', 'painted-fantasy', 'painted-cutout', 'dark-gothic',
+/**
+ * The looks in the order they are offered. 2D and 3D are mixed, and the first
+ * nine are what a popup shows before "show all", so they differ clearly from one another.
+ */
+export const LOOK_ORDER = [
+  'pixel-16-bit', 'cel-anime', 'low-poly-3d', 'painted-fantasy', 'cozy-pastel', 'toon-3d', 'watercolor-storybook',
+  'isometric-pixel', 'flat-vector', 'voxel-3d', 'chibi-cute', 'dark-gothic', 'sprite-diorama', 'painted-cutout',
+  'pixel-8-bit', 'retro-low-poly', 'crt-card-table',
 ] as const;
 
-export const WIZARD_STYLE_ORDER_3D = ['toon-3d', 'low-poly-3d', 'voxel-3d', 'retro-low-poly'] as const;
-
 /**
- * Installed styles the dialog does not offer. They are not deleted: older
+ * Installed styles the popups do not offer. They are not deleted: older
  * projects and the Store still use them.
  */
-export const WIZARD_HIDDEN_STYLES = ['horde-topdown', 'vaporwave-crt', 'ink-woodcut'] as const;
+export const HIDDEN_LOOKS = ['horde-topdown', 'vaporwave-crt', 'ink-woodcut'] as const;
 
 /**
  * Styles made for one genre, offered first when the user picked it, even when
  * they are hidden otherwise. A survivors-like setup never saw `horde-topdown`,
  * the style built for crowded screens (2026-11-16).
  */
-export const WIZARD_GENRE_STYLES: Partial<Record<GenrePreset, readonly string[]>> = {
+export const GENRE_LOOKS: Partial<Record<GenrePreset, readonly string[]>> = {
   survivors: ['horde-topdown'],
 };
 
+export interface LookContext {
+  /** What the chosen view needs; a view that is both, or none yet, favours neither. */
+  dimension?: '2d' | '3d' | 'both' | null;
+  genre?: GenrePreset | 'custom' | '';
+  perspective?: GamePerspective | '';
+  /** Looks already picked. They are always offered, whatever else is answered. */
+  picked?: readonly string[];
+}
+
 /**
- * The styles the setup dialog offers for a game's view, in order:
- * - only styles that fit the view's dimension (2D or 3D); a view that is both,
- *   or none yet, offers all, and when nothing fits, everything is offered rather
- *   than nothing;
- * - the curated styles first, in their curated order: the 2D ones, then the 3D
- *   ones, except that a 3D-only view lists `sprite-diorama` after the 3D ones;
- * - then any other installed style (a user's or community plugin), in the order
- *   the daemon listed them;
- * - the hidden styles never, unless `chosenStyleId` is one of them (an older
- *   project being edited), which then comes last so the user still sees it;
- * - before all of them, styles matching the selected camera and the genre.
+ * Every look on offer, best fit first. The other answers only change the order:
+ * a look that does not match the view stays pickable, because the look is a
+ * starting point and the view can still change. Styles from other plugins follow
+ * the known ones in the order the daemon listed them.
  */
-export function wizardStyleList(
-  styles: readonly ArtStyle[],
-  dimension: '2d' | '3d' | 'both' | null,
-  chosenStyleId = '',
-  genre: GenrePreset | 'custom' | '' | null = null,
-  perspective: GamePerspective | '' = '',
-): ArtStyle[] {
-  const fitting = dimension === '2d' || dimension === '3d' ? styles.filter(style => style.dimension.includes(dimension)) : [...styles];
-  const offered = fitting.length ? fitting : [...styles];
-  const curated: readonly string[] = dimension === '3d'
-    ? [...WIZARD_STYLE_ORDER_3D, ...WIZARD_STYLE_ORDER_2D]
-    : [...WIZARD_STYLE_ORDER_2D, ...WIZARD_STYLE_ORDER_3D];
-  const hidden: readonly string[] = WIZARD_HIDDEN_STYLES;
+export function orderLooks(styles: readonly ArtStyle[], { dimension = null, genre = '', perspective = '', picked = [] }: LookContext = {}): ArtStyle[] {
+  const fits = (style: ArtStyle) => (dimension !== '2d' && dimension !== '3d') || style.dimension.includes(dimension);
+  const special = perspective === 'isometric-2d' ? ['isometric-pixel']
+    : (genre && genre !== 'custom' ? GENRE_LOOKS[genre] ?? [] : []).filter(id => id !== 'horde-topdown' || !perspective || perspective === 'top-down-2d');
   const rank = (style: ArtStyle) => {
-    const place = curated.indexOf(style.id);
-    return place >= 0 ? place : curated.length;
+    const place = (LOOK_ORDER as readonly string[]).indexOf(style.id);
+    return (place < 0 ? LOOK_ORDER.length : place) + (fits(style) ? 0 : 1000) - (special.includes(style.id) && fits(style) ? 2000 : 0);
   };
-  // Array.prototype.sort is stable, so styles outside the curated list keep the daemon's order.
-  const forGenre: readonly string[] = genre && genre !== 'custom' ? WIZARD_GENRE_STYLES[genre] ?? [] : [];
-  const preferred = perspective === 'isometric-2d' ? ['isometric-pixel'] :
-    forGenre.filter(id => id !== 'horde-topdown' || !perspective || perspective === 'top-down-2d');
-  const first = preferred.flatMap(id => fitting.filter(style => style.id === id));
-  const rest = offered.filter(style => !first.includes(style));
-  const visible = rest.filter(style => !hidden.includes(style.id)).sort((a, b) => rank(a) - rank(b));
-  const kept = rest.filter(style => hidden.includes(style.id) && style.id === chosenStyleId);
-  return [...first, ...visible, ...kept];
+  // Array.prototype.sort is stable, so styles outside the known list keep the daemon's order.
+  return styles
+    .filter(style => !(HIDDEN_LOOKS as readonly string[]).includes(style.id) || picked.includes(style.id) || (special.includes(style.id) && fits(style)))
+    .sort((a, b) => rank(a) - rank(b));
+}
+
+/** The first `count` looks, with every picked one among them so a pick never drops out of sight. */
+export function shownLooks(looks: readonly ArtStyle[], picked: readonly string[], count: number): ArtStyle[] {
+  if (looks.length <= count) return [...looks];
+  const beyond = looks.slice(count).filter(look => picked.includes(look.id));
+  const first = looks.slice(0, count);
+  const kept = first.filter(look => picked.includes(look.id)).length;
+  let open = count - beyond.length - kept;
+  return [...first.filter(look => picked.includes(look.id) || open-- > 0), ...beyond];
 }

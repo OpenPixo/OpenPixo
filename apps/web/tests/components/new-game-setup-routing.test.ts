@@ -9,7 +9,7 @@ import {
 
 const image = new File(['x'], 'cave.png', { type: 'image/png' });
 
-afterEach(() => sessionStorage.clear());
+afterEach(() => { sessionStorage.clear(); localStorage.clear(); });
 
 describe('homeSubmitOpensSetup', () => {
   it('sends a plain idea, with or without images, to the setup dialog', () => {
@@ -43,23 +43,29 @@ describe('homeSubmitOpensSetup', () => {
 });
 
 describe('newGameNeedsSetup', () => {
-  const complete = { genre: 'x', platforms: ['web' as const], art: { styleId: 'a' }, display: { width: 640, height: 360 }, controls: ['mouse' as const] };
   const planning = { status: 'planning' as const, startedAt: 1 };
 
-  it('is true only for a game about to be planned with an unfinished setup', () => {
+  it('is true only for a game about to be planned that was never set up', () => {
     expect(newGameNeedsSetup({ gamePlan: planning })).toBe(true);
-    expect(newGameNeedsSetup({ gamePlan: planning, gameSetup: { genre: 'x' } })).toBe(true);
-    expect(newGameNeedsSetup({ gamePlan: planning, gameSetup: complete })).toBe(false);
     expect(newGameNeedsSetup({ gamePlan: { status: 'approved', startedAt: 1, approvedAt: 2 } })).toBe(false);
     // An imported game has no plan state, so nothing interrupts it.
     expect(newGameNeedsSetup({})).toBe(false);
     expect(newGameNeedsSetup(null)).toBe(false);
   });
 
-  it('remembers that the user closed it for this session, per project', () => {
+  it('never asks again about answers the new-game dialog let the user leave open', () => {
+    // What the dialog stores when only the idea and the size were given: no genre, no look.
+    expect(newGameNeedsSetup({ gamePlan: planning, gameSetup: { pitch: 'A fox that lights lamps', scope: 'crafted' } })).toBe(false);
+    expect(newGameNeedsSetup({ gamePlan: planning, gameSetup: { genre: 'x' } })).toBe(false);
+    expect(newGameNeedsSetup({ gamePlan: planning, gameSetup: {} })).toBe(false);
+  });
+
+  it('remembers that the user closed it, per project and after a restart', () => {
     expect(setupGateClosed('a')).toBe(false);
     closeSetupGate('a');
     expect(setupGateClosed('a')).toBe(true);
     expect(setupGateClosed('b')).toBe(false);
+    sessionStorage.clear();
+    expect(setupGateClosed('a')).toBe(true);
   });
 });

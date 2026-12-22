@@ -64,7 +64,8 @@ Release flags from older setups (the new-game dialog no longer asks these):
   --playtime <id>            ${GAME_PLAYTIMES.join('|')}
   --price <id>               ${GAME_PRICE_TIERS.join('|')} (US dollars)
   --platform <list>          ${GAME_TARGET_PLATFORMS.join(',')}
-  --style <id>               Installed art style (also the project default style).
+  --style <list>             An installed art style, which becomes the project default, or 2-${GAME_SETUP_LIMITS.styleOptions}
+                             comma-separated ones to compare: planning makes one sample in each.
   --art-direction <text>     Look in your own words.
   --art-source <id>          ${GAME_ART_SOURCES.join('|')}
   --palette <list>           Hex colours, e.g. "#182238,#F0D8A8".
@@ -145,7 +146,11 @@ export async function gameSetupFromCliFlags(flags: SetupFlags, base?: GameProjec
   if (str('platform') !== undefined) setup.platforms = list(str('platform')!);
   if (str('controls') !== undefined) setup.controls = list(str('controls')!);
   if (str('notes') !== undefined) setup.notes = str('notes');
-  if (str('style') !== undefined) art.styleId = str('style') || undefined;
+  if (str('style') !== undefined) {
+    const looks = list(str('style')!);
+    art.styleId = looks.length === 1 ? looks[0] : undefined;
+    art.styleOptions = looks.length > 1 ? looks : undefined;
+  }
   if (str('art-direction') !== undefined) art.direction = str('art-direction');
   if (str('palette') !== undefined) art.palette = list(str('palette')!);
   if (str('reference') !== undefined) art.references = list(str('reference')!);
@@ -200,6 +205,7 @@ export function formatGameSetup(result: GameProjectSetupResponse): string {
   row('platforms', setup.platforms?.join(','));
   row('art-source', setup.art?.source);
   row('style', setup.art?.styleId);
+  row('styles-to-compare', setup.art?.styleOptions?.join(','));
   row('direction', setup.art?.direction);
   row('palette', setup.art?.palette?.join(','));
   row('pixel-size', setup.art?.pixelSize?.toString());

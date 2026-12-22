@@ -2,53 +2,45 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { gameSetupMissingSteps, parseGameProjectSetup, type GameTemplateSummary } from '@openpixo/contracts';
 import {
-  FEATURED_GENRES,
   GENRE_GROUPS,
   GENRE_VALUES,
   SAMPLE_TEMPLATE_ID,
   buildKickoffMessage,
-  clearDraft,
   draftToSetup,
   emptyDraft,
+  engineChoices,
   engineInstallHelp,
   folderNameFromTitle,
-  furthestReachableStep,
-  gameFolderName,
   integerScaleTo1080p,
   kickoffPrompt,
-  loadDraft,
+  lookDimension,
+  lookPixelSize,
   markEdited,
   parseComparables,
   recommendedStarter,
   referencePath,
   resolutionChoices,
   runnableAlternative,
-  saveDraft,
   setupToDraft,
   starterEngineMissing,
   startersFor,
-  isBeginner,
-  perspectivesFor,
+  startingStarter,
   rememberScope,
   rememberedScope,
-  stepComplete,
-  stepProblems,
   suggestedLanguages,
   templateDraftDefaults,
+  withStarter,
   withSuggestedLanguages,
   withSuggestedSetup,
-  wizardSteps,
   type WizardDraft,
 } from '../../src/components/new-game/wizard-state';
 import { en } from '../../src/i18n/locales/en';
 import { zhCN } from '../../src/i18n/locales/zh-CN';
 
-const create = { mode: 'create' as const, locationReady: true };
-
 function filled(): WizardDraft {
   return {
     ...emptyDraft('godot4-2d'), title: 'Hollow Fox', scope: 'crafted', genre: 'metroidvania', perspective: 'side-2d',
-    styleId: 'pixel-16-bit', palette: ['#182238'], pixelSize: 16,
+    styleIds: ['pixel-16-bit'], palette: ['#182238'], pixelSize: 16,
     resolution: '480x270', scaling: 'pixel-perfect', controls: ['keyboard', 'gamepad'],
     // Answered by the user, not filled in by OpenPixo.
     edited: ['languages', 'display', 'controls'],
@@ -65,50 +57,17 @@ const templates = [
 const engine = (id: 'godot' | 'phaser' | 'threejs', available: boolean) =>
   ({ engine: id, name: id, templates: [], available, missingTools: [] });
 
-afterEach(() => { localStorage.clear(); clearDraft(); });
+const looks = [
+  { id: 'pixel-16-bit', dimension: ['2d' as const], medium: ['pixel'], constraints: { pixelSize: 16 } },
+  { id: 'pixel-8-bit', dimension: ['2d' as const], medium: ['pixel'], constraints: { pixelSize: 8 } },
+  { id: 'cel-anime', dimension: ['2d' as const], medium: ['painted'] },
+  { id: 'low-poly-3d', dimension: ['3d' as const], medium: ['3d'] },
+  { id: 'sprite-diorama', dimension: ['2d' as const, '3d' as const], medium: ['pixel'] },
+];
 
-describe('wizard gating', () => {
-  it('asks the experience question once, only of a new game', () => {
-    expect(wizardSteps('create', true)).toEqual(['experience', 'size', 'concept', 'view', 'art', 'setup', 'review']);
-    expect(wizardSteps('create', false)).toEqual(['size', 'concept', 'view', 'art', 'setup', 'review']);
-    expect(wizardSteps('edit', true)).toEqual(['size', 'concept', 'view', 'art', 'setup', 'review']);
-    // No screen asks where the game is sold.
-    expect(wizardSteps('create', true)).not.toContain('release');
-    expect(stepProblems(emptyDraft(), 'experience', create)).toEqual(['experience']);
-    expect(stepProblems(emptyDraft(), 'experience', { ...create, experience: 'first' })).toEqual([]);
-  });
+afterEach(() => localStorage.clear());
 
-  it('asks every new game for its size', () => {
-    expect(stepProblems(emptyDraft(), 'size', create)).toEqual(['scope']);
-    expect(stepProblems({ ...emptyDraft(), scope: 'quick' }, 'size', create)).toEqual([]);
-  });
-
-  it('asks a new game for its title and genre, and for who plays', () => {
-    const draft = emptyDraft();
-    expect(stepProblems(draft, 'concept', create)).toEqual(['title', 'genre']);
-    expect(stepProblems({ ...draft, title: 'x', genre: 'custom', genreCustom: '  ' }, 'concept', create)).toEqual(['genre']);
-    expect(stepProblems({ ...draft, title: 'x', genre: 'puzzle', players: [], languages: [] }, 'concept', create)).toEqual(['players', 'languages']);
-    // An existing project keeps its name.
-    expect(stepProblems({ ...draft, genre: 'puzzle' }, 'concept', { mode: 'edit' })).toEqual([]);
-    // Languages start as the UI's plus English (set by the dialog); a draft on its own starts in English.
-    expect(draft.languages).toEqual(['en']);
-    expect(draft.stores).toEqual([]);
-  });
-
-  it('asks a new game for its view and keeps 3D and HD-2D open to first-timers too', () => {
-    expect(stepProblems(emptyDraft(), 'view', create)).toEqual(['perspective']);
-    expect(stepProblems({ ...emptyDraft(), perspective: 'third-person-3d' }, 'view', create)).toEqual([]);
-    const beginner = { ...create, experience: 'first' as const };
-    expect(stepProblems({ ...emptyDraft(), perspective: 'third-person-3d' }, 'view', beginner)).toEqual([]);
-    expect(stepProblems({ ...emptyDraft(), perspective: 'hd-2d' }, 'view', beginner)).toEqual([]);
-    expect(stepProblems({ ...emptyDraft(), perspective: 'top-down-2d' }, 'view', beginner)).toEqual([]);
-    expect(perspectivesFor(true)).toHaveLength(9);
-    expect(perspectivesFor(false)).toEqual(perspectivesFor(true));
-    expect(perspectivesFor(true)).toContain('isometric-3d');
-    expect(isBeginner({ mode: 'edit', experience: 'first' })).toBe(false);
-    expect(stepProblems({ ...emptyDraft(), perspective: '' }, 'view', { mode: 'edit' })).toEqual([]);
-  });
-
+describe('setup round trips', () => {
   it('round-trips architecture separately from perspective and suggests mouse input for an angled 3D camera', () => {
     const architecture = { world: 'rooms', combat: 'active', progression: 'loot' } as const;
     const draft = setupToDraft({ genre: 'action RPG', perspective: 'isometric-3d', architecture });
@@ -117,10 +76,8 @@ describe('wizard gating', () => {
     const suggested = withSuggestedSetup(draft);
     expect(suggested.controls).toEqual(['keyboard', 'mouse']);
     expect(recommendedStarter(suggested, templates, undefined)).toBe('threejs-vite');
-    saveDraft(suggested, 'view');
-    const restored = loadDraft()!.draft;
-    expect(draftToSetup(restored)).toMatchObject({ architecture, perspective: 'isometric-3d' });
-    expect(draftToSetup({ ...restored, architecture: {} })).not.toHaveProperty('architecture');
+    expect(draftToSetup(suggested)).toMatchObject({ architecture, perspective: 'isometric-3d' });
+    expect(draftToSetup({ ...suggested, architecture: {} })).not.toHaveProperty('architecture');
     expect(draftToSetup(setupToDraft({ genre: 'roguelike' }))).not.toHaveProperty('architecture');
   });
 
@@ -141,48 +98,12 @@ describe('wizard gating', () => {
     const custom = 'a city-building action RPG';
     expect(setupToDraft({ genre: custom })).toMatchObject({ genre: 'custom', genreCustom: custom });
   });
-
-  it('blocks art and tech until answered, and an engine is only asked of a new game', () => {
-    const draft = emptyDraft();
-    expect(stepProblems(draft, 'art', create)).toEqual(['style']);
-    expect(stepProblems({ ...draft, styleId: 'custom' }, 'art', create)).toEqual(['direction']);
-    expect(stepProblems({ ...draft, styleId: 'custom', direction: 'paper cut-outs' }, 'art', create)).toEqual([]);
-
-    expect(stepProblems(draft, 'setup', create)).toEqual(['template', 'resolution', 'controls']);
-    expect(stepProblems(draft, 'setup', { mode: 'edit' })).toEqual(['resolution', 'controls']);
-    expect(stepProblems({ ...draft, templateId: 'x', resolution: 'custom', customWidth: '10', customHeight: '200', controls: ['touch'] }, 'setup', create))
-      .toEqual(['resolution']);
-    expect(stepProblems({ ...draft, templateId: 'x', resolution: 'custom', customWidth: '800', customHeight: '600', controls: ['touch'] }, 'setup', create))
-      .toEqual([]);
-    // A first-timer's restored draft may hold a starter they are no longer offered.
-    expect(stepProblems({ ...filled(), templateId: 'threejs-vite' }, 'setup', { ...create, allowedTemplateIds: ['phaser3-vite', 'godot4-2d'] }))
-      .toEqual(['template']);
-  });
-
-  it('only lets Create through when every screen, the folder and the location are ready', () => {
-    expect(stepComplete(filled(), 'review', create)).toBe(true);
-    expect(stepComplete(filled(), 'review', { mode: 'create', locationReady: false })).toBe(false);
-    expect(stepProblems({ ...filled(), name: 'bad:name' }, 'review', create)).toEqual(['name']);
-    expect(stepProblems({ ...filled(), controls: [] }, 'review', create)).toEqual(['controls']);
-    expect(stepComplete({ ...filled(), title: '', name: '' }, 'review', { mode: 'edit' })).toBe(true);
-  });
-
-  it('never opens a screen past the first incomplete one', () => {
-    const steps = wizardSteps('create');
-    expect(furthestReachableStep(emptyDraft(), create, steps)).toBe(0);
-    expect(furthestReachableStep({ ...filled(), genre: '' }, create, steps)).toBe(1);
-    expect(furthestReachableStep({ ...filled(), perspective: '' }, create, steps)).toBe(2);
-    expect(furthestReachableStep({ ...filled(), styleId: '' }, create, steps)).toBe(3);
-    expect(furthestReachableStep({ ...filled(), controls: [] }, create, steps)).toBe(4);
-    expect(furthestReachableStep(filled(), create, steps)).toBe(5);
-  });
 });
 
 describe('folder name', () => {
-  it('follows the title until the user names it, and keeps other scripts', () => {
-    expect(gameFolderName({ title: 'Hollow Fox', name: '' })).toBe('Hollow Fox');
-    expect(gameFolderName({ title: '沉城之狐', name: '' })).toBe('沉城之狐');
-    expect(gameFolderName({ title: 'Hollow Fox', name: ' hollow-fox ' })).toBe('hollow-fox');
+  it('keeps a title in other scripts', () => {
+    expect(folderNameFromTitle('Hollow Fox')).toBe('Hollow Fox');
+    expect(folderNameFromTitle('沉城之狐')).toBe('沉城之狐');
   });
 
   it('turns an awkward title into a usable folder rather than an error', () => {
@@ -202,15 +123,46 @@ describe('starters', () => {
     expect(ids('side-2d', SAMPLE_TEMPLATE_ID)).toContain(SAMPLE_TEMPLATE_ID);
   });
 
-  it('keeps 3D starters available to first-timers while still recommending 2D web first when perspective is open', () => {
-    const ids = (perspective: WizardDraft['perspective']) => startersFor({ perspective, templateId: '' }, templates, true).map(item => item.id);
-    expect(ids('side-2d')).toEqual(['godot4-2d', 'phaser3-vite']);
-    expect(ids('third-person-3d')).toEqual(['godot4-3d', 'threejs-vite']);
-    expect(ids('')).toEqual(['godot4-2d', 'godot4-3d', 'phaser3-vite', 'threejs-vite']);
-    expect(recommendedStarter({ ...base(), perspective: '' }, templates, [engine('godot', true), engine('phaser', true), engine('threejs', true)], true))
-      .toBe('phaser3-vite');
-    expect(recommendedStarter({ ...base(), perspective: 'side-2d' }, [...templates, template('cocos-2d', 'Cocos · 2D', 'cocos-creator')],
-      [engine('godot', true), engine('phaser', true)], true)).toBe('phaser3-vite');
+  it('recommends 2D on the web while the view is open, and follows a look that is only 3D', () => {
+    const ready = [engine('godot', true), engine('phaser', true), engine('threejs', true)];
+    const open = { ...base(), perspective: '' as const };
+    expect(recommendedStarter(open, templates, ready)).toBe('phaser3-vite');
+    expect(recommendedStarter(open, templates, ready, '3d')).toBe('threejs-vite');
+    expect(recommendedStarter(open, templates, ready, '2d')).toBe('phaser3-vite');
+    // The view is the more definite answer.
+    expect(recommendedStarter(base(), templates, ready, '3d')).toBe('phaser3-vite');
+    expect(recommendedStarter({ ...open, perspective: 'hd-2d' }, templates, ready, '3d')).toBe('threejs-vite');
+  });
+
+  it('shows every plain engine whatever the view, and opens the view again when one that cannot do it is picked', () => {
+    const draft: WizardDraft = { ...emptyDraft(), perspective: 'side-2d', architecture: { combat: 'active' } };
+    expect(engineChoices(draft, templates).map(item => item.id)).toEqual(['godot4-2d', 'godot4-3d', 'phaser3-vite', 'threejs-vite']);
+    const three = templates.find(item => item.id === 'threejs-vite')!;
+    const picked = withStarter(draft, three);
+    expect(picked.conflicts.map(conflict => conflict.field)).toEqual(['perspective']);
+    expect(picked.draft).toMatchObject({ templateId: 'threejs-vite', perspective: '', architecture: { combat: 'active' } });
+    const fitting = withStarter(draft, templates.find(item => item.id === 'godot4-2d')!);
+    expect(fitting.conflicts).toEqual([]);
+    expect(fitting.draft.perspective).toBe('side-2d');
+  });
+
+  it('keeps the engine the user picked when only its 2D or 3D half has to change', () => {
+    const ready = [engine('godot', true), engine('phaser', true), engine('threejs', true)];
+    const start = (draft: WizardDraft) => startingStarter(draft, templates, recommendedStarter(draft, templates, ready), ready)?.id;
+    expect(start({ ...emptyDraft('godot4-2d'), perspective: 'side-2d' })).toBe('godot4-2d');
+    expect(start({ ...emptyDraft('godot4-2d'), perspective: 'first-person-3d' })).toBe('godot4-3d');
+    expect(start({ ...emptyDraft('phaser3-vite'), perspective: 'first-person-3d' })).toBe('threejs-vite');
+    expect(start(emptyDraft())).toBe('phaser3-vite');
+  });
+
+  it('reads 2D, 3D and pixel art from the picked looks only when they agree', () => {
+    expect(lookDimension({ styleIds: [] }, looks)).toBeNull();
+    expect(lookDimension({ styleIds: ['low-poly-3d'] }, looks)).toBe('3d');
+    expect(lookDimension({ styleIds: ['low-poly-3d', 'cel-anime'] }, looks)).toBeNull();
+    expect(lookDimension({ styleIds: ['sprite-diorama'] }, looks)).toBeNull();
+    expect(lookPixelSize({ styleIds: ['pixel-8-bit'] }, looks)).toBe(8);
+    expect(lookPixelSize({ styleIds: ['pixel-16-bit', 'cel-anime'] }, looks)).toBe(0);
+    expect(lookPixelSize({ styleIds: [] }, looks)).toBe(0);
   });
 
   it('builds a kickoff message that preserves the idea and names installed packs and motion characters', () => {
@@ -254,13 +206,11 @@ describe('starters', () => {
     const kit: GameTemplateSummary = { ...template('godot4-story', 'Godot 4 story kit · 2D', 'godot'), genres: ['visual-novel'] };
     const withKit = [...templates, kit];
     const ready = [engine('godot', true), engine('phaser', true)];
-    const ids = (genre: WizardDraft['genre'], beginner = false) =>
-      startersFor({ perspective: 'side-2d', templateId: '', genre }, withKit, beginner).map(item => item.id);
+    const ids = (genre: WizardDraft['genre']) =>
+      startersFor({ perspective: 'side-2d', templateId: '', genre }, withKit).map(item => item.id);
     expect(ids('platformer')).toEqual(['godot4-2d', 'phaser3-vite']);
     expect(ids('')).toEqual(['godot4-2d', 'phaser3-vite']);
     expect(ids('visual-novel')).toEqual(['godot4-2d', 'phaser3-vite', 'godot4-story']);
-    // A first-timer may start from a 2D Godot kit too.
-    expect(ids('visual-novel', true)).toEqual(['godot4-2d', 'phaser3-vite', 'godot4-story']);
     // A kit chosen for one genre is not kept after the genre changes.
     expect(startersFor({ perspective: 'side-2d', templateId: 'godot4-story', genre: 'platformer' }, withKit).map(item => item.id)).not.toContain('godot4-story');
     expect(recommendedStarter({ ...base(), genre: 'visual-novel' }, withKit, ready)).toBe('godot4-story');
@@ -304,18 +254,6 @@ describe('an engine this computer does not have', () => {
     expect(starterEngineMissing(SAMPLE_TEMPLATE_ID, templates, [engine('phaser', false)])).toBeNull();
   });
 
-  it('keeps the engine step and Create closed until it is installed or switched', () => {
-    const draft = filled();
-    const missing = { ...create, engineMissing: true };
-    expect(stepProblems(draft, 'setup', missing)).toEqual(['engine']);
-    expect(stepProblems(draft, 'review', missing)).toEqual(['engine']);
-    expect(stepComplete(draft, 'review', missing)).toBe(false);
-    expect(furthestReachableStep(draft, missing)).toBe(4);
-    // No starter yet is a different problem, and an existing project picks no engine here.
-    expect(stepProblems({ ...draft, templateId: '' }, 'setup', missing)).toEqual(['template']);
-    expect(stepProblems(draft, 'setup', { mode: 'edit', engineMissing: true })).toEqual([]);
-  });
-
   it('offers a starter that runs here, for the same perspective', () => {
     const draft = { stores: [] as WizardDraft['stores'], scope: 'long' as const, steamLater: true, perspective: 'side-2d' as const, templateId: 'godot4-2d' };
     expect(runnableAlternative(draft, templates, machine)?.id).toBe('phaser3-vite');
@@ -354,6 +292,11 @@ describe('technical suggestions', () => {
     expect(withSuggestedSetup({ ...filled(), resolution: '1920x1080', scaling: 'stretch', controls: ['gamepad'] }))
       .toMatchObject({ resolution: '1920x1080', scaling: 'stretch', controls: ['gamepad'] });
     expect(withSuggestedSetup(filled(), 'phaser3-vite').templateId).toBe('phaser3-vite');
+    // A pixel look sizes the screen for pixels without becoming the user's own pixel size.
+    const pixel = withSuggestedSetup({ ...emptyDraft(), styleIds: ['pixel-8-bit'] }, undefined, looks);
+    expect(pixel).toMatchObject({ resolution: '320x180', scaling: 'pixel-perfect', pixelSize: 0 });
+    expect(resolutionChoices(pixel, looks)[0]).toBe('320x180');
+    expect(withSuggestedSetup({ ...emptyDraft(), styleIds: ['pixel-8-bit', 'cel-anime'] }, undefined, looks).resolution).toBe('1920x1080');
   });
 });
 
@@ -376,8 +319,11 @@ describe('wizard answers', () => {
     expect(parseGameProjectSetup(setup).ok).toBe(true);
     // No store and no platform, and still not unfinished.
     expect(gameSetupMissingSteps(setup)).toEqual([]);
-    // A written direction without a catalogue style is stored as direction only.
-    expect(draftToSetup({ ...filled(), styleId: 'custom', direction: 'paper' }).art).toEqual({ direction: 'paper', palette: ['#182238'], pixelSize: 16 });
+    // A written direction needs no look, and several looks are looks to compare.
+    expect(draftToSetup({ ...filled(), styleIds: [], direction: 'paper' }).art).toEqual({ direction: 'paper', palette: ['#182238'], pixelSize: 16 });
+    const compared = draftToSetup({ ...filled(), styleIds: ['cel-anime', 'low-poly-3d'], palette: [], pixelSize: 0 });
+    expect(compared.art).toEqual({ styleOptions: ['cel-anime', 'low-poly-3d'] });
+    expect(setupToDraft(compared).styleIds).toEqual(['cel-anime', 'low-poly-3d']);
   });
 
   /* 2026-11-19: a first-timer is not shown the languages, yet a Chinese UI stored ["zh-Hans","en"]. */
@@ -427,7 +373,7 @@ describe('wizard answers', () => {
     expect(parseComparables('  ')).toEqual([]);
   });
 
-  it('round-trips a stored setup back into the wizard', () => {
+  it('round-trips a stored setup back into the popup', () => {
     const setup = draftToSetup({ ...filled(), genre: 'custom', genreCustom: 'rhythm fighter', resolution: 'custom', customWidth: '800', customHeight: '600',
       comparables: 'Hollow Knight, Ori', artSource: 'own', scope: 'long', steamLater: true });
     const draft = setupToDraft(setup);
@@ -441,21 +387,6 @@ describe('wizard answers', () => {
     // A project with no setup at all gets the same starting point as a new game.
     expect(setupToDraft(null)).toEqual(emptyDraft());
     expect(setupToDraft({ scope: 'long', release: { steamLater: true } })).toMatchObject({ scope: 'long', steamLater: true });
-  });
-
-  it('keeps the draft across closing and reloading, and forgets a broken or older one', () => {
-    expect(loadDraft()).toBeNull();
-    saveDraft(filled(), 'art');
-    expect(loadDraft()).toEqual({ draft: filled(), step: 'art' });
-    localStorage.setItem('pixo:new-game-draft.v3', '{broken');
-    expect(loadDraft()).toBeNull();
-    saveDraft(filled(), 'view');
-    clearDraft();
-    expect(loadDraft()).toBeNull();
-    // A draft from before the release screen went away is dropped, with its Steam defaults.
-    localStorage.setItem('pixo:new-game-draft.v2', JSON.stringify({ ...filled(), stores: ['steam'] }));
-    expect(loadDraft()).toBeNull();
-    expect(localStorage.getItem('pixo:new-game-draft.v2')).toBeNull();
   });
 
   it('preselects the size chosen for the last game', () => {
@@ -520,18 +451,11 @@ describe('wizard answers', () => {
     expect(draftToSetup(setupToDraft(older)).art).toEqual(older.art);
   });
 
-  it('features twelve genres that all exist, each a preset in a group', () => {
-    expect(FEATURED_GENRES).toEqual(['platformer', 'metroidvania', 'survivors', 'roguelike', 'deckbuilder', 'puzzle',
-      'tower-defense', 'life-sim', 'idle', 'shooter', 'turn-based-rpg', 'visual-novel']);
+  it('lists every genre once, and explains each in both languages', () => {
     const grouped = GENRE_GROUPS.flatMap(group => group.genres as readonly string[]);
-    for (const genre of FEATURED_GENRES) {
-      expect(GENRE_VALUES[genre]).toBeTruthy();
-      expect(grouped).toContain(genre);
-    }
     expect(new Set(grouped).size).toBe(grouped.length);
     expect(Object.keys(GENRE_VALUES).sort()).toEqual([...grouped].sort());
-    // Every genre, and "something else", explains itself in both languages.
-    for (const genre of [...Object.keys(GENRE_VALUES), 'custom']) {
+    for (const genre of Object.keys(GENRE_VALUES)) {
       expect(en[`game.wizard.genreHint.${genre}` as keyof typeof en]).toBeTruthy();
       expect(zhCN[`game.wizard.genreHint.${genre}` as keyof typeof zhCN]).toBeTruthy();
     }
@@ -541,8 +465,6 @@ describe('wizard answers', () => {
     const setup = draftToSetup({ ...filled(), genre: 'idle' });
     expect(setup.genre).toBe('idle / incremental clicker');
     expect(setupToDraft(setup)).toMatchObject({ genre: 'idle', genreCustom: '' });
-    saveDraft({ ...filled(), genre: 'idle' }, 'concept');
-    expect(loadDraft()?.draft.genre).toBe('idle');
   });
 
   it('keeps the stored English genre words when the labels are renamed', () => {

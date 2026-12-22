@@ -42,15 +42,19 @@ Every style ships `previews/cover.webp`, registered as
 `"previews": ["previews/cover.webp"]`. `previews/PROMPT.md` beside each cover
 records the generation prompt and export notes. Cover rules:
 
-- WebP, opaque sRGB, 1200 × 900 pixels, landscape 4:3.
-- Show one original game-art subject with enough surrounding space for a
-  thumbnail crop. Keep the focal subject within the middle 80% of the image.
-- Follow that manifest's palette, positive fragment and negative fragment.
-  Keep backgrounds appropriate to the sample; avoid baked-in titles, captions,
-  logos, watermarks, third-party characters or artist imitations.
-- For pixel styles, preserve a single logical pixel grid and enlarge with
-  nearest-neighbor sampling. Do not blur pixel edges to reach the cover size.
-- An optional second sample is `previews/detail.webp`, also 1200 × 900, 4:3.
+- WebP, opaque sRGB, landscape 16:9, 1280 × 720 pixels. Pixel styles keep the
+  size they were made at, because resampling blurs the pixel grid.
+- Show a game screen, not an illustration: the camera, repeated tiles or models,
+  sprite size and small HUD that games with this look really use. The player
+  character is about a seventh to a third of the screen height, so the look
+  still reads at 150 pixels wide.
+- The styles in the new-game popups share one cast: a red-scarfed hero, green
+  slimes and a cottage with an orange roof. Only the look changes from picture
+  to picture, so a look is not mistaken for a kind of game.
+- Study well-known games for their camera and construction, and describe those
+  traits in the prompt. Never name a game or copy its characters, logo or UI.
+- Digits are fine. No titles, captions, logos or watermarks.
+- An optional second sample is `previews/detail.webp`, in the same format.
   Add it as the second `previews` entry. Paths are relative to the style
   folder; the first image is the gallery cover.
 

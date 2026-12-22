@@ -1,4 +1,5 @@
 import type { Request } from 'express';
+import { gameSetupStyleIds } from '@openpixo/contracts';
 import type { FirstRunGuidePrefs, GameProjectSetup, GameVerifyResult, RecipeRun } from '@openpixo/contracts';
 import { readAnalyticsContext, type AnalyticsContext, type AnalyticsService } from '../analytics.js';
 import { readAppConfig } from '../app-config.js';
@@ -138,7 +139,7 @@ export function gameCreatedProperties(input: {
     has_genre: Boolean(setup?.genre),
     has_pitch: Boolean(setup?.pitch),
     has_comparables: Boolean(setup?.comparables?.length),
-    has_style: Boolean(setup?.art?.styleId),
+    has_style: gameSetupStyleIds(setup).length > 0,
     has_palette: Boolean(setup?.art?.palette?.length),
     steam_later: setup?.release?.steamLater === true,
     suggested_count: setup?.suggested?.length ?? 0,

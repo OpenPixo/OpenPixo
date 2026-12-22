@@ -150,7 +150,7 @@ describe('making a game outside the desktop app', () => {
     const onCreated = vi.fn();
 
     render(<NewGameDialog initialPrompt="A neon stealth game" initialFiles={pictures} initialPack={pack} onClose={vi.fn()} onCreated={onCreated} />);
-    await screen.findByRole('radio', { name: 'Phaser 3 · 2D' });
+    await waitFor(() => expect(screen.getByTestId('engine-now').textContent).toContain('Phaser 3 · 2D'));
     fireEvent.click(await screen.findByTestId('new-game-pick-motion'));
     fireEvent.click(await screen.findByRole('button', { name: /Sora/ }));
     fireEvent.click(screen.getByTestId('new-game-submit'));

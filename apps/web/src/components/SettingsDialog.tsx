@@ -4685,7 +4685,7 @@ export function SettingsDialog({
                 </div>
               </div>
 
-              {/* Asked by the new-game dialog the first time; `pixo config set gameExperience <id>` writes the same value. */}
+              {/* Shapes how much the agent explains; `pixo config set gameExperience <id>` writes the same value. */}
               <div className="settings-general-block">
                 <div className="settings-general-block-head">
                   <h3 id="settings-game-experience">{t('settings.gameExperience')}</h3>
