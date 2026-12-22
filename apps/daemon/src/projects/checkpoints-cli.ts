@@ -1,21 +1,23 @@
 import { writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { PRODUCT_CLI_NAME } from '@openpixo/contracts';
-import type { CheckpointDiffTarget, ProjectCheckpointFileDiff } from '@openpixo/contracts';
+import type { CheckpointDiffTarget, CheckpointFileChange, GetProjectCheckpointResponse, ProjectCheckpoint, ProjectCheckpointFileDiff } from '@openpixo/contracts';
 import { resolveDaemonUrl } from '../daemon-url.js';
 
 const USAGE = `Usage:
   ${PRODUCT_CLI_NAME} project checkpoint list <projectId> [--json]
-  ${PRODUCT_CLI_NAME} project checkpoint show <projectId> <checkpointId> [--json]
+  ${PRODUCT_CLI_NAME} project checkpoint show <projectId> <checkpointId> [--run] [--json]
   ${PRODUCT_CLI_NAME} project checkpoint diff <projectId> <checkpointId> [--path <rel>] [--json]
   ${PRODUCT_CLI_NAME} project checkpoint file <projectId> <checkpointId> --path <rel> --side before|after --out <file|->
-  ${PRODUCT_CLI_NAME} project checkpoint restore <projectId> <checkpointId> --yes [--json]
+  ${PRODUCT_CLI_NAME} project checkpoint restore <projectId> <checkpointId> [--run] --yes [--json]
   ${PRODUCT_CLI_NAME} project checkpoint enable <projectId> --yes [--json]
 
 Options: --project <projectId> (instead of the positional project), --daemon-url <url>
 Diff shows the run's own change: the project when the run started against the run's end
 (or the current files while the run is still going). File writes one side of a changed file.
 Restore saves another checkpoint first. Enable creates a local Git repository and initial commit.
+--run undoes only that checkpoint's run: files that only runs going at the same time changed are
+kept. Show --run lists what it would put back, what it keeps, and which files those runs changed too.
 `;
 
 const ACTIONS = ['list', 'show', 'diff', 'file', 'restore', 'enable'] as const;
@@ -30,7 +32,7 @@ export async function runProjectCheckpointCli(args: string[]): Promise<void> {
     const { values, positionals } = parseArgs({ args, allowPositionals: true, options: {
       json: { type: 'boolean' }, yes: { type: 'boolean', short: 'y' },
       help: { type: 'boolean', short: 'h' }, project: { type: 'string' }, 'daemon-url': { type: 'string' },
-      path: { type: 'string' }, side: { type: 'string' }, out: { type: 'string' },
+      path: { type: 'string' }, side: { type: 'string' }, out: { type: 'string' }, run: { type: 'boolean' },
     } });
     json = values.json === true;
     if (values.help || !positionals.length) { process.stdout.write(USAGE); return; }
@@ -42,6 +44,7 @@ export async function runProjectCheckpointCli(args: string[]): Promise<void> {
     if (!ACTIONS.includes(action) || !projectId?.trim()
       || (needsCheckpoint ? !checkpointId : Boolean(checkpointId)) || targets.length) throw new Error(USAGE.trim());
     if (values.path !== undefined && action !== 'diff' && action !== 'file') throw new Error(USAGE.trim());
+    if (values.run && action !== 'show' && action !== 'restore') throw new Error(USAGE.trim());
     if (action === 'file' && (!values.path || (values.side !== 'before' && values.side !== 'after') || !values.out)) {
       throw Object.assign(new Error('file needs --path <rel>, --side before|after and --out <file|->'), { code: 'CHECKPOINT_PATH_INVALID' });
     }
@@ -51,6 +54,7 @@ export async function runProjectCheckpointCli(args: string[]): Promise<void> {
     const query = new URLSearchParams();
     if (values.path !== undefined) query.set('path', values.path);
     if (action === 'file') query.set('side', values.side!);
+    if (values.run && action === 'show') query.set('scope', 'run');
     const suffix = needsCheckpoint
       ? `/${encodeURIComponent(checkpointId!)}${action === 'show' ? '' : `/${action}`}`
       : action === 'enable' ? '/enable' : '';
@@ -59,7 +63,7 @@ export async function runProjectCheckpointCli(args: string[]): Promise<void> {
       method: writes ? 'POST' : 'GET', headers: { Accept: action === 'file' ? '*/*' : 'application/json', Origin: new URL(base).origin,
         ...(process.env.PIXO_TOOL_TOKEN ? { authorization: `Bearer ${process.env.PIXO_TOOL_TOKEN}` } : {}),
         ...(writes ? { 'Content-Type': 'application/json' } : {}) },
-      ...(writes ? { body: JSON.stringify({ confirmed: true }) } : {}), signal: AbortSignal.timeout(60_000),
+      ...(writes ? { body: JSON.stringify({ confirmed: true, ...(values.run ? { scope: 'run' } : {}) }) } : {}), signal: AbortSignal.timeout(60_000),
     });
     if (action === 'file' && response.ok) {
       const bytes = Buffer.from(await response.arrayBuffer());
@@ -79,13 +83,37 @@ export async function runProjectCheckpointCli(args: string[]): Promise<void> {
     if (json) process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
     else if (result.status === 'unavailable') process.stdout.write(`Version protection unavailable: ${String(result.reason)}\n`);
     else if (action === 'diff') process.stdout.write(formatCheckpointDiff(result));
-    else process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    else {
+      process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+      const notes = overlapNotes(result);
+      if (notes) process.stderr.write(notes);
+    }
   } catch (error) {
     const failure = error as Error & CliError;
     if (json) process.stdout.write(`${JSON.stringify({ error: { code: failure.code ?? 'CHECKPOINT_FAILED', message: failure.message ?? String(error) } })}\n`);
     else process.stderr.write(`${failure.message ?? String(error)}\n`);
     process.exitCode = 1;
   }
+}
+
+/**
+ * For a run that ran alongside others: which files undoing it also puts back that those runs changed
+ * too, and which it keeps. Empty when there is nothing to say.
+ */
+export function overlapNotes(result: Record<string, unknown>): string {
+  const checkpoint = result.checkpoint as ProjectCheckpoint | undefined;
+  const runs = new Map((checkpoint?.overlap?.runs ?? []).map(run => [run.runId, run.summary.trim() || run.runId]));
+  const name = (ids: readonly string[]) => ids.map(id => `"${runs.get(id) ?? id}"`).join(', ');
+  const out: string[] = [];
+  const files = Array.isArray(result.overlapFiles) ? result.overlapFiles as NonNullable<GetProjectCheckpointResponse['overlapFiles']> : [];
+  for (const file of files) {
+    out.push(file.kind === 'shared'
+      ? `Also changed by ${name(file.runIds)}; undoing puts it back to before this run and drops that change too: ${file.path}`
+      : `Changed while ${name(file.runIds)} was running, by no run that said so; undoing puts it back too: ${file.path}`);
+  }
+  const kept = Array.isArray(result.keptFiles) ? result.keptFiles as CheckpointFileChange[] : [];
+  if (kept.length) out.push(`Kept as they are (only runs going at the same time changed them): ${kept.map(file => file.path).join(', ')}`);
+  return out.length ? `${out.join('\n')}\n` : '';
 }
 
 /** Unified-diff text for one file or every file of a checkpoint diff response. */

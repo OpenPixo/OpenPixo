@@ -590,6 +590,7 @@ function durableRunState(run) {
     resumable: run.resumable ?? false,
     artifactCount: Number.isFinite(run.artifactCount) ? run.artifactCount : 0,
     ...(Array.isArray(run.artifactPaths) ? { artifactPaths: run.artifactPaths } : {}),
+    ...(run.concurrentRun === true ? { concurrentRun: true } : {}),
     endedWithUnfinishedWork: Boolean(run.endedWithUnfinishedWork),
     ...(runHasHostRecordedDeliveryFailure(run)
       ? { mediaTaskFailures: run.mediaTaskFailures }
@@ -1159,6 +1160,8 @@ export function createChatRunService({
       endedWithUnfinishedWork: false,
       artifactCount: undefined as number | undefined,
       artifactPaths: undefined as string[] | undefined,
+      // Another run worked in the same folder at the same time: `artifactPaths` is only this run's.
+      concurrentRun: undefined as boolean | undefined,
       artifactOutcome: undefined,
       deliverableSyntaxRepair: undefined,
       deliverableSyntaxValidation: undefined,
@@ -1422,6 +1425,7 @@ export function createChatRunService({
     run.retryOriginErrorCode = null;
     run.artifactCount = undefined;
     run.artifactPaths = undefined;
+    run.concurrentRun = undefined;
     run.artifactOutcome = undefined;
     run.deliverableValid = undefined;
     run.deliverableValidation = undefined;
@@ -1595,6 +1599,7 @@ export function createChatRunService({
       : {}),
     ...(Number.isFinite(run.artifactCount) ? { artifactCount: run.artifactCount } : {}),
     ...(Array.isArray(run.artifactPaths) ? { artifactPaths: run.artifactPaths } : {}),
+    ...(run.concurrentRun === true ? { concurrentRun: true } : {}),
     eventsLogPath: run.eventsLogPath ?? null,
     workspace: projectWorkspaceProvenance(run.projectMetadata),
     mediaExecution: run.mediaExecution ?? normalizeMediaExecutionPolicyForRun(null),
@@ -1727,6 +1732,7 @@ export function createChatRunService({
         : {}),
       ...(Number.isFinite(run.artifactCount) ? { artifactCount: run.artifactCount } : {}),
       ...(Array.isArray(run.artifactPaths) ? { artifactPaths: run.artifactPaths } : {}),
+      ...(run.concurrentRun === true ? { concurrentRun: true } : {}),
       failureCategory: run.failureCategory ?? null,
       failureDetail: run.failureDetail ?? null,
       ...(run.deliverableSyntaxRepair

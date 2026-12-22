@@ -13,10 +13,51 @@ export interface ProjectCheckpoint {
   kind: 'run' | 'before_restore';
   /** Files changed between this snapshot and its predecessor (or HEAD). */
   changedFileCount: number;
-  /** Frozen at run completion; null while completion has not been recorded. */
+  /**
+   * Frozen at run completion; null while completion has not been recorded. The files the run
+   * changed: when another run of the project ran at the same time (`overlap`), only the files this
+   * run is shown to have written (its own tool calls and the daemon's writes for it, or a change
+   * made while it was the only run).
+   */
   runChanges: CheckpointFileChange[] | null;
   completedAt: string | null;
+  /** Set at completion when other runs of the project ran at the same time; absent otherwise. */
+  overlap?: CheckpointRunOverlap;
 }
+
+/** Another run of the same project that ran while a checkpoint's run did. */
+export interface CheckpointOverlappingRun {
+  runId: string;
+  conversationId: string | null;
+  /** That run's request, from its own checkpoint; empty when it took none. */
+  summary: string;
+}
+
+/** A file and the overlapping runs it concerns (ids from `CheckpointRunOverlap.runs`). */
+export interface CheckpointOverlapFile {
+  path: string;
+  runIds: string[];
+}
+
+export interface CheckpointRunOverlap {
+  /** Oldest first. */
+  runs: CheckpointOverlappingRun[];
+  /** Files in `runChanges` that one of `runs` changed too. */
+  shared: CheckpointOverlapFile[];
+  /**
+   * Files that changed while this run and one of `runs` (`runIds`) were both running, and that no
+   * run reported writing: a script or a command wrote them. They are not in `runChanges`.
+   */
+  unattributed: (CheckpointFileChange & { runIds: string[] })[];
+}
+
+/**
+ * What a restore puts back.
+ * - `project`: the whole project returns to the snapshot, later edits included (snapshot history).
+ * - `run`: undo one run. The same, except that files only runs overlapping it changed are kept.
+ *   For a run that ran alone this is `project`.
+ */
+export type CheckpointRestoreScope = 'project' | 'run';
 
 export type CheckpointUnavailableReason =
   | 'not_git'
@@ -31,21 +72,39 @@ export type ListProjectCheckpointsResponse =
   | { status: 'available'; checkpoints: ProjectCheckpoint[]; busy: boolean }
   | { status: 'unavailable'; reason: CheckpointUnavailableReason; checkpoints: [] };
 
+/** `GET /api/projects/:id/checkpoints/:checkpointId[?scope=run]` */
 export interface GetProjectCheckpointResponse {
   checkpoint: ProjectCheckpoint;
-  /** The complete current difference: restoring can also undo edits made after this run. */
+  /**
+   * What a restore with `scope` would put back, against the current files: restoring can also undo
+   * edits made after this run.
+   */
   currentChanges: CheckpointFileChange[];
   busy: boolean;
+  /** Absent from daemons before 2026-12-22, which only restored a whole project. */
+  scope?: CheckpointRestoreScope;
+  /**
+   * `run` scope: files in `currentChanges` that a run overlapping this one changed too (`shared`),
+   * or that changed while it ran and no run reported writing (`unattributed`). Putting them back
+   * also drops that run's changes in them.
+   */
+  overlapFiles?: (CheckpointOverlapFile & { kind: 'shared' | 'unattributed' })[];
+  /** `run` scope: files left as they are because only an overlapping run changed them. */
+  keptFiles?: CheckpointFileChange[];
 }
 
 export interface RestoreProjectCheckpointRequest {
   confirmed: true;
+  /** Default `project`. */
+  scope?: CheckpointRestoreScope;
 }
 
 export interface RestoreProjectCheckpointResponse {
   checkpoint: ProjectCheckpoint;
   backupCheckpoint: ProjectCheckpoint;
   restoredFiles: CheckpointFileChange[];
+  /** `run` scope: files left as they are because only an overlapping run changed them. */
+  keptFiles?: CheckpointFileChange[];
 }
 
 export interface EnableProjectCheckpointsRequest {

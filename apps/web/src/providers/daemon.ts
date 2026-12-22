@@ -14,7 +14,7 @@ import type { AgentEvent, ChatMessage } from '../types';
 import { contextUsageParts, nativeCodexProviderForConfig, renderCompactedConversationSummary, splitAtCompaction, type ChatRunPurpose } from '@openpixo/contracts';
 
 
-import type { ApiErrorResponse, ChatAnalyticsHints, ChatRunCancelRequest, ChatRunCreateResponse, ChatRunListResponse, ChatRunStatus, ChatRunStatusResponse, ChatRequest, ChatSessionMode, ChatSseEvent, ChatSseStartPayload, DaemonAgentPayload, ByokChatProviderConfig, MediaExecutionPolicy, ResearchOptions, RunCancelOrigin, RunContextSelection, SseErrorPayload } from '@openpixo/contracts';
+import type { ApiErrorResponse, ChatAnalyticsHints, ChatConcurrentRun, ChatRunCancelRequest, ChatRunCreateResponse, ChatRunListResponse, ChatRunStatus, ChatRunStatusResponse, ChatRequest, ChatSessionMode, ChatSseEvent, ChatSseStartPayload, DaemonAgentPayload, ByokChatProviderConfig, MediaExecutionPolicy, ResearchOptions, RunCancelOrigin, RunContextSelection, SseErrorPayload } from '@openpixo/contracts';
 import type { StreamHandlers } from './anthropic';
 
 
@@ -618,8 +618,13 @@ export interface DaemonStreamOptions {
   locale?: string;
   initialLastEventId?: string | null;
   onRunStatus?: (status: ChatRunStatus) => void;
-  /** Authoritative project-relative artifacts created or modified by the run. */
-  onArtifactPaths?: (paths: string[]) => void;
+  /**
+   * Authoritative project-relative artifacts created or modified by the run.
+   * `concurrent`: another run worked in the same folder at the same time, so
+   * these are only this run's own files and a new file in the project is not
+   * necessarily this run's (`ChatRunStatusResponse.concurrentRun`).
+   */
+  onArtifactPaths?: (paths: string[], options?: { concurrent: boolean }) => void;
   onRunEventId?: (eventId: string) => void;
   /**
    * 这一轮**被谁取消了**,由 `POST /api/runs/:id/cancel` 的应答如实带回。
@@ -640,6 +645,8 @@ export interface DaemonStreamOptions {
   /** Daemon-issued continuation handle used only for an explicit task reply. */
   /** Called for the initial Run and every daemon-projected successor Run. */
   onRunCreated?: (runId: string) => void;
+  /** Other runs of the project were already going when this one started (`ChatRunCreateResponse.concurrentRuns`). */
+  onConcurrentRuns?: (runs: ChatConcurrentRun[]) => void;
   /** Called once the daemon projects the logical strategy task as terminal
    *  (completed / blocked / canceled), with the terminal projection. */
 }
@@ -656,7 +663,7 @@ export interface DaemonReattachOptions {
   handlers: DaemonStreamHandlers;
   initialLastEventId?: string | null;
   onRunStatus?: (status: ChatRunStatus) => void;
-  onArtifactPaths?: (paths: string[]) => void;
+  onArtifactPaths?: (paths: string[], options?: { concurrent: boolean }) => void;
   onRunEventId?: (eventId: string) => void;
   /**
    * 这一轮**被谁取消了**,由 `POST /api/runs/:id/cancel` 的应答如实带回。
@@ -1018,6 +1025,7 @@ export async function streamViaDaemon({
 
   initialLastEventId,
   onRunCreated,
+  onConcurrentRuns,
   onRunStatus,
   onArtifactPaths,
   onRunEventId,
@@ -1102,6 +1110,7 @@ export async function streamViaDaemon({
     const created = (await createResp.json()) as ChatRunCreateResponse;
     const runId = created.runId;
     onRunCreated?.(runId);
+    if (created.concurrentRuns?.length) onConcurrentRuns?.(created.concurrentRuns);
     // Start the stuck-run watchdog. trackRunProgress is called inside the
     // SSE consumer below on every event; trackRunTerminal fires when the
     // stream resolves to a terminal state (or errors out).
@@ -1370,12 +1379,12 @@ async function consumeDaemonPhysicalRun({
     resolvedArtifactCount = value;
     handlers.onArtifactCount?.(value);
   };
-  const reportArtifactPaths = (value: unknown) => {
+  const reportArtifactPaths = (value: unknown, concurrent: unknown) => {
     if (!Array.isArray(value)) return;
     const paths = value.filter(
       (item): item is string => typeof item === 'string' && item.trim().length > 0,
     );
-    onArtifactPaths?.([...new Set(paths)]);
+    onArtifactPaths?.([...new Set(paths)], { concurrent: concurrent === true });
   };
   let lastEventId: string | null = initialLastEventId ?? null;
   let canceled = false;
@@ -1712,7 +1721,7 @@ async function consumeDaemonPhysicalRun({
             if (event.data.failureAction) endFailureAction = event.data.failureAction;
             if (typeof event.data.retryable === 'boolean') endRetryable = event.data.retryable;
             reportArtifactCount(event.data.artifactCount);
-            reportArtifactPaths(event.data.artifactPaths);
+            reportArtifactPaths(event.data.artifactPaths, event.data.concurrentRun);
             // `serverDeclaredSuccess` records whether the server explicitly
             // set `status: 'succeeded'` in the end payload — the local
             // `'succeeded'` fallback below does not count and must keep
@@ -1741,7 +1750,7 @@ async function consumeDaemonPhysicalRun({
           if (status.failureAction) endFailureAction = status.failureAction;
           if (typeof status.retryable === 'boolean') endRetryable = status.retryable;
           reportArtifactCount(status.artifactCount);
-          reportArtifactPaths(status.artifactPaths);
+          reportArtifactPaths(status.artifactPaths, status.concurrentRun);
           break;
         }
         if (!status) {
@@ -1785,7 +1794,7 @@ async function consumeDaemonPhysicalRun({
         if (status.failureAction) endFailureAction = status.failureAction;
         if (typeof status.retryable === 'boolean') endRetryable = status.retryable;
         reportArtifactCount(status.artifactCount);
-        reportArtifactPaths(status.artifactPaths);
+        reportArtifactPaths(status.artifactPaths, status.concurrentRun);
         // 拿到终态就撤掉重连行。`onRunStatus` 不在这里发:合并 origin/main 后
         // 它挪到了 strategy task 收敛之后统一发一次(见下方 `onRunStatus?.(endStatus)`),
         // 在这里再发一次会让 blocked/canceled 的改写被旧值盖掉。

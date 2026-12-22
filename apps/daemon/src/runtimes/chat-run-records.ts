@@ -235,8 +235,13 @@ export interface ChatRun {
     filesWrittenUnknown?: boolean;
     filesWrittenSource?: 'filesystem' | 'tool_stream' | 'unknown';
     diff?: RunArtifactDiff;
+    projectRoot?: string;
+    /** A run that shared its folder with another at the same time: its own touched files (absolute). */
+    ownTouchedPaths?: string[];
   };
   artifactPaths?: string[];
+  /** Another run worked in the same folder at the same time; `artifactPaths` holds only this run's files. */
+  concurrentRun?: boolean;
   promptCache?: {
     stablePromptHash?: string;
     hit?: boolean;

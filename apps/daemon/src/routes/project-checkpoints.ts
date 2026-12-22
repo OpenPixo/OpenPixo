@@ -13,7 +13,7 @@ import { warnCheckpointFailureOnce } from '../projects/checkpoint-failure-log.js
 import { checkpointStore } from '../projects/checkpoint-store.js';
 import { CheckpointError, ProjectCheckpoints } from '../projects/checkpoints.js';
 import type { HttpDeps, PathDeps, RouteDeps } from '../server-context.js';
-import type { CheckpointFileChange, GetProjectCheckpointDiffResponse, GetProjectCheckpointFileDiffResponse } from '@openpixo/contracts';
+import type { CheckpointFileChange, CheckpointRestoreScope, GetProjectCheckpointDiffResponse, GetProjectCheckpointFileDiffResponse } from '@openpixo/contracts';
 
 export interface RegisterProjectCheckpointRoutesDeps extends RouteDeps<'db' | 'authorizeProjectRequest' | 'authorizeProjectToolRequest'> {
   http: Pick<HttpDeps, 'requireLocalDaemonRequest' | 'sendApiError' | 'isLocalSameOrigin' | 'resolvedPortRef'>;
@@ -68,14 +68,14 @@ export function registerProjectCheckpointRoutes(app: Express, ctx: RegisterProje
         if (result.status === 'available') result.busy ||= ctx.isProjectBusy(projectId);
         res.json(result);
       } else if (action === 'show') {
-        const result = await checkpoints.show(String(req.params.checkpointId));
+        const result = await checkpoints.show(String(req.params.checkpointId), { scope: restoreScope(req.query.scope) });
         result.busy ||= ctx.isProjectBusy(projectId);
         res.json(result);
       }
       else if (action === 'diff') res.json(await checkpointDiff(checkpoints, String(req.params.checkpointId), req.query.path));
       else if (action === 'file') await sendCheckpointFile(res, checkpoints, String(req.params.checkpointId), req.query.path, req.query.side);
       else if (action === 'restore') {
-        const restored = await checkpoints.restore(String(req.params.checkpointId));
+        const restored = await checkpoints.restore(String(req.params.checkpointId), { scope: restoreScope(req.body?.scope) });
         await recordRestoredVersions(ctx.paths.PROJECTS_DIR, projectId, project.metadata, folder, restored.restoredFiles);
         res.json(restored);
       }
@@ -116,7 +116,7 @@ async function recordRestoredVersions(projectsRoot: string, projectId: string, m
 function checkpointErrorStatus(code: CheckpointError['code']): number {
   switch (code) {
     case 'CHECKPOINT_NOT_FOUND': case 'CHECKPOINT_FILE_NOT_CHANGED': case 'CHECKPOINT_FILE_ABSENT': return 404;
-    case 'CHECKPOINT_PATH_INVALID': return 400;
+    case 'CHECKPOINT_PATH_INVALID': case 'CHECKPOINT_SCOPE_INVALID': return 400;
     case 'CHECKPOINT_FILE_TOO_LARGE': return 413;
     default: return 409;
   }
@@ -124,6 +124,13 @@ function checkpointErrorStatus(code: CheckpointError['code']): number {
 
 function invalidQuery(message: string): CheckpointError {
   return new CheckpointError('CHECKPOINT_PATH_INVALID', message);
+}
+
+/** `run` undoes one run and keeps what only runs overlapping it changed; `project` (default) restores everything. */
+function restoreScope(raw: unknown): CheckpointRestoreScope {
+  if (raw === undefined || raw === 'project') return 'project';
+  if (raw === 'run') return 'run';
+  throw new CheckpointError('CHECKPOINT_SCOPE_INVALID', 'scope must be project or run');
 }
 
 /** With `?path=`, that one file's diff; without it, every file the run changed. */

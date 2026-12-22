@@ -39,9 +39,16 @@ interface RunCheckpointDependencies {
   warn?: (message: string, detail: unknown) => void;
   /**
    * Told what a finished run changed, when it changed anything: paths are relative to the
-   * project's folder. An observer like the snapshot itself: it can never fail the run.
+   * project's folder. An observer like the snapshot itself: it can never fail the run. When other
+   * runs of the project ran at the same time, only this run's own files (see `ProjectCheckpoint`).
    */
   onRunChanges?: (event: { projectId: string; runId: string; changes: CheckpointFileChange[] }) => unknown;
+  /**
+   * The paths a run reports writing so far, absolute or relative to its folder: its tool calls and
+   * the daemon's writes for it (`reportedRunFileWrites`). They tell its changes from those of
+   * another run of the same project going at the same time.
+   */
+  reportedWrites?: (run: CheckpointRun) => Iterable<string>;
 }
 
 /**
@@ -57,10 +64,13 @@ export function createRunCheckpointHook(deps: RunCheckpointDependencies) {
     let checkpointId: string | null = null;
     let release: (() => void) | undefined;
     const store = deps.store?.(run.projectId);
+    const reportedWrites = (): Iterable<string> => {
+      try { return deps.reportedWrites?.(run) ?? []; } catch { return []; }
+    };
     try {
       folder = await deps.projectDirectory(run.projectId);
       if (folder) {
-        release = await markCheckpointRunActive(folder);
+        release = await markCheckpointRunActive(folder, { runId: run.id, reportedWrites });
         const body = facts.body;
         const summary = typeof body.currentPrompt === 'string' ? body.currentPrompt : typeof body.message === 'string' ? body.message : '';
         // A run waits for its snapshot at most this long. A big game's first one takes longer; it
@@ -85,7 +95,7 @@ export function createRunCheckpointHook(deps: RunCheckpointDependencies) {
       completion ??= (async () => {
         try {
           if (folder && checkpointId) {
-            const checkpoint = await new ProjectCheckpoints(folder, AbortSignal.timeout(20_000), store).finish(checkpointId);
+            const checkpoint = await new ProjectCheckpoints(folder, AbortSignal.timeout(20_000), store).finish(checkpointId, { reportedWrites: reportedWrites() });
             if (checkpoint.runChanges?.length) notifyChanges(checkpoint.runChanges);
           }
         } catch (error) {

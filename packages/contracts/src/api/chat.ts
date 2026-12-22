@@ -415,6 +415,16 @@ export interface ChatRunCreateResponse {
   pluginId?: string | null;
   /** Analytics-only data-quality signal; it never changes run reuse semantics. */
   analyticsAttributionMismatch?: boolean;
+  /** Other runs of the same project that were already going when this one
+   *  started (another conversation's agent, usually). They work in the same
+   *  folder at the same time: each run's changes and undo stay its own, but a
+   *  file two of them edit is shared. Absent when there are none. */
+  concurrentRuns?: ChatConcurrentRun[];
+}
+
+export interface ChatConcurrentRun {
+  runId: string;
+  conversationId: string | null;
 }
 
 export type NativeSessionRecoveryState =
@@ -666,6 +676,11 @@ export interface ChatRunStatusResponse {
    *  this run. Unlike a before/after browser snapshot, this includes edits to
    *  existing files and excludes untouched reference inputs. */
   artifactPaths?: string[];
+  /** Another run worked in the same project folder at the same time. Then
+   *  `artifactPaths` lists only the files this run reported writing (its tool
+   *  calls and the daemon's writes for it), and a file that is merely new in
+   *  the project since the turn began is not this run's. */
+  concurrentRun?: boolean;
   /** Filesystem-backed validation of the one canonical artifact entry this
    *  run can deliver. Present for terminal runs when the daemon can inspect
    *  the project; callers must not infer validity from artifactCount alone. */

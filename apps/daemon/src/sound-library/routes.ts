@@ -1,3 +1,4 @@
+import path from 'node:path';
 import type { Express, Request } from 'express';
 import {
   SOUND_LIBRARY_ID, SOUND_LIBRARY_KINDS, SOUND_LIBRARY_MAX_ADD, SOUND_LIBRARY_MAX_LIMIT, SOUND_LIBRARY_TERMS_NOTE,
@@ -7,6 +8,9 @@ import { getProject } from '../db.js';
 import { detectEngineProfile } from '../game/engine-detect.js';
 import { publicErrorMessage } from '../http/api-errors.js';
 import { resolveProjectDir, resolveProjectWritePath } from '../projects.js';
+import { noteRunFileWrites } from '../projects/run-file-writes.js';
+import { bearerTokenFromRequest } from '../http/tool-request-auth.js';
+import { toolTokenRegistry } from '../tool-tokens.js';
 import type { RouteDeps } from '../server-context.js';
 import { SoundLibraryError, type SoundLibraryService } from './service.js';
 
@@ -108,6 +112,14 @@ export function registerSoundLibraryRoutes(app: Express, ctx: RegisterSoundLibra
         ids: body.ids, folder: body.folder?.trim(), engine,
         resolvePath: relative => resolveProjectWritePath(ctx.paths.PROJECTS_DIR, projectId, relative, project.metadata),
       });
+      // An agent's `pixo sound add` writes into its game: those files are its run's own (run-file-writes.ts).
+      const token = bearerTokenFromRequest(req);
+      const grant = token?.startsWith('pixott_') ? toolTokenRegistry.validate(token) : null;
+      if (grant?.ok && grant.grant.projectId === projectId) {
+        const folder = resolveProjectDir(ctx.paths.PROJECTS_DIR, projectId, project.metadata);
+        noteRunFileWrites(grant.grant.runId, result.added.filter(file => !file.alreadyPresent)
+          .flatMap(file => [file.path, file.record]).map(relative => path.resolve(folder, relative)));
+      }
       return res.json({ projectId, ...result, termsNote: SOUND_LIBRARY_TERMS_NOTE } satisfies SoundLibraryAddResponse);
     } catch (error) {
       if (error instanceof SoundLibraryError) {

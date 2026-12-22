@@ -16,7 +16,8 @@ export function RunCheckpointUndo({ projectId, runId }: { projectId: string; run
   const { data } = useProjectCheckpoints(projectId);
   const checkpoint = data?.status === 'available' ? data.checkpoints.find(item => item.runId === runId) : undefined;
   if (!checkpoint || data?.status !== 'available') return null;
-  const noChanges = checkpoint.runChanges?.length === 0;
+  // A run that ran beside others can own no file yet still have changed some nobody claimed.
+  const noChanges = checkpoint.runChanges?.length === 0 && !checkpoint.overlap?.unattributed.length;
   return <>
     <Button ref={anchor} variant="ghost" size="sm" className={styles.action} disabled={data.busy || noChanges}
       aria-haspopup="dialog" aria-expanded={open} aria-controls={popoverId}
@@ -26,6 +27,6 @@ export function RunCheckpointUndo({ projectId, runId }: { projectId: string; run
     </Button>
     {restored ? <VisuallyHidden role="status">{t('checkpoint.restored')}</VisuallyHidden> : null}
     <CheckpointRestoreConfirm projectId={projectId} checkpoint={checkpoint} open={open} anchor={anchor} popoverId={popoverId}
-      onClose={() => setOpen(false)} onRestored={() => setRestored(true)} />
+      scope="run" onClose={() => setOpen(false)} onRestored={() => setRestored(true)} />
   </>;
 }

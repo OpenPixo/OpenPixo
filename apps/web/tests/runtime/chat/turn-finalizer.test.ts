@@ -398,6 +398,31 @@ describe('authoritative artifact paths', () => {
   });
 });
 
+describe('a run that shared its folder with another run (H16)', () => {
+  // Three conversations' agents ran in one game at once. The turn that ended last was credited
+  // with every file new since it began, the other runs' modules included.
+  const own = file('src/attackFx.png', { kind: 'image' });
+  const theirs = file('src/monsterMotion.png', { kind: 'image' });
+  const toolWritten = file('notes/attack.md', { kind: 'text' });
+  const shared = {
+    preTurnFileNames: ['old.html'],
+    readOutput: () => ({ artifact: null, sourceText: '' }),
+    readTouchedPaths: () => ['/work/project/notes/attack.md'],
+    readAuthoritativeArtifactPaths: () => ['src/attackFx.png'],
+  };
+
+  it.each(['replay', 'reattachDone', 'live'] as const)('%s credits it only with its own files', async (name) => {
+    const result = await finalize(facts({ ...shared, readArtifactPathsExclusive: () => true }), TURN_POLICIES[name],
+      harness({ fileLists: [[OLD, own, theirs, toolWritten]] }).ports);
+    expect(result.producedFiles.map((f) => f.name).sort()).toEqual(['notes/attack.md', 'src/attackFx.png']);
+  });
+
+  it('still counts every new file for a run that ran alone', async () => {
+    const result = await finalize(facts(shared), TURN_POLICIES.live, harness({ fileLists: [[OLD, own, theirs, toolWritten]] }).ports);
+    expect(result.producedFiles.map((f) => f.name).sort()).toEqual(['notes/attack.md', 'src/attackFx.png', 'src/monsterMotion.png']);
+  });
+});
+
 describe('manual writes', () => {
   const manual = file('notes.html');
 

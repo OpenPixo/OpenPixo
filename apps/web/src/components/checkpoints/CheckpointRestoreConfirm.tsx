@@ -1,20 +1,59 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from '@openpixo/components';
-import type { GetProjectCheckpointResponse, ProjectCheckpoint } from '@openpixo/contracts';
+import type { CheckpointRestoreScope, GetProjectCheckpointResponse, ProjectCheckpoint } from '@openpixo/contracts';
 import { useT } from '../../i18n';
 import { CheckpointRequestError, getProjectCheckpoint, restoreProjectCheckpoint } from './client';
 import styles from './Checkpoints.module.css';
+
+/**
+ * What undoing one run does to the runs that went at the same time: the files it also puts back that
+ * they changed too, or that changed while they ran with no run saying it wrote them, and the files it
+ * keeps because only they changed them. Nothing for a run that ran alone.
+ */
+export function CheckpointOverlapNotes({ preview }: { preview: GetProjectCheckpointResponse }) {
+  const t = useT();
+  const files = preview.overlapFiles ?? [];
+  const kept = preview.keptFiles ?? [];
+  if (!files.length && !kept.length) return null;
+  const summaries = new Map((preview.checkpoint.overlap?.runs ?? []).map(run => [run.runId, run.summary.replace(/\s+/gu, ' ').trim()]));
+  const names = (ids: readonly string[]) => [...new Set(ids)].map(id => {
+    const summary = summaries.get(id);
+    return summary ? t('checkpoint.overlapRunName', { summary: summary.length > 40 ? `${summary.slice(0, 39)}…` : summary }) : t('checkpoint.overlapRunUnnamed');
+  }).join(t('checkpoint.overlapRunSeparator'));
+  const shared = files.filter(file => file.kind === 'shared');
+  const unattributed = files.filter(file => file.kind === 'unattributed');
+  return <div className={styles.overlap} data-testid="checkpoint-overlap">
+    {shared.length ? <div role="note">
+      <p>{t('checkpoint.overlapShared', { runs: names(shared.flatMap(file => file.runIds)) })}</p>
+      <ul className={styles.files}>{shared.map(file => <li key={file.path}><code>{file.path}</code></li>)}</ul>
+    </div> : null}
+    {unattributed.length ? <div role="note">
+      <p>{t('checkpoint.overlapUnattributed', { runs: names(unattributed.flatMap(file => file.runIds)) })}</p>
+      <ul className={styles.files}>{unattributed.map(file => <li key={file.path}><code>{file.path}</code></li>)}</ul>
+    </div> : null}
+    {kept.length ? <div>
+      <p>{t('checkpoint.overlapKept', { count: kept.length })}</p>
+      <ul className={styles.files}>{kept.map(file => <li key={file.path}><code>{file.path}</code></li>)}</ul>
+    </div> : null}
+  </div>;
+}
 
 export function checkpointErrorKey(error: unknown) {
   const code = error instanceof CheckpointRequestError ? error.code : '';
   return code === 'CHECKPOINT_BUSY' ? 'checkpoint.busy' : code === 'CHECKPOINT_WORKTREE_CONFLICT' ? 'checkpoint.conflict' : 'checkpoint.failed';
 }
 
-export function CheckpointRestoreConfirm({ projectId, checkpoint, open, onClose, onRestored, anchor, popoverId }: {
+/**
+ * `scope: 'run'` (the chat's undo of one run) keeps files that only runs going at the same time
+ * changed, and names the files the undo also puts back that those runs changed too. Snapshot
+ * history restores the whole project (`project`, the default).
+ */
+export function CheckpointRestoreConfirm({ projectId, checkpoint, open, onClose, onRestored, anchor, popoverId, scope = 'project' }: {
   projectId: string; checkpoint: ProjectCheckpoint; open: boolean; onClose: () => void; onRestored?: () => void;
   anchor?: RefObject<HTMLElement>;
   popoverId?: string;
+  scope?: CheckpointRestoreScope;
 }) {
   const t = useT();
   const id = useId();
@@ -28,12 +67,12 @@ export function CheckpointRestoreConfirm({ projectId, checkpoint, open, onClose,
     if (!open) return;
     const controller = new AbortController();
     setPreview(null); setError(null);
-    void getProjectCheckpoint(projectId, checkpoint.id, controller.signal).then(
+    void getProjectCheckpoint(projectId, checkpoint.id, controller.signal, scope).then(
       result => { if (!controller.signal.aborted) setPreview(result); },
       failure => { if (!controller.signal.aborted) setError(checkpointErrorKey(failure)); },
     );
     return () => controller.abort();
-  }, [projectId, checkpoint.id, open]);
+  }, [projectId, checkpoint.id, open, scope]);
   useLayoutEffect(() => {
     if (!open || !anchor?.current) return;
     const place = () => {
@@ -63,7 +102,7 @@ export function CheckpointRestoreConfirm({ projectId, checkpoint, open, onClose,
   const restore = async () => {
     if (!preview || preview.busy || saving) return;
     setSaving(true); setError(null);
-    try { await restoreProjectCheckpoint(projectId, checkpoint.id); onRestored?.(); onClose(); anchor?.current?.focus(); }
+    try { await restoreProjectCheckpoint(projectId, checkpoint.id, scope); onRestored?.(); onClose(); anchor?.current?.focus(); }
     catch (failure) { setError(checkpointErrorKey(failure)); }
     finally { setSaving(false); }
   };
@@ -77,6 +116,7 @@ export function CheckpointRestoreConfirm({ projectId, checkpoint, open, onClose,
         <p>{t('checkpoint.files', { count: preview.currentChanges.length })}</p>
         <ul className={styles.files}>{preview.currentChanges.map(file => <li key={file.path}><code>{file.path}</code></li>)}</ul>
         {preview.currentChanges.length === 0 ? <p>{t('checkpoint.noChanges')}</p> : null}
+        <CheckpointOverlapNotes preview={preview} />
         {preview.busy ? <p role="status">{t('checkpoint.busy')}</p> : null}
       </> : null}
       {error ? <p role="alert">{t(error)}</p> : null}

@@ -4712,6 +4712,15 @@ export interface Dict {
   'checkpoint.noSummary': string;
   'checkpoint.noChanges': string;
   'checkpoint.retention': string;
+  'checkpoint.overlapShared': string;
+  'checkpoint.overlapUnattributed': string;
+  'checkpoint.overlapKept': string;
+  'checkpoint.overlapRunName': string;
+  'checkpoint.overlapRunUnnamed': string;
+  'checkpoint.overlapRunSeparator': string;
+  'chat.concurrentRunWarning': string;
+  'chat.concurrentRunDetail': string;
+  'chat.concurrentRunUntitled': string;
   'labs.title': string;
   'labs.navHint': string;
   'labs.pageDesc': string;
