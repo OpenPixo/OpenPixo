@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { generateCodexImages, generateCodexImageFiles, type CodexImageError, type CodexImageOptions } from '../../src/media/codex-image.js';
+import { generateCodexImages, generateCodexImageFiles, removeCodexImageWorkdir, type CodexImageError, type CodexImageOptions } from '../../src/media/codex-image.js';
 import { mediaTaskErrorFromFailure } from '../../src/media/task-error.js';
 
 const fixture = fileURLToPath(new URL('../fixtures/codex-image-cli.ts', import.meta.url));
@@ -47,6 +47,17 @@ describe('Codex image CLI adapter (fake executable only)', () => {
     expect(invocation.entries).toEqual([]);
     expect(invocation.dataRoot).toBe(path.join(root, 'data'));
     expect(await readdir(path.dirname(invocation.cwd))).toEqual([]);
+  });
+  // 2026-12-21: a busy working folder on Windows turned a finished image into a failed task.
+  it('retries removing its working folder and never fails the job over it', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const calls: unknown[] = [];
+    const busy = Object.assign(new Error('EBUSY: resource busy or locked, rmdir'), { code: 'EBUSY' });
+    await expect(removeCodexImageWorkdir('run-x', (async (...args: unknown[]) => { calls.push(args); throw busy; }) as never))
+      .resolves.toBeUndefined();
+    expect(calls).toEqual([['run-x', { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }]]);
+    expect(warn).toHaveBeenCalledWith('[media] Codex image working folder was not removed', 'EBUSY');
+    warn.mockRestore();
   });
   // 2026-11-19: image jobs ran on config.toml's default model, not the one picked in OpenPixo.
   it('runs on the Codex model picked in OpenPixo, at low reasoning', async () => {

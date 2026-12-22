@@ -342,7 +342,20 @@ export async function generateCodexImages(options: CodexImageOptions): Promise<A
       if (stopping) await stopping;
     }
   } finally {
-    await rm(cwd, { recursive: true, force: true });
+    await removeCodexImageWorkdir(cwd);
+  }
+}
+
+/**
+ * Best effort. On Windows the folder can stay busy for a moment after Codex
+ * exits (2026-12-21: EBUSY on rmdir), and a throw here would replace a finished
+ * image with a failure after the user's image quota was already spent.
+ */
+export async function removeCodexImageWorkdir(dir: string, remove: typeof rm = rm): Promise<void> {
+  try {
+    await remove(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  } catch (error) {
+    console.warn('[media] Codex image working folder was not removed', (error as NodeJS.ErrnoException).code ?? error);
   }
 }
 
