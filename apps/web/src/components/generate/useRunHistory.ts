@@ -51,17 +51,23 @@ export function useRunHistory(projectId: string | null, active: boolean) {
   useEffect(() => { setRuns(null); setFailed(false); }, [projectId]);
   useEffect(() => {
     if (!active) return;
-    void refresh();
-    const onFocus = () => { void refresh(); };
+    // Focus and visibility usually arrive together. Leave a live read alone,
+    // but keep refresh() itself forceful for new runs, retries and writes.
+    let disposed = false;
+    const recheck = () => {
+      if (!disposed && (!controller.current || controller.current.signal.aborted)) void refresh();
+    };
+    queueMicrotask(recheck);
     const onVisibility = () => {
       const shown = pageVisible();
       setVisible(shown);
-      if (shown) void refresh();
+      if (shown) recheck();
     };
-    window.addEventListener('focus', onFocus);
+    window.addEventListener('focus', recheck);
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
-      window.removeEventListener('focus', onFocus);
+      disposed = true;
+      window.removeEventListener('focus', recheck);
       document.removeEventListener('visibilitychange', onVisibility);
       controller.current?.abort();
     };

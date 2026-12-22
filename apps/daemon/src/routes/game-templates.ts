@@ -16,6 +16,7 @@ import {
   type CheckGameTargetResponse,
   type CreateGameFromTemplateRequest,
   type GameEngineOption,
+  type GameTemplateSummary,
   type GameTemplatesResponse,
 } from '@openpixo/contracts';
 import type { Express } from 'express';
@@ -33,7 +34,7 @@ export interface RegisterGameTemplateRoutesDeps extends RouteDeps<'http'> {
   /** Whether a wizard-chosen art style is installed; required only when a setup names one. */
   artStyleExists?: (styleId: string) => boolean;
   /** What this machine can run, so the setup dialog can say so before the user commits to an engine. */
-  engineOptions?: () => Promise<GameEngineOption[]>;
+  engineOptions?: (catalog: readonly GameTemplateSummary[]) => Promise<GameEngineOption[]>;
 }
 
 export function registerGameTemplateRoutes(app: Express, ctx: RegisterGameTemplateRoutesDeps): void {
@@ -52,7 +53,14 @@ export function registerGameTemplateRoutes(app: Express, ctx: RegisterGameTempla
       if (!parsed.ok) return sendApiError(res, 400, 'BAD_REQUEST', parsed.message, { details: { reasonCode: 'INVALID_REQUEST' } });
       const setup = parsed.setup;
       const preview = Boolean(setup.genre || setup.perspective || setup.architecture || setup.modules?.length);
-      const catalog = await listGameTemplates(ctx.templatesRoot);
+      // The Windows Documents lookup can launch PowerShell. Overlap it with the catalog and tool checks.
+      const listing = listGameTemplates(ctx.templatesRoot);
+      const [catalog, defaultParentDir, detected] = await Promise.all([
+        listing,
+        defaultParent ??= defaultGameParentDir(),
+        // A failed tool check must not take the template list down with it.
+        listing.then(items => ctx.engineOptions?.(items)).catch(() => undefined),
+      ]);
       const excluded: NonNullable<GameTemplatesResponse['excluded']> = [];
       const templates = !preview ? catalog : catalog.filter(template => {
         if (template.id === GAME_SAMPLE_TEMPLATE_ID || !gameTemplateMatchesGenre(template, setup.genre)) return false;
@@ -60,8 +68,7 @@ export function registerGameTemplateRoutes(app: Express, ctx: RegisterGameTempla
         if (conflicts.length) excluded.push({ id: template.id, conflicts });
         return conflicts.length === 0;
       }).map(template => ({ ...template, includedModules: gameStarterModules(template.id, setup) }));
-      // A failed tool check must not take the template list down with it.
-      let engines = await ctx.engineOptions?.().catch(() => undefined);
+      let engines = detected;
       if (preview) {
         // The CLI consumes this order directly. Keep the unfiltered catalogue
         // and the relative order of equally suitable starters unchanged.
@@ -81,7 +88,7 @@ export function registerGameTemplateRoutes(app: Express, ctx: RegisterGameTempla
         templates,
         ...(preview ? { excluded, artPlan: planGameArt(setup), playtestChecks: planGameComposition(setup).checks } : {}),
         ...(engines ? { engines } : {}),
-        defaultParentDir: await (defaultParent ??= defaultGameParentDir()),
+        defaultParentDir,
       };
       res.json(body);
     } catch (error) {
@@ -93,8 +100,7 @@ export function registerGameTemplateRoutes(app: Express, ctx: RegisterGameTempla
   app.get('/api/game-templates/:id/cover', async (req, res) => {
     try {
       const id = String(req.params.id);
-      const listed = (await listGameTemplates(ctx.templatesRoot)).some(template => template.id === id);
-      const cover = listed ? await resolveGameTemplateCover(ctx.templatesRoot, id) : null;
+      const cover = await resolveGameTemplateCover(ctx.templatesRoot, id);
       if (!cover) return sendApiError(res, 404, 'NOT_FOUND', 'Template cover not found');
       res.setHeader('Content-Type', cover.contentType);
       res.setHeader('Cache-Control', 'public, max-age=3600');

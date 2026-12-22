@@ -68,16 +68,26 @@ vi.mock('../../src/components/SettingsDialog', () => ({
   SettingsDialog: ({
     initial,
     initialSection,
+    initialSkills,
+    onSkillsRefresh,
+    onSkillsChanged,
     onPersist,
     onClose,
   }: {
     initial: AppConfig;
     initialSection?: string;
+    initialSkills?: unknown[];
+    onSkillsRefresh: () => Promise<unknown[] | void>;
+    onSkillsChanged: () => void;
     onPersist: (next: AppConfig) => void;
     onClose: () => void;
   }) => (
     <div role="dialog" aria-label="Settings dialog">
       <div>Section: {initialSection}</div>
+      <button type="button" disabled={!initialSkills} onClick={async () => {
+        await onSkillsRefresh();
+        onSkillsChanged();
+      }}>Edit skill</button>
       <button
         type="button"
         onClick={() =>
@@ -218,6 +228,17 @@ describe('App media provider sync flows', () => {
         daemonProviders: {},
       });
     });
+  });
+
+  it('shares the boot catalog with Settings and refreshes skills only once per edit', async () => {
+    mockedLoadConfig.mockReturnValue({ ...baseConfig, privacyDecisionAt: 1 });
+    render(<App />);
+    fireEvent.click(await screen.findByText('Open media settings'));
+    const edit = await screen.findByRole('button', { name: 'Edit skill' });
+    expect(edit.hasAttribute('disabled')).toBe(false);
+    expect(mockedFetchSkills).toHaveBeenCalledTimes(1);
+    await act(async () => { fireEvent.click(edit); });
+    expect(mockedFetchSkills).toHaveBeenCalledTimes(2);
   });
 
   it('forces a media provider sync when settings are saved', async () => {

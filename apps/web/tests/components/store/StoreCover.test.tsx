@@ -17,6 +17,15 @@ it('shows a cover once it loads and starts the next cover hidden', () => {
   expect(state(container)).toBe('loading');
 });
 
+it('mounts the full pixel illustration only when the cover is missing or fails', () => {
+  const { container, getByTestId } = render(<StoreCover item={pack('/pack.webp')} />);
+  const background = getByTestId('store-cover-fallback');
+  expect(background.style.getPropertyValue('--cover-a')).not.toBe('');
+  expect(background.querySelectorAll('rect')).toHaveLength(0);
+  fireEvent.error(container.querySelector('img')!);
+  expect(background.querySelectorAll('rect').length).toBeGreaterThan(0);
+});
+
 it('shows a cover that finished loading from the cache before its load handler was attached', () => {
   const complete = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'complete');
   const natural = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'naturalWidth');

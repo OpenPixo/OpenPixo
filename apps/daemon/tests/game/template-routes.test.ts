@@ -9,14 +9,14 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import * as store from '../../src/db.js';
 import * as projects from '../../src/projects.js';
 import { signDesktopImportToken, verifyDesktopImportToken } from '../../src/desktop-auth.js';
 import { sendApiError } from '../../src/http/api-errors.js';
 import { registerImportRoutes } from '../../src/import-export-routes.js';
 import { registerGameTemplateRoutes } from '../../src/routes/game-templates.js';
-import { listGameTemplates } from '../../src/game/templates.js';
+import * as templateCatalog from '../../src/game/templates.js';
 
 it('uses folder import authorization and registration, rejecting before copying', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'openpixo-template-route-'));
@@ -151,7 +151,7 @@ it('uses folder import authorization and registration, rejecting before copying'
   }
 });
 
-it('says what this machine can run, and a failed check leaves the template list intact', async () => {
+it('says what this machine can run, and a failed check leaves the template list intact', async ({ onTestFinished }) => {
   const shipped = fileURLToPath(new URL('../../../../game-templates/', import.meta.url));
   const listen = async (engineOptions: () => Promise<GameEngineOption[]>) => {
     const app = express();
@@ -169,9 +169,13 @@ it('says what this machine can run, and a failed check leaves the template list 
     return body;
   };
   const godot: GameEngineOption = { engine: 'godot', name: 'Godot', templates: [], available: false, missingTools: ['godot'] };
-  const available = await listen(async () => [godot]);
+  const parentLookup = vi.spyOn(templateCatalog, 'defaultGameParentDir');
+  onTestFinished(() => { parentLookup.mockRestore(); });
+  const detect = vi.fn(async () => [godot]);
+  const available = await listen(detect);
+  expect(parentLookup).toHaveBeenCalledBefore(detect);
   expect(available.engines).toEqual([godot]);
-  expect(available.templates).toEqual(await listGameTemplates(shipped));
+  expect(available.templates).toEqual(await templateCatalog.listGameTemplates(shipped));
   const failed = await listen(async () => { throw new Error('tool lookup failed'); });
   expect(failed.engines).toBeUndefined();
   expect(failed.templates).toEqual(available.templates);
@@ -228,6 +232,12 @@ it('serves a template cover when the templates root sits under a dot-directory',
     await mkdir(path.join(templatesRoot, 'plain', 'files'), { recursive: true });
     await writeFile(path.join(templatesRoot, 'plain', 'template.json'), JSON.stringify({ id: 'plain', name: 'Plain', engine: 'phaser', description: 'Has a cover' }));
     await writeFile(path.join(templatesRoot, 'plain', 'cover.png'), png);
+    // An unrelated malformed manifest must not block another template's cover.
+    await mkdir(path.join(templatesRoot, 'broken', 'files'), { recursive: true });
+    await writeFile(path.join(templatesRoot, 'broken', 'template.json'), JSON.stringify({
+      id: 'wrong-id', name: 'Broken', engine: 'phaser', description: 'Mismatched id',
+    }));
+    await writeFile(path.join(templatesRoot, 'broken', 'cover.png'), png);
     const app = express();
     registerGameTemplateRoutes(app, {
       http: { sendApiError } as Parameters<typeof registerGameTemplateRoutes>[1]['http'],
@@ -241,24 +251,30 @@ it('serves a template cover when the templates root sits under a dot-directory',
     expect(cover.status).toBe(200);
     expect(cover.headers.get('content-type')).toMatch(/^image\/png/);
     expect(Buffer.from(await cover.arrayBuffer())).toEqual(png);
+    const broken = await fetch(`http://127.0.0.1:${address.port}/api/game-templates/broken/cover`);
+    expect(broken.status).toBe(500);
+    expect((await broken.json() as ApiErrorResponse).error.code).toBe('INTERNAL_ERROR');
   } finally {
     if (server) await new Promise<void>((resolve, reject) => server!.close(error => error ? reject(error) : resolve()));
     await rm(root, { recursive: true, force: true });
   }
 });
 
-it('mounts template listing and creation on the daemon', async () => {
+it('mounts template listing and creation on the daemon', async ({ onTestFinished }) => {
   const { startServer } = await import('../../src/server.js');
   const parent = await mkdtemp(path.join(tmpdir(), 'openpixo-template-bootstrap-'));
   let server: Server | undefined;
   try {
     const started = await startServer({ port: 0, returnServer: true }) as { url: string; server: Server };
     server = started.server;
+    const scan = vi.spyOn(templateCatalog, 'listGameTemplates');
+    onTestFinished(() => { scan.mockRestore(); });
     const listed = await fetch(started.url + '/api/game-templates');
     expect(listed.status).toBe(200);
+    expect(scan).toHaveBeenCalledTimes(1);
     const shipped = fileURLToPath(new URL('../../../../game-templates/', import.meta.url));
     const original = await listed.json() as GameTemplatesResponse;
-    expect(original.templates).toEqual(await listGameTemplates(shipped));
+    expect(original.templates).toEqual(await templateCatalog.listGameTemplates(shipped));
     expect(original).not.toHaveProperty('excluded');
     const preview = await fetch(started.url + '/api/game-templates?genre=survivors&perspective=isometric-2d&world=rooms&combat=active&progression=loot');
     expect(preview.status).toBe(200);

@@ -49,6 +49,9 @@ export function registerStyleRoutes(app: Express, ctx: RegisterStyleRoutesDeps):
     const file = await resolveArtStylePreview(db, String(req.params.id), index);
     if (!file) return sendApiError(res, 404, 'NOT_FOUND', 'Style preview not found');
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    // Match the installed style catalog's short lifetime for local thumbnails only.
+    res.vary('Authorization');
+    res.setHeader('Cache-Control', req.headers.authorization ? 'no-store' : 'private, max-age=30');
     sendValidatedFile(res, file);
   });
   app.get('/api/projects/:id/art-style', http.requireLocalDaemonRequest, async (req, res) => {

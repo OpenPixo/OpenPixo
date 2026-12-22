@@ -10,6 +10,7 @@ import { workspaceChromeAccountActionsHost } from './workspaceChromeActions';
 
 import { ProjectConversationGroup } from './entry-nav-rail/ProjectConversationGroup';
 
+import { prefetchStudioCatalogs, useEntryCatalogs } from './EntryCatalogs';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 
@@ -110,6 +111,7 @@ function NavButton({
   ariaLabel,
   label,
   onClick,
+  onIntent,
   disabled,
   testId,
   buttonRef,
@@ -124,6 +126,8 @@ function NavButton({
       type="button"
       className={`${styles.navButton} entry-nav-rail__btn${active ? ` ${styles.active} is-active` : ''}`}
       onClick={onClick}
+      onPointerEnter={onIntent}
+      onFocus={onIntent}
       disabled={disabled}
       aria-label={ariaLabel}
       aria-current={active ? 'page' : undefined}
@@ -434,7 +438,12 @@ export function EntryNavRail({
   activeFileName,
 }: Props) {
 
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const { templates, workshop } = useEntryCatalogs();
+  const prepareNewGame = () => {
+    void templates.refresh();
+    void workshop.catalog.refresh();
+  };
   const analytics = useAnalytics();
   const analyticsPage = entryViewToTracking(view ?? 'project');
   // Portal target for the account module, which `EntryTopRightCluster` owns
@@ -536,6 +545,8 @@ export function EntryNavRail({
           <Button
             variant="ghost"
             className={styles.newGame}
+            onPointerEnter={prepareNewGame}
+            onFocus={prepareNewGame}
             onClick={onNewProject}
             disabled={newProjectDisabled}
             data-testid="entry-nav-new-game"
@@ -580,8 +591,10 @@ export function EntryNavRail({
           <NavButton active={isGamesView(view)} ariaLabel={t('entry.navDrafts')} label={t('entry.navDrafts')}
             onClick={() => selectView('drafts')} testId="entry-nav-drafts"><Icon name="folder" size={16} /></NavButton>
           <NavButton active={isStudioView(view)} ariaLabel={t('entry.studio')} label={t('entry.studio')}
+            onIntent={() => prefetchStudioCatalogs(locale)}
             onClick={() => selectView('generate')} testId="entry-nav-studio"><Icon name="sparkles" size={16} /></NavButton>
           <NavButton active={view === 'store'} ariaLabel={t('store.title')} label={t('store.title')}
+            onIntent={() => void workshop.catalog.refresh()}
             onClick={() => selectView('store')} testId="entry-nav-store"><Icon name="blocks" size={16} /></NavButton>
         </div>
         {/* 最近 takes every pixel the rail has left and scrolls inside itself.
@@ -686,6 +699,7 @@ export function WorkspaceTopRightAccountCluster({ updaterSlot }: { updaterSlot?:
 }
 
 interface NavButtonProps {
+  onIntent?: () => void;
   active?: boolean;
   ariaLabel: string;
   label: string;

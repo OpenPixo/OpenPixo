@@ -516,6 +516,7 @@ import { registerGameTemplateRoutes } from './routes/game-templates.js';
 import { registerGameSetupRoutes } from './routes/game-setup.js';
 import { registerGamePlanRoutes } from './routes/game-plan.js';
 import { gameEngineOptions, gamePlanPromptInput, planArtStyles } from './game/plan.js';
+import { listGameTemplates } from './game/templates.js';
 import { gameToolResolver } from './game/verify.js';
 import { detectEngineProfile } from './game/engine-detect.js';
 import { engineMcpServers } from './game/engine-mcp.js';
@@ -2967,7 +2968,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     templatesRoot: gameTemplatesRoot,
     sdkRoot: gameSdkRoot,
     // Engine paths are app config (Settings -> Game engines) in the daemon data root, as for verify and run.
-    engineOptions: async () => gameEngineOptions(gameTemplatesRoot, gameToolResolver((await readAppConfig(RUNTIME_DATA_DIR)).gameEnginePaths ?? {})),
+    engineOptions: async catalog => gameEngineOptions(catalog, gameToolResolver((await readAppConfig(RUNTIME_DATA_DIR)).gameEnginePaths ?? {})),
   });
   const artBudgetDeps = { ledger: artBudgetLedger, account: openPixoAccount, isProjectBusy: checkpointProjectBusyReader(design.runs) };
   registerArtBudgetRoutes(app, {
@@ -4029,7 +4030,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     const planEngineProfile = promptEngineProfile(metadata, cwd, { enginePaths: gameEnginePaths });
     const gamePlan = await gamePlanPromptInput(metadata, {
       engineKnown: Boolean(planEngineProfile && planEngineProfile.engine !== 'unknown' && planEngineProfile.confidence !== 'unknown'),
-      engineOptions: () => gameEngineOptions(gameTemplatesRoot, gameToolResolver(gameEnginePaths)),
+      engineOptions: async () => gameEngineOptions(await listGameTemplates(gameTemplatesRoot), gameToolResolver(gameEnginePaths)),
       artStyles: () => planArtStyles(listArtStyles(db, typeof locale === 'string' ? locale : undefined), metadata?.gameSetup),
     });
     const systemPromptInputs = {

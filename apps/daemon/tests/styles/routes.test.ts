@@ -6,7 +6,7 @@ import express from 'express';
 import sharp from 'sharp';
 import { USER_APPROVAL_HEADER } from '@openpixo/contracts';
 import type { PluginManifest, StylesResponse } from '@openpixo/contracts';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { closeDatabase, getProject, insertProject, openDatabase, updateProject } from '../../src/db.js';
 import { upsertInstalledPlugin } from '../../src/plugins/registry.js';
 import { ensureMarketplaceManifest } from '../../src/plugins/marketplaces.js';
@@ -81,8 +81,31 @@ it('lists styles and Store examples localized and serves manifest-listed preview
   expect(storeCatalog(db, { kind: 'style' }, 'zh-CN')[0]).toMatchObject({ kind: 'style', pricing: { type: 'free' },
     title: '像素测试', examples: [{ title: '骑士' }], style: { id: 'pixel-test', palette: ['#111111', '#eeeeee'] } });
   expect(storeItemDetail(db, manifest.name)?.previews).toEqual(['/api/styles/pixel-test/previews/0']);
-  expect((await fetch(`${base}/api/styles/pixel-test/previews/0`)).status).toBe(200);
+  const preview = await fetch(`${base}/api/styles/pixel-test/previews/0`);
+  expect(preview.status).toBe(200);
+  expect(preview.headers.get('cache-control')).toBe('private, max-age=30');
+  expect(preview.headers.get('vary')).toContain('Authorization');
+  const authorized = await fetch(`${base}/api/styles/pixel-test/previews/0`, { headers: { Authorization: 'Bearer fixture' } });
+  expect(authorized.headers.get('cache-control')).toBe('no-store');
   expect((await fetch(`${base}/api/styles/pixel-test/previews/1`)).status).toBe(404);
+});
+
+it('loads only the matching style for each preview, preserving title order and independent plugin IDs', async () => {
+  const alternate: PluginManifest = { ...manifest, name: 'example/theme', title: 'Alternate',
+    pixo: { ...manifest.pixo, style: { ...manifest.pixo!.style!, previews: ['alternate.webp'] } } };
+  await writeFile(path.join(styleFolder, 'alternate.webp'), 'alternate');
+  upsertInstalledPlugin(db, { id: alternate.name, title: alternate.title!, version: alternate.version,
+    sourceKind: 'bundled', source: styleFolder, trust: 'bundled', capabilitiesGranted: [], manifest: alternate,
+    fsPath: styleFolder, installedAt: 1, updatedAt: 1 });
+
+  const prepare = vi.spyOn(db, 'prepare');
+  const preview = async () => path.basename((await resolveArtStylePreview(db, 'pixel-test', 0))!);
+  expect(await preview()).toBe('alternate.webp');
+  db.prepare('DELETE FROM installed_plugins WHERE id = ?').run(alternate.name);
+  expect(await preview()).toBe('preview.webp');
+  const unfiltered = prepare.mock.calls.filter(([sql]) =>
+    /\bSELECT\b.*\bFROM\s+installed_plugins\b/is.test(sql) && !/\bWHERE\b/i.test(sql));
+  expect(unfiltered).toHaveLength(0);
 });
 
 it('gets, sets and clears project defaults while preserving other metadata', async () => {

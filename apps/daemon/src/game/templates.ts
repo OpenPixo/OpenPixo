@@ -34,6 +34,14 @@ export interface GameTemplateCover { file: string; contentType: string }
  */
 export async function resolveGameTemplateCover(templatesRoot: string, id: string): Promise<GameTemplateCover | null> {
   if (!TEMPLATE_ID.test(id)) return null;
+  // Match the listing exactly, even on case-insensitive filesystems and for directory links.
+  const entries = await readdir(templatesRoot, { withFileTypes: true });
+  if (!entries.some(entry => entry.name === id && entry.isDirectory())) return null;
+  await readTemplateManifest(templatesRoot, id);
+  return findCover(templatesRoot, id);
+}
+
+async function findCover(templatesRoot: string, id: string): Promise<GameTemplateCover | null> {
   for (const [name, contentType] of COVER_FILES) {
     const file = path.join(templatesRoot, id, name);
     try {
@@ -82,26 +90,31 @@ export async function defaultGameParentDir(): Promise<string> {
   return path.join(resolveDocumentsDirectory(knownFolder, homedir(), isSandboxModeEnabled()), 'OpenPixo Games');
 }
 
+async function readTemplateManifest(templatesRoot: string, id: string): Promise<GameTemplateSummary> {
+  const manifest = JSON.parse(await readFile(path.join(templatesRoot, id, 'template.json'), 'utf8')) as GameTemplateSummary;
+  if (manifest.id !== id || !GAME_ENGINE_IDS.includes(manifest.engine) ||
+      typeof manifest.name !== 'string' || !manifest.name.trim() ||
+      typeof manifest.description !== 'string' || !manifest.description.trim() ||
+      (manifest.nameZhCN !== undefined && (typeof manifest.nameZhCN !== 'string' || !manifest.nameZhCN.trim())) ||
+      (manifest.descriptionZhCN !== undefined && (typeof manifest.descriptionZhCN !== 'string' || !manifest.descriptionZhCN.trim())) ||
+      (manifest.genres !== undefined && (!Array.isArray(manifest.genres) || !manifest.genres.length ||
+        !manifest.genres.every(genre => typeof genre === 'string' && /^[a-z0-9-]+$/.test(genre)))) ||
+      (manifest.perspectives !== undefined && (!Array.isArray(manifest.perspectives) || !manifest.perspectives.length ||
+        new Set(manifest.perspectives).size !== manifest.perspectives.length ||
+        !manifest.perspectives.every(view => GAME_PERSPECTIVES.includes(view)))) ||
+      (manifest.architecture !== undefined && !GameArchitectureSchema.safeParse(manifest.architecture).success) ||
+      !(await stat(path.join(templatesRoot, id, 'files'))).isDirectory()) {
+    throw new Error(`Invalid game template: ${id}`);
+  }
+  return manifest;
+}
+
 export async function listGameTemplates(templatesRoot: string): Promise<GameTemplateSummary[]> {
   const entries = await readdir(templatesRoot, { withFileTypes: true });
   const templates: GameTemplateSummary[] = [];
   for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
     if (!entry.isDirectory() || !TEMPLATE_ID.test(entry.name)) continue;
-    const manifest = JSON.parse(await readFile(path.join(templatesRoot, entry.name, 'template.json'), 'utf8')) as GameTemplateSummary;
-    if (manifest.id !== entry.name || !GAME_ENGINE_IDS.includes(manifest.engine) ||
-        typeof manifest.name !== 'string' || !manifest.name.trim() ||
-        typeof manifest.description !== 'string' || !manifest.description.trim() ||
-        (manifest.nameZhCN !== undefined && (typeof manifest.nameZhCN !== 'string' || !manifest.nameZhCN.trim())) ||
-        (manifest.descriptionZhCN !== undefined && (typeof manifest.descriptionZhCN !== 'string' || !manifest.descriptionZhCN.trim())) ||
-        (manifest.genres !== undefined && (!Array.isArray(manifest.genres) || !manifest.genres.length ||
-          !manifest.genres.every(genre => typeof genre === 'string' && /^[a-z0-9-]+$/.test(genre)))) ||
-        (manifest.perspectives !== undefined && (!Array.isArray(manifest.perspectives) || !manifest.perspectives.length ||
-          new Set(manifest.perspectives).size !== manifest.perspectives.length ||
-          !manifest.perspectives.every(view => GAME_PERSPECTIVES.includes(view)))) ||
-        (manifest.architecture !== undefined && !GameArchitectureSchema.safeParse(manifest.architecture).success) ||
-        !(await stat(path.join(templatesRoot, entry.name, 'files'))).isDirectory()) {
-      throw new Error(`Invalid game template: ${entry.name}`);
-    }
+    const manifest = await readTemplateManifest(templatesRoot, entry.name);
     templates.push({
       id: manifest.id, name: manifest.name, engine: manifest.engine, description: manifest.description,
       ...(manifest.nameZhCN !== undefined ? { nameZhCN: manifest.nameZhCN } : {}),
@@ -109,7 +122,7 @@ export async function listGameTemplates(templatesRoot: string): Promise<GameTemp
       ...(manifest.genres !== undefined ? { genres: [...manifest.genres] } : {}),
       ...(manifest.perspectives && { perspectives: [...manifest.perspectives] }),
       ...(manifest.architecture && { architecture: { ...manifest.architecture } }),
-      ...(await resolveGameTemplateCover(templatesRoot, manifest.id) ? { coverUrl: `/api/game-templates/${manifest.id}/cover` } : {}),
+      ...(await findCover(templatesRoot, manifest.id) ? { coverUrl: `/api/game-templates/${manifest.id}/cover` } : {}),
     });
   }
   return templates;

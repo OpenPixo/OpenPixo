@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { StrictMode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { GameTemplateSummary, Project } from '@openpixo/contracts';
@@ -45,6 +46,15 @@ function renderHome(props: Partial<React.ComponentProps<typeof HomeView>> = {}) 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.localStorage.clear(); });
 
 describe('Home dashboard', () => {
+  it('reads the plugin catalog and MCP servers once when Home mount effects replay', async () => {
+    stubFetch();
+    render(<StrictMode><I18nProvider initial="en"><HomeView projects={[]} onSubmit={vi.fn()} onOpenProject={vi.fn()}
+      onImportFolder={vi.fn()} onImportFolderResponse={vi.fn()} /></I18nProvider></StrictMode>);
+    const reads = (path: string) => vi.mocked(fetch).mock.calls.filter(([input]) => String(input) === path).length;
+    await waitFor(() => expect(reads('/api/mcp/servers')).toBeGreaterThan(0));
+    expect([reads('/api/plugins'), reads('/api/mcp/servers')]).toEqual([1, 1]);
+  });
+
   it('gives a new user one main action and the composer, with no template examples', async () => {
     renderHome();
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Make your first game');

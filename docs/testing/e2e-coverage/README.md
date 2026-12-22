@@ -22,6 +22,8 @@
 | [workspace.md](./workspace.md) | 工作区标签、会话、文件流、快速切换器、源码预览 | `e2e/ui/app.test.ts`, `e2e/ui/app-design-files.test.ts`, `e2e/ui/app-restoration.test.ts`, `e2e/ui/workspace-keyboard-flows.test.ts` |
 | [settings.md](./settings.md) | API protocol 回归、双语内容、Integrations Skills，以及退役入口不回归 | `e2e/ui/settings-api-protocol.test.ts`, `e2e/tests/localized-content.test.ts`, `apps/web/tests/components/SettingsDialog.execution.test.tsx`, `apps/web/tests/components/SettingsDialog.product-surfaces.test.tsx` |
 | [desktop.md](./desktop.md) | mac 桌面 shell smoke，以及 mac / Linux 打包产物运行时 smoke | `e2e/specs/mac.spec.ts`, `e2e/specs/linux.spec.ts` |
+| [游戏美术技能](../../../skills/game-art-set/SKILL.md) | 离线核对精灵动画步骤、抠图与画风参考图参数是否符合内置配方 | `e2e/tests/recipes/art-skills.test.ts` |
+| [素材评测](../asset-benchmark.md) | 离线配对比较、首次可用率、整套验收与失败成本 | `e2e/tests/asset-benchmark.test.ts` |
 | [Benchmark v1](../benchmark-v1.md) | 固定首屏、脚本回放、未测与阻断、盲审分组和发行验收 | `e2e/tests/benchmark.test.ts` |
 
 ## 维护规则

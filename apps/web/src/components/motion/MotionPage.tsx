@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@openpixo/components';
-import type { MotionCharacter, MotionSuggestion } from '@openpixo/contracts';
+import type { MotionCharacter } from '@openpixo/contracts';
 import { useI18n } from '../../i18n';
-import { useOpenPixoCredits } from '../../hooks/useOpenPixoAccount';
+import { useOpenPixoAccount, useOpenPixoCredits } from '../../hooks/useOpenPixoAccount';
 import { usePageNavigationReady } from '../../observability/navigation-timing';
-import { dropMotionSuggestion, fetchMotionCharacters, motionErrorCode, refreshMotionStatus, useMotionStatus } from '../../providers/motion';
+import { dropMotionSuggestion, motionErrorCode, refreshMotionStatus, useMotionStatus } from '../../providers/motion';
+import { useMotionLibrary } from '../../providers/motion-library';
 import { navigate } from '../../router';
 import { formatCredits } from '../account/account-format';
 import { Icon } from '../Icon';
@@ -31,36 +32,43 @@ const SERVICE_MS = 30_000;
  * 动态角色, under 工具: one character that moves, made from one portrait. Describe or show it, take the portrait,
  * confirm the price, and a few minutes later it moves here, ready to download or to put into a game.
  */
-export function MotionPage({ characterId, games, onOpenAccount, onOpenProject }: {
+interface MotionPageProps {
   characterId: string | undefined;
   games: readonly MotionPageGame[];
   onOpenAccount: () => void;
   onOpenProject: (id: string) => void;
-}) {
+}
+
+export function MotionPage(props: MotionPageProps) {
+  const { status } = useOpenPixoAccount();
+  return <MotionLibraryPage key={status?.user?.id} {...props} />;
+}
+
+function MotionLibraryPage({ characterId, games, onOpenAccount, onOpenProject }: MotionPageProps) {
   const { t, locale } = useI18n();
   const status = useMotionStatus(), signedIn = Boolean(status?.signedIn);
   const { credits } = useOpenPixoCredits(signedIn);
-  const [characters, setCharacters] = useState<MotionCharacter[] | null>(null), [suggestions, setSuggestions] = useState<MotionSuggestion[]>([]);
-  const [failed, setFailed] = useState<string | null>(null);
+  const { entry, value, error, pending } = useMotionLibrary(signedIn);
+  const characters = value?.characters ?? null, suggestions = value?.suggestions ?? [];
+  const signedOut = motionErrorCode(error) === 'ACCOUNT_SIGNED_OUT';
+  const failed = error && !signedOut ? errorText(t, error) : null;
+  useEffect(() => { if (signedOut) void refreshMotionStatus(); }, [signedOut]);
   const [filter, setFilter] = useState<'all' | 'standing' | 'living-cg'>('all');
   const maker = useMotionMaker();
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
 
-  const read = useCallback(async (): Promise<void> => {
-    try {
-      const next = await fetchMotionCharacters();
-      if (!alive.current) return;
-      setCharacters(next.characters);
-      setSuggestions(next.suggestions);
-      setFailed(null);
-    } catch (error) {
-      if (!alive.current) return;
-      if (motionErrorCode(error) === 'ACCOUNT_SIGNED_OUT') void refreshMotionStatus();
-      else setFailed(errorText(t, error));
-    }
-  }, [t]);
-  useEffect(() => { if (signedIn) void read(); else setCharacters(null); }, [signedIn, read]);
+  const read = useCallback(async (force = false): Promise<void> => { await entry?.refresh({ force }); }, [entry]);
+  const updateCharacters = (change: (all: MotionCharacter[]) => MotionCharacter[]) => {
+    const current = entry?.get().value;
+    if (current) entry?.set({ ...current, characters: change(current.characters) });
+  };
+  const remove = (id: string) => updateCharacters(all => all.filter(c => c.id !== id));
+  const dismiss = (id: string) => {
+    const current = entry?.get().value;
+    if (current) entry?.set({ ...current, suggestions: current.suggestions.filter(s => s.id !== id) });
+    void dropMotionSuggestion(id).catch(() => {});
+  };
 
   const unserved = signedIn && (!status?.service || status.service.paused);
   useEffect(() => {
@@ -107,15 +115,15 @@ export function MotionPage({ characterId, games, onOpenAccount, onOpenProject }:
   if (open && status?.available && signedIn) {
     return <main className={page} data-testid="motion-detail">
       <MotionDetail key={open.id} character={open} games={sortedGames} balance={balance} onBack={toList} onTools={toTools} onOpenProject={onOpenProject}
-        onChange={next => setCharacters(all => all?.map(c => c.id === next.id ? next : c) ?? null)}
-        onDeleted={id => { setCharacters(all => all?.filter(c => c.id !== id) ?? null); navigate({ kind: 'home', view: 'motion' }, { replace: true }); }} />
+        onChange={next => updateCharacters(all => all.map(c => c.id === next.id ? next : c))}
+        onDeleted={id => { remove(id); navigate({ kind: 'home', view: 'motion' }, { replace: true }); }} />
     </main>;
   }
   if (creating && status?.available && signedIn) {
     const sample = characters?.find(c => c.state === 'ready')?.id ?? null;
     return <main className={page} data-testid="motion-create">
       <MotionCreate maker={maker} service={status.service} available={credits?.available ?? null} sampleId={sample} balance={balance} onBack={toTools} onOpenAccount={onOpenAccount}
-        onOrdered={job => { setOrdered(job.characterId); void read().then(() => { if (alive.current) navigate({ kind: 'home', view: 'motion', motionId: job.characterId }, { replace: true }); }); }} />
+        onOrdered={job => { setOrdered(job.characterId); void read(true).then(() => { if (alive.current) navigate({ kind: 'home', view: 'motion', motionId: job.characterId }, { replace: true }); }); }} />
     </main>;
   }
 
@@ -130,15 +138,15 @@ export function MotionPage({ characterId, games, onOpenAccount, onOpenProject }:
     const filtered = characters.filter(c => filter === 'all' ? true : filter === 'living-cg' ? c.mode === 'living-cg' : c.mode !== 'living-cg');
     const sorted = [...filtered].sort((a, b) => order[a.state] - order[b.state]);
     const card = (c: MotionCharacter) => <MotionCard key={c.id} character={c} onOpen={() => navigate({ kind: 'home', view: 'motion', motionId: c.id })}
-      onDeleted={() => setCharacters(all => all?.filter(x => x.id !== c.id) ?? null)} onChange={() => void read()} />;
+      onDeleted={() => remove(c.id)} onChange={() => void read()} />;
     const going = maker.step.kind !== 'describe';
     body = <>
       {status.service?.paused && <p className={styles.notice} role="status">{t('motion.paused')}</p>}
       {failed && <p className={styles.notice} role="alert">{failed}</p>}
       {suggestions.map(s => <div key={s.id} className={styles.suggestion}>
         <div><strong>{t('motion.suggested', { game: s.projectName })}</strong><p>{s.text}</p></div>
-        <Button size="sm" variant="primary" onClick={() => { maker.setText(s.text); maker.setStep({ kind: 'describe' }); setSuggestions(all => all.filter(x => x.id !== s.id)); void dropMotionSuggestion(s.id).catch(() => {}); toNew('standing'); }}>{t('motion.useSuggestion')}</Button>
-        <Button size="sm" variant="ghost" onClick={() => { setSuggestions(all => all.filter(x => x.id !== s.id)); void dropMotionSuggestion(s.id).catch(() => {}); }}>{t('motion.dismiss')}</Button>
+        <Button size="sm" variant="primary" onClick={() => { maker.setText(s.text); maker.setStep({ kind: 'describe' }); dismiss(s.id); toNew('standing'); }}>{t('motion.useSuggestion')}</Button>
+        <Button size="sm" variant="ghost" onClick={() => dismiss(s.id)}>{t('motion.dismiss')}</Button>
       </div>)}
       <div className={styles.ways}>
         <button type="button" className={styles.way} onClick={() => toNew('standing')} data-testid="motion-new">
@@ -181,7 +189,7 @@ export function MotionPage({ characterId, games, onOpenAccount, onOpenProject }:
       <h1 className={styles.pageTitle}>{t('tools.myMotion')}</h1>
       {status?.available && <p className={styles.lead}>{t('motion.lead')}</p>}
       {characterId && characterId === awaited && <p className={styles.notice} role="status" aria-busy="true">{t('motion.loading')}</p>}
-      {characterId && characters && !open && characterId !== awaited && <p className={styles.notice} role="status"><Icon name="info" size={14} /> {t('motion.gone')}</p>}
+      {characterId && characters && !pending && !open && characterId !== awaited && <p className={styles.notice} role="status"><Icon name="info" size={14} /> {t('motion.gone')}</p>}
       {body}
     </div>
   </main>;

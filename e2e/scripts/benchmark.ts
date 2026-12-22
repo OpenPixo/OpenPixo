@@ -12,12 +12,13 @@ import { replayVoyage } from '../lib/benchmark/voyage/replay.ts';
 import { buildWindows } from '../lib/benchmark/voyage/windows.ts';
 import { checkReview, pixels, score, template, validate, type Review, type Submission, type Track, type Trial } from '../lib/benchmark/score.ts';
 import { compare, markdown } from '../lib/benchmark/report.ts';
+import { assessAssets } from '../lib/benchmark/assets.ts';
 import { inspectClip, inspectRelease, releaseForm, requirements } from '../lib/benchmark/release.ts';
 
 const [command,name,arg,extra] = process.argv.slice(2);
 const root = resolve(import.meta.dirname,'../..');
-const usage = 'voyage NAME [check|win] | demo NAME | prepare NAME fixed|scratch [TARGET.png] | capture NAME CANDIDATE | review NAME FILE | release NAME ID DIR | report NAME';
-if (!name || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,50}$/.test(name)) throw Error(usage);
+const usage = 'assets FILE|- | voyage NAME [check|win] | demo NAME | prepare NAME fixed|scratch [TARGET.png] | capture NAME CANDIDATE | review NAME FILE | release NAME ID DIR | report NAME';
+if (!name || (command !== 'assets' && !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,50}$/.test(name))) throw Error(usage);
 const dir = join(root,'.tmp/benchmark/v1',name);
 const runs = join(dir,'runs');
 const kit = join(root,'game-templates/phaser3-vite/files/src/visual-kit.ts');
@@ -157,7 +158,10 @@ function report() {
   console.log('本机报告',join(folder,'report.md'));
 }
 
-if (command==='voyage') {
+if (command==='assets' && arg === undefined) {
+  const input = name === '-' ? JSON.parse(readFileSync(0,'utf8').replace(/^\uFEFF/,'')) : read(fromRoot(name));
+  console.log(JSON.stringify(assessAssets(input), null, 2));
+} else if (command==='voyage') {
   if(arg&&!['check','win'].includes(arg))throw Error(usage);
   mkdirSync(join(root,'.tmp/benchmark/v1'),{recursive:true});
   mkdirSync(dir);

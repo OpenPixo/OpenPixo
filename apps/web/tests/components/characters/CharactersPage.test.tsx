@@ -13,8 +13,10 @@ import type { Locale } from '../../../src/i18n/types';
 import { readPacket, refreshCharactersStatus } from '../../../src/providers/characters';
 import { buildPath, parseRoute } from '../../../src/router';
 
+const signedIn = (id: string) => ({ availability: 'available', signedIn: true, user: { id } });
+let account: ReturnType<typeof signedIn>;
 vi.mock('../../../src/hooks/useOpenPixoAccount', () => ({
-  useOpenPixoAccount: () => ({ status: { availability: 'available', signedIn: true, user: null }, loading: false, failed: false }),
+  useOpenPixoAccount: () => ({ status: account, loading: false, failed: false }),
   useOpenPixoCredits: () => ({ credits: { available: 100, reserved: 0, subscription: null } }),
   isCloudAccountAvailable: () => true,
 }));
@@ -41,6 +43,7 @@ const sent = (path: string, method: string): unknown[] => fetchMock.mock.calls.f
 const flush = async (): Promise<void> => { await act(async () => { await new Promise(r => setTimeout(r, 0)); }); };
 
 beforeEach(async () => {
+  account = signedIn('one');
   status = { available: true, signedIn: true, service: { paused: false, priceVersion: 1, prices: { hero: 40, armor: 20, gear: 20, motion: 5 } } };
   answer = { characters: [hero()], suggestions: [] };
   sample = null;
@@ -71,6 +74,23 @@ async function show(props: Partial<Parameters<typeof CharactersPage>[0]> = {}, l
 }
 
 describe('the list', () => {
+  it('shows the last library on return only for the same account, then refreshes', async () => {
+    await show();
+    cleanup();
+    answer.characters = [hero({ name: 'Fox' })];
+    const reopening = show();
+    expect(screen.getByTestId('character-card').textContent).toContain('Mail Carrier');
+    await reopening;
+    expect(screen.getByTestId('character-card').textContent).toContain('Fox');
+    cleanup();
+    account = signedIn('two');
+    answer.characters = [];
+    const switching = show();
+    expect(screen.queryByText('Fox')).toBeNull();
+    await switching;
+    expect(screen.queryByTestId('character-card')).toBeNull();
+  });
+
   it('shows what there is, what is being made and what did not work out', async () => {
     answer.characters = [hero({ games: [{ projectId: 'game', projectName: 'Frostline', slug: 'mail', revision: 1 }] }), hero({ id: OTHER, name: 'Cook', state: 'making', job: job('drawing') }), hero({ id: '33333333-2222-4333-8444-555555555555', name: 'Lost', state: 'failed', job: job('failed', { errorCode: 'CHARACTER_DRAWING_FAILED' }) })];
     await show();

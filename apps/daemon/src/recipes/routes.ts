@@ -486,7 +486,7 @@ export function registerRecipeRoutes(app: Express, ctx: RecipeRoutesDeps): Recip
   // An example's picture for 生成's preset cards, from the recipe's own folder.
   app.get('/api/recipes/:recipeId/examples/:index/:which', requireLocalDaemonRequest, async (req, res) => {
     try {
-      const file = await resolveRecipeExamplePicture(ctx.paths.BUNDLED_PLUGINS_DIR, findRecipe(catalog(), String(req.params.recipeId)),
+      const file = await resolveRecipeExamplePicture(ctx.paths.BUNDLED_PLUGINS_DIR, String(req.params.recipeId),
         Number(req.params.index), String(req.params.which));
       if (!file) { sendApiError(res, 404, 'RECIPE_EXAMPLE_NOT_FOUND', 'No such example picture'); return; }
       res.setHeader('Cache-Control', 'public, max-age=3600');

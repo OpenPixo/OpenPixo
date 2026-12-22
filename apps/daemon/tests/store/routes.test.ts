@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { realpathSync } from 'node:fs';
 import { cp, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import type { Server } from 'node:http';
 import os from 'node:os';
@@ -82,6 +83,23 @@ function replaceFreeEntry(change: Partial<MarketplacePluginEntry>) {
   const result = ensureMarketplaceManifest(db, { id: 'fixtures', url: 'https://registry.example/catalog.json', trust: 'restricted', manifestText: JSON.stringify(manifest) });
   if (!result.ok) throw new Error(result.message);
 }
+
+it('reads installed plugins once per catalog request and sees the next install', async () => {
+  const catalog = () => httpFetch(`${base}/api/store/catalog`).then(res => res.json() as Promise<StoreCatalogResponse>);
+  const prepare = vi.spyOn(db, 'prepare');
+  const pluginReads = () => prepare.mock.calls.filter(([sql]) => /\bFROM\s+installed_plugins\b/i.test(sql));
+  const before = await catalog();
+  expect(before.items).toHaveLength(2);
+  expect(before.items.some(item => item.installedVersion)).toBe(false);
+  expect(pluginReads()).toHaveLength(1);
+
+  expect((await post({ name: 'openpixo/free' })).status).toBe(200);
+  prepare.mockClear();
+  const after = await catalog();
+  expect(after.items.find(item => item.name === 'openpixo/free')?.installedVersion).toBe('1.0.0');
+  expect(after.items.find(item => item.name === 'openpixo/paid')?.installedVersion).toBeUndefined();
+  expect(pluginReads()).toHaveLength(1);
+});
 
 it('filters catalog by kind and pricing and returns namespaced item details', async () => {
   const free = await httpFetch(`${base}/api/store/catalog?kind=skill&pricing=free&engine=godot&q=free`).then(res => res.json()) as StoreCatalogResponse;
@@ -297,6 +315,29 @@ async function bundledArtworkFixtures({ cover = true, previews = [1, 2], free = 
     ] }) });
   if (!seeded.ok) throw new Error(seeded.message);
 }
+
+it('resolves a bundled registry root once per catalog request and checks each cover', async () => {
+  const official = path.join(deps.paths.PLUGIN_REGISTRY_DIR, 'official');
+  const covers = path.join(official, 'covers');
+  await mkdir(covers, { recursive: true });
+  await writeFile(path.join(covers, 'first.webp'), 'first');
+  const seeded = ensureMarketplaceManifest(db, { id: 'official', url: 'bundled:openpixo-official', trust: 'official',
+    manifestText: JSON.stringify({ name: 'artwork-fixture', version: '1.0.0', plugins: ['first', 'second'].map(name => ({
+      name: 'openpixo/' + name, kind: 'skill', source: name, version: '1.0.0', license: 'MIT',
+    })) }) });
+  if (!seeded.ok) throw new Error(seeded.message);
+
+  const resolve = vi.spyOn(realpathSync, 'native');
+  try {
+    for (const name of ['first', 'second']) {
+      resolve.mockClear();
+      const catalog = await httpFetch(base + '/api/store/catalog').then(res => res.json()) as StoreCatalogResponse;
+      expect(catalog.items.filter(item => item.coverUrl).map(item => item.name)).toEqual(['openpixo/' + name]);
+      expect(resolve.mock.calls.filter(([file]) => file === official)).toHaveLength(1);
+      if (name === 'first') await rename(path.join(covers, 'first.webp'), path.join(covers, 'second.webp'));
+    }
+  } finally { resolve.mockRestore(); }
+});
 
 it('serves a bundled cover and exposes its URL and tags without breaking namespaced details', async () => {
   await bundledArtworkFixtures();

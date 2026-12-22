@@ -5,6 +5,15 @@ import { McpClientSection } from '../../src/components/McpClientSection';
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
+it('uses the app agent list and still reads current server settings', async () => {
+  const fetchMock = vi.fn(async (_url: RequestInfo | URL) =>
+    new Response(JSON.stringify({ servers: [], templates: [] })));
+  vi.stubGlobal('fetch', fetchMock);
+  render(<McpClientSection agents={[]} />);
+  expect(await screen.findByRole('button', { name: /Add server/i })).toBeTruthy();
+  expect(fetchMock.mock.calls.some(([url]) => String(url).startsWith('/api/agents'))).toBe(false);
+});
+
 it('exposes the game-engine presets in an expanded picker group', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
     servers: [],

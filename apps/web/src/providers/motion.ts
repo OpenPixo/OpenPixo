@@ -1,9 +1,8 @@
-import { useEffect, useSyncExternalStore } from 'react';
 import {
   MOTION_API_ERROR_CODES,
   type InstalledMotionCharacter, type MotionApiErrorCode, type MotionCharacter, type MotionCharactersResponse, type MotionJob, type MotionPortrait, type MotionRigMode, type MotionStatus, type UserApprovalAction,
 } from '@openpixo/contracts';
-import { isCloudAccountAvailable, useOpenPixoAccount } from '../hooks/useOpenPixoAccount';
+import { createCharacterService } from './character-service';
 import { fetchAsUser } from './user-approval';
 
 /** Daemon client for moving characters (Pixo Motion). The daemon is the only one that talks to the cloud. */
@@ -18,11 +17,11 @@ const KNOWN = new Set<string>(MOTION_API_ERROR_CODES);
 export const motionErrorCode = (error: unknown): MotionApiErrorCode | null => error instanceof MotionRequestError ? error.code : null;
 
 /** `approval`: one of the user's own actions (`fetchAsUser`). */
-async function send(url: string, method: string, body?: unknown, approval?: UserApprovalAction): Promise<Response> {
+async function send(url: string, method: string, body?: unknown, approval?: UserApprovalAction, signal?: AbortSignal): Promise<Response> {
   let response: Response;
   const form = body instanceof FormData;
   try {
-    const init: RequestInit = { method, cache: 'no-store', headers: body === undefined || form ? {} : { 'Content-Type': 'application/json' },
+    const init: RequestInit = { method, cache: 'no-store', ...(signal ? { signal } : {}), headers: body === undefined || form ? {} : { 'Content-Type': 'application/json' },
       ...(body === undefined ? {} : form ? { body } : { body: JSON.stringify(body) }) };
     response = approval ? await fetchAsUser({ action: approval, projectId: null }, url, init) : await fetch(url, init);
   } catch {
@@ -36,7 +35,8 @@ const json = async <T>(url: string, method = 'GET', body?: unknown, approval?: U
 const of = (id: string): string => `/api/motion/characters/${encodeURIComponent(id)}`;
 
 export const fetchMotionStatus = (): Promise<MotionStatus> => json('/api/motion/service');
-export const fetchMotionCharacters = (): Promise<MotionCharactersResponse> => json('/api/motion/characters');
+export const fetchMotionCharacters = async (signal?: AbortSignal): Promise<MotionCharactersResponse> =>
+  (await send('/api/motion/characters', 'GET', undefined, undefined, signal)).json();
 export const fetchMotionCharacter = (id: string): Promise<MotionCharacter> => json(of(id));
 /** Paid per portrait, within the daily limit. The same request id again answers the same portrait. */
 export function paintPortrait(text: string, picture: File | null, requestId: string, mode?: MotionRigMode): Promise<MotionPortrait> {
@@ -76,19 +76,4 @@ export const motionDownload = (id: string): string => `${of(id)}/file?download=1
 export const MOTION_PLAYER_URL = '/api/motion/player.js';
 
 /** Whether this build has moving characters, for everything that shows or hides the page. */
-let status: MotionStatus | null = null, reading: Promise<void> | null = null;
-const listeners = new Set<() => void>();
-export function refreshMotionStatus(): Promise<void> {
-  reading ??= fetchMotionStatus().then(next => { status = next; listeners.forEach(f => f()); }, () => { /* an older daemon, or none: as without the feature */ }).finally(() => { reading = null; });
-  return reading;
-}
-const subscribe = (listener: () => void): (() => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
-
-/** Null until it is known, and in a build without a cloud account. */
-export function useMotionStatus(): MotionStatus | null {
-  const value = useSyncExternalStore(subscribe, () => status, () => null), account = useOpenPixoAccount();
-  const cloud = isCloudAccountAvailable(account.status), signedIn = Boolean(account.status?.signedIn);
-  // signing in or out changes what may be shown
-  useEffect(() => { if (cloud) void refreshMotionStatus(); }, [cloud, signedIn]);
-  return cloud ? value : null;
-}
+export const { refresh: refreshMotionStatus, useStatus: useMotionStatus } = createCharacterService(fetchMotionStatus);

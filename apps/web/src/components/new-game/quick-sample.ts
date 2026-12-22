@@ -1,9 +1,11 @@
 import { useRef, useState } from 'react';
+import type { GameTemplatesResponse } from '@openpixo/contracts';
+import { useEntryCatalogs } from '../EntryCatalogs';
 import { useI18n } from '../../i18n';
 import { queueProjectGameStart } from '../../state/game-start-request';
 import { openSoundDevice } from '../game/open-sound-device';
 import { authorizeHostGameParent, isOpenPixoHostAvailable, type OpenPixoHostProjectImportSuccess } from '@openpixo/host';
-import { checkGameTarget, fetchGameTemplates, GameTemplateRequestError } from '../../state/game-templates';
+import { checkGameTarget, GameTemplateRequestError } from '../../state/game-templates';
 import { createGameFromTemplate } from '../NewGameDialog.api';
 import { rememberedGameParent } from '../NewGameDialog.errors';
 import { SAMPLE_TEMPLATE_ID, draftToSetup, emptyDraft, templateDraftDefaults } from './wizard-state';
@@ -15,8 +17,7 @@ function sampleTitle(template: { nameZhCN?: string }, locale: string): string | 
   return locale === 'zh-CN' ? template.nameZhCN?.replace(/^示例[:：]\s*/, '').trim() || undefined : undefined;
 }
 
-export async function createQuickSample(locale = 'en'): Promise<OpenPixoHostProjectImportSuccess> {
-  const { templates, defaultParentDir } = await fetchGameTemplates();
+async function createQuickSample({ templates, defaultParentDir }: GameTemplatesResponse, locale: string): Promise<OpenPixoHostProjectImportSuccess> {
   const template = templates.find(item => item.id === SAMPLE_TEMPLATE_ID);
   if (!template) throw new GameTemplateRequestError('Sample template not found', 404, 'TEMPLATE_NOT_FOUND');
   let parentDir = rememberedGameParent() || defaultParentDir;
@@ -54,6 +55,7 @@ export interface QuickSampleFallback {
 /** Makes the finished sample and opens it already running: it is there to be played. */
 export function useQuickSample(onCreated?: (response: OpenPixoHostProjectImportSuccess) => Promise<void> | void) {
   const { locale } = useI18n();
+  const { templates } = useEntryCatalogs();
   const [busy, setBusy] = useState(false);
   const [fallback, setFallback] = useState<QuickSampleFallback | null>(null);
   const active = useRef(false);
@@ -64,7 +66,10 @@ export function useQuickSample(onCreated?: (response: OpenPixoHostProjectImportS
     setBusy(true);
     openSoundDevice();
     try {
-      const sample = await createQuickSample(locale);
+      await templates.refresh();
+      const { value, error } = templates.get();
+      if (!value) throw error;
+      const sample = await createQuickSample(value, locale);
       queueProjectGameStart(sample.projectId);
       onMade?.(sample.projectId);
       await onCreated(sample);

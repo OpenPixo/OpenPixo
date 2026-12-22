@@ -513,7 +513,8 @@ export function HomeView({
       return promise;
     };
     pluginCatalogReloadRef.current = load;
-    if (homeActiveRef.current) load();
+    // Let an immediately replayed mount clean up before starting either catalog read.
+    if (homeActiveRef.current) queueMicrotask(() => { if (!cancelled) void load(); });
     else pluginCatalogStaleRef.current = true;
     const onChanged = () => {
       // A mutation event is newer than any pending snapshot and must supersede
@@ -551,7 +552,9 @@ export function HomeView({
 
   useEffect(() => {
     let cancelled = false;
-    void fetchMcpServers().then((result) => {
+    queueMicrotask(async () => {
+      if (cancelled) return;
+      const result = await fetchMcpServers();
       if (cancelled) return;
       setMcpServers(result?.servers ?? []);
       setMcpLoading(false);

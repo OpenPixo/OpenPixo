@@ -29,7 +29,7 @@ import type {
 import { CenteredLoader } from './Loading';
 import { useCharactersStatus } from '../providers/characters';
 import { EntryNavRail, isGamesView, isStudioView, type EntryView as EntryViewKind } from './EntryNavRail';
-import { GameHubView } from './game-hub/GameHubView';
+import { GameHubView, useSharedGamesTab } from './game-hub/GameHubView';
 import { ProjectSearchModal } from './ProjectSearchModal';
 import { UpdaterPopup } from './UpdaterPopup';
 import { WhatsNewPopup } from './WhatsNewPopup';
@@ -155,7 +155,8 @@ interface Props {
   daemonAppConfigReady?: boolean;
   /** Non-optimistic daemon write for the silent-update preference. */
   onSilentUpdatePreferenceChange?: (allowSilentUpdates: boolean) => Promise<void>;
-  onSkillsRefresh?: () => Promise<void> | void;
+  initialSkills?: SkillSummary[];
+  onSkillsRefresh?: () => Promise<SkillSummary[] | void> | void;
   onSkillsChanged?: (affectedSkillId?: string) => void;
   onRefreshAgents: () => Promise<AgentInfo[]> | AgentInfo[];
   onCreateProject: (input: EntryCreateProjectInput) => Promise<boolean> | boolean | void;
@@ -267,6 +268,7 @@ export function EntryShell({
   onResetOnboarding,
   daemonAppConfigReady = false,
   onSilentUpdatePreferenceChange,
+  initialSkills,
   onSkillsRefresh,
   onSkillsChanged,
   onRefreshAgents,
@@ -294,6 +296,8 @@ export function EntryShell({
   const studio = isStudioView(view);
   const games = isGamesView(view);
   const localGames = games && view !== 'game-hub';
+  const sharedGames = useSharedGamesTab(games);
+  const warmSharedGames = localGames && sharedGames ? () => { void sharedGames.refresh(); } : undefined;
   async function openLocalGame(id: string): Promise<boolean> {
     return (await onOpenProject(id)) !== false;
   }
@@ -770,12 +774,13 @@ export function EntryShell({
                   <Button variant="ghost" aria-current={localGames ? 'page' : undefined} onClick={() => changeView('drafts')}>
                     {t('entry.localGames')}
                   </Button>
-                  <Button variant="ghost" aria-current={!localGames ? 'page' : undefined} onClick={() => changeView('game-hub')}>
+                  <Button variant="ghost" aria-current={!localGames ? 'page' : undefined}
+                    onPointerEnter={warmSharedGames} onFocus={warmSharedGames} onClick={() => changeView('game-hub')}>
                     {t('gameHub.navLabel')}
                   </Button>
                 </nav>
                 {!localGames ? (
-                  <GameHubView onOpenProject={onOpenProject} onOpenAccount={() => onOpenSettings('account')} />
+                  <GameHubView entry={sharedGames} onOpenProject={onOpenProject} onOpenAccount={() => onOpenSettings('account')} />
                 ) : projectsLoading ? (
                   <CenteredLoader label={t('common.loading')} />
                 ) : projectsLoadFailed && !projects.length ? (
@@ -814,6 +819,8 @@ export function EntryShell({
                 config={config}
                 initialTab={integrationTab}
                 onConfigPersist={onConfigPersist}
+                agents={agents}
+                initialSkills={initialSkills}
                 onSkillsRefresh={onSkillsRefresh}
                 onSkillsChanged={onSkillsChanged}
               />

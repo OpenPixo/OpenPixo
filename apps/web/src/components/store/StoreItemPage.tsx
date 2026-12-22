@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button, Card, Eyebrow, Select, Tag } from '@openpixo/components';
-import type { StoreCatalogItem, StoreItemDetail, StorePurchaseResponse } from '@openpixo/contracts';
+import type { StoreCatalogItem } from '@openpixo/contracts';
 import { ArrowLeft, ArrowRight, BadgeCheck, CircleSlash, FileText, Quote, Sparkles } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import { navigate } from '../../router';
 import { usePageNavigationReady } from '../../observability/navigation-timing';
 import { isCloudAccountAvailable, useOpenPixoAccount, useOpenPixoCredits } from '../../hooks/useOpenPixoAccount';
-import { fetchStoreItem, installStoreItem, isGenerateKind, mostRecentStoreProject, StoreRequestError, storeErrorCode, type WorkshopKind } from '../../state/store';
+import { useCachedRead } from '../../state/read-cache';
+import { useEntryCatalogs } from '../EntryCatalogs';
+import { installStoreItem, isGenerateKind, mostRecentStoreProject, StoreRequestError, storeErrorCode, type WorkshopKind } from '../../state/store';
 import { formatCredits } from '../account/account-format';
 import type { StoreProject } from './StoreView';
 import { BuyDialog } from './BuyDialog';
@@ -33,15 +35,17 @@ export function StoreItemPage({ name, projects, onTryExample, onStartGameWithPac
   onOpenAccount: () => void;
 }) {
   const { t, locale } = useI18n();
-  const [item, setItem] = useState<StoreItemDetail | null>(null);
+  const { workshop } = useEntryCatalogs();
+  const detail = workshop.detail(name);
+  const { value: item, failed, pending } = useCachedRead(detail);
   const [projectId, setProjectId] = useState('');
   const [packFolder, setPackFolder] = useState('');
-  const [loading, setLoading] = useState(true);
+  const loading = !item && (!failed || pending);
   const [installing, setInstalling] = useState(false);
-  const [error, setError] = useState('');
+  const [installError, setInstallError] = useState('');
+  const error = !item && failed && !pending ? t('store.itemLoadFailed') : installError;
   const [errorReason, setErrorReason] = useState('');
   const [message, setMessage] = useState('');
-  const [retry, setRetry] = useState(0);
   const [buyOpen, setBuyOpen] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const account = useOpenPixoAccount();
@@ -49,13 +53,8 @@ export function StoreItemPage({ name, projects, onTryExample, onStartGameWithPac
   const { credits } = useOpenPixoCredits(signedIn);
   usePageNavigationReady({ page: 'store', visible: !loading, ready: !loading && Boolean(item), failure: !loading && !item && Boolean(error) });
   useEffect(() => {
-    let cancelled = false;
-    setLoading(true); setItem(null); setError(''); setErrorReason(''); setMessage('');
-    void fetchStoreItem(name, locale).then(result => { if (!cancelled) setItem(result); })
-      .catch(cause => { console.warn('[Store] item load failed:', cause); if (!cancelled) setError(t('store.itemLoadFailed')); })
-      .finally(() => { if (!cancelled) setLoading(false); });
-    return () => { cancelled = true; };
-  }, [name, retry, locale]);
+    setInstallError(''); setErrorReason(''); setMessage('');
+  }, [detail]);
   useEffect(() => { if (item) heading.current?.focus(); }, [item?.name]);
 
   // An asset pack is downloaded into one game, so the picker starts on the game worked on most recently.
@@ -66,24 +65,24 @@ export function StoreItemPage({ name, projects, onTryExample, onStartGameWithPac
 
   async function install() {
     if (!item || needsPurchase(item) || installing || (isPack && !projectId)) return;
-    setInstalling(true); setError(''); setErrorReason(''); setMessage(''); setPackFolder('');
+    setInstalling(true); setInstallError(''); setErrorReason(''); setMessage(''); setPackFolder('');
     try {
       const result = await installStoreItem({ name: item.name, version: item.version, ...(projectId ? { projectId } : {}) });
       if (isPack) {
         setPackFolder(result.folder ?? '');
         setMessage(t('workshop.pack.added', { name: projects.find(project => project.id === projectId)?.name ?? '', folder: result.folder ?? '' }));
       } else {
-        setItem({ ...item, installedVersion: result.version });
+        workshop.update(item.name, { installedVersion: result.version });
         setMessage([t('store.installed'), ...result.warnings].join(' · '));
       }
     } catch (cause) {
       console.warn('[Store] install failed:', cause);
-      if (!isPack) { setError(t('store.installFailed')); return; }
+      if (!isPack) { setInstallError(t('store.installFailed')); return; }
       const code = storeErrorCode(cause);
-      if (code === 'UNAUTHORIZED' || code === 'ACCOUNT_SIGNED_OUT' || code === 'ACCOUNT_LOGIN_EXPIRED') { setError(t('workshop.buy.signInAgain')); return; }
-      if (code === 'STORE_PURCHASE_REQUIRED') { setError(t('workshop.pack.notOwned')); return; }
+      if (code === 'UNAUTHORIZED' || code === 'ACCOUNT_SIGNED_OUT' || code === 'ACCOUNT_LOGIN_EXPIRED') { setInstallError(t('workshop.buy.signInAgain')); return; }
+      if (code === 'STORE_PURCHASE_REQUIRED') { setInstallError(t('workshop.pack.notOwned')); return; }
       // Anything else keeps the daemon's own words, so a user who reports it says what actually failed.
-      setError(t('workshop.pack.failed'));
+      setInstallError(t('workshop.pack.failed'));
       if (cause instanceof StoreRequestError && cause.message) setErrorReason(cause.message);
     }
     finally { setInstalling(false); }
@@ -213,10 +212,10 @@ export function StoreItemPage({ name, projects, onTryExample, onStartGameWithPac
             </Card>
           </div>
           <BuyDialog item={item} open={buyOpen} onClose={() => setBuyOpen(false)}
-            onPurchased={(_bought, _result: StorePurchaseResponse) => setItem(current => current ? { ...current, owned: true } : current)}
+            onPurchased={bought => workshop.update(bought.name, { owned: true })}
             onGetCredits={onOpenAccount} />
         </> : null}
-        {error ? <div className={styles.error} role="alert"><p>{error}</p>{errorReason ? <p className={styles.errorReason}>{t('workshop.pack.reason', { reason: errorReason })}</p> : null}{!item ? <Button onClick={() => setRetry(value => value + 1)}>{t('store.retry')}</Button> : null}</div> : null}
+        {error ? <div className={styles.error} role="alert"><p>{error}</p>{errorReason ? <p className={styles.errorReason}>{t('workshop.pack.reason', { reason: errorReason })}</p> : null}{!item ? <Button onClick={() => void detail.refresh({ force: true })}>{t('store.retry')}</Button> : null}</div> : null}
       </div>
     </section>
   );

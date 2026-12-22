@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { GameTemplateSummary, ProjectNextStepsResponse } from '@openpixo/contracts';
 import type { Project } from '../../../src/types';
 import { HomeContinue } from '../../../src/components/home/HomeContinue';
+import { notifyStarterFactsChanged } from '../../../src/components/project-start/events';
 import { I18nProvider } from '../../../src/i18n';
 
 const progress = vi.hoisted(() => ({ data: null as ProjectNextStepsResponse | null }));
@@ -46,6 +47,43 @@ it('renders nothing and asks for nothing without a project', () => {
 it('holds a placeholder while the projects load', () => {
   render(home([], vi.fn(), true));
   expect(screen.getByRole('status', { name: 'Loading your latest game' })).toBeTruthy();
+});
+
+it('requests only one image and reuses the in-flight and finished cover across Home visits', async () => {
+  const fetchMock = mockFacts();
+  vi.stubGlobal('fetch', fetchMock);
+  const game = project('cached game', 1);
+  render(home([game])).unmount();
+  const second = render(home([game]));
+  await flush();
+  second.unmount();
+  render(home([game]));
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/projects/cached%20game/assets?kind=image&limit=1');
+  expect(document.querySelector('img')?.getAttribute('src')).toContain('path=cover.png');
+});
+
+it('keeps the last cover during refresh and never reuses it for a different project version', async () => {
+  const fetchMock = mockFacts();
+  vi.stubGlobal('fetch', fetchMock);
+  const { rerender } = render(home([project('changed game', 1)]));
+  await flush();
+  act(() => notifyStarterFactsChanged('other game'));
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  fetchMock.mockResolvedValueOnce(Response.json({ assets: [{ kind: 'image', relPath: 'new.png', mtime: 2 }] }));
+  act(() => notifyStarterFactsChanged('changed game'));
+  expect(document.querySelector('img')?.getAttribute('src')).toContain('path=cover.png');
+  await flush();
+  expect(document.querySelector('img')?.getAttribute('src')).toContain('path=new.png');
+  fetchMock.mockRejectedValueOnce(new Error('offline'));
+  fireEvent.focus(window);
+  await flush();
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+  expect(document.querySelector('img')?.getAttribute('src')).toContain('path=new.png');
+  rerender(home([project('changed game', 2)]));
+  expect(document.querySelector('img')?.getAttribute('src')).toBe('/api/styles/pixel-16-bit/previews/0');
+  await flush();
+  expect(document.querySelector('img')?.getAttribute('src')).toContain('path=cover.png');
 });
 
 it('shows only the latest project with its real image, and no counters', async () => {

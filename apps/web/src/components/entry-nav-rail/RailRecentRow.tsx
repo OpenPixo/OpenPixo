@@ -15,6 +15,7 @@ import { isOpenPixoHostAvailable, openHostProjectPath } from '@openpixo/host';
 import type { ProjectDisplayStatus } from '@openpixo/contracts';
 
 import { useT } from '../../i18n';
+import { useProjectOpenIntent } from '../../hooks/useProjectOpenIntent';
 import { Icon } from '../Icon';
 import { revealLabelKey } from '../context-menu/file-actions';
 import {
@@ -209,6 +210,7 @@ export function RailRecentRow({
   const t = useT();
 
   const hoverCover = useProjectHoverCover(project);
+  const openIntent = useProjectOpenIntent();
   const { resolveCover } = hoverCover;
   // Reuse a cover already resolved elsewhere. Imported images are known from
   // metadata and need no file-list or HEAD requests; everything else keeps the
@@ -367,6 +369,7 @@ export function RailRecentRow({
           type="button"
           variant="ghost"
           className={styles.item}
+          {...(onOpen && claim?.kind !== 'menu' && openIntent(project.id))}
           onClick={() => { void onOpen?.(project.id); }}
           /* No `title`: the OS tooltip it produced opened right where the hover
              preview does and covered it (per product: hover 这的文本的气泡去掉).

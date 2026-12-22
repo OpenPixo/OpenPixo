@@ -11,9 +11,9 @@ import {
   type GamePlanPromptInput,
   type GamePlanState,
   type GameProjectSetup,
+  type GameTemplateSummary,
   type ProjectMetadata,
 } from '@openpixo/contracts';
-import { listGameTemplates } from './templates.js';
 
 export function newGamePlan(now: number): GamePlanState {
   return { status: 'planning', startedAt: now };
@@ -98,16 +98,21 @@ const INSTALLED_ONLY_ENGINES: ReadonlyArray<{ engine: GameEngineId; tool: string
  * whether this machine can run it, plus engines the host can verify when the
  * user already has them. The sample is a finished game, not a starting point.
  */
-export async function gameEngineOptions(
-  templatesRoot: string,
+export function gameEngineOptions(
+  templates: readonly GameTemplateSummary[],
   resolveTool: (id: string) => string | null,
-): Promise<GameEngineOption[]> {
-  const templates = await listGameTemplates(templatesRoot);
+): GameEngineOption[] {
+  // Starters share tools. Probe each once per listing, including missing tools.
+  const availability = new Map<string, boolean>();
+  function hasTool(id: string): boolean {
+    if (!availability.has(id)) availability.set(id, Boolean(resolveTool(id)));
+    return availability.get(id) === true;
+  }
   const options = new Map<GameEngineId, GameEngineOption>();
   for (const template of templates) {
     if (template.id === 'phaser3-sample-platformer') continue;
     const needs = STARTER_ENGINE_TOOLS[template.engine];
-    const available = !needs || needs.anyOf.some(tool => resolveTool(tool));
+    const available = !needs || needs.anyOf.some(hasTool);
     const option = options.get(template.engine) ?? {
       engine: template.engine,
       name: GAME_ENGINE_NAMES[template.engine] ?? template.engine,
@@ -124,7 +129,7 @@ export async function gameEngineOptions(
     options.set(template.engine, option);
   }
   for (const { engine, tool } of INSTALLED_ONLY_ENGINES) {
-    if (!options.has(engine) && resolveTool(tool)) {
+    if (!options.has(engine) && hasTool(tool)) {
       options.set(engine, { engine, name: GAME_ENGINE_NAMES[engine] ?? engine, templates: [], available: true, missingTools: [] });
     }
   }

@@ -43,6 +43,7 @@ import { useT } from '../i18n';
 type Translate = ReturnType<typeof useT>;
 
 interface Props {
+  agents?: AgentInfo[];
   navigationPage?: string;
   // Receive a notification when servers list changes so the parent can
   // re-render dependent affordances (e.g. composer chip count). Optional.
@@ -313,7 +314,7 @@ function signature(rows: DraftRow[]): string {
 }
 
 export const McpClientSection = forwardRef<McpClientSectionHandle, Props>(
-  function McpClientSection({ onServersChanged, onDirtyChange, surface = 'integrations', navigationPage }, ref) {
+  function McpClientSection({ agents, onServersChanged, onDirtyChange, surface = 'integrations', navigationPage }, ref) {
   const t = useT();
   const analytics = useAnalytics();
   // Single dispatch point for every click in this section: routes to the
@@ -355,7 +356,7 @@ export const McpClientSection = forwardRef<McpClientSectionHandle, Props>(
   // installed CLI agents will actually receive the MCP servers below.
   // Without this, OpenCode / Codex users save a server and have
   // no way to learn it never reached the agent (issue #2142).
-  const [agents, setAgents] = useState<AgentInfo[]>([]);
+  const [standaloneAgents, setStandaloneAgents] = useState<AgentInfo[]>([]);
 
   useEffect(() => {
     let cancelled = false;
@@ -379,16 +380,17 @@ export const McpClientSection = forwardRef<McpClientSectionHandle, Props>(
   }, []);
 
   useEffect(() => {
+    if (agents !== undefined) return;
     let cancelled = false;
     void (async () => {
       const list = await fetchAgents();
       if (cancelled) return;
-      setAgents(list);
+      setStandaloneAgents(list);
     })();
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [agents]);
 
   const dirty = useMemo(() => signature(rows) !== savedSig, [rows, savedSig]);
 
@@ -491,7 +493,7 @@ export const McpClientSection = forwardRef<McpClientSectionHandle, Props>(
         </button>
       </div>
 
-      <McpAgentSupportBanner agents={agents} />
+      <McpAgentSupportBanner agents={agents ?? standaloneAgents} />
 
       {pickerOpen ? (
         <PickerPanel

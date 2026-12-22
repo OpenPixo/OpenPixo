@@ -81,7 +81,8 @@ interface Props {
   daemonAppConfigReady?: boolean;
   /** Non-optimistic daemon write for the silent-update preference. */
   onSilentUpdatePreferenceChange?: (allowSilentUpdates: boolean) => Promise<void>;
-  onSkillsRefresh?: () => Promise<void> | void;
+  initialSkills?: SkillSummary[];
+  onSkillsRefresh?: () => Promise<SkillSummary[] | void> | void;
   onSkillsChanged?: (affectedSkillId?: string) => void;
   onRefreshAgents: () => Promise<AgentInfo[]> | AgentInfo[];
   // Per-resource loading flags. Each tab gates its own content on whichever
@@ -144,6 +145,7 @@ export function EntryView({
   onResetOnboarding,
   daemonAppConfigReady = false,
   onSilentUpdatePreferenceChange,
+  initialSkills,
   onSkillsRefresh,
   onSkillsChanged,
   onRefreshAgents,
@@ -193,6 +195,7 @@ export function EntryView({
       onResetOnboarding={onResetOnboarding}
       daemonAppConfigReady={daemonAppConfigReady}
       onSilentUpdatePreferenceChange={onSilentUpdatePreferenceChange}
+      initialSkills={initialSkills}
       onSkillsRefresh={onSkillsRefresh}
       onSkillsChanged={onSkillsChanged}
           onRefreshAgents={onRefreshAgents}

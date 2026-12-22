@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { PluginManifestSchema, type ArtStyle, type RecipeDetail, type RecipeRun } from '@openpixo/contracts';
 import { RecipeRunner } from '../../src/components/studio/RecipeRunner';
+import { useArtStyles } from '../../src/components/studio/useArtStyles';
 import { resetStudioCacheForTests } from '../../src/components/studio/studio-cache';
 import { I18nProvider } from '../../src/i18n';
 
@@ -96,6 +97,50 @@ afterEach(() => {
 });
 
 describe('Studio art styles', () => {
+  it('gives New Game the installed styles Studio already loaded, only in the same language', async () => {
+    const fetchMock = mockStyleApi();
+    // Studio, New Game and game setup all read the installed styles through this hook.
+    const open = (locale: 'en' | 'zh-CN') => renderHook(() => useArtStyles(null), {
+      wrapper: ({ children }) => <I18nProvider initial={locale}>{children}</I18nProvider>,
+    });
+    const studio = open('en');
+    await waitFor(() => expect(studio.result.current.styles).toEqual([pixelStyle]));
+    studio.unmount();
+
+    const english = open('en');
+    expect(english.result.current).toMatchObject({ styles: [pixelStyle], loading: false });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    english.unmount();
+    const translated = { ...pixelStyle, title: '像素画' };
+    fetchMock.mockResolvedValueOnce(json({ styles: [translated] }));
+    const chinese = open('zh-CN');
+    expect(chinese.result.current).toMatchObject({ styles: [], loading: true });
+    await waitFor(() => expect(chinese.result.current.styles).toEqual([translated]));
+    expect(new Headers(fetchMock.mock.calls[1]?.[1]?.headers).get('Accept-Language')).toBe('zh-CN');
+  });
+
+  it('shows styles while a game reference is still loading and never reuses that reference in another game', async () => {
+    let finish!: (response: Response) => void;
+    const game = new Promise<Response>(resolve => { finish = resolve; });
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/styles') return json({ styles: [pixelStyle] });
+      if (url === '/api/projects/game/art-style') return game;
+      return json({ styleId: null, style: null, referenceImage: null });
+    }));
+    const studio = renderHook(id => useArtStyles(id), {
+      initialProps: 'game',
+      wrapper: ({ children }) => <I18nProvider initial="en">{children}</I18nProvider>,
+    });
+    await waitFor(() => expect(studio.result.current.styles).toEqual([pixelStyle]));
+    expect(studio.result.current.loading).toBe(true);
+    await act(async () => finish(json({ styleId: null, style: null, referenceImage: 'hero.png' })));
+    expect(studio.result.current.projectStyle?.referenceImage).toBe('hero.png');
+    studio.rerender('other');
+    expect(studio.result.current.styles).toEqual([pixelStyle]);
+    expect(studio.result.current.projectStyle).toBeNull();
+    await waitFor(() => expect(studio.result.current.loading).toBe(false));
+  });
+
   it('lets an image preset skip the game reference for just one run', async () => {
     const fetchMock = mockStyleApi(null, 'look.png', true);
     renderRecipe();

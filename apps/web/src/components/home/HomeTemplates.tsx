@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
 import type { GameTemplateSummary } from '@openpixo/contracts';
-import { fetchGameTemplates } from '../../state/game-templates';
+import { useCachedRead } from '../../state/read-cache';
+import { useEntryCatalogs } from '../EntryCatalogs';
 import { SAMPLE_TEMPLATE_ID } from '../new-game/quick-sample';
 
 const COVERS: Record<string, string> = {
@@ -15,19 +15,7 @@ export function templateCover(template: GameTemplateSummary): string {
 }
 
 export function useHomeTemplates() {
-  const [templates, setTemplates] = useState<GameTemplateSummary[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [failed, setFailed] = useState(false);
-  const [revision, setRevision] = useState(0);
-  useEffect(() => {
-    const controller = new AbortController();
-    setLoading(true);
-    setFailed(false);
-    void fetchGameTemplates(controller.signal).then(result => {
-      if (!controller.signal.aborted) setTemplates(Array.isArray(result.templates) ? result.templates : []);
-    }).catch(() => { if (!controller.signal.aborted) setFailed(true); })
-      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
-    return () => controller.abort();
-  }, [revision]);
-  return { templates, loading, failed, retry: () => setRevision(value => value + 1) };
+  const { templates } = useEntryCatalogs();
+  const { value } = useCachedRead(templates);
+  return { templates: Array.isArray(value?.templates) ? value.templates : [] };
 }
