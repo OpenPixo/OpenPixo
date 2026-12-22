@@ -1,6 +1,6 @@
 {
   "name": "openpixo",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "productName": "OpenPixo",
   "private": true,
   "packageManager": "pnpm@10.33.2",

@@ -1,5 +1,25 @@
 # Changelog
 
+## OpenPixo 1.1.2
+
+- **New game on one page.** Your idea, game details, look, engine and scope now sit on a single page. Pick one look, or several to compare, and planning makes a sample of your own game in each. The 17 style pictures are redrawn as in-game screens of the same hero, so you compare the style and not the scene.
+- **Plans that fit your game.** A plan can have 1 to 12 stages, whatever number you ask for, and can be up to 16,000 characters long. When a plan can't be approved yet, the plan bar says why.
+- **Undo one run at a time.** When several conversations work on the same game at once, undoing a run takes back only that run's changes. OpenPixo warns you when another conversation is already working on the game, and names any file both of them changed before you confirm.
+- **Screens closer to their target picture.** The AI breaks each target picture into layers before building it, instead of reusing one backdrop and one panel everywhere. New built-in skills cover turn-based rules and game feel, and each game can set its own strength, layout and look. The unused agent-browser and prototype-spike skills are gone; projects that installed them keep their copy.
+- **Faster pages.** Home, Generate, Workshop and the new game page share what they have already loaded, so going back to a page shows it right away.
+- **Fixes.** Codex can read your project while planning. A finished Codex picture is kept when Windows is still using its folder, and leftover coloured bars around some pictures are cut off. The game view replaces an old check result with the newer one. Antigravity games offer the next stage again when a stage ends. `pixo game verify` can wait for a game to get past its intro before the screenshot.
+
+This build is not code signed yet. Windows may show "Unknown publisher" the first time you run the installer; choose **More info**, then **Run anyway**. Windows with Smart App Control turned on will block it.
+
+- **一页新建游戏。** 点子、游戏细节、画风、引擎和规模都放在同一页。可以只选一种画风，也可以选几种来比较，规划时会用每种画风各做一张你自己游戏的样图。17 张画风图都重画成同一个主角的游戏画面，比的是画风，不是场景。
+- **计划更合你的游戏。** 计划可以分 1 到 12 个阶段，按你要的数量来，最长 16,000 字符。计划还不能批准时，计划栏会说明原因。
+- **只撤销一次任务。** 几个对话同时改同一个游戏时，撤销某次任务只会退回它自己的改动。另一个对话正在改这个游戏时，OpenPixo 会提醒你；两边都改过的文件，会在你确认前列出来。
+- **画面更贴近目标图。** AI 会先把每张目标图拆成图层再动手做，不再到处套用同一张背景和同一个面板。新增回合制规则和游戏手感两个内置技能，每个游戏也可以有自己的力度、布局和外观。用不上的 agent-browser 和 prototype-spike 技能已移除，装过的项目会保留自己的那份。
+- **页面更快。** 首页、「生成」、「工坊」和新建游戏页共用已经加载过的内容，回到看过的页面会立刻显示。
+- **修复。** Codex 规划时可以读取你的项目。Windows 还占用文件夹时，Codex 画好的图片不会再丢，部分图片四周残留的彩色边条也会裁掉。游戏视图会用新的检查结果替换旧的。Antigravity 做完一个阶段后，会再次提供开始下一阶段的入口。`pixo game verify` 可以等游戏开场结束后再截图。
+
+这个版本还没有代码签名。第一次运行安装包时，Windows 可能提示“未知发布者”，请点“更多信息”，再点“仍要运行”。开启了智能应用控制（Smart App Control）的 Windows 会直接拦截。
+
 ## OpenPixo 1.1.1
 
 - **Free music and sound effects.** Generate has a new Sound library tab. Search OpenPixo's free tracks and effects by kind of game, genre, mood or sound type, listen, and add them to a game. The AI can do the same with `pixo sound`. You need to be signed in to OpenPixo. Usage terms are not published yet, so check openpixo.com/terms before you release a game that uses them.
