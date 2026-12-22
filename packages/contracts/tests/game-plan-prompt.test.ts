@@ -620,6 +620,23 @@ describe('a game is a game, not a webpage', () => {
       expect(plain).not.toContain('well-known games');
     }
   });
+  // Skills comparison, 2026-12-22: the brief asked for a crown that makes the player jump out of
+  // their chair, and the build never opened the skill that covers it.
+  it('names the game-feel skill for the moments a player should remember, new game or existing', () => {
+    for (const gamePlan of [null, { status: 'approved' as const }]) {
+      const prompt = composeOpenPixoGamePrompt({ gamePlan });
+      const rule = prompt.split('\n').find(line => line.includes('`game-feel-juice`'));
+      expect(rule).toContain('if listed in Project skills');
+      expect(rule).toContain('`references/reward-moments.md`');
+      expect(rule).toMatch(/jackpot/);
+      expect(rule).toMatch(/own step/);
+    }
+    expect(composeOpenPixoGamePrompt({ gamePlan: { status: 'approved' } })).toMatch(/Before writing your first [^.]*reward moment/);
+    expect(composeOpenPixoGamePrompt({ gamePlan: planning })).not.toContain('game-feel-juice');
+    for (const gamePlan of [planning, null, { status: 'approved' as const }]) {
+      expect(composeOpenPixoGamePrompt({ gamePlan, streamFormat: 'plain' })).not.toContain('game-feel-juice');
+    }
+  });
   const block = blockOf(composeOpenPixoGamePrompt({}), GAME_SHAPE_BLOCK_HEADING);
 
   it('makes a web game the whole window, drawn as in-game scenes', () => {

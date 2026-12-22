@@ -2,9 +2,9 @@
 name: game-feel-juice
 en_name: Game feel and impact feedback
 zh_name: 游戏手感与打击反馈
-description: "Tune feedback on existing Godot 4, Unity 6, Phaser 3 or Three.js gameplay events: shake, hit-stop, squash, particles or camera smoothing. Use for timing and readability; not changing combat or movement rules without a request."
-en_description: "Tune feedback on existing Godot 4, Unity 6, Phaser 3 or Three.js gameplay events: shake, hit-stop, squash, particles or camera smoothing. Use for timing and readability; not changing combat or movement rules without a request."
-zh_description: "为 Godot 4、Unity 6、Phaser 3 或 Three.js 既有玩法事件调节震屏、顿帧、挤压拉伸、粒子或镜头平滑，改善时序与可读性；未经需求不改变战斗或移动规则。"
+description: "Make jackpots, rare finds, big combos, level-ups, hits and boss kills land in Godot 4, Unity 6, Phaser 3, Three.js or a plain web game: build-up, burst, shake, hit-stop, particles, camera and counting numbers. Use when first building these moments as well as when polishing them; not for changing combat or movement rules without a request."
+en_description: "Make jackpots, rare finds, big combos, level-ups, hits and boss kills land in Godot 4, Unity 6, Phaser 3, Three.js or a plain web game: build-up, burst, shake, hit-stop, particles, camera and counting numbers. Use when first building these moments as well as when polishing them; not for changing combat or movement rules without a request."
+zh_description: "让 Godot 4、Unity 6、Phaser 3、Three.js 或普通网页游戏里的大奖、稀有掉落、大连击、升级、命中和击败首领真正有爽感：蓄势、爆发、震屏、顿帧、粒子、镜头与数字滚动。首次制作这些时刻和后期打磨时都适用；未经需求不改变战斗或移动规则。"
 triggers:
   - game feel
   - game juice
@@ -17,6 +17,10 @@ triggers:
   - 游戏震屏
   - pickup feedback
   - 拾取反馈
+  - jackpot
+  - rare drop
+  - 大奖
+  - 爽感
 license: Apache-2.0
 pixo:
   mode: utility
