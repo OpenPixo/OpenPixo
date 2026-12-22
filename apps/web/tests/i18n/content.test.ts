@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import type { PromptTemplateSummary, SkillSummary } from '../../src/types';
-import { ZH_CN_SKILL_COPY } from '../../src/i18n/content.zh-CN';
 import {
   localizePromptTemplateSummary,
   localizeSkillDescription,
@@ -10,21 +9,13 @@ import {
 } from '../../src/i18n/content';
 
 describe('localized resource content', () => {
-  it('prefers localized skill copy and falls back to normalized source fields', () => {
-    const localizedSkill = {
-      id: 'agent-browser',
+  it('falls back to normalized source fields for a skill without localized copy', () => {
+    const userSkill = {
+      id: 'user-defined-skill',
       examplePrompt: '  English prompt from source.  ',
       description: '  English description from source.  ',
     } as unknown as SkillSummary;
 
-    expect(localizeSkillPrompt('zh-CN', localizedSkill)).toBe(
-      ZH_CN_SKILL_COPY['agent-browser']!.examplePrompt!,
-    );
-    expect(localizeSkillDescription('zh-CN', localizedSkill)).toBe(
-      ZH_CN_SKILL_COPY['agent-browser']!.description!,
-    );
-
-    const userSkill = { ...localizedSkill, id: 'user-defined-skill' };
     expect(localizeSkillPrompt('zh-CN', userSkill)).toBe('English prompt from source.');
     expect(localizeSkillDescription('zh-CN', userSkill)).toBe(
       'English description from source.',

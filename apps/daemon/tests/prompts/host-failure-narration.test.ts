@@ -212,14 +212,6 @@ const REGISTRY: readonly Entry[] = [
       + "the user's own setup, the line names no host outage, and the next step is real.",
   },
   {
-    file: 'skills/agent-browser/SKILL.md',
-    match: 'stop and tell the user to install it',
-    chars: [49],
-    verdict: 'user-requested',
-    why: 'The user asked for browser automation. A missing local binary is '
-      + 'their own machine, not our infrastructure, and the next step is real.',
-  },
-  {
     file: 'skills/publish-game/SKILL.md',
     match: 'The upload or the cloud failed',
     chars: [213],
@@ -335,13 +327,6 @@ const REGISTRY: readonly Entry[] = [
     chars: [222],
     verdict: 'self-report',
     why: 'The requested review covers gaps between gameplay and screen flows and reports its findings.',
-  },
-  {
-    file: 'skills/prototype-spike/SKILL.md',
-    match: 'Explain the controls and give players a quick reset',
-    chars: [236],
-    verdict: 'unrelated',
-    why: 'The prototype lets players restart play on their target device. Its controls are part of the deliverable.',
   },
 
   // ---- Keyword coincidence. ----

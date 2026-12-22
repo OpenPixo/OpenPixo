@@ -29,7 +29,7 @@ Do not restore general design, website, marketing or office workflows by bulk im
   Settings and project choices. Built-ins need utility mode and successful
   staging to enter the default index. During planning the built-in list narrows
   to `PLANNING_DEFAULT_SKILL_IDS`. User skills have separate rules.
-  Keep external CLI integrations such as `agent-browser` out of the defaults.
+  Leave a skill that needs an external CLI out of utility mode so it stays out of the defaults.
 - Triggers help agents choose what to read. Explicitly selected workflows
   enter the prompt in full. Plain text providers get a bounded fallback for
   enabled skills and no default index. See [prompt composition](../docs/prompt-composition.md#project-skills-and-progressive-disclosure).
