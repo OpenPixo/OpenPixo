@@ -6,6 +6,8 @@ players under `game-sdk/openpixo-character/` and `game-sdk/openpixo-motion/`.
 
 Both features come and go with `characterUrl` in the cloud config (`PIXO_CHARACTER_URL`), the same service for both: without it nothing of either feature shows and no prompt mentions it.
 
+The rules below that keep production methods private cover that cloud service. The local character rig in `apps/daemon/src/character/rig` is public source and outside them.
+
 ## Animated characters
 
 ### What it is
@@ -15,7 +17,7 @@ Both features come and go with `characterUrl` in the cloud config (`PIXO_CHARACT
 
 ### Wire and spending
 
-- The cloud hands out finished packages only. `apps/daemon/src/character/wire.ts` rebuilds every answer field by field, and downloads go to the service's own origin alone. Nothing here may say how a character is made.
+- The cloud hands out finished packages only. `apps/daemon/src/character/wire.ts` rebuilds every answer field by field, and downloads go to the service's own origin alone. Nothing on this path may say how the cloud makes a character.
 - Spending takes two steps: `POST /api/characters/briefs` prices what was understood, `POST /api/characters/orders` spends on that price. Only the user's own requests reach either, and renaming or deleting characters and gear, as decided by `requireUserApproval` (see [hosted-media-and-art-budget.md](hosted-media-and-art-budget.md#who-is-the-user)); an agent's token reads, makes the free changes (tuning, outfits, gear, packing), installs into its own game and proposes a character with `suggest`, which the user orders on the page.
 - One finished character is free (`CHARACTER_SAMPLES`, `GET /api/characters/sample`, `pixo character sample`), signed in or not. It is in no account: it can be dressed and put into games, and nothing of it can be saved, tuned or ordered for. Its piece ids are its own, so a game that mixes it with an account's characters keeps them apart.
 
@@ -37,7 +39,7 @@ Both features come and go with `characterUrl` in the cloud config (`PIXO_CHARACT
 
 - 动态角色 / Moving character (`/motion`, `apps/web/src/components/motion/`) makes one moving 2D character from one portrait, made by OpenPixo Cloud for credits and delivered as a `.pxmo` file. The page, `/api/motion/*` and `pixo motion` come and go with `characterUrl`.
 - The user describes the character or gives a picture, sees a portrait first (each one paid for, within a daily limit; the credits come back if it fails), then the character's price; the character is charged only when its file is delivered.
-- The cloud answers results only; `apps/daemon/src/motion/wire.ts` rebuilds every answer field by field, and downloads go to the service's own origin alone. Nothing here may say how a character is made.
+- The cloud answers results only; `apps/daemon/src/motion/wire.ts` rebuilds every answer field by field, and downloads go to the service's own origin alone. Nothing on this path may say how the cloud makes a character.
 - Only the user's own requests paint a portrait, order, rename or delete, as decided by `requireUserApproval`. An agent's token reads, downloads, installs into its own game and suggests.
 
 ### Players (`game-sdk/openpixo-motion`)
