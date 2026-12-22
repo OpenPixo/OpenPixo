@@ -9,11 +9,13 @@ Part of the enemy-ai-state-machines skill; read its SKILL.md first, and `referen
 
 ## Decide first
 
-| Question | Default |
+Start from what this boss should make the player feel (dread, awe, rivalry, a joke) and what the fight tests. The plan and that feeling come before the common choices below.
+
+| Question | Common choice |
 | --- | --- |
-| Intro length | 2–4 s, skippable on any replay of the fight (after a death) |
-| Phases | Two or three, at health thresholds such as 66 % and 33 % or 50 % |
-| What changes per phase | One thing: a new attack, a faster pattern or a changed arena. Never all three |
+| Intro length | Often 2–4 s, longer for a story peak. Skippable on any replay of the fight (after a death) |
+| Phases | As many as the fight has ideas for. Two or three is common, at health thresholds or story beats |
+| What changes per phase | Something the player must answer differently. A single change teaches cleanly; a finale can turn the whole fight over |
 | Arena | Closed during the fight; the entrance locks when the intro starts and opens on defeat |
 | On death | Respawn at a checkpoint just outside the arena, with the intro shortened or skipped |
 
@@ -21,11 +23,13 @@ You decide intro staging, timing, thresholds and transitions. Ask first with `<q
 
 ## The intro
 
+One common staging follows. A boss can also be waiting in silence, burst in mid-level, grow out of the scenery or start swinging at once. Whatever the staging, the player sees the threat, knows when they have control and is safe until then.
+
 1. **Lock the arena** behind the player as they enter; their control continues for a moment so it does not feel like a cutscene trap.
 2. **Take the camera** to the boss (300–600 ms ease), with the player's control off and invulnerable.
 3. **The boss does one signature move**: a roar, a pose, a landing. It shows the silhouette and one tell the player will see again.
 4. **Name card**: the boss's name, large, with an optional epithet, held about 1.5 s. It uses the title or display font of the game.
-5. **Return the camera** and hand control back as the boss health bar fills in over about 500 ms (see `game-ui-hud`'s `references/health-bars.md` when that skill is listed). The boss does not attack in the first second.
+5. **Return the camera** and hand control back as the boss health bar fills in over about 500 ms (see `game-ui-hud`'s `references/health-bars.md` when that skill is listed). Give the player a beat before the first attack.
 6. **Music** switches at step 2 or 3.
 
 Any input during a repeat skips to step 5. The first time, skipping is allowed only after the name card appears.
@@ -33,9 +37,9 @@ Any input during a repeat skips to step 5. The first time, skipping is allowed o
 ## Phase changes
 
 - **Mark the threshold** on the boss bar as a notch so the player sees it coming.
-- **On the threshold**, stop the current attack cleanly (cancel tells and hitboxes), make the boss briefly invulnerable (0.5–1.5 s) with a clear reaction: stagger, flash, roar.
-- **Show what changed** in that pause: a new pose, an arena change, a colour shift from the palette, a short shake through the camera owner.
-- **Damage overflow** past a threshold is clamped to it, so a big hit cannot skip a phase.
+- **On the threshold**, stop the current attack cleanly (cancel tells and hitboxes), make the boss briefly invulnerable with a clear reaction: stagger, transformation, roar.
+- **Show what changed** in that pause: a new pose, an arena change, a colour shift from the palette, a shake through the camera owner. A final transformation deserves a peak moment (see `game-feel-juice`'s `references/reward-moments.md` when that skill is listed).
+- **Damage overflow** past a threshold is clamped to it, so a big hit cannot skip a phase. Let it skip when the plan rewards burst damage that way.
 - **Phase state lives in the boss**, not in the HUD or the arena; the arena and music react to a `phase_changed` event.
 
 ## Defeat
@@ -66,15 +70,15 @@ After the parent's `pixo game verify` step, enter the arena from the checkpoint 
 ]
 ```
 
-Then play the fight: check each threshold triggers once, a big hit cannot skip a phase, a death respawns near the arena with a short intro, and the arena opens on defeat. Log phase changes with health values. Replay the script on Godot 4 or web. Test Unity by hand.
+Then play the fight: check each threshold triggers once, a big hit behaves as the plan says, a death respawns near the arena with a short intro, and the arena opens on defeat. Log phase changes with health values. Replay the script on Godot 4 or web. Test Unity by hand.
 
 ## Common mistakes
 
 | Wrong | Right |
 | --- | --- |
-| A 10-second intro replayed on every attempt | 2–4 s, skippable after the first time |
-| The boss attacks while the camera is still away | Control and attacks resume together, with a one-second grace |
-| Each phase adds attacks, speed and hazards | One change per phase |
-| A single big hit skips phase two | Clamp damage at each threshold |
+| The full intro replayed on every attempt | Shortened or skippable after the first time |
+| The boss attacks while the camera is still away | Control and attacks resume together, with a short grace |
+| A phase that only raises speed and damage | Change what the player has to do |
+| A single big hit skips phase two by accident | Clamp damage at each threshold |
 | The player dies to a projectile after the boss is dead | Clear projectiles and hazards on defeat |
 | Extra phases invented to make the boss "epic" | Ask; phases are game design |

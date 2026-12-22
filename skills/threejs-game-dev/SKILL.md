@@ -20,9 +20,9 @@ pixo:
   engines:
     - threejs
   category: game-development
-  example_prompt: Load player and enemy GLB models normalized to meter scale, add a ground grid with blob shadows, and render a crisp in-canvas 1280x720 HUD.
+  example_prompt: Load player and enemy GLB models normalized to meter scale, light the world to match our style reference, and draw the HUD in the canvas with our UI art.
   example_prompt_i18n:
-    zh-CN: 加载按米级高度归一化的主角与敌人 GLB 模型，添加地面网格与脚底投影，并绘制清晰的画布内 1280x720 HUD。
+    zh-CN: 加载按米级高度归一化的主角与敌人 GLB 模型，按画风参考布置场景光照，并用我们的界面素材在画布内绘制 HUD。
 ---
 
 # Three.js 3D game development
@@ -31,46 +31,50 @@ Use for 3D gameplay, `.glb` asset integration, camera/lighting readability, in-c
 
 ## Quick path
 
-1. Inspect `package.json` (keep `--configLoader native` on every `vite` script!), `src/main.ts` and `src/tuning.json` (`src/tuning.ts`). Split growing games into focused modules (`world.ts`, `player.ts`, `enemies.ts`, `hud.ts`, each `<= 300` lines).
-2. Set up readable 3D space: `ACESFilmicToneMapping`, hemisphere + directional key light, patterned ground / `GridHelper`, and circular blob shadows under moving actors so jump height and depth read clearly.
+1. Inspect `package.json` (keep `--configLoader native` on every `vite` script!), `src/main.ts` and `src/tuning.json` (`src/tuning.ts`). Split a growing game into focused modules such as `world.ts`, `player.ts`, `enemies.ts` and `hud.ts`.
+2. Build the world's look from the approved plan and style reference: sky, light, ground, materials and tone mapping. Then check that depth and jump height read clearly from the gameplay camera.
 3. Normalize every loaded `.glb` with `THREE.Box3` to its target height in meters and snap feet to `y = 0` before attaching gameplay colliders.
-4. Draw the HUD and controls for the current screen into an in-canvas `CanvasTexture` pass. Keep the first playable review on the approved action and its outcome. Build other screens when their stage calls for them.
+4. Draw the HUD and controls for the current screen inside the canvas, with the game's own UI art and font. Keep the first playable review on the approved action and its outcome. Build other screens when their stage calls for them.
 5. For visible changes use `"$PIXO_NODE_BIN" "$PIXO_BIN" game verify --steps check,build,run --screenshot --json`, adding `--compare <path>` when a target exists. Replay the affected input with `pixo game playtest --script - --json` at the same target `--viewport`. Inspect the comparison or one relevant frame directly or with `pixo look` (text-only runs on OpenPixo credits only).
 
 An isometric game built from painted 2D sprites places, orders and lights them by the game-art-set skill's `references/isometric-world.md` (foot anchors, draw order, walls from the floor, light): read it before writing that renderer.
 
-## 1. Renderer, clamped loop & spatial readability
+## 1. Renderer, clamped loop & the game's look
 
-Unclamped `time` jumps when a browser tab resumes, launching physics into space. Clamp `dt <= 0.05` seconds, cap `devicePixelRatio` at `2`, and always give the floor visual scale cues:
+Clamp `dt <= 0.05` seconds, because the clock jumps when a browser tab resumes and launches physics into space. Cap `devicePixelRatio` at `2`.
+
+Take the sky, fog, lights and ground from the approved plan and style reference. `Look` has no defaults on purpose: fill it for this game.
 
 ```ts
 import * as THREE from 'three';
 
-const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.05;
-renderer.autoClear = false; // Required when rendering an orthographic HUD pass after the 3D scene.
-document.body.appendChild(renderer.domElement);
+interface Look {
+  toneMapping: THREE.ToneMapping;
+  exposure: number;
+  background: THREE.Color | THREE.Texture;
+  fog: THREE.Fog | THREE.FogExp2 | null;
+  lights: THREE.Light[];          // Position each one before passing it in.
+  ground: THREE.Object3D;         // Terrain, tiles, water, a street: whatever this world stands on.
+}
 
-const scene = new THREE.Scene();
-scene.background = new THREE.Color('#162032');
-scene.fog = new THREE.Fog('#162032', 28, 75);
-scene.add(new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 0.85));
-const sun = new THREE.DirectionalLight(0xfff7ed, 2.6);
-sun.position.set(12, 22, 14);
-scene.add(sun);
+export function createStage(look: Look) {
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.toneMapping = look.toneMapping;
+  renderer.toneMappingExposure = look.exposure;
+  renderer.autoClear = false; // Required when rendering an orthographic HUD pass after the 3D scene.
+  document.body.appendChild(renderer.domElement);
 
-// Ground plane + grid + reusable blob shadow texture so jumps and depth are unmistakable:
-const ground = new THREE.Mesh(
-  new THREE.PlaneGeometry(80, 80),
-  new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.9 }),
-);
-ground.rotation.x = -Math.PI / 2;
-scene.add(ground, new THREE.GridHelper(80, 40, 0x334155, 0x243247));
+  const scene = new THREE.Scene();
+  scene.background = look.background;
+  scene.fog = look.fog;
+  scene.add(...look.lights, look.ground);
+  return { renderer, scene };
+}
 ```
 
-Place a subtle dark circle (`RingGeometry` or radial `CanvasTexture` plane with `depthWrite: false`, `opacity: 0.45`) at `(actor.x, groundY + 0.02, actor.z)` under the player, enemies and pickups, shrinking slightly with height above ground.
+- **Tone mapping changes the art.** `ACESFilmicToneMapping` adds film contrast and washes out bright saturated colours, which suits realistic light. `NeutralToneMapping` stays closer to the source colours. `NoToneMapping` keeps toon and hand-painted palettes exact.
+- **Depth has to read.** The player judges distance and jump height from what is on and around the ground. Use what fits the world: textured or tiled terrain, paths and props, shadow maps, or a soft contact shadow under each actor (a plane with a radial texture and `depthWrite: false`, just above the ground, shrinking with height). `GridHelper` is for debugging.
 
 ## 2. Normalizing `.glb` models (`GLTFLoader` + `SkeletonUtils`)
 
@@ -109,7 +113,7 @@ export function spawnActorInstance(template: THREE.Group): THREE.Object3D {
 
 ## 3. In-canvas 2D HUD & menus
 
-Use an offscreen canvas displayed on an orthographic screen quad. The example uses a landscape design size. Match the HUD and controls to the project's aspect ratio and readable text size. For portrait, reflow the layout before drawing.
+Render a second, orthographic scene over the 3D pass. Two ways fill it, and they mix well: planes textured with the game's painted UI pieces, or an offscreen 2D canvas shown on a screen quad, below. The example shows the plumbing at a landscape design size. Layout, art and font come from this game's layout image. For portrait, reflow the layout before drawing.
 
 ```ts
 const hudCanvas = document.createElement('canvas');
@@ -124,23 +128,20 @@ const hudScene = new THREE.Scene();
 const hudCam = new THREE.OrthographicCamera(-hudW / 2, hudW / 2, hudH / 2, -hudH / 2, 0, 10);
 hudScene.add(new THREE.Mesh(
   new THREE.PlaneGeometry(hudW, hudH),
-  new THREE.MeshBasicMaterial({ map: hudTexture, transparent: true, depthTest: false, depthWrite: false }),
+  new THREE.MeshBasicMaterial({ map: hudTexture, transparent: true, depthTest: false, depthWrite: false, toneMapped: false }), // Keeps UI art colours exact.
 ));
 
-function drawHud(hp: number, maxHp: number, score: number): void {
+// One function per HUD piece, drawn with this game's art, colours and font.
+type HudPiece = (ctx: CanvasRenderingContext2D) => void;
+
+function drawHud(pieces: HudPiece[]): void {
   hudCtx.clearRect(0, 0, hudW, hudH);
-  hudCtx.fillStyle = 'rgba(15, 23, 42, 0.78)';
-  hudCtx.fillRect(24, 24, 240, 22);
-  hudCtx.fillStyle = '#34d399';
-  hudCtx.fillRect(26, 26, Math.round(236 * Math.max(0, hp / maxHp)), 18);
-  hudCtx.font = '700 22px system-ui, sans-serif';
-  hudCtx.lineWidth = 4;
-  hudCtx.strokeStyle = '#090d16';
-  hudCtx.fillStyle = '#f8fafc';
-  hudCtx.textAlign = 'right';
-  hudCtx.strokeText(`${score}`, hudW - 24, 44);
-  hudCtx.fillText(`${score}`, hudW - 24, 44);
-  hudTexture.needsUpdate = true;
+  for (const draw of pieces) {
+    hudCtx.save();
+    draw(hudCtx); // e.g. ctx.drawImage(frame, …), then a clipped fill at hp / maxHp
+    hudCtx.restore();
+  }
+  hudTexture.needsUpdate = true; // Without this the GPU keeps showing the old HUD.
 }
 
 // Each frame in renderer.setAnimationLoop:
@@ -150,7 +151,7 @@ function drawHud(hp: number, maxHp: number, score: number): void {
 // renderer.render(hudScene, hudCam);
 ```
 
-Redraw from live state on entry and when values, selection or layout change. Map pointer coordinates using the displayed HUD rectangle in CSS pixels. For a full-canvas HUD use `r = renderer.domElement.getBoundingClientRect()`, `x = (e.clientX - r.left) * hudW / r.width` and `y = (e.clientY - r.top) * hudH / r.height`. For letterboxing use the inner viewport rectangle and ignore clicks in the margins.
+Await `document.fonts.load(…)` before drawing with a web font. Redraw from live state on entry and when values, selection or layout change. Map pointer coordinates using the displayed HUD rectangle in CSS pixels. For a full-canvas HUD use `r = renderer.domElement.getBoundingClientRect()`, `x = (e.clientX - r.left) * hudW / r.width` and `y = (e.clientY - r.top) * hudH / r.height`. For letterboxing use the inner viewport rectangle and ignore clicks in the margins.
 
 ## 4. Camera controls, playtest & GPU cleanup
 
@@ -176,12 +177,14 @@ export function disposeObject3D(root: THREE.Object3D): void {
 | --- | --- |
 | Raw `gltf.scene` added without `Box3` normalization | Normalize height and snap `-scaledBox.min.y` so actors match meter scale and stand on `y = 0` |
 | `riggedGroup.clone()` on animated characters | `SkeletonUtils.clone(template)` so each actor gets its own bone bindings |
-| Unlit solid-color floor with no shadows | Add `GridHelper`/textured tiles + actor blob shadows so 3D depth and jump arcs read |
+| A bare flat floor where jumps and distance cannot be judged | Give the ground texture, props or shadows from this world's style |
+| The same dark background, grid floor and plain bars in every game | Fill `Look` and the HUD from the approved style reference |
 | Allocate `new THREE.Vector3()` inside `setAnimationLoop` | Reuse module-scope scratch `Vector3` / `Box3` instances |
 | Add `vite.config.ts` without `--configLoader native` | Use `vite.config.mjs` and keep `--configLoader native` on `dev`, `build`, `preview` |
 
 ## Done when
 
-- [ ] `.glb` models stand planted on the ground at coherent meter proportions, with blob shadows and readable lighting.
+- [ ] `.glb` models stand planted on the ground at coherent meter proportions, and depth reads from the gameplay camera.
+- [ ] Sky, light, ground and HUD match the approved style beside its reference image.
 - [ ] The affected HUD or menu remains legible at the target size (`>= 18 px` CJK and `>= 20 px` body at 1280×720). Controls align with their hit areas after resizing.
 - [ ] Check the affected action with supported input and confirm the player-visible result matches game state. Report any untested devices or controls.

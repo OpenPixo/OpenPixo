@@ -548,6 +548,16 @@ describe('after approval, and for games that already exist', () => {
     expect(block).toMatch(/Never start the next stage until the user says so/);
   });
 
+  it('relies on skills for engine facts and leaves this game\'s numbers and look to the plan', () => {
+    // 2026-12-22: 暗影锻炉's only camera shake was the feel skill's sample value.
+    const build = blockOf(composeOpenPixoGamePrompt({ gamePlan: { status: 'approved' } }), GAME_PLAN_BLOCK_HEADING);
+    const rule = build.split('\n').find(line => line.startsWith('- Before writing your first scene'));
+    expect(rule).toContain('read the matching skill');
+    expect(rule).toMatch(/numbers, colours, layouts and sample code are examples/);
+    expect(rule).toMatch(/approved plan, the style reference/);
+    expect(rule).not.toMatch(/follow its code patterns/);
+  });
+
   it('makes each new screen\'s layout image before its code and checks the screen beside it', () => {
     const block = blockOf(composeOpenPixoGamePrompt({ gamePlan: { status: 'approved' } }), GAME_PLAN_BLOCK_HEADING);
     expect(block).toMatch(/Before you write a screen the style reference does not show .*make its layout image from the style reference with this stage's art \(the `game-key-image` skill, step 6\)/);
