@@ -9,17 +9,20 @@ Write `art/breakdown/<screen>.md`: one row per visible element of the target, to
 | Route | Elements | Made as |
 | --- | --- | --- |
 | backdrop | everything static and untouched: sky, sea, ground, scenery, and the structure around the play area (walls, a stone court, a table, a stage, flags, posts) | one painted image for this screen at the game size, edited from the target |
-| sprite | what moves, animates, changes state, repeats per instance or takes input: pieces, units, enemies, pickups, shaped effects | separate transparent images, a sheet when there are many |
+| sprite | what moves, animates, changes state, repeats per instance or takes input: pieces, units, enemies, pickups | separate transparent images, a sheet when there are many |
 | frame | panels, buttons, bars, tabs, toggles, sliders, slots: anything that stretches or has states | 9-slice or fixed pieces, one per distinct look, every state the screen uses |
 | ornament | decoration on or around a frame: waves wrapping a panel, a crest above a title, corner flourishes | a transparent overlay drawn above its frame |
-| live | text, numbers, counts, bar fill amounts, timers | drawn by the game |
+| effect | light and what an event throws out: glows, rays, bursts, beams, splashes, smoke, trails, and the ribbons, wings and glowing rims that come with it | painted sprites or sheets: light on black for additive blending, everything solid on transparency with normal blending; a clip for a full-screen moment when the user supplies one |
+| lettering | fixed display words: titles, event stamps, names, button words drawn as art | one painted image per word at its largest shown size; one painted digit sheet for the big numbers that change |
+| live | body text, small labels, changing numbers, bar fill amounts, timers | drawn by the game, numbers beside lettering from the painted digit sheet |
 | dropped | parts of a feature this version leaves out | no asset; give the reason and list the row for the user |
 
 Choose the route by what the element does in play:
 
 - The surround of a play area is backdrop while it stays still. Repeated pieces fit only a structure the game changes one part at a time.
 - Screens share a layer where their targets show the same thing. A phase with its own target (a report, a battle, a tally) gets its own backdrop, frames and ornaments.
-- Each look of a frame in the target gets its own piece. A shared piece covers the elements that look alike.
+- Each look of a frame in the target gets its own piece. A shared piece covers the elements that look alike. A silver rim and a gold rim are two pieces: tinting one into the other muddies the metal.
+- Light and display words are what players notice first, so they are painted like the characters. Drawing calls are for masks, bar fills and hit areas.
 
 The breakdown is done when every visible element of the target has a row, and every row has one route plus an asset path or a drop reason.
 
@@ -36,3 +39,5 @@ Put each layer back over its region of the target at play size before using it; 
 ## 3. Review against the breakdown
 
 Run the screen and compare its screenshot with the target row by row. Mark each row matching, different (say what differs) or dropped. A different row stays open until it matches or the user accepts it. Put the table in the stage report.
+
+Then compare up close. Whole screens side by side hide small faults, so crop the three to five objects that matter most (each piece rank, the main button, the biggest number, the reward) from the screenshot at native size and set each beside its target. For each effect and lettering row, capture a burst of frames of the event and check that it is centred on its source, stays long enough to read, and covers nothing the player still needs.
