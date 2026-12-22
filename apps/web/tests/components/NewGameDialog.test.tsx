@@ -22,6 +22,7 @@ import { checkGameTarget, fetchGameTemplates, GameTemplateRequestError } from '.
 import { createGameFromTemplate } from '../../src/components/NewGameDialog.api';
 import { fetchDaemonConfig } from '../../src/state/config';
 import { listArtStyles } from '../../src/providers/styles';
+import { resetStudioCacheForTests } from '../../src/components/studio/studio-cache';
 import { fetchStoreCatalog, installStoreItem } from '../../src/state/store';
 import { fetchMotionCharacters, installMotion } from '../../src/providers/motion';
 import { saveGameSetup, uploadReferences } from '../../src/components/new-game/game-setup-api';
@@ -167,7 +168,7 @@ beforeEach(() => {
     target: `${input.parentDir}\\${input.name}`,
   }));
 });
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.resetAllMocks(); });
+afterEach(() => { cleanup(); resetStudioCacheForTests(); vi.useRealTimers(); vi.resetAllMocks(); });
 
 function DialogHost({ onCreated }: { onCreated: () => void }) {
   const [isOpen, setIsOpen] = useState(true);

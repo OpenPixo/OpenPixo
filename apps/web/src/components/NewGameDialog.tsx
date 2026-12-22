@@ -177,6 +177,9 @@ function createInitialDraft(initialTemplateId: string, initialPrompt: string): W
   };
 }
 
+/** `reason` is the daemon's own explanation and stays in view; `detail` is technical and folds away. */
+interface DialogError { message: string; detail?: string; reason?: string }
+
 export function NewGameDialog({
   onClose,
   onCreated,
@@ -250,7 +253,7 @@ export function NewGameDialog({
   const [openRequest, setOpenRequest] = useState(0);
   const openMore = () => setOpenRequest(count => count + 1);
   const [check, setCheck] = useState<CheckState | null>(null);
-  const [actionError, setError] = useState<{ message: string; detail?: string; reason?: string } | null>(() =>
+  const [actionError, setError] = useState<DialogError | null>(() =>
     initialError ? localizedError(initialError, 'game.createFailed') : null,
   );
 
@@ -277,7 +280,7 @@ export function NewGameDialog({
   const token = currentToken();
   const checkKey = JSON.stringify([trimmedParent, trimmedName, token, createParent]);
 
-  function localizedError(caught: unknown, fallback: keyof Dict) {
+  function localizedError(caught: unknown, fallback: keyof Dict): DialogError {
     const code = caught instanceof GameTemplateRequestError ? caught.code : undefined;
     // The daemon's own reason (said No, no answer in time…) is the useful part, so it stays in view.
     if (code === USER_APPROVAL_INVALID && caught instanceof Error) {

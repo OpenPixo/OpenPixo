@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { ReactNode } from 'react';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { EntryCatalogProvider } from '../../src/components/EntryCatalogs';
 import { EntryNavRail } from '../../src/components/EntryNavRail';
@@ -50,7 +50,7 @@ it('opens New game with the engines Home already read and reuses the packs in Wo
   fireEvent.click(screen.getByRole('button', { name: 'New game' }));
   expect(count('/api/game-templates')).toBe(1);
   expect(count('/api/app-config')).toBe(0);
-  expect(screen.getByRole('radio', { name: starter.name })).toBeTruthy();
+  expect(screen.getByTestId('engine-now').textContent).toContain(starter.name);
   await act(async () => {});
   view.rerender(<StoreView />);
   expect(count('/api/store/catalog')).toBe(1);
@@ -73,7 +73,7 @@ it('recovers from a failed Home read when opening the launcher without retaining
   render(home, { wrapper });
   await act(async () => {});
   fireEvent.click(screen.getByRole('button', { name: 'New game' }));
-  await screen.findByRole('radio', { name: starter.name });
+  await waitFor(() => expect(screen.getByTestId('engine-now').textContent).toContain(starter.name));
   expect(count('/api/game-templates')).toBe(1);
   expect(screen.queryByRole('alert')).toBeNull();
 });

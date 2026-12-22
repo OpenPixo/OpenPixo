@@ -25,6 +25,8 @@ import { checkGameTarget, fetchGameTemplates } from '../../src/state/game-templa
 import { fetchDaemonConfig } from '../../src/state/config';
 import { fetchStoreCatalog } from '../../src/state/store';
 import { fetchMotionCharacters } from '../../src/providers/motion';
+import { resetOpenPixoAccountStoreForTests, setOpenPixoAccountStatus } from '../../src/hooks/useOpenPixoAccount';
+import { resetStudioCacheForTests } from '../../src/components/studio/studio-cache';
 import { withUserConfirmations } from '../../src/providers/host-approvals';
 import { forgetFollowUpPassesForTests } from '../../src/providers/follow-up-passes';
 import { resetUserConfirmationsForTests } from '../../src/providers/user-confirmation';
@@ -119,6 +121,10 @@ function browserDaemon() {
 
 beforeEach(() => {
   sessionStorage.clear();
+  // Moving characters belong to the account, so the library waits for a sign-in.
+  setOpenPixoAccountStatus({ availability: 'available', signedIn: true, user: {
+    id: 'maker', provider: 'email', email: 'maker@example.test', avatarUrl: null, displayName: null,
+  } });
   vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: vi.fn((file: File) => `blob:${file.name}`), revokeObjectURL: vi.fn() }));
   vi.mocked(isOpenPixoHostAvailable).mockReturnValue(false);
   vi.mocked(fetchDaemonConfig).mockResolvedValue(null);
@@ -135,6 +141,8 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.resetAllMocks();
+  resetOpenPixoAccountStoreForTests();
+  resetStudioCacheForTests();
   forgetFollowUpPassesForTests();
   resetUserConfirmationsForTests();
 });
