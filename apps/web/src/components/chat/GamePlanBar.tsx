@@ -125,7 +125,8 @@ function problemText(t: ReturnType<typeof useT>, problem: GamePlanProposalProble
     case 'too-long': return t('chat.gamePlan.problem.tooLong', { length: problem.length, max: problem.max });
     case 'heading': return t('chat.gamePlan.problem.heading');
     case 'ending': return t('chat.gamePlan.problem.ending');
-    case 'stages': return t('chat.gamePlan.problem.stages', { found: problem.found });
+    case 'stages': return t('chat.gamePlan.problem.stages', { found: problem.found, max: problem.max });
+    case 'stage-line': return t('chat.gamePlan.problem.stageLine', { line: problem.line });
     case 'stage-numbers': return t('chat.gamePlan.problem.stageNumbers');
     case 'visual-target': return problem.reason === 'several' ? t('chat.gamePlan.problem.targetSeveral')
       : t('chat.gamePlan.problem.targetPath', { target: problem.target ?? '' });

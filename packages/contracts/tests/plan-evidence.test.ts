@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { approvedVisualTarget } from '../src/api/game-visual.js';
-import { parseGameStageLabel, finishedGameStage } from '../src/api/game-stage.js';
+import { GAME_STAGE_MAX, parseGameStageLabel, finishedGameStage } from '../src/api/game-stage.js';
 import { gamePlanProposal, gamePlanProposalCheck } from '../src/api/game-plan.js';
 
 describe('explicit planning evidence', () => {
@@ -49,7 +49,7 @@ describe('explicit planning evidence', () => {
     expect(check(long.replace('说明'.repeat(4200), '说明')).proposal).toMatchObject({ visualTarget: 'references/ui/combat-hud.png', stageCount: 3 });
     expect(check(turn.content.replace('Step 4 of 5: Plan', 'Here is the plan')).problems).toEqual([{ code: 'heading' }]);
     expect(check(turn.content.replace('Ready for approval.', 'Please approve.')).problems).toEqual([{ code: 'ending' }]);
-    expect(check(turn.content.replace('Stage 3: Win\n', '')).problems).toEqual([{ code: 'stages', found: 2 }]);
+    expect(check(turn.content.replace(/^Stage .*\n/gmu, '')).problems).toEqual([{ code: 'stages', found: 0, max: GAME_STAGE_MAX }]);
     expect(check(turn.content.replace('Stage 2', 'Stage 4')).problems).toEqual([{ code: 'stage-numbers' }]);
     expect(check(turn.content.replace('concept/right.png', 'concept/right.png (picked)')).problems)
       .toEqual([{ code: 'visual-target', reason: 'path', target: 'concept/right.png (picked)' }]);
@@ -57,8 +57,29 @@ describe('explicit planning evidence', () => {
       .toEqual([{ code: 'visual-target', reason: 'path', target: '../ concept/right.png' }]);
     expect(check(turn.content.replace('Stage 1:', 'Gameplay target: concept/left.png\nStage 1:')).problems)
       .toEqual([{ code: 'visual-target', reason: 'several' }]);
-    expect(check('Here it is\n' + turn.content.replace('Stage 3: Win\n', '') + '\n').problems)
-      .toEqual([{ code: 'heading' }, { code: 'stages', found: 2 }]);
+    expect(check('Here it is\n' + turn.content.replace('Stage 2', 'Stage 4') + '\n').problems)
+      .toEqual([{ code: 'heading' }, { code: 'stage-numbers' }]);
+  });
+
+  // Magpie Market runs, 2026-12-22: the user asked for two stages, two agents wrote two, and
+  // neither plan could be approved. The recommended count is advice to the agent, not a rule.
+  it('accepts as many stages as the user asked for, up to the most a stage label can name', () => {
+    const plan = (count: number) => ['Step 4 of 5: Plan', ...Array.from({ length: count }, (_, i) => `Stage ${i + 1}: Part ${i + 1}`),
+      'Ready for approval.'].join('\n');
+    const check = (content: string) => gamePlanProposalCheck({ ...turn, content });
+    for (const count of [1, 2, 3, 7, GAME_STAGE_MAX]) expect(check(plan(count)).proposal, `${count} stages`).toMatchObject({ stageCount: count });
+    expect(check(plan(GAME_STAGE_MAX + 1)).problems).toEqual([{ code: 'stages', found: GAME_STAGE_MAX + 1, max: GAME_STAGE_MAX }]);
+    expect(check('第 4 步 / 共 5 步：计划\n阶段 1 / 共 2：第一夜\n阶段 2 / 共 2：第二夜\n等待批准。').proposal).toMatchObject({ stageCount: 2 });
+  });
+
+  it('names a stage line it cannot read instead of offering a plan with fewer stages', () => {
+    const problems = (stages: string) => gamePlanProposalCheck({ ...turn, content: `Step 4 of 5: Plan\n${stages}\nReady for approval.` }).problems;
+    for (const line of ['Stage 2 – Fight', 'Stage 2 (optional): Fight', 'Stage 2', '阶段 2、战斗']) {
+      expect(problems(`Stage 1: Jump\n- **${line}**`)).toEqual([{ code: 'stage-line', line }]);
+    }
+    // Sentences about a stage are not stage lines, and neither is a second mention of a listed one.
+    expect(problems('Stage 1: Jump\nStage 2 can wait until you ask for it.')).toEqual([]);
+    expect(problems('Stage 1: Jump\nStage 2: Fight\nStage 2 – what it adds')).toEqual([]);
   });
 
   it('handles greetings and requires separate stage completion evidence', () => {

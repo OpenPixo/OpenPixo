@@ -286,6 +286,28 @@ describe('the plan state at the daemon HTTP boundary', () => {
       expect(approved.plan).toMatchObject({ status: 'approved', visualTarget: 'references/ui/combat-hud.png' });
     });
 
+    it('offers and approves the two-stage plan a user asked for, and names a stage line it cannot read', async () => {
+      const id = await create();
+      const put = (mid: string, content: string) => fetch(`${base}/api/projects/${id}/conversations/${firstConversation.get(id)!}/messages/${mid}`, {
+        method: 'PUT', headers: { ...json, Origin: base }, body: JSON.stringify({ id: mid, role: 'assistant', runStatus: 'succeeded', content }),
+      });
+      const read = async () => await (await fetch(`${base}/api/projects/${id}/game-plan`)).json() as GamePlanResponse;
+      const plan = (second: string) => `Step 4 of 5: Plan\nStage 1: The first night\n${second}\nReady for approval.`;
+      expect((await put('dash', plan('Stage 2 – The second night'))).ok).toBe(true);
+      expect(await read()).toMatchObject({ plan: { status: 'planning' }, proposalProblems: [{ code: 'stage-line', line: 'Stage 2 – The second night' }] });
+      const lines: string[] = [];
+      const log = vi.spyOn(process.stdout, 'write').mockImplementation(chunk => { lines.push(String(chunk)); return true; });
+      try { await runGamePlanCli(['plan', '--project', id, '--daemon-url', base]); } finally { log.mockRestore(); }
+      expect(lines.join('\n')).toContain('- "Stage 2 – The second night" is not written as "Stage 2: …" (阶段 2：…), so it would be left out.');
+      const content = plan('Stage 2: The second night');
+      expect((await put('two', content)).ok).toBe(true);
+      const ready = await read();
+      expect(ready.proposalProblems).toBeUndefined();
+      expect(ready.proposal).toMatchObject({ messageId: 'two', stageCount: 2 });
+      const approved = await (await post(`/api/projects/${id}/game-plan/approve`, { proposal: { messageId: 'two', content } })).json() as ApproveGamePlanResponse;
+      expect(approved.plan).toMatchObject({ status: 'approved', stageCount: 2 });
+    });
+
     it('keeps the plan pending when no proposal has been delivered', async () => {
       const id = await create();
       const response = await post(`/api/projects/${id}/game-plan/approve`);

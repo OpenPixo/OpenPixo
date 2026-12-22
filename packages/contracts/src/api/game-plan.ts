@@ -5,6 +5,7 @@
 // imported game, a project from before the rule).
 import { approvedVisualTarget, gameVisualTargetLines, gameVisualTargetValue } from './game-visual.js';
 import type { GameEngineId, GameFirstScreenReview, GameTemplateSummary } from './game-project.js';
+import { GAME_STAGE_MAX } from './game-stage.js';
 import type { Project, ProjectMetadata } from './projects.js';
 
 export const GAME_PLAN_STATUSES = ['planning', 'approved'] as const;
@@ -74,8 +75,10 @@ export type GamePlanProposalProblem =
   | { code: 'heading' }
   /** It opens step 4 and lists stages but its last line is not the approval line. */
   | { code: 'ending' }
-  /** Not 3 to 6 stage lines. */
-  | { code: 'stages'; found: number }
+  /** No stage line, or more than a stage label can name. */
+  | { code: 'stages'; found: number; max: number }
+  /** A stage past the listed ones is written in a form the plan does not count. */
+  | { code: 'stage-line'; line: string }
   /** The stage lines are not numbered 1, 2, 3… or name a different total. */
   | { code: 'stage-numbers' }
   /** More than one target line, or one whose path is not an image inside the project. */
@@ -93,11 +96,16 @@ export type GamePlanProposalCheck =
 const STEP_4_LABEL = /^(?:step\s+4\s+of\s+5\b|第\s*4\s*步\s*[/／]\s*共\s*5\s*步)/iu;
 const READY_LINE = /^(?:ready for approval\.|等待批准。)$/iu;
 const STAGE_LINE = /^(?:stage\s+|阶段\s*)(\d+)(?:\s*(?:of\s+|[/／]\s*(?:共\s*)?)(\d+))?\s*[:：]\s*\S/iu;
+/** A stage heading without the colon form above, such as `Stage 2 – …` or `Stage 2 (optional): …`; not a sentence about a stage. */
+const LOOSE_STAGE_LINE = /^(?:stage\s+|阶段\s*)(\d+)\s*(?:[-–—.、|(（)）]|$)/iu;
 
 /**
  * The approvable proposal in a turn, or why a turn that reads as one is not. Preserve the
  * exact turn for optimistic concurrency. A heading alone may be a partial reply: a reply
  * reads as a plan when it ends waiting for approval, or opens step 4 and lists stages.
+ *
+ * The user decides how many stages the game has. The prompt recommends a count, and any
+ * count a stage label can name is approvable.
  */
 export function gamePlanProposalCheck(turn: PlanTurn | null | undefined): GamePlanProposalCheck {
   if (!turn?.id || turn.role !== 'assistant' || turn.runStatus !== 'succeeded' ||
@@ -113,7 +121,9 @@ export function gamePlanProposalCheck(turn: PlanTurn | null | undefined): GamePl
   if (turn.content.length > GAME_PLAN_RECORD_MAX_CHARS) problems.push({ code: 'too-long', length: turn.content.length, max: GAME_PLAN_RECORD_MAX_CHARS });
   if (!heading) problems.push({ code: 'heading' });
   if (!ending) problems.push({ code: 'ending' });
-  if (stages.length < 3 || stages.length > 6) problems.push({ code: 'stages', found: stages.length });
+  const unread = lines.find(line => Number(LOOSE_STAGE_LINE.exec(line)?.[1]) > stages.length);
+  if (stages.length < 1 || stages.length > GAME_STAGE_MAX) problems.push({ code: 'stages', found: stages.length, max: GAME_STAGE_MAX });
+  else if (unread) problems.push({ code: 'stage-line', line: unread.slice(0, 200) });
   else if (stages.some((m, i) => Number(m[1]) !== i + 1 || (m[2] !== undefined && Number(m[2]) !== stages.length))) problems.push({ code: 'stage-numbers' });
   const targetLines = gameVisualTargetLines(content);
   const visualTarget = approvedVisualTarget(content);

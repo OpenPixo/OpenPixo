@@ -4563,6 +4563,7 @@ export interface Dict {
   'chat.gamePlan.problem.heading': string;
   'chat.gamePlan.problem.ending': string;
   'chat.gamePlan.problem.stages': string;
+  'chat.gamePlan.problem.stageLine': string;
   'chat.gamePlan.problem.stageNumbers': string;
   'chat.gamePlan.problem.targetSeveral': string;
   'chat.gamePlan.problem.targetPath': string;
