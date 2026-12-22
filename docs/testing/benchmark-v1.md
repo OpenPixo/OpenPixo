@@ -4,6 +4,8 @@
 
 [任务、固定答复、时间线和断言](../../e2e/lib/benchmark/v1/task.ts) · [本机入口](../../e2e/scripts/benchmark.ts) · [聚焦测试](../../e2e/tests/benchmark.test.ts)
 
+另见[素材生成工作流的离线对比](asset-benchmark.md)。这项评测单独统计人工验收、耗时和积分，不计入整局得分。
+
 ## 《潮逆 · 沉钟之海》整局试玩
 
 新增独立的整局版本 [voyage](../../e2e/lib/benchmark/voyage/)。从主界面启程，经海图、战斗、遗物、补给和首领到结算。旧的 `demo`、固定组、从零组和人工盲审协议保持原样。两种回放分别存证，整局试玩不计入 v1.1.0 的模型得分。
