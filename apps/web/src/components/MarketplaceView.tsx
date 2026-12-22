@@ -1,6 +1,5 @@
 import { Button } from '@openpixo/components';
 import { PRODUCT_CLI_NAME } from '@openpixo/contracts';
-import { readCachedVisiblePlugins } from '../state/projects';
 import { usePageNavigationReady } from '../observability/navigation-timing';
 // Plan G4 / spec §11.6 — Marketplace catalog grid.
 //
@@ -14,47 +13,55 @@ import { usePageNavigationReady } from '../observability/navigation-timing';
 
 import { useEffect, useState } from 'react';
 import type { InstalledPluginRecord } from '@openpixo/contracts';
-import { listPlugins } from '../state/projects';
+import { listPlugins, readCachedVisiblePlugins, type PluginMarketplace } from '../state/projects';
 import { navigate } from '../router';
 import { useI18n } from '../i18n';
 import { localizePluginDescription, localizePluginTitle } from './plugins-home/localization';
 
-interface Marketplace {
-  id: string;
-  url: string;
-  trust: 'official' | 'trusted' | 'restricted';
-  manifest: { name?: string; plugins?: Array<{ name: string; source: string; description?: string }> };
-}
-
 export function MarketplaceView() {
   const { locale, t } = useI18n();
-  const [plugins, setPlugins] = useState<InstalledPluginRecord[]>([]);
-  const [marketplaces, setMarketplaces] = useState<Marketplace[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [plugins, setPlugins] = useState<InstalledPluginRecord[] | null>(null);
+  const [marketplaces, setMarketplaces] = useState<PluginMarketplace[] | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
-  usePageNavigationReady({ page: 'marketplace', visible: !loading, ready: !loading && !loadFailed && readCachedVisiblePlugins() !== null, failure: loadFailed || (!loading && readCachedVisiblePlugins() === null) });
+  const rows = plugins ?? readCachedVisiblePlugins();
+  const loading = rows === null;
+  usePageNavigationReady({
+    page: 'marketplace',
+    visible: !loading,
+    ready: plugins !== null && marketplaces !== null && !loadFailed,
+    failure: loadFailed,
+  });
   const [filter, setFilter] = useState<'all' | 'trusted' | 'restricted'>('all');
 
   useEffect(() => {
     let cancelled = false;
-    void Promise.all([
-      listPlugins(),
-      fetch('/api/marketplaces')
-        .then((r) => { if (!r.ok) setLoadFailed(true); return r.ok ? r.json() : { marketplaces: [] }; })
-        .then((d) => (d?.marketplaces ?? []) as Marketplace[]),
-    ]).then(([rows, mps]) => {
+    // The CLI can change installed plugins outside the app. Revalidate on
+    // entry without blocking the grid on either read when it is already warm.
+    void listPlugins().then((result) => {
       if (cancelled) return;
-      if (readCachedVisiblePlugins() !== rows) setLoadFailed(true);
-      setPlugins(rows);
-      setMarketplaces(mps);
-      setLoading(false);
-    }).catch(() => { if (!cancelled) { setLoadFailed(true); setLoading(false); } });
+      const current = readCachedVisiblePlugins();
+      if (current !== result) setLoadFailed(true);
+      setPlugins(current ?? []);
+    });
+    void fetch('/api/marketplaces')
+      .then((response) => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return response.json();
+      })
+      .then((data) => {
+        if (!cancelled) setMarketplaces(data?.marketplaces ?? []);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setLoadFailed(true);
+        setMarketplaces([]);
+      });
     return () => {
       cancelled = true;
     };
   }, []);
 
-  const visible = plugins.filter((p) => filter === 'all' || p.trust === filter);
+  const visible = (rows ?? []).filter((p) => filter === 'all' || p.trust === filter);
 
   return (
     <div className="marketplace-view" data-testid="marketplace-view">
@@ -121,7 +128,9 @@ export function MarketplaceView() {
 
       <section className="marketplace-view__catalogs" data-testid="marketplace-catalogs">
         <h2>{t('marketplace.catalogsTitle')}</h2>
-        {marketplaces.length === 0 ? (
+        {marketplaces === null ? (
+          <div>{t('common.loading')}</div>
+        ) : marketplaces.length === 0 ? (
           <div>
             {t('marketplace.catalogsEmpty')} <code>{PRODUCT_CLI_NAME} marketplace add &lt;url&gt;</code>.
           </div>

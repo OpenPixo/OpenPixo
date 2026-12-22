@@ -5,7 +5,9 @@ import { Search, X } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import { buildPath, navigate } from '../../router';
 import { usePageNavigationReady } from '../../observability/navigation-timing';
-import { fetchStoreCatalog, installStoreItem, isGenerateKind, isWorkshopItem, openGenerate, WORKSHOP_KINDS, type WorkshopKind } from '../../state/store';
+import { useCachedRead } from '../../state/read-cache';
+import { useEntryCatalogs } from '../EntryCatalogs';
+import { installStoreItem, isGenerateKind, isWorkshopItem, openGenerate, WORKSHOP_KINDS, type WorkshopKind } from '../../state/store';
 import { BuyDialog } from './BuyDialog';
 import { CreditsChip } from './CreditsChip';
 import { GenerateRedirect } from './GenerateRedirect';
@@ -58,32 +60,24 @@ function StoreCatalog({ initialTab, projects, onOpenAccount, ...actions }: Store
   initialTab?: StoreTab; projects: StoreProject[]; onOpenAccount: () => void;
 }) {
   const { t, locale } = useI18n();
-  const [items, setItems] = useState<StoreCatalogItem[]>([]);
+  const { workshop } = useEntryCatalogs();
+  const { value, failed, pending } = useCachedRead(workshop.catalog);
+  const items = value?.items ?? [];
   const [tab, setTab] = useState<WorkshopTab>(() => initialWorkshopTab(initialTab));
   const [engine, setEngine] = useState('');
   const [pricing, setPricing] = useState<'' | 'free' | 'paid'>('');
   const [q, setQ] = useState('');
   const [tag, setTag] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const loading = !value && (!failed || pending);
+  const error = !value && failed && !pending ? t('store.loadFailed') : '';
   const [installError, setInstallError] = useState('');
   const [installingName, setInstallingName] = useState<string>();
   const [notice, setNotice] = useState('');
-  const [retry, setRetry] = useState(0);
   const [examplesOpen, setExamplesOpen] = useState(false);
   const [buyName, setBuyName] = useState<string>();
   const [buyOpen, setBuyOpen] = useState(false);
   useEffect(() => { setTab(initialWorkshopTab(initialTab)); }, [initialTab]);
   usePageNavigationReady({ page: 'store', visible: !loading, ready: !loading && !error, failure: Boolean(error) });
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true); setError('');
-    void fetchStoreCatalog({}, locale)
-      .then(result => { if (!cancelled) setItems(result.items); })
-      .catch(cause => { console.warn('[Store] catalog load failed:', cause); if (!cancelled) setError(t('store.loadFailed')); })
-      .finally(() => { if (!cancelled) setLoading(false); });
-    return () => { cancelled = true; };
-  }, [retry, locale]);
 
   const workshopItems = items.filter(isWorkshopItem) as WorkshopItem[];
   const search = q.trim().toLocaleLowerCase(locale);
@@ -107,7 +101,7 @@ function StoreCatalog({ initialTab, projects, onOpenAccount, ...actions }: Store
     setInstallingName(item.name);
     try {
       const result = await installStoreItem({ name: item.name, version: item.version });
-      setItems(current => current.map(entry => entry.name === item.name ? { ...entry, installedVersion: result.version } : entry));
+      workshop.update(item.name, { installedVersion: result.version });
       if (result.warnings?.length) setNotice(result.warnings.join(' '));
     } finally { setInstallingName(undefined); }
   };
@@ -118,7 +112,7 @@ function StoreCatalog({ initialTab, projects, onOpenAccount, ...actions }: Store
   };
   const openBuy = (item: StoreCatalogItem) => { setBuyName(item.name); setBuyOpen(true); };
   const purchased = (item: StoreCatalogItem, _result: StorePurchaseResponse) => {
-    setItems(current => current.map(entry => entry.name === item.name ? { ...entry, owned: true } : entry));
+    workshop.update(item.name, { owned: true });
   };
   const clearFilters = () => { setQ(''); setTag(''); setEngine(''); setPricing(''); };
   const card = (item: StoreCatalogItem, size: 'default' | 'feature' = item.kind === 'asset-pack' ? 'feature' : 'default') =>
@@ -148,7 +142,7 @@ function StoreCatalog({ initialTab, projects, onOpenAccount, ...actions }: Store
       <SegmentedTabs className={styles.categories} label={t('store.categories')} value={tab} onValueChange={value => setTab(value as WorkshopTab)} items={tabItems} />
     </header>
     {loading ? <LoadingShelves label={t('common.loading')} /> : error ? (
-      <div className={styles.failure} role="alert"><p>{error}</p><Button onClick={() => setRetry(value => value + 1)}>{t('store.retry')}</Button></div>
+      <div className={styles.failure} role="alert"><p>{error}</p><Button onClick={() => void workshop.catalog.refresh({ force: true })}>{t('store.retry')}</Button></div>
     ) : <section id="workshop-items" role="tabpanel" aria-labelledby={`workshop-tab-${tab}`} className={styles.panel}>
       {(tags.length > 0 || engines.length > 1 || hasMixedPricing || filtersActive) ? <div className={styles.toolbar}>
         {tags.length ? <div className={styles.chips} role="group" aria-label={t('workshop.tags')}>

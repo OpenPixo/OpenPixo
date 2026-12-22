@@ -37,7 +37,9 @@ import {
 interface Props {
   cfg: AppConfig;
   setCfg: Dispatch<SetStateAction<AppConfig>>;
-  onSkillsRefresh?: () => Promise<void> | void;
+  /** The complete local catalog, including skills disabled in the composer. */
+  initialSkills?: SkillSummary[];
+  onSkillsRefresh?: () => Promise<SkillSummary[] | void> | void;
   /**
    * Fires after every successful skill registry mutation so the App
    * shell can refresh derived state and evict any preview iframe whose
@@ -97,7 +99,7 @@ function skillMatchesSearch(skill: SkillSummary, q: string, locale: Locale): boo
   return hay.toLowerCase().includes(q);
 }
 
-export function SkillsSection({ cfg, setCfg, onSkillsRefresh, onSkillsChanged }: Props) {
+export function SkillsSection({ cfg, setCfg, initialSkills, onSkillsRefresh, onSkillsChanged }: Props) {
   const { locale, t } = useI18n();
   const workspaceContextState = { context: null, loading: false, identityChangePending: false, failure: undefined, pendingAccountGeneration: 0, requestToken: 0, resourceReadIdentity: null };
 
@@ -123,7 +125,9 @@ export function SkillsSection({ cfg, setCfg, onSkillsRefresh, onSkillsChanged }:
   const [skillsCatalog, setSkillsCatalog] = useState<{
     identity: string | null;
     items: SkillSummary[];
-  }>({ identity: null, items: [] });
+  }>(() => initialSkills && workspaceReadMode === 'headerless'
+    ? { identity: workspaceCatalogIdentity, items: initialSkills }
+    : { identity: null, items: [] });
   const skills = skillsCatalog.identity === workspaceCatalogIdentity
     ? skillsCatalog.items
     : [];
@@ -190,15 +194,20 @@ export function SkillsSection({ cfg, setCfg, onSkillsRefresh, onSkillsChanged }:
     setConfirmBuiltInEditId(null);
   }, [workspaceCatalogIdentity]);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (refreshApp?: Props['onSkillsRefresh']) => {
     if (workspaceReadMode === 'pending' || workspaceReadMode === 'blocked') return [];
     const requestGeneration = ++skillsRequestGenerationRef.current;
     const issuedGeneration = 0;
     const issuedIdentity = workspaceCatalogIdentity;
 
-    const list = await fetchSkills();
+    // Mutations already refresh the shell's catalog. Reuse its result and
+    // only read directly for standalone sections or a background recheck.
+    const updated = refreshApp && await refreshApp();
+    let success = true;
+    const list = updated ?? await fetchSkills({ onReadResult: ok => { success = ok; } });
     if (
-      skillsRequestGenerationRef.current !== requestGeneration
+      !success
+      || skillsRequestGenerationRef.current !== requestGeneration
       || 0 !== issuedGeneration
       || workspaceCatalogIdentityRef.current !== issuedIdentity
       || false
@@ -208,9 +217,8 @@ export function SkillsSection({ cfg, setCfg, onSkillsRefresh, onSkillsChanged }:
   }, [workspaceCatalogIdentity, workspaceReadMode]);
 
   useEffect(() => {
-
     void refresh();
-  }, [refresh, undefined]);
+  }, [refresh]);
 
 
   const disabledSkills = useMemo(
@@ -494,12 +502,7 @@ export function SkillsSection({ cfg, setCfg, onSkillsRefresh, onSkillsChanged }:
       return;
     }
     const updated = result.skill;
-    await refresh();
-    if (
-      0 !== issuedGeneration
-      || workspaceCatalogIdentityRef.current !== issuedIdentity
-    ) return;
-    await onSkillsRefresh?.();
+    await refresh(onSkillsRefresh);
     if (
       0 !== issuedGeneration
       || workspaceCatalogIdentityRef.current !== issuedIdentity
@@ -567,12 +570,7 @@ export function SkillsSection({ cfg, setCfg, onSkillsRefresh, onSkillsChanged }:
         return;
       }
       setConfirmDeleteId(null);
-      await refresh();
-      if (
-        0 !== issuedGeneration
-        || workspaceCatalogIdentityRef.current !== issuedIdentity
-      ) return;
-      await onSkillsRefresh?.();
+      await refresh(onSkillsRefresh);
       if (
         0 !== issuedGeneration
         || workspaceCatalogIdentityRef.current !== issuedIdentity

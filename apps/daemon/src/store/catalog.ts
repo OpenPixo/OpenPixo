@@ -1,7 +1,7 @@
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type Database from 'better-sqlite3';
-import type { MarketplacePluginEntry, PluginManifest, StoreCatalogItem, StoreCatalogQuery, StoreItemDetail } from '@openpixo/contracts';
+import type { InstalledPluginRecord, MarketplacePluginEntry, PluginManifest, StoreCatalogItem, StoreCatalogQuery, StoreItemDetail } from '@openpixo/contracts';
 import { adaptAgentSkill, mergeManifests, parseManifest } from '@openpixo/plugin-runtime';
 import { listMarketplaces, marketplaceRegistryIdFromUrl, type MarketplaceRow } from '../plugins/marketplaces.js';
 import { bundledMarketplaceRegistryDir } from '../plugins/marketplace-seed.js';
@@ -10,20 +10,27 @@ import type { PathDeps } from '../server-context.js';
 import { artStyleFromManifest, localizeExamples, localizedText } from '../styles/service.js';
 
 type StoreCatalogPaths = Pick<PathDeps, 'PLUGIN_REGISTRY_DIR'>;
+interface BundledArtwork { root: string; slug: string }
 
-function bundledArtwork(entry: MarketplacePluginEntry, marketplace: MarketplaceRow, paths?: StoreCatalogPaths) {
+function bundledArtwork(entry: MarketplacePluginEntry, marketplace: MarketplaceRow, paths?: StoreCatalogPaths,
+  roots?: Map<string, string>): BundledArtwork | null {
   if (!paths?.PLUGIN_REGISTRY_DIR || !marketplace.url.startsWith('bundled:')) return null;
   const id = marketplaceRegistryIdFromUrl(marketplace.url);
   const slug = entry.name.slice(entry.name.lastIndexOf('/') + 1);
   if (!id || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/i.test(slug)) return null;
-  return { directory: bundledMarketplaceRegistryDir(paths.PLUGIN_REGISTRY_DIR, id), slug };
+  const directory = bundledMarketplaceRegistryDir(paths.PLUGIN_REGISTRY_DIR, id);
+  try {
+    // Only the synchronous catalog pass shares roots. Serving a file resolves its root again.
+    const root = roots?.get(directory) ?? realpathSync.native(directory);
+    roots?.set(directory, root);
+    return { root, slug };
+  } catch { return null; }
 }
 
 /** Only real files contained by the resolved bundled registry may be exposed. */
-function artworkFile(directory: string, ...segments: string[]): string | null {
+function artworkFile({ root }: BundledArtwork, ...segments: string[]): string | null {
   try {
-    const root = realpathSync(directory);
-    const file = realpathSync(path.join(root, ...segments));
+    const file = realpathSync.native(path.join(root, ...segments));
     const relative = path.relative(root, file);
     if (!relative || path.isAbsolute(relative) || relative === '..' || relative.startsWith(`..${path.sep}`)) return null;
     return statSync(file).isFile() ? file : null;
@@ -40,7 +47,7 @@ function httpsIcon(icon?: string): string | undefined {
 export function resolveStoreCover(db: Database.Database, name: string, paths: StoreCatalogPaths): string | null {
   const found = storeEntries(db).find(({ entry }) => entry.name.toLowerCase() === name.toLowerCase());
   const artwork = found && bundledArtwork(found.entry, found.marketplace, paths);
-  return artwork ? artworkFile(artwork.directory, 'covers', `${artwork.slug}.webp`) : null;
+  return artwork ? artworkFile(artwork, 'covers', `${artwork.slug}.webp`) : null;
 }
 
 export function resolveStorePreview(db: Database.Database, name: string, index: number, paths: StoreCatalogPaths): string | null {
@@ -50,7 +57,7 @@ export function resolveStorePreview(db: Database.Database, name: string, index: 
   if (!artwork) return null;
   // The public index addresses the same contiguous sequence shown in item detail.
   for (let current = 0; current <= index; current++) {
-    const file = artworkFile(artwork.directory, 'previews', artwork.slug, `${current + 1}.webp`);
+    const file = artworkFile(artwork, 'previews', artwork.slug, `${current + 1}.webp`);
     if (!file) return null;
     if (current === index) return file;
   }
@@ -72,12 +79,22 @@ export function storeEntries(db: Database.Database): Array<{ entry: MarketplaceP
   }));
 }
 
-/** An entry counts as installed when the store installed it, or when the app ships it as a bundled plugin under the same id. */
+/** One snapshot per request. Keep the first registry match for both Store aliases and bundled IDs. */
+function installedStorePlugins(db: Database.Database) {
+  const byName = new Map<string, InstalledPluginRecord>();
+  for (const plugin of listInstalledPlugins(db)) {
+    const alias = plugin.sourceMarketplaceEntryName?.toLowerCase();
+    if (alias && !byName.has(alias)) byName.set(alias, plugin);
+    if (plugin.sourceKind === 'bundled') {
+      const id = plugin.id.toLowerCase();
+      if (!byName.has(id)) byName.set(id, plugin);
+    }
+  }
+  return byName;
+}
+
 export function findInstalledStorePlugin(db: Database.Database, entry: MarketplacePluginEntry) {
-  const name = entry.name.toLowerCase();
-  return listInstalledPlugins(db).find(plugin =>
-    plugin.sourceMarketplaceEntryName?.toLowerCase() === name
-    || (plugin.sourceKind === 'bundled' && plugin.id.toLowerCase() === name));
+  return installedStorePlugins(db).get(entry.name.toLowerCase());
 }
 
 /** Bundled skill frontmatter uses the same manifest adapter as plugin discovery. */
@@ -96,17 +113,16 @@ function bundledResourceManifest(entry: MarketplacePluginEntry, marketplace: Mar
 }
 
 /** Registry translations take precedence; bundled resources fill snapshot locale gaps. */
-function catalogItem(db: Database.Database, entry: MarketplacePluginEntry, marketplace: MarketplaceRow, locale?: string, paths?: StoreCatalogPaths): StoreCatalogItem {
-  const installed = findInstalledStorePlugin(db, entry);
+function catalogItem(entry: MarketplacePluginEntry, marketplace: MarketplaceRow,
+  installed: InstalledPluginRecord | undefined, artwork: BundledArtwork | null, locale?: string): StoreCatalogItem {
   const bundledManifest = installed?.version === entry.version
     ? installed.manifest : bundledResourceManifest(entry, marketplace);
   const titleI18n = { ...bundledManifest?.title_i18n, ...entry.title_i18n };
   const descriptionI18n = { ...bundledManifest?.description_i18n, ...entry.description_i18n };
   const style = bundledManifest ? artStyleFromManifest(bundledManifest, locale) : null;
   const examples = localizeExamples(entry.examples ?? bundledManifest?.examples, locale);
-  const artwork = bundledArtwork(entry, marketplace, paths);
   const coverUrl = marketplace.url.startsWith('bundled:')
-    ? artwork && artworkFile(artwork.directory, 'covers', `${artwork.slug}.webp`)
+    ? artwork && artworkFile(artwork, 'covers', `${artwork.slug}.webp`)
       ? `/api/store/items/${encodeURIComponent(entry.name)}/cover` : undefined
     : httpsIcon(entry.icon);
   return {
@@ -127,7 +143,12 @@ function catalogItem(db: Database.Database, entry: MarketplacePluginEntry, marke
 
 export function storeCatalog(db: Database.Database, query: StoreCatalogQuery, locale?: string, paths?: StoreCatalogPaths): StoreCatalogItem[] {
   const search = query.q?.trim().toLowerCase();
-  return storeEntries(db).map(({ entry, marketplace }) => catalogItem(db, entry, marketplace, locale, paths)).filter(item =>
+  const installed = installedStorePlugins(db);
+  const roots = new Map<string, string>();
+  return storeEntries(db).map(({ entry, marketplace }) => {
+    const artwork = bundledArtwork(entry, marketplace, paths, roots);
+    return catalogItem(entry, marketplace, installed.get(entry.name.toLowerCase()), artwork, locale);
+  }).filter(item =>
     (!query.kind || item.kind === query.kind)
     && (!query.pricing || item.pricing.type === query.pricing)
     && (!query.engine || item.engines.includes('any') || item.engines.includes(query.engine))
@@ -139,11 +160,11 @@ export function storeItemDetail(db: Database.Database, name: string, locale?: st
   const found = storeEntries(db).find(({ entry }) => entry.name.toLowerCase() === name.toLowerCase());
   if (!found) return null;
   const { entry, marketplace } = found;
-  const item = catalogItem(db, entry, marketplace, locale, paths);
   const artwork = bundledArtwork(entry, marketplace, paths);
+  const item = catalogItem(entry, marketplace, findInstalledStorePlugin(db, entry), artwork, locale);
   const localPreviews: string[] = [];
   if (artwork && !item.style?.previews.length) {
-    for (let number = 1; artworkFile(artwork.directory, 'previews', artwork.slug, `${number}.webp`); number++) {
+    for (let number = 1; artworkFile(artwork, 'previews', artwork.slug, `${number}.webp`); number++) {
       localPreviews.push(`/api/store/items/${encodeURIComponent(entry.name)}/previews/${number - 1}`);
     }
   }

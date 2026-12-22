@@ -11,6 +11,7 @@ import { MarketplaceView } from '../../src/components/MarketplaceView';
 import { PluginDetailView } from '../../src/components/PluginDetailView';
 import { I18nProvider } from '../../src/i18n';
 import { useRoute } from '../../src/router';
+import { listPlugins } from '../../src/state/projects';
 
 vi.mock('../../src/analytics/provider', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/analytics/provider')>();
@@ -133,6 +134,21 @@ afterEach(() => {
 });
 
 describe('MarketplaceView installed plugin detail entry', () => {
+  it('paints installed metadata immediately but waits for the current record before use', async () => {
+    await listPlugins();
+    let finish!: (response: Response) => void;
+    const detail = new Promise<Response>((resolve) => { finish = resolve; });
+    vi.mocked(globalThis.fetch).mockReturnValueOnce(detail);
+    window.history.replaceState(null, '', '/marketplace/build-test');
+    renderHarness();
+
+    expect(screen.getByRole('heading', { name: 'Build test' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Use plugin' })).toBeDisabled();
+    finish(jsonResponse({ ...INSTALLED_OFFICIAL, title: 'Updated build test' }));
+    await screen.findByRole('heading', { name: 'Updated build test' });
+    expect(screen.getByRole('button', { name: 'Use plugin' })).toBeEnabled();
+  });
+
   it('returns to the legacy marketplace when that was the detail source', async () => {
     window.history.replaceState(null, '', '/marketplace');
     const { container } = renderHarness();

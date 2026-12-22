@@ -1,5 +1,5 @@
 import { readFileSync, readdirSync } from 'node:fs';
-import { realpath, stat } from 'node:fs/promises';
+import { readFile, readdir, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import {
   GAME_RECIPES_PROMPT_LIMIT, gameGenreId, gameTemplateMatchesSetup, isLocalRecipe, PluginManifestSchema, resolveLocalizedText,
@@ -36,6 +36,12 @@ function localToolFields(recipe: Recipe): Pick<RecipeSummary, 'local' | 'choice'
     ...(field.optionLabels_i18n ? { optionLabels_i18n: field.optionLabels_i18n } : {}) } } : {}) };
 }
 
+function parseRecipeManifest(source: string) {
+  const manifest = PluginManifestSchema.parse(JSON.parse(source));
+  const recipe = manifest.pixo?.recipe;
+  return manifest.pixo?.kind === 'recipe' && recipe ? { manifest, recipe } : null;
+}
+
 /** BUNDLED_PLUGINS_DIR is already resolved for both source and packaged runtimes. */
 export function discoverRecipes(bundledPluginsDir: string): RecipeDetail[] {
   const root = path.join(bundledPluginsDir, 'recipes');
@@ -46,9 +52,9 @@ export function discoverRecipes(bundledPluginsDir: string): RecipeDetail[] {
   for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
     if (!entry.isDirectory()) continue;
     try {
-      const manifest = PluginManifestSchema.parse(JSON.parse(readFileSync(path.join(root, entry.name, 'pixo.json'), 'utf8')));
-      const recipe = manifest.pixo?.recipe;
-      if (manifest.pixo?.kind !== 'recipe' || !recipe) continue;
+      const parsed = parseRecipeManifest(readFileSync(path.join(root, entry.name, 'pixo.json'), 'utf8'));
+      if (!parsed) continue;
+      const { manifest, recipe } = parsed;
       const local = isLocalRecipe(recipe);
       recipes.push({ id: entry.name, title: manifest.title ?? manifest.name, description: manifest.description ?? '',
         version: manifest.version, surface: recipe.surface, category: recipe.category, engines: recipe.engines,
@@ -57,7 +63,7 @@ export function discoverRecipes(bundledPluginsDir: string): RecipeDetail[] {
         ...(recipe.acts ? { acts: recipe.acts } : {}),
         ...(local ? localToolFields(recipe) : {}),
         ...(recipe.inputs.some(input => input.type === 'character-ref' && input.required) ? { needsGame: true } : {}),
-        ...(manifest.pixo.preview?.poster ? { preview: manifest.pixo.preview.poster } : {}), manifest });
+        ...(manifest.pixo?.preview?.poster ? { preview: manifest.pixo.preview.poster } : {}), manifest });
     } catch (error) { console.warn(`[recipes] Skipping invalid manifest ${entry.name}: ${error instanceof Error ? error.message : String(error)}`); }
   }
   return withToolSteps(recipes);
@@ -90,11 +96,27 @@ export function recipeSummaries(recipes: RecipeDetail[], filter: RecipeFilter = 
 export type RecipeExamplePicture = 'before' | 'after' | 'cover';
 const EXAMPLE_PICTURE = /\.(?:png|jpe?g|webp|gif|avif)$/i;
 
+/** Gallery URLs use directory IDs. Select a real directory exactly as discovery does,
+ * then read only its current manifest. Older callers can also use a manifest name. */
+async function exampleRecipe(bundledPluginsDir: string, id: string): Promise<Pick<RecipeDetail, 'id' | 'manifest'>> {
+  const root = path.join(bundledPluginsDir, 'recipes');
+  try {
+    const entries = await readdir(root, { withFileTypes: true });
+    const folder = entries.find(entry => entry.name === id && entry.isDirectory());
+    if (folder) {
+      const parsed = parseRecipeManifest(await readFile(path.join(root, folder.name, 'pixo.json'), 'utf8'));
+      if (parsed) return { id: folder.name, manifest: parsed.manifest };
+    }
+  } catch { /* Discovery handles invalid or missing manifests and resolves aliases. */ }
+  return findRecipe(discoverRecipes(bundledPluginsDir), id);
+}
+
 /**
  * The file of one example picture a recipe's manifest lists, inside that recipe's own
  * folder, or null. Nothing a manifest does not name, and nothing outside the folder, is served.
  */
-export async function resolveRecipeExamplePicture(bundledPluginsDir: string, recipe: RecipeDetail, index: number, which: string): Promise<string | null> {
+export async function resolveRecipeExamplePicture(bundledPluginsDir: string, recipeId: string, index: number, which: string): Promise<string | null> {
+  const recipe = await exampleRecipe(bundledPluginsDir, recipeId);
   if (which !== 'before' && which !== 'after' && which !== 'cover') return null;
   const relative = Number.isSafeInteger(index) && index >= 0 ? recipe.manifest.examples?.[index]?.[which] : undefined;
   if (!relative || path.isAbsolute(relative) || /^[a-z]:/i.test(relative) || !EXAMPLE_PICTURE.test(relative)) return null;

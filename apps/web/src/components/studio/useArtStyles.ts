@@ -1,38 +1,42 @@
 import { useEffect, useState } from 'react';
-import type { ArtStyle, ProjectArtStyleResponse } from '@openpixo/contracts';
-import { useI18n } from '../../i18n';
-import { getProjectArtStyle, listArtStyles, PROJECT_ART_STYLE_CHANGED } from '../../providers/styles';
+import type { ProjectArtStyleResponse } from '@openpixo/contracts';
+import { useI18n, type Locale } from '../../i18n';
+import { getProjectArtStyle, PROJECT_ART_STYLE_CHANGED } from '../../providers/styles';
+import { useCachedRead } from '../../state/read-cache';
+import { studioStyles } from './studio-cache';
 
 /** The installed styles, and the game's own style when there is a game (none on 生成 with no game). */
 export function useArtStyles(projectId: string | null) {
   const { locale } = useI18n();
-  const [styles, setStyles] = useState<ArtStyle[]>([]);
-  const [loaded, setLoaded] = useState<{ projectId: string; style: ProjectArtStyleResponse } | null>(null);
+  const entry = studioStyles(locale);
+  const catalog = useCachedRead(entry);
+  const [loaded, setLoaded] = useState<{ projectId: string; locale: Locale; style: ProjectArtStyleResponse | null } | null>(null);
   // Before the next effect, do not preview another game's reference at this project's file URL.
-  const projectStyle = loaded && loaded.projectId === projectId ? loaded.style : null;
-  const [loading, setLoading] = useState(true);
-  const [failed, setFailed] = useState(false);
+  const project = loaded?.projectId === projectId && loaded.locale === locale ? loaded : null;
   const [revision, setRevision] = useState(0);
   useEffect(() => {
+    setLoaded(null);
+    if (!projectId) return;
     const controller = new AbortController();
-    setLoading(true); setFailed(false); setLoaded(null); setStyles([]);
-    void Promise.allSettled([
-      listArtStyles(controller.signal, locale), projectId ? getProjectArtStyle(projectId, controller.signal, locale) : Promise.resolve(null),
-    ]).then(([catalog, project]) => {
-      if (controller.signal.aborted) return;
-      if (catalog.status === 'fulfilled') setStyles(catalog.value);
-      if (projectId && project.status === 'fulfilled' && project.value) setLoaded({ projectId, style: project.value });
-      setFailed(catalog.status === 'rejected' || project.status === 'rejected');
-      setLoading(false);
+    void getProjectArtStyle(projectId, controller.signal, locale).catch(() => null).then(style => {
+      if (!controller.signal.aborted) setLoaded({ projectId, locale, style });
     });
     return () => controller.abort();
   }, [projectId, locale, revision]);
   useEffect(() => {
+    if (!projectId) return;
     function changed(event: Event) {
       if ((event as CustomEvent<{ projectId: string }>).detail.projectId === projectId) setRevision(value => value + 1);
     }
     window.addEventListener(PROJECT_ART_STYLE_CHANGED, changed);
     return () => window.removeEventListener(PROJECT_ART_STYLE_CHANGED, changed);
   }, [projectId]);
-  return { styles, projectStyle, loading, failed, retry: () => setRevision(value => value + 1) };
+  const catalogFailed = !catalog.value && catalog.failed && !catalog.pending;
+  const loading = (!catalog.value && !catalogFailed) || (!!projectId && !project);
+  const failed = catalogFailed || project?.style === null;
+  function retry() {
+    if (catalogFailed) void entry.refresh();
+    if (project?.style === null) setRevision(value => value + 1);
+  }
+  return { styles: catalog.value ?? [], projectStyle: project?.style ?? null, loading, failed, retry };
 }

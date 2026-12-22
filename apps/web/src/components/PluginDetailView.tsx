@@ -13,7 +13,7 @@ import { Button } from '@openpixo/components';
 import type {
   InstalledPluginRecord,
 } from '@openpixo/contracts';
-import { applyPlugin } from '../state/projects';
+import { applyPlugin, readCachedVisiblePlugins } from '../state/projects';
 
 
 import { goBack, navigate } from '../router';
@@ -129,11 +129,16 @@ function DetailSection({
 }
 
 export function PluginDetailView(props: Props) {
-const pluginWorkspaceContextReady = true;
-const pluginWorkspaceContext = null;
+  return <InstalledPluginDetail key={props.pluginId} {...props} />;
+}
+
+function InstalledPluginDetail(props: Props) {
   const { locale, t } = useI18n();
   const analytics = useAnalytics();
-  const [plugin, setPlugin] = useState<InstalledPluginRecord | null>(null);
+  const [confirmed, setConfirmed] = useState<InstalledPluginRecord | null>(null);
+  // Use the list snapshot for display only. A plugin may have been changed
+  // or removed since the last list read, including by the CLI.
+  const plugin = confirmed ?? readCachedVisiblePlugins()?.find((row) => row.id === props.pluginId);
   const [error, setError] = useState<{ kind: 'load' | 'apply'; message: string } | null>(null);
   const [applying, setApplying] = useState(false);
   const [skillDescriptionState, setSkillDescriptionState] = useState<SkillDescriptionState>({
@@ -152,20 +157,15 @@ const pluginWorkspaceContext = null;
   };
 
   useEffect(() => {
-    if (!pluginWorkspaceContextReady) return;
     let cancelled = false;
-    void fetch(`/api/plugins/${encodeURIComponent(props.pluginId)}`, {
-      ...(pluginWorkspaceContext
-        ? { headers: {} }
-        : {}),
-    })
+    void fetch(`/api/plugins/${encodeURIComponent(props.pluginId)}`)
       .then((response) => {
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         return response.json();
       })
       .then((row) => {
         if (cancelled) return;
-        setPlugin(row as InstalledPluginRecord);
+        setConfirmed(row as InstalledPluginRecord);
       })
       .catch((reason) => {
         if (cancelled) return;
@@ -174,22 +174,22 @@ const pluginWorkspaceContext = null;
     return () => {
       cancelled = true;
     };
-  }, [props.pluginId, pluginWorkspaceContext, pluginWorkspaceContextReady]);
+  }, [props.pluginId]);
 
   useEffect(() => {
-    if (!pluginWorkspaceContextReady || !plugin || plugin.id !== props.pluginId) return;
+    if (!confirmed || confirmed.id !== props.pluginId) return;
     const controller = new AbortController();
     void loadPluginSkillDescriptions(
-      plugin.id,
-      knowledgeSkillsFor(plugin),
+      confirmed.id,
+      knowledgeSkillsFor(confirmed),
       controller.signal
     ).then((descriptions) => {
       if (!controller.signal.aborted) {
-        setSkillDescriptionState({ pluginId: plugin.id, descriptions });
+        setSkillDescriptionState({ pluginId: confirmed.id, descriptions });
       }
     });
     return () => controller.abort();
-  }, [plugin, props.pluginId, pluginWorkspaceContext, pluginWorkspaceContextReady]);
+  }, [confirmed, props.pluginId]);
 
   if (error) {
     return (
@@ -326,7 +326,7 @@ const pluginWorkspaceContext = null;
         </div>
       </DetailSection>
 
-      {hasPreview ? (
+      {confirmed && hasPreview ? (
         <DetailSection id="preview" title={t('common.preview')} count={1}>
           <div
             className="plugin-detail__preview"
@@ -350,7 +350,7 @@ const pluginWorkspaceContext = null;
         </DetailSection>
       ) : null}
 
-      {examples.length > 0 ? (
+      {confirmed && examples.length > 0 ? (
         <DetailSection
           id="examples"
           title={t('pluginDetail.examples')}
@@ -412,7 +412,7 @@ const pluginWorkspaceContext = null;
           variant="primary"
           className="plugin-detail__use"
           onClick={onUse}
-          disabled={applying}
+          disabled={applying || !confirmed}
           data-testid="plugin-detail-use"
         >
           {applying ? t('pluginCard.applying') : t('preview.usePlugin')}

@@ -4,6 +4,7 @@ import { StrictMode, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RecipeRun } from '@openpixo/contracts';
 import { I18nProvider } from '../../src/i18n';
+import { GeneratePage } from '../../src/components/generate/GeneratePage';
 import { GenerateView, type GenerateSection } from '../../src/components/generate/GenerateView';
 import { resetStudioCacheForTests } from '../../src/components/studio/studio-cache';
 import { resetOpenPixoAccountStoreForTests } from '../../src/hooks/useOpenPixoAccount';
@@ -55,6 +56,10 @@ beforeEach(() => {
       case '/api/openpixo/credits': return Response.json({ available: 40, reserved: 0, subscription: null });
       case '/api/openpixo/cloud-media/services': return Response.json({ services: api.services ?? [imageService], generationPaused: api.paused });
       case '/api/media/capabilities': await api.mediaGate; return Response.json({ capabilities: api.capabilities });
+      case '/api/projects/p1': return Response.json({ project: { id: 'p1' } });
+      case '/api/projects/p1/engine': return Response.json({}, { status: 400 });
+      case '/api/projects/p1/assets': return Response.json({ assets: [] });
+      case '/api/projects/p1/files': return Response.json({ files: [{ name: 'art/hero.png', mtime: 1 }] });
       case '/api/projects/p1/art-style': return Response.json({ style: null, styleId: null, referenceImage: null, ...api.reference });
       case '/api/projects/p1/style-reference': {
         api.savedStyle = body;
@@ -224,6 +229,34 @@ describe('生成', () => {
     expect(box().getByRole('button', { name: 'Set up your own model' })).toBeTruthy();
   });
 
+  it('reads only the visible game and provider data once on entry, then refreshes providers on focus', async () => {
+    const idle: Array<() => void> = [];
+    vi.stubGlobal('requestIdleCallback', (run: () => void) => idle.push(run));
+    api.paused = true;
+    render(<I18nProvider initial="en"><GeneratePage routeProjectId="p1" games={GAMES} onOpenAccount={vi.fn()} onOpenExtensions={vi.fn()} /></I18nProvider>);
+    window.localStorage.removeItem('pixo:generate:game');
+    await box().findByText(/Cloud generation is paused/);
+    await act(async () => { idle.splice(0).forEach(run => run()); });
+    const requests = () => {
+      const paths = vi.mocked(fetch).mock.calls.map(([url]) => new URL(String(url), 'http://localhost').pathname);
+      const count = (path: string) => paths.filter(value => value === path).length;
+      return {
+        capabilities: count('/api/media/capabilities'),
+        services: count('/api/openpixo/cloud-media/services'),
+        files: count('/api/projects/p1/files'),
+        project: count('/api/projects/p1'),
+        engine: count('/api/projects/p1/engine'),
+        assets: count('/api/projects/p1/assets'),
+        characters: count('/api/projects/p1/characters'),
+      };
+    };
+    const initial = { capabilities: 1, services: 1, files: 1, project: 1, engine: 1, assets: 1, characters: 0 };
+    expect(requests()).toEqual(initial);
+    api.paused = false;
+    await act(async () => { fireEvent(window, new Event('focus')); });
+    expect(requests()).toEqual({ ...initial, capabilities: 2, services: 2 });
+  });
+
   it('notices when cloud generation opens again', async () => {
     api.paused = true;
     show();
@@ -245,6 +278,7 @@ describe('生成', () => {
     await act(async () => { fireEvent.click(detail.getByTestId('generate-save')); });
     await waitFor(() => expect(api.adopted).toEqual([{ projectId: 'p1', candidateIds: ['c1'] }]));
     expect(onFilesChanged).toHaveBeenCalledWith('p1');
+    expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).startsWith('/api/projects/p1/assets?'))).toHaveLength(2);
     expect(await detail.findByRole('button', { name: 'assets/images/a_slime.png' })).toBeTruthy();
     fireEvent.click(detail.getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(screen.queryByTestId('generate-detail')).toBeNull());

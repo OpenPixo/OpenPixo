@@ -44,7 +44,8 @@ function renderSkillsSection(
   skills: SkillSummary[],
   options?: {
     locale?: 'en' | 'zh-CN';
-    onSkillsRefresh?: () => void | Promise<void>;
+    initialSkills?: SkillSummary[];
+    onSkillsRefresh?: () => void | Promise<SkillSummary[] | void>;
     onSkillsChanged?: (id?: string) => void;
     filesById?: Record<string, Array<{ path: string; kind: 'file' | 'directory'; size: number | null }>>;
   },
@@ -130,6 +131,7 @@ function renderSkillsSection(
   const section = (
     <SkillsSection
       cfg={TEST_CONFIG}
+      initialSkills={options?.initialSkills}
       setCfg={setCfg}
       onSkillsRefresh={onSkillsRefresh}
       onSkillsChanged={onSkillsChanged}
@@ -500,6 +502,15 @@ describe('SkillsSection', () => {
     expect(screen.queryByTestId('skill-row-other-skill')).toBeNull();
   });
 
+  it('shows the complete startup catalog immediately while checking for external changes', async () => {
+    renderSkillsSection([makeSkill({ id: 'current' })], {
+      initialSkills: [makeSkill({ id: 'startup' })],
+    });
+    expect(screen.getByTestId('skill-row-startup')).toBeTruthy();
+    expect(await screen.findByTestId('skill-row-current')).toBeTruthy();
+    expect(screen.queryByTestId('skill-row-startup')).toBeNull();
+  });
+
   it('refreshes app-level skills after creating a skill', async () => {
     const onSkillsRefresh = vi.fn();
     renderSkillsSection([], { onSkillsRefresh });
@@ -590,9 +601,10 @@ describe('SkillsSection', () => {
     });
   });
 
-  it('notifies onSkillsChanged after a delete', async () => {
+  it('reuses the app catalog after deleting a skill and still notifies onSkillsChanged', async () => {
     const onSkillsChanged = vi.fn();
-    renderSkillsSection(
+    const onSkillsRefresh = vi.fn(async () => [makeSkill({ id: 'another' })]);
+    const { fetchMock } = renderSkillsSection(
       [
         makeSkill({
           id: 'user-skill',
@@ -600,7 +612,7 @@ describe('SkillsSection', () => {
           source: 'user',
         }),
       ],
-      { onSkillsChanged },
+      { onSkillsChanged, onSkillsRefresh },
     );
 
     const row = await screen.findByTestId('skill-row-user-skill');
@@ -610,5 +622,9 @@ describe('SkillsSection', () => {
     await waitFor(() => {
       expect(onSkillsChanged).toHaveBeenCalledWith('user-skill');
     });
+    expect(onSkillsRefresh).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('skill-row-another')).toBeTruthy();
+    expect(screen.queryByTestId('skill-row-user-skill')).toBeNull();
+    expect(fetchMock.mock.calls.filter(([url]) => url === '/api/skills')).toHaveLength(1);
   });
 });

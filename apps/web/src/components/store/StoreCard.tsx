@@ -1,6 +1,8 @@
+import { useEffect, useRef } from 'react';
 import { Button, Tag } from '@openpixo/components';
 import type { StoreCatalogItem } from '@openpixo/contracts';
 import { useI18n } from '../../i18n';
+import { useEntryCatalogs } from '../EntryCatalogs';
 import { navigate } from '../../router';
 import type { WorkshopKind } from '../../state/store';
 import { engineName } from '../game/engine-names';
@@ -31,12 +33,22 @@ export function StoreCard({ item, installing = false, disabled = false, onInstal
   as?: 'li' | 'div';
 }) {
   const { t, locale } = useI18n();
+  const { workshop } = useEntryCatalogs();
+  // Scrolling past a row should not start a detail request for every card.
+  const hover = useRef<number>();
+  const cancelHover = () => window.clearTimeout(hover.current);
+  useEffect(() => cancelHover, [workshop, item.name]);
+  const prefetch = () => { void workshop.detail(item.name).refresh(); };
+  const onHover = () => {
+    cancelHover();
+    hover.current = window.setTimeout(prefetch, 120);
+  };
   const title = itemTitle(item, locale);
   const description = itemDescription(item, locale);
   const engines = item.engines.filter(engine => engine !== 'any');
   const paid = needsPurchase(item);
   const premium = Boolean(item.tags?.includes('premium'));
-  return <Wrapper className={styles.slot}>
+  return <Wrapper className={styles.slot} onPointerEnter={onHover} onPointerLeave={cancelHover} onFocus={prefetch}>
     <article className={styles.card} data-size={size} data-kind={item.kind} data-premium={premium ? 'true' : undefined} onClick={event => {
       if (!opensItem(event.target, event.currentTarget)) return;
       navigate({ kind: 'home', view: 'store', storeItemName: item.name });

@@ -4,9 +4,10 @@
 // (媒体 / 新建图片, a model picker, a leftover visibility line) while the sidebar's
 // 新建游戏 opened the game setup. Both now open the game setup.
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { resetOpenPixoAccountStoreForTests, setOpenPixoAccountStatus } from '../../src/hooks/useOpenPixoAccount';
 import { EntryShell } from '../../src/components/EntryShell';
 import { I18nProvider } from '../../src/i18n';
 import type { AgentInfo, AppConfig, Project } from '../../src/types';
@@ -32,13 +33,14 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  resetOpenPixoAccountStoreForTests();
   globalThis.fetch = originalFetch;
   globalThis.ResizeObserver = originalResizeObserver;
   vi.unstubAllGlobals();
 });
 
-describe('我的游戏 new button', () => {
-  it('opens the game setup, not a media-project form', async () => {
+describe('My games', () => {
+  function showProjects() {
     window.history.replaceState(null, '', '/projects');
     render(
       <I18nProvider initial="en">
@@ -59,7 +61,41 @@ describe('我的游戏 new button', () => {
         />
       </I18nProvider>,
     );
+  }
 
+  it('shares one read with the Shared tab on intent and drops its games on an account switch', async () => {
+    const account = (id: string) => setOpenPixoAccountStatus({
+      availability: 'available', signedIn: true,
+      user: { id, email: id + '@example.org', provider: 'email', displayName: null, avatarUrl: null },
+    });
+    account('first');
+    const fallback = globalThis.fetch;
+    const read = vi.fn(async () => Response.json({ available: true, games: [] }));
+    globalThis.fetch = (input, init) => String(input) === '/api/published-games' ? read() : fallback(input, init);
+    showProjects();
+    const shared = await screen.findByRole('button', { name: 'Shared' });
+    expect(read).not.toHaveBeenCalled();
+    fireEvent.focus(shared);
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+    fireEvent.click(shared);
+    const hub = await screen.findByTestId('game-hub-view');
+    await waitFor(() => expect(hub.querySelector('[aria-busy]')).toBeNull());
+    expect(read).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Local games' }));
+    fireEvent.pointerEnter(shared);
+    fireEvent.click(shared);
+    expect(screen.getByTestId('game-hub-view').querySelector('[aria-busy]')).toBeNull();
+    expect(read).toHaveBeenCalledTimes(1);
+
+    read.mockResolvedValueOnce(Response.json({ available: false, unavailableReason: 'signed_out', games: [] }));
+    await act(async () => { account('second'); });
+    expect(await screen.findByText('Sign in to see the games you shared.')).toBeTruthy();
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it('opens the game setup, not a media-project form', async () => {
+    showProjects();
     const button = await screen.findByTestId('designs-new-project');
     expect(button.textContent).toContain('New game');
     fireEvent.click(button);

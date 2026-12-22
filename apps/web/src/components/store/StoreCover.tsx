@@ -6,9 +6,9 @@ import styles from './StoreCover.module.css';
 type CoverItem = Pick<StoreCatalogItem, 'name' | 'kind' | 'coverUrl'>;
 
 /**
- * Cover artwork for a Workshop item. The designed pixel composition is always
- * painted underneath, so a cover that is missing, still loading or 404s reads
- * as intentional art instead of a broken image; a real cover fades in on top.
+ * Use just the item's colours while its cover loads. Mount the full pixel
+ * illustration only for missing or failed images: a single shelf would
+ * otherwise build thousands of SVG nodes behind the real covers.
  */
 export function StoreCover({ item, className, eager = false, zoom = false }: {
   item: CoverItem;
@@ -25,7 +25,7 @@ export function StoreCover({ item, className, eager = false, zoom = false }: {
   // can finish before React attaches onLoad; the ref catches that one.
   const state = !src ? 'fallback' : loaded === src ? 'loaded' : 'loading';
   return <div className={[styles.cover, zoom ? styles.zoom : '', className ?? ''].filter(Boolean).join(' ')} data-kind={item.kind} data-cover-state={state}>
-    <CoverArt name={item.name} kind={item.kind} />
+    <CoverArt name={item.name} kind={item.kind} illustrate={!src} />
     {src ? <img className={styles.image} src={src} alt="" loading={eager ? 'eager' : 'lazy'} decoding="async" draggable={false}
       ref={image => { if (image?.complete && image.naturalWidth > 0 && loaded !== src) setLoaded(src); }}
       onLoad={() => setLoaded(src)} onError={() => setFailed(src)} /> : null}
@@ -52,14 +52,14 @@ const W = 40;
 const H = 25;
 const LIME = '#C4F542';
 
-function CoverArt({ name, kind }: { name: string; kind: string }) {
-  const art = useMemo(() => composeArt(name, kind), [name, kind]);
+function CoverArt({ name, kind, illustrate }: { name: string; kind: string; illustrate: boolean }) {
+  const art = useMemo(() => composeArt(name, kind, illustrate), [name, kind, illustrate]);
   return <div className={styles.art} style={art.style} aria-hidden="true" data-testid="store-cover-fallback">
-    <svg className={styles.pixels} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid slice" shapeRendering="crispEdges">{art.shapes}</svg>
+    {illustrate && <svg className={styles.pixels} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid slice" shapeRendering="crispEdges">{art.shapes}</svg>}
   </div>;
 }
 
-function composeArt(name: string, kind: string): { style: CSSProperties; shapes: ReactElement[] } {
+function composeArt(name: string, kind: string, illustrate: boolean): { style: CSSProperties; shapes: ReactElement[] } {
   const seed = nameSeed(name + ':' + kind);
   const next = random(seed);
   const [base, accent] = KIND_HUES[kind] ?? [250, 190];
@@ -71,6 +71,7 @@ function composeArt(name: string, kind: string): { style: CSSProperties; shapes:
     '--cover-glow': `hsl(${hue2} 90% 70% / 55%)`,
   } as CSSProperties;
   const shapes: ReactElement[] = [];
+  if (!illustrate) return { style, shapes };
   const px = (x: number, y: number, fill: string, opacity = 1, w = 1, h = 1) =>
     shapes.push(<rect key={shapes.length} x={x} y={y} width={w} height={h} fill={fill} opacity={opacity} />);
 

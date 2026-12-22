@@ -1,7 +1,7 @@
 import { usePageNavigationReady } from '../observability/navigation-timing';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
-import type { AppConfig } from '../types';
+import type { AgentInfo, AppConfig, SkillSummary } from '../types';
 import { useAnalytics } from '../analytics/provider';
 import {
   trackIntegrationsTabClick,
@@ -19,7 +19,9 @@ interface Props {
   config: AppConfig;
   initialTab?: IntegrationTab;
   onConfigPersist: (config: AppConfig) => Promise<void> | void;
-  onSkillsRefresh?: () => Promise<void> | void;
+  agents?: AgentInfo[];
+  initialSkills?: SkillSummary[];
+  onSkillsRefresh?: () => Promise<SkillSummary[] | void> | void;
   onSkillsChanged?: (affectedSkillId?: string) => void;
 }
 
@@ -42,6 +44,8 @@ export function IntegrationsView({
   config,
   initialTab = 'mcp',
   onConfigPersist,
+  agents,
+  initialSkills,
   onSkillsRefresh,
   onSkillsChanged,
 }: Props) {
@@ -134,7 +138,7 @@ export function IntegrationsView({
       </nav>
 
       <div className="integrations-view__panel">
-        {activeTab === 'mcp' ? <McpClientSection navigationPage="integrations" /> : null}
+        {activeTab === 'mcp' ? <McpClientSection agents={agents} navigationPage="integrations" /> : null}
 
 
 
@@ -142,6 +146,7 @@ export function IntegrationsView({
           <SkillsSection
             cfg={localConfig}
             setCfg={updateLocalConfig}
+            initialSkills={initialSkills}
             onSkillsRefresh={onSkillsRefresh}
             onSkillsChanged={onSkillsChanged}
           />

@@ -1,10 +1,10 @@
 import { isImeComposing } from '../../utils/ime';
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { Button, Dialog, DialogBody, DialogDescription, DialogFooter, DialogTitle } from '@openpixo/components';
-import type { ArtStyle, GameExperience } from '@openpixo/contracts';
+import type { GameExperience } from '@openpixo/contracts';
 import { X } from 'lucide-react';
 import { useI18n } from '../../i18n';
-import { listArtStyles } from '../../providers/styles';
+import { useArtStyles } from '../studio/useArtStyles';
 import { ArchitectureFields } from './ArchitectureFields';
 import {
   ArtStep, ConceptStep, ExperienceStep, NotesField, PROBLEM_KEYS, ReviewSummary, SetupStep, SizeStep, ViewStep,
@@ -89,13 +89,10 @@ function usePrefersReducedMotion(): boolean {
  * fade (`data-motion="reduced"`).
  */
 export function GameSetupWizard(props: GameSetupWizardProps) {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const id = useId();
   const { draft, step: stepId, context, steps } = props;
-  const [styleList, setStyleList] = useState<ArtStyle[]>([]);
-  const [stylesLoading, setStylesLoading] = useState(true);
-  const [stylesFailed, setStylesFailed] = useState(false);
-  const [stylesAttempt, setStylesAttempt] = useState(0);
+  const { styles: styleList, loading: stylesLoading, failed: stylesFailed, retry: retryStyles } = useArtStyles(null);
   const [attempted, setAttempted] = useState<Partial<Record<WizardStepId, boolean>>>({});
   const [referenceError, setReferenceError] = useState<string | null>(null);
   const [direction, setDirection] = useState<'forward' | 'back'>('forward');
@@ -104,16 +101,6 @@ export function GameSetupWizard(props: GameSetupWizardProps) {
   const reducedMotion = usePrefersReducedMotion();
   const index = Math.max(0, steps.indexOf(stepId));
   const beginner = isBeginner(context);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    setStylesLoading(true);
-    setStylesFailed(false);
-    void listArtStyles(controller.signal, locale).then(items => { if (!controller.signal.aborted) setStyleList(items); })
-      .catch(() => { if (!controller.signal.aborted) { setStyleList([]); setStylesFailed(true); } })
-      .finally(() => { if (!controller.signal.aborted) setStylesLoading(false); });
-    return () => controller.abort();
-  }, [locale, stylesAttempt]);
 
   // A new screen starts at the top of the scroll area.
   useEffect(() => { bodyRef.current?.scrollTo?.({ top: 0 }); }, [stepId]);
@@ -231,7 +218,7 @@ export function GameSetupWizard(props: GameSetupWizardProps) {
                 ) : null}
                 {stepId === 'art' ? (
                   <ArtStep draft={draft} update={update} showProblems={showProblems} styleList={orderedStyles} stylesLoading={stylesLoading}
-                    stylesFailed={stylesFailed} onRetryStyles={() => setStylesAttempt(attempt => attempt + 1)}
+                    stylesFailed={stylesFailed} onRetryStyles={retryStyles}
                     references={props.references} existingReferences={props.summary.extraReferences ?? 0} onReferences={props.onReferencesChange} onReferenceError={setReferenceError} beginner={beginner} />
                 ) : null}
                 {stepId === 'setup' ? <SetupStep draft={draft} update={update} showProblems={showProblems} lead={props.engineLead} beginner={beginner} /> : null}

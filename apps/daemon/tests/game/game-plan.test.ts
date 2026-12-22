@@ -22,6 +22,7 @@ import path from 'node:path';
 import express from 'express';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { approvedPlanText, folderHoldsExistingWork, gameEngineOptions } from '../../src/game/plan.js';
+import { listGameTemplates } from '../../src/game/templates.js';
 import { runGamePlanCli } from '../../src/game/plan-cli.js';
 import { recordConversationCompaction } from '../../src/conversation-compaction.js';
 import { insertConversation, insertProject, openDatabase, upsertMessage } from '../../src/db.js';
@@ -664,7 +665,10 @@ describe('what counts as an empty folder', () => {
 describe('engine options offered while planning', () => {
   it('reports what this machine has for each starter engine', async () => {
     const root = path.resolve(__dirname, '../../../../game-templates');
-    const options = await gameEngineOptions(root, id => id === 'npm' ? 'C:\\tools\\npm.cmd' : null);
+    const resolveTool = vi.fn((id: string) => id === 'npm' ? 'C:\\tools\\npm.cmd' : null);
+    const options = gameEngineOptions(await listGameTemplates(root), resolveTool);
+    const probes = resolveTool.mock.calls.map(([tool]) => tool);
+    expect(probes).toEqual([...new Set(probes)]);
     const byEngine = new Map(options.map(option => [option.engine, option]));
     expect(byEngine.get('phaser')).toMatchObject({ available: true, missingTools: [] });
     expect(byEngine.get('phaser')?.templates).toMatchObject([
@@ -680,9 +684,10 @@ describe('engine options offered while planning', () => {
 
   it('adds an engine without a starter only when its tool is on this machine', async () => {
     const root = path.resolve(__dirname, '../../../../game-templates');
-    const options = await gameEngineOptions(root, id => ['unity', 'npm'].includes(id) ? `/x/${id}` : null);
+    const templates = await listGameTemplates(root);
+    const options = gameEngineOptions(templates, id => ['unity', 'npm'].includes(id) ? `/x/${id}` : null);
     expect(options.find(option => option.engine === 'unity')).toMatchObject({ available: true, templates: [] });
-    const none = await gameEngineOptions(root, () => null);
+    const none = gameEngineOptions(templates, () => null);
     expect(none.find(option => option.engine === 'phaser')).toMatchObject({ available: false, missingTools: ['npm'] });
   });
 });

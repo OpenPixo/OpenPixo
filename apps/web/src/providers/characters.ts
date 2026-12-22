@@ -1,10 +1,9 @@
-import { useEffect, useSyncExternalStore } from 'react';
 import {
   CHARACTER_ERROR_CODES,
   type CharacterBrief, type CharacterBriefRequest, type CharacterErrorCode, type CharacterGear, type CharacterJob, type CharacterSampleResponse, type CharactersResponse, type CharactersStatus,
   type CharacterTuning, type CharacterUpdate, type CharacterWear, type InstalledCharacter, type LocalCharacter, type UserApprovalAction,
 } from '@openpixo/contracts';
-import { isCloudAccountAvailable, useOpenPixoAccount } from '../hooks/useOpenPixoAccount';
+import { createCharacterService } from './character-service';
 import { canSignUserApprovals, userApprovalHeaders } from './user-approval';
 
 /** Daemon client for animated characters. The daemon is the only one that talks to the cloud. */
@@ -89,19 +88,4 @@ export function readPacket(bytes: Uint8Array): Map<string, Uint8Array> {
 }
 
 /** Whether this build has characters, for everything that shows or hides the page. */
-let status: CharactersStatus | null = null, reading: Promise<void> | null = null;
-const listeners = new Set<() => void>();
-export function refreshCharactersStatus(): Promise<void> {
-  reading ??= fetchCharactersStatus().then(next => { status = next; listeners.forEach(f => f()); }, () => { /* an older daemon, or none: as without the feature */ }).finally(() => { reading = null; });
-  return reading;
-}
-const subscribe = (listener: () => void): (() => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
-
-/** Null until it is known, and in a build without a cloud account. */
-export function useCharactersStatus(): CharactersStatus | null {
-  const value = useSyncExternalStore(subscribe, () => status, () => null), account = useOpenPixoAccount();
-  const cloud = isCloudAccountAvailable(account.status), signedIn = Boolean(account.status?.signedIn);
-  // signing in or out changes what may be shown
-  useEffect(() => { if (cloud) void refreshCharactersStatus(); }, [cloud, signedIn]);
-  return cloud ? value : null;
-}
+export const { refresh: refreshCharactersStatus, useStatus: useCharactersStatus } = createCharacterService(fetchCharactersStatus);

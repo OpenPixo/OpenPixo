@@ -29,6 +29,7 @@ import type {
 
 import type { IntegrationTab } from './components/IntegrationsView';
 import { MarketplaceView } from './components/MarketplaceView';
+import { EntryCatalogProvider } from './components/EntryCatalogs';
 import { PluginDetailView } from './components/PluginDetailView';
 import type { CreateInput } from './components/create-project-input';
 import { Toast } from './components/Toast';
@@ -1265,6 +1266,7 @@ function AppInner() {
     if (skillsRequestGenerationRef.current !== generation) return;
     setSkillCatalog({ items, ready });
     setSkillsLoading(false);
+    if (ready) return items;
   }, []);
 
   useEffect(() => {
@@ -2385,7 +2387,7 @@ function AppInner() {
 
   const handleSkillsChanged = useCallback(
     (affectedSkillId?: string) => {
-      void refreshSkills();
+      // The editor already awaited onSkillsRefresh. Only the preview needs invalidating.
       iframeKeepAlivePool.evictMatching(
         (entry) => {
           const proj = projectsRef.current.find((p) => p.id === entry.projectId);
@@ -2396,7 +2398,7 @@ function AppInner() {
         { includeActive: true },
       );
     },
-    [iframeKeepAlivePool, refreshSkills],
+    [iframeKeepAlivePool],
   );
 
   // Keep a cold deep-link row until a newer successful project list proves it was deleted.
@@ -2639,6 +2641,7 @@ function AppInner() {
   const renderSettingsSurface = (presentation: 'modal' | 'page') => (
     <Suspense fallback={null}>
     <SettingsDialog
+      initialSkills={skillCatalog.ready ? skillCatalog.items : undefined}
       presentation={presentation}
       initial={config}
       agents={agents}
@@ -2843,6 +2846,7 @@ function AppInner() {
   } else {
     appMain = (
       <EntryView
+        initialSkills={skillCatalog.ready ? skillCatalog.items : undefined}
         onBeginProjectCreation={beginOptimisticProjectCreation}
 
         skills={enabledFunctionalSkills}
@@ -2930,6 +2934,10 @@ function AppInner() {
           />
         ) : null}
         <div className="workspace-shell__body">
+          <EntryCatalogProvider
+            config={daemonAppConfigReady ? config : null}
+            prefetch={daemonAppConfigReady && route.kind === 'home' && route.view !== 'onboarding' && config.onboardingCompleted === true}
+          >
           {startupOffline ? (
           <div className="centered-loader" role="alert">
             {t('home.serviceOffline')}{' '}
@@ -2962,6 +2970,7 @@ function AppInner() {
               }
             >{appMain}</ProjectSidebar>
           ) : appMain}
+          </EntryCatalogProvider>
         </div>
       </div>
       {/* Every placement these hosts may render is a home placement

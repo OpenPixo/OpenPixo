@@ -28,6 +28,11 @@ import { en } from '../../src/i18n/locales/en';
 import { zhCN } from '../../src/i18n/locales/zh-CN';
 
 const localeState = vi.hoisted(() => ({ locale: 'en' as 'en' | 'zh-CN' }));
+const account = (id: string | null) => ({ availability: 'available', signedIn: !!id, user: id ? { id } : null });
+let session: ReturnType<typeof account>;
+vi.mock('../../src/hooks/useOpenPixoAccount', () => ({
+  useOpenPixoAccount: () => ({ status: session }),
+}));
 function translate(key: keyof typeof en, vars?: Record<string, string>) {
   const dict = localeState.locale === 'zh-CN' ? zhCN : en;
   return dict[key].replace(/\{(\w+)\}/g, (_, name: string) => vars?.[name] ?? `{${name}}`);
@@ -103,6 +108,7 @@ const readyMotionChar: MotionCharacter = {
 };
 
 beforeEach(() => {
+  session = account('one');
   localStorage.clear();
   sessionStorage.clear();
   localeState.locale = 'en';
@@ -140,6 +146,23 @@ function DialogHost({ onCreated }: { onCreated: () => void }) {
 }
 
 describe('NewGameDialog (1-screen launcher)', () => {
+  it('shares a pending library across reopen and never shows it after sign-out', async () => {
+    let complete!: () => void;
+    vi.mocked(fetchMotionCharacters).mockReturnValue(new Promise(resolve => {
+      complete = () => resolve({ characters: [readyMotionChar], suggestions: [] });
+    }));
+    const dialog = () => <DialogHost onCreated={vi.fn()} />;
+    render(dialog()).unmount();
+    const view = render(dialog());
+    await act(async () => { complete(); });
+    expect(await screen.findByTestId('new-game-pick-motion')).toBeTruthy();
+    expect(fetchMotionCharacters).toHaveBeenCalledTimes(1);
+    session = account(null);
+    view.rerender(dialog());
+    expect(screen.queryByTestId('new-game-pick-motion')).toBeNull();
+    expect(fetchMotionCharacters).toHaveBeenCalledTimes(1);
+  });
+
   it('opens immediately on one screen with both 2D and 3D engines visible and zero mandatory gate', async () => {
     const onCreated = vi.fn();
     vi.mocked(createGameFromTemplate).mockResolvedValue(created);
@@ -472,13 +495,18 @@ describe('NewGameDialog (1-screen launcher)', () => {
   });
 
   it('checks and authorizes a remembered desktop location before an immediate submit', async () => {
+    vi.useFakeTimers();
     const parentDir = 'D:\\Games';
     localStorage.setItem('pixo:new-game-parent', parentDir);
     vi.mocked(checkGameTarget).mockImplementation(async (_input, token) => token ? { status: 'available' } : { status: 'picker-required' });
     vi.mocked(authorizeHostGameParent).mockResolvedValue({ ok: true, baseDir: parentDir, token: pickerToken });
     vi.mocked(createGameFromTemplate).mockResolvedValue(created);
     render(<NewGameDialog onClose={vi.fn()} onCreated={vi.fn()} />);
-    await screen.findByRole('radio', { name: 'Phaser 3 · 2D' });
+    // Templates can be ready before the folder preference. Flush both without advancing the debounced location check.
+    await act(async () => {});
+    expect(screen.getByRole('radio', { name: 'Phaser 3 · 2D' })).toBeTruthy();
+    expect((screen.getByTestId('new-game-submit') as HTMLButtonElement).disabled).toBe(false);
+    expect(checkGameTarget).not.toHaveBeenCalled();
     await act(async () => { fireEvent.click(screen.getByTestId('new-game-submit')); });
     expect(createGameFromTemplate).toHaveBeenCalledWith(expect.objectContaining({ parentDir }), pickerToken);
     expect(pickHostWorkingDir).not.toHaveBeenCalled();
@@ -637,6 +665,8 @@ describe('NewGameDialog (1-screen launcher)', () => {
     fireEvent.click(within(panel).getByRole('button', { name: /Download Godot/ }));
     expect(openExternalUrl).toHaveBeenCalledWith('https://godotengine.org/download/windows/');
 
+    await act(async () => { fireEvent.click(within(panel).getByRole('button', { name: en['game.wizard.engineRecheck'] })); });
+    expect(fetchGameTemplates).toHaveBeenCalledTimes(2);
     fireEvent.click(within(panel).getByRole('button', { name: /Use Phaser 3 instead/ }));
     expect(screen.queryByTestId('engine-missing')).toBeNull();
     expect((screen.getByTestId('new-game-submit') as HTMLButtonElement).disabled).toBe(false);

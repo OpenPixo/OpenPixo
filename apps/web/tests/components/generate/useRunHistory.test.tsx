@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { StrictMode } from 'react';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RecipeRun } from '@openpixo/contracts';
@@ -39,6 +40,20 @@ afterEach(() => {
 });
 
 describe('useRunHistory polling', () => {
+  it('reads once on a replayed mount and once when visibility and focus return together', async () => {
+    listStudioRuns.mockImplementation(slowAnswer(100, [run('ready')]));
+    const view = renderHook(() => useRunHistory(null, true), { wrapper: StrictMode });
+    await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+    expect(listStudioRuns).toHaveBeenCalledTimes(1);
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('focus'));
+    });
+    expect(listStudioRuns).toHaveBeenCalledTimes(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+    expect(view.result.current.runs?.[0]?.status).toBe('ready');
+  });
+
   it('still sees a run finish when each read takes longer than the poll interval', async () => {
     listStudioRuns.mockImplementationOnce(slowAnswer(0, [run('generating')]));
     listStudioRuns.mockImplementation(slowAnswer(3000, [run('ready')]));

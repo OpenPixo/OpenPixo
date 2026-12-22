@@ -46,10 +46,10 @@ export function storeErrorCode(error: unknown): string | null {
   return error instanceof StoreRequestError ? error.code : null;
 }
 
-async function storeRequest<T>(route: string, body?: StoreInstallRequest | StorePurchaseRequest, extraHeaders: Record<string, string> = {}): Promise<T> {
+async function storeRequest<T>(route: string, body?: StoreInstallRequest | StorePurchaseRequest, extraHeaders: Record<string, string> = {}, signal?: AbortSignal): Promise<T> {
   const response = await fetch(route, body ? {
     method: 'POST', headers: { 'Content-Type': 'application/json', ...extraHeaders }, body: JSON.stringify(body),
-  } : undefined);
+  } : signal ? { signal } : undefined);
   const result = await response.json().catch(() => null) as { error?: { code?: unknown; message?: unknown } | string } | null;
   if (!response.ok) {
     const error = typeof result?.error === 'object' ? result.error : undefined;
@@ -60,15 +60,15 @@ async function storeRequest<T>(route: string, body?: StoreInstallRequest | Store
   return result as T;
 }
 
-export function fetchStoreCatalog(query: StoreCatalogQuery, locale?: string): Promise<StoreCatalogResponse> {
+export function fetchStoreCatalog(query: StoreCatalogQuery, locale?: string, signal?: AbortSignal): Promise<StoreCatalogResponse> {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) if (value) params.set(key, value);
   if (locale) params.set('locale', locale);
-  return storeRequest('/api/store/catalog' + (params.size ? '?' + params : ''));
+  return storeRequest('/api/store/catalog' + (params.size ? '?' + params : ''), undefined, {}, signal);
 }
 
-export function fetchStoreItem(name: string, locale?: string): Promise<StoreItemDetail> {
-  return storeRequest('/api/store/items/' + encodeURIComponent(name) + (locale ? '?locale=' + encodeURIComponent(locale) : ''));
+export function fetchStoreItem(name: string, locale?: string, signal?: AbortSignal): Promise<StoreItemDetail> {
+  return storeRequest('/api/store/items/' + encodeURIComponent(name) + (locale ? '?locale=' + encodeURIComponent(locale) : ''), undefined, {}, signal);
 }
 
 export function installStoreItem(body: StoreInstallRequest): Promise<StoreInstallResponse> {

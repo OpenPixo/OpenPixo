@@ -11,8 +11,10 @@ import type { Locale } from '../../../src/i18n/types';
 import { refreshMotionStatus } from '../../../src/providers/motion';
 import { buildPath, parseRoute } from '../../../src/router';
 
+const signedIn = (id: string) => ({ availability: 'available', signedIn: true, user: { id } });
+let account: ReturnType<typeof signedIn>;
 vi.mock('../../../src/hooks/useOpenPixoAccount', () => ({
-  useOpenPixoAccount: () => ({ status: { availability: 'available', signedIn: true, user: null }, loading: false, failed: false }),
+  useOpenPixoAccount: () => ({ status: account, loading: false, failed: false }),
   useOpenPixoCredits: () => ({ credits: { available: 100, reserved: 0, subscription: null } }),
   isCloudAccountAvailable: () => true,
 }));
@@ -29,10 +31,13 @@ const job = (change: Partial<MotionJob> = {}): MotionJob => ({ id: 'job-00000001
 const fox = (change: Partial<MotionCharacter> = {}): MotionCharacter => ({ id: ID, name: 'Fox Knight', mode: 'bust', state: 'ready', portraitId: PORTRAIT, file: { bytes: 4, sha256: 'a'.repeat(64) }, job: null, createdAt: at, updatedAt: at, ...change });
 
 let status: MotionStatus, answer: MotionCharactersResponse, painted: MotionPortrait, fetchMock: ReturnType<typeof vi.fn>;
+let libraryResponse: (() => Promise<Response>) | undefined;
 const sent = (path: string, method: string): unknown[] => fetchMock.mock.calls.filter(([url, init]) => String(url) === path && (init?.method ?? 'GET') === method).map(([, init]) => init?.body ?? null);
 const flush = async (): Promise<void> => { await act(async () => { await new Promise(r => setTimeout(r, 0)); }); };
 
 beforeEach(async () => {
+  account = signedIn('one');
+  libraryResponse = undefined;
   actor.canvas = document.createElement('canvas');
   actor.kind = 'standing';
   status = { available: true, signedIn: true, service: { paused: false, priceVersion: 4, price: 60, fullPrice: 320, livingCgPrice: 90, livingCgRemoveUiPrice: 15, outfitPrice: 30, portraitPrice: 4, portraitPicturePrice: 7, portraitsPerDay: 10, portraitsLeft: 7 } };
@@ -41,7 +46,8 @@ beforeEach(async () => {
   fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input), method = init?.method ?? 'GET';
     if (path === '/api/motion/service') return Response.json(status);
-    if (path === '/api/motion/characters') return Response.json(answer);
+    if (path === '/api/motion/characters') return libraryResponse ? libraryResponse() : Response.json(answer);
+    if (path === `/api/motion/characters/${ID}` && method === 'DELETE') return Response.json({});
     if (path === '/api/motion/portraits' && method === 'POST') return Response.json(portrait());
     if (path === `/api/motion/portraits/${PORTRAIT}`) return Response.json(painted);
     if (path === '/api/motion/living-cg' && method === 'POST') return Response.json(job({ state: 'waiting', progress: 0, creditsReserved: 90 }));
@@ -64,6 +70,66 @@ async function show(props: Partial<Parameters<typeof MotionPage>[0]> = {}, local
 }
 
 describe('the page', () => {
+  it('retries after a failed first read', async () => {
+    libraryResponse = async () => new Response('{}', { status: 503 });
+    await show();
+    expect(screen.getByRole('alert')).toBeTruthy();
+    libraryResponse = undefined;
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Fox Knight')).toBeTruthy();
+    expect(sent('/api/motion/characters', 'GET')).toHaveLength(2);
+  });
+
+  it('does not restore a deleted character from an older pending read or on return', async () => {
+    answer.characters = [fox({ state: 'failed', file: null, job: job({ state: 'failed' }) })];
+    await show();
+    cleanup();
+    let resolve!: (response: Response) => void;
+    libraryResponse = () => new Promise<Response>(done => { resolve = done; });
+    await show();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    await flush();
+    expect(sent(`/api/motion/characters/${ID}`, 'DELETE')).toHaveLength(1);
+    await act(async () => { resolve(Response.json(answer)); });
+    expect(screen.queryByText('Fox Knight')).toBeNull();
+    cleanup();
+    await show();
+    expect(screen.queryByText('Fox Knight')).toBeNull();
+    await act(async () => { resolve(Response.json({ characters: [], suggestions: [] })); });
+  });
+
+  it('shows the last library immediately on return and refreshes it in the background', async () => {
+    await show();
+    cleanup();
+    answer.characters = [fox({ name: 'Revised name' })];
+    const reopening = show();
+    expect(screen.getByTestId('motion-card').textContent).toContain('Fox Knight');
+    await reopening;
+    expect(screen.getByTestId('motion-card').textContent).toContain('Revised name');
+  });
+
+  it('drops the previous library when switching between signed-in accounts', async () => {
+    const page = () => <I18nProvider initial="en"><MotionPage characterId={undefined} games={[]} onOpenAccount={vi.fn()} onOpenProject={vi.fn()} /></I18nProvider>;
+    const view = render(page());
+    expect(await screen.findByText('Fox Knight')).toBeTruthy();
+    account = signedIn('two');
+    answer.characters = [fox({ id: OTHER, name: 'Owl' })];
+    view.rerender(page());
+    expect(screen.queryByText('Fox Knight')).toBeNull();
+    expect(await screen.findByText('Owl')).toBeTruthy();
+  });
+
+  it('never reuses another account’s remaining portraits when switching on the creation screen', async () => {
+    const page = () => <I18nProvider initial="en"><MotionPage characterId={MOTION_NEW} games={[]} onOpenAccount={vi.fn()} onOpenProject={vi.fn()} /></I18nProvider>;
+    const view = render(page());
+    expect(await screen.findByText('A portrait to look at first. 7 left today.')).toBeTruthy();
+    account = signedIn('two');
+    status.service!.portraitsLeft = 1;
+    view.rerender(page());
+    expect(screen.queryByText('A portrait to look at first. 7 left today.')).toBeNull();
+    expect(await screen.findByText('A portrait to look at first. 1 left today.')).toBeTruthy();
+  });
+
   it('has an address of its own', () => {
     expect(parseRoute('/motion')).toEqual({ kind: 'home', view: 'motion' });
     expect(parseRoute(`/motion/${ID}`)).toEqual({ kind: 'home', view: 'motion', motionId: ID });

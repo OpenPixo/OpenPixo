@@ -6,7 +6,6 @@ import { ProjectStyleGallery } from '../studio/ProjectStyleGallery';
 import { formatCredits } from '../account/account-format';
 import { studioMedia, studioRecipes, studioServices, useCacheEntry } from '../studio/studio-cache';
 import { useArtStyles } from '../studio/useArtStyles';
-import { useStudioPrefetch } from '../studio/useStudioPrefetch';
 import { useStudioProject } from '../studio/useStudioProject';
 import { GenerateBox } from './GenerateBox';
 import { GenerateHistory, RecentRuns, runTitle } from './GenerateHistory';
@@ -56,7 +55,7 @@ export type GenerateSection = 'create' | 'library';
  */
 export function GenerateView({
   projectId, files, games, viewerOnly, initialRecipeId, referencePaths, referenceRequest, section, onSection,
-  onOpenFile, onSendToChat, onFilesChanged, onOpenExtensions, onOpenAccount,
+  onOpenFile, onSendToChat, onFilesChanged: notifyFilesChanged, onOpenExtensions, onOpenAccount,
 }: {
   /** The game picked at the top of the page, or null for art made for no game. */
   projectId: string | null;
@@ -82,11 +81,14 @@ export function GenerateView({
   onSection: (section: GenerateSection) => void;
 }) {
   const { t, locale } = useI18n();
-  useStudioPrefetch(projectId);
   const recipesEntry = studioRecipes();
   const { value: recipes } = useCacheEntry(recipesEntry);
   useEffect(() => { void recipesEntry.refresh(); }, [recipesEntry]);
-  const game = useStudioProject(projectId ?? '', files, Boolean(projectId));
+  const game = useStudioProject(projectId);
+  const onFilesChanged = useCallback((id: string) => {
+    if (id === projectId) game.refresh();
+    return notifyFilesChanged(id);
+  }, [projectId, game.refresh, notifyFilesChanged]);
   const history = useRunHistory(projectId, true);
   const [form, setForm] = useState<GenerateForm>(() => ({ ...initialGenerateForm('image', referencePaths), ...(projectId ? {} : { styleId: readNoGameStyle() }) }));
   const [uploads, setUploads] = useState<UploadedReference[]>([]);

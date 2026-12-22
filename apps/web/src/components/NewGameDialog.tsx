@@ -35,7 +35,6 @@ import {
   type GamePerspective,
   type GameScope,
   type GameTemplateSummary,
-  type MotionCharacter,
   type StoreCatalogItem,
 } from '@openpixo/contracts';
 import { Check, ChevronDown, ImagePlus, Package, Search, Sparkles, X } from 'lucide-react';
@@ -47,15 +46,15 @@ import {
 
 import { useI18n } from '../i18n';
 import type { Dict } from '../i18n/types';
-import {
-  fetchGameTemplates,
-  GameTemplateRequestError,
-} from '../state/game-templates';
+import { GameTemplateRequestError } from '../state/game-templates';
+import { useCachedRead } from '../state/read-cache';
+import { useEntryCatalogs } from './EntryCatalogs';
 import { fetchDaemonConfig } from '../state/config';
 import { checkLocation } from './new-game/check-location';
 import { pickLocalFolderPath } from '../state/projects';
-import { fetchStoreCatalog, installStoreItem } from '../state/store';
-import { fetchMotionCharacters, installMotion, motionPoster } from '../providers/motion';
+import { installStoreItem } from '../state/store';
+import { installMotion, motionPoster } from '../providers/motion';
+import { useMotionLibrary } from '../providers/motion-library';
 import { openExternalUrl } from '../providers/registry';
 import {
   isAbsoluteFolderPath,
@@ -199,6 +198,9 @@ export function NewGameDialog({
   const hostMode = useMemo(() => isOpenPixoHostAvailable(), []);
   const firstMessage = initialPrompt.trim();
   const isSampleFallback = initialTemplateId === SAMPLE_TEMPLATE_ID;
+  const { templates: templateEntry, workshop, preferredParent } = useEntryCatalogs();
+  const catalog = useCachedRead(templateEntry);
+  const packs = useCachedRead(isSampleFallback ? null : workshop.catalog);
 
   const [ownDraft, setDraftState] = useState<WizardDraft>(() => createInitialDraft(initialTemplateId, initialPrompt));
   const draft = useMemo(
@@ -209,21 +211,28 @@ export function NewGameDialog({
     initialFiles?.length ? referencesFromFiles(initialFiles) : [],
   );
   const [selectedPack, setSelectedPack] = useState<StoreCatalogItem | null>(initialPack ?? null);
-  const [availablePacks, setAvailablePacks] = useState<StoreCatalogItem[]>(() => (initialPack ? [initialPack] : []));
-  const [motionItems, setMotionItems] = useState<MotionCharacter[]>([]);
+  const availablePacks = useMemo(() => {
+    const usable = packs.value?.items?.filter(item =>
+      item.kind === 'asset-pack' && (item.pricing.type === 'free' || item.owned),
+    ) ?? [];
+    return initialPack && !usable.some(item => item.name === initialPack.name) ? [initialPack, ...usable] : usable;
+  }, [packs.value, initialPack]);
+  const motion = useMotionLibrary(!isSampleFallback);
+  const motionItems = useMemo(() => motion.value?.characters.filter(item => item.state === 'ready') ?? [], [motion.value]);
   const [selectedMotionIds, setSelectedMotionIds] = useState<string[]>([]);
   const [openAssetTab, setOpenAssetTab] = useState<'pack' | 'motion' | null>(null);
   const [assetQuery, setAssetQuery] = useState('');
   const [motionFilter, setMotionFilter] = useState<'all' | 'standing' | 'living-cg'>('all');
 
-  const [templates, setTemplates] = useState<GameTemplateSummary[]>([]);
-  const [engines, setEngines] = useState<GameEngineOption[] | undefined>(undefined);
+  const templates = catalog.value?.templates ?? [];
+  const engines = catalog.value?.engines;
   const [recheck, setRecheck] = useState<'idle' | 'checking' | 'still-missing'>('idle');
-  const [loading, setLoading] = useState(true);
-  const [parentPath, setParentPath] = useState('');
+  const loading = !catalog.value && (!catalog.failed || catalog.pending);
+  const [parentPath, setParentPath] = useState(() => preferredParent === undefined ? ''
+    : preferredParent || rememberedGameParent() || catalog.value?.defaultParentDir || '');
   const [createParent, setCreateParent] = useState(false);
   const [autoCreateDefault, setAutoCreateDefault] = useState(true);
-  const [parentSuggested, setParentSuggested] = useState(false);
+  const [parentSuggested, setParentSuggested] = useState(Boolean(preferredParent));
   const [picked, setPicked] = useState<PickedParent | null>(null);
   const [tokenExpired, setTokenExpired] = useState(false);
   const [picking, setPicking] = useState(false);
@@ -236,7 +245,7 @@ export function NewGameDialog({
   const [openRequest, setOpenRequest] = useState(0);
   const openMore = () => setOpenRequest(count => count + 1);
   const [check, setCheck] = useState<CheckState | null>(null);
-  const [error, setError] = useState<{ message: string; detail?: string } | null>(() =>
+  const [actionError, setError] = useState<{ message: string; detail?: string } | null>(() =>
     initialError ? localizedError(initialError, 'game.createFailed') : null,
   );
 
@@ -249,7 +258,7 @@ export function NewGameDialog({
   const radioRefs = useRef(new Map<string, HTMLButtonElement>());
   const pickSeq = useRef(0);
   const userEditedParent = useRef(false);
-  const defaultParent = useRef('');
+  const defaultParent = useRef(catalog.value?.defaultParentDir ?? '');
   const name = draft.name;
   const packTitle = selectedPack ? itemTitle(selectedPack, locale) : '';
   const derivedTitle = draft.title.trim() || (packTitle ? packTitle.slice(0, 32) : '');
@@ -296,50 +305,35 @@ export function NewGameDialog({
 
   const requestClose = useCallback(() => setClosing(true), []);
 
-  // Load templates and machine engines. The current setup determines the suggestion.
-  useEffect(() => {
-    const controller = new AbortController();
-    void Promise.all([fetchGameTemplates(controller.signal), fetchDaemonConfig()]).then(([catalog, config]) => {
-      if (controller.signal.aborted) return;
-      defaultParent.current = catalog.defaultParentDir ?? '';
-      setTemplates(catalog.templates);
-      setEngines(catalog.engines);
-      if (!userEditedParent.current) {
-        const preferred = config?.projectLocations?.find(location => location.id === config.defaultProjectLocationId);
-        setParentPath(preferred?.path || rememberedGameParent() || defaultParent.current);
-        setParentSuggested(Boolean(preferred?.path));
-      }
-    }).catch(err => {
-      if (!controller.signal.aborted) setError(localizedError(err, 'game.loadFailed'));
-    }).finally(() => {
-      if (!controller.signal.aborted) setLoading(false);
-    });
-    return () => controller.abort();
-  }, [t]);
+  const error = !catalog.value && catalog.failed && !catalog.pending
+    ? localizedError(catalog.error, 'game.loadFailed') : actionError;
 
-  // Silently load usable Workshop asset packs & ready Pixo Motion characters (never blocks creation).
+  // The template grid is independent of folder preferences. A late response
+  // cannot replace a folder the user has already picked or edited.
+  const [fallbackParent, setFallbackParent] = useState<string>();
   useEffect(() => {
-    if (isSampleFallback) return;
+    if (preferredParent !== undefined) return;
     let alive = true;
-    void fetchStoreCatalog({}, locale).then(result => {
-      if (!alive || !result?.items) return;
-      const usable = result.items.filter(item =>
-        item.kind === 'asset-pack' && (item.pricing.type === 'free' || item.owned),
-      );
-      setAvailablePacks(current => {
-        const seen = new Set(usable.map(item => item.name));
-        const extra = current.filter(item => !seen.has(item.name));
-        return [...extra, ...usable];
-      });
-    }).catch(() => { /* Optional enrichment only. */ });
-
-    void fetchMotionCharacters().then(result => {
-      if (!alive || !result?.characters) return;
-      setMotionItems(result.characters.filter(item => item.state === 'ready'));
-    }).catch(() => { /* Signed out or motion unavailable. */ });
-
+    void fetchDaemonConfig().then(config => {
+      const preferred = config?.projectLocations?.find(location => location.id === config.defaultProjectLocationId);
+      if (alive) setFallbackParent(preferred?.path ?? '');
+    });
     return () => { alive = false; };
-  }, [isSampleFallback, locale]);
+  }, [preferredParent]);
+  const configuredParent = preferredParent ?? fallbackParent;
+  useEffect(() => {
+    if (!catalog.value) return;
+    defaultParent.current = catalog.value.defaultParentDir ?? '';
+    if (!userEditedParent.current && configuredParent !== undefined) {
+      setParentPath(configuredParent || rememberedGameParent() || defaultParent.current);
+      setParentSuggested(Boolean(configuredParent));
+    }
+  }, [catalog.value, configuredParent]);
+
+  // Never transfer a selection to a new account or install a removed character.
+  useEffect(() => {
+    setSelectedMotionIds(ids => ids.length ? ids.filter(id => motionItems.some(item => item.id === id)) : ids);
+  }, [motionItems]);
 
   // Picker token expiry tracking.
   useEffect(() => {
@@ -468,13 +462,9 @@ export function NewGameDialog({
   async function recheckEngines() {
     const engine = missingEngine?.engine;
     setRecheck('checking');
-    try {
-      const { engines: machine } = await fetchGameTemplates();
-      setEngines(machine);
-      setRecheck(machine?.find(item => item.engine === engine)?.available === false ? 'still-missing' : 'idle');
-    } catch {
-      setRecheck('still-missing');
-    }
+    await templateEntry.refresh({ force: true });
+    const { failed, value } = templateEntry.get();
+    setRecheck(failed || value?.engines?.find(item => item.engine === engine)?.available === false ? 'still-missing' : 'idle');
   }
 
   async function browse() {
@@ -561,7 +551,7 @@ export function NewGameDialog({
   async function create() {
     if (made) { await openMade(made); return; }
     setSubmitted(true);
-    if (!templateId || picking || busy || missingEngine) return;
+    if (!templateId || picking || busy || missingEngine || configuredParent === undefined) return;
     if (blocked) { focusBlockedField(); return; }
     setCreating(true);
     setError(null);
@@ -601,11 +591,10 @@ export function NewGameDialog({
 
       // Install selected Pixo Motion characters / Living CGs if any.
       const installedMotionNames: string[] = [];
-      for (const charId of selectedMotionIds) {
-        const charItem = motionItems.find(item => item.id === charId);
+      for (const charItem of selectedMotions) {
         try {
-          await installMotion(charId, projectId);
-          if (charItem) installedMotionNames.push(charItem.name);
+          await installMotion(charItem.id, projectId);
+          installedMotionNames.push(charItem.name);
         } catch (motionErr) {
           console.warn('[NewGameDialog] Motion install after create failed:', motionErr);
         }
@@ -1391,7 +1380,7 @@ export function NewGameDialog({
                 type="submit"
                 variant="primary"
                 data-testid="new-game-submit"
-                disabled={busy || picking || loading || !templateId || Boolean(missingEngine)}
+                disabled={busy || picking || loading || configuredParent === undefined || !templateId || Boolean(missingEngine)}
                 aria-busy={creating}
               >
                 {made

@@ -15,6 +15,7 @@ import {
 } from 'react';
 
 import { useT } from '../i18n';
+import { useProjectOpenIntent } from '../hooks/useProjectOpenIntent';
 
 import type { Project } from '../types';
 import { Icon } from './Icon';
@@ -241,6 +242,7 @@ export function RecentProjectsStrip({
   const t = useT();
   const analytics = useAnalytics();
   const analyticsPage = space === 'drafts' ? 'drafts' : 'home';
+  const openIntent = useProjectOpenIntent();
   const rowRef = useRef<HTMLDivElement | null>(null);
 
   function trackCollection(
@@ -971,6 +973,7 @@ export function RecentProjectsStrip({
               <button
                 type="button"
                 className="recent-projects__card-main"
+                {...(isActive && !selectionMode && !opening && openIntent(project.id))}
                 onClick={() => {
                   if (selectionMode) {
                     toggleSelection(project.id);

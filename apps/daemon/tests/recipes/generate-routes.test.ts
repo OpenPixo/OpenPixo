@@ -10,6 +10,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import type { Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { PluginManifestSchema } from '@openpixo/contracts';
 import type { GenerateReferenceResponse, OpenPixoCloudGenerationJob, OpenPixoGenerationParams, RecipeRun, RecipeRunListResponse, RecipeRunQuote } from '@openpixo/contracts';
 import express from 'express';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -263,6 +264,27 @@ describe('the 生成 page surface', () => {
     expect(moved.status).toBe(409);
     expect((await post(`/api/generate/runs/${gameRun.id}/adopt`, { projectId: id, candidateIds: [gameRun.candidates[0]!.id] })).status).toBe(200);
     expect(existsSync(path.join(projectsDir(), id, 'public', 'assets', 'sprites', 'hero.png'))).toBe(true);
+  });
+
+  it('validates just the requested recipe for a gallery picture, even on a cold read', async () => {
+    const parse = vi.spyOn(PluginManifestSchema, 'parse');
+    try {
+      const response = await fetch(`${base}/api/recipes/test-examples/examples/0/after`);
+      expect(response.status).toBe(200);
+      expect(parse.mock.calls.map(([input]) => input)).toEqual([WITH_EXAMPLES]);
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it('resolves example aliases from the catalogue but never uses a URL as a folder path', async () => {
+    const manifest = path.join(root, 'plugins', 'recipes', 'test-examples', 'pixo.json');
+    await writeFile(manifest, JSON.stringify({ ...WITH_EXAMPLES, name: 'alternate-example' }));
+    const read = (name: string) => fetch(`${base}/api/recipes/${encodeURIComponent(name)}/examples/0/after`);
+    expect(Buffer.from(await (await read('alternate-example')).arrayBuffer())).toEqual(PNG);
+    expect((await read('../recipes/test-examples')).status).toBe(400);
+    await writeFile(manifest, JSON.stringify({ ...WITH_EXAMPLES, examples: [] }));
+    expect((await read('test-examples')).status).toBe(404);
   });
 
   it('serves the example pictures a recipe lists, and nothing else', async () => {

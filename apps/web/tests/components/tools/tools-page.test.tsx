@@ -12,6 +12,7 @@ import { findTool, stepInputs, toolCopy, toolFileName, toolRuns, toolSlots, tool
 import { resetOpenPixoAccountStoreForTests } from '../../../src/hooks/useOpenPixoAccount';
 import { handedPicture, handOffPicture, resetHandedPictureForTests } from '../../../src/components/tools/picture-handoff';
 import { refreshMotionStatus } from '../../../src/providers/motion';
+import { MotionPage } from '../../../src/components/motion/MotionPage';
 
 const QUOTE_ID = '0b7c1f9e-6a3d-4a8e-9f1b-2c3d4e5f6a7b';
 
@@ -66,6 +67,7 @@ beforeEach(() => {
       case '/api/openpixo/account': return Response.json({ availability: 'available', signedIn: true, user: { id: 'u1', email: 'dev@example.com', provider: 'email', displayName: 'Dev', avatarUrl: null } });
       case '/api/openpixo/credits': return Response.json({ available: 40, reserved: 0, subscription: null });
       case '/api/styles': return Response.json({ styles: [] });
+      case '/api/projects/gallery-game/files': return Response.json({ files: [] });
       case '/api/projects/styled/art-style': return Response.json({ styleId: null, style: null, referenceImage: 'guide.png', autoReference: true });
       case '/api/recipes/sprite-walk-sheet-8dir': return Response.json({ ...walkSheet, manifest: { name: 'openpixo/sprite-walk-sheet-8dir', version: '0.2.0', pixo: { kind: 'recipe', recipe: sheetRecipe } } });
       case '/api/recipes/sprite-walk-8dir': return Response.json({ ...walk, manifest: { name: 'openpixo/sprite-walk-8dir', version: '0.3.0', pixo: { kind: 'recipe', recipe: walkRecipe } } });
@@ -287,6 +289,11 @@ describe('动态角色 on the Tools page', () => {
     expect(window.location.pathname).toBe('/motion/new-cg');
     fireEvent.click(motion.getByTestId('tools-motion-all'));
     expect(window.location.pathname).toBe('/motion');
+    cleanup();
+    api.motionCharacters = [];
+    render(<I18nProvider initial="en"><MotionPage characterId={undefined} games={[]} onOpenAccount={vi.fn()} onOpenProject={vi.fn()} /></I18nProvider>);
+    expect(screen.getByTestId('motion-card').textContent).toContain('Fox Knight');
+    await waitFor(() => expect(screen.queryByTestId('motion-card')).toBeNull());
   });
 });
 
@@ -505,10 +512,29 @@ describe('a Tools result opened in its detail', () => {
   });
 });
 
-describe('the Tools page when the tool list cannot be read', () => {
+describe('the Tools page', () => {
   function page(toolId?: string) {
     render(<I18nProvider initial="en"><ToolsPage toolId={toolId} games={[]} onOpenAccount={vi.fn()} /></I18nProvider>);
   }
+
+  it('waits until a tool opens to list the selected game’s files', async () => {
+    api.recipes = [walkSheet, walk];
+    localStorage.setItem('pixo:generate:game', 'gallery-game');
+    try {
+      const tools = (toolId?: string) => <I18nProvider initial="en">
+        <ToolsPage toolId={toolId} games={[{ id: 'gallery-game', name: 'Game' }]} onOpenAccount={vi.fn()} />
+      </I18nProvider>;
+      const files = () => vi.mocked(fetch).mock.calls.filter(([url]) => url === '/api/projects/gallery-game/files');
+      const view = render(tools());
+      await screen.findByTestId('tools-card');
+      expect(files()).toHaveLength(0);
+      view.rerender(tools(walkSheet.id));
+      await screen.findByTestId('tools-workspace');
+      expect(files()).toHaveLength(1);
+    } finally {
+      localStorage.removeItem('pixo:generate:game');
+    }
+  });
 
   it('says the gallery could not load and reads it again on request', async () => {
     api.recipesDown = true;

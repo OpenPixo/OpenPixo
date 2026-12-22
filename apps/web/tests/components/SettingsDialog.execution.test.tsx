@@ -1568,7 +1568,28 @@ describe('SettingsDialog execution settings BYOK interactions', () => {
     expect(screen.queryByText('Fill API key to test the connection.')).toBeNull();
   });
 
-  it('auto-tests a saved complete BYOK config when Settings opens', async () => {
+  it('defers BYOK discovery and connection tests until the execution page opens', async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL) => new Response(JSON.stringify({
+      ok: true, kind: 'ok', latencyMs: 21, model: 'claude-sonnet-4-5', sample: 'pong',
+    })));
+    vi.stubGlobal('fetch', fetchMock);
+    vi.useFakeTimers();
+    try {
+      renderSettingsDialog({ apiKey: 'sk-ant-test-provider' }, { initialSection: 'privacy' });
+      await act(() => vi.advanceTimersByTimeAsync(1000));
+      expect(fetchProviderModelsMock).not.toHaveBeenCalled();
+      expect(fetchMock.mock.calls.some(([url]) => url === '/api/test/connection')).toBe(false);
+      fireEvent.click(screen.getByTestId('settings-nav-execution'));
+      await act(() => vi.advanceTimersByTimeAsync(1000));
+      await act(() => vi.advanceTimersByTimeAsync(1000));
+      expect(fetchProviderModelsMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock.mock.calls.filter(([url]) => url === '/api/test/connection')).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('auto-tests a saved complete BYOK config when execution settings open', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
       const url = input.toString();
       if (url === '/api/memory') {

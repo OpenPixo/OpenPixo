@@ -7,6 +7,7 @@ import { GameEnginesSettings } from './game/GameEnginesSettings';
 import { DoctorSection } from './doctor/DoctorSection';
 
 import { validateBaseUrl } from '@openpixo/contracts/api/connectionTest';
+import type { SkillSummary } from '@openpixo/contracts';
 import { GAME_EXPERIENCE_LEVELS, isGameExperience, localizedProductPage, nativeCodexProviderForConfig, PRODUCT_RELEASES_URL } from '@openpixo/contracts';
 import {
   agentIdToTracking,
@@ -367,8 +368,9 @@ interface Props {
   onProjectsRefresh?: () => Promise<void> | void;
   /** Same channel for skill registry mutations. */
   onSkillsChanged?: (affectedSkillId?: string) => void;
+  initialSkills?: SkillSummary[];
   /** Re-reads the skill registry after the Skills page creates, edits or deletes one. */
-  onSkillsRefresh?: () => Promise<void> | void;
+  onSkillsRefresh?: () => Promise<SkillSummary[] | void> | void;
   onProviderModelsCacheChange?: Dispatch<SetStateAction<ProviderModelsCache>>;
   /** Leaves Settings for the top-level Integrations view (external MCP, skills). */
   onOpenIntegrations?: () => void;
@@ -1093,6 +1095,7 @@ export function SettingsDialog({
   onOpenIntegrations,
   onOpenMarketplace,
   onSkillsChanged,
+  initialSkills,
   onSkillsRefresh,
 }: Props) {
   const [dialogOpen, setDialogOpen] = useState(true);
@@ -2944,7 +2947,7 @@ export function SettingsDialog({
     providerModelsKey,
   ]);
   useEffect(() => {
-    if (cfg.mode !== 'api') return;
+    if (activeSection !== 'execution' || cfg.mode !== 'api') return;
     if (visualStabilityMode) return;
     if (providerTestState.status === 'running') return;
     if (byokFirstPartyBaseUrl?.hostTypo) return;
@@ -2979,6 +2982,7 @@ export function SettingsDialog({
     }, providerModelDiscoverySupported ? 0 : 500);
     return () => window.clearTimeout(timer);
   }, [
+    activeSection,
     apiProtocol,
     byokFirstPartyBaseUrl?.hostTypo,
     byokDraftValidation,
@@ -2996,7 +3000,7 @@ export function SettingsDialog({
     visualStabilityMode,
   ]);
   useEffect(() => {
-    if (cfg.mode !== 'api') return;
+    if (activeSection !== 'execution' || cfg.mode !== 'api') return;
     if (visualStabilityMode) return;
     if (isProviderModelDiscoveryUnsupported(apiProtocol, cfg.baseUrl)) return;
     if (byokFirstPartyBaseUrl?.hostTypo) return;
@@ -3011,6 +3015,7 @@ export function SettingsDialog({
     }, 300);
     return () => window.clearTimeout(timer);
   }, [
+    activeSection,
     apiProtocol,
     byokFirstPartyBaseUrl?.hostTypo,
     cfg.apiKey,
@@ -4634,10 +4639,10 @@ export function SettingsDialog({
             </>
           ) : null}
 
-          {activeSection === 'mcpClient' ? <McpClientSection surface="settings" /> : null}
+          {activeSection === 'mcpClient' ? <McpClientSection agents={agents} surface="settings" /> : null}
 
           {activeSection === 'skills' ? (
-            <SkillsSection cfg={cfg} setCfg={setCfg} onSkillsRefresh={onSkillsRefresh} onSkillsChanged={onSkillsChanged} />
+            <SkillsSection cfg={cfg} setCfg={setCfg} initialSkills={initialSkills} onSkillsRefresh={onSkillsRefresh} onSkillsChanged={onSkillsChanged} />
           ) : null}
 
 

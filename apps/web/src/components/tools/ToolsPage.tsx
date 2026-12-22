@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Select } from '@openpixo/components';
-import { MOTION_PICTURE_MAX_BYTES, MOTION_PICTURE_TYPES, type MotionCharacter, type MotionStatus, type ProjectFile, type RecipeSummary, type RecipeToolGroup } from '@openpixo/contracts';
+import { MOTION_PICTURE_MAX_BYTES, MOTION_PICTURE_TYPES, type MotionStatus, type ProjectFile, type RecipeSummary, type RecipeToolGroup } from '@openpixo/contracts';
 import type { Dict } from '../../i18n/types';
 import { useI18n } from '../../i18n';
 import { fetchProjectFiles } from '../../providers/registry';
 import { useCharactersStatus } from '../../providers/characters';
-import { fetchMotionCharacters, motionPoster, useMotionStatus } from '../../providers/motion';
+import { motionPoster, useMotionStatus } from '../../providers/motion';
+import { useMotionLibrary } from '../../providers/motion-library';
 import { isCloudAccountAvailable, useOpenPixoAccount, useOpenPixoCredits } from '../../hooks/useOpenPixoAccount';
 import { formatCredits } from '../account/account-format';
 import { navigate } from '../../router';
@@ -65,7 +66,7 @@ export function ToolsPage({ toolId, games, onOpenAccount }: {
   const sorted = useMemo(() => [...games].sort((a, b) => time(b.updatedAt ?? b.createdAt) - time(a.updatedAt ?? a.createdAt))
     .map(game => ({ id: game.id, name: game.name })), [games]);
   const [picked, setPicked] = useState<string | null>(() => storedGame());
-  const projectId = picked && games.some(game => game.id === picked) ? picked : null;
+  const projectId = toolId && picked && games.some(game => game.id === picked) ? picked : null;
   const [files, setFiles] = useState<ProjectFile[]>(NO_FILES);
   const projectIdRef = useRef(projectId);
   projectIdRef.current = projectId;
@@ -311,12 +312,8 @@ function FeatureCard({ art, position, title, line, price, action, onOpen, testId
 /** 我的动态角色 as one slim row: the latest characters, a new one, the whole list. */
 function MyMotionRow() {
   const { t } = useI18n();
-  const [characters, setCharacters] = useState<MotionCharacter[] | null>(null);
-  useEffect(() => {
-    let alive = true;
-    fetchMotionCharacters().then(next => { if (alive) setCharacters(next.characters); }, () => { if (alive) setCharacters([]); });
-    return () => { alive = false; };
-  }, []);
+  const library = useMotionLibrary();
+  const characters = library.value?.characters ?? (library.failed ? [] : null);
   const latest = useMemo(() => [...characters ?? []].sort((a, b) => time(b.updatedAt) - time(a.updatedAt)).slice(0, STRIP), [characters]);
   const count = characters?.length ?? 0;
   return <div className={styles.mine}>

@@ -22,8 +22,9 @@ const fake = vi.hoisted(() => {
 vi.mock('../../../src/components/characters/stage', () => ({
   loadPack: async () => PACK, run: () => () => {}, paint: () => {}, canShowCharacters: () => false, jumps: () => false, FRAMES: { card: () => ({}), stage: () => () => ({}) },
 }));
+const account = { availability: 'available', signedIn: true, user: null };
 vi.mock('../../../src/hooks/useOpenPixoAccount', () => ({
-  useOpenPixoAccount: () => ({ status: { availability: 'available', signedIn: true, user: null }, loading: false, failed: false }), useOpenPixoCredits: () => ({ credits: null }), isCloudAccountAvailable: () => true,
+  useOpenPixoAccount: () => ({ status: account, loading: false, failed: false }), useOpenPixoCredits: () => ({ credits: null }), isCloudAccountAvailable: () => true,
 }));
 
 import { CharactersPage } from '../../../src/components/characters/CharactersPage';

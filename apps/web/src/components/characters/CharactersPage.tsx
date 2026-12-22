@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, SegmentedTabs } from '@openpixo/components';
-import { isSampleCharacter, type CharacterGear, type CharacterSuggestion, type LocalCharacter } from '@openpixo/contracts';
+import { isSampleCharacter, type CharacterGear, type CharacterSuggestion, type CharactersResponse, type LocalCharacter, type OpenPixoAccountStatus } from '@openpixo/contracts';
 import { useI18n } from '../../i18n';
-import { useOpenPixoCredits } from '../../hooks/useOpenPixoAccount';
+import { useOpenPixoAccount, useOpenPixoCredits } from '../../hooks/useOpenPixoAccount';
 import { usePageNavigationReady } from '../../observability/navigation-timing';
 import { characterErrorCode, dropCharacterSuggestion, fetchCharacterGear, fetchCharacters, fetchSampleCharacter, refreshCharactersStatus, useCharactersStatus } from '../../providers/characters';
 import { navigate } from '../../router';
@@ -24,22 +24,39 @@ const LOOK_MS = 3_000;
 /** A service that did not answer, or is paused, is asked again this often. */
 const SERVICE_MS = 30_000;
 
-/**
- * 角色: finished characters whose gear can be changed, for every game. They live with the account and
- * keep growing (gear, motions, the games they are in), which is why they are not results of 生成.
- */
-export function CharactersPage({ characterId, games, onOpenAccount, onOpenProject }: {
+// Only publish lists that passed the page's save guards. Gear and quotes
+// remain live reads. A new sign-in never reuses a previous session's data.
+const libraries = new WeakMap<OpenPixoAccountStatus, CharactersResponse>();
+
+interface CharactersPageProps {
   characterId: string | undefined;
   games: readonly PageGame[];
   onOpenAccount: () => void;
   onOpenProject: (id: string) => void;
-}) {
+}
+
+/**
+ * 角色: finished characters whose gear can be changed, for every game. They live with the account and
+ * keep growing (gear, motions, the games they are in), which is why they are not results of 生成.
+ */
+export function CharactersPage(props: CharactersPageProps) {
+  const { status: account } = useOpenPixoAccount();
+  return <CharacterLibraryPage key={account?.user?.id} account={account} {...props} />;
+}
+
+function CharacterLibraryPage({ characterId, games, onOpenAccount, onOpenProject, account }: CharactersPageProps & { account: OpenPixoAccountStatus | null }) {
   useDarkWindowControls();
   const { t, locale } = useI18n();
-  const status = useCharactersStatus(), signedIn = Boolean(status?.signedIn);
+  const status = useCharactersStatus(), signedIn = Boolean(account?.signedIn && status?.signedIn);
   const { credits } = useOpenPixoCredits(signedIn);
-  const [characters, setCharacters] = useState<LocalCharacter[] | null>(null);
-  const [suggestions, setSuggestions] = useState<CharacterSuggestion[]>([]);
+  const saved = signedIn && account?.user ? libraries.get(account) : null;
+  const [characters, setCharacters] = useState<LocalCharacter[] | null>(saved?.characters ?? null);
+  const [suggestions, setSuggestions] = useState<CharacterSuggestion[]>(saved?.suggestions ?? []);
+  useEffect(() => {
+    if (!account?.user) return;
+    if (signedIn && characters) libraries.set(account, { characters, suggestions });
+    else libraries.delete(account);
+  }, [account, signedIn, characters, suggestions]);
   const [gear, setGear] = useState<CharacterGear | null>(null), [sample, setSample] = useState<LocalCharacter | null | undefined>(undefined);
   const [failed, setFailed] = useState<string | null>(null);
   const [section, setSection] = useState<'characters' | 'gear'>('characters');
@@ -71,7 +88,7 @@ export function CharactersPage({ characterId, games, onOpenAccount, onOpenProjec
       if (!serviceKnown.current) void refreshCharactersStatus();
     } catch (error) {
       if (!alive.current) return;
-      if (characterErrorCode(error) === 'ACCOUNT_SIGNED_OUT') void refreshCharactersStatus();
+      if (characterErrorCode(error) === 'ACCOUNT_SIGNED_OUT') { setCharacters(null); void refreshCharactersStatus(); }
       else setFailed(errorText(t, error));
     }
   }, [t]);

@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo } from 'react';
 import { assetThumbnailUrl, listProjectAssets } from '../../providers/project-assets';
+import { createEntry, useCachedRead, type CacheEntry } from '../../state/read-cache';
 import { STARTER_FACTS_CHANGED_EVENT } from '../project-start/events';
 
 interface Facts {
@@ -7,38 +8,36 @@ interface Facts {
   thumbnail?: string;
 }
 
-/** The first image in the project is its picture on Home. */
-async function readThumbnail(projectId: string, signal: AbortSignal): Promise<string | undefined> {
-  const result = await listProjectAssets(projectId, { kind: 'all', limit: 500 }, signal);
-  const image = Array.isArray(result?.assets) ? result.assets.find(asset => asset.kind === 'image') : undefined;
-  return image && assetThumbnailUrl(projectId, image, 256);
+// Home displays just one game. Keep only that version's thumbnail URL, not its asset list.
+let latest: { projectId: string; updatedAt?: number; entry: CacheEntry<Facts> } | undefined;
+
+function thumbnailEntry(projectId: string, updatedAt?: number) {
+  if (latest?.projectId === projectId && latest.updatedAt === updatedAt) return latest.entry;
+  const entry = createEntry<Facts>(async signal => {
+    const result = await listProjectAssets(projectId, { kind: 'image', limit: 1 }, signal);
+    if (!Array.isArray(result?.assets)) throw new Error('Invalid project assets response');
+    const [image] = result.assets;
+    return { projectId, thumbnail: image?.kind === 'image' ? assetThumbnailUrl(projectId, image, 256) : undefined };
+  }, 30_000);
+  latest = { projectId, updatedAt, entry };
+  return entry;
 }
 
 export function useHomeProjectFacts(projectId: string | null, updatedAt?: number): Facts {
-  const [facts, setFacts] = useState<Facts>({ projectId });
+  const entry = useMemo(() => projectId ? thumbnailEntry(projectId, updatedAt) : null, [projectId, updatedAt]);
+  const { value } = useCachedRead(entry);
   useEffect(() => {
-    if (!projectId) return;
-    let controller: AbortController | undefined;
-    const refresh = () => {
-      controller?.abort();
-      const request = new AbortController();
-      controller = request;
-      setFacts({ projectId });
-      void readThumbnail(projectId, request.signal).then(thumbnail => {
-        if (!request.signal.aborted) setFacts({ projectId, thumbnail });
-      }).catch(() => {});
-    };
+    if (!entry) return;
+    const refresh = () => { void entry.refresh({ force: true }); };
     const changed = (event: Event) => {
       if ((event as CustomEvent<{ projectId?: string }>).detail?.projectId === projectId) refresh();
     };
-    refresh();
     window.addEventListener('focus', refresh);
     window.addEventListener(STARTER_FACTS_CHANGED_EVENT, changed);
     return () => {
-      controller?.abort();
       window.removeEventListener('focus', refresh);
       window.removeEventListener(STARTER_FACTS_CHANGED_EVENT, changed);
     };
-  }, [projectId, updatedAt]);
-  return facts.projectId === projectId ? facts : { projectId };
+  }, [entry, projectId]);
+  return value ?? { projectId };
 }

@@ -7,6 +7,7 @@ import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MarketplaceView } from '../../src/components/MarketplaceView';
+import { invalidatePluginCatalogCache, listPlugins } from '../../src/state/projects';
 
 const PLUGIN_ROW = {
   id: 'sample-plugin',
@@ -49,6 +50,37 @@ afterEach(() => {
 });
 
 describe('MarketplaceView', () => {
+  it('shows installed cards before a slow catalog panel finishes loading', async () => {
+    let finish!: (response: Response) => void;
+    const catalog = new Promise<Response>((resolve) => { finish = resolve; });
+    fetchMock.mockResolvedValueOnce(Response.json({ plugins: [PLUGIN_ROW] }))
+      .mockReturnValueOnce(catalog);
+    render(<MarketplaceView />);
+    expect(await screen.findByText('Sample Plugin')).toBeTruthy();
+    expect(screen.queryByText('Example marketplace')).toBeNull();
+    finish(Response.json({ marketplaces: [MARKETPLACE_ROW] }));
+    expect(await screen.findByText('Example marketplace')).toBeTruthy();
+  });
+
+  it('paints the warm local list immediately and reconciles removals in the background', async () => {
+    await listPlugins();
+    fetchMock.mockResolvedValueOnce(Response.json({ plugins: [] }));
+    render(<MarketplaceView />);
+    expect(screen.getByText('Sample Plugin')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText('Sample Plugin')).toBeNull());
+  });
+
+  it('does not reuse an invalidated catalog or another account’s rows', async () => {
+    await listPlugins();
+    await listPlugins({ accountGeneration: 1 });
+    invalidatePluginCatalogCache({ accountGeneration: 0 });
+    fetchMock.mockResolvedValueOnce(Response.json({ plugins: [] }));
+    render(<MarketplaceView />);
+    expect(screen.queryByText('Sample Plugin')).toBeNull();
+    await screen.findByText('Example marketplace');
+    expect(screen.queryByText('Sample Plugin')).toBeNull();
+  });
+
   it('lets the catalog scroll inside the fixed-height workspace', async () => {
     const css = readFileSync(resolve(__dirname, '../../src/styles/home/marketplace.css'), 'utf8');
     render(

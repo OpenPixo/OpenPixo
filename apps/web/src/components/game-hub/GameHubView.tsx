@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { Button, ConfirmDialog, Eyebrow, Input, SegmentedTabs, VisuallyHidden } from '@openpixo/components';
 import type { PublishedGameEntry, PublishedGamesResponse } from '@openpixo/contracts';
+import { useOpenPixoAccount } from '../../hooks/useOpenPixoAccount';
+import { createEntry, useCachedRead, type CacheEntry } from '../../state/read-cache';
 import { useI18n } from '../../i18n';
 import type { Dict } from '../../i18n/types';
 import { copyToClipboard } from '../../lib/copy-to-clipboard';
@@ -13,13 +15,20 @@ import { filterGames, hoursLeft, ONLINE_WARN_SHARE, onlineUsedPercent, parseLimi
   type GameHubFilter } from './game-hub-state';
 import styles from './GameHubView.module.css';
 
+// Only retain a share list while switching between the two My Games tabs.
+// Leaving for a project (where publishing happens) or changing accounts drops it.
+export function useSharedGamesTab(inGames: boolean) {
+  const { status, failed } = useOpenPixoAccount({ load: false });
+  const owner = inGames && !failed && status?.signedIn ? status.user?.id : null;
+  return useMemo(() => owner ? createEntry(fetchPublishedGames, 5_000) : undefined, [owner]);
+}
+
 export interface GameHubViewProps {
+  entry?: CacheEntry<PublishedGamesResponse>;
   onOpenProject: (projectId: string) => void;
   /** Settings › Account & credits, for signing in and plans. */
   onOpenAccount: () => void;
 }
-
-type Load = { state: 'loading' } | { state: 'failed' } | { state: 'ready'; list: PublishedGamesResponse };
 
 /**
  * 游戏管理: every game the creator shared, single-player and multiplayer, in one list, said in
@@ -27,37 +36,29 @@ type Load = { state: 'loading' } | { state: 'failed' } | { state: 'ready'; list:
  * sight; the page only speaks up about the plan's allowances when something needs doing. The Share
  * dialog inside a game is still where it is published or updated.
  */
-export function GameHubView({ onOpenProject, onOpenAccount }: GameHubViewProps) {
+export function GameHubView({ entry, onOpenProject, onOpenAccount }: GameHubViewProps) {
   const { t, locale } = useI18n();
-  const [load, setLoad] = useState<Load>({ state: 'loading' });
   const [filter, setFilter] = useState<GameHubFilter>('all');
-  const [reload, setReload] = useState(0);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    setLoad(previous => previous.state === 'ready' ? previous : { state: 'loading' });
-    fetchPublishedGames(controller.signal)
-      .then(list => setLoad({ state: 'ready', list }))
-      .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) setLoad({ state: 'failed' }); });
-    return () => controller.abort();
-  }, [reload]);
-  const refresh = useCallback(() => setReload(value => value + 1), []);
-
-  usePageNavigationReady({ page: 'game-hub', visible: load.state !== 'loading', ready: load.state === 'ready', failure: load.state === 'failed' });
+  const local = useMemo(() => entry ?? createEntry(fetchPublishedGames), [entry]);
+  const { value: list, failed, pending } = useCachedRead(local);
+  const refresh = () => { void local.refresh({ force: true }); };
+  // A failed refresh may follow a link removal. Do not offer stale links or spending controls.
+  const error = failed && !pending;
+  const ready = !!list && !failed;
+  usePageNavigationReady({ page: 'game-hub', visible: ready || error, ready, failure: error });
 
   const number = (value: number) => new Intl.NumberFormat(locale).format(value);
 
   let body;
-  if (load.state === 'loading') {
+  if (!ready && !error) {
     body = <div className={styles.skeleton} aria-busy="true"><VisuallyHidden>{t('gameHub.loading')}</VisuallyHidden><div /><div /></div>;
-  } else if (load.state === 'failed') {
+  } else if (error || !list) {
     body = <div className={styles.empty} role="alert"><p>{t('gameHub.failed')}</p><Button onClick={refresh}>{t('gameShare.retry')}</Button></div>;
-  } else if (!load.list.available) {
-    body = load.list.unavailableReason === 'signed_out'
+  } else if (!list.available) {
+    body = list.unavailableReason === 'signed_out'
       ? <div className={styles.empty}><p>{t('gameHub.signedOut')}</p><Button variant="primary" onClick={onOpenAccount}>{t('gameShare.signIn')}</Button></div>
       : <div className={styles.empty}><p>{t('gameHub.noCloud')}</p></div>;
   } else {
-    const { list } = load;
     const summary = summarize(list);
     const shown = filterGames(list.games, filter);
     const multiplayerCount = filterGames(list.games, 'multiplayer').length;

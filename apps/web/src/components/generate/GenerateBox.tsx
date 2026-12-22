@@ -151,10 +151,13 @@ export function GenerateBox({ projectId, files, uploads, onUploaded, form, onFor
   });
 
   const paused = catalog?.generationPaused ?? false;
+  // Local tools are independent of account discovery. A pause change only
+  // adjusts the polling schedule, since the service just answered.
+  useEffect(() => { void mediaEntry.refresh(); }, [mediaEntry]);
+  useEffect(() => { if (cloudAvailable) void servicesEntry.refresh(); }, [cloudAvailable, servicesEntry]);
   // Own tools and the cloud's catalogue can change while 生成 is open; look again when the window comes back.
   useEffect(() => {
     const recheck = () => { void mediaEntry.refresh(); if (cloudAvailable) void servicesEntry.refresh(); };
-    recheck();
     window.addEventListener('focus', recheck);
     const timer = paused ? window.setInterval(recheck, PAUSED_RECHECK_MS) : undefined;
     return () => { window.removeEventListener('focus', recheck); window.clearInterval(timer); };

@@ -3,6 +3,7 @@ import { Button, Card } from '@openpixo/components';
 import type { GameTemplateSummary } from '@openpixo/contracts';
 import { ArrowRight, Play } from 'lucide-react';
 import { useI18n } from '../../i18n';
+import { useProjectOpenIntent } from '../../hooks/useProjectOpenIntent';
 import type { Project } from '../../types';
 import { relativeTimeLong } from '../../utils/chatTime';
 import { notifyStarterFactsChanged } from '../project-start/events';
@@ -22,6 +23,7 @@ interface Props {
 export function HomeContinue({ projects, templates, loading, onOpenProject, onViewAll }: Props) {
   const { t, locale } = useI18n();
   const titleId = useId();
+  const openIntent = useProjectOpenIntent();
   const project = projects.reduce<Project | null>((latest, item) => !latest || item.updatedAt > latest.updatedAt ? item : latest, null);
   const facts = useHomeProjectFacts(project?.id ?? null, project?.updatedAt);
   const quest = useQuestProgress(project?.id ?? null);
@@ -72,7 +74,7 @@ export function HomeContinue({ projects, templates, loading, onOpenProject, onVi
         <p className={styles.subtitle}>{templateName} · {relativeTimeLong(project.updatedAt, t)}</p>
         {verified && <span className={styles.verified}><span className={styles.dot} aria-hidden="true" />{t('home.continueVerified')}</span>}
       </div>
-      <div className={styles.actions}>
+      <div className={styles.actions} {...openIntent(project.id)}>
         <Button variant="ghost" disabled={launching !== null} onClick={() => void run()}><Play size={13} fill="currentColor" aria-hidden="true" />{launching === project.id ? t('home.continueRunning') : t('home.continueRun')}</Button>
         <Button variant="primary" onClick={() => onOpenProject(project.id)}>{t('home.continueOpen')}</Button>
       </div>

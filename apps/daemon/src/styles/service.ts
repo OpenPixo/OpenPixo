@@ -3,7 +3,7 @@ import path from 'node:path';
 import type Database from 'better-sqlite3';
 import { projectHasUserArtDirection, type ArtStyle, type InstalledPluginRecord, type PluginExample, type PluginManifest, type ProjectArtStyleResponse } from '@openpixo/contracts';
 import { getProject, updateProject } from '../db.js';
-import { listInstalledPlugins } from '../plugins/registry.js';
+import { listInstalledPlugins, rowToInstalledPlugin } from '../plugins/registry.js';
 import { automaticStyleReference, projectStyleReference, type StyleReferenceSelection } from './reference.js';
 import { ArtStyleError } from './errors.js';
 
@@ -48,7 +48,15 @@ const RETIRED_STYLE_ALIASES = new Map([['monochrome-1-bit', 'pixel-8-bit']]);
 
 function installedStyle(db: Database.Database, id: string): InstalledPluginRecord | undefined {
   const canonicalId = RETIRED_STYLE_ALIASES.get(id) ?? id;
-  return listInstalledPlugins(db).find(plugin => plugin.manifest.pixo?.kind === 'style' && plugin.manifest.pixo.style?.id === canonicalId);
+  // Style IDs are independent of plugin IDs. Keep the registry's first match
+  // without materializing every installed plugin for each thumbnail.
+  const row = db.prepare(`
+    SELECT * FROM installed_plugins
+    WHERE json_extract(manifest_json, '$.pixo.kind') = 'style'
+      AND json_extract(manifest_json, '$.pixo.style.id') = ?
+    ORDER BY title ASC LIMIT 1
+  `).get(canonicalId) as Record<string, unknown> | undefined;
+  return row ? rowToInstalledPlugin(row) : undefined;
 }
 
 export function listArtStyles(db: Database.Database, locale?: string): ArtStyle[] {
