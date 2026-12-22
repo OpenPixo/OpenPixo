@@ -3,7 +3,7 @@ import { CAPABILITY_CELLS, RUNTIME_CAPABILITY_MATRIX } from '../../src/runtime/c
 
 describe('runtime capability matrix', () => {
   it('fills every capability for every productized runtime with implementation evidence', () => {
-    expect(Object.keys(RUNTIME_CAPABILITY_MATRIX)).toEqual(['codex', 'claude', 'opencode']);
+    expect(Object.keys(RUNTIME_CAPABILITY_MATRIX)).toEqual(['codex', 'claude', 'opencode', 'antigravity']);
     expect(CAPABILITY_CELLS).toHaveLength(12);
     for (const cells of Object.values(RUNTIME_CAPABILITY_MATRIX)) {
       expect(Object.keys(cells).sort()).toEqual([...CAPABILITY_CELLS].sort());
@@ -12,5 +12,10 @@ describe('runtime capability matrix', () => {
         if (cell.state === 'implemented') expect(cell.evidence).toBeTruthy();
       }
     }
+  });
+
+  it('says that runtimes run unattended cannot ask for approval', () => {
+    // The daemon asks for approval only through Codex and Claude; every other runtime skips permissions.
+    for (const id of ['opencode', 'antigravity'] as const) expect(RUNTIME_CAPABILITY_MATRIX[id].approvals.state).toBe('unsupported');
   });
 });

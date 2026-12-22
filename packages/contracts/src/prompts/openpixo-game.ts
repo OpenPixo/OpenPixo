@@ -31,8 +31,13 @@ import type {
   GameStore,
   GameWorld,
 } from '../api/game-setup.js';
-import { GAME_PLAN_APPROVE_LABELS, type GameEngineOption, type GamePlanArtStyle, type GamePlanPromptInput } from '../api/game-plan.js';
+import { GAME_PLAN_APPROVE_LABELS, GAME_PLAN_RECORD_MAX_CHARS, GAME_PLAN_TARGET_CHARS, type GameEngineOption, type GamePlanArtStyle, type GamePlanPromptInput } from '../api/game-plan.js';
 import { GAME_STAGE_MAX } from '../api/game-stage.js';
+
+/** 16000 as "16,000", the same in every runtime: the prompt must not depend on the host's locale data. */
+function groupedCount(n: number): string {
+  return String(n).replace(/\B(?=(\d{3})+(?!\d))/gu, ',');
+}
 
 // The daemon reaches the game media contract through the package root, which
 // re-exports this module.
@@ -204,11 +209,16 @@ function renderGameBaseRules(input: GameProjectPromptInput): string[] {
  * end of a turn so the turn works from one version; the daemon keeps the copy in
  * OpenCode's instructions fixed for the whole conversation, so the edit does not
  * change the cached prompt either (see `renderProjectNotesTurnNote`).
+ *
+ * The notes stay a short index: longer detail (the art bible, the asset list) goes
+ * in files the notes name, which a turn opens when its task touches them. A model
+ * reads a file its instructions name and skips one they do not (2026-12-02), and
+ * the notes are the part of the instructions the agent writes for itself.
  */
 export function renderProjectNotesRule(canWrite: boolean): string {
-  const read = 'Project notes: `AGENTS.md` in the project folder holds short notes for whoever works on this game next. When it exists, its text is usually already in your instructions; if it is not, read the file before exploring. Trust it, check only what the task touches, and do not list or search the whole project to rediscover what it says.';
+  const read = 'Project notes: `AGENTS.md` in the project folder holds short notes for whoever works on this game next. When it exists, its text is usually already in your instructions; if it is not, read the file before exploring. Trust it, check only what the task touches, and do not list or search the whole project to rediscover what it says. When the notes name a detail file for what your task touches, such as the art bible or the asset list, open it before working on that part.';
   if (!canWrite) return read;
-  return `${read} When a turn taught you something lasting about the project, update the notes as the last step of the turn, never in the middle: which files hold the main scenes, the player, animations and asset manifests; which layout image each screen is built to match; how assets are made and loaded; how to check, run and playtest the game, including playtest inputs that get past menus into play; and traps you hit. The notes describe the game and how to work on it; they are not a checklist every later turn must run, a record of this turn's evidence or screenshots, or a history of changes. Keep the file under about 60 lines, replace what is out of date instead of appending a log of this turn, keep anything the user wrote there, and leave it unchanged when nothing lasting changed.`;
+  return `${read} When a turn taught you something lasting about the project, update the notes as the last step of the turn, never in the middle: which files hold the main scenes, the player, animations and asset manifests; which layout image each screen is built to match; how assets are made and loaded; how to check, run and playtest the game, including playtest inputs that get past menus into play; and traps you hit. The notes describe the game and how to work on it; they are not a checklist every later turn must run, a record of this turn's evidence or screenshots, or a history of changes. Keep the file under about 60 lines as an index: put longer detail, such as the art bible, the asset list or notes for one screen, in its own file in the project and name that file in the notes with one line on what it holds, instead of growing the notes. Detail files follow the same rules and change when what they describe changes. Replace what is out of date instead of appending a log of this turn, keep anything the user wrote there, and leave the notes unchanged when nothing lasting changed.`;
 }
 
 /**
@@ -970,7 +980,8 @@ export function renderGamePlanBlock(
   const writtenPlan = [
     `4. **Plan** (计划): only once steps 1 to 3 are confirmed. Short, in the user's language and plain words: the game in a sentence, the confirmed one minute of play, ${deferSamples ? 'the look the user picked' : `the style reference image${canRunTools ? ' by its path' : ''}`} and art direction, and the engine. Then ${stages} build stages (阶段), numbered: stage 1 is the smallest playable version of the core loop, and each stage says what the user will be able to try at its end, which screens it adds and which art it needs.${deferSamples ? ` Stage 1 opens with the style samples: its line says first that it makes ${sampleCount} samples in the picked look for the user to choose from (阶段 1：先出 ${quick ? 2 : 3} 张画风样图供你挑选，再……), and you count them in the art.` : ''} ${canRunTools ? 'Every screen the style reference does not show (a character, bag, shop or upgrade screen, a map, a menu hub) gets its own layout image before it is built; count those images in the art.' : 'Every screen the style reference does not show gets a short written layout (what the player needs to see first, where the controls and supporting information sit) before it is built.'} List the art to be made in all, naming the animations of each character that moves (its states, one image each, plus its design). ${artEstimate} ${approveAsk}`,
     'The approved gameplay concept is the first checkpoint. When there is a chosen image, put its exact project-relative path (a sample under concept/, or the user\'s own reference image when that is the chosen look) on a separate plain line in the written plan using "Gameplay target: <path>" or "画面目标：<path>". Include only the selected image on this line. Omit that line when samples were skipped. Never invent a path for skipped samples. Identify the decision and expected result for each screen. List its visible components with placement, dimensions, states, asset files and scaling rules. Include illustrated frames, controls, bars and the main subject in the art estimate.',
-    `Approval requires a complete step 4 reply of at most 8000 characters. Begin with "Step 4 of 5: Plan" or "第 4 步 / 共 5 步：计划". Use one plain line per stage, "Stage 1: <what to try>" or "阶段 1：<可试玩的内容>", numbered consecutively. When the user asks for another number of stages, plan exactly that many, up to ${GAME_STAGE_MAX}. End with the exact line "Ready for approval." or "等待批准。" only when the full proposal is ready for review. When revising, repeat the complete proposal including its stage list.`,
+    `Aim for well under ${groupedCount(GAME_PLAN_TARGET_CHARS)} characters: the user reads the whole plan before approving. A step 4 reply over ${groupedCount(GAME_PLAN_RECORD_MAX_CHARS)} characters cannot be approved. ` +
+    `Approval requires a complete step 4 reply. Begin with "Step 4 of 5: Plan" or "第 4 步 / 共 5 步：计划". Use one plain line per stage, "Stage 1: <what to try>" or "阶段 1：<可试玩的内容>", numbered consecutively. When the user asks for another number of stages, plan exactly that many, up to ${GAME_STAGE_MAX}. End with the exact line "Ready for approval." or "等待批准。" only when the full proposal is ready for review. When revising, repeat the complete proposal including its stage list.`,
     'Keep stage 1 to one playable screen. First assemble the background and actors at play size. Next skin the HUD and one representative action. Then make that interaction playable. Show it and compare it to the approved concept before expanding. Defer rewards, map and other systems to later stages.',
     '5. **Build** (制作) starts after approval, one stage at a time; this section says how once the plan is approved.',
   ];

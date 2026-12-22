@@ -54,4 +54,22 @@ export const RUNTIME_CAPABILITY_MATRIX = {
     'game-verify': { state: 'implemented', evidence: 'apps/daemon/src/game/verify-cli.ts' },
     'plan-mode': { state: 'unknown' },
   },
+  antigravity: {
+    'project-skills': { state: 'implemented', evidence: 'apps/daemon/src/server.ts (projectExtensions.skills)' },
+    'project-mcp': { state: 'unknown' },
+    'global-mcp': { state: 'unknown' },
+    approvals: {
+      state: 'unsupported',
+      testedVersion: 'agy 1.5.20',
+      note: 'Headless agy cannot ask for a permission; a build turn runs with --dangerously-skip-permissions.',
+    },
+    interrupt: { state: 'implemented', evidence: 'apps/daemon/src/runtimes/runs.ts' },
+    resume: { state: 'implemented', evidence: 'apps/daemon/tests/runtimes/antigravity.test.ts' },
+    steer: { state: 'unsupported', note: 'agy reads the prompt from stdin to EOF and runs one turn; queued messages stop and send.' },
+    'sub-agents': { state: 'unknown' },
+    'image-input': { state: 'unknown' },
+    'media-cli': { state: 'implemented', evidence: `apps/daemon/src/cli.ts (${PRODUCT_CLI_NAME} media)` },
+    'game-verify': { state: 'implemented', evidence: 'apps/daemon/src/game/verify-cli.ts' },
+    'plan-mode': { state: 'unknown' },
+  },
 } satisfies RuntimeCapabilityMatrix;

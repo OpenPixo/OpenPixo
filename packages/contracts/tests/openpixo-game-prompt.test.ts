@@ -212,6 +212,19 @@ describe('OpenPixo imported game project prompt', () => {
     expect(composeOpenPixoGamePrompt({ baseDir: '/g', streamFormat: 'plain' })).not.toContain('Project notes');
   });
 
+  it('keeps the notes a short index that names longer detail files, which every turn opens when its task touches them', () => {
+    // An agent reads a file the instructions name and skips one they do not (planning test, 2026-12-02).
+    const opens = 'When the notes name a detail file for what your task touches, such as the art bible or the asset list, open it before working on that part.';
+    const build = composeOpenPixoGamePrompt({ baseDir: '/g' });
+    expect(build).toContain(opens);
+    expect(build).toContain('Keep the file under about 60 lines as an index:');
+    expect(build).toContain('put longer detail, such as the art bible, the asset list or notes for one screen, in its own file in the project and name that file in the notes with one line on what it holds');
+    expect(build).not.toContain('Keep the file under about 60 lines, replace');
+    const plan = composeOpenPixoGamePrompt({ baseDir: '/g', sessionMode: 'plan' });
+    expect(plan).toContain(opens);
+    expect(plan).not.toContain('as an index');
+  });
+
   it('limits the UI fallback to English and Simplified Chinese without restricting conversation language', () => {
     const userInstructions = '日本語で回答してください。';
     for (const [locale, fallback] of [

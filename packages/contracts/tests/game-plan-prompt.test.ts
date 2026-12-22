@@ -4,6 +4,7 @@ import { ART_BUDGET_ESTIMATE_CREDITS } from '../src/api/art-budget.js';
 import { GAME_STAGE_MAX } from '../src/api/game-stage.js';
 import {
   GAME_PLAN_APPROVE_LABELS,
+  GAME_PLAN_RECORD_MAX_CHARS,
   gamePlanIsPending,
   type GameEngineOption,
 } from '../src/api/game-plan.js';
@@ -251,6 +252,13 @@ describe('a new game is planned before it is built', () => {
     expect(block).toMatch(/stage 1 is the smallest playable version of the core loop/);
     expect(block).toMatch(/what the user will be able to try at its end, which screens it adds and which art it needs/);
     expect(block).toMatch(/in the user's language and plain words/);
+  });
+
+  it('aims the plan well under 8,000 characters and states the hard limit the host enforces', () => {
+    expect(GAME_PLAN_RECORD_MAX_CHARS).toBe(16000);
+    expect(block).toContain('Aim for well under 8,000 characters: the user reads the whole plan before approving.');
+    expect(block).toContain('A step 4 reply over 16,000 characters cannot be approved.');
+    expect(block).not.toContain('at most 8000 characters');
   });
 
   // 暗影锻炉 run, 2026-12-06: screens built without a picture to match came out as webpages.

@@ -256,6 +256,24 @@ describe('the plan state at the daemon HTTP boundary', () => {
       expect(review.stageReview).toEqual({ messageId: 'ns4', status: 'needs-replay' });
     });
 
+    it('approves and records a plan of 8,700 characters whole', async () => {
+      // Gemini 4 Neon's Ricochet Dungeon plan, refused by the old 8,000 limit (2026-12-16).
+      const id = await create();
+      const messageId = randomUUID();
+      const content = proposalContent.replace('Jump', 'x'.repeat(8700 - proposalContent.length + 4));
+      expect(content).toHaveLength(8700);
+      const put = await fetch(`${base}/api/projects/${id}/conversations/${firstConversation.get(id)}/messages/${messageId}`, {
+        method: 'PUT', headers: { ...json, Origin: base }, body: JSON.stringify({ ...pendingTurn, id: messageId, content }),
+      });
+      expect(put.status, await put.clone().text()).toBe(200);
+      const state = await (await fetch(`${base}/api/projects/${id}/game-plan`)).json() as GamePlanResponse;
+      expect(state.proposal?.messageId).toBe(messageId);
+      expect(state.proposalProblems).toBeUndefined();
+      const approved = await post(`/api/projects/${id}/game-plan/approve`, { proposal: { messageId, content } });
+      expect(approved.status, await approved.clone().text()).toBe(200);
+      expect((await approved.json() as ApproveGamePlanResponse).plan.approvedPlan).toBe(content);
+    });
+
     it('says why the latest reply cannot be approved, and accepts the user\'s own reference as the target (H8)', async () => {
       const id = await create();
       const conversationId = firstConversation.get(id)!;
@@ -265,7 +283,7 @@ describe('the plan state at the daemon HTTP boundary', () => {
       const plan = (extra: string, target = 'references/ui/combat-hud.png') =>
         `第 4 步 / 共 5 步：计划\n画面目标：${target}\n阶段 1：棋盘\n阶段 2：经济\n阶段 3：潮汐\n${extra}\n等待批准。`;
       const read = async () => await (await fetch(`${base}/api/projects/${id}/game-plan`)).json() as GamePlanResponse;
-      const long = plan('说明'.repeat(4200), 'references/ui/combat-hud.png（战斗）');
+      const long = plan('说明'.repeat(8200), 'references/ui/combat-hud.png（战斗）');
       expect((await put('long', long)).ok).toBe(true);
       expect(await read()).toMatchObject({ plan: { status: 'planning' }, proposalProblems: [
         { code: 'too-long', length: long.length, max: GAME_PLAN_RECORD_MAX_CHARS },

@@ -63,16 +63,16 @@ describe('the plan approval bar', () => {
   // 合兵守堤 run, 2026-12-21: the agent said to click approve; the bar never opened and said nothing.
   it.each([
     ['en', 'This plan can’t be approved yet. Ask the agent to fix it and send the plan again:', [
-      'It is 8433 characters long; a plan can have at most 8000.',
+      'It is 16433 characters long; a plan can have at most 16000.',
       '“Gameplay target:” names references/ui/hud.png (combat), which isn’t a PNG, JPEG or WebP image inside the project.']],
     ['zh-CN', '这份计划还不能批准。请让代理修改后重新发出计划：', [
-      '回复有 8433 字，计划最多 8000 字。',
+      '回复有 16433 字，计划最多 16000 字。',
       '「画面目标：」写的是 references/ui/hud.png (combat)，它不是项目里的 PNG、JPEG 或 WebP 图片。']],
   ] as const)('opens with every reason a plan cannot be approved, buttons disabled (%s)', async (locale, lead, reasons) => {
     const { I18nProvider } = await import('../../../src/i18n');
     const content = 'Step 4 of 5: Plan\nGameplay target: references/ui/hud.png (combat)\nStage 1: Board\nStage 2: Economy\nStage 3: Tides\n'
-      + 'x'.repeat(8300) + '\nReady for approval.';
-    expect(content.length).toBe(8433);
+      + 'x'.repeat(16300) + '\nReady for approval.';
+    expect(content.length).toBe(16433);
     render(<I18nProvider initial={locale}><GamePlanBar projectId="p1" plan={planning} latestTurn={{ ...latestTurn, content }} streaming={false}
       onApproved={vi.fn()} onApprovedInNewConversation={vi.fn()} /></I18nProvider>);
     expect(screen.getByTestId('game-plan-bar').className).toContain('open');

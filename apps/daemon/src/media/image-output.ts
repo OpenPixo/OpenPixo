@@ -19,10 +19,11 @@ export interface ImageOutputPlan {
   /** The flat color non-native providers were asked to paint behind the subject. */
   keyColor: RgbColor;
   /**
-   * The provider was asked to paint the margins an opaque crop cuts as bars in `keyColor`
-   * (`letterboxInstruction`), so the crop follows the bars it finds. Codex only.
+   * The canvas the provider was told it draws on, when it was asked to paint the margins an
+   * opaque crop of that canvas cuts as bars in `keyColor` (`letterboxInstruction`), so the crop
+   * follows the bars it finds (`requestedBars`). Codex only.
    */
-  letterbox?: boolean | undefined;
+  letterbox?: PixelSize | undefined;
 }
 
 export type RgbColor = readonly [number, number, number];
@@ -142,6 +143,21 @@ export function letterboxInstruction(render: PixelSize, final: PixelSize, color:
     `Compose the whole picture inside the centred ${box.width}x${box.height} area, and paint the ${trim.each}px on each of the ${trim.edges} edges as solid flat ${hexColor(color)} ${bars}, with nothing else in them; the host cuts the bars off.`,
     'All text, HUD, buttons, panels and the main subject stay inside the centred area.',
   ].join(' ');
+}
+
+/**
+ * The bars a provider was asked to paint (`letterboxInstruction(canvas, final)`), measured on the
+ * render it returned, or null when none were asked for. A provider does not always draw on the
+ * canvas it was told about: with a 16:9 reference image attached, image_gen drew 1672x941 instead
+ * of 1536x1024 and still painted the bars inside it (2026-12-16). The render then already had the
+ * final shape, so a search keyed to the render's own crop never looked for them. Whenever bars
+ * were asked for they are searched for on the edges named, scaled from the canvas to the render.
+ */
+export function requestedBars(canvas: PixelSize, final: PixelSize, render: PixelSize): { edges: 'left and right' | 'top and bottom'; each: number } | null {
+  const trim = coverCropTrim(canvas, final);
+  if (!trim) return null;
+  const scale = trim.edges === 'top and bottom' ? render.height / canvas.height : render.width / canvas.width;
+  return { edges: trim.edges, each: trim.each * scale };
 }
 
 /** A line along a cut edge counts as painted bar when this share of its pixels is the bar colour. */
@@ -336,8 +352,8 @@ export async function shapeImageOutput(bytes: Buffer, plan: ImageOutputPlan): Pr
     // beyond the final shape.
     const render = { width, height };
     let box = coverCropBox(render, plan.size);
-    const trim = plan.letterbox ? coverCropTrim(render, plan.size) : null;
-    const content = trim ? findPaintedBars(data, width, height, plan.keyColor, trim.edges, trim.each) : null;
+    const bars = plan.letterbox ? requestedBars(plan.letterbox, plan.size, render) : null;
+    const content = bars ? findPaintedBars(data, width, height, plan.keyColor, bars.edges, bars.each) : null;
     if (content) {
       const inner = coverCropBox(content, plan.size);
       box = { left: content.left + inner.left, top: content.top + inner.top, width: inner.width, height: inner.height };

@@ -128,7 +128,9 @@ it and continues later turns with `--conversation <id>`. Models come from
 Headless agy cannot ask for a permission. A normal turn passes
 `--dangerously-skip-permissions` if the CLI advertises it. A read-only turn
 requires an affirmative `--settings` probe, omits that bypass and supplies deny
-rules for file writes, commands and MCP. It has no planning tool, so its style
+rules for file writes, commands and MCP. `RUNTIME_CAPABILITY_MATRIX` therefore
+marks its approvals unsupported, and the composer says so instead of offering
+to ask first. It has no planning tool, so its style
 samples wait for stage 1 (see below). The plan is written in chat. Antigravity is not a
 steering runtime. Tool steps map onto the canonical cards (`Write`, `Edit`,
 `Read`, `Bash`, and `update_steps` as `TodoWrite`). Recordings:

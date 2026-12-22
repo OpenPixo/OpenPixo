@@ -48,7 +48,24 @@ export function parseGameStageLabel(text: string | null | undefined): GameStageL
 export function finishedGameStage(text?: string | null): GameStageLabel | null {
   if (!text) return null;
   const body = text.replace(/<question-form\b[^>]*>[\s\S]*?<\/question-form>\s*$/iu, '').trimEnd();
-  return /\n(?:stage complete\.|阶段完成。)$/iu.test(body) ? parseGameStageLabel(body) : null;
+  return /\n(?:stage complete\.|阶段完成。)$/iu.test(body) ? reportStageLabel(body) : null;
+}
+
+/**
+ * The label a finished stage's report opens with: the first line of the reply that
+ * starts with a stage label. Usually that is the reply's first line. Some runtimes
+ * stream progress notes into the same reply ahead of the report: Antigravity joins
+ * its "Waiting for …" messages and the final report into one text, so the label
+ * follows them, after a blank line or none (Ricochet Dungeon, 2026-12-16). Those
+ * notes carry no label. A label further down, such as the next stage named in the
+ * summary, does not count, and a reply without the completion line is not read here.
+ */
+function reportStageLabel(body: string): GameStageLabel | null {
+  for (const line of body.split(/\r?\n/u)) {
+    const label = parseGameStageLabel(line);
+    if (label) return label;
+  }
+  return null;
 }
 
 /** The stage the next conversation builds, or null when the label was the last stage. */

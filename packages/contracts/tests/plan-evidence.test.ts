@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { approvedVisualTarget } from '../src/api/game-visual.js';
 import { GAME_STAGE_MAX, parseGameStageLabel, finishedGameStage } from '../src/api/game-stage.js';
-import { gamePlanProposal, gamePlanProposalCheck } from '../src/api/game-plan.js';
+import { GAME_PLAN_RECORD_MAX_CHARS, gamePlanProposal, gamePlanProposalCheck } from '../src/api/game-plan.js';
 
 describe('explicit planning evidence', () => {
   const turn = {
@@ -28,11 +28,17 @@ describe('explicit planning evidence', () => {
     for (const content of ['Hello', 'Step 4 of 5: Plan', turn.content.slice(0, -2),
       turn.content.replace('Stage 2', 'Stage 4'), turn.content.replace('Step 4', 'Step 3'),
       turn.content.replace('Gameplay target:', 'Gameplay target: ../'),
-      turn.content.replace('Jump', 'x'.repeat(8000)), turn.content + '\n<question-form>']) {
+      turn.content.replace('Jump', 'x'.repeat(GAME_PLAN_RECORD_MAX_CHARS)), turn.content + '\n<question-form>']) {
       expect(gamePlanProposal({ ...turn, content })).toBeNull();
     }
     const zh = '第 4 步 / 共 5 步：计划\n阶段 1：跳\n阶段 2：战斗\n阶段 3：结局\n等待批准。';
     expect(gamePlanProposal({ ...turn, content: zh })).toMatchObject({ content: zh });
+  });
+
+  it('offers a plan of 8,700 characters, which the 8,000 limit refused (2026-12-16)', () => {
+    const content = turn.content.replace('Jump', 'x'.repeat(8700 - (turn.content.length - 'Jump'.length)));
+    expect(content).toHaveLength(8700);
+    expect(gamePlanProposalCheck({ ...turn, content })).toMatchObject({ proposal: { messageId: 'msg', content, stageCount: 3 }, problems: [] });
   });
 
   it('says why a reply that reads as a plan cannot be approved, every reason at once', () => {
@@ -44,9 +50,9 @@ describe('explicit planning evidence', () => {
     expect(gamePlanProposalCheck({ ...turn, runStatus: 'failed' })).toEqual({ proposal: null, problems: [] });
     // The 合兵守堤 revision: too long, and a target the old folder rule refused is fine now.
     const long = '第 4 步 / 共 5 步：计划\n画面目标：references/ui/combat-hud.png\n阶段 1：棋盘\n阶段 2：经济\n阶段 3：潮汐\n'
-      + '说明'.repeat(4200) + '\n等待批准。';
-    expect(check(long)).toEqual({ proposal: null, problems: [{ code: 'too-long', length: long.length, max: 8000 }] });
-    expect(check(long.replace('说明'.repeat(4200), '说明')).proposal).toMatchObject({ visualTarget: 'references/ui/combat-hud.png', stageCount: 3 });
+      + '说明'.repeat(8200) + '\n等待批准。';
+    expect(check(long)).toEqual({ proposal: null, problems: [{ code: 'too-long', length: long.length, max: 16000 }] });
+    expect(check(long.replace('说明'.repeat(8200), '说明')).proposal).toMatchObject({ visualTarget: 'references/ui/combat-hud.png', stageCount: 3 });
     expect(check(turn.content.replace('Step 4 of 5: Plan', 'Here is the plan')).problems).toEqual([{ code: 'heading' }]);
     expect(check(turn.content.replace('Ready for approval.', 'Please approve.')).problems).toEqual([{ code: 'ending' }]);
     expect(check(turn.content.replace(/^Stage .*\n/gmu, '')).problems).toEqual([{ code: 'stages', found: 0, max: GAME_STAGE_MAX }]);
