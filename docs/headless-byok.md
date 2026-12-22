@@ -8,15 +8,13 @@ alone does not replace that executable.
 
 ## Prerequisites
 
-- A running daemon. Follow [Docker deployment](../deploy/README.md) or the
-  [source setup](../QUICKSTART.md). Use the daemon URL reported by your setup;
-  source-development ports are allocated dynamically.
+- A running daemon. Follow the [source setup](../QUICKSTART.md) and use the
+  daemon URL it reports; source-development ports are allocated dynamically.
 - An OpenCode executable available **inside the daemon's environment**. The
   adapter looks for `opencode-cli`, then `opencode`, and shares the `opencode`
-  app-config entry's `OPENCODE_BIN` override. Installing it only on the Docker
-  host is insufficient unless it is also available inside the container. See
-  [BYOK OpenCode](agent-adapters.md#52-byok-opencode) and the
-  [Docker CLI setup](../deploy/README.md#linux-mounting-host-agent-clis).
+  app-config entry's `OPENCODE_BIN` override. If you run the daemon in a
+  container of your own, install OpenCode inside that container. See
+  [OpenCode and BYOK](agent-adapters.md#opencode-and-byok).
 - A project ID, a provider API base URL reachable from the daemon/container,
   and an explicit model ID supported by that provider.
 - `curl` with `--fail-with-body` support, `jq`, and Node.js for the examples
@@ -26,9 +24,11 @@ The examples target a local Personal project on a token-protected daemon.
 `PIXO_API_TOKEN` authenticates requests **to OpenPixo**; `BYOK_API_KEY`
 authenticates requests **to the model provider**. They are separate credentials.
 Inject them as secret environment variables in CI; do not commit the request
-body or enable shell tracing around credentials. Follow the
-[deployment authentication guidance](../deploy/README.md#local-compose) for
-remote access and TLS.
+body or enable shell tracing around credentials.
+
+The daemon listens on `127.0.0.1` unless `PIXO_BIND_HOST` says otherwise, and
+refuses to start on a non-loopback address without `PIXO_API_TOKEN`. It serves
+plain HTTP, so put your own TLS reverse proxy in front of it for remote access.
 
 For a Team project, preserve the caller's authorized workspace context,
 including both `x-pixo-workspace-id` and `x-pixo-workspace-member-id`, on requests.
@@ -172,7 +172,7 @@ is not part of this workflow.
   above; the MCP rejection is intentional.
 - **OpenCode unavailable or exits on unsupported flags:** check the executable
   detected by the daemon/container and its compatibility with the
-  [installed adapter](agent-adapters.md#52-byok-opencode). REST BYOK still
+  [installed adapter](agent-adapters.md#opencode-and-byok). REST BYOK still
   requires a working OpenCode runtime.
 - **401/403 from OpenPixo:** check the daemon token or reverse-proxy
   authentication, then the project's workspace authorization. A provider key

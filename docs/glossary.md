@@ -66,4 +66,4 @@ _Avoid_: Another model provider, unrelated conversation
 - **Studio**: the media-generation surface, sharing daemon capabilities with the CLI.
 - **Library**: the content-addressed asset registry; imported game files remain governed by their selected workspace.
 
-Storage conventions are defined only by [AGENTS.md](../AGENTS.md#daemon-data-directory-contract). Runtime and prompt contracts live in [architecture](../architecture.md) and [prompt composition](../prompt-composition.md); source lineage belongs in [references](../references.md).
+Storage conventions are defined only by [AGENTS.md](../AGENTS.md#daemon-data-directory-contract). Runtime and prompt contracts live in [architecture](architecture.md) and [prompt composition](prompt-composition.md); source lineage belongs in [references](references.md).
