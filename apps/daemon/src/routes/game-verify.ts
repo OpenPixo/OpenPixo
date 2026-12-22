@@ -1,4 +1,5 @@
-import { PRODUCT_CLI_NAME, GAME_SCREENSHOT_HOST_UNAVAILABLE, parseGameCompareTarget, parseGameViewport } from '@openpixo/contracts';
+import { PRODUCT_CLI_NAME, GAME_SCREENSHOT_HOST_UNAVAILABLE, parseGameCaptureCondition, parseGameCaptureWait, parseGameCompareTarget, parseGameUrlQuery,
+  parseGameViewport } from '@openpixo/contracts';
 import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Express, Request, Response } from 'express';
@@ -7,7 +8,7 @@ import { readAppConfig } from '../app-config.js';
 import { getProject } from '../db.js';
 import { detectEngineProfile } from '../game/engine-detect.js';
 import { gameLocalUrl, gameToolResolver, verifyGame, type GameWebCapture } from '../game/verify.js';
-import { firstScreenReviewStatus, gameVerifyArtifact, gameVerifyArtifactDir, gameVerifyImage, registerGameVerifyResult } from '../game/verify-store.js';
+import { firstScreenReview, gameVerifyArtifact, gameVerifyArtifactDir, gameVerifyImage, registerGameVerifyResult } from '../game/verify-store.js';
 import { bearerTokenFromRequest } from '../http/tool-request-auth.js';
 import { resolveProjectDir } from '../projects.js';
 import type { RouteDeps } from '../server-context.js';
@@ -23,12 +24,23 @@ export interface RegisterGameVerifyRoutesDeps extends RouteDeps<'db' | 'http' | 
 function parseRequest(body: unknown): GameVerifyRequest {
   const value = (body ?? {}) as GameVerifyRequest;
   if (!value || typeof value !== 'object' || Array.isArray(value)
-    || Object.keys(value).some(key => !['steps', 'screenshot', 'runId', 'viewport', 'compare'].includes(key))
+    || Object.keys(value).some(key => !['steps', 'screenshot', 'runId', 'viewport', 'compare', 'waitMs', 'waitFor', 'query'].includes(key))
     || (value.steps !== undefined && (!Array.isArray(value.steps) || value.steps.length > 3 || value.steps.some(step => !GAME_VERIFY_STEPS.includes(step))))
     || (value.screenshot !== undefined && typeof value.screenshot !== 'boolean')
     || (value.runId !== undefined && (typeof value.runId !== 'string' || value.runId.length > 200))) throw new Error('Invalid game verification request');
   return { ...value, ...(value.viewport === undefined ? {} : { viewport: parseGameViewport(value.viewport) }),
-    ...(value.compare === undefined ? {} : { compare: parseGameCompareTarget(value.compare) }) };
+    ...(value.compare === undefined ? {} : { compare: parseGameCompareTarget(value.compare) }),
+    ...(value.waitMs === undefined ? {} : { waitMs: parseGameCaptureWait(value.waitMs) }),
+    ...(value.waitFor === undefined ? {} : { waitFor: parseGameCaptureCondition(value.waitFor) }),
+    ...(value.query === undefined ? {} : { query: parseGameUrlQuery(value.query) }) };
+}
+
+/** Recheck the stored first-screen proof and say which screen it is and why it no longer counts. */
+async function withFirstScreen(result: GameVerifyResult, dir: string, projectDir: string, target: string): Promise<GameVerifyResult> {
+  const review = await firstScreenReview(dir, projectDir, target);
+  result.visualReview = review.status;
+  result.firstScreen = review;
+  return result;
 }
 
 export function registerGameVerifyRoutes(app: Express, ctx: RegisterGameVerifyRoutesDeps): void {
@@ -88,7 +100,7 @@ export function registerGameVerifyRoutes(app: Express, ctx: RegisterGameVerifyRo
         ...(ctx.captureGameWeb ? { captureWeb: ctx.captureGameWeb } : {}) });
       const registered = await registerGameVerifyResult(prepared.artifactDir, result, undefined, prepared.visualTarget);
       if (prepared.visualTarget && registered.visualReview === 'needs-replay') {
-        registered.visualReview = await firstScreenReviewStatus(prepared.artifactDir, prepared.projectDir, prepared.visualTarget);
+        await withFirstScreen(registered, prepared.artifactDir, prepared.projectDir, prepared.visualTarget);
       }
       ctx.gameFunnel?.record(req, 'game_verified', gameVerifiedProperties({ result: registered, engine: prepared.profile.engine, actor: 'user', mode: 'verify' }));
       res.json(registered);
@@ -104,7 +116,7 @@ export function registerGameVerifyRoutes(app: Express, ctx: RegisterGameVerifyRo
       const firstTarget = meta?.templateId === 'phaser3-vite' ? meta.gamePlan?.visualTarget : undefined;
       const registered = await registerGameVerifyResult(dir, req.body?.result, auth.grant?.runId, firstTarget);
       if (firstTarget && registered.visual?.target === firstTarget && registered.status === 'passed') {
-        registered.visualReview = await firstScreenReviewStatus(dir, resolveProjectDir(ctx.paths.PROJECTS_DIR, String(req.params.id), meta), firstTarget);
+        await withFirstScreen(registered, dir, resolveProjectDir(ctx.paths.PROJECTS_DIR, String(req.params.id), meta), firstTarget);
       }
       ctx.gameFunnel?.record(req, 'game_verified', gameVerifiedProperties({ result: registered, engine: registeredEngine(String(req.params.id)),
         actor: auth.grant ? 'agent' : 'user', mode: 'verify' }));
@@ -115,9 +127,13 @@ export function registerGameVerifyRoutes(app: Express, ctx: RegisterGameVerifyRo
     try {
       if (!await authorize(req, res, true)) return;
       const input = req.body as GameWebCaptureRequest;
-      if (!input || !gameLocalUrl(input.url) || !Number.isInteger(input.timeoutMs) || input.timeoutMs < 1 || input.timeoutMs > 120_000
-        || !Number.isInteger(input.waitMs) || input.waitMs < 0 || input.waitMs > 5000) throw new Error('Invalid local game capture request');
+      if (!input || !gameLocalUrl(input.url) || !Number.isInteger(input.timeoutMs) || input.timeoutMs < 1 || input.timeoutMs > 120_000) throw new Error('Invalid local game capture request');
+      parseGameCaptureWait(input.waitMs);
       if (input.viewport !== undefined) parseGameViewport(input.viewport);
+      if (input.waitFor !== undefined) {
+        if (input.playtest !== undefined) throw new Error('A playtest capture cannot also wait for a condition');
+        parseGameCaptureCondition(input.waitFor);
+      }
       res.json(ctx.captureGameWeb ? await ctx.captureGameWeb(input) : GAME_SCREENSHOT_HOST_UNAVAILABLE);
     } catch (caught) { error(res, caught); }
   });
@@ -131,9 +147,7 @@ export function registerGameVerifyRoutes(app: Express, ctx: RegisterGameVerifyRo
         const id = String(req.params.id), meta = getProject(ctx.db, id)?.metadata;
         const target = meta?.templateId === 'phaser3-vite' ? meta.gamePlan?.visualTarget : undefined;
         // Live polls pick up frames cheaply. Re-read all required assets once the turn settles.
-        if (target && req.get('X-OpenPixo-Live') !== '1') {
-          result.visualReview = await firstScreenReviewStatus(dir, resolveProjectDir(ctx.paths.PROJECTS_DIR, id, meta), target);
-        }
+        if (target && req.get('X-OpenPixo-Live') !== '1') await withFirstScreen(result, dir, resolveProjectDir(ctx.paths.PROJECTS_DIR, id, meta), target);
         res.json(result);
       }
       catch (caught) { if ((caught as NodeJS.ErrnoException).code === 'ENOENT') res.json(null); else throw caught; }

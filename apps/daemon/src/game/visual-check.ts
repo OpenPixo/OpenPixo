@@ -47,9 +47,16 @@ export async function auditVisualScreen(projectDir: string, probe: string | unde
   const issues: string[] = [];
   const issue = (message: string) => { if (issues.length < 20) issues.push(message.slice(0, 240)); };
   const hash = createHash('sha256');
+  // The same bytes again, by part, so a stale first-screen proof can say what changed.
+  // `revision` stays the single hash it always was, or every recorded proof would go stale.
+  const parts = { inventory: createHash('sha256'), target: requiredTarget ? createHash('sha256') : null, images: createHash('sha256') };
+  let partsReached = false;
+  const feed = (part: 'inventory' | 'target' | 'images', data: string | Buffer) => { hash.update(data); parts[part]?.update(data); };
   let screen = 'unknown', target = compare ?? requiredTarget ?? '';
   let rendered: string[] = [];
-  const report = (): GameVisualReport => ({ screen, target, visible: rendered, issues, revision: hash.digest('hex') });
+  const report = (): GameVisualReport => ({ screen, target, visible: rendered, issues, revision: hash.digest('hex'),
+    ...(partsReached ? { parts: { inventory: parts.inventory.digest('hex'), ...(parts.target ? { target: parts.target.digest('hex') } : {}),
+      images: parts.images.digest('hex') } } : {}) });
   try {
     let raw: Buffer;
     try { raw = await fileInside(root, GAME_VISUAL_FILE, 256 * 1024); }
@@ -78,9 +85,10 @@ export async function auditVisualScreen(projectDir: string, probe: string | unde
     if (compare && target !== compare) issue('The captured screen does not match the requested target.');
     if (requiredTarget && (plan.screens[0]?.target !== requiredTarget ||
       (target === requiredTarget && current !== plan.screens[0]))) issue('The first screen must match the approved concept.');
-    hash.update(JSON.stringify([plan.width, plan.height, current]));
+    feed('inventory', JSON.stringify([plan.width, plan.height, current]));
+    partsReached = true;
     if (requiredTarget) {
-      try { hash.update(await fileInside(root, target, 25 * 1024 * 1024)); }
+      try { feed('target', await fileInside(root, target, 25 * 1024 * 1024)); }
       catch { issue('Missing or invalid visual target ' + target); }
     }
     const seen = new Set<string>();
@@ -115,7 +123,7 @@ export async function auditVisualScreen(projectDir: string, probe: string | unde
           if (name !== source || /[:?#%]/.test(name)) throw new Error('invalid asset path');
           const data = await fileInside(root, 'public/' + name, 16 * 1024 * 1024);
           bytes += data.length;
-          hash.update(data);
+          feed('images', data);
           const image = sharp(data, { limitInputPixels: 16_777_216 });
           const meta = await image.metadata();
           const fw = meta.width / frames, fh = meta.height;
@@ -145,6 +153,12 @@ export function checkedVisualReport(input: unknown): GameVisualReport {
     throw new Error('Invalid visual report');
   }
   if (!Array.isArray(input.visible) || input.visible.length > 128 || !input.visible.every(id)) throw new Error('Invalid component IDs');
+  const hex = (v: unknown): v is string => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v);
+  const parts = input.parts;
+  if (parts !== undefined && (!record(parts) || !hex(parts.inventory) || !hex(parts.images) || (parts.target !== undefined && !hex(parts.target))
+    || Object.keys(parts).some(key => !['inventory', 'target', 'images'].includes(key)))) throw new Error('Invalid visual report');
   return { screen: input.screen, revision: input.revision, issues: input.issues, visible: input.visible,
-    target: input.target === '' && input.issues.length ? '' : parseGameCompareTarget(input.target) };
+    target: input.target === '' && input.issues.length ? '' : parseGameCompareTarget(input.target),
+    ...(record(parts) ? { parts: { inventory: parts.inventory as string, ...(parts.target !== undefined ? { target: parts.target as string } : {}),
+      images: parts.images as string } } : {}) };
 }

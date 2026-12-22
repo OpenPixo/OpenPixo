@@ -36,6 +36,22 @@ describe('the next-stage offer', () => {
     expect(onStart).not.toHaveBeenCalled();
   });
 
+  // 合兵守堤 run, 2026-12-21: the button stayed disabled with a generic line after a later stage changed the first screen.
+  it('says which first screen went stale and what changed, so the user knows what to ask for', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ stageReview: { messageId: 'turn', status: 'needs-comparison',
+      firstScreen: { status: 'stale', screen: 'prepare', changed: ['inventory'] } } })));
+    render(<NextStageLine projectId="p1" conversationId="c1" messageId="turn" plan={approved} latestReply={reply} streaming={false} onStart={vi.fn(async () => true)} />);
+    expect(await screen.findByText('The first screen (prepare) was compared before its entry in src/visuals.json changed, so that check no longer counts. '
+      + 'Ask the agent to compare it again and replay an action on it. If the game opens on an intro, ask it to wait for that screen before the screenshot.')).toBeTruthy();
+    expect(screen.getByTestId('next-stage-start').hasAttribute('disabled')).toBe(true);
+  });
+
+  it('keeps the plain comparison hint for a first screen never compared', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ stageReview: { messageId: 'turn', status: 'needs-comparison', firstScreen: { status: 'pending' } } })));
+    render(<NextStageLine projectId="p1" conversationId="c1" messageId="turn" plan={approved} latestReply={reply} streaming={false} onStart={vi.fn(async () => true)} />);
+    await screen.findByText(/Compare the first playable screen with its reference/);
+  });
+
   it.each([
     ['while the agent works', { streaming: true }],
     ['for a viewer', { viewerOnly: true }],

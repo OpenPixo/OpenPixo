@@ -8,12 +8,12 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { EngineProfile, GameVerifyResult } from '@openpixo/contracts';
 import { gameToolResolver, verifyGame, VERIFY_LOG_LIMIT } from '../../src/game/verify.js';
 import { GODOT_HOME_DIRNAME } from '../../src/game/godot-home.js';
-import { firstScreenReviewStatus, stageReplayPassed, firstScreenReviewed, gameVerifyArtifact, registerGameVerifyResult } from '../../src/game/verify-store.js';
+import { firstScreenReview, firstScreenReviewStatus, stageReplayPassed, firstScreenReviewed, gameVerifyArtifact, registerGameVerifyResult } from '../../src/game/verify-store.js';
 import { pruneGameVerifyArtifacts } from '../../src/game/frame-store.js';
 import { playtestGame } from '../../src/game/playtest.js';
 import { registerGameVerifyRoutes, type RegisterGameVerifyRoutesDeps } from '../../src/routes/game-verify.js';
 import { toolTokenRegistry } from '../../src/tool-tokens.js';
-import { runGameCli } from '../../src/game/verify-cli.js';
+import { firstScreenLine, runGameCli } from '../../src/game/verify-cli.js';
 import { requireLocalDaemonRequest } from '../../src/http/local-daemon-request.js';
 import { closeDatabase, insertProject, openDatabase } from '../../src/db.js';
 
@@ -287,6 +287,103 @@ it('passes the requested screenshot viewport to the capture host, from the CLI -
     expect(process.exitCode).toBe(1);
   }
 });
+
+it('captures once the game reports the first screen, after a delay, with URL parameters, and records how (H13, H10)', async () => {
+  const p = profile({ run: command('server') }, 'phaser');
+  const captureWeb = vi.fn(async () => ({ status: 'passed' as const, pngBase64: png, width: 1, height: 1 }));
+  const waitFor = { path: 'phaseName', equals: 'prepare' };
+  const result = await verifyGame({ profile: p, projectDir, artifactDir, resolveTool: gameToolResolver(), captureWeb,
+    request: { steps: ['run'], screenshot: true, waitMs: 2500, waitFor, query: 'layout=example' } });
+  expect(captureWeb).toHaveBeenCalledWith(expect.objectContaining({ url: 'http://localhost:5199/?layout=example', waitMs: 2500, waitFor }));
+  expect(result.capture).toEqual({ waitMs: 2500, waitFor, query: 'layout=example' });
+  expect((await registerGameVerifyResult(artifactDir, result)).capture).toEqual(result.capture);
+  // The default stays one second after the canvas, with nothing recorded.
+  const plain = await verifyGame({ profile: p, projectDir, artifactDir, resolveTool: gameToolResolver(), captureWeb, request: { steps: ['run'], screenshot: true } });
+  expect(captureWeb).toHaveBeenLastCalledWith(expect.not.objectContaining({ waitFor: expect.anything() }));
+  expect(captureWeb).toHaveBeenLastCalledWith(expect.objectContaining({ url: 'http://localhost:5199/', waitMs: 1000 }));
+  expect(plain.capture).toBeUndefined();
+  await expect(verifyGame({ profile: profile({ run: command('godot') }, 'godot'), projectDir, artifactDir, resolveTool: gameToolResolver(),
+    request: { steps: ['run'], screenshot: true, waitFor } })).rejects.toThrow(/web games/);
+  await expect(run(p, { steps: ['run'], query: 'layout=example' })).rejects.toThrow(/add --screenshot/);
+
+  const captures: Array<Record<string, unknown>> = [];
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (url, init) => {
+    if (String(url).endsWith('/context')) return Response.json({ profile: p, projectDir, artifactDir, toolPaths: {}, webCaptureAvailable: true });
+    if (String(url).endsWith('/capture')) { captures.push(JSON.parse(String(init?.body))); return Response.json({ status: 'passed', pngBase64: png, width: 1, height: 1 }); }
+    if (String(url).endsWith('/register')) return Response.json(await registerGameVerifyResult(artifactDir, JSON.parse(String(init?.body)).result));
+    throw new Error(String(url));
+  }));
+  const lines: string[] = [];
+  vi.spyOn(console, 'log').mockImplementation(line => { lines.push(String(line)); });
+  await runGameCli(['verify', '--project', 'game', '--steps', 'run', '--screenshot', '--wait-for', 'phaseName=prepare', '--delay', '0.5', '--query', '?layout=example&seed=7']);
+  expect(captures).toEqual([expect.objectContaining({ url: 'http://localhost:5199/?layout=example&seed=7', waitMs: 500, waitFor })]);
+  expect(lines).toContain('Captured once openpixoState() phaseName = "prepare", 0.5 s after that, opened with ?layout=example&seed=7');
+  const output = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+  for (const [args, pattern] of [[['--wait-for', 'phase=prepare'], /add --screenshot/], [['--screenshot', '--delay', '45'], /0 to 30000/],
+    [['--screenshot', '--query', 'a=1#x'], /--query/], [['--screenshot', '--wait-for', 'a b'], /wait-for/]] as const) {
+    output.mockClear(); process.exitCode = undefined;
+    await runGameCli(['verify', '--project', 'game', ...args, '--json']);
+    expect(JSON.parse(String(output.mock.calls[0]?.[0]))).toHaveProperty('error.message', expect.stringMatching(pattern));
+    expect(process.exitCode).toBe(1);
+  }
+});
+
+it('opens a playtest with URL parameters and records them for the replay (H10)', async () => {
+  const captureWeb = vi.fn(async () => ({ status: 'passed' as const, pngBase64: png, width: 1, height: 1,
+    playtest: { completed: true, durationMs: 1000, frames: [{ atMs: 1000, pngBase64: png, width: 1, height: 1 }],
+      fps: { min: 55, avg: 60, samples: 30 }, console: [], pageErrors: [] } }));
+  const result = await playtestGame({ profile: profile({ run: command('server') }, 'phaser'), projectDir, artifactDir, resolveTool: gameToolResolver(),
+    request: { script: [{ click: [12, 32] }], query: 'layout=example' }, captureWeb });
+  expect(captureWeb).toHaveBeenCalledWith(expect.objectContaining({ url: 'http://localhost:5199/?layout=example' }));
+  expect(result.playtest.query).toBe('layout=example');
+  expect((await registerGameVerifyResult(artifactDir, result)).playtest?.query).toBe('layout=example');
+  await expect(playtestGame({ profile: profile({ run: command('godot') }, 'godot'), projectDir, artifactDir, resolveTool: gameToolResolver(),
+    request: { query: 'layout=example' } })).rejects.toThrow(/web game/);
+});
+
+it('names the stale first screen and what changed since its comparison (H13)', async () => {
+  const target = 'references/ui/hud.png';
+  const image = Buffer.from(png, 'base64');
+  await mkdir(path.join(projectDir, 'src'));
+  await mkdir(path.join(projectDir, 'public'));
+  await mkdir(path.join(projectDir, 'references/ui'), { recursive: true });
+  await writeFile(path.join(projectDir, target), image);
+  const asset = path.join(projectDir, 'public/board.png');
+  await writeFile(asset, image);
+  const manifest = path.join(projectDir, 'src/visuals.json');
+  const components = [{ id: 'board', bounds: [0, 0, 1280, 720], fit: 'cover', states: { normal: 'board.png' } }];
+  const inventory = { version: 1, width: 1280, height: 720, screens: [{ id: 'prepare', target, components }] };
+  await writeFile(manifest, JSON.stringify(inventory));
+  const result = await verifyGame({ profile: profile({ run: command('server') }, 'phaser'), projectDir, artifactDir, resolveTool: gameToolResolver(),
+    request: { steps: ['run'], screenshot: true }, visualTarget: target,
+    captureWeb: async () => ({ status: 'passed', pngBase64: png, width: 1, height: 1,
+      visualProbe: JSON.stringify({ screen: 'prepare', visible: ['board'], issues: [] }) }) });
+  expect(result.visual?.parts).toEqual({ inventory: expect.stringMatching(/^[0-9a-f]{64}$/), target: expect.stringMatching(/^[0-9a-f]{64}$/),
+    images: expect.stringMatching(/^[0-9a-f]{64}$/) });
+  await registerGameVerifyResult(artifactDir, result, undefined, target);
+  expect(await firstScreenReview(artifactDir, projectDir, target)).toEqual({ status: 'needs-replay', screen: 'prepare' });
+  // A later stage adds a shared piece to the first screen: the 合兵守堤 case.
+  inventory.screens[0]!.components = [...components, { id: 'token', bounds: [0, 0, 64, 64], fit: 'contain', states: { normal: 'board.png' } }];
+  await writeFile(manifest, JSON.stringify(inventory));
+  // The new piece brings its image along, so both parts changed.
+  expect(await firstScreenReview(artifactDir, projectDir, target)).toEqual({ status: 'stale', screen: 'prepare', changed: ['inventory', 'images'],
+    issues: ['token is not visible in the captured scene'] });
+  inventory.screens[0]!.components = [{ ...components[0]!, bounds: [0, 0, 1280, 700] }];
+  await writeFile(manifest, JSON.stringify(inventory));
+  expect(await firstScreenReview(artifactDir, projectDir, target)).toEqual({ status: 'stale', screen: 'prepare', changed: ['inventory'] });
+  inventory.screens[0]!.components = components;
+  await writeFile(manifest, JSON.stringify(inventory));
+  const { default: sharp } = await import('sharp');
+  await writeFile(asset, await sharp(image).negate().png().toBuffer());
+  expect(await firstScreenReview(artifactDir, projectDir, target)).toEqual({ status: 'stale', screen: 'prepare', changed: ['images'] });
+  expect(firstScreenLine({ status: 'stale', screen: 'prepare', changed: ['images'] }, 'stale'))
+    .toMatch(/^First screen: stale \(screen prepare\)\. The comparison was taken before its pieces' images changed\. .*--wait-for/);
+  // A proof recorded before parts were kept still says which screen it was.
+  const stored = JSON.parse(await readFile(path.join(artifactDir, 'first-visual.json'), 'utf8')) as GameVerifyResult;
+  delete stored.visual!.parts;
+  await writeFile(path.join(artifactDir, 'first-visual.json'), JSON.stringify(stored));
+  expect(await firstScreenReview(artifactDir, projectDir, target)).toEqual({ status: 'stale', screen: 'prepare' });
+}, 30000);
 
 it('preserves a verified build and actionable screenshot host reason through CLI registration', async () => {
   vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (url, init) => {

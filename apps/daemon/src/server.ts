@@ -34,6 +34,7 @@ import { executionProfileFromStreamFormat, gamePlanIsPending, isOpenPixoAgentAut
 import { composeGameSystemPrompt, gamePromptProjectInputs, promptEngineProfile } from './game/prompt.js';
 import { connectedImageTools, runMediaExecutionForPrompt, usableMediaProviders } from './game/media-contract.js';
 import { artBudgetRunEndHook, artBudgetRunFacts, ArtBudgetLedger } from './game/art-budget.js';
+import { firstScreenTurnNote } from './game/first-screen-note.js';
 import { registerArtBudgetRoutes } from './routes/art-budget.js';
 import { registerAgentImageModelRoutes } from './routes/agent-image-model.js';
 import { getArtStyle, getProjectArtStyle, listArtStyles } from './styles/service.js';
@@ -4100,6 +4101,9 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
   const artBudgetFacts = reviewOnly || run?.mediaExecution?.mode === 'disabled' || (def?.streamFormat ?? 'plain') === 'plain'
       ? { budgetImages: false, budgetUnset: false, turnNote: '' }
       : await artBudgetRunFacts({ ledger: artBudgetLedger, hasSession: () => openPixoAccount.hasSession(), projectId, metadata: projectRecord?.metadata });
+  // Per turn, outside the cached prefix: a stale first-screen proof and why (`renderFirstScreenProofTurnNote`).
+  const firstScreenNote = reviewOnly || typeof projectId !== 'string' || !projectId ? ''
+    : await firstScreenTurnNote({ artifactsRoot: ARTIFACTS_DIR, projectsRoot: PROJECTS_DIR, projectId, metadata: projectRecord?.metadata });
   const promptContext = await composeDaemonSystemPrompt({
         agentId,
         projectId,
@@ -4852,6 +4856,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         // Static per plan status, but resumed sessions skip the stable prompt: see `renderGamePlanTurnNote`.
         reviewOnly ? 'Plan mode: review only. Wait for the user to request execution.'
           : renderGamePlanTurnNote(projectRecord?.metadata?.gamePlan?.status, typeof locale === 'string' ? locale : undefined),
+        firstScreenNote,
         renderProjectNotesTurnNote(openCodeProjectNotes.changedSinceSnapshot),
         includeStableForPayload ? systemPrompt : '',
       ]

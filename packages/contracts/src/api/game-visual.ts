@@ -8,6 +8,15 @@ export interface GameVisualReport {
   visible: string[];
   /** Fingerprint of the reference, component definitions and source images. */
   revision: string;
+  /** The revision's parts, so a stale comparison can say what changed. Absent in older results. */
+  parts?: GameVisualRevisionParts;
+}
+
+/** Each a SHA-256: the screen's inventory entry and size, its target picture (first screen only), its pieces' images. */
+export interface GameVisualRevisionParts {
+  inventory: string;
+  target?: string;
+  images: string;
 }
 
 /** Both capture hosts run this fixed expression in the game's isolated renderer. */
@@ -33,10 +42,20 @@ export function gameVisualTargetLines(plan: string): string[] {
     .filter(line => /^(?:gameplay target|画面目标)\s*[:：]/iu.test(line));
 }
 
+/** The path written on a target line, without the label or code quotes. */
+export function gameVisualTargetValue(line: string): string {
+  return line.replace(/^[^:：]+[:：]\s*/u, '').trim().replace(/^`([^`]+)`$/u, '$1');
+}
+
+/**
+ * Any image inside the project can be the target: a concept sample, or the user's own
+ * reference picture (`references/ui/combat-hud.png` in the 合兵守堤 run, 2026-12-21).
+ * Only concept/ and art/ used to count, and the plan could never be approved.
+ */
 export function approvedVisualTarget(plan?: string): string | undefined {
   const targets = gameVisualTargetLines(plan ?? '');
   if (targets.length !== 1) return;
-  const image = targets[0]!.replace(/^[^:：]+[:：]\s*/u, '').trim().replace(/^`([^`]+)`$/u, '$1');
-  if (!/^(?:\.\/)?(?:concepts?|art)[\\/][^\r\n`<>:"|?*()[\]]{1,400}\.(?:png|webp|jpe?g)$/iu.test(image)) return;
+  const image = gameVisualTargetValue(targets[0]!);
+  if (!/^(?:\.\/)?[^\r\n`<>:"|?*()[\]]{1,400}\.(?:png|webp|jpe?g)$/iu.test(image)) return;
   try { return parseGameCompareTarget(image); } catch { return; }
 }

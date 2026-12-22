@@ -2,7 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, readFile } from 'node:fs/promises';
 import { writePrivateFileAtomic } from '../storage/private-file.js';
 import path from 'node:path';
-import { parseGameCompareTarget, type GameVerifyResult, type GameVerifyScreenshot } from '@openpixo/contracts';
+import { parseGameCaptureSettings, parseGameCompareTarget, type GameFirstScreenChange, type GameFirstScreenReview, type GameVerifyResult,
+  type GameVerifyScreenshot } from '@openpixo/contracts';
 import { VERIFY_LOG_LIMIT } from './verify.js';
 import { auditVisualScreen, checkedVisualReport } from './visual-check.js';
 import { missingGameToolGuidance } from './verify-tools.js';
@@ -42,6 +43,8 @@ export async function registerGameVerifyResult(dir: string, input: unknown, runI
   const result: GameVerifyResult = { status: value.status, steps: [], screenshots: [], missingTools: value.missingTools,
     ...(value.missingTools.length ? { missingToolGuidance: missingGameToolGuidance(value.missingTools) } : {}),
     ...(runId ? { runId } : {}) };
+  const capture = parseGameCaptureSettings(value.capture);
+  if (capture) result.capture = capture;
   for (const step of value.steps) {
     if (!['check', 'build', 'run'].includes(step.name) || !Array.isArray(step.argv) || step.argv.length > 100
       || step.argv.some(arg => typeof arg !== 'string' || arg.length > 32768)
@@ -110,29 +113,43 @@ export async function stageReplayPassed(dir: string, runId: string): Promise<boo
   } catch { return false; }
 }
 
-/** Evidence is screen-specific. A later compile-only check cannot replace it. */
-export async function firstScreenReviewStatus(dir: string, projectDir: string, target: string):
-  Promise<NonNullable<GameVerifyResult['visualReview']>> {
+/**
+ * Evidence is screen-specific. A later compile-only check cannot replace it. A stale proof
+ * names its screen and, when both sides recorded the revision's parts, what changed since.
+ */
+export async function firstScreenReview(dir: string, projectDir: string, target: string): Promise<GameFirstScreenReview> {
+  let screen: string | undefined;
   try {
     const proof = JSON.parse(await readFile(path.join(dir, 'first-visual.json'), 'utf8').catch(error => {
       if (error.code === 'ENOENT') return 'null';
       throw error;
     })) as GameVerifyResult | null;
-    if (!proof) return 'pending';
+    if (!proof) return { status: 'pending' };
     if (proof.status !== 'passed' || proof.comparison?.target !== target || proof.visual?.target !== target || proof.visual.issues.length ||
-      !proof.steps.some(step => step.name === 'run' && step.exitCode === 0 && step.status === 'passed')) return 'pending';
+      !proof.steps.some(step => step.name === 'run' && step.exitCode === 0 && step.status === 'passed')) return { status: 'pending' };
+    screen = proof.visual.screen;
     await gameVerifyImage(dir, proof.comparison.image.ref);
     await gameVerifyImage(dir, proof.screenshots[0]!.ref);
     const review = await auditVisualScreen(projectDir, JSON.stringify({ screen: proof.visual.screen,
       visible: proof.visual.visible, issues: [] }), target, target);
-    if (!review || review.revision !== proof.visual.revision || review.issues.length) return 'stale';
+    if (!review || review.revision !== proof.visual.revision || review.issues.length) {
+      const before = proof.visual.parts, now = review?.parts;
+      const changed = before && now ? (['inventory', 'target', 'images'] as const).filter(part => before[part] !== now[part]) : [];
+      return { status: 'stale', screen, ...(changed.length ? { changed: changed as GameFirstScreenChange[] } : {}),
+        ...(review?.issues.length ? { issues: review.issues.slice(0, 5) } : {}) };
+    }
     const played = JSON.parse(await readFile(path.join(dir, 'first-input.json'), 'utf8').catch(error => {
       if (error.code === 'ENOENT') return 'null';
       throw error;
     })) as GameVerifyResult | null;
-    if (!played || played.visual?.revision !== proof.visual.revision || !await hasReplay(dir, played)) return 'needs-replay';
-    return 'reviewed';
-  } catch { return 'stale'; }
+    if (!played || played.visual?.revision !== proof.visual.revision || !await hasReplay(dir, played)) return { status: 'needs-replay', screen };
+    return { status: 'reviewed', screen };
+  } catch { return { status: 'stale', ...(screen ? { screen } : {}) }; }
+}
+
+export async function firstScreenReviewStatus(dir: string, projectDir: string, target: string):
+  Promise<NonNullable<GameVerifyResult['visualReview']>> {
+  return (await firstScreenReview(dir, projectDir, target)).status;
 }
 
 export async function firstScreenReviewed(dir: string, projectDir: string, target: string): Promise<boolean> {

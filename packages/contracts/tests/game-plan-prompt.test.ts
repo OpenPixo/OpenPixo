@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { approvedVisualTarget } from '../src/api/game-visual.js';
 import { ART_BUDGET_ESTIMATE_CREDITS } from '../src/api/art-budget.js';
+import { GAME_STAGE_MAX } from '../src/api/game-stage.js';
 import {
   GAME_PLAN_APPROVE_LABELS,
   gamePlanIsPending,
@@ -479,6 +480,13 @@ describe('a quick game keeps every step, each one short', () => {
 
   it('confirms an engine the starter already chose in one sentence', () => {
     expect(quick({ engineProfile: phaser })).toMatch(/already chosen: Phaser, and it is ready here\. Do not ask which engine again: confirm it in one sentence/);
+  });
+
+  it("treats the stage count as advice the user's own number replaces", () => {
+    for (const scope of ['quick', 'crafted'] as const) {
+      const block = blockOf(composeOpenPixoGamePrompt({ gamePlan: planning, gameSetup: { genre: 'puzzle', scope } }), GAME_PLAN_BLOCK_HEADING);
+      expect(block).toContain(`When the user asks for another number of stages, plan exactly that many, up to ${GAME_STAGE_MAX}.`);
+    }
   });
 
   it('keeps crafted and long games on the full walk', () => {

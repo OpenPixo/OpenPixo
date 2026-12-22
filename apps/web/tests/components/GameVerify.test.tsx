@@ -266,6 +266,35 @@ it('shows a stored comparison with its target and keeps comparing on Run + scree
   expect(JSON.parse(String(init.body))).toEqual({ steps: ['check', 'build', 'run'], screenshot: true, compare: 'concept/screen-bag.png' });
 });
 
+// 合兵守堤 run, 2026-12-21: the agent's proof waited for the first screen after a 2 s intro. The
+// user sees how it was taken and why it went stale, and Run + screenshot takes it the same way.
+it.each([
+  ['en', 'Run + screenshot', 'Screen prepare: its entry in src/visuals.json, its images changed after the comparison.',
+    'Screenshot taken with: wait until openpixoState() phaseName = "prepare", 0.5 s delay, URL parameters ?layout=example. Run + screenshot uses the same.'],
+  ['zh-CN', '运行并截图', '画面 prepare：对比之后，它在 src/visuals.json 里的条目、它用到的图片有改动。',
+    '截图方式：等到 openpixoState() phaseName = "prepare"、延迟 0.5 秒、网址参数 ?layout=example。运行并截图会沿用。'],
+] as const)('shows how a screenshot was taken and why the first screen went stale, and captures the same way again (%s)', async (locale, capture, stale, settings) => {
+  const taken = { waitMs: 500, waitFor: { path: 'phaseName', equals: 'prepare' }, query: 'layout=example' };
+  const latest: GameVerifyResult = { ...passed, screenshots: [{ ref: 'shot-5', width: 540, height: 960 }], capture: taken, visualReview: 'stale',
+    firstScreen: { status: 'stale', screen: 'prepare', changed: ['inventory', 'images'] } };
+  const fetchMock = routeFetch((path, method) => {
+    if (path.endsWith('/game/verify/latest')) return Response.json(latest);
+    if (path.endsWith('/game/verify') && method === 'POST') return Response.json(latest);
+    if (/\/game\/verify\/shot-\d$/.test(path)) return new Response(new Blob(['x'], { type: 'image/jpeg' }));
+    return undefined;
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  renderGameView({}, locale);
+  // A first-screen review opens the summary on its own.
+  const summary = await screen.findByTestId('game-verify-summary');
+  expect((await within(summary).findByTestId('game-verify-first-screen-stale')).textContent).toBe(stale);
+  expect(within(summary).getByTestId('game-verify-capture').textContent).toBe(settings);
+  fireEvent.click(within(summary).getByRole('button', { name: capture }));
+  await flush();
+  const [, init] = callsTo(fetchMock, '/game/verify', 'POST')[0] as [string, RequestInit];
+  expect(JSON.parse(String(init.body))).toEqual({ steps: ['check', 'build', 'run'], screenshot: true, ...taken });
+});
+
 // A renamed or deleted layout image used to block every later Run + screenshot from this view.
 it.each([
   ['en', 'Run + screenshot', 'No comparison: concept/screen-bag.png is no longer in the project. Run + screenshot takes plain screenshots now.'],

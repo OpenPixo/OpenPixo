@@ -60,6 +60,49 @@ describe('the plan approval bar', () => {
     expect(button()?.getAttribute('tabindex')).toBe('-1');
   });
 
+  // 合兵守堤 run, 2026-12-21: the agent said to click approve; the bar never opened and said nothing.
+  it.each([
+    ['en', 'This plan can’t be approved yet. Ask the agent to fix it and send the plan again:', [
+      'It is 8433 characters long; a plan can have at most 8000.',
+      '“Gameplay target:” names references/ui/hud.png (combat), which isn’t a PNG, JPEG or WebP image inside the project.']],
+    ['zh-CN', '这份计划还不能批准。请让代理修改后重新发出计划：', [
+      '回复有 8433 字，计划最多 8000 字。',
+      '「画面目标：」写的是 references/ui/hud.png (combat)，它不是项目里的 PNG、JPEG 或 WebP 图片。']],
+  ] as const)('opens with every reason a plan cannot be approved, buttons disabled (%s)', async (locale, lead, reasons) => {
+    const { I18nProvider } = await import('../../../src/i18n');
+    const content = 'Step 4 of 5: Plan\nGameplay target: references/ui/hud.png (combat)\nStage 1: Board\nStage 2: Economy\nStage 3: Tides\n'
+      + 'x'.repeat(8300) + '\nReady for approval.';
+    expect(content.length).toBe(8433);
+    render(<I18nProvider initial={locale}><GamePlanBar projectId="p1" plan={planning} latestTurn={{ ...latestTurn, content }} streaming={false}
+      onApproved={vi.fn()} onApprovedInNewConversation={vi.fn()} /></I18nProvider>);
+    expect(screen.getByTestId('game-plan-bar').className).toContain('open');
+    const problems = screen.getByTestId('game-plan-problems');
+    expect(problems.querySelector('p')?.textContent).toBe(lead);
+    expect([...problems.querySelectorAll('li')].map(item => item.textContent)).toEqual(reasons);
+    expect(button()!.hasAttribute('disabled')).toBe(true);
+    expect(screen.getByTestId('game-plan-approve-new-conversation').hasAttribute('disabled')).toBe(true);
+  });
+
+  // Magpie Market runs, 2026-12-22: a user who asked for two stages never got the button.
+  it.each([1, 2])('offers approval for a plan with %i stage(s)', (count) => {
+    const content = latestTurn.content.split('\n').filter(line => !/^Stage (\d)/u.test(line) || Number(line[6]) <= count).join('\n');
+    renderBar({ latestTurn: { ...latestTurn, content } });
+    expect(screen.getByTestId('game-plan-bar').className).toContain('open');
+    expect(button()!.hasAttribute('disabled')).toBe(false);
+    expect(screen.queryByTestId('game-plan-problems')).toBeNull();
+  });
+
+  it.each([
+    ['en', 'Stage 2 – Race', '“Stage 2 – Race” isn’t written as “Stage 2: …”, so it would be left out.'],
+    ['zh-CN', '阶段 2、竞速', '「阶段 2、竞速」没有写成「阶段 2：…」，会被漏掉。'],
+  ] as const)('names a stage line it cannot read (%s)', async (locale, line, reason) => {
+    const { I18nProvider } = await import('../../../src/i18n');
+    const content = `Step 4 of 5: Plan\nStage 1: Run\n${line}\nReady for approval.`;
+    render(<I18nProvider initial={locale}><GamePlanBar projectId="p1" plan={planning} latestTurn={{ ...latestTurn, content }} streaming={false} onApproved={vi.fn()} /></I18nProvider>);
+    expect([...screen.getByTestId('game-plan-problems').querySelectorAll('li')].map(item => item.textContent)).toEqual([reason]);
+    expect(button()!.hasAttribute('disabled')).toBe(true);
+  });
+
   it('approves only the plan through the daemon without touching art credits', async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ plan: approved.metadata!.gamePlan, project: approved }), { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);

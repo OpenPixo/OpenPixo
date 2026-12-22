@@ -11,6 +11,7 @@ import {
   type ArtBudgetResponse,
   type ArtSpendingMode,
   type SetArtBudgetRequest,
+  type GamePlanProposalProblem,
   type GamePlanResponse,
   type GameScaffoldResponse,
   type StartNextStageConversationRequest,
@@ -64,13 +65,30 @@ function reviewText(text: string): string {
     value => '\\u' + value.charCodeAt(0).toString(16).padStart(4, '0'));
 }
 
-function planLines({ plan, proposal }: GamePlanResponse): string {
+/** Why the latest reply cannot be approved, in words the user can pass on to the agent. */
+export function proposalProblemText(problem: GamePlanProposalProblem): string {
+  switch (problem.code) {
+    case 'too-long': return `The reply is ${problem.length} characters; a plan can have at most ${problem.max}.`;
+    case 'heading': return 'The first line is not the step label "Step 4 of 5: …" (第 4 步 / 共 5 步：…).';
+    case 'ending': return 'The last line is not "Ready for approval." (等待批准。) on its own.';
+    case 'stages': return `It lists ${problem.found} stage lines ("Stage 1: …" or "阶段 1：…"); a plan needs 1 to ${problem.max}.`;
+    case 'stage-line': return `"${reviewText(problem.line)}" is not written as "Stage 2: …" (阶段 2：…), so it would be left out.`;
+    case 'stage-numbers': return 'The stage lines are not numbered 1, 2, 3… in order, or name a different total.';
+    case 'visual-target': return problem.reason === 'several'
+      ? 'It has more than one "Gameplay target:" (画面目标：) line; keep only the chosen image.'
+      : `The "Gameplay target:" (画面目标：) line names ${reviewText(problem.target ?? '')}, which is not the path of a PNG, JPEG or WebP image inside the project.`;
+  }
+}
+
+function planLines({ plan, proposal, proposalProblems }: GamePlanResponse): string {
   if (!plan) return 'This project needs no plan.';
   const lines = [`Plan: ${plan.status}`];
   if (proposal) {
     lines.push(`Proposal: ${reviewText(proposal.messageId)}`, reviewText(proposal.content));
     if (proposal.visualTarget) lines.push(`Visual target: ${reviewText(proposal.visualTarget)}`);
     lines.push(`Revision: ${reviewText(proposal.revision)}`);
+  } else if (proposalProblems?.length) {
+    lines.push('The latest reply reads as a plan but cannot be approved. Ask the agent to fix it:', ...proposalProblems.map(problem => `- ${proposalProblemText(problem)}`));
   }
   return lines.join('\n');
 }

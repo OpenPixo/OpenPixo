@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@openpixo/components';
-import { GAME_VIEWPORT_DEFAULT, type GameVerifyRequest, type GameVerifyResult, type GameVerifyStep, type GameViewport } from '@openpixo/contracts';
+import { GAME_CAPTURE_WAIT_DEFAULT_MS, GAME_VIEWPORT_DEFAULT, gameCaptureConditionText, type GameCaptureSettings, type GameVerifyRequest, type GameVerifyResult,
+  type GameVerifyStep, type GameViewport } from '@openpixo/contracts';
 
 import { useT } from '../../i18n';
 import { notifyStarterFactsChanged } from '../project-start/events';
@@ -9,6 +10,7 @@ import { GameFailure } from './GameFailure';
 import { gameRequestError, readGameResponse } from './GameRun.errors';
 import { GameStepPill, GameSummaryRow, stepStatus } from './GameSummaryRow';
 import { sendsViewport } from './GameViewportSelect';
+import { firstScreenChangedText } from './first-screen-text';
 
 export function StepLog({ step, url, headers }: { step: GameVerifyStep; url: string; headers: Record<string, string> }) {
   const t = useT();
@@ -84,8 +86,9 @@ export function useGameVerify({ projectId, watch = false, enabled = true, startR
         if (ranRef.current && !ref && !latest.visualReview) return;
         setState(old => {
           if (old && (!ref || old.result.screenshots.at(-1)?.ref === ref)) {
-            return old.result.visualReview === latest.visualReview ? old :
-              { ...old, result: { ...old.result, visualReview: latest.visualReview } };
+            // The proof can go stale without a new screenshot; keep its reason with it.
+            return old.result.visualReview === latest.visualReview && JSON.stringify(old.result.firstScreen) === JSON.stringify(latest.firstScreen) ? old :
+              { ...old, result: { ...old.result, visualReview: latest.visualReview, firstScreen: latest.firstScreen } };
           }
           return { result: { ...latest, screenshots: latest.screenshots ?? [], missingTools: latest.missingTools ?? [] },
             fresh: false, ...(old && ref ? { completedAt: Date.now() } : {}) };
@@ -104,9 +107,12 @@ export function useGameVerify({ projectId, watch = false, enabled = true, startR
       // A screenshot compared with a screen's layout image (`--compare`) keeps being compared with it.
       // If that image is gone the daemon still screenshots and answers `comparisonSkipped`, which ends the carry-over.
       const compare = state?.result.visual ? undefined : state?.result.comparison?.target;
+      // How the last screenshot was taken (a wait for the first screen after an intro, URL parameters)
+      // carries over too, so this button can prove the same screen the agent compared.
+      const capture = state?.result.capture;
       const input: GameVerifyRequest = screenshot ? { steps: ['check', 'build', 'run'], screenshot: true,
         ...(sendsViewport(viewport) ? { viewport: { width: viewport.width, height: viewport.height } } : {}),
-        ...(compare ? { compare } : {}) } : {};
+        ...(compare ? { compare } : {}), ...capture } : {};
       const response = await fetch(base, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(input) });
       setState({ result: await readGameResponse<GameVerifyResult>(response), completedAt: Date.now(), fresh: true });
       notifyStarterFactsChanged(projectId);
@@ -178,6 +184,9 @@ export function GameVerifySummary({ verify, disabled, now }: { verify: GameVerif
   >
     <div className={styles.body} aria-busy={busy}>
       {result.visualReview ? <p data-testid="game-verify-visual-review">{t(`gameVerify.visual.${result.visualReview}`)}</p> : null}
+      {result.firstScreen?.status === 'stale' ? <p data-testid="game-verify-first-screen-stale">{t('gameVerify.visual.staleChanged', {
+        screen: result.firstScreen.screen ?? '—', changed: firstScreenChangedText(t, result.firstScreen.changed) })}</p> : null}
+      {result.capture ? <p className={styles.muted} data-testid="game-verify-capture">{t('gameVerify.captureSettings', { settings: captureSettingsText(t, result.capture) })}</p> : null}
       {result.visual?.issues.length ? <ul>{result.visual.issues.map((issue, index) =>
         <li key={index}>{issue}</li>)}</ul> : null}
       {result.steps.map(step => <StepLog key={step.logRef} step={step} url={`${base}/${step.logRef}`} headers={headers} />)}
@@ -196,4 +205,14 @@ export function GameVerifySummary({ verify, disabled, now }: { verify: GameVerif
       </div>
     </div>
   </GameSummaryRow>;
+}
+
+/** How a screenshot was taken, as a short list: the state it waited for, the delay, the URL parameters. */
+function captureSettingsText(t: ReturnType<typeof useT>, capture: GameCaptureSettings): string {
+  const parts = [
+    ...(capture.waitFor ? [t('gameVerify.captureSetting.waitFor', { condition: gameCaptureConditionText(capture.waitFor) })] : []),
+    ...(capture.waitMs !== undefined || capture.waitFor ? [t('gameVerify.captureSetting.delay', { seconds: (capture.waitMs ?? GAME_CAPTURE_WAIT_DEFAULT_MS) / 1000 })] : []),
+    ...(capture.query ? [t('gameVerify.captureSetting.query', { query: capture.query })] : []),
+  ];
+  return parts.join(t('gameVerify.listSeparator'));
 }

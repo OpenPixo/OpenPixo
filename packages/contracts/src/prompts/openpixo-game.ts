@@ -7,7 +7,7 @@ import { ART_BUDGET_ESTIMATE_CREDITS } from '../api/art-budget.js';
 import type { GameExperience } from '../api/app-config.js';
 import type { CloudToolInfo } from '../api/cloud-skills.js';
 import type { ChatSessionMode } from '../api/chat.js';
-import type { EngineCommand, EngineProfile, GameEngineId } from '../api/game-project.js';
+import type { EngineCommand, EngineProfile, GameEngineId, GameFirstScreenReview } from '../api/game-project.js';
 import type { ProjectArtStylePromptInput } from '../api/styles.js';
 import { gameTemplateMatchesGenre, gameTemplateMatchesSetup } from '../api/game-setup.js';
 import { planGameArt } from '../api/game-art-plan.js';
@@ -32,6 +32,7 @@ import type {
   GameWorld,
 } from '../api/game-setup.js';
 import { GAME_PLAN_APPROVE_LABELS, type GameEngineOption, type GamePlanPromptInput } from '../api/game-plan.js';
+import { GAME_STAGE_MAX } from '../api/game-stage.js';
 
 // The daemon reaches the game media contract through the package root, which
 // re-exports this module.
@@ -414,7 +415,7 @@ After changing code, scenes, or assets, verify through the host:
 ${GAME_VERIFY_COMMANDS.join('\n')}
 \`\`\`
 
-PowerShell: \`& $env:PIXO_NODE_BIN $env:PIXO_BIN game verify ...\`. Use \`--steps check\` for a quick pass while iterating, and the full form with \`--screenshot\` once the change is visible on screen (sprites, UI, layout, camera, effects). For web games, \`--viewport <WIDTHxHEIGHT>\` (default 1280x720) sets the window size of \`game verify --screenshot\` and \`game playtest\`: a portrait or mobile game checks its phone size (\`--viewport 540x960\`), and a desktop game that supports wide screens checks one wide size (\`--viewport 1920x1080\`). When the screen has a target picture (its layout image, or the style reference for the main screen), add \`--compare <path>\` (relative to the project folder): the report's \`comparison.image.path\` shows the target and the screenshot side by side at one height. Judge the layout against it (what the eye lands on first, the place, the biggest thing, where everything sits) before any detail.
+PowerShell: \`& $env:PIXO_NODE_BIN $env:PIXO_BIN game verify ...\`. Use \`--steps check\` for a quick pass while iterating, and the full form with \`--screenshot\` once the change is visible on screen (sprites, UI, layout, camera, effects). For web games, \`--viewport <WIDTHxHEIGHT>\` (default 1280x720) sets the window size of \`game verify --screenshot\` and \`game playtest\`: a portrait or mobile game checks its phone size (\`--viewport 540x960\`), and a desktop game that supports wide screens checks one wide size (\`--viewport 1920x1080\`). When the screen has a target picture (its layout image, or the style reference for the main screen), add \`--compare <path>\` (relative to the project folder): the report's \`comparison.image.path\` shows the target and the screenshot side by side at one height. Judge the layout against it (what the eye lands on first, the place, the biggest thing, where everything sits) before any detail. The screenshot is taken one second after the canvas appears: when the game opens on an intro or another screen first, add \`--wait-for <field>=<value>\` to capture once \`window.openpixoState()\` reports that screen (for example \`--wait-for phaseName=prepare\`), or \`--delay <seconds>\`. To open a web game in a test setup, pass URL parameters with \`--query layout=example\` (also on \`game playtest\`) instead of building a switch into the game.
 
 ${GAME_VERIFY_PLAIN_COMMAND_RULE}
 
@@ -951,8 +952,8 @@ export function renderGamePlanBlock(
   const stages = quick ? '3' : '3 to 6';
   const writtenPlan = [
     `4. **Plan** (计划): only once steps 1 to 3 are confirmed. Short, in the user's language and plain words: the game in a sentence, the confirmed one minute of play, ${deferSamples ? 'the look the user picked' : `the style reference image${canRunTools ? ' by its path' : ''}`} and art direction, and the engine. Then ${stages} build stages (阶段), numbered: stage 1 is the smallest playable version of the core loop, and each stage says what the user will be able to try at its end, which screens it adds and which art it needs.${deferSamples ? ` Stage 1 opens with the style samples: its line says first that it makes ${sampleCount} samples in the picked look for the user to choose from (阶段 1：先出 ${quick ? 2 : 3} 张画风样图供你挑选，再……), and you count them in the art.` : ''} ${canRunTools ? 'Every screen the style reference does not show (a character, bag, shop or upgrade screen, a map, a menu hub) gets its own layout image before it is built; count those images in the art.' : 'Every screen the style reference does not show gets a short written layout (what the player needs to see first, where the controls and supporting information sit) before it is built.'} List the art to be made in all, naming the animations of each character that moves (its states, one image each, plus its design). ${artEstimate} ${approveAsk}`,
-    'The approved gameplay concept is the first checkpoint. When there is a chosen image, put its exact project-relative path (concept/ or concepts/) on a separate plain line in the written plan using "Gameplay target: <path>" or "画面目标：<path>". Include only the selected image on this line. Omit that line when samples were skipped. Never invent a path for skipped samples. Identify the decision and expected result for each screen. List its visible components with placement, dimensions, states, asset files and scaling rules. Include illustrated frames, controls, bars and the main subject in the art estimate.',
-    'Approval requires a complete step 4 reply of at most 8000 characters. Begin with "Step 4 of 5: Plan" or "第 4 步 / 共 5 步：计划". Use one plain line per stage, "Stage 1: <what to try>" or "阶段 1：<可试玩的内容>", numbered consecutively. End with the exact line "Ready for approval." or "等待批准。" only when the full proposal is ready for review. When revising, repeat the complete proposal including its stage list.',
+    'The approved gameplay concept is the first checkpoint. When there is a chosen image, put its exact project-relative path (a sample under concept/, or the user\'s own reference image when that is the chosen look) on a separate plain line in the written plan using "Gameplay target: <path>" or "画面目标：<path>". Include only the selected image on this line. Omit that line when samples were skipped. Never invent a path for skipped samples. Identify the decision and expected result for each screen. List its visible components with placement, dimensions, states, asset files and scaling rules. Include illustrated frames, controls, bars and the main subject in the art estimate.',
+    `Approval requires a complete step 4 reply of at most 8000 characters. Begin with "Step 4 of 5: Plan" or "第 4 步 / 共 5 步：计划". Use one plain line per stage, "Stage 1: <what to try>" or "阶段 1：<可试玩的内容>", numbered consecutively. When the user asks for another number of stages, plan exactly that many, up to ${GAME_STAGE_MAX}. End with the exact line "Ready for approval." or "等待批准。" only when the full proposal is ready for review. When revising, repeat the complete proposal including its stage list.`,
     'Keep stage 1 to one playable screen. First assemble the background and actors at play size. Next skin the HUD and one representative action. Then make that interaction playable. Show it and compare it to the approved concept before expanding. Defer rewards, map and other systems to later stages.',
     '5. **Build** (制作) starts after approval, one stage at a time; this section says how once the plan is approved.',
   ];
@@ -1027,6 +1028,21 @@ export function renderGamePlanTurnNote(status: GamePlanPromptInput['status'] | n
   return status === 'planning'
     ? `New game, planning: start your reply with the label of the step you are on (for example ${stepLabelExample(1)}), stay on that one step until the user confirms it, and write everything the user reads ${language}.`
     : `New game, building: start your reply with the label of the stage you are on (for example ${STAGE_LABEL_EXAMPLE}), build only that stage, playtest its loop with real input as Verification defines it and say what happened, tell the user how to try it, end with a <question-form> asking to go on or change something first, and write everything the user reads ${language}.`;
+}
+
+/**
+ * Per-turn note while building, when the approved first screen's comparison no longer
+ * counts. The next stage cannot open in a new conversation until it is captured again,
+ * and neither the agent nor the user used to hear why (合兵守堤 run, 2026-12-21).
+ */
+export function renderFirstScreenProofTurnNote(target: string, review: Pick<GameFirstScreenReview, 'status' | 'screen' | 'changed' | 'issues'>): string {
+  if (review.status !== 'stale') return '';
+  const what = { inventory: 'its entry in src/visuals.json', target: 'the target picture', images: 'its pieces\' images' };
+  const changed = review.changed?.length ? review.changed.map(part => what[part]).join(', ') : 'its inventory, target or images';
+  return `First-screen proof is stale: the comparison of the first screen${review.screen ? ` (${review.screen})` : ''} with ${target} was taken before ${changed} changed`
+    + (review.issues?.length ? `, and the screen now reports: ${review.issues.join('; ')}` : '')
+    + `. Before this stage is complete, capture it again with \`${HOST_CLI} game verify --steps run --screenshot --compare ${target} --json\` and replay one input on that screen. `
+    + 'If the game opens on an intro or another screen first, add `--wait-for <openpixoState field>=<value>` (or `--delay <seconds>`) so the capture lands on the first screen. Tell the user when you do.';
 }
 
 /** What a game is in this product; a website is what the owner rejected. */
