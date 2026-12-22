@@ -11,7 +11,6 @@ Choose workflows for the project's engine, target platform and chosen art style.
 | Skill | Focus |
 | --- | --- |
 | [accessibility-for-games](accessibility-for-games/SKILL.md) | Remapping, subtitles, color cues, motion settings, assists and UI scale |
-| [agent-browser](agent-browser/SKILL.md) | External browser CLI integration and browser validation |
 | [character-controller-3d](character-controller-3d/SKILL.md) | First/third-person movement, jump grace, slopes, camera collision and lock-on |
 | [enemy-ai-state-machines](enemy-ai-state-machines/SKILL.md) | Enemy behavior states and transitions |
 | [game-art-set](game-art-set/SKILL.md) | New art that matches the style reference: one style sheet, a prompt template per asset family, review before wiring in |
@@ -19,7 +18,8 @@ Choose workflows for the project's engine, target platform and chosen art style.
 | [game-assets-batch](game-assets-batch/SKILL.md) | Batch game-asset generation and processing |
 | [game-balance-data](game-balance-data/SKILL.md) | Spreadsheet/CSV/JSON pipelines, curves and seeded simulations |
 | [game-design-doc](game-design-doc/SKILL.md) | Project-owned game design documentation |
-| [game-feel-juice](game-feel-juice/SKILL.md) | Adjustable impact feedback, hit-stop, particles and camera motion |
+| [game-feel-juice](game-feel-juice/SKILL.md) | Impact feedback and reward moments, from routine hits to jackpots |
+| [game-flow-review](game-flow-review/SKILL.md) | Tracing a player action from its entry point through the rules to a visible outcome |
 | [game-localization](game-localization/SKILL.md) | Game text extraction, localization and layout checks |
 | [game-ui-hud](game-ui-hud/SKILL.md) | Gameplay HUD and menu integration |
 | [godot-gdscript](godot-gdscript/SKILL.md) | Godot 4 scenes, typed GDScript, input, resources and verification |
@@ -39,6 +39,7 @@ Choose workflows for the project's engine, target platform and chosen art style.
 | [skeletal-animation-2d](skeletal-animation-2d/SKILL.md) | Hand-painted cutouts, Spine/DragonBones, Godot Skeleton2D and Unity 2D Animation |
 | [sprite-animation-pipeline](sprite-animation-pipeline/SKILL.md) | Frame preparation, packing and engine animation integration |
 | [steam-release](steam-release/SKILL.md) | Steamworks, store art, achievements/cloud, demos, Next Fest and depots |
+| [threejs-game-dev](threejs-game-dev/SKILL.md) | Three.js scenes, GLB models, in-canvas HUD and GPU cleanup |
 | [unity-csharp](unity-csharp/SKILL.md) | Unity 6 gameplay, Input System, data/assemblies and batch verification |
 | [web-export-and-itch](web-export-and-itch/SKILL.md) | Tested HTML5 ZIPs and itch.io packaging |
 

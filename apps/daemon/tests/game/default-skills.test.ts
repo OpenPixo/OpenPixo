@@ -92,11 +92,6 @@ describe('the shipped catalogue', () => {
     expect(unity).toContain('steam-release');
   });
 
-  it('never offers the skill that depends on an external browser CLI', async () => {
-    const catalog = await listSkills(['', SKILLS_ROOT]);
-    expect(ids(selectDefaultProjectSkills({ catalog }))).not.toContain('agent-browser');
-  });
-
   it('keeps only planning skills from the built-in catalogue while a game plan is unapproved', async () => {
     const catalog = [...await listSkills(['', SKILLS_ROOT]), skill('my-custom-skill', { source: 'user' })];
     expect(ids(selectDefaultProjectSkills({ catalog, engine: 'phaser', planning: true })).sort()).toEqual([

@@ -107,7 +107,6 @@ describe('default skills on a project nobody configured', () => {
     expect(prompt).toContain('"player-controller-2d"');
     expect(prompt).not.toContain('"phaser-game-dev"');
     expect(prompt).not.toContain('"unity-csharp"');
-    expect(prompt).not.toContain('"agent-browser"');
     expect(prompt).not.toContain('Godot 4 platformer anchor');
     expect(argv.filter(value => value === '--add-dir').length).toBeLessThan(5);
 

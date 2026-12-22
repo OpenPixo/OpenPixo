@@ -556,6 +556,16 @@ describe('after approval, and for games that already exist', () => {
     expect(block).toMatch(/Never start the next stage until the user says so/);
   });
 
+  it('relies on skills for engine facts and leaves this game\'s numbers and look to the plan', () => {
+    // 2026-12-22: 暗影锻炉's only camera shake was the feel skill's sample value.
+    const build = blockOf(composeOpenPixoGamePrompt({ gamePlan: { status: 'approved' } }), GAME_PLAN_BLOCK_HEADING);
+    const rule = build.split('\n').find(line => line.startsWith('- Before writing your first scene'));
+    expect(rule).toContain('read the matching skill');
+    expect(rule).toMatch(/numbers, colours, layouts and sample code are examples/);
+    expect(rule).toMatch(/approved plan, the style reference/);
+    expect(rule).not.toMatch(/follow its code patterns/);
+  });
+
   it('makes each new screen\'s layout image before its code and checks the screen beside it', () => {
     const block = blockOf(composeOpenPixoGamePrompt({ gamePlan: { status: 'approved' } }), GAME_PLAN_BLOCK_HEADING);
     expect(block).toMatch(/Before you write a screen the style reference does not show .*make its layout image from the style reference with this stage's art \(the `game-key-image` skill, step 6\)/);
@@ -616,6 +626,23 @@ describe('a game is a game, not a webpage', () => {
       expect(plain).toContain('information and its source, available actions');
       expect(plain).not.toContain('game-flow-review');
       expect(plain).not.toContain('well-known games');
+    }
+  });
+  // Skills comparison, 2026-12-22: the brief asked for a crown that makes the player jump out of
+  // their chair, and the build never opened the skill that covers it.
+  it('names the game-feel skill for the moments a player should remember, new game or existing', () => {
+    for (const gamePlan of [null, { status: 'approved' as const }]) {
+      const prompt = composeOpenPixoGamePrompt({ gamePlan });
+      const rule = prompt.split('\n').find(line => line.includes('`game-feel-juice`'));
+      expect(rule).toContain('if listed in Project skills');
+      expect(rule).toContain('`references/reward-moments.md`');
+      expect(rule).toMatch(/jackpot/);
+      expect(rule).toMatch(/own step/);
+    }
+    expect(composeOpenPixoGamePrompt({ gamePlan: { status: 'approved' } })).toMatch(/Before writing your first [^.]*reward moment/);
+    expect(composeOpenPixoGamePrompt({ gamePlan: planning })).not.toContain('game-feel-juice');
+    for (const gamePlan of [planning, null, { status: 'approved' as const }]) {
+      expect(composeOpenPixoGamePrompt({ gamePlan, streamFormat: 'plain' })).not.toContain('game-feel-juice');
     }
   });
   const block = blockOf(composeOpenPixoGamePrompt({}), GAME_SHAPE_BLOCK_HEADING);

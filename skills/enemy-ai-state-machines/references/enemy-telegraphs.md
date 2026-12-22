@@ -15,7 +15,7 @@ For each attack, write one row:
 | --- | --- | --- | --- | --- | --- |
 | Slime lunge | 400 ms | 150 ms | 500 ms | Squash + flash | Jump over or step back |
 
-- **Wind-up** is the warning. 300–600 ms for common enemies, 600–1200 ms for heavy or area attacks, 150–250 ms only for fast attacks the player has already learned.
+- **Wind-up** is the warning, and its length sets the difficulty and mood. Many action games sit around 300–600 ms for common attacks, longer for heavy ones and shorter once the player has learned them. A tense duel or a horror game can stretch well past that.
 - **Recovery** is the punish window. An attack that is hard to avoid should leave a long recovery.
 - **Counter**: if no row has an answer the player can perform, the attack is unfair.
 
@@ -27,9 +27,9 @@ You decide wind-up lengths, tells and the danger-zone display. Ask first with `<
 - **The pose reads in silhouette.** The wind-up frame changes the outline (raised arm, crouch), not only the interior colour, so it reads on small sprites and busy backgrounds.
 - **Area attacks show their area.** A ground marker with the exact hit shape, filled or growing over the wind-up so the player can read the remaining time. The marker's shape is the hitbox's shape.
 - **The hit lands when the tell ends.** Damage is enabled on the active frames only, starting when the warning finishes. A hitbox active during the wind-up is a cheap hit.
-- **Consistent language.** The same tell means the same kind of attack across all enemies: for example a white flash for "melee coming" and a ground marker for "area coming". Unblockable or special attacks get one distinct, reserved tell.
+- **Consistent language.** The same tell means the same kind of attack across all enemies: for example one sound for "melee coming" and a ground marker for "area coming". Unblockable or special attacks get one distinct, reserved tell. A feint or delayed swing is fair when it has a tell of its own to learn.
 - **Sound starts with the wind-up**, not with the hit, and is audible over music. Off-screen attackers make sound or show an edge indicator.
-- **Several enemies, one attack at a time.** In group fights, a token (at most one or two attackers in wind-up at once) keeps tells readable. Others circle or wait.
+- **Choose the pressure of a group fight.** For a readable duel, hand out an attack token so one or two enemies wind up while the others circle. For a horde, bullet pattern or crowd power fantasy, let attacks overlap and make the pattern, the gaps or the player's own power the answer.
 - **Accessibility.** An option to lengthen wind-ups (for example 1.5×) is cheap when timing lives in data.
 
 ## Build it
@@ -66,6 +66,6 @@ Adjust waits to the attack's row. Check: the wind-up frame differs in silhouette
 | Hitbox active from the first wind-up frame | Hitbox on active frames only |
 | The only tell is a colour change | Pose plus flash, sound or marker |
 | Area marker smaller or larger than the real hit | Marker shape is the hitbox shape |
-| Five enemies wind up at once | An attack token for one or two at a time |
+| Overlapping wind-ups with no way through | An attack token, or a pattern with a gap the player can find |
 | Stunned enemy still lands its queued hit | Interrupts cancel the tell and the hitbox |
 | Wind-up shortened to make the game "harder" without asking | Difficulty changes go to the user |

@@ -2,9 +2,9 @@
 name: game-feel-juice
 en_name: Game feel and impact feedback
 zh_name: 游戏手感与打击反馈
-description: "Tune feedback on existing Godot 4, Unity 6, Phaser 3 or Three.js gameplay events: shake, hit-stop, squash, particles or camera smoothing. Use for timing and readability; not changing combat or movement rules without a request."
-en_description: "Tune feedback on existing Godot 4, Unity 6, Phaser 3 or Three.js gameplay events: shake, hit-stop, squash, particles or camera smoothing. Use for timing and readability; not changing combat or movement rules without a request."
-zh_description: "为 Godot 4、Unity 6、Phaser 3 或 Three.js 既有玩法事件调节震屏、顿帧、挤压拉伸、粒子或镜头平滑，改善时序与可读性；未经需求不改变战斗或移动规则。"
+description: "Make jackpots, rare finds, big combos, level-ups, hits and boss kills land in Godot 4, Unity 6, Phaser 3, Three.js or a plain web game: build-up, burst, shake, hit-stop, particles, camera and counting numbers. Use when first building these moments as well as when polishing them; not for changing combat or movement rules without a request."
+en_description: "Make jackpots, rare finds, big combos, level-ups, hits and boss kills land in Godot 4, Unity 6, Phaser 3, Three.js or a plain web game: build-up, burst, shake, hit-stop, particles, camera and counting numbers. Use when first building these moments as well as when polishing them; not for changing combat or movement rules without a request."
+zh_description: "让 Godot 4、Unity 6、Phaser 3、Three.js 或普通网页游戏里的大奖、稀有掉落、大连击、升级、命中和击败首领真正有爽感：蓄势、爆发、震屏、顿帧、粒子、镜头与数字滚动。首次制作这些时刻和后期打磨时都适用；未经需求不改变战斗或移动规则。"
 triggers:
   - game feel
   - game juice
@@ -17,6 +17,10 @@ triggers:
   - 游戏震屏
   - pickup feedback
   - 拾取反馈
+  - jackpot
+  - rare drop
+  - 大奖
+  - 爽感
 license: Apache-2.0
 pixo:
   mode: utility
@@ -27,22 +31,25 @@ pixo:
     - threejs
     - web-generic
   category: game-development
-  example_prompt: Add 45 ms hit-stop, subtle camera shake, landing squash-and-stretch, and particle bursts on enemy hits.
+  example_prompt: Make heavy hits land with hit-stop, camera shake and squash-and-stretch, and give the finishing blow a much bigger payoff.
   example_prompt_i18n:
-    zh-CN: 为命中敌人与落地加入 45 毫秒顿帧、轻微震屏、挤压拉伸与粒子爆发反馈。
+    zh-CN: 用顿帧、震屏和挤压拉伸让重击更有分量，并让终结一击的反馈明显更强。
 ---
 
 # Game feel and impact feedback
 
-Preserve the user's intended style and the project's engine and version, camera, pause and event architecture. Tune the requested cue; a coin pop does not require particles, a new singleton or generated media.
+Set the strength of the feedback from the game's fantasy. A cosy farm wants a soft nudge; a brawler, a slot machine or a merge jackpot wants a moment the player talks about. Work on the cue the user asked for, within the project's engine and version, camera, pause and event architecture.
+
+Every number in this skill is an example that shows the units and the API. Pick this game's own values and tune them in play.
 
 ## Quick path
 
 1. Find the one-time event: landed, damage accepted or pickup consumed. Keep gameplay rules authoritative.
-2. Pick a small measurable starting effect, such as a 120 ms pose return or 45 ms hit-stop; these are tuning examples.
-3. Apply visual changes to a presentation child and route camera and time effects through their existing owners.
-4. Retain or add an intensity or reduced-motion control for the affected motion; compare enabled, disabled and repeated events.
-5. Run `pixo game verify --steps check --json` for Godot, `--steps check,build` for Unity or `--steps build` for Phaser, then play the action at normal speed.
+2. Name what the player should feel and rank the moment against the others in the game: routine, strong or peak. Contrast is what makes a peak land, so keep routine cues light and let the peak use everything the style allows.
+3. Start a strong or peak moment bolder than feels safe, play it, then pull back to where it still reads. A timid first pass tends to stay timid.
+4. Apply visual changes to a presentation child and route camera and time effects through their existing owners.
+5. Retain or add an intensity or reduced-motion control for the affected motion; compare enabled, disabled and repeated events.
+6. Run `pixo game verify --steps check --json` for Godot, `--steps check,build` for Unity or `--steps build` for Phaser, then play the action at normal speed. For a strong or peak moment, capture several frames across it with `pixo game playtest` where supported: a single still cannot show whether it hits.
 
 Add `--project <id>` when `PIXO_PROJECT_ID` is absent. Inspect exposed values with `pixo game tuning list --json` only when source tuning helps the task.
 
@@ -52,16 +59,17 @@ When the task is one of these, also read the file named here before building. It
 
 | Job | Read |
 | --- | --- |
-| Pickups, counters, level-ups, chests and other reward moments | [references/reward-moments.md](references/reward-moments.md) |
+| Pickups, counters, level-ups, chests, jackpots and other reward moments | [references/reward-moments.md](references/reward-moments.md) |
 
 ## Choose the layer
 
 | Need | Start with | Keep stable |
 | --- | --- | --- |
 | Landing or impact weight | Child visual pose and brief dust | Capsule, body, collider and movement distance |
-| Damage timing | One owner for bounded stops or slowdowns | Pause, attack authority and network simulation |
+| Damage timing | One owner for stops and slowdowns | Pause, attack authority and network simulation |
 | Readable direction or impact | Camera displacement or static cue | Camera base tracking and aim |
-| Collection reward | Small pop or ring; reuse the sound and emitter | Pickup count and collision semantics |
+| Collection reward | A cue sized to its rank; reuse the sound and emitter | Pickup count and collision semantics |
+| Peak moment: jackpot, evolution, boss kill | Several layers in sequence: build-up, hold, burst, aftermath, with painted art when the style is painted | Readable result and control returning on time |
 | Pixel-art camera | Intentional integer snapping or smooth subpixel policy | Actual display scale; inspect shimmer in motion |
 
 A landing event is an airborne → grounded edge, not every grounded tick. Trigger after authoritative acceptance so blocked hits do not produce successful-hit feedback.
@@ -92,19 +100,20 @@ Reuse an existing time coordinator. For a small single-player game with no compe
 
 ```gdscript
 extends Node
+@export var max_stop: float = 0.4 # Safety limit: set it to this game's longest stop.
 var deadline_ms: int = 0
 var previous_scale: float = 1.0
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 
-func request_hit_stop(seconds: float = 0.045) -> void:
+func request_hit_stop(seconds: float) -> void:
 	if seconds <= 0.0 or get_tree().paused:
 		return
 	if deadline_ms == 0:
 		previous_scale = Engine.time_scale
 		Engine.time_scale = minf(previous_scale, 0.05)
-	deadline_ms = maxi(deadline_ms, Time.get_ticks_msec() + int(minf(seconds, 0.10) * 1000.0))
+	deadline_ms = maxi(deadline_ms, Time.get_ticks_msec() + int(minf(seconds, max_stop) * 1000.0))
 
 func _process(_delta: float) -> void:
 	if deadline_ms > 0 and Time.get_ticks_msec() >= deadline_ms:
@@ -116,13 +125,13 @@ func _exit_tree() -> void:
 		Engine.time_scale = previous_scale
 ```
 
-Merge overlapping requests and bound cumulative stop time for repeated hits. Bullet time and replays need reason-based coordination instead of this independent owner. [Engine.time_scale 4.3](https://docs.godotengine.org/en/4.3/classes/class_engine.html) does not change audio playback speed; choose audio and menu timing deliberately. Global time scaling is unsuitable for freezing only one online peer's simulation.
+Merge overlapping requests. Rapid hits read best with very short stops (about 30–60 ms); a finishing blow or jackpot can hold for several times that. Bullet time and replays need reason-based coordination instead of this independent owner. [Engine.time_scale 4.3](https://docs.godotengine.org/en/4.3/classes/class_engine.html) does not change audio playback speed; choose audio and menu timing deliberately. Global time scaling is unsuitable for freezing only one online peer's simulation.
 
 ## Phaser 3 & Three.js anchors
 
-- `this.cameras.main.shake(90, 0.0025 * intensity)` uses milliseconds and viewport-relative intensity (`<= 0.004` for light hits). Keep HUD in its own zoom-1 Scene so `cameras.main.shake` never shakes HUD text.
+- `this.cameras.main.shake(durationMs, intensity)` takes milliseconds and a fraction of the viewport: at 1280 px wide, `0.004` moves up to about 5 px and `0.02` about 26 px. Choose the pair per moment. Keep HUD in its own zoom-1 Scene so `cameras.main.shake` never shakes HUD text.
 - Keep Arcade physics on an unscaled body or container; tween scale on a visual child (or restore unscaled `setSize` immediately) so squash-and-stretch never alters collision dimensions.
-- Ensure a fallback `'fx-pixel'` texture exists before creating `particles`, then create one reusable emitter in `create()` and trigger `explode`:
+- Create one reusable emitter per effect in `create()` and trigger `explode`. Use the game's own particle art; the generated `'fx-pixel'` below is only a stand-in so the call never fails on a missing texture:
 
 ```ts
 if (!this.textures.exists('fx-pixel')) {
@@ -140,10 +149,11 @@ this.hitEmitter = this.add.particles(0, 0, 'fx-pixel', {
 
 ```ts
 private hitStopUntil = 0;
+private readonly maxStopMs = 400; // Safety limit: set it to this game's longest stop.
 
-requestHitStop(ms = 45): void {
+requestHitStop(ms: number): void {
   if (this.userPaused || ms <= 0) return;
-  this.hitStopUntil = Math.max(this.hitStopUntil, performance.now() + Math.min(ms, 100));
+  this.hitStopUntil = Math.max(this.hitStopUntil, performance.now() + Math.min(ms, this.maxStopMs));
   this.physics.world.pause();
 }
 
@@ -155,7 +165,7 @@ if (this.hitStopUntil > 0) {
 }
 ```
 
-- In Godot 4, if using a one-shot timer instead of the deadline node above, pass `ignore_time_scale = true`: `await get_tree().create_timer(0.045, false, false, true).timeout`. In Three.js, gate the simulation step with `hitStopLeft > 0` while still rendering the camera shake offset.
+- In Godot 4, if using a one-shot timer instead of the deadline node above, pass `ignore_time_scale = true`: `await get_tree().create_timer(seconds, false, false, true).timeout`. In Three.js, gate the simulation step with `hitStopLeft > 0` while still rendering the camera shake offset.
 
 ## Unity 6: one owner for time, a child for the pose
 
@@ -166,15 +176,16 @@ using UnityEngine;
 
 public sealed class GameClock : MonoBehaviour
 {
+    [SerializeField] private float maxStop = 0.4f; // Safety limit: set it to this game's longest stop.
     private float stopUntil;
     public bool Paused { get; private set; }
 
     public void SetPaused(bool paused) { Paused = paused; Apply(); }
 
-    public void RequestHitStop(float seconds = 0.045f)
+    public void RequestHitStop(float seconds)
     {
         if (Paused || seconds <= 0f) return;
-        stopUntil = Mathf.Max(stopUntil, Time.unscaledTime + Mathf.Min(seconds, 0.10f));
+        stopUntil = Mathf.Max(stopUntil, Time.unscaledTime + Mathf.Min(seconds, maxStop));
         Apply();
     }
 
@@ -192,12 +203,12 @@ public sealed class GameClock : MonoBehaviour
 
 Overlapping requests merge into one deadline. A slow-motion mode becomes another reason inside `Apply`, not a second writer.
 
-- `FixedUpdate` slows with time scale and stops at 0. Set the Rigidbody's Interpolate so a 0.05 stop does not look like a stutter. Audio ignores time scale, so decide what the hit sound does.
+- `FixedUpdate` slows with time scale and stops at 0. Set the Rigidbody's Interpolate so a near-freeze does not look like a stutter. Audio ignores time scale, so decide what the hit sound does.
 - These keep moving during a stop only if told to: Animator `updateMode = UnscaledTime`, particle `main.useUnscaledTime`, and tweens through the library's unscaled option. Coroutines waiting on `WaitForSeconds` freeze at 0; use `WaitForSecondsRealtime` for anything that ends a stop.
 - Squash a child `Visual`, never the Rigidbody root: scaling the root scales its colliders. Use a bottom sprite pivot, or the pose slides off the ground. Ease with the project's tween library if installed, otherwise an owned coroutine. Stop the previous one on a repeat, and restore the captured rest scale in `OnDisable`, because a disabled object's coroutine never finishes.
 - With Cinemachine, the Brain overwrites the camera transform every frame, so moving it directly does nothing. Use `CinemachineImpulseSource.GenerateImpulse(force)` with a `CinemachineImpulseListener` on the camera, scaled by the intensity setting, and skip the call at zero. Check `manifest.json` first: Cinemachine 3 and later use `Unity.Cinemachine` and `CinemachineCamera`; 2.x uses `Cinemachine` and `CinemachineVirtualCamera`.
 - Without Cinemachine, shake a child of the camera rig and write a fresh `localPosition` each `LateUpdate`, returning to zero. A Screen Space - Overlay canvas does not shake with the camera.
-- Keep one particle system per effect with Play On Awake off, then move it and call `Emit(4)`. Instantiating a prefab per hit allocates and hitches; `UnityEngine.Pool.ObjectPool<T>` covers effects that need their own objects.
+- Keep one particle system per effect with Play On Awake off, then move it and call `Emit(count)`. Instantiating a prefab per hit allocates and hitches; `UnityEngine.Pool.ObjectPool<T>` covers effects that need their own objects.
 
 ## Pitfalls: wrong → right
 
@@ -207,10 +218,12 @@ Overlapping requests merge into one deadline. A slow-motion mode becomes another
 | Set time scale to zero and wait on a scaled timer | Use the existing unscaled clock or time coordinator so recovery can occur |
 | One resume timer per hit | Merge requests; an older timer must not end a newer stop |
 | Create emitters each frame | Reuse a bounded emitter triggered by accepted events |
+| Every event gets the same strength | Rank the moments; the strongest cue belongs to the rarest one |
 | Disable all cues for reduced motion | Remove motion while retaining readable static and audio feedback |
 
 ## Done when
 
+- [ ] The strongest moment is clearly the strongest when played beside a routine one, and matches what the player should feel.
 - [ ] Repeated events, pause during hit-stop and restart during an effect restore intended scale, camera offset and timing.
 - [ ] Intensity zero removes affected motion, including an in-progress effect; gameplay remains readable.
 - [ ] Relevant verify command above passes; record the chosen duration, amplitude and observed interaction.

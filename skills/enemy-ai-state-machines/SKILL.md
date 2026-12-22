@@ -42,7 +42,7 @@ Keep the user's behavior rules and the project's engine and version, combat and 
 ## Quick path
 
 1. Inspect perception, movement, damage authority, pause and target lifetime for the affected enemy.
-2. Note the relevant transition's condition, entry and exit effects and interruption rule; use a table for new behavior.
+2. For a new enemy, decide what it asks the player to do differently from the others, then choose states that create that. Patrol, chase and attack is one shape. An ambusher, a turret, a shield bearer, a healer, a thief or a swarm needs other states. Note each transition's condition, entry and exit effects and interruption rule.
 3. Give each enemy its own state, timers and one transition owner. Choose one authority for the strike instant.
 4. Add temporary state and timer logging where it resolves uncertainty; test one enemy, then two and a restart.
 5. Run `pixo game verify --steps check --json` for Godot, `--steps check,build` for Unity or `--steps build` for Phaser. Inspect the logs. In Phaser or Godot 4, run `pixo game playtest --script - --json` and check the logged transitions. List the Unity cases to try in the Editor.
@@ -60,7 +60,7 @@ When the task is one of these, also read the file named here before building. It
 
 ## Transition decisions
 
-Example pixel distances and times are starting values, not universal rules.
+One melee enemy, as an example of how to write the table. Its distances and times show the shape, and yours come from this enemy's role, the player's speed and playtests.
 
 | From → to | Example condition | Entry and exit decision |
 | --- | --- | --- |
@@ -81,6 +81,9 @@ Focused methods on an existing enemy. Call `tick_attack` once per physics tick o
 signal strike_requested(target: Node2D)
 enum State { PATROL, CHASE, ATTACK, FLEE }
 @export var target: Node2D
+@export var strike_at: float = 0.20
+@export var strike_reach: float = 44.0
+@export var attack_length: float = 0.55
 var state: State = State.PATROL
 var elapsed: float = 0.0
 var struck: bool = false
@@ -98,15 +101,15 @@ func tick_attack(delta: float) -> void:
 	if not is_instance_valid(target):
 		transition(State.PATROL)
 		return
-	if elapsed >= 0.20 and not struck:
+	if elapsed >= strike_at and not struck:
 		struck = true
-		if global_position.distance_to(target.global_position) <= 44.0:
+		if global_position.distance_to(target.global_position) <= strike_reach:
 			strike_requested.emit(target)
-	if elapsed >= 0.55:
+	if elapsed >= attack_length:
 		transition(State.CHASE)
 ```
 
-The slightly larger strike radius permits small motion during windup. Choose whether leaving range causes a miss or cancels the attack; preserve that choice in the test.
+A strike reach slightly larger than the range that starts the attack permits small motion during windup. Choose whether leaving range causes a miss or cancels the attack; preserve that choice in the test.
 
 - For platform movement, `RayCast2D.target_position` is local. Reposition wall and ledge probes toward requested travel and call `force_raycast_update()` before consuming a changed query.
 - Terrain-only masks avoid hitting the enemy's shape or other actors' shapes. Check floor ahead before moving; airborne status alone is not proof of safe ground.
@@ -156,12 +159,16 @@ Platform enemies steer only on X; gravity and ledge probes stay as above. For la
 
 ## Phaser 3 & Web adapter
 
-Spawn enemies at least `240 px` (or `6 m` in 3D) away from the player's spawn, and enforce `invulnUntil` (`0.6–1.0 s` i-frames) on the player so overlapping enemies never drain full HP in 4 frames:
+Spawn enemies far enough from the player's start that they can react, and give the player brief invulnerability after a hit (`invulnUntil`), because overlapping enemies otherwise drain full health in a few frames. This is the melee example above. Numbers come in through `EnemyTuning`, and the warning is a callback so each enemy can have its own:
 
 ```ts
 type EnemyState = 'patrol' | 'chase' | 'windup' | 'recover';
+interface EnemyTuning { patrolSpeed: number; chaseSpeed: number; sight: number; giveUp: number; reach: number; strikeReach: number; windup: number; recover: number }
 interface EnemyAgent {
   sprite: Phaser.Physics.Arcade.Sprite;
+  tuning: EnemyTuning;                     // Per enemy type, from the game's data file.
+  showTell: () => void;                    // Pose, sound, marker: see enemy-telegraphs.md.
+  clearTell: () => void;
   state: EnemyState;
   timer: number;
   struck: boolean;
@@ -170,31 +177,32 @@ interface EnemyAgent {
 
 function tickEnemy(e: EnemyAgent, player: Phaser.Physics.Arcade.Sprite, dt: number, onStrike: () => void): void {
   if (!e.sprite.active) return;
+  const t = e.tuning;
   const dist = Phaser.Math.Distance.Between(e.sprite.x, e.sprite.y, player.x, player.y);
   e.timer += dt;
   if (e.state === 'patrol') {
-    e.sprite.setVelocityX(e.patrolDir * 70);
+    e.sprite.setVelocityX(e.patrolDir * t.patrolSpeed);
     if (e.sprite.body?.blocked.left || e.sprite.body?.blocked.right) e.patrolDir = (e.patrolDir * -1) as 1 | -1;
-    if (dist < 180) { e.state = 'chase'; e.timer = 0; }
+    if (dist < t.sight) { e.state = 'chase'; e.timer = 0; }
   } else if (e.state === 'chase') {
-    e.sprite.setVelocityX(Math.sign(player.x - e.sprite.x) * 115);
-    if (dist > 260) { e.state = 'patrol'; e.timer = 0; }
-    else if (dist <= 38) { e.state = 'windup'; e.timer = 0; e.struck = false; e.sprite.setVelocityX(0); e.sprite.setTintFill(0xffd166); }
+    e.sprite.setVelocityX(Math.sign(player.x - e.sprite.x) * t.chaseSpeed);
+    if (dist > t.giveUp) { e.state = 'patrol'; e.timer = 0; }
+    else if (dist <= t.reach) { e.state = 'windup'; e.timer = 0; e.struck = false; e.sprite.setVelocityX(0); e.showTell(); }
   } else if (e.state === 'windup') {
     e.sprite.setVelocityX(0);
-    if (e.timer >= 0.35 && !e.struck) {
+    if (e.timer >= t.windup && !e.struck) {
       e.struck = true;
-      e.sprite.clearTint();
-      if (dist <= 48 && player.active) onStrike();
+      e.clearTell();
+      if (dist <= t.strikeReach && player.active) onStrike();
       e.state = 'recover'; e.timer = 0;
     }
-  } else if (e.state === 'recover' && e.timer >= 0.45) {
+  } else if (e.state === 'recover' && e.timer >= t.recover) {
     e.state = 'chase'; e.timer = 0;
   }
 }
 ```
 
-When interrupting an enemy (stun, phase change, death), call `e.sprite.clearTint()`, zero velocity and cancel any owned timers so a dead or stunned enemy never lands a queued strike. In Three.js, run the exact same state timer in meters (`chase < 9 m`, `attack <= 1.6 m`).
+When interrupting an enemy (stun, phase change, death), call `e.clearTell()`, zero velocity and cancel any owned timers so a dead or stunned enemy never lands a queued strike. In Three.js, run the same state timer with distances in meters.
 
 ## Unity 6 adapter
 
@@ -210,6 +218,7 @@ public sealed class EnemyAttack : MonoBehaviour
     public event Action<Transform> StrikeRequested;
     [SerializeField] private Rigidbody2D body;
     [SerializeField] private Transform target;
+    [SerializeField] private float strikeAt = 0.20f, strikeReach = 1.4f, attackLength = 0.55f;
     private float elapsed;
     private bool struck;
     public State Current { get; private set; } = State.Patrol;
@@ -227,12 +236,12 @@ public sealed class EnemyAttack : MonoBehaviour
         elapsed += Time.fixedDeltaTime;
         body.linearVelocityX = 0f; // On 3D Rigidbody, use: body.linearVelocity = new Vector3(0f, body.linearVelocity.y, 0f);
         if (target == null) { Transition(State.Patrol); return; }
-        if (elapsed >= 0.20f && !struck)
+        if (elapsed >= strikeAt && !struck)
         {
             struck = true;
-            if (Vector2.Distance(body.position, target.position) <= 1.4f) StrikeRequested?.Invoke(target);
+            if (Vector2.Distance(body.position, target.position) <= strikeReach) StrikeRequested?.Invoke(target);
         }
-        if (elapsed >= 0.55f) Transition(State.Chase);
+        if (elapsed >= attackLength) Transition(State.Chase);
     }
 }
 ```

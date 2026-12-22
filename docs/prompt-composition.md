@@ -277,6 +277,11 @@ and two steps never share a form. A step is never skipped because Game setup ans
   review to the affected flow and checks shared values against the controls and
   displays they drive. Tool-free prompts keep the screen-content guidance without
   asking the model to read a skill file. See [reviewing player flow](game-planning.md#reviewing-player-flow).
+- The same shared prompt sends existing games and approved stages to
+  [game-feel-juice](../skills/game-feel-juice/SKILL.md) and its reward file before they build a
+  jackpot, rare find or other moment the player should remember, and gives the biggest one its
+  own step. On 2026-12-22 a build whose brief centred on a jackpot never opened the skill: its
+  description offered it only for tuning existing events and no prompt named it.
 - Art makes 2-3 small style samples of the confirmed game (`concept/style-<n>.png`) and the user
   picks one or asks for changes; the pick is the style reference the plan names. Samples made with a personal key or Codex use no OpenPixo credits.
   The provider may bill separately. With only budget-paid models they cost about

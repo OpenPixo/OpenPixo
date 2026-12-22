@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import { renderProjectSkillIndex } from '@openpixo/contracts';
+import { composeOpenPixoGamePrompt, renderProjectSkillIndex } from '@openpixo/contracts';
 import { skillCwdAliasSegment, stageActiveSkill } from '../../src/cwd-aliases.js';
 import { selectDefaultProjectSkills } from '../../src/game/default-skills.js';
 import { composeProjectSkillContext, listSkills, type SkillInfo } from '../../src/skills.js';
@@ -49,6 +49,21 @@ describe('shipped skill references', () => {
         expect(linked, `${folder}/references/${file} is never linked from its SKILL.md`).toContain(`references/${file}`);
       }
     }
+  });
+
+  // An agent picks a skill from its index line. "Tune feedback on existing events" read as later
+  // polish, so a new game built its jackpot without it.
+  it('offers game-feel-juice for building big moments, and ships the files the prompt names', async () => {
+    const skill = (await listSkills(['', SKILLS_ROOT])).find(({ id }) => id === 'game-feel-juice');
+    expect(skill?.description).toMatch(/jackpot/i);
+    expect(skill?.description).toMatch(/first building/i);
+    expect(skill?.description).not.toMatch(/existing/i);
+    expect(skill?.triggers).toEqual(expect.arrayContaining(['jackpot', 'rare drop', '大奖']));
+    const rule = composeOpenPixoGamePrompt({ gamePlan: { status: 'approved' } })
+      .split('\n').find((line) => line.includes('`game-feel-juice`')) ?? '';
+    const files = [...rule.matchAll(/`(references\/[^`]+\.md)`/g)].map((match) => match[1]!);
+    expect(files).toEqual(['references/reward-moments.md']);
+    for (const file of files) expect(existsSync(path.join(SKILLS_ROOT, 'game-feel-juice', file)), file).toBe(true);
   });
 
   it('names every routed sub-skill in both UI languages', () => {

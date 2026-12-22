@@ -20,9 +20,9 @@ You decide size, motion, merging and caps. Ask first with `<question-form>` if n
 
 ## Readable at a glance
 
-- **Short life.** 0.5–0.9 s. Rise 20–40 px (at 720p) with ease-out, hold, then fade over the last third. A number on screen longer than a second is clutter.
+- **Short life.** 0.5–0.9 s. Rise 20–40 px (at 720p) with ease-out, hold, then fade over the last third. Routine numbers that outlive a second become clutter; a record hit can stay and grow.
 - **Pop on spawn.** Start at about 130 % scale and settle to 100 % in 80–120 ms. Criticals start larger (150–180 %), stay a little longer and may shake once.
-- **Size encodes importance, not value.** Two or three fixed sizes (normal, big hit, critical). Scaling continuously with damage makes late-game numbers fill the screen.
+- **Size encodes importance.** Two or three sizes (normal, big hit, critical) keep a fight readable. Where escalating numbers are the thrill, as in an idle or horde game, let them swell and take over the screen at the peak, then clear.
 - **Spread so they do not stack.** Random horizontal offset of ±10–20 px and a slight arc; alternate left and right per target.
 - **Outline, always.** A 1–2 px outline or hard shadow from the palette's darkest tone, so the number reads over any background. Tabular figures; no decimals unless damage is fractional and small.
 - **Short formats.** 1,250 becomes `1.2K` once numbers pass four digits. Heals get a `+`.

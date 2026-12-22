@@ -51,18 +51,18 @@ pixo:
 
 # Game HUD, menus and input focus
 
-Preserve the user's requested UI, project visual and input conventions, engine and version. Extend existing HUD and settings owners; the game is the whole window, so HUD, title, pause and settings are drawn inside the game canvas/engine scene—never as HTML/CSS cards or `<button>` overlays outside it.
+Preserve the user's requested UI, project visual and input conventions, engine and version. Extend existing HUD and settings owners; the game is the whole window, so HUD, title, pause and settings are drawn inside the game canvas or engine scene.
 
 ## Quick path
 
 1. Use the player's current goal and choices to select the readouts and actions. Find the authoritative state for each. Render changing values, labels and availability at runtime. Initialize from current values and subscribe once.
-2. Fit the controls to the game's viewport and input devices. Use the safe-margin zones below as examples. Keep HUD cameras/layers at `zoom = 1` outside world zoom or camera shake.
+2. Fit the controls to the game's viewport and input devices. Take the arrangement from the screen's layout image. Keep HUD cameras/layers at `zoom = 1` outside world zoom or camera shake.
 3. Give one owner responsibility for pause, input consumption and focus restoration. The local pause examples below apply when play can stop. In an online session, follow the shared simulation's pause rules and keep updating live status while a local menu is open.
 4. Run `pixo game verify` (`--steps check` on Godot, `--steps check,build` on Unity, `--steps check,build,run --screenshot` on web). Exercise affected actions with `pixo game playtest` on supported engines or in the editor when available. Inspect frames directly or use `pixo look` (text-only runs on OpenPixo credits only).
 
 ## Focused design jobs
 
-When the task is one of these, read its companion file before building; this file's look rules and the game's style reference still decide the visual style.
+When the task is one of these, read its companion file before building; the game's layout image and style reference still decide the visual style. Timings, sizes and counts in these files are starting points for a screen that has nothing better to follow.
 
 | Job | Read |
 | --- | --- |
@@ -75,20 +75,25 @@ When the task is one of these, read its companion file before building; this fil
 | Character, inventory, shop, upgrade, arena or other menu screens opened from the main screen | [references/meta-screens.md](references/meta-screens.md) |
 | Control prompts and tutorial hints | [references/tutorial-prompts.md](references/tutorial-prompts.md) |
 
-## 1280×720 layout zones & readability rules
+## Layout and readability
 
-Keep a `24 px` safe margin around a `1280×720` logical canvas so nothing clips or collides. A portrait game uses the same corners on its own canvas (for example `720×1280`); its menu screens follow [references/meta-screens.md](references/meta-screens.md), not these zones:
+The screen's layout image, then the style reference, decide where things sit, how they are framed and how big they are. Build to them, even where they break the conventions here.
 
-| Zone (`1280×720`) | Anchor & coordinates | Typical HUD content |
+With neither, start from how games of this genre arrange the screen. For a landscape action game that is often:
+
+| Place | Origin | Often holds |
 | --- | --- | --- |
-| Top-left | `(24, 24)` origin `(0, 0)` | Player HP bar/hearts, lives, primary resource |
-| Top-center | `(640, 24)` origin `(0.5, 0)` | Run timer, wave counter, boss HP bar (`560 px` wide), XP bar |
-| Top-right | `(1256, 24)` origin `(1, 0)` | Score, currency/kills (`icon + number`), minimap or pause button |
-| Bottom-left / right | `(24, 696)` / `(1256, 696)` | Weapon/ammo, skill cooldown icons, touch thumbstick/actions (`>= 44 px`) |
-| Bottom-center | `(640, 696)` origin `(0.5, 1)` | Hotbar (`4–8` slots) or dialogue box (`x: 90..1190, y: 488..694`) |
-| Center modal | `(640, 360)` origin `(0.5, 0.5)` | Pause, settings, upgrade pick or result panel (with dim backdrop) |
+| Top-left | `(0, 0)` | Health, lives, main resource |
+| Top-center | `(0.5, 0)` | Timer, wave, boss health, XP |
+| Top-right | `(1, 0)` | Score, currency, minimap, pause |
+| Bottom-left / right | `(0, 1)` / `(1, 1)` | Weapon, ammo, skills, touch controls (`>= 44 px`) |
+| Bottom-center | `(0.5, 1)` | Hotbar or dialogue |
+| Center | `(0.5, 0.5)` | Pause, settings, results, upgrade picks |
 
-- **Game HUD, not a web dashboard:** place `icon + number` or bars directly over the screen with a `2–3 px` dark stroke/shadow (`>= 4.5:1` contrast), never one bordered card per stat with verbose labels like `"Score:"` or `"Level 1"`. Reserve panels (`0.82–0.92` opacity) for modals, dialogue and inventory details.
+A card, puzzle or strategy game, or a portrait screen, has its own arrangement. Menu screens follow [references/meta-screens.md](references/meta-screens.md). Whatever the layout, keep it clear of the screen edges and device cut-outs (about `24 px` at `1280×720`).
+
+- **Values live on the game's picture:** an icon with a number, a bar, or a holder painted in the game's own materials. Frames belong to things that open, such as a modal, dialogue or item details. A bordered card around every stat with a label like `"Score:"` reads as a web dashboard.
+- **Text holds up on the busiest frame:** at least `4.5:1` contrast, from an outline, a shadow or the art behind it, whichever suits the style.
 - **Crisp text at zoom 1:** at `1280×720`, minimum text size is `16 px` (`18 px` for CJK, `20–24 px` for body/menus). Even in pixel-art games, keep the HUD Scene / `CanvasLayer` at `zoom = 1` so CJK and Latin text never pixel-shatter; style panels with integer-scaled 9-slice art or Workshop UI packs (`assets/packs/`). On web, await `document.fonts.ready` before measuring custom fonts.
 - **Title screens** ([title-screens.md](references/title-screens.md)) use full-bleed cover art, a stylized logo or display font and a clear entry action. Show only supported choices. Use a visible focus cue for directional navigation.
 
@@ -149,14 +154,14 @@ Extend the project's existing UI system (uGUI `Canvas` with `Scale With Screen S
 
 ## Three.js and plain web games: in-canvas HUD
 
-Draw HUD, title and pause inside the canvas—never as HTML `<button>` or `<div>` overlays:
+Draw HUD, title and pause inside the canvas:
 
-- **Three.js:** maintain an offscreen `1280×720` 2D `<canvas>` wrapped in a `THREE.CanvasTexture` (`tex.colorSpace = THREE.SRGBColorSpace`) on a full-screen `OrthographicCamera` quad rendered after the 3D pass (`renderer.autoClear = false; renderer.clearDepth(); renderer.render(hudScene, hudCam)`). Redraw the 2D HUD canvas when state or menu selection changes, hit-test pointer coordinates mapped to `1280×720`, and open Pause automatically on `pointerlockchange` when pointer lock exits.
+- **Three.js:** render a HUD scene with an `OrthographicCamera` after the 3D pass (`renderer.autoClear = false; renderer.clearDepth(); renderer.render(hudScene, hudCam)`). Fill it with planes textured from the UI art, an offscreen 2D `<canvas>` in a `THREE.CanvasTexture` (`tex.colorSpace = THREE.SRGBColorSpace`), or both. Redraw the canvas when state or menu selection changes, hit-test pointer coordinates mapped to the HUD's own design size, and open Pause automatically on `pointerlockchange` when pointer lock exits.
 - **2D Canvas:** draw the world, reset `ctx.setTransform(dpr, 0, 0, dpr, 0, 0)`, and draw HUD/menus in logical screen coordinates; clamp/discard paused elapsed time on resume so physics never jumps.
 
 ## Done when
 
-- [ ] HUD values subscribe to authoritative gameplay state, stay fixed at `zoom = 1` inside safe margins, and pass `>= 18 px` CJK / `>= 4.5:1` contrast over busy gameplay.
+- [ ] HUD values subscribe to authoritative gameplay state, stay fixed at `zoom = 1` clear of the screen edges, and pass `>= 18 px` CJK / `>= 4.5:1` contrast over busy gameplay.
 - [ ] Supported inputs reach the intended action without leaking input on return. Test an applicable cancel, retry or disabled state. On mobile, check touch targets and occlusion at phone size.
 - [ ] For a changed value shared across screens, test another valid value in an isolated run. Check the resulting display and action availability wherever that value is used, including after reopening a panel.
 - [ ] Inspect the relevant verification and playtest results. Compare changed menus side by side with their targets when available (`pixo game verify --screenshot --compare <image>`). Check [meta-screens.md](references/meta-screens.md) for menu guidance. Report any untested controls or missing comparisons.

@@ -8,13 +8,10 @@ import {
   ZH_CN_PROMPT_TEMPLATE_CATEGORIES,
   ZH_CN_PROMPT_TEMPLATE_COPY,
   ZH_CN_PROMPT_TEMPLATE_TAGS,
-  ZH_CN_SKILL_COPY,
 } from './content.zh-CN';
 
-type LocalizedSkillCopy = { description?: string; examplePrompt?: string };
 type LocalizedPromptTemplateCopy = Partial<Pick<PromptTemplateSummary, 'summary' | 'title'>>;
 type LocalizedContentBundle = {
-  skillCopy: Record<string, LocalizedSkillCopy>;
   promptTemplateCategories: Record<string, string>;
   promptTemplateTags: Record<string, string>;
   promptTemplateCopy: Record<string, LocalizedPromptTemplateCopy>;
@@ -22,7 +19,6 @@ type LocalizedContentBundle = {
 
 const LOCALIZED_CONTENT: Partial<Record<Locale, LocalizedContentBundle>> = {
   'zh-CN': {
-    skillCopy: ZH_CN_SKILL_COPY,
     promptTemplateCategories: ZH_CN_PROMPT_TEMPLATE_CATEGORIES,
     promptTemplateTags: ZH_CN_PROMPT_TEMPLATE_TAGS,
     promptTemplateCopy: ZH_CN_PROMPT_TEMPLATE_COPY,
@@ -66,8 +62,6 @@ export function localizeSkillPrompt(locale: Locale, skill: SkillSummary): string
     includeEnglishFallback: false,
   });
   if (inline) return inline;
-  const translated = getLocalizedContent(locale)?.skillCopy[skill.id]?.examplePrompt;
-  if (translated) return translated;
   const fallback = localizedRecordValue(locale, skill.examplePromptI18n);
   if (fallback) return fallback;
   return skill.examplePrompt ? normalizeText(skill.examplePrompt) : undefined;
@@ -78,8 +72,6 @@ export function localizeSkillDescription(locale: Locale, skill: SkillSummary): s
     includeEnglishFallback: false,
   });
   if (inline) return inline;
-  const translated = getLocalizedContent(locale)?.skillCopy[skill.id]?.description;
-  if (translated) return translated;
   const fallback = localizedRecordValue(locale, skill.descriptionI18n);
   if (fallback) return fallback;
   return normalizeText(skill.description);
