@@ -1,136 +1,66 @@
 # Screen layouts
 
-Write each zone concretely: what is in it, where, how big. "A normal HUD" gives the model nothing to draw. Sizes are shares of a 16:9 screen; keep about 4% clear at every edge.
+Take counts, readouts and controls from this game's confirmed moment; the rows below show what usually makes a genre recognisable. Write each part concretely: what it is, where it sits, how big against the player, a tile or the screen. "A normal HUD" gives the model nothing to draw.
 
-## HUD rules
+**HUD.** Start from the decision the player faces and name each readout that serves it, where it sits and the text it shows. The play area keeps most of the screen unless the genre frames it with a panel. Some games and moments need no HUD. Exact numbers help when a threshold matters; a bar is enough for a quick sense of health. A prompt sits by its target and uses this device's key ("[E] Fish").
 
-- **Space.** The play area, where the main verb happens, is 70–85% of the screen. The HUD covers about 10–15% of it, except where the genre's frame has its own panel (a vertical shooter's side panel, at most a third of the width). A genre that shows almost no HUD (precision platformer, horror, exploration) gets "none" or one element.
-- **HUD content.** Start with the decision the player faces. Name each needed readout, where it sits and the text it shows. A framed top bar or bottom navigation fits only when those controls are available here.
-  - Show exact numbers when a threshold matters. For a quick sense of remaining health a bar can be enough.
-  - Use the current device's bindings when the player needs a prompt. Keep a context prompt close to its target, e.g. "[E] Fish".
-- **Placement.** Items go by corner, sized against the player or a tile. Never use a pixel rectangle: the model draws a box that size.
+## Build it the way an engine would
 
-## Build it the way the engine would
+A screen reads as a game when its world is put together the way an engine would build it, and as an illustration when it is painted as one picture. Pick the method for the look and perspective, then describe the world in its terms.
 
-A screen reads as a game when its world is put together the way an engine would build it, and as an illustration when it is drawn as one picture. Pick the build method for the look and perspective, then write the World line in its terms.
-
-| Build method | Typical games | What the World line says |
+| Build method | Typical games | What to say about the world |
 | --- | --- | --- |
 | **Tile map** | top-down RPG or adventure, farming, stealth, tactics, builder | paths run along rows and columns and turn at right angles; edges step in whole tiles; borders are rows of identical trees, rocks or walls; buildings sit on the grid facing the camera; props repeat |
-| **Painted layers** | hand-painted platformer, metroidvania, side-scroller | a walkable foreground whose top edges are clearly the floor; 3–5 parallax layers, lighter and simpler with distance; a dark silhouette layer in front; props reused instead of tiles |
+| **Painted layers** | hand-painted platformer, metroidvania, side-scroller | a walkable foreground whose top edges are clearly the floor; a few parallax layers, lighter and simpler with distance; a dark silhouette layer in front; props reused |
 | **Rooms on a backdrop** | point-and-click, visual novel, card or turn-based battle stage | one painted room or stage per screen; characters as separate sprites at one scale on the floor line; usable things stand apart from the backdrop |
 | **Sprites in a 3D scene** | HD-2D, billboard sprites | a small 3D diorama of repeated blocks or models, a tilted fixed camera with real perspective, flat sprites standing upright in it |
-| **3D kit** | stylised 3D adventure, racing, survival | a real 3D camera; the world assembled from a small kit of repeated models on a visibly tiled ground; a frame rendered by a real-time engine (volumes, cast shadows, depth), never a drawing of a 3D place |
-| **UI screen** | card hand, rhythm lanes, management, idle, puzzle board | the interface is the play area: a board, lanes, a hand or a grid fills most of the screen, in front of a scene (a stage, a character, a place) that fills the rest |
+| **3D kit** | stylised 3D adventure, racing, survival | a real 3D camera; the world assembled from a small kit of repeated models on a visibly tiled ground; rendered by a real-time engine with volume and cast shadows |
+| **UI screen** | card hand, rhythm lanes, management, idle, puzzle board | the interface is the play area: a board, lanes, a hand or a grid leads, in front of a scene (a stage, a character, a place) that fills the rest |
 
-Use these composition cues for open world views. A bounded puzzle board, fixed room or symmetrical playfield keeps its actual edges, spacing and centre.
+For an open world, describe a window onto a bigger level: it runs off at least two edges, positions are uneven and off-centre, and landmarks and theme objects are props at play size rather than the centrepiece. Name the culture of its buildings ("a Chinese mountain gate with a tiled roof"). Words for one big picture (sweeping, winding, a scenic vista, a lone hero) bring back the illustration; describe the pieces. A puzzle board, single room or symmetrical field keeps its real edges, spacing and centre.
 
-- **A window, not a diorama.** A play screen looks onto a bigger level: the level runs off at least two edges. Nothing is mirrored, no landmark sits dead centre, and no part of the screen is left empty.
-- **Uneven positions.** Give positions off-centre and uneven (a ledge from 8% to 52%).
-- **Theme nouns at prop size.** A theme noun in the Game line (a bell, a statue) appears at prop size in the World line, or the model makes it the centrepiece.
-- **Culture named.** Every building's culture is named ("a Chinese mountain gate with a tiled roof").
-- **Props of the game's world.** Props belong to this game's world and genre, never borrowed from a neighbouring genre.
-- **Pieces, not panoramas.** Words for one big picture (sweeping, winding, a scenic vista, a lone hero) belong to no build method; describe the pieces.
-
-> Example, tile map: "Built on the tile grid like a 2D tile engine map. The lake fills the right 45%, its bank stepping in whole-tile steps with repeated stone edge tiles. A path of path tiles runs across the upper third and turns at a right angle down the left side. Rows of identical round trees line the top and left edges. A hut at the top right, its door facing the camera."
+> Example, tile map: "Built on the tile grid like a 2D tile engine map. The lake fills the right side, its bank stepping in whole tiles with repeated stone edges. A path of path tiles runs across the upper third and turns at a right angle down the left. Rows of identical round trees line the top and left edges. A hut at the top right, its door facing the camera."
 
 ## Gameplay screens
 
-These are placement examples. Take counts, readouts and available controls from the confirmed moment or actual game state. Skip any element the current design lacks.
-
-**Top-down adventure, RPG, stealth or life sim**
-- **Area and moment:** a walkable area bounded by repeated edges, with buildings showing their front walls and doors. An RPG shows exploration: the player facing an NPC mid-conversation, 2–4 other people, signs and doors, and a dialogue box (name plate, one short sentence). Combat is a separate screen.
-- **HUD:** time or day and money small in the corners, plus one context prompt.
-- **Farming:** the avatar on a field of many crop rows, a 10–12 slot hotbar, clock, date and season.
-- **Camera:** an RPG or town camera is closer, 15–18 tiles across, with the player one tile tall.
-
-**Side-view platformer or metroidvania**
-- **Level:** ground at two or more heights and 2–3 platform levels, with the player left of centre facing right. Enemies come in a group or at different heights.
-- **HUD:** health top left, a collectible count or minimap top right, and nothing over the lower half.
-- **Precision platformer:** a dense one-screen room of tiles and hazards, with almost no HUD.
-
-**Survivors-like**
-- **Horde:** the player in the centre, with 60–150 enemies closing in as a loose ring and streams, never evenly spread. Gems lie where enemies died, and 3–4 weapon effects show at once.
-- **HUD:** an XP bar across the top with the level, the timer at top centre, kills and gold at top right.
-
-**Twin-stick or arena shooter**
-- **Arena:** a room with walls and cover, and 10–30 enemies in groups, some firing. Bullets fill the screen, and the aim reticle sits away from the player.
-- **HUD:** health, weapon and ammo, and the wave counter.
-
-**Isometric action roguelike**
-- **Room:** one room with 6–12 enemies of 2–3 kinds, red ground warnings and a hazard, the hero mid-dash, and an exit visible.
-- **Walls:** walls only along the room's far sides; the near sides are cut away and show the floor's edge, so nothing hides the hero.
-- **HUD:** health and ability icons bottom left, currency top right.
-
-**Vertical shooter or danmaku**
-- **Field:** a tall field, the full height and about 45% of the width, and a narrow side panel (hi-score, lives, bombs) with art filling the rest.
-- **Action:** a player 3–4% of the screen height with a hit dot, and 200–500 bullets in overlapping patterns.
-
-**Deckbuilder or card battle**
-- **Stage:** the upper 55% has the player left and 1–3 enemies right, each with a health bar and an intent icon.
-- **Cards and HUD:** a fanned hand of 5, the energy, draw and discard piles, and End turn. Health, gold and relics run across the top.
-
-**Turn-based RPG battle**
-- **Stage:** the party and the enemies on a battle stage, set near and far when the genre stages them that way, each on a ground ellipse.
-- **Commands:** a short list of words with a selection marker on one panel, never a stack of buttons. The party's names and bars sit beside it, with a message line above or below.
-
-**Visual novel or dialogue scene**
-- **Scene:** a full-screen backdrop with one or two characters from the waist up.
-- **Text:** a dialogue box in the bottom 25–30% with a name plate and two lines, and small menu icons.
-
-**Grid tactics**
-- **Map:** 10×10 tiles or more with height steps, water or cliffs, and 4–6 units a side. The move range shows as a diamond and the targets in red.
-- **HUD:** a unit card with portrait, name and HP numbers, and the turn order.
-
-**Tower defense**
-- **Path:** the enemy path from an edge to the base, 4–6 build spots, a wave on the path and towers firing.
-- **HUD:** base health, money and wave counter, and a tower bar with prices.
-
-**Management, builder or city**
-- **Map:** the map on its grid filling the screen, some way into the game, with buildings, roads and workers.
-- **HUD:** a resource bar across the top and a build menu.
-
-**Puzzle on a grid**
-- **Board:** 75–85% of the height in a decorated frame, its pieces glossy and shuffled with no repeating pattern.
-- **Sides:** the level, goal icons and moves left on one side; a theme scene and boosters on the other.
-
-**Kart or arcade racer**
-- **Track:** a chase camera with 3–7 rival karts ahead and beside, and item boxes or boost pads ahead.
-- **HUD:** position large, lap, the item slot and a minimap.
-
-**First-person 3D**
-- **View:** the held item lower right, and the usable object at the reticle with its prompt.
-- **HUD:** what the game counts, small.
-
-**Third-person 3D**
-- **Player:** about 1/3 of the screen height, back to the camera, on the ground, with the path ahead.
-- **HUD:** health top left, and skills with cooldowns bottom right.
+| Genre | What makes the screen recognisable | Usually on the HUD |
+| --- | --- | --- |
+| Top-down adventure, RPG, life sim | a walkable area bounded by repeated edges, buildings showing their front walls and doors; an RPG shows exploration, such as a talk with someone and a short dialogue box; farming shows rows of crops and a tool hotbar | time or day, money, one context prompt |
+| Side-view platformer, metroidvania | ground and platforms at several heights with a readable route, the player off-centre facing the way ahead; a precision platformer is one dense room of tiles and hazards | health, a count or minimap in the top corners; almost nothing for a precision platformer |
+| Survivors-like | a horde that feels too many, closing in as a loose ring and streams, gems where enemies died, several weapon effects at once | XP bar and level, timer, kills, gold |
+| Twin-stick or arena shooter | a room with walls and cover, enemies in groups, some firing, the aim reticle away from the player | health, weapon and ammo, wave |
+| Isometric action roguelike | one room with a mixed group of enemies, ground warnings and a hazard, the hero mid-action, an exit in sight; walls only along the far sides so nothing hides the hero | health and abilities, currency |
+| Vertical shooter, danmaku | a tall field, a small player with a visible hit dot, dense overlapping bullet patterns; on a wide screen a side panel or art fills the rest | score, lives, bombs |
+| Deckbuilder, card battle | the player and the enemies facing each other above, each enemy with health and what it will do next; the hand fanned below with energy, piles and End turn | health, gold, relics |
+| Turn-based RPG battle | party and enemies on a battle stage; a short list of command words with a marker on one panel, the party's names and bars beside it | a message line |
+| Match, merge or puzzle board | the board leads in a frame that suits the setting, pieces told apart at a glance by colour and shape, shuffled with no repeating pattern | level, goal, moves left; extras only if the game has them |
+| Auto-battler, formation battle | both sides in clear rows or on a grid, who fights whom readable, one clash in progress | round, health, currency |
+| Grid tactics | a map with height, water or cliffs, a few units a side, the move range and targets marked | unit card, turn order |
+| Tower defense | the enemy path from edge to base, build spots, a wave on the path, towers firing | base health, money, wave, a tower bar with prices |
+| Management, builder, city | the map on its grid, some way into the game, with buildings, roads and workers | resource bar, build menu |
+| Visual novel, dialogue scene | a full-screen backdrop, one or two characters from the waist up, a dialogue box with a name plate at the bottom | small menu icons |
+| Kart or arcade racer | a chase camera, rivals ahead and beside, pickups or boost pads on the track | position, lap, item, minimap |
+| First-person 3D | the held item at the lower right, the usable object at the reticle with its prompt | what the game counts, small |
+| Third-person 3D | the player from behind, on the ground, the way ahead in view | health, skills with cooldowns |
 
 ## Other screens
 
-For each planned screen missing from the master, follow step 6 and template 3 after approval. Reuse the master's art style, panel material, buttons and fonts. Each image is that screen's build target.
+Each planned screen the master does not show gets its image by step 6 and template 3. Reuse the master's art style, panel material, buttons and fonts.
 
-**Start with the player's decision.** Use the brief and the current game's rules to select content. For example, a results screen may show why a run ended and one retry action. Include rewards only when the player earned them.
+Take the content from the current rules. A results screen may show why a run ended and one way to retry, with rewards only when they were earned. Then pick the layout that shows it best at the target size: a panel over the dimmed game, a retro command list and a compact puzzle overlay can all be right.
 
-Choose the layout that exposes this information at the target size. A panel over the dimmed game, a retro command list or a compact puzzle overlay can all work. Describe the layout in one phrase, then specify its actual content.
+Make the selected item, comparison or result the first thing the eye finds. Show costs and gains by their action, apart from the amount owned. Put details beside the selection. Empty slots belong when they show how much room is left, and open space is fine.
 
-Use these layout ideas only for supported features.
-
-- **Emphasis.** Make the selected item, comparison, decision or result the first thing the eye finds.
-- **Capacity.** Show empty slots when they tell the player how much space remains. Preserve useful open space.
-- **Costs and gains.** Show the real cost or gain near its action and distinguish it from the amount owned.
-- **Details.** Place them beside the selected item if space permits, or in a compact panel with a clear way back.
-
-| Screen | The usual layout (in this game's own setting) |
+| Screen | A familiar layout, in this game's own setting |
 | --- | --- |
-| Title | a scene from the game's world, the logo upper centre, a start action or the available menu entries below |
-| Pause | game scene dimmed, resume and any supported actions on a centred panel |
-| Character or loadout | the hero large in the middle, equipment slots on both sides, power and key stats below |
-| Inventory | one large panel over the dimmed game scene: a grid of item slots in quality colours with levels, category tabs along its top or side, a detail card beside the selected item, the capacity and a bulk action at the bottom |
-| Shop | the goods grid in the middle, category tabs in a column on the left, currencies top right, each item with icon, name and a price badge |
-| Upgrade, forge or crafting | selected item, before and after values, cost and main action. Show odds only for a chance-based rule |
-| Arena, map or level select | rivals with their power and a challenge button, or nodes on a map |
-| Results | a banner showing the outcome, earned rewards if any, and the available next actions |
-| Battle (when separate) | as the turn-based battle row, in the master's look |
+| Title | a scene from the game's world, the logo, a start action or the menu entries the game has |
+| Pause | the game scene dimmed, resume and the supported actions |
+| Character or loadout | the hero large, equipment around them, power and key stats |
+| Inventory | a grid of item slots over the dimmed game, categories, a detail card for the selected item |
+| Shop | the goods with icon, name and price, categories, the money owned |
+| Upgrade, forge or crafting | the selected item, values before and after, cost and the main action; odds only for a chance-based rule |
+| Arena, map or level select | rivals with their power and a challenge action, or places on a map |
+| Results | the outcome, earned rewards if any, the next actions |
+| Battle (when separate) | its genre's row above, in the master's look |
 
-**Review the target.** Check that counts and actions fit the chosen state, including empty or locked cases. Correct generic web controls, confusing hierarchy or inconsistent styling. Keep intentional gaps and sparse screens when they help the player.
+**Check the target** before it is built from: counts and actions fit the state shown, the hierarchy is clear, and nothing looks like a web page's default controls.

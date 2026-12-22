@@ -5,10 +5,10 @@
   "version": "0.1.0",
   "title": "Matching game art set",
   "title_i18n": { "en": "Matching game art set", "zh-CN": "风格统一的游戏美术" },
-  "description": "Generate new sprites, props, tiles, icons, backgrounds and 3D concept images that match the game's style reference, using one style sheet and a fixed prompt template per asset family.",
+  "description": "Generate new sprites, props, tiles, icons, backgrounds and 3D concept images that match the game's style reference, from one shared style line and approved originals.",
   "description_i18n": {
-    "en": "Generate new sprites, props, tiles, icons, backgrounds and 3D concept images that match the game's style reference, using one style sheet and a fixed prompt template per asset family.",
-    "zh-CN": "按游戏的风格参考图生成新的角色、道具、瓦片、图标、背景和 3D 概念图：一份风格说明，每类素材一个固定的提示词模板。"
+    "en": "Generate new sprites, props, tiles, icons, backgrounds and 3D concept images that match the game's style reference, from one shared style line and approved originals.",
+    "zh-CN": "按游戏的风格参考图生成新的角色、道具、瓦片、图标、背景和 3D 概念图：共用一句风格说明，并以确认过的原图为准。"
   },
   "license": "Apache-2.0",
   "author": { "name": "OpenPixo" },
@@ -25,8 +25,8 @@
     {
       "title": "Write the style sheet",
       "title_i18n": { "zh-CN": "写风格说明" },
-      "prompt": "Look at the style reference in concept/ and write art/style-sheet.md: the style line, what to avoid, the view, sizes and heights for the characters in the plan. Do not generate anything yet.",
-      "prompt_i18n": { "zh-CN": "看 concept/ 里的风格参考图，写出 art/style-sheet.md：风格句、要避免的东西、视角，以及计划里各角色的尺寸和身高比例。先不要生成任何图。" }
+      "prompt": "Look at the style reference in concept/ and write art/style-sheet.md: the style line, the view, sizes and heights for the characters in the plan. Do not generate anything yet.",
+      "prompt_i18n": { "zh-CN": "看 concept/ 里的风格参考图，写出 art/style-sheet.md：风格句、视角，以及计划里各角色的尺寸和身高比例。先不要生成任何图。" }
     },
     {
       "title": "Add an enemy variant",

@@ -4,12 +4,12 @@ Each row maps a look to its installed style (its prompt and palette are in the s
 
 ## Choosing
 
-1. The user named a look: take that row.
-2. The user named a game: identify the requested visual traits and choose the closest row. Across eras, vary rendering within the confirmed perspective. Only ask about the camera if it is still undecided and materially changes play.
-3. The user attached a picture: read it into a custom row (colour as a player sees it, material and light, outline, UI motif, detail, camera).
-4. Only a genre: the look most players picture for it, plus Game setup's style.
+- **The user named a look:** take that row.
+- **The user named a game:** work out which visual traits they mean and choose the closest row. Ask about the camera only if it is still open and changes how the game plays. The title stays out of the prompt; its look goes in as plain words.
+- **The user attached a picture:** read it into a row of your own: colour as a player sees it, material and light, outline, UI motif, detail, camera.
+- **Only a genre:** the look most players picture for it, plus Game setup's style.
 
-A named game or look word gives the rendering in plain words; the title never goes into a prompt. Reason the way these examples do:
+Ask what a fan would name first:
 
 | The user says | What a fan names first |
 | --- | --- |
@@ -54,9 +54,9 @@ The UI frame language is for menus, dialogue, inventories and toolbars; the in-p
 | Painted | hand-painted fantasy, watercolor, paper cutout, dark gothic, ink and woodcut, ink wash |
 | 3D | toon, low-poly, retro 32-bit, voxel |
 
-When the user's words leave the look open, candidates from different families show real alternatives. Two rules hold whatever the family:
+When the user's words leave the look open, candidates from different families show real alternatives. Two things seen in tests:
 
-- **Flat vector:** a candidate only when the user asks for flat or minimal or Game setup's style is flat; as a contrast it renders as a prototype.
-- **Tile maps:** pixel or painted tiles; clean cel and flat vector make a tile world look like stickers.
+- **Flat vector** came out looking like a prototype unless the user wanted flat or minimal.
+- **Tile maps** came out best with pixel or painted tiles; in clean cel or flat vector the world tended to look like stickers.
 
-A look that usually builds another way says so in its World line: the look decides the rendering, the build method decides how the world is put together. At most one secondary look adds its palette or motifs, and the DNA says which comes from which.
+The look decides the rendering and the build method decides how the world is put together; say so when a look usually builds another way. A second look may lend its palette or motifs, and the DNA says which comes from which.

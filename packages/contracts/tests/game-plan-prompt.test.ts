@@ -645,6 +645,38 @@ describe('a game is a game, not a webpage', () => {
       expect(composeOpenPixoGamePrompt({ gamePlan, streamFormat: 'plain' })).not.toContain('game-feel-juice');
     }
   });
+  // Most recent games were card, merge and auto-battle games, and no skill covered their rules. A
+  // skill the prompt does not name is easily missed (2026-12-22 comparison).
+  it('names the turn-based rules skill before such rules are written, new game or existing', () => {
+    for (const gamePlan of [null, { status: 'approved' as const }]) {
+      const rule = composeOpenPixoGamePrompt({ gamePlan }).split('\n').find(line => line.includes('`turn-based-rules`'));
+      expect(rule).toContain('if listed in Project skills');
+      for (const kind of ['turn-based', 'card', 'merge', 'auto-battle']) expect(rule).toContain(kind);
+    }
+  });
+
+  // 2026-12-22: every screenshot matched its target while a frame burst showed the merge vanishing in
+  // one frame and a battle opening with a second of nothing.
+  it('sends a big moment to a review in motion before its stage is called done', () => {
+    for (const gamePlan of [null, { status: 'approved' as const }]) {
+      const rule = composeOpenPixoGamePrompt({ gamePlan }).split('\n').find(line => line.includes('`game-feel-review`'));
+      expect(rule).toContain('if listed in Project skills');
+      expect(rule).toMatch(/flat/);
+      expect(rule).toMatch(/before you call a stage with such a moment done/);
+      // The verification rules allow one replay and an unopened overview; without this the two disagree.
+      expect(rule).toMatch(/own small budget/);
+      expect(rule).toMatch(/overview images opened/);
+    }
+  });
+
+  it('keeps both new skills out of planning and text-only prompts', () => {
+    for (const id of ['turn-based-rules', 'game-feel-review']) {
+      expect(composeOpenPixoGamePrompt({ gamePlan: planning })).not.toContain(id);
+      for (const gamePlan of [planning, null, { status: 'approved' as const }]) {
+        expect(composeOpenPixoGamePrompt({ gamePlan, streamFormat: 'plain' })).not.toContain(id);
+      }
+    }
+  });
   const block = blockOf(composeOpenPixoGamePrompt({}), GAME_SHAPE_BLOCK_HEADING);
 
   it('makes a web game the whole window, drawn as in-game scenes', () => {

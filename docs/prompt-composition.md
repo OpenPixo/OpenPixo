@@ -282,6 +282,11 @@ and two steps never share a form. A step is never skipped because Game setup ans
   jackpot, rare find or other moment the player should remember, and gives the biggest one its
   own step. On 2026-12-22 a build whose brief centred on a jackpot never opened the skill: its
   description offered it only for tuning existing events and no prompt named it.
+- Two more lines there name [turn-based-rules](../skills/turn-based-rules/SKILL.md) before the rules
+  of a card, match, merge, tactics, puzzle or auto-battle game are written, and
+  [game-feel-review](../skills/game-feel-review/SKILL.md) before a stage with a big moment is called
+  done. Both stay out of planning and text-only prompts. The review records bursts of frames
+  because still screenshots passed a game whose merge vanished in a single frame (2026-12-22).
 - Art makes 2-3 small style samples of the confirmed game (`concept/style-<n>.png`) and the user
   picks one or asks for changes; the pick is the style reference the plan names. Samples made with a personal key or Codex use no OpenPixo credits.
   The provider may bill separately. With only budget-paid models they cost about

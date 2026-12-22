@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import { composeOpenPixoGamePrompt, renderProjectSkillIndex } from '@openpixo/contracts';
+import { composeOpenPixoGamePrompt, parseGamePlaytestRequest, renderProjectSkillIndex, type GamePlaytestStep } from '@openpixo/contracts';
 import { skillCwdAliasSegment, stageActiveSkill } from '../../src/cwd-aliases.js';
 import { selectDefaultProjectSkills } from '../../src/game/default-skills.js';
 import { composeProjectSkillContext, listSkills, type SkillInfo } from '../../src/skills.js';
@@ -64,6 +64,34 @@ describe('shipped skill references', () => {
     const files = [...rule.matchAll(/`(references\/[^`]+\.md)`/g)].map((match) => match[1]!);
     expect(files).toEqual(['references/reward-moments.md']);
     for (const file of files) expect(existsSync(path.join(SKILLS_ROOT, 'game-feel-juice', file)), file).toBe(true);
+  });
+
+  it('offers the turn-based rules and feel review skills on every engine once a game is being built', async () => {
+    const catalog = await listSkills(['', SKILLS_ROOT]);
+    const added = ['game-feel-review', 'turn-based-rules'];
+    for (const engine of ['unknown', 'godot', 'phaser', 'threejs', 'unity']) {
+      const building = selectDefaultProjectSkills({ catalog, engine }).map(({ id }) => id);
+      expect(building, engine).toEqual(expect.arrayContaining(added));
+      const planning = selectDefaultProjectSkills({ catalog, engine, planning: true }).map(({ id }) => id);
+      for (const id of added) expect(planning, engine).not.toContain(id);
+    }
+    const description = (id: string) => catalog.find((skill) => skill.id === id)?.description ?? '';
+    for (const kind of [/card/i, /merge/i, /auto-battle/i, /puzzle/i]) expect(description('turn-based-rules')).toMatch(kind);
+    expect(description('game-feel-review')).toMatch(/frames/i);
+    expect(description('game-feel-review')).toMatch(/flat/i);
+  });
+
+  // The playtest refuses a script it cannot run, so an agent copying a broken example loses the review.
+  it('gives the feel review a burst script the playtest accepts', () => {
+    const text = readFileSync(path.join(SKILLS_ROOT, 'game-feel-review', 'SKILL.md'), 'utf8');
+    const scripts = [...text.matchAll(/```json\r?\n([\s\S]*?)```/g)].map((match) => JSON.parse(match[1]!) as GamePlaytestStep[]);
+    const [, seconds, width, height] = text.match(/--duration (\d+) --viewport (\d+)x(\d+)/) ?? [];
+    expect(scripts.length).toBeGreaterThan(0);
+    for (const script of scripts) {
+      const captures = script.filter((step) => 'capture' in step);
+      expect(captures.length).toBeGreaterThanOrEqual(6);
+      expect(() => parseGamePlaytestRequest({ script, durationMs: Number(seconds) * 1000, viewport: { width: Number(width), height: Number(height) } })).not.toThrow();
+    }
   });
 
   it('names every routed sub-skill in both UI languages', () => {
