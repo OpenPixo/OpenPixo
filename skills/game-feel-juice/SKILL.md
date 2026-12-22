@@ -49,7 +49,7 @@ Every number in this skill is an example that shows the units and the API. Pick 
 3. Start a strong or peak moment bolder than feels safe, play it, then pull back to where it still reads. A timid first pass tends to stay timid.
 4. Apply visual changes to a presentation child and route camera and time effects through their existing owners.
 5. Retain or add an intensity or reduced-motion control for the affected motion; compare enabled, disabled and repeated events.
-6. Run `pixo game verify --steps check --json` for Godot, `--steps check,build` for Unity or `--steps build` for Phaser, then play the action at normal speed. For a strong or peak moment, capture several frames across it with `pixo game playtest` where supported: a single still cannot show whether it hits.
+6. Run `pixo game verify --steps check --json` for Godot, `--steps check,build` for Unity or `--steps build` for Phaser, then play the action at normal speed. For a strong or peak moment, capture several frames across it with `pixo game playtest` where supported: a single still cannot show whether it hits. `game-feel-review`, when listed, says how to record and judge it.
 
 Add `--project <id>` when `PIXO_PROJECT_ID` is absent. Inspect exposed values with `pixo game tuning list --json` only when source tuning helps the task.
 
