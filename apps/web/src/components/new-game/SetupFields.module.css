@@ -1,0 +1,252 @@
+/* The optional setup fields both new-game popups share. The --ng-* motion
+   tokens come from `.launcherDialog` in NewGameDialog.module.css. */
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-8, 8px);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.label {
+  display: flex;
+  align-items: baseline;
+  gap: var(--spacing-8, 8px);
+  padding: 0;
+  margin: 0;
+  font-size: var(--font-size-14, 14px);
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+/* `.modal label` stacks a label's children; keep these on one row. */
+.field .label,
+.more .toggleRow { flex-direction: row; }
+
+.textarea {
+  font-size: var(--font-size-15, 15px);
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.hint {
+  margin: 0;
+  font-size: var(--font-size-13, 13px);
+  line-height: 1.45;
+  color: var(--text-soft);
+}
+
+/* ---------- compact toggles ---------- */
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-6, 6px);
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-4, 4px);
+  height: 34px;
+  padding: 0 var(--spacing-12, 12px);
+  border: var(--stroke-thin, 1px) solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--bg-app);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--font-size-14, 14px);
+  cursor: pointer;
+  transition:
+    border-color var(--ng-exit) var(--ng-ease),
+    background-color var(--ng-exit) var(--ng-ease),
+    color var(--ng-exit) var(--ng-ease),
+    transform var(--ng-exit) var(--ng-ease);
+}
+
+.chip:hover { border-color: var(--border-strong); background: var(--bg-fill-tertiary); }
+.chip:active { transform: scale(0.97); }
+
+.chip[data-selected='true'] {
+  border-color: var(--selected);
+  background: var(--selected);
+  color: var(--accent-contrast);
+  transition-duration: var(--ng-enter);
+}
+
+.chip:focus-visible { outline: var(--stroke-thick, 2px) solid var(--selected); outline-offset: 2px; }
+
+.chipTick {
+  display: grid;
+  place-items: center;
+  width: 0;
+  overflow: hidden;
+  opacity: 0;
+  transition: width var(--ng-exit) var(--ng-ease), opacity var(--ng-exit) var(--ng-ease);
+}
+
+.chip[data-selected='true'] .chipTick {
+  width: 12px;
+  opacity: 1;
+  transition-duration: var(--ng-enter);
+}
+
+.architectureGrid {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+  gap: var(--spacing-12, 12px);
+}
+
+/* ---------- "More settings" ---------- */
+
+.more {
+  display: flex;
+  flex-direction: column;
+  border-top: var(--stroke-thin, 1px) solid var(--border-soft);
+}
+
+.moreToggle {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: var(--spacing-6, 6px);
+  height: auto;
+  padding: var(--spacing-12, 12px) 0 var(--spacing-4, 4px);
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--font-size-14, 14px);
+  font-weight: 500;
+  cursor: pointer;
+  transition: color var(--ng-exit) var(--ng-ease);
+}
+
+.moreToggle:hover { color: var(--text-strong); }
+.moreToggle:focus-visible { outline: var(--stroke-thick, 2px) solid var(--selected); outline-offset: 2px; border-radius: var(--radius-sm); }
+
+.moreChevron {
+  transform: rotate(-90deg);
+  transition: transform var(--ng-exit) var(--ng-ease);
+}
+
+.more[data-open='true'] .moreChevron {
+  transform: none;
+  transition-duration: var(--ng-enter);
+}
+
+.moreBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-20, 20px);
+  padding: var(--spacing-12, 12px) 0 var(--spacing-4, 4px);
+}
+
+.toggleRow {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: var(--spacing-10, 10px);
+  padding: var(--spacing-12, 12px) var(--spacing-14, 14px);
+  border: var(--stroke-thin, 1px) solid var(--border-soft);
+  border-radius: var(--radius-md);
+  background: var(--bg-fill-tertiary);
+  cursor: pointer;
+}
+
+.toggleRow[data-tone='brand'] {
+  border-color: color-mix(in srgb, var(--brand-ink) 30%, var(--border-soft));
+  background: var(--brand-surface);
+}
+
+.toggleRow input[type='checkbox'] { flex: none; width: auto; height: auto; margin: 3px 0 0; accent-color: var(--selected); }
+
+.toggleRow > span {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--font-size-14, 14px);
+  color: var(--text-strong);
+}
+
+/* ---------- resolution ---------- */
+
+.resolutionGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+  gap: var(--spacing-8, 8px);
+}
+
+.resolution {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  height: auto;
+  min-width: 0;
+  padding: var(--spacing-10, 10px) var(--spacing-12, 12px);
+  border: var(--stroke-thin, 1px) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-app);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--ng-exit) var(--ng-ease), background-color var(--ng-exit) var(--ng-ease);
+}
+
+.resolution[aria-checked='true'] {
+  border-color: var(--selected);
+  background: var(--selected-soft);
+  transition-duration: var(--ng-enter);
+}
+
+.resolution:hover { border-color: var(--border-strong); }
+.resolution:focus-visible { outline: var(--stroke-thick, 2px) solid var(--selected); outline-offset: 2px; }
+
+.resolutionSize {
+  font-family: var(--mono);
+  font-size: var(--font-size-14, 14px);
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.resolutionLabel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px var(--spacing-6, 6px);
+  font-size: var(--font-size-13, 13px);
+  color: var(--text-muted);
+}
+
+.suggested {
+  padding: 0 var(--spacing-6, 6px);
+  border-radius: var(--radius-pill);
+  background: var(--brand-surface);
+  color: var(--brand-ink);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+}
+
+.customSize {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-8, 8px);
+  max-width: 280px;
+  color: var(--text-soft);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chip,
+  .chipTick,
+  .moreChevron { transition: none; }
+  .chip:active { transform: none; }
+}

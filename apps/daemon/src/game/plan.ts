@@ -4,10 +4,13 @@ import {
   GAME_ENGINE_NAMES,
   GAME_PLAN_PROJECT_KINDS,
   GAME_PLAN_RECORD_MAX_CHARS,
+  type ArtStyle,
   type GameEngineId,
   type GameEngineOption,
+  type GamePlanArtStyle,
   type GamePlanPromptInput,
   type GamePlanState,
+  type GameProjectSetup,
   type ProjectMetadata,
 } from '@openpixo/contracts';
 import { listGameTemplates } from './templates.js';
@@ -128,12 +131,18 @@ export async function gameEngineOptions(
   return [...options.values()];
 }
 
+/** Every installed look by name; the ones the user picked to compare also carry the notes their samples need. */
+export function planArtStyles(styles: readonly ArtStyle[], setup: GameProjectSetup | null | undefined): GamePlanArtStyle[] {
+  const compared = setup?.art?.styleOptions ?? [];
+  return styles.map(({ id, title, prompt, negativePrompt }) => ({ id, title, ...(compared.includes(id) ? { prompt, negativePrompt } : {}) }));
+}
+
 /** The plan facts one run's prompt needs; null when the project has no plan state. */
 export async function gamePlanPromptInput(
   metadata: Pick<ProjectMetadata, 'gamePlan'> | null | undefined,
   deps: {
     engineOptions: () => Promise<GameEngineOption[]>;
-    artStyles: () => ReadonlyArray<{ id: string; title: string }>;
+    artStyles: () => ReadonlyArray<GamePlanArtStyle>;
     engineKnown: boolean;
   },
 ): Promise<GamePlanPromptInput | null> {

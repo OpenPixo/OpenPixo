@@ -189,12 +189,19 @@ export interface GameEngineOption {
   missingTools: string[];
 }
 
+export interface GamePlanArtStyle {
+  id: string;
+  title: string;
+  prompt?: string | undefined;
+  negativePrompt?: string | undefined;
+}
+
 /** What the game prompt needs about the plan; the daemon fills it per run. */
 export interface GamePlanPromptInput {
   status: GamePlanStatus;
   engineOptions?: ReadonlyArray<GameEngineOption> | undefined;
-  /** Installed art styles to offer while planning. */
-  artStyles?: ReadonlyArray<{ id: string; title: string }> | undefined;
+  /** Installed art styles to offer while planning. The ones the user picked to compare also carry their style notes. */
+  artStyles?: ReadonlyArray<GamePlanArtStyle> | undefined;
   /** `GamePlanState.approvedPlan`, once approved. */
   approvedPlan?: string | undefined;
 }

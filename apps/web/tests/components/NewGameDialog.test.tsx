@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   gameFolderNameProblem,
+  type ArtStyle,
   type CreateGameFromTemplateResponse,
   type GameTemplateSummary,
   type MotionCharacter,
@@ -20,6 +21,7 @@ import {
 import { checkGameTarget, fetchGameTemplates, GameTemplateRequestError } from '../../src/state/game-templates';
 import { createGameFromTemplate } from '../../src/components/NewGameDialog.api';
 import { fetchDaemonConfig } from '../../src/state/config';
+import { listArtStyles } from '../../src/providers/styles';
 import { fetchStoreCatalog, installStoreItem } from '../../src/state/store';
 import { fetchMotionCharacters, installMotion } from '../../src/providers/motion';
 import { saveGameSetup, uploadReferences } from '../../src/components/new-game/game-setup-api';
@@ -42,6 +44,10 @@ vi.mock('../../src/i18n', () => ({
 vi.mock('../../src/state/projects', () => ({ pickLocalFolderPath: vi.fn() }));
 vi.mock('../../src/components/NewGameDialog.api', () => ({ createGameFromTemplate: vi.fn() }));
 vi.mock('../../src/state/config', () => ({ fetchDaemonConfig: vi.fn() }));
+vi.mock('../../src/providers/styles', async importOriginal => ({
+  ...(await importOriginal<typeof import('../../src/providers/styles')>()),
+  listArtStyles: vi.fn(),
+}));
 vi.mock('../../src/state/store', async importOriginal => ({
   ...(await importOriginal<typeof import('../../src/state/store')>()),
   fetchStoreCatalog: vi.fn(),
@@ -104,12 +110,33 @@ const readyMotionChar: MotionCharacter = {
   job: null,
 };
 
+const look = (id: string, title: string, dimension: Array<'2d' | '3d'>, medium: string[]): ArtStyle =>
+  ({ id, title, description: '', dimension, medium, previews: [] }) as unknown as ArtStyle;
+const looks = [
+  look('pixel-16-bit', '16-bit Pixel', ['2d'], ['pixel']), look('cel-anime', 'Cel Anime', ['2d'], ['painted']),
+  look('low-poly-3d', 'Low-poly 3D', ['3d'], ['3d']), look('painted-fantasy', 'Painted Fantasy', ['2d'], ['painted']),
+];
+
+/** The engine row, once the starters have loaded. */
+async function engineRow() {
+  await waitFor(() => expect(screen.getByTestId('engine-now').querySelector('strong')).toBeTruthy());
+  return screen.getByTestId('engine-now');
+}
+function selectedStarter() {
+  return screen.getByTestId('engine-now').querySelector('strong')?.textContent;
+}
+async function showEngines() {
+  await engineRow();
+  fireEvent.click(screen.getByRole('button', { name: translate('game.engine.change') }));
+}
+
 beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   localeState.locale = 'en';
   vi.mocked(isOpenPixoHostAvailable).mockReturnValue(true);
   vi.mocked(fetchDaemonConfig).mockResolvedValue(null);
+  vi.mocked(listArtStyles).mockResolvedValue(looks);
   vi.mocked(fetchStoreCatalog).mockResolvedValue({ items: [] });
   vi.mocked(fetchMotionCharacters).mockResolvedValue({ characters: [], suggestions: [] });
   vi.mocked(fetchGameTemplates).mockResolvedValue({
@@ -142,13 +169,16 @@ function DialogHost({ onCreated }: { onCreated: () => void }) {
 }
 
 describe('NewGameDialog (1-screen launcher)', () => {
-  it('opens immediately on one screen with both 2D and 3D engines visible and zero mandatory gate', async () => {
+  it('opens on one screen with nothing to fill in, and any engine one click away', async () => {
     const onCreated = vi.fn();
     vi.mocked(createGameFromTemplate).mockResolvedValue(created);
     render(<DialogHost onCreated={onCreated} />);
 
     expect(await screen.findByTestId('new-game-launcher')).toBeTruthy();
-    const phaserRadio = await screen.findByRole('radio', { name: 'Phaser 3 · 2D' });
+    expect((await engineRow()).textContent).toBe(`Phaser 3 · 2D${en['game.engine.auto']}`);
+    expect(screen.queryByRole('radio', { name: 'Phaser 3 · 2D' })).toBeNull();
+    await showEngines();
+    const phaserRadio = screen.getByRole('radio', { name: 'Phaser 3 · 2D' });
     const threeRadio = screen.getByRole('radio', { name: 'Three.js · 3D' });
     expect(phaserRadio.getAttribute('aria-checked')).toBe('true');
     expect(threeRadio.getAttribute('aria-checked')).toBe('false');
@@ -177,18 +207,13 @@ describe('NewGameDialog (1-screen launcher)', () => {
       entryFile: 'index.html',
     }));
     expect(sessionStorage.getItem('pixo:auto-send-prompt:game-id')).toBe('A 3D cozy floating-island builder');
-    expect(sessionStorage.getItem('pixo:game-setup-closed:game-id')).toBe('1');
+    expect(localStorage.getItem('pixo:game-setup-closed:game-id')).toBe('1');
   });
 
   describe('genre kits', () => {
-    function selectedStarter() {
-      const engines = screen.getByRole('radiogroup', { name: en['game.launcher.engineLabel'] });
-      return within(engines).getByRole('radio', { checked: true }).getAttribute('aria-label');
-    }
-
     async function openSettings(initialPack?: StoreCatalogItem) {
       render(<NewGameDialog onClose={vi.fn()} onCreated={vi.fn()} initialPack={initialPack} />);
-      await screen.findByRole('radio', { name: 'Phaser 3 · 2D' });
+      await showEngines();
       fireEvent.click(screen.getByRole('button', { name: en['game.launcher.moreSettings'] }));
       return screen.getByLabelText(en['game.launcher.optionalGenre']);
     }
@@ -315,7 +340,7 @@ describe('NewGameDialog (1-screen launcher)', () => {
       localeState.locale = 'zh-CN';
       vi.mocked(createGameFromTemplate).mockResolvedValue(created);
       render(<NewGameDialog onClose={vi.fn()} onCreated={vi.fn()} />);
-      await screen.findByRole('radio', { name: 'Phaser 3 · 2D' });
+      await showEngines();
       fireEvent.click(screen.getByRole('button', { name: zhCN['game.launcher.moreSettings'] }));
       fireEvent.change(screen.getByLabelText(zhCN['game.launcher.optionalGenre']), { target: { value: 'action-rpg' } });
       const features = [
@@ -378,6 +403,136 @@ describe('NewGameDialog (1-screen launcher)', () => {
     });
   });
 
+  describe('looks', () => {
+    const setupSent = () => vi.mocked(createGameFromTemplate).mock.calls[0]![0].setup;
+    async function open() {
+      vi.mocked(createGameFromTemplate).mockResolvedValue(created);
+      render(<NewGameDialog onClose={vi.fn()} onCreated={vi.fn()} />);
+      await engineRow();
+      return { pixel: await screen.findByTestId('look-pixel-16-bit'), anime: screen.getByTestId('look-cel-anime'), lowPoly: screen.getByTestId('look-low-poly-3d') };
+    }
+    async function submit() {
+      fireEvent.click(screen.getByTestId('new-game-submit'));
+      await waitFor(() => expect(createGameFromTemplate).toHaveBeenCalled());
+    }
+
+    it('sends one look as the starting point, and lets a click take it back', async () => {
+      const { pixel, anime } = await open();
+      fireEvent.click(pixel);
+      fireEvent.click(anime);
+      fireEvent.click(pixel);
+      expect(pixel.getAttribute('aria-pressed')).toBe('false');
+      await submit();
+      expect(setupSent()?.art).toEqual({ styleId: 'cel-anime' });
+    });
+
+    it('sends several as looks to compare, with a written description beside them', async () => {
+      const { pixel, anime } = await open();
+      fireEvent.click(pixel);
+      fireEvent.click(anime);
+      fireEvent.change(screen.getByLabelText(en['game.look.describe']), { target: { value: 'warm evening light' } });
+      await submit();
+      expect(setupSent()?.art).toEqual({ styleOptions: ['pixel-16-bit', 'cel-anime'], direction: 'warm evening light' });
+      expect(setupSent()?.art).not.toHaveProperty('pixelSize');
+    });
+
+    it('starts on a 3D engine for a 3D look, and only sizes the screen for pixels when every look is pixel art', async () => {
+      const { pixel, lowPoly } = await open();
+      fireEvent.click(lowPoly);
+      expect(selectedStarter()).toBe('Three.js · 3D');
+      fireEvent.click(pixel);
+      expect(selectedStarter()).toBe('Phaser 3 · 2D');
+      expect(screen.getByTestId('look-status').textContent).toContain(translate('game.look.is3d', { looks: 'Low-poly 3D' }));
+      await submit();
+      expect(setupSent()?.display).toMatchObject({ width: 1920, height: 1080 });
+    });
+
+    it('keeps a picked look in sight and in the setup whatever view is chosen after it', async () => {
+      const { pixel } = await open();
+      fireEvent.click(pixel);
+      fireEvent.click(screen.getByRole('button', { name: en['game.launcher.moreSettings'] }));
+      fireEvent.change(screen.getByLabelText(en['game.launcher.optionalPerspective']), { target: { value: 'first-person-3d' } });
+      expect(screen.getByTestId('look-pixel-16-bit').getAttribute('aria-pressed')).toBe('true');
+      await submit();
+      expect(setupSent()).toMatchObject({ perspective: 'first-person-3d', art: { styleId: 'pixel-16-bit' } });
+    });
+
+    it('still makes the game when the looks cannot be loaded', async () => {
+      vi.mocked(listArtStyles).mockRejectedValue(new Error('offline'));
+      vi.mocked(createGameFromTemplate).mockResolvedValue(created);
+      render(<NewGameDialog onClose={vi.fn()} onCreated={vi.fn()} />);
+      await engineRow();
+      expect(await screen.findByText(en['game.wizard.stylesFailed'])).toBeTruthy();
+      expect(screen.queryByRole('alert')).toBeNull();
+      await submit();
+      expect(setupSent()).not.toHaveProperty('art');
+    });
+  });
+
+  describe('engine and view disagree', () => {
+    const view = () => screen.getByLabelText(en['game.launcher.optionalPerspective']) as HTMLSelectElement;
+    async function open() {
+      render(<NewGameDialog onClose={vi.fn()} onCreated={vi.fn()} />);
+      await showEngines();
+      fireEvent.click(screen.getByRole('button', { name: en['game.launcher.moreSettings'] }));
+    }
+
+    it('opens the view again when the picked engine cannot do it, says so, and can undo just that', async () => {
+      await open();
+      fireEvent.change(view(), { target: { value: 'side-2d' } });
+      fireEvent.click(screen.getByRole('radio', { name: 'Three.js · 3D' }));
+      expect(selectedStarter()).toBe('Three.js · 3D');
+      expect(view().value).toBe('');
+      const notice = screen.getByTestId('engine-reopened');
+      expect(notice.textContent).toContain(en['game.wizard.perspective.side-2d']);
+      fireEvent.change(screen.getByTestId('new-game-idea'), { target: { value: 'typed after' } });
+      fireEvent.click(within(notice).getByRole('button', { name: en['game.engine.undo'] }));
+      expect(view().value).toBe('side-2d');
+      expect(selectedStarter()).toBe('Phaser 3 · 2D');
+      expect((screen.getByTestId('new-game-idea') as HTMLTextAreaElement).value).toBe('typed after');
+      expect(screen.queryByTestId('engine-reopened')).toBeNull();
+    });
+
+    it('says when a view swaps out the engine the user picked, and can keep it', async () => {
+      await open();
+      fireEvent.click(screen.getByRole('radio', { name: 'Phaser 3 · 2D' }));
+      fireEvent.change(view(), { target: { value: 'first-person-3d' } });
+      expect(selectedStarter()).toBe('Three.js · 3D');
+      const notice = screen.getByTestId('engine-replaced');
+      expect(notice.textContent).toContain('Phaser 3 · 2D');
+      fireEvent.click(within(notice).getByRole('button', { name: translate('game.engine.keep', { engine: 'Phaser 3 · 2D' }) }));
+      expect(selectedStarter()).toBe('Phaser 3 · 2D');
+      expect(view().value).toBe('');
+      expect(screen.queryByTestId('engine-replaced')).toBeNull();
+    });
+
+    it('goes back to the automatic engine in one click', async () => {
+      await open();
+      fireEvent.click(screen.getByRole('radio', { name: 'Godot 4 · 2D' }));
+      expect(screen.getByTestId('engine-now').textContent).toContain(en['game.engine.yours']);
+      fireEvent.click(screen.getByRole('button', { name: en['game.engine.letAuto'] }));
+      expect(screen.getByTestId('engine-now').textContent).toBe(`Phaser 3 · 2D${en['game.engine.auto']}`);
+    });
+  });
+
+  it('lays the engines out at once for someone experienced', async () => {
+    vi.mocked(fetchDaemonConfig).mockResolvedValue({ gameExperience: 'experienced' });
+    render(<NewGameDialog onClose={vi.fn()} onCreated={vi.fn()} />);
+    expect(await screen.findByRole('radio', { name: 'Three.js · 3D' })).toBeTruthy();
+  });
+
+  it('takes a genre that is not in the list, in the user\'s own words', async () => {
+    vi.mocked(createGameFromTemplate).mockResolvedValue(created);
+    render(<NewGameDialog onClose={vi.fn()} onCreated={vi.fn()} />);
+    await engineRow();
+    fireEvent.click(screen.getByRole('button', { name: en['game.launcher.moreSettings'] }));
+    fireEvent.change(screen.getByLabelText(en['game.launcher.optionalGenre']), { target: { value: 'custom' } });
+    fireEvent.change(screen.getByLabelText(en['game.wizard.genreCustomPlaceholder']), { target: { value: 'rhythm fighter' } });
+    fireEvent.click(screen.getByTestId('new-game-submit'));
+    await waitFor(() => expect(createGameFromTemplate).toHaveBeenCalled());
+    expect(vi.mocked(createGameFromTemplate).mock.calls[0]![0].setup?.genre).toBe('rhythm fighter');
+  });
+
   it('starts from a Workshop asset pack and Pixo Motion characters, auto-installing both and noting them in kickoff', async () => {
     const onCreated = vi.fn();
     vi.mocked(fetchStoreCatalog).mockResolvedValue({ items: [cityNightPack] });
@@ -437,7 +592,8 @@ describe('NewGameDialog (1-screen launcher)', () => {
     );
     expect((await screen.findByRole('alert')).textContent).toBe(en['game.createFailed']);
     expect(screen.getByText('disk full').closest('details')?.open).toBe(false);
-    expect((await screen.findByRole('radio', { name: sampleTemplate.name })).getAttribute('aria-checked')).toBe('true');
+    expect((await engineRow()).textContent).toBe(sampleTemplate.name);
+    expect(screen.queryByTestId('look-picker')).toBeNull();
   });
 
   it.each([false, true])('starts at the configured external default and lets the user return to the games folder (host: %s)', async host => {
@@ -448,7 +604,7 @@ describe('NewGameDialog (1-screen launcher)', () => {
       defaultProjectLocationId: 'chosen',
     });
     render(<NewGameDialog onClose={vi.fn()} onCreated={vi.fn()} />);
-    await screen.findByRole('radio', { name: 'Phaser 3 · 2D' });
+    await engineRow();
     fireEvent.click(screen.getByRole('button', { name: en['game.launcher.moreSettings'] }));
     expect(screen.getByTestId('new-game-target').textContent).toBe('D:\\Games\\my-game');
     fireEvent.click(screen.getByRole('button', { name: 'Use default games folder' }));
@@ -462,7 +618,7 @@ describe('NewGameDialog (1-screen launcher)', () => {
     vi.mocked(pickHostWorkingDir).mockResolvedValue({ ok: true, baseDir: chosen, token: pickerToken });
     vi.mocked(createGameFromTemplate).mockResolvedValue(created);
     render(<NewGameDialog onClose={vi.fn()} onCreated={vi.fn()} />);
-    await screen.findByRole('radio', { name: 'Phaser 3 · 2D' });
+    await engineRow();
     fireEvent.click(screen.getByRole('button', { name: en['game.launcher.moreSettings'] }));
     fireEvent.change(screen.getByLabelText(en['game.dialog.location']), { target: { value: 'D:\\unfinished' } });
     expect(localStorage.getItem('pixo:new-game-parent')).toBe(previous);
@@ -480,7 +636,7 @@ describe('NewGameDialog (1-screen launcher)', () => {
     vi.mocked(authorizeHostGameParent).mockResolvedValue({ ok: true, baseDir: parentDir, token: pickerToken });
     vi.mocked(createGameFromTemplate).mockResolvedValue(created);
     render(<NewGameDialog onClose={vi.fn()} onCreated={vi.fn()} />);
-    await screen.findByRole('radio', { name: 'Phaser 3 · 2D' });
+    await engineRow();
     await act(async () => { fireEvent.click(screen.getByTestId('new-game-submit')); });
     expect(createGameFromTemplate).toHaveBeenCalledWith(expect.objectContaining({ parentDir }), pickerToken);
     expect(pickHostWorkingDir).not.toHaveBeenCalled();
@@ -523,7 +679,7 @@ describe('NewGameDialog (1-screen launcher)', () => {
 
   it('can reopen the location from the footer after More settings was collapsed', async () => {
     render(<NewGameDialog onClose={vi.fn()} onCreated={vi.fn()} />);
-    await screen.findByRole('radio', { name: 'Phaser 3 · 2D' });
+    await engineRow();
     const toggle = screen.getByRole('button', { name: en['game.launcher.moreSettings'] });
     const saveTo = screen.getByTitle('C:\\Games\\my-game');
     fireEvent.click(saveTo);
@@ -630,7 +786,8 @@ describe('NewGameDialog (1-screen launcher)', () => {
     });
 
     render(<NewGameDialog onClose={vi.fn()} onCreated={vi.fn()} onOpenEngineSettings={onOpenEngineSettings} onOpenFolder={vi.fn()} />);
-    fireEvent.click(await screen.findByRole('radio', { name: 'Godot 4 · 2D' }));
+    await showEngines();
+    fireEvent.click(screen.getByRole('radio', { name: 'Godot 4 · 2D' }));
     const panel = screen.getByTestId('engine-missing');
     expect(panel).toBeTruthy();
     expect((screen.getByTestId('new-game-submit') as HTMLButtonElement).disabled).toBe(true);
@@ -652,7 +809,7 @@ describe('NewGameDialog (1-screen launcher)', () => {
     vi.mocked(saveGameSetup).mockResolvedValue({ setup: {}, missingSteps: [] });
 
     render(<NewGameDialog initialPrompt="A neon stealth tactics game" initialFiles={[file]} onClose={vi.fn()} onCreated={vi.fn()} />);
-    await screen.findByRole('radio', { name: 'Phaser 3 · 2D' });
+    await engineRow();
     fireEvent.click(screen.getByTestId('new-game-submit'));
 
     await waitFor(() => expect(uploadReferences).toHaveBeenCalledWith('game-id', [expect.objectContaining({ file })]));
@@ -670,7 +827,7 @@ describe('NewGameDialog (1-screen launcher)', () => {
     const onCreated = vi.fn();
 
     render(<NewGameDialog initialFiles={[file]} onClose={vi.fn()} onCreated={onCreated} />);
-    await screen.findByRole('radio', { name: 'Phaser 3 · 2D' });
+    await engineRow();
     fireEvent.click(screen.getByTestId('new-game-submit'));
 
     expect((await screen.findByRole('alert')).textContent).toBe(translate('game.launcher.referencesFailed', { count: '1' }));
@@ -693,7 +850,7 @@ describe('NewGameDialog (1-screen launcher)', () => {
     it('shows the limit beside the button and names every picture that did not fit', async () => {
       localeState.locale = 'zh-CN';
       render(<NewGameDialog onClose={vi.fn()} onCreated={vi.fn()} />);
-      await screen.findByRole('radio', { name: 'Phaser 3 · 2D' });
+      await engineRow();
       expect(screen.getByTestId('new-game-reference-limit').textContent).toBe(translate('game.launcher.referenceLimit', { max: '6' }));
 
       pick(pictures(10));
@@ -709,7 +866,7 @@ describe('NewGameDialog (1-screen launcher)', () => {
 
     it('names pictures that are too large, and clears the notice once dismissed', async () => {
       render(<NewGameDialog onClose={vi.fn()} onCreated={vi.fn()} />);
-      await screen.findByRole('radio', { name: 'Phaser 3 · 2D' });
+      await engineRow();
       const huge = new File(['png'], 'huge.png', { type: 'image/png' });
       Object.defineProperty(huge, 'size', { value: 9 * 1024 * 1024 });
 
@@ -724,7 +881,7 @@ describe('NewGameDialog (1-screen launcher)', () => {
 
     it('says which pictures attached on Home were left out', async () => {
       render(<NewGameDialog initialFiles={pictures(8)} onClose={vi.fn()} onCreated={vi.fn()} />);
-      await screen.findByRole('radio', { name: 'Phaser 3 · 2D' });
+      await engineRow();
       expect(screen.getAllByAltText(/^screen-\d+\.png$/u)).toHaveLength(6);
       const notice = screen.getByTestId('new-game-references-skipped');
       expect(notice.textContent).toContain('screen-7.png');
@@ -752,7 +909,7 @@ describe('NewGameDialog (1-screen launcher)', () => {
       });
       const onCreated = vi.fn();
       render(<><NewGameDialog onClose={vi.fn()} onCreated={onCreated} /><UserConfirmationHost /></>);
-      await screen.findByRole('radio', { name: 'Phaser 3 · 2D' });
+      await engineRow();
       fireEvent.click(screen.getByTestId('new-game-submit'));
 
       await waitFor(() => expect(screen.getByTestId('new-game-submit').textContent).toBe(zhCN['game.launcher.waitingForConfirmation']));
@@ -773,7 +930,7 @@ describe('NewGameDialog (1-screen launcher)', () => {
       vi.mocked(createGameFromTemplate).mockRejectedValue(
         new GameTemplateRequestError('You chose No in the OpenPixo system dialog.', 403, 'USER_APPROVAL_INVALID'));
       render(<NewGameDialog onClose={vi.fn()} onCreated={vi.fn()} />);
-      await screen.findByRole('radio', { name: 'Phaser 3 · 2D' });
+      await engineRow();
       fireEvent.click(screen.getByTestId('new-game-submit'));
 
       const alert = await screen.findByRole('alert');
@@ -790,7 +947,7 @@ describe('NewGameDialog (1-screen launcher)', () => {
     const revokeObjectURL = vi.fn();
     vi.stubGlobal('URL', { ...URL, createObjectURL: vi.fn(() => 'blob:mood'), revokeObjectURL });
     const view = render(<StrictMode><NewGameDialog initialFiles={[file]} onClose={vi.fn()} onCreated={vi.fn()} /></StrictMode>);
-    await screen.findByRole('radio', { name: 'Phaser 3 · 2D' });
+    await engineRow();
     await act(async () => { await Promise.resolve(); });
     expect(revokeObjectURL).not.toHaveBeenCalled();
     view.unmount();
@@ -808,7 +965,7 @@ describe('NewGameDialog (1-screen launcher)', () => {
     localeState.locale = 'zh-CN';
     vi.mocked(createGameFromTemplate).mockRejectedValue(new GameTemplateRequestError('disk full', 500, 'CREATE_FAILED'));
     render(<NewGameDialog onClose={vi.fn()} onCreated={vi.fn()} />);
-    await screen.findByRole('radio', { name: 'Phaser 3 · 2D' });
+    await engineRow();
     fireEvent.click(screen.getByTestId('new-game-submit'));
     expect((await screen.findByRole('alert')).textContent).toBe(zhCN['game.createFailed']);
     expect(screen.getByText('disk full').closest('details')?.open).toBe(false);

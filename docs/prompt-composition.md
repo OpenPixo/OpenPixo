@@ -185,9 +185,9 @@ from `packages/contracts/src/api/game-setup.ts`: title and studio, genre, perspe
 optional world, combat and progression choices (`architecture`),
 pitch, similar games, player modes, the game's size (`scope`: quick, crafted or long),
 release answers, target platforms,
-art direction (who makes the art, installed style id, written direction, palette, pixel grid,
+art direction (who makes the art, installed style id or up to three looks to compare, written direction, palette, pixel grid,
 project-relative reference images, style-sample request), base resolution and
-scaling, control schemes and free-text notes. The new-game wizard, `pixo project
+scaling, control schemes and free-text notes. The new-game popups, `pixo project
 create-game` setup flags and `GET/PUT /api/projects/:id/game-setup` (also `pixo
 project game-setup`) store it as `metadata.gameSetup`; the daemon passes it
 through `gamePromptProjectInputs` in `apps/daemon/src/game/prompt.ts`. The

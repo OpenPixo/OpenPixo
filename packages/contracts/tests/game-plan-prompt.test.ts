@@ -8,6 +8,7 @@ import {
   type GameEngineOption,
 } from '../src/api/game-plan.js';
 import type { EngineProfile } from '../src/api/game-project.js';
+import type { GameProjectSetup } from '../src/api/game-setup.js';
 import {
   composeOpenPixoGamePrompt,
   GAME_ENGINE_BLOCK_HEADING,
@@ -165,6 +166,31 @@ describe('a new game is planned before it is built', () => {
     const styled = composeOpenPixoGamePrompt({ gamePlan: planning, artStyle: { id: 's', title: 'S', prompt: 'p', negativePrompt: 'n', palette: ['#112233'] } });
     expect(styled).toContain('Style palette, a suggestion that comes with the style and never a requirement (only a palette the user set is one): #112233.');
     expect(styled).not.toContain('Palette: #112233');
+  });
+
+  it('makes one sample in each look the user picked to compare, with that look\'s notes', () => {
+    const looks = [
+      { id: 'cel-anime', title: 'Cel anime', prompt: 'hard-edged shadow bands', negativePrompt: 'photo textures' },
+      { id: 'low-poly-3d', title: 'Low-poly 3D', prompt: 'flat facets', negativePrompt: 'smooth shading' },
+      ...artStyles,
+    ];
+    const compare = (setup: GameProjectSetup, extra: object = {}) => blockOf(composeOpenPixoGamePrompt({
+      gamePlan: { ...planning, artStyles: looks }, gameSetup: setup, ...extra }), GAME_PLAN_BLOCK_HEADING);
+    const text = compare({ art: { styleOptions: ['cel-anime', 'low-poly-3d'] } });
+    expect(text).toMatch(/Make 2 small style samples of this game/);
+    expect(text).toMatch(/make exactly one sample in each/);
+    expect(text).toContain('`cel-anime`: Cel anime. Style notes: hard-edged shadow bands Avoids: photo textures');
+    expect(text).toContain('`low-poly-3d`: Low-poly 3D. Style notes: flat facets Avoids: smooth shading');
+    expect(text.indexOf('`pixel-16-bit`')).toBeGreaterThan(text.indexOf('only for a later round'));
+    expect(text).not.toContain('Candidate styles: pick from these');
+    // The user's own count wins over the two samples a quick game gets, and over the credits asked for.
+    const three = compare({ scope: 'quick', art: { styleOptions: ['cel-anime', 'low-poly-3d', 'pixel-16-bit'] } });
+    expect(three).toMatch(/with 3 style samples and 3 stages/);
+    expect(three).toContain(`<art-request credits="${3 * ART_BUDGET_ESTIMATE_CREDITS.image}">`);
+    // A provider with no tools can only describe them.
+    const words = compare({ art: { styleOptions: ['cel-anime', 'low-poly-3d'] } }, { streamFormat: 'plain' });
+    expect(words).toMatch(/Describe each of them for this game/);
+    expect(words).not.toContain('`cel-anime`');
   });
 
   it('pays for samples via an art card without letting the agent set a budget', () => {

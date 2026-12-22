@@ -31,7 +31,7 @@ import type {
   GameStore,
   GameWorld,
 } from '../api/game-setup.js';
-import { GAME_PLAN_APPROVE_LABELS, type GameEngineOption, type GamePlanPromptInput } from '../api/game-plan.js';
+import { GAME_PLAN_APPROVE_LABELS, type GameEngineOption, type GamePlanArtStyle, type GamePlanPromptInput } from '../api/game-plan.js';
 import { GAME_STAGE_MAX } from '../api/game-stage.js';
 
 // The daemon reaches the game media contract through the package root, which
@@ -652,6 +652,7 @@ export function renderGameSetupBlock(setup: GameProjectSetup | null | undefined,
   const art = setup.art;
   if (art?.source) lines.push(`- Art that ships: ${ART_SOURCE_NAMES[art.source]}`);
   if (art?.styleId) lines.push(`- Art style: ${art.styleId} (see Project art style when present)`);
+  if (art?.styleOptions?.length) lines.push(`- Looks to compare while planning: ${art.styleOptions.join(', ')}. None of them is the game's style until the user picks a sample.`);
   if (art?.direction) lines.push(`- Art direction: ${art.direction}`);
   if (art?.palette?.length) lines.push(`- Palette: ${art.palette.join(', ')}`);
   if (art?.pixelSize) lines.push(`- Pixel grid: ${art.pixelSize}px tiles/sprite unit`);
@@ -874,11 +875,21 @@ export function renderGamePlanBlock(
   const missingTools = engineChosen ? missingEngineTools(engineProfile) : [];
   const readyElsewhere = options.filter(option => option.available && option.engine !== engineProfile?.engine).map(option => option.name);
   const sampleCredits = ART_BUDGET_ESTIMATE_CREDITS.image;
-  const styles = (plan.artStyles ?? []).map(style => `   - ${canRunTools ? `\`${style.id}\`: ` : ''}${style.title}`);
+  // Looks the user picked to compare come first, with the notes the samples need.
+  const compared = (setup?.art?.styleOptions ?? []).map(id => plan.artStyles?.find(style => style.id === id) ?? { id, title: id });
+  const styleLine = (style: GamePlanArtStyle) => `   - ${canRunTools ? `\`${style.id}\`: ` : ''}${style.title}${style.prompt ? `. Style notes: ${style.prompt}` : ''}${style.negativePrompt ? ` Avoids: ${style.negativePrompt}` : ''}`;
+  const others = (plan.artStyles ?? []).filter(style => !compared.some(item => item.id === style.id)).map(styleLine);
+  const styles = compared.length ? [] : others;
+  const looks = compared.length ? [
+    `   The user picked ${compared.length} looks to compare in Game setup. ${canRunTools && planTool ? 'In the first round make exactly one sample in each and name its look beside the picture' : 'Describe each of them for this game'}. Do not swap one for a look of your own unless they ask:`,
+    ...compared.map(styleLine),
+    ...(others.length ? ['   Other installed styles, only for a later round if none of those fits:', ...others] : []),
+  ] : [];
   const stepNames = GAME_PLAN_STEPS.map((step, index) => `${index + 1}. ${step['zh-CN']} ${step.en}`).join(', ');
   // A runtime that cannot load the host planning tool makes no image before approval.
   const deferSamples = canRunTools && !planTool;
-  const sampleCount = quick ? '2' : `2 or ${STYLE_SAMPLES_PER_ROUND}`;
+  const sampleCount = compared.length ? String(compared.length) : quick ? '2' : `2 or ${STYLE_SAMPLES_PER_ROUND}`;
+  const offeredCount = compared.length || (quick ? 2 : STYLE_SAMPLES_PER_ROUND);
 
   const intro = [
     GAME_PLAN_BLOCK_HEADING,
@@ -898,7 +909,7 @@ export function renderGamePlanBlock(
     '- Do not put the steps or the build stages in your to-do or plan tool: they are the plan you are writing, not work this turn does, and the host would show them to the user as unfinished tasks.',
     '- Never skip a step because Game setup answers it. Setup answers (genre, title, pitch, style) are starting points to confirm, not settled facts. Do not re-ask what the user already said in this conversation. Summarize answers they already supplied for this step and offer quick confirmation.',
     '- The first message after Game setup is wording the app wrote for the user. When it calls the setup answers decided, confirm them briefly instead of asking them again; when it names a shorter route (one form, a plan of a few lines), still follow these steps.',
-    ...(quick ? ['- This is a quick game (Size in Game setup): something playable, and shareable as a link, after 2 to 4 hours of work. Keep every step short, usually one turn and one small form each, with 2 style samples and 3 stages, but still confirm each step with the user.'] : []),
+    ...(quick ? [`- This is a quick game (Size in Game setup): something playable, and shareable as a link, after 2 to 4 hours of work. Keep every step short, usually one turn and one small form each, with ${sampleCount} style samples and 3 stages, but still confirm each step with the user.`] : []),
     '',
     '1. **Gameplay** (玩法), as many turns as it takes. Cover what the player does second to second, the goal or signs of progress, any win or loss conditions, the controls, what makes it fun or different, and how big the first version is. Ask with concrete examples to pick from (for a platformer: "stomp enemies to beat them" or "dodge enemies and collect stars"), not abstract questions. When the user leaves gameplay open, propose a small, recognizable interaction grounded in their idea. Use genre conventions to suggest options. Include only features that serve the agreed experience. When the genre is its scale (a football match, a city, a real-time battle) and the size the user chose cannot hold it, say in one line what the first version is instead (这一版是射门挑战，不是完整比赛) and offer the full-scale version as the other option. When it is clear, write a short "one minute of play" (玩一分钟是这样的): why the player acts, what they see and do, and what visibly changes in their first minute, in plain words. Ask the user to confirm it or correct it, and revise until they confirm. When the user picks a bigger first version than the one you recommended (more content, more systems), tell them plainly what that means: more stages, more time and more credits before they can play it, and more that can go wrong. Then recommend starting with the small version and adding the rest as later stages, and ask once which they want. Say it once; if they still want the bigger version, plan for it without arguing.',
     ...(canRunTools ? ['   When `game-flow-review` is listed in Project skills, read it before settling the first minute and use it to decide what the style samples need to show. Keep this within the current planning steps.'] : []),
@@ -909,23 +920,26 @@ export function renderGamePlanBlock(
   const art = deferSamples
     ? [
         `2. **Art** (画风): this planning run has no image tool, so no style sample can be made before the plan is approved. Say so plainly in this step, in one sentence a beginner understands: right after they approve the plan, stage 1 begins by making ${sampleCount} style samples of the game in the look they pick here, and they choose one before any other art or screen is made.`,
-        `   Then describe 2 or 3 candidate looks for the confirmed game in words, using concrete differences in rendering, lighting and composition, and let the user pick one or describe their own. When Game setup lists reference images, look at them first and say what each look takes from them.`,
+        `   Then describe ${compared.length ? 'the' : '2 or 3'} candidate looks for the confirmed game in words, using concrete differences in rendering, lighting and composition, and let the user pick one or describe their own. When Game setup lists reference images, look at them first and say what each look takes from them.`,
+        ...looks,
         ...(styles.length ? ['   Candidate styles: pick from these installed styles, or propose your own from the gameplay and any reference the user gave:', ...styles] : []),
         `   The pick goes into the written plan; this run cannot record a style or a style reference. ${palette}`,
       ]
     : canRunTools
     ? [
-        `2. **Art** (画风): show the user what the confirmed game could look like. Make ${quick ? 2 : `2 or ${STYLE_SAMPLES_PER_ROUND}`} small style samples of this game. Each sample is a key image: a screenshot of the confirmed game in play, drawn in one candidate look. Keep the same player decision, information and available actions across looks. Follow the \`game-key-image\` skill to pin down the look the user means, write the shared brief and test each result before you show it, then ask the user to pick one or describe changes. Make a new round whenever they ask for one (at most ${STYLE_SAMPLES_PER_ROUND} images a round).`,
-        ...(styles.length ? ['   Candidate styles: pick from these installed styles, or propose your own from the gameplay and any reference the user gave:', ...styles] : ['   Propose candidate styles from the gameplay and any reference the user gave.']),
+        `2. **Art** (画风): show the user what the confirmed game could look like. Make ${sampleCount} small style samples of this game. Each sample is a key image: a screenshot of the confirmed game in play, drawn in one candidate look. Keep the same player decision, information and available actions across looks. Follow the \`game-key-image\` skill to pin down the look the user means, write the shared brief and test each result before you show it, then ask the user to pick one or describe changes. Make a new round whenever they ask for one (at most ${STYLE_SAMPLES_PER_ROUND} images a round).`,
+        ...looks,
+        ...(compared.length ? [] : styles.length ? ['   Candidate styles: pick from these installed styles, or propose your own from the gameplay and any reference the user gave:', ...styles] : ['   Propose candidate styles from the gameplay and any reference the user gave.']),
         `   Make each sample with one \`pixo_plan\` call to \`plan\` using \`action: "concept"\`, a listed \`model\`, the full \`prompt\`, a new \`path\` under \`${STYLE_SAMPLE_FOLDER}/style-<n>.png\`, the display’s aspect (e.g. \`aspect: "16:9"\`) and \`styleId: "none"\`. The sample’s Style DNA carries its look. To edit a picture, pass its project-relative path as \`image\`. Show each finished sample by its path.`,
         '   How samples are paid, by what the Models list in the media section offers:',
         '   - An image model not paid from the art budget (the user\'s own key or Codex): it uses no OpenPixo credits. The provider may charge separately.',
         `   - For a model paid from the art budget (the user has set one): about ${sampleCredits} credits a sample. Say what the round costs in a line before you make it.`,
-        `   - No image model at all: do not generate. If generation is disabled, skip the card and describe styles in words. Otherwise ask whether the user wants ${quick ? 2 : STYLE_SAMPLES_PER_ROUND} style samples made with ${PRODUCT_NAME} credits (about ${(quick ? 2 : STYLE_SAMPLES_PER_ROUND) * sampleCredits} credits) by ending your reply with an art card (\`<art-request credits="${(quick ? 2 : STYLE_SAMPLES_PER_ROUND) * sampleCredits}">\` listing those samples) so the user can set the budget for planning images in one click. In ask mode, build art still needs a new card. If they decline, or are signed out, describe 2 or 3 candidate styles in words, using concrete differences in rendering, lighting and composition, and say in a sentence that connecting Codex or an image API key in Settings lets you show pictures.`,
+        `   - No image model at all: do not generate. If generation is disabled, skip the card and describe styles in words. Otherwise ask whether the user wants ${offeredCount} style samples made with ${PRODUCT_NAME} credits (about ${offeredCount * sampleCredits} credits) by ending your reply with an art card (\`<art-request credits="${offeredCount * sampleCredits}">\` listing those samples) so the user can set the budget for planning images in one click. In ask mode, build art still needs a new card. If they decline, or are signed out, describe 2 or 3 candidate styles in words, using concrete differences in rendering, lighting and composition, and say in a sentence that connecting Codex or an image API key in Settings lets you show pictures.`,
         `   The picked image is the game's style reference. Name its path and check \`styleGet\`. Unless \`autoReference\` is true, record the pick as advisory with \`styleReference\` and the chosen \`path\`. Only the user can enable, replace, disable or clear an automatic reference. Save a picked installed style with \`styleSet\` and its \`id\`. ${palette}`,
       ]
     : [
-        '2. **Art** (画风): describe 2 or 3 candidate styles for the confirmed game in words, using concrete differences in rendering, lighting and composition, and let the user pick one or describe their own. A palette is a requirement only when the user set it.',
+        `2. **Art** (画风): describe ${compared.length ? 'the' : '2 or 3'} candidate styles for the confirmed game in words, using concrete differences in rendering, lighting and composition, and let the user pick one or describe their own. A palette is a requirement only when the user set it.`,
+        ...looks,
         ...(styles.length ? ['   Installed styles the user can choose from:', ...styles] : []),
       ];
 

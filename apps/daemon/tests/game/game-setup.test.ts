@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { composeGameSystemPrompt, gamePromptProjectInputs } from '../../src/game/prompt.js';
-import { gameSetupFromCliFlags } from '../../src/game/setup-cli.js';
+import { formatGameSetup, gameSetupFromCliFlags } from '../../src/game/setup-cli.js';
 import { computeStableSectionHashes, diffStableSections } from '../../src/runtimes/stable-prompt-sections.js';
 
 const setup: GameProjectSetup = {
@@ -102,6 +102,30 @@ describe('game setup at the daemon HTTP boundary', () => {
     await expect(readFile(path.join(parent, 'bad-style', 'package.json'))).rejects.toThrow();
   });
 
+  it('keeps several looks to compare without making one the project style', async () => {
+    const [first, second] = ['pixel-16-bit', 'cel-anime'];
+    const missing = await post({ templateId: 'phaser3-vite', parentDir: parent, name: 'bad-looks',
+      setup: { art: { styleOptions: [first, 'no-such-style'] } } });
+    expect(missing.status).toBe(400);
+    const response = await post({ templateId: 'phaser3-vite', parentDir: parent, name: 'two-looks', setup: { art: { styleOptions: [first, second] } } });
+    const created = await response.json() as CreateGameFromTemplateResponse;
+    expect(response.status).toBe(200);
+    const metadata = async () => (await (await fetch(`${base}/api/projects/${created.project.id}`)).json() as ProjectResponse).project.metadata;
+    expect((await metadata())?.gameSetup?.art).toEqual({ styleOptions: [first, second] });
+    expect((await metadata())?.artStyleId).toBeUndefined();
+
+    const url = `${base}/api/projects/${created.project.id}/game-setup`;
+    const put = (setup: object) => fetch(url, { method: 'PUT', headers: { ...json, Origin: base }, body: JSON.stringify({ setup }) });
+    expect((await put({ art: { styleOptions: [first, 'no-such-style'] } })).status).toBe(404);
+    expect((await put({ art: { styleId: first } })).status).toBe(200);
+    expect((await metadata())?.artStyleId).toBe(first);
+    // A setup that says nothing of style leaves the project's style; going back to comparing clears it.
+    await put({ genre: 'puzzle' });
+    expect((await metadata())?.artStyleId).toBe(first);
+    await put({ art: { styleOptions: [first, second] } });
+    expect((await metadata())?.artStyleId).toBeUndefined();
+  });
+
   it('lets an imported or CLI-created game finish its setup later', async () => {
     const response = await post({ templateId: 'godot4-2d', parentDir: parent, name: 'plain-game' });
     const created = await response.json() as CreateGameFromTemplateResponse;
@@ -172,6 +196,12 @@ describe('pixo project setup flags', () => {
         release: { stores: ['steam', 'web'], os: ['windows', 'steam-deck'], steamAppId: '480', steamFeatures: ['achievements', 'cloud-saves'], milestone: 'demo', playtime: '5-15h', price: '10-20', languages: ['zh-Hans', 'en'] },
         art: { source: 'mixed' },
       });
+      // One style is a pick, several are looks to compare, and each replaces the other.
+      const compared = await gameSetupFromCliFlags({ style: 'cel-anime, low-poly-3d' }, { art: { styleId: 'pixel-16-bit', direction: 'dusk' } });
+      expect(compared).toEqual({ art: { styleOptions: ['cel-anime', 'low-poly-3d'], direction: 'dusk' } });
+      expect(await gameSetupFromCliFlags({ style: 'cel-anime' }, compared)).toEqual({ art: { styleId: 'cel-anime', direction: 'dusk' } });
+      expect(await gameSetupFromCliFlags({ style: '' }, compared)).toEqual({ art: { direction: 'dusk' } });
+      expect(formatGameSetup({ setup: compared!, missingSteps: [] })).toContain('styles-to-compare\tcel-anime,low-poly-3d');
       // Changing one release answer keeps the others.
       expect((await gameSetupFromCliFlags({ milestone: 'full-release' }, { release: { stores: ['steam'], milestone: 'demo' } }))?.release)
         .toEqual({ stores: ['steam'], milestone: 'full-release' });

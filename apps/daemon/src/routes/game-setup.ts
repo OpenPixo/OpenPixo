@@ -1,6 +1,7 @@
 import type { Express, Request, Response } from 'express';
 import {
   gameSetupMissingSteps,
+  gameSetupStyleIds,
   normalizeGameProjectSetup,
   SetGameProjectSetupRequestSchema,
   type GameProjectSetup,
@@ -54,14 +55,16 @@ export function registerGameSetupRoutes(app: Express, ctx: RegisterGameSetupRout
     }
     const setup = body.data.setup ? normalizeGameProjectSetup(body.data.setup) : null;
     const styleId = setup?.art?.styleId;
-    if (styleId && !artStyleExists(styleId)) return http.sendApiError(res, 404, 'STYLE_NOT_FOUND', 'Art style is not installed');
+    if (gameSetupStyleIds(setup).some(id => !artStyleExists(id))) return http.sendApiError(res, 404, 'STYLE_NOT_FOUND', 'Art style is not installed');
     const id = await authorize(req, res, true);
     if (!id) return;
     const latest = getProject(db, id);
     if (!latest) return http.sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'project not found');
-    const { gameSetup: _previous, ...rest } = latest.metadata ?? {} as ProjectMetadata;
-    // A chosen style becomes the project default; clearing the setup leaves the default alone.
-    const metadata: ProjectMetadata = { ...rest, ...(setup ? { gameSetup: setup } : {}), ...(styleId ? { artStyleId: styleId } : {}) };
+    const { gameSetup: _previous, artStyleId: previousStyle, ...rest } = latest.metadata ?? {} as ProjectMetadata;
+    // A chosen style becomes the project default, and several to compare leave none chosen;
+    // clearing the setup, or a setup that says nothing of style, leaves the default alone.
+    const artStyleId = setup?.art?.styleOptions ? undefined : styleId ?? previousStyle;
+    const metadata: ProjectMetadata = { ...rest, ...(setup ? { gameSetup: setup } : {}), ...(artStyleId !== undefined ? { artStyleId } : {}) };
     updateProject(db, id, { metadata });
     res.json(gameSetupResponse(setup));
   });

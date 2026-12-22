@@ -1,12 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ArtStyle } from '@openpixo/contracts';
 
-import {
-  WIZARD_HIDDEN_STYLES,
-  WIZARD_STYLE_ORDER_2D,
-  WIZARD_STYLE_ORDER_3D,
-  wizardStyleList,
-} from '../../src/components/new-game/style-order';
+import { HIDDEN_LOOKS, LOOK_ORDER, orderLooks, shownLooks } from '../../src/components/new-game/style-order';
 
 const style = (id: string, dimension: Array<'2d' | '3d'>): ArtStyle => ({ id, title: id, description: '', dimension, medium: [] }) as unknown as ArtStyle;
 
@@ -18,61 +13,55 @@ const installed: ArtStyle[] = [
   style('painted-fantasy', ['2d']), style('pixel-16-bit', ['2d']), style('pixel-8-bit', ['2d']), style('retro-low-poly', ['3d']),
   style('sprite-diorama', ['2d', '3d']), style('toon-3d', ['3d']), style('vaporwave-crt', ['2d']), style('voxel-3d', ['3d']), style('watercolor-storybook', ['2d']),
 ];
-const ids = (list: ArtStyle[]) => list.map(item => item.id);
+const ids = (list: readonly ArtStyle[]) => list.map(item => item.id);
 
-describe('wizardStyleList', () => {
-  it('lists the 2D styles in the curated order, then styles from other plugins', () => {
-    expect(ids(wizardStyleList(installed, '2d'))).toEqual([...WIZARD_STYLE_ORDER_2D, 'community-ink']);
+describe('orderLooks', () => {
+  it('mixes 2D and 3D in the curated order, then styles from other plugins, without the hidden ones', () => {
+    expect(ids(orderLooks(installed))).toEqual([...LOOK_ORDER, 'community-ink']);
+    expect(ids(orderLooks(installed, { dimension: 'both' }))).toEqual([...LOOK_ORDER, 'community-ink']);
   });
 
-  it('lists the 3D styles first for a 3D view, with sprite-diorama after them', () => {
-    expect(ids(wizardStyleList(installed, '3d'))).toEqual([...WIZARD_STYLE_ORDER_3D, 'sprite-diorama']);
-  });
-
-  it('offers both when the view is both or not chosen yet, without the hidden styles', () => {
-    for (const dimension of ['both', null] as const) {
-      expect(ids(wizardStyleList(installed, dimension))).toEqual([...WIZARD_STYLE_ORDER_2D, ...WIZARD_STYLE_ORDER_3D, 'community-ink']);
+  it('puts looks that fit the view first and never removes the others', () => {
+    for (const dimension of ['2d', '3d'] as const) {
+      const offered = orderLooks(installed, { dimension });
+      expect(new Set(ids(offered))).toEqual(new Set([...LOOK_ORDER, 'community-ink']));
+      const fits = offered.map(item => item.dimension.includes(dimension));
+      expect(fits.indexOf(false)).toBe(fits.filter(Boolean).length);
     }
+    expect(ids(orderLooks(installed, { dimension: '3d' })).slice(0, 5)).toEqual(['low-poly-3d', 'toon-3d', 'voxel-3d', 'sprite-diorama', 'retro-low-poly']);
   });
 
-  it('never offers the hidden styles to a new choice', () => {
-    for (const dimension of ['2d', '3d', 'both', null] as const) {
-      const offered = ids(wizardStyleList(installed, dimension, 'pixel-16-bit'));
-      for (const hidden of WIZARD_HIDDEN_STYLES) expect(offered).not.toContain(hidden);
-    }
-  });
-
-  it('still shows a hidden style the setup already uses, at the end', () => {
-    const offered = ids(wizardStyleList(installed, '2d', 'vaporwave-crt'));
-    expect(offered.at(-1)).toBe('vaporwave-crt');
-    expect(offered).toEqual([...WIZARD_STYLE_ORDER_2D, 'community-ink', 'vaporwave-crt']);
+  it('shows a hidden style only when it is picked', () => {
+    expect(ids(orderLooks(installed, { picked: ['pixel-16-bit'] })).filter(id => (HIDDEN_LOOKS as readonly string[]).includes(id))).toEqual([]);
+    const offered = ids(orderLooks(installed, { dimension: '2d', picked: ['vaporwave-crt'] }));
+    expect(offered).toContain('vaporwave-crt');
     expect(offered).not.toContain('horde-topdown');
   });
 
-  it('prioritizes the selected camera over the genre while preserving an old art choice', () => {
-    const offered = ids(wizardStyleList(installed, '2d', '', 'survivors', 'isometric-2d'));
-    expect(offered[0]).toBe('isometric-pixel');
-    expect(offered).not.toContain('horde-topdown');
-    expect(new Set(offered).size).toBe(offered.length);
-    expect(ids(wizardStyleList(installed, '2d', '', 'action-rpg', 'isometric-2d'))[0]).toBe('isometric-pixel');
-    expect(ids(wizardStyleList(installed, '2d', '', 'survivors', 'top-down-2d'))[0]).toBe('horde-topdown');
-    expect(ids(wizardStyleList(installed, '2d', '', 'survivors', 'side-2d'))).not.toContain('horde-topdown');
-    expect(ids(wizardStyleList(installed, '2d', 'horde-topdown', 'survivors', 'isometric-2d')).at(-1)).toBe('horde-topdown');
+  it('leads with the look made for the chosen genre or camera', () => {
+    const first = (context: Parameters<typeof orderLooks>[1]) => ids(orderLooks(installed, context))[0];
+    expect(first({ dimension: '2d', genre: 'survivors' })).toBe('horde-topdown');
+    expect(first({ dimension: '2d', genre: 'survivors', perspective: 'top-down-2d' })).toBe('horde-topdown');
+    expect(first({ dimension: '2d', genre: 'survivors', perspective: 'isometric-2d' })).toBe('isometric-pixel');
+    for (const context of [{ dimension: '2d', genre: 'survivors', perspective: 'side-2d' }, { dimension: '3d', genre: 'survivors' }, { dimension: '2d', genre: 'platformer' }] as const) {
+      expect(ids(orderLooks(installed, context))).not.toContain('horde-topdown');
+    }
+  });
+});
+
+describe('shownLooks', () => {
+  const offered = orderLooks(installed);
+
+  it('shows the first few, with every picked one among them', () => {
+    expect(ids(shownLooks(offered, [], 9))).toEqual(LOOK_ORDER.slice(0, 9));
+    const shown = ids(shownLooks(offered, ['pixel-8-bit', 'cel-anime'], 9));
+    expect(shown).toHaveLength(9);
+    expect(shown).toContain('pixel-8-bit');
+    expect(shown.indexOf('cel-anime')).toBe(1);
   });
 
-  it('offers the style made for the chosen genre first, even a hidden one', () => {
-    const offered = ids(wizardStyleList(installed, '2d', '', 'survivors'));
-    expect(offered[0]).toBe('horde-topdown');
-    expect(offered.slice(1)).toEqual([...WIZARD_STYLE_ORDER_2D, 'community-ink']);
-    // Only for that genre, and only when it fits the view.
-    expect(ids(wizardStyleList(installed, '2d', '', 'platformer'))).not.toContain('horde-topdown');
-    expect(ids(wizardStyleList(installed, '3d', '', 'survivors'))).not.toContain('horde-topdown');
-    // Picked already: listed once.
-    expect(ids(wizardStyleList(installed, '2d', 'horde-topdown', 'survivors')).filter(id => id === 'horde-topdown')).toHaveLength(1);
-  });
-
-  it('offers everything rather than nothing when no style fits the view', () => {
-    const flat = [style('pixel-16-bit', ['2d']), style('ink-woodcut', ['2d'])];
-    expect(ids(wizardStyleList(flat, '3d'))).toEqual(['pixel-16-bit']);
+  it('never drops a pick for lack of room, and shows a short list whole', () => {
+    expect(ids(shownLooks(offered, ['pixel-8-bit', 'retro-low-poly', 'crt-card-table'], 2))).toEqual(['pixel-8-bit', 'retro-low-poly', 'crt-card-table']);
+    expect(shownLooks(offered.slice(0, 3), [], 9)).toHaveLength(3);
   });
 });

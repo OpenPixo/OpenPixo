@@ -161,7 +161,7 @@ export type GameSetupStepId = (typeof GAME_SETUP_STEPS)[number];
 export const GAME_SETUP_LIMITS = {
   title: 120, studio: 80, comparable: 60, comparables: 3,
   genre: 80, pitch: 400, direction: 600, notes: 2000,
-  palette: 16, references: 6, referencePath: 260,
+  palette: 16, references: 6, referencePath: 260, styleOptions: 3,
   pixelSize: 256, minDimension: 16, maxDimension: 7680,
 } as const;
 
@@ -173,9 +173,17 @@ const referencePath = z.string().max(GAME_SETUP_LIMITS.referencePath)
     'reference must be a project-relative path');
 const dimension = z.number().int().min(GAME_SETUP_LIMITS.minDimension).max(GAME_SETUP_LIMITS.maxDimension);
 
+const styleId = z.string().min(1).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+
 export const GameArtDirectionSchema = z.object({
   /** Installed art style; also becomes the project default (`metadata.artStyleId`). */
-  styleId: z.string().min(1).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).optional(),
+  styleId: styleId.optional(),
+  /**
+   * Several installed styles the user wants to compare instead of one `styleId`:
+   * planning makes one sample of the game in each. None becomes the project
+   * default, because the user has not chosen between them.
+   */
+  styleOptions: z.array(styleId).max(GAME_SETUP_LIMITS.styleOptions).optional(),
   /** Free-text look in the user's words, alone or on top of the style. */
   direction: text(GAME_SETUP_LIMITS.direction).optional(),
   palette: z.array(hexColor).max(GAME_SETUP_LIMITS.palette).optional(),
@@ -292,22 +300,33 @@ function compact<T extends object>(value: T): T {
 
 export function normalizeGameProjectSetup(setup: GameProjectSetup): GameProjectSetup {
   const normalized = compact(setup);
+  // One look is a pick, not a comparison; several looks leave no single style to apply.
+  if (normalized.art?.styleOptions) {
+    const { styleOptions, styleId: single, ...art } = normalized.art;
+    const looks = [...new Set([...(single ? [single] : []), ...styleOptions])].slice(0, GAME_SETUP_LIMITS.styleOptions);
+    normalized.art = { ...(looks.length === 1 ? { styleId: looks[0]! } : { styleOptions: looks }), ...art };
+  }
   if (normalized.art?.palette) normalized.art.palette = [...new Set(normalized.art.palette.map(color => color.toUpperCase()))];
   return normalized;
 }
 
+/** The installed looks a setup names: the one picked, or the ones to compare. */
+export function gameSetupStyleIds(setup: Pick<GameProjectSetup, 'art'> | null | undefined): string[] {
+  return setup?.art?.styleOptions?.length ? setup.art.styleOptions : setup?.art?.styleId ? [setup.art.styleId] : [];
+}
+
 /**
- * Whether each step has its required answers. One rule shared by the wizard's
- * Next button, the in-project "finish setup" card and the CLI:
+ * Which answers a setup has. The dialogs require none of them; the CLI and
+ * `GameProjectSetupResponse.missingSteps` report what planning still has to settle:
  * - basics: a genre, and a size or (setups from before the size question) a target platform;
- * - art: an installed style or a written direction;
+ * - art: an installed style, several to compare, or a written direction;
  * - setup: a base resolution and at least one control scheme.
  */
 export function gameSetupStepComplete(setup: GameProjectSetup | null | undefined, step: GameSetupStepId): boolean {
   if (!setup) return false;
   switch (step) {
     case 'basics': return Boolean(setup.genre?.trim()) && (Boolean(setup.scope) || Boolean(setup.platforms?.length));
-    case 'art': return Boolean(setup.art?.styleId) || Boolean(setup.art?.direction?.trim());
+    case 'art': return gameSetupStyleIds(setup).length > 0 || Boolean(setup.art?.direction?.trim());
     case 'setup': return Boolean(setup.display) && Boolean(setup.controls?.length);
   }
 }

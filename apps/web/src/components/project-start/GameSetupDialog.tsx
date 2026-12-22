@@ -1,13 +1,22 @@
-import { useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
+import { Button, Dialog, DialogBody, DialogFooter, DialogTitle } from '@openpixo/components';
 import { GAME_SETUP_LIMITS, parseGameProjectSetup, type GameProjectSetup, type GameProjectSetupResponse } from '@openpixo/contracts';
-import { useT } from '../../i18n';
-import { GameSetupWizard } from '../new-game/GameSetupWizard';
+import { X } from 'lucide-react';
+import { useI18n } from '../../i18n';
+import { GameDetailFields } from '../new-game/GameDetailFields';
+import { IdeaField } from '../new-game/IdeaField';
+import { LookPicker } from '../new-game/LookPicker';
+import { ScopePicker } from '../new-game/ScopePicker';
+import { AudienceFields, MoreSettings, NotesField, ScreenFields, ToggleRow } from '../new-game/SetupFields';
 import { saveGameSetup, uploadReferences } from '../new-game/game-setup-api';
 import { useReleaseReferenceUrls } from '../new-game/reference-urls';
-import { draftToSetup, furthestReachableStep, referencePath, setupToDraft, wizardSteps, type WizardDraft, type WizardReference, type WizardStepId } from '../new-game/wizard-state';
-import styles from './GameSetupDialog.module.css';
-
-const EDIT_STEPS = wizardSteps('edit');
+import { orderLooks } from '../new-game/style-order';
+import {
+  draftResolution, draftToSetup, markEdited, perspectiveDimension, referencePath, setupToDraft, suggestedLanguages,
+  withSuggestedLanguages, withSuggestedSetup, type WizardDraft, type WizardReference,
+} from '../new-game/wizard-state';
+import { useArtStyles } from '../studio/useArtStyles';
+import styles from '../NewGameDialog.module.css';
 
 interface Props {
   projectId: string;
@@ -19,24 +28,36 @@ interface Props {
 }
 
 /**
- * The new-game wizard's setup steps for a project that was imported or made
- * from the CLI. It opens on the first unfinished step and keeps the
- * project's existing references.
+ * The new-game popup's questions for a project that was made without them (from
+ * the CLI, a plugin or an import). One screen, nothing required: whatever is
+ * left open is settled in chat, and closing goes straight there. The project's
+ * existing references are kept.
  */
 export function GameSetupDialog({ projectId, setup, projectName, onClose, onSaved }: Props) {
-  const t = useT();
-  const [draft, setDraft] = useState<WizardDraft>(() => {
+  const { t, locale } = useI18n();
+  const id = useId();
+  const ideaRef = useRef<HTMLTextAreaElement>(null);
+  const [ownDraft, setDraft] = useState<WizardDraft>(() => {
     const start = setupToDraft(setup);
-    return start.title || !projectName ? start : { ...start, title: projectName };
+    return { ...start, scope: start.scope || 'crafted', title: start.title || projectName?.slice(0, GAME_SETUP_LIMITS.title) || '' };
   });
-  const [step, setStep] = useState<WizardStepId>(() => EDIT_STEPS[furthestReachableStep(setupToDraft(setup), { mode: 'edit' }, EDIT_STEPS)]!);
+  const { styles: installedLooks, loading, failed, retry } = useArtStyles(null);
+  const draft = useMemo(() => withSuggestedSetup(
+    setup?.release?.languages ? ownDraft : withSuggestedLanguages(ownDraft, suggestedLanguages(locale, false)), undefined, installedLooks,
+  ), [ownDraft, setup, locale, installedLooks]);
+  const looks = useMemo(() => orderLooks(installedLooks, {
+    dimension: perspectiveDimension(draft.perspective), genre: draft.genre, perspective: draft.perspective, picked: draft.styleIds,
+  }), [installedLooks, draft.perspective, draft.genre, draft.styleIds]);
   const [references, setReferences] = useState<WizardReference[]>([]);
   const [saving, setSaving] = useState(false);
   const [closing, setClosing] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [openRequest, setOpenRequest] = useState(0);
   /** References in the game's folder that this setup lists: the saved ones, then any written by an earlier try. */
   const [stored, setStored] = useState<readonly string[]>(() => setup?.art?.references ?? []);
   useReleaseReferenceUrls(references);
+  const busy = saving || closing;
+  const update = (patch: Partial<WizardDraft>) => setDraft(current => markEdited(current, patch));
 
   /**
    * Nothing is written unless the setup can then be saved with it: the new
@@ -45,8 +66,14 @@ export function GameSetupDialog({ projectId, setup, projectName, onClose, onSave
    * and the dialog stays open with only the failed pictures to try again.
    */
   async function save() {
-    setSaving(true);
+    if (busy) return;
     setProblem(null);
+    if (!draftResolution(draft)) {
+      setProblem(t('game.wizard.problem.resolution'));
+      setOpenRequest(count => count + 1);
+      return;
+    }
+    setSaving(true);
     try {
       const pending = references;
       if (stored.length + pending.length > GAME_SETUP_LIMITS.references) {
@@ -80,25 +107,59 @@ export function GameSetupDialog({ projectId, setup, projectName, onClose, onSave
   }
 
   return (
-    <GameSetupWizard
-      title={t('game.setup.title')}
-      context={{ mode: 'edit' }}
-      steps={EDIT_STEPS}
-      draft={draft}
-      onDraftChange={setDraft}
-      step={step}
-      onStepChange={setStep}
-      references={references}
-      onReferencesChange={setReferences}
-      summary={{ extraReferences: stored.length }}
-      finishLabel={t('game.setup.save')}
-      finishBusyLabel={t('game.setup.saving')}
-      busy={saving || closing}
-      error={problem ? <p className={styles.error} role="alert">{problem}</p> : null}
-      onFinish={() => void save()}
-      closing={closing}
-      onRequestClose={() => setClosing(true)}
-      onClosed={onClose}
-    />
+    <Dialog
+      ariaLabelledBy={`${id}-title`}
+      open={!closing}
+      onAfterClose={() => { if (closing) onClose(); }}
+      onClose={onClose}
+      initialFocusRef={ideaRef}
+      className={styles.launcherDialog}
+      layout="sectioned"
+      closeOnEscape={!busy}
+      closeOnBackdrop={false}
+      as="form"
+      onSubmit={event => { event.preventDefault(); void save(); }}
+    >
+      <div className={styles.launcherForm} data-testid="game-setup" aria-busy={saving}>
+        <header className={styles.launcherHeader}>
+          <div className={styles.launcherTitleGroup}>
+            <DialogTitle id={`${id}-title`} className={styles.launcherTitle}>{t('game.setup.title')}</DialogTitle>
+            <p className={styles.launcherSubtitle}>{t('game.setup.subtitle')}</p>
+          </div>
+          <Button variant="ghost" size="sm" className={styles.closeBtn} disabled={busy} aria-label={t('game.setup.skip')} title={t('game.setup.skip')}
+            onClick={() => setClosing(true)}>
+            <X size={16} aria-hidden="true" />
+          </Button>
+        </header>
+        <DialogBody className={styles.launcherBody}>
+          {problem ? <p className={styles.alert} role="alert">{problem}</p> : null}
+          <IdeaField inputRef={ideaRef} value={draft.pitch} onChange={pitch => update({ pitch })} disabled={busy}
+            references={references} onReferences={setReferences} existingReferences={stored.length} />
+          <LookPicker looks={looks} loading={loading} failed={failed} onRetry={retry} disabled={busy}
+            picked={draft.styleIds} onPick={styleIds => update({ styleIds })}
+            direction={draft.direction} onDirection={direction => update({ direction })} />
+          <ScopePicker value={draft.scope || 'crafted'} onChange={scope => update({ scope })} disabled={busy} />
+          <MoreSettings label={t('game.setup.more')} openRequest={openRequest} testId="game-setup-more">
+            <div className={styles.optionalGrid}><GameDetailFields draft={draft} update={update} disabled={busy} /></div>
+            <AudienceFields draft={draft} update={update} />
+            <ScreenFields draft={draft} update={update} looks={installedLooks} />
+            {draft.scope === 'long' ? (
+              <ToggleRow checked={draft.steamLater} disabled={busy} onChange={steamLater => update({ steamLater })}
+                title={t('game.wizard.steamLater')} hint={t('game.wizard.steamLaterHint')} />
+            ) : null}
+            <NotesField draft={draft} update={update} />
+          </MoreSettings>
+        </DialogBody>
+        <DialogFooter className={styles.launcherFooter}>
+          <div className={styles.footerLeft} />
+          <div className={styles.footerActions}>
+            <Button variant="ghost" disabled={busy} onClick={() => setClosing(true)}>{t('game.setup.skip')}</Button>
+            <Button type="submit" variant="primary" disabled={busy} aria-busy={saving} data-testid="game-setup-save">
+              {t(saving ? 'game.setup.saving' : 'game.setup.save')}
+            </Button>
+          </div>
+        </DialogFooter>
+      </div>
+    </Dialog>
   );
 }

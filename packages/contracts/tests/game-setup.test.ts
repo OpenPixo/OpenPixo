@@ -4,6 +4,7 @@ import {
   gamePlatformsForStores,
   gameSetupMissingSteps,
   gameSetupStepComplete,
+  gameSetupStyleIds,
   parseGameProjectSetup,
   parseGameResolution,
   renderGameSetupBlock,
@@ -145,6 +146,22 @@ describe('game project setup contract', () => {
     expect(textOnly).not.toContain('steam-release');
     // A setup with only the old answers renders as it always did.
     expect(renderGameSetupBlock({ genre: 'shooter' })).not.toContain('From the first scene');
+  });
+
+  it('keeps several looks to compare apart from one picked style', () => {
+    const parse = (art: object) => { const result = parseGameProjectSetup({ art }); return result.ok ? result.setup.art : result.message; };
+    expect(parse({ styleOptions: ['cel-anime', 'low-poly-3d', 'cel-anime'] })).toEqual({ styleOptions: ['cel-anime', 'low-poly-3d'] });
+    // One look is a pick; a pick next to others is one of the looks to compare.
+    expect(parse({ styleOptions: ['cel-anime'] })).toEqual({ styleId: 'cel-anime' });
+    expect(parse({ styleId: 'cel-anime', styleOptions: ['low-poly-3d'] })).toEqual({ styleOptions: ['cel-anime', 'low-poly-3d'] });
+    expect(parse({ styleOptions: ['a', 'b', 'c', 'd'] })).toContain('Invalid game setup');
+    expect(parse({ styleOptions: ['../a'] })).toContain('Invalid game setup');
+    expect(gameSetupStepComplete({ art: { styleOptions: ['cel-anime', 'low-poly-3d'] } }, 'art')).toBe(true);
+    expect(gameSetupStyleIds({ art: { styleOptions: ['cel-anime', 'low-poly-3d'] } })).toEqual(['cel-anime', 'low-poly-3d']);
+    expect(gameSetupStyleIds({ art: { styleId: 'cel-anime' } })).toEqual(['cel-anime']);
+    expect(gameSetupStyleIds(undefined)).toEqual([]);
+    expect(renderGameSetupBlock({ art: { styleOptions: ['cel-anime', 'low-poly-3d'] } }))
+      .toContain('- Looks to compare while planning: cel-anime, low-poly-3d.');
   });
 
   it('reports which steps still need answers', () => {

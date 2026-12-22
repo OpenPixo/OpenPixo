@@ -3,6 +3,7 @@ import path from 'node:path';
 import {
   GAME_SAMPLE_TEMPLATE_ID,
   gameFolderNameProblem,
+  gameSetupStyleIds,
   gameStarterKit,
   gameStarterModules,
   gameTemplateConflicts,
@@ -151,7 +152,7 @@ export function registerGameTemplateRoutes(app: Express, ctx: RegisterGameTempla
       const followUps = input.followUps === undefined ? undefined : parseNewGameFollowUps(input.followUps);
       if (followUps && !followUps.ok) return sendApiError(res, 400, 'BAD_REQUEST', followUps.message, { details: { reasonCode: 'INVALID_REQUEST' } });
       const styleId = setup?.ok ? setup.setup.art?.styleId : undefined;
-      if (styleId && !ctx.artStyleExists?.(styleId)) {
+      if (setup?.ok && gameSetupStyleIds(setup.setup).some(id => !ctx.artStyleExists?.(id))) {
         return sendApiError(res, 400, 'BAD_REQUEST', 'Art style is not installed', { details: { reasonCode: 'INVALID_REQUEST' } });
       }
       const catalog = await listGameTemplates(ctx.templatesRoot);
