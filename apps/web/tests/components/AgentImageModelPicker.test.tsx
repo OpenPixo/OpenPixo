@@ -27,6 +27,7 @@ function mockDaemon(list: AgentImageModelsResponse) {
       current = { ...current, selected: body.agentImageModel === 'auto' ? null : body.agentImageModel };
       return new Response(JSON.stringify({ config: body }), { status: 200 });
     }
+    if (url === '/api/app-config') return new Response('{"config":{}}', { status: 200 });
     if (url === '/api/media/agent-image-models') return new Response(JSON.stringify(current), { status: 200 });
     return new Response('{}', { status: 404 });
   });

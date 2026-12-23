@@ -1,13 +1,13 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Select } from '@openpixo/components';
-import { RUNTIME_CAPABILITY_MATRIX, type AgentApprovalMode, type AppConfigPrefs } from '@openpixo/contracts';
+import { RUNTIME_CAPABILITY_MATRIX, type AgentApprovalMode } from '@openpixo/contracts';
 import { useT } from '../../i18n';
+import { APP_CONFIG_CHANGED_EVENT } from '../../state/config';
+import { readSettings, updateSettings } from '../../state/settings-store';
 import { chatSeam } from '../chat/ChatRoot';
 import { Icon } from '../Icon';
 import { ComposerMenuPicker } from './ComposerMenuPicker';
 import styles from './ApprovalModePicker.module.css';
-
-const CONFIG_CHANGED_EVENT = 'pixo:app-config-changed';
 
 interface Props {
   agentId: string | null | undefined;
@@ -15,14 +15,6 @@ interface Props {
   mode?: AgentApprovalMode;
   onChange?: (mode: AgentApprovalMode) => void;
   variant?: 'toolbar' | 'settings';
-}
-
-async function readConfig(): Promise<AppConfigPrefs> {
-  const response = await fetch('/api/app-config', { cache: 'no-store' });
-  if (!response.ok) throw new Error(`App config ${response.status}`);
-  const data = await response.json() as { config?: AppConfigPrefs };
-  if (!data.config || typeof data.config !== 'object') throw new Error('Invalid app config');
-  return data.config;
 }
 
 export function ApprovalModePicker(props: Props) {
@@ -58,25 +50,25 @@ function RuntimeApprovalModePicker({ agentId, unsupported, mode: initialMode = '
     async function refresh() {
       if (savingRef.current || unavailable) return;
       const request = ++revision.current;
-      try {
-        const config = await readConfig();
-        if (!alive.current || request !== revision.current || savingRef.current) return;
-        const next = config.agentApprovalModes?.[agentId] ?? 'in-app';
-        setMode(next);
-        setLoaded(true);
-        setError(null);
-        if (next !== initialModeRef.current) changeRef.current?.(next);
-      } catch {
-        if (alive.current && request === revision.current && !savingRef.current) setError('load');
+      const config = await readSettings();
+      if (!alive.current || request !== revision.current || savingRef.current) return;
+      if (!config) {
+        setError('load');
+        return;
       }
+      const next = config.agentApprovalModes?.[agentId] ?? 'in-app';
+      setMode(next);
+      setLoaded(true);
+      setError(null);
+      if (next !== initialModeRef.current) changeRef.current?.(next);
     }
     void refresh();
-    window.addEventListener(CONFIG_CHANGED_EVENT, refresh);
+    window.addEventListener(APP_CONFIG_CHANGED_EVENT, refresh);
     if (variant === 'toolbar') window.addEventListener('focus', refresh);
     return () => {
       alive.current = false;
       revision.current += 1;
-      window.removeEventListener(CONFIG_CHANGED_EVENT, refresh);
+      window.removeEventListener(APP_CONFIG_CHANGED_EVENT, refresh);
       if (variant === 'toolbar') window.removeEventListener('focus', refresh);
     };
   }, [agentId, unavailable, variant]);
@@ -95,26 +87,22 @@ function RuntimeApprovalModePicker({ agentId, unsupported, mode: initialMode = '
     revision.current += 1;
     setSaving(true);
     setError(null);
-    try {
-      // Read the latest map so changing one runtime preserves the others.
-      const config = await readConfig();
-      const response = await fetch('/api/app-config', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ agentApprovalModes: { ...config.agentApprovalModes, [agentId]: next } }),
-      });
-      if (!response.ok) throw new Error(`App config ${response.status}`);
-      if (alive.current) {
+    const result = await updateSettings(
+      { agentApprovalModes: (held) => ({ ...held, [agentId]: next }) },
+      { retry: false },
+    );
+    if (alive.current) {
+      if (result === 'saved') {
         setMode(next);
         changeRef.current?.(next);
+      } else {
+        setError('save');
       }
-      window.dispatchEvent(new Event(CONFIG_CHANGED_EVENT));
-    } catch {
-      if (alive.current) setError('save');
-    } finally {
-      savingRef.current = false;
-      if (alive.current) setSaving(false);
+      setSaving(false);
     }
+    // Still saving, so this picker does not read back what it just wrote.
+    if (result === 'saved') window.dispatchEvent(new Event(APP_CONFIG_CHANGED_EVENT));
+    savingRef.current = false;
   }
 
   const modeHint = mode === 'skip'

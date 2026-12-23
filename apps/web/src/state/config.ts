@@ -1272,7 +1272,7 @@ export const APP_CONFIG_CHANGED_EVENT = 'pixo:app-config-changed';
 /** Null: the daemon did not answer, which says nothing about what it holds. */
 export async function fetchDaemonConfig(): Promise<AppConfigPrefs | null> {
   try {
-    const res = await fetch('/api/app-config', { signal: AbortSignal.timeout(10_000) });
+    const res = await fetch('/api/app-config', { cache: 'no-store', signal: AbortSignal.timeout(10_000) });
     if (!res.ok) return null;
     const data = await res.json();
     return data?.config ?? null;
