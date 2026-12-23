@@ -235,10 +235,11 @@ export async function readPackagedConfig(): Promise<PackagedConfig> {
     namespaceBaseRoot,
     nodeCommand,
     resourceRoot,
-    // Fork builds never inherit upstream telemetry destinations or ingest keys.
+    // Fork builds never inherit upstream telemetry destinations.
     telemetryRelayUrl: null,
     updateMetadataUrl: cleanOptionalString(raw.updateMetadataUrl),
-    usageEventsUrl: null,
+    // OpenPixo's own ingest address. The daemon still sends nothing until the user agrees.
+    usageEventsUrl: cleanOptionalString(raw.usageEventsUrl),
     
     
     webSidecarEntry,

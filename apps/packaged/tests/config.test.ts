@@ -1,12 +1,53 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   namespaceBaseRootFromPayloadExecutable,
+  PACKAGED_CONFIG_PATH_ENV,
   PACKAGED_NAMESPACE_BASE_ROOT_ENV,
+  readPackagedConfig,
   resolvePackagedNamespaceBaseRoot,
 } from '../src/config.js';
+
+vi.mock('electron', () => ({
+  app: { getAppPath: () => join('C:', 'app'), getPath: () => join('C:', 'user-data') },
+}));
+
+describe('readPackagedConfig', () => {
+  let root: string;
+  const processWithResources = process as { resourcesPath?: string | undefined };
+  const originalResourcesPath = processWithResources.resourcesPath;
+
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), 'pixo-packaged-config-'));
+    processWithResources.resourcesPath = root;
+  });
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    processWithResources.resourcesPath = originalResourcesPath;
+    await rm(root, { force: true, recursive: true });
+  });
+
+  async function readBaked(baked: Record<string, unknown>) {
+    const file = join(root, 'openpixo-config.json');
+    await writeFile(file, JSON.stringify(baked));
+    vi.stubEnv(PACKAGED_CONFIG_PATH_ENV, file);
+    return await readPackagedConfig();
+  }
+
+  it('reads the usage-events address the build baked in', async () => {
+    const config = await readBaked({ namespace: 'release-stable-win', usageEventsUrl: 'https://events.test.invalid' });
+    expect(config.usageEventsUrl).toBe('https://events.test.invalid');
+  });
+
+  it('has no usage-events address when the build baked none', async () => {
+    const config = await readBaked({ namespace: 'release-stable-win' });
+    expect(config.usageEventsUrl).toBeNull();
+  });
+});
 
 describe('resolvePackagedNamespaceBaseRoot', () => {
   it('lets a historical handoff preserve the already-resolved namespace base root', () => {
