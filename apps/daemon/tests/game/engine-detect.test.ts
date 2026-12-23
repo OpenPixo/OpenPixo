@@ -270,6 +270,17 @@ it.each(['pnpm', 'yarn', 'bun'])('uses packageManager metadata consistently with
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+it('recognizes a Cocos Creator 2 project, which names its engine in the main project file', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'op-cocos2-'));
+  try {
+    await mkdir(path.join(root, 'settings'));
+    await writeFile(path.join(root, 'project.json'), JSON.stringify({ engine: 'cocos2d-html5', packages: 'packages', version: '2.2.0' }));
+    await writeFile(path.join(root, 'settings', 'project.json'), JSON.stringify({ 'group-list': ['default'], 'start-scene': 'current' }));
+    expect(detectEngineProfile(root, { resolveOnPath: () => null })).toMatchObject({ engine: 'cocos-creator', engineVersion: '2.2.0',
+      confidence: 'certain', evidence: ['project.json'], assetRoots: ['assets/'], commands: {} });
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 it.each(['an author', { name: 'author' }])('does not mistake author metadata %j for Cocos Creator', async creator => {
   const dir = await mkdtemp(path.join(tmpdir(), 'detect-author-'));
   try {
