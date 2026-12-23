@@ -163,12 +163,16 @@ function ImageKeyPanel({ config, onConfigPersist }: Pick<ImageSetupProps, 'confi
   const [check, setCheck] = useState<KeyCheck>({ status: 'idle' });
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
+  // Checking a key takes a while; save it into the config as it is then.
+  const latestConfig = useRef(config);
+  latestConfig.current = config;
   const savedEntry = config.mediaProviders?.[provider.id];
   const hasSaved = isStoredMediaProviderEntryPresent(savedEntry);
   const savedTail = savedEntry?.apiKeyTail?.trim() || savedEntry?.apiKey?.trim().slice(-4) || '';
 
   async function save() {
-    const map = { ...(config.mediaProviders ?? {}) };
+    const base = latestConfig.current;
+    const map = { ...(base.mediaProviders ?? {}) };
     const previous = map[provider.id];
     map[provider.id] = {
       ...(previous ?? {}),
@@ -178,7 +182,7 @@ function ImageKeyPanel({ config, onConfigPersist }: Pick<ImageSetupProps, 'confi
     };
     setApiKey('');
     setCheck({ status: 'idle' });
-    await onConfigPersist({ ...config, mediaProviders: map });
+    await onConfigPersist({ ...base, mediaProviders: map });
   }
 
   async function checkAndSave() {

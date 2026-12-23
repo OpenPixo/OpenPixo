@@ -304,7 +304,7 @@ function renderLanguageSettingsDialog(initialLocale: Parameters<typeof I18nProvi
 async function waitForPersist(
   onPersist: ReturnType<typeof vi.fn>,
   expectedConfig: unknown,
-  expectedOptions: { forceMediaProviderSync?: boolean } = { forceMediaProviderSync: false },
+  expectedOptions: { forceMediaProviderSync?: boolean; base?: AppConfig } = { forceMediaProviderSync: false },
 ) {
   await waitFor(() => {
     expect(onPersist).toHaveBeenCalledWith(
@@ -3597,19 +3597,48 @@ describe('SettingsDialog draft reconciliation', () => {
       view.onPersist,
       expect.objectContaining({
         notifications: expect.objectContaining({ soundEnabled: false }),
-        agentModels: {},
-        agentCliEnv: {
-          codex: { CODEX_BIN: '/tmp/codex-dev' },
-
-        },
+        // Not the path this draft was opened with: that would bring back what was removed.
+        agentCliEnv: {},
       }),
       {},
     );
   });
 
+  it('takes over settings that were read late, under an edit made before', async () => {
+    // Opened while the daemon did not answer, so it shows defaults.
+    const unread: AppConfig = { ...baseConfig, mode: 'daemon', agentId: 'codex' };
+    const view = renderSettingsDialog(unread, { initialSection: 'notifications' });
+    fireEvent.click(
+      within(screen.getByRole('group', { name: 'Completion sound' })).getByRole('button', { name: 'inactive' }),
+    );
+    const read: AppConfig = {
+      ...unread,
+      agentId: 'claude',
+      agentCliEnv: { claude: { ANTHROPIC_API_KEY: 'sk-saved' } },
+      installationId: 'install-1',
+      telemetry: { metrics: true },
+      privacyDecisionAt: 1778244000000,
+    };
 
+    view.rerender(
+      <SettingsDialog
+        initial={read}
+        agents={availableAgents}
+        daemonLive={true}
+        appVersionInfo={null}
+        initialSection="notifications"
+        onPersist={view.onPersist}
+        onClose={view.onClose}
+        onRefreshAgents={view.onRefreshAgents}
+      />,
+    );
 
-
+    await waitForPersist(
+      view.onPersist,
+      { ...read, notifications: expect.objectContaining({ soundEnabled: false }) },
+      { base: read },
+    );
+  });
 });
 
 
