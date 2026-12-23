@@ -122,7 +122,7 @@ describe('exporting a web game as one offline file', () => {
     const response = await request('POST', {});
     expect(response.status).toBe(422);
     expect(await response.json()).toMatchObject({ error: { code: 'VALIDATION_FAILED',
-      message: "1 file in this build can't be exported (file type not allowed): art/hero.psd" } });
+      message: "1 file in this build can't be exported (file type not allowed): art/hero.psd", details: { refusedFiles: ['art/hero.psd'] } } });
   });
 
   it('says plainly when the build fails', async () => {

@@ -4,7 +4,7 @@
  * 导出为独立 HTML」 from the design tool, and nothing that runs outside OpenPixo. On a
  * web game's own page the menu now offers the playable export instead.
  */
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FileViewer } from '../../src/components/FileViewer';
 import type { ProjectFile } from '../../src/types';
@@ -25,7 +25,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ deployments: [] }), { status: 200 })));
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 async function openMenu(file: ProjectFile) {
   render(<FileViewer projectId="game" projectKind="prototype" file={file} liveHtml="<html><body><canvas></canvas></body></html>" />);
@@ -45,7 +45,8 @@ describe('the export menu on a web game', () => {
     expect(screen.queryByRole('menuitem', { name: /Export as standalone HTML/i })).toBeNull();
   });
 
-  it('names the files that stop the export instead of asking for another try', async () => {
+  it('names the files that stop the export until the user closes the message', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const { exportPlayableGame } = await vi.importActual<typeof import('../../src/runtime/exports')>('../../src/runtime/exports');
     seam.status.mockResolvedValue({ available: true, entry: 'index.html' });
     seam.exportPlayable.mockImplementation(exportPlayableGame);
@@ -56,6 +57,10 @@ describe('the export menu on a web game', () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Export playable game' }));
     expect(await screen.findByText(/art\/hero\.psd, questions\/history\.json/)).toBeTruthy();
     expect(screen.queryByText('This export did not complete. Please try again.')).toBeNull();
+    // Other messages leave after two seconds. These names have to be read and passed on to the agent.
+    act(() => { vi.advanceTimersByTime(60_000); });
+    fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('reviews a static game ZIP instead of sending a full project backup', async () => {

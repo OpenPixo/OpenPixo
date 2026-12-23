@@ -16,6 +16,8 @@ export type ExportFailureToast = {
   message: string;
   details?: string | null;
   tone: 'error';
+  /** It holds something to act on, such as file names, so it stays until the user closes it. */
+  stays?: boolean;
 };
 
 /**
@@ -23,7 +25,7 @@ export type ExportFailureToast = {
  * (built from an i18n key). Only this type may replace the generic S26a copy.
  */
 export class LocalizedExportError extends Error {
-  constructor(message: string) {
+  constructor(message: string, readonly stays = false) {
     super(message);
     this.name = 'LocalizedExportError';
   }
@@ -39,7 +41,7 @@ export function genericExportFailedToast(t: ExportFailureTranslate): ExportFailu
 
 export function exportFailureToast(err: unknown, t: ExportFailureTranslate): ExportFailureToast {
   if (err instanceof LocalizedExportError && err.message) {
-    return { message: err.message, tone: 'error' };
+    return { message: err.message, tone: 'error', ...(err.stays ? { stays: true } : {}) };
   }
   return genericExportFailedToast(t);
 }
