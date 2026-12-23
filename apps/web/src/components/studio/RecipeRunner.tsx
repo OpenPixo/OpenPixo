@@ -110,8 +110,9 @@ export function RecipeRunner({ projectId, saveTo, detail, onOpenAccount, files, 
   const pricedReference = canUseReference && referenceEnabled ? referencePath : null;
   // Only the quote endpoint knows whether a recipe uses an own tool or credits.
   const priceRun = recipe.surface !== 'code';
-  const priced = usePricedStart(projectId, started, quote =>
-    (quote.styleReference ?? null) !== pricedReference ? t('studio.styleReference.changed') : undefined);
+  const priced = usePricedStart(projectId, started, {
+    validateQuote: quote => (quote.styleReference ?? null) !== pricedReference ? t('studio.styleReference.changed') : undefined,
+  });
   useEffect(() => { priced.reset(); }, [priced.reset, projectId, request, pricedReference]);
   const confirmation = confirmedPrice(priced.state, detail.id, request);
   const pending = localPending || priced.state.kind === 'working';

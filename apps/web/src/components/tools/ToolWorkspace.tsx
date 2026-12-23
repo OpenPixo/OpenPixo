@@ -156,9 +156,10 @@ export function ToolWorkspace({ tool, recipes, projectId, files, games, onBack, 
   }, [history, tool.id]);
   const [referencePath, setReferencePath] = useState<string | null>(null);
   const expected = canReference && referenceEnabled ? referencePath : null;
-  const priced = usePricedStart(projectId, started, (quote, request) =>
-    (quote.styleReference ?? null) !== (request.recipeId === tool.id ? expected : null)
-      ? t('studio.styleReference.changed') : undefined);
+  const priced = usePricedStart(projectId, started, {
+    validateQuote: (quote, request) => (quote.styleReference ?? null) !== (request.recipeId === tool.id ? expected : null)
+      ? t('studio.styleReference.changed') : undefined,
+  });
   const { reset, price } = priced;
   useEffect(() => { reset(); }, [upload, gameFile, character, values, count, styleId, referenceEnabled, referencePath, projectId, reset]);
 
