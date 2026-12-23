@@ -1,5 +1,6 @@
 import type { PersistedAgentEvent } from '@openpixo/contracts';
 import { hostActionOf, parentSkillOf, skillNamesIn } from './host-calls';
+import { planCallsAsCommands } from './plan-tool-calls';
 import { commandOf, fileOf, isCommandTool, toolKind } from './tool-kind';
 
 /**
@@ -12,7 +13,8 @@ import { commandOf, fileOf, isCommandTool, toolKind } from './tool-kind';
  * 只是在清单里列着不算用过。没有证据就是空数组,界面不出这一行。
  * 只看持久化的事件,所以恢复的对话和直播时一样。
  */
-export function turnSkillIds(events: readonly PersistedAgentEvent[]): string[] {
+export function turnSkillIds(turn: readonly PersistedAgentEvent[]): string[] {
+  const events = planCallsAsCommands(turn);
   const failed = new Set<string>();
   for (const event of events) {
     if (event.kind === 'tool_result' && event.isError) failed.add(event.toolUseId);
