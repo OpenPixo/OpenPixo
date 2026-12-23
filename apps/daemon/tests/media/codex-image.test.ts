@@ -40,13 +40,19 @@ describe('Codex image CLI adapter (fake executable only)', () => {
     expect(images).toHaveLength(1);
     expect(images[0]!.bytes.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
     const invocation = await record();
-    expect(invocation.args).toEqual(['exec', '--skip-git-repo-check', '-s', 'read-only', '--json', '--color', 'never',
+    expect(invocation.args).toEqual(['exec', '--ephemeral', '--skip-git-repo-check', '-s', 'read-only', '--json', '--color', 'never',
       '-c', 'project_doc_max_bytes=0', '-c', 'skills.include_instructions=false', '-c', 'agents.enabled=false',
       '--disable', 'plugins', '--disable', 'apps', '-c', 'model_reasoning_effort="low"', '-C', invocation.cwd, '-']);
     expect(invocation.cwd.startsWith(path.join(root, 'data', 'tmp', 'codex-image') + path.sep)).toBe(true);
     expect(invocation.entries).toEqual([]);
     expect(invocation.dataRoot).toBe(path.join(root, 'data'));
     expect(await readdir(path.dirname(invocation.cwd))).toEqual([]);
+  });
+  // 2026-12-23: 73 picture jobs for three small games left 613 MB of session files in the user's Codex
+  // folder. Each one kept the picture as text, and nothing ever opens them again.
+  it('leaves no session file behind in the user\'s Codex folder', async () => {
+    await generateCodexImages(options());
+    expect((await record()).args.slice(0, 2)).toEqual(['exec', '--ephemeral']);
   });
   // 2026-12-21: a busy working folder on Windows turned a finished image into a failed task.
   it('retries removing its working folder and never fails the job over it', async () => {

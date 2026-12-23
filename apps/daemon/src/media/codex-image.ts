@@ -262,7 +262,9 @@ async function runCodexImageJob(options: CodexImageOptions): Promise<Array<{ byt
         images.push(file);
       }
     }
-    const args = ['exec', '--skip-git-repo-check', '-s', 'read-only', '--json', '--color', 'never',
+    // No session file: it holds the whole picture as text (about 8 MB a job), and nobody opens it again.
+    // Codex still writes the picture itself into generated_images (checked on 0.177.4).
+    const args = ['exec', '--ephemeral', '--skip-git-repo-check', '-s', 'read-only', '--json', '--color', 'never',
       ...CODEX_IMAGE_CONTEXT_ARGS, ...codexImageModelArgs(runtime.model),
       ...images.map(image => `--image=${image}`), '-C', cwd, '-'];
     const invocation = createCommandInvocation({ command: runtime.executable, args, env });
