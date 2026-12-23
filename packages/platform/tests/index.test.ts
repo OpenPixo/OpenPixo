@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -562,6 +563,33 @@ describe("createCommandInvocation", () => {
       "/c",
       '"codex.cmd --model claude-opus-4 --max-tokens=4096"',
     ]);
+  });
+
+  it("keeps an empty argument, so the next flag is not read as its value", () => {
+    setPlatform("win32");
+    const invocation = createCommandInvocation({
+      command: "claude.cmd",
+      args: ["--setting-sources", "", "--tools", "TodoWrite"],
+      env: { ComSpec: "cmd.exe" } as NodeJS.ProcessEnv,
+    });
+    expect(invocation.args[3]).toBe('"claude.cmd --setting-sources "" --tools TodoWrite"');
+  });
+
+  it.runIf(originalPlatform === "win32")("hands a real .cmd shim every argument, empty ones included", () => {
+    const dir = mkdtempSync(join(tmpdir(), "pixo cmd shim-"));
+    try {
+      writeFileSync(join(dir, "print.cjs"), "process.stdout.write(JSON.stringify(process.argv.slice(2)));");
+      writeFileSync(join(dir, "tool.cmd"), `@"${process.execPath}" "%~dp0print.cjs" %*\r\n`);
+      const args = ["--setting-sources", "", "--tools", "TodoWrite", "two words", ""];
+      const invocation = createCommandInvocation({ command: join(dir, "tool.cmd"), args });
+      const { stdout } = spawnSync(invocation.command, invocation.args, {
+        encoding: "utf8",
+        windowsVerbatimArguments: invocation.windowsVerbatimArguments === true,
+      });
+      expect(JSON.parse(stdout)).toEqual(args);
+    } finally {
+      rmSync(dir, { force: true, recursive: true });
+    }
   });
 
   // cmd.exe runs percent-expansion on the inner command line of `cmd /s /c

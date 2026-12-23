@@ -89,6 +89,7 @@ export const USER_APPROVAL_ACTIONS = [
   'store-install',
   'agent-start',
   'agent-steer',
+  'agent-permission',
   'system-open',
   'terminal-list',
   'game-stop',
@@ -164,6 +165,7 @@ const HOST_ACTIONS = [
   ['store-install', /^\/api\/store\/install\/?$/iu, 'tool'],
   ['agent-start', /^\/api\/(?:runs|chat)\/?$/iu],
   ['agent-steer', /^\/api\/runs\/[^/]+\/steer\/?$/iu],
+  ['agent-permission', /^\/api\/runs\/[^/]+\/approvals\/[^/]+\/?$/iu],
   ['system-open', /^\/api\/(?:system\/open-external|projects\/[^/]+\/open-in)\/?$/iu],
 ] as const;
 

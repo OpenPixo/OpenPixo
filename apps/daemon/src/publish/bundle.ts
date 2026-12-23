@@ -35,15 +35,20 @@ export class PublishBundleError extends Error {
   constructor(readonly code: 'PUBLISH_REFUSED' | 'PUBLISH_NO_OUTPUT', message: string, readonly refusedFiles?: string[]) { super(message); }
 }
 
+/** A folder or data file whose name says it is not for players. A game may still use one, such as a quiz's `history.json`. */
+function looksPrivate(name: string): boolean {
+  return /^(?:exports|private|secrets?|credentials?|history)$/iu.test(name) ||
+    (/\.(?:json|txt|xml|csv|bin)$/iu.test(name) &&
+      /(?:^|[-_.])(?:secrets?|credentials?|auth|tokens?|passwords?|private[-_]?key|id_rsa|service[-_]?account|history)(?:[-_.]|$)/iu.test(name));
+}
+
 /** Every delivery uses the same path rules. Never treat a source map, lockfile,
  * credential or editor backup as a playable asset, even inside a build.
  */
 function privatePath(name: string): boolean {
   return name.startsWith('.') || STATIC_ROOT_SKIPPED.test(name) ||
-    /^(?:node_modules|__history|__MACOSX|coverage|exports|backups?|private|secrets?|credentials?|history)$/iu.test(name) ||
-    /\.map$/iu.test(name) ||
-    (/\.(?:json|txt|xml|csv|bin)$/iu.test(name) &&
-      /(?:^|[-_.])(?:secrets?|credentials?|auth|tokens?|passwords?|private[-_]?key|id_rsa|service[-_]?account|history)(?:[-_.]|$)/iu.test(name));
+    /^(?:node_modules|__history|__MACOSX|coverage|backups?)$/iu.test(name) ||
+    /\.map$/iu.test(name) || looksPrivate(name);
 }
 
 function safeSegment(name: string): boolean {
@@ -132,8 +137,14 @@ async function walk(rootDir: string, staticRoot: boolean, refusals: Refusal[]): 
     if (await realpath(dir) !== dir) throw new PublishBundleError('PUBLISH_REFUSED', 'The game folder changed. Review the files again.');
     const entries = await readdir(dir, { withFileTypes: true });
     for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-      if (privatePath(entry.name)) continue;
       const relative = directory ? `${directory}/${entry.name}` : entry.name;
+      if (privatePath(entry.name)) {
+        // A build is sent whole, so leaving out a file its game loads would break the game for players without a word.
+        if (!staticRoot && !entry.name.startsWith('.') && looksPrivate(entry.name)) {
+          refusals.push({ path: entry.isDirectory() ? `${relative}/` : relative, reason: 'a name that looks private, so rename it if the game needs it' });
+        }
+        continue;
+      }
       const absolute = path.join(rootDir, relative);
       if (!safeSegment(entry.name) || relative.length > PUBLISH_PRECHECK_CAPS.pathLength) {
         refusals.push({ path: relative, reason: 'a file name that cannot be used' });

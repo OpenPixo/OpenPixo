@@ -65,7 +65,9 @@ export function withUserConfirmations(send: typeof fetch, app: URL): typeof fetc
     const method = init?.method ?? request?.method ?? 'GET';
     const route = isConfirming(init) || url.protocol !== app.protocol || url.host !== app.host || !url.pathname.startsWith('/api/')
       ? null : hostActionScope(method, url.pathname);
-    if (!route || new Headers(init?.headers ?? request?.headers).has(USER_APPROVAL_HEADER)) return send(input, init);
+    // The daemon answers a permission decision at once and opens no system dialog for it.
+    if (!route || route.action === 'agent-permission'
+      || new Headers(init?.headers ?? request?.headers).has(USER_APPROVAL_HEADER)) return send(input, init);
     // A Request is read once; keep an unread copy for every retry.
     const template = request?.clone();
     // A follow-up of a new game the user just confirmed carries its pass and asks

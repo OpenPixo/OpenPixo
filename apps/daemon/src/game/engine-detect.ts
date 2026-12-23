@@ -151,12 +151,14 @@ function detectCandidates(projectDir: string): Candidate[] {
   const versionOf = (v: unknown) => typeof v === 'string' && /^\d+\.\d+(?:\.\d+)?(?:[-+][\w.-]+)?$/u.test(v) ? v : undefined;
   const projectVersion = versionOf(object(cocos?.creator)?.version ?? cocos?.creator);
   const packageVersion = versionOf(object(pkg?.creator)?.version);
-  const engine = cocosSettings?.engine;
-  const legacy = engine === 'cocos-creator' || engine === 'cocos2d-html5' || engine === 'cocos2d-js';
-  if (projectVersion || packageVersion || legacy) {
-    const version = projectVersion ?? packageVersion ?? versionOf(cocosSettings?.version);
+  // Creator 2 names its engine in the root project.json, beside its version.
+  const isLegacy = (file: Record<string, unknown> | undefined) => ['cocos-creator', 'cocos2d-html5', 'cocos2d-js'].includes(String(file?.engine));
+  const legacyRoot = isLegacy(cocos);
+  const legacySettings = isLegacy(cocosSettings);
+  if (projectVersion || packageVersion || legacyRoot || legacySettings) {
+    const version = projectVersion ?? packageVersion ?? (legacyRoot ? versionOf(cocos?.version) : undefined) ?? versionOf(cocosSettings?.version);
     candidates.push({ engine: 'cocos-creator', ...(typeof version === 'string' ? { engineVersion: version } : {}),
-      confidence: 'certain', evidence: [...(projectVersion ? ['project.json'] : []), ...(legacy ? ['settings/project.json'] : []), ...(packageVersion ? ['package.json'] : [])],
+      confidence: 'certain', evidence: [...(projectVersion || legacyRoot ? ['project.json'] : []), ...(legacySettings ? ['settings/project.json'] : []), ...(packageVersion ? ['package.json'] : [])],
       languages: ['TypeScript', 'JavaScript'], assetRoots: ['assets/'], importMetadata: 'none',
       commands: typeof version === 'string' && /^3\./.test(version) ? { build: {
         ...command(['cocosCreator', '--project', '.', '--build', 'platform=web-desktop;debug=true'], 600_000), successExitCodes: [36],

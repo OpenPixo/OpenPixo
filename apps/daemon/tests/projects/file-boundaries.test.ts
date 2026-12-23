@@ -80,6 +80,19 @@ it('confines media and style references to visible unshared files', async () => 
   expect(await resolveProjectImageRefs('./ref.png', ['ref.png'], baseDir)).toHaveLength(1);
 });
 
+it('takes a project picture by its full path, as agents often give it', async () => {
+  await mkdir(path.join(baseDir, 'refs'));
+  await writeFile(path.join(baseDir, 'refs', 'hero.png'), 'ok');
+  await writeFile(path.join(root, 'outside.png'), 'example');
+  const full = path.join(baseDir, 'refs', 'hero.png');
+  for (const name of [full, full.replaceAll('\\', '/'), 'refs/../refs/hero.png']) {
+    expect((await resolveProjectImageRefs(name, [], baseDir)).map(ref => ref.abs)).toEqual([full]);
+  }
+  for (const name of [path.join(root, 'outside.png'), '../outside.png', baseDir]) {
+    await expect(resolveProjectImageRefs(name, [], baseDir)).rejects.toThrow('resolves outside the project directory');
+  }
+});
+
 it('checks both directions of data overlap with native casing and separator boundaries', () => {
   expect(pathsOverlap(root, baseDir)).toBe(true);
   expect(pathsOverlap(baseDir, root)).toBe(true);

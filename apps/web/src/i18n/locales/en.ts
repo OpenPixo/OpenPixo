@@ -3763,6 +3763,7 @@ export const en: Dict = {
   'fileViewer.exportSlideEta': 'Exporting slide {current}/{total} · ~{seconds}s left',
   'fileViewer.exportFailedTitle': 'Export failed',
   'fileViewer.exportFailedDescription': 'This export did not complete. Please try again.',
+  'fileViewer.exportRefusedFiles': "These files stop the export: {files}. Their type, size, name or content isn't allowed. Ask the agent to change them.",
   'fileViewer.exportDone': 'Export complete',
   'fileViewer.exportImageFailed': 'Image capture failed. Please try again or use your browser\'s screenshot tool.',
   'fileViewer.exportImageModalSubtitle': 'Choose a format, then download the current preview as an image.',

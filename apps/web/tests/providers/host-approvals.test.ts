@@ -19,6 +19,7 @@ describe('desktop request approval transport', () => {
     ['/api/media/config', 'PUT', 'media-config-change', null],
     ['/api/mcp/servers', 'PUT', 'mcp-config-change', null],
     ['/api/runs', 'POST', 'agent-start', 'Reef'],
+    ['/api/runs/run-1/approvals/prompt-1', 'POST', 'agent-permission', null],
     ['/api/store/install', 'POST', 'store-install', 'Reef'],
     ['/api/motion/characters/unit/install', 'POST', 'motion-install', 'Reef'],
     ['/api/artifacts/save', 'POST', 'artifact-save', null],

@@ -4,7 +4,9 @@ import { toolTokenRegistry } from '../../src/tool-tokens.js';
 import { publicFileMutationHandler } from '../../src/routes/public-file-mutation-handler.js';
 import type { Express, RequestHandler, Request, Response } from 'express';
 import { describe, expect, it, vi } from 'vitest';
+import { USER_APPROVAL_HEADER } from '@openpixo/contracts';
 import { requireUserApproval, type UserApprovalHttp } from '../../src/http/user-approval.js';
+import { signedHeaders } from './signed-request.js';
 
 const scope = { action: 'art-approve', projectId: 'reef' } as const;
 const request = { get: () => undefined, method: 'POST', body: { credits: 52 } } as unknown as Request;
@@ -107,6 +109,31 @@ describe('protected HTTP operations', () => {
     } finally {
       toolTokenRegistry.revokeToken(token);
     }
+  });
+
+  describe('the answer to an agent\'s permission prompt, while that agent is running', () => {
+    const answer = async (headers: Record<string, string> = {}) => {
+      const next = vi.fn();
+      let handler!: RequestHandler;
+      const app = { use: (fn: RequestHandler) => { handler = fn; } } as unknown as Express;
+      registerHostActionBoundary(app, { ...idle, anyAgentRunActive: () => true, confirmUserAction: async () => false }, () => false);
+      const req = { method: 'POST', path: '/api/runs/run-1/approvals/prompt-1', body: { decision: 'accept' }, get: (name: string) => headers[name] };
+      const res = response();
+      await handler(req as unknown as Request, res, next);
+      return { res, next };
+    };
+
+    it('needs the desktop app\'s signature once the desktop app is connected', async () => {
+      const signed = signedHeaders('agent-permission');
+      const { res, next } = await answer();
+      expect(next, 'the agent\'s own shell can send this request too').not.toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(409);
+      expect((await answer({ [USER_APPROVAL_HEADER]: signed[USER_APPROVAL_HEADER]! })).next).toHaveBeenCalledOnce();
+    });
+
+    it('still comes from the browser or pixo when there is no desktop app to sign it', async () => {
+      expect((await answer()).next).toHaveBeenCalledOnce();
+    });
   });
 
   it('shows whether style references will be shared automatically without exposing image paths', () => {
