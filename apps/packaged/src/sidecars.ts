@@ -3,10 +3,9 @@ import { randomUUID } from "node:crypto";
 import { execFile, type ChildProcess } from "node:child_process";
 import { access, appendFile, mkdir, open, rename, type FileHandle } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { delimiter, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { bakedDaemonEnv } from "@openpixo/launcher-proto";
 import { APP_KEYS, SIDECAR_ENV, SIDECAR_MESSAGES, type AppKey, type DaemonStatusSnapshot, type RegisterWebUrlResult, type WebStatusSnapshot } from "@openpixo/sidecar-proto";
 import {
   allocatePort,
@@ -21,15 +20,15 @@ import {
   type SidecarStamp,
   type SidecarRuntimeContext,
 } from "@openpixo/sidecar";
-import {
-  mergeProxyAwareEnv,
-  resolveSystemProxyEnv,
-  resolveSystemProxyEnvAsync,
-  type ResolveSystemProxyEnvAsyncOptions,
-  wellKnownUserToolchainBins,
-} from "@openpixo/platform";
+import { resolveSystemProxyEnvAsync, type ResolveSystemProxyEnvAsyncOptions } from "@openpixo/platform";
 import { releaseChannelFromNamespace, releaseChannelFromVersion } from "@openpixo/release";
 
+import {
+  buildPackagedDaemonEnv,
+  resolvePackagedBundledNodeDir,
+  resolvePackagedChildBaseEnv,
+  resolvePackagedPathEnv,
+} from "./child-env.js";
 import type { PackagedConfig } from "./config.js";
 import type { PackagedNamespacePaths } from "./paths.js";
 import {
@@ -40,105 +39,7 @@ import {
 import { markStartupStep } from "./startup-steps.js";
 import { reportDaemonExit } from "./startup-telemetry.js";
 
-
-
 const require = createRequire(import.meta.url);
-const PACKAGED_CHILD_ENV_ALLOWLIST = [
-  "CODEX_HOME",
-  "HOME",
-  "HTTP_PROXY",
-  "HTTPS_PROXY",
-  "LANG",
-  "LC_ALL",
-  "LOGNAME",
-  "ALL_PROXY",
-  "NODE_USE_ENV_PROXY",
-  "NO_PROXY",
-  "TMPDIR",
-  "USER",
-  "VP_HOME",
-  "all_proxy",
-  "http_proxy",
-  "https_proxy",
-  "no_proxy",
-  "PIXO_ALLOWED_INTERNAL_HOSTS",
-  "PIXO_JSON_IPC_TRACE",
-] as const;
-
-// The daemon owns the historical-outer compatibility handoff. Preserve the
-// updater controls it needs to launch the replacement payload desktop with the
-// same feed/test policy as the outer process, without broadening the packaged
-// child environment allowlist.
-const PACKAGED_DESKTOP_HANDOFF_ENV_KEYS = [
-  "PIXO_UPDATE_ARCH",
-  "PIXO_UPDATE_AUTO_CHECK",
-  "PIXO_UPDATE_AUTO_DOWNLOAD",
-  "PIXO_UPDATE_AUTO_OPEN",
-  "PIXO_UPDATE_CHANNEL",
-  "PIXO_UPDATE_CHECK_BACKOFF_INITIAL_MS",
-  "PIXO_UPDATE_CHECK_BACKOFF_MAX_MS",
-  "PIXO_UPDATE_CHECK_INITIAL_DELAY_MS",
-  "PIXO_UPDATE_CHECK_INTERVAL_MS",
-  "PIXO_UPDATE_CURRENT_VERSION",
-  "PIXO_UPDATE_DOWNLOAD_ROOT",
-  "PIXO_UPDATE_ENABLED",
-  "PIXO_UPDATE_INSTALLED_VERSION",
-  "PIXO_UPDATE_METADATA_URL",
-  "PIXO_UPDATE_MODE",
-  "PIXO_UPDATE_OPEN_DRY_RUN",
-  "PIXO_UPDATE_PLATFORM",
-] as const;
-
-/**
- * Where Windows keeps programs and user files. The daemon looks for the user's
- * tools there (Unity Hub editors, Godot, Node.js, agent CLIs) and hands the
- * same folders to the agents it starts.
- *
- * `ComSpec` and `PATHEXT` are left out on purpose. Terminals open `ComSpec`
- * when it is set and PowerShell otherwise, and a broken inherited `PATHEXT`
- * hides every installed program.
- */
-const PACKAGED_DAEMON_WINDOWS_FOLDER_KEYS = [
-  "ALLUSERSPROFILE",
-  "APPDATA",
-  "CommonProgramFiles",
-  "CommonProgramFiles(x86)",
-  "CommonProgramW6432",
-  "HOMEDRIVE",
-  "HOMEPATH",
-  "LOCALAPPDATA",
-  "ProgramData",
-  "ProgramFiles",
-  "ProgramFiles(x86)",
-  "ProgramW6432",
-  "PUBLIC",
-  "SystemDrive",
-  "SystemRoot",
-  "TEMP",
-  "TMP",
-  "USERPROFILE",
-  "windir",
-] as const;
-
-// Windows treats `ProgramFiles` and `PROGRAMFILES` as one variable, and what
-// started the app decides the spelling.
-const PACKAGED_DAEMON_WINDOWS_FOLDERS = new Set<string>(
-  PACKAGED_DAEMON_WINDOWS_FOLDER_KEYS.map((key) => key.toUpperCase()),
-);
-
-/** `forDaemon` adds the provider keys and Windows folders the web process never gets. */
-function shouldForwardPackagedChildEnv(key: string, forDaemon = false): boolean {
-  return (
-    PACKAGED_CHILD_ENV_ALLOWLIST.includes(
-      key as (typeof PACKAGED_CHILD_ENV_ALLOWLIST)[number],
-    ) ||
-    (forDaemon && (
-      key.endsWith("_API_KEY")
-      || key.endsWith("_TOKEN")
-      || PACKAGED_DAEMON_WINDOWS_FOLDERS.has(key.toUpperCase())
-    ))
-  );
-}
 
 export type PackagedSidecarHandle = {
   close(observe?: (event: UpdateLifecycleObservation) => Promise<void>): Promise<void>;
@@ -164,21 +65,6 @@ type ManagedSidecarChild = {
   daemonExitObserver?: ReturnType<typeof observeDaemonExit>;
 };
 
-type PackagedDaemonManagedPathEnv = {
-  PIXO_DATA_DIR: string;
-  PIXO_RESOURCE_ROOT: string;
-  /**
-   * Channel-root path. Lives one level above the namespaces directory so
-   * the daemon can persist installationId (and any future fields that
-   * must outlive a namespace-scoped data-dir reset) outside the
-   * `<namespace>/data/` subtree.
-   *
-   * Required so PostHog person identity survives a reinstall of the same
-   * channel even when the baked namespace token changes or per-namespace
-   * data is cleared. See `apps/daemon/src/installation.ts`.
-   */
-  PIXO_INSTALLATION_DIR: string;
-};
 
 function resolveSidecarEntry(packageName: string, exportName: string): string {
   return require.resolve(`${packageName}/${exportName}`);
@@ -648,27 +534,6 @@ function extractPort(url: string): string {
   return parsed.port || (parsed.protocol === "https:" ? "443" : "80");
 }
 
-// Hardcoded POSIX system bins the packaged daemon must always be able to
-// reach even when the inherited PATH from launchd / a desktop launcher is
-// stripped down to nothing. The user-toolchain portion of the search list
-// (Homebrew, npm globals, nvm/fnm/mise, cargo, ...) lives in
-// @openpixo/platform's wellKnownUserToolchainBins so the daemon
-// resolver and this PATH builder cannot drift again. See issue #442.
-const PACKAGED_POSIX_SYSTEM_BINS = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"] as const;
-
-/**
- * `tools-pack` puts the official Node.js distribution here (see
- * `tools/pack/src/node-runtime.ts`). It is a tool for games and agent shells,
- * not the daemon's own runtime, which stays on Electron's Node.
- */
-const PACKAGED_BUNDLED_NODE_PATH = ["bin", "libexec", "node"] as const;
-
-/** The bundled Node directory, when this build ships one. */
-export async function resolvePackagedBundledNodeDir(resourceRoot: string): Promise<string | null> {
-  const dir = join(resourceRoot, ...PACKAGED_BUNDLED_NODE_PATH);
-  return (await pathExists(join(dir, process.platform === "win32" ? "node.exe" : "node"))) ? dir : null;
-}
-
 /**
  * The Node.js that runs each sidecar's supervisor. The supervisor only spawns
  * and watches the daemon or web process, so it needs no Electron. Starting the
@@ -680,37 +545,6 @@ export async function resolvePackagedBundledNodeDir(resourceRoot: string): Promi
 export async function resolvePackagedSupervisorCommand(resourceRoot: string): Promise<string | null> {
   const dir = await resolvePackagedBundledNodeDir(resourceRoot);
   return dir == null ? null : join(dir, process.platform === "win32" ? "node.exe" : "node");
-}
-
-/**
- * `fallbackDirs` go after everything else, so a Node.js the user installed
- * keeps winning and the bundled one only fills the gap when there is none.
- */
-export function resolvePackagedPathEnv(basePath = process.env.PATH ?? "", fallbackDirs: readonly string[] = []): string {
-  const candidates = [
-    ...basePath.split(delimiter),
-    ...wellKnownUserToolchainBins(),
-    ...PACKAGED_POSIX_SYSTEM_BINS,
-    ...fallbackDirs,
-  ];
-  return [...new Set(candidates.filter((entry) => entry.length > 0))].join(delimiter);
-}
-
-export function resolvePackagedChildBaseEnv(
-  env: NodeJS.ProcessEnv = process.env,
-  forDaemon = false,
-  systemProxyEnv: NodeJS.ProcessEnv = resolveSystemProxyEnv(),
-  includeSystemProxyEnv = true,
-): NodeJS.ProcessEnv {
-  const forwardedEnv: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(env)) {
-    if (value != null && value.length > 0 && shouldForwardPackagedChildEnv(key, forDaemon)) {
-      forwardedEnv[key] = value;
-    }
-  }
-  return includeSystemProxyEnv
-    ? mergeProxyAwareEnv(process.platform, systemProxyEnv, forwardedEnv)
-    : mergeProxyAwareEnv(process.platform, forwardedEnv);
 }
 
 function runSystemProxyQuery(command: string, args: string[]): Promise<string> {
@@ -738,100 +572,6 @@ export async function lookupPackagedSystemProxyEnv(
   return await resolveSystemProxyEnvAsync({ runCommand: runSystemProxyQuery, ...options }).catch(() => ({}));
 }
 
-/**
- * The system proxy a sidecar is started with. The daemon reads the proxy
- * itself when it needs one (`runtimes/env.ts`), so only the web gets it here.
- */
-export async function packagedSidecarSystemProxyEnv(
-  app: AppKey,
-  lookup: () => Promise<NodeJS.ProcessEnv> = lookupPackagedSystemProxyEnv,
-): Promise<NodeJS.ProcessEnv> {
-  return app === APP_KEYS.DAEMON ? {} : await lookup();
-}
-
-function createPackagedDaemonManagedPathEnv(
-  paths: PackagedNamespacePaths,
-): PackagedDaemonManagedPathEnv {
-  return {
-    PIXO_DATA_DIR: paths.dataRoot,
-    PIXO_RESOURCE_ROOT: paths.resourceRoot,
-    PIXO_INSTALLATION_DIR: paths.installationRoot,
-  };
-}
-
-export type PackagedDaemonSpawnEnvOptions = {
-  config: Pick<PackagedConfig, "appVersion" | "daemonCliEntry" | "nodeCommand" | "services">;
-  launchContext?: { app_session_id: string; launch_attempt_id: string } | undefined;
-  desktopHandoffEnv?: NodeJS.ProcessEnv;
-  mcpBootstrapArgs?: readonly string[];
-  mcpBootstrapCommand?: string | null;
-  /**
-   * PR #974 round-5 (lefarcen P2): only pin the daemon's import-folder
-   * gate ON when the desktop runtime is actually being started in the
-   * same packaged process group. Headless packaged deployments
-   * (`tools-pack linux start --headless`) have no `shell.openPath`
-   * surface, so leaving the gate dormant avoids the impossible-auth
-   * state where the daemon waits forever for a registration that the
-   * headless runtime can never deliver.
-   */
-  requireDesktopAuth: boolean;
-};
-
-/**
- * Pure helper: assemble the daemon spawn env for a packaged sidecar.
- * Extracted from `startPackagedSidecars` so vitest can pin both
- * branches of `requireDesktopAuth` without spinning up a real child
- * process.
- */
-export function buildPackagedDaemonSpawnEnv(
-  paths: PackagedNamespacePaths,
-  options: PackagedDaemonSpawnEnvOptions,
-): NodeJS.ProcessEnv {
-  const { config } = options;
-  return {
-    [SIDECAR_ENV.DAEMON_PORT]: "0",
-    ...(config.daemonCliEntry == null ? {} : { [SIDECAR_ENV.DAEMON_CLI_PATH]: config.daemonCliEntry }),
-    // PR #974 round-4 P1 + round-5 P2: pinned ON when a desktop is
-    // being started, OFF for headless. The daemon-side flag refuses
-    // tokenless imports even before the desktop main process has
-    // finished registering, closing the daemon-restart-mid-session
-    // bypass that a runtime-only handshake left open. Headless skips
-    // it because there is no privileged shell.openPath surface and
-    // no client to register a secret.
-    ...(options.requireDesktopAuth ? { PIXO_REQUIRE_DESKTOP_AUTH: "1" } : {}),
-    // Packaged daemon managed paths are deliberately delivered through
-    // the sidecar launch environment. The daemon may keep its own default
-    // fallback, but packaged runtime must not rely on path inference from
-    // Electron userData, bundle names, or ports.
-    ...createPackagedDaemonManagedPathEnv(paths),
-    ...(options.launchContext ? { PIXO_APP_SESSION_ID: options.launchContext.app_session_id, PIXO_LAUNCH_ATTEMPT_ID: options.launchContext.launch_attempt_id } : {}),
-    ...(config.nodeCommand == null || config.nodeCommand.length === 0
-      ? {}
-      : { PIXO_NODE_BIN: config.nodeCommand }),
-    // Every address the installer baked in. A setting reaches the daemon by
-    // being listed in the shared table (packages/launcher-proto/src/baked-config.ts).
-    ...bakedDaemonEnv({ ...config.services, appVersion: config.appVersion }),
-    ...(options.mcpBootstrapCommand == null
-      || options.mcpBootstrapCommand.length === 0
-      ? {}
-      : { PIXO_MCP_BOOTSTRAP_COMMAND: options.mcpBootstrapCommand }),
-    ...(options.mcpBootstrapArgs == null
-      ? {}
-      : { PIXO_MCP_BOOTSTRAP_ARGS: JSON.stringify(options.mcpBootstrapArgs) }),
-    // After the baked settings: an update feed named by the launching environment wins.
-    ...pickPackagedDesktopHandoffEnv(options.desktopHandoffEnv ?? {}),
-  };
-}
-
-function pickPackagedDesktopHandoffEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const selected: NodeJS.ProcessEnv = {};
-  for (const key of PACKAGED_DESKTOP_HANDOFF_ENV_KEYS) {
-    const value = env[key];
-    if (value != null && value.length > 0) selected[key] = value;
-  }
-  return selected;
-}
-
 export function packagedChildStamp(
   app: AppKey,
   channel: string,
@@ -851,15 +591,14 @@ async function spawnSidecarChild(options: {
   channel: string;
   electronNodeCommand: string | null;
   entryPath: string;
-  env: NodeJS.ProcessEnv;
+  /** Built once the previous generation is gone. */
+  env: () => Promise<NodeJS.ProcessEnv>;
   nodeCommand: string | null;
   paths: PackagedNamespacePaths;
   peer?: LaunchPeer;
   /** The caller already retired this sidecar's previous generation (see retireExistingSidecars). */
   priorRetired?: boolean;
   runtime: SidecarRuntimeContext<SidecarStamp>;
-  /** A lookup the caller started earlier (see startPackagedSidecars); otherwise one starts here. */
-  systemProxyEnv?: Promise<NodeJS.ProcessEnv>;
 }): Promise<ManagedSidecarChild> {
   const stamp = packagedChildStamp(options.app, options.channel, options.runtime);
   const logPath = logPathFor(options.paths, options.app);
@@ -872,24 +611,10 @@ async function spawnSidecarChild(options: {
     ?? await resolvePackagedElectronNodeCommand();
   // A fresh web peer on every spawn prevents a stale generation from supplying a trusted URL.
   const peer = options.peer ?? LaunchPeer.create();
-  const childEnv = {
-      ...resolvePackagedChildBaseEnv(
-        process.env,
-        options.app === APP_KEYS.DAEMON,
-        await packagedSidecarSystemProxyEnv(
-          options.app,
-          options.systemProxyEnv == null ? undefined : () => options.systemProxyEnv!,
-        ),
-        options.app !== APP_KEYS.DAEMON,
-      ),
-      ...options.env,
-      ...peer.environment(),
-      NODE_ENV: "production",
-      // Only the daemon runs games and agents; the web sidecar needs no tools.
-      PATH: resolvePackagedPathEnv(process.env.PATH ?? "", options.app === APP_KEYS.DAEMON
-        ? [await resolvePackagedBundledNodeDir(options.paths.resourceRoot)].filter((dir): dir is string => dir != null)
-        : []),
-      ...(usesElectronAsNode ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
+  const childEnv: NodeJS.ProcessEnv = {
+    ...await options.env(),
+    ...peer.environment(),
+    ...(usesElectronAsNode ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
   };
   const generation = await spawnSidecar({
     args: [options.entryPath],
@@ -901,7 +626,7 @@ async function spawnSidecarChild(options: {
     resources: {
       dataRoot: options.paths.dataRoot,
       ownerPid: process.pid,
-      port: Number(options.env[
+      port: Number(childEnv[
         options.app === APP_KEYS.DAEMON ? SIDECAR_ENV.DAEMON_PORT : SIDECAR_ENV.WEB_PORT
       ] ?? 0),
       runtimeRoot: options.paths.runtimeRoot,
@@ -1109,14 +834,15 @@ export async function startPackagedSidecars(
       app: APP_KEYS.DAEMON,
       channel,
       entryPath: daemonSidecarEntry,
-      env: { PIXO_DAEMON_PROCESS_INSTANCE_ID: processInstanceId, ...buildPackagedDaemonSpawnEnv(paths, {
+      env: () => buildPackagedDaemonEnv(paths, {
         config,
+        daemonPort,
+        processInstanceId,
         launchContext: options.launchContext,
-        desktopHandoffEnv: process.env,
         mcpBootstrapArgs: options.mcpBootstrapArgs,
         mcpBootstrapCommand: options.mcpBootstrapCommand,
         requireDesktopAuth: options.requireDesktopAuth,
-      }), [SIDECAR_ENV.DAEMON_PORT]: daemonPort },
+      }),
       peer,
       electronNodeCommand: options.electronNodeCommand,
       nodeCommand: config.nodeCommand,
@@ -1184,16 +910,22 @@ export async function startPackagedSidecars(
       },
       spawn: async () => await spawnSidecarChild({
         priorRetired: (() => { const retired = webPriorRetired; webPriorRetired = false; return retired; })(),
-        systemProxyEnv: (() => { const lookup = firstWebSystemProxyEnv; firstWebSystemProxyEnv = undefined; return lookup; })(),
         app: APP_KEYS.WEB,
         channel,
         entryPath: webSidecarEntry,
-        env: {
-          [SIDECAR_ENV.DAEMON_PORT]: daemonPort,
-          [SIDECAR_ENV.WEB_PORT]: "0",
-          ...(config.webStandaloneRoot == null ? {} : { PIXO_WEB_STANDALONE_ROOT: config.webStandaloneRoot }),
-          PIXO_WEB_OUTPUT_MODE: config.webOutputMode,
-          PORT: "0",
+        env: async () => {
+          const systemProxyEnv = firstWebSystemProxyEnv ?? lookupPackagedSystemProxyEnv();
+          firstWebSystemProxyEnv = undefined;
+          return {
+            ...resolvePackagedChildBaseEnv(process.env, false, await systemProxyEnv),
+            [SIDECAR_ENV.DAEMON_PORT]: daemonPort,
+            [SIDECAR_ENV.WEB_PORT]: "0",
+            ...(config.webStandaloneRoot == null ? {} : { PIXO_WEB_STANDALONE_ROOT: config.webStandaloneRoot }),
+            PIXO_WEB_OUTPUT_MODE: config.webOutputMode,
+            PORT: "0",
+            NODE_ENV: "production",
+            PATH: resolvePackagedPathEnv(),
+          };
         },
         electronNodeCommand: options.electronNodeCommand,
         nodeCommand: config.nodeCommand,

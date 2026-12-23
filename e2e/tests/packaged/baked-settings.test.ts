@@ -91,7 +91,7 @@ const NOT_BAKED = {
 type Launched = { config: Record<string, unknown>; env: Record<string, string | undefined> };
 
 /** Installs a config file with the files it names, and builds the daemon's environment from it. */
-async function launch(text: string): Promise<Launched> {
+async function launch(text: string, parentEnv: Record<string, string> = {}): Promise<Launched> {
   const baked = JSON.parse(text) as Record<string, string>;
   for (const [key, value] of Object.entries(baked)) {
     if (!key.endsWith("Relative")) continue;
@@ -102,9 +102,9 @@ async function launch(text: string): Promise<Launched> {
   await writeFile(join(resources, "openpixo-config.json"), text);
   const { readPackagedConfig } = await source("apps/packaged/src/config.ts");
   const { resolvePackagedNamespacePaths } = await source("apps/packaged/src/paths.ts");
-  const { buildPackagedDaemonSpawnEnv } = await source("apps/packaged/src/sidecars.ts");
+  const { buildPackagedDaemonEnv } = await source("apps/packaged/src/child-env.ts");
   const config = await readPackagedConfig();
-  return { config, env: buildPackagedDaemonSpawnEnv(resolvePackagedNamespacePaths(config), { config, requireDesktopAuth: true }) };
+  return { config, env: await buildPackagedDaemonEnv(resolvePackagedNamespacePaths(config), { config, parentEnv, requireDesktopAuth: true }) };
 }
 
 /** Where each setting ends up, and the value it must have there. A new setting needs a line here. */
@@ -158,6 +158,18 @@ describe("baked installer settings", () => {
     const { readUsageEventsConfig } = await source("apps/daemon/src/analytics.ts");
     expect(readOpenPixoCloudConfig(env)).toEqual(CLOUD);
     expect(readUsageEventsConfig(env)).toMatchObject({ url: "https://events.example.test" });
+  });
+
+  it("[P1] lets the installed daemon find a Unity Hub editor, by its folders alone", async () => {
+    const chosen = join(root, "editors");
+    const editor = join(chosen, "6000.6.6f1", "Editor", "Unity.exe");
+    await mkdir(join(dirname(editor), "Data"), { recursive: true });
+    await writeFile(editor, "");
+    await mkdir(join(root, "roaming", "UnityHub"), { recursive: true });
+    await writeFile(join(root, "roaming", "UnityHub", "secondaryInstallPath.json"), JSON.stringify(chosen));
+    const { env } = await launch(await WRITERS.win(), { APPDATA: join(root, "roaming"), ProgramFiles: join(root, "pf") });
+    const { findInstalledUnityEditor } = await source("apps/daemon/src/game/unity-locate.ts");
+    expect(findInstalledUnityEditor("6000.6.6f1", env, "win32")).toBe(editor);
   });
 
   it("[P1] starts from the file an installed 1.1.2 already has", async () => {
