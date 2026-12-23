@@ -213,6 +213,7 @@ function StoreCatalog({ initialTab, projects, onOpenAccount, ...actions }: Store
       </>}
     </section>}
     <BuyDialog item={buyItem} open={buyOpen} onClose={() => setBuyOpen(false)} onPurchased={purchased}
+      onPriceChanged={(item, credits) => workshop.update(item.name, { pricing: { ...item.pricing, credits } })}
       onChooseGame={item => navigate({ kind: 'home', view: 'store', storeItemName: item.name })} onGetCredits={onOpenAccount} />
   </section>;
 }

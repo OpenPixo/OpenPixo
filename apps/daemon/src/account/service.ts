@@ -453,11 +453,14 @@ export class OpenPixoAccountService {
     finally { this.creditsChanged(); }
   }
 
-  /** Spends credits on one Workshop item; the cloud prices it by SKU and charges an owned item only once. */
-  async storePurchase(sku: string) {
+  /**
+   * Spends credits on one Workshop item; the cloud prices it by SKU and charges an owned item only once.
+   * With the price the user agreed to, it charges that price or nothing (STORE_PRICE_CHANGED).
+   */
+  async storePurchase(sku: string, expectedCredits?: number) {
     this.assertConfigured();
     if (!/^workshop\.[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(sku) || sku.length > 100) throw new AccountError('BILLING_SKU_UNKNOWN');
-    try { return storePurchaseResponse(await this.edge('store-purchase', 'POST', { sku })); }
+    try { return storePurchaseResponse(await this.edge('store-purchase', 'POST', { sku, ...(expectedCredits === undefined ? {} : { expectedCredits }) })); }
     finally { this.purchases++; this.entitlementsCache = undefined; this.creditsChanged(); }
   }
 

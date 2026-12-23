@@ -86,7 +86,10 @@ export class SupabaseClient {
       }
       const code = record(value.error).code;
       if (typeof code === 'string' && OPENPIXO_ACCOUNT_ERROR_CODES.includes(code as OpenPixoAccountErrorCode)) {
-        throw withCloudFailure(code === 'CLOUD_UNAVAILABLE' ? cloudServiceError() : new AccountError(code as OpenPixoAccountErrorCode), response, code);
+        const failure = code === 'CLOUD_UNAVAILABLE' ? cloudServiceError() : new AccountError(code as OpenPixoAccountErrorCode);
+        const { credits } = record(value.error);
+        if (code === 'STORE_PRICE_CHANGED' && typeof credits === 'number' && Number.isSafeInteger(credits) && credits >= 0) failure.credits = credits;
+        throw withCloudFailure(failure, response, code);
       }
       if (typeof code === 'string' && PUBLISH_ERROR_CODES.includes(code as PublishErrorCode)) {
         const { refusedFiles: refused, credits } = record(value.error);

@@ -88,6 +88,7 @@ export const OPENPIXO_ACCOUNT_ERROR_CODES = [
   'REDEEM_RATE_LIMITED',
   'INSUFFICIENT_CREDITS',
   'STORE_PURCHASE_UNAVAILABLE',
+  'STORE_PRICE_CHANGED',
   'GENERATION_PAUSED',
   'GENERATION_SERVICE_UNKNOWN',
   'GENERATION_PARAMS_INVALID',
@@ -116,6 +117,8 @@ export interface OpenPixoAccountErrorResponse {
      * connection is fine. Absent means it could not be reached. Retries key on the code alone.
      */
     reason?: 'service';
+    /** With STORE_PRICE_CHANGED: the item's price now. */
+    credits?: number;
   };
 }
 
@@ -315,9 +318,14 @@ export interface OpenPixoPlanChangeResponse {
 
 // --- Workshop entitlements --------------------------------------------------
 
-/** Spend credits on one Workshop item. The cloud prices it by SKU; the request carries no amount. */
+/** Spend credits on one Workshop item. The cloud prices it by SKU. */
 export interface OpenPixoStorePurchaseRequest {
   sku: string;
+  /**
+   * The price the user saw and agreed to. Another price is refused with STORE_PRICE_CHANGED and nothing is
+   * charged; an item the account owns already still answers. Without it the item costs what it costs now.
+   */
+  expectedCredits?: number;
 }
 
 /** Buying an owned item again returns the original entitlement and charges nothing. */

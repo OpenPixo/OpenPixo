@@ -82,8 +82,11 @@ export function usePaidRequest<Q extends PaidQuote = PaidQuote>(answers: PaidAns
     return open ? { quote: open.quote as Q | undefined } : null;
   }, []);
 
-  /** Sends the order under its number. `quote`: the price the user agreed to, when there is one. */
-  const pay = useCallback(async <T,>(order: PaidOrder, send: (number: string) => Promise<T>, quote?: Q): Promise<PaidResult<T>> => {
+  /**
+   * Sends the order under its number, with the price that was on the button, so nothing is paid at another one.
+   * `quote`: the price the user agreed to, when one is held for them.
+   */
+  const pay = useCallback(async <T,>(order: PaidOrder, send: (number: string, price: number | null) => Promise<T>, quote?: Q): Promise<PaidResult<T>> => {
     if (running.current) return { kind: 'running' };
     const key = orderKey(order), open = unansweredOrders.get(key);
     // An unanswered order is asked about even when its price has run out: it may be paid already.
@@ -94,7 +97,7 @@ export function usePaidRequest<Q extends PaidQuote = PaidQuote>(answers: PaidAns
     // Before the answer, so the same thing asked for from another screen meanwhile is this order too.
     unansweredOrders.set(key, sent);
     try {
-      const value = await send(sent.number);
+      const value = await send(sent.number, order.price);
       unansweredOrders.delete(key);
       return { kind: 'paid', value };
     } catch (error) {

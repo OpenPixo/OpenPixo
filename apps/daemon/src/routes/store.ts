@@ -111,15 +111,21 @@ export function registerStoreRoutes(app: Express, ctx: RegisterStoreRoutesDeps):
         || (body.version !== undefined && typeof body.version !== 'string')) {
         return sendApiError(res, 400, 'BAD_REQUEST', 'name and optional version must be strings');
       }
+      const { expectedCredits } = body;
+      if (expectedCredits !== undefined && !(Number.isSafeInteger(expectedCredits) && expectedCredits >= 0)) {
+        return sendApiError(res, 400, 'BAD_REQUEST', 'expectedCredits must be a whole number of credits');
+      }
       const found = storeEntries(db).find(({ entry }) => entry.name.toLowerCase() === body.name!.trim().toLowerCase());
       if (!found) return sendApiError(res, 404, 'NOT_FOUND', 'Store item not found');
       if (found.entry.pricing?.type !== 'paid') return sendApiError(res, 400, 'BAD_REQUEST', 'item is free; install it instead');
-      const request: StorePurchaseRequest = { name: found.entry.name, ...(body.version !== undefined ? { version: body.version } : {}) };
+      const request: StorePurchaseRequest = { name: found.entry.name, ...(body.version !== undefined ? { version: body.version } : {}),
+        ...(expectedCredits !== undefined ? { expectedCredits } : {}) };
       const result = await purchaseStoreItem(ctx.account, found.entry, request);
       return res.json(result satisfies StorePurchaseResponse);
     } catch (error) {
       return sendApiError(res, error instanceof StorePurchaseError ? error.status : 500,
-        error instanceof StorePurchaseError ? error.code : 'INTERNAL_ERROR', error instanceof Error ? error.message : String(error));
+        error instanceof StorePurchaseError ? error.code : 'INTERNAL_ERROR', error instanceof Error ? error.message : String(error),
+        error instanceof StorePurchaseError && error.credits !== undefined ? { details: { credits: error.credits } } : {});
     }
   });
 

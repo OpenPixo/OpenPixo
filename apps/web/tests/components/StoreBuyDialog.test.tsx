@@ -4,8 +4,9 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import type { OpenPixoAccountStatus, StoreCatalogItem, StoreItemDetail } from '@openpixo/contracts';
 import { StoreView } from '../../src/components/store/StoreView';
 import { resetOpenPixoAccountStoreForTests } from '../../src/hooks/useOpenPixoAccount';
+import { forgetPaidRequestsForTests } from '../../src/hooks/usePaidRequest';
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); resetOpenPixoAccountStoreForTests(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); resetOpenPixoAccountStoreForTests(); forgetPaidRequestsForTests(); });
 
 const pack: StoreCatalogItem = {
   name: 'openpixo/forest-platformer-kit', title: 'Forest platformer kit', description: 'Tiles, props and a hero.', kind: 'asset-pack',
@@ -21,8 +22,8 @@ const signedIn: OpenPixoAccountStatus = {
 
 function mockApi({ account = signedIn, balance = 1240, purchase, detail, install }: {
   account?: OpenPixoAccountStatus;
-  balance?: number;
-  purchase?: () => Response;
+  balance?: number | (() => number);
+  purchase?: (body: unknown) => Response;
   detail?: Partial<StoreItemDetail>;
   install?: (body: unknown) => Response;
 } = {}) {
@@ -31,9 +32,9 @@ function mockApi({ account = signedIn, balance = 1240, purchase, detail, install
     if (path === '/api/store/catalog') return Response.json({ items: [pack, { ...pack, name: 'openpixo/free-skill', title: 'Free skill', kind: 'skill', pricing: { type: 'free' } }] });
     if (path.startsWith('/api/store/items/')) return Response.json({ ...pack, previews: [], requires: {}, versions: ['1.2.0'], ...detail });
     if (path === '/api/openpixo/account') return Response.json(account);
-    if (path === '/api/openpixo/credits') return Response.json({ available: balance, reserved: 0, subscription: null });
+    if (path === '/api/openpixo/credits') return Response.json({ available: typeof balance === 'function' ? balance() : balance, reserved: 0, subscription: null });
     if (path === '/api/store/install' && install) return install(JSON.parse(String(_init?.body)));
-    if (path === '/api/store/purchase') return purchase ? purchase() : Response.json({ error: { code: 'STORE_PURCHASE_UNAVAILABLE', message: 'Purchases open soon' } }, { status: 503 });
+    if (path === '/api/store/purchase') return purchase ? purchase(JSON.parse(String(_init?.body))) : Response.json({ error: { code: 'STORE_PURCHASE_UNAVAILABLE', message: 'Purchases open soon' } }, { status: 503 });
     return Response.json({});
   });
   vi.stubGlobal('fetch', request);
@@ -79,17 +80,83 @@ describe('Workshop buy dialog', () => {
     expect(await dialog.findByRole('heading', { name: 'Purchases open soon' })).toBeTruthy();
     expect(dialog.getByText(/nothing was charged/)).toBeTruthy();
     const purchase = request.mock.calls.find(([url]) => url === '/api/store/purchase');
-    expect(JSON.parse(String(purchase?.[1]?.body))).toEqual({ name: 'openpixo/forest-platformer-kit', version: '1.2.0' });
+    expect(JSON.parse(String(purchase?.[1]?.body))).toEqual({ name: 'openpixo/forest-platformer-kit', version: '1.2.0', expectedCredits: 600 });
     expect(screen.getByRole('button', { name: 'Buy Forest platformer kit' })).toBeTruthy();
   });
 
   it('keeps the dialog open with an inline error for other failures', async () => {
-    mockApi({ purchase: () => Response.json({ error: { code: 'CLOUD_UNAVAILABLE', message: 'Cloud offline' } }, { status: 502 }) });
+    mockApi({ purchase: () => Response.json({ error: { code: 'NOT_FOUND', message: 'Store item not found' } }, { status: 404 }) });
     render(<StoreView />);
     const dialog = await openBuyDialog();
     fireEvent.click(await dialog.findByRole('button', { name: 'Buy for 600 credits' }));
     expect((await dialog.findByRole('alert')).textContent).toBe('The purchase didn’t go through. Check your connection and try again.');
     expect(dialog.getByRole('button', { name: 'Buy for 600 credits' })).toBeTruthy();
+  });
+
+  it('shows the new price when it changed, and buys at it only when the user presses again', async () => {
+    const sent: unknown[] = [];
+    const request = mockApi({ purchase: body => {
+      sent.push(body);
+      return (body as { expectedCredits?: number }).expectedCredits === 750
+        ? Response.json({ name: pack.name, version: '1.2.0', creditsSpent: 750, balance: 490, entitlementId: 'ent_1' })
+        : Response.json({ error: { code: 'STORE_PRICE_CHANGED', message: 'x', details: { credits: 750 } } }, { status: 409 });
+    } });
+    render(<StoreView />);
+    const dialog = await openBuyDialog();
+    fireEvent.click(await dialog.findByRole('button', { name: 'Buy for 600 credits' }));
+    expect((await dialog.findByRole('alert')).textContent).toBe('The price is now 750 credits. Nothing was charged. Buy it at the new price, or cancel.');
+    expect(dialog.queryByText('600')).toBeNull();
+    expect(dialog.getByRole('img', { name: '490 credits' })).toBeTruthy();
+    expect(sent).toEqual([{ name: pack.name, version: '1.2.0', expectedCredits: 600 }]);
+    // the shelf behind it shows the new price too, and closing the dialog does not bring the old one back
+    fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.queryByRole('img', { name: '600 credits' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Buy Forest platformer kit' }));
+    const again = within(await screen.findByTestId('workshop-buy-dialog'));
+    expect(again.queryByRole('alert')).toBeNull();
+    fireEvent.click(await again.findByRole('button', { name: 'Buy for 750 credits' }));
+    expect(await again.findByRole('heading', { name: 'It’s yours' })).toBeTruthy();
+    expect(sent).toHaveLength(2);
+    expect(request.mock.calls.filter(([url]) => url.startsWith('/api/store/catalog'))).toHaveLength(1);
+  });
+
+  it('sends a new price the balance does not cover to Get credits', async () => {
+    mockApi({ balance: 700, purchase: () => Response.json({ error: { code: 'STORE_PRICE_CHANGED', message: 'x', details: { credits: 750 } } }, { status: 409 }) });
+    render(<StoreView />);
+    const dialog = await openBuyDialog();
+    fireEvent.click(await dialog.findByRole('button', { name: 'Buy for 600 credits' }));
+    expect(await dialog.findByText('50 short')).toBeTruthy();
+    expect(dialog.queryByRole('button', { name: /Buy for/ })).toBeNull();
+    expect(dialog.getByRole('button', { name: 'Get credits' })).toBeTruthy();
+  });
+
+  it.each([
+    ['the cloud gave no answer', () => Response.json({ error: { code: 'UPSTREAM_UNAVAILABLE', message: 'Cloud offline' } }, { status: 503 })],
+    ['the answer was lost', () => { throw new TypeError('Failed to fetch'); }],
+  ])('says an order may be paid when %s, and sends the same one again even when the balance fell below the price', async (_what, fail) => {
+    const sent: unknown[] = [];
+    let balance = 700, lost = true;
+    mockApi({ balance: () => balance, purchase: body => {
+      sent.push(body);
+      if (!lost) return Response.json({ name: pack.name, version: '1.2.0', creditsSpent: 600, balance, entitlementId: 'ent_1' });
+      // it went through, and only the answer was lost
+      balance = 100;
+      return fail();
+    } });
+    render(<StoreView />);
+    const dialog = await openBuyDialog();
+    fireEvent.click(await dialog.findByRole('button', { name: 'Buy for 600 credits' }));
+    expect((await dialog.findByRole('alert')).textContent).toMatch(/may have gone through already.*you will not be charged twice/);
+    expect(await dialog.findByRole('img', { name: '100 credits' })).toBeTruthy();
+    expect(dialog.queryByText('500 short')).toBeNull();
+    lost = false;
+    fireEvent.click(dialog.getByRole('button', { name: 'Buy for 600 credits' }));
+    // while it is asked again, the credits that may have paid for it are not asked for
+    expect(dialog.getByRole('button', { name: 'Buying…' })).toBeTruthy();
+    expect(dialog.queryByRole('button', { name: 'Get credits' })).toBeNull();
+    expect(await dialog.findByRole('heading', { name: 'It’s yours' })).toBeTruthy();
+    expect(sent).toEqual([1, 2].map(() => ({ name: pack.name, version: '1.2.0', expectedCredits: 600 })));
   });
 
   it.each(['ACCOUNT_LOGIN_EXPIRED', 'ACCOUNT_SIGNED_OUT'])('asks for a new sign-in, not a connection check, on %s', async (code) => {

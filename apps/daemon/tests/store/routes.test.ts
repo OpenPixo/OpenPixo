@@ -487,6 +487,26 @@ it('sends only the catalogue SKU to the cloud account and returns its purchase',
   expect(fetchArchive).not.toHaveBeenCalled();
 });
 
+it('hands the agreed price to the cloud and answers a changed one with the price now', async () => {
+  const account = fakeAccount();
+  deps.account = account;
+  expect((await purchase({ name: 'openpixo/paid', expectedCredits: 300 })).status).toBe(200);
+  expect(account.storePurchase).toHaveBeenCalledExactlyOnceWith('workshop.paid', 300);
+  account.storePurchase.mockRejectedValueOnce(Object.assign(new AccountError('STORE_PRICE_CHANGED'), { credits: 450 }));
+  const response = await purchase({ name: 'openpixo/paid', expectedCredits: 300 });
+  expect(response.status).toBe(409);
+  expect(await response.json()).toEqual({ error: { code: 'STORE_PRICE_CHANGED', message: 'This item now costs 450 credits. Nothing was charged.',
+    details: { credits: 450 } } });
+});
+
+it.each([-1, 1.5, '300', null])('buys nothing for an agreed price of %j', async expectedCredits => {
+  const account = fakeAccount();
+  deps.account = account;
+  const response = await purchase({ name: 'openpixo/paid', expectedCredits });
+  expect(response.status).toBe(400);
+  expect(account.storePurchase).not.toHaveBeenCalled();
+});
+
 it('refuses a cloud purchase that resolves to a different item', async () => {
   const account = fakeAccount();
   account.storePurchase.mockResolvedValueOnce({ entitlementId: 'e', itemName: 'openpixo/other', sku: 'workshop.paid',
