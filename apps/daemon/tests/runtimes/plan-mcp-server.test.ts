@@ -142,6 +142,37 @@ describe('structured planning operations', () => {
     });
   });
 
+  // 2026-12-23: the daemon answers a wait at once while it has progress to tell. Asked from the
+  // start every time, two of the first three games made over 3,000 calls in 90 seconds for two pictures.
+  it('waits for the picture in one call instead of answering at once with old progress', async () => {
+    const asked: number[] = [];
+    request.mockImplementation(async (_url: string, init: RequestInit) => {
+      const { since } = JSON.parse(init.body as string) as { since: number };
+      asked.push(since);
+      return Response.json(since === 0
+        ? { taskId: 'task-1', status: 'running', progress: ['drawing'], nextSince: 1 }
+        : { taskId: 'task-1', status: 'done', progress: [], nextSince: 1, file: { name: 'concept/fox.png' } });
+    });
+    expect(JSON.stringify(await call({ action: 'wait', id: 'task-1' }))).toContain('concept/fox.png');
+    expect(asked).toEqual([0, 1]);
+  });
+
+  it('hands a picture that takes longer back to the agent within half a minute', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: 0 });
+    try {
+      request.mockImplementation(async (_url: string, init: RequestInit) => {
+        vi.setSystemTime(Date.now() + (JSON.parse(init.body as string) as { timeoutMs: number }).timeoutMs);
+        return Response.json({ taskId: 'task-1', status: 'running', progress: [], nextSince: 1 });
+      });
+      expect(JSON.stringify(await call({ action: 'wait', id: 'task-1' }))).toContain('running');
+      expect(Date.now()).toBeGreaterThanOrEqual(15_000);
+      expect(Date.now()).toBeLessThan(30_000);
+      expect(request.mock.calls.length).toBeLessThanOrEqual(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('names a slow request instead of blaming the call', async () => {
     request.mockRejectedValueOnce(new DOMException('The operation was aborted due to timeout', 'TimeoutError'));
     const slow = await call({ action: 'wait', id: 'task-1' }) as { error: { message: string } };

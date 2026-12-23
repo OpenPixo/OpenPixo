@@ -41,6 +41,8 @@ const outside = () => refuse('Planning can read only visible files inside this g
 const unlistedSkill = () => refuse('That is not a skill file for this turn. Use read with a SKILL.md path from Project skills, or with a .md file that skill names beside it.');
 const UNEXPLAINED = 'Check the planning action and project path. If a generation timed out, check its status before retrying.';
 const IMAGE = /\.(png|webp|jpe?g)$/iu;
+/** How long one `wait` holds on. Well inside every agent's own limit for a single tool call. */
+const WAIT_MS = 20_000;
 const visible = (part: string) => Boolean(part && !/^[.-]|[. ]$|[\\/:*?"<>|\x00-\x1f]|^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/iu.test(part));
 
 /** No absolute paths, hidden segments, linked files, alternate streams or Windows short-name aliases. */
@@ -137,6 +139,20 @@ async function plan(input: unknown, host: PlanHost) {
     });
     return { text: (await response.text()).slice(0, 16_384), isError: !response.ok };
   }
+  /**
+   * The daemon answers as soon as it has progress past `since`. Asking from 0 every time got the
+   * same old line back at once, and an agent waiting in a loop made thousands of calls.
+   */
+  async function waitForTask(route: string) {
+    const until = Date.now() + WAIT_MS;
+    let since = 0;
+    for (;;) {
+      const answer = await api(route, 'POST', { since, timeoutMs: Math.max(until - Date.now(), 0) });
+      const task = answer.isError ? null : snapshot(answer.text);
+      if (!task || (task.status !== 'running' && task.status !== 'queued') || Date.now() >= until) return answer;
+      since = Number(task.nextSince) || 0;
+    }
+  }
   switch (action) {
     case 'list':
     case 'read': {
@@ -155,7 +171,7 @@ async function plan(input: unknown, host: PlanHost) {
     case 'recipeInfo': return api('/api/recipes/' + id());
     case 'content': return api(project + '/game/content');
     case 'look': return api('/api/tools/look', 'POST', { path: path.join(host.project, await image('path')), question: required('question') });
-    case 'wait': return api('/api/media/tasks/' + id() + '/wait', 'POST', { since: 0, timeoutMs: 10_000 });
+    case 'wait': return waitForTask('/api/media/tasks/' + id() + '/wait');
     case 'concept': {
       const output = required('path');
       if (!/^concept\/[a-z0-9][a-z0-9_-]{0,99}\.png$/u.test(output) || !visible(path.basename(output))) {
@@ -171,6 +187,15 @@ async function plan(input: unknown, host: PlanHost) {
         ...(args.image ? { image: await image('image') } : {}),
       });
     }
+  }
+}
+
+function snapshot(text: string): { status?: unknown; nextSince?: unknown } | null {
+  try {
+    const value: unknown = JSON.parse(text);
+    return value && typeof value === 'object' ? value : null;
+  } catch {
+    return null;
   }
 }
 
