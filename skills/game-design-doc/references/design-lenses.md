@@ -24,6 +24,7 @@ Each lens is a question to ask of the user's game. Keep a lens only when the ans
 
 ### Verbs and loop
 
+- **The idea at work.** Would a player who ignores the thing this game is about still win? If so, make some moment impossible or costly without it, early enough to teach it.
 - **Two jobs per input.** Can one input do two jobs, so the game gets deeper without more buttons?
 - **The need that drives the fantasy.** Does what the player needs most come from doing what the game is about, rather than from hiding or waiting?
 - **Two-state swing.** Can the game flip for short stretches between hunted and hunter, weak and strong?

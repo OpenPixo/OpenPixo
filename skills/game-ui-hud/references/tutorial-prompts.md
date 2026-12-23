@@ -62,6 +62,7 @@ Check: the prompt appears where it applies and goes on success, a restart of a c
 | --- | --- |
 | A wall of control text at the start | One prompt per action, when it is first needed |
 | Prompts disappear after a timer whether or not the player acted | Leave on success; a timer only for passive hints |
+| The special key is prompted, moving is not | Show the movement keys too until the player has moved. A newcomer does not know them |
 | Keyboard glyphs while the player uses a controller | Glyphs follow the last device and the current binding |
 | The same prompts on every restart | Once per save, again only after repeated failure |
 | A forced tutorial level added to a short game | Teach in the first level through its layout |
