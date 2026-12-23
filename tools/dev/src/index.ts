@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { lstat, mkdir, open, readdir, rm, symlink, writeFile, type FileHandle } from "node:fs/promises";
+import { lstat, mkdir, open, rm, symlink, writeFile, type FileHandle } from "node:fs/promises";
 import path from "node:path";
 
 import { cac } from "cac";
@@ -73,6 +73,7 @@ import { rewriteCliArgsForDefaultStart } from "./cli-args.js";
 import { ensureDaemonGateForDesktop } from "./desktop-auth-gate.js";
 import { loadWorkspaceLocalEnv } from "./local-env.js";
 import { resolveSharedPortsFromRunningState } from "./shared-ports.js";
+import { ensureBuilt, ensureWorkspaceBuilds, type WorkspaceBuildRequest } from "./workspace-builds.js";
 
 
 type CliOptions = ToolDevOptions & {
@@ -453,6 +454,12 @@ async function spawnWebRuntime(config: ToolDevConfig, options: CliOptions): Prom
   const logHandle = await openAppLog(config, APP_KEYS.WEB);
 
   try {
+    await ensureWorkspaceBuilds({
+      ...workspaceBuildRequest(config, logHandle),
+      app: APP_KEYS.WEB,
+      // `next dev` resolves the `development` export condition, a production build does not.
+      development: options.prod !== true,
+    });
     await ensureWebDevNodeModules(config);
     await writeWebDevTsconfig(config);
     await logHandle.write(`\n[tools-dev] launching web at ${new Date().toISOString()}\n`);
@@ -482,9 +489,11 @@ async function spawnWebRuntime(config: ToolDevConfig, options: CliOptions): Prom
   }
 }
 
-async function buildDesktop(config: ToolDevConfig, logHandle: FileHandle): Promise<void> {
-  await logHandle.write(`\n[tools-dev] building @openpixo/desktop at ${new Date().toISOString()}\n`);
-  const invocation = createPackageManagerInvocation(["--filter", "@openpixo/desktop", "build"], process.env);
+async function runPackageBuilds(config: ToolDevConfig, names: readonly string[], logHandle: FileHandle): Promise<void> {
+  const invocation = createPackageManagerInvocation(
+    [...names.flatMap((name) => ["--filter", name]), "build"],
+    process.env,
+  );
   await runLoggedCommand({
     args: invocation.args,
     command: invocation.command,
@@ -495,71 +504,30 @@ async function buildDesktop(config: ToolDevConfig, logHandle: FileHandle): Promi
   });
 }
 
-async function latestMtimeMs(filePath: string): Promise<number> {
-  const entry = await lstat(filePath).catch(() => null);
-  if (entry == null) return 0;
-  if (!entry.isDirectory()) return entry.mtimeMs;
+function workspaceBuildRequest(config: ToolDevConfig, logHandle: FileHandle): WorkspaceBuildRequest {
+  return {
+    build: async (targets) => await runPackageBuilds(config, targets.map(({ name }) => name), logHandle),
+    log: async (line) => { await logHandle.write(`\n${line}\n`); },
+    workspaceRoot: config.workspaceRoot,
+  };
+}
 
-  const children = await readdir(filePath, { withFileTypes: true }).catch(() => []);
-  let latest = entry.mtimeMs;
-  for (const child of children) {
-    if (child.name === "node_modules" || child.name === "dist" || child.name === ".tmp") continue;
-    latest = Math.max(latest, await latestMtimeMs(path.join(filePath, child.name)));
-  }
-  return latest;
+async function buildDesktop(config: ToolDevConfig, logHandle: FileHandle): Promise<void> {
+  await ensureWorkspaceBuilds({
+    ...workspaceBuildRequest(config, logHandle),
+    app: APP_KEYS.DESKTOP,
+    development: false,
+  });
+  await logHandle.write(`\n[tools-dev] building @openpixo/desktop at ${new Date().toISOString()}\n`);
+  await runPackageBuilds(config, ["@openpixo/desktop"], logHandle);
 }
 
 async function ensureDaemonCliBuild(config: ToolDevConfig, logHandle: FileHandle): Promise<void> {
-  await ensureContractsBuild(config, logHandle);
+  const request = workspaceBuildRequest(config, logHandle);
+  await ensureWorkspaceBuilds({ ...request, app: APP_KEYS.DAEMON, development: false });
 
-  const daemonRoot = path.join(config.workspaceRoot, "apps/daemon");
-  const distCliPath = path.join(daemonRoot, "dist/cli.js");
-  const distMtime = await latestMtimeMs(distCliPath);
-  const sourceMtime = Math.max(
-    await latestMtimeMs(path.join(daemonRoot, "src")),
-    await latestMtimeMs(path.join(daemonRoot, "package.json")),
-    await latestMtimeMs(path.join(daemonRoot, "tsconfig.json")),
-  );
-  if (distMtime > 0 && distMtime >= sourceMtime) return;
-
-  const reason = distMtime > 0 ? "source is newer than apps/daemon/dist/cli.js" : "apps/daemon/dist/cli.js is missing";
-  await logHandle.write(`\n[tools-dev] building @openpixo/daemon because ${reason} at ${new Date().toISOString()}\n`);
-  const invocation = createPackageManagerInvocation(["--filter", "@openpixo/daemon", "build"], process.env);
-  await runLoggedCommand({
-    args: invocation.args,
-    command: invocation.command,
-    cwd: config.workspaceRoot,
-    env: process.env,
-    logFd: logHandle.fd,
-    windowsVerbatimArguments: invocation.windowsVerbatimArguments,
-  });
-}
-
-async function ensureContractsBuild(config: ToolDevConfig, logHandle: FileHandle): Promise<void> {
-  const contractsRoot = path.join(config.workspaceRoot, "packages/contracts");
-  const distDeclarationPath = path.join(contractsRoot, "dist/index.d.ts");
-  const distMtime = await latestMtimeMs(distDeclarationPath);
-  const sourceMtime = Math.max(
-    await latestMtimeMs(path.join(contractsRoot, "src")),
-    await latestMtimeMs(path.join(contractsRoot, "package.json")),
-    await latestMtimeMs(path.join(contractsRoot, "tsconfig.json")),
-    await latestMtimeMs(path.join(contractsRoot, "esbuild.config.mjs")),
-  );
-  if (distMtime > 0 && distMtime >= sourceMtime) return;
-
-  const reason = distMtime > 0
-    ? "source is newer than packages/contracts/dist/index.d.ts"
-    : "packages/contracts/dist/index.d.ts is missing";
-  await logHandle.write(`\n[tools-dev] building @openpixo/contracts because ${reason} at ${new Date().toISOString()}\n`);
-  const invocation = createPackageManagerInvocation(["--filter", "@openpixo/contracts", "build"], process.env);
-  await runLoggedCommand({
-    args: invocation.args,
-    command: invocation.command,
-    cwd: config.workspaceRoot,
-    env: process.env,
-    logFd: logHandle.fd,
-    windowsVerbatimArguments: invocation.windowsVerbatimArguments,
-  });
+  const root = path.join(config.workspaceRoot, "apps/daemon");
+  await ensureBuilt([[{ name: "@openpixo/daemon", outputs: [path.join(root, "dist/cli.js")], root }]], request);
 }
 
 async function ensureWebDevNodeModules(config: ToolDevConfig): Promise<void> {
