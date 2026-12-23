@@ -8,6 +8,7 @@ import { GeneratePage } from '../../src/components/generate/GeneratePage';
 import { GenerateView, type GenerateSection } from '../../src/components/generate/GenerateView';
 import { resetStudioCacheForTests } from '../../src/components/studio/studio-cache';
 import { resetOpenPixoAccountStoreForTests } from '../../src/hooks/useOpenPixoAccount';
+import { forgetPaidRequestsForTests } from '../../src/hooks/usePaidRequest';
 
 vi.mock('../../src/components/Model3dViewer', () => ({ Model3dViewer: () => <div>3D viewer</div> }));
 
@@ -34,6 +35,8 @@ interface Api {
   runs: RecipeRun[];
   quote: () => Response;
   started: Array<Record<string, unknown>>;
+  /** How the next starts fail, in order: `lost` reaches the daemon but its answer never arrives, `forgot` is a price the daemon no longer knows. */
+  startFails: Array<'lost' | 'forgot'>;
   quoted: Array<Record<string, unknown>>;
   adopted: Array<Record<string, unknown>>;
   recipes: Array<Record<string, unknown>>;
@@ -44,7 +47,7 @@ let api: Api;
 
 beforeEach(() => {
   resetStudioCacheForTests();
-  api = { capabilities: {}, signedIn: true, paused: false, runs: [], started: [], quoted: [], adopted: [], details: {},
+  api = { capabilities: {}, signedIn: true, paused: false, runs: [], started: [], startFails: [], quoted: [], adopted: [], details: {},
     recipes: [{ id: 'image', title: 'Image', description: '', version: '0.1.0', surface: 'image', category: 'plain', engines: ['any'], requires: [] }],
     quote: () => Response.json({ paid: false, model: { provider: 'openai', id: 'gpt-image-1' }, count: 2 }) };
   vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
@@ -73,6 +76,9 @@ beforeEach(() => {
       case '/api/generate/runs':
         if (init?.method === 'POST') {
           api.started.push(body!);
+          const fails = api.startFails.shift();
+          if (fails === 'lost') throw new TypeError('Failed to fetch');
+          if (fails === 'forgot') return Response.json({ error: { code: 'RECIPE_QUOTE_UNKNOWN', message: 'This price has expired or was never given.' } }, { status: 409 });
           const run = readyRun({ id: `run-${api.started.length + 1}`, createdAt: 2_000 + api.started.length, status: 'generating', candidates: [] });
           api.runs = [run, ...api.runs];
           return Response.json(run, { status: 202 });
@@ -96,7 +102,7 @@ beforeEach(() => {
     }
   }));
 });
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); resetOpenPixoAccountStoreForTests(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); resetOpenPixoAccountStoreForTests(); forgetPaidRequestsForTests(); });
 
 const GAMES = [{ id: 'p1', name: 'Slime Game' }, { id: 'p2', name: 'Space Game' }];
 type ViewProps = Parameters<typeof GenerateView>[0];
@@ -208,6 +214,60 @@ describe('生成', () => {
     await act(async () => { fireEvent.click(box().getByTestId('generate-confirm')); });
     await waitFor(() => expect(api.started).toHaveLength(1));
     expect(api.started[0]).toMatchObject({ quoteId: QUOTE_ID });
+  });
+
+  describe('when the answer to a paid start is lost', () => {
+    const AGAIN = /you will not be charged twice/;
+    const pressBox = async () => { await act(async () => { fireEvent.click(box().queryByTestId('generate-confirm') ?? box().getByTestId('generate-submit')); }); };
+    /** Two presses at the most buy one order, whatever the box asks in between. */
+    const pressUntilStarted = async (count: number) => { for (let press = 0; press < 2 && api.started.length < count; press += 1) await pressBox(); };
+    /** Generates once at the button's own price; every price has its own number. */
+    async function loseTheAnswer() {
+      api.quote = () => Response.json({ paid: true, quoteId: `price-${api.quoted.length}`, model: { provider: 'openpixo', id: 'openpixo-image' }, count: 2,
+        credits: 8, available: 40, candidates: [{ credits: 4 }, { credits: 4 }], expiresAt: '2030-01-01T00:00:00.000Z', warnings: [] });
+      api.startFails = ['lost'];
+      show();
+      await waitFor(() => expect(box().getByTestId('generate-estimate').textContent).toBe('About 8 credits'));
+      await describeAndGenerate();
+      await waitFor(() => expect(api.started).toHaveLength(1));
+      await waitFor(() => expect(screen.getByTestId('generate-box').dataset.busy).toBeUndefined());
+    }
+
+    it('pressing again is the same order, and the box says so', async () => {
+      await loseTheAnswer();
+      await pressUntilStarted(2);
+      expect(api.started.map(body => body.quoteId)).toEqual(['price-1', 'price-1']);
+    });
+
+    it('says that a second press is not a second charge, and not that it failed', async () => {
+      await loseTheAnswer();
+      expect(box().getByText(AGAIN)).toBeTruthy();
+      expect(box().queryByText(/Generation failed/)).toBeNull();
+      // Backing out does not forget the order: the same request is offered under the same price.
+      fireEvent.click(box().getByRole('button', { name: 'Cancel' }));
+      expect(box().queryByText(AGAIN)).toBeNull();
+      await pressBox();
+      expect(box().getByText(AGAIN)).toBeTruthy();
+      expect(api.quoted).toHaveLength(1);
+      expect(api.started).toHaveLength(1);
+    });
+
+    it('other words are another order with a price of its own', async () => {
+      await loseTheAnswer();
+      await describeAndGenerate('a red slime');
+      await waitFor(() => expect(api.started).toHaveLength(2));
+      expect(api.started[1]).toMatchObject({ quoteId: 'price-2', inputs: { prompt: 'a red slime' } });
+      expect(box().queryByText(AGAIN)).toBeNull();
+    });
+
+    it('sends the user to the results first when the daemon no longer knows the price', async () => {
+      await loseTheAnswer();
+      api.startFails = ['forgot'];
+      await pressBox();
+      expect(await box().findByText(/^An earlier press got no answer/)).toBeTruthy();
+      expect(api.quoted).toHaveLength(1);
+      expect(box().queryByTestId('generate-confirm')).toBeNull();
+    });
   });
 
   it('stops on a short balance and offers credits', async () => {

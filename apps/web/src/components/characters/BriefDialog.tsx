@@ -1,25 +1,29 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from '@openpixo/components';
 import type { CharacterBrief, CharacterJob } from '@openpixo/contracts';
+import { usePaidRequest, type PaidAnswers } from '../../hooks/usePaidRequest';
 import { useI18n } from '../../i18n';
 import { characterErrorCode, orderCharacter } from '../../providers/characters';
 import { errorText, partText } from './character-text';
 import theme from '../generate/studio-theme.module.css';
 import styles from './Characters.module.css';
 
+/** A lost answer is asked for again under the same id, so nothing is ordered twice. */
+const ANSWERS: PaidAnswers = { unanswered: error => [null, 'CLOUD_UNAVAILABLE'].includes(characterErrorCode(error)) };
+
 /** What was understood, what it costs, and the one click that spends. */
 export function BriefDialog({ brief, onClose, onOrdered, onUnsure, onOpenAccount }: { brief: CharacterBrief; onClose: () => void; onOrdered: (job: CharacterJob) => void; /** There was no answer, so it may have been ordered: what there is has to be read again. */ onUnsure: () => void; onOpenAccount: () => void }) {
   const { t } = useI18n();
-  const [ordering, setOrdering] = useState(false), [error, setError] = useState<unknown>(null);
-  // a lost answer is asked for again under the same id, so nothing is ordered twice
-  const requestId = useRef(crypto.randomUUID());
-  const unsure = error !== null && [null, 'CLOUD_UNAVAILABLE'].includes(characterErrorCode(error));
+  const { busy: ordering, pay } = usePaidRequest(ANSWERS), [error, setError] = useState<unknown>(null);
+  const unsure = error !== null && ANSWERS.unanswered(error);
   const { shown } = brief, enough = brief.available >= brief.credits;
   const rows = ([['characters.look', shown.look], ['characters.clothes', shown.clothes], ['characters.colours', shown.colours], ['characters.gearText', shown.gear]] as const).filter(([, v]) => v);
   async function order() {
-    setOrdering(true);
     setError(null);
-    try { onOrdered(await orderCharacter(brief.briefId, requestId.current)); } catch (e) { setError(e); setOrdering(false); onUnsure(); }
+    // The words are fixed in the brief, and the cloud takes each brief once.
+    const result = await pay({ what: { kind: 'character-order', briefId: brief.briefId }, price: brief.credits }, id => orderCharacter(brief.briefId, id));
+    if (result.kind === 'paid') onOrdered(result.value);
+    else if (result.kind === 'unanswered' || result.kind === 'refused') { setError(result.error); onUnsure(); }
   }
   return <Dialog className={`${theme.studio} ${styles.dialog}`} data-theme="dark" ariaLabel={t('characters.confirm')} onClose={() => { if (!ordering) onClose(); }}>
     <DialogHeader><DialogTitle>{brief.name && brief.kind === 'character' ? brief.name : t('characters.confirm')}</DialogTitle></DialogHeader>

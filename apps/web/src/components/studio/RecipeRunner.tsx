@@ -110,8 +110,9 @@ export function RecipeRunner({ projectId, saveTo, detail, onOpenAccount, files, 
   const pricedReference = canUseReference && referenceEnabled ? referencePath : null;
   // Only the quote endpoint knows whether a recipe uses an own tool or credits.
   const priceRun = recipe.surface !== 'code';
-  const priced = usePricedStart(projectId, started, quote =>
-    (quote.styleReference ?? null) !== pricedReference ? t('studio.styleReference.changed') : undefined);
+  const priced = usePricedStart(projectId, started, {
+    validateQuote: quote => (quote.styleReference ?? null) !== pricedReference ? t('studio.styleReference.changed') : undefined,
+  });
   useEffect(() => { priced.reset(); }, [priced.reset, projectId, request, pricedReference]);
   const confirmation = confirmedPrice(priced.state, detail.id, request);
   const pending = localPending || priced.state.kind === 'working';
@@ -175,7 +176,7 @@ export function RecipeRunner({ projectId, saveTo, detail, onOpenAccount, files, 
         <Button type="button" size="sm" onClick={onOpenMediaSettings}>{copy.setupProvider}</Button>
       </p>}
       {(error || priced.error) && <p role="alert" className={styles.error}>{error || priced.error}</p>}
-      {confirmation && <QuoteNotice className={styles.muted} quote={confirmation.quote} />}
+      {confirmation && <QuoteNotice className={styles.muted} quote={confirmation.quote} again={confirmation.again} />}
       {blocked ? <Button type="button" variant="primary" className={styles.runAction} onClick={onOpenMediaSettings}>{copy.setupProvider}</Button> :
       confirmation ? <div className={styles.runAction}>
         <Button type="button" variant="ghost" onClick={priced.reset}>{t('studio.cloud.cancel')}</Button>

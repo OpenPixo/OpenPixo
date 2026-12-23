@@ -15,7 +15,9 @@ import { buildPath, parseRoute } from '../../../src/router';
 
 const signedIn = (id: string) => ({ availability: 'available', signedIn: true, user: { id } });
 let account: ReturnType<typeof signedIn>;
+const refreshCredits = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock('../../../src/hooks/useOpenPixoAccount', () => ({
+  refreshOpenPixoCredits: refreshCredits,
   useOpenPixoAccount: () => ({ status: account, loading: false, failed: false }),
   useOpenPixoCredits: () => ({ credits: { available: 100, reserved: 0, subscription: null } }),
   isCloudAccountAvailable: () => true,
@@ -215,9 +217,12 @@ describe('ordering', () => {
     const dialog = screen.getByRole('dialog');
     for (const text of ['Beekeeper', 'A round beekeeper', 'honey', 'Another hat.', '60 credits', 'not charged']) expect(dialog.textContent).toContain(text);
     expect(sent('/api/characters/orders', 'POST')).toEqual([]);
+    refreshCredits.mockClear();
     fireEvent.click(screen.getByTestId('character-order'));
     await flush();
     expect(sent('/api/characters/orders', 'POST')).toEqual([{ briefId: 'b', requestId: expect.stringMatching(/^[0-9a-f-]{36}$/u) }]);
+    // the balance everywhere else shows what is left
+    expect(refreshCredits).toHaveBeenCalled();
     expect((screen.getByTestId('character-text') as HTMLTextAreaElement).value).toBe('');
   });
 

@@ -6,7 +6,8 @@ import {
 } from '@openpixo/contracts';
 import { useI18n } from '../../i18n';
 import type { Dict } from '../../i18n/types';
-import { fetchPortrait, motionErrorCode, orderLivingCg, orderMotion, paintPortrait, portraitPicture, refreshMotionStatus } from '../../providers/motion';
+import { usePaidRequest, type PaidAnswers, type PaidOrder, type PaidResult } from '../../hooks/usePaidRequest';
+import { fetchPortrait, MotionRequestError, motionErrorCode, orderLivingCg, orderMotion, paintPortrait, portraitPicture, refreshMotionStatus } from '../../providers/motion';
 import { Icon } from '../Icon';
 import { Crumbs } from '../tools/Crumbs';
 import { handedPicture, letGoOfPicture } from '../tools/picture-handoff';
@@ -23,7 +24,7 @@ const PORTRAIT_MS = 2_000;
 const KEEP_PAINTED = 4;
 
 type CreateKind = 'standing' | 'living-cg';
-type Step = { kind: 'describe' } | { kind: 'painting'; portraitId: string } | { kind: 'portrait'; portrait: MotionPortrait } | { kind: 'confirm'; portrait: MotionPortrait; requestId: string };
+type Step = { kind: 'describe' } | { kind: 'painting'; portraitId: string } | { kind: 'portrait'; portrait: MotionPortrait } | { kind: 'confirm'; portrait: MotionPortrait };
 
 /** The portrait being chosen, kept in this browser so that leaving the page does not lose one that counted against today. */
 const KEPT = 'openpixo.motion.portrait';
@@ -33,14 +34,22 @@ const kept = (): string | null => { try { return localStorage.getItem(KEPT); } c
 /** Turn an uploaded file name (e.g. `lucheng_cg.png`) into a clean default title. */
 const nameFromFile = (filename: string): string => filename.replace(/\.[^.]+$/u, '').replace(/[_-]+/gu, ' ').trim().slice(0, MOTION_NAME_MAX);
 
+const unsure = (error: unknown): boolean => { const code = motionErrorCode(error); return code === null || code === 'CLOUD_UNAVAILABLE'; };
+/** The daemon's own refusal, such as a system dialog answered with No: nothing went to the cloud. */
+const refusedHere = (error: unknown): boolean => error instanceof MotionRequestError && error.code === null && error.status >= 400 && error.status < 500;
+const ANSWERS: PaidAnswers = {
+  unanswered: error => unsure(error) && !refusedHere(error),
+  numberRefused: error => motionErrorCode(error) === 'MOTION_REQUEST_CONFLICT',
+};
+
 /** What is being made. The page holds it, so a look at a character loses nothing. */
 export function useMotionMaker() {
   const [createKind, setCreateKind] = useState<CreateKind>('standing');
   const [rigMode, setRigMode] = useState<MotionRigMode>('bust');
   const [text, setText] = useState(''), [picture, setPicture] = useState<File | null>(null), [step, setStepRaw] = useState<Step>({ kind: 'describe' });
-  const [name, setName] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null), [painted, setPainted] = useState<MotionPortrait[]>([]);
+  const [name, setName] = useState(''), [error, setError] = useState<string | null>(null), [painted, setPainted] = useState<MotionPortrait[]>([]);
   const [cgRemoveUi, setCgRemoveUi] = useState(false);
-  const [cgRequestId, setCgRequestId] = useState(() => crypto.randomUUID());
+  const { busy, pay, unanswered } = usePaidRequest(ANSWERS);
   const setStep = useCallback((next: Step) => {
     setStepRaw(next);
     if (next.kind === 'portrait') setPainted(all => [...all.filter(p => p.id !== next.portrait.id), next.portrait].slice(-KEEP_PAINTED));
@@ -65,18 +74,17 @@ export function useMotionMaker() {
   }, [id, step.kind, setStep]);
   const reset = useCallback(() => {
     setStepRaw({ kind: 'describe' }); setText(''); setPicture(null); setName(''); setPainted([]);
-    setCgRemoveUi(false); setCgRequestId(crypto.randomUUID());
+    setCgRemoveUi(false);
   }, []);
   return {
     createKind, setCreateKind, rigMode, setRigMode,
-    text, setText, picture, setPicture, step, setStep, name, setName, busy, setBusy, error, setError, painted,
-    cgRemoveUi, setCgRemoveUi, cgRequestId, setCgRequestId,
+    text, setText, picture, setPicture, step, setStep, name, setName, busy, pay, unanswered, error, setError, painted,
+    cgRemoveUi, setCgRemoveUi,
     reset,
   };
 }
 export type MotionMakerState = ReturnType<typeof useMotionMaker>;
 
-const unsure = (error: unknown): boolean => { const code = motionErrorCode(error); return code === null || code === 'CLOUD_UNAVAILABLE'; };
 const EXAMPLES: (keyof Dict)[] = ['motion.example.1', 'motion.example.2', 'motion.example.3', 'motion.example.4'];
 const STANDING_STEPS: (keyof Dict)[] = ['motion.stepper.describe', 'motion.stepper.portrait', 'motion.stepper.make'];
 const stepNumber = (step: Step): number => step.kind === 'describe' ? 1 : step.kind === 'confirm' ? 3 : 2;
@@ -101,8 +109,8 @@ export function MotionCreate({ maker, service, available, sampleId, balance, onB
   const { t } = useI18n();
   const {
     createKind, rigMode, setRigMode,
-    text, setText, picture, setPicture, step, setStep, name, setName, busy, setBusy, error, setError, painted,
-    cgRemoveUi, setCgRemoveUi, cgRequestId, setCgRequestId,
+    text, setText, picture, setPicture, step, setStep, name, setName, busy, pay, unanswered, error, setError, painted,
+    cgRemoveUi, setCgRemoveUi,
     reset,
   } = maker;
   const [preview, setPreview] = useState<string | null>(null), [credits, setCredits] = useState(false), [dropping, setDropping] = useState(false);
@@ -129,55 +137,56 @@ export function MotionCreate({ maker, service, available, sampleId, balance, onB
     return () => clearInterval(timer);
   }, [painting, setError, setStep, t]);
 
-  const paint = useCallback(async (): Promise<void> => {
-    setBusy(true);
-    setError(null);
-    setCredits(false);
-    try {
-      const portrait = await paintPortrait(text.trim(), picture, crypto.randomUUID(), rigMode === 'full' ? 'full' : undefined);
-      if (!alive.current) return;
-      setStep(portrait.state === 'ready' ? { kind: 'portrait', portrait } : { kind: 'painting', portraitId: portrait.id });
-      void refreshMotionStatus();
-    } catch (e) { if (alive.current) setError(errorText(t, e)); }
-    finally { if (alive.current) setBusy(false); }
-  }, [picture, rigMode, setBusy, setError, setStep, t, text]);
+  const paused = !service || service.paused, left = service?.portraitsLeft ?? 0;
+  const bustPrice = service?.price ?? null;
+  const fullPrice = service?.fullPrice ?? 320;
+  const cgBasePrice = service?.livingCgPrice ?? 90;
+  const cgUiExtra = service?.livingCgRemoveUiPrice ?? 15;
+  const cgPrice = service ? cgBasePrice + (cgRemoveUi ? cgUiExtra : 0) : null;
+  const portraitCost = (fromPicture: boolean): number => (fromPicture ? service?.portraitPicturePrice : service?.portraitPrice) ?? 0;
+  const makePriceOf = (portrait: MotionPortrait): number | null => service ? (portrait.mode === 'full' ? fullPrice : bustPrice) : null;
 
-  async function order(portrait: MotionPortrait, requestId: string): Promise<void> {
-    setBusy(true);
+  // What each button buys. A name is not part of it: it is free to change later, so another name is no other order.
+  const portraitOrder: PaidOrder = { what: { kind: 'motion-portrait', words: text.trim(), picture, rigMode }, price: portraitCost(Boolean(picture)) };
+  const characterOrder = (portrait: MotionPortrait): PaidOrder => ({ what: { kind: 'motion-character', portraitId: portrait.id }, price: makePriceOf(portrait) });
+  const cgOrder: PaidOrder = { what: { kind: 'motion-living-cg', picture, removeUi: cgRemoveUi }, price: cgPrice };
+
+  async function buy<T>(order: PaidOrder, send: (number: string) => Promise<T>): Promise<PaidResult<T>> {
     setError(null);
     setCredits(false);
-    try {
-      const job = await orderMotion(portrait.id, name.trim(), requestId);
-      if (!alive.current) return;
+    const result = await pay(order, send);
+    if (alive.current && 'error' in result) setError(errorText(t, result.error));
+    return result;
+  }
+
+  async function paint(): Promise<void> {
+    const result = await buy(portraitOrder, number => paintPortrait(text.trim(), picture, number, rigMode === 'full' ? 'full' : undefined));
+    if (result.kind !== 'paid') return;
+    // Paid for, so it is kept even when the user left meanwhile.
+    const portrait = result.value;
+    keep(portrait.id);
+    setStep(portrait.state === 'ready' ? { kind: 'portrait', portrait } : { kind: 'painting', portraitId: portrait.id });
+    void refreshMotionStatus();
+  }
+
+  /** A character was ordered, or why it was not. */
+  function settle(result: PaidResult<MotionJob>): void {
+    if (result.kind === 'paid') {
       reset();
-      onOrdered(job);
-    } catch (e) {
-      if (!alive.current) return;
-      setError(errorText(t, e));
-      setCredits(motionErrorCode(e) === 'INSUFFICIENT_CREDITS');
-      if (!unsure(e)) setStep({ kind: 'confirm', portrait, requestId: crypto.randomUUID() });
-    } finally { if (alive.current) setBusy(false); }
+      if (alive.current) onOrdered(result.value);
+    } else if (alive.current && 'error' in result) setCredits(motionErrorCode(result.error) === 'INSUFFICIENT_CREDITS');
+  }
+
+  async function order(portrait: MotionPortrait): Promise<void> {
+    settle(await buy(characterOrder(portrait), number => orderMotion(portrait.id, name.trim(), number)));
   }
 
   async function submitLivingCg(): Promise<void> {
     if (!picture) return;
-    setBusy(true);
-    setError(null);
-    setCredits(false);
-    try {
-      const finalName = name.trim() || nameFromFile(picture.name) || 'Living CG';
-      const job = await orderLivingCg({
-        name: finalName, picture, removeUi: cgRemoveUi, hairBangs: true, parallax: true, requestId: cgRequestId,
-      });
-      if (!alive.current) return;
-      reset();
-      onOrdered(job);
-    } catch (e) {
-      if (!alive.current) return;
-      setError(errorText(t, e));
-      setCredits(motionErrorCode(e) === 'INSUFFICIENT_CREDITS');
-      if (!unsure(e)) setCgRequestId(crypto.randomUUID());
-    } finally { if (alive.current) setBusy(false); }
+    const finalName = name.trim() || nameFromFile(picture.name) || 'Living CG';
+    settle(await buy(cgOrder, number => orderLivingCg({
+      name: finalName, picture, removeUi: cgRemoveUi, hairBangs: true, parallax: true, requestId: number,
+    })));
   }
 
   function choose(file: File | undefined, autoName = false): void {
@@ -210,23 +219,22 @@ export function MotionCreate({ maker, service, available, sampleId, balance, onB
     if (!busy) choose(event.dataTransfer.files[0], autoName);
   };
 
-  const paused = !service || service.paused, left = service?.portraitsLeft ?? 0;
-  const bustPrice = service?.price ?? null;
-  const fullPrice = service?.fullPrice ?? 320;
-  const cgBasePrice = service?.livingCgPrice ?? 90;
-  const cgUiExtra = service?.livingCgRemoveUiPrice ?? 15;
-  const cgPrice = service ? cgBasePrice + (cgRemoveUi ? cgUiExtra : 0) : null;
-  const portraitCost = (fromPicture: boolean): number => (fromPicture ? service?.portraitPicturePrice : service?.portraitPrice) ?? 0;
   const paintLabel = (cost: number): string => cost > 0 ? t('motion.paintFor', { credits: cost }) : t('motion.paint');
-  const cannotPay = (cost: number): boolean => available !== null && available < cost;
-  const problem = error && <p className={styles.problem} role="alert">{error}{credits && <> <Button size="sm" onClick={onOpenAccount}>{t('generate.topUp')}</Button></>}</p>;
   const isCg = createKind === 'living-cg';
+  // The order this step's button would send now: when it got no answer, say that pressing again is safe.
+  const offered = step.kind === 'confirm' ? characterOrder(step.portrait) : step.kind === 'painting' ? null : step.kind === 'describe' && isCg ? cgOrder : portraitOrder;
+  const mayBePaid = offered !== null && unanswered(offered) !== null;
+  const notice = mayBePaid ? t('pay.again') : null;
+  // An order that may be paid already can be asked about again whatever is left: its credits and its place in the day may be what is missing.
+  const cannotPay = (cost: number): boolean => !mayBePaid && available !== null && available < cost;
+  const noneLeft = !mayBePaid && left < 1;
+  const problem = (error || notice) && <p className={styles.problem} role="alert">{[error, notice].filter(Boolean).join(' ')}{credits && <> <Button size="sm" onClick={onOpenAccount}>{t('generate.topUp')}</Button></>}</p>;
   const now = stepNumber(step);
 
   let body: ReactNode;
   if (step.kind === 'describe' && isCg) {
     const named = name.trim().length > 0 && [...name.trim()].length <= MOTION_NAME_MAX;
-    const short = cgPrice !== null && available !== null && available < cgPrice;
+    const short = cgPrice !== null && cannotPay(cgPrice);
     const readyToGo = Boolean(picture) && named && !paused && cgPrice !== null;
     body = <div className={styles.canvasLayout} data-testid="motion-cg-form">
       <input ref={fileInput} type="file" hidden accept={MOTION_PICTURE_TYPES.join(',')} onChange={e => { choose(e.target.files?.[0], true); e.target.value = ''; }} data-testid="motion-cg-input" />
@@ -264,7 +272,7 @@ export function MotionCreate({ maker, service, available, sampleId, balance, onB
         <div className={styles.grow} />
         {cgPrice !== null && <div className={styles.cgPriceRow}>
           <div className={styles.price}><strong data-testid="motion-cg-price">{cgPrice}</strong><span>{t('motion.credits')}</span></div>
-          {available !== null && <span className={styles.hint}>{short ? t('motion.short', { count: available }) : t('motion.after', { count: available, after: available - cgPrice })}</span>}
+          {available !== null && !mayBePaid && <span className={styles.hint}>{short ? t('motion.short', { count: available }) : t('motion.after', { count: available, after: available - cgPrice })}</span>}
         </div>}
         {service && short ? <Button variant="primary" size="lg" className={styles.wide} onClick={onOpenAccount}>{t('generate.topUp')}</Button>
           : <Button size="lg" className={`${neutral.payButton} ${styles.wide}`} disabled={busy || !readyToGo} onClick={() => void submitLivingCg()} data-testid="motion-cg-make">
@@ -330,7 +338,7 @@ export function MotionCreate({ maker, service, available, sampleId, balance, onB
           {makePrice !== null && <div><dt>{t('motion.costMake')}</dt><dd>{makePrice} {t('motion.credits')}</dd></div>}
         </dl>}
         {service && cannotPay(cost) ? <Button variant="primary" size="lg" className={styles.wide} onClick={onOpenAccount}>{t('generate.topUp')}</Button>
-          : <Button size="lg" className={`${neutral.payButton} ${styles.wide}`} disabled={busy || !enough || paused || left < 1} onClick={() => void paint()} data-testid="motion-paint">
+          : <Button size="lg" className={`${neutral.payButton} ${styles.wide}`} disabled={busy || !enough || paused || noneLeft} onClick={() => void paint()} data-testid="motion-paint">
             {busy ? t('motion.painting') : paintLabel(cost)} <Icon name="arrow-right" size={16} />
           </Button>}
         <p className={styles.hint} data-testid="motion-paint-note">
@@ -358,8 +366,8 @@ export function MotionCreate({ maker, service, available, sampleId, balance, onB
           </button>)}
         </div>}
         {portrait && <>
-          <Button variant="primary" size="lg" onClick={() => setStep({ kind: 'confirm', portrait, requestId: crypto.randomUUID() })} data-testid="motion-use">{t('motion.usePortrait')} <Icon name="arrow-right" size={16} /></Button>
-          <Button variant="secondary" disabled={busy || paused || left < 1 || (!lost && cannotPay(againCost))} onClick={again} data-testid="motion-again">
+          <Button variant="primary" size="lg" onClick={() => setStep({ kind: 'confirm', portrait })} data-testid="motion-use">{t('motion.usePortrait')} <Icon name="arrow-right" size={16} /></Button>
+          <Button variant="secondary" disabled={busy || paused || noneLeft || (!lost && cannotPay(againCost))} onClick={again} data-testid="motion-again">
             {againCost > 0 && !lost ? t('motion.againFor', { credits: againCost, count: left }) : t('motion.tryAgainLeft', { count: left })}
           </Button>
         </>}
@@ -369,8 +377,8 @@ export function MotionCreate({ maker, service, available, sampleId, balance, onB
     </div>;
   } else {
     const { portrait } = step;
-    const price = service ? (portrait.mode === 'full' ? fullPrice : bustPrice) : null;
-    const named = name.trim().length > 0 && [...name.trim()].length <= MOTION_NAME_MAX, short = price !== null && available !== null && available < price;
+    const price = makePriceOf(portrait);
+    const named = name.trim().length > 0 && [...name.trim()].length <= MOTION_NAME_MAX, short = price !== null && cannotPay(price);
     body = <div className={styles.pick} data-testid="motion-confirm">
       <div className={styles.bigStage}><img src={portraitPicture(portrait.id)} alt={t('motion.portraitAlt')} /></div>
       <aside className={`${styles.box} ${styles.side}`}>
@@ -378,13 +386,13 @@ export function MotionCreate({ maker, service, available, sampleId, balance, onB
         <label className={styles.field}><span>{t('motion.nameLabel')}</span>
           <Input value={name} maxLength={MOTION_NAME_MAX} disabled={busy} placeholder={t('motion.namePlaceholder')} autoFocus onChange={e => setName(e.target.value)} data-testid="motion-name" /></label>
         {price !== null && <div className={styles.price}><strong data-testid="motion-price">{price}</strong><span>{t('motion.credits')}</span></div>}
-        {price !== null && available !== null && <p className={styles.hint}>{short ? t('motion.short', { count: available }) : t('motion.after', { count: available, after: available - price })}</p>}
+        {price !== null && available !== null && !mayBePaid && <p className={styles.hint}>{short ? t('motion.short', { count: available }) : t('motion.after', { count: available, after: available - price })}</p>}
         <ul className={styles.points}>
           <li>{t('motion.priceNote')}</li>
           <li>{t('motion.makingHint')}</li>
         </ul>
         {short ? <Button variant="primary" size="lg" onClick={onOpenAccount}>{t('generate.topUp')}</Button>
-          : <Button size="lg" className={neutral.payButton} disabled={busy || !named || paused || price === null} onClick={() => void order(portrait, step.requestId)} data-testid="motion-make">{busy ? t('motion.ordering') : t('motion.make', { credits: price ?? 0 })}</Button>}
+          : <Button size="lg" className={neutral.payButton} disabled={busy || !named || paused || price === null} onClick={() => void order(portrait)} data-testid="motion-make">{busy ? t('motion.ordering') : t('motion.make', { credits: price ?? 0 })}</Button>}
         {!named && !short && <p className={styles.hint}>{t('motion.nameFirst')}</p>}
         <Button variant="ghost" disabled={busy} onClick={() => setStep({ kind: 'portrait', portrait })}>{t('motion.otherPortrait')}</Button>
         {problem}

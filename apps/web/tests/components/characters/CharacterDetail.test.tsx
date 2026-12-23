@@ -24,6 +24,7 @@ vi.mock('../../../src/components/characters/stage', () => ({
 }));
 const account = { availability: 'available', signedIn: true, user: null };
 vi.mock('../../../src/hooks/useOpenPixoAccount', () => ({
+  refreshOpenPixoCredits: async () => {},
   useOpenPixoAccount: () => ({ status: account, loading: false, failed: false }), useOpenPixoCredits: () => ({ credits: null }), isCloudAccountAvailable: () => true,
 }));
 
