@@ -43,6 +43,7 @@ export function portrait(value: unknown): MotionPortrait {
   return {
     id: match(MOTION_ID, p.id), mode: p.mode == null ? 'bust' : one(MOTION_RIG_MODES, p.mode),
     state: one(MOTION_PORTRAIT_STATES, p.state), text: text(p.text, 4000), fromPicture: p.fromPicture === true, used: p.used === true,
+    ...(p.credits == null ? {} : { credits: count(p.credits) }),
     errorCode: reason(p.errorCode, 'MOTION_PAINTING_FAILED'), createdAt: date(p.createdAt), expiresAt: date(p.expiresAt),
   };
 }
