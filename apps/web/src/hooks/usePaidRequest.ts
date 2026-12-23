@@ -3,14 +3,17 @@ import { randomUUID } from '../utils/uuid';
 import { refreshOpenPixoCredits } from './useOpenPixoAccount';
 
 /**
- * What one press of a paid button buys. Anything here that changes makes it another order with a
+ * What one press of a paid button buys. Anything in `what` that changes makes it another order with a
  * number of its own; anything that does not change what is paid for (a character's name, which can
  * be changed for free later) stays out, or a retry with another name would pay twice.
  */
 export interface PaidOrder {
   /** What is made and for which game: words, picture, options, project. Plain data, and `File`s. */
   what: unknown;
-  /** The price on the button. Null when a quote fixes it, since the quote is then the order's number. */
+  /**
+   * The price on the button. Null when a quote fixes it, since the quote is then the order's number.
+   * Another price is not another order while an earlier press has no answer: that one is asked about first.
+   */
   price: number | null;
 }
 
@@ -40,7 +43,7 @@ export type PaidResult<T> =
    */
   | { kind: 'refused'; error: unknown; earlier: 'none' | 'open' | 'lost' };
 
-interface Unanswered { number: string; quote?: PaidQuote | undefined }
+interface Unanswered { number: string; price: number | null; quote?: PaidQuote | undefined }
 
 /**
  * Orders sent and not answered yet, or never, by what they buy. They outlive the screen that sent them: closing
@@ -75,29 +78,31 @@ export function usePaidRequest<Q extends PaidQuote = PaidQuote>(answers: PaidAns
   /** Set at once, unlike `busy`, so two presses before the next render are still one order. */
   const running = useRef(false);
 
-  /** This exact order was sent and got no answer: its quote, if it had one, still pays for it. Null while this button waits for one. */
+  /** This order was sent, maybe at another price, and got no answer: its quote, if it had one, still pays for it. Null while this button waits for one. */
   const unanswered = useCallback((order: PaidOrder): { quote: Q | undefined } | null => {
-    const open = running.current ? undefined : unansweredOrders.get(orderKey(order));
+    const open = running.current ? undefined : unansweredOrders.get(orderKey(order.what));
     // A quote was stored by `pay` for this very order, so it has the type this caller gave it.
     return open ? { quote: open.quote as Q | undefined } : null;
   }, []);
 
   /**
    * Sends the order under its number, with the price that was on the button, so nothing is paid at another one.
+   * After a press without an answer that is the price of that press: the service then answers the order it
+   * already has, or says that the price changed and nothing was placed. Only then does the new price count.
    * `quote`: the price the user agreed to, when one is held for them.
    */
   const pay = useCallback(async <T,>(order: PaidOrder, send: (number: string, price: number | null) => Promise<T>, quote?: Q): Promise<PaidResult<T>> => {
     if (running.current) return { kind: 'running' };
-    const key = orderKey(order), open = unansweredOrders.get(key);
+    const key = orderKey(order.what), open = unansweredOrders.get(key);
     // An unanswered order is asked about even when its price has run out: it may be paid already.
     if (!open && quote && Date.parse(quote.expiresAt) <= Date.now()) return { kind: 'expired' };
-    const sent: Unanswered = open ?? { number: quote?.quoteId ?? randomUUID(), quote };
+    const sent: Unanswered = open ?? { number: quote?.quoteId ?? randomUUID(), price: order.price, quote };
     running.current = true;
     setBusy(true);
     // Before the answer, so the same thing asked for from another screen meanwhile is this order too.
     unansweredOrders.set(key, sent);
     try {
-      const value = await send(sent.number, order.price);
+      const value = await send(sent.number, sent.price);
       unansweredOrders.delete(key);
       return { kind: 'paid', value };
     } catch (error) {

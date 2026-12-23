@@ -52,7 +52,6 @@ describe('the order number', () => {
     ['picture', order({ picture: picture('owl.png') })],
     ['picture saved again under its name', order({ picture: picture('fox.png', 2) })],
     ['options', order({ options: { mode: 'full', count: 1 } })],
-    ['price', order({}, 5)],
     ['project', order({ projectId: 'p2' })],
   ])('is a new one when the %s changed, and the old one again when it is changed back', async (_what, changed) => {
     const paid = setup();
@@ -122,6 +121,33 @@ it('sends the price that was on the button with the order, a repeat included', a
   await act(async () => { await paid.current.pay(order({}, 4), send); });
   await act(async () => { await paid.current.pay({ what: 'quoted', price: null }, send, quote('quote-1')); });
   expect(sent).toEqual([[(sent[0] as string[])[0], 4], [(sent[0] as string[])[0], 4], ['quote-1', null]]);
+});
+
+describe('a price that changed after a press that got no answer', () => {
+  const sender = (reply: unknown, sent: unknown[][]) => async (number: string, price: number | null) => {
+    sent.push([number, price]);
+    if (reply instanceof Error) throw reply;
+    return reply;
+  };
+
+  it('asks about the earlier order at its own price first, so a paid order is not paid again', async () => {
+    const paid = setup(), sent: unknown[][] = [];
+    await act(async () => { await paid.current.pay(order({}, 4), sender(lost, sent)); });
+    expect(paid.current.unanswered(order({}, 5))).toBeTruthy();
+    const result = await act(async () => paid.current.pay(order({}, 5), sender('job', sent)));
+    expect(result).toEqual({ kind: 'paid', value: 'job' });
+    expect(sent[1]).toEqual([sent[0]![0], 4]);
+  });
+
+  it('is a new order at the new price once the service says the earlier one was never placed', async () => {
+    const paid = setup(), sent: unknown[][] = [], changed = new Refusal('CONFLICT');
+    await act(async () => { await paid.current.pay(order({}, 4), sender(lost, sent)); });
+    const refused = await act(async () => paid.current.pay(order({}, 5), sender(changed, sent)));
+    expect(refused).toEqual({ kind: 'refused', error: changed, earlier: 'lost' });
+    await act(async () => { await paid.current.pay(order({}, 5), sender('job', sent)); });
+    expect(sent[2]![0]).not.toBe(sent[0]![0]);
+    expect(sent[2]![1]).toBe(5);
+  });
 });
 
 describe('a price held by a quote', () => {
