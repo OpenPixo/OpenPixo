@@ -62,6 +62,7 @@ export const WRITE_ROUTE_EXCEPTIONS: Readonly<Record<string, WriteRouteException
   'PATCH /api/motion/characters/:id': user(MOTION),
   'DELETE /api/motion/characters/:id': user(MOTION),
   'DELETE /api/motion/suggestions/:suggestion': user(MOTION),
+  'POST /api/sound-library/add': token('authorizeProjectCaller with the game named in the body', projectId => ({ projectId, ids: ['ui-soft-tap'] })),
   'POST /api/motion/suggestions': token('The game is named in the body; the handler checks the token against it', projectId => ({ projectId })),
 
   // Tools whose authority is the token itself: the game and run come from it, never from the request

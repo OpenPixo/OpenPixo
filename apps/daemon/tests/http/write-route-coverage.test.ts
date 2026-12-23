@@ -44,7 +44,6 @@ const KNOWN_GAPS = new Set<string>([
   'PUT /api/projects/:id/style-reference',
   'POST /api/provider/models',
   'POST /api/runs/:id/cancel',
-  'POST /api/sound-library/add',
   'POST /api/templates',
   'DELETE /api/templates/:id',
   'POST /api/test/connection',

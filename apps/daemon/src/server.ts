@@ -3382,7 +3382,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     marketplaceRegistryIdFromUrl,
   });
   registerCloudSkillsRoutes(app, { http: httpDeps, cloudSkills });
-  registerSoundLibraryRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, soundLibrary });
+  registerSoundLibraryRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, soundLibrary });
   registerStoreRoutes(app, {
     db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, account: openPixoAccount,
     builtInSkills: async () => builtInSkills(await listAllSkills(), (await readAppConfig(RUNTIME_DATA_DIR)).disabledSkills),
