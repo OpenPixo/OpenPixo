@@ -108,7 +108,7 @@ describe('user approvals', () => {
     app.use(express.json());
     registerGamePlanRoutes(app, { db, http, paths, artBudget, templatesRoot: '', isProjectBusy: (id: string) => busy.has(id),
       authorizeProjectRequest: async () => true, authorizeProjectToolRequest: async () => true } as never);
-    registerArtBudgetRoutes(app, { db, http, ...artBudget, readImageTools: async () => [], authorizeProjectRequest: async () => true } as never);
+    registerArtBudgetRoutes(app, { db, http, ...artBudget, readImageTools: async () => [], readAgentImageModel: async () => undefined, authorizeProjectRequest: async () => true } as never);
     const hosted = {
       quote: async (service: string) => ({ quoteId: randomUUID(), service, credits: 4, priceVersion: 1, paramsDigest: 'a'.repeat(64),
         expiresAt: new Date(Date.now() + 60_000).toISOString(), available: 1000, breakdown: { base: 4, longPrompt: 0, extraReferences: 0 } }),

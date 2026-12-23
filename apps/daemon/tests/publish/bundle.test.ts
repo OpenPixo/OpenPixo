@@ -90,6 +90,18 @@ describe('collecting a bundle', () => {
     expect(bundle.totalBytes).toBe(4 + 5 + 17);
   });
 
+  it('names files of a build that look private instead of leaving the game without them', async () => {
+    await write('dist/index.html');
+    await write('dist/questions/history.json', '["1969"]');
+    await write('dist/art/secrets/room.png');
+    await write('dist/art/backup/old.png');
+    await write('dist/.auth.json', '{}');
+    const error = await refusal(collectBundle(dist()));
+    expect(error.code).toBe('PUBLISH_REFUSED');
+    expect([...error.refusedFiles!].sort()).toEqual(['art/secrets/', 'questions/history.json']);
+    expect(error.message).toContain('looks private');
+  });
+
   it('refuses a bundle with no root index.html', async () => {
     await write('dist/game.js');
     expect((await refusal(collectBundle(dist()))).code).toBe('PUBLISH_NO_OUTPUT');

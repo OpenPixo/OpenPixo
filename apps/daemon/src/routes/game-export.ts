@@ -45,6 +45,12 @@ export function registerGameExportRoutes(app: Express, ctx: RegisterGameExportRo
   const { sendApiError, requireLocalDaemonRequest } = ctx.http;
   const running = new Set<string>();
   const fail = (res: Response, status: number, code: GameExportErrorCode, message: string) => sendApiError(res, status, code, message);
+  /** The collector speaks of public links and keeps refused files apart from its message. An export shows one message, so it names them there. */
+  const refuse = (res: Response, { message, refusedFiles = [] }: PublishBundleError) => {
+    const text = message.replace("can't go on a public link", "can't be exported");
+    if (text === message) { sendApiError(res, 422, 'VALIDATION_FAILED', message); return; }
+    sendApiError(res, 422, 'VALIDATION_FAILED', `${text.replace(/\.$/u, ':')} ${refusedFiles.join(', ')}`, { details: { refusedFiles } });
+  };
 
   app.get('/api/projects/:id/game/export', requireLocalDaemonRequest, async (req, res) => {
     try {
@@ -62,7 +68,7 @@ export function registerGameExportRoutes(app: Express, ctx: RegisterGameExportRo
         : { available: false, message: unsupportedEngineMessage(context.profile, 'be exported as an offline web page') };
       res.json(status);
     } catch (error) {
-      if (error instanceof PublishBundleError) { sendApiError(res, 422, 'VALIDATION_FAILED', error.message); return; }
+      if (error instanceof PublishBundleError) { refuse(res, error); return; }
       sendPublishFailure(ctx, res, error);
     }
   });
@@ -139,7 +145,7 @@ export function registerGameExportRoutes(app: Express, ctx: RegisterGameExportRo
       res.setHeader(GAME_EXPORT_FILES_HEADER, String(embedded));
       res.send(html);
     } catch (error) {
-      if (error instanceof PublishBundleError) { sendApiError(res, 422, 'VALIDATION_FAILED', error.message); return; }
+      if (error instanceof PublishBundleError) { refuse(res, error); return; }
       if (error instanceof GameExportError) { fail(res, 422, error.code, error.message); return; }
       sendPublishFailure(ctx, res, error);
     } finally {

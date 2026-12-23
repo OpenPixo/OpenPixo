@@ -4098,6 +4098,7 @@ export interface Dict {
   'fileViewer.exportSlideEta': string;
   'fileViewer.exportFailedTitle': string;
   'fileViewer.exportFailedDescription': string;
+  'fileViewer.exportRefusedFiles': string;
   'fileViewer.exportDone': string;
   'fileViewer.exportImageFailed': string;
   'fileViewer.exportImageModalSubtitle': string;

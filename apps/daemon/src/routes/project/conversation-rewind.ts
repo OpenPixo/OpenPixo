@@ -23,7 +23,7 @@ type SqliteDb = Database.Database;
 /** The project's checkpoints, as far as a rewind needs them. */
 export interface RewindCheckpoints {
   list(): Promise<ListProjectCheckpointsResponse>;
-  restore(id: string): Promise<RestoreProjectCheckpointResponse>;
+  restore(id: string, options: { scope: 'run' }): Promise<RestoreProjectCheckpointResponse>;
 }
 
 export interface RewindConversationDeps {
@@ -81,6 +81,7 @@ export async function rewindConversation(
  * Restores the checkpoint taken when the first run after the message started:
  * the project as it was before the agent answered it. Later runs, in this
  * conversation or another, are undone with it, as the turn undo button does.
+ * Files that only runs overlapping that first run changed are kept.
  */
 async function restoreBefore(checkpoints: RewindCheckpoints, removed: readonly MessageRow[]): Promise<RewindConversationFiles> {
   const firstRunId = removed.find(row => row.role === 'assistant' && row.runId)?.runId;
@@ -89,7 +90,7 @@ async function restoreBefore(checkpoints: RewindCheckpoints, removed: readonly M
   if (list.status !== 'available') return { restored: false, reason: 'checkpoints_unavailable' };
   const checkpoint = list.checkpoints.find(item => item.kind === 'run' && item.runId === firstRunId);
   if (!checkpoint) return { restored: false, reason: 'no_checkpoint' };
-  const result = await checkpoints.restore(checkpoint.id);
+  const result = await checkpoints.restore(checkpoint.id, { scope: 'run' });
   return { restored: true, checkpointId: checkpoint.id, restoredFiles: result.restoredFiles };
 }
 

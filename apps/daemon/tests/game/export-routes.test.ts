@@ -111,7 +111,18 @@ describe('exporting a web game as one offline file', () => {
     tokens.push(grant.token);
     expect((await request('POST', { skipBuild: true, publicFiles }, grant.token)).status).toBe(403);
     await writeFile(path.join(projectDir, 'level.json'), '[2]');
-    expect((await request('POST', { publicFiles, format: 'zip' })).status).toBe(422);
+    const changed = await request('POST', { publicFiles, format: 'zip' });
+    expect(changed.status).toBe(422);
+    // A fresh review fixes this one, so it is not reported as a file the export cannot take.
+    expect(await changed.json()).toEqual({ error: { code: 'VALIDATION_FAILED', message: 'Selected game files changed. Review the files again.' } });
+  });
+
+  it('names the files that stop an export', async () => {
+    await writeFile(path.join(projectDir, 'dist', 'art', 'hero.psd'), 'layers');
+    const response = await request('POST', {});
+    expect(response.status).toBe(422);
+    expect(await response.json()).toMatchObject({ error: { code: 'VALIDATION_FAILED',
+      message: "1 file in this build can't be exported (file type not allowed): art/hero.psd", details: { refusedFiles: ['art/hero.psd'] } } });
   });
 
   it('says plainly when the build fails', async () => {

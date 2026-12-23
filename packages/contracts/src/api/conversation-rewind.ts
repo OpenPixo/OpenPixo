@@ -5,9 +5,10 @@ import type { CheckpointFileChange } from './checkpoints.js';
  *
  * Takes a conversation back to just before one of the user's messages: that
  * message and everything after it are removed, and, when asked, the project's
- * files go back to how they were before the first run that followed it. The
- * caller then sends the edited message the normal way. Used by "Edit" on a
- * sent message and by `pixo conversation rewind`.
+ * files go back to how they were before the first run that followed it. Files
+ * that only runs overlapping that run changed are kept (`CheckpointRestoreScope`
+ * `run`). The caller then sends the edited message the normal way. Used by
+ * "Edit" on a sent message and by `pixo conversation rewind`.
  */
 export interface RewindConversationRequest {
   /** The user message to take back. It and every later message are removed. */

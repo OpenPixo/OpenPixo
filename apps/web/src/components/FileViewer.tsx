@@ -68,6 +68,7 @@ import {
   exportProjectAsHtml,
   exportPlayableGame,
   fetchGameExportStatus,
+  GameExportRefusedError,
   exportProjectAsPdf,
   exportProjectAsZip,
   exportProjectImageDataUrl,
@@ -1421,7 +1422,13 @@ type ExportToastState = {
   message: string;
   details?: string | null;
   tone: 'default' | 'success' | 'error' | 'loading';
+  stays?: boolean;
 };
+
+function exportToastTtlMs({ stays, tone }: ExportToastState): number {
+  if (stays) return 0;
+  return tone === 'loading' ? 60000 : 2200;
+}
 
 function FileVersionManagerModal({
   projectId,
@@ -2309,7 +2316,7 @@ function FileVersionManagerModal({
           details={visibleExportToast.details}
           tone={visibleExportToast.tone}
           role={visibleExportToast.tone === 'error' ? 'alert' : 'status'}
-          ttlMs={visibleExportToast.tone === 'loading' ? 60000 : 2200}
+          ttlMs={exportToastTtlMs(visibleExportToast)}
           placement="top"
           onDismiss={visibleExportToast.tone === 'loading'
             ? undefined
@@ -5959,6 +5966,10 @@ useEffect(() => {
     setReviewExport(null);
     fireShareExport(zip ? 'zip' : 'playable_game', () => exportPlayableGame({
       projectId, fallbackTitle: exportTitle, ...(zip ? { format: 'zip' } : {}), ...(publicFiles ? { publicFiles } : {}),
+    }).catch((err: unknown) => {
+      if (!(err instanceof GameExportRefusedError)) throw err;
+      const files = `${err.files.slice(0, 5).join(', ')}${err.files.length > 5 ? '…' : ''}`;
+      throw new LocalizedExportError(t('fileViewer.exportRefusedFiles', { files }), true);
     }));
   };
   const openDownloadMenu = () => {
@@ -6967,7 +6978,7 @@ useEffect(() => {
                       details={exportToast.details}
                       tone={exportToast.tone}
                       role={exportToast.tone === 'error' ? 'alert' : 'status'}
-                      ttlMs={exportToast.tone === 'loading' ? 60000 : 2200}
+                      ttlMs={exportToastTtlMs(exportToast)}
                       onDismiss={exportToast.tone === 'loading' ? undefined : () => setExportToast(null)}
                     />,
                     document.body,

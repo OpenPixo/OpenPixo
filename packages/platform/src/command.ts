@@ -42,8 +42,11 @@ export type CommandInvocationRequest = {
 // into one literal arg with the `%` preserved. The two layers cancel, so the
 // child receives the original arg byte-for-byte while cmd never has a chance
 // to expand anything inside it.
+//
+// An empty argument needs its quotes too. Without them it vanishes from the
+// line and the next flag is read as the previous flag's value.
 function quoteWindowsCommandArg(value: string): string {
-  if (!/[\s"&<>|^%]/.test(value)) return value;
+  if (value !== "" && !/[\s"&<>|^%]/.test(value)) return value;
   const escaped = value.replace(/"/g, '""').replace(/%/g, '"^%"');
   return `"${escaped}"`;
 }

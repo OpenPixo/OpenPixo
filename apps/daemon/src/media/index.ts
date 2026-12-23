@@ -279,7 +279,8 @@ async function resolveProjectImage(rel: unknown, projectDir: string, workDir?: s
   } else {
     const root = path.resolve(projectDir);
     try {
-      abs = await resolveSafeReal(root, rel.trim().replace(/^\.[\\/]/u, ''), { baseDir: root });
+      // Agents often give a project file by its full path. Compare and check it as a project path.
+      abs = await resolveSafeReal(root, path.relative(root, path.resolve(root, rel.trim())), { baseDir: root });
     } catch {
       throw new Error(`--image path "${rel}" resolves outside the project directory.`);
     }
