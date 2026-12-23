@@ -126,10 +126,12 @@ fresh namespace. Imported projects use their selected external workspace.
 1. Use focused tests for changed behavior and its integration boundaries.
    **Never run full daemon or web suites locally without an explicit request**,
    including during final regression. Follow the owning guide for commands.
-2. Keep offline checks isolated. Clear `FAL_KEY` and `PIXO_FAL_KEY` in the test
-   environment. Exclude real CLIs from the daemon's `PATH`, discovery and
-   `*_BIN` settings. A fake executable alone cannot prevent a retry reaching a
-   real provider. Disable automatic env loading where applicable.
+2. Keep offline checks isolated. The daemon and e2e test setups remove agent CLIs,
+   `*_BIN` settings and provider keys by themselves, retries included. A test puts
+   its own fake in front. **Nothing protects** `pnpm tools-dev` or a script run by
+   hand: clear `FAL_KEY` and `PIXO_FAL_KEY`, keep real CLIs off `PATH` and pass
+   `--no-env-file`. Daemon and web tests stop on an outdated package build and
+   name the command that updates it.
 3. **Live provider or model runs require explicit approval for that run.**
    Check [provider gates](e2e/tests/openpixo/live-codex.test.ts). Distinguish
    fixtures, recordings, local builds and real acceptance in results.

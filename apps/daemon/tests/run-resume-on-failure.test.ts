@@ -1,11 +1,12 @@
 import type { Server } from 'node:http';
 import { randomUUID } from 'node:crypto';
-import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { startServer } from '../src/server.js';
+import { startableAgent } from './helpers/fake-agent.js';
 
 // Phase B red spec for resume-on-failure (continue an interrupted run instead
 // of discarding it). A run that produced output AND then hit a *resumable*
@@ -318,8 +319,7 @@ if (attempts === 0) {
   setTimeout(() => process.exit(0), 20);
 }
 `, 'utf8');
-  await chmod(bin, 0o755);
-  return { bin, argsLogPath };
+  return { bin: await startableAgent(bin), argsLogPath };
 }
 
 // Fake Claude CLI that always fails with an upstream drop and emits NO
@@ -347,8 +347,7 @@ console.log(JSON.stringify({ type: 'system', subtype: 'init', model: 'claude-res
 process.stderr.write('Upstream request failed: HTTP 503 before first token.\\n');
 setTimeout(() => process.exit(1), 20);
 `, 'utf8');
-  await chmod(bin, 0o755);
-  return { bin, argsLogPath };
+  return { bin: await startableAgent(bin), argsLogPath };
 }
 
 // Fake Claude CLI that streams a TEXT block (sets userVisibleOutputSeen) but
@@ -369,8 +368,7 @@ console.log(JSON.stringify({
 process.stderr.write('Upstream request failed: HTTP 503 stream disconnected before completion.\\n');
 setTimeout(() => process.exit(1), 20);
 `, 'utf8');
-  await chmod(bin, 0o755);
-  return { bin };
+  return { bin: await startableAgent(bin) };
 }
 
 // Fake OpenCode CLI: the first invocation captures a session and commits a
@@ -426,8 +424,7 @@ if (attempts === 0) {
   setTimeout(() => process.exit(0), 20);
 }
 `, 'utf8');
-  await chmod(bin, 0o755);
-  return { bin, argsLogPath };
+  return { bin: await startableAgent(bin), argsLogPath };
 }
 
 async function putConfig(url: string, patch: Record<string, unknown>): Promise<void> {

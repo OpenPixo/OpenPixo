@@ -1,6 +1,16 @@
 import { resolve } from 'node:path';
 import { defineConfig } from 'vitest/config';
 
+import { requireCurrentWorkspaceBuilds } from '../../packages/metatool/src/workspace-builds.js';
+
+// The web app imports most workspace packages through their built output. Vitest follows
+// the `development` export condition, so the ones that declare it load from source.
+await requireCurrentWorkspaceBuilds({
+  app: 'web',
+  development: true,
+  workspaceRoot: resolve(__dirname, '../..'),
+});
+
 export default defineConfig({
   resolve: {
     alias: {

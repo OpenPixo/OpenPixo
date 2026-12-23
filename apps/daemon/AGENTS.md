@@ -171,7 +171,22 @@ pnpm --filter @openpixo/daemon build
 
 Use `pnpm tools-dev run web` for local validation with isolated data and a
 dedicated namespace. Follow the [root validation rules](../../AGENTS.md)
-for required checks and test isolation. Clear `FAL_KEY` and `PIXO_FAL_KEY`
-and keep real agent executables out of the test daemon's `PATH` and `*_BIN`
-overrides, including retry paths. The full daemon suite and live provider
-calls each need an explicit request. Live calls require approval for that run.
+for required checks. The full daemon suite and live provider calls each need an
+explicit request. Live calls require approval for that run.
+
+`tests/setup.ts` gives every test file its own data directory and removes agent
+programs, agent settings and provider keys from its environment. Other tools on
+`PATH` stay.
+
+- A test that needs an agent puts its fake's folder in front of `PATH` or names
+  the fake in a `*_BIN` setting. Never restore the original `PATH` or home folder.
+- Pass a script fake through `startableAgent()` from `tests/helpers/fake-agent.ts`.
+  Windows cannot start a `#!` script, and the daemon then looks for another program.
+  The daemon also calls a fake to probe it, so count only real attempts.
+- For a new agent program, `*_BIN` setting or provider key, extend
+  [agent-isolation.ts](../../packages/metatool/src/agent-isolation.ts).
+  `tests/agent-isolation.test.ts` fails until you do.
+- A test whose child process runs `dist/cli.js` calls `requireDaemonBuild()` first.
+  The automatic build check covers workspace packages, not the daemon's own output.
+- Not covered: a program started by absolute path, a key written in a test, and
+  requests to a real address. Keep those out of tests yourself.

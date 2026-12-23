@@ -79,9 +79,9 @@ export async function runToolsDevJson<T>(
   const command = useNpmExecPathWithNode
     ? process.execPath
     : (process.env.PIXO_E2E_PNPM_COMMAND == null && pnpmExecPath ? pnpmExecPath : pnpmCommand);
-  const commandArgs = useNpmExecPathWithNode
-    ? [pnpmExecPath, 'tools-dev', ...args]
-    : ['tools-dev', ...args];
+  // Without the flag, tools-dev would load a developer's .env files and the keys in them.
+  const toolsDevArgs = ['tools-dev', ...args, '--no-env-file'];
+  const commandArgs = useNpmExecPathWithNode ? [pnpmExecPath, ...toolsDevArgs] : toolsDevArgs;
   const { stdout } = await execFileAsync(command, commandArgs, {
     cwd: workspaceRoot,
     env: composeToolsDevEnv(suite, extraEnv),

@@ -40,6 +40,7 @@ import { listProviderModels } from '../src/integrations/provider-models.js';
 
 import { startServer } from '../src/server.js';
 import { getRememberedLiveModels, rememberLiveModels } from '../src/runtimes/models.js';
+import { startableAgent } from './helpers/fake-agent.js';
 
 
 type FetchInput = Parameters<typeof fetch>[0];
@@ -3439,12 +3440,12 @@ process.stdin.on('end', () => {
     const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'pixo-conn-test-codex-bin-'));
     const oldPath = process.env.PATH;
     try {
-      const bin = path.join(dir, 'codex-next');
+      const script = path.join(dir, 'codex-next');
       await fsp.writeFile(
-        bin,
+        script,
         `#!/usr/bin/env node\nconsole.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'ok' } }));\n`,
       );
-      await fsp.chmod(bin, 0o755);
+      const bin = await startableAgent(script);
       process.env.PATH = oldPath ?? '';
 
       const result = await testAgentConnection({
@@ -3512,12 +3513,12 @@ process.stdin.on('end', () => {
       async () => {
         const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'pixo-conn-test-codex-fallback-'));
         try {
-          const bin = path.join(dir, 'codex-bad');
+          const script = path.join(dir, 'codex-bad');
           await fsp.writeFile(
-            bin,
+            script,
             `#!/usr/bin/env node\nconsole.error('macOS blocked this Codex binary');\nprocess.exit(1);\n`,
           );
-          await fsp.chmod(bin, 0o755);
+          const bin = await startableAgent(script);
 
           const result = await testAgentConnection({
             agentId: 'codex',
@@ -3554,10 +3555,13 @@ process.stdin.on('end', () => {
       async () => {
         const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'pixo-conn-test-codex-stale-shim-'));
         try {
-          const bin = path.join(dir, 'codex-stale-shim');
+          const windows = process.platform === 'win32';
+          const bin = path.join(dir, windows ? 'codex-stale-shim.cmd' : 'codex-stale-shim');
           await fsp.writeFile(
             bin,
-            '#!/definitely/missing/node\nconsole.log("never runs");\n',
+            windows
+              ? '@"%~dp0missing\\node.exe" %*\r\n'
+              : '#!/definitely/missing/node\nconsole.log("never runs");\n',
           );
           await fsp.chmod(bin, 0o755);
 
@@ -3754,7 +3758,7 @@ process.stdin.on('end', () => {
 
   it('does not reuse another OpenCode binary variant catalog for an OPENCODE_BIN connection test', async () => {
     const markerDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'pixo-opencode-variant-scope-'));
-    const bin = path.join(markerDir, 'opencode-other');
+    const script = path.join(markerDir, 'opencode-other');
     const argvFile = path.join(markerDir, 'argv.json');
     const previousModels = getRememberedLiveModels('opencode');
     rememberLiveModels('opencode', [{
@@ -3764,7 +3768,7 @@ process.stdin.on('end', () => {
     }]);
     try {
       await fsp.writeFile(
-        bin,
+        script,
         `#!/usr/bin/env node
 const fs = require('node:fs');
 const args = process.argv.slice(2);
@@ -3773,7 +3777,7 @@ process.stdin.resume();
 process.stdin.on('end', () => console.log(JSON.stringify({ type: 'text', part: { text: 'ok' } })));
 `,
       );
-      await fsp.chmod(bin, 0o755);
+      const bin = await startableAgent(script);
 
       const result = await testAgentConnection({
         agentId: 'opencode',
