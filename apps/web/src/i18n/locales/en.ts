@@ -2786,6 +2786,7 @@ export const en: Dict = {
   'motion.error.download': 'The file could not be downloaded. Check your connection and try again.',
   'motion.error.cloud': 'OpenPixo cloud is temporarily unavailable. Please try again.',
   'motion.error.unknown': 'Something went wrong. Try again.',
+  'pay.again': 'There was no answer, so this may have gone through already. Press again: it is the same order, and you will not be charged twice.',
   'characters.title': 'Characters',
   'characters.gear': 'Gear',
   'characters.new': 'New character',

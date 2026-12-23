@@ -3120,6 +3120,7 @@ export interface Dict {
   'motion.error.download': string;
   'motion.error.cloud': string;
   'motion.error.unknown': string;
+  'pay.again': string;
   'characters.title': string;
   'characters.gear': string;
   'characters.new': string;
