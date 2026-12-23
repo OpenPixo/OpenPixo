@@ -33,6 +33,7 @@ import type {
 } from '../api/game-setup.js';
 import { GAME_PLAN_APPROVE_LABELS, GAME_PLAN_RECORD_MAX_CHARS, GAME_PLAN_TARGET_CHARS, type GameEngineOption, type GamePlanArtStyle, type GamePlanPromptInput } from '../api/game-plan.js';
 import { GAME_STAGE_MAX } from '../api/game-stage.js';
+import { motionEngineWords } from '../api/pixo-motion-engines.js';
 
 /** 16000 as "16,000", the same in every runtime: the prompt must not depend on the host's locale data. */
 function groupedCount(n: number): string {
@@ -395,7 +396,7 @@ export function renderGameMotionBlock(motion: GameMotionPromptInput | null | und
   const cli = '"$PIXO_NODE_BIN" "$PIXO_BIN" motion', installed = motion.installed.map(c => `- \`${c.slug}\` (${c.name}) in \`${c.file}\``);
   return `${GAME_MOTION_BLOCK_HEADING}
 
-The user can make a moving character on the Moving character page: a portrait that breathes, blinks, looks around, shows moods and talks, in one \`.pxmo\` file, for the user's credits. For web, Phaser and Godot games.
+The user can make a moving character on the Moving character page: a portrait that breathes, blinks, looks around, shows moods and talks, in one \`.pxmo\` file, for the user's credits. Bust characters play in ${motionEngineWords('bust')} games, full-body characters and Living CGs only in ${motionEngineWords('full')} games; \`list\` says each one's \`mode\`.
 ${installed.length ? `\nIn this game:\n${installed.join('\n')}\n` : ''}
 \`\`\`bash
 ${cli} list --json                              # the user's moving characters

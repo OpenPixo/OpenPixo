@@ -8,6 +8,7 @@ export * from './api/exchange-rates.js';
 export * from './api/openpixo-cloud-media.js';
 export * from './api/openpixo-character.js';
 export * from './api/pixo-motion.js';
+export * from './api/pixo-motion-engines.js';
 export * from './api/openpixo-agent.js';
 export * from './api/openpixo-agent-models.js';
 export * from './api/image-look.js';

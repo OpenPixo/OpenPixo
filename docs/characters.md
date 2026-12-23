@@ -45,5 +45,6 @@ The rules below that keep production methods private cover that cloud service. T
 ### Players (`game-sdk/openpixo-motion`)
 
 - The players in `game-sdk/openpixo-motion/` (web, Phaser, Godot) are built elsewhere and copied in as they are; do not edit them by hand.
+- Which player can play which kind is written down once, in `MOTION_ENGINE_MODES` (`packages/contracts/src/api/pixo-motion-engines.ts`): web (Three.js included) and Phaser play bust, full-body and Living CG, Godot plays bust only, and Unity has no player. Installing refuses what the game's player cannot play, and the page, New game and `pixo motion` say so before anything is paid. `e2e/tests/motion/player-modes.test.ts` holds the table against the player files, so a player that learns a kind changes the table in the same change. Never promise an engine in a text without asking it.
 - The `.d.ts` files beside the web and Phaser players are written here, and `apps/daemon/tests/motion/motion-install-types.test.ts` checks them against the players' exports; update them when a new player changes its API.
 - Installing puts the `.pxmo` and the player for the game's engine into the game (with the declarations when the game is TypeScript) and leaves a player that was changed by hand alone.

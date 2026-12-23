@@ -49,7 +49,7 @@ describe('pixo motion portrait', () => {
     await writeFile(image, 'PICTURE-BYTES');
     out.length = 0;
     await run('portrait', '--image', image, '--json');
-    expect(json()).toEqual({ price: 7 });
+    expect(json()).toEqual({ price: 7, engines: ['web', 'phaser', 'godot'] });
     expect(asked.filter(a => a.route === '/motion/portraits')).toEqual([]);
   });
 
@@ -91,7 +91,7 @@ describe('pixo motion order', () => {
     out.length = 0;
     answers = (route) => route === '/motion/service' ? [200, service] : [200, portrait('ready', 'full')];
     await run('order', PORTRAIT, '--name', 'Fox Knight', '--json');
-    expect(json()).toEqual({ price: 320, mode: 'full' });
+    expect(json()).toEqual({ price: 320, mode: 'full', engines: ['web', 'phaser'] });
   });
 
   it('previews and submits a Living CG with pixo motion living-cg', async () => {
@@ -99,7 +99,7 @@ describe('pixo motion order', () => {
     await writeFile(image, 'CG-BYTES');
     answers = (route) => route === '/motion/service' ? [200, service] : [200, job('waiting', { creditsReserved: 105 })];
     await run('living-cg', '--image', image, '--name', 'Lu Cheng', '--remove-ui', '--json');
-    expect(json()).toEqual({ price: 105, removeUi: true, hairBangs: true, parallax: true });
+    expect(json()).toEqual({ price: 105, removeUi: true, hairBangs: true, parallax: true, engines: ['web', 'phaser'] });
     expect(asked.filter(a => a.route === '/motion/living-cg')).toEqual([]);
     out.length = 0;
     await run('living-cg', '--image', image, '--name', 'Lu Cheng', '--remove-ui', '--yes', '--json');
@@ -132,6 +132,61 @@ describe('pixo motion order', () => {
     await run('order', PORTRAIT, '--name', 'Fox', '--yes', '--wait');
     expect(err.join('\n')).toContain('Nothing was charged');
     expect(process.exitCode).toBe(5);
+  });
+});
+
+describe('the game it is for', () => {
+  const godot = (route: string): [number, unknown] => route === '/motion/service' ? [200, service]
+    : route === '/projects/game/engine' ? [200, { profile: { engine: 'godot' } }]
+    : route.startsWith('/motion/portraits/') ? [200, portrait('ready', 'full')] : [200, job('waiting')];
+  const paid = (): unknown[] => asked.filter(a => a.method === 'POST');
+  let image: string;
+  beforeEach(async () => { image = path.join(dir, 'cg.png'); await writeFile(image, 'CG-BYTES'); answers = godot; });
+
+  it('says with the price where a kind plays', async () => {
+    await run('living-cg', '--image', image, '--name', 'Lu Cheng');
+    expect(out.join('\n')).toContain('Living CGs play in web and Phaser games.');
+    out.length = 0;
+    await run('portrait', '--text', 'a fox knight', '--mode', 'full');
+    expect(out.join('\n')).toContain('Full-body characters play in web and Phaser games.');
+  });
+
+  it('warns with the price when the game cannot play it', async () => {
+    await run('living-cg', '--image', image, '--name', 'Lu Cheng', '--project', 'game');
+    expect(out.join('\n')).toContain('Living CGs cannot play in Godot games yet. They play in web and Phaser games.');
+    out.length = 0;
+    await run('order', PORTRAIT, '--name', 'Fox', '--project', 'game', '--json');
+    expect(json()).toMatchObject({ price: 320, mode: 'full', warning: 'Full-body characters cannot play in Godot games yet. They play in web and Phaser games.' });
+  });
+
+  it.each([
+    ['living-cg', () => ['living-cg', '--image', image, '--name', 'Lu Cheng']],
+    ['full-body portrait', () => ['portrait', '--text', 'a fox knight', '--mode', 'full']],
+    ['full-body order', () => ['order', PORTRAIT, '--name', 'Fox']],
+  ])('stops a paid %s for a game that cannot play it', async (_what, args) => {
+    await run(...args(), '--yes', '--project', 'game');
+    expect(err.join('\n')).toMatch(/cannot play in Godot games yet.*Nothing was charged.*without --project/u);
+    expect(paid()).toEqual([]);
+    expect(process.exitCode).toBe(5);
+    // the same without a game in mind is the user's to decide
+    await run(...args(), '--yes');
+    expect(paid()).toHaveLength(1);
+  });
+
+  it('goes on for a kind the game can play, and when its engine cannot be told', async () => {
+    await run('portrait', '--text', 'a fox knight', '--yes', '--project', 'game');
+    expect(paid()).toHaveLength(1);
+    answers = route => route === '/projects/game/engine' ? [400, { error: { code: 'BAD_REQUEST', message: 'no engine' } }] : godot(route);
+    await run('living-cg', '--image', image, '--name', 'Lu Cheng', '--yes', '--project', 'game');
+    expect(paid()).toHaveLength(2);
+    expect(process.exitCode).toBe(0);
+  });
+
+  it('stops for a game that does not exist', async () => {
+    answers = route => route.startsWith('/projects/') ? [404, { error: { code: 'PROJECT_NOT_FOUND', message: 'project not found' } }] : godot(route);
+    await run('living-cg', '--image', image, '--name', 'Lu Cheng', '--yes', '--project', 'nothing');
+    expect(err.join('\n')).toContain('project not found');
+    expect(paid()).toEqual([]);
   });
 });
 

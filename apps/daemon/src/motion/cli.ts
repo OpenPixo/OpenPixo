@@ -3,29 +3,33 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import {
-  PRODUCT_CLI_NAME, type InstalledMotionCharacter, type MotionCharacter, type MotionCharactersResponse, type MotionJob, type MotionPortrait, type MotionStatus, type MotionSuggestion,
+  motionEnginesFor, motionEngineWords, PRODUCT_CLI_NAME,
+  type EngineProfileResponse, type InstalledMotionCharacter, type MotionCharacter, type MotionCharactersResponse, type MotionJob, type MotionMode, type MotionPortrait, type MotionStatus, type MotionSuggestion,
 } from '@openpixo/contracts';
 import { resolveDaemonUrl } from '../daemon-url.js';
 import { recipeCliText } from '../recipes/cli-common.js';
+import { motionEngineRefusal, motionPlaysWhere } from './engines.js';
 import { motionSlug } from './install.js';
 
 export const MOTION_USAGE = `Moving characters and Living CGs, made by OpenPixo Cloud for credits.
 ${PRODUCT_CLI_NAME} motion service [--json]                       The prices, portraits left today, and whether it is available.
-${PRODUCT_CLI_NAME} motion portrait [--text <words> | --prompt-file <path|->] [--image <png|jpeg|webp>] [--mode bust|full] [--yes] [--wait] [--json]
+${PRODUCT_CLI_NAME} motion portrait [--text <words> | --prompt-file <path|->] [--image <png|jpeg|webp>] [--mode bust|full] [--project <id>] [--yes] [--wait] [--json]
     Shows the portrait's price; --yes paints one to look at first, from words, a picture or both. A few a day; a failed one is charged nothing.
-${PRODUCT_CLI_NAME} motion living-cg --image <png|jpeg|webp> --name <name> [--remove-ui] [--no-hair] [--no-parallax] [--yes] [--wait] [--json]
+${PRODUCT_CLI_NAME} motion living-cg --image <png|jpeg|webp> --name <name> [--remove-ui] [--no-hair] [--no-parallax] [--project <id>] [--yes] [--wait] [--json]
     Animate an uploaded illustration without changing its pose. Shows the price; --yes starts it. A failed job is charged nothing.
 ${PRODUCT_CLI_NAME} motion status <job id|portrait id> [--wait] [--json]
-${PRODUCT_CLI_NAME} motion order <portrait id> --name <name> [--yes] [--wait] [--json]
+${PRODUCT_CLI_NAME} motion order <portrait id> --name <name> [--project <id>] [--yes] [--wait] [--json]
     Shows the price; --yes orders it (about five minutes). A failed job is charged nothing.
 ${PRODUCT_CLI_NAME} motion list [--json]                          Your moving characters.
 ${PRODUCT_CLI_NAME} motion show <id> [--json]
 ${PRODUCT_CLI_NAME} motion rename <id> --name <name> [--json]
 ${PRODUCT_CLI_NAME} motion delete <id> --yes [--json]             Delete it for good. Games keep their copies.
 ${PRODUCT_CLI_NAME} motion download <id> --output <dir> [--json]  Saves <name>.pxmo and <name>.png.
-${PRODUCT_CLI_NAME} motion install <id> [--project <id>] [--slug <name>] [--json]   Put it and its player into a web, Phaser or Godot game. Free.
+${PRODUCT_CLI_NAME} motion install <id> [--project <id>] [--slug <name>] [--json]   Put it and its player into a game. Free.
 ${PRODUCT_CLI_NAME} motion suggest (--text <words> | --prompt-file <path|->) [--project <id>] [--json]
-    For agents: propose a moving character. The user sees it on the Moving character page and makes it there.`;
+    For agents: propose a moving character. The user sees it on the Moving character page and makes it there.
+Bust characters play in ${motionEngineWords('bust')} games; full-body characters and Living CGs in ${motionEngineWords('full')} games.
+With --project, a portrait, an order or a Living CG for a game that cannot play it stops before anything is charged.`;
 
 const COMMANDS = ['service', 'portrait', 'living-cg', 'status', 'order', 'list', 'show', 'rename', 'delete', 'download', 'install', 'suggest'] as const;
 export const motionCliTiming = { pollMs: 3_000, tries: 40 };
@@ -120,6 +124,20 @@ export async function runMotionCli(args: string[]): Promise<void> {
     const say = (line: string): void => { if (!json) console.error(line); };
     const words = async (): Promise<string> => values['prompt-file'] ? (await recipeCliText(values['prompt-file'])).trim() : values.text ?? '';
     const project = (): string => { const p = values.project ?? process.env.PIXO_PROJECT_ID; if (!p) throw new Error('--project or PIXO_PROJECT_ID is required'); return p; };
+    /** Where this kind plays, and whether the game it is for can play it, before anything is paid. An engine that cannot be told stops nothing. */
+    const plays = async (mode: () => MotionMode | Promise<MotionMode>): Promise<{ facts: { engines: string[]; warning?: string }; text: string }> => {
+      const id = values.project ?? process.env.PIXO_PROJECT_ID;
+      if (values.yes && !id) return { facts: { engines: [] }, text: '' };
+      const kind = await mode();
+      const engine = id ? await api.json<EngineProfileResponse>(`/projects/${encodeURIComponent(id)}/engine`).then(r => r.profile.engine, error => {
+        if (values.project && (error as Failure).status === 404) throw error;
+        return null;
+      }) : null;
+      const warning = motionEngineRefusal(engine, kind);
+      if (warning && values.yes && values.project) throw new Error(`${warning} Nothing was charged. To make it anyway, ask again without --project.`);
+      if (warning && values.yes) say(warning);
+      return { facts: { engines: motionEnginesFor(kind), ...(warning ? { warning } : {}) }, text: warning ?? motionPlaysWhere(kind) };
+    };
     const of = (id: string | undefined): string => `/motion/characters/${encodeURIComponent(id ?? '')}`;
     // checked before the daemon is asked
     if (command === 'portrait' && !values.text && !values['prompt-file'] && !values.image) throw new Error('Describe it with --text or --prompt-file, or show it with --image.');
@@ -145,9 +163,9 @@ export async function runMotionCli(args: string[]): Promise<void> {
         takes(0);
         const status = await api.json<MotionStatus>('/motion/service');
         if (!status.service) throw new Error(!status.available ? 'Moving characters are not available in this build.' : !status.signedIn ? 'Sign in to make moving characters.' : 'OpenPixo cloud is unavailable.');
-        const cost = values.image ? status.service.portraitPicturePrice : status.service.portraitPrice;
+        const cost = values.image ? status.service.portraitPicturePrice : status.service.portraitPrice, where = await plays(() => values.mode === 'full' ? 'full' : 'bust');
         if (!values.yes && cost > 0) {
-          print(values.mode ? { price: cost, mode: values.mode } : { price: cost }, `This portrait costs ${cost} credits${values.image ? ' (from a picture)' : ''}; a failed one is charged nothing. Add --yes to paint it.`);
+          print({ price: cost, ...(values.mode ? { mode: values.mode } : {}), ...where.facts }, `This portrait costs ${cost} credits${values.image ? ' (from a picture)' : ''}; a failed one is charged nothing. ${where.text} Add --yes to paint it.`);
           return;
         }
         const text = await words(), requestId = randomUUID(), image = values.image ? await readFile(values.image) : null;
@@ -170,9 +188,9 @@ export async function runMotionCli(args: string[]): Promise<void> {
         const status = await api.json<MotionStatus>('/motion/service');
         if (!status.service) throw new Error(!status.available ? 'Moving characters are not available in this build.' : !status.signedIn ? 'Sign in to make moving characters.' : 'OpenPixo cloud is unavailable.');
         const removeUi = values['remove-ui'] === true, hairBangs = values['no-hair'] !== true, parallax = values['no-parallax'] !== true;
-        const price = status.service.livingCgPrice + (removeUi ? status.service.livingCgRemoveUiPrice : 0);
+        const price = status.service.livingCgPrice + (removeUi ? status.service.livingCgRemoveUiPrice : 0), where = await plays(() => 'living-cg');
         if (!values.yes) {
-          print({ price, removeUi, hairBangs, parallax }, `Price: ${price} credits${removeUi ? ' (includes UI removal)' : ''}, charged only when delivered. Add --yes to start.`);
+          print({ price, removeUi, hairBangs, parallax, ...where.facts }, `Price: ${price} credits${removeUi ? ' (includes UI removal)' : ''}, charged only when delivered. ${where.text} Add --yes to start.`);
           return;
         }
         const image = await readFile(values.image!), requestId = randomUUID();
@@ -215,10 +233,11 @@ export async function runMotionCli(args: string[]): Promise<void> {
         takes(1);
         const status = await api.json<MotionStatus>('/motion/service');
         if (!status.service) throw new Error(!status.available ? 'Moving characters are not available in this build.' : !status.signedIn ? 'Sign in to make moving characters.' : 'OpenPixo cloud is unavailable.');
+        let mode: MotionPortrait['mode'] = 'bust';
+        const where = await plays(async () => mode = (await api.json<MotionPortrait>(`/motion/portraits/${encodeURIComponent(first!)}`).catch((error: unknown) => { if (values.yes) throw error; return null; }))?.mode ?? 'bust');
         if (!values.yes) {
-          const p = await api.json<MotionPortrait>(`/motion/portraits/${encodeURIComponent(first!)}`).catch(() => null);
-          const price = p?.mode === 'full' ? status.service.fullPrice : status.service.price;
-          print({ price, mode: p?.mode ?? 'bust' }, `Price: ${price} credits, charged only when it is delivered. Add --yes to order it.`);
+          const price = mode === 'full' ? status.service.fullPrice : status.service.price;
+          print({ price, mode, ...where.facts }, `Price: ${price} credits, charged only when it is delivered. ${where.text} Add --yes to order it.`);
           return;
         }
         const requestId = randomUUID();
