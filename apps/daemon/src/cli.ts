@@ -7594,14 +7594,15 @@ Common options:
     const data = await resp.json();
     return data?.config ?? {};
   };
-  const writeConfig = async (next) => {
+  /** Sends one setting; null clears it. The daemon keeps every setting that is not sent. */
+  const writeSetting = async (key, value) => {
     const resp = await fetch(`${base}/api/app-config`, {
       method:  'PUT',
       headers: { 'content-type': 'application/json' },
-      body:    JSON.stringify(next),
+      body:    JSON.stringify({ [key]: value }),
     });
     if (!resp.ok) return structuredHttpFailure(resp);
-    return (await resp.json())?.config ?? next;
+    return (await resp.json())?.config ?? { [key]: value };
   };
 
   switch (sub) {
@@ -7648,9 +7649,7 @@ Common options:
         console.error('Provide a value (positional, --value, or --value-json).');
         process.exit(2);
       }
-      const cfg = await fetchConfig();
-      const next = { ...cfg, [key]: parsed };
-      const written = await writeConfig(next);
+      const written = await writeSetting(key, parsed);
       if (flags.json) {
         process.stdout.write(JSON.stringify(written, null, 2) + '\n');
       } else {
@@ -7664,10 +7663,7 @@ Common options:
         console.error(`Usage: ${PRODUCT_CLI_NAME} config unset <key>`);
         process.exit(2);
       }
-      const cfg = await fetchConfig();
-      const next = { ...cfg };
-      delete next[key];
-      const written = await writeConfig(next);
+      const written = await writeSetting(key, null);
       if (flags.json) {
         process.stdout.write(JSON.stringify(written, null, 2) + '\n');
       } else {

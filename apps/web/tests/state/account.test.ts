@@ -8,7 +8,7 @@ import {
   createCloudAccountPreference,
   getAccountPath,
 } from '../../src/state/account';
-import { DEFAULT_CONFIG, loadConfig, saveConfig, syncConfigToDaemon } from '../../src/state/config';
+import { appConfigPrefsFor, DEFAULT_CONFIG, loadConfig, saveConfig } from '../../src/state/config';
 
 describe('local account path preference', () => {
   beforeEach(() => {
@@ -46,16 +46,11 @@ describe('local account path preference', () => {
     expect(loadConfig().onboardingCompleted).toBe(true);
   });
 
-  it('does not send the UI-only path preference to the daemon', async () => {
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
-    vi.stubGlobal('fetch', fetchMock);
+  it('does not send the UI-only path preference to the daemon', () => {
+    const prefs = appConfigPrefsFor({ ...DEFAULT_CONFIG, account: createCloudAccountPreference(), onboardingCompleted: true });
 
-    await syncConfigToDaemon({ ...DEFAULT_CONFIG, account: createCloudAccountPreference(), onboardingCompleted: true });
-
-    expect(fetchMock).toHaveBeenCalledOnce();
-    const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
-    expect(body).not.toHaveProperty('account');
-    expect(body.onboardingCompleted).toBe(true);
+    expect(prefs).not.toHaveProperty('account');
+    expect(prefs.onboardingCompleted).toBe(true);
   });
 
   it('names a daemon user by display name, falling back to the email local part', () => {

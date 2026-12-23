@@ -71,6 +71,13 @@ describe('pixo media image-models', () => {
   it('config set agentImageModel writes the top-level pref', async () => {
     const result = await runCli(['config', 'set', 'agentImageModel', 'codex-image']);
     expect(result.stdout).toContain('[config] set agentImageModel');
-    expect(result.stderr).toContain('"agentImageModel":"codex-image"');
+    // Only that one: the others may have changed since the CLI read them.
+    expect(result.stderr).toContain('PUT {"agentImageModel":"codex-image"}\n');
+  });
+
+  it('config unset clears the pref it names, and only that', async () => {
+    const result = await runCli(['config', 'unset', 'customInstructions']);
+    expect(result.stdout).toContain('[config] unset customInstructions');
+    expect(result.stderr).toContain('PUT {"customInstructions":null}\n');
   });
 });

@@ -9,8 +9,8 @@ import {
   AGENT_IMAGE_MODEL_AUTOMATIC,
   AGENT_IMAGE_MODEL_UNAVAILABLE_REASONS,
   type AgentImageModelsResponse,
-  type UpdateAppConfigRequest,
 } from '@openpixo/contracts';
+import { updateSettings } from '../../state/settings-store';
 
 /** Fired after a pick is saved, so every open select and chip shows it. */
 export const AGENT_IMAGE_MODEL_CHANGED_EVENT = 'pixo:agent-image-model-changed';
@@ -42,17 +42,10 @@ export async function fetchAgentImageModels(signal?: AbortSignal): Promise<Agent
 
 /** Saves the pick; null is automatic. Resolves false when the daemon refused or could not be reached. */
 export async function saveAgentImageModel(id: string | null): Promise<boolean> {
-  const body: UpdateAppConfigRequest = { agentImageModel: id ?? AGENT_IMAGE_MODEL_AUTOMATIC };
-  try {
-    const response = await fetch('/api/app-config', {
-      method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
-    });
-    if (!response.ok) return false;
-    window.dispatchEvent(new Event(AGENT_IMAGE_MODEL_CHANGED_EVENT));
-    return true;
-  } catch {
-    return false;
-  }
+  const result = await updateSettings({ agentImageModel: id ?? AGENT_IMAGE_MODEL_AUTOMATIC }, { retry: false });
+  if (result !== 'saved') return false;
+  window.dispatchEvent(new Event(AGENT_IMAGE_MODEL_CHANGED_EVENT));
+  return true;
 }
 
 export interface AgentImageModelsState {

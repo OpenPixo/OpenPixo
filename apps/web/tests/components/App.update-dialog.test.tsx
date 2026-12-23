@@ -109,7 +109,6 @@ vi.mock('../../src/state/config', async () => {
     loadConfig: vi.fn(),
     mergeDaemonConfig: vi.fn(),
     saveConfig: vi.fn(),
-    syncConfigToDaemon: vi.fn().mockResolvedValue(undefined),
     syncMediaProvidersToDaemon: vi.fn().mockResolvedValue(undefined),
   };
 });

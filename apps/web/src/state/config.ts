@@ -2,7 +2,6 @@ import {
   isRetiredOpenPixoAgentModel,
   OPENPIXO_AGENT_AUTO_MODEL,
   OPENPIXO_AGENT_ID,
-  appConfigWriteChanges,
   type AppConfigPrefs,
 } from '@openpixo/contracts';
 import { MEDIA_PROVIDERS } from '../media/models';
@@ -1101,7 +1100,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function isSameConfigValue(a: unknown, b: unknown): boolean {
+export function isSameConfigValue(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (Array.isArray(a) && Array.isArray(b)) {
     return a.length === b.length && a.every((item, index) => isSameConfigValue(item, b[index]));
@@ -1114,21 +1113,38 @@ function privacyDecision({ installationId, privacyDecisionAt, telemetry }: AppCo
   return { installationId, privacyDecisionAt, telemetry };
 }
 
-function rebaseEdits(
+function isNameList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string');
+}
+
+/**
+ * Applies the edit from `atRead` to `latest` onto `hydrated`. For `keyLevels`
+ * levels each entry is its own edit, so entries that `atRead` did not know stay,
+ * also in an entry that was removed whole. In a list of names, each name is one.
+ */
+export function rebaseEdits(
   atRead: unknown,
   latest: unknown,
   hydrated: unknown,
   keyLevels: number,
 ): unknown {
   if (isSameConfigValue(atRead, latest)) return hydrated;
-  if (keyLevels === 0 || !isPlainRecord(latest) || !isPlainRecord(hydrated)) return latest;
+  if (keyLevels === 0) return latest;
+  if (isNameList(latest) && isNameList(hydrated)) {
+    const base = isNameList(atRead) ? atRead : [];
+    const kept = hydrated.filter((name) => latest.includes(name) || !base.includes(name));
+    return [...new Set([...kept, ...latest.filter((name) => !base.includes(name))])];
+  }
+  const edited = latest === undefined && isPlainRecord(atRead) ? {} : latest;
+  const onto = hydrated === undefined ? {} : hydrated;
+  if (!isPlainRecord(edited) || !isPlainRecord(onto)) return latest;
   const base = isPlainRecord(atRead) ? atRead : {};
   const rebased: Record<string, unknown> = {};
-  for (const key of Object.keys({ ...base, ...latest, ...hydrated })) {
-    const value = rebaseEdits(base[key], latest[key], hydrated[key], keyLevels - 1);
+  for (const key of Object.keys({ ...base, ...edited, ...onto })) {
+    const value = rebaseEdits(base[key], edited[key], onto[key], keyLevels - 1);
     if (value !== undefined) rebased[key] = value;
   }
-  return rebased;
+  return latest === undefined && Object.keys(rebased).length === 0 ? undefined : rebased;
 }
 
 /**
@@ -1253,9 +1269,10 @@ export async function syncMediaProvidersToDaemon(
 /** Dispatched after something outside Settings wrote `/api/app-config`; App reloads its copy. */
 export const APP_CONFIG_CHANGED_EVENT = 'pixo:app-config-changed';
 
+/** Null: the daemon did not answer, which says nothing about what it holds. */
 export async function fetchDaemonConfig(): Promise<AppConfigPrefs | null> {
   try {
-    const res = await fetch('/api/app-config');
+    const res = await fetch('/api/app-config', { cache: 'no-store', signal: AbortSignal.timeout(10_000) });
     if (!res.ok) return null;
     const data = await res.json();
     return data?.config ?? null;
@@ -1264,17 +1281,11 @@ export async function fetchDaemonConfig(): Promise<AppConfigPrefs | null> {
   }
 }
 
-/** The body `syncConfigToDaemon` sends for `config`. */
-export function appConfigPrefsFor(
-  config: AppConfig,
-  options?: { allowOnboardingReset?: boolean },
-): AppConfigPrefs {
+/** The settings in `config` that the daemon keeps, as it keeps them. */
+export function appConfigPrefsFor(config: AppConfig): AppConfigPrefs {
   return {
-    ...(config.onboardingCompleted === true
-      ? { onboardingCompleted: true }
-      : options?.allowOnboardingReset
-        ? { onboardingCompleted: false }
-        : {}),
+    // Finished only: a copy that does not know it yet must not start onboarding again.
+    ...(config.onboardingCompleted === true ? { onboardingCompleted: true } : {}),
     agentId: config.agentId,
     agentModels: config.agentModels,
     agentApprovalModes: config.agentApprovalModes,
@@ -1296,35 +1307,3 @@ export function appConfigPrefsFor(
   };
 }
 
-/**
- * Whether saving `config` would change what the daemon returned as `held`.
- * Without the daemon's answer it says no: a write made blind could replace
- * what the daemon keeps (CLI keys never reach localStorage) with this copy.
- */
-export function changesDaemonConfig(config: AppConfig, held: AppConfigPrefs | null): boolean {
-  return held !== null && appConfigWriteChanges(appConfigPrefsFor(config), held);
-}
-
-export async function syncConfigToDaemon(
-  config: AppConfig,
-  options?: {
-    throwOnError?: boolean;
-    allowOnboardingReset?: boolean;
-  },
-): Promise<void> {
-  const prefs = appConfigPrefsFor(config, options);
-  try {
-    const response = await fetch('/api/app-config', {
-      method: 'PUT',
-      headers: {
-        'content-type': 'application/json',
-
-      },
-      body: JSON.stringify(prefs),
-    });
-    if (!response.ok) throw new Error(`Failed to sync app config (${response.status})`);
-  } catch (error) {
-    if (options?.throwOnError) throw error;
-    // Daemon offline; localStorage keeps the user's copy for the next save.
-  }
-}

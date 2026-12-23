@@ -9,6 +9,7 @@ import { navigate } from '../../src/router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { App } from '../../src/App';
+import { settingsWrites } from '../helpers/settings-writes';
 import { navigationTiming } from '../../src/observability/navigation-timing';
 import { reportSafetyEvent } from '../../src/analytics/error-tracking';
 
@@ -20,7 +21,6 @@ import {
   loadConfig,
   mergeDaemonConfig,
   saveConfig,
-  syncConfigToDaemon,
 } from '../../src/state/config';
 import {
   daemonIsLive,
@@ -591,7 +591,6 @@ vi.mock('../../src/state/config', async () => {
     loadConfig: vi.fn(),
     mergeDaemonConfig: vi.fn(),
     saveConfig: vi.fn(),
-    syncConfigToDaemon: vi.fn().mockResolvedValue(undefined),
   };
 });
 
@@ -616,7 +615,6 @@ const mockedLoadConfig = vi.mocked(loadConfig);
 const mockedMergeDaemonConfig = vi.mocked(mergeDaemonConfig);
 const mockedSaveConfig = vi.mocked(saveConfig);
 
-const mockedSyncConfigToDaemon = vi.mocked(syncConfigToDaemon);
 
 const baseConfig: AppConfig = {
   mode: 'daemon',
@@ -883,9 +881,7 @@ describe('App project creation routing', () => {
     expect(
       mockedSaveConfig.mock.calls.some(([saved]) => saved.agentId === 'claude'),
     ).toBe(false);
-    expect(mockedSyncConfigToDaemon).toHaveBeenCalledWith(
-      expect.objectContaining({ agentId: 'codex' }),
-    );
+    await waitFor(() => expect(settingsWrites()).toContainEqual(expect.objectContaining({ agentId: 'codex' })));
   });
 
   it('ignores stale streamed writes from an older bootstrap after a newer rescan', async () => {

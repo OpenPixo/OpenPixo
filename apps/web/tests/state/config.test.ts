@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  appConfigPrefsFor,
   buildMediaProvidersForDaemonSave,
   BYOK_PROVIDER_PRESETS,
   DEFAULT_CONFIG,
@@ -14,7 +15,6 @@ import {
   rebaseConfigEdits,
   saveConfig,
   shouldSyncLocalMediaProvidersToDaemon,
-  syncConfigToDaemon,
   syncMediaProvidersToDaemon,
 } from '../../src/state/config';
 import type { AppConfig } from '../../src/types';
@@ -108,138 +108,36 @@ vi.stubGlobal('localStorage', {
   }),
 });
 
-describe('syncConfigToDaemon', () => {
-  afterEach(() => {
-    vi.restoreAllMocks();
-    vi.stubGlobal('fetch', originalFetch);
-  });
-
-  it('syncs approval modes from daemon hydration through the settings save', async () => {
-    const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }));
-    vi.stubGlobal('fetch', fetchMock);
+describe('appConfigPrefsFor', () => {
+  it('saves the approval modes the daemon had', () => {
     const config = mergeDaemonConfig({ ...DEFAULT_CONFIG, agentApprovalModes: { claude: 'skip' } }, { agentApprovalModes: { claude: 'in-app' } });
     expect(config.agentApprovalModes).toEqual({ claude: 'in-app' });
-    await syncConfigToDaemon(config);
-    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
-    expect(JSON.parse(String(init.body)).agentApprovalModes).toEqual({ claude: 'in-app' });
+    expect(appConfigPrefsFor(config).agentApprovalModes).toEqual({ claude: 'in-app' });
   });
 
-  it('follows the daemon for the game experience answer, and never clears one it has not loaded', async () => {
-    const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }));
-    vi.stubGlobal('fetch', fetchMock);
+  it('follows the daemon for the game experience answer, and never clears one it has not loaded', () => {
     const hydrated = mergeDaemonConfig(DEFAULT_CONFIG, { gameExperience: 'first' });
     expect(hydrated.gameExperience).toBe('first');
     expect(mergeDaemonConfig(hydrated, {}).gameExperience).toBeUndefined();
-    await syncConfigToDaemon(DEFAULT_CONFIG);
-    await syncConfigToDaemon({ ...DEFAULT_CONFIG, gameExperience: 'experienced' });
-    const bodies = fetchMock.mock.calls.map(call => JSON.parse(String((call as unknown as [string, RequestInit])[1].body)));
-    expect('gameExperience' in bodies[0]).toBe(false);
-    expect(bodies[1].gameExperience).toBe('experienced');
+    expect(appConfigPrefsFor(DEFAULT_CONFIG)).not.toHaveProperty('gameExperience');
+    expect(appConfigPrefsFor({ ...DEFAULT_CONFIG, gameExperience: 'experienced' }).gameExperience).toBe('experienced');
   });
 
-  it('syncs per-agent CLI env prefs to the daemon app config', async () => {
-    const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }));
-    vi.stubGlobal('fetch', fetchMock);
-
-    await syncConfigToDaemon({
-      ...DEFAULT_CONFIG,
-      agentCliEnv: {
-        claude: { CLAUDE_CONFIG_DIR: '~/.claude-2' },
-        codex: { CODEX_HOME: '~/.codex-alt', CODEX_BIN: '~/bin/codex-next' },
-      },
-    });
-
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    const [url, init] = fetchMock.mock.calls[0] as unknown as [
-      string,
-      RequestInit,
-    ];
-    expect(url).toBe('/api/app-config');
-    expect(init.method).toBe('PUT');
-    expect(init.headers).toEqual({ 'content-type': 'application/json' });
-    const body = JSON.parse(String(init.body));
-    // A false `onboardingCompleted` is omitted rather than sent: the sync only
-    // ratchets it upward, so a stale local `false` can never re-arm first-run
-    // onboarding on the daemon. Resetting is opt-in via `allowOnboardingReset`.
-    expect(body).not.toHaveProperty('onboardingCompleted');
-    expect(body).toMatchObject({
-      agentId: DEFAULT_CONFIG.agentId,
-      agentModels: DEFAULT_CONFIG.agentModels,
-      skillId: DEFAULT_CONFIG.skillId,
-      agentCliEnv: {
-        claude: { CLAUDE_CONFIG_DIR: '~/.claude-2' },
-        codex: { CODEX_HOME: '~/.codex-alt', CODEX_BIN: '~/bin/codex-next' },
-      },
-    });
-  });
-
-  it('syncs CLI API key env values and intent to daemon app config while localStorage strips them', async () => {
-    const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }));
-    vi.stubGlobal('fetch', fetchMock);
-
-    await syncConfigToDaemon({
-      ...DEFAULT_CONFIG,
-      agentCliEnv: {
-        claude: { ANTHROPIC_API_KEY: 'sk-anthropic', ANTHROPIC_BASE_URL: 'https://proxy.example/anthropic' },
-        codex: { OPENAI_API_KEY: 'sk-openai', OPENAI_BASE_URL: 'https://proxy.example/openai' },
-      },
-      agentCliEnvIntent: {
-        claude: { apiKeyOverride: true },
-        codex: { apiKeyOverride: true },
-      },
-    });
-
-    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
-    expect(JSON.parse(String(init.body))).toMatchObject({
-      agentCliEnv: {
-        claude: { ANTHROPIC_API_KEY: 'sk-anthropic', ANTHROPIC_BASE_URL: 'https://proxy.example/anthropic' },
-        codex: { OPENAI_API_KEY: 'sk-openai', OPENAI_BASE_URL: 'https://proxy.example/openai' },
-      },
-      agentCliEnvIntent: {
-        claude: { apiKeyOverride: true },
-        codex: { apiKeyOverride: true },
-      },
-    });
-  });
-
-  it('syncs daemon-owned privacy decision fields', async () => {
-    const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }));
-    vi.stubGlobal('fetch', fetchMock);
-
-    await syncConfigToDaemon({
-      ...DEFAULT_CONFIG,
+  it('names the settings the daemon keeps, and onboarding only once it is finished', () => {
+    const kept = {
+      agentCliEnv: { codex: { OPENAI_API_KEY: 'sk-openai', CODEX_BIN: '~/bin/codex-next' } },
+      agentCliEnvIntent: { codex: { apiKeyOverride: true } },
       installationId: 'install-1',
       privacyDecisionAt: 1778244000000,
-      telemetry: { metrics: true, },
-    });
-
-    const [, init] = fetchMock.mock.calls[0] as unknown as [
-      string,
-      RequestInit,
-    ];
-    expect(JSON.parse(String(init.body))).toMatchObject({
-      installationId: 'install-1',
-      privacyDecisionAt: 1778244000000,
-      telemetry: { metrics: true, },
-    });
-  });
-
-  it('syncs the silent update preference to daemon app config', async () => {
-    const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }));
-    vi.stubGlobal('fetch', fetchMock);
-
-    await syncConfigToDaemon({
-      ...DEFAULT_CONFIG,
+      telemetry: { metrics: true },
       allowSilentUpdates: true,
-    });
+    };
 
-    const [, init] = fetchMock.mock.calls[0] as unknown as [
-      string,
-      RequestInit,
-    ];
-    expect(JSON.parse(String(init.body))).toMatchObject({
-      allowSilentUpdates: true,
-    });
+    const prefs = appConfigPrefsFor({ ...DEFAULT_CONFIG, ...kept, onboardingCompleted: false });
+
+    expect(prefs).toMatchObject({ ...kept, agentId: DEFAULT_CONFIG.agentId, skillId: DEFAULT_CONFIG.skillId });
+    expect(prefs).not.toHaveProperty('onboardingCompleted');
+    expect(appConfigPrefsFor({ ...DEFAULT_CONFIG, onboardingCompleted: true }).onboardingCompleted).toBe(true);
   });
 });
 
@@ -444,19 +342,14 @@ describe('rebaseConfigEdits', () => {
   const landRead = (latest: AppConfig, daemon: AppConfigPrefs, base: AppConfig = atRead) =>
     rebaseConfigEdits(base, latest, mergeDaemonConfig(base, daemon));
 
-  it('keeps a model picked after the read, in memory and in what boot writes back', async () => {
-    const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }));
-    vi.stubGlobal('fetch', fetchMock);
-
+  it('keeps a model picked after the read, in memory and in what boot writes back', () => {
     const merged = landRead(
       { ...atRead, agentModels: { codex: { model: 'gpt-5.5' } } },
       { agentId: 'codex', agentModels: { codex: { model: 'default' } } },
     );
-    await syncConfigToDaemon(merged);
 
     expect(merged.agentModels).toEqual({ codex: { model: 'gpt-5.5' } });
-    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
-    expect(JSON.parse(String(init.body)).agentModels).toEqual({ codex: { model: 'gpt-5.5' } });
+    expect(appConfigPrefsFor(merged).agentModels).toEqual({ codex: { model: 'gpt-5.5' } });
   });
 
   it('keeps an agent switched after the read', () => {
@@ -578,13 +471,25 @@ describe('rebaseConfigEdits', () => {
     expect(merged.telemetry).toEqual({ metrics: false });
   });
 
-  it('keeps a list edited after the read whole', () => {
+  it('keeps a skill switched off, or on, after the read without touching the others', () => {
+    const off = landRead({ ...atRead, disabledSkills: ['skill-b'] }, { disabledSkills: ['skill-a'] });
+    expect(off.disabledSkills).toEqual(['skill-a', 'skill-b']);
+
+    const base: AppConfig = { ...atRead, disabledSkills: ['skill-a', 'skill-b'] };
+    const on = landRead({ ...base, disabledSkills: ['skill-b'] }, { disabledSkills: ['skill-a', 'skill-b'] }, base);
+    expect(on.disabledSkills).toEqual(['skill-b']);
+  });
+
+  it('keeps an API key the browser never held when the user empties what it shows of that agent', () => {
+    const base: AppConfig = { ...atRead, agentCliEnv: { codex: { CODEX_BIN: 'old-codex' } } };
+
     const merged = landRead(
-      { ...atRead, disabledSkills: ['skill-b'] },
-      { disabledSkills: ['skill-a'] },
+      { ...base, agentCliEnv: {} },
+      { agentCliEnv: { codex: { CODEX_BIN: 'old-codex', OPENAI_API_KEY: 'sk-daemon' } } },
+      base,
     );
 
-    expect(merged.disabledSkills).toEqual(['skill-b']);
+    expect(merged.agentCliEnv).toEqual({ codex: { OPENAI_API_KEY: 'sk-daemon' } });
   });
 
   it('keeps onboarding the user finished, or explicitly reset, after the read', () => {

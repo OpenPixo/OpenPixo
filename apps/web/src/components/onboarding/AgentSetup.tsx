@@ -343,6 +343,9 @@ export function AgentSetup({
   // own variables. See `continueAttemptStillCurrent`.
   const onboardingIntentRef = useRef({ runtime, agentTestInputKey, providerTestInputKey });
   onboardingIntentRef.current = { runtime, agentTestInputKey, providerTestInputKey };
+  // Same for the config: a test takes a while, and settings can change meanwhile.
+  const latestConfig = useRef(config);
+  latestConfig.current = config;
 
   const connectGateTooltip = !connectStepBlocked
     ? null
@@ -728,13 +731,13 @@ export function AgentSetup({
 
   async function persistAndFinish(runtimeToFinish: Runtime, element: TrackingOnboardingClickElement) {
     if (runtimeToFinish === 'local' && selectedAgent) {
-      await onConfigPersist({ ...config, mode: 'daemon', agentId: selectedAgent.id });
+      await onConfigPersist({ ...latestConfig.current, mode: 'daemon', agentId: selectedAgent.id });
       emitOnboardingClick(element, 'continue', { runtime_type: 'local_cli' });
       completeOnboarding('local_cli', element === 'continue');
       return;
     }
     if (runtimeToFinish === 'byok') {
-      await onConfigPersist({ ...config, mode: 'api' });
+      await onConfigPersist({ ...latestConfig.current, mode: 'api' });
       emitOnboardingClick(element, 'continue', { runtime_type: 'byok' });
       completeOnboarding('byok', element === 'continue');
     }

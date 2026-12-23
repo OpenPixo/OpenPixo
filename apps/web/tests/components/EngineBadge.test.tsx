@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { EngineProfile } from '@openpixo/contracts';
 import { afterEach, expect, it, vi } from 'vitest';
 import { EngineBadge } from '../../src/components/game/EngineBadge';
-import { mergeDaemonConfig, DEFAULT_CONFIG, syncConfigToDaemon } from '../../src/state/config';
+import { appConfigPrefsFor, mergeDaemonConfig, DEFAULT_CONFIG } from '../../src/state/config';
 import { patchProject } from '../../src/state/projects';
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -36,8 +36,7 @@ it('round-trips engine settings and omits daemon-owned profiles from metadata wr
   const request = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ project: { id: 'game' } })));
   vi.stubGlobal('fetch', request);
   const config = mergeDaemonConfig(DEFAULT_CONFIG, { gameEnginePaths: { godot: 'custom-godot' } });
-  await syncConfigToDaemon(config, { throwOnError: true });
-  expect(JSON.parse(request.mock.calls[0]![1]!.body as string).gameEnginePaths).toEqual({ godot: 'custom-godot' });
+  expect(appConfigPrefsFor(config).gameEnginePaths).toEqual({ godot: 'custom-godot' });
   await patchProject('game', { metadata: { kind: 'prototype', engineProfile: profile } });
-  expect(JSON.parse(request.mock.calls[1]![1]!.body as string).metadata).toEqual({ kind: 'prototype' });
+  expect(JSON.parse(request.mock.calls[0]![1]!.body as string).metadata).toEqual({ kind: 'prototype' });
 });

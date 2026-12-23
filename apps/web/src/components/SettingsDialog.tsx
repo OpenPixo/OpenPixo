@@ -48,8 +48,9 @@ import {
   switchApiProtocolConfig,
   updateCurrentApiProtocolConfig,
 } from './api-protocol-config';
-import { BYOK_PROVIDER_PRESETS, DEFAULT_NOTIFICATIONS, defaultKnownProviderModel, isStoredMediaProviderEntryEmpty, isStoredMediaProviderEntryPresent, KNOWN_PROVIDERS, mergeDaemonMediaProviders } from '../state/config';
+import { BYOK_PROVIDER_PRESETS, DEFAULT_NOTIFICATIONS, defaultKnownProviderModel, isStoredMediaProviderEntryEmpty, isStoredMediaProviderEntryPresent, isSameConfigValue, KNOWN_PROVIDERS, mergeDaemonMediaProviders, rebaseConfigEdits } from '../state/config';
 import type { KnownProvider } from '../state/config';
+import { hasUnsavedSettings } from '../state/settings-store';
 
 import {
   API_PROTOCOL_TABS,
@@ -342,7 +343,11 @@ interface Props {
    * dialog and should NOT mutate onboarding state — it represents an
    * incremental save, not a final commit.
    */
-  onPersist: (cfg: AppConfig, options?: { forceMediaProviderSync?: boolean }) => Promise<void> | void;
+  onPersist: (cfg: AppConfig, options?: {
+    forceMediaProviderSync?: boolean;
+    /** The config the draft started from: only what differs from it is the user's change. */
+    base?: AppConfig;
+  }) => Promise<void> | void;
   /** Explicit selection intent, including clicking the already-selected CLI. */
   onAgentSelect?: (agentId: string) => void;
   /**
@@ -351,7 +356,6 @@ interface Props {
    * failed `/api/app-config` cannot leave app-wide config on the rejected value.
    */
   onSilentUpdatePreferenceChange?: (allowSilentUpdates: boolean) => Promise<void>;
-  onDraftChange?: (cfg: AppConfig) => void;
   onClose: () => void;
   /** Hand the explicit onboarding reset back to App, the config state owner. */
   onResetOnboarding?: (next: AppConfig) => void;
@@ -375,13 +379,6 @@ interface Props {
   /** Leaves Settings for the top-level Integrations view (external MCP, skills). */
   onOpenIntegrations?: () => void;
   onOpenMarketplace?: () => void;
-}
-
-function telemetryPrefsEqual(
-  a: AppConfig['telemetry'],
-  b: AppConfig['telemetry'],
-): boolean {
-  return a?.metrics === b?.metrics;
 }
 
 export interface AgentRefreshOptions {
@@ -1091,7 +1088,6 @@ export function SettingsDialog({
   onProjectsRefresh,
   providerModelsCache: sharedProviderModelsCache,
   onProviderModelsCacheChange,
-  onDraftChange,
   onOpenIntegrations,
   onOpenMarketplace,
   onSkillsChanged,
@@ -1125,10 +1121,6 @@ export function SettingsDialog({
     accentColor: resolveAccentColor(initial.accentColor),
   });
 
-  useEffect(() => {
-    onDraftChange?.(cfg);
-  }, [cfg, onDraftChange]);
-
   // settings_view — fire on dialog open and on every section switch so the
   // configuration funnel can see which section the user spent time in.
   // The fire is keyed on section so a section bounce (open → switch →
@@ -1141,48 +1133,19 @@ export function SettingsDialog({
     };
   }, [initial.accentColor]);
 
+  // The config can change outside this draft: a late read of the saved settings, the
+  // usage question, `pixo config`. The draft takes that over and keeps its own edits.
   useEffect(() => {
     const previousInitial = previousInitialRef.current;
-    const parentPrivacyChanged =
-      previousInitial.installationId !== initial.installationId ||
-      previousInitial.privacyDecisionAt !== initial.privacyDecisionAt ||
-      !telemetryPrefsEqual(previousInitial.telemetry, initial.telemetry);
-    setCfg((current) => {
-      const nextAgentCliEnv = current.agentCliEnv;
-      const nextAgentModels = current.agentModels;
-      if (
-        nextAgentCliEnv === current.agentCliEnv
-        && nextAgentModels === current.agentModels
-        && !parentPrivacyChanged
-      ) {
-        return current;
-      }
-      return {
-        ...current,
-        agentCliEnv: nextAgentCliEnv,
-        agentModels: nextAgentModels,
-        ...(parentPrivacyChanged
-          ? {
-              installationId: initial.installationId,
-              privacyDecisionAt: initial.privacyDecisionAt,
-              telemetry: initial.telemetry ? { ...initial.telemetry } : undefined,
-            }
-          : {}),
-      };
-    });
-    autosaveLastSavedRef.current = {
-      ...autosaveLastSavedRef.current,
-      agentCliEnv: autosaveLastSavedRef.current.agentCliEnv,
-      agentModels: autosaveLastSavedRef.current.agentModels,
-      ...(parentPrivacyChanged
-        ? {
-            installationId: initial.installationId,
-            privacyDecisionAt: initial.privacyDecisionAt,
-            telemetry: initial.telemetry ? { ...initial.telemetry } : undefined,
-          }
-        : {}),
-    };
+    if (previousInitial === initial) return;
     previousInitialRef.current = initial;
+    const adopt = (draft: AppConfig): AppConfig => {
+      const next = rebaseConfigEdits(previousInitial, draft, initial);
+      return isSameConfigValue(next, draft) ? draft : next;
+    };
+    setCfg(adopt);
+    autosaveLatestRef.current = adopt(autosaveLatestRef.current);
+    autosaveLastSavedRef.current = adopt(autosaveLastSavedRef.current);
   }, [initial]);
 
   // Revert the live theme preview to the most recently persisted appearance.
@@ -2577,6 +2540,7 @@ export function SettingsDialog({
       const mediaProvidersVersion = mediaProvidersChangeVersionRef.current;
       const persistOptions = {
         forceMediaProviderSync: mediaProvidersVersion > lastSyncedMediaProvidersVersionRef.current,
+        base: previousInitialRef.current,
       };
       // Draft-only edit (e.g. the user is mid-typing the Composio API
       // key, which only commits via the explicit "Save key" gesture):
@@ -2618,6 +2582,11 @@ export function SettingsDialog({
           if (persistOptions.forceMediaProviderSync) {
             lastSyncedMediaProvidersVersionRef.current = mediaProvidersVersion;
             setPendingMediaProviderEditIds(new Set());
+          }
+          // Kept, but the daemon does not have it yet. The app's notice says so.
+          if (hasUnsavedSettings()) {
+            settleAutosaveStatus(autosaveClaim, 'idle');
+            return;
           }
           settleAutosaveStatus(autosaveClaim, 'saved');
           autosaveSavedTimerRef.current = window.setTimeout(() => {
@@ -2691,6 +2660,7 @@ export function SettingsDialog({
         );
         void Promise.resolve(onPersist(persistedSnapshot, {
           forceMediaProviderSync: mediaProvidersVersion > lastSyncedMediaProvidersVersionRef.current,
+          base: previousInitialRef.current,
         })).catch(() => undefined);
       }
       if (autosaveSavedTimerRef.current != null) {

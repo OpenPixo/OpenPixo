@@ -29,7 +29,6 @@ import {
   loadConfig,
   mergeDaemonConfig,
   saveConfig,
-  syncConfigToDaemon,
 } from '../../src/state/config';
 
 vi.mock('../../src/router', () => ({
@@ -86,7 +85,6 @@ vi.mock('../../src/state/config', async () => {
     mergeDaemonConfig: vi.fn(),
     saveConfig: vi.fn(),
     fetchDaemonConfig: vi.fn().mockResolvedValue({}),
-    syncConfigToDaemon: vi.fn().mockResolvedValue(undefined),
   };
 });
 
@@ -118,7 +116,6 @@ beforeEach(() => {
   vi.mocked(fetchDaemonConfig).mockResolvedValue({});
   vi.mocked(mergeDaemonConfig).mockImplementation((local) => local);
   vi.mocked(saveConfig).mockImplementation(() => {});
-  vi.mocked(syncConfigToDaemon).mockResolvedValue(undefined);
   vi.mocked(loadConfig).mockReturnValue({ ...baseConfig });
   vi.stubGlobal(
     'fetch',

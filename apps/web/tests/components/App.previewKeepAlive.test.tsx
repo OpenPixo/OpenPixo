@@ -12,7 +12,6 @@ import {
   loadConfig,
   mergeDaemonConfig,
   saveConfig,
-  syncConfigToDaemon,
 } from '../../src/state/config';
 import {
   daemonIsLive,
@@ -171,7 +170,6 @@ vi.mock('../../src/state/config', async () => {
     loadConfig: vi.fn(),
     mergeDaemonConfig: vi.fn(),
     saveConfig: vi.fn(),
-    syncConfigToDaemon: vi.fn().mockResolvedValue(undefined),
   };
 });
 
