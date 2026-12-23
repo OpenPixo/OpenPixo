@@ -238,10 +238,11 @@ export function parseGamePlayerPath(value: unknown): string {
 interface Wish { hold: string[]; press?: string; click?: GamePlaytestPoint; move?: GamePlaytestPoint; done: boolean }
 
 /** The page answers for the project, so its wishes are checked like a script's steps. */
-function checkedWish(value: unknown, viewport: GameViewport, keySupported: (key: string) => boolean): Wish {
+function checkedWish(value: unknown, viewport: GameViewport, keyName: (key: unknown) => string | null): Wish {
   const input = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
   const key = (name: unknown): string => {
-    if (typeof name === 'string' && keySupported(name)) return name;
+    const known = keyName(name);
+    if (known) return known;
     throw new Error(`it asked for the key ${JSON.stringify(name) ?? 'undefined'}. Use playtest key names such as D, ArrowUp, Space or Enter`);
   };
   const point = (at: unknown): GamePlaytestPoint => {
@@ -271,7 +272,7 @@ export function gameFastStateFields(state: unknown): GameFastState['state'] {
 
 /** Play the script, then let the player (or nobody) carry on until the asked game time. */
 export async function runGameFastPlaytest(request: ParsedGamePlaytestRequest, host: GameFastHost, options: {
-  viewport: GameViewport; keySupported: (key: string) => boolean;
+  viewport: GameViewport; keyName: (key: unknown) => string | null;
 }): Promise<GameFastRun> {
   const states: GameFastState[] = [], snapshots: GameSnapshot[] = [], held = new Set<string>();
   const wantsSnapshots = Boolean(request.assertGenre || request.assertions), sampleMs = Math.max(1000, request.durationMs / 12);
@@ -376,7 +377,7 @@ export async function runGameFastPlaytest(request: ParsedGamePlaytestRequest, ho
       if (!ending && now >= nextFrame - 0.5) { nextFrame += request.captureIntervalMs; await picture(); }
       if (reply.wish) {
         let wish: Wish;
-        try { wish = checkedWish(reply.wish, options.viewport, options.keySupported); } catch (error) { throw playerError((error as Error).message); }
+        try { wish = checkedWish(reply.wish, options.viewport, options.keyName); } catch (error) { throw playerError((error as Error).message); }
         await act(wish);
       }
     }

@@ -1,6 +1,6 @@
 import type { WebContents } from 'electron';
 import { GAME_ASSERTION_LIMITS, isGameSnapshot, type GameSnapshot } from '@openpixo/contracts';
-import { GAME_FAST_CLOCK, GAME_PLAYTEST_FRAME_QUALITY, GAME_PLAYTEST_LIMITS, gamePlaytestFps, gamePlaytestKeySupported, parseGameViewport, runGameFastPlaytest, type GamePlaytestConsole, type GamePlaytestPoint, type ParsedGamePlaytestRequest,
+import { GAME_FAST_CLOCK, GAME_PLAYTEST_FRAME_QUALITY, GAME_PLAYTEST_LIMITS, gamePlaytestFps, gamePlaytestKey, parseGameViewport, runGameFastPlaytest, type GamePlaytestConsole, type GamePlaytestPoint, type ParsedGamePlaytestRequest,
   type GameWebCaptureResult, type GameWebPlaytestFrame } from '@openpixo/contracts';
 
 export const PLAYTEST_FRAME_PROBE = 'window.__openpixoPlaytest = {active:false,times:[]}; requestAnimationFrame(function tick(t) { const s=window.__openpixoPlaytest; if(s.active && s.times.length<10000)s.times.push(t); requestAnimationFrame(tick); });';
@@ -159,7 +159,7 @@ export async function captureGamePlaytest(contents: WebContents, request: Parsed
         key, delay, remainingMs, at: ms => { gameTime = ms; },
         mouse: (type, point) => mouse(type === 'move' ? 'mouseMoved' : type === 'down' ? 'mousePressed' : 'mouseReleased', point),
         frame: (at, label) => { gameTime = at; return capture(label, label !== undefined); },
-      }, { viewport: parseGameViewport(request.viewport), keySupported: gamePlaytestKeySupported });
+      }, { viewport: parseGameViewport(request.viewport), keyName: gamePlaytestKey });
       if (!frames.length) throw new Error('No playtest frames captured');
       return { status: 'passed',
         playtest: { completed: run.completed, durationMs: run.durationMs, frames, console: consoleMessages, pageErrors, fps: null, states: run.states,

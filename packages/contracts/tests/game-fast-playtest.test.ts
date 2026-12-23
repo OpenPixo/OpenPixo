@@ -1,7 +1,7 @@
 import { createContext, runInContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import { GAME_FAST_CLOCK, gameFastStateFields, parseGamePlayerPath, runGameFastPlaytest, type GameFastHost } from '../src/api/game-fast-playtest.js';
-import { gamePlaytestKeySupported, parseGamePlaytestRequest } from '../src/api/game-project.js';
+import { gamePlaytestKey, parseGamePlaytestRequest } from '../src/api/game-project.js';
 
 // On 2026-12-23 an eight-minute game shipped that a player who stands still nearly wins, because a
 // playtest ended after 30 real seconds and nobody had ever seen minute eight.
@@ -49,7 +49,7 @@ const advance = async (evaluate: GameFastHost['evaluate'], ms: number, playing =
     if (reply.now >= ms - 0.5 || reply.wish) return reply;
   }
 };
-const run = (input: unknown, value: GameFastHost) => runGameFastPlaytest(parseGamePlaytestRequest(input), value, { viewport, keySupported: gamePlaytestKeySupported });
+const run = (input: unknown, value: GameFastHost) => runGameFastPlaytest(parseGamePlaytestRequest(input), value, { viewport, keyName: gamePlaytestKey });
 
 const GAME = `
   let last = performance.now(), hero = 0, dir = 0; const began = last, day = Date.now();

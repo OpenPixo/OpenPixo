@@ -229,9 +229,12 @@ it('rejects invalid viewport coordinates and ambiguous gameplay checks at the HT
   const server = app.listen(0, '127.0.0.1'); await new Promise<void>(resolve => server.once('listening', resolve));
   try {
     const url = 'http://127.0.0.1:' + (server.address() as {port:number}).port + '/api/projects/game/game/playtest';
-    for (const body of [{ viewport: { width: 540, height: 960 }, script: [{ click: [600, 100] }] }, { viewport: { width: 4000, height: 960 } }]) {
+    for (const [body, message] of [
+      [{ viewport: { width: 540, height: 960 }, script: [{ click: [600, 100] }] }, /Step 1 of the playtest script.*inside the 540x960 window/],
+      [{ viewport: { width: 4000, height: 960 } }, /Invalid/],
+    ] as const) {
       const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-      expect(response.status).toBe(400); expect(await response.text()).toMatch(/Invalid/);
+      expect(response.status).toBe(400); expect(await response.text()).toMatch(message);
     }
     const conflicting = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ script: [{ capture: 'finish' }], assertGenre: 'deckbuilder',

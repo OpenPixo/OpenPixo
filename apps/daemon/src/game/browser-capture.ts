@@ -1,7 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Browser, Page } from 'playwright-core';
 import { GAME_ASSERTION_LIMITS, GAME_FAST_CLOCK, GAME_PLAYTEST_LIMITS as limits, GAME_SCREENSHOT_HOST_UNAVAILABLE, GAME_STATE_PROBE,
-  GAME_PLAYTEST_FRAME_QUALITY, GAME_VISUAL_INPUT_PROBE, GAME_VISUAL_PROBE, GAME_VISUAL_TIMEOUT_MS, gameCaptureConditionDeadline, gamePlaytestFps, gamePlaytestKeySupported, isGameSnapshot,
+  GAME_PLAYTEST_FRAME_QUALITY, GAME_VISUAL_INPUT_PROBE, GAME_VISUAL_PROBE, GAME_VISUAL_TIMEOUT_MS, gameCaptureConditionDeadline, gamePlaytestFps, gamePlaytestKey, isGameSnapshot,
   parseGameCaptureCondition, parseGameCaptureWait, parseGamePlaytestRequest, waitForGameCaptureCondition,
   parseGameViewport, runGameFastPlaytest, sameGameViewport, type GamePlaytestConsole, type GameSnapshot, type GameWebPlaytestCapture,
   type ParsedGamePlaytestRequest, type GameWebCaptureResult } from '@openpixo/contracts';
@@ -130,7 +130,7 @@ async function replay(page: Page, url: string, script: ParsedGamePlaytestRequest
       key: (name, down) => page.keyboard[down ? 'down' : 'up'](name),
       mouse: (type, point) => type === 'move' ? page.mouse.move(...point) : page.mouse[type](),
       frame: (atMs, label) => { gameTime = atMs; return frame(label); },
-    }, { viewport: page.viewportSize()!, keySupported: gamePlaytestKeySupported });
+    }, { viewport: page.viewportSize()!, keyName: gamePlaytestKey });
     return { completed: run.completed, frames, durationMs: run.durationMs, fps: null, console: messages, pageErrors, states: run.states,
       ...(run.played ? { played: true } : {}), ...(run.problem === undefined ? {} : { problem: run.problem }), ...(run.snapshots.length ? { snapshots: run.snapshots } : {}) };
   }
