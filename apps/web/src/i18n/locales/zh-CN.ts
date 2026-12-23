@@ -1581,6 +1581,7 @@ export const zhCN: Dict = {
   'account.ledger.promoGrant': "兑换码",
   'account.ledger.creditReturn': "积分退回",
   'account.ledger.usage': "托管模型用量",
+  'account.ledger.other': "其他变动",
   'account.ledger.usageCharges': "{n} 笔扣费",
   'account.alipayOneMonth': "支付宝开通 1 个月",
   'account.alipayOneMonthNote': "支付宝套餐仅开通 1 个月，到期不自动续费。",

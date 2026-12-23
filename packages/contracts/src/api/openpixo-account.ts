@@ -188,7 +188,9 @@ export type OpenPixoLedgerKind =
   | 'purchase'
   | 'multiplayer'
   | 'plan_expiry'
-  | 'usage';
+  | 'usage'
+  /** The daemon's name for a kind that is newer than this app. The cloud never sends it. */
+  | 'other';
 
 export interface OpenPixoLedgerEntry {
   id: string;
@@ -252,7 +254,8 @@ export interface RedeemOpenPixoCodeRequest {
 
 export interface RedeemOpenPixoCodeResponse {
   creditsGranted: number;
-  credits: OpenPixoCreditsSummary;
+  /** Null when the credits were added but the balance could not be read; ask for it again. */
+  credits: OpenPixoCreditsSummary | null;
 }
 
 /** Stripe customer portal for managing or cancelling a subscription. */

@@ -538,6 +538,35 @@ describe('Settings › Account & credits', () => {
     expect(callsTo(fetchMock, 'POST', '/api/openpixo/account/sign-out')).toHaveLength(1);
   });
 
+  it('reports the added credits and reads the balance itself when the answer has no balance', async () => {
+    let available = 0;
+    const fetchMock = installAccountFetch(signedInRoutes({
+      'GET /api/openpixo/credits': () => ({ available, reserved: 0, subscription: null }),
+      'POST /api/openpixo/credits/redeem': () => { available = 200; return { creditsGranted: 200, credits: null }; },
+    }));
+    renderSection();
+    fireEvent.change(await screen.findByTestId('account-redeem-input'), { target: { value: 'PIXO-2026' } });
+    const reads = callsTo(fetchMock, 'GET', '/api/openpixo/credits').length;
+    fireEvent.click(screen.getByTestId('account-redeem-submit'));
+    const card = screen.getByTestId('account-redeem-card');
+    expect((await within(card).findByRole('status')).textContent).toContain('200');
+    expect(within(card).queryByRole('alert')).toBeNull();
+    await waitFor(() => expect(callsTo(fetchMock, 'GET', '/api/openpixo/credits').length).toBe(reads + 1));
+    await waitFor(() => expect(screen.getByTestId('account-signed-in').textContent).toContain('200'));
+  });
+
+  it('shows a credit movement newer than the app as another change, with its amount', async () => {
+    installAccountFetch(signedInRoutes({
+      'GET /api/openpixo/credits/ledger': { nextCursor: null, entries: [
+        { id: 'e-new', kind: 'other', amount: -100, balanceAfter: 900, createdAt: '2026-12-20T10:00:00Z', reference: 'later:1' },
+      ] },
+    }));
+    renderSection();
+    const row = (await screen.findByText('Other change')).closest('li')!;
+    expect(row.textContent).toContain('100');
+    expect(row.textContent).toContain('900');
+  });
+
   it('offers 1-month Alipay plan passes without auto-renewal and redeems voucher codes', async () => {
     const fetchMock = installAccountFetch(signedInRoutes({
       'GET /api/openpixo/credits': { available: 0, reserved: 0, subscription: null },

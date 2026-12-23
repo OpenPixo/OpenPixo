@@ -422,9 +422,10 @@ export class OpenPixoAccountService {
     if (normalized.length < 4 || normalized.length > 64 || !/^[A-Za-z0-9]+$/u.test(normalized)) {
       throw new AccountError('REDEEM_CODE_INVALID');
     }
-    const result = redeemCodeResponse(await this.edge('redeem-code', 'POST', { code: trimmed }));
+    const { creditsGranted, credits } = redeemCodeResponse(await this.edge('redeem-code', 'POST', { code: trimmed }));
     this.creditsChanged();
-    return result;
+    // The credits are added by now, so a balance that cannot be read is left out, never an error.
+    return { creditsGranted, credits: credits ?? await this.balance().catch(() => null) };
   }
   async portal() { return portalResponse(await this.edge('billing-portal', 'POST')); }
 

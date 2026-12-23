@@ -1,6 +1,6 @@
 import type {
   CreateOpenPixoCheckoutResponse, OpenPixoBillingPortalResponse, OpenPixoCatalogResponse,
-  OpenPixoCreditsSummary, OpenPixoEntitlement, OpenPixoLedgerEntry, OpenPixoLedgerResponse,
+  OpenPixoCreditsSummary, OpenPixoEntitlement, OpenPixoLedgerEntry, OpenPixoLedgerKind, OpenPixoLedgerResponse,
   OpenPixoPendingDowngrade, OpenPixoPendingUpgrade, OpenPixoPlanChangeOutcome, OpenPixoPlanChangeQuote,
   OpenPixoPlanChangeRequest, OpenPixoPlanChangeResponse, OpenPixoStoreDownloadResponse, OpenPixoStorePurchaseResponse, OpenPixoSubscription,
   RedeemOpenPixoCodeResponse,
@@ -69,16 +69,22 @@ export function creditsSummary(value: unknown): OpenPixoCreditsSummary {
     subscription: subscription(item.subscription) };
 }
 
+/** Typed so that a kind added to the contract does not compile until it is listed here. */
+const LEDGER_KINDS: Readonly<Record<Exclude<OpenPixoLedgerKind, 'other'>, true>> = {
+  topup: true, subscription_grant: true, promo_grant: true, credit_return: true, reserve: true, settle: true, release: true,
+  refund: true, adjustment: true, purchase: true, multiplayer: true, plan_expiry: true, usage: true,
+};
+function ledgerKind(value: unknown): OpenPixoLedgerKind {
+  const kind = text(value, 64);
+  return Object.hasOwn(LEDGER_KINDS, kind) ? kind as OpenPixoLedgerKind : 'other';
+}
+
 export function creditsLedger(value: unknown): OpenPixoLedgerResponse {
   const item = record(value);
   const entries: OpenPixoLedgerEntry[] = list(item.entries).map((entry) => {
     const row = record(entry);
-    const kind = row.kind;
-    if (kind !== 'topup' && kind !== 'subscription_grant' && kind !== 'promo_grant' && kind !== 'credit_return'
-      && kind !== 'reserve' && kind !== 'settle'
-      && kind !== 'release' && kind !== 'refund' && kind !== 'adjustment' && kind !== 'purchase'
-      && kind !== 'multiplayer' && kind !== 'plan_expiry' && kind !== 'usage') invalid();
-    return { id: text(row.id), kind, amount: integer(row.amount, true), balanceAfter: integer(row.balanceAfter, true),
+    // A kind newer than this app keeps its row and its exact amounts: one entry must not hide the whole history.
+    return { id: text(row.id), kind: ledgerKind(row.kind), amount: integer(row.amount, true), balanceAfter: integer(row.balanceAfter, true),
       createdAt: date(row.createdAt), reference: nullableText(row.reference) };
   });
   return { entries, nextCursor: nullableText(item.nextCursor) };
@@ -120,9 +126,15 @@ export function checkoutResponse(value: unknown): CreateOpenPixoCheckoutResponse
   return { checkoutUrl: stripeUrl(item.checkoutUrl, 'checkout.stripe.com'), checkoutId: text(item.checkoutId) };
 }
 
+/**
+ * `credits` is null when the cloud sent no account this app can read, as an older cloud never does. The
+ * code is used up by then, so that must not fail the redeem.
+ */
 export function redeemCodeResponse(value: unknown): RedeemOpenPixoCodeResponse {
   const item = record(value);
-  return { creditsGranted: integer(item.creditsGranted), credits: creditsSummary(item.credits) };
+  const creditsGranted = integer(item.creditsGranted);
+  try { return { creditsGranted, credits: creditsSummary(item.credits) }; }
+  catch { return { creditsGranted, credits: null }; }
 }
 
 export function portalResponse(value: unknown): OpenPixoBillingPortalResponse {

@@ -74,6 +74,11 @@ export interface MotionPortrait {
   fromPicture: boolean;
   /** An order was placed with it; it cannot be ordered again. */
   used: boolean;
+  /**
+   * Credits it costs: held while it is painted, charged once it is ready, 0 when it failed. Absent from a cloud older
+   * than paid portraits.
+   */
+  credits?: number;
   errorCode: MotionErrorCode | null;
   createdAt: string;
   /** After this it can no longer be ordered, and it is deleted. */

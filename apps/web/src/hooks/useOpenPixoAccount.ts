@@ -186,9 +186,10 @@ export function refreshOpenPixoCredits() {
   return creditsStore.refreshLatest();
 }
 
-/** A write that answered with the account as it now stands (a plan change). */
-export function setOpenPixoCredits(credits: OpenPixoCreditsSummary) {
-  creditsStore.set(credits);
+/** A write that answered with the account as it now stands (a plan change, a redeemed code), or null when it must be read. */
+export function setOpenPixoCredits(credits: OpenPixoCreditsSummary | null) {
+  if (credits) creditsStore.set(credits);
+  else void creditsStore.refreshLatest();
 }
 
 /**

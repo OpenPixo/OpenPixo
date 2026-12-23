@@ -31,6 +31,7 @@ export function ledgerKindLabel(kind: string): string {
   if (kind === 'multiplayer') return 'Live rooms / 联机房间';
   if (kind === 'promo_grant') return 'Redeem code / 兑换码';
   if (kind === 'credit_return') return 'Credit return / 积分退回';
+  if (kind === 'other') return 'Other change / 其他变动';
   return kind;
 }
 
@@ -134,7 +135,7 @@ export async function runCreditsCli(args: string[]): Promise<void> {
     } else if (command === 'redeem') {
       const result = await api<RedeemOpenPixoCodeResponse>('/credits/redeem', 'POST', { code: positionals[0] });
       if (json) console.log(JSON.stringify(result, null, 2));
-      else console.log(`Added +${result.creditsGranted} credits / 已兑换 +${result.creditsGranted} 积分\nAvailable / 可用: ${result.credits.available}`);
+      else console.log(`Added +${result.creditsGranted} credits / 已兑换 +${result.creditsGranted} 积分${result.credits ? `\nAvailable / 可用: ${result.credits.available}` : ''}`);
     } else if (command === 'plan') {
       const result = await api<OpenPixoCreditsSummary>('/credits');
       if (json) console.log(JSON.stringify({ subscription: result.subscription, available: result.available }, null, 2));

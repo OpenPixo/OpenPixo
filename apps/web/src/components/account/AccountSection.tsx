@@ -82,6 +82,7 @@ const LEDGER_KIND_KEYS = {
   multiplayer: 'account.ledger.multiplayer',
   plan_expiry: 'account.ledger.planExpiry',
   usage: 'account.ledger.usage',
+  other: 'account.ledger.other',
 } satisfies Record<OpenPixoLedgerKind, keyof Dict>;
 
 const SUBSCRIPTION_STATUS_KEYS = {
