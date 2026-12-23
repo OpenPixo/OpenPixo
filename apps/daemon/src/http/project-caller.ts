@@ -1,4 +1,4 @@
-import type { Request, RequestHandler, Response } from 'express';
+import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { gamePlanIsPending, type ApiError, type ApiErrorCode, type Project } from '@openpixo/contracts';
 import { getProject } from '../db.js';
 import type { HttpDeps, RouteDeps } from '../server-context.js';
@@ -99,10 +99,10 @@ const checkedRoutes = new WeakSet<object>();
 
 /** A handler for `/api/projects/:id/…` that runs only for a caller `authorizeProjectCaller` let through. */
 export function projectCallerRoute(ctx: ProjectCallerDeps, access: ProjectCallerAccess,
-  handler: (req: Request, res: Response, caller: ProjectCaller) => unknown): RequestHandler {
-  const route: RequestHandler = async (req, res) => {
+  handler: (req: Request, res: Response, caller: ProjectCaller, next: NextFunction) => unknown): RequestHandler {
+  const route: RequestHandler = async (req, res, next) => {
     const caller = await authorizeProjectCaller(ctx, req, res, String(req.params.id), access);
-    if (caller) await handler(req, res, caller);
+    if (caller) await handler(req, res, caller, next);
   };
   checkedRoutes.add(route);
   return route;

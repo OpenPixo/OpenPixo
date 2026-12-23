@@ -15,14 +15,6 @@ import { ALLOWED_WHILE_PLANNING, WRITE_ROUTE_EXCEPTIONS } from './write-route-ex
  */
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE', 'ALL']);
 
-/** Found by this list and not closed yet. Each fix takes its line out; nothing is ever added. */
-const KNOWN_GAPS = new Set<string>([
-  'POST /api/generate/runs/:runId/cancel',
-  'POST /api/projects/:id/recipe-runs',
-  'POST /api/projects/:id/recipe-runs/quote',
-  'POST /api/projects/:id/recipe-runs/:runId/cancel',
-]);
-
 const key = (route: RouteRegistration) => `${route.method} ${route.path}`;
 
 /** A path the route answers, naming `projectId` wherever the route takes a project. */
@@ -110,13 +102,13 @@ describe('who may call each write route', () => {
   });
 
   it('has an answer for every write route', () => {
-    const unexplained = writes.filter(route => !explained(route) && !KNOWN_GAPS.has(key(route)));
+    const unexplained = writes.filter(route => !explained(route));
     expect(unexplained.map(key), 'see "Who may call a write route" in apps/daemon/AGENTS.md').toEqual([]);
   });
 
   it('keeps no exception that a route no longer needs', () => {
     const listed = new Map(writes.map(route => [key(route), route]));
-    const stale = [...Object.keys(WRITE_ROUTE_EXCEPTIONS), ...KNOWN_GAPS].filter(name => {
+    const stale = Object.keys(WRITE_ROUTE_EXCEPTIONS).filter(name => {
       const route = listed.get(name);
       return !route || isChecked(route, mine);
     });

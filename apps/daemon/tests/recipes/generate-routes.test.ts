@@ -14,7 +14,7 @@ import { PluginManifestSchema } from '@openpixo/contracts';
 import type { GenerateReferenceResponse, OpenPixoCloudGenerationJob, OpenPixoGenerationParams, RecipeRun, RecipeRunListResponse, RecipeRunQuote } from '@openpixo/contracts';
 import express from 'express';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { closeDatabase, getProject, insertProject, openDatabase } from '../../src/db.js';
+import { closeDatabase, getProject, insertProject, openDatabase, updateProject } from '../../src/db.js';
 import { ArtBudgetLedger } from '../../src/game/art-budget.js';
 import { OpenPixoHostedMedia, type HostedCloud } from '../../src/media/openpixo-hosted.js';
 import { createMediaTaskStore } from '../../src/media/task-store.js';
@@ -246,6 +246,36 @@ describe('the 生成 page surface', () => {
     const own = await ready(await post('/api/generate/runs', { recipeId: 'test-sprite', projectId: id }, bearer));
     expect(own).toMatchObject({ projectId: id, origin: 'agent', status: 'ready' });
     expect((await fetch(`${base}/api/generate/runs`, { headers: { Authorization: `Bearer ${bearer}` } })).status).toBe(403);
+  });
+
+  it('lets only a working token of the run\'s own game cancel it, once the plan is approved', async () => {
+    const id = game(), other = game();
+    const quote = await quoted({ projectId: id });
+    const run = await ready(await post('/api/generate/runs', { recipeId: 'test-sprite', count: 1, projectId: id, quoteId: quote.quoteId }));
+    const mint = (projectId: string, options = {}) => toolTokenRegistry.mint({ runId: `run_${randomUUID()}`, projectId, ...options }).token;
+    const own = mint(id), foreign = mint(other), expired = mint(id, { ttlMs: 1, nowMs: Date.now() - 60_000 });
+    const routes = [`/api/generate/runs/${run.id}/cancel`, `/api/projects/${id}/recipe-runs/${run.id}/cancel`];
+    for (const url of routes) {
+      expect((await post(url, {}, foreign)).status, url).toBe(403);
+      expect((await post(url, {}, expired)).status, url).toBe(403);
+    }
+    // A dead token learns nothing about which runs exist.
+    expect((await post(`/api/generate/runs/${randomUUID()}/cancel`, {}, expired)).status).toBe(403);
+    updateProject(db, id, { metadata: { ...getProject(db, id)!.metadata, gamePlan: { status: 'planning', startedAt: 1 } } } as never);
+    for (const url of routes) {
+      const held = await post(url, {}, own);
+      expect(held.status, url).toBe(409);
+      expect((await errorOf(held)).code).toBe('GAME_PLAN_NOT_APPROVED');
+      expect((await post(url, {})).status, url).toBe(200);
+    }
+    // Pricing answers a planning agent as it answers any other: the price is the user's to confirm.
+    for (const [url, body] of [['/api/generate/quote', { projectId: id }], [`/api/projects/${id}/recipe-runs/quote`, {}]] as const) {
+      const priced = await post(url, { recipeId: 'test-sprite', count: 1, ...body }, own);
+      expect(priced.status, url).toBe(403);
+      expect((await errorOf(priced)).code).toBe('GENERATION_CONFIRMATION_REQUIRED');
+    }
+    updateProject(db, id, { metadata: { ...getProject(db, id)!.metadata, gamePlan: { status: 'approved', startedAt: 1 } } } as never);
+    for (const url of routes) expect((await post(url, {}, own)).status, url).toBe(200);
   });
 
   it('lists every run on this machine, one game or none, and keeps a game\'s run in its game', async () => {

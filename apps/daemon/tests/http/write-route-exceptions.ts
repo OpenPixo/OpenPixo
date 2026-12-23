@@ -97,6 +97,7 @@ export const WRITE_ROUTE_EXCEPTIONS: Readonly<Record<string, WriteRouteException
   // Generation that may belong to a game or to none
   'POST /api/generate/quote': token('A game in the body is checked against the token; with none, tokens are refused', projectId => ({ projectId, recipeId: 'x' })),
   'POST /api/generate/runs': token('A game in the body is checked against the token; with none, tokens are refused', projectId => ({ projectId, recipeId: 'x' })),
+  'POST /api/generate/runs/:runId/cancel': token('The run names the game: `runTarget` refuses a dead token, then asks the shared check about that game'),
   'POST /api/generate/references': user('`noGame`: pictures with no game are the user\'s'),
 
   // Open to anyone on this machine
