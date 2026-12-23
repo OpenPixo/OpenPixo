@@ -7,19 +7,15 @@ import {
   FIRST_RUN_HINTS,
   nextFirstRunGuideStep,
   parseFirstRunGuide,
-  type AppConfigResponse,
   type FirstRunGuidePrefs,
   type FirstRunHint,
-  type UpdateAppConfigRequest,
 } from '@openpixo/contracts';
+import { updateSettings } from './settings-store';
 
 /** `undefined`: not read yet. `null`: read, and never offered here. */
 export type FirstRunGuideState = FirstRunGuidePrefs | null | undefined;
 
 let current: FirstRunGuideState;
-let writes = 0;
-/** Counts saves, so an answer can tell whether it is to the latest one. */
-let latestSave = 0;
 const listeners = new Set<() => void>();
 
 function set(next: FirstRunGuideState): void {
@@ -28,9 +24,9 @@ function set(next: FirstRunGuideState): void {
   for (const listener of [...listeners]) listener();
 }
 
-/** What the daemon has saved. A copy read before a change still being written must not undo that change. */
+/** What `readSettings` gave: the saved copy, with a change still being written on top. */
 export function publishFirstRunGuide(saved: unknown): void {
-  if (writes === 0) set(parseFirstRunGuide(saved));
+  set(parseFirstRunGuide(saved));
 }
 
 export function readFirstRunGuide(): FirstRunGuideState {
@@ -46,23 +42,10 @@ export function useFirstRunGuide(): FirstRunGuideState {
   return useSyncExternalStore(subscribe, readFirstRunGuide, readFirstRunGuide);
 }
 
-/**
- * Shows the change at once and saves it. A failed save keeps it for this window only.
- * Only the answer to the latest save is shown: answers can arrive in any order, and one
- * to an earlier save would bring back a step already left.
- */
+/** Shows the change at once and saves it. */
 function save(next: FirstRunGuidePrefs): void {
   set(next);
-  writes += 1;
-  const thisSave = ++latestSave;
-  const body: UpdateAppConfigRequest = { firstRunGuide: next };
-  void fetch('/api/app-config', {
-    method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
-  }).then(async (response) => {
-    const answer = response.ok ? await response.json() as Partial<AppConfigResponse> : null;
-    writes -= 1;
-    if (answer?.config && thisSave === latestSave) publishFirstRunGuide(answer.config.firstRunGuide);
-  }).catch(() => { writes = Math.max(0, writes - 1); });
+  void updateSettings({ firstRunGuide: next });
 }
 
 /** Starts, or starts over, in the sample game just made. */
@@ -104,7 +87,5 @@ export function closeFirstRunHint(hint: FirstRunHint): void {
 
 /** Test seam: forget everything, as in a window that has not read the config. */
 export function resetFirstRunGuideForTests(): void {
-  writes = 0;
-  latestSave = 0;
   set(undefined);
 }

@@ -1167,31 +1167,31 @@ function AppInner() {
         setAppVersionInfo(info);
       });
 
-      // Asks again until the daemon answers. Meanwhile the user can change settings;
-      // `changeConfig` keeps those changes and they are laid over what comes in here.
-      const settings = loadSettings(startup.signal);
       // The provider keys have an endpoint of their own, so they do not wait for the
       // settings when those cannot be read.
-      const media = await fetchMediaProvidersFromDaemon();
-      if (cancelled) return;
-      const daemonProviders = media.status === 'ok' ? media.providers : null;
-      setDaemonMediaProviders(daemonProviders);
-      setDaemonMediaProvidersFetchState(media.status);
-      setMediaProvidersNotice(media.status === 'error' ? t('settings.mediaProviderLoadError') : null);
-      const local = latestPersistedConfigRef.current;
-      const withProviders = mergeDaemonMediaProviders(local, daemonProviders);
-      latestPersistedConfigRef.current = withProviders;
-      saveConfig(withProviders);
-      setConfig(withProviders);
-      if (
-        media.status === 'ok'
-        && shouldSyncLocalMediaProvidersToDaemon(local.mediaProviders, daemonProviders)
-        && hasAnyConfiguredProvider(withProviders.mediaProviders)
-      ) {
-        void syncMediaProvidersToDaemon(withProviders.mediaProviders, { daemonProviders });
-      }
+      void fetchMediaProvidersFromDaemon().then((media) => {
+        if (cancelled) return;
+        const daemonProviders = media.status === 'ok' ? media.providers : null;
+        setDaemonMediaProviders(daemonProviders);
+        setDaemonMediaProvidersFetchState(media.status);
+        setMediaProvidersNotice(media.status === 'error' ? t('settings.mediaProviderLoadError') : null);
+        const local = latestPersistedConfigRef.current;
+        const next = mergeDaemonMediaProviders(local, daemonProviders);
+        latestPersistedConfigRef.current = next;
+        saveConfig(next);
+        setConfig(next);
+        if (
+          media.status === 'ok'
+          && shouldSyncLocalMediaProvidersToDaemon(local.mediaProviders, daemonProviders)
+          && hasAnyConfiguredProvider(next.mediaProviders)
+        ) {
+          void syncMediaProvidersToDaemon(next.mediaProviders, { daemonProviders });
+        }
+      });
 
-      const held = await settings;
+      // Asks again until the daemon answers. Meanwhile the user can change settings;
+      // `changeConfig` keeps those changes and they are laid over what comes in here.
+      const held = await loadSettings(startup.signal);
       if (cancelled || !held) return;
       const next = adoptSettings(configAtBootStart, held);
       // Hand over what older versions kept only in this browser. Only that: outside the

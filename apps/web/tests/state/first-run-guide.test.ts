@@ -12,17 +12,28 @@ import {
   skipFirstRunGuide,
   startFirstRunGuide,
 } from '../../src/state/first-run-guide';
+import { hasUnsavedSettings, readSettings } from '../../src/state/settings-store';
+import { settingsWrites } from '../helpers/settings-writes';
 
-/** Answers each save when told to, with the config as the daemon has it then. */
+/** Keeps the settings it is sent. `hold` makes the saves wait until it is called again. */
 function daemon() {
-  const answers: ((config: unknown) => void)[] = [];
-  const fetchMock = vi.fn((_url: RequestInfo | URL, _init?: RequestInit) => new Promise<Response>((resolve) => {
-    answers.push((config) => resolve(Response.json({ config })));
+  let config: Record<string, unknown> = {};
+  let held: Promise<void> | null = null;
+  let release = () => {};
+  vi.stubGlobal('fetch', vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'PUT') {
+      await held;
+      config = { ...config, ...JSON.parse(String(init.body)) };
+    }
+    return Response.json({ config });
   }));
-  vi.stubGlobal('fetch', fetchMock);
-  const saved = (call: number) => JSON.parse(String(fetchMock.mock.calls[call]?.[1]?.body)).firstRunGuide;
-  return { fetchMock, answers, saved };
+  return {
+    saved: () => config.firstRunGuide,
+    hold: () => { held = new Promise((resolve) => { release = resolve; }); },
+    letGo: () => { held = null; release(); },
+  };
 }
+const allSaved = () => vi.waitFor(() => expect(hasUnsavedSettings()).toBe(false));
 
 beforeEach(() => resetFirstRunGuideForTests());
 afterEach(() => { resetFirstRunGuideForTests(); vi.unstubAllGlobals(); });
@@ -34,15 +45,17 @@ describe('the walkthrough store', () => {
     expect(readFirstRunGuide()).toBeNull();
   });
 
-  it('walks to the end, showing and saving each move', () => {
-    const { fetchMock, saved } = daemon();
+  it('walks to the end, showing and saving each move', async () => {
+    const { saved } = daemon();
     startFirstRunGuide('sample');
     expect(readFirstRunGuide()).toEqual({ status: 'active', step: 'play', projectId: 'sample' });
-    expect(fetchMock).toHaveBeenLastCalledWith('/api/app-config', expect.objectContaining({ method: 'PUT' }));
+    await allSaved();
+    expect(settingsWrites()).toEqual([{ firstRunGuide: { status: 'active', step: 'play', projectId: 'sample' } }]);
     advanceFirstRunGuide();
     advanceFirstRunGuide();
     advanceFirstRunGuide();
-    expect(saved(3)).toEqual({ status: 'active', step: 'make', projectId: 'sample' });
+    await allSaved();
+    expect(saved()).toEqual({ status: 'active', step: 'make', projectId: 'sample' });
     advanceFirstRunGuide();
     expect(readFirstRunGuide()).toEqual({ status: 'done', step: 'make', projectId: 'sample' });
   });
@@ -60,39 +73,21 @@ describe('the walkthrough store', () => {
     expect(readFirstRunGuide()).toMatchObject({ status: 'active', step: 'play' });
   });
 
-  it('does not let a config read from before a change undo it', async () => {
-    const { answers } = daemon();
+  it('does not let settings read while a change is being saved undo it', async () => {
+    const { hold, letGo, saved } = daemon();
     startFirstRunGuide('sample');
+    await allSaved();
+    hold();
     advanceFirstRunGuide();
-    // App re-reads the config while both saves are still on their way.
-    publishFirstRunGuide({ status: 'active', step: 'play', projectId: 'sample' });
-    expect(readFirstRunGuide()).toMatchObject({ step: 'tune' });
-    answers[0]!({ firstRunGuide: { status: 'active', step: 'play', projectId: 'sample' } });
-    await vi.waitFor(() => expect(readFirstRunGuide()).toMatchObject({ step: 'tune' }));
-    answers[1]!({ firstRunGuide: { status: 'active', step: 'tune', projectId: 'sample' } });
+    advanceFirstRunGuide();
+    // App reads the settings again while both saves are still on their way.
+    publishFirstRunGuide((await readSettings())?.firstRunGuide);
+    expect(readFirstRunGuide()).toMatchObject({ step: 'ask' });
+    letGo();
+    await allSaved();
+    expect(saved()).toMatchObject({ step: 'ask' });
     // With nothing left to save, what the daemon has is what shows (`pixo config set`).
-    await vi.waitFor(() => {
-      publishFirstRunGuide('skipped');
-      expect(readFirstRunGuide()).toMatchObject({ status: 'skipped' });
-    });
-  });
-
-  it('does not bring back an earlier step when the daemon answers two saves out of order', async () => {
-    const { answers, saved } = daemon();
-    startFirstRunGuide('sample');
-    answers.shift()!({ firstRunGuide: saved(0) });
-    await vi.waitFor(() => expect(answers).toHaveLength(0));
-    advanceFirstRunGuide();
-    advanceFirstRunGuide();
-    expect(readFirstRunGuide()).toMatchObject({ step: 'ask' });
-    // The answer to the later save lands first, the one to the earlier save last.
-    answers[1]!({ firstRunGuide: { status: 'active', step: 'ask', projectId: 'sample' } });
-    await Promise.resolve();
-    answers[0]!({ firstRunGuide: { status: 'active', step: 'tune', projectId: 'sample' } });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(readFirstRunGuide()).toMatchObject({ step: 'ask' });
-    // With nothing left to save, what the daemon has is what shows again.
-    publishFirstRunGuide({ status: 'skipped', step: 'ask', projectId: 'sample' });
+    publishFirstRunGuide('skipped');
     expect(readFirstRunGuide()).toMatchObject({ status: 'skipped' });
   });
 
@@ -105,15 +100,14 @@ describe('the walkthrough store', () => {
   });
 
   it('closes each hint once, and gives an experienced user none', () => {
-    const { fetchMock } = daemon();
+    daemon();
     closeFirstRunHint('plan');
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(hasUnsavedSettings()).toBe(false);
     startFirstRunGuide('sample');
     closeFirstRunHint('share');
     closeFirstRunHint('plan');
     closeFirstRunHint('plan');
     expect(readFirstRunGuide()).toMatchObject({ status: 'active', hintsSeen: ['plan', 'share'] });
-    expect(fetchMock).toHaveBeenCalledTimes(3);
     declineFirstRunGuide();
     expect(readFirstRunGuide()).toEqual({ status: 'skipped', step: 'play', hintsSeen: ['plan', 'art', 'stage', 'share'] });
   });
