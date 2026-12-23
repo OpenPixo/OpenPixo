@@ -1,6 +1,10 @@
 import { defineConfig } from 'vitest/config';
 import { fileURLToPath } from 'node:url';
 
+import { isolateFromMachine } from './lib/tools-dev/isolation.ts';
+
+isolateFromMachine();
+
 const configuredMaxWorkers = Number.parseInt(process.env.PIXO_E2E_VITEST_MAX_WORKERS ?? '4', 10);
 const maxWorkers = Number.isFinite(configuredMaxWorkers) && configuredMaxWorkers > 0
   ? configuredMaxWorkers

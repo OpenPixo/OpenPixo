@@ -1,8 +1,10 @@
 import { defineConfig, devices } from '@playwright/test';
 
 import { initializePlaywrightRunNamespace } from './lib/playwright/runtime-identity.ts';
+import { isolateFromMachine } from './lib/tools-dev/isolation.ts';
 
 initializePlaywrightRunNamespace();
+isolateFromMachine();
 
 function parseWorkerCount(value: string | undefined): number {
   if (value == null || value.length === 0) return 2;
