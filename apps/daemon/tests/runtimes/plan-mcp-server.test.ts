@@ -72,6 +72,38 @@ describe('structured planning operations', () => {
     expect(request.mock.calls[2]![0]).toContain('/tasks/task-1/wait');
   });
 
+  // 2026-12-23: in all three first games the agent tried to `read` its own style pictures, got one
+  // vague sentence, and told the user it could not check them.
+  it('says what to do instead of only that a call was wrong', async () => {
+    await mkdir(path.join(project, 'concept'));
+    await writeFile(path.join(project, 'concept', 'style-1.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0]));
+    const reason = async (args: Record<string, unknown>) => (await call(args) as { error: { message: string } }).error.message;
+    const picture = await reason({ action: 'read', path: 'concept/style-1.png' });
+    expect(picture).toMatch(/\blook\b/);
+    expect(picture).toContain('question');
+    expect(await reason({ action: 'read', path: 'concept' })).toMatch(/\blist\b/);
+    expect(await reason({ action: 'read', path: 'notes.md' })).toMatch(/no such file/i);
+    for (const outside of ['~/.claude/CLAUDE.md', '../outside', 'C:/Users/me/notes.md', '.env']) {
+      const message = await reason({ action: 'read', path: outside });
+      expect(message).toMatch(/only .*this game/i);
+      expect(message).not.toContain('claude');
+      expect(message).not.toContain(root);
+    }
+    expect(await reason({ action: 'look', path: 'concept/style-1.png' })).toContain('path, question');
+    expect(await reason({ action: 'concept', model: 'image', prompt: 'fox', path: 'art/fox.png' })).toContain('concept/');
+    expect(await reason({ action: 'concept', model: 'image', prompt: 'fox', path: 'concept/style-1.png' })).toMatch(/already exists/i);
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it('names a slow request instead of blaming the call', async () => {
+    request.mockRejectedValueOnce(new DOMException('The operation was aborted due to timeout', 'TimeoutError'));
+    const slow = await call({ action: 'wait', id: 'task-1' }) as { error: { message: string } };
+    expect(slow.error.message).toMatch(/took too long/i);
+    request.mockRejectedValueOnce(new Error('connect ECONNREFUSED 127.0.0.1:1111'));
+    const broken = JSON.stringify(await call({ action: 'styles' }));
+    expect(broken).not.toContain('ECONNREFUSED');
+  });
+
   it('rejects unrecognized calls, additional capabilities and paths outside the concept directory', async () => {
     const concept = { action: 'concept', model: 'image', prompt: 'fox', path: 'concept/fox.png' };
     for (const args of [

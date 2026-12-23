@@ -18,7 +18,7 @@ const FIELDS = {
 
 const PLAN_TOOL = {
   name: 'plan',
-  description: 'Inspect this game or make a style sample. list/read use relative paths. concept needs model, prompt and a new concept/name.png path. Use wait with the returned task id and look with path and question. styleReference records a sample for manual guidance only. Use id for styleSet, styleInfo or recipeInfo.',
+  description: 'Inspect this game or make a style sample. list/read use relative paths and return text. For an image use look with path and question. concept needs model, prompt and a new concept/name.png path. Use wait with the returned task id. styleReference records a sample for manual guidance only. Use id for styleSet, styleInfo or recipeInfo.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -30,23 +30,30 @@ const PLAN_TOOL = {
   },
 };
 
-const invalid = () => new Error('Invalid planning operation or project path.');
+/** A refusal in OpenPixo's own words, safe to show the agent. Any other error text stays private. */
+class PlanRefusal extends Error {}
+const refuse = (message: string) => new PlanRefusal(message);
+const outside = () => refuse('Planning can read only visible files inside this game folder. Use a path relative to it, such as README.md.');
+const UNEXPLAINED = 'Check the planning action and project path. If a generation timed out, check its status before retrying.';
+const IMAGE = /\.(png|webp|jpe?g)$/iu;
 const visible = (part: string) => Boolean(part && !/^[.-]|[. ]$|[\\/:*?"<>|\x00-\x1f]|^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/iu.test(part));
 
 /** No absolute paths, hidden segments, linked files, alternate streams or Windows short-name aliases. */
 async function entry(root: string, relative: string) {
   const parts = relative === '' ? [] : relative.split('/');
-  if (!parts.every(visible) || parts.length > 40) throw invalid();
+  if (!parts.every(visible) || parts.length > 40) throw outside();
   const canonicalRoot = await realpath(root);
   let file = canonicalRoot;
   for (const part of parts) {
     file = path.join(file, part);
-    if ((await lstat(file)).isSymbolicLink()) throw invalid();
+    const found = await lstat(file).catch(missing);
+    if (!found) throw refuse('There is no such file in this game folder. Use list to see what is there.');
+    if (found.isSymbolicLink()) throw outside();
   }
   const resolved = await realpath(file);
-  if (path.relative(file, resolved) !== '') throw invalid();
+  if (path.relative(file, resolved) !== '') throw outside();
   const stat = await lstat(resolved);
-  if (!stat.isDirectory() && (!stat.isFile() || stat.nlink !== 1)) throw invalid();
+  if (!stat.isDirectory() && (!stat.isFile() || stat.nlink !== 1)) throw outside();
   return { file: resolved, stat };
 }
 
@@ -60,14 +67,15 @@ async function inspect(project: string, relative: string, list: boolean): Promis
     }
     return names.sort().join('\n');
   }
-  if (list || !stat.isFile()) throw invalid();
+  if (IMAGE.test(relative)) throw refuse('That is an image. Use look with path and question to check it.');
+  if (list || !stat.isFile()) throw refuse(list ? 'That is a file. Use read.' : 'That is a folder. Use list.');
   const handle = await open(file, 'r');
   try {
     const opened = await handle.stat();
-    if (!opened.isFile() || opened.nlink !== 1 || opened.dev !== stat.dev || opened.ino !== stat.ino) throw invalid();
+    if (!opened.isFile() || opened.nlink !== 1 || opened.dev !== stat.dev || opened.ino !== stat.ino) throw outside();
     const buffer = Buffer.alloc(16 * 1024);
     const { bytesRead } = await handle.read(buffer);
-    if (buffer.subarray(0, bytesRead).includes(0)) throw invalid();
+    if (buffer.subarray(0, bytesRead).includes(0)) throw refuse('That file is not text.');
     return buffer.toString('utf8', 0, bytesRead);
   } finally {
     await handle.close();
@@ -75,28 +83,31 @@ async function inspect(project: string, relative: string, list: boolean): Promis
 }
 
 async function plan(input: unknown, host: PlanHost) {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) throw invalid();
+  const unknownAction = () => refuse(`Use one of these actions: ${Object.keys(FIELDS).join(', ')}.`);
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw unknownAction();
   const args = input as Record<string, unknown>;
-  if (typeof args.action !== 'string' || !Object.hasOwn(FIELDS, args.action)) throw invalid();
+  if (typeof args.action !== 'string' || !Object.hasOwn(FIELDS, args.action)) throw unknownAction();
   const action = args.action as keyof typeof FIELDS;
   const keys: readonly string[] = FIELDS[action];
+  const takes = keys.length ? `${action} takes: ${keys.join(', ')}.` : `${action} takes no other fields.`;
   for (const [key, value] of Object.entries(args)) {
     if (key === 'action') continue;
-    if (!keys.includes(key) || typeof value !== 'string' || !value.trim() || value.length > 16_000) throw invalid();
+    if (!keys.includes(key)) throw refuse(takes);
+    if (typeof value !== 'string' || !value.trim() || value.length > 16_000) throw refuse(`${key} must be text of 1 to 16,000 characters.`);
   }
   function required(key: string): string {
     const value = args[key];
-    if (typeof value !== 'string' || !value) throw invalid();
+    if (typeof value !== 'string' || !value) throw refuse(`${key} is missing. ${takes}`);
     return value;
   }
   const id = () => {
     const value = required('id');
-    if (!/^[\w-]+(?:[./][\w-]+)*$/u.test(value)) throw invalid();
+    if (!/^[\w-]+(?:[./][\w-]+)*$/u.test(value)) throw refuse('Use the exact id that the list or the task returned.');
     return encodeURIComponent(value);
   };
   const image = async (key: string) => {
     const value = required(key);
-    if (!/\.(png|webp|jpe?g)$/iu.test(value) || !(await entry(host.project, value)).stat.isFile()) throw invalid();
+    if (!IMAGE.test(value) || !(await entry(host.project, value)).stat.isFile()) throw refuse(`${key} must be a png, webp or jpg inside this game folder.`);
     return value;
   };
   const project = '/api/projects/' + encodeURIComponent(host.projectId);
@@ -124,9 +135,12 @@ async function plan(input: unknown, host: PlanHost) {
     case 'wait': return api('/api/media/tasks/' + id() + '/wait', 'POST', { since: 0, timeoutMs: 10_000 });
     case 'concept': {
       const output = required('path');
-      if (!/^concept\/[a-z0-9][a-z0-9_-]{0,99}\.png$/u.test(output) || !visible(path.basename(output))) throw invalid();
+      if (!/^concept\/[a-z0-9][a-z0-9_-]{0,99}\.png$/u.test(output) || !visible(path.basename(output))) {
+        throw refuse('Save the sample as concept/name.png. The name takes lowercase letters, numbers, - and _.');
+      }
       if (await lstat(path.join(host.project, 'concept')).catch(missing)) {
-        if (!(await entry(host.project, 'concept')).stat.isDirectory() || await lstat(path.join(host.project, output)).catch(missing)) throw invalid();
+        if (!(await entry(host.project, 'concept')).stat.isDirectory()) throw outside();
+        if (await lstat(path.join(host.project, output)).catch(missing)) throw refuse('That sample already exists. Use a new name in concept/.');
       }
       return api('/api/tools/media/generate', 'POST', {
         surface: 'image', output, model: required('model'), prompt: required('prompt'),
@@ -156,9 +170,12 @@ export async function handlePlanRequest(request: JsonRpcRequest, host: PlanHost)
   try {
     const { text, isError } = await plan(request.params.arguments, host);
     return { ...rpc, result: { content: [{ type: 'text', text }], isError } };
-  } catch {
+  } catch (error) {
     // Never expose filesystem or transport exception text to the agent.
-    return { ...rpc, error: { code: -32000, message: 'Check the planning action and project path. If a generation timed out, check its status before retrying.' } };
+    const message = error instanceof PlanRefusal ? error.message
+      : (error as { name?: unknown } | null)?.name === 'TimeoutError' ? 'That took too long. If a picture was being made, check it with wait or list concept before asking again.'
+        : UNEXPLAINED;
+    return { ...rpc, error: { code: -32000, message } };
   }
 }
 
@@ -166,6 +183,6 @@ export function runPlanMcpServer() {
   const { PIXO_PROJECT_ID: projectId, PIXO_PROJECT_DIR: project, PIXO_TOOL_TOKEN: token, PIXO_DAEMON_URL: url } = process.env;
   if (!projectId || !project || !token || !url) throw new Error('A project run is required.');
   const base = new URL(url);
-  if (base.protocol !== 'http:' || !['localhost', '127.0.0.1', '[::1]'].includes(base.hostname)) throw invalid();
+  if (base.protocol !== 'http:' || !['localhost', '127.0.0.1', '[::1]'].includes(base.hostname)) throw new Error('The planning server talks to the local OpenPixo only.');
   return runStdioTools(request => handlePlanRequest(request, { projectId, project, token, base: base.origin, request: fetch }));
 }
