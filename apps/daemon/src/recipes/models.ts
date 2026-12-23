@@ -35,12 +35,17 @@ export function hostedRecipeModelIds(recipe: Recipe, hasReferences: boolean): st
   return [];
 }
 
+/** The image model the user picked for every agent (`agentImageModel`), and how many pictures this run sends. */
+export interface PickedImageModel { id: string; references: number }
+
 /**
- * Own tools first, in the recipe's order, then Codex; `hosted` (paid from the art
- * budget) only after all of them, so a recipe never spends credits while a tool that
- * costs nothing extra could make the image.
+ * The model the run names, then the image model the user picked where it fits. Otherwise
+ * own tools first, in the recipe's order, then Codex; `hosted` (paid from the art budget)
+ * only after all of them, so a recipe never spends credits the user did not pick while a
+ * tool that costs nothing extra could make the image. A pick opens no way to spend:
+ * `hosted` is empty unless the caller may pay.
  */
-export function selectRecipeModel(recipe: Recipe, models: MediaModel[], availableProviders: ReadonlySet<string>, override?: string, hosted: readonly string[] = [], styleImageCount = 0): MediaModel {
+export function selectRecipeModel(recipe: Recipe, models: MediaModel[], availableProviders: ReadonlySet<string>, override?: string, hosted: readonly string[] = [], styleImageCount = 0, picked?: PickedImageModel): MediaModel {
   const preferredIds = [...(recipe.models?.recommended ?? []), ...(recipe.models?.fallback ?? [])]
     .filter(id => id !== 'codex-image');
   // A text preset with a game image is now an image edit. Keep all other capability requirements.
@@ -51,6 +56,13 @@ export function selectRecipeModel(recipe: Recipe, models: MediaModel[], availabl
   const own = override ? [override] : [...preferredIds,
     ...models.filter(model => model.provider !== 'codex-cli' && availableProviders.has(model.provider)).map(model => model.id),
     'codex-image'];
+  const pick = !override && picked && recipe.surface === 'image' ? find(picked.id) : undefined;
+  if (pick?.provider === 'openpixo') {
+    // Credits are one choice to the user; the recipe's shape decides which service draws.
+    const service = hosted.map(find).find(fits);
+    if (service) return service;
+  } else if (picked && fits(pick) && availableProviders.has(pick.provider)
+    && (!picked.references || referenceLimit(pick) >= picked.references)) return pick;
   for (const id of own) {
     const model = find(id);
     // A configured provider must never substitute for hosted eligibility.

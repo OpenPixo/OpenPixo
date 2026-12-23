@@ -49,6 +49,8 @@ export interface RecipeRoutesDeps {
     hasSession: () => Promise<boolean>;
     availableCredits: () => Promise<number>;
   } | undefined;
+  /** The image model the user picked for every agent (`agentImageModel`); image recipes try it first. */
+  readAgentImageModel?: () => Promise<string | undefined>;
   /** Counts finished runs and kept candidates, with the user's consent; absent in tests. */
   gameFunnel?: GameFunnelRecorder;
 }
@@ -235,7 +237,8 @@ export function registerRecipeRoutes(app: Express, ctx: RecipeRoutesDeps): Recip
     return detail;
   }
   /**
-   * The hosted models a recipe may fall back to once every own tool is out. For an
+   * The hosted models a recipe may use: once every own tool is out, or first when the
+   * user picked credits as their image model (`selectRecipeModel`). For an
    * agent, only while the art budget can pay, by the same test the run's prompt uses.
    * For the user, whenever they are signed in: the run then needs a price they
    * confirmed (`鈥?quote`).
@@ -275,8 +278,10 @@ export function registerRecipeRoutes(app: Express, ctx: RecipeRoutesDeps): Recip
     const prepared = await prepareRecipe(detail, target.root, request, engine, look);
     const hosted = await hostedFallback(detail, target, prepared.references.length > 0);
     const override = prepared.styleImage && request.model === 'openpixo-image' ? 'openpixo-image-edit' : request.model;
+    const picked = recipe.surface === 'image' ? await ctx.readAgentImageModel?.().catch(() => undefined) : undefined;
     const model = selectRecipeModel(recipe, modelsForRecipe(recipe), configuredRecipeProviders(config, process.env.NODE_ENV === 'test'),
-      override, hosted, prepared.styleImage ? prepared.references.length : 0);
+      override, hosted, prepared.styleImage ? prepared.references.length : 0,
+      picked ? { id: picked, references: prepared.references.length } : undefined);
     return { model, hosted, prepared };
   }
   /**

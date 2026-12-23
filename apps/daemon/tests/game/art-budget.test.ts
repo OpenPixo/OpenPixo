@@ -152,6 +152,7 @@ describe('the art budget', () => {
   let busy: Set<string>;
   let signedIn = true;
   let ownImageTool = false;
+  let imagePick: string | undefined;
   let harness: Harness;
   let tasks: ReturnType<typeof createMediaTaskStore>;
   const projectsDir = () => path.join(root, 'projects');
@@ -184,6 +185,7 @@ describe('the art budget', () => {
     registerGamePlanRoutes(app, { db, http, paths, templatesRoot: '', isProjectBusy: (id: string) => busy.has(id),
       authorizeProjectRequest: async () => true, authorizeProjectToolRequest: async () => true } as never);
     registerArtBudgetRoutes(app, { db, http, ...artBudget, readImageTools: async () => ownImageTool ? ['openai'] : [],
+      readAgentImageModel: async () => imagePick,
       authorizeProjectRequest: async () => true } as never);
     const design = {
       runs: {
@@ -230,6 +232,7 @@ describe('the art budget', () => {
     busy = new Set();
     signedIn = true;
     ownImageTool = false;
+    imagePick = undefined;
     styleForTest.current = null;
     harness = await start();
   });
@@ -755,6 +758,16 @@ describe('the art budget', () => {
       ownImageTool = true;
       const state = await (await fetch(`${harness.base}/api/projects/${project()}/art-budget`)).json() as ArtBudgetResponse;
       expect(state).toMatchObject({ ownImageTool: true, suggestedCredits: 0 });
+    });
+
+    it('offers a budget to someone who picked credits for images, whatever own tool is connected', async () => {
+      ownImageTool = true;
+      imagePick = 'openpixo-image';
+      const read = async () => await (await fetch(`${harness.base}/api/projects/${project()}/art-budget`)).json() as ArtBudgetResponse;
+      expect(await read()).toMatchObject({ creditsChosen: true, suggestedCredits: 100, budget: null });
+      // A pick of an own tool, or automatic, keeps credits out of the way.
+      imagePick = 'codex-image';
+      expect(await read()).toMatchObject({ creditsChosen: false, suggestedCredits: 0 });
     });
 
     it('suggests no more than the balance', async () => {

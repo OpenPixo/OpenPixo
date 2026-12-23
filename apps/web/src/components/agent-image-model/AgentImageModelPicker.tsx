@@ -26,6 +26,11 @@ function automaticLabel(data: AgentImageModelsResponse | null, t: Translate): st
   return now ? t('agentImageModel.automaticNow', { model: optionLabel(now, t) }) : t('agentImageModel.automatic');
 }
 
+/** A credits pick draws nothing until a project has an art budget, so say that where it is picked. */
+function picksCredits(data: AgentImageModelsResponse | null): boolean {
+  return Boolean(data?.selected && data.options.some((option) => option.id === data.selected && option.hosted));
+}
+
 function ModelOptions({ data, t }: { data: AgentImageModelsResponse | null; t: Translate }) {
   return (
     <>
@@ -63,7 +68,7 @@ export function AgentImageModelSetting() {
           ? t(`agentImageModel.unavailable.${data.selectedUnavailable}` as const)
           : data && !data.automatic && data.options.length === 0
             ? t('agentImageModel.none')
-            : t('agentImageModel.automaticHint')}
+            : t(picksCredits(data) ? 'agentImageModel.hostedHint' : 'agentImageModel.automaticHint')}
       </p>
       {saveFailed ? <p className={styles.error} role="alert">{t('agentImageModel.saveFailed')}</p> : null}
     </div>
@@ -109,7 +114,7 @@ export function AgentImageModelChip() {
       <ComposerMenuPicker
         label={t('agentImageModel.title')}
         hint={t('agentImageModel.hint')}
-        title={saveFailed ? t('agentImageModel.saveFailed') : warning ?? t('agentImageModel.chipTitle')}
+        title={saveFailed ? t('agentImageModel.saveFailed') : warning ?? t(picksCredits(data) ? 'agentImageModel.hostedHint' : 'agentImageModel.chipTitle')}
         testId="agent-image-model-chip-picker"
         triggerLeading={<Icon name="image" size={14} />}
         tone={warning || saveFailed ? 'warning' : undefined}

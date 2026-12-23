@@ -91,6 +91,8 @@ export interface ArtBudgetResponse {
   account?: ArtBudgetAccountFacts;
   /** An own image tool is connected; its provider may charge separately. */
   ownImageTool?: boolean;
+  /** The user picked OpenPixo credits as the image model, so the budget pays even beside an own tool. */
+  creditsChosen?: boolean;
   suggestedCredits?: number;
 }
 
@@ -113,9 +115,9 @@ export interface ApproveArtRequest {
   credits: number;
 }
 
-/** The default the approve bar offers. */
-export function suggestedArtBudgetCredits(availableCredits: number | null, ownImageTool: boolean): number {
-  if (ownImageTool || availableCredits === null) return 0;
+/** The default the approve bar offers. `paysElsewhere`: an own tool makes the images, and the user did not pick credits. */
+export function suggestedArtBudgetCredits(availableCredits: number | null, paysElsewhere: boolean): number {
+  if (paysElsewhere || availableCredits === null) return 0;
   return Math.max(0, Math.min(ART_BUDGET_DEFAULT_CREDITS, availableCredits));
 }
 

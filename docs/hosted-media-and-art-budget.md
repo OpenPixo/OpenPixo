@@ -24,6 +24,7 @@ Your own tool can incur charges or draw on a separate provider plan.
 ## The ledger and who sets a budget
 
 - A user with credits and no own image tool gets art from the agent through the project's art budget and per-batch art cards — kept strictly separate from game plan approval (`GamePlanBar` approves the plan only, never modifies credits). The ledger is two SQLite tables in `game/art-budget.ts`, never project metadata, because metadata is read-modify-written in many places.
+- The user's image model choice (`agentImageModel`, Settings or the composer chip) outranks "own tools first" for images. After picking credits, the budget line is offered even beside a connected own tool (`creditsChosen`), and image recipes try the hosted service first. The choice never pays by itself: an agent still needs the budget and its approval, the user still confirms each price, and a project without a budget keeps using Automatic.
 - Only the user sets a budget or approves spending: the independent art budget line above the composer (`apps/web/src/components/chat/ArtBudgetLine.tsx`, shown during both planning and build), a one-click budget raise on an `<art-request>` card (`ArtRequestCard.tsx`), or `pixo game plan budget`. `routes/art-budget.ts` takes the change for the user's only through `requireUserApproval` (see [Who is the user](#who-is-the-user)) and waits while the project has an active run.
 - A budget the user approves during planning (via an art card or the art budget line) pays for planning's style samples; audio and 3D still wait for plan approval.
 
@@ -101,7 +102,7 @@ and retry only missing files.
 
 ## Recipe spending: the two authorities
 
-Image, audio, 3D and looping-video recipes (not code) reach a hosted model only after every own tool, and pay on one of the two authorities media uses:
+Image, audio, 3D and looping-video recipes (not code) reach a hosted model only after every own tool, except image recipes when the user picked credits as the image model (`selectRecipeModel`). They pay on one of the two authorities media uses:
 
 - **Run with an agent's token:** from the budget, one candidate by default, every candidate priced and reserved by the daemon before the run starts (`recipes/routes.ts`).
 - **Run by the user:** at a price they confirmed with `POST /api/generate/quote` (or the per-game `POST /api/projects/:id/recipe-runs/quote`; `pixo recipe quote`, then `run --quote`), which the daemon holds per run and per game (or no game) and refuses for a different request, another game or an agent's token. Pricing and running at that price are the user's own actions (see [Who is the user](#who-is-the-user)).

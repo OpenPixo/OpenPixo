@@ -4603,6 +4603,7 @@ export interface Dict {
   'chat.artBudget.ownTool': string;
   'chat.artBudget.usage': string;
   'chat.artBudget.unset': string;
+  'chat.artBudget.unsetChosen': string;
   'chat.artBudget.change': string;
   'chat.artBudget.set': string;
   'chat.artBudget.save': string;
@@ -5003,6 +5004,7 @@ export interface Dict {
   'agentImageModel.automaticNow': string;
   'agentImageModel.automaticNowShort': string;
   'agentImageModel.automaticHint': string;
+  'agentImageModel.hostedHint': string;
   'agentImageModel.none': string;
   'agentImageModel.chipTitle': string;
   'agentImageModel.codexOption': string;

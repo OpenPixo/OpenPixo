@@ -120,6 +120,7 @@ describe('recipes that spend credits', () => {
   let server: Server;
   let base = '';
   let signedIn = true;
+  let imagePick: string | undefined;
   let busy = new Set<string>();
   const projectsDir = () => path.join(root, 'projects');
 
@@ -139,6 +140,7 @@ describe('recipes that spend credits', () => {
     db = openDatabase(root, { dataDir: path.join(root, 'data') });
     cloud = fakeCloud();
     signedIn = true;
+    imagePick = undefined;
     ownTools.providers = {};
     hosted = new OpenPixoHostedMedia({ db, cloud: cloud.api as unknown as HostedCloud, projectsRoot: projectsDir(),
       getProjectMetadata: id => getProject(db, id)?.metadata, sleep: async () => {},
@@ -153,6 +155,7 @@ describe('recipes that spend credits', () => {
         sendApiError: (res: express.Response, status: number, code: string, message: string) => res.status(status).json({ error: { code, message } }) } as never,
       authorizeProjectRequest: async () => true, authorizeProjectToolRequest: async () => true as never, resources: { listAllSkills: async () => [] },
       artBudget: { ledger, openpixoHosted: hosted, availableCredits: async () => cloud.available, hasSession: async () => signedIn },
+      readAgentImageModel: async () => imagePick,
     });
     server = app.listen(0, '127.0.0.1');
     await new Promise(resolve => server.once('listening', resolve));
@@ -317,6 +320,68 @@ describe('recipes that spend credits', () => {
     // Hosted video is the walk clip, which animates a picture: none without one.
     expect(hostedRecipeModelIds({ ...RECIPE.pixo.recipe, surface: 'video' } as never, false)).toEqual([]);
     expect(hostedRecipeModelIds({ ...RECIPE.pixo.recipe, surface: 'video' } as never, true)).toEqual(['openpixo-walk-video']);
+  });
+
+  describe('the image model the user picked', () => {
+    const quotedModel = async (id: string, body: Record<string, unknown> = {}) => {
+      const response = await quoteRecipe(id, body);
+      expect(response.status, await response.clone().text()).toBe(200);
+      return await response.json() as RecipeRunQuote;
+    };
+
+    it('pays an agent\'s image recipe with credits when the user picked them, Codex signed in or not', async () => {
+      ownTools.providers = { 'codex-cli': { configured: true, available: true } };
+      imagePick = 'openpixo-image';
+      const id = project();
+      auto(id, 100);
+      const run = await ready(id, await runRecipe(id, {}, token(id)));
+      expect(run.model).toEqual({ provider: 'openpixo', id: 'openpixo-image' });
+      expect(ledger.read(id)).toMatchObject({ usedCredits: 4 });
+      // A recipe with a picture uses the service that takes one.
+      await writeFile(path.join(projectsDir(), id, 'ref.png'), PNG);
+      const edit = await ready(id, await runRecipe(id, { inputs: { reference: 'ref.png' } }, token(id)));
+      expect(edit.model.id).toBe('openpixo-image-edit');
+    });
+
+    it('never lets the pick spend around the approval', async () => {
+      ownTools.providers = { 'codex-cli': { configured: true, available: true } };
+      imagePick = 'openpixo-image';
+      const id = project();
+      ledger.setLimit(id, 100);
+      const refused = await runRecipe(id, {}, token(id));
+      expect((await errorOf(refused)).code).toBe('ART_APPROVAL_REQUIRED');
+      expect(cloud.submits).toHaveLength(0);
+      // The user's own run needs the price they confirm.
+      expect((await errorOf(await runRecipe(id))).code).toBe('GENERATION_CONFIRMATION_REQUIRED');
+    });
+
+    it('prices the user\'s own image run in credits, and leaves sound to its own order', async () => {
+      ownTools.providers = { openai: { configured: true }, elevenlabs: { configured: true } };
+      imagePick = 'openpixo-image';
+      const id = project();
+      expect(await quotedModel(id, { count: 1 })).toMatchObject({ paid: true, credits: 4, model: { provider: 'openpixo' } });
+      expect(await quotedModel(id, { recipeId: 'test-sound', count: 1 })).toMatchObject({ paid: false, model: { provider: 'elevenlabs' } });
+      // A model the run names still comes first.
+      expect(await quotedModel(id, { count: 1, model: 'gpt-image-2' })).toMatchObject({ paid: false, model: { provider: 'openai' } });
+    });
+
+    it('uses the own tool the user picked before the recipe\'s order', async () => {
+      ownTools.providers = { openai: { configured: true }, 'codex-cli': { configured: true, available: true } };
+      const id = project();
+      expect(await quotedModel(id, { count: 1 })).toMatchObject({ model: { provider: 'openai' } });
+      imagePick = 'codex-image';
+      expect(await quotedModel(id, { count: 1 })).toMatchObject({ model: { id: 'codex-image' } });
+    });
+
+    it('falls back to the usual order when the pick cannot run', async () => {
+      ownTools.providers = { openai: { configured: true } };
+      const id = project();
+      for (const [pick, session] of [['openpixo-image', false], ['codex-image', true], ['gone-model', true]] as const) {
+        imagePick = pick;
+        signedIn = session;
+        expect(await quotedModel(id, { count: 1 }), pick).toMatchObject({ paid: false, model: { provider: 'openai' } });
+      }
+    });
   });
 
   it('pays one candidate by default, stages the file, and records the charge', async () => {

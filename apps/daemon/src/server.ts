@@ -2977,6 +2977,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
   registerArtBudgetRoutes(app, {
     db, http: httpDeps, authorizeProjectRequest, ...artBudgetDeps,
     readImageTools: async () => connectedImageTools(await readMaskedConfig(PROJECT_ROOT, { refreshCredentials: false, cachedAgentDetection: true })),
+    readAgentImageModel: async () => (await readAppConfig(RUNTIME_DATA_DIR)).agentImageModel,
   });
   registerAgentImageModelRoutes(app, {
     http: httpDeps,
@@ -7719,7 +7720,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       openpixoHosted: openPixoHosted,
       hasSession: () => openPixoAccount.hasSession(),
       availableCredits: async () => (await openPixoAccount.balance()).available,
-    }, gameFunnel });
+    }, readAgentImageModel: async () => (await readAppConfig(RUNTIME_DATA_DIR)).agentImageModel, gameFunnel });
   registerImageLookRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectToolRequest, gateway: openPixoAgentGateway,
     cloudTools: () => cloudSkills.toolsForHostedRun(),
     recipeCandidateFile: (projectId, file) => recipeExecutor.stagedFileAt(projectId, file) });
