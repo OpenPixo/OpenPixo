@@ -14,6 +14,7 @@ import { handedPicture, letGoOfPicture } from '../tools/picture-handoff';
 import neutral from '../tools/tools-theme.module.css';
 import { showCamera, WHOLE } from './motion-camera';
 import { codeText, errorText } from './motion-text';
+import { MotionEngines } from './MotionEngines';
 import { MOOD_NAMES } from './MotionViewer';
 import { useMotionActor, type MotionPlayback } from './use-motion-actor';
 import styles from './Motion.module.css';
@@ -95,7 +96,9 @@ const stepNumber = (step: Step): number => step.kind === 'describe' ? 1 : step.k
  * Standing Rig: 1 upload a character or describe one → 2 pick a portrait → 3 name & generate.
  * Living CG: drop the illustration on the canvas, optional UI removal, 1-click animate.
  */
-export function MotionCreate({ maker, service, available, sampleId, balance, onBack, onOrdered, onOpenAccount }: {
+export function MotionCreate({ maker, service, available, sampleId, balance, engineWarned, onBack, onOrdered, onOpenAccount }: {
+  /** The page already says that the game this is made for cannot play it. */
+  engineWarned: boolean;
   maker: MotionMakerState;
   service: MotionService | null;
   /** The user's credits; null while unknown. */
@@ -277,6 +280,7 @@ export function MotionCreate({ maker, service, available, sampleId, balance, onB
           <div className={styles.price}><strong data-testid="motion-cg-price">{cgPrice}</strong><span>{t('motion.credits')}</span></div>
           {available !== null && !mayBePaid && <span className={styles.hint}>{short ? t('motion.short', { count: available }) : t('motion.after', { count: available, after: available - cgPrice })}</span>}
         </div>}
+        {!engineWarned && <MotionEngines mode="living-cg" />}
         {service && short ? <Button variant="primary" size="lg" className={styles.wide} onClick={onOpenAccount}>{t('generate.topUp')}</Button>
           : <Button size="lg" className={`${neutral.payButton} ${styles.wide}`} disabled={busy || !readyToGo} onClick={() => void submitLivingCg()} data-testid="motion-cg-make">
             {busy ? t('motion.ordering') : !picture ? t('motion.cg.uploadFirst') : t('motion.cg.make', { credits: cgPrice ?? 0 })}
@@ -390,6 +394,7 @@ export function MotionCreate({ maker, service, available, sampleId, balance, onB
           <Input value={name} maxLength={MOTION_NAME_MAX} disabled={busy} placeholder={t('motion.namePlaceholder')} autoFocus onChange={e => setName(e.target.value)} data-testid="motion-name" /></label>
         {price !== null && <div className={styles.price}><strong data-testid="motion-price">{price}</strong><span>{t('motion.credits')}</span></div>}
         {price !== null && available !== null && !mayBePaid && <p className={styles.hint}>{short ? t('motion.short', { count: available }) : t('motion.after', { count: available, after: available - price })}</p>}
+        {!engineWarned && <MotionEngines mode={portrait.mode} />}
         <ul className={styles.points}>
           <li>{t('motion.priceNote')}</li>
           <li>{t('motion.makingHint')}</li>

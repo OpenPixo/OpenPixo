@@ -130,7 +130,7 @@ function MotionLibraryPage({ characterId, games, onOpenAccount, onOpenProject }:
     const sample = characters?.find(c => c.state === 'ready')?.id ?? null;
     return <main className={page} data-testid="motion-create">
       {unplayable && <p className={`${styles.problem} ${styles.forGame}`} role="alert" data-testid="motion-plays-in"><strong>{t('motion.suggested', { game: forGame!.name })}</strong><span>{unplayable}</span></p>}
-      <MotionCreate maker={maker} service={status.service} available={credits?.available ?? null} sampleId={sample} balance={balance} onBack={toTools} onOpenAccount={onOpenAccount}
+      <MotionCreate maker={maker} service={status.service} available={credits?.available ?? null} sampleId={sample} balance={balance} engineWarned={Boolean(unplayable)} onBack={toTools} onOpenAccount={onOpenAccount}
         onOrdered={job => { setOrdered(job.characterId); void read(true).then(() => { if (alive.current) navigate({ kind: 'home', view: 'motion', motionId: job.characterId }, { replace: true }); }); }} />
     </main>;
   }

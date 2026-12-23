@@ -220,6 +220,8 @@ describe('making one', () => {
 
     fireEvent.click(screen.getByTestId('motion-use'));
     expect(screen.getByTestId('motion-price').textContent).toBe('60');
+    // before paying: a Godot game cannot play every kind
+    expect(screen.getByTestId('motion-plays-in').textContent).toContain('Works in');
     expect(screen.getByText('You have 100 credits; 40 are left after this.')).toBeTruthy();
     const make = screen.getByTestId('motion-make') as HTMLButtonElement;
     expect(make.textContent).toBe('Make it (60 credits)');
@@ -266,7 +268,8 @@ describe('the game a character was suggested for', () => {
     const { open } = await show();
     fireEvent.click(screen.getByTestId('motion-new-cg'));
     await open(MOTION_NEW_CG);
-    expect(screen.queryByTestId('motion-plays-in')).toBeNull();
+    // only where it plays, and nothing about the Godot game
+    expect(screen.getByTestId('motion-plays-in').textContent).toBe('Works in web and Phaser games.');
   });
 });
 
@@ -698,6 +701,7 @@ describe('looking at one closely', () => {
     expect(screen.getByTestId('motion-cg-price').textContent).toBe('90');
     fireEvent.click(screen.getByTestId('motion-cg-remove-ui'));
     expect(screen.getByTestId('motion-cg-price').textContent).toBe('105');
+    expect(screen.getByTestId('motion-plays-in').textContent).toBe('Works in web and Phaser games.');
     fireEvent.click(screen.getByTestId('motion-cg-remove-ui'));
     expect(screen.getByTestId('motion-cg-price').textContent).toBe('90');
     fireEvent.change(screen.getByTestId('motion-cg-input'), { target: { files: [new File(['png'], 'lu_cheng.png', { type: 'image/png' })] } });
