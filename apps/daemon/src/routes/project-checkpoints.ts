@@ -1,12 +1,10 @@
 import { readFile } from 'node:fs/promises';
 import nodePath from 'node:path';
 import type { Express, Request, Response } from 'express';
-import { bearerTokenFromRequest } from '../http/tool-request-auth.js';
+import { authorizeProjectCaller } from '../http/project-caller.js';
 import { recheckUserApproval } from '../http/user-approval.js';
 import type { ProjectMutations } from '../projects/mutations.js';
 import { publicFileMutationHandler } from './public-file-mutation-handler.js';
-import { toolTokenRegistry } from '../tool-tokens.js';
-import { getProject } from '../db.js';
 import { recordRestoredProjectFileVersion } from '../project-file-versions.js';
 import { resolveProjectDir } from '../projects.js';
 import { warnCheckpointFailureOnce } from '../projects/checkpoint-failure-log.js';
@@ -24,7 +22,7 @@ export interface RegisterProjectCheckpointRoutesDeps extends RouteDeps<'db' | 'a
 
 /** The HTTP boundary authorizes the selected project before reading any Git data. */
 export function registerProjectCheckpointRoutes(app: Express, ctx: RegisterProjectCheckpointRoutesDeps): void {
-  const { requireLocalDaemonRequest, sendApiError, isLocalSameOrigin, resolvedPortRef } = ctx.http;
+  const { requireLocalDaemonRequest, sendApiError } = ctx.http;
   type Action = 'list' | 'show' | 'restore' | 'enable' | 'diff' | 'file';
   async function respond(req: Request, res: Response, action: Action): Promise<void> {
     const projectId = String(req.params.id);
@@ -34,22 +32,10 @@ export function registerProjectCheckpointRoutes(app: Express, ctx: RegisterProje
     const abandoned = new AbortController();
     if (!writes) res.once('close', () => { if (!res.writableFinished) abandoned.abort(); });
     try {
-      const token = bearerTokenFromRequest(req);
-      const mode = writes ? { mode: 'write' as const, capability: 'writeFiles' as const } : { mode: 'read' as const };
-      if (token?.startsWith('pixott_')) {
-        const validation = toolTokenRegistry.validate(token, { endpoint: req.route.path, operation: writes ? 'checkpoint:write' : 'checkpoint:read' });
-        if (!validation.ok || validation.grant.projectId !== projectId) {
-          sendApiError(res, 403, 'FORBIDDEN', 'A checkpoint token for this project is required'); return;
-        }
-        if (!await ctx.authorizeProjectToolRequest(res, projectId, mode)) return;
-      } else {
-        if (writes && !isLocalSameOrigin(req, resolvedPortRef.current)) {
-          sendApiError(res, 403, 'FORBIDDEN', 'Local origin required'); return;
-        }
-        if (!await ctx.authorizeProjectRequest(req, res, projectId, mode)) return;
-      }
-      const project = getProject(ctx.db, projectId);
-      if (!project) { sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'Project not found'); return; }
+      const caller = await authorizeProjectCaller(ctx, req, res, projectId, { operation: writes ? 'checkpoint:write' : 'checkpoint:read', write: writes,
+        refusals: { token: 'A checkpoint token for this project is required', origin: 'Local origin required' } });
+      if (!caller) return;
+      const { project } = caller;
       if (writes && req.body?.confirmed !== true) {
         sendApiError(res, 400, 'CHECKPOINT_CONFIRM_REQUIRED', 'Confirm this project change first'); return;
       }
