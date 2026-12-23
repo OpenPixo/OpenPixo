@@ -286,6 +286,8 @@ export function GamePlaytestNotice({ playtest, onOpenSettings }: { playtest: Gam
   </section>;
 }
 
+const minutes = (ms: number) => Math.floor(ms / 60_000) + ':' + String(Math.floor(ms / 1000) % 60).padStart(2, '0');
+
 /** 上次试玩: preset · seed · outcome · frames; expands to the frames, fps and console. */
 export function GamePlaytestSummary({ playtest, disabled, now }: { playtest: GamePlaytestController; disabled?: boolean; now: number }) {
   const t = useT();
@@ -312,20 +314,21 @@ export function GamePlaytestSummary({ playtest, disabled, now }: { playtest: Gam
     completedAt={playtest.completedAt} now={now} expanded={expanded} busy={busy} onToggle={() => setExpanded(open => !open)} testId="game-playtest-summary">
     <section className={styles.result} aria-busy={busy}>
       <p role="status"><strong>{t(STATUS_KEYS[status])}</strong>
-        {' · '}{t('gamePlaytest.durationResult', { ms: Math.round(report.durationMs) })}</p>
+        {' · '}{report.fast ? t('gamePlaytest.fastResult', { time: minutes(report.durationMs) }) : t('gamePlaytest.durationResult', { ms: Math.round(report.durationMs) })}</p>
       {report.preset ? <div className={styles.provenance}>
         <span>{t('gamePlaytest.resultPreset', { name: t(PLAYTEST_PRESET_COPY[report.preset].name) })}</span>
         {reportSeed ? <>
           <code className={styles.seedValue}>{t('gamePlaytest.resultSeed', { seed: reportSeed.seed })}</code>
           <Button size="sm" variant="secondary" onClick={() => void playtest.copySeed(reportSeed.seed, 'result')}>{t('gamePlaytest.copySeed')}</Button>
           <CopiedStatus playtest={playtest} where="result" />
-          <Button size="sm" variant="secondary" disabled={busy || disabled}
+          {/* The editor plays in real time, so it cannot repeat a round on the fast clock. */}
+          {report.fast ? null : <Button size="sm" variant="secondary" disabled={busy || disabled}
             onClick={() => {
               // A replay is the same run: the same preset, seed and screen size.
               const size = report.viewport ?? { ...GAME_VIEWPORT_DEFAULT };
               playtest.changeViewport(size);
               void playtest.run(playtest.applyPreset(reportSeed.preset, reportSeed.seed, size));
-            }}>{t('gamePlaytest.replaySeed')}</Button>
+            }}>{t('gamePlaytest.replaySeed')}</Button>}
         </> : null}
       </div> : null}
       {playtest.missingChecks ? <p className={styles.alert}>{t('gamePlaytest.stateReportMissing')}</p> : null}
@@ -341,11 +344,11 @@ export function GamePlaytestSummary({ playtest, disabled, now }: { playtest: Gam
         <div className={styles.frames} role="group" aria-label={t('gamePlaytest.filmstrip')}>{report.frames.map((shot, i) => <Button key={shot.ref} size="sm" variant="secondary"
           className={styles.thumb} aria-pressed={selected === i} onClick={() => playtest.setSelected(i)}>
           <img src={artifactBase + shot.ref} alt={t('gamePlaytest.frame', { n: i + 1 })} />
-          <span>{shot.label ?? Math.round(shot.atMs) + ' ms'}</span>
+          <span>{shot.label ?? (report.fast ? minutes(shot.atMs) : Math.round(shot.atMs) + ' ms')}</span>
         </Button>)}</div>
       </> : null}
       {report.fps ? <p>{t('gamePlaytest.fps', { avg: report.fps.avg.toFixed(1), min: report.fps.min.toFixed(1), n: report.fps.samples })}</p>
-        : report.completed ? <p>{t('gamePlaytest.fpsUnavailable')}</p> : null}
+        : report.completed && !report.fast ? <p>{t('gamePlaytest.fpsUnavailable')}</p> : null}
       {report.frames.length > 0 && (!report.inputSupported || result.steps.some(step => step.argv.includes('--write-movie'))) ? <p>{t('gamePlaytest.movieHint')}</p> : null}
       <h3>{t('gamePlaytest.errors')}</h3>
       {report.pageErrors.length ? <pre className={styles.log}>{report.pageErrors.join('\n')}</pre> : <p>{t('gamePlaytest.noErrors')}</p>}

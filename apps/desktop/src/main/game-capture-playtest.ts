@@ -1,6 +1,6 @@
 import type { WebContents } from 'electron';
 import { GAME_ASSERTION_LIMITS, isGameSnapshot, type GameSnapshot } from '@openpixo/contracts';
-import { GAME_PLAYTEST_LIMITS, gamePlaytestFps, type GamePlaytestConsole, type GamePlaytestPoint, type ParsedGamePlaytestRequest,
+import { GAME_FAST_CLOCK, GAME_PLAYTEST_LIMITS, gamePlaytestFps, gamePlaytestKeySupported, parseGameViewport, runGameFastPlaytest, type GamePlaytestConsole, type GamePlaytestPoint, type ParsedGamePlaytestRequest,
   type GameWebCaptureResult, type GameWebPlaytestFrame } from '@openpixo/contracts';
 
 export const PLAYTEST_FRAME_PROBE = 'window.__openpixoPlaytest = {active:false,times:[]}; requestAnimationFrame(function tick(t) { const s=window.__openpixoPlaytest; if(s.active && s.times.length<10000)s.times.push(t); requestAnimationFrame(tick); });';
@@ -62,11 +62,11 @@ function delay(ms: number, signal?: AbortSignal): Promise<void> {
 /** CDP installs diagnostics before page scripts and delivers trusted input to the hidden renderer.
  * The session is private to this capture window; no debugger/preload surface is exposed to the page. */
 export async function captureGamePlaytest(contents: WebContents, request: ParsedGamePlaytestRequest,
-  load: () => Promise<void>): Promise<GameWebCaptureResult> {
+  load: () => Promise<void>, remainingMs: () => number = () => request.durationMs): Promise<GameWebCaptureResult> {
   const consoleMessages: GamePlaytestConsole[] = [], pageErrors: string[] = [], frames: GameWebPlaytestFrame[] = [];
   const snapshots: GameSnapshot[] | undefined = request.assertGenre || request.assertions ? [] : undefined;
-  let started = Date.now(), encodedBytes = 0;
-  const atMs = () => Math.min(request.durationMs, Math.max(0, Date.now() - started));
+  let started = Date.now(), encodedBytes = 0, gameTime = 0;
+  const atMs = () => request.fast ? gameTime : Math.min(request.durationMs, Math.max(0, Date.now() - started));
   const debuggerApi = contents.debugger;
   const message = (_event: Electron.Event, method: string, params: Record<string, unknown>) => {
     if (method === 'Runtime.consoleAPICalled') {
@@ -142,7 +142,29 @@ export async function captureGamePlaytest(contents: WebContents, request: Parsed
     await debuggerApi.sendCommand('Log.enable');
     await debuggerApi.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
     await debuggerApi.sendCommand('Page.enable');
-    await debuggerApi.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: PROBE });
+    await debuggerApi.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: request.fast ? GAME_FAST_CLOCK : PROBE });
+    if (request.fast) {
+      // A round of sound effects would otherwise play from a hidden window in a few seconds.
+      contents.setAudioMuted(true);
+      await load();
+      const run = await runGameFastPlaytest(request, {
+        // Through the debugger, so a page that reloads itself answers with an error instead of never.
+        evaluate: async expression => {
+          const reply = await debuggerApi.sendCommand('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }) as {
+            result?: { value?: unknown }; exceptionDetails?: { text?: string; exception?: { description?: string } } };
+          if (reply.exceptionDetails) throw new Error(String(reply.exceptionDetails.exception?.description ?? reply.exceptionDetails.text).slice(0, GAME_PLAYTEST_LIMITS.messageLength));
+          return reply.result?.value;
+        },
+        key, delay, remainingMs, at: ms => { gameTime = ms; },
+        mouse: (type, point) => mouse(type === 'move' ? 'mouseMoved' : type === 'down' ? 'mousePressed' : 'mouseReleased', point),
+        frame: (at, label) => { gameTime = at; return capture(label, label !== undefined); },
+      }, { viewport: parseGameViewport(request.viewport), keySupported: gamePlaytestKeySupported });
+      const first = frames[0];
+      if (!first) throw new Error('No playtest frames captured');
+      return { status: 'passed', pngBase64: first.pngBase64, width: first.width, height: first.height,
+        playtest: { completed: run.completed, durationMs: run.durationMs, frames, console: consoleMessages, pageErrors, fps: null, states: run.states,
+          ...(run.played ? { played: true } : {}), ...(snapshots ? { snapshots: run.snapshots } : {}) } };
+    }
     await load();
     await contents.executeJavaScript('window.__openpixoPlaytest.times = []; window.__openpixoPlaytest.active = true;');
     await debuggerApi.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: PLAYTEST_FRAME_PROBE_RESUME });

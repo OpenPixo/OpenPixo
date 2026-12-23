@@ -23,7 +23,8 @@ export async function captureGamePage(input: GameCaptureInput): Promise<GameWebC
     }
     if (input.playtest !== undefined) {
       playtest = parseGamePlaytestRequest(input.playtest);
-      if (playtest.durationMs >= input.timeoutMs) throw new Error('Capture timeout must exceed playtest duration');
+      // On the fast clock the duration is game time; the replay watches the real deadline itself.
+      if (!playtest.fast && playtest.durationMs >= input.timeoutMs) throw new Error('Capture timeout must exceed playtest duration');
     }
     // Playtest pointer steps were checked against the playtest's viewport, so the window must be that size.
     viewport = parseGameViewport(input.viewport ?? playtest?.viewport);
@@ -55,7 +56,7 @@ export async function captureGamePage(input: GameCaptureInput): Promise<GameWebC
       if (playtest) {
         // CDP commands wait for a renderer; a fresh webContents has none until its first navigation.
         await window.loadURL('about:blank');
-        const result = await captureGamePlaytest(contents, playtest, async () => { await window.loadURL(url.href); });
+        const result = await captureGamePlaytest(contents, playtest, async () => { await window.loadURL(url.href); }, () => end - Date.now());
         if (result.status !== 'passed') return result;
         const visualProbe: unknown = await contents.executeJavaScript(GAME_VISUAL_INPUT_PROBE);
         return typeof visualProbe === 'string' ? { ...result, visualProbe } : result;

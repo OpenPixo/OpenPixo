@@ -120,7 +120,7 @@ Shapes built in code look bare beside a painted style reference. Let pictures ca
 | Floor, walls, ground | One seamless tile per material, repeated so one tile has a believable size |
 | Paintings, windows, doors, signs, rugs | One picture each, on a plane or the front of a box |
 | Sky or the view outside | One wide backdrop |
-| Props a fixed camera sees from one side (a bust, a plant, a far building) | A cut-out on a plane that faces the camera, with a contact shadow on the floor |
+| Props a fixed camera sees from one side (a bush, a lamp post, a far building) | A cut-out on a plane that faces the camera, with a contact shadow on the floor |
 | Characters | A ready or generated model when there is one. Otherwise shapes with painted faces and clothing, posed and lit against the reference. Say in the plan that they will look simpler than the sample |
 
 ```ts
@@ -136,7 +136,7 @@ export function painted(url: string, repeatX = 1, repeatY = 1): THREE.Texture {
 }
 
 // Floor:   new THREE.MeshToonMaterial({ map: painted('assets/textures/floor.webp', 6, 4) })
-// Cut-out: new THREE.MeshBasicMaterial({ map: painted('assets/props/bust.webp'), transparent: true, alphaTest: 0.5 })
+// Cut-out: new THREE.MeshBasicMaterial({ map: painted('assets/props/bush.webp'), transparent: true, alphaTest: 0.5 })
 ```
 
 A picture already holds painted light. Give it even light, or an unlit material, so it is not shaded twice.

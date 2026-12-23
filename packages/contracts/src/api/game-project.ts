@@ -10,6 +10,7 @@ import {
 import type { GameModuleId } from './game-composition.js';
 import { parseGameViewport, type GameViewport } from './game-viewport.js';
 import { parseGameUrlQuery } from './game-capture.js';
+import { parseGamePlayerPath, type GameFastState } from './game-fast-playtest.js';
 
 export const GAME_ENGINE_IDS = [
   'godot',
@@ -387,6 +388,8 @@ export interface GameTemplateGitResult {
 // bounded input scripts and measured playtest evidence.
 export const GAME_PLAYTEST_LIMITS = {
   durationMs: 30_000, frames: 24, steps: 128, scriptBytes: 32_768,
+  /** Longest game time on the fast clock (`fast`): a whole round. */
+  fastDurationMs: 1_200_000, fastStates: 40,
   consoleMessages: 200, pageErrors: 100, messageLength: 2000,
   /** Upper bound for one key hold or one drag gesture. */
   gestureMs: 5000,
@@ -427,6 +430,10 @@ export interface GamePlaytestRequest {
   viewport?: GameViewport;
   /** Web games: URL parameters the game opens with (`parseGameUrlQuery`), such as `layout=example`. */
   query?: string;
+  /** Web games: run the game's own clock as fast as the PC can draw. Every time here and in the report is then game time. */
+  fast?: boolean;
+  /** With `fast`: a module in the project folder that plays after the script, such as `checks/player.js`. */
+  player?: string;
 }
 export interface ParsedGamePlaytestRequest extends GamePlaytestRequest {
   script: GamePlaytestStep[]; durationMs: number; captureIntervalMs: number;
@@ -439,8 +446,12 @@ export interface GameWebPlaytestCapture {
   /** Only for asserted scripts. Each step is the matching capture label. */
   snapshots?: GameSnapshot[];
   console: GamePlaytestConsole[]; pageErrors: string[];
-  /** Measured rAF timing. MovieMaker's fixed FPS is never a performance measurement. */
+  /** Measured rAF timing. MovieMaker's fixed FPS and the fast clock are never a performance measurement. */
   fps: GamePlaytestFps | null;
+  /** Fast clock only: the game's plain state fields over the round. */
+  states?: GameFastState[];
+  /** Fast clock only: the script or the player sent any input. */
+  played?: boolean;
 }
 export type GamePlaytestReason = 'UNSUPPORTED_ENGINE' | 'RUN_COMMAND_UNAVAILABLE' | 'SCRIPT_UNSUPPORTED'
   | 'SCREENSHOT_HOST_UNAVAILABLE' | 'CAPTURE_UNAVAILABLE' | 'GODOT_CAPTURE_UNAVAILABLE';
@@ -457,6 +468,10 @@ export interface GamePlaytestReport extends Omit<GameWebPlaytestCapture, 'frames
   preset?: GamePlaytestPresetId; seed?: number;
   /** The web capture window size the request asked for; absent for the 1280x720 default and for Godot. */
   viewport?: GameViewport;
+  /** Played on the fast clock: `durationMs` and every `atMs` are game time. */
+  fast?: boolean;
+  /** The project module that played on the fast clock. */
+  player?: string;
   /** URL parameters the web game opened with; replaying needs the same ones. */
   query?: string;
 }
@@ -528,12 +543,19 @@ export function parseGamePlaytestRequest(input: unknown): ParsedGamePlaytestRequ
   const fail = (): never => { throw new Error('Invalid game playtest input script or limits'); };
   if (!input || typeof input !== 'object' || Array.isArray(input)) return fail();
   const value = input as Record<string, unknown>;
-  if (Object.keys(value).some(key => !['script', 'durationMs', 'captureIntervalMs', 'preset', 'seed', 'viewport', 'assertGenre', 'assertions', 'query'].includes(key))) return fail();
+  if (Object.keys(value).some(key => !['script', 'durationMs', 'captureIntervalMs', 'preset', 'seed', 'viewport', 'assertGenre', 'assertions', 'query', 'fast', 'player'].includes(key))) return fail();
+  if (value.fast !== undefined && typeof value.fast !== 'boolean') return fail();
+  if (value.player !== undefined && value.fast !== true) throw new Error('A player needs the fast clock: add --fast');
+  const longest = value.fast === true ? GAME_PLAYTEST_LIMITS.fastDurationMs : GAME_PLAYTEST_LIMITS.durationMs;
   const viewport = parseGameViewport(value.viewport);
   const durationMs = value.durationMs ?? 5000;
+  if (Number.isInteger(durationMs) && (durationMs as number) > longest) {
+    throw new Error(value.fast === true ? 'A fast playtest covers up to 20 minutes of game time.'
+      : 'A playtest covers up to 30 seconds. To see a whole round of a web game add --fast; --duration is then game time, up to 1200 seconds.');
+  }
   const captureIntervalMs = value.captureIntervalMs ?? gamePlaytestDefaultCaptureInterval(durationMs);
-  if (!Number.isInteger(durationMs) || (durationMs as number) < 100 || (durationMs as number) > GAME_PLAYTEST_LIMITS.durationMs
-    || !Number.isInteger(captureIntervalMs) || (captureIntervalMs as number) < 100 || (captureIntervalMs as number) > GAME_PLAYTEST_LIMITS.durationMs) return fail();
+  if (!Number.isInteger(durationMs) || (durationMs as number) < 100 || (durationMs as number) > longest
+    || !Number.isInteger(captureIntervalMs) || (captureIntervalMs as number) < 100 || (captureIntervalMs as number) > longest) return fail();
   const preset = value.preset, seed = value.seed;
   if (preset !== undefined && !isGamePlaytestPresetId(preset)) return fail();
   // A seed means something only for a seeded preset, and a seeded preset is not reproducible without one.
@@ -580,13 +602,15 @@ export function parseGamePlaytestRequest(input: unknown): ParsedGamePlaytestRequ
     ...parsePlaytestAssertions(value, script),
     ...(preset !== undefined ? { preset } : {}), ...(seeded ? { seed: seed as number } : {}),
     ...(value.viewport !== undefined ? { viewport } : {}),
-    ...(value.query !== undefined ? { query: parseGameUrlQuery(value.query) } : {}) };
+    ...(value.query !== undefined ? { query: parseGameUrlQuery(value.query) } : {}),
+    ...(value.fast === true ? { fast: true } : {}), ...(value.player !== undefined ? { player: parseGamePlayerPath(value.player) } : {}) };
 }
 
 export * from './game-playtest-presets.js';
 export * from './game-viewport.js';
 export * from './game-compare.js';
 export * from './game-capture.js';
+export * from './game-fast-playtest.js';
 
 /** Use total measured time rather than averaging reciprocal frame intervals. */
 export function gamePlaytestFps(timestamps: number[]): GamePlaytestFps | null {

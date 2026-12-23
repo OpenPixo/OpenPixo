@@ -258,3 +258,48 @@ it.runIf(process.platform === 'win32' || process.platform === 'linux')("records 
   expect(JSON.parse(line.slice(4))).toMatchObject(process.platform === 'win32'
     ? { APPDATA: path.join(home, 'Roaming') } : { XDG_DATA_HOME: path.join(home, 'data') });
 });
+
+// 2026-12-23: a playtest ended after 30 real seconds, so an eight-minute game shipped that a player
+// who stands still nearly wins. The fast clock plays the whole round.
+const fastCapture = (change: Partial<NonNullable<Extract<GameWebCaptureResult, { status: 'passed' }>['playtest']>> = {}): GameWebCaptureResult => {
+  const capture = captured();
+  if (capture.status !== 'passed' || !capture.playtest) throw new Error('Invalid fixture');
+  capture.playtest = { ...capture.playtest, durationMs: 480_000, fps: null, played: true,
+    frames: [{ ...capture.playtest.frames[0]!, atMs: 480_000, label: 'final' }], console: [{ level: 'log', text: 'boss', atMs: 479_000 }],
+    states: [{ atMs: 240_000, state: { hp: 60 } }, { atMs: 480_000, state: { hp: 55, phase: 'boss' } }], ...change };
+  return capture;
+};
+const fastRun = (captureWeb: () => Promise<GameWebCaptureResult>, request: object = {}) => playtestGame({
+  profile: profile(['node', '-e', "console.log('http://localhost:5199/');setInterval(()=>{},1000)"]), projectDir, artifactDir,
+  request: { fast: true, durationMs: 480_000, player: 'checks/player.js', ...request }, resolveTool: () => process.execPath, captureWeb });
+
+it('reports a whole round on the fast clock in game time and keeps it through registration', async () => {
+  const captureWeb = vi.fn(async (_input: unknown) => fastCapture());
+  const result = await fastRun(captureWeb as never);
+  // Eight minutes of game time still fit the ordinary time limit of one capture.
+  expect(captureWeb.mock.calls[0]![0]).toMatchObject({ playtest: { fast: true, player: 'checks/player.js', durationMs: 480_000 } });
+  expect((captureWeb.mock.calls[0]![0] as { timeoutMs: number }).timeoutMs).toBeLessThanOrEqual(90_000);
+  expect(result).toMatchObject({ status: 'passed', playtest: { fast: true, player: 'checks/player.js', durationMs: 480_000, fps: null, inputReplayed: true,
+    states: [{ atMs: 240_000, state: { hp: 60 } }, { atMs: 480_000, state: { hp: 55, phase: 'boss' } }] } });
+  const registered = await registerGameVerifyResult(artifactDir, result, 'agent');
+  expect(registered.playtest).toEqual(result.playtest);
+});
+
+it('says how far a fast round came when the real time ran out, and keeps what it saw', async () => {
+  const result = await fastRun(async () => fastCapture({ completed: false, durationMs: 190_000, played: false }));
+  expect(result.status).toBe('failed');
+  expect(result.steps[0]!.message).toMatch(/reached 3:10 of 8:00 game time/);
+  expect(result.playtest.states).toHaveLength(2);
+  expect(result.playtest).not.toHaveProperty('inputReplayed');
+});
+
+it('refuses fast claims without the fast clock, invented states and a fast run of another engine', async () => {
+  const result = await fastRun(async () => fastCapture());
+  const { fast: _fast, ...slow } = result.playtest;
+  expect(() => normalizeGamePlaytestReport(slow, result.screenshots)).toThrow();
+  for (const states of [[{ atMs: 5, state: {} }, { atMs: 4, state: {} }], [{ atMs: 2_000_000, state: {} }], [{ atMs: 1 }], Array.from({ length: 41 }, () => ({ atMs: 1, state: {} }))]) {
+    expect(() => normalizeGamePlaytestReport({ ...result.playtest, states: states as never }, result.screenshots)).toThrow();
+  }
+  expect(() => normalizeGamePlaytestReport({ ...result.playtest, player: '../outside.js' }, result.screenshots)).toThrow();
+  await expect(playtestGame({ profile: profile(['godot'], 'godot'), projectDir, artifactDir, request: { fast: true }, resolveTool: () => null })).rejects.toThrow(/--fast/);
+});

@@ -441,6 +441,9 @@ describe('a finished game has its finishing parts and needs its own idea', () =>
     expect(gameplay).toMatch(/why play again/i);
     expect(gameplay).toMatch(/from a pool clearly larger than what is shown at once/);
     expect(gameplay).toMatch(/A story told once needs no reason to play again/);
+    // An eight-minute build had handed out its last new thing at 4:49, and one win paid for every upgrade.
+    expect(gameplay).toMatch(/what new thing arrives when, up to its last minute/);
+    expect(gameplay).toMatch(/still buy after the first win/);
   });
 
   it('has the written plan name the finishing parts, give each a stage and count their art', () => {
@@ -475,14 +478,21 @@ describe('a finished game has its finishing parts and needs its own idea', () =>
   it('plays the whole game and checks that ignoring its idea loses before the last stage is complete', () => {
     const build = planBlock({ gamePlan: { status: 'approved', approvedPlan: 'Stage 1: place a tenant' } });
     expect(build).toMatch(/from the title to an ending and into a second game/);
-    expect(build).toMatch(/a player who ignores the rule the game is about .* has to lose or do clearly worse/);
+    // Playtests used to end after 30 seconds, so nobody saw that standing still reached minute eight.
+    expect(build).toMatch(/play one whole round at its planned length as three different players: one who only confirms menus, one who makes sensible moves but ignores the rule the game is about .*, and one who uses it/);
+    expect(build).toMatch(/`game playtest --fast --player`/);
+    expect(build).toMatch(/The first two have to lose or do clearly worse/);
+    expect(build).toMatch(/something new has to arrive until close to the end/);
     expect(build).toMatch(/rules-only simulation/);
+    // Verification allows 60 to 90 seconds of looking at pictures; that would end this check halfway.
+    expect(build).toMatch(/This last check is worth several minutes: the 60 to 90 seconds in Verification are for one changed screen/);
     // Both builds stopped after about 35 minutes of a 2 to 4 hour size, with still characters and bare walls.
     expect(build).toMatch(/open every screen once .* the three weakest things a new player would notice .* fix them/);
     const textOnly = planBlock({ gamePlan: { status: 'approved', approvedPlan: 'Stage 1: place a tenant' }, streamFormat: 'plain' });
     expect(textOnly).not.toMatch(/three weakest things/);
     expect(textOnly).toMatch(/In the last stage, build the finishing parts the plan lists/);
-    expect(textOnly).not.toMatch(/one replay that never uses it/);
+    expect(textOnly).not.toMatch(/--fast/);
+    expect(textOnly).toMatch(/a player who ignores the rule the game is about would lose/);
   });
 });
 

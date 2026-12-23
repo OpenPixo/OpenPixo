@@ -5,6 +5,7 @@ it('teaches the bounded playtest command while retaining evidence and screenshot
   expect(block.split('\n').filter(line => line.startsWith('"$PIXO_NODE_BIN"') && line.includes('game playtest'))).toEqual([
     '"$PIXO_NODE_BIN" "$PIXO_BIN" game playtest --script playtest.json --duration 8 --json',
     '"$PIXO_NODE_BIN" "$PIXO_BIN" game playtest --preset <id> [--seed <n>] --json',
+    '"$PIXO_NODE_BIN" "$PIXO_BIN" game playtest --fast --duration 480 --player checks/player.js --json',
     '"$PIXO_NODE_BIN" "$PIXO_BIN" game playtest --list-presets --json',
   ]);
   expect(block).toContain('Never say the game builds, runs, or is verified unless a step in this run exited 0 for it.');
@@ -20,6 +21,8 @@ it('teaches the bounded playtest command while retaining evidence and screenshot
   expect(block).toContain('30 fps');
   expect(block).toContain('playtest.fps` is null');
   expect(block).not.toContain('without an input script');
+  // A whole round used to be out of reach: a playtest ended after 30 real seconds.
+  expect(block).toMatch(/`--fast` plays a whole round of a web game.*`playtest\.states\[\]`.*`--player <file in the project>`.*export default \(state, ms\) => /);
   expect(block).toMatchSnapshot();
 });
 

@@ -11,11 +11,13 @@ import { gameReportPathFromArgs, writeGameErrorReport, writeGameReport } from '.
 
 const starterGenres = GAME_ASSERTION_GENRES.filter(genre => gameStarterPlaytest(genre)).join(', ');
 export const GAME_PLAYTEST_USAGE = PRODUCT_CLI_NAME + ' game playtest [--project <id>] [--starter-inputs <genre> | --script <file|-> [--assert-genre <genre> | --assertions-file <file|->] | --preset <'
-  + GAME_PLAYTEST_PRESET_IDS.join('|') + '> [--seed <0..4294967295>]] [--duration <seconds: 0.1..30>] [--viewport <WIDTHxHEIGHT, default 1280x720>] [--query <name=value&…>] [--json] [--report <file>]\n'
+  + GAME_PLAYTEST_PRESET_IDS.join('|') + '> [--seed <0..4294967295>]] [--duration <seconds: 0.1..30, up to 1200 with --fast>] [--fast [--player <project file>]] [--viewport <WIDTHxHEIGHT, default 1280x720>] [--query <name=value&…>] [--json] [--report <file>]\n'
   + PRODUCT_CLI_NAME + ' game playtest --list-presets [--json]\n'
   + '    --starter-inputs runs the default Phaser controls and gameplay checks for ' + starterGenres + '.\n'
   + '    Use named capture steps in --script for gameplay checks. Supported genres include ' + GAME_ASSERTION_GENRES.join(', ') + '.\n'
   + '    --assertions-file accepts a JSON array such as [{"step":"harvest","path":"harvested","op":"gt","value":0}].\n'
+  + '    --fast plays a web game on its own clock as fast as this PC can draw, so a whole round takes seconds. --duration is then game time.\n'
+  + '    --player names a .js or .ts file in the project whose default export plays after the script: (state, ms) => ({ hold: ["D"], press: "Enter", click: [x, y], done: false }).\n'
   + '    --query opens a web game with these URL parameters, for example --query layout=example, instead of a switch built into the game.';
 
 /** Expand --preset/--seed through the same pure preset functions the UI uses. A seeded preset without
@@ -44,7 +46,8 @@ function gamePlaytestReplayHint(report: GamePlaytestReport): string | null {
   return 'Preset: ' + report.preset + (report.seed !== undefined ? ' (seed ' + report.seed + ')\nReplay: ' + PRODUCT_CLI_NAME
     + ' game playtest --preset ' + report.preset + ' --seed ' + report.seed
     + (report.viewport ? ' --viewport ' + gameViewportText(report.viewport) : '')
-    + (report.query ? ' --query "' + report.query + '"' : '') : '');
+    + (report.query ? ' --query "' + report.query + '"' : '')
+    + (report.fast ? ' --fast --duration ' + Math.round(report.durationMs / 1000) + (report.player ? ' --player ' + report.player : '') : '') : '');
 }
 /** A script written from PowerShell carries a byte order mark; see `decodeAgentTextBytes`. */
 export async function readGamePlaytestScript(file: string, kind: 'script' | 'assertions' = 'script'): Promise<unknown> {
@@ -81,6 +84,7 @@ export async function runGamePlaytestCli(args: string[]): Promise<void> {
       'assert-genre': { type: 'string' }, 'assertions-file': { type: 'string' }, 'starter-inputs': { type: 'string' },
       preset: { type: 'string' }, seed: { type: 'string' }, 'list-presets': { type: 'boolean' }, viewport: { type: 'string' },
       json: { type: 'boolean' }, report: { type: 'string' }, 'daemon-url': { type: 'string' }, query: { type: 'string' },
+      fast: { type: 'boolean' }, player: { type: 'string' },
     } });
     const starter = values['starter-inputs'];
     if (starter !== undefined && (values.script !== undefined || values.preset !== undefined || values.seed !== undefined
@@ -109,6 +113,7 @@ export async function runGamePlaytestCli(args: string[]): Promise<void> {
       ...(assertionsFile !== undefined ? { assertions: await readGamePlaytestScript(assertionsFile, 'assertions') } : {}),
       ...(values.duration !== undefined ? { durationMs: Number(values.duration) * 1000 } : {}),
       ...(values.query !== undefined ? { query: values.query } : {}),
+      ...(values.fast ? { fast: true } : {}), ...(values.player !== undefined ? { player: values.player } : {}),
     });
     const base = (await resolveDaemonUrl({ flagUrl: values['daemon-url'] ?? null })).replace(/\/$/, '');
     const prefix = base + '/api/projects/' + encodeURIComponent(projectId) + '/game/';
@@ -134,7 +139,7 @@ export async function runGamePlaytestCli(args: string[]): Promise<void> {
     const saved = await writeGameReport(values.report, result);
     if (json) process.stdout.write(JSON.stringify(result, null, 2) + '\n');
     else {
-      console.log('Playtest: ' + result.status + ' (' + result.playtest.durationMs + ' ms'
+      console.log('Playtest: ' + result.status + ' (' + result.playtest.durationMs + (result.playtest.fast ? ' ms game time' : ' ms')
         + (result.playtest.viewport ? ', ' + gameViewportText(result.playtest.viewport) : '')
         + (result.playtest.query ? ', ?' + result.playtest.query : '') + ')');
       const replay = gamePlaytestReplayHint(result.playtest);
@@ -146,6 +151,7 @@ export async function runGamePlaytestCli(args: string[]): Promise<void> {
         for (const check of failures) console.log('  ' + check.step + ' · ' + check.path + ' — ' + check.message);
       }
       for (const guidance of result.missingToolGuidance ?? []) console.log(guidance.hint);
+      for (const { atMs, state } of result.playtest.states ?? []) console.log((atMs / 1000).toFixed(0) + ' s: ' + JSON.stringify(state));
       if (result.playtest.fps) console.log('FPS avg/min: ' + result.playtest.fps.avg.toFixed(1) + '/' + result.playtest.fps.min.toFixed(1));
       if (result.playtest.overview) console.log('Overview (every frame in one image): ' + result.playtest.overview.path);
       for (const frame of result.playtest.frames) console.log('Frame: ' + frame.path + ' (' + frame.atMs + ' ms)');

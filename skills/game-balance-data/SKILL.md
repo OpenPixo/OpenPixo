@@ -62,7 +62,7 @@ Compare each owned value with its stated target first: a design range, a cap or 
 | Economy | Each purchasable at the point it unlocks and later | An item that is never worth buying at any stage |
 | Progression | Power and requirement curves on one plot | Dead zones with no meaningful gain; one level that jumps capability |
 | Progression | Grinding an early area or skipping one | Either strategy breaks the intended pacing |
-| The game's own rule | A player who ignores it (takes the dearest card, fills the first free slot, never hides) against one who uses it | The first one wins or scores about the same, so the rule decorates the game instead of driving it. Raise what the rule is worth, or what ignoring it costs, until that player loses |
+| The game's own rule | A player who ignores it (never uses the hook, plants the same crop every time) against one who uses it | The first one wins or scores about the same, so the rule decorates the game instead of driving it. Raise what the rule is worth, or what ignoring it costs, until that player loses |
 | Random rewards | Expected attempts per rarity, including any pity counter | Pity triggers later than designed or resets on the wrong event |
 
 Report each finding with the values, the formula and a scenario that shows it. Propose the smallest owned change, then rerun the same scenario and seeds after it.
@@ -118,7 +118,7 @@ function seededRandom(seed: number): () => number {
 | Use a different seed set after tuning | Reuse seeds and strategies so random variation is not mistaken for improvement |
 | Average successful upgrades only | Report non-reach rate and conditional timing explicitly |
 | Compare random players only | Random play loses for other reasons. Add the sensible player who ignores the game's own rule |
-| Treat simulation as playtest evidence | Check the simulation against one real run per stage (same seed and strategy; compare kills, turns and damage taken), then tune with the simulation |
+| Treat simulation as playtest evidence | Check the simulation against one real run per stage (same seed and strategy; compare kills, turns and damage taken), then tune with the simulation. A web game plays that run in seconds with `pixo game playtest --fast --player <file>` |
 | Confirm every tuning change with a real-time replay | Rerun the simulation; a real run of the whole game takes minutes and belongs at the end of the stage |
 | Call a value with no target balanced | List it as not judged; balance is measured against a stated target |
 
@@ -126,4 +126,4 @@ function seededRandom(seed: number): () => number {
 
 - [ ] A review identifies the evidence, proposed change and how to test it. For implementation, identify the source and before/after values. Preserve existing save IDs or plan a migration.
 - [ ] Relevant conversion, exact-case and seeded comparisons are reproducible with recorded commands and assumptions.
-- [ ] For implemented changes, separate simulated results from observed gameplay and label untested cases. Use `pixo game playtest --script - --duration 10 --json` for a short encounter on Godot 4 or web. Check campaign balance separately.
+- [ ] For implemented changes, separate simulated results from observed gameplay and label untested cases. Use `pixo game playtest --script - --duration 10 --json` for a short encounter on Godot 4 or web, and `pixo game playtest --fast --duration <seconds of game time> --player <file> --json` for a whole round of a web game. Check campaign balance separately.

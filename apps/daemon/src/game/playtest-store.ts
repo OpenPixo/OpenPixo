@@ -1,5 +1,5 @@
-import { GAME_ASSERTION_LIMITS, GAME_PLAYTEST_LIMITS, GAME_PLAYTEST_SEEDED_PRESETS, isGamePlaytestPresetId, isGamePlaytestSeed, isGameSnapshot, parseGameUrlQuery, parseGameViewport,
-  type GameAssertionReport, type GameSnapshot,
+import { GAME_ASSERTION_LIMITS, GAME_PLAYTEST_LIMITS, GAME_PLAYTEST_SEEDED_PRESETS, gameFastStateFields, isGamePlaytestPresetId, isGamePlaytestSeed, isGameSnapshot,
+  parseGamePlayerPath, parseGameUrlQuery, parseGameViewport, type GameAssertionReport, type GameFastState, type GameSnapshot,
   type GamePlaytestReport, type GameVerifyScreenshot } from '@openpixo/contracts';
 
 /** Only explicitly labelled captures can carry a bounded JSON state. */
@@ -13,6 +13,18 @@ export function checkedSnapshots(input: unknown): GameSnapshot[] {
     }
     seen.add(snapshot.step);
     return { step: snapshot.step, state: snapshot.state };
+  });
+}
+
+/** Bounded plain fields over a fast run, in time order. */
+export function checkedFastStates(input: unknown): GameFastState[] {
+  if (!Array.isArray(input) || input.length > GAME_PLAYTEST_LIMITS.fastStates) throw new Error('Invalid playtest states');
+  let last = 0;
+  return input.map(entry => {
+    const { atMs, state } = (entry ?? {}) as Partial<GameFastState>;
+    if (!Number.isFinite(atMs) || atMs! < last || atMs! > GAME_PLAYTEST_LIMITS.fastDurationMs + 5000 || !state || typeof state !== 'object') throw new Error('Invalid playtest state');
+    last = atMs!;
+    return { atMs: atMs!, state: gameFastStateFields(state) };
   });
 }
 
@@ -33,13 +45,14 @@ function checkedAssertions(report: GameAssertionReport, snapshots: GameSnapshot[
 /** Rebuild report frames (and the overview) from validated on-disk artifacts; ignore all client-supplied paths. */
 export function normalizeGamePlaytestReport(value: GamePlaytestReport, shots: GameVerifyScreenshot[], overview?: GameVerifyScreenshot): GamePlaytestReport {
   const invalid = (): never => { throw new Error('Invalid playtest report'); };
+  const longest = (value?.fast === true ? GAME_PLAYTEST_LIMITS.fastDurationMs : GAME_PLAYTEST_LIMITS.durationMs) + 5000;
   if (!value || typeof value.completed !== 'boolean' || typeof value.inputSupported !== 'boolean'
-    || !Number.isFinite(value.durationMs) || value.durationMs < 0 || value.durationMs > GAME_PLAYTEST_LIMITS.durationMs + 5000
+    || !Number.isFinite(value.durationMs) || value.durationMs < 0 || value.durationMs > longest
     || !Array.isArray(value.frames) || value.frames.length > GAME_PLAYTEST_LIMITS.frames
     || !Array.isArray(value.console) || value.console.length > GAME_PLAYTEST_LIMITS.consoleMessages
     || !Array.isArray(value.pageErrors) || value.pageErrors.length > GAME_PLAYTEST_LIMITS.pageErrors
     || value.pageErrors.some(message => typeof message !== 'string' || message.length > GAME_PLAYTEST_LIMITS.messageLength)) return invalid();
-  const time = (ms: number) => Number.isFinite(ms) && ms >= 0 && ms <= GAME_PLAYTEST_LIMITS.durationMs + 5000;
+  const time = (ms: number) => Number.isFinite(ms) && ms >= 0 && ms <= longest;
   const frames = value.frames.map(frame => {
     const shot = shots.find(candidate => candidate.ref === frame.ref);
     if (!shot || !time(frame.atMs) || (frame.label !== undefined && (typeof frame.label !== 'string' || !/^[\w-]{1,64}$/.test(frame.label)))) return invalid();
@@ -64,6 +77,12 @@ export function normalizeGamePlaytestReport(value: GamePlaytestReport, shots: Ga
   try { viewport = value.viewport === undefined ? undefined : parseGameViewport(value.viewport); } catch { return invalid(); }
   let query: string | undefined;
   try { query = value.query === undefined ? undefined : parseGameUrlQuery(value.query); } catch { return invalid(); }
+  if (value.fast !== true && (value.player !== undefined || value.states !== undefined)) return invalid();
+  let fast = {};
+  if (value.fast === true) {
+    try { fast = { fast: true, ...(value.player !== undefined ? { player: parseGamePlayerPath(value.player) } : {}), states: checkedFastStates(value.states ?? []) }; }
+    catch { return invalid(); }
+  }
   if ((value.snapshots === undefined) !== (value.assertions === undefined)) return invalid();
   const snapshots = checkedSnapshots(value.snapshots ?? []);
   return { completed: value.completed, inputSupported: value.inputSupported, durationMs: value.durationMs,
@@ -72,5 +91,5 @@ export function normalizeGamePlaytestReport(value: GamePlaytestReport, shots: Ga
     frames, console: messages, pageErrors: value.pageErrors, fps: fps ? { min: fps.min, avg: fps.avg, samples: fps.samples } : null,
     ...(value.reasonCode ? { reasonCode: value.reasonCode } : {}), ...(overview ? { overview } : {}),
     ...(value.preset !== undefined ? { preset: value.preset } : {}), ...(seeded ? { seed: value.seed! } : {}),
-    ...(viewport ? { viewport } : {}), ...(query ? { query } : {}) };
+    ...(viewport ? { viewport } : {}), ...(query ? { query } : {}), ...fast };
 }
