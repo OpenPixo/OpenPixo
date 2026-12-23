@@ -78,7 +78,7 @@ export function BuyDialog({ item, open, onClose, onPurchased, onPriceChanged, on
     const cause = answer.error, code = storeErrorCode(cause);
     if (code === 'STORE_PURCHASE_UNAVAILABLE') { setPhase('soon'); return; }
     if (code === 'INSUFFICIENT_CREDITS') { setError(t('workshop.buy.insufficientTitle')); return; }
-    if (code === 'ACCOUNT_SIGNED_OUT' || code === 'ACCOUNT_LOGIN_EXPIRED') { setError(t('workshop.buy.signInAgain')); return; }
+    if (code === 'UNAUTHORIZED' || code === 'ACCOUNT_SIGNED_OUT' || code === 'ACCOUNT_LOGIN_EXPIRED') { setError(t('workshop.buy.signInAgain')); return; }
     if (cause instanceof StoreRequestError && code === 'STORE_PRICE_CHANGED') {
       const { credits: now } = cause;
       setError(now === undefined ? t('pay.priceChanged') : t('workshop.buy.priceChanged', { count: fmt(now) }));

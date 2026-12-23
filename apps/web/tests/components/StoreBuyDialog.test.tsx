@@ -290,3 +290,11 @@ describe('Workshop item page for an owned pack', () => {
     expect(screen.queryByText('Create a game first, then add this pack to it.')).toBeNull();
   });
 });
+
+it('asks the user to sign in again when the daemon says the login is over', async () => {
+  mockApi({ purchase: () => Response.json({ error: { code: 'UNAUTHORIZED', message: 'Sign in to continue.' } }, { status: 401 }) });
+  render(<StoreView />);
+  const dialog = await openBuyDialog();
+  fireEvent.click(await dialog.findByRole('button', { name: /Buy for/ }));
+  expect(await dialog.findByText('Your sign-in has expired. Sign in again, then retry.')).toBeTruthy();
+});
