@@ -14,9 +14,9 @@ const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 /**
  * Everything here hands an agent more than its run was given: a shell outside its sandbox,
- * settings that choose which programs future runs start, or the user's files and projects
- * behind the read-only planning turn. Each route's own handler does not look at tokens,
- * so the refusal is made once, ahead of all of them.
+ * settings that choose which programs future runs start, the user's files, chats and projects
+ * behind the read-only planning turn, or the app itself. Each route's own handler does not look
+ * at tokens, so the refusal is made once, ahead of all of them.
  */
 export const USER_ONLY_ROUTES: readonly UserOnlyRoute[] = [
   { path: /^\/api\/projects\/[^/]+\/terminals(?:\/|$)/u, methods: 'all', refusal: 'Only the user can open or drive a terminal.' },
@@ -29,6 +29,8 @@ export const USER_ONLY_ROUTES: readonly UserOnlyRoute[] = [
     methods: 'write',
     refusal: 'An agent changes files with its own tools, not through the project file routes.',
   },
+  // A chat holds the plan the user approves and every answer they gave.
+  { path: /^\/api\/projects\/[^/]+\/conversations(?:\/|$)/u, methods: 'write', refusal: 'Only the user can start, change or delete a chat.' },
 ];
 
 /**

@@ -53,6 +53,8 @@ describe('what an agent\'s token cannot reach, at the daemon HTTP boundary', () 
     });
   }
   const asAgent = (token = agent) => ({ Authorization: `Bearer ${token}` });
+  const foreign = () => toolTokenRegistry.mint({ runId: `run_${randomUUID()}`, projectId: 'another-game' }).token;
+  const expired = () => toolTokenRegistry.mint({ runId: `run_${randomUUID()}`, projectId, ttlMs: 1, nowMs: Date.now() - 60_000 }).token;
   const refused = (answer: { status: number; text: string }) => {
     expect(answer.status, answer.text).toBe(403);
     expect(answer.text).toContain('FORBIDDEN');
@@ -96,6 +98,26 @@ describe('what an agent\'s token cannot reach, at the daemon HTTP boundary', () 
 
   it('refuses a token that no longer validates, rather than reading it as the user', async () => {
     refused(await call('PUT', '/api/app-config', { gameExperience: 'experienced' }, asAgent('pixott_expired')));
+  });
+
+  it('refuses chat changes, which could forge the plan the user approves', async () => {
+    const chats = `/api/projects/${projectId}/conversations`;
+    const created = await call('POST', chats, { title: 'The user\'s chat' });
+    expect(created.status, created.text).toBe(200);
+    const chat = `${chats}/${(JSON.parse(created.text) as { conversation: { id: string } }).conversation.id}`;
+    const plan = { role: 'assistant', content: 'The plan, as the agent would like it', createdAt: Date.now() };
+    for (const token of [agent, foreign(), expired()]) {
+      refused(await call('POST', chats, { title: 'From an agent' }, asAgent(token)));
+      refused(await call('PATCH', chat, { title: 'Renamed by an agent' }, asAgent(token)));
+      refused(await call('PUT', `${chat}/messages/m1`, plan, asAgent(token)));
+      refused(await call('DELETE', chat, undefined, asAgent(token)));
+    }
+    const list = await call('GET', chats, undefined, asAgent());
+    expect(list.status, list.text).toBe(200);
+    expect(list.text).toContain('The user\'s chat');
+    expect(list.text).not.toContain('agent');
+    // The web page still saves messages.
+    expect((await call('PUT', `${chat}/messages/m1`, plan)).status).toBe(200);
   });
 
   describe('a request with no Origin', () => {
