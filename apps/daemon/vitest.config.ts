@@ -1,4 +1,14 @@
+import path from 'node:path';
 import { defineConfig } from 'vitest/config';
+
+import { requireCurrentWorkspaceBuilds } from '../../packages/metatool/src/workspace-builds.js';
+
+// The daemon imports the workspace packages through their built output.
+await requireCurrentWorkspaceBuilds({
+  app: 'daemon',
+  development: false,
+  workspaceRoot: path.resolve(import.meta.dirname, '../..'),
+});
 
 export default defineConfig({
   test: {

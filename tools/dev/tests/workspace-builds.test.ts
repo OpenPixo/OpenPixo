@@ -5,13 +5,8 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 
 import { WORKSPACE_ROOT } from "../src/config.js";
-import {
-  consumedWorkspacePackages,
-  ensureBuilt,
-  ensureWorkspaceBuilds,
-  workspaceBuildLockPath,
-  type WorkspaceBuildTarget,
-} from "../src/workspace-builds.js";
+import { consumedWorkspacePackages, type WorkspaceBuildTarget } from "../../../packages/metatool/src/workspace-builds.js";
+import { ensureBuilt, ensureWorkspaceBuilds, workspaceBuildLockPath } from "../src/workspace-builds.js";
 
 let root: string;
 const OLD = new Date("2026-01-01T00:00:00Z");

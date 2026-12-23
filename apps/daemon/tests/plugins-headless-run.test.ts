@@ -32,6 +32,7 @@ import path from 'node:path';
 import url from 'node:url';
 import { promisify } from 'node:util';
 import { startServer } from '../src/server.js';
+import { requireDaemonBuild } from './helpers/daemon-build.js';
 
 const __dirname = path.dirname(url.fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '../../..');
@@ -437,6 +438,7 @@ describe('Plan §8 e2e-3 (entry slice) — headless install → project → run'
   });
 
   it('creates share projects for publishing and contributing a user plugin', async () => {
+    await requireDaemonBuild();
     const installResp = await fetch(`${baseUrl}/api/plugins/install`, {
       method:  'POST',
       headers: { 'content-type': 'application/json', accept: 'text/event-stream' },
