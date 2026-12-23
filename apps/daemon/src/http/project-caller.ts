@@ -1,14 +1,16 @@
 import type { Request, RequestHandler, Response } from 'express';
 import { gamePlanIsPending, type Project } from '@openpixo/contracts';
 import { getProject } from '../db.js';
-import type { RouteDeps } from '../server-context.js';
+import type { HttpDeps, RouteDeps } from '../server-context.js';
 import { toolTokenRegistry, type ToolOperation, type ToolTokenGrant, type ToolTokenValidationResult } from '../tool-tokens.js';
 import { bearerTokenFromRequest, isAgentToken } from './tool-request-auth.js';
 
 /** The code a request gets when it has to wait until the user approves the game's plan. */
 export const GAME_PLAN_NOT_APPROVED = 'GAME_PLAN_NOT_APPROVED';
 
-export type ProjectCallerDeps = RouteDeps<'db' | 'http' | 'authorizeProjectRequest' | 'authorizeProjectToolRequest'>;
+export interface ProjectCallerDeps extends RouteDeps<'db' | 'authorizeProjectRequest' | 'authorizeProjectToolRequest'> {
+  http: Pick<HttpDeps, 'sendApiError' | 'isLocalSameOrigin' | 'resolvedPortRef'>;
+}
 
 export interface Refusal { status: number; code: string; message: string; details?: unknown }
 export type InvalidToolToken = Extract<ToolTokenValidationResult, { ok: false }>;

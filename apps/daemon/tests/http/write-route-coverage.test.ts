@@ -6,7 +6,7 @@ import { userOnlyRefusal } from '../../src/http/agent-token-boundary.js';
 import type { RouteRegistration } from '../../src/route-registration-guard.js';
 import type { StartServerResult } from '../../src/server.js';
 import { toolTokenRegistry } from '../../src/tool-tokens.js';
-import { WRITE_ROUTE_EXCEPTIONS } from './write-route-exceptions.js';
+import { ALLOWED_WHILE_PLANNING, WRITE_ROUTE_EXCEPTIONS } from './write-route-exceptions.js';
 
 /**
  * Every route that can change something says who may call it: `HOST_ACTIONS`, `USER_ONLY_ROUTES`,
@@ -18,9 +18,6 @@ const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE', 'ALL']);
 /** Found by this list and not closed yet. Each fix takes its line out; nothing is ever added. */
 const KNOWN_GAPS = new Set<string>([
   'POST /api/generate/runs/:runId/cancel',
-  'POST /api/projects/:id/assets/edit',
-  'POST /api/projects/:id/assets/tags',
-  'PUT /api/projects/:id/assets/grid',
   'POST /api/projects/:id/recipe-runs',
   'POST /api/projects/:id/recipe-runs/quote',
   'POST /api/projects/:id/recipe-runs/:runId/cancel',
@@ -53,6 +50,7 @@ describe('who may call each write route', () => {
   let writes: RouteRegistration[] = [];
   const mine = `routes_${randomUUID()}`;
   const other = `routes_${randomUUID()}`;
+  const planned = `routes_${randomUUID()}`;
 
   beforeAll(async () => {
     // Without a cloud address the account routes answer 503 before anyone's token is looked at. Nothing listens here.
@@ -69,6 +67,9 @@ describe('who may call each write route', () => {
       const created = await send('POST', '/api/projects', { id, name: id, metadata: { kind: 'other' }, skipDiscoveryBrief: true });
       expect(created.status, created.text).toBe(200);
     }
+    // A new game starts with its plan unless the request skips it.
+    const planning = await send('POST', '/api/projects', { id: planned, name: planned, metadata: { kind: 'other' } });
+    expect(planning.text).toContain('"status":"planning"');
   }, 60_000);
 
   afterAll(async () => {
@@ -86,12 +87,13 @@ describe('who may call each write route', () => {
     return { status: response.status, text: await response.text() };
   }
   /** A route in a table may name its game in the body, so those are all sent one. */
-  function sampleBody(route: RouteRegistration): unknown {
+  function sampleBody(route: RouteRegistration, projectId: string): unknown {
     const exception = WRITE_ROUTE_EXCEPTIONS[key(route)];
-    return exception ? exception.body?.(mine) ?? {} : { projectId: mine };
+    return exception ? exception.body?.(projectId) ?? {} : { projectId };
   }
-  const probe = (route: RouteRegistration, token: string) =>
-    send(route.method === 'ALL' ? 'POST' : route.method, samplePath(route, mine), sampleBody(route), token);
+  const probe = (route: RouteRegistration, token: string, projectId = mine) =>
+    send(route.method === 'ALL' ? 'POST' : route.method, samplePath(route, projectId), sampleBody(route, projectId), token);
+  const namesGame = (route: RouteRegistration) => `${samplePath(route, mine)} ${JSON.stringify(sampleBody(route, mine))}`.includes(mine);
   const explained = (route: RouteRegistration) => WRITE_ROUTE_EXCEPTIONS[key(route)] !== undefined
     || isChecked(route, mine);
   /** Only a route that claims to refuse is sent a token. Calling any other would run it. */
@@ -138,9 +140,22 @@ describe('who may call each write route', () => {
     const foreign = toolTokenRegistry.mint({ runId: `run_${randomUUID()}`, projectId: other }).token;
     const answered: string[] = [];
     for (const route of writes) {
-      if (!refuses(route) || !`${samplePath(route, mine)} ${JSON.stringify(sampleBody(route))}`.includes(mine)) continue;
+      if (!refuses(route) || !namesGame(route)) continue;
       const answer = await probe(route, foreign);
       if (answer.status !== 401 && answer.status !== 403) answered.push(`${key(route)} → ${answer.status} ${answer.text.slice(0, 160)}`);
+    }
+    expect(answered).toEqual([]);
+  }, 60_000);
+
+  it('holds an agent\'s writes until the user approves the plan', async () => {
+    const listed = new Set(writes.map(key));
+    expect(Object.keys(ALLOWED_WHILE_PLANNING).filter(name => !listed.has(name))).toEqual([]);
+    const { token } = toolTokenRegistry.mint({ runId: `run_${randomUUID()}`, projectId: planned });
+    const answered: string[] = [];
+    for (const route of writes) {
+      if (!refuses(route) || !namesGame(route) || ALLOWED_WHILE_PLANNING[key(route)]) continue;
+      const answer = await probe(route, token, planned);
+      if (answer.status !== 403 && answer.status !== 409) answered.push(`${key(route)} → ${answer.status} ${answer.text.slice(0, 160)}`);
     }
     expect(answered).toEqual([]);
   }, 60_000);

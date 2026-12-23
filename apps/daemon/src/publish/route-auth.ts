@@ -1,9 +1,10 @@
 import type { Request, Response } from 'express';
 import { AccountError, PublishCloudError } from '../account/errors.js';
-import { authorizeProjectCaller, type ProjectCallerDeps } from '../http/project-caller.js';
+import { authorizeProjectCaller } from '../http/project-caller.js';
+import type { RouteDeps } from '../server-context.js';
 import { PublishRequestError } from './service.js';
 
-export type PublishRouteAuthDeps = ProjectCallerDeps;
+export type PublishRouteAuthDeps = RouteDeps<'db' | 'http' | 'authorizeProjectRequest' | 'authorizeProjectToolRequest'>;
 
 /** `agent` tells the route to apply the limits a run-scoped token lives under. */
 export interface PublishCaller { agent: boolean }

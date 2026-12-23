@@ -26,6 +26,20 @@ const CHARACTER_FREE = '`allowed()` takes a working token of any game for a free
 const MOTION = 'requireUserApproval in `allowed()`: moving characters belong to the account, and only the user pays for or deletes one';
 const BYOK_PROXY = 'Unused relay for a key the caller sends along; being deleted';
 
+const EXPORT = 'Reads the game and writes nothing into it';
+
+/** Write routes on one game that an agent may call before the user approves the plan. Everything else waits. */
+export const ALLOWED_WHILE_PLANNING: Readonly<Record<string, string>> = {
+  'PUT /api/projects/:id/art-style': 'Choosing the style is a step of the plan',
+  'PUT /api/projects/:id/style-reference': 'Picking a sample picture is a step of the plan',
+  'POST /api/projects/:id/media/generate': 'Concept images belong to the plan; conceptImageGuard refuses everything else',
+  'POST /api/projects/:id/archive/batch': EXPORT,
+  'POST /api/projects/:id/export': EXPORT,
+  'POST /api/projects/:id/export/html': EXPORT,
+  'POST /api/projects/:id/export/image': EXPORT,
+  'POST /api/projects/:id/export/pdf-image': EXPORT,
+};
+
 export const WRITE_ROUTE_EXCEPTIONS: Readonly<Record<string, WriteRouteException>> = {
   // Account and purchases
   'POST /api/openpixo/credits/plan-change': user(CREDITS),
