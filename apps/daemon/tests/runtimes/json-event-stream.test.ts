@@ -103,6 +103,36 @@ test('opencode json stream emits tool events', () => {
   ]);
 });
 
+test('opencode json stream shows a sub-agent as one finished task row', () => {
+  const { events, handler } = collectEvents('opencode');
+  const input = { description: 'Check the level', prompt: 'Read the level file.', subagent_type: 'explore' };
+
+  handler.feed(
+    JSON.stringify({
+      type: 'tool_use',
+      sessionID: 'ses-1',
+      part: {
+        type: 'tool',
+        tool: 'task',
+        callID: 'call-task',
+        state: {
+          status: 'completed',
+          input,
+          output: 'The level is fine.',
+          metadata: { parentSessionId: 'ses-1', sessionId: 'ses-child' },
+          time: { start: 1786723200000, end: 1786723201250 },
+        },
+      },
+    }) + '\n',
+  );
+  handler.flush();
+
+  assert.deepEqual(events, [
+    { type: 'tool_use', id: 'call-task', name: 'task', input },
+    { type: 'tool_result', toolUseId: 'call-task', content: 'The level is fine.', isError: false },
+  ]);
+});
+
 test('opencode json stream marks structured tool failures as errors', () => {
   const cases = [
     {

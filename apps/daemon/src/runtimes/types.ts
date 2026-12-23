@@ -61,13 +61,6 @@ export type RuntimeContext = {
   // same Codex Plugin and route itself into another OpenPixo workflow.
   // Operator-wide overrides remain owned by each runtime definition.
   disablePlugins?: boolean;
-  /**
-   * Enables provider-owned native Child behavior frames for an OD Next mapped
-   * Run. Runtime definitions must keep this off for ordinary Runs, and stream
-   * handlers must consume the frames as an evidence-only side channel rather
-   * than forwarding Child text into the parent UI stream.
-   */
-  observeNativeChildBehavior?: boolean;
 };
 
 export type RuntimeCapabilityMap = Record<string, boolean>;

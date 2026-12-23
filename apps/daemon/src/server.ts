@@ -251,7 +251,6 @@ import {
 import { attachCodexAppServerSession, codexCloseEvidence, type CodexAppServerSession } from './agent-protocol/codex-app-server/session.js';
 import {
   ensureDetectedRuntimeVersions,
-  getDetectedRuntimeVersions,
   ensureDetectedRuntimeCapabilities,
 } from './runtimes/detection.js';
 
@@ -7145,19 +7144,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         suppressHtmlArtifactsAfterFileWrite: def.id === 'claude',
       });
       child.stdout.on('data', (chunk) => claude.feed(chunk));
-      child.on('close', (code, signal) => {
-        claude.flush();
-        claude.finishOpenChildEvidence(
-          run.cancelRequested
-            ? 'canceled'
-            : run.terminalTrigger === 'first_output_deadline'
-              || run.terminalTrigger === 'inactivity_watchdog'
-              ? 'timeout'
-              : code === 0 && signal === null && !agentStreamError
-                ? 'complete'
-                : 'stream_incomplete',
-        );
-      });
+      child.on('close', () => claude.flush());
     } else if (def.streamFormat === CODEX_APP_SERVER_STREAM_FORMAT) {
       // codex over the JSON-RPC `app-server` transport. Everything flows
       // through `sendAgentEvent`, exactly as it does for `exec --json`: the
@@ -7232,21 +7219,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       const handler = createJsonEventStreamHandler(
         def.eventParser || def.id,
         sendAgentEvent,
-        def.id === 'opencode'
-          ? {
-              openCodeChildEvidence: {
-                cliVersion:
-                  run.preflightAgentCliVersion
-                  ?? getDetectedRuntimeVersions(def.id)?.agentCliVersion
-                  ?? '',
-                onCandidate: (candidate) => sendAgentEvent({
-                  type: 'diagnostic',
-                  name: 'opencode_child_task_candidate',
-                  ...candidate,
-                }),
-              },
-            }
-          : {},
       );
       jsonEventStreamHandler = handler;
       child.stdout.on('data', (chunk) => handler.feed(chunk));

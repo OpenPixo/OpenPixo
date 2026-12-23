@@ -1,8 +1,4 @@
 import { contextUsageParts, type ContextUsageParts } from '@openpixo/contracts';
-import {
-  createOpenCodeRootTaskEvidenceCollector,
-  type OpenCodeTaskTerminalCandidate,
-} from './opencode-child-evidence.js';
 import { OpenCodeToolEvents } from './opencode-tool-events.js';
 import { boundedRawAgentEvent } from './run-event-payload-budget.js';
 
@@ -1228,25 +1224,12 @@ export function createCodexFrameHandler(onEvent: StreamEventHandler) {
   };
 }
 
-export interface JsonEventStreamHandlerOptions {
-  openCodeChildEvidence?: {
-    rootSessionId?: string;
-    cliVersion: string;
-    onCandidate: (candidate: OpenCodeTaskTerminalCandidate) => void;
-    now?: () => number;
-  };
-}
-
 export function createJsonEventStreamHandler(
   kind: ParserKind,
   onEvent: StreamEventHandler,
-  options: JsonEventStreamHandlerOptions = {},
 ) {
   let buffer = '';
   const state: ParserState = createParserState();
-  const openCodeChildEvidence = kind === 'opencode' && options.openCodeChildEvidence
-    ? createOpenCodeRootTaskEvidenceCollector(options.openCodeChildEvidence)
-    : null;
 
   // Unrecognised lines are streamed to the browser and persisted as `raw`
   // events that nothing renders. They are bounded here, at the source, so the
@@ -1260,8 +1243,6 @@ export function createJsonEventStreamHandler(
       onEvent(boundedRawAgentEvent(line, null));
       return;
     }
-
-    openCodeChildEvidence?.observe(obj);
 
     if (kind === 'opencode' && handleOpenCodeEvent(obj, onEvent, state)) return;
     if (kind === 'codex' && handleCodexEvent(obj, onEvent, state)) return;
@@ -1291,17 +1272,5 @@ export function createJsonEventStreamHandler(
     }
   }
 
-  function childEvidenceCoverage(streamComplete: boolean) {
-    return openCodeChildEvidence?.coverage(streamComplete);
-  }
-
-  // The terminal candidates are the only carrier of the child id, its parent
-  // binding, and the native Task time window. The close handler needs them
-  // after the stream is gone in order to request each child's sanitized
-  // export, so they are read back here rather than re-derived.
-  function childEvidenceCandidates(): readonly OpenCodeTaskTerminalCandidate[] {
-    return openCodeChildEvidence?.candidates() ?? [];
-  }
-
-  return { feed, flush, childEvidenceCoverage, childEvidenceCandidates };
+  return { feed, flush };
 }

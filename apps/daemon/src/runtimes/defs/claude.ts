@@ -40,7 +40,6 @@ export const claudeAgentDef = {
       // subcommand, so we probe `claude -p --help` instead of `claude --help`.
       // Fixes issue #430: --add-dir never detected because it wasn't in global help.
       '--include-partial-messages': 'partialMessages',
-      '--forward-subagent-text': 'forwardSubagentText',
       '--agents': 'customAgents',
       '--add-dir': 'addDir',
       '--mcp-config': 'mcpConfig',
@@ -100,9 +99,6 @@ export const claudeAgentDef = {
       // is what makes the model's reasoning observable at all.
       if (caps.thinkingDisplay) {
         args.push('--thinking-display', 'summarized');
-      }
-      if (runtimeContext.observeNativeChildBehavior === true && caps.forwardSubagentText) {
-        args.push('--forward-subagent-text');
       }
       if (options.model && options.model !== 'default') {
         args.push('--model', options.model);

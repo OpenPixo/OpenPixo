@@ -22,12 +22,6 @@
 import { contextUsageParts } from '@openpixo/contracts';
 import { createRoleMarkerGuard, type RoleMarkerGuard } from '../role-marker-guard.js';
 import {
-  createClaudeChildEvidenceCollector,
-  type ClaudeChildRuntimeFact,
-  type ClaudeChildToolRuntimeFact,
-  type ClaudeOpenChildTerminationReason,
-} from './claude-child-evidence.js';
-import {
   createToolInputPathScanner,
   type ToolInputPathScanner,
 } from './tool-input-path-scanner.js';
@@ -106,11 +100,6 @@ function perRequestUsageFrom(usage: unknown): ClaudePerRequestUsage | null {
 
 export interface ClaudeStreamHandlerOptions {
   suppressHtmlArtifactsAfterFileWrite?: boolean;
-  onChildRuntimeFact?: (fact: ClaudeChildRuntimeFact) => void;
-  onChildToolRuntimeFact?: (fact: ClaudeChildToolRuntimeFact) => void;
-  childEvidenceNow?: () => number;
-  /** Consume forwarded Child frames only as native evidence, never as parent UI output. */
-  suppressForwardedSubagentEvents?: boolean;
   /** 墙上时间。只用来给在途那一行盖一个不动的计时起点;测试注入。 */
   now?: () => number;
 }
@@ -121,15 +110,6 @@ export function createClaudeStreamHandler(
 ) {
   let buffer = '';
   const now = options.now ?? (() => Date.now());
-  const childEvidence = options.onChildRuntimeFact || options.onChildToolRuntimeFact
-    ? createClaudeChildEvidenceCollector({
-        ...(options.onChildRuntimeFact ? { onFact: options.onChildRuntimeFact } : {}),
-        ...(options.onChildToolRuntimeFact
-          ? { onToolFact: options.onChildToolRuntimeFact }
-          : {}),
-        ...(options.childEvidenceNow ? { now: options.childEvidenceNow } : {}),
-      })
-    : null;
 
   // Per-content-block scratch, keyed by `${messageId}:${blockIndex}`.
   const blocks = new Map<string, BlockState>();
@@ -740,15 +720,6 @@ export function createClaudeStreamHandler(
   function handleObject(obj: unknown) {
     if (!isRecord(obj)) return;
 
-    childEvidence?.observe(obj);
-    if (
-      options.suppressForwardedSubagentEvents === true &&
-      typeof obj.parent_tool_use_id === 'string' &&
-      obj.parent_tool_use_id.trim().length > 0
-    ) {
-      return;
-    }
-
     if (obj.type === 'system' && obj.subtype === 'init') {
       onEvent({
         type: 'status',
@@ -1238,15 +1209,7 @@ export function createClaudeStreamHandler(
     if (text) emitGuardedText(msgId, text, 'text_delta');
   }
 
-  function finishOpenChildEvidence(reason: ClaudeOpenChildTerminationReason): void {
-    childEvidence?.finishOpenChildren(reason);
-  }
-
-  function childEvidenceCoverage() {
-    return childEvidence?.coverage();
-  }
-
-  return { feed, flush, finishOpenChildEvidence, childEvidenceCoverage };
+  return { feed, flush };
 }
 
 function stringifyToolResult(content: unknown): string {
