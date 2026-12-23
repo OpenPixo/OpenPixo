@@ -2,7 +2,10 @@ import type { Express } from 'express';
 
 export interface RouteRegistration {
   method: string;
+  /** The path as registered; for a regular expression, its source text. */
   path: string;
+  /** The regular expression itself, when the route was registered with one. */
+  pattern?: RegExp;
 }
 
 const routeInventorySymbol = Symbol.for('openpixo.routeInventory');
@@ -30,6 +33,8 @@ export function installRouteRegistrationGuard(app: Express): void {
     (app as any)[method] = (path: unknown, ...handlers: unknown[]) => {
       if (typeof path === 'string') {
         inventory.push({ method: method.toUpperCase(), path });
+      } else if (path instanceof RegExp) {
+        inventory.push({ method: method.toUpperCase(), path: String(path), pattern: path });
       }
       const key = guardedRouteKey(method, path);
       if (key) {

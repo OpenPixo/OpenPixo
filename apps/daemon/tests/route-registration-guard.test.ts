@@ -2,6 +2,7 @@ import express from 'express';
 import { describe, expect, it } from 'vitest';
 
 import {
+  getRouteRegistrationInventory,
   guardedRouteKey,
   installRouteRegistrationGuard,
 } from '../src/route-registration-guard.js';
@@ -36,5 +37,14 @@ describe('route registration guard', () => {
     expect(() => {
       app.get('/api/runs', (_req, res) => res.end());
     }).not.toThrow();
+  });
+
+  it('records a route registered with a regular expression', () => {
+    const app = express();
+    installRouteRegistrationGuard(app);
+    const pattern = /^\/api\/projects\/([^/]+)\/raw\/(.+)$/u;
+    app.delete(pattern, (_req, res) => res.end());
+
+    expect(getRouteRegistrationInventory(app)).toEqual([{ method: 'DELETE', path: String(pattern), pattern }]);
   });
 });
