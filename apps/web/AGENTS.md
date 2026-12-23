@@ -14,7 +14,7 @@ Use `@openpixo/components` primitives such as `Button` and `VisuallyHidden`. Avo
 
 ## i18n keys
 
-- Add UI keys to `Dict` in `src/i18n/types.ts` and both complete dictionaries in `src/i18n/locales/` (`en.ts` and `zh-CN.ts`). Run the locale test below.
+- Add each UI key to both dictionaries in `src/i18n/locales/`, `en.ts` and `zh-CN.ts`. `Dict` in `src/i18n/types.ts` takes its keys from `en.ts`, so typecheck fails when `zh-CN.ts` misses a key or has an extra one. Put notes about a key in `en.ts`. Run the locale test below.
 - `src/i18n/index.tsx` resolves a supported manual choice, then desktop OS language, browser languages and finally English. Chinese language tags map to `zh-CN`. Keep content languages and plugin/skill translations independent of UI locales.
 - Recipe forms use `label_i18n`, `placeholder_i18n`, `optionLabels_i18n` and, for free text only, `default_i18n` in `pixo.json`. Preserve the original `options` values. Check [recipe translation coverage](../../e2e/tests/recipes/form-translations.test.ts).
 

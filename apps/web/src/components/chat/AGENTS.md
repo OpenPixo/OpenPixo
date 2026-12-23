@@ -4,7 +4,7 @@
 
 ## 0. 界面文案
 
-沿用已确认的设计文案。执行记录复用 `chat.record.*`。新增可见文字和无障碍标签都要补齐 `src/i18n/types.ts`、`src/i18n/locales/en.ts` 和 `src/i18n/locales/zh-CN.ts`。
+沿用已确认的设计文案。执行记录复用 `chat.record.*`。新增可见文字和无障碍标签都要补齐 `src/i18n/locales/en.ts` 和 `src/i18n/locales/zh-CN.ts`。
 
 ## 1. 分层
 

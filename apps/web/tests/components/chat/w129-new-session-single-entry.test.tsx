@@ -168,7 +168,8 @@ describe('③ 删干净:`chat.new` 这个 key 跟着它的按钮一起撤', () =
   });
 
   it('`chat.new` 从 Dict 与 2 本词典里一起撤掉', () => {
-    expect(src('i18n/types.ts')).not.toMatch(/^\s*'chat\.new':/m);
+    /* `Dict` 的键从 `en.ts` 推出来 */
+    expect(src('i18n/locales/en.ts')).not.toMatch(/^\s*['"]chat\.new['"]:/m);
     Object.entries(LOCALES).forEach(([locale, dict]) => {
       expect(
         (dict as unknown as Record<string, unknown>)['chat.new'],
