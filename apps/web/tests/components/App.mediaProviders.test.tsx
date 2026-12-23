@@ -105,6 +105,9 @@ vi.mock('../../src/components/SettingsDialog', () => ({
       >
         Save media provider
       </button>
+      <button type="button" onClick={() => onPersist({ ...initial, gameExperience: 'some' })}>
+        Save game experience
+      </button>
       <button type="button" onClick={onClose}>
         Close settings
       </button>
@@ -282,6 +285,25 @@ describe('App media provider sync flows', () => {
     );
     // Provider keys have an endpoint of their own; no other setting changed.
     expect(settingsWrites()).toEqual([]);
+  });
+
+  it('leaves saved provider keys alone when another setting is saved', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ config: {} })));
+    mockedLoadConfig.mockReturnValue({
+      ...baseConfig,
+      privacyDecisionAt: 1778244000000,
+      mediaProviders: { openai: { apiKey: 'media-key', baseUrl: '', model: '' } },
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Open media settings' }));
+    const save = await screen.findByRole('button', { name: 'Save game experience' });
+    // Startup hands over what this browser kept, the keys on their own.
+    await waitFor(() => expect(mockedSyncMediaProvidersToDaemon).toHaveBeenCalledTimes(1));
+    mockedSyncMediaProvidersToDaemon.mockClear();
+
+    fireEvent.click(save);
+    await waitFor(() => expect(settingsWrites().at(-1)).toEqual({ gameExperience: 'some' }));
+    expect(mockedSyncMediaProvidersToDaemon).not.toHaveBeenCalled();
   });
 
   it('opens the media section when generation requests provider setup', async () => {

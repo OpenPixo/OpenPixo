@@ -86,6 +86,7 @@ import {
   DEFAULT_NOTIFICATIONS,
   fetchMediaProvidersFromDaemon,
   hasAnyConfiguredProvider,
+  isSameConfigValue,
   loadConfig,
   mergeDaemonConfig,
   mergeDaemonMediaProviders,
@@ -1344,6 +1345,7 @@ function AppInner() {
     const { mediaProviders } = latestPersistedConfigRef.current;
     const shouldSyncMediaProviders =
       daemonMediaProvidersFetchState === 'ok'
+      && (forceMediaProviderSync || !isSameConfigValue(base.mediaProviders, after.mediaProviders))
       && shouldSyncMediaProvidersOnSave(mediaProviders, { force: forceMediaProviderSync });
     const [result] = await Promise.all([
       saving,
