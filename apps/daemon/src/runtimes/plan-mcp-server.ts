@@ -39,8 +39,9 @@ class PlanRefusal extends Error {}
 const refuse = (message: string) => new PlanRefusal(message);
 // Codex reads the user's own notes (`~/.codex/AGENTS.md`), which can send it to a file elsewhere first.
 const outside = () => refuse('Planning can read only visible files inside this game folder. Use a path relative to it, such as README.md. '
-  + 'A personal note kept elsewhere is not needed here: OpenPixo already set the image model and tools for this turn. '
-  + 'Go on without it, sample pictures included; there is nothing to ask the user.');
+  + 'If your standing instructions sent you to a file elsewhere, go on without it and still make the sample pictures: '
+  + 'OpenPixo already set the image model and tools for this turn. '
+  + 'If the user asked for it or linked its folder, tell them planning cannot open it, and that they can paste it or copy it into the game folder.');
 const unlistedSkill = () => refuse('That is not a skill file for this turn. Use read with a SKILL.md path from Project skills, or with a .md file that skill names beside it.');
 const UNEXPLAINED = 'Check the planning action and project path. If a generation timed out, check its status before retrying.';
 const IMAGE = /\.(png|webp|jpe?g)$/iu;
@@ -112,7 +113,7 @@ type PlanAnswer = { text: string; isError: boolean; picture?: Picture };
 async function picture(file: string): Promise<Picture> {
   const { imageLookDataUrl } = await import('../openpixo-agent/look.js');
   const [, mimeType, data] = /^data:([^;]+);base64,(.*)$/su.exec(await imageLookDataUrl(await readFile(file)).catch(() => '')) ?? [];
-  if (!mimeType || !data) throw refuse('That image could not be opened. Check that the picture was finished.');
+  if (!mimeType || !data) throw refuse('That image could not be opened: it is not finished, not a picture, or too large to look at.');
   return { data, mimeType };
 }
 
@@ -139,8 +140,10 @@ async function plan(input: unknown, host: PlanHost): Promise<PlanAnswer> {
     if (!/^[\w-]+(?:[./][\w-]+)*$/u.test(value)) throw refuse('Use the exact id that the list or the task returned.');
     return encodeURIComponent(value);
   };
+  /** A path as the agent wrote it, in the one spelling the checks know. Each part is still checked. */
+  const gamePath = (key: string) => required(key).replaceAll('\\', '/').replace(/^(?:\.\/)+/u, '');
   const image = async (key: string) => {
-    const value = required(key);
+    const value = gamePath(key);
     if (!IMAGE.test(value) || !(await entry(host.project, value)).stat.isFile()) throw refuse(`${key} must be a png, webp or jpg inside this game folder.`);
     return value;
   };
@@ -171,7 +174,7 @@ async function plan(input: unknown, host: PlanHost): Promise<PlanAnswer> {
     case 'list':
     case 'read': {
       const list = action === 'list';
-      const file = list && args.path === undefined ? '' : required('path');
+      const file = list && args.path === undefined ? '' : gamePath('path');
       if (file.split('/')[0] !== SKILLS_CWD_ALIAS) return { text: await inspect(host.project, file, list), isError: false };
       if (list) throw unlistedSkill();
       return { text: await readSkill(host.skills, file), isError: false };
@@ -188,13 +191,14 @@ async function plan(input: unknown, host: PlanHost): Promise<PlanAnswer> {
       const file = path.join(host.project, await image('path'));
       const question = required('question');
       const answer = await api('/api/tools/look', 'POST', { path: file, question });
-      // 409: this agent is not the OpenPixo-credits one, which cannot see pictures, so it looks for itself.
-      if (answer.status !== 409) return answer;
+      // This agent is not the OpenPixo-credits one, which cannot see pictures, so it looks for itself.
+      // Any other 409 is that agent's own run having ended, and says why.
+      if (answer.status !== 409 || !/"code":\s*"CONFLICT"/u.test(answer.text)) return answer;
       return { picture: await picture(file), text: `This is ${args.path}. Check it yourself: ${question}`, isError: false };
     }
     case 'wait': return waitForTask('/api/media/tasks/' + id() + '/wait');
     case 'concept': {
-      const output = required('path');
+      const output = gamePath('path');
       if (!/^concept\/[a-z0-9][a-z0-9_-]{0,99}\.png$/u.test(output) || !visible(path.basename(output))) {
         throw refuse('Save the sample as concept/name.png. The name takes lowercase letters, numbers, - and _.');
       }

@@ -93,10 +93,17 @@ describe('structured planning operations', () => {
       expect(message).not.toContain('claude');
       expect(message).not.toContain(root);
       // A personal Codex note that pointed to such a file made one agent skip the sample pictures
-      // and another ask a newcomer how to handle "unreadable media preferences".
-      expect(message).toMatch(/go on without it, sample pictures included/i);
-      expect(message).toMatch(/nothing to ask the user/i);
+      // and another ask a newcomer how to handle "unreadable media preferences". A file the user
+      // asked for or linked is another matter: the user must hear that it was not read.
+      expect(message).toMatch(/standing instructions[^.]*go on without it[^.]*sample pictures/i);
+      expect(message).toMatch(/if the user asked for it[^.]*tell them/i);
     }
+    // Correct files in the Windows spelling are opened, not refused as if they lay elsewhere.
+    await writeFile(path.join(project, 'concept', 'notes.md'), 'NOTES');
+    for (const same of ['concept\\notes.md', './concept/notes.md', '.\\concept\\notes.md']) {
+      expect(JSON.stringify(await call({ action: 'read', path: same })), same).toContain('NOTES');
+    }
+    expect(await reason({ action: 'read', path: '..\\outside' })).toMatch(/only .*this game/i);
     expect(await reason({ action: 'look', path: 'concept/style-1.png' })).toContain('path, question');
     expect(await reason({ action: 'concept', model: 'image', prompt: 'fox', path: 'art/fox.png' })).toContain('concept/');
     expect(await reason({ action: 'concept', model: 'image', prompt: 'fox', path: 'concept/style-1.png' })).toMatch(/already exists/i);
@@ -122,6 +129,7 @@ describe('structured planning operations', () => {
       expect(await text('.pixo-skills/game-key-image-0123456789/SKILL.md')).toBe('KEY IMAGE WORKFLOW');
       expect(await text('.pixo-skills/game-key-image-0123456789/references/looks.md')).toBe('LOOKS');
       expect(await text('.pixo-skills/game-key-image-0123456789')).toBe('KEY IMAGE WORKFLOW');
+      expect(await text('.pixo-skills\\game-key-image-0123456789\\references\\looks.md')).toBe('LOOKS');
       expect(await readdir(project)).toHaveLength(2);
     });
 
@@ -129,6 +137,7 @@ describe('structured planning operations', () => {
       for (const file of [
         '.pixo-skills/another-0123456789/SKILL.md', '.pixo-skills/game-key-image-0123456789/secret.json',
         '.pixo-skills/game-key-image-0123456789/../../outside', '.pixo-skills/game-key-image-0123456789/references/none.md', '.pixo-skills/',
+        '.pixo-skills\\game-key-image-0123456789\\..\\..\\outside',
       ]) {
         const message = await reason({ action: 'read', path: file });
         expect(message, file).toContain('Project skills');
@@ -196,6 +205,17 @@ describe('structured planning operations', () => {
     expect(width).toBeLessThanOrEqual(2048);
     expect(note!.text).toContain('Is the score readable?');
     expect(note!.text).not.toContain('open the image directly');
+  });
+
+  // The gateway also answers 409 once the hosted run itself has ended, with the reason.
+  it('passes on why a hosted look failed instead of handing a text-only agent the picture', async () => {
+    await mkdir(path.join(project, 'concept'));
+    await writeFile(path.join(project, 'concept', 'style-1.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0]));
+    request.mockImplementation(async () => Response.json({ error: { code: 'INSUFFICIENT_CREDITS', message: 'You are out of credits.' } }, { status: 409 }));
+    const { result } = await call({ action: 'look', path: 'concept/style-1.png', question: 'Is it?' }) as { result: { isError: boolean; content: Array<{ type: string; text?: string }> } };
+    expect(result.isError).toBe(true);
+    expect(result.content.map((block) => block.type)).toEqual(['text']);
+    expect(result.content[0]!.text).toContain('You are out of credits.');
   });
 
   it('keeps the answer of the image viewer for the agent that needs one', async () => {
