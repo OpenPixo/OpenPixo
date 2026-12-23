@@ -283,3 +283,27 @@ test('a re-probe that cannot answer keeps the last answered sign-in; a real sign
   await detectAgents();
   expect((await getDetectedAgents())[0]?.authStatus).toBe('unknown');
 });
+
+// First test games (2026-12-23): while other games were being made, `codex debug models` took
+// 5.4 s and met its 5 s limit, so the picker offered an old built-in list that the wanted model
+// was not in, and a rescan brought the same list back.
+test('a re-probe that cannot list the models keeps the last listed ones; a new list still replaces them', async () => {
+  const { detectAgents, getDetectedAgents } = await import('../../src/runtimes/detection.js');
+  const { isKnownModel } = await import('../../src/runtimes/models.js');
+  await detectAgents();
+  state.defs[0]!.fetchModels.mockRejectedValue(new Error('timed out'));
+  await detectAgents();
+  expect((await getDetectedAgents())[0]).toMatchObject({ modelsSource: 'live', models: [{ id: 'initial' }] });
+  expect(isKnownModel(state.defs[0] as never, 'initial')).toBe(true);
+  state.defs[0]!.fetchModels.mockResolvedValue([{ id: 'updated', label: 'Updated model' }]);
+  await detectAgents();
+  expect((await getDetectedAgents())[0]?.models.map((model) => model.id)).toEqual(['updated']);
+});
+
+test('a CLI that can no longer be started does not keep its listed models', async () => {
+  const { detectAgents, getDetectedAgents } = await import('../../src/runtimes/detection.js');
+  await detectAgents();
+  state.exec.mockRejectedValue(Object.assign(new Error('gone'), { code: 'ENOENT' }));
+  await detectAgents();
+  expect((await getDetectedAgents())[0]).toMatchObject({ available: false, modelsSource: 'fallback', models: [] });
+});

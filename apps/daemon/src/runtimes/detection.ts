@@ -861,6 +861,17 @@ function keepAnsweredSignIn(previous: DetectedAgent | undefined, next: DetectedA
   return { ...rest, authStatus: 'ok', ...(diagnostics ? { diagnostics } : {}) };
 }
 
+/**
+ * The same for the model list: a listing that failed or ran out of time says nothing about the
+ * models, so the last list this executable gave stands instead of the built-in one, which can be
+ * years behind and lack the model the user picked.
+ */
+function keepListedModels(previous: DetectedAgent | undefined, next: DetectedAgent): DetectedAgent {
+  if (previous?.modelsSource !== 'live' || next.modelsSource !== 'fallback' || !next.available
+    || previous.path !== next.path) return next;
+  return { ...next, models: previous.models, modelsSource: 'live' };
+}
+
 export async function detectAgent(
   def: RuntimeAgentDef,
   configuredEnv: Record<string, string> = {},
@@ -882,6 +893,7 @@ export async function detectAgent(
       // A broken adapter must not blank the picker or its healthy peers.
       agent = unavailableAgent(def, [], undefined, configuredEnv);
     }
+    agent = keepListedModels(snapshot.agent, agent);
     snapshot.agent = keepAnsweredSignIn(snapshot.agent, agent);
     snapshot.expiresAt = Date.now() + DETECTION_TTL_MS;
     // A probe for an old configuration may finish after a new one. Only the

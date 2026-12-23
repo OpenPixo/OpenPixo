@@ -296,6 +296,11 @@ export function codexNeedsDangerFullAccessSandbox(
   return env.PIXO_CODEX_SANDBOX?.trim() === 'danger-full-access';
 }
 
+// `codex debug models` and `codex login status` take about 4 s on Windows, and 5.4 s was measured
+// while other work was going on. An answer given up on shows the built-in models or an
+// unverified sign-in, so both get plenty of time; a CLI that answers sooner is not held back.
+const CODEX_PROBE_TIMEOUT_MS = 15_000;
+
 export const codexAgentDef = {
     id: 'codex',
     name: 'Codex CLI',
@@ -307,11 +312,11 @@ export const codexAgentDef = {
     listModels: {
       args: ['debug', 'models'],
       parse: parseCodexDebugModels,
-      timeoutMs: 5000,
+      timeoutMs: CODEX_PROBE_TIMEOUT_MS,
     },
     authProbe: {
       args: ['login', 'status'],
-      timeoutMs: 5000,
+      timeoutMs: CODEX_PROBE_TIMEOUT_MS,
     },
     fallbackModels: [
       DEFAULT_MODEL_OPTION,
