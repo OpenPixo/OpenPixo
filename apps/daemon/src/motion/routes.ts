@@ -43,6 +43,12 @@ const rigMode = (value: unknown): MotionRigMode | undefined => {
   const found = MOTION_RIG_MODES.find(m => m === value);
   return found ?? invalid();
 };
+/** The price the user agreed to, a number or, in a form, its digits. Without it nothing is compared; one that is no price is refused. */
+function agreedPrice(value: unknown): { expectedCredits?: number } {
+  if (value === undefined) return {};
+  const credits = typeof value === 'string' && /^\d{1,9}$/u.test(value) ? Number(value) : value;
+  return typeof credits === 'number' && Number.isSafeInteger(credits) && credits >= 0 ? { expectedCredits: credits } : invalid();
+}
 const param = (req: Request, name: string): string => String(req.params[name]);
 const id = (req: Request): string => { const value = param(req, 'id'); return MOTION_ID.test(value) ? value : (() => { throw new MotionError('MOTION_NOT_FOUND'); })(); };
 
@@ -177,7 +183,7 @@ export function registerMotionRoutes(app: Express, ctx: RegisterMotionRoutesDeps
     if (!recheckUserApproval(req, res)) return;
     const mode = rigMode(o.mode);
     const requestId = o.requestId === undefined || o.requestId === '' ? randomUUID() : typeof o.requestId === 'string' && REQUEST_ID.test(o.requestId) ? o.requestId : invalid();
-    return cloud.paint({ text: words(o.text, Boolean(given)), ...(mode ? { mode } : {}), ...(given ? { picture: given } : {}), requestId });
+    return cloud.paint({ text: words(o.text, Boolean(given)), ...(mode ? { mode } : {}), ...(given ? { picture: given } : {}), requestId, ...agreedPrice(o.expectedCredits) });
   });
   on('get', '/api/motion/portraits/:id', 'read', req => cloud.portrait(id(req)));
   on('get', '/api/motion/portraits/:id/picture', 'read', async (req, res) => sendFile(res, await files.portrait(id(req)), 'image/png'));
@@ -191,7 +197,7 @@ export function registerMotionRoutes(app: Express, ctx: RegisterMotionRoutesDeps
     return cloud.orderLivingCg({
       name: title(o.name), picture: given,
       removeUi: flag(o.removeUi, false), hairBangs: flag(o.hairBangs, true), parallax: flag(o.parallax, true),
-      requestId,
+      requestId, ...agreedPrice(o.expectedCredits),
     });
   });
 
@@ -199,7 +205,7 @@ export function registerMotionRoutes(app: Express, ctx: RegisterMotionRoutesDeps
   on('post', '/api/motion/jobs', 'motion-order', async req => {
     const o = record(req.body);
     if (typeof o.portraitId !== 'string' || !MOTION_ID.test(o.portraitId) || typeof o.requestId !== 'string' || !REQUEST_ID.test(o.requestId)) return invalid();
-    return cloud.order({ portraitId: o.portraitId, name: title(o.name), requestId: o.requestId });
+    return cloud.order({ portraitId: o.portraitId, name: title(o.name), requestId: o.requestId, ...agreedPrice(o.expectedCredits) });
   });
   on('get', '/api/motion/jobs/:id', 'read', req => cloud.job(id(req)));
 

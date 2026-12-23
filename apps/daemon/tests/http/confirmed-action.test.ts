@@ -145,9 +145,10 @@ describe('protected HTTP operations', () => {
     expect(confirmationMessage(scope, 'PUT', { path: null })).toContain('OFF');
   });
 
-  it('shows the price a Workshop purchase will be held to', () => {
+  it('shows the price a Workshop purchase or a moving character will be held to', () => {
     const message = confirmationMessage({ action: 'store-purchase', projectId: null }, 'POST', { name: 'openpixo/paid', expectedCredits: 600 });
     expect(message).toContain('Item / 商品   openpixo/paid\nCredits / 积分   600');
+    expect(confirmationMessage({ action: 'motion-order', projectId: null }, 'POST', { name: 'PRIVATE', expectedCredits: 250 })).toContain('Credits / 积分   250');
   });
 
   it('never copies credentials or arbitrary prose into the system dialog', () => {
