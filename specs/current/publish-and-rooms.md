@@ -63,7 +63,10 @@ includes only `index.html` initially. Select scripts, styles and dynamically
 loaded assets too. The daemon checks each selected path, size and SHA-256
 again before export or upload. A changed file requires another review.
 Agent tokens cannot confirm this selection. Hidden files, links, source
-maps and known credential files stay out of public output.
+maps and known credential files stay out of public output. In a build
+directory, a file or folder whose name looks private, such as `history.json`
+or `secrets/`, stops the export or upload and is named. Leaving it out
+without a word would break a game that loads it.
 
 In the CLI, run `pixo game export --project <id> --review-files` and save the
 JSON outside the project. Remove unwanted records from `files` and keep
