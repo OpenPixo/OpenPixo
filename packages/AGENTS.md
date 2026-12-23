@@ -18,7 +18,7 @@ Each directory below is a package under `packages/` with the matching `@openpixo
 | `download` | Resumable, checksum-verified transfers, deduplication, locking, inspection, removal, copy-and-clear and pruning. Callers supply identity and storage base. |
 | `metatool` | Reusable hashing, checks and writes for local build metadata. Each tool owns its `meta.json`. |
 | `release` | Pure channel, version, metadata, storage prefix, namespace and app identity rules. No files, GitHub/R2 calls, builds or workflows. |
-| `launcher-proto` | Launcher validation, paths, runtime and cleanup descriptors, target selection and after-quit arguments. Launchers own process orchestration. |
+| `launcher-proto` | Launcher validation, paths, runtime and cleanup descriptors, target selection and after-quit arguments. Also the settings an installer bakes into `openpixo-config.json` ([baked-config.ts](launcher-proto/src/baked-config.ts)): writing, reading and the daemon's environment names. Launchers own process orchestration. |
 | `standalone` | Signed distribution metadata, verified resources, generation state, namespace bindings and handoff to the selected launcher. Keep it independent of apps and shells. |
 | `sidecar-proto` | OpenPixo business actions, DTOs and status shapes. |
 | `sidecar` | Generic client, process stamp, private transport, resource ownership, generation fencing and lifecycle operations. |

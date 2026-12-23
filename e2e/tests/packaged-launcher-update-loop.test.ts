@@ -11,20 +11,18 @@ import { T } from "@/timeouts";
 
 const LAUNCHER_SCHEMA_VERSION = 1;
 const UPDATE_DOWNLOADED = "downloaded";
-const HISTORICAL_OUTER_RELAY_URL = "https://relay.outer.example/v1";
-const PAYLOAD_RELAY_URL = "https://relay.payload.example/v2";
+const HISTORICAL_OUTER_USAGE_URL = "https://usage.outer.example";
+const PAYLOAD_USAGE_URL = "https://usage.payload.example";
 
 type PackagedConfigLike = {
-  amrProfile: null;
   appVersion: string;
   daemonCliEntry: null;
   daemonSidecarEntry: null;
   namespace: string;
   namespaceBaseRoot: string;
   nodeCommand: null;
-  usageEventsUrl: null;
   resourceRoot: string;
-  telemetryRelayUrl: string | null;
+  services: { usageEventsUrl?: string };
   webOutputMode: "server";
   webSidecarEntry: null;
   webStandaloneRoot: null;
@@ -71,14 +69,12 @@ type PackagedPathsModule = {
 
 type PackagedLauncherRuntime = {
   config: {
-    amrProfile: string | null;
     appVersion: string | null;
     daemonCliEntry: string | null;
     daemonSidecarEntry: string | null;
     nodeCommand: string | null;
-    usageEventsUrl: string | null;
     resourceRoot: string;
-    telemetryRelayUrl: string | null;
+    services: { usageEventsUrl?: string };
     webOutputMode: "server" | "standalone";
     webSidecarEntry: string | null;
     webStandaloneRoot: string | null;
@@ -112,20 +108,11 @@ type PackagedSidecarsModule = {
     },
     paths: PackagedPaths,
     options: {
-      appVersion: string | null;
-      amrProfile: string | null;
-      daemonCliEntry: string | null;
-      daemonSidecarEntry: string | null;
+      config: PackagedLauncherRuntime["config"];
       electronNodeCommand: string | null;
       mcpBootstrapArgs: readonly string[];
       mcpBootstrapCommand: string | null;
-      nodeCommand: string | null;
-      usageEventsUrl: string | null;
       requireDesktopAuth: boolean;
-      telemetryRelayUrl: string | null;
-      webOutputMode: "server" | "standalone";
-      webSidecarEntry: string | null;
-      webStandaloneRoot: string | null;
     },
   ) => Promise<{ close(): Promise<void> }>;
 };
@@ -201,7 +188,7 @@ const client = SidecarFactory.create({
         await mkdir(resources.dataRoot, { recursive: true });
         await writeFile(
           join(resources.dataRoot, "captured-daemon-env.json"),
-          JSON.stringify({ telemetryRelayUrl: process.env.PIXO_TELEMETRY_RELAY_URL ?? null }),
+          JSON.stringify({ usageEventsUrl: process.env.PIXO_USAGE_EVENTS_URL ?? null }),
         );
       }
       return {
@@ -224,16 +211,14 @@ await client.waitUntilStopped();
 
 function fakePackagedConfig(root: string, testCase: PlatformCase): PackagedConfigLike {
   return {
-    amrProfile: null,
     appVersion: testCase.currentVersion,
     daemonCliEntry: null,
     daemonSidecarEntry: null,
     namespace: testCase.namespace,
     namespaceBaseRoot: join(root, "namespaces"),
     nodeCommand: null,
-    usageEventsUrl: null,
     resourceRoot: join(root, "installed", "resources", "openpixo"),
-    telemetryRelayUrl: HISTORICAL_OUTER_RELAY_URL,
+    services: { usageEventsUrl: HISTORICAL_OUTER_USAGE_URL },
     webOutputMode: "server",
     webSidecarEntry: null,
     webStandaloneRoot: null,
@@ -330,7 +315,7 @@ async function writeExtractedWindowsPayload(destinationRoot: string, testCase: P
       appVersion: testCase.promotedVersion,
       daemonSidecarEntryRelative: "prebundled/daemon/daemon-sidecar.mjs",
       nodeCommandRelative: "openpixo/bin/node.exe",
-      telemetryRelayUrl: PAYLOAD_RELAY_URL,
+      usageEventsUrl: PAYLOAD_USAGE_URL,
       webOutputMode: "standalone",
       webSidecarEntryRelative: "prebundled/web/web-sidecar.mjs",
     })}\n`,
@@ -366,7 +351,7 @@ async function writeExtractedMacPayload(destinationRoot: string, testCase: Platf
       appVersion: testCase.promotedVersion,
       daemonSidecarEntryRelative: "prebundled/daemon/daemon-sidecar.mjs",
       nodeCommandRelative: "openpixo/bin/node",
-      telemetryRelayUrl: PAYLOAD_RELAY_URL,
+      usageEventsUrl: PAYLOAD_USAGE_URL,
       webOutputMode: "standalone",
       webSidecarEntryRelative: "prebundled/web/web-sidecar.mjs",
     })}\n`,
@@ -539,8 +524,8 @@ describe("packaged launcher payload update loop", () => {
       expect(promoted.targetVersion).toBe(testCase.promotedVersion);
       expect(promoted.config.appVersion).toBe(testCase.promotedVersion);
       expect(promoted.config.resourceRoot).toBe(testCase.expectedResourceRoot(paths.installationRoot, config.namespace));
-      expect(promoted.config.telemetryRelayUrl).toBe(PAYLOAD_RELAY_URL);
-      const sidecarNamespace = `payload-relay-${process.pid}-${Date.now()}`;
+      expect(promoted.config.services.usageEventsUrl).toBe(PAYLOAD_USAGE_URL);
+      const sidecarNamespace = `payload-services-${process.pid}-${Date.now()}`;
       const sidecars = await startPackagedSidecars({
         app: "desktop",
         base: promoted.paths.runtimeRoot,
@@ -549,29 +534,20 @@ describe("packaged launcher payload update loop", () => {
         namespace: sidecarNamespace,
         source: SIDECAR_SOURCES.PACKAGED,
       }, promoted.paths, {
-        appVersion: promoted.config.appVersion,
-        amrProfile: promoted.config.amrProfile,
-        daemonCliEntry: promoted.config.daemonCliEntry,
-        daemonSidecarEntry: promoted.config.daemonSidecarEntry,
-        electronNodeCommand: null,
-        mcpBootstrapArgs: [],
-        mcpBootstrapCommand: null,
         // The synthetic payload contains fixture files, not a platform Node
         // binary. Use the test process's Node while preserving the real
         // startPackagedSidecars -> spawnSidecarChild environment path.
-        nodeCommand: process.execPath,
-        usageEventsUrl: promoted.config.usageEventsUrl,
+        config: { ...promoted.config, nodeCommand: process.execPath },
+        electronNodeCommand: null,
+        mcpBootstrapArgs: [],
+        mcpBootstrapCommand: null,
         requireDesktopAuth: true,
-        telemetryRelayUrl: promoted.config.telemetryRelayUrl,
-        webOutputMode: promoted.config.webOutputMode,
-        webSidecarEntry: promoted.config.webSidecarEntry,
-        webStandaloneRoot: promoted.config.webStandaloneRoot,
       });
       try {
         const daemonEnv = JSON.parse(
           await readFile(join(promoted.paths.dataRoot, "captured-daemon-env.json"), "utf8"),
-        ) as { telemetryRelayUrl: string | null };
-        expect(daemonEnv.telemetryRelayUrl).toBe(PAYLOAD_RELAY_URL);
+        ) as { usageEventsUrl: string | null };
+        expect(daemonEnv.usageEventsUrl).toBe(PAYLOAD_USAGE_URL);
       } finally {
         await sidecars.close();
       }
@@ -1019,16 +995,14 @@ async function checkPackagedUpdate(scenario: FloorScenario): Promise<{
   const root = await mkdtemp(join(tmpdir(), "pixo-reinstall-floor-"));
   try {
     const config: PackagedConfigLike = {
-      amrProfile: null,
       appVersion: runningVersion,
       daemonCliEntry: null,
       daemonSidecarEntry: null,
       namespace: "default",
       namespaceBaseRoot: join(root, "namespaces"),
       nodeCommand: null,
-      usageEventsUrl: null,
       resourceRoot: join(root, "installed", "resources", "openpixo"),
-      telemetryRelayUrl: null,
+      services: {},
       webOutputMode: "server",
       webSidecarEntry: null,
       webStandaloneRoot: null,

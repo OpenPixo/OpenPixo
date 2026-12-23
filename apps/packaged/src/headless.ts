@@ -2,7 +2,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { parseOpenPixoCloudConfig } from "@openpixo/contracts";
+import { bakedServicesFromEnv } from "@openpixo/launcher-proto";
 import {
   APP_KEYS,
   OPENPIXO_SIDECAR_CONTRACT,
@@ -50,21 +50,14 @@ function resolveHeadlessConfig(): PackagedConfig {
     ?? join(__dirname, "..", "..", "..", "openpixo");
 
   return {
-    
     appVersion: null,
-    cloud: parseOpenPixoCloudConfig(process.env.PIXO_CLOUD_URL, process.env.PIXO_CLOUD_ANON_KEY, process.env.PIXO_AGENT_URL, process.env.PIXO_CHARACTER_URL),
     daemonCliEntry: null,
     daemonSidecarEntry: null,
     namespace,
     namespaceBaseRoot,
     nodeCommand: null,
     resourceRoot,
-    telemetryRelayUrl:
-      process.env.PIXO_TELEMETRY_RELAY_URL?.trim() || null,
-    updateMetadataUrl: process.env.PIXO_UPDATE_METADATA_URL?.trim() || null,
-    usageEventsUrl: process.env.PIXO_USAGE_EVENTS_URL?.trim() || null,
-    
-    
+    services: bakedServicesFromEnv(process.env),
     webSidecarEntry: null,
     webStandaloneRoot: null,
     webOutputMode: "server",

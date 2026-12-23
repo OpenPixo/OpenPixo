@@ -110,7 +110,7 @@ async function reportPackagedLaunch(event: Parameters<typeof reportLaunchEvent>[
   if (startupTelemetryContext) await reportLaunchEvent({ ...startupTelemetryContext, event, properties });
 }
 
-function applyPackagedUpdaterEnv(updateMetadataUrl: string | null): void {
+function applyPackagedUpdaterEnv(updateMetadataUrl: string | undefined): void {
   if (updateMetadataUrl == null) return;
   if (process.env.PIXO_UPDATE_METADATA_URL != null && process.env.PIXO_UPDATE_METADATA_URL.length > 0) return;
   process.env.PIXO_UPDATE_METADATA_URL = updateMetadataUrl;
@@ -280,7 +280,7 @@ async function main(): Promise<void> {
   startupTelemetryContext = {
     dataRoot: paths.dataRoot,
     channel: launchStamp.channel,
-    usageEventsUrl: activeConfig.usageEventsUrl,
+    usageEventsUrl: activeConfig.services.usageEventsUrl ?? null,
     appVersion: activeConfig.appVersion,
     namespace,
     source: convergedArgvStamp?.source ?? SIDECAR_SOURCES.PACKAGED,
@@ -335,7 +335,7 @@ async function main(): Promise<void> {
     platform: process.platform,
   });
   applyPackagedElectronPathOverrides(paths);
-  applyPackagedUpdaterEnv(activeConfig.updateMetadataUrl);
+  applyPackagedUpdaterEnv(activeConfig.services.updateMetadataUrl);
   if (!claimPackagedSingleInstanceLock(app, (argv) => {
     secondInstanceHandoff.handle(findPackagedDeeplinkArg(argv));
   })) {
@@ -374,19 +374,10 @@ async function main(): Promise<void> {
   const sidecars = await startPackagedSidecars(sidecarRuntime, paths, {
     peer,
     launchContext: packagedStartupTiming?.context(),
-    appVersion: activeConfig.appVersion,
-    
-    daemonCliEntry: activeConfig.daemonCliEntry,
-    daemonSidecarEntry: activeConfig.daemonSidecarEntry,
+    config: activeConfig,
     electronNodeCommand: launcherRuntime.electronNodeCommand,
     mcpBootstrapArgs: mcpBootstrap.args,
     mcpBootstrapCommand: mcpBootstrap.command,
-    nodeCommand: activeConfig.nodeCommand,
-    telemetryRelayUrl: activeConfig.telemetryRelayUrl,
-    usageEventsUrl: activeConfig.usageEventsUrl,
-    cloud: activeConfig.cloud,
-    
-    
     // PR #974 round-5 (lefarcen P2): the Electron entry runs desktop
     // main alongside the daemon, so the import-folder gate must be
     // pinned ON from request 0. See `apps/packaged/src/headless-runtime.ts`
@@ -394,9 +385,6 @@ async function main(): Promise<void> {
     // headless runtime has no desktop bridge until it is restored; the
     // gate then activates when desktop main registers its secret.
     requireDesktopAuth: !deferredHeadless,
-    webSidecarEntry: activeConfig.webSidecarEntry,
-    webStandaloneRoot: activeConfig.webStandaloneRoot,
-    webOutputMode: activeConfig.webOutputMode,
     // Surface each sidecar boot phase on the splash status line so a slow
     // cold start (Defender scans, native module loads) never reads as a hang.
     // Both the "spawning" and "ready" edges are mapped so the step counter

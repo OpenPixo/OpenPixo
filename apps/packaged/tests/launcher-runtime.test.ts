@@ -21,16 +21,13 @@ import { resolvePackagedNamespacePaths } from "../src/paths.js";
 function fakeConfig(root: string, appVersion = "1.2.3-beta.4"): PackagedConfig {
   return {
     appVersion,
-    cloud: null,
     daemonCliEntry: null,
     daemonSidecarEntry: null,
     namespace: "release-beta",
     namespaceBaseRoot: join(root, "namespaces"),
     nodeCommand: null,
-    usageEventsUrl: null,
     resourceRoot: join(root, "installed", "resources", "openpixo"),
-    telemetryRelayUrl: null,
-    updateMetadataUrl: null,
+    services: {},
     webOutputMode: "server",
     webSidecarEntry: null,
     webStandaloneRoot: null,
@@ -40,7 +37,7 @@ function fakeConfig(root: string, appVersion = "1.2.3-beta.4"): PackagedConfig {
 async function writeActiveMacPayloadFixture(
   root: string,
   config: PackagedConfig,
-  telemetryRelayUrl?: string,
+  baked: Record<string, string | undefined> = {},
 ): Promise<void> {
   const version = "1.2.3-beta.5";
   const versionPaths = resolveLauncherVersionPaths({
@@ -58,7 +55,7 @@ async function writeActiveMacPayloadFixture(
     join(resourcesPath, "openpixo-config.json"),
     `${JSON.stringify({
       appVersion: version,
-      ...(telemetryRelayUrl == null ? {} : { telemetryRelayUrl }),
+      ...baked,
       webOutputMode: "server",
     })}\n`,
   );
@@ -148,42 +145,30 @@ describe("resolvePackagedLauncherRuntime", () => {
     }
   });
 
+  const OUTER = "https://outer.example.test";
+  const PAYLOAD = "https://payload.example.test";
   it.each([
+    { name: "uses a payload address when the installed app has none", outer: {}, payload: { usageEventsUrl: PAYLOAD }, expected: { usageEventsUrl: PAYLOAD } },
+    { name: "lets a payload address replace the installed one", outer: { updateMetadataUrl: OUTER }, payload: { updateMetadataUrl: PAYLOAD }, expected: { updateMetadataUrl: PAYLOAD } },
+    { name: "keeps the installed address when the payload omits it", outer: { usageEventsUrl: OUTER }, payload: {}, expected: { usageEventsUrl: OUTER } },
+    { name: "keeps the installed address when the payload's is blank", outer: { usageEventsUrl: OUTER }, payload: { usageEventsUrl: "   " }, expected: { usageEventsUrl: OUTER } },
     {
-      expected: "https://relay.payload.example/v1",
-      name: "uses a payload relay when the historical outer has none",
-      outer: null,
-      payload: "https://relay.payload.example/v1",
+      name: "takes the payload's cloud as a whole",
+      outer: { cloudUrl: OUTER, cloudAnonKey: "old", cloudCharacterUrl: OUTER },
+      payload: { cloudUrl: PAYLOAD, cloudAnonKey: "new" },
+      expected: { cloudUrl: PAYLOAD, cloudAnonKey: "new" },
     },
-    {
-      expected: "https://relay.payload.example/v2",
-      name: "lets a payload relay replace the historical outer relay",
-      outer: "https://relay.outer.example/v1",
-      payload: "https://relay.payload.example/v2",
-    },
-    {
-      expected: "https://relay.outer.example/v1",
-      name: "inherits the historical outer relay when the payload omits it",
-      outer: "https://relay.outer.example/v1",
-      payload: undefined,
-    },
-    {
-      expected: "https://relay.outer.example/v1",
-      name: "inherits the historical outer relay when the payload relay is blank",
-      outer: "https://relay.outer.example/v1",
-      payload: "   ",
-    },
-  ] as const)("$name", async ({ expected, outer, payload }) => {
-    const root = await mkdtemp(join(tmpdir(), "pixo-packaged-launcher-relay-"));
+  ])("$name", async ({ expected, outer, payload }) => {
+    const root = await mkdtemp(join(tmpdir(), "pixo-packaged-launcher-services-"));
     try {
-      const config = { ...fakeConfig(root), telemetryRelayUrl: outer };
+      const config = { ...fakeConfig(root), services: outer };
       const paths = resolvePackagedNamespacePaths(config);
       await writeActiveMacPayloadFixture(root, config, payload);
 
       const runtime = await resolvePackagedLauncherRuntime(config, paths);
 
       expect(runtime.source).toBe("payload");
-      expect(runtime.config.telemetryRelayUrl).toBe(expected);
+      expect(runtime.config.services).toEqual(expected);
     } finally {
       await rm(root, { force: true, recursive: true });
     }

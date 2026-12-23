@@ -40,12 +40,12 @@ describe('readPackagedConfig', () => {
 
   it('reads the usage-events address the build baked in', async () => {
     const config = await readBaked({ namespace: 'release-stable-win', usageEventsUrl: 'https://events.test.invalid' });
-    expect(config.usageEventsUrl).toBe('https://events.test.invalid');
+    expect(config.services.usageEventsUrl).toBe('https://events.test.invalid');
   });
 
   it('has no usage-events address when the build baked none', async () => {
     const config = await readBaked({ namespace: 'release-stable-win' });
-    expect(config.usageEventsUrl).toBeNull();
+    expect(config.services).toEqual({});
   });
 });
 

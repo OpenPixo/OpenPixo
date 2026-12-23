@@ -1,7 +1,7 @@
 import { access, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-import { parseOpenPixoCloudConfig, type OpenPixoCloudConfig } from "@openpixo/contracts";
+import { bakedServices, parseBakedConfig, type BakedConfig, type BakedServices } from "@openpixo/launcher-proto";
 import { SIDECAR_DEFAULTS, normalizeNamespace } from "@openpixo/sidecar-proto";
 
 // `electron` is loaded lazily so this module can also be imported from the
@@ -22,51 +22,16 @@ export const PACKAGED_WEB_OUTPUT_MODE_ENV = "PIXO_WEB_OUTPUT_MODE";
 
 export type PackagedWebOutputMode = "server" | "standalone";
 
-export type RawPackagedConfig = {
-  
-  appVersion?: string;
-  // Baked by tools/pack for public release channels; the anon key is a public client key.
-  cloudUrl?: string;
-  cloudAnonKey?: string;
-  cloudAgentUrl?: string;
-  cloudCharacterUrl?: string;
-  daemonCliEntryRelative?: string;
-  daemonSidecarEntryRelative?: string;
-  namespace?: string;
-  namespaceBaseRoot?: string;
-  nodeCommandRelative?: string;
-  resourceRoot?: string;
-  // Baked by tools/pack from PIXO_TELEMETRY_RELAY_URL and forwarded to
-  // the daemon at runtime; Langfuse credentials never ship in packaged config.
-  telemetryRelayUrl?: string;
-  updateMetadataUrl?: string;
-  // OpenPixo's usage-events ingest address (its own Cloudflare Worker), baked
-  // by tools/pack from PIXO_USAGE_EVENTS_URL at packaging time and forwarded
-  // to the daemon as PIXO_USAGE_EVENTS_URL. It is an address, not a secret.
-  // Nothing is sent when it is absent or the user has not said yes.
-  usageEventsUrl?: string;
-  
-  
-  webSidecarEntryRelative?: string;
-  webStandaloneRoot?: string;
-  webOutputMode?: string;
-};
-
 export type PackagedConfig = {
-  
   appVersion: string | null;
-  cloud: OpenPixoCloudConfig | null;
   daemonCliEntry: string | null;
   daemonSidecarEntry: string | null;
   namespace: string;
   namespaceBaseRoot: string;
   nodeCommand: string | null;
   resourceRoot: string;
-  telemetryRelayUrl: string | null;
-  updateMetadataUrl: string | null;
-  usageEventsUrl: string | null;
-  
-  
+  /** The addresses this build talks to, carried as one object from the installer to the daemon. */
+  services: BakedServices;
   webSidecarEntry: string | null;
   webStandaloneRoot: string | null;
   webOutputMode: PackagedWebOutputMode;
@@ -81,16 +46,16 @@ async function pathExists(filePath: string): Promise<boolean> {
   }
 }
 
-async function readJsonIfExists(filePath: string): Promise<RawPackagedConfig | null> {
+async function readJsonIfExists(filePath: string): Promise<BakedConfig | null> {
   if (!(await pathExists(filePath))) return null;
-  return JSON.parse(await readFile(filePath, "utf8")) as RawPackagedConfig;
+  return parseBakedConfig(await readFile(filePath, "utf8"));
 }
 
 function resolveDefaultConfigPath(): string {
   return join(process.resourcesPath, "openpixo-config.json");
 }
 
-async function readRawPackagedConfig(): Promise<RawPackagedConfig> {
+async function readRawPackagedConfig(): Promise<BakedConfig> {
   const explicit = process.env[PACKAGED_CONFIG_PATH_ENV];
   if (explicit != null && explicit.length > 0) {
     const config = await readJsonIfExists(resolve(explicit));
@@ -152,15 +117,6 @@ export function resolvePackagedNamespaceBaseRoot(
     ?? join(electronUserDataRoot, "namespaces");
 }
 
-// Config DTOs use null for optional scalar values consumed by runtime options;
-// optional paths use undefined so callers can distinguish "no path" from a resolved path string.
-function cleanOptionalString(value: string | undefined): string | null {
-  if (value == null) return null;
-  const trimmed = value.trim();
-  return trimmed.length === 0 ? null : trimmed;
-}
-
-
 function resolvePackagedWebOutputMode(value: string | undefined): PackagedWebOutputMode {
   if (value == null || value.length === 0) return "server";
   if (value === "server" || value === "standalone") return value;
@@ -183,9 +139,8 @@ function resolvePackagedWebStandaloneRoot(
 }
 
 async function resolvePackagedRelativeEntry(value: string | undefined): Promise<string | null> {
-  const cleaned = cleanOptionalString(value);
-  if (cleaned == null) return null;
-  const entry = join(process.resourcesPath, cleaned);
+  if (value == null) return null;
+  const entry = join(process.resourcesPath, value);
   if (!(await pathExists(entry))) {
     throw new Error(`configured packaged entry not found at ${entry}`);
   }
@@ -203,11 +158,7 @@ export async function readPackagedConfig(): Promise<PackagedConfig> {
     electronApp.getPath("userData"),
   );
   const resourceRoot = resolveOptionalPath(raw.resourceRoot) ?? join(process.resourcesPath, "openpixo");
-  const relativeNodeCommand =
-    raw.nodeCommandRelative == null || raw.nodeCommandRelative.length === 0
-      ? join("openpixo", "bin", "node")
-      : raw.nodeCommandRelative;
-  const nodeCommandCandidate = join(process.resourcesPath, relativeNodeCommand);
+  const nodeCommandCandidate = join(process.resourcesPath, raw.nodeCommandRelative ?? join("openpixo", "bin", "node"));
   const nodeCommand = (await pathExists(nodeCommandCandidate)) ? nodeCommandCandidate : null;
   const allowWebOutputModeOverride = isTruthyEnv(process.env[PACKAGED_WEB_OUTPUT_MODE_OVERRIDE_ENV]);
   const webOutputMode = resolvePackagedWebOutputMode(
@@ -226,22 +177,14 @@ export async function readPackagedConfig(): Promise<PackagedConfig> {
   const webSidecarEntry = await resolvePackagedRelativeEntry(raw.webSidecarEntryRelative);
 
   return {
-    
-    appVersion: cleanOptionalString(raw.appVersion),
-    cloud: parseOpenPixoCloudConfig(raw.cloudUrl, raw.cloudAnonKey, raw.cloudAgentUrl, raw.cloudCharacterUrl),
+    appVersion: raw.appVersion ?? null,
     daemonCliEntry,
     daemonSidecarEntry,
     namespace,
     namespaceBaseRoot,
     nodeCommand,
     resourceRoot,
-    // Fork builds never inherit upstream telemetry destinations.
-    telemetryRelayUrl: null,
-    updateMetadataUrl: cleanOptionalString(raw.updateMetadataUrl),
-    // OpenPixo's own ingest address. The daemon still sends nothing until the user agrees.
-    usageEventsUrl: cleanOptionalString(raw.usageEventsUrl),
-    
-    
+    services: bakedServices(raw),
     webSidecarEntry,
     webStandaloneRoot,
     webOutputMode,

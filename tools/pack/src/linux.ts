@@ -23,6 +23,7 @@ import {
 } from "@openpixo/sidecar";
 import { createPackageManagerInvocation, readLogTail } from "@openpixo/platform";
 
+import { nestedBuildEnv, renderPackagedConfig } from "./config/baked.js";
 import type { ToolPackConfig } from "./config/index.js";
 import {
   allPackagedSidecarStopRequests,
@@ -219,8 +220,8 @@ export function buildDockerArgs(
     "-e",
     `${PRODUCTION_INSTALL_PNPM_BIN_ENV}=${CONTAINER_PNPM_PATH}`,
   ];
-  if (config.telemetryRelayUrl != null) {
-    dockerArgs.push("-e", `PIXO_TELEMETRY_RELAY_URL=${config.telemetryRelayUrl}`);
+  for (const [name, value] of Object.entries(nestedBuildEnv(config))) {
+    dockerArgs.push("-e", `${name}=${value}`);
   }
   const openCodeTree = process.env.PIXO_OPENCODE_DIR?.trim();
   if (openCodeTree) {
@@ -253,6 +254,10 @@ export function renderDesktopTemplate(template: string, values: DesktopTemplateV
 
 export function renderLinuxPackagedMainEntry(): string {
   return 'import("@openpixo/packaged").catch((error) => {\n  console.error("packaged entry failed", error);\n  process.exit(1);\n});\n';
+}
+
+export function renderLinuxPackagedConfig(config: ToolPackConfig, appVersion: string): string {
+  return renderPackagedConfig(config, appVersion, { nodeCommandRelative: "openpixo/bin/node" });
 }
 
 export function renderLinuxAppImageAppRun(): string {
@@ -523,27 +528,7 @@ async function writeAssembledApp(
 
   await writeFile(paths.assembledMainEntryPath, renderLinuxPackagedMainEntry(), "utf8");
 
-  await writeFile(
-    paths.packagedConfigPath,
-    `${JSON.stringify(
-      {
-        
-        appVersion: version,
-        namespace: config.namespace,
-        nodeCommandRelative: "openpixo/bin/node",
-        ...(config.telemetryRelayUrl == null ? {} : { telemetryRelayUrl: config.telemetryRelayUrl }),
-        ...(config.usageEventsUrl == null ? {} : { usageEventsUrl: config.usageEventsUrl }),
-        ...(config.cloud == null ? {} : { cloudUrl: config.cloud.url, cloudAnonKey: config.cloud.anonKey, cloudAgentUrl: config.cloud.agentUrl }),
-        ...(config.cloud?.characterUrl ? { cloudCharacterUrl: config.cloud.characterUrl } : {}),
-
-
-        ...(config.portable ? {} : { namespaceBaseRoot: config.roots.runtime.namespaceBaseRoot }),
-      },
-      null,
-      2,
-    )}\n`,
-    "utf8",
-  );
+  await writeFile(paths.packagedConfigPath, renderLinuxPackagedConfig(config, version), "utf8");
 
   await runProductionInstall(paths.assembledAppRoot);
 }

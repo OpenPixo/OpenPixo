@@ -30,6 +30,7 @@ import {
   resolvePackagedPathEnv,
   resolvePackagedSupervisorCommand,
   waitForStatus,
+  type PackagedDaemonSpawnEnvOptions,
 } from '../src/sidecars.js';
 import type { PackagedNamespacePaths } from '../src/paths.js';
 
@@ -623,10 +624,13 @@ describe('buildPackagedDaemonSpawnEnv', () => {
     };
   }
 
+  function fakeConfig(overrides: Partial<PackagedDaemonSpawnEnvOptions['config']> = {}): PackagedDaemonSpawnEnvOptions['config'] {
+    return { appVersion: null, daemonCliEntry: null, nodeCommand: null, services: {}, ...overrides };
+  }
 
 it('passes the original desktop attempt/session to the daemon before it starts', () => {
   const env = buildPackagedDaemonSpawnEnv(fakePaths(), {
-    appVersion: '1.0.0-beta.1', daemonCliEntry: null, requireDesktopAuth: true,
+    config: fakeConfig({ appVersion: '1.0.0-beta.1' }), requireDesktopAuth: true,
     launchContext: { app_session_id: 'session-1', launch_attempt_id: 'attempt-1' },
   });
   expect(env).toMatchObject({ PIXO_APP_SESSION_ID: 'session-1', PIXO_LAUNCH_ATTEMPT_ID: 'attempt-1', PIXO_APP_VERSION: '1.0.0-beta.1' });
@@ -656,8 +660,7 @@ it('passes the original desktop attempt/session to the daemon before it starts',
 
   it('sets PIXO_REQUIRE_DESKTOP_AUTH=1 when requireDesktopAuth=true (Electron entry)', () => {
     const env = buildPackagedDaemonSpawnEnv(fakePaths(), {
-      appVersion: '1.2.3',
-      daemonCliEntry: null,
+      config: fakeConfig({ appVersion: '1.2.3' }),
       requireDesktopAuth: true,
     });
     expect(env.PIXO_REQUIRE_DESKTOP_AUTH).toBe('1');
@@ -668,19 +671,18 @@ it('passes the original desktop attempt/session to the daemon before it starts',
 
   it('hands the baked OpenPixo Cloud to the daemon, and nothing when none is baked', () => {
     const env = buildPackagedDaemonSpawnEnv(fakePaths(), {
-      appVersion: '1.0.0', daemonCliEntry: null, requireDesktopAuth: true,
-      cloud: { url: 'https://prod.example.com', anonKey: 'anon-production', agentUrl: 'https://api.example.com' },
+      config: fakeConfig({ services: { cloudUrl: 'https://prod.example.com', cloudAnonKey: 'anon-production', cloudAgentUrl: 'https://api.example.com' } }),
+      requireDesktopAuth: true,
     });
     expect(env).toMatchObject({ PIXO_CLOUD_URL: 'https://prod.example.com', PIXO_CLOUD_ANON_KEY: 'anon-production', PIXO_AGENT_URL: 'https://api.example.com' });
-    const local = buildPackagedDaemonSpawnEnv(fakePaths(), { appVersion: '1.0.0', daemonCliEntry: null, requireDesktopAuth: true, cloud: null });
+    const local = buildPackagedDaemonSpawnEnv(fakePaths(), { config: fakeConfig(), requireDesktopAuth: true });
     expect(local.PIXO_CLOUD_URL).toBeUndefined();
     expect(local.PIXO_CLOUD_ANON_KEY).toBeUndefined();
   });
 
   it('forwards updater controls needed by a historical desktop handoff', () => {
     const env = buildPackagedDaemonSpawnEnv(fakePaths(), {
-      appVersion: '1.2.3',
-      daemonCliEntry: null,
+      config: fakeConfig({ appVersion: '1.2.3' }),
       desktopHandoffEnv: {
         PIXO_UPDATE_CURRENT_VERSION: '1.2.3',
         PIXO_UPDATE_INSTALLED_VERSION: '1.0.0',
@@ -698,8 +700,7 @@ it('passes the original desktop attempt/session to the daemon before it starts',
 
   it('omits PIXO_REQUIRE_DESKTOP_AUTH entirely when requireDesktopAuth=false (headless)', () => {
     const env = buildPackagedDaemonSpawnEnv(fakePaths(), {
-      appVersion: null,
-      daemonCliEntry: null,
+      config: fakeConfig(),
       requireDesktopAuth: false,
     });
     // Round-5 (lefarcen P2): MUST NOT set the env var, even to "0" —
@@ -714,8 +715,10 @@ it('passes the original desktop attempt/session to the daemon before it starts',
 
   it('forwards the signed packaged launcher used to bootstrap MCP headlessly', () => {
     const env = buildPackagedDaemonSpawnEnv(fakePaths(), {
-      appVersion: '1.2.3',
-      daemonCliEntry: '/Applications/OpenPixo.app/Contents/Resources/app/prebundled/daemon/daemon-cli.mjs',
+      config: fakeConfig({
+        appVersion: '1.2.3',
+        daemonCliEntry: '/Applications/OpenPixo.app/Contents/Resources/app/prebundled/daemon/daemon-cli.mjs',
+      }),
       mcpBootstrapArgs: [
         '-g',
         '-j',
@@ -742,8 +745,7 @@ it('passes the original desktop attempt/session to the daemon before it starts',
 
   it('forwards daemonCliEntry through PIXO_DAEMON_CLI_PATH when set', () => {
     const env = buildPackagedDaemonSpawnEnv(fakePaths(), {
-      appVersion: null,
-      daemonCliEntry: '/path/to/cli/dist/index.js',
+      config: fakeConfig({ daemonCliEntry: '/path/to/cli/dist/index.js' }),
       requireDesktopAuth: true,
     });
     expect(env.PIXO_DAEMON_CLI_PATH).toBe('/path/to/cli/dist/index.js');
@@ -751,9 +753,7 @@ it('passes the original desktop attempt/session to the daemon before it starts',
 
   it('forwards the packaged node command as PIXO_NODE_BIN for agent wrapper calls', () => {
     const env = buildPackagedDaemonSpawnEnv(fakePaths(), {
-      appVersion: null,
-      daemonCliEntry: null,
-      nodeCommand: 'C:\\Users\\Ada\\AppData\\Local\\Programs\\OpenPixo\\resources\\openpixo\\bin\\node.exe',
+      config: fakeConfig({ nodeCommand: 'C:\\Users\\Ada\\AppData\\Local\\Programs\\OpenPixo\\resources\\openpixo\\bin\\node.exe' }),
       requireDesktopAuth: true,
     });
 
@@ -762,24 +762,19 @@ it('passes the original desktop attempt/session to the daemon before it starts',
     );
   });
 
-  it('forwards the packaged telemetry relay URL to the daemon when configured', () => {
-    const env = buildPackagedDaemonSpawnEnv(fakePaths(), {
-      appVersion: null,
-      daemonCliEntry: null,
-      requireDesktopAuth: true,
-      telemetryRelayUrl: 'https://telemetry.example.test/api/langfuse',
-    });
-    expect(env.PIXO_TELEMETRY_RELAY_URL).toBe(
-      'https://telemetry.example.test/api/langfuse',
-    );
+  it('lets an update feed named by the launching environment replace the baked one', () => {
+    const config = fakeConfig({ services: { updateMetadataUrl: 'https://updates.example.test/metadata.json' } });
+    expect(buildPackagedDaemonSpawnEnv(fakePaths(), { config, requireDesktopAuth: true }).PIXO_UPDATE_METADATA_URL)
+      .toBe('https://updates.example.test/metadata.json');
+    expect(buildPackagedDaemonSpawnEnv(fakePaths(), {
+      config, requireDesktopAuth: true, desktopHandoffEnv: { PIXO_UPDATE_METADATA_URL: 'http://127.0.0.1:54321/metadata.json' },
+    }).PIXO_UPDATE_METADATA_URL).toBe('http://127.0.0.1:54321/metadata.json');
   });
 
   it('forwards the usage-events ingest address to the daemon spawn env when baked into the bundle', () => {
     const env = buildPackagedDaemonSpawnEnv(fakePaths(), {
-      appVersion: null,
-      daemonCliEntry: null,
+      config: fakeConfig({ services: { usageEventsUrl: 'https://events.test.invalid' } }),
       requireDesktopAuth: true,
-      usageEventsUrl: 'https://events.test.invalid',
     });
     expect(env.PIXO_USAGE_EVENTS_URL).toBe('https://events.test.invalid');
     expect(env.POSTHOG_KEY).toBeUndefined();
@@ -787,10 +782,8 @@ it('passes the original desktop attempt/session to the daemon before it starts',
 
   it('omits the ingest address for builds that have none', () => {
     const env = buildPackagedDaemonSpawnEnv(fakePaths(), {
-      appVersion: null,
-      daemonCliEntry: null,
+      config: fakeConfig(),
       requireDesktopAuth: true,
-      usageEventsUrl: null,
     });
     expect(env.PIXO_USAGE_EVENTS_URL).toBeUndefined();
   });
