@@ -48,7 +48,7 @@ Reach the moment through the game's own rules and input. For a rare one, open a 
 [
   {"wait": 2000},
   {"capture": "before"},
-  {"click": [320, 250]},
+  {"click": [640, 500]},
   {"capture": "t01"}, {"wait": 60}, {"capture": "t02"}, {"wait": 60}, {"capture": "t03"}, {"wait": 60},
   {"capture": "t04"}, {"wait": 60}, {"capture": "t05"}, {"wait": 60}, {"capture": "t06"}, {"wait": 60},
   {"capture": "t07"}, {"wait": 60}, {"capture": "t08"}, {"wait": 60}, {"capture": "t09"}, {"wait": 60},
@@ -57,10 +57,10 @@ Reach the moment through the game's own rules and input. For a rare one, open a 
 ]
 ```
 
-Run it with `pixo game playtest --script <file> --duration 7 --viewport 640x360 --json`. The duration is all the waits added up plus about three seconds: taking frames uses time too, and a tight duration squeezes the last ones together.
+Run it with `pixo game playtest --script <file> --duration 7 --json`. The duration is all the waits added up plus about three seconds: taking frames uses time too, and a tight duration squeezes the last ones together.
 
-- **Record timing in a small window.** Taking a frame takes time and frames share a size limit. In a detailed painted web game, a 640x360 window gave 18 captures about 0.1 s apart; at 1280x720 only 6 fitted, 0.2 s or more apart, and a longer burst failed. Simpler pictures fit more. Use the game's own shape (360x640 for portrait), and scale the click positions to it.
-- **Record detail at play size.** A second run at the normal window with captures only at the instants that matter.
+- **Record at play size.** A painted web game at 1280x720 gives all 23 named captures a script may take, about 0.1 s apart. For another shape pass the game's own (`--viewport 720x1280` for portrait).
+- When captures come much further apart than you asked, record again in a window half that size and scale the click positions to it.
 - Read the real times from `atMs`. A named capture missing from the report means the limit was hit: record fewer at a time.
 - Record the routine and the peak with the same spacing, so they can be compared.
 - Godot replays at a fixed 30 fps in a 1280x720 window, whatever `--viewport` says. For Unity, Unreal and Bevy the command is unavailable: ask the user for a short recording, or give them the questions below to answer while playing.

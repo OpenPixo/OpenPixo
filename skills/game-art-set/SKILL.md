@@ -94,6 +94,8 @@ Every call also takes `--size` from the style sheet. When the host attaches the 
 | Effect: light, burst, trail, ribbon | its shape at full strength, alone; light on black for additive blending, solid parts on transparency | one picture: `--image <anchor>`, with `--transparent` only for solid parts. Playing as frames: the `vfx-sequence` recipe, which draws on black and returns transparent frames. `--frames` lines pictures up by their feet, so it suits characters only |
 | 3D concept | front view, A-pose with the arms clear of the body (arms held close fuse in the model), whole body, plain light background, even light | `--image <anchor>`, then `model-from-image` with the approved picture |
 
+A cut-out leaves its shadow behind, and without one a figure floats. Where the anchor shows shadows under figures, props or pickups, the game draws them: one soft ellipse under each, on a layer above the ground and below every object, in the anchor's shadow colour and size.
+
 ```text
 pixo media generate --surface image --model <id-from-system-prompt-Models> --prompt-file art/prompts/slime.txt --image concept/style-2.png --transparent --size 96x96 --output public/assets/enemies/slime.png --json
 ```

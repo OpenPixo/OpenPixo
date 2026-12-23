@@ -62,6 +62,7 @@ Compare each owned value with its stated target first: a design range, a cap or 
 | Economy | Each purchasable at the point it unlocks and later | An item that is never worth buying at any stage |
 | Progression | Power and requirement curves on one plot | Dead zones with no meaningful gain; one level that jumps capability |
 | Progression | Grinding an early area or skipping one | Either strategy breaks the intended pacing |
+| Progression | Each upgrade at its highest level, as a count the player can feel: hits to beat each enemy, hits survived, seconds saved | The count never changes (+96% attack against 2 health is still two hits), so the player pays for nothing |
 | The game's own rule | A player who ignores it (never uses the hook, plants the same crop every time) against one who uses it | The first one wins or scores about the same, so the rule decorates the game instead of driving it. Raise what the rule is worth, or what ignoring it costs, until that player loses |
 | Random rewards | Expected attempts per rarity, including any pity counter | Pity triggers later than designed or resets on the wrong event |
 
