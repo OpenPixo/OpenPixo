@@ -4654,13 +4654,7 @@ function ChatRows({
         />
       );
     }
-    /*
-     * 这一轮结束时留下的那张升级卡(T61)。画在助手消息**紧下面、同一行内**:
-     * 位置由 DOM 顺序本身保证,新一轮追加在后面,它自然就留在原处 ——
-     * 不需要任何「记住第几个位置」的计算,也就没有算错的可能。
-     */
-
-    const assistantRow = (
+    return (
       <AssistantMessage
         message={m}
         streaming={messageStreaming}
@@ -4721,13 +4715,6 @@ function ChatRows({
         onArtifactDownload={onArtifactDownload}
         nextStepVariant={nextStepVariant}
       />
-    );
-    if (null == null) return assistantRow;
-    return (
-      <>
-        {assistantRow}
-
-      </>
     );
   };
 
