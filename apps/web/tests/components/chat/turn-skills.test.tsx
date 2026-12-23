@@ -61,6 +61,14 @@ describe('TurnSkills', () => {
     expect(text.match(/游戏 HUD/g)).toHaveLength(1);
   });
 
+  it('names a skill whose id was cut short by a wildcard, when only one fits', () => {
+    line('en', ['player-controller', 'game-ui/health-bars']);
+    expect(screen.getByTestId('turn-skills').textContent).toMatch(/Responsive 2D player controllers, Game HUD › Health bars/);
+    cleanup();
+    line('en', ['player-controller'], [...skills, { id: 'player-controller-3d', name: 'player-controller-3d' } as unknown as SkillSummary]);
+    expect(screen.getByTestId('turn-skills').textContent).toContain('player-controller');
+  });
+
   it('falls back to the id for a skill no longer in the catalogue', () => {
     line('zh-CN', ['gone-skill'], []);
     expect(screen.getByTestId('turn-skills').textContent).toContain('gone-skill');

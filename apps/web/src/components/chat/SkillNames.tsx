@@ -33,7 +33,15 @@ export function SkillNamesProvider({ skills, children }: { skills: readonly Skil
 
 export function useSkillName(): (id: string) => string {
   const names = useContext(SkillNamesContext);
-  return (id) => names.get(id) ?? names.get(parentSkillOf(id)) ?? parentSkillOf(id);
+  return (id) => {
+    const parent = parentSkillOf(id);
+    const known = names.get(id) ?? names.get(parent);
+    if (known) return known;
+    // `sfx-and-music-*` 去掉通配符后只剩半个 id:目录里只有一个技能以它开头,就是那一个。
+    const full = [...names.keys()].filter((key) => parentSkillOf(key) === key && key.startsWith(`${parent}-`));
+    const only = full.length === 1 ? full[0] : undefined;
+    return only ? names.get(only + id.slice(parent.length)) ?? names.get(only) ?? parent : parent;
+  };
 }
 
 /** 一串技能 id 的显示名,同名的只留一个(同一技能的两个无名附带文件都显示成父技能)。 */

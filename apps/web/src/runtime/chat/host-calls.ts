@@ -21,7 +21,8 @@ export type HostAction =
   /** `pixo game verify`;`steps` 为空 = 没传 `--steps`,CLI 按引擎默认跑 */
   | { kind: 'verify'; steps: GameVerifyStep[] }
   /**
-   * 读 `.pixo-skills/<技能>-<哈希>/SKILL.md`;名字去掉 daemon 加的 10 位哈希。
+   * 读 `.pixo-skills/<技能>-<哈希>/SKILL.md`;名字去掉 daemon 加的 10 位哈希,
+   * 或 agent 用来代替哈希的通配符(`game-ui-hud-*`)。
    * 读它的子技能 `references/<子技能>.md` 记作 `<技能>/<子技能>`(见 `parentSkillOf`)。
    */
   | { kind: 'skill'; names: string[] }
@@ -37,7 +38,7 @@ const VERIFY_STEPS = new Set<GameVerifyStep>(['check', 'build', 'run']);
 const PIXO_GAME_VERIFY = /(?:^|[\s&;|('"])(?:pixo(?:\.cmd|\.exe)?|\$\{?PIXO_BIN\}?|\$env:PIXO_BIN)["']?\s+game\s+verify\b([^\n;|]*)/i;
 const SKILL_FILE = /\.pixo-skills[\\/]+([^\\/'"\s]+)[\\/]+(?:SKILL\.md|references[\\/]+([A-Za-z0-9._-]+)\.md)/gi;
 /** `cwd-aliases.ts` 的 `${folder}-${sha256.slice(0, 10)}` */
-const SKILL_DIGEST = /-[0-9a-f]{10}$/;
+const SKILL_DIGEST = /(?:-[0-9a-f]{10}|-?\*)$/;
 const GODOT_SCRIPT = /(?:^|[\s&;|('"])(?:[^\s'"]*[\\/])?godot[^\s'"\\/]*\s[^\n;|]*?--script\s+("[^"]+"|'[^']+'|\S+)/i;
 
 const MUTATING = new Set(['write', 'edit', 'delete']);
