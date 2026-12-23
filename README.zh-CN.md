@@ -50,7 +50,7 @@
 **游戏循环**
 - 识别引擎，推出这个项目的检查、构建和运行命令。
 - `pixo game verify` 构建并运行游戏，可以截图。
-- `pixo game playtest` 用脚本化的键盘鼠标输入试玩。预设覆盖横版、WASD、网格点击、拖拽，以及可以精确回放的带种子随机输入。
+- `pixo game playtest` 用脚本化的键盘鼠标输入试玩。预设覆盖横版、WASD、网格点击、拖拽，以及可以精确回放的带种子随机输入。加上 `--fast`，网页游戏可以在几秒内玩完最长 20 分钟的一整局，还可以用你自己写的小玩家脚本来玩。
 - `pixo game tuning` 把 Godot 场景、脚本和网页 JSON 数据里的数值、开关和颜色做成滑块，修改受文件哈希和检查点保护。
 - `pixo game export` 把网页游戏打包成一个可离线游玩的 HTML 文件。
 
@@ -157,6 +157,7 @@ pixo project create-game --template phaser3-vite --dir "$HOME\Games" --name adve
 pixo game verify --steps check,build,run --screenshot --json
 pixo game playtest --preset runJump --json
 pixo game playtest --preset monkey --seed 42 --duration 15
+pixo game playtest --fast --duration 480 --player checks/player.js --json
 pixo game tuning list --json
 pixo game export --out build/my-game.html
 

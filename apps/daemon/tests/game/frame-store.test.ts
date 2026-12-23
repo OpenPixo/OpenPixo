@@ -42,6 +42,15 @@ it('saves a playtest frame as a JPEG far smaller than the PNG the capture host s
   expect(bytes.length).toBeLessThan(png.length / 3);
 });
 
+it('stores a playtest frame that came as a JPEG, and refuses bytes that only start like one', async () => {
+  const jpeg = await sharp(await paintedPng()).jpeg({ quality: 90 }).toBuffer();
+  const shot = await saveGameFrame(dir, jpeg);
+  expect(shot).toEqual({ ref: shot.ref, width: 1280, height: 720, path: path.join(dir, `${shot.ref}.jpg`) });
+  expect((await readFile(shot.path!)).length).toBeLessThan(jpeg.length);
+  await expect(saveGameFrame(dir, Buffer.concat([Buffer.from('ffd8ff', 'hex'), Buffer.alloc(40)]))).rejects.toThrow(/Invalid screenshot/);
+  expect(await readdir(dir)).toEqual([`${shot.ref}.jpg`]);
+});
+
 it('scales a high-DPI capture down to the 1280 px game viewport', async () => {
   const shot = await saveGameFrame(dir, await paintedPng(2560, 1440));
   expect({ width: shot.width, height: shot.height }).toEqual({ width: GAME_FRAME_MAX_WIDTH, height: 720 });

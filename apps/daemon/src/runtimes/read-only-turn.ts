@@ -1,4 +1,6 @@
+import path from 'node:path';
 import type { ClaudeApprovalInput, ClaudeApprovalResult, McpServerConfig } from '@openpixo/contracts';
+import { SKILLS_CWD_ALIAS, skillCwdAliasSegment } from '../cwd-aliases.js';
 import { CODEX_APP_SERVER_STREAM_FORMAT } from './defs/codex.js';
 import type { RuntimeAgentDef } from './types.js';
 
@@ -56,6 +58,8 @@ export function readOnlyTurnHasPlanTool(input: {
 }
 
 export const PLAN_MCP_SERVER_ID = 'pixo_plan';
+/** Its name inside codex, where `codexProjectMcpConfig` prefixes every server the host adds. */
+export const PLAN_CODEX_MCP_SERVER = `openpixo_${PLAN_MCP_SERVER_ID}`;
 
 /**
  * Codex refuses an MCP call that needs approval when the approval policy is
@@ -64,9 +68,25 @@ export const PLAN_MCP_SERVER_ID = 'pixo_plan';
  */
 export const PLAN_CODEX_APPROVED_TOOLS: Readonly<Record<string, readonly string[]>> = { [PLAN_MCP_SERVER_ID]: ['plan'] };
 
+/**
+ * A read-only turn writes nothing into the game, so its skills are not copied there. The prompt still
+ * lists each one under the path its copy would have, and the planning tool opens the installed file.
+ */
+export function planSkillPaths(skillDirs: readonly string[]): Map<string, string> {
+  return new Map(skillDirs.map(dir => [dir, `${SKILLS_CWD_ALIAS}/${skillCwdAliasSegment(dir)}`]));
+}
+
+/** The folders behind `planSkillPaths`, for the run's private files: a long list does not fit an environment variable. */
+export function planSkillsFile(runScratchDir: string, skillDirs: readonly string[]): { path: string; content: string } {
+  return {
+    path: path.join(runScratchDir, 'plan-skills.json'),
+    content: JSON.stringify(Object.fromEntries(skillDirs.map(dir => [skillCwdAliasSegment(dir), dir]))),
+  };
+}
+
 /** Plan mode cannot inherit any project, session, or global MCP definitions. */
 export function planMcpServers(input: {
-  cli: string; dataDir: string; daemonUrl: string; project: string; projectId: string; token: string;
+  cli: string; dataDir: string; daemonUrl: string; project: string; projectId: string; token: string; skillsFile: string;
 }): McpServerConfig[] {
   return [{
     id: PLAN_MCP_SERVER_ID, enabled: true, transport: 'stdio',
@@ -74,7 +94,7 @@ export function planMcpServers(input: {
     env: {
       PIXO_DAEMON_URL: input.daemonUrl, PIXO_TOOL_TOKEN: input.token,
       PIXO_PROJECT_ID: input.projectId, PIXO_PROJECT_DIR: input.project,
-      PIXO_DATA_DIR: input.dataDir, ELECTRON_RUN_AS_NODE: '1',
+      PIXO_DATA_DIR: input.dataDir, PIXO_PLAN_SKILLS: input.skillsFile, ELECTRON_RUN_AS_NODE: '1',
     },
   }];
 }

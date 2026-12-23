@@ -726,17 +726,23 @@ function emitCodexMcpToolUse(
  * `error` object; either alone is enough to mark the row failed. The message is
  * the only thing the failure case carries (`result` stays null), and during a
  * denied call it is the sole explanation the user would ever get.
- *
- * NOT VERIFIED: the payload shape of a SUCCESSFUL `result`. `codex exec` runs
- * with approval policy `never` and refuses every MCP call before it reaches the
- * server, so no successful frame could be captured. `stringifyContent` is the
- * deliberate generic fallback rather than a guessed field path.
  */
 function codexMcpToolResult(item: JsonObject): { content: string; isError: boolean } {
   const error = isRecord(item.error) ? item.error : null;
   const isError = item.status === 'failed' || error !== null;
   const message = error && typeof error.message === 'string' ? error.message : '';
-  return { content: message || stringifyContent(item.result ?? ''), isError };
+  return { content: message || mcpResultText(item.result), isError };
+}
+
+/**
+ * What the server answered, from the MCP result codex passes on whole (codex-cli 0.177.4):
+ * `{"content":[{"type":"text","text":"…"}],"structuredContent":null,"_meta":null}`.
+ * Anything but text is only named: a picture's base64 would stay in the conversation for good.
+ */
+function mcpResultText(result: unknown): string {
+  const blocks = isRecord(result) && Array.isArray(result.content) ? result.content.filter(isRecord) : [];
+  if (!blocks.length) return stringifyContent(result ?? '');
+  return blocks.map((block) => (typeof block.text === 'string' ? block.text : `[${String(block.type)}]`)).join('\n');
 }
 
 /**

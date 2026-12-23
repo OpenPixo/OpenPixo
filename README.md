@@ -50,7 +50,7 @@ General coding agents can write a game's code, but they can't see the game: they
 **Game loop**
 - Detects the engine and derives check, build and run commands for the project.
 - `pixo game verify` builds and runs the game and can capture a screenshot.
-- `pixo game playtest` plays the build with scripted keyboard and mouse input. Presets cover platformers, WASD, grid clicks, drags, and seeded random input that replays exactly.
+- `pixo game playtest` plays the build with scripted keyboard and mouse input. Presets cover platformers, WASD, grid clicks, drags, and seeded random input that replays exactly. With `--fast`, a web game plays a whole round of up to 20 minutes in seconds, optionally with a small player script of your own.
 - `pixo game tuning` exposes the numbers, flags and colors in Godot scenes and scripts and web JSON data as sliders, with file-hash guards and checkpoints.
 - `pixo game export` packs a web game into one HTML file that plays offline.
 
@@ -157,6 +157,7 @@ pixo project create-game --template phaser3-vite --dir "$HOME\Games" --name adve
 pixo game verify --steps check,build,run --screenshot --json
 pixo game playtest --preset runJump --json
 pixo game playtest --preset monkey --seed 42 --duration 15
+pixo game playtest --fast --duration 480 --player checks/player.js --json
 pixo game tuning list --json
 pixo game export --out build/my-game.html
 

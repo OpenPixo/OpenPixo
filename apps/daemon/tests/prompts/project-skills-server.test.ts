@@ -8,9 +8,10 @@ import { startServer } from '../../src/server.js';
 import { openDatabase } from '../../src/db.js';
 import { upsertInstalledPlugin } from '../../src/plugins/registry.js';
 import { createSnapshot } from '../../src/plugins/snapshots.js';
+import { handlePlanRequest, planSkillFolders } from '../../src/runtimes/plan-mcp-server.js';
 
 type Started = { url: string; server: Server; shutdown?: () => Promise<void> | void };
-type Invocation = { argv: string[]; stdin: string; cwd: string };
+type Invocation = { argv: string[]; stdin: string; cwd: string; mcp: { mcpServers: Record<string, { env: Record<string, string> }> } | null; scratch: Record<string, string> };
 let started: Started | undefined;
 afterEach(async () => {
   await started?.shutdown?.();
@@ -36,7 +37,10 @@ async function fakeClaude(root: string) {
     "if (!argv.includes('--session-id') && !argv.includes('--resume')) { console.log('{\"entries\":[]}'); process.exit(0); }",
     "let stdin = ''; let done = false;",
     "function finish() { if (done) return; done = true;",
-    "fs.appendFileSync(log, JSON.stringify({ argv, stdin, cwd: process.cwd() }) + '\\n');",
+    // The run's private files are gone once it ends, so keep what the agent and its tools were given.
+    "const at = argv.indexOf('--mcp-config'); const config = at < 0 ? '' : argv[at + 1]; const scratch = {};",
+    "if (config) { const dir = require('node:path').dirname(config); for (const name of fs.readdirSync(dir)) scratch[name] = fs.readFileSync(require('node:path').join(dir, name), 'utf8'); }",
+    "fs.appendFileSync(log, JSON.stringify({ argv, stdin, cwd: process.cwd(), mcp: config ? JSON.parse(fs.readFileSync(config, 'utf8')) : null, scratch }) + '\\n');",
     "console.log(JSON.stringify({ type: 'assistant', message: { id: 't3-message', content: [{ type: 'text', text: 'Done.' }], stop_reason: null } }));",
     "process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, stop_reason: 'end_turn', result: 'Done.' }) + '\\n', () => process.exit(0)); }",
     "process.stdin.setEncoding('utf8');",
@@ -56,7 +60,7 @@ async function fakeClaude(root: string) {
 }
 
 describe('default skills on a project nobody configured', () => {
-  async function setup(appConfig: Record<string, unknown> = {}) {
+  async function setup(appConfig: Record<string, unknown> = {}, { planning = false } = {}) {
     const dataDir = process.env.PIXO_DATA_DIR!;
     const fixtureRoot = path.join(dataDir, 'default-skill-fixtures', randomUUID());
     await mkdir(fixtureRoot, { recursive: true });
@@ -71,7 +75,7 @@ describe('default skills on a project nobody configured', () => {
     await mkdir(projectDir, { recursive: true });
     await writeFile(path.join(projectDir, 'project.godot'), 'config_version=5\n');
     const project = await json<CreateProjectResponse>(started.url + '/api/projects', 'POST', {
-      id: projectId, name: 'Default skills', skipDiscoveryBrief: true, metadata: { kind: 'prototype' },
+      id: projectId, name: 'Default skills', skipDiscoveryBrief: !planning, metadata: { kind: 'prototype' },
     });
     // The daemon owns the engine: this is the read that records what it detects.
     const engine = await (await fetch(started.url + '/api/projects/' + projectId + '/engine')).json() as { profile: { engine: string } };
@@ -95,7 +99,7 @@ describe('default skills on a project nobody configured', () => {
     const content = frame.message.content;
     const prompt = typeof content === 'string' ? content : content.map((part: { text?: string }) => part.text ?? '').join('\n');
     const events = await (await fetch(started!.url + '/api/runs/' + created.runId + '/events')).text();
-    return { argv: last.argv, cwd: last.cwd, prompt, events };
+    return { ...last, prompt, events };
   }
 
   it('tells the agent about the skills for its engine, with paths it can read, and no workflow text', async () => {
@@ -118,6 +122,27 @@ describe('default skills on a project nobody configured', () => {
     expect(staged).toBeTruthy();
     expect(await readFile(path.resolve(cwd, JSON.parse(staged!)), 'utf8')).toContain('name: godot-gdscript');
     expect(await readFile(path.join(cwd, '.pixo-skills', '.gitignore'), 'utf8')).toBe('*\n');
+  }, 30_000);
+
+  // 2026-12-23: planning said "follow the game-key-image skill" while no planning turn since 1.1.0 could
+  // see or open it. Three first games were planned without the design, flow and picture skills.
+  it('lists the planning skills in a planning turn and opens them through the planning tool, copying nothing', async () => {
+    const context = await setup({}, { planning: true });
+    const { prompt, cwd, mcp, scratch } = await run(context);
+    const listed = (id: string) => JSON.parse(new RegExp(`"${id}"[^\\n]*SKILL\\.md: ("[^"]+")`).exec(prompt)?.[1] ?? 'null') as string | null;
+    expect(prompt).toContain('## Project skills');
+    expect(prompt).not.toContain('"godot-gdscript"');
+
+    const file = path.basename(mcp!.mcpServers.pixo_plan!.env.PIXO_PLAN_SKILLS!);
+    const copy = path.join(context.dataDir, 'default-skill-fixtures', randomUUID() + '.json');
+    await writeFile(copy, scratch[file]!);
+    const skills = planSkillFolders(copy);
+    for (const id of ['game-design-doc', 'game-flow-review', 'game-key-image']) {
+      const read = await handlePlanRequest({ id: 1, method: 'tools/call', params: { name: 'plan', arguments: { action: 'read', path: listed(id) } } },
+        { project: cwd, projectId: context.projectId, token: 'none', base: started!.url, request: fetch, skills });
+      expect(JSON.stringify(read), id).toContain(`name: ${id}`);
+    }
+    await expect(readFile(path.join(cwd, '.pixo-skills', '.gitignore'), 'utf8')).rejects.toThrow('ENOENT');
   }, 30_000);
 
   it('does not report them as used, and lists them for the project', async () => {

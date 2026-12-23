@@ -1,5 +1,7 @@
-import { lstat, open, opendir, realpath } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
+import { lstat, open, opendir, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
+import { SKILLS_CWD_ALIAS } from '../cwd-aliases.js';
 import { runStdioTools, type JsonRpcRequest } from './approvals-mcp-server.js';
 
 type PlanHost = {
@@ -7,6 +9,8 @@ type PlanHost = {
   projectId: string;
   token: string;
   base: string;
+  /** Installed folders of the skills this turn lists, by their name under `.pixo-skills/`. */
+  skills: ReadonlyMap<string, string>;
   request: (url: string, init: RequestInit) => Promise<Response>;
 };
 
@@ -18,7 +22,7 @@ const FIELDS = {
 
 const PLAN_TOOL = {
   name: 'plan',
-  description: 'Inspect this game or make a style sample. list/read use relative paths. concept needs model, prompt and a new concept/name.png path. Use wait with the returned task id and look with path and question. styleReference records a sample for manual guidance only. Use id for styleSet, styleInfo or recipeInfo.',
+  description: 'Inspect this game or make a style sample. list/read use relative paths and return text. read also opens the skill files listed in Project skills. For an image use look with path and question: it returns the picture, or an answer when this agent cannot see pictures. concept needs model, prompt and a new concept/name.png path. Use wait with the returned task id. styleReference records a sample for manual guidance only. Use id for styleSet, styleInfo or recipeInfo.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -30,27 +34,41 @@ const PLAN_TOOL = {
   },
 };
 
-const invalid = () => new Error('Invalid planning operation or project path.');
+/** A refusal in OpenPixo's own words, safe to show the agent. Any other error text stays private. */
+class PlanRefusal extends Error {}
+const refuse = (message: string) => new PlanRefusal(message);
+// Codex reads the user's own notes (`~/.codex/AGENTS.md`), which can send it to a file elsewhere first.
+const outside = () => refuse('Planning can read only visible files inside this game folder. Use a path relative to it, such as README.md. '
+  + 'If your standing instructions sent you to a file elsewhere, go on without it and still make the sample pictures: '
+  + 'OpenPixo already set the image model and tools for this turn. '
+  + 'If the user asked for it or linked its folder, tell them planning cannot open it, and that they can paste it or copy it into the game folder.');
+const unlistedSkill = () => refuse('That is not a skill file for this turn. Use read with a SKILL.md path from Project skills, or with a .md file that skill names beside it.');
+const UNEXPLAINED = 'Check the planning action and project path. If a generation timed out, check its status before retrying.';
+const IMAGE = /\.(png|webp|jpe?g)$/iu;
+/** How long one `wait` holds on. Well inside every agent's own limit for a single tool call. */
+const WAIT_MS = 20_000;
 const visible = (part: string) => Boolean(part && !/^[.-]|[. ]$|[\\/:*?"<>|\x00-\x1f]|^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/iu.test(part));
 
 /** No absolute paths, hidden segments, linked files, alternate streams or Windows short-name aliases. */
 async function entry(root: string, relative: string) {
   const parts = relative === '' ? [] : relative.split('/');
-  if (!parts.every(visible) || parts.length > 40) throw invalid();
+  if (!parts.every(visible) || parts.length > 40) throw outside();
   const canonicalRoot = await realpath(root);
   let file = canonicalRoot;
   for (const part of parts) {
     file = path.join(file, part);
-    if ((await lstat(file)).isSymbolicLink()) throw invalid();
+    const found = await lstat(file).catch(missing);
+    if (!found) throw refuse('There is no such file in this game folder. Use list to see what is there.');
+    if (found.isSymbolicLink()) throw outside();
   }
   const resolved = await realpath(file);
-  if (path.relative(file, resolved) !== '') throw invalid();
+  if (path.relative(file, resolved) !== '') throw outside();
   const stat = await lstat(resolved);
-  if (!stat.isDirectory() && (!stat.isFile() || stat.nlink !== 1)) throw invalid();
+  if (!stat.isDirectory() && (!stat.isFile() || stat.nlink !== 1)) throw outside();
   return { file: resolved, stat };
 }
 
-async function inspect(project: string, relative: string, list: boolean): Promise<string> {
+async function inspect(project: string, relative: string, list: boolean, limit = 16 * 1024): Promise<string> {
   const { file, stat } = await entry(project, relative);
   if (list && stat.isDirectory()) {
     const names: string[] = [];
@@ -60,43 +78,73 @@ async function inspect(project: string, relative: string, list: boolean): Promis
     }
     return names.sort().join('\n');
   }
-  if (list || !stat.isFile()) throw invalid();
+  if (IMAGE.test(relative)) throw refuse('That is an image. Use look with path and question to check it.');
+  if (list || !stat.isFile()) throw refuse(list ? 'That is a file. Use read.' : 'That is a folder. Use list.');
   const handle = await open(file, 'r');
   try {
     const opened = await handle.stat();
-    if (!opened.isFile() || opened.nlink !== 1 || opened.dev !== stat.dev || opened.ino !== stat.ino) throw invalid();
-    const buffer = Buffer.alloc(16 * 1024);
+    if (!opened.isFile() || opened.nlink !== 1 || opened.dev !== stat.dev || opened.ino !== stat.ino) throw outside();
+    const buffer = Buffer.alloc(limit);
     const { bytesRead } = await handle.read(buffer);
-    if (buffer.subarray(0, bytesRead).includes(0)) throw invalid();
-    return buffer.toString('utf8', 0, bytesRead);
+    if (buffer.subarray(0, bytesRead).includes(0)) throw refuse('That file is not text.');
+    const text = buffer.toString('utf8', 0, bytesRead);
+    return opened.size > bytesRead ? `${text}\n\n[Cut here: the file is longer than one read returns.]` : text;
   } finally {
     await handle.close();
   }
 }
 
-async function plan(input: unknown, host: PlanHost) {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) throw invalid();
+/**
+ * A planning turn copies no skill into the game. The prompt lists each one under the path its copy
+ * would have, and that path opens the installed file here.
+ */
+async function readSkill(skills: PlanHost['skills'], relative: string): Promise<string> {
+  const [, folder = '', ...rest] = relative.split('/');
+  const dir = skills.get(folder);
+  const file = rest.join('/') || 'SKILL.md';
+  if (!dir || !/\.md$/iu.test(file)) throw unlistedSkill();
+  return inspect(dir, file, false, 48 * 1024).catch((error: unknown) => { throw error instanceof PlanRefusal ? unlistedSkill() : error; });
+}
+
+type Picture = { data: string; mimeType: string };
+type PlanAnswer = { text: string; isError: boolean; picture?: Picture };
+
+/** The picture for an agent that sees pictures itself, fitted the way the hosted viewer gets it. */
+async function picture(file: string): Promise<Picture> {
+  const { imageLookDataUrl } = await import('../openpixo-agent/look.js');
+  const [, mimeType, data] = /^data:([^;]+);base64,(.*)$/su.exec(await imageLookDataUrl(await readFile(file)).catch(() => '')) ?? [];
+  if (!mimeType || !data) throw refuse('That image could not be opened: it is not finished, not a picture, or too large to look at.');
+  return { data, mimeType };
+}
+
+async function plan(input: unknown, host: PlanHost): Promise<PlanAnswer> {
+  const unknownAction = () => refuse(`Use one of these actions: ${Object.keys(FIELDS).join(', ')}.`);
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw unknownAction();
   const args = input as Record<string, unknown>;
-  if (typeof args.action !== 'string' || !Object.hasOwn(FIELDS, args.action)) throw invalid();
+  if (typeof args.action !== 'string' || !Object.hasOwn(FIELDS, args.action)) throw unknownAction();
   const action = args.action as keyof typeof FIELDS;
   const keys: readonly string[] = FIELDS[action];
+  const takes = keys.length ? `${action} takes: ${keys.join(', ')}.` : `${action} takes no other fields.`;
   for (const [key, value] of Object.entries(args)) {
     if (key === 'action') continue;
-    if (!keys.includes(key) || typeof value !== 'string' || !value.trim() || value.length > 16_000) throw invalid();
+    if (!keys.includes(key)) throw refuse(takes);
+    if (typeof value !== 'string' || !value.trim() || value.length > 16_000) throw refuse(`${key} must be text of 1 to 16,000 characters.`);
   }
   function required(key: string): string {
     const value = args[key];
-    if (typeof value !== 'string' || !value) throw invalid();
+    if (typeof value !== 'string' || !value) throw refuse(`${key} is missing. ${takes}`);
     return value;
   }
   const id = () => {
     const value = required('id');
-    if (!/^[\w-]+(?:[./][\w-]+)*$/u.test(value)) throw invalid();
+    if (!/^[\w-]+(?:[./][\w-]+)*$/u.test(value)) throw refuse('Use the exact id that the list or the task returned.');
     return encodeURIComponent(value);
   };
+  /** A path as the agent wrote it, in the one spelling the checks know. Each part is still checked. */
+  const gamePath = (key: string) => required(key).replaceAll('\\', '/').replace(/^(?:\.\/)+/u, '');
   const image = async (key: string) => {
-    const value = required(key);
-    if (!/\.(png|webp|jpe?g)$/iu.test(value) || !(await entry(host.project, value)).stat.isFile()) throw invalid();
+    const value = gamePath(key);
+    if (!IMAGE.test(value) || !(await entry(host.project, value)).stat.isFile()) throw refuse(`${key} must be a png, webp or jpg inside this game folder.`);
     return value;
   };
   const project = '/api/projects/' + encodeURIComponent(host.projectId);
@@ -106,12 +154,31 @@ async function plan(input: unknown, host: PlanHost) {
       headers: { authorization: 'Bearer ' + host.token, 'content-type': 'application/json', origin: new URL(host.base).origin },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
-    return { text: (await response.text()).slice(0, 16_384), isError: !response.ok };
+    return { text: (await response.text()).slice(0, 16_384), isError: !response.ok, status: response.status };
+  }
+  /**
+   * The daemon answers as soon as it has progress past `since`. Asking from 0 every time got the
+   * same old line back at once, and an agent waiting in a loop made thousands of calls.
+   */
+  async function waitForTask(route: string) {
+    const until = Date.now() + WAIT_MS;
+    let since = 0;
+    for (;;) {
+      const answer = await api(route, 'POST', { since, timeoutMs: Math.max(until - Date.now(), 0) });
+      const task = answer.isError ? null : snapshot(answer.text);
+      if (!task || (task.status !== 'running' && task.status !== 'queued') || Date.now() >= until) return answer;
+      since = Number(task.nextSince) || 0;
+    }
   }
   switch (action) {
     case 'list':
-    case 'read':
-      return { text: await inspect(host.project, action === 'list' && args.path === undefined ? '' : required('path'), action === 'list'), isError: false };
+    case 'read': {
+      const list = action === 'list';
+      const file = list && args.path === undefined ? '' : gamePath('path');
+      if (file.split('/')[0] !== SKILLS_CWD_ALIAS) return { text: await inspect(host.project, file, list), isError: false };
+      if (list) throw unlistedSkill();
+      return { text: await readSkill(host.skills, file), isError: false };
+    }
     case 'styles': return api('/api/styles');
     case 'styleInfo': return api('/api/styles/' + id());
     case 'styleGet': return api(project + '/art-style');
@@ -120,13 +187,24 @@ async function plan(input: unknown, host: PlanHost) {
     case 'recipes': return api('/api/recipes');
     case 'recipeInfo': return api('/api/recipes/' + id());
     case 'content': return api(project + '/game/content');
-    case 'look': return api('/api/tools/look', 'POST', { path: path.join(host.project, await image('path')), question: required('question') });
-    case 'wait': return api('/api/media/tasks/' + id() + '/wait', 'POST', { since: 0, timeoutMs: 10_000 });
+    case 'look': {
+      const file = path.join(host.project, await image('path'));
+      const question = required('question');
+      const answer = await api('/api/tools/look', 'POST', { path: file, question });
+      // This agent is not the OpenPixo-credits one, which cannot see pictures, so it looks for itself.
+      // Any other 409 is that agent's own run having ended, and says why.
+      if (answer.status !== 409 || !/"code":\s*"CONFLICT"/u.test(answer.text)) return answer;
+      return { picture: await picture(file), text: `This is ${args.path}. Check it yourself: ${question}`, isError: false };
+    }
+    case 'wait': return waitForTask('/api/media/tasks/' + id() + '/wait');
     case 'concept': {
-      const output = required('path');
-      if (!/^concept\/[a-z0-9][a-z0-9_-]{0,99}\.png$/u.test(output) || !visible(path.basename(output))) throw invalid();
+      const output = gamePath('path');
+      if (!/^concept\/[a-z0-9][a-z0-9_-]{0,99}\.png$/u.test(output) || !visible(path.basename(output))) {
+        throw refuse('Save the sample as concept/name.png. The name takes lowercase letters, numbers, - and _.');
+      }
       if (await lstat(path.join(host.project, 'concept')).catch(missing)) {
-        if (!(await entry(host.project, 'concept')).stat.isDirectory() || await lstat(path.join(host.project, output)).catch(missing)) throw invalid();
+        if (!(await entry(host.project, 'concept')).stat.isDirectory()) throw outside();
+        if (await lstat(path.join(host.project, output)).catch(missing)) throw refuse('That sample already exists. Use a new name in concept/.');
       }
       return api('/api/tools/media/generate', 'POST', {
         surface: 'image', output, model: required('model'), prompt: required('prompt'),
@@ -134,6 +212,15 @@ async function plan(input: unknown, host: PlanHost) {
         ...(args.image ? { image: await image('image') } : {}),
       });
     }
+  }
+}
+
+function snapshot(text: string): { status?: unknown; nextSince?: unknown } | null {
+  try {
+    const value: unknown = JSON.parse(text);
+    return value && typeof value === 'object' ? value : null;
+  } catch {
+    return null;
   }
 }
 
@@ -154,18 +241,27 @@ export async function handlePlanRequest(request: JsonRpcRequest, host: PlanHost)
     return { ...rpc, error: { code: -32601, message: 'Unknown planning tool.' } };
   }
   try {
-    const { text, isError } = await plan(request.params.arguments, host);
-    return { ...rpc, result: { content: [{ type: 'text', text }], isError } };
-  } catch {
+    const { text, isError, picture: seen } = await plan(request.params.arguments, host);
+    return { ...rpc, result: { content: [...(seen ? [{ type: 'image', ...seen }] : []), { type: 'text', text }], isError } };
+  } catch (error) {
     // Never expose filesystem or transport exception text to the agent.
-    return { ...rpc, error: { code: -32000, message: 'Check the planning action and project path. If a generation timed out, check its status before retrying.' } };
+    const message = error instanceof PlanRefusal ? error.message
+      : (error as { name?: unknown } | null)?.name === 'TimeoutError' ? 'That took too long. If a picture was being made, check it with wait or list concept before asking again.'
+        : UNEXPLAINED;
+    return { ...rpc, error: { code: -32000, message } };
   }
 }
 
+/** Reads what `planSkillsFile` (`read-only-turn.ts`) wrote for this run. */
+export function planSkillFolders(file: string): ReadonlyMap<string, string> {
+  return new Map(Object.entries(JSON.parse(readFileSync(file, 'utf8')) as Record<string, string>));
+}
+
 export function runPlanMcpServer() {
-  const { PIXO_PROJECT_ID: projectId, PIXO_PROJECT_DIR: project, PIXO_TOOL_TOKEN: token, PIXO_DAEMON_URL: url } = process.env;
+  const { PIXO_PROJECT_ID: projectId, PIXO_PROJECT_DIR: project, PIXO_TOOL_TOKEN: token, PIXO_DAEMON_URL: url, PIXO_PLAN_SKILLS: skillsFile } = process.env;
   if (!projectId || !project || !token || !url) throw new Error('A project run is required.');
   const base = new URL(url);
-  if (base.protocol !== 'http:' || !['localhost', '127.0.0.1', '[::1]'].includes(base.hostname)) throw invalid();
-  return runStdioTools(request => handlePlanRequest(request, { projectId, project, token, base: base.origin, request: fetch }));
+  if (base.protocol !== 'http:' || !['localhost', '127.0.0.1', '[::1]'].includes(base.hostname)) throw new Error('The planning server talks to the local OpenPixo only.');
+  const skills = skillsFile ? planSkillFolders(skillsFile) : new Map<string, string>();
+  return runStdioTools(request => handlePlanRequest(request, { projectId, project, token, base: base.origin, skills, request: fetch }));
 }

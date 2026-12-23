@@ -1253,7 +1253,9 @@ function stringifyToolResult(content: unknown): string {
   if (typeof content === 'string') return content;
   if (Array.isArray(content)) {
     return content
-      .map((c) => (isRecord(c) && c.type === 'text' ? String(c.text) : JSON.stringify(c)))
+      // A picture is only named: its base64 would stay in the conversation as text for good.
+      .map((c) => (isRecord(c) && c.type === 'text' ? String(c.text)
+        : isRecord(c) && c.type === 'image' ? '[image]' : JSON.stringify(c)))
       .join('\n');
   }
   return JSON.stringify(content);

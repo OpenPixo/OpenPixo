@@ -177,6 +177,11 @@ it('prints a replay command for seeded runs and draws a seed when none is given'
   const body = JSON.parse(String(request.mock.calls[0]?.[1]?.body));
   expect(Number.isInteger(body.seed)).toBe(true);
   expect(lines.join('\n')).toContain('--preset random --seed ' + body.seed);
+  // A whole round on the fast clock is only the same run with its flags and length.
+  request.mockImplementationOnce(async () => Response.json({ status: 'passed', steps: [], screenshots: [], missingTools: [],
+    playtest: { ...report, preset: 'random', seed: 7, fast: true, player: 'checks/player.js', durationMs: 240_000 } }));
+  await runGameCli(['playtest', '--project', 'game', '--preset', 'random', '--seed', '7', '--fast', '--duration', '240', '--player', 'checks/player.js', '--daemon-url', 'http://127.0.0.1:7456']);
+  expect(lines.join('\n')).toContain('--preset random --seed 7 --fast --duration 240 --player checks/player.js');
 });
 // 2026-12-02: a portrait game's agent wrote its own headless-Chrome harness for 540x960 shots.
 it('sends --viewport with a script, scales a preset to it, and prints it in the replay command', async () => {
@@ -224,9 +229,12 @@ it('rejects invalid viewport coordinates and ambiguous gameplay checks at the HT
   const server = app.listen(0, '127.0.0.1'); await new Promise<void>(resolve => server.once('listening', resolve));
   try {
     const url = 'http://127.0.0.1:' + (server.address() as {port:number}).port + '/api/projects/game/game/playtest';
-    for (const body of [{ viewport: { width: 540, height: 960 }, script: [{ click: [600, 100] }] }, { viewport: { width: 4000, height: 960 } }]) {
+    for (const [body, message] of [
+      [{ viewport: { width: 540, height: 960 }, script: [{ click: [600, 100] }] }, /Step 1 of the playtest script.*inside the 540x960 window/],
+      [{ viewport: { width: 4000, height: 960 } }, /Invalid/],
+    ] as const) {
       const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-      expect(response.status).toBe(400); expect(await response.text()).toMatch(/Invalid/);
+      expect(response.status).toBe(400); expect(await response.text()).toMatch(message);
     }
     const conflicting = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ script: [{ capture: 'finish' }], assertGenre: 'deckbuilder',
@@ -260,4 +268,28 @@ it('saves the playtest JSON with --report next to the printed summary', async ()
   expect(JSON.parse(await readFile(file, 'utf8'))).toMatchObject({ status: 'passed', playtest: report });
   expect(lines.join('\n')).toContain('Playtest: passed');
   expect(lines).toContain('Report: ' + file);
+});
+
+it('plays a whole round with --fast and --player, and prints the state over game time', async () => {
+  vi.stubEnv('PIXO_TOOL_TOKEN', '');
+  const request = vi.fn<typeof fetch>(async () => Response.json({ status: 'passed', steps: [], screenshots: [], missingTools: [],
+    playtest: { ...report, fast: true, durationMs: 480_000, fps: null, states: [{ atMs: 240_000, state: { hp: 60, wave: 4 } }] } }));
+  vi.stubGlobal('fetch', request);
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  await runGameCli(['playtest', '--project', 'game', '--fast', '--duration', '480', '--player', 'checks\\player.js', '--daemon-url', 'http://127.0.0.1:7456']);
+  expect(JSON.parse(String(request.mock.calls[0]?.[1]?.body))).toEqual({ durationMs: 480_000, captureIntervalMs: 80_000, script: [], fast: true, player: 'checks/player.js' });
+  expect(log).toHaveBeenCalledWith('Playtest: passed (480000 ms game time)');
+  expect(log).toHaveBeenCalledWith('240 s: {"hp":60,"wave":4}');
+});
+
+it('explains a long playtest without --fast and a player without it before contacting the daemon', async () => {
+  const request = vi.fn(); vi.stubGlobal('fetch', request);
+  const error = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+  await runGameCli(['playtest', '--project', 'game', '--player', 'checks/player.js']);
+  expect(error).toHaveBeenLastCalledWith(expect.stringMatching(/--fast/));
+  await runGameCli(['playtest', '--project', 'game', '--duration', '480']);
+  expect(error).toHaveBeenLastCalledWith(expect.stringMatching(/30 seconds.*--fast/));
+  await runGameCli(['playtest', '--project', 'game', '--fast', '--duration', '1201']);
+  expect(error).toHaveBeenLastCalledWith(expect.stringMatching(/20 minutes/));
+  expect(request).not.toHaveBeenCalled();
 });

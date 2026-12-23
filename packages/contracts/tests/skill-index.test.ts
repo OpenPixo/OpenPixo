@@ -26,6 +26,16 @@ describe('project skill index', () => {
     expect(renderProjectSkillIndexEntry(entry).split('\n')).toHaveLength(1);
   });
 
+  it('sends a planning turn through its planning tool, which opens the same paths', () => {
+    const index = renderProjectSkillIndex([entry], { planTool: true });
+    expect(index).toContain('## Project skills');
+    expect(index).toContain(renderProjectSkillIndexEntry(entry));
+    expect(index).toMatch(/`pixo_plan` tool’s `read` action/);
+    expect(index).not.toContain('staged copies');
+    expect(renderProjectSkillIndex([entry])).not.toContain('pixo_plan');
+    expect(renderProjectSkillIndex([], { planTool: true })).toBe('');
+  });
+
   it('reports the actual UTF-8 index bytes and a clearly approximate token cost', () => {
     const body = '像素工作流 🎮'.repeat(100);
     const cost = estimateSkillContextCost(entry, body);

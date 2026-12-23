@@ -40,6 +40,14 @@ describe('turnSkillIds', () => {
     expect(turnSkillIds([use('1', 'Write', { file_path: SUB, content: 'x' })])).toEqual([]);
   });
 
+  it('names a skill opened through a wildcard, as Codex usually writes it', () => {
+    expect(turnSkillIds([
+      use('1', 'shell_command', { command: 'Get-Content .pixo-skills/game-flow-review-*/SKILL.md; Get-Content .pixo-skills/game-ui-hud*/SKILL.md' }), result('1'),
+      use('2', 'shell_command', { command: 'Get-Content .pixo-skills/game-key-image-*/references/screen-layouts.md' }), result('2'),
+      use('3', 'shell_command', { command: 'Get-ChildItem .pixo-skills/*/SKILL.md' }), result('3'),
+    ])).toEqual(['game-flow-review', 'game-ui-hud', 'game-key-image/screen-layouts']);
+  });
+
   it('counts a sub-skill read as that sub-skill, in place of its parent', () => {
     expect(turnSkillIds([use('1', 'Read', { file_path: SUB }), result('1')])).toEqual(['game-ui-hud/health-bars']);
     expect(turnSkillIds([

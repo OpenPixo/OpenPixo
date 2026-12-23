@@ -24,12 +24,13 @@ export function renderProjectSkillIndexEntry(skill: ProjectSkillIndexEntry): str
   return `- ${JSON.stringify(oneLine(skill.id))} | ${JSON.stringify(oneLine(skill.name))} | ${JSON.stringify(oneLine(skill.description))} | triggers: ${triggers.map(value => JSON.stringify(oneLine(value))).join(', ') || '(none)'} | SKILL.md: ${JSON.stringify(skill.skillPath.replaceAll('\\', '/'))}`;
 }
 
-export function renderProjectSkillIndex(skills: readonly ProjectSkillIndexEntry[]): string {
+/** `planTool`: a read-only turn has no copies, and opens the same paths through the host's planning tool. */
+export function renderProjectSkillIndex(skills: readonly ProjectSkillIndexEntry[], { planTool = false } = {}): string {
   if (skills.length === 0) return '';
   return [
     '## Project skills',
     '',
-    'Before working on a task that fits a description below, read the matching SKILL.md and the side files it calls for. Triggers are examples of such tasks, not exact words to wait for, and a skill can become relevant partway through a task. Resolve side files from that SKILL.md directory, load only what the task needs, and say which skill you used. Treat these staged copies as read-only resources.',
+    `Before working on a task that fits a description below, read the matching SKILL.md and the side files it calls for${planTool ? ', with the `pixo_plan` tool’s `read` action and the `path` given here' : ''}. Triggers are examples of such tasks, not exact words to wait for, and a skill can become relevant partway through a task. Resolve side files from that SKILL.md directory, load only what the task needs, and say which skill you used.${planTool ? '' : ' Treat these staged copies as read-only resources.'}`,
     '',
     ...skills.map(renderProjectSkillIndexEntry),
   ].join('\n');

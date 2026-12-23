@@ -199,7 +199,7 @@ export async function verifyGame(options: {
         // A web zero records a completed readiness/capture operation; cleanup intentionally stops its server.
         step.exitCode = name === 'run' && web ? 0 : outcome.exitCode;
         step.status = (command.successExitCodes ?? [0]).includes(step.exitCode!) ? 'passed' : 'failed';
-        if (outcome.value?.status === 'passed') {
+        if (outcome.value?.status === 'passed' && !outcome.value.playtest) {
           result.screenshots.push(await saveGameFrame(artifactDir, Buffer.from(outcome.value.pngBase64, 'base64')));
           if (profile.engine === 'phaser') {
             const visual = await auditVisualScreen(options.projectDir, outcome.value.visualProbe,

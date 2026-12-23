@@ -1257,7 +1257,7 @@ test('codex json stream leaves a half-named mcp_tool_call as raw instead of nami
  * completion vocabulary, shared with command_execution and file_change;
  * `result:null` appears in both captures), and the assertion is deliberately
  * limited to what is structurally certain — a non-failed call is not an error.
- * The payload shape of a populated `result` is NOT pinned here on purpose.
+ * The shape of a populated `result` is pinned by the next test.
  */
 test('codex json stream does not mark a non-failed mcp_tool_call as an error', () => {
   const { events, handler } = collectEvents('codex');
@@ -1287,4 +1287,25 @@ test('codex json stream does not mark a non-failed mcp_tool_call as an error', (
     },
     { type: 'tool_result', toolUseId: 'item_2', content: '', isError: false },
   ]);
+});
+
+/*
+ * `result` is what codex-cli 0.177.4 stored for the planning tool on 2026-12-23. The envelope says
+ * nothing to a reader, and a picture in it would stay in the conversation as base64 for good.
+ */
+test('codex json stream keeps what an mcp_tool_call answered, without its envelope or pictures', () => {
+  const answer = (content: unknown[]) => {
+    const { events, handler } = collectEvents('codex');
+    handler.feed(`${JSON.stringify({
+      type: 'item.completed',
+      item: {
+        id: 'item_2', type: 'mcp_tool_call', server: 'echofacts', tool: 'echo_fact', arguments: {},
+        result: { content, structuredContent: null, _meta: null }, error: null, status: 'completed',
+      },
+    })}\n`);
+    return events.at(-1)?.content;
+  };
+  const running = '{"taskId":"e5ff7bef-a977-443e-9403-d79d27481421","status":"running","startedAt":1798024758095}';
+  assert.equal(answer([{ type: 'text', text: running }]), running);
+  assert.equal(answer([{ type: 'image', data: 'iVBORw0KGgo=', mimeType: 'image/png' }, { type: 'text', text: 'Look at it.' }]), '[image]\nLook at it.');
 });

@@ -10,6 +10,7 @@ Write `art/breakdown/<screen>.md`: one row per visible element of the target, to
 | --- | --- | --- |
 | backdrop | everything static and untouched: sky, sea, ground, scenery, and the structure around the play area (walls, a stone court, a table, a stage, flags, posts) | one painted image for this screen at the game size, edited from the target |
 | sprite | what moves, animates, changes state, repeats per instance or takes input: pieces, units, enemies, pickups | separate transparent images, a sheet when there are many |
+| shadow | the shadow under a figure, prop or pickup (the cut-out comes without it) | one soft ellipse the game places under each, on a layer above the backdrop and below every sprite, in the target's shadow colour and size |
 | frame | panels, buttons, bars, tabs, toggles, sliders, slots: anything that stretches or has states | 9-slice or fixed pieces, one per distinct look, every state the screen uses |
 | ornament | decoration on or around a frame: waves wrapping a panel, a crest above a title, corner flourishes | a transparent overlay drawn above its frame |
 | effect | light and what an event throws out: glows, rays, bursts, beams, splashes, smoke, trails, and the ribbons, wings and glowing rims that come with it | painted sprites or sheets: light on black for additive blending, everything solid on transparency with normal blending; a clip for a full-screen moment when the user supplies one |

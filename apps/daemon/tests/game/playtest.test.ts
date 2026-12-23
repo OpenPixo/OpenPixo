@@ -21,8 +21,8 @@ function profile(argv: string[], engine: EngineProfile['engine'] = 'phaser'): En
   return { detectorVersion: 1, engine, confidence: 'certain', evidence: [], languages: [], assetRoots: [],
     importMetadata: 'none', commands: { run: { argv, cwd: '.', timeoutMs: 5000 } }, tools: [], detectedAt: 0 };
 }
-const captured = (errors: string[] = []): GameWebCaptureResult => ({ status: 'passed', pngBase64: png, width: 1, height: 1,
-  playtest: { completed: true, durationMs: 100, frames: [{ pngBase64: png, width: 1, height: 1, atMs: 80, label: 'jump' }],
+const captured = (errors: string[] = []): GameWebCaptureResult => ({ status: 'passed',
+  playtest: { completed: true, durationMs: 100, frames: [{ imageBase64: png, width: 1, height: 1, atMs: 80, label: 'jump' }],
     console: [{ level: 'warning', text: 'fixture warning', atMs: 10 }], pageErrors: errors,
     fps: { min: 50, avg: 60, samples: 6 } } });
 
@@ -257,4 +257,90 @@ it.runIf(process.platform === 'win32' || process.platform === 'linux')("records 
   const home = path.join(artifactDir, GODOT_HOME_DIRNAME);
   expect(JSON.parse(line.slice(4))).toMatchObject(process.platform === 'win32'
     ? { APPDATA: path.join(home, 'Roaming') } : { XDG_DATA_HOME: path.join(home, 'data') });
+});
+
+// 2026-12-23: a playtest ended after 30 real seconds, so an eight-minute game shipped that a player
+// who stands still nearly wins. The fast clock plays the whole round.
+const fastCapture = (change: Partial<NonNullable<Extract<GameWebCaptureResult, { status: 'passed' }>['playtest']>> = {}): GameWebCaptureResult => {
+  const capture = captured();
+  if (capture.status !== 'passed' || !capture.playtest) throw new Error('Invalid fixture');
+  capture.playtest = { ...capture.playtest, durationMs: 480_000, fps: null, played: true,
+    frames: [{ ...capture.playtest.frames[0]!, atMs: 480_000, label: 'final' }], console: [{ level: 'log', text: 'boss', atMs: 479_000 }],
+    states: [{ atMs: 240_000, state: { hp: 60 } }, { atMs: 480_000, state: { hp: 55, phase: 'boss' } }], ...change };
+  return capture;
+};
+const fastRun = async (captureWeb: () => Promise<GameWebCaptureResult>, request: object = {}, cwd = '.') => {
+  await mkdir(path.join(projectDir, cwd, 'checks'), { recursive: true });
+  await writeFile(path.join(projectDir, cwd, 'checks/player.js'), 'export default () => ({})');
+  const game = profile(['node', '-e', "console.log('http://localhost:5199/');setInterval(()=>{},1000)"]);
+  game.commands.run!.cwd = cwd;
+  return playtestGame({ profile: game, projectDir, artifactDir,
+    request: { fast: true, durationMs: 480_000, player: 'checks/player.js', ...request }, resolveTool: () => process.execPath, captureWeb });
+};
+
+it('reports a whole round on the fast clock in game time and keeps it through registration', async () => {
+  const captureWeb = vi.fn(async (_input: unknown) => fastCapture());
+  const result = await fastRun(captureWeb as never);
+  // Eight minutes of game time still fit the ordinary time limit of one capture.
+  expect(captureWeb.mock.calls[0]![0]).toMatchObject({ playtest: { fast: true, player: 'checks/player.js', durationMs: 480_000 } });
+  expect((captureWeb.mock.calls[0]![0] as { timeoutMs: number }).timeoutMs).toBeLessThanOrEqual(90_000);
+  expect(result).toMatchObject({ status: 'passed', playtest: { fast: true, player: 'checks/player.js', durationMs: 480_000, fps: null, inputReplayed: true,
+    states: [{ atMs: 240_000, state: { hp: 60 } }, { atMs: 480_000, state: { hp: 55, phase: 'boss' } }] } });
+  const registered = await registerGameVerifyResult(artifactDir, result, 'agent');
+  expect(registered.playtest).toEqual(result.playtest);
+});
+
+it('says how far a fast round came when the real time ran out, and keeps what it saw', async () => {
+  const result = await fastRun(async () => fastCapture({ completed: false, durationMs: 190_000, played: false }));
+  expect(result.status).toBe('failed');
+  expect(result.steps[0]!.message).toMatch(/reached 3:10 of 8:00 game time/);
+  expect(result.playtest.states).toHaveLength(2);
+  expect(result.playtest).not.toHaveProperty('inputReplayed');
+});
+
+it('says what stopped a fast round, and keeps its pictures and states', async () => {
+  const problem = 'The player checks/player.js stopped at 190.0 s: boss is undefined.';
+  const result = await fastRun(async () => fastCapture({ completed: false, durationMs: 190_000, problem }));
+  expect(result).toMatchObject({ status: 'failed', steps: [{ status: 'failed', message: expect.stringContaining(problem) }],
+    playtest: { completed: false, durationMs: 190_000, frames: [{ label: 'final' }], states: [{ state: { hp: 60 } }, { state: { hp: 55 } }] } });
+  expect(result.steps[0]!.message).toMatch(/pictures and states up to there/);
+  expect((await registerGameVerifyResult(artifactDir, result, 'agent')).playtest).toEqual(result.playtest);
+});
+
+// 2026-12-23: the last replays of a game asked for eleven pictures and got seven. The ending, the new game and
+// the final frame were missing without a word, so the agent replayed the whole round three more times.
+it('names the pictures a report had no room for', async () => {
+  const script = [{ capture: 'title' }, { capture: 'end' }, { capture: 'fresh' }];
+  const result = await fastRun(async () => fastCapture(), { script });
+  expect(result).toMatchObject({ status: 'passed', steps: [{ status: 'passed', message: expect.stringMatching(/no room.*title, end, fresh/i) }] });
+  const all = await fastRun(async () => fastCapture({ frames: ['title', 'end', 'fresh', 'final'].map(label => ({ imageBase64: png, width: 1, height: 1, atMs: 5, label })) }), { script });
+  expect(all.steps[0]).not.toHaveProperty('message');
+});
+
+// The dev server of a game in a subfolder serves that folder, while --player names a file in the project.
+it('hands the page its player from a game in a subfolder', async () => {
+  for (const player of ['web/checks/player.js', 'checks/player.js']) {
+    const captureWeb = vi.fn(async (_input: unknown) => fastCapture());
+    const result = await fastRun(captureWeb as never, { player }, 'web');
+    expect(captureWeb.mock.calls[0]![0]).toMatchObject({ playtest: { player: 'checks/player.js' } });
+    expect(result).toMatchObject({ status: 'passed', playtest: { player } });
+  }
+});
+
+it('names a player file that is not there before it starts the game', async () => {
+  const captureWeb = vi.fn(async () => fastCapture());
+  await expect(fastRun(captureWeb, { player: 'checks/plaier.js' })).rejects.toThrow(/checks\/plaier\.js/);
+  expect(captureWeb).not.toHaveBeenCalled();
+  expect(await readdir(artifactDir)).toEqual([]);
+});
+
+it('refuses fast claims without the fast clock, invented states and a fast run of another engine', async () => {
+  const result = await fastRun(async () => fastCapture());
+  const { fast: _fast, ...slow } = result.playtest;
+  expect(() => normalizeGamePlaytestReport(slow, result.screenshots)).toThrow();
+  for (const states of [[{ atMs: 5, state: {} }, { atMs: 4, state: {} }], [{ atMs: 2_000_000, state: {} }], [{ atMs: 1 }], Array.from({ length: 41 }, () => ({ atMs: 1, state: {} }))]) {
+    expect(() => normalizeGamePlaytestReport({ ...result.playtest, states: states as never }, result.screenshots)).toThrow();
+  }
+  expect(() => normalizeGamePlaytestReport({ ...result.playtest, player: '../outside.js' }, result.screenshots)).toThrow();
+  await expect(playtestGame({ profile: profile(['godot'], 'godot'), projectDir, artifactDir, request: { fast: true }, resolveTool: () => null })).rejects.toThrow(/--fast/);
 });

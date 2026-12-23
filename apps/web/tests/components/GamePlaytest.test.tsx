@@ -63,6 +63,22 @@ it('opens the script editor as a sheet, sends a bounded script, then reports fra
   expect(screen.getByTestId('panel-game-shot').getAttribute('src')).toBe('/api/projects/my%20game/game/verify/frame');
 });
 
+// An agent's round on the fast clock used to read "Recorded 480000 ms" with a missing frame rate.
+it.each([['en', 'Playtest', 'Edit script…', 'Start playtest', /Played 8:00 of game time on a sped-up clock/], ['zh-CN', '试玩', '编辑脚本…', '开始试玩', /用加速时钟玩了 8:00/]] as const)('shows a fast round in minutes of play (%s)', async (locale, open, edit, begin, text) => {
+  vi.stubGlobal('fetch', playtestFetch(() => Response.json({ status: 'passed', steps: [], screenshots: [], missingTools: [],
+    playtest: report({ fast: true, player: 'checks/player.js', durationMs: 480_000, preset: 'random', seed: 7, states: [{ atMs: 480_000, state: { hp: 3 } }],
+      frames: [{ ref: 'frame', width: 1280, height: 720, atMs: 80_000 }] }) })));
+  renderGameView({ projectId: 'my game' }, locale);
+  openEditor(open, edit);
+  await start(begin);
+  const summary = await screen.findByTestId('game-playtest-summary');
+  expect(within(summary).getByText(text)).toBeInTheDocument();
+  expect(within(summary).getByText('1:20')).toBeInTheDocument();
+  expect(summary).not.toHaveTextContent(/480000|80000 ms|frame rate|帧率/);
+  // The editor plays in real time, so its replay button would be another run.
+  expect(within(summary).queryByRole('button', { name: /Replay|重放|回放|重新/ })).toBeNull();
+});
+
 it('uses localized unavailability guidance and keeps raw backend errors out of Chinese copy', async () => {
   vi.stubGlobal('fetch', playtestFetch(() => Response.json({ status: 'unavailable', steps: [{ message: 'raw backend error' }], screenshots: [], missingTools: [],
     playtest: report({ completed: false, durationMs: 0, reasonCode: 'SCREENSHOT_HOST_UNAVAILABLE' }) })));

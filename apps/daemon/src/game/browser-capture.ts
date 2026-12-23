@@ -1,9 +1,9 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Browser, Page } from 'playwright-core';
-import { GAME_ASSERTION_LIMITS, GAME_PLAYTEST_LIMITS as limits, GAME_SCREENSHOT_HOST_UNAVAILABLE, GAME_STATE_PROBE,
-  GAME_VISUAL_INPUT_PROBE, GAME_VISUAL_PROBE, GAME_VISUAL_TIMEOUT_MS, gameCaptureConditionDeadline, gamePlaytestFps, isGameSnapshot,
+import { GAME_ASSERTION_LIMITS, GAME_FAST_CLOCK, GAME_PLAYTEST_LIMITS as limits, GAME_SCREENSHOT_HOST_UNAVAILABLE, GAME_STATE_PROBE,
+  GAME_PLAYTEST_FRAME_QUALITY, GAME_VISUAL_INPUT_PROBE, GAME_VISUAL_PROBE, GAME_VISUAL_TIMEOUT_MS, gameCaptureConditionDeadline, gamePlaytestFps, gamePlaytestKey, isGameSnapshot,
   parseGameCaptureCondition, parseGameCaptureWait, parseGamePlaytestRequest, waitForGameCaptureCondition,
-  parseGameViewport, sameGameViewport, type GamePlaytestConsole, type GameSnapshot, type GameWebPlaytestCapture,
+  parseGameViewport, runGameFastPlaytest, sameGameViewport, type GamePlaytestConsole, type GameSnapshot, type GameWebPlaytestCapture,
   type ParsedGamePlaytestRequest, type GameWebCaptureResult } from '@openpixo/contracts';
 import type { GameWebCapture } from './verify.js';
 import { gameLocalUrl } from './verify-process.js';
@@ -51,7 +51,8 @@ const browserCapture: GameWebCapture = async input => {
   try {
     const script = input.playtest && parseGamePlaytestRequest(input.playtest);
     const viewport = parseGameViewport(input.viewport ?? script?.viewport);
-    if (script && (script.durationMs >= input.timeoutMs || (script.viewport && !sameGameViewport(viewport, script.viewport)))) {
+    // On the fast clock the duration is game time; the replay watches the real deadline itself.
+    if (script && ((!script.fast && script.durationMs >= input.timeoutMs) || (script.viewport && !sameGameViewport(viewport, script.viewport)))) {
       throw new Error('Playtest exceeds capture time or has a different viewport');
     }
     browser = await launch(end);
@@ -72,9 +73,10 @@ const browserCapture: GameWebCapture = async input => {
     page.setDefaultTimeout(Math.max(1, end - Date.now()));
     const capture = async (): Promise<GameWebCaptureResult> => {
       if (script) {
-        const playtest = await replay(page, input.url, script);
-        const visualProbe: unknown = await page.evaluate(GAME_VISUAL_INPUT_PROBE);
-        return { ...playtest.frames[0]!, status: 'passed', playtest, ...(typeof visualProbe === 'string' ? { visualProbe } : {}) };
+        const playtest = await replay(page, input.url, script, () => end - Date.now());
+        // No layout is checked on the fast clock, and a page that stopped answering would hold the reply.
+        const visualProbe: unknown = script.fast ? null : await page.evaluate(GAME_VISUAL_INPUT_PROBE);
+        return { status: 'passed', playtest, ...(typeof visualProbe === 'string' ? { visualProbe } : {}) };
       }
       await page.goto(input.url);
       await page.locator('canvas').first().waitFor({ state: 'attached' });
@@ -94,11 +96,12 @@ const browserCapture: GameWebCapture = async input => {
   } finally { clearTimeout(timer); await browser?.close().catch(() => {}); }
 };
 
-async function replay(page: Page, url: string, script: ParsedGamePlaytestRequest): Promise<GameWebPlaytestCapture> {
+async function replay(page: Page, url: string, script: ParsedGamePlaytestRequest, remainingMs: () => number): Promise<GameWebPlaytestCapture> {
   const messages: GamePlaytestConsole[] = [], pageErrors: string[] = [], snapshots: GameSnapshot[] = [];
   const frames: GameWebPlaytestCapture['frames'] = [];
   let start = Date.now(), bytes = 0, pending = 1 + script.script.filter(s => 'capture' in s).length;
-  const elapsed = () => Date.now() - start;
+  let gameTime = 0;
+  const elapsed = () => script.fast ? gameTime : Date.now() - start;
   page.on('console', message => {
     const kind = message.type();
     const level = kind === 'error' || kind === 'assert' ? 'error' : kind === 'warning' ? 'warning' : 'log';
@@ -107,21 +110,30 @@ async function replay(page: Page, url: string, script: ParsedGamePlaytestRequest
     }
   });
   page.on('pageerror', error => { if (pageErrors.length < limits.pageErrors) pageErrors.push(error.message.slice(0, limits.messageLength)); });
-  await page.addInitScript('window.__pixoTimes=[]; requestAnimationFrame(function tick(t){if(window.__pixoTimes.length<10000)window.__pixoTimes.push(t);requestAnimationFrame(tick)})');
+  await page.addInitScript(script.fast ? GAME_FAST_CLOCK
+    : 'window.__pixoTimes=[]; requestAnimationFrame(function tick(t){if(window.__pixoTimes.length<10000)window.__pixoTimes.push(t);requestAnimationFrame(tick)})');
   await page.goto(url);
-  await page.evaluate('window.__pixoTimes=[]');
+  if (!script.fast) await page.evaluate('window.__pixoTimes=[]');
   start = Date.now();
   const frame = async (label?: string) => {
     if (!label && frames.length >= limits.frames - pending) return;
-    const pngBase64 = (await page.screenshot()).toString('base64');
+    const imageBase64 = (await page.screenshot({ type: 'jpeg', quality: GAME_PLAYTEST_FRAME_QUALITY })).toString('base64');
     if (label) pending--;
-    if (bytes + pngBase64.length * (label ? 1 : pending + 1) > 16 * 1024 * 1024) {
-      if (label) throw new Error('Labelled frames exceed the capture budget. Shorten the script.');
-      return;
-    }
-    bytes += pngBase64.length;
-    frames.push({ ...page.viewportSize()!, atMs: elapsed(), pngBase64, ...(label ? { label } : {}) });
+    if (bytes + imageBase64.length * (label ? 1 : pending + 1) > 16 * 1024 * 1024) return;
+    bytes += imageBase64.length;
+    frames.push({ ...page.viewportSize()!, atMs: elapsed(), imageBase64, ...(label ? { label } : {}) });
   };
+  if (script.fast) {
+    const run = await runGameFastPlaytest(script, {
+      evaluate: code => page.evaluate(code), delay, remainingMs,
+      at: ms => { gameTime = ms; },
+      key: (name, down) => page.keyboard[down ? 'down' : 'up'](name),
+      mouse: (type, point) => type === 'move' ? page.mouse.move(...point) : page.mouse[type](),
+      frame: (atMs, label) => { gameTime = atMs; return frame(label); },
+    }, { viewport: page.viewportSize()!, keyName: gamePlaytestKey });
+    return { completed: run.completed, frames, durationMs: run.durationMs, fps: null, console: messages, pageErrors, states: run.states,
+      ...(run.played ? { played: true } : {}), ...(run.problem === undefined ? {} : { problem: run.problem }), ...(run.snapshots.length ? { snapshots: run.snapshots } : {}) };
+  }
   let next = script.captureIntervalMs;
   const wait = async (ms: number) => {
     const until = Math.min(script.durationMs, elapsed() + ms);

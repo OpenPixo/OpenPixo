@@ -26,6 +26,32 @@ describe('bounded game playtest input', () => {
   ])('rejects unsafe or ambiguous input %j', input => {
     expect(() => parseGamePlaytestRequest(input)).toThrow();
   });
+  // A builder copied the key codes from its own game and got "Invalid game playtest input script or limits".
+  it('takes the key codes a web game uses in its own code', () => {
+    expect(parseGamePlaytestRequest({ script: [{ key: 'KeyD', press: true, holdMs: 180 }, { key: 'Digit1', down: true }, { key: 'Digit1', down: false }] }).script)
+      .toEqual([{ key: 'd', press: true, holdMs: 180 }, { key: '1', down: true }, { key: '1', down: false }]);
+  });
+  it.each([
+    [{ script: [{ wait: 10 }, { key: 'F5', press: true }] }, /^Step 2 of the playtest script, \{"key":"F5","press":true\}: .*a letter, a digit, ArrowLeft/],
+    [{ script: [{ press: 'Space' }] }, /^Step 1 .*: use one of \{"wait":500\}.*"capture":"name"/],
+    [{ script: [{ key: 'Space' }] }, /^Step 1 .*: use one of /],
+    [{ script: [{ click: [1300, 20] }] }, /^Step 1 .*: .* inside the 1280x720 window/],
+    [{ script: [{ click: [500, 20] }], viewport: { width: 400, height: 800 } }, /inside the 400x800 window/],
+    [{ script: [{ mouseUp: [1, 1] }] }, /^Step 1 .*: .*no mouseDown before it/],
+    [{ script: [{ mouseDown: [1, 1] }, { click: [2, 2] }] }, /^Step 2 .*: .*still down/],
+    [{ script: [{ key: 'Space', press: true, holdMs: 6000 }], durationMs: 9000 }, /^Step 1 .*: .*0 to 5000/],
+    [{ script: [{ capture: 'after jump' }] }, /^Step 1 .*: .*letters, digits, _ and -/],
+    [{ script: [{ wait: 4000 }, { wait: 1500 }], durationMs: 5000 }, /waits and holds add up to 5\.5 s, longer than the playtest \(5 s\)/],
+    [{ script: Array.from({ length: 24 }, (_, i) => ({ capture: 'c' + i })) }, /up to 23 named captures/],
+    [{ script: Array.from({ length: 129 }, () => ({ wait: 0 })) }, /up to 128 steps/],
+    [{ script: { wait: 5 } }, /script is a list of steps/],
+    [{ scrip: [] }, /does not know "scrip"/],
+  ])('says which part of %j is wrong and what to write instead', (input, message) => {
+    expect(() => parseGamePlaytestRequest(input)).toThrow(message);
+  });
+  it('quotes a long step only in part', () => {
+    expect(() => parseGamePlaytestRequest({ script: [{ key: 'x'.repeat(5000), press: true }] })).toThrow(/^Step 1 .{1,400}$/);
+  });
   it('accepts mouse move, hold and drag steps and normalizes the drag duration', () => {
     const parsed = parseGamePlaytestRequest({ script: [{ move: [10, 20] }, { mouseDown: [10, 20] }, { move: [30, 40] }, { mouseUp: [30, 40] },
       { drag: { from: [0, 0], to: [1279, 719] } }, { drag: { from: [5, 5], to: [6, 6], durationMs: 0 } }] });

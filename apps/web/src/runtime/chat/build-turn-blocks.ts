@@ -70,6 +70,7 @@ import {
 } from './host-calls';
 import { IN_FLIGHT_TOOL_OUTPUT_KEY } from '../tool-events';
 import { assignMediaTaskOwners, mediaGenerateCount, readMediaSurface } from './media-task-owners';
+import { planCallsAsCommands } from './plan-tool-calls';
 import {
   THINKING_TOKENS_STALL_ENTER_MS,
   thinkingTokenReadingIsStale,
@@ -484,7 +485,7 @@ function stripTheaterGrammarFromEvents(
 }
 
 export function buildTurnBlocks(input: BuildTurnInput): TurnBlock[] {
-  const events = stripTheaterGrammarFromEvents(input.events ?? []);
+  const events = planCallsAsCommands(stripTheaterGrammarFromEvents(input.events ?? []));
   const searchViews = markerSearchViews(events);
   /*
    * D10:**跑起来那一刻就该有壳**,不等 agent 的第一条事件。

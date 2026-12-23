@@ -30,6 +30,7 @@ import { isTodoWriteToolName, turnCutShortReason, type ChatRunStatus, type Persi
 import { splitOnQuestionForms } from '../../artifacts/question-form';
 import { isMediaGenerateCommand } from './build-turn-blocks';
 import { mediaWaitCall } from './host-calls';
+import { planCallsAsCommands } from './plan-tool-calls';
 import { commandOf, fileOf, isCommandTool, toolKind, unwrapShell } from './tool-kind';
 
 export type RunActivity =
@@ -144,7 +145,7 @@ export function deriveRunStatusLine(input: RunStatusInput): RunStatusLine {
   if (input.awaitingApproval) return base('awaitingApproval', 'attention');
   if (input.reconnecting) return base('reconnecting');
 
-  const events = latest.events ?? [];
+  const events = planCallsAsCommands(latest.events ?? []);
   const tool = latestOpenToolUse(events);
   if (tool) {
     const activity = activityForTool(tool.name, tool.input);

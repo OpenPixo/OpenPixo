@@ -208,7 +208,7 @@ it('keeps the approved first screen through pruning and rejects stale, missing o
     request: { script: [{ click: [12, 32] }] },
     captureWeb: async () => ({ status: 'passed', pngBase64: png, width: 1, height: 1,
       visualProbe: JSON.stringify({ screen: 'combat', visible: ['background'], issues: [] }),
-      playtest: { completed: true, durationMs: 1000, frames: [{ atMs: 1000, pngBase64: png, width: 1, height: 1 }],
+      playtest: { completed: true, durationMs: 1000, frames: [{ atMs: 1000, imageBase64: png, width: 1, height: 1 }],
         fps: { min: 55, avg: 60, samples: 30 }, console: [], pageErrors: [] } }),
   });
   expect(replay.status).toBe('passed');
@@ -330,7 +330,7 @@ it('captures once the game reports the first screen, after a delay, with URL par
 
 it('opens a playtest with URL parameters and records them for the replay (H10)', async () => {
   const captureWeb = vi.fn(async () => ({ status: 'passed' as const, pngBase64: png, width: 1, height: 1,
-    playtest: { completed: true, durationMs: 1000, frames: [{ atMs: 1000, pngBase64: png, width: 1, height: 1 }],
+    playtest: { completed: true, durationMs: 1000, frames: [{ atMs: 1000, imageBase64: png, width: 1, height: 1 }],
       fps: { min: 55, avg: 60, samples: 30 }, console: [], pageErrors: [] } }));
   const result = await playtestGame({ profile: profile({ run: command('server') }, 'phaser'), projectDir, artifactDir, resolveTool: gameToolResolver(),
     request: { script: [{ click: [12, 32] }], query: 'layout=example' }, captureWeb });

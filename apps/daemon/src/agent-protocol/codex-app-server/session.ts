@@ -69,6 +69,8 @@ export interface CodexAppServerSessionOptions {
   modelProvider?: string;
   suppressReasoningSummary?: boolean;
   config?: JsonObject;
+  /** The host's own MCP server in `config` whose tools this turn needs from its first step. */
+  awaitMcpServer?: string | undefined;
   reasoning?: string | null;
   serviceTier?: string | null;
   sandboxMode: CodexSandboxMode;
@@ -163,6 +165,16 @@ const UNARCHIVE_TIMEOUT_MS = 5 * 60_000;
 // long, and the separate inactivity watchdog owns that phase.
 const HANDSHAKE_TIMEOUT_MS = 90_000;
 const SHUTDOWN_GRACE_MS = 3_000;
+/**
+ * codex connects MCP servers in the background and begins a turn without the ones still
+ * connecting, so their tools are missing from the first model step. With 14 servers in the
+ * user's own codex settings the planning tool came up after the model had told the user it
+ * could not draw the style samples (codex-cli 0.177.4, 2026-12-23). codex reports `failed`
+ * at its own startup timeout; this bound only catches a status that never settles.
+ */
+const HOST_SERVER_WAIT_MS = 30_000;
+/** A codex without `mcpServer/startupStatus/updated` says nothing, so stop listening early. */
+const HOST_SERVER_SILENCE_MS = 3_000;
 
 /** Paginated history reached app-server in 0.146.0; older and unknown servers keep their default. */
 function supportsPaginatedHistory(userAgent: unknown): boolean {
@@ -265,6 +277,8 @@ export function attachCodexAppServerSession(
   let handshakeTimer: ReturnType<typeof setTimeout> | undefined;
   let interruptTimer: ReturnType<typeof setTimeout> | undefined;
   let shutdownTimer: ReturnType<typeof setTimeout> | undefined;
+  let hostServerTimer: ReturnType<typeof setTimeout> | undefined;
+  let hostServerStatus = '';
   let forcedCompletionShutdown = false;
   const ownsThread = !resumeSessionId || opts.resumeSessionOwned === true;
   let patchStreaming = false;
@@ -494,6 +508,22 @@ export function attachCodexAppServerSession(
     );
   }
 
+  /** Start the turn, but not before the host server it needs has settled. */
+  function startTurnWithHostServer(): void {
+    clearTimeout(hostServerTimer);
+    if (!opts.awaitMcpServer || (hostServerStatus && hostServerStatus !== 'starting')) {
+      startTurn();
+      return;
+    }
+    hostServerTimer = setTimeout(startTurn, hostServerStatus ? HOST_SERVER_WAIT_MS : HOST_SERVER_SILENCE_MS);
+  }
+
+  function noteHostServer(params: JsonObject): void {
+    if (params.name !== opts.awaitMcpServer || typeof params.status !== 'string' || params.status === hostServerStatus) return;
+    hostServerStatus = params.status;
+    if (threadId) startTurnWithHostServer();
+  }
+
   function openThread(): void {
     if (aborted || childClosed) return;
     const shared: JsonObject = {
@@ -517,7 +547,7 @@ export function attachCodexAppServerSession(
         // next turn would start a cold thread.
         reportSessionHandle(id);
         onSessionReady?.();
-        startTurn();
+        startTurnWithHostServer();
         return;
       }
       reportFatal('codex app-server returned no thread id');
@@ -629,6 +659,7 @@ export function attachCodexAppServerSession(
       const completedId = isRecord(params.turn) ? params.turn.id ?? params.turnId : params.turnId;
       if (terminalReceived || !promptSent || (turnId && completedId && completedId !== turnId)) return;
     }
+    if (frame.method === 'mcpServer/startupStatus/updated') noteHostServer(params);
     normalizer.handleNotification(frame.method, frame.params);
     if (frame.method === 'error' && rootThread && fatalReported) {
       shutdown();
@@ -664,6 +695,7 @@ export function attachCodexAppServerSession(
     closePendingSteers();
     pending.clear();
     clearTimeout(handshakeTimer);
+    clearTimeout(hostServerTimer);
     clearTimeout(interruptTimer);
     if (opts.onShutdownTimeout && !childClosed) {
       shutdownTimer = setTimeout(() => {
@@ -710,6 +742,7 @@ export function attachCodexAppServerSession(
     }
     clearApprovals(false);
     clearTimeout(handshakeTimer);
+    clearTimeout(hostServerTimer);
     clearTimeout(interruptTimer);
     clearTimeout(shutdownTimer);
     pending.clear();

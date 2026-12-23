@@ -5155,6 +5155,7 @@ export interface Dict {
   "gamePlaytest.invalid": string;
   "gamePlaytest.requestFailed": string;
   "gamePlaytest.durationResult": string;
+  "gamePlaytest.fastResult": string;
   "gamePlaytest.frames": string;
   "gamePlaytest.frame": string;
   "gamePlaytest.fps": string;

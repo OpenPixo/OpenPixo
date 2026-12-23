@@ -116,6 +116,13 @@ source `SKILL.md` as an absolute fallback, with the existing runtime read-access
 policy. Companion paths resolve from the skill directory. These staging aliases
 are workspace resources governed by the root data-directory contract's exception.
 
+A read-only turn copies nothing, so it lists each skill under the path its copy would have.
+The planning tool's `read` action opens the Markdown files of those skills, and no others,
+from where they are installed (`planSkillPaths` and `planSkillsFile` in
+`apps/daemon/src/runtimes/read-only-turn.ts`). On a runtime without that tool default skills are
+left out. From 1.1.0 to 1.1.2 every planning turn went without: the prompt named the skills,
+and no agent could list or open one (2026-12-23).
+
 Explicit `skillId`, `skillIds` and plugin-bound selections keep their complete
 bodies in the game prompt; automatic context does not duplicate those canonical skill ids or directories.
 Because they cost their full text every time, they stay narrow (2026-11-11): a skill picked with `@` in the
@@ -271,6 +278,10 @@ and two steps never share a form. A step is never skipped because Game setup ans
   can read files is told to read `game-design-doc`'s `references/design-lenses.md` before its first
   gameplay form and offer its optional twists there (2026-12-02: linked only from the skill, Flash
   never opened it in planning).
+- Gameplay also settles what the idea asks of the player and why to play again. The written plan
+  names the finishing parts, and the last build stage builds and checks them. See
+  [the five steps](game-planning.md#the-five-steps-in-chat). The 3D line appears for a `-3d`
+  perspective, or for Three.js when no perspective is set.
 - When listed, [game-flow-review](../skills/game-flow-review/SKILL.md) informs the
   first minute, the content of style samples and the screen states in the plan.
   The shared prompt covers existing games and approved stages too. It scopes the
@@ -634,7 +645,7 @@ Check that the running game uses the data. A simulation alone cannot establish p
 
 ## Scripted playtesting
 
-The verification block teaches `pixo game playtest --script <file|-> --duration <seconds> --json` for gameplay and interaction changes. The shared `GamePlaytestRequest` accepts bounded wait/key/click/move/mouseDown/mouseUp/drag/capture steps, a duration of at most 30 seconds, and a capture interval; at most 24 frames are retained. Pointer coordinates use the chosen viewport (default 1280×720). `move` hovers or aims, paired `mouseDown`/`mouseUp` steps hold and release the left button, and `drag` specifies `from`, `to` and optional `durationMs` for a smooth left-button gesture.
+The verification block teaches `pixo game playtest --script <file|-> --duration <seconds> --json` for gameplay and interaction changes. The shared `GamePlaytestRequest` accepts bounded wait/key/click/move/mouseDown/mouseUp/drag/capture steps, a duration of at most 30 seconds, and a capture interval; at most 24 frames are retained. Web frames travel as JPEG, because the last named pictures of a painted game no longer fitted the 16 MiB reply as PNG; a named picture that still finds no room is named in the step's message. Pointer coordinates use the chosen viewport (default 1280×720). `move` hovers or aims, paired `mouseDown`/`mouseUp` steps hold and release the left button, and `drag` specifies `from`, `to` and optional `durationMs` for a smooth left-button gesture.
 
 `--viewport <WIDTHxHEIGHT>` (each side 320 to 3840, default 1280x720) sets the capture window of a web game for `pixo game playtest` and `pixo game verify --screenshot`; the UI offers the same choice as a screen-size picker in the game toolbar and the playtest editor. The block tells a portrait or mobile game to check its phone size and a desktop game with wide screens to check one wide size (2026-12-02: a portrait Phaser game's agent hand-rolled a headless-Chrome harness for 540x960 and 1600x900 shots because capture was fixed at 1280x720, about 37 minutes over 57 calls). Script points are validated against the chosen viewport, presets keep their place as a share of the screen at any size, and the report records a requested viewport so `--preset`/`--seed`/`--viewport` replays the same run. Godot keeps its project's window size and ignores the option.
 
@@ -643,6 +654,8 @@ The verification block teaches `pixo game playtest --script <file|-> --duration 
 The screenshot is taken one second after the canvas appears. `--wait-for <field[=value]>` (HTTP `waitFor: { path, equals? }`) waits until `window.openpixoState()` reports that field, any truthy value or the one after `=`, compared as text; `--delay <seconds>` (HTTP `waitMs`, at most 30 s) sets the wait after the canvas and after the condition. Both capture hosts poll the fixed `GAME_STATE_PROBE` and check the condition outside the page, then fail with the value the game last reported. `--query <name=value&…>` (HTTP `query`, also on `pixo game playtest`) opens a web game with URL parameters. The result records these as `capture` (a playtest as `playtest.query`), and the game view's Run + screenshot sends them again. The block mentions them for a game that opens on an intro and for test layouts (合兵守堤 run, 2026-12-21: the first screen came after a 2 s intro, so a fixed one-second capture could never prove it again, and the agent built a tuning switch to load a test layout).
 
 `pixo game playtest --list-presets --json` lists observe, runJump, wasd, clickGrid, drag, random and monkey. Use `--preset <id> [--seed <n>]` or `--script <file|->`. Random and monkey accept a seed from 0 to 4294967295. The report records the seed for replay even when the host chose it. Inspect the frames and errors, plus measured minimum and average frame rates on web.
+
+`--fast` (HTTP `fast`, web only) plays a whole round of up to 20 minutes of game time in seconds. `GAME_FAST_CLOCK` (`packages/contracts/src/api/game-fast-playtest.ts`) is installed before the game's own scripts and passes every call through until the first screen is loaded. Then `performance.now`, `Date`, event times, animation frames and timers advance only while the host asks for more. Every timer and frame callback runs a message apart, so promises and input settle in between as in a browser. While the game waits for a file or for decoding, the clock keeps real time (for at most ten seconds each), so a scene that loads does not use up its round. Inside one callback the clock stands still for 50 ms and then moves on, so a search with a time limit ends. Sound, CSS animations and workers always keep real time, and a scene fetched with a dynamic `import()` cannot be seen loading. `--player <file>` (HTTP `player`, a `.js` or `.ts` file inside the project that the game's dev server hands out) names a module whose default export gets the live state and the game time ten times per game second and answers with the keys to hold, a key to press, a point to click or move to, or `done`. Input goes through the same trusted path as a script, which runs first. The report has no fps; `playtest.states` holds the plain fields of `openpixoState()` at up to twelve moments and at every capture. When the real time of a capture runs out, when the player fails or when the game stops answering, the run fails with the reason and the game time it reached, and the report keeps the pictures and states up to there. A game that loads its page again carries on in the new page. The command line and HTTP offer both options; the playtest editor in the app does not, because a player is code the agent writes. A playtest used to end after 30 real seconds, so on 2026-12-23 nobody saw that an eight-minute horde game almost played itself.
 
 The Godot 4 engine profile explains that the host replays scripted or preset input in a private copy of the project. Movie capture advances at a fixed 30 fps, so `playtest.fps` is null. Keep the input driver out of the user's project and avoid desktop input or screen capture. Script errors fail the playtest. For a project without C#, `playtest-diagnostics.ts` ignores missing .NET SDK startup errors in both verify and playtest.
 

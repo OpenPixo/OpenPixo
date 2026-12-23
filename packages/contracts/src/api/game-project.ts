@@ -10,6 +10,7 @@ import {
 import type { GameModuleId } from './game-composition.js';
 import { parseGameViewport, type GameViewport } from './game-viewport.js';
 import { parseGameUrlQuery } from './game-capture.js';
+import { parseGamePlayerPath, type GameFastState } from './game-fast-playtest.js';
 
 export const GAME_ENGINE_IDS = [
   'godot',
@@ -247,7 +248,8 @@ export interface GameWebCaptureRequest {
 }
 
 export type GameWebCaptureResult =
-  | { status: 'passed'; pngBase64: string; width: number; height: number; playtest?: GameWebPlaytestCapture; visualProbe?: string }
+  | { status: 'passed'; pngBase64: string; width: number; height: number; playtest?: undefined; visualProbe?: string }
+  | { status: 'passed'; playtest: GameWebPlaytestCapture; visualProbe?: string }
   | { status: 'failed' | 'unavailable'; message: string; reasonCode?: 'SCREENSHOT_HOST_UNAVAILABLE' };
 
 /** Shared by direct verification, CLI registration and the desktop handoff. */
@@ -387,6 +389,8 @@ export interface GameTemplateGitResult {
 // bounded input scripts and measured playtest evidence.
 export const GAME_PLAYTEST_LIMITS = {
   durationMs: 30_000, frames: 24, steps: 128, scriptBytes: 32_768,
+  /** Longest game time on the fast clock (`fast`): a whole round. */
+  fastDurationMs: 1_200_000, fastStates: 40,
   consoleMessages: 200, pageErrors: 100, messageLength: 2000,
   /** Upper bound for one key hold or one drag gesture. */
   gestureMs: 5000,
@@ -427,25 +431,39 @@ export interface GamePlaytestRequest {
   viewport?: GameViewport;
   /** Web games: URL parameters the game opens with (`parseGameUrlQuery`), such as `layout=example`. */
   query?: string;
+  /** Web games: run the game's own clock as fast as the PC can draw. Every time here and in the report is then game time. */
+  fast?: boolean;
+  /** With `fast`: a module in the project folder that plays after the script, such as `checks/player.js`. */
+  player?: string;
 }
 export interface ParsedGamePlaytestRequest extends GamePlaytestRequest {
   script: GamePlaytestStep[]; durationMs: number; captureIntervalMs: number;
 }
 export interface GamePlaytestFps { min: number; avg: number; samples: number }
 export interface GamePlaytestConsole { level: 'debug' | 'info' | 'log' | 'warning' | 'error'; text: string; atMs: number }
-export interface GameWebPlaytestFrame { pngBase64: string; width: number; height: number; atMs: number; label?: string }
+/** `imageBase64` is a JPEG from a capture host and a PNG from Godot. A painted 1280x720 frame is 2 MB as PNG, and
+ * the last named pictures of a whole round then found no room in the report. */
+export interface GameWebPlaytestFrame { imageBase64: string; width: number; height: number; atMs: number; label?: string }
+/** JPEG quality of a playtest frame on its way to the report, which stores it a little smaller still. */
+export const GAME_PLAYTEST_FRAME_QUALITY = 90;
 export interface GameWebPlaytestCapture {
   completed: boolean; durationMs: number; frames: GameWebPlaytestFrame[];
   /** Only for asserted scripts. Each step is the matching capture label. */
   snapshots?: GameSnapshot[];
   console: GamePlaytestConsole[]; pageErrors: string[];
-  /** Measured rAF timing. MovieMaker's fixed FPS is never a performance measurement. */
+  /** Measured rAF timing. MovieMaker's fixed FPS and the fast clock are never a performance measurement. */
   fps: GamePlaytestFps | null;
+  /** Fast clock only: the game's plain state fields over the round. */
+  states?: GameFastState[];
+  /** Fast clock only: the script or the player sent any input. */
+  played?: boolean;
+  /** Fast clock only: what ended the round early. The frames and states up to then are valid. */
+  problem?: string;
 }
 export type GamePlaytestReason = 'UNSUPPORTED_ENGINE' | 'RUN_COMMAND_UNAVAILABLE' | 'SCRIPT_UNSUPPORTED'
   | 'SCREENSHOT_HOST_UNAVAILABLE' | 'CAPTURE_UNAVAILABLE' | 'GODOT_CAPTURE_UNAVAILABLE';
 export interface GamePlaytestFrame extends GameVerifyScreenshot { atMs: number; label?: string }
-export interface GamePlaytestReport extends Omit<GameWebPlaytestCapture, 'frames'> {
+export interface GamePlaytestReport extends Omit<GameWebPlaytestCapture, 'frames' | 'played' | 'problem'> {
   /** At least one interaction was sent and the script ran to completion. */
   inputReplayed?: boolean;
   frames: GamePlaytestFrame[]; inputSupported: boolean; reasonCode?: GamePlaytestReason;
@@ -457,13 +475,21 @@ export interface GamePlaytestReport extends Omit<GameWebPlaytestCapture, 'frames
   preset?: GamePlaytestPresetId; seed?: number;
   /** The web capture window size the request asked for; absent for the 1280x720 default and for Godot. */
   viewport?: GameViewport;
+  /** Played on the fast clock: `durationMs` and every `atMs` are game time. */
+  fast?: boolean;
+  /** The project module that played on the fast clock. */
+  player?: string;
   /** URL parameters the web game opened with; replaying needs the same ones. */
   query?: string;
 }
 export interface GamePlaytestResult extends GameVerifyResult { playtest: GamePlaytestReport }
 
-export function gamePlaytestKeySupported(key: string): boolean {
-  return /^(?:[a-zA-Z0-9]|Arrow(?:Left|Right|Up|Down)|Space|Enter|Escape|Tab|Backspace|Shift|Control|Alt)$/.test(key);
+const PLAYTEST_KEYS = 'a letter, a digit, ArrowLeft, ArrowRight, ArrowUp, ArrowDown, Space, Enter, Escape, Tab, Backspace, Shift, Control or Alt';
+/** The name a capture host presses, or null. `KeyD` and `Digit1` are what a web game's own code calls d and 1. */
+export function gamePlaytestKey(key: unknown): string | null {
+  if (typeof key !== 'string') return null;
+  const code = /^(?:Key([A-Z])|Digit(\d))$/.exec(key), name = code ? code[1]?.toLowerCase() ?? code[2]! : key;
+  return /^(?:[a-zA-Z0-9]|Arrow(?:Left|Right|Up|Down)|Space|Enter|Escape|Tab|Backspace|Shift|Control|Alt)$/.test(name) ? name : null;
 }
 
 function gamePlaytestPoint(value: unknown, viewport: GameViewport): GamePlaytestPoint | null {
@@ -525,68 +551,86 @@ function parsePlaytestAssertions(value: Record<string, unknown>, script: GamePla
 /** Pure validation shared by CLI, HTTP and the privileged capture host.
  * The pointer is one left button: mouseDown/mouseUp alternate, and click/drag need it released. */
 export function parseGamePlaytestRequest(input: unknown): ParsedGamePlaytestRequest {
-  const fail = (): never => { throw new Error('Invalid game playtest input script or limits'); };
-  if (!input || typeof input !== 'object' || Array.isArray(input)) return fail();
+  const fail = (why: string): never => { throw new Error(why); };
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return fail('A playtest request is an object.');
   const value = input as Record<string, unknown>;
-  if (Object.keys(value).some(key => !['script', 'durationMs', 'captureIntervalMs', 'preset', 'seed', 'viewport', 'assertGenre', 'assertions', 'query'].includes(key))) return fail();
+  const unknown = Object.keys(value).find(key => !['script', 'durationMs', 'captureIntervalMs', 'preset', 'seed', 'viewport', 'assertGenre', 'assertions', 'query', 'fast', 'player'].includes(key));
+  if (unknown !== undefined) return fail(`A playtest does not know ${JSON.stringify(unknown.slice(0, 40))}.`);
+  if (value.fast !== undefined && typeof value.fast !== 'boolean') return fail('fast is true or false.');
+  if (value.player !== undefined && value.fast !== true) throw new Error('A player needs the fast clock: add --fast');
+  const longest = value.fast === true ? GAME_PLAYTEST_LIMITS.fastDurationMs : GAME_PLAYTEST_LIMITS.durationMs;
   const viewport = parseGameViewport(value.viewport);
   const durationMs = value.durationMs ?? 5000;
+  if (Number.isInteger(durationMs) && (durationMs as number) > longest) {
+    throw new Error(value.fast === true ? 'A fast playtest covers up to 20 minutes of game time.'
+      : 'A playtest covers up to 30 seconds. To see a whole round of a web game add --fast; --duration is then game time, up to 1200 seconds.');
+  }
   const captureIntervalMs = value.captureIntervalMs ?? gamePlaytestDefaultCaptureInterval(durationMs);
-  if (!Number.isInteger(durationMs) || (durationMs as number) < 100 || (durationMs as number) > GAME_PLAYTEST_LIMITS.durationMs
-    || !Number.isInteger(captureIntervalMs) || (captureIntervalMs as number) < 100 || (captureIntervalMs as number) > GAME_PLAYTEST_LIMITS.durationMs) return fail();
+  if (!Number.isInteger(durationMs) || (durationMs as number) < 100 || (durationMs as number) > longest
+    || !Number.isInteger(captureIntervalMs) || (captureIntervalMs as number) < 100 || (captureIntervalMs as number) > longest) {
+    return fail(`A playtest and the time between its periodic frames are whole milliseconds from 100 to ${longest}.`);
+  }
   const preset = value.preset, seed = value.seed;
-  if (preset !== undefined && !isGamePlaytestPresetId(preset)) return fail();
+  if (preset !== undefined && !isGamePlaytestPresetId(preset)) return fail('Unknown playtest preset.');
   // A seed means something only for a seeded preset, and a seeded preset is not reproducible without one.
   const seeded = preset !== undefined && GAME_PLAYTEST_SEEDED_PRESETS.includes(preset);
-  if (seeded ? !isGamePlaytestSeed(seed) : seed !== undefined) return fail();
+  if (seeded ? !isGamePlaytestSeed(seed) : seed !== undefined) return fail(seeded ? `The preset ${preset} needs a seed.` : 'Only a random preset takes a seed.');
   const raw = value.script ?? [];
-  if (!Array.isArray(raw) || raw.length > GAME_PLAYTEST_LIMITS.steps || JSON.stringify(raw).length > GAME_PLAYTEST_LIMITS.scriptBytes) return fail();
+  if (!Array.isArray(raw)) return fail('A playtest script is a list of steps.');
+  if (raw.length > GAME_PLAYTEST_LIMITS.steps || JSON.stringify(raw).length > GAME_PLAYTEST_LIMITS.scriptBytes) {
+    return fail(`A playtest script has up to ${GAME_PLAYTEST_LIMITS.steps} steps and ${GAME_PLAYTEST_LIMITS.scriptBytes} characters.`);
+  }
   let elapsed = 0, captures = 0, pointerDown = false;
-  const gesture = (ms: unknown, fallback: number): number => {
-    const value = ms ?? fallback;
-    if (!Number.isInteger(value) || (value as number) < 0 || (value as number) > GAME_PLAYTEST_LIMITS.gestureMs) return fail();
-    elapsed += value as number; return value as number;
-  };
-  const script: GamePlaytestStep[] = raw.map(item => {
-    if (!item || typeof item !== 'object' || Array.isArray(item)) return fail();
-    const keys = Object.keys(item);
-    if ('wait' in item && keys.length === 1 && Number.isInteger(item.wait) && item.wait >= 0) { elapsed += item.wait; return { wait: item.wait }; }
-    if ('capture' in item && keys.length === 1 && typeof item.capture === 'string' && /^[\w-]{1,64}$/.test(item.capture)) { captures++; return { capture: item.capture }; }
-    if (keys.length === 1 && ['click', 'move', 'mouseDown', 'mouseUp'].includes(keys[0]!)) {
-      const name = keys[0] as 'click' | 'move' | 'mouseDown' | 'mouseUp', point = gamePlaytestPoint(item[name], viewport) ?? fail();
-      if (name === 'move') return { move: point };
-      if (name === 'mouseUp') { if (!pointerDown) return fail(); pointerDown = false; return { mouseUp: point }; }
-      if (pointerDown) return fail();
-      if (name === 'mouseDown') { pointerDown = true; return { mouseDown: point }; }
-      return { click: point };
+  const script = raw.map((item: unknown, index): GamePlaytestStep => {
+    const wrong = (why: string): never => fail(`Step ${index + 1} of the playtest script, ${(JSON.stringify(item) ?? 'undefined').slice(0, 120)}: ${why}`);
+    const shape = 'use one of {"wait":500}, {"key":"ArrowRight","down":true}, {"key":"Space","press":true,"holdMs":80}, {"click":[x,y]} (or move, mouseDown, mouseUp), {"drag":{"from":[x,y],"to":[x,y],"durationMs":300}} and {"capture":"name"}.';
+    const point = (at: unknown): GamePlaytestPoint => gamePlaytestPoint(at, viewport) ?? wrong(`a point is [x, y] inside the ${viewport.width}x${viewport.height} window.`);
+    const gesture = (ms: unknown, fallback: number): number => {
+      const value = ms ?? fallback;
+      if (!Number.isInteger(value) || (value as number) < 0 || (value as number) > GAME_PLAYTEST_LIMITS.gestureMs) return wrong(`holdMs and durationMs are whole milliseconds from 0 to ${GAME_PLAYTEST_LIMITS.gestureMs}.`);
+      elapsed += value as number; return value as number;
+    };
+    const released = () => { if (pointerDown) wrong('the left button is still down. Release it with mouseUp first.'); };
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return wrong(shape);
+    const step = item as Record<string, unknown>, keys = Object.keys(step), only = keys.length === 1 ? keys[0] : undefined;
+    if (only === 'wait' && Number.isInteger(step.wait) && (step.wait as number) >= 0) { elapsed += step.wait as number; return { wait: step.wait as number }; }
+    if (only === 'capture') {
+      if (typeof step.capture !== 'string' || !/^[\w-]{1,64}$/.test(step.capture)) return wrong('a capture name has 1 to 64 letters, digits, _ and -.');
+      captures++; return { capture: step.capture };
     }
-    if ('drag' in item && keys.length === 1) {
-      const drag: unknown = item.drag;
-      if (pointerDown || !drag || typeof drag !== 'object' || Array.isArray(drag)
-        || Object.keys(drag).some(key => !['from', 'to', 'durationMs'].includes(key))) return fail();
-      const gestureInput = drag as Record<string, unknown>;
-      const from = gamePlaytestPoint(gestureInput.from, viewport) ?? fail(), to = gamePlaytestPoint(gestureInput.to, viewport) ?? fail();
-      return { drag: { from, to, durationMs: gesture(gestureInput.durationMs, 300) } };
+    if (only === 'move') return { move: point(step.move) };
+    if (only === 'click') { released(); return { click: point(step.click) }; }
+    if (only === 'mouseDown') { released(); pointerDown = true; return { mouseDown: point(step.mouseDown) }; }
+    if (only === 'mouseUp') {
+      if (!pointerDown) return wrong('there is no mouseDown before it.');
+      pointerDown = false; return { mouseUp: point(step.mouseUp) };
     }
-    if (typeof item.key !== 'string' || !gamePlaytestKeySupported(item.key)) return fail();
-    if (keys.length === 2 && typeof item.down === 'boolean') return { key: item.key, down: item.down };
-    if (item.press === true && keys.every(key => ['key', 'press', 'holdMs'].includes(key))) {
-      return { key: item.key, press: true, holdMs: gesture(item.holdMs, 80) };
+    if (only === 'drag') {
+      released();
+      const drag = step.drag as Record<string, unknown> | null;
+      if (!drag || typeof drag !== 'object' || Array.isArray(drag) || Object.keys(drag).some(key => !['from', 'to', 'durationMs'].includes(key))) return wrong(shape);
+      return { drag: { from: point(drag.from), to: point(drag.to), durationMs: gesture(drag.durationMs, 300) } };
     }
-    return fail();
+    const hold = keys.length === 2 && typeof step.down === 'boolean';
+    if (!('key' in step) || !(hold || step.press === true && keys.every(key => ['key', 'press', 'holdMs'].includes(key)))) return wrong(shape);
+    const key = gamePlaytestKey(step.key) ?? wrong(`a key is ${PLAYTEST_KEYS}.`);
+    return hold ? { key, down: step.down as boolean } : { key, press: true, holdMs: gesture(step.holdMs, 80) };
   });
-  if (elapsed > (durationMs as number) || captures >= GAME_PLAYTEST_LIMITS.frames) return fail();
+  if (elapsed > (durationMs as number)) return fail(`The script's waits and holds add up to ${elapsed / 1000} s, longer than the playtest (${(durationMs as number) / 1000} s).`);
+  if (captures >= GAME_PLAYTEST_LIMITS.frames) return fail(`A script takes up to ${GAME_PLAYTEST_LIMITS.frames - 1} named captures.`);
   return { durationMs: durationMs as number, captureIntervalMs: captureIntervalMs as number, script,
     ...parsePlaytestAssertions(value, script),
     ...(preset !== undefined ? { preset } : {}), ...(seeded ? { seed: seed as number } : {}),
     ...(value.viewport !== undefined ? { viewport } : {}),
-    ...(value.query !== undefined ? { query: parseGameUrlQuery(value.query) } : {}) };
+    ...(value.query !== undefined ? { query: parseGameUrlQuery(value.query) } : {}),
+    ...(value.fast === true ? { fast: true } : {}), ...(value.player !== undefined ? { player: parseGamePlayerPath(value.player) } : {}) };
 }
 
 export * from './game-playtest-presets.js';
 export * from './game-viewport.js';
 export * from './game-compare.js';
 export * from './game-capture.js';
+export * from './game-fast-playtest.js';
 
 /** Use total measured time rather than averaging reciprocal frame intervals. */
 export function gamePlaytestFps(timestamps: number[]): GamePlaytestFps | null {

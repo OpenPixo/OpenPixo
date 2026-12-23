@@ -524,7 +524,7 @@ import { detectEngineProfile } from './game/engine-detect.js';
 import { engineMcpServers } from './game/engine-mcp.js';
 import { openCodeRunExtraConfig } from './runtimes/opencode-permissions.js';
 import { stageOpenCodeProjectNotes } from './runtimes/opencode-project-notes.js';
-import { PLAN_CODEX_APPROVED_TOOLS, planMcpServers, readOnlyTurnHasPlanTool, restrictPlanningEnv, READ_ONLY_TURN_TOOL_OPERATIONS } from './runtimes/read-only-turn.js';
+import { PLAN_CODEX_APPROVED_TOOLS, PLAN_CODEX_MCP_SERVER, planMcpServers, planSkillPaths, planSkillsFile, readOnlyTurnHasPlanTool, restrictPlanningEnv, READ_ONLY_TURN_TOOL_OPERATIONS } from './runtimes/read-only-turn.js';
 
 import { TranscriptExportLockedError } from './transcript-export.js';
 import { registerChatRoutes } from './routes/chat.js';
@@ -4114,6 +4114,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
   // Per turn, outside the cached prefix: a stale first-screen proof and why (`renderFirstScreenProofTurnNote`).
   const firstScreenNote = reviewOnly || typeof projectId !== 'string' || !projectId ? ''
     : await firstScreenTurnNote({ artifactsRoot: ARTIFACTS_DIR, projectsRoot: PROJECTS_DIR, projectId, metadata: projectRecord?.metadata });
+  const turnHasPlanTool = Boolean(def) && readOnlyTurnHasPlanTool({ def, toolToken: toolTokenGrant?.token, cwd, projectId });
   const promptContext = await composeDaemonSystemPrompt({
         agentId,
         projectId,
@@ -4128,7 +4129,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         imageLook: openpixoAgentImageLook,
         hostedRun: Boolean(openpixoAgentRunModel),
         cloudTools: openpixoAgentRunModel && toolTokenGrant ? await cloudSkills.toolsForHostedRun() : [],
-        planTool: Boolean(def) && readOnlyTurnHasPlanTool({ def, toolToken: toolTokenGrant?.token, cwd, projectId }),
+        planTool: turnHasPlanTool,
         // Plan §3.M2 / §3.V1 — forward the run's snapshot id so the
         // prompt composer can splice in `## Active stage` blocks.
         // Default ON; set PIXO_BUNDLED_ATOM_PROMPTS=0 to opt out.
@@ -4144,10 +4145,11 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       stableSectionInputs: selectedSkillSectionInputs,
     } = promptContext;
     const effectiveCwd = cwd ?? PROJECT_ROOT;
-    const stagedSkillDirs = new Map<string, string>();
     // Default skills are copied like the rest, but stay out of `activeSkillDirs`:
     // that list also becomes each runtime's extra read access, one entry per skill.
     const skillDirsToStage = [...new Set([...activeSkillDirs, ...defaultSkills.map((skill) => skill.dir)])];
+    const planTool = readOnlyTurn && turnHasPlanTool;
+    const stagedSkillDirs = planTool ? planSkillPaths(skillDirsToStage) : new Map<string, string>();
     if (!readOnlyTurn && skillDirsToStage.length > 0) {
       for (const skillDir of skillDirsToStage) {
         const result = await stageActiveSkill(
@@ -4166,7 +4168,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     }
     const projectSkillContext = composeProjectSkillContext({
       skills: projectExtensions.skills, defaultSkills, stagedSkillDirs, selectedSkillDirs, selectedSkillIds,
-      streamFormat: def?.streamFormat ?? 'plain',
+      streamFormat: def?.streamFormat ?? 'plain', planTool,
     });
     const daemonSystemPrompt = [selectedSkillsSystemPrompt, projectSkillContext.stablePrompt].filter(Boolean).join('\n\n---\n\n');
     const stableSectionInputs = {
@@ -5822,10 +5824,10 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       }
       if (def.extensionInjector) {
         runScratchDir = path.join(RUNTIME_DATA_DIR, 'runs', run.id, 'extensions', randomUUID());
-        const planTool = readOnlyTurn && readOnlyTurnHasPlanTool({ def, toolToken: toolTokenGrant?.token, cwd, projectId });
-        if (planTool) {
+        const planSkills = planTool ? planSkillsFile(runScratchDir, skillDirsToStage) : null;
+        if (planSkills) {
           projectMcpServers.push(...planMcpServers({
-            cli: PIXO_BIN, dataDir: RUNTIME_DATA_DIR, daemonUrl, project: cwd, projectId, token: toolTokenGrant!.token,
+            cli: PIXO_BIN, dataDir: RUNTIME_DATA_DIR, daemonUrl, project: cwd, projectId, token: toolTokenGrant!.token, skillsFile: planSkills.path,
           }));
         }
         extensionPlan = runtimeExtensionInjectors[def.extensionInjector].plan({
@@ -5853,6 +5855,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
             ...(bundledOpenCodeExtraConfig ? { extraConfig: bundledOpenCodeExtraConfig } : {}),
           },
         });
+        if (planSkills) extensionPlan.files.push(planSkills);
         const scratchDir = runScratchDir;
         cleanupExtensionFiles = () => cleanupRuntimeExtensionFiles(scratchDir);
         const previousExtensionFinalize = run.onFinalize;
@@ -7176,6 +7179,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         sandboxMode: codexResolvedSandboxMode({ readOnlyTurn }),
         approvalMode,
         config: extensionPlan?.rpcConfig,
+        awaitMcpServer: extensionPlan?.rpcConfig?.mcp_servers?.[PLAN_CODEX_MCP_SERVER] ? PLAN_CODEX_MCP_SERVER : undefined,
         ...(nativeCodexProvider ? {
           modelProvider: nativeCodexProvider.providerId,
           suppressReasoningSummary: nativeCodexProvider.suppressReasoningSummary,

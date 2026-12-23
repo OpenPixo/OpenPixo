@@ -12,7 +12,7 @@ it('replays trusted keyboard/mouse input, captures labels, records early console
   const contents = { debugger: debuggerApi, setFrameRate: vi.fn(), setWindowOpenHandler: vi.fn(), on: vi.fn(),
     session: { webRequest: { onBeforeRequest: vi.fn() }, setPermissionRequestHandler: vi.fn() },
     executeJavaScript: vi.fn(async (script: string) => script.includes('.active = false') ? [0, 10, 30, 50] : undefined),
-    capturePage: vi.fn(async () => ({ getSize: () => ({ width: 1, height: 1 }), toPNG: () => Buffer.from('png') })) };
+    capturePage: vi.fn(async () => ({ getSize: () => ({ width: 1, height: 1 }), toJPEG: () => Buffer.from('jpeg') })) };
   const destroy = vi.fn();
   mocks.create.mockImplementation(function () { return { webContents: contents, isDestroyed: () => false, destroy,
     loadURL: async (url: string) => {
@@ -33,7 +33,7 @@ it('replays trusted keyboard/mouse input, captures labels, records early console
   expect(contents.setFrameRate).toHaveBeenCalledExactlyOnceWith(60);
   expect(result).toMatchObject({ status: 'passed', playtest: { completed: true, fps: { min: 50, avg: 60 },
     console: [{ level: 'warning', text: 'fixture warning' }], pageErrors: ['Uncaught fixture error'],
-    frames: expect.arrayContaining([expect.objectContaining({ label: 'jump' })]) } });
+    frames: expect.arrayContaining([expect.objectContaining({ label: 'jump', imageBase64: Buffer.from('jpeg').toString('base64') })]) } });
   expect(debuggerApi.sendCommand).toHaveBeenCalledWith('Input.dispatchKeyEvent', expect.objectContaining({ type: 'keyDown', key: 'ArrowRight' }));
   for (const key of ['Control', 'Shift', 'Alt']) {
     for (const type of ['keyDown', 'keyUp']) {
@@ -60,7 +60,7 @@ it('drives mouse move, hold and smooth drag gestures with the left button state,
   const contents = { debugger: debuggerApi, setFrameRate: vi.fn(), setWindowOpenHandler: vi.fn(), on: vi.fn(),
     session: { webRequest: { onBeforeRequest: vi.fn() }, setPermissionRequestHandler: vi.fn() },
     executeJavaScript: vi.fn(async (script: string) => script.includes('.active = false') ? [0, 16, 32] : undefined),
-    capturePage: vi.fn(async () => ({ getSize: () => ({ width: 1, height: 1 }), toPNG: () => Buffer.from('png') })) };
+    capturePage: vi.fn(async () => ({ getSize: () => ({ width: 1, height: 1 }), toJPEG: () => Buffer.from('jpeg') })) };
   mocks.create.mockImplementation(function () { return { webContents: contents, isDestroyed: () => false, destroy: vi.fn(), loadURL: async () => {} }; });
   const promise = captureGamePage({ url: 'http://localhost:5199/', timeoutMs: 5000, waitMs: 0,
     playtest: { durationMs: 1000, script: [{ move: [5, 6] }, { drag: { from: [100, 100], to: [200, 300], durationMs: 160 } },
@@ -90,7 +90,7 @@ it('finishes a script that fits its duration even when taking frames makes it ru
     session: { webRequest: { onBeforeRequest: vi.fn() }, setPermissionRequestHandler: vi.fn() },
     executeJavaScript: vi.fn(async (script: string) => script.includes('.active = false') ? [0, 16, 32] : undefined),
     // A detailed frame takes a while to encode.
-    capturePage: vi.fn(() => new Promise(resolve => setTimeout(() => resolve({ getSize: () => ({ width: 1, height: 1 }), toPNG: () => Buffer.from('png') }), 40))) };
+    capturePage: vi.fn(() => new Promise(resolve => setTimeout(() => resolve({ getSize: () => ({ width: 1, height: 1 }), toJPEG: () => Buffer.from('jpeg') }), 40))) };
   mocks.create.mockImplementation(function () { return { webContents: contents, isDestroyed: () => false, destroy: vi.fn(), loadURL: async () => {} }; });
   const promise = captureGamePage({ url: 'http://localhost:5199/', timeoutMs: 5000, waitMs: 0,
     playtest: { durationMs: 1000, captureIntervalMs: 5000, script: [{ wait: 400 }, { capture: 'middle' }, { wait: 500 },
@@ -102,6 +102,31 @@ it('finishes a script that fits its duration even when taking frames makes it ru
   expect(labels).toEqual(expect.arrayContaining(['middle', 'end']));
   expect(debuggerApi.sendCommand).toHaveBeenCalledWith('Input.dispatchKeyEvent', expect.objectContaining({ type: 'keyDown', key: 'Enter' }));
 });
+// An endless loop in one callback used to cost every picture: the host waited for the page, first to let go of
+// the keys, then for its visual check, until the whole capture was cut off.
+it('hands back what it saw of a fast round when the game stops answering', async () => {
+  vi.useFakeTimers();
+  let calls = 0;
+  const never = new Promise<never>(() => {});
+  const debuggerApi = { attach: vi.fn(), detach: vi.fn(), isAttached: () => true, removeListener: vi.fn(), on: vi.fn(),
+    sendCommand: vi.fn((method: string, params: Record<string, unknown> = {}) => {
+      if (calls > 12) return never;
+      const code = method === 'Runtime.evaluate' ? String(params.expression) : '';
+      if (code.includes('.run(') && ++calls > 12) return never;
+      return Promise.resolve({ result: { value: code.includes('.run(') ? JSON.stringify({ now: calls * 1000 }) : code.includes('ready()') ? true : null } });
+    }) };
+  const contents = { debugger: debuggerApi, setFrameRate: vi.fn(), setWindowOpenHandler: vi.fn(), on: vi.fn(), setAudioMuted: vi.fn(),
+    session: { webRequest: { onBeforeRequest: vi.fn() }, setPermissionRequestHandler: vi.fn() }, executeJavaScript: vi.fn(() => never),
+    capturePage: vi.fn(async () => ({ getSize: () => ({ width: 1, height: 1 }), toJPEG: () => Buffer.from('jpeg') })) };
+  const destroy = vi.fn();
+  mocks.create.mockImplementation(function () { return { webContents: contents, isDestroyed: () => false, destroy, loadURL: async () => {} }; });
+  const promise = captureGamePage({ url: 'http://localhost:5199/', timeoutMs: 90_000, waitMs: 0,
+    playtest: { fast: true, durationMs: 60_000, script: [{ key: 'D', down: true }] } });
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(await promise).toMatchObject({ status: 'passed', playtest: { completed: false, durationMs: 12_000,
+    problem: expect.stringMatching(/stopped answering at 12\.0 s/), frames: [{ atMs: 0 }, { atMs: 10_000 }] } });
+  expect(destroy).toHaveBeenCalledOnce();
+});
 it('sizes a playtest window from the playtest viewport so pointer steps land inside it', async () => {
   vi.useFakeTimers();
   const debuggerApi = { attach: vi.fn(), detach: vi.fn(), isAttached: () => true, removeListener: vi.fn(), on: vi.fn(),
@@ -109,7 +134,7 @@ it('sizes a playtest window from the playtest viewport so pointer steps land ins
   const contents = { debugger: debuggerApi, setFrameRate: vi.fn(), setWindowOpenHandler: vi.fn(), on: vi.fn(),
     session: { webRequest: { onBeforeRequest: vi.fn() }, setPermissionRequestHandler: vi.fn() },
     executeJavaScript: vi.fn(async (script: string) => script.includes('.active = false') ? [0, 16, 32] : undefined),
-    capturePage: vi.fn(async () => ({ getSize: () => ({ width: 540, height: 960 }), toPNG: () => Buffer.from('png') })) };
+    capturePage: vi.fn(async () => ({ getSize: () => ({ width: 540, height: 960 }), toJPEG: () => Buffer.from('jpeg') })) };
   mocks.create.mockImplementation(function () { return { webContents: contents, isDestroyed: () => false, destroy: vi.fn(), loadURL: async () => {} }; });
   const promise = captureGamePage({ url: 'http://localhost:5199/', timeoutMs: 5000, waitMs: 0,
     playtest: { durationMs: 500, viewport: { width: 540, height: 960 }, script: [{ click: [500, 900] }] } });

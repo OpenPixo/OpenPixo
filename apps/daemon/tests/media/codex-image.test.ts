@@ -40,13 +40,31 @@ describe('Codex image CLI adapter (fake executable only)', () => {
     expect(images).toHaveLength(1);
     expect(images[0]!.bytes.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
     const invocation = await record();
-    expect(invocation.args).toEqual(['exec', '--skip-git-repo-check', '-s', 'read-only', '--json', '--color', 'never',
+    expect(invocation.args).toEqual(['exec', '--ephemeral', '--skip-git-repo-check', '-s', 'read-only', '--json', '--color', 'never',
       '-c', 'project_doc_max_bytes=0', '-c', 'skills.include_instructions=false', '-c', 'agents.enabled=false',
       '--disable', 'plugins', '--disable', 'apps', '-c', 'model_reasoning_effort="low"', '-C', invocation.cwd, '-']);
     expect(invocation.cwd.startsWith(path.join(root, 'data', 'tmp', 'codex-image') + path.sep)).toBe(true);
     expect(invocation.entries).toEqual([]);
     expect(invocation.dataRoot).toBe(path.join(root, 'data'));
     expect(await readdir(path.dirname(invocation.cwd))).toEqual([]);
+  });
+  // 2026-12-23: 73 picture jobs for three small games left 613 MB of session files in the user's Codex
+  // folder. Each one kept the picture as text, and nothing ever opens them again.
+  it('leaves no session file behind in the user\'s Codex folder', async () => {
+    await generateCodexImages(options());
+    expect((await record()).args.slice(0, 2)).toEqual(['exec', '--ephemeral']);
+  });
+  // Checked on codex-cli 0.177.4 only: should another version save no picture without a session, one
+  // picture is lost, not every picture.
+  it('lets Codex keep its session again after a job that said DONE but left no picture', async () => {
+    vi.resetModules();
+    const fresh = await import('../../src/media/codex-image.js');
+    mode = 'none';
+    await expect(fresh.generateCodexImages(options())).rejects.toMatchObject({ code: 'CODEX_IMAGE_NO_OUTPUT' });
+    expect((await record()).args).toContain('--ephemeral');
+    mode = '';
+    expect(await fresh.generateCodexImages(options())).toHaveLength(1);
+    expect((await record()).args).not.toContain('--ephemeral');
   });
   // 2026-12-21: a busy working folder on Windows turned a finished image into a failed task.
   it('retries removing its working folder and never fails the job over it', async () => {
@@ -120,6 +138,29 @@ describe('Codex image CLI adapter (fake executable only)', () => {
   it.each(['none', 'foreign'])('reports no output for %s and never steals another thread image', async value => {
     mode = value;
     await expect(generateCodexImages(options())).rejects.toMatchObject({ code: 'CODEX_IMAGE_NO_OUTPUT' });
+    // Codex said it was done, so an image may have been drawn and paid for: never draw it again.
+    expect((await record()).calls).toBe(1);
+  });
+  // 2026-12-23: a rule in the user's own Codex instructions made the job ask for a file instead of
+  // drawing. The style picture was lost and the agent was told to switch models.
+  it('asks once more when Codex only answered in words', async () => {
+    mode = 'asks-once';
+    expect(await generateCodexImages(options())).toHaveLength(1);
+    expect((await record()).calls).toBe(2);
+  });
+  it('stops after the second answer in words and keeps it for the log only', async () => {
+    mode = 'asks';
+    const failure = await generateCodexImages(options()).catch((error: unknown) => error) as CodexImageError;
+    expect(failure).toMatchObject({ code: 'CODEX_IMAGE_NO_OUTPUT' });
+    expect((await record()).calls).toBe(2);
+    expect(failure.logDetail).toMatch(/^Please paste the \*\*Media preferences/);
+    expect(JSON.stringify(mediaTaskErrorFromFailure(failure, { model: 'codex-image' }))).not.toContain('paste');
+  });
+  it('tells Codex that nobody can answer and that the tool is already chosen', async () => {
+    await generateCodexImages(options());
+    const { input } = await record();
+    expect(input).toContain('Nobody can answer questions during this job');
+    expect(input.indexOf('Nobody can answer')).toBeLessThan(input.indexOf('Image request:'));
   });
   it('reports a safety-system block as a content refusal, so the agent rewords instead of switching models', async () => {
     mode = 'safety';

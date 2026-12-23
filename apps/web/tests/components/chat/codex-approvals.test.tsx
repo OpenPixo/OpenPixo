@@ -62,6 +62,25 @@ describe('Codex approval requests', () => {
     expect(screen.getByRole('button', { name: 'Cancel task' })).toBeTruthy();
   });
 
+  // 2026-12-23: a 1,400-character script in one line stood above the agent's own plain question.
+  it('puts the reason first and shows a command once, in full', async () => {
+    const request = { ...approval, id: 'approval-1', runtime: 'codex', tool: 'Bash', summary: approval.command, status: 'pending' } as unknown as RunApprovalRequest;
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response([request])));
+    const { container } = render(<CodexApprovals runId="run-reason" />);
+    await settle();
+    const card = container.querySelector('article')!;
+    expect(card.children[1]!.textContent).toBe(approval.reason);
+    expect(card.textContent!.split(approval.command!)).toHaveLength(2);
+  });
+
+  it('still names the command when the agent gave no reason', async () => {
+    const request = { ...approval, reason: undefined, id: 'approval-1', runtime: 'codex', tool: 'Bash', summary: approval.command, status: 'pending' } as unknown as RunApprovalRequest;
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response([request])));
+    const { container } = render(<CodexApprovals runId="run-no-reason" />);
+    await settle();
+    expect(container.querySelector('article')!.children[1]!.textContent).toContain('npm install');
+  });
+
   it('shows exact permission grants and leaves out decisions the native runtime did not offer', async () => {
     const details = JSON.stringify({ permissions: { network: { enabled: true } }, scope: 'turn' });
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response([{ ...approval, details, availableDecisions: ['decline', 'cancel'] }])));

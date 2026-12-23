@@ -4922,6 +4922,7 @@ export const en: Dict = {
   "gamePlaytest.invalid": "Check the JSON steps, keys, click coordinates and duration. The script must fit within 30 seconds.",
   "gamePlaytest.requestFailed": "Playtesting couldn't finish. Restart OpenPixo and try again.",
   "gamePlaytest.durationResult": "Recorded {ms} ms",
+  "gamePlaytest.fastResult": "Played {time} of game time on a sped-up clock",
   "gamePlaytest.frames": "Captured frames ({n})",
   "gamePlaytest.frame": "Playtest frame {n}",
   "gamePlaytest.fps": "FPS average {avg} · minimum {min} · {n} measured intervals",

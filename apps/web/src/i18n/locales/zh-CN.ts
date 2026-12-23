@@ -5058,6 +5058,7 @@ export const zhCN: Dict = {
   "gamePlaytest.invalid": "请检查 JSON 步骤、按键、点击坐标和时长。脚本总时长不得超过 30 秒。",
   "gamePlaytest.requestFailed": "试玩未能完成。请重启 OpenPixo 后重试。",
   "gamePlaytest.durationResult": "已记录 {ms} 毫秒",
+  "gamePlaytest.fastResult": "用加速时钟玩了 {time}（游戏内时间）",
   "gamePlaytest.frames": "画面记录（{n} 帧）",
   "gamePlaytest.frame": "试玩画面 {n}",
   "gamePlaytest.fps": "平均帧率 {avg} · 最低帧率 {min} · 实测 {n} 个帧间隔",

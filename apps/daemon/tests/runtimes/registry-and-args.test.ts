@@ -463,11 +463,15 @@ exit 0
   }
 });
 
+test('codex gets time to answer on a busy Windows machine', () => {
+  // Both commands take about 4 s on a quiet Windows machine and 5.4 s were measured on a busy
+  // one, where a 5 s limit showed the built-in models and an unverified sign-in.
+  assert.equal(codex.listModels?.timeoutMs, 15_000);
+  assert.equal(codex.authProbe?.timeoutMs, 15_000);
+});
+
 windowsFixtureTest('codex probes login status so rescans reflect CLI auth changes', async () => {
-  assert.deepEqual(codex.authProbe, {
-    args: ['login', 'status'],
-    timeoutMs: 5000,
-  });
+  assert.deepEqual(codex.authProbe?.args, ['login', 'status']);
 
   const dir = mkdtempSync(join(tmpdir(), 'pixo-agents-codex-auth-'));
   try {

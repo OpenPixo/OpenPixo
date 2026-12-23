@@ -15,7 +15,7 @@ async function replay(state?: (coins: number) => unknown, checked = true) {
       },
     },
     executeJavaScript: async (code: string) => runInNewContext(code, { window: page, TextEncoder }),
-    capturePage: async () => ({ toPNG: () => Buffer.from('frame'), getSize: () => ({ width: 10, height: 10 }) }),
+    capturePage: async () => ({ toJPEG: () => Buffer.from('frame'), getSize: () => ({ width: 10, height: 10 }) }),
   };
   const request = parseGamePlaytestRequest({
     durationMs: 100, script: [{ capture: 'start' }, { key: 'Enter', press: true, holdMs: 10 }, { capture: 'buy' }],
@@ -40,4 +40,39 @@ it('samples the game in script order, independent of periodic and final frames',
 it('rejects asynchronous hooks and oversized UTF-8 states before transport', async () => {
   await expect(replay(async () => ({ coins: 1 }))).rejects.toThrow(/synchronous/);
   await expect(replay(() => ({ name: '测'.repeat(6000) }))).rejects.toThrow(/oversized/);
+});
+
+it('plays a whole round on the fast clock through the debugger, muted, and gives keys back', async () => {
+  const commands: Array<[string, Record<string, unknown>]> = [], events: string[] = [];
+  let now = 0;
+  const answer = (expression: string): unknown => {
+    if (expression.includes('ready()')) return true;
+    if (expression.includes('.load(')) return '';
+    if (expression.includes('.state(')) return JSON.stringify({ hp: 60, foes: [[1, 2]] });
+    if (!expression.includes('.run(')) return undefined;
+    const until = Number(/run\(([\d.]+)/.exec(expression)![1]);
+    now = Math.min(until, now + 40_000);
+    return JSON.stringify({ now, ...(now === 40_000 && expression.includes(', true, ') ? { wish: { hold: ['D'], done: false } } : {}) });
+  };
+  const contents = {
+    setAudioMuted: (muted: boolean) => { events.push('muted ' + muted); },
+    debugger: {
+      attach() {}, on() {}, removeListener() {}, detach() {}, isAttached() { return true; },
+      async sendCommand(method: string, params: Record<string, unknown> = {}) {
+        commands.push([method, params]);
+        return method === 'Runtime.evaluate' ? { result: { value: answer(String(params.expression)) } } : {};
+      },
+    },
+    executeJavaScript: async () => { throw new Error('A fast run evaluates through the debugger, which answers when a page reloads'); },
+    capturePage: async () => ({ toJPEG: () => Buffer.from('frame'), getSize: () => ({ width: 10, height: 10 }) }),
+  };
+  const request = parseGamePlaytestRequest({ fast: true, durationMs: 480_000, player: 'checks/player.js' });
+  const result = await captureGamePlaytest(contents as unknown as WebContents, request, async () => { events.push('load'); }, () => 60_000);
+  if (result.status !== 'passed') throw new Error('Capture failed');
+  expect(events).toEqual(['muted true', 'load']);
+  expect(commands.find(([method]) => method === 'Page.addScriptToEvaluateOnNewDocument')?.[1].source).toContain('__openpixoClock');
+  expect(result.playtest).toMatchObject({ completed: true, durationMs: 480_000, fps: null, played: true });
+  expect(result.playtest!.states!.at(-1)).toEqual({ atMs: 480_000, state: { hp: 60 } });
+  expect(result.playtest!.frames.at(-1)).toMatchObject({ atMs: 480_000, label: 'final' });
+  expect(commands.filter(([method]) => method === 'Input.dispatchKeyEvent').map(([, params]) => [params.type, params.key])).toEqual([['keyDown', 'D'], ['keyUp', 'D']]);
 });

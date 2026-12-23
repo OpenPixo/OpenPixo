@@ -85,12 +85,12 @@ describe('shipped skill references', () => {
   it('gives the feel review a burst script the playtest accepts', () => {
     const text = readFileSync(path.join(SKILLS_ROOT, 'game-feel-review', 'SKILL.md'), 'utf8');
     const scripts = [...text.matchAll(/```json\r?\n([\s\S]*?)```/g)].map((match) => JSON.parse(match[1]!) as GamePlaytestStep[]);
-    const [, seconds, width, height] = text.match(/--duration (\d+) --viewport (\d+)x(\d+)/) ?? [];
+    const [, seconds, width, height] = text.match(/--duration (\d+)(?: --viewport (\d+)x(\d+))?/) ?? [];
     expect(scripts.length).toBeGreaterThan(0);
     for (const script of scripts) {
       const captures = script.filter((step) => 'capture' in step);
       expect(captures.length).toBeGreaterThanOrEqual(6);
-      expect(() => parseGamePlaytestRequest({ script, durationMs: Number(seconds) * 1000, viewport: { width: Number(width), height: Number(height) } })).not.toThrow();
+      expect(() => parseGamePlaytestRequest({ script, durationMs: Number(seconds) * 1000, ...(width ? { viewport: { width: Number(width), height: Number(height) } } : {}) })).not.toThrow();
     }
   });
 

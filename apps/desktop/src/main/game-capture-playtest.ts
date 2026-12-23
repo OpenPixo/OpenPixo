@@ -1,6 +1,6 @@
 import type { WebContents } from 'electron';
 import { GAME_ASSERTION_LIMITS, isGameSnapshot, type GameSnapshot } from '@openpixo/contracts';
-import { GAME_PLAYTEST_LIMITS, gamePlaytestFps, type GamePlaytestConsole, type GamePlaytestPoint, type ParsedGamePlaytestRequest,
+import { GAME_FAST_CLOCK, GAME_PLAYTEST_FRAME_QUALITY, GAME_PLAYTEST_LIMITS, gamePlaytestFps, gamePlaytestKey, parseGameViewport, runGameFastPlaytest, type GamePlaytestConsole, type GamePlaytestPoint, type ParsedGamePlaytestRequest,
   type GameWebCaptureResult, type GameWebPlaytestFrame } from '@openpixo/contracts';
 
 export const PLAYTEST_FRAME_PROBE = 'window.__openpixoPlaytest = {active:false,times:[]}; requestAnimationFrame(function tick(t) { const s=window.__openpixoPlaytest; if(s.active && s.times.length<10000)s.times.push(t); requestAnimationFrame(tick); });';
@@ -38,11 +38,12 @@ export function appendGameConsoleMessage(messages: GamePlaytestConsole[], messag
 export const PLAYTEST_FRAME_BYTES = 16 * 1024 * 1024;
 
 /**
- * Whether one more encoded frame fits the reply. A detailed 1280x720 game frame
- * is about 1 MB of base64 PNG, so a full 24-frame playtest of a painted game
- * passes 16 MiB; that used to throw away the whole playtest. Now a frame that
- * does not fit is dropped instead, and periodic frames stop early enough to
- * leave room (at this frame's size) for the labelled frames the script asked for.
+ * Whether one more encoded frame fits the reply. A painted 1280x720 frame is
+ * about 0.4 MB of base64 JPEG, so all 24 fit; at a larger viewport they may not.
+ * That used to throw away the whole playtest. Now a frame that does not fit is
+ * dropped instead, periodic frames stop early enough to leave room (at this
+ * frame's size) for the labelled frames the script asked for, and the daemon
+ * names a labelled frame that is missing.
  */
 export function playtestFrameFits(usedBytes: number, frameBytes: number, explicit: boolean,
   explicitStillToCome: number, limit = PLAYTEST_FRAME_BYTES): boolean {
@@ -62,11 +63,11 @@ function delay(ms: number, signal?: AbortSignal): Promise<void> {
 /** CDP installs diagnostics before page scripts and delivers trusted input to the hidden renderer.
  * The session is private to this capture window; no debugger/preload surface is exposed to the page. */
 export async function captureGamePlaytest(contents: WebContents, request: ParsedGamePlaytestRequest,
-  load: () => Promise<void>): Promise<GameWebCaptureResult> {
+  load: () => Promise<void>, remainingMs: () => number = () => request.durationMs): Promise<GameWebCaptureResult> {
   const consoleMessages: GamePlaytestConsole[] = [], pageErrors: string[] = [], frames: GameWebPlaytestFrame[] = [];
   const snapshots: GameSnapshot[] | undefined = request.assertGenre || request.assertions ? [] : undefined;
-  let started = Date.now(), encodedBytes = 0;
-  const atMs = () => Math.min(request.durationMs, Math.max(0, Date.now() - started));
+  let started = Date.now(), encodedBytes = 0, gameTime = 0;
+  const atMs = () => request.fast ? gameTime : Math.min(request.durationMs, Math.max(0, Date.now() - started));
   const debuggerApi = contents.debugger;
   const message = (_event: Electron.Event, method: string, params: Record<string, unknown>) => {
     if (method === 'Runtime.consoleAPICalled') {
@@ -126,10 +127,10 @@ export async function captureGamePlaytest(contents: WebContents, request: Parsed
       if (explicit) remainingExplicit--;
       if (frames.length >= GAME_PLAYTEST_LIMITS.frames - (explicit ? 0 : remainingExplicit)) return;
       const image = await contents.capturePage(undefined, { stayHidden: true, stayAwake: true });
-      const pngBase64 = image.toPNG().toString('base64');
-      if (!playtestFrameFits(encodedBytes, pngBase64.length, explicit, remainingExplicit)) return;
-      encodedBytes += pngBase64.length;
-      frames.push({ ...image.getSize(), pngBase64, atMs: atMs(), ...(label ? { label } : {}) });
+      const imageBase64 = image.toJPEG(GAME_PLAYTEST_FRAME_QUALITY).toString('base64');
+      if (!playtestFrameFits(encodedBytes, imageBase64.length, explicit, remainingExplicit)) return;
+      encodedBytes += imageBase64.length;
+      frames.push({ ...image.getSize(), imageBase64, atMs: atMs(), ...(label ? { label } : {}) });
     });
     return queue;
   };
@@ -142,7 +143,28 @@ export async function captureGamePlaytest(contents: WebContents, request: Parsed
     await debuggerApi.sendCommand('Log.enable');
     await debuggerApi.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
     await debuggerApi.sendCommand('Page.enable');
-    await debuggerApi.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: PROBE });
+    await debuggerApi.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: request.fast ? GAME_FAST_CLOCK : PROBE });
+    if (request.fast) {
+      // A round of sound effects would otherwise play from a hidden window in a few seconds.
+      contents.setAudioMuted(true);
+      await load();
+      const run = await runGameFastPlaytest(request, {
+        // Through the debugger, so a page that reloads itself answers with an error instead of never.
+        evaluate: async expression => {
+          const reply = await debuggerApi.sendCommand('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }) as {
+            result?: { value?: unknown }; exceptionDetails?: { text?: string; exception?: { description?: string } } };
+          if (reply.exceptionDetails) throw new Error(String(reply.exceptionDetails.exception?.description ?? reply.exceptionDetails.text).slice(0, GAME_PLAYTEST_LIMITS.messageLength));
+          return reply.result?.value;
+        },
+        key, delay, remainingMs, at: ms => { gameTime = ms; },
+        mouse: (type, point) => mouse(type === 'move' ? 'mouseMoved' : type === 'down' ? 'mousePressed' : 'mouseReleased', point),
+        frame: (at, label) => { gameTime = at; return capture(label, label !== undefined); },
+      }, { viewport: parseGameViewport(request.viewport), keyName: gamePlaytestKey });
+      if (!frames.length) throw new Error('No playtest frames captured');
+      return { status: 'passed',
+        playtest: { completed: run.completed, durationMs: run.durationMs, frames, console: consoleMessages, pageErrors, fps: null, states: run.states,
+          ...(run.played ? { played: true } : {}), ...(run.problem === undefined ? {} : { problem: run.problem }), ...(snapshots ? { snapshots: run.snapshots } : {}) } };
+    }
     await load();
     await contents.executeJavaScript('window.__openpixoPlaytest.times = []; window.__openpixoPlaytest.active = true;');
     await debuggerApi.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: PLAYTEST_FRAME_PROBE_RESUME });
@@ -191,15 +213,17 @@ export async function captureGamePlaytest(contents: WebContents, request: Parsed
     periodicAbort.abort(); await periodic; await capture('final', true);
     const timestamps: unknown = await contents.executeJavaScript('window.__openpixoPlaytest.active = false; window.__openpixoPlaytest.times;');
     const fps = gamePlaytestFps(Array.isArray(timestamps) ? timestamps.slice(0, 10_000) : []);
-    const first = frames[0];
-    if (!first) throw new Error('No playtest frames captured');
-    return { status: 'passed', pngBase64: first.pngBase64, width: first.width, height: first.height,
+    if (!frames.length) throw new Error('No playtest frames captured');
+    return { status: 'passed',
       playtest: { completed: true, durationMs: Math.max(0, Date.now() - started), frames, console: consoleMessages, pageErrors, fps,
         ...(snapshots ? { snapshots } : {}) } };
   } finally {
     periodicAbort.abort(); await periodic?.catch(() => {});
-    for (const name of [...held]) await key(name, false).catch(() => {});
-    if (buttonDown) await mouse('mouseReleased', pointer).catch(() => {});
+    // The fast run lets go of its keys itself. Asked again here, a page that hangs would never answer.
+    if (!request.fast) {
+      for (const name of [...held]) await key(name, false).catch(() => {});
+      if (buttonDown) await mouse('mouseReleased', pointer).catch(() => {});
+    }
     debuggerApi.removeListener('message', message);
     if (debuggerApi.isAttached()) debuggerApi.detach();
   }

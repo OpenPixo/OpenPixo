@@ -32,7 +32,7 @@ Use for 3D gameplay, `.glb` asset integration, camera/lighting readability, in-c
 ## Quick path
 
 1. Inspect `package.json` (keep `--configLoader native` on every `vite` script!), `src/main.ts` and `src/tuning.json` (`src/tuning.ts`). Split a growing game into focused modules such as `world.ts`, `player.ts`, `enemies.ts` and `hud.ts`.
-2. Build the world's look from the approved plan and style reference: sky, light, ground, materials and tone mapping. Then check that depth and jump height read clearly from the gameplay camera.
+2. Build the world's look from the approved plan and style reference: sky, light, ground, materials and tone mapping. Without ready models, paint its surfaces (section 3). Then check that depth and jump height read clearly from the gameplay camera.
 3. Normalize every loaded `.glb` with `THREE.Box3` to its target height in meters and snap feet to `y = 0` before attaching gameplay colliders.
 4. Draw the HUD and controls for the current screen inside the canvas, with the game's own UI art and font. Keep the first playable review on the approved action and its outcome. Build other screens when their stage calls for them.
 5. For visible changes use `"$PIXO_NODE_BIN" "$PIXO_BIN" game verify --steps check,build,run --screenshot --json`, adding `--compare <path>` when a target exists. Replay the affected input with `pixo game playtest --script - --json` at the same target `--viewport`. Inspect the comparison or one relevant frame directly or with `pixo look` (text-only runs on OpenPixo credits only).
@@ -111,7 +111,37 @@ export function spawnActorInstance(template: THREE.Group): THREE.Object3D {
 }
 ```
 
-## 3. In-canvas 2D HUD & menus
+## 3. Painted surfaces when there are no models
+
+Shapes built in code look bare beside a painted style reference. Let pictures carry the look. Make them from that reference with this stage's art, and only pictures the player will see: a sheet of poses or props that never reaches the screen does not improve the game.
+
+| Part of the world | Picture |
+| --- | --- |
+| Floor, walls, ground | One seamless tile per material, repeated so one tile has a believable size |
+| Paintings, windows, doors, signs, rugs | One picture each, on a plane or the front of a box |
+| Sky or the view outside | One wide backdrop |
+| Props a fixed camera sees from one side (a bush, a lamp post, a far building) | A cut-out on a plane that faces the camera, with a contact shadow on the floor |
+| Characters | A ready or generated model when there is one. Otherwise shapes with painted faces and clothing, posed and lit against the reference. Say in the plan that they will look simpler than the sample |
+
+```ts
+const loadPicture = new THREE.TextureLoader();
+
+export function painted(url: string, repeatX = 1, repeatY = 1): THREE.Texture {
+  const map = loadPicture.load(url); // Relative: 'assets/textures/floor.webp'
+  map.colorSpace = THREE.SRGBColorSpace; // Without this, painted colours come out washed.
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(repeatX, repeatY);
+  map.anisotropy = 8; // Keeps a floor sharp at a low camera angle.
+  return map;
+}
+
+// Floor:   new THREE.MeshToonMaterial({ map: painted('assets/textures/floor.webp', 6, 4) })
+// Cut-out: new THREE.MeshBasicMaterial({ map: painted('assets/props/bush.webp'), transparent: true, alphaTest: 0.5 })
+```
+
+A picture already holds painted light. Give it even light, or an unlit material, so it is not shaded twice.
+
+## 4. In-canvas 2D HUD & menus
 
 Render a second, orthographic scene over the 3D pass. Two ways fill it, and they mix well: planes textured with the game's painted UI pieces, or an offscreen 2D canvas shown on a screen quad, below. The example shows the plumbing at a landscape design size. Layout, art and font come from this game's layout image. For portrait, reflow the layout before drawing.
 
@@ -153,7 +183,7 @@ function drawHud(pieces: HudPiece[]): void {
 
 Await `document.fonts.load(…)` before drawing with a web font. Redraw from live state on entry and when values, selection or layout change. Map pointer coordinates using the displayed HUD rectangle in CSS pixels. For a full-canvas HUD use `r = renderer.domElement.getBoundingClientRect()`, `x = (e.clientX - r.left) * hudW / r.width` and `y = (e.clientY - r.top) * hudH / r.height`. For letterboxing use the inner viewport rectangle and ignore clicks in the margins.
 
-## 4. Camera controls, playtest & GPU cleanup
+## 5. Camera controls, playtest & GPU cleanup
 
 - **Pointer lock** requires a real user gesture. Clear held input when lock exits and follow the project's pause or resume behavior. If keyboard yaw is supported, `ArrowLeft` / `ArrowRight` can drive `yaw += (Number(left) - Number(right)) * 2.2 * dt`. Test pointer lock separately from keyboard input.
 - **Zero-token tuning:** keep speed, gravity, camera distance, spawn rates and enemy stats in `src/tuning.json` (`src/tuning.ts`) so OpenPixo's **Tune** tab edits them live.
@@ -178,6 +208,7 @@ export function disposeObject3D(root: THREE.Object3D): void {
 | Raw `gltf.scene` added without `Box3` normalization | Normalize height and snap `-scaledBox.min.y` so actors match meter scale and stand on `y = 0` |
 | `riggedGroup.clone()` on animated characters | `SkeletonUtils.clone(template)` so each actor gets its own bone bindings |
 | A bare flat floor where jumps and distance cannot be judged | Give the ground texture, props or shadows from this world's style |
+| Plain coloured walls and a bare floor beside a painted style reference | Paint the surfaces and flat props (section 3) |
 | The same dark background, grid floor and plain bars in every game | Fill `Look` and the HUD from the approved style reference |
 | Allocate `new THREE.Vector3()` inside `setAnimationLoop` | Reuse module-scope scratch `Vector3` / `Box3` instances |
 | Add `vite.config.ts` without `--configLoader native` | Use `vite.config.mjs` and keep `--configLoader native` on `dev`, `build`, `preview` |

@@ -236,3 +236,15 @@ describe('claude-stream:包装帧的空输入不许盖掉 delta 拼出的真输�
     expect(emitted[0]?.input).toEqual(REAL_INPUT);
   });
 });
+
+// A picture an agent opens (its Read tool, or the planning tool's look) came back as base64 and was
+// kept as text in the conversation: about 900,000 characters for one style picture.
+describe('pictures in a tool result', () => {
+  it('names the picture and keeps the text beside it', () => {
+    const [result] = run([{ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: TOOL_ID, content: [
+      { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'A'.repeat(5000) } },
+      { type: 'text', text: 'This is concept/style-1.png.' },
+    ] }] } }]).filter((ev) => ev.type === 'tool_result');
+    expect(result?.content).toBe('[image]\nThis is concept/style-1.png.');
+  });
+});

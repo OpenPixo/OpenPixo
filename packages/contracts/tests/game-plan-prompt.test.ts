@@ -109,7 +109,9 @@ describe('a new game is planned before it is built', () => {
     expect(gameplay).toMatch(/keeping the game as it is/);
     // Same test: two platformer runs searched for the file (the staged skill folder is hidden from
     // file search) at 4-5 credits a turn, and 5 of 8 replies printed the step label twice.
-    expect(gameplay).toContain('if its text is available in this turn (skip missing references)');
+    // The planning tool opens it by path. A runtime without that tool may not have it at all.
+    expect(gameplay).not.toContain('if its text is available');
+    expect(composeOpenPixoGamePrompt({ gamePlan: planning, planTool: false })).toContain('if its text is available in this turn (skip missing references)');
     expect(gameplay).not.toContain('open that path directly');
     expect(gameplay).toMatch(/do not repeat the label after it/);
     const plain = blockOf(composeOpenPixoGamePrompt({ gamePlan: planning, streamFormat: 'plain' }), GAME_PLAN_BLOCK_HEADING);
@@ -422,6 +424,87 @@ describe('the view and gameplay systems travel from setup through approval', () 
   });
 });
 
+// Three newcomer builds on 1.1.2 (2026-12-23): no approved plan named a title screen, controls,
+// pause or volume, so no stage built them, and two finished games could be won while ignoring
+// the idea they were about (camouflage never used, neighbours never considered).
+describe('a finished game has its finishing parts and needs its own idea', () => {
+  const planBlock = (input: Parameters<typeof composeOpenPixoGamePrompt>[0]) => blockOf(composeOpenPixoGamePrompt(input), GAME_PLAN_BLOCK_HEADING);
+  const between = (block: string, from: string, to: string) => block.slice(block.indexOf(from), block.indexOf(to));
+
+  it.each([
+    ['any size', {}],
+    ['quick', { gameSetup: { scope: 'quick' as const } }],
+    ['text only', { streamFormat: 'plain' as const }],
+  ])('settles what the idea asks of the player and why to play again in the gameplay step (%s)', (_name, extra) => {
+    const gameplay = between(planBlock({ gamePlan: planning, ...extra }), '1. **Gameplay**', '2. **Art**');
+    expect(gameplay).toMatch(/what goes wrong for a player who ignores it/);
+    expect(gameplay).toMatch(/why play again/i);
+    expect(gameplay).toMatch(/from a pool clearly larger than what is shown at once/);
+    expect(gameplay).toMatch(/A story told once needs no reason to play again/);
+    // An eight-minute build had handed out its last new thing at 4:49, and one win paid for every upgrade.
+    expect(gameplay).toMatch(/what new thing arrives when, up to its last minute/);
+    expect(gameplay).toMatch(/still buy after the first win/);
+    // Three museum rooms had three looks and one solution: hide, run to the jewel, run to the door.
+    expect(gameplay).toMatch(/In a game of levels or rooms, say what each asks of the player that the one before did not/);
+  });
+
+  it('has the written plan name the finishing parts, give each a stage and count their art', () => {
+    const written = planBlock({ gamePlan: planning }).split('4. **Plan**')[1]!;
+    for (const part of ['title screen', 'controls', 'pause', 'music and effects volume', 'ending', 'saved']) expect(written).toContain(part);
+    expect(written).toMatch(/Put each in a stage/);
+    expect(written).toMatch(/count its art/);
+    expect(written).toMatch(/say so in the plan/);
+  });
+
+  // The gecko build drew 14 pose and prop sheets for a 3D game; none was ever on screen, and the
+  // user had approved a painted picture that shapes built in code could not match.
+  it('has a 3D plan say how its characters are made and count only pictures the player sees', () => {
+    const three: EngineProfile = { ...phaser, engine: 'threejs' };
+    for (const input of [{ engineProfile: three }, { gameSetup: { perspective: 'top-down-3d' as const } }]) {
+      const written = planBlock({ gamePlan: planning, ...input }).split('4. **Plan**')[1]!;
+      expect(written).toMatch(/how its characters and props are made/);
+      expect(written).toMatch(/look simpler than the sample, so tell the user/);
+      expect(written).toMatch(/Count only pictures the player will see/);
+    }
+    for (const input of [{}, { engineProfile: phaser }, { engineProfile: three, gameSetup: { perspective: 'hd-2d' as const } }]) {
+      expect(planBlock({ gamePlan: planning, ...input })).not.toMatch(/how its characters and props are made/);
+    }
+  });
+
+  it('builds them in the last stage, and asks first when the approved plan names none', () => {
+    const build = planBlock({ gamePlan: { status: 'approved', approvedPlan: 'Stage 1: place a tenant' } });
+    expect(build).toMatch(/In the last stage, build the finishing parts the plan lists/);
+    expect(build).toMatch(/When the plan names none, .* ask .* whether to add them/);
+  });
+
+  it('plays the whole game and checks that ignoring its idea loses before the last stage is complete', () => {
+    const build = planBlock({ gamePlan: { status: 'approved', approvedPlan: 'Stage 1: place a tenant' } });
+    expect(build).toMatch(/from the title to an ending and into a second game/);
+    // Playtests used to end after 30 seconds, so nobody saw that standing still reached minute eight.
+    expect(build).toMatch(/play one whole round at its planned length as three different players: one who only confirms menus, one who makes sensible moves but ignores the rule the game is about .*, and one who uses it/);
+    expect(build).toMatch(/`game playtest --fast --player`/);
+    expect(build).toMatch(/The first two have to lose or do clearly worse/);
+    expect(build).toMatch(/something new has to arrive until close to the end/);
+    expect(build).toMatch(/rules-only simulation/);
+    // The plan said "you touch a blue painting, turn blue". The gecko stayed turquoise and the screen said HIDDEN.
+    expect(build).toMatch(/Read the plan's one minute of play beside your frames: .* has to show on screen/);
+    // Verification allows 60 to 90 seconds of looking at pictures; that would end this check halfway.
+    expect(build).toMatch(/This last check is worth several minutes: the 60 to 90 seconds in Verification are for one changed screen/);
+    // Both builds stopped after about 35 minutes of a 2 to 4 hour size, with still characters and bare walls.
+    // Asked for "the three weakest things", both rebuilt games named layout slips. Their characters stood
+    // still, one made the player watch 88 seconds a run, and mouse players never saw two of three rules.
+    expect(build).toMatch(/once with the mouse alone and once with the keys alone when it takes both/);
+    expect(build).toMatch(/Slips against a layout image are fixed before this and do not count/);
+    for (const question of ['what moves while the player does nothing', 'only watch', 'can be skipped', 'that the first did not', 'small or silent']) expect(build).toContain(question);
+    expect(build).toMatch(/Fix the two weakest answers in this stage/);
+    const textOnly = planBlock({ gamePlan: { status: 'approved', approvedPlan: 'Stage 1: place a tenant' }, streamFormat: 'plain' });
+    expect(textOnly).not.toMatch(/two weakest answers|mouse alone|beside your frames/);
+    expect(textOnly).toMatch(/In the last stage, build the finishing parts the plan lists/);
+    expect(textOnly).not.toMatch(/--fast/);
+    expect(textOnly).toMatch(/a player who ignores the rule the game is about would lose/);
+  });
+});
+
 it('requires an inventory before art, a single playable screen and a bounded comparison', () => {
   const prompt = composeOpenPixoGamePrompt({ gamePlan: { status: 'approved' }, engineProfile: phaser });
   expect(prompt).toContain('src/visuals.json');
@@ -482,6 +565,19 @@ describe('a runtime without the host planning tool makes the style samples first
     expect(withTool).toBe(composeOpenPixoGamePrompt({ gamePlan: planning }));
     expect(withTool).toContain('action: "concept"');
     expect(withTool).not.toMatch(/Stage 1 opens with the style samples/);
+  });
+
+  // 2026-12-23: every read-only turn was told to use only the skill text it was given, and since 1.1.0
+  // that was none, while the art step told it to follow the `game-key-image` skill.
+  it('opens skill files through the planning tool where there is one', () => {
+    const review = { gamePlan: { status: 'approved' as const, approvedPlan: '阶段 1：跳跃' }, sessionMode: 'plan' as const };
+    for (const turn of [{ gamePlan: planning }, review]) {
+      const withTool = composeOpenPixoGamePrompt({ ...turn, planTool: true });
+      expect(withTool).toContain('Open skill files only with the `pixo_plan` tool’s `read` action');
+      expect(withTool).not.toContain('Use only skill text provided in this turn');
+      expect(composeOpenPixoGamePrompt({ ...turn, planTool: false })).toContain('Use only skill text provided in this turn');
+    }
+    expect(composeOpenPixoGamePrompt({ gamePlan: planning, streamFormat: 'plain' })).not.toMatch(/skill files|skill text/);
   });
 });
 
