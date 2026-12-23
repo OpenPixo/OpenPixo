@@ -1,9 +1,10 @@
 import type http from 'node:http';
 import { randomUUID } from 'node:crypto';
-import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { startableAgent } from './helpers/fake-agent.js';
 
 /*
  * 红测(W17,2026-09-02):**思考流**里的评审剧场语法也不许进客户端,更不许落库。
@@ -105,7 +106,7 @@ setTimeout(() => process.exit(0), 10);
 `,
       'utf8',
     );
-    await chmod(bin, 0o755);
+    await startableAgent(bin);
     process.env.PATH = `${binDir}${delimiter}${originalPath ?? ''}`;
 
     const { startServer } = await import('../src/server.js');

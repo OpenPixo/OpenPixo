@@ -33,12 +33,13 @@
 
 import type { Server } from 'node:http';
 import { randomUUID } from 'node:crypto';
-import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { startServer } from '../src/server.js';
+import { startableAgent } from './helpers/fake-agent.js';
 
 type StartedServer = {
   url: string;
@@ -169,8 +170,7 @@ ${subagentFrame}
 // Main agent dies mid-synthesis: non-zero exit, NO result frame, NO error frame.
 setTimeout(() => process.exit(1), 30);
 `, 'utf8');
-  await chmod(bin, 0o755);
-  return bin;
+  return startableAgent(bin);
 }
 
 async function putConfig(url: string, patch: Record<string, unknown>): Promise<void> {

@@ -18,10 +18,11 @@
  */
 import type http from 'node:http';
 import { randomUUID } from 'node:crypto';
-import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { startableAgent } from './helpers/fake-agent.js';
 
 /**
  * 只取「下一步引导」那一段。
@@ -64,7 +65,7 @@ process.stdin.on('end', () => {
 `,
       'utf8',
     );
-    await chmod(bin, 0o755);
+    await startableAgent(bin);
     process.env.PATH = `${binDir}${delimiter}${originalPath ?? ''}`;
 
     const { startServer } = await import('../src/server.js');

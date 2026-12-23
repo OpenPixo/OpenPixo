@@ -24,12 +24,13 @@
  */
 import type { Server } from 'node:http';
 import { randomUUID } from 'node:crypto';
-import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { startServer } from '../src/server.js';
+import { startableAgent } from './helpers/fake-agent.js';
 
 type StartedServer = { url: string; server: Server; shutdown?: () => Promise<void> | void };
 
@@ -62,8 +63,7 @@ if (attempts === 0) {
   setTimeout(() => process.exit(0), 20);
 }
 `, 'utf8');
-  await chmod(bin, 0o755);
-  return bin;
+  return startableAgent(bin);
 }
 
 /** Parse an SSE body into `{ id, event, data }` records. */

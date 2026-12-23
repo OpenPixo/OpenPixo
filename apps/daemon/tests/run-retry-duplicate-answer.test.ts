@@ -1,11 +1,12 @@
 import type { Server } from 'node:http';
 import { randomUUID } from 'node:crypto';
-import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { startServer } from '../src/server.js';
+import { startableAgent } from './helpers/fake-agent.js';
 
 /**
  * OPEND-2566 — 断线重连之后,同一份回答被存了两遍。
@@ -197,8 +198,7 @@ if (attempts === 0) {
   }, 100);
 }
 `, 'utf8');
-  await chmod(bin, 0o755);
-  return bin;
+  return startableAgent(bin);
 }
 
 function countOccurrences(haystack: string, needle: string): number {

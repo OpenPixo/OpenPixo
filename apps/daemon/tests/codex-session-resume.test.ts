@@ -1,6 +1,6 @@
 import type { Server } from 'node:http';
 import { randomUUID } from 'node:crypto';
-import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { startServer } from '../src/server.js';
 import { writeMcpConfig } from '../src/mcp-config.js';
 import { clearToken, setToken } from '../src/mcp-tokens.js';
+import { startableAgent } from './helpers/fake-agent.js';
 
 // End-to-end coverage for codex native (capture-style) session resume.
 //
@@ -342,8 +343,7 @@ setTimeout(() => process.exit(0), 10);
 `,
     'utf8',
   );
-  await chmod(bin, 0o755);
-  return bin;
+  return startableAgent(bin);
 }
 
 // Fake codex CLI: mints a FIXED thread id on a create turn and echoes it on a
@@ -370,8 +370,7 @@ async function writeCapturingCodex(
     }),
     'utf8',
   );
-  await chmod(bin, 0o755);
-  return { bin, logPath };
+  return { bin: await startableAgent(bin), logPath };
 }
 
 // Fake codex CLI: succeeds on a create turn (persisting the thread), but a
@@ -400,8 +399,7 @@ async function writeMissingRolloutCodex(
     }),
     'utf8',
   );
-  await chmod(bin, 0o755);
-  return { bin, logPath };
+  return { bin: await startableAgent(bin), logPath };
 }
 
 // Fake codex CLI: succeeds but never reports `thread.started.thread_id`.
@@ -425,8 +423,7 @@ async function writeNoHandleCodex(
     }),
     'utf8',
   );
-  await chmod(bin, 0o755);
-  return { bin, logPath };
+  return { bin: await startableAgent(bin), logPath };
 }
 
 function fakeCodexSource(opts: { logPath: string; body: string }): string {

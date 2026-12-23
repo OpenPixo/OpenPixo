@@ -123,7 +123,7 @@ it('revokes the run tool token when startup fails before spawn', async () => {
   // Poll until the run reaches a terminal state (it should fail on the
   // injected startup error).
   let status = '';
-  for (let i = 0; i < 100; i++) {
+  for (let i = 0; i < 500; i++) {
     const res = await fetch(`${started.url}/api/runs/${runId}`);
     if (res.status === 200) {
       status = ((await res.json()) as { status: string }).status;

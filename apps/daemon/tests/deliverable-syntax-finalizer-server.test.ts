@@ -1,9 +1,10 @@
 import type { Server } from 'node:http';
 import { randomUUID } from 'node:crypto';
-import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { startableAgent } from './helpers/fake-agent.js';
 
 type StartedServer = {
   url: string;
@@ -223,8 +224,7 @@ W({ type: 'assistant', message: { id: 'final', content: [{ type: 'text', text: '
 W({ type: 'result', subtype: ${JSON.stringify(exitCode ? 'error_during_execution' : 'success')}, is_error: ${exitCode !== 0}, session_id: 'syntax-finalizer-session', stop_reason: 'end_turn', usage: { input_tokens: 2, output_tokens: 1 }, duration_ms: 10 });
 process.exitCode = ${exitCode};
 `, 'utf8');
-  await chmod(bin, 0o755);
-  return bin;
+  return startableAgent(bin);
 }
 
 async function putConfig(url: string, claudeBin: string): Promise<void> {
