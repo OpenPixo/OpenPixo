@@ -99,7 +99,7 @@ it('starts a game in its own mode, not the packaged daemon\u2019s', async () => 
 });
 
 // 2026-11-28 review: `--strictPort` is Vite's own flag; other dev servers refuse to start with it.
-it.each([['vite', true], ['webpack serve', false]] as const)('passes --strictPort to a dev script that runs %s only when it is Vite', async (dev, strict) => {
+it.each([['vite', true], ['webpack serve', false], ['node log.js dev & vite --config vite/config.dev.mjs', true]] as const)('passes --strictPort to a dev script that runs %s only when it is Vite', async (dev, strict) => {
   await mkdir(path.join(projectDir, 'node_modules'));
   await writeFile(path.join(projectDir, 'package.json'), JSON.stringify({ scripts: { dev } }));
   const runs = manager();
@@ -335,6 +335,11 @@ it.each([
   ['node scripts/server.js', []],
   ['react-scripts start', []],
   ['echo vite && node serve.js', []],
+  // The package manager adds the flags after the script's last command. Phaser's own starters are the first two.
+  ['node log.js dev & vite --config vite/config.dev.mjs', ['--host', '127.0.0.1', '--port', '5001', '--strictPort']],
+  ['node log.js dev & next dev -p 8080', ['--hostname', '127.0.0.1', '--port', '5001']],
+  ['npm run levels && cross-env NODE_ENV=development npx vite', ['--host', '127.0.0.1', '--port', '5001', '--strictPort']],
+  ['vite & node watch.js', []],
 ] as const)('selects only flags understood by %s', (script, extra) => {
   expect(gameWebServerArgs(script, ['npm','run','dev'], 5001)).toEqual(['run','dev', ...(extra.length ? ['--'] : []), ...extra]);
   expect(gameWebServerArgs(script, ['pnpm','run','dev'], 5001)).toEqual(['run','dev', ...extra]);

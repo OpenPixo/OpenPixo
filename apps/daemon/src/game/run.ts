@@ -141,11 +141,14 @@ async function loopbackPort(): Promise<number> {
   });
 }
 
-/** Forward flags only to a known server. Custom servers receive HOST and PORT in the environment. */
+/**
+ * Forward flags only to a known server. Custom servers receive HOST and PORT in the environment.
+ * The package manager adds the flags after the script's last command, so only that one counts:
+ * Phaser's own starters run `node log.js dev & vite …`.
+ */
 export function gameWebServerArgs(script: string, argv: readonly string[], port: number): string[] {
   const args = argv.slice(1);
-  const direct = script.trim();
-  if (/[;&|\r\n]/u.test(direct)) return args;
+  const direct = script.split(/[;&|\r\n]/u).at(-1)!.trim().replace(/^(?:npx\s+|cross-env\s+|\w+=\S*\s+)+/u, '');
   const vite = /^vite(?:\s|$)/u.test(direct);
   const next = /^next\s+(?:dev|start)(?:\s|$)/u.test(direct);
   if (!vite && !next && !/^(?:webpack(?:-dev-server|\s+serve)|parcel|astro\s+(?:dev|preview))(?:\s|$)/u.test(direct)) return args;
