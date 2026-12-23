@@ -19,7 +19,7 @@
 | 全局外部 MCP | 依赖 Codex 自身配置 | ⚠️ 只在托管项目目录写 `.mcp.json` | ✅ `OPENCODE_CONFIG_CONTENT` | `server.ts` 约 13870 行 `isManagedProjectCwd` 条件；导入的游戏目录不满足 |
 | 应用内审批 | ✅ `routes/codex-approvals.ts` | ❌ 固定 `--permission-mode bypassPermissions` | ❌ 支持时追加 `--dangerously-skip-permissions` | `defs/claude.ts:116`、`opencode-permissions.ts` |
 | 中途引导 | 不适用 | ✅ stream-json | ❌ | `run-steering.ts` |
-| 子代理归属 | ✅ `codex-child-evidence.ts` | ✅ `claude-child-evidence.ts` | ✅ `opencode-child-evidence.ts` | 各自 child evidence |
+| 子代理归属 | ✅ 每个子代理一行 `Task` | ✅ 子代理的回合不影响主回合 | ✅ 只显示 `task` 一行 | `codex-app-server/normalize.ts`、`claude-stream.ts`、`json-event-stream.ts` |
 | 能力声明 | `capabilities.ts` 只有一个空 Map，靠 `--help` 探测 flag | 同左 | 同左 | — |
 
 两个缺口要优先处理：

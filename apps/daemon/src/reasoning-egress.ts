@@ -6,7 +6,6 @@ import type {
 import { normalizeGoogleModelId } from './integrations/google-models.js';
 
 export type ReasoningEgressRouteKind =
-  | 'proxy'
   | 'provider_models'
   | 'connection_test'
   | 'finalize';

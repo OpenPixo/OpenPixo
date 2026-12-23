@@ -280,10 +280,6 @@ const SHARE_STRING_FLAGS = new Set([
 const SHARE_BOOLEAN_FLAGS = new Set([
   'help', 'h', 'json',
 ]);
-const COMMENT_STRING_FLAGS = new Set([
-  'daemon-url',   'prompt', 'prompt-file', 'target', 'status', 'read-at', 'file',
-]);
-const COMMENT_BOOLEAN_FLAGS = new Set(['help', 'h', 'json']);
 const RECOVERABLE_EXIT_CODES = {
   'daemon-not-running':       64,
   'plugin-not-found':         65,
@@ -363,31 +359,6 @@ const SUBCOMMAND_MAP = {
   doctor: async (args) => (await import('./cli-doctor.js')).runDoctorCli(args),
   config: runConfig,
 };
-
-function printCommentHelp() {
-  console.log(`Usage:
-  ${PRODUCT_CLI_NAME} comment list <projectId> <conversationId> [--json]
-  ${PRODUCT_CLI_NAME} comment pull <projectId> <conversationId> [--json]
-  ${PRODUCT_CLI_NAME} comment create <projectId> <conversationId> --target <json> (--prompt <text> | --prompt-file <path|->) [--json]
-  ${PRODUCT_CLI_NAME} comment update <projectId> <conversationId> <commentId> --target <json> (--prompt <text> | --prompt-file <path|->) [--json]
-  ${PRODUCT_CLI_NAME} comment status <projectId> <conversationId> <commentId> --status <open|attached|applying|needs_review|resolved|failed> [--json]
-  ${PRODUCT_CLI_NAME} comment delete <projectId> <conversationId> <commentId> [--json]
-  ${PRODUCT_CLI_NAME} comment read <projectId> [--read-at <epoch-ms>] [--json]
-  ${PRODUCT_CLI_NAME} comment align <projectId> [--json]
-  ${PRODUCT_CLI_NAME} comment sync-state <projectId> [--file <path>] [--json]
-  ${PRODUCT_CLI_NAME} comment retry-backfill <projectId> --file <path> [--json]
-
-Manage comments through the same daemon HTTP API as the workspace UI.
-
-Options:
-  --file <path>               Exact locally published file for backfill status/retry.
-  --target <json>             PreviewCommentTarget JSON for create/update.
-  --prompt <text>             Comment body.
-  --prompt-file <path|->      Read the comment body from a file or stdin; mutually exclusive with --prompt.
-  --read-at <epoch-ms>        Mark comments read at this time (defaults to now; server clamps).
-  --daemon-url <url>          Override daemon URL.
-  --json                      Emit the daemon response as JSON.`);
-}
 
 const EXPORT_STRING_FLAGS = new Set([
   'daemon-url', 'project', 'format', 'out', 'output', 'image-format', 'title', 'file',
@@ -799,22 +770,6 @@ What the daemon does:
   * proxies messages (text + images) to the selected agent via child-process spawn
   * exposes project-scoped media scaffold/generate APIs — the unified path
      that the agent calls via \`${PRODUCT_CLI_NAME} media scaffold\` and \`${PRODUCT_CLI_NAME} media generate\`.`);
-}
-
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-
-function safeJsonParse(text) {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return null;
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -4865,11 +4820,6 @@ function safeJson(raw) {
   try { return JSON.parse(raw); } catch { return null; }
 }
 
-function extractFirstUrl(text) {
-  const match = /https?:\/\/\S+/i.exec(String(text ?? ''));
-  return match ? match[0].replace(/[)\].,]+$/, '') : null;
-}
-
 async function runPluginDoctor(rest) {
   // Plan §3.HH1 — --strict promotes warnings to errors so CI can
   // opt into 'no warnings allowed' mode without parsing the issue
@@ -5161,24 +5111,6 @@ async function runShare(args) {
   for (const target of data.platforms ?? []) {
     console.log(`${target.platform}\t${target.shareUrl ?? target.entryUrl ?? '-'}`);
   }
-}
-
-// Read a flag value as file content (or stdin when the value is "-"). Returns
-// null when the flag is unset. Mirrors readPromptFromFlags' file/stdin handling
-// but for an arbitrary flag name (--html-file / --css-file).
-async function readFileFlagOrStdin(value) {
-  if (typeof value !== 'string' || value.length === 0) return null;
-  if (value === '-') {
-    return await new Promise((resolve, reject) => {
-      let buf = '';
-      process.stdin.setEncoding('utf8');
-      process.stdin.on('data', (chunk) => { buf += chunk; });
-      process.stdin.on('end', () => resolve(buf));
-      process.stdin.on('error', reject);
-    });
-  }
-  const { readFile } = await import('node:fs/promises');
-  return await readFile(value, 'utf8');
 }
 
 function normalizeChatSessionModeFlag(value) {
@@ -6211,137 +6143,6 @@ async function streamRunEvents(base, initialRunId, requestHeaders = {}, byokApiK
         break;
       }
     }
-}
-
-// `pixo shell --project <id>` opens an interactive PTY rooted at the project's
-// working directory and attaches to it. This is the CLI parity for the web
-// Terminal tab — both surfaces drive `/api/projects/:id/terminals`. Output
-// streams down over SSE; local keystrokes are POSTed back up to /stdin. When
-// stdin is a TTY we flip it into raw mode so the remote shell sees per-key
-// bytes (ctrl-c, arrows, tab) instead of line-buffered input.
-async function runShell(args) {
-  if (args.length === 0 || args[0] === 'help' || args.includes('--help') || args.includes('-h')) {
-    console.log(`Usage:
-  ${PRODUCT_CLI_NAME} shell --project <projectId> [--shell <path>] [--json]
-                                  Open an interactive shell in the project's
-                                  working directory and attach to it.
-
-Common options:
-  --daemon-url <url>   OpenPixo daemon HTTP base.
-  --json               Print the created terminal session as JSON and exit
-                       (does not attach).`);
-    process.exit(args.length === 0 ? 2 : 0);
-  }
-  const flags = parseFlags(args, {
-    string: PROJECT_RESOURCE_STRING_FLAGS,
-    boolean: PROJECT_BOOLEAN_FLAGS,
-  });
-  if (!flags.project) {
-    console.error('--project <projectId> is required');
-    process.exit(2);
-  }
-  const base = (await projectDaemonUrl(flags)).replace(/\/$/, '');
-  const requestHeaders = {};
-  const body = {};
-  if (flags.shell) body.shell = flags.shell;
-  if (process.stdout.columns) body.cols = process.stdout.columns;
-  if (process.stdout.rows) body.rows = process.stdout.rows;
-  const createResp = await fetch(
-    `${base}/api/projects/${encodeURIComponent(flags.project)}/terminals`,
-    {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', ...requestHeaders },
-      body: JSON.stringify(body),
-    },
-  );
-  if (!createResp.ok) return structuredHttpFailure(createResp, 'project-not-found');
-  const created = await createResp.json();
-  if (flags.json) {
-    return process.stdout.write(JSON.stringify(created, null, 2) + '\n');
-  }
-  const terminalId = created?.terminal?.id;
-  if (!terminalId) {
-    console.error('terminal create returned no id');
-    process.exit(1);
-  }
-  const sessionHeader = 'x-pixo-terminal-session';
-  const sessionSecret = createResp.headers.get(sessionHeader);
-  if (!sessionSecret) throw new Error('Terminal did not authorize this session.');
-  await attachTerminal(base, flags.project, terminalId, { ...requestHeaders, [sessionHeader]: sessionSecret });
-}
-
-// Bridge a local TTY to a remote PTY session: SSE `data` events → stdout,
-// local stdin bytes → POST /stdin, terminal resize → POST /resize. Resolves
-// when the remote shell emits its `exit` event.
-async function attachTerminal(base, projectId, terminalId, requestHeaders = {}) {
-  const termPath = `${base}/api/projects/${encodeURIComponent(projectId)}/terminals/${encodeURIComponent(terminalId)}`;
-  const isRawTty = Boolean(process.stdin.isTTY && process.stdin.setRawMode);
-  if (isRawTty) process.stdin.setRawMode(true);
-  process.stdin.resume();
-
-  const onInput = (chunk) => {
-    fetch(`${termPath}/stdin`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', ...requestHeaders },
-      body: JSON.stringify({ data: chunk.toString('utf8') }),
-    }).catch(() => {});
-  };
-  process.stdin.on('data', onInput);
-
-  const onResize = () => {
-    fetch(`${termPath}/resize`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', ...requestHeaders },
-      body: JSON.stringify({ cols: process.stdout.columns, rows: process.stdout.rows }),
-    }).catch(() => {});
-  };
-  process.stdout.on('resize', onResize);
-
-  const restore = () => {
-    process.stdin.off('data', onInput);
-    process.stdout.off('resize', onResize);
-    if (isRawTty) {
-      try { process.stdin.setRawMode(false); } catch { /* ignore */ }
-    }
-    process.stdin.pause();
-  };
-
-  try {
-    const resp = await fetch(`${termPath}/stream`, {
-      headers: { accept: 'text/event-stream', ...requestHeaders },
-    });
-    if (!resp.ok || !resp.body) {
-      console.error(`shell attach failed: ${resp.status}`);
-      process.exit(1);
-    }
-    const reader = resp.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const blocks = buffer.split('\n\n');
-      buffer = blocks.pop() ?? '';
-      for (const block of blocks) {
-        const lines = block.split('\n');
-        const eventLine = lines.find((l) => l.startsWith('event: '));
-        const dataLine = lines.find((l) => l.startsWith('data: '));
-        const event = eventLine ? eventLine.slice('event: '.length) : 'message';
-        const dataRaw = dataLine ? dataLine.slice('data: '.length) : '';
-        let parsed;
-        try { parsed = JSON.parse(dataRaw); } catch { parsed = dataRaw; }
-        if (event === 'data' && parsed && typeof parsed.data === 'string') {
-          process.stdout.write(parsed.data);
-        } else if (event === 'exit') {
-          restore();
-          process.exit(typeof parsed?.code === 'number' ? parsed.code : 0);
-        }
-      }
-    }
-  } finally {
-    restore();
-  }
 }
 
 function parseProjectFileVersionSourceFlag(raw) {
@@ -7752,123 +7553,15 @@ async function runWhatsNew(args) {
 }
 
 // ---------------------------------------------------------------------------
-// Subcommand: pixo doctor / pixo config (Phase 4 CLI parity tail).
+// Subcommand: pixo config (Phase 4 CLI parity tail).
 //
 // Plan §3.I2 / spec §12.2.
-//
-// `pixo doctor` — repo-wide diagnostics. Hits /api/daemon/status, lists
-// installed plugins + runs the per-plugin doctor, lists skills /
-// skills / atoms. Exits non-zero when any plugin
-// doctor returns ok=false. Useful in CI: a failed exit causes the
-// pipeline to surface plugin-system regressions.
 //
 // `pixo config get/set/list/unset` — wraps GET/PUT /api/app-config so a
 // code agent can flip provider keys / orbit settings / pet config
 // without leaving the terminal. JSON values pass through unchanged;
 // scalar strings/numbers/booleans are coerced.
 // ---------------------------------------------------------------------------
-
-async function runDoctor(args) {
-  const flags = parseFlags(args, { string: CONFIG_STRING_FLAGS, boolean: CONFIG_BOOLEAN_FLAGS });
-  if (flags.help || flags.h) {
-    console.log(`Usage:
-  ${PRODUCT_CLI_NAME} doctor [--json]   Print a daemon + plugin + resource health summary.
-
-Exit code is non-zero when any installed plugin's doctor returns ok=false
-or the daemon cannot be reached.`);
-    process.exit(0);
-  }
-  const base = (await cliDaemonUrl(flags)).replace(/\/$/, '');
-  const report = {
-    daemon:        null,
-    plugins:       [],
-    skills:        [],
-    issues:        [],
-  };
-
-  // Daemon status
-  try {
-    const resp = await fetch(`${base}/api/daemon/status`);
-    if (!resp.ok) {
-      report.issues.push({ severity: 'error', code: 'daemon-status', message: `HTTP ${resp.status}` });
-    } else {
-      report.daemon = await resp.json();
-    }
-  } catch (err) {
-    report.issues.push({ severity: 'error', code: 'daemon-not-running', message: String(err?.message ?? err) });
-    if (flags.json) {
-      process.stdout.write(JSON.stringify(report, null, 2) + '\n');
-    } else {
-      console.error('[doctor] daemon unreachable:', String(err?.message ?? err));
-    }
-    process.exit(64);
-  }
-
-  // Skill and atom inventory
-  try {
-    const [skillsResp, atomsResp] = await Promise.all([
-      fetch(`${base}/api/skills`),
-      fetch(`${base}/api/atoms`),
-    ]);
-    if (skillsResp.ok) {
-      const data = await skillsResp.json();
-      report.skills = data?.skills ?? [];
-    }
-    if (atomsResp.ok) {
-      const data = await atomsResp.json();
-      report.atoms = data?.atoms ?? [];
-    }
-  } catch (err) {
-    report.issues.push({ severity: 'warn', code: 'resource-list-failed', message: String(err?.message ?? err) });
-  }
-
-  // Plugin doctor — runs the daemon's per-plugin check on every install.
-  try {
-    const listResp = await fetch(`${base}/api/plugins`);
-    if (listResp.ok) {
-      const list = await listResp.json();
-      const plugins = list?.plugins ?? [];
-      for (const p of plugins) {
-        try {
-          const doctorResp = await fetch(`${base}/api/plugins/${encodeURIComponent(p.id)}/doctor`, { method: 'POST' });
-          const data = await doctorResp.json().catch(() => ({}));
-          report.plugins.push({ id: p.id, version: p.version, ok: !!data?.ok, issues: data?.issues ?? [] });
-          if (!data?.ok) {
-            report.issues.push({
-              severity: 'error',
-              code:     'plugin-doctor-failed',
-              message:  `${p.id}@${p.version}: ${(data?.issues ?? []).map((i) => i.code).join(', ')}`,
-            });
-          }
-        } catch (err) {
-          report.issues.push({
-            severity: 'warn',
-            code:     'plugin-doctor-error',
-            message:  `${p.id}: ${err?.message ?? err}`,
-          });
-        }
-      }
-    }
-  } catch (err) {
-    report.issues.push({ severity: 'warn', code: 'plugin-list-failed', message: String(err?.message ?? err) });
-  }
-
-  if (flags.json) {
-    process.stdout.write(JSON.stringify(report, null, 2) + '\n');
-  } else {
-    console.log(`[doctor] daemon ${report.daemon?.bindHost ?? '?'}:${report.daemon?.port ?? '?'} pid=${report.daemon?.pid ?? '?'}`);
-    console.log(`[doctor] plugins: ${report.plugins.length} (skills ${report.skills.length}, atoms ${report.atoms.length})`);
-    if (report.issues.length === 0) {
-      console.log('[doctor] no issues');
-    } else {
-      for (const i of report.issues) {
-        console.log(`  [${i.severity}] ${i.code}: ${i.message}`);
-      }
-    }
-  }
-  const hasError = report.issues.some((i) => i.severity === 'error');
-  process.exit(hasError ? 1 : 0);
-}
 
 async function runConfig(args) {
   if (args.length === 0 || args[0] === 'help' || args.includes('--help') || args.includes('-h')) {

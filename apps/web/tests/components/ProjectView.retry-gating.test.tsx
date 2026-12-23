@@ -57,8 +57,6 @@ vi.mock('../../src/i18n', () => ({
 
 vi.mock('../../src/router', () => ({ navigate: vi.fn() }));
 
-vi.mock('../../src/providers/anthropic', () => ({ streamMessage: vi.fn() }));
-
 
 
 

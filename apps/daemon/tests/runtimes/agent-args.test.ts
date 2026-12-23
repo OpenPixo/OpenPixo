@@ -302,31 +302,6 @@ test('claude flags promptViaStdin and never embeds the prompt in argv', () => {
   assert.ok(args.includes('-p'), 'claude argv must include -p');
 });
 
-test('claude enables native Child behavior frames when advertised without blocking older runtimes', () => {
-  assert.equal(
-    claude.buildArgs('', [], [], {}, {}).includes('--forward-subagent-text'),
-    false,
-  );
-  assert.equal(
-    claude.capabilityFlags?.['--forward-subagent-text'],
-    'forwardSubagentText',
-  );
-  agentCapabilities.set('claude', { forwardSubagentText: true });
-  try {
-    assert.equal(claude.buildArgs('', [], [], {}, {
-      observeNativeChildBehavior: true,
-    }).includes('--forward-subagent-text'), true);
-  } finally {
-    agentCapabilities.delete('claude');
-  }
-  const argsWithoutForwardText = claude.buildArgs('', [], [], {}, {
-    observeNativeChildBehavior: true,
-  });
-  assert.equal(argsWithoutForwardText.includes('--forward-subagent-text'), false);
-  assert.ok(argsWithoutForwardText.includes('--output-format'));
-  assert.ok(argsWithoutForwardText.includes('--permission-mode'));
-});
-
 // ---- Claude Code --add-dir capability (issue #430) -------------------------
 // Skill seeds (`skills/<id>/assets/template.html`) and design-system specs
 // (`design-systems/<id>/DESIGN.md`) live outside the project cwd. Without

@@ -6,9 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   ProjectView,
-  listConversationsWithRetry,
 } from '../../src/components/ProjectView';
-import { ProjectConversationsHttpError } from '../../src/state/projects';
 import type { SettingsSection } from '../../src/components/SettingsDialog';
 
 
@@ -37,7 +35,6 @@ const reattachDaemonRun = vi.fn();
 const publishDaemonRunFinishedEvent = vi.fn();
 const fetchAmrWalletSnapshot = vi.fn();
 const streamViaDaemon = vi.fn();
-const streamMessage = vi.fn();
 const saveMessage = vi.fn();
 const createConversation = vi.fn();
 const patchConversation = vi.fn();
@@ -105,10 +102,6 @@ vi.mock('../../src/i18n', () => ({
     t: (key: string) => key,
   }),
   useT: () => (key: string) => key,
-}));
-
-vi.mock('../../src/providers/anthropic', () => ({
-  streamMessage: (...args: unknown[]) => streamMessage(...args),
 }));
 
 
@@ -540,37 +533,6 @@ const succeededAssistant: ChatMessage = {
   // reload reconciliation these suites exercise.
   endedAt: Date.now(),
 };
-
-describe('listConversationsWithRetry', () => {
-  afterEach(() => {
-    vi.useRealTimers();
-    listConversations.mockReset();
-  });
-
-  it('fails permanent authorization errors immediately', async () => {
-    listConversations.mockRejectedValueOnce(
-      new ProjectConversationsHttpError(403),
-    );
-
-    await expect(listConversationsWithRetry('project-1')).rejects.toMatchObject({
-      status: 403,
-    });
-    expect(listConversations).toHaveBeenCalledTimes(1);
-  });
-
-
-
-  it('does not retry a missing Personal project', async () => {
-    listConversations.mockRejectedValueOnce(
-      new ProjectConversationsHttpError(404),
-    );
-
-    await expect(listConversationsWithRetry('project-1')).rejects.toMatchObject({
-      status: 404,
-    });
-    expect(listConversations).toHaveBeenCalledTimes(1);
-  });
-});
 
 describe('ProjectView conversation run isolation', () => {
   let resolveConversationBMessages: ((messages: ChatMessage[]) => void) | null = null;

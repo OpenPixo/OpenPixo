@@ -337,8 +337,8 @@ interface Props {
   activeWorkspaceContext?: WorkspaceContextItem | null;
   initialWorkspaceContexts?: WorkspaceContextItem[];
   workspaceContexts?: WorkspaceContextItem[];
-  // BYOK image-model picker shown above the textarea for protocols that
-  // inject the daemon-side generate_image tool (SenseAudio, AIHubMix).
+  // BYOK image-model picker shown above the textarea for protocols whose key
+  // also generates images (SenseAudio, AIHubMix).
   // Hidden for every other BYOK tab so the composer stays clean. The
   // state owner is ProjectView (per-session, reset on refresh);
   // ChatComposer is a fully controlled select.

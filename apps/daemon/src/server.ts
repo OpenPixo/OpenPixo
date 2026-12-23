@@ -251,7 +251,6 @@ import {
 import { attachCodexAppServerSession, codexCloseEvidence, type CodexAppServerSession } from './agent-protocol/codex-app-server/session.js';
 import {
   ensureDetectedRuntimeVersions,
-  getDetectedRuntimeVersions,
   ensureDetectedRuntimeCapabilities,
 } from './runtimes/detection.js';
 
@@ -624,8 +623,6 @@ function projectCreatePreparationTimeoutMsFromEnv(): number | null {
 /** @typedef {import('@openpixo/contracts').ApiErrorResponse} ApiErrorResponse */
 /** @typedef {import('@openpixo/contracts').ChatRequest} ChatRequest */
 /** @typedef {import('@openpixo/contracts').ChatSseEvent} ChatSseEvent */
-/** @typedef {import('@openpixo/contracts').ProxyStreamRequest} ProxyStreamRequest */
-/** @typedef {import('@openpixo/contracts').ProxySseEvent} ProxySseEvent */
 /** @typedef {import('@openpixo/contracts').ProjectConversationCreatedSsePayload} ProjectConversationCreatedSsePayload */
 
 const __filename = fileURLToPath(import.meta.url);
@@ -1829,7 +1826,7 @@ export function createSseResponse(
   res.on('finish', cleanup);
 
   return {
-    /** @param {ChatSseEvent['event'] | ProxySseEvent['event'] | string} event */
+    /** @param {ChatSseEvent['event'] | string} event */
     send(event, data, id: string | number | null | undefined = null) {
       if (!canWrite()) return false;
       // Assemble the full SSE event into a single write so id/event/data land
@@ -7147,19 +7144,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         suppressHtmlArtifactsAfterFileWrite: def.id === 'claude',
       });
       child.stdout.on('data', (chunk) => claude.feed(chunk));
-      child.on('close', (code, signal) => {
-        claude.flush();
-        claude.finishOpenChildEvidence(
-          run.cancelRequested
-            ? 'canceled'
-            : run.terminalTrigger === 'first_output_deadline'
-              || run.terminalTrigger === 'inactivity_watchdog'
-              ? 'timeout'
-              : code === 0 && signal === null && !agentStreamError
-                ? 'complete'
-                : 'stream_incomplete',
-        );
-      });
+      child.on('close', () => claude.flush());
     } else if (def.streamFormat === CODEX_APP_SERVER_STREAM_FORMAT) {
       // codex over the JSON-RPC `app-server` transport. Everything flows
       // through `sendAgentEvent`, exactly as it does for `exec --json`: the
@@ -7234,21 +7219,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       const handler = createJsonEventStreamHandler(
         def.eventParser || def.id,
         sendAgentEvent,
-        def.id === 'opencode'
-          ? {
-              openCodeChildEvidence: {
-                cliVersion:
-                  run.preflightAgentCliVersion
-                  ?? getDetectedRuntimeVersions(def.id)?.agentCliVersion
-                  ?? '',
-                onCandidate: (candidate) => sendAgentEvent({
-                  type: 'diagnostic',
-                  name: 'opencode_child_task_candidate',
-                  ...candidate,
-                }),
-              },
-            }
-          : {},
       );
       jsonEventStreamHandler = handler;
       child.stdout.on('data', (chunk) => handler.feed(chunk));
@@ -7842,17 +7812,10 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
   // to chat-routes.ts if needed.
 
   registerChatRoutes(app, {
-    db,
-    design,
     http: httpDeps,
-    authorizeProjectRequest,
     paths: pathDeps,
-    chat: { startChatRun },
     agents: agentDeps,
     appConfig: { readAppConfig },
-    validation: validationDeps,
-    lifecycle: { isDaemonShuttingDown: () => daemonShuttingDown },
-    telemetry: { },
   });
 
   registerStaticSpaFallback(app, staticDir);

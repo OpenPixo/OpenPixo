@@ -335,30 +335,6 @@ function conversationForkPoint(
   return 'unknown';
 }
 
-export async function listConversationsWithRetry(
-  projectId: string,
-): Promise<Conversation[]> {
-  let lastError: unknown;
-  for (let attempt = 0; attempt <= CONVERSATION_LOAD_RETRY_DELAYS_MS.length; attempt += 1) {
-    try {
-      return await listConversations(projectId, { throwOnError: true });
-    } catch (err) {
-      lastError = err;
-      // A shared project may be visible in the catalog just before its local
-      // conversation materialization completes. Only that transient 404 earns
-      // the bounded retry window; auth/permission/request failures are settled
-      // and retrying them merely leaves the entire project in a loading state.
-
-        throw err;
-
-
-    }
-  }
-  throw lastError instanceof Error
-    ? lastError
-    : new Error('Could not load conversations for this project.');
-}
-
 /** Keep a live thinking suffix when an older snapshot has the same event count. */
 function localThinkingExtendsServerSnapshot(server: ChatMessage, local: ChatMessage): boolean {
   if (!server.runId || server.runId !== local.runId || !isActiveRunStatus(server.runStatus)) {
@@ -655,11 +631,6 @@ export {
 const BEDROCK_BYOK_UNSUPPORTED_MESSAGE =
   'AWS Bedrock BYOK chat requires AWS credential signing and is not supported by the current API-key proxy.';
 const CHAT_PANEL_KEYBOARD_STEP = 16;
-// A just-created local project may not be readable yet. Bound retries so a
-// genuinely missing project's conversation list still surfaces an error.
-const CONVERSATION_LOAD_RETRY_DELAYS_MS = [
-  120, 300, 600, 1000, 1500, 2000, 2500, 3500,
-] as const;
 type ConversationMaterializationRecovery = {
   projectId: string;
   authorityKey: string;
@@ -2229,9 +2200,7 @@ export function ProjectView({
     }
     (async () => {
       try {
-        let list = await listConversationsWithRetry(
-          project.id,
-        );
+        let list = await listConversations(project.id, { throwOnError: true });
         if (cancelled) return;
         // A conversation created from the sidebar while this read was in flight
         // is what the URL names but the read predates. Ask once more before the

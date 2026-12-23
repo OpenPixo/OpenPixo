@@ -102,16 +102,16 @@ export function applyApiProtocolConfig(
     model: apiConfig.model,
     apiProviderBaseUrl: apiConfig.apiProviderBaseUrl ?? null,
     apiVersion: protocol === 'azure' ? (apiConfig.apiVersion ?? '') : '',
-    // byokImageModel applies to the protocols that inject the daemon-side
-    // generate_image tool (SenseAudio, AIHubMix) — flipping to another BYOK
-    // tab shouldn't carry an image-model choice into, say, the OpenAI form.
+    // byokImageModel applies to the protocols whose key also generates images
+    // (SenseAudio, AIHubMix) — flipping to another BYOK tab shouldn't carry an
+    // image-model choice into, say, the OpenAI form.
     // Mirrors the apiVersion guarding above.
     byokImageModel:
       protocol === 'senseaudio' || protocol === 'aihubmix'
         ? (apiConfig.byokImageModel ?? '')
         : '',
-    // byokVideoModel only applies to AIHubMix today (the only BYOK chat with a
-    // video-model picker; SenseAudio's video tool uses a fixed model).
+    // byokVideoModel only applies to AIHubMix today (the only BYOK tab with a
+    // video-model picker).
     byokVideoModel:
       protocol === 'aihubmix' ? (apiConfig.byokVideoModel ?? '') : '',
     // Speech model + voice also AIHubMix-only today.

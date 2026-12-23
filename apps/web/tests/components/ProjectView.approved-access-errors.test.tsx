@@ -26,8 +26,6 @@ const authority = vi.hoisted(() => ({
 
 vi.mock('../../src/analytics/provider', () => ({ useAnalytics: () => ({ track: vi.fn() }) }));
 vi.mock('../../src/router', () => ({ navigate: vi.fn() }));
-vi.mock('../../src/providers/anthropic', () => ({ streamMessage: vi.fn() }));
-
 
 
 vi.mock('../../src/providers/daemon', () => ({

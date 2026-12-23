@@ -136,21 +136,17 @@ export interface ApiProtocolConfig {
   model: string;
   apiVersion?: string;
   apiProviderBaseUrl?: string | null;
-  /** SenseAudio BYOK only — default image model the daemon-side
-   *  `generate_image` tool uses when the LLM doesn't pass one. Carries
-   *  one of the SenseAudio image model ids (`senseaudio-image-2.0-260319`,
-   *  `senseaudio-image-1.0-260319`, `doubao-seedream-5-0-260128`). Stored
-   *  per-protocol so flipping between BYOK tabs doesn't reset the
-   *  SenseAudio image-model choice. */
+  /** BYOK only — image model a run should prefer when the user names none.
+   *  Sent with the run as a media default. Stored per-protocol so flipping
+   *  between BYOK tabs doesn't reset the choice. */
   byokImageModel?: string;
-  /** BYOK only — default video model the daemon-side `generate_video` tool
-   *  uses when the LLM doesn't pass one. Carries an `aihubmix-` prefixed
-   *  video model id. Stored per-protocol, like byokImageModel. */
+  /** BYOK only — preferred video model for the run (`aihubmix-` prefixed).
+   *  Stored per-protocol, like byokImageModel. */
   byokVideoModel?: string;
-  /** BYOK only — default speech (TTS) model for the daemon-side generate_speech
-   *  tool (`aihubmix-` prefixed). Stored per-protocol, like byokImageModel. */
+  /** BYOK only — preferred speech (TTS) model for the run (`aihubmix-`
+   *  prefixed). Stored per-protocol, like byokImageModel. */
   byokSpeechModel?: string;
-  /** BYOK only — default speech voice id for the generate_speech tool. */
+  /** BYOK only — preferred speech voice id for the run. */
   byokSpeechVoice?: string;
 }
 
@@ -188,15 +184,15 @@ export interface AppConfig {
   model: string;
   apiProtocol?: ApiProtocol;
   apiVersion?: string;
-  /** SenseAudio BYOK only — default image model for the daemon-side
-   *  generate_image tool. Mirrors apiProtocolConfigs.senseaudio.byokImageModel
-   *  so the active protocol's value lives at the top level (consistent
-   *  with how apiKey / baseUrl / model are projected onto AppConfig). */
+  /** BYOK only — preferred image model for the run. Mirrors
+   *  apiProtocolConfigs.<protocol>.byokImageModel so the active protocol's
+   *  value lives at the top level (consistent with how apiKey / baseUrl /
+   *  model are projected onto AppConfig). */
   byokImageModel?: string;
-  /** BYOK only — default video model for the daemon-side generate_video tool.
+  /** BYOK only — preferred video model for the run.
    *  Mirrors apiProtocolConfigs.<protocol>.byokVideoModel onto AppConfig. */
   byokVideoModel?: string;
-  /** BYOK only — default speech model + voice for the generate_speech tool. */
+  /** BYOK only — preferred speech model + voice for the run. */
   byokSpeechModel?: string;
   byokSpeechVoice?: string;
   apiProtocolConfigs?: Partial<Record<ApiProtocol, ApiProtocolConfig>>;

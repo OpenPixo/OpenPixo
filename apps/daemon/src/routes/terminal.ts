@@ -18,9 +18,8 @@ export interface RegisterTerminalRoutesDeps
  * The transport deliberately mirrors the chat-run lifecycle: output streams
  * down over SSE (reusing `createSseResponse` with `Last-Event-ID` replay),
  * keystrokes and resizes flow back up over plain POST. No WebSocket. The
- * PTY runs the user's shell rooted at the project working directory, so both
- * the web `<TerminalViewer>` and `pixo shell` get the same shell as a hand-off
- * editor would open.
+ * PTY runs the user's shell rooted at the project working directory, so the web
+ * `<TerminalViewer>` gets the same shell as a hand-off editor would open.
  */
 export function registerTerminalRoutes(app: Express, ctx: RegisterTerminalRoutesDeps) {
   const { db, terminals, authorizeProjectRequest } = ctx;

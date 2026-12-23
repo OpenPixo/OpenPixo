@@ -12,8 +12,7 @@ import { OPENPIXO_AGENT_ID } from '@openpixo/contracts';
  * landed, re-read, and retried the SAME wrong assumption — 80+ tool calls,
  * ~19 of them errors, all looping on one invented identifier. Nothing in the
  * autonomous agent-CLI path noticed or stepped in; the daemon faithfully
- * streamed every attempt. (The BYOK proxy path already bounds its tool loop at
- * MAX_BYOK_TOOL_LOOPS; the autonomous chat agents had no equivalent.)
+ * streamed every attempt.
  *
  * This guard observes the normalized `tool_use` / `tool_result` events that
  * EVERY agent stream emits (Claude stream-json, Codex/OpenCode json-event,

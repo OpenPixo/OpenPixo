@@ -1,38 +1,31 @@
 
-// Direct-fetch safety telemetry transport.
+// Crash and stability reports from the web app.
 //
-// Why this exists alongside posthog-js's autocapture
-// ---------------------------------------------------
-// Two design constraints make posthog-js's normal capture path insufficient
-// for safety / reliability telemetry:
+// Consent
+// -------
+// These reports wait for the same yes as every other usage event: the consent
+// banner, or usage data in Settings → Privacy (`telemetry.metrics === true`).
+// Nothing here bypasses it. Until the yes, reports stay in this page's memory
+// (at most `MAX_BUFFER_SIZE`), and closing the page drops them. `client.ts`
+// supplies the context that releases them, only when `/api/analytics/config`
+// says this build can send and the user agreed. The daemon checks consent again
+// on every report and keeps only counts: messages, stacks and URLs never leave
+// the machine. See docs/telemetry/usage-events.md.
 //
-//   1. **Consent gate.** `posthog.opt_out_capturing()` silences ALL captures.
-//      Product policy is that *safety* telemetry — exceptions, white
-//      screens, dropped chunks, long tasks, stuck runs — flows
-//      unconditionally so we don't lose ground truth on stability when a
-//      user opts out of general analytics. The user-facing copy in
-//      Settings → Privacy must reflect this.
-//
-//   2. **Lazy-load window.** posthog-js is dynamically `import()`-ed only
-//      after `/api/analytics/config` returns AND the user has consented.
-//      Errors / metrics that fire during the first 1-2 seconds (React
-//      hydration, early effects, route init) are lost. We hook the
-//      relevant browser events synchronously at module load, before any
-//      of that, and buffer until we have credentials.
+// Why this is separate from `usage-client.ts`
+// ------------------------------------------
+// The usage client starts only after the config request answers. Errors in the
+// first seconds (React hydration, early effects, route init) would be lost, so
+// the handlers here attach at module load and buffer until then.
 //
 // This module exposes two surfaces:
 //
-//   - `reportHandledException` / `installErrorHandlers` — emit shaped
-//     `$exception` events (used directly + via `window.error` /
+//   - `reportHandledException` / `installErrorHandlers` — emit
+//     `client_exception` events (used directly + via `window.error` /
 //     `unhandledrejection`).
 //   - `reportSafetyEvent(eventName, properties)` — generic transport for
-//     non-exception observability events (long tasks, white screens,
-//     resource errors, boot timing, etc.) that need the same
-//     consent-bypass + early-buffer guarantees.
-//
-// To avoid duplicate `$exception` events, `client.ts` sets
-// `capture_exceptions: false` on the posthog-js init — this module is the
-// single source of truth for browser exception capture.
+//     non-exception stability events (long tasks, white screens, resource
+//     errors, boot timing, etc.) that need the same early buffer.
 
 import {
   ANALYTICS_HEADER_CLIENT_TYPE,
@@ -149,10 +142,9 @@ export function setExceptionTrackingContext(next: ExceptionTrackingContext): voi
 }
 
 export function clearExceptionTrackingContext(): void {
-  // Called when /api/analytics/config returns `key: null` (no build-time
-  // POSTHOG_KEY, e.g. a fork build). The buffered events stay in memory
-  // until the page unloads — no key, nowhere to send them, but also
-  // nothing leaks.
+  // Called when /api/analytics/config says not to send: the user has not said
+  // yes, or this build has no usage endpoint (e.g. a fork). The buffered
+  // events stay in memory until the page unloads or a later yes releases them.
   context = null;
   installationDistinctId = null;
 }
@@ -290,11 +282,10 @@ function captureException(
 
 // Generic safety-telemetry surface for non-exception observability events
 // (long tasks, white screens, resource errors, boot timing, stuck runs,
-// visibility changes, etc.). Goes through the same buffer + direct-fetch
-// transport as `$exception` so the same consent-bypass + early-firing
-// guarantees apply. Callers should namespace event names with `client_*`
-// (or `desktop_*` / `daemon_*` for cross-process forwards) so they're
-// easy to filter against posthog-js-captured product events.
+// visibility changes, etc.). Goes through the same buffer and transport as
+// exceptions, so it waits for the same consent. Callers should namespace event
+// names with `client_*` (or `desktop_*` / `daemon_*` for cross-process
+// forwards) so they're easy to tell from product events.
 /** Registered stability metrics share the safety buffer and schema projection. */
 export function reportClientMetricEvent(event: string, properties: Record<string, unknown>): boolean {
   if (!isClientMetricEventName(event)) return false;

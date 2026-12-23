@@ -49,10 +49,6 @@ vi.mock('../../src/components/IframeKeepAlivePool', async () => {
   };
 });
 
-vi.mock('../../src/providers/anthropic', () => ({
-  streamMessage: vi.fn(),
-}));
-
 vi.mock('../../src/providers/daemon', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/providers/daemon')>()),
   fetchChatRunStatus: vi.fn(),

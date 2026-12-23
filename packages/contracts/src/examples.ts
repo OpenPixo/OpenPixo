@@ -9,7 +9,6 @@ import { DEFAULT_MEDIA_EXECUTION_POLICY } from './api/media';
 import type { HealthResponse } from './api/registry';
 import type { ApiErrorResponse, ApiValidationErrorDetails } from './errors';
 import type { ChatSseEvent } from './sse/chat';
-import type { ProxySseEvent } from './sse/proxy';
 
 export const exampleChatRequest: ChatRequest = {
   agentId: 'claude',
@@ -36,12 +35,6 @@ export const exampleChatSseEvents: ChatSseEvent[] = [
   { event: 'start', data: { bin: 'claude', cwd: '/legacy/internal/path' } },
   { event: 'agent', data: { type: 'text_delta', delta: 'Hello' } },
   { event: 'stdout', data: { chunk: 'plain output' } },
-  { event: 'end', data: { code: 0 } },
-];
-
-export const exampleProxySseEvents: ProxySseEvent[] = [
-  { event: 'start', data: { model: 'gpt-4o-mini' } },
-  { event: 'delta', data: { delta: 'Hello' } },
   { event: 'end', data: { code: 0 } },
 ];
 

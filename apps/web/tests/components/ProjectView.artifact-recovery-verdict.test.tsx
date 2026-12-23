@@ -8,7 +8,6 @@ import { I18nProvider } from '../../src/i18n';
 import type { AppConfig, ChatMessage, Project, ProjectFile } from '../../src/types';
 
 vi.mock('../../src/router', () => ({ navigate: vi.fn(), registerNavigationGuard: vi.fn(() => () => {}) }));
-vi.mock('../../src/providers/anthropic', () => ({ streamMessage: vi.fn() }));
 vi.mock('../../src/providers/daemon', async () => {
   const actual = await vi.importActual<typeof import('../../src/providers/daemon')>('../../src/providers/daemon');
   return { ...actual, fetchAmrWalletSnapshot: vi.fn().mockResolvedValue(null),

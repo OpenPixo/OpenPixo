@@ -236,17 +236,9 @@ function restoreEnv(env: Record<string, string | undefined>): void {
  * Help text the fake Claude CLI advertises, derived from the runtime def so it
  * can never drift from what the daemon probes for.
  *
- * This is not cosmetic. `detectAgents` parses `claude -p --help` for each flag
- * in `capabilityFlags` and caches the result on `agentCapabilities`. Once a
- * physical Run is mapped to an OD Next strategy task, `buildArgs` sets
- * `observeNativeChildBehavior`, and it THROWS when the probe never saw
- * `--forward-subagent-text`. A fake that omits the flag therefore fails the Run
- * inside the daemon before the agent is ever spawned: the Run reports that
- * host-side TypeError (classified `process_exit`) instead of the auth /
- * rate-limit / timeout failure the case scripted, and whether it does depends
- * on when the task mapping becomes visible to `startChatRun`. Advertising the
- * full probed flag set removes that ordering dependence — the fake always
- * spawns and always produces its intended failure.
+ * `detectAgents` parses `claude -p --help` for each flag in `capabilityFlags`
+ * and `buildArgs` reads the cached result, so a fake that advertises all of them
+ * is launched the way a current CLI is.
  */
 const FAKE_CLAUDE_HELP = `Usage: claude -p ${
   Object.keys(claudeAgentDef.capabilityFlags).map((flag) => `[${flag}]`).join(' ')

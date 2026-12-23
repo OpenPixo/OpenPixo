@@ -15,7 +15,6 @@ import { contextUsageParts, isTurnCutShortReason, nativeCodexProviderForConfig, 
 
 
 import type { ApiErrorResponse, ChatAnalyticsHints, ChatConcurrentRun, ChatRunCancelRequest, ChatRunCreateResponse, ChatRunListResponse, ChatRunStatus, ChatRunStatusResponse, ChatRequest, ChatSessionMode, ChatSseEvent, ChatSseStartPayload, DaemonAgentPayload, ByokChatProviderConfig, MediaExecutionPolicy, ResearchOptions, RunCancelOrigin, RunContextSelection, SseErrorPayload } from '@openpixo/contracts';
-import type { StreamHandlers } from './anthropic';
 
 
 import { BackoffController } from '../lib/backoff';
@@ -324,7 +323,10 @@ export function buildDaemonPriorTranscript(
     : buildDaemonTranscript(history.slice(0, latestUserIndex), targetAgentId);
 }
 
-export interface DaemonStreamHandlers extends StreamHandlers {
+export interface DaemonStreamHandlers {
+  onDelta: (textDelta: string) => void;
+  onDone: (fullText: string) => void;
+  onError: (err: Error) => void;
   onAgentEvent: (ev: AgentEvent) => void;
   /** Authoritative artifact count from the daemon's terminal run record. */
   onArtifactCount?: (count: number) => void;
