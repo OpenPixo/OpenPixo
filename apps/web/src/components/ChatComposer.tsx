@@ -764,7 +764,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, Props>(
     const rememberRecentDir = useCallback(async (dir: string) => {
       setRecentDirs((prev) => [dir, ...prev.filter((d) => d !== dir)].slice(0, 5));
       const persisted = await pushRecentLinkedDir(dir);
-      setRecentDirs(persisted);
+      if (persisted) setRecentDirs(persisted);
     }, []);
     // What gets sent is only what the user staged; the open tab is never added
     // on its own (see `chosenWorkspaceContextIds`).

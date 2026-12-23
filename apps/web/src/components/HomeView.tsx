@@ -368,7 +368,7 @@ export function HomeView({
     // immediately; the daemon also trims/de-dupes/caps the persisted list.
     setRecentDirs((prev) => [dir, ...prev.filter((d) => d !== dir)].slice(0, 5));
     const persisted = await pushRecentLinkedDir(dir);
-    setRecentDirs(persisted);
+    if (persisted) setRecentDirs(persisted);
   }, []);
   const [mcpServers, setMcpServers] = useState<McpServerConfig[]>([]);
   const [mcpLoading, setMcpLoading] = useState(true);

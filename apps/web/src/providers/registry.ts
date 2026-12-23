@@ -6,6 +6,7 @@ import { boundedRequestErrorCode } from '../analytics/workspace';
 import type { ReplaceProjectWorkingDirResponse, ProjectFileTextPreviewResponse, ProjectFileResponse, ProjectPreviewScopeRenewResponse, ProjectPreviewUrlResponse, ProjectFileVersion, ProjectFileVersionSource, ProjectFileVersionResponse, ProjectFileVersionsResponse, ProjectMediaTasksResponse, RestoreProjectFileVersionResponse, SocialShareRequest, SocialShareResponse } from '@openpixo/contracts';
 import type { AgentInfo, AppVersionInfo, AppVersionResponse, WhatsNewResponse, ChatAttachment, InstallSkillRequest, InstallSkillResponse, PromptTemplateDetail, PromptTemplateSummary, ProjectFile, ProjectFolder, RenameProjectFileResponse, SkillDetail, SkillSummary, } from '../types';
 import type { ArtifactManifest } from '../artifacts/types';
+import { updateSettings } from '../state/settings-store';
 import {
   isOpenPixoHostAvailable,
   openHostExternalUrl,
@@ -1478,27 +1479,18 @@ export async function fetchRecentLinkedDirs(): Promise<string[]> {
 }
 
 // Record `dir` as the most-recently-used working directory and return the
-// updated list. PUT /api/app-config merges per-key, so sending only
-// `recentLinkedDirs` leaves every other preference untouched. The daemon
-// also trims/de-dupes/caps the list, but we do it client-side too so the
-// optimistic UI matches what gets persisted.
-export async function pushRecentLinkedDir(dir: string): Promise<string[]> {
-  const existing = await fetchRecentLinkedDirs();
-  const next = [dir, ...existing.filter((d) => d !== dir)].slice(0, 5);
-  try {
-    await fetch('/api/app-config', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ recentLinkedDirs: next }),
-    });
-  } catch {
-    // Daemon offline — the picked dir still applies to this project; the
-    // recents list just won't persist for next time.
-  }
+// updated list, or null while it is not saved: the picked folder still applies
+// to this project. The daemon's own list is what gets changed, so the other
+// folders stay when they could not be read here.
+export async function pushRecentLinkedDir(dir: string): Promise<string[] | null> {
+  let next: string[] | null = null;
+  const result = await updateSettings({
+    recentLinkedDirs: (held) => (next = [dir, ...(held ?? []).filter((d) => d !== dir)].slice(0, 5)),
+  });
   // Thin invalidation: the daemon list changed, so the next read must not be
   // answered by the shared burst cache.
   evictCoalescedGet('recent-dirs');
-  return next;
+  return result === 'saved' ? next : null;
 }
 
 // "Replace working directory" — points an existing project at a new
