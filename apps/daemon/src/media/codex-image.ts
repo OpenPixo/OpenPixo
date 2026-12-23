@@ -234,6 +234,9 @@ export async function generateCodexImages(options: CodexImageOptions): Promise<A
   }
 }
 
+/** Set once a job without a session file said it was done and left no picture. See `args` below. */
+let keepSession = false;
+
 /** A new thread owns its output directory. Never search other threads as a fallback. */
 async function runCodexImageJob(options: CodexImageOptions): Promise<Array<{ bytes: Buffer; ext: string }>> {
   const count = options.count ?? 1;
@@ -263,8 +266,9 @@ async function runCodexImageJob(options: CodexImageOptions): Promise<Array<{ byt
       }
     }
     // No session file: it holds the whole picture as text (about 8 MB a job), and nobody opens it again.
-    // Codex still writes the picture itself into generated_images (checked on 0.177.4).
-    const args = ['exec', '--ephemeral', '--skip-git-repo-check', '-s', 'read-only', '--json', '--color', 'never',
+    // Codex still writes the picture itself into generated_images (checked on 0.177.4). Every version
+    // since at least 0.130 knows the flag; should one save no picture with it, the next job goes without.
+    const args = ['exec', ...(keepSession ? [] : ['--ephemeral']), '--skip-git-repo-check', '-s', 'read-only', '--json', '--color', 'never',
       ...CODEX_IMAGE_CONTEXT_ARGS, ...codexImageModelArgs(runtime.model),
       ...images.map(image => `--image=${image}`), '-C', cwd, '-'];
     const invocation = createCommandInvocation({ command: runtime.executable, args, env });
@@ -278,6 +282,7 @@ async function runCodexImageJob(options: CodexImageOptions): Promise<Array<{ byt
       const error = new CodexImageError('CODEX_IMAGE_NO_OUTPUT', 'Codex did not produce an image. Try another prompt or image provider.');
       // After DONE an image may exist somewhere and be paid for. Any other last word means none was drawn.
       error.answeredInWords = lastMessage !== '' && !/^done\b/i.test(lastMessage);
+      if (!error.answeredInWords) keepSession = true;
       return withLogDetail(error, failureReason ?? (error.answeredInWords ? codexFailureReason(lastMessage) : undefined));
     };
     let pendingLine = '';

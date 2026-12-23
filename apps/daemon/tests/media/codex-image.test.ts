@@ -54,6 +54,18 @@ describe('Codex image CLI adapter (fake executable only)', () => {
     await generateCodexImages(options());
     expect((await record()).args.slice(0, 2)).toEqual(['exec', '--ephemeral']);
   });
+  // Checked on codex-cli 0.177.4 only: should another version save no picture without a session, one
+  // picture is lost, not every picture.
+  it('lets Codex keep its session again after a job that said DONE but left no picture', async () => {
+    vi.resetModules();
+    const fresh = await import('../../src/media/codex-image.js');
+    mode = 'none';
+    await expect(fresh.generateCodexImages(options())).rejects.toMatchObject({ code: 'CODEX_IMAGE_NO_OUTPUT' });
+    expect((await record()).args).toContain('--ephemeral');
+    mode = '';
+    expect(await fresh.generateCodexImages(options())).toHaveLength(1);
+    expect((await record()).args).not.toContain('--ephemeral');
+  });
   // 2026-12-21: a busy working folder on Windows turned a finished image into a failed task.
   it('retries removing its working folder and never fails the job over it', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
