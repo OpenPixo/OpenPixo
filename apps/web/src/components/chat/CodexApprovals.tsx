@@ -148,8 +148,9 @@ function PendingRunApprovals({ runId, streaming, onPendingChange }: {
         <article className={styles.request} key={approval.id} aria-busy={submitting}>
           <strong>{t('chat.approval.titleRuntime', { runtime: approval.runtime === 'claude' ? 'Claude Code' : approval.runtime === 'codex' ? 'Codex' : approval.runtime })}</strong>
           {approval.fromSubAgent ? <small>{t('chat.approval.fromSubAgent')}</small> : null}
-          <ApprovalSummary approval={approval} />
           {approval.reason ? <p>{approval.reason}</p> : null}
+          {/* With the agent's own words above, the full command below is enough. */}
+          {approval.reason && approval.command ? null : <ApprovalSummary approval={approval} />}
           {approval.command ? <pre><code>{approval.command}</code></pre> : null}
           {approval.details ? <pre><code>{approval.details}</code></pre> : null}
           {approval.cwd ? <code className={styles.path}>{approval.cwd}</code> : null}

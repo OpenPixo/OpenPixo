@@ -57,6 +57,20 @@ describe('calls of the planning tool in the execution record', () => {
     expect(rows[0]).toMatchObject({ total: 2, done: 2, failed: 0 });
   });
 
+  // A refused file name was shown as one failed picture without a word about why.
+  it('shows why a sample was refused instead of a failed picture', () => {
+    const why = 'Save the sample as concept/name.png. The name takes lowercase letters, numbers, - and _.';
+    const asked = { action: 'concept', model: 'codex-image', path: 'concept/Style 1.png', prompt: 'gecko' };
+    for (const content of [`tool call error: tool call failed for \`pixo_plan/plan\`\n\nCaused by:\n    Mcp error: -32000: ${why}`, `MCP error -32000: ${why}`]) {
+      const [row] = items(call(asked, content, { isError: true }));
+      expect(row).toMatchObject({ kind: 'tool', failed: true });
+      expect(JSON.stringify(row)).toContain(why);
+    }
+    // The daemon's own answer and a slow request are about a picture that may exist.
+    expect(items(call(asked, '{"error":{"code":"CODEX_IMAGE_NO_OUTPUT","message":"No image."}}', { isError: true }))[0]).toMatchObject({ kind: 'image', failed: 1 });
+    expect(items(call(asked, 'MCP error -32000: That took too long. If a picture was being made, check it with wait.', { isError: true }))[0]).toMatchObject({ kind: 'image' });
+  });
+
   it('never shows the name of the tool itself', () => {
     const rows = items([
       ...call({ action: 'styleGet' }, '{"styleId":"toon-3d"}'), ...call({ action: 'styleSet', id: 'toon-3d' }, '{"styleId":"toon-3d"}'),

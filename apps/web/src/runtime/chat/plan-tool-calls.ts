@@ -25,11 +25,16 @@ const COMMANDS: Readonly<Record<string, string>> = {
 /** Codex's wrapping of a refusal: `tool call error: … Caused by: Mcp error: -32000: <what the tool said>`. */
 const CODEX_REFUSAL = /^tool call error:[\s\S]*?Mcp error: -?\d+: /;
 
-function commandFor(input: unknown): string {
+/** The tool turned the call down itself, so nothing was drawn. What the daemon answers is JSON. */
+const refusedByTool = (event: PersistedAgentEvent) => event.kind === 'tool_result' && event.isError === true
+  && !/^\s*\{/.test(event.content) && !/That took too long|If a generation timed out/.test(event.content);
+
+function commandFor(input: unknown, refused: boolean): string {
   const { action, path, id } = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
   const name = typeof action === 'string' ? action : '';
   const target = path ?? id;
-  const command = COMMANDS[name] ?? `plan ${name}`.trim();
+  // As a picture command, a refused sample would be one failed picture that never says why.
+  const command = (refused && name === 'concept' ? undefined : COMMANDS[name]) ?? `plan ${name}`.trim();
   return typeof target === 'string' && target ? `${command} ${JSON.stringify(target)}` : command;
 }
 
@@ -38,8 +43,11 @@ export function planCallsAsCommands(events: readonly PersistedAgentEvent[]): rea
   const calls = new Set<string>();
   for (const event of events) if (event.kind === 'tool_use' && PLAN_TOOL.test(event.name)) calls.add(event.id);
   if (calls.size === 0) return events;
+  const refused = new Set(events.flatMap((event) => (event.kind === 'tool_result' && refusedByTool(event) ? [event.toolUseId] : [])));
   return events.map((event) => {
-    if (event.kind === 'tool_use' && calls.has(event.id)) return { ...event, name: 'Bash', input: { command: commandFor(event.input) } };
+    if (event.kind === 'tool_use' && calls.has(event.id)) {
+      return { ...event, name: 'Bash', input: { command: commandFor(event.input, refused.has(event.id)) } };
+    }
     if (event.kind === 'tool_result' && calls.has(event.toolUseId)) return { ...event, content: event.content.replace(CODEX_REFUSAL, '') };
     return event;
   });
