@@ -139,7 +139,7 @@ describe('pixo credits', () => {
     expect(h.cloud.requests.filter((request) => request.url.pathname.endsWith('/create-checkout')).at(-1)?.body)
       .toEqual({ sku: 'monthly_2000', paymentMethod: 'alipay' });
     h.cloud.handlers.set('POST /functions/v1/redeem-code', () => ({
-      body: { creditsGranted: 200, credits: { available: 1100, reserved: 100, subscription: null } },
+      body: { creditsGranted: 200, credits: { available: 1100, reserved: 100, subscription: null }, balance: 1100, campaign: 'course' },
     }));
     expect(await invoke(['redeem', 'PIXO-2026'])).toEqual({
       creditsGranted: 200,

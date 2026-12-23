@@ -379,7 +379,7 @@ describe('OpenPixo credits proxy', () => {
 
     h.cloud.handlers.set('POST /functions/v1/redeem-code', (req) => {
       expect(req.body).toEqual({ code: 'pixo-course-200' });
-      return { body: { creditsGranted: 200, credits: { available: 1100, reserved: 100, subscription: null } } };
+      return { body: { creditsGranted: 200, credits: { available: 1100, reserved: 100, subscription: null }, balance: 1100, campaign: 'course' } };
     });
     const redeemed = await h.json('/credits/redeem', 'POST', { code: '  pixo-course-200  ' });
     expect(redeemed).toEqual({ status: 200, body: { creditsGranted: 200, credits: { available: 1100, reserved: 100, subscription: null } } });

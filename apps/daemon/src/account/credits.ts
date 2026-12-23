@@ -120,9 +120,15 @@ export function checkoutResponse(value: unknown): CreateOpenPixoCheckoutResponse
   return { checkoutUrl: stripeUrl(item.checkoutUrl, 'checkout.stripe.com'), checkoutId: text(item.checkoutId) };
 }
 
+/**
+ * `credits` is null when the cloud sent no account this app can read, as an older cloud never does. The
+ * code is used up by then, so that must not fail the redeem.
+ */
 export function redeemCodeResponse(value: unknown): RedeemOpenPixoCodeResponse {
   const item = record(value);
-  return { creditsGranted: integer(item.creditsGranted), credits: creditsSummary(item.credits) };
+  const creditsGranted = integer(item.creditsGranted);
+  try { return { creditsGranted, credits: creditsSummary(item.credits) }; }
+  catch { return { creditsGranted, credits: null }; }
 }
 
 export function portalResponse(value: unknown): OpenPixoBillingPortalResponse {

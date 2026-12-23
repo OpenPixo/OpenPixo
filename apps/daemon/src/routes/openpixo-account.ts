@@ -1,3 +1,4 @@
+import type { OpenPixoCreditsSummary } from '@openpixo/contracts';
 import type { Express, NextFunction, Request, Response } from 'express';
 import { AccountError, accountError } from '../account/errors.js';
 import type { OpenPixoAccountService } from '../account/service.js';
@@ -44,6 +45,14 @@ export function registerOpenPixoAccountCallback(app: Express, { account }: Regis
   });
 }
 
+/** The page that pays a waiting upgrade is handed out only on the user's own request for it. */
+function withoutPaymentUrl(balance: OpenPixoCreditsSummary): OpenPixoCreditsSummary {
+  const subscription = balance.subscription;
+  if (!subscription?.pendingUpgrade) return balance;
+  const { paymentUrl: _private, ...pendingUpgrade } = subscription.pendingUpgrade;
+  return { ...balance, subscription: { ...subscription, pendingUpgrade } };
+}
+
 export function registerOpenPixoAccountRoutes(app: Express, { account, http }: RegisterOpenPixoAccountApiRoutesDeps): void {
   app.use(['/api/openpixo/account', '/api/openpixo/credits', '/api/openpixo/cloud-media'], (_req, res, next) => {
     res.set('Cache-Control', 'no-store');
@@ -73,15 +82,9 @@ export function registerOpenPixoAccountRoutes(app: Express, { account, http }: R
   }));
   app.post('/api/openpixo/account/google/start', endpoint(() => account.startGoogle()));
   app.get('/api/openpixo/account/google/attempts/:attemptId', endpoint((req) => account.googleAttempt(req.params.attemptId)));
-  app.get('/api/openpixo/credits', endpoint(async () => {
-    const balance = await account.balance();
-    const subscription = balance.subscription;
-    if (!subscription?.pendingUpgrade) return balance;
-    // A local process may poll this endpoint without a token. It never gets
-    // the private invoice URL, even while no agent is running.
-    const { paymentUrl: _private, ...pendingUpgrade } = subscription.pendingUpgrade;
-    return { ...balance, subscription: { ...subscription, pendingUpgrade } };
-  }));
+  // A local process may poll the balance without a token. It never gets
+  // the private invoice URL, even while no agent is running.
+  app.get('/api/openpixo/credits', endpoint(async () => withoutPaymentUrl(await account.balance())));
   app.post('/api/openpixo/credits/plan-change/payment', endpoint(async (req, res) => {
     const approval = await requireUserApproval(req, res, http, { action: 'account-upgrade-payment', projectId: null });
     if (!approval) return;
@@ -114,7 +117,10 @@ export function registerOpenPixoAccountRoutes(app: Express, { account, http }: R
   const userOnly = (action: 'account-plan-change' | 'account-redeem') => async (req: Request, res: Response, next: NextFunction) => {
     if (await requireUserApproval(req, res, http, { action, projectId: null, refusal: 'Only the user can change plan or redeem a code.' })) next();
   };
-  app.post('/api/openpixo/credits/redeem', userOnly('account-redeem'), endpoint((req) => account.redeemCode(record(req.body).code)));
+  app.post('/api/openpixo/credits/redeem', userOnly('account-redeem'), endpoint(async (req) => {
+    const { creditsGranted, credits } = await account.redeemCode(record(req.body).code);
+    return { creditsGranted, credits: credits && withoutPaymentUrl(credits) };
+  }));
   app.post('/api/openpixo/credits/plan-change', userOnly('account-plan-change'), endpoint((req) => {
     const input = record(req.body);
     return account.planChangeApply(input.sku, input.expectedChargeMinor);
