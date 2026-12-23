@@ -1,7 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Browser, Page } from 'playwright-core';
 import { GAME_ASSERTION_LIMITS, GAME_FAST_CLOCK, GAME_PLAYTEST_LIMITS as limits, GAME_SCREENSHOT_HOST_UNAVAILABLE, GAME_STATE_PROBE,
-  GAME_VISUAL_INPUT_PROBE, GAME_VISUAL_PROBE, GAME_VISUAL_TIMEOUT_MS, gameCaptureConditionDeadline, gamePlaytestFps, gamePlaytestKeySupported, isGameSnapshot,
+  GAME_PLAYTEST_FRAME_QUALITY, GAME_VISUAL_INPUT_PROBE, GAME_VISUAL_PROBE, GAME_VISUAL_TIMEOUT_MS, gameCaptureConditionDeadline, gamePlaytestFps, gamePlaytestKeySupported, isGameSnapshot,
   parseGameCaptureCondition, parseGameCaptureWait, parseGamePlaytestRequest, waitForGameCaptureCondition,
   parseGameViewport, runGameFastPlaytest, sameGameViewport, type GamePlaytestConsole, type GameSnapshot, type GameWebPlaytestCapture,
   type ParsedGamePlaytestRequest, type GameWebCaptureResult } from '@openpixo/contracts';
@@ -74,8 +74,9 @@ const browserCapture: GameWebCapture = async input => {
     const capture = async (): Promise<GameWebCaptureResult> => {
       if (script) {
         const playtest = await replay(page, input.url, script, () => end - Date.now());
-        const visualProbe: unknown = await page.evaluate(GAME_VISUAL_INPUT_PROBE);
-        return { ...playtest.frames[0]!, status: 'passed', playtest, ...(typeof visualProbe === 'string' ? { visualProbe } : {}) };
+        // No layout is checked on the fast clock, and a page that stopped answering would hold the reply.
+        const visualProbe: unknown = script.fast ? null : await page.evaluate(GAME_VISUAL_INPUT_PROBE);
+        return { status: 'passed', playtest, ...(typeof visualProbe === 'string' ? { visualProbe } : {}) };
       }
       await page.goto(input.url);
       await page.locator('canvas').first().waitFor({ state: 'attached' });
@@ -116,14 +117,11 @@ async function replay(page: Page, url: string, script: ParsedGamePlaytestRequest
   start = Date.now();
   const frame = async (label?: string) => {
     if (!label && frames.length >= limits.frames - pending) return;
-    const pngBase64 = (await page.screenshot()).toString('base64');
+    const imageBase64 = (await page.screenshot({ type: 'jpeg', quality: GAME_PLAYTEST_FRAME_QUALITY })).toString('base64');
     if (label) pending--;
-    if (bytes + pngBase64.length * (label ? 1 : pending + 1) > 16 * 1024 * 1024) {
-      if (label) throw new Error('Labelled frames exceed the capture budget. Shorten the script.');
-      return;
-    }
-    bytes += pngBase64.length;
-    frames.push({ ...page.viewportSize()!, atMs: elapsed(), pngBase64, ...(label ? { label } : {}) });
+    if (bytes + imageBase64.length * (label ? 1 : pending + 1) > 16 * 1024 * 1024) return;
+    bytes += imageBase64.length;
+    frames.push({ ...page.viewportSize()!, atMs: elapsed(), imageBase64, ...(label ? { label } : {}) });
   };
   if (script.fast) {
     const run = await runGameFastPlaytest(script, {
@@ -134,7 +132,7 @@ async function replay(page: Page, url: string, script: ParsedGamePlaytestRequest
       frame: (atMs, label) => { gameTime = atMs; return frame(label); },
     }, { viewport: page.viewportSize()!, keySupported: gamePlaytestKeySupported });
     return { completed: run.completed, frames, durationMs: run.durationMs, fps: null, console: messages, pageErrors, states: run.states,
-      ...(run.played ? { played: true } : {}), ...(run.snapshots.length ? { snapshots: run.snapshots } : {}) };
+      ...(run.played ? { played: true } : {}), ...(run.problem === undefined ? {} : { problem: run.problem }), ...(run.snapshots.length ? { snapshots: run.snapshots } : {}) };
   }
   let next = script.captureIntervalMs;
   const wait = async (ms: number) => {

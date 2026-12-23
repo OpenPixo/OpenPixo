@@ -3,7 +3,7 @@ import { readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
 import type { GamePlaytestFrame, GameVerifyScreenshot } from '@openpixo/contracts';
-import { gamePngSize } from './verify-process.js';
+import { GAME_IMAGE_BYTES, GAME_IMAGE_SIDE, gamePngSize } from './verify-process.js';
 
 /**
  * Game frames and screenshots an agent looks at. Each image it opens stays in its
@@ -20,19 +20,22 @@ const OVERVIEW_GAP = 4;
 const OVERVIEW_CAPTION = 22;
 const REF = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Save one captured frame (PNG from the capture host or Godot) as the stored JPEG. */
-export async function saveGameFrame(artifactDir: string, png: Buffer): Promise<GameVerifyScreenshot> {
-  const size = gamePngSize(png); // a real PNG of bounded size and dimensions, before anything decodes it
+/** Save one captured frame as the stored JPEG: a PNG from a screenshot or Godot, a JPEG from a web playtest. */
+export async function saveGameFrame(artifactDir: string, image: Buffer): Promise<GameVerifyScreenshot> {
+  const jpeg = image.subarray(0, 3).toString('hex') === 'ffd8ff';
+  // A real image of bounded size and dimensions, before anything decodes it.
+  const size = jpeg ? await gameFrameSize(image) : gamePngSize(image);
+  if (!size || image.length > GAME_IMAGE_BYTES || Math.max(size.width, size.height) > GAME_IMAGE_SIDE) throw new Error('Invalid screenshot image');
   const ref = randomUUID();
   let encoded: { data: Buffer; info: { width: number; height: number } };
   try {
-    encoded = await sharp(png).flatten({ background: '#000' })
+    encoded = await sharp(image).flatten({ background: '#000' })
       .resize({ width: GAME_FRAME_MAX_WIDTH, withoutEnlargement: true })
       .jpeg({ quality: FRAME_QUALITY, mozjpeg: true }).toBuffer({ resolveWithObject: true });
   } catch {
     // A frame the encoder cannot read is still evidence: keep it as it came.
-    const file = path.resolve(artifactDir, `${ref}.png`);
-    await writeFile(file, png);
+    const file = path.resolve(artifactDir, `${ref}.${jpeg ? 'jpg' : 'png'}`);
+    await writeFile(file, image);
     return { ref, ...size, path: file };
   }
   const file = path.resolve(artifactDir, `${ref}.jpg`);

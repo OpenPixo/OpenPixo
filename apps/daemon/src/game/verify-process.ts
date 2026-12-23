@@ -18,10 +18,12 @@ export function gameLocalUrl(value: string): string | null {
       && !url.username && !url.password ? url.href : null;
   } catch { return null; }
 }
+/** Largest picture a capture may hand over, in bytes and in pixels a side. */
+export const GAME_IMAGE_BYTES = 20 * 1024 * 1024, GAME_IMAGE_SIDE = 8192;
 export function gamePngSize(png: Buffer): { width: number; height: number } {
-  if (png.length < 24 || png.length > 20 * 1024 * 1024 || png.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') throw new Error('Invalid screenshot PNG');
+  if (png.length < 24 || png.length > GAME_IMAGE_BYTES || png.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') throw new Error('Invalid screenshot PNG');
   const width = png.readUInt32BE(16), height = png.readUInt32BE(20);
-  if (!width || !height || width > 8192 || height > 8192) throw new Error('Invalid screenshot size');
+  if (!width || !height || width > GAME_IMAGE_SIDE || height > GAME_IMAGE_SIDE) throw new Error('Invalid screenshot size');
   return { width, height };
 }
 export class GameCommandTimeout extends Error { constructor() { super('Engine command timed out'); } }

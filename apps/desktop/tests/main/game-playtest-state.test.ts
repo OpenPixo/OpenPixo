@@ -15,7 +15,7 @@ async function replay(state?: (coins: number) => unknown, checked = true) {
       },
     },
     executeJavaScript: async (code: string) => runInNewContext(code, { window: page, TextEncoder }),
-    capturePage: async () => ({ toPNG: () => Buffer.from('frame'), getSize: () => ({ width: 10, height: 10 }) }),
+    capturePage: async () => ({ toJPEG: () => Buffer.from('frame'), getSize: () => ({ width: 10, height: 10 }) }),
   };
   const request = parseGamePlaytestRequest({
     durationMs: 100, script: [{ capture: 'start' }, { key: 'Enter', press: true, holdMs: 10 }, { capture: 'buy' }],
@@ -52,7 +52,7 @@ it('plays a whole round on the fast clock through the debugger, muted, and gives
     if (!expression.includes('.run(')) return undefined;
     const until = Number(/run\(([\d.]+)/.exec(expression)![1]);
     now = Math.min(until, now + 40_000);
-    return JSON.stringify({ now, ...(now === 40_000 && expression.endsWith('true)') ? { wish: { hold: ['D'], done: false } } : {}) });
+    return JSON.stringify({ now, ...(now === 40_000 && expression.includes(', true, ') ? { wish: { hold: ['D'], done: false } } : {}) });
   };
   const contents = {
     setAudioMuted: (muted: boolean) => { events.push('muted ' + muted); },
@@ -64,7 +64,7 @@ it('plays a whole round on the fast clock through the debugger, muted, and gives
       },
     },
     executeJavaScript: async () => { throw new Error('A fast run evaluates through the debugger, which answers when a page reloads'); },
-    capturePage: async () => ({ toPNG: () => Buffer.from('frame'), getSize: () => ({ width: 10, height: 10 }) }),
+    capturePage: async () => ({ toJPEG: () => Buffer.from('frame'), getSize: () => ({ width: 10, height: 10 }) }),
   };
   const request = parseGamePlaytestRequest({ fast: true, durationMs: 480_000, player: 'checks/player.js' });
   const result = await captureGamePlaytest(contents as unknown as WebContents, request, async () => { events.push('load'); }, () => 60_000);

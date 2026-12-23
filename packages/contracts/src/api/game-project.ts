@@ -248,7 +248,8 @@ export interface GameWebCaptureRequest {
 }
 
 export type GameWebCaptureResult =
-  | { status: 'passed'; pngBase64: string; width: number; height: number; playtest?: GameWebPlaytestCapture; visualProbe?: string }
+  | { status: 'passed'; pngBase64: string; width: number; height: number; playtest?: undefined; visualProbe?: string }
+  | { status: 'passed'; playtest: GameWebPlaytestCapture; visualProbe?: string }
   | { status: 'failed' | 'unavailable'; message: string; reasonCode?: 'SCREENSHOT_HOST_UNAVAILABLE' };
 
 /** Shared by direct verification, CLI registration and the desktop handoff. */
@@ -440,7 +441,11 @@ export interface ParsedGamePlaytestRequest extends GamePlaytestRequest {
 }
 export interface GamePlaytestFps { min: number; avg: number; samples: number }
 export interface GamePlaytestConsole { level: 'debug' | 'info' | 'log' | 'warning' | 'error'; text: string; atMs: number }
-export interface GameWebPlaytestFrame { pngBase64: string; width: number; height: number; atMs: number; label?: string }
+/** `imageBase64` is a JPEG from a capture host and a PNG from Godot. A painted 1280x720 frame is 2 MB as PNG, and
+ * the last named pictures of a whole round then found no room in the report. */
+export interface GameWebPlaytestFrame { imageBase64: string; width: number; height: number; atMs: number; label?: string }
+/** JPEG quality of a playtest frame on its way to the report, which stores it a little smaller still. */
+export const GAME_PLAYTEST_FRAME_QUALITY = 90;
 export interface GameWebPlaytestCapture {
   completed: boolean; durationMs: number; frames: GameWebPlaytestFrame[];
   /** Only for asserted scripts. Each step is the matching capture label. */
@@ -452,11 +457,13 @@ export interface GameWebPlaytestCapture {
   states?: GameFastState[];
   /** Fast clock only: the script or the player sent any input. */
   played?: boolean;
+  /** Fast clock only: what ended the round early. The frames and states up to then are valid. */
+  problem?: string;
 }
 export type GamePlaytestReason = 'UNSUPPORTED_ENGINE' | 'RUN_COMMAND_UNAVAILABLE' | 'SCRIPT_UNSUPPORTED'
   | 'SCREENSHOT_HOST_UNAVAILABLE' | 'CAPTURE_UNAVAILABLE' | 'GODOT_CAPTURE_UNAVAILABLE';
 export interface GamePlaytestFrame extends GameVerifyScreenshot { atMs: number; label?: string }
-export interface GamePlaytestReport extends Omit<GameWebPlaytestCapture, 'frames'> {
+export interface GamePlaytestReport extends Omit<GameWebPlaytestCapture, 'frames' | 'played' | 'problem'> {
   /** At least one interaction was sent and the script ran to completion. */
   inputReplayed?: boolean;
   frames: GamePlaytestFrame[]; inputSupported: boolean; reasonCode?: GamePlaytestReason;

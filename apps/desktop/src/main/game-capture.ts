@@ -57,7 +57,8 @@ export async function captureGamePage(input: GameCaptureInput): Promise<GameWebC
         // CDP commands wait for a renderer; a fresh webContents has none until its first navigation.
         await window.loadURL('about:blank');
         const result = await captureGamePlaytest(contents, playtest, async () => { await window.loadURL(url.href); }, () => end - Date.now());
-        if (result.status !== 'passed') return result;
+        // The daemon checks no layout on the fast clock, and a page that stopped answering would hold the reply.
+        if (result.status !== 'passed' || playtest.fast) return result;
         const visualProbe: unknown = await contents.executeJavaScript(GAME_VISUAL_INPUT_PROBE);
         return typeof visualProbe === 'string' ? { ...result, visualProbe } : result;
       }
