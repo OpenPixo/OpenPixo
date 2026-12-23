@@ -614,6 +614,18 @@ function AppInner() {
   configRef.current = config;
   const latestPersistedConfigRef = useRef(config);
   latestPersistedConfigRef.current = config;
+  // Whether the daemon's settings were read. Until then the config holds defaults
+  // for what only the daemon has: the agents' API keys and the usage choice. A save
+  // leaves those out, because the daemon replaces every setting it is sent.
+  const daemonSettingsReadRef = useRef(false);
+  const readSettingsOnly = useCallback((next: AppConfig): AppConfig => (
+    daemonSettingsReadRef.current ? next : {
+      ...next,
+      agentCliEnv: undefined,
+      agentCliEnvIntent: undefined,
+      telemetry: next.privacyDecisionAt == null ? undefined : next.telemetry,
+    }
+  ), []);
   const settingsDraftConfigRef = useRef<AppConfig | null>(null);
   const completionFeedbackGestureConsumedRef = useRef(false);
   useEffect(() => {
@@ -1186,6 +1198,7 @@ function AppInner() {
         // dialog, and with no answer from the daemon a write could overwrite it.
         if (changesDaemonConfig(next, daemonConfig)) void syncConfigToDaemon(next);
         latestPersistedConfigRef.current = next;
+        daemonSettingsReadRef.current = daemonConfig != null;
         setConfig(next);
         // No answer from the daemon says nothing about the walkthrough; it is not "never offered".
         if (daemonConfig) publishFirstRunGuide(daemonConfig.firstRunGuide);
@@ -1228,7 +1241,8 @@ function AppInner() {
   // First-run onboarding is the one time we must NOT do this: the onboarding
   // flow owns the initial agent pick. Backfill an empty slot only for returning users.
   useEffect(() => {
-    if (!daemonConfigLoaded || agentsLoading) return;
+    // A failed read says nothing about the agent they chose.
+    if (!daemonAppConfigReady || agentsLoading) return;
     if (config.onboardingCompleted !== true) return;
     if (!needsAgentPick(config)) return;
     const picked = pickAvailableAgentId(agents);
@@ -1237,11 +1251,11 @@ function AppInner() {
       if (!needsAgentPick(prev)) return prev;
       const next: AppConfig = { ...prev, agentId: picked };
       saveConfig(next);
-      void syncConfigToDaemon(next);
+      void syncConfigToDaemon(readSettingsOnly(next));
       return next;
     });
   }, [
-    daemonConfigLoaded,
+    daemonAppConfigReady,
     agentsLoading,
     agents,
     config,
@@ -1307,7 +1321,7 @@ function AppInner() {
     createSilentUpdatePreferenceWriter<AppConfig>({
       readBase: () => latestPersistedConfigRef.current,
       writeDaemon: async (next) => {
-        await syncConfigToDaemon(next, { throwOnError: true });
+        await syncConfigToDaemon(readSettingsOnly(next), { throwOnError: true });
       },
       commit: (allowSilentUpdates) => {
         const next: AppConfig = {
@@ -1371,7 +1385,7 @@ function AppInner() {
             throwOnError: options?.forceMediaProviderSync,
           })
         : Promise.resolve(),
-      syncConfigToDaemon(daemonPayload, { throwOnError: true }),
+      syncConfigToDaemon(readSettingsOnly(daemonPayload), { throwOnError: true }),
     ]);
     if (silentChanged) {
       latestPersistedConfigRef.current = {
@@ -1417,7 +1431,7 @@ function AppInner() {
       const next = { ...latestPersistedConfigRef.current, agentId };
       latestPersistedConfigRef.current = next;
       saveConfig(next);
-      void syncConfigToDaemon(next);
+      void syncConfigToDaemon(readSettingsOnly(next));
       setConfig(next);
     },
     [],
@@ -1439,7 +1453,7 @@ function AppInner() {
       const next = { ...current, agentModels: nextAgentModels };
       latestPersistedConfigRef.current = next;
       saveConfig(next);
-      void syncConfigToDaemon(next);
+      void syncConfigToDaemon(readSettingsOnly(next));
       setConfig(next);
     },
     [],
@@ -1457,7 +1471,7 @@ function AppInner() {
       );
       latestPersistedConfigRef.current = next;
       saveConfig(next);
-      void syncConfigToDaemon(next);
+      void syncConfigToDaemon(readSettingsOnly(next));
       setConfig(next);
     },
     [],
@@ -1474,7 +1488,7 @@ function AppInner() {
       );
       latestPersistedConfigRef.current = next;
       saveConfig(next);
-      void syncConfigToDaemon(next);
+      void syncConfigToDaemon(readSettingsOnly(next));
       setConfig(next);
     },
     [],
@@ -1492,7 +1506,7 @@ function AppInner() {
 
         saveConfig(nextConfig);
         setConfig(nextConfig);
-        await syncConfigToDaemon(nextConfig);
+        await syncConfigToDaemon(readSettingsOnly(nextConfig));
       }
       const agentRequestId = beginAgentStreamRequest();
       setAgentsLoading(true);
@@ -1552,7 +1566,10 @@ function AppInner() {
   useEffect(() => {
     const handleAppConfigChanged = () => {
       void fetchDaemonConfig().then((daemonConfig) => {
-        if (daemonConfig) publishFirstRunGuide(daemonConfig.firstRunGuide);
+        if (daemonConfig) {
+          daemonSettingsReadRef.current = true;
+          publishFirstRunGuide(daemonConfig.firstRunGuide);
+        }
         const previous = latestPersistedConfigRef.current;
         const next = mergeDaemonConfig(previous, daemonConfig);
         latestPersistedConfigRef.current = next;
@@ -2580,7 +2597,7 @@ function AppInner() {
     const next: AppConfig = { ...current, onboardingCompleted: true };
     latestPersistedConfigRef.current = next;
     saveConfig(next);
-    void syncConfigToDaemon(next);
+    void syncConfigToDaemon(readSettingsOnly(next));
     setConfig(next);
   }, []);
 
@@ -2619,7 +2636,7 @@ function AppInner() {
     if (!next.onboardingCompleted || !config.onboardingCompleted) {
       latestPersistedConfigRef.current = next;
       saveConfig(next);
-      void syncConfigToDaemon(next);
+      void syncConfigToDaemon(readSettingsOnly(next));
       setConfig(next);
     }
     setSettingsOpen(false);
@@ -2636,7 +2653,7 @@ function AppInner() {
     const next = prepareOnboardingRerun(requested);
     latestPersistedConfigRef.current = next;
     saveConfig(next);
-    void syncConfigToDaemon(next, { allowOnboardingReset: true });
+    void syncConfigToDaemon(readSettingsOnly(next), { allowOnboardingReset: true });
     setConfig(next);
     setSettingsOpen(false);
     settingsDraftConfigRef.current = null;
