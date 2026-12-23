@@ -1620,6 +1620,9 @@ export interface Dict {
   'settings.mediaProviderReloadError': string;
   'settings.mediaProviderReloadSuccess': string;
   'settings.mediaProviderLoadError': string;
+  'settings.unread': string;
+  'settings.unsaved': string;
+  'settings.refused': string;
   // #5517 media-providers redesign: provider pill selector + single detail
   // card (labeled Model field, docs callout, save-bar note, no-key panel).
   'settings.mediaProviderModelProviders': string;

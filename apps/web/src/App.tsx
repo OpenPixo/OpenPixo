@@ -95,11 +95,14 @@ import {
   syncMediaProvidersToDaemon,
 } from './state/config';
 import {
+  dismissRefusedSettings,
   loadSettings,
   readSettings,
+  retrySettings,
   settingsChanges,
   settingsToHandOver,
   updateSettings,
+  useSettingsTrouble,
   type SaveResult,
   type SettingsPatch,
 } from './state/settings-store';
@@ -629,6 +632,7 @@ function AppInner() {
     publishFirstRunGuide(held.firstRunGuide);
     return next;
   }, []);
+  const settingsTrouble = useSettingsTrouble();
   const reloadSettings = useCallback(async () => {
     const atRead = latestPersistedConfigRef.current;
     const held = await readSettings();
@@ -2912,6 +2916,18 @@ function AppInner() {
       </AnimatePresence>
 
 
+      {settingsTrouble === 'refused' ? (
+        <Toast message={t('settings.refused')} role="alert" tone="error" onDismiss={dismissRefusedSettings} />
+      ) : settingsTrouble ? (
+        // Stays until the daemon answers: closing the app now would lose the change.
+        <Toast
+          message={t(settingsTrouble === 'unread' ? 'settings.unread' : 'settings.unsaved')}
+          role="alert"
+          tone="error"
+          actionLabel={t('preview.retry')}
+          onAction={retrySettings}
+        />
+      ) : null}
       {workingDirError ? (
         <Toast
           message={workingDirError}

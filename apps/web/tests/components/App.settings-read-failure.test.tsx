@@ -5,11 +5,12 @@
 // daemon's settings fails, the page holds defaults for them, and saving one
 // unrelated change must not write those defaults over what the daemon has.
 
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppConfigPrefs } from '@openpixo/contracts';
 
 import { App } from '../../src/App';
+import { navigate } from '../../src/router';
 import type { AppConfig } from '../../src/types';
 import { DEFAULT_CONFIG, saveConfig } from '../../src/state/config';
 import { daemonIsLive, fetchAgentsStream, fetchAppVersionInfo, fetchSkills } from '../../src/providers/registry';
@@ -17,6 +18,7 @@ import { listProjects } from '../../src/state/projects';
 
 const entry = vi.hoisted(() => ({
   changeAgent: null as null | ((agentId: string) => void),
+  config: null as null | AppConfig,
 }));
 
 vi.mock('../../src/router', () => ({
@@ -27,6 +29,7 @@ vi.mock('../../src/router', () => ({
 vi.mock('../../src/components/EntryView', () => ({
   EntryView: ({ config, onAgentChange }: { config: AppConfig; onAgentChange: (agentId: string) => void }) => {
     entry.changeAgent = onAgentChange;
+    entry.config = config;
     return <div data-testid="agent-id">{config.agentId ?? 'none'}</div>;
   },
 }));
@@ -55,6 +58,8 @@ const SAVED_KEYS = {
 /** `/api/app-config` as the daemon answers it: every key a write names is replaced, the rest stays. */
 function fakeDaemon(failedReads: number) {
   const daemon = {
+    failedReads,
+    refuseWrites: false,
     reads: 0,
     writes: [] as AppConfigPrefs[],
     config: {
@@ -71,12 +76,13 @@ function fakeDaemon(failedReads: number) {
     if (String(input) !== '/api/app-config') return Response.json({});
     if (init?.method === 'PUT') {
       const write = JSON.parse(String(init.body)) as AppConfigPrefs;
+      if (daemon.refuseWrites) return Response.json({ error: { code: 'USER_APPROVAL_DENIED' } }, { status: 403 });
       daemon.writes.push(write);
       daemon.config = { ...daemon.config, ...write };
       return Response.json({ config: daemon.config });
     }
     daemon.reads += 1;
-    if (daemon.reads <= failedReads) return Response.json({ error: 'EBUSY' }, { status: 500 });
+    if (daemon.reads <= daemon.failedReads) return Response.json({ error: 'EBUSY' }, { status: 500 });
     return Response.json({ config: daemon.config });
   }));
   return daemon;
@@ -126,5 +132,51 @@ describe('App when the first read of the saved settings fails', () => {
 
     expect(daemon.config.agentId).toBe('claude');
     expect(daemon.config.agentCliEnv).toEqual(SAVED_KEYS);
+  });
+
+  it('says so while it keeps trying, then saves what was changed in the meantime', async () => {
+    const daemon = fakeDaemon(Infinity);
+    render(<App />);
+    await screen.findByText(/can’t read your saved settings/, undefined, { timeout: 4000 });
+    act(() => entry.changeAgent?.('codex'));
+    expect(screen.getByTestId('agent-id').textContent).toBe('codex');
+    expect(daemon.writes).toEqual([]);
+
+    daemon.failedReads = 0;
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+
+    await waitFor(() => expect(daemon.writes).toEqual([{ agentId: 'codex' }]));
+    await waitFor(() => expect(screen.queryByText(/can’t read your saved settings/)).toBeNull());
+    expect(screen.getByTestId('agent-id').textContent).toBe('codex');
+    expect(entry.config?.agentCliEnv).toEqual(SAVED_KEYS);
+  });
+
+  it('does not start first-run setup, or ask about usage data, before it knows both were answered', async () => {
+    localStorage.clear();
+    const daemon = fakeDaemon(Infinity);
+    render(<App />);
+    await screen.findByText(/can’t read your saved settings/, undefined, { timeout: 4000 });
+
+    expect(screen.queryByTestId('agent-id')).toBeNull();
+    expect(vi.mocked(navigate)).not.toHaveBeenCalled();
+
+    daemon.failedReads = 0;
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+
+    expect((await screen.findByTestId('agent-id')).textContent).toBe('claude');
+    expect(vi.mocked(navigate)).not.toHaveBeenCalled();
+    expect(daemon.config.telemetry).toEqual({ metrics: true });
+  });
+
+  it('shows what is really saved after a change the user refused', async () => {
+    const daemon = fakeDaemon(0);
+    render(<App />);
+    await waitFor(() => expect(entry.config?.agentCliEnv).toEqual(SAVED_KEYS));
+    daemon.refuseWrites = true;
+
+    act(() => entry.changeAgent?.('codex'));
+
+    await screen.findByText(/settings change was not saved/);
+    await waitFor(() => expect(screen.getByTestId('agent-id').textContent).toBe('claude'));
   });
 });
