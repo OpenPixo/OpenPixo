@@ -11,10 +11,8 @@
 //   - dom_interactive_ms:  navigationStart → domInteractive
 //   - dom_content_loaded_ms: navigationStart → domContentLoadedEventStart
 //
-// Why we don't reuse posthog-js's `$performance` events: those are
-// stripped for users who opted out of analytics. Boot timing is a
-// stability signal more than a behavioral one — slow boots are bugs we
-// need to triage regardless of consent.
+// It is sent like every other stability report: only after the user agreed to
+// usage data (see `analytics/error-tracking.ts`).
 //
 // Fires at most once per page load.
 

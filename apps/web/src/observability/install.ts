@@ -1,15 +1,13 @@
 // Single entry point for the web-side observability surface.
 //
 // Called as a side-effect import from `apps/web/app/[[...slug]]/client-app.tsx`
-// at module load — runs before React mounts, before posthog-js's lazy
-// import resolves, before any product code can throw. Each observer is
-// individually defensive (no-ops in environments where its API is
-// missing), so this call is safe to make unconditionally.
+// at module load — runs before React mounts and before any product code can
+// throw. Each observer is individually defensive (no-ops in environments where
+// its API is missing), so this call is safe to make unconditionally.
 //
-// Why one entry point: every observer reaches into the same
-// error-tracking transport for its consent-bypass + early-buffer
-// guarantees, and centralising the install order makes it easy to
-// audit what runs at boot.
+// Why one entry point: every observer uses the same error-tracking transport,
+// which buffers early reports until the user's yes, and centralising the install
+// order makes it easy to audit what runs at boot.
 
 import { installLongTaskObserver } from './long-task';
 import { installResourceErrorObserver } from './resource-error';

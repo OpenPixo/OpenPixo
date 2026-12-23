@@ -16,8 +16,8 @@
 //   client_chat_memory_pressure  "Who is about to OOM?"
 //   client_chat_stream_health    "How janky is the UI while a run streams?"
 //
-// Transport uses the existing safety channel independently of metrics consent.
-// Reports retain the existing envelope/validation path.
+// Reports go through `reportSafetyEvent`, so they wait for the user's yes to
+// usage data like every other one (see `analytics/error-tracking.ts`).
 //
 // Cost discipline. Measurement must never become the jank it measures:
 //

@@ -109,7 +109,7 @@ export function setAnalyticsPersonProperties(
 ): void {}
 
 // Fetches `/api/analytics/config` once and wires up the exception-tracking
-// module's context — independent of consent state. The error tracker
+// module's context, which it does only after the user's yes. The error tracker
 // installs its `window.error` / `unhandledrejection` listeners at module
 // load (see `error-tracking.ts`), but cannot dispatch buffered events
 // until the user's yes and the installation id are known. This bootstrap
@@ -118,7 +118,7 @@ export function setAnalyticsPersonProperties(
 // Runs in parallel with — and unrelated to — `getAnalyticsClient` above.
 // When the user has consented, both paths fetch the same endpoint once
 // each; the duplicate fetch is cheap and avoids cross-coupling the
-// (consent-gated) analytics init with the (always-on) error tracker.
+// analytics init with the error tracker, which listens from the start.
 
 // Both the always-on exception tracker and the consent-gated analytics init
 // read /api/analytics/config at boot; share one request per burst instead of

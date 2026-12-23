@@ -189,10 +189,9 @@ export function AnalyticsProvider({ children }: { children: ReactNode }) {
     void (async () => {
       const resolvedAppVersion = await resolveAppVersionForCapture(appVersion);
       patchExceptionTrackingAppVersion(resolvedAppVersion);
-      // Bridge the always-on error tracker to /api/analytics/config so any
-      // exceptions buffered since module load (see client-app.tsx) can flush
-      // to PostHog. This runs regardless of the user's analytics consent
-      // toggle — error reports are intentionally not gated by it.
+      // Give the error tracker what it needs to send the exceptions buffered
+      // since module load (see client-app.tsx). It asks /api/analytics/config
+      // first: without the user's yes they stay in memory and are dropped.
       void bootstrapExceptionTracking({
         anonymousId: identity.anonymousId,
         sessionId: identity.sessionId,
