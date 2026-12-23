@@ -19,7 +19,7 @@ import {
   projectKindFromMetadataToTracking,
   fidelityToTracking,
 } from '@openpixo/contracts/analytics';
-import type { ChatSessionMode, CreateProjectExampleReference, RunContextSelection } from '@openpixo/contracts';
+import type { AppConfigPrefs, ChatSessionMode, CreateProjectExampleReference, RunContextSelection } from '@openpixo/contracts';
 
 import { EntryView } from './components/EntryView';
 import type {
@@ -82,8 +82,6 @@ import { navigationTiming, navigationPage, usePageNavigationReady, observeNaviga
 import { useStartupReady } from './observability/startup-ready';
 import {
   APP_CONFIG_CHANGED_EVENT,
-  fetchDaemonConfig,
-  changesDaemonConfig,
   DEFAULT_CONFIG,
   DEFAULT_NOTIFICATIONS,
   fetchMediaProvidersFromDaemon,
@@ -94,9 +92,17 @@ import {
   rebaseConfigEdits,
   saveConfig,
   shouldSyncLocalMediaProvidersToDaemon,
-  syncConfigToDaemon,
   syncMediaProvidersToDaemon,
 } from './state/config';
+import {
+  loadSettings,
+  readSettings,
+  settingsChanges,
+  settingsToHandOver,
+  updateSettings,
+  type SaveResult,
+  type SettingsPatch,
+} from './state/settings-store';
 import { createSilentUpdatePreferenceWriter } from './state/silent-update-preference';
 import { publishFirstRunGuide, useFirstRunGuide } from './state/first-run-guide';
 import { applyAppearanceToDocument } from './state/appearance';
@@ -614,19 +620,39 @@ function AppInner() {
   configRef.current = config;
   const latestPersistedConfigRef = useRef(config);
   latestPersistedConfigRef.current = config;
-  // Whether the daemon's settings were read. Until then the config holds defaults
-  // for what only the daemon has: the agents' API keys and the usage choice. A save
-  // leaves those out, because the daemon replaces every setting it is sent.
-  const daemonSettingsReadRef = useRef(false);
-  const readSettingsOnly = useCallback((next: AppConfig): AppConfig => (
-    daemonSettingsReadRef.current ? next : {
-      ...next,
-      agentCliEnv: undefined,
-      agentCliEnvIntent: undefined,
-      telemetry: next.privacyDecisionAt == null ? undefined : next.telemetry,
-    }
-  ), []);
-  const settingsDraftConfigRef = useRef<AppConfig | null>(null);
+  /** Applies what the daemon holds, keeping what the user changed since `atRead`. */
+  const adoptSettings = useCallback((atRead: AppConfig, held: AppConfigPrefs): AppConfig => {
+    const next = rebaseConfigEdits(atRead, latestPersistedConfigRef.current, mergeDaemonConfig(atRead, held));
+    latestPersistedConfigRef.current = next;
+    saveConfig(next);
+    setConfig(next);
+    publishFirstRunGuide(held.firstRunGuide);
+    return next;
+  }, []);
+  const reloadSettings = useCallback(async () => {
+    const atRead = latestPersistedConfigRef.current;
+    const held = await readSettings();
+    if (held) adoptSettings(atRead, held);
+  }, [adoptSettings]);
+  /**
+   * The one way to change settings: at once here and in this browser, and in the daemon
+   * once it takes them. Only the difference between `before` and `after` counts, because
+   * a screen hands over the whole config it was given, which can be older than this one.
+   * `patch` adds a daemon setting that the difference does not name.
+   */
+  const changeConfig = useCallback((
+    after: AppConfig,
+    { before = latestPersistedConfigRef.current, patch }: { before?: AppConfig; patch?: SettingsPatch } = {},
+  ): Promise<SaveResult> => {
+    const next = rebaseConfigEdits(before, after, latestPersistedConfigRef.current);
+    latestPersistedConfigRef.current = next;
+    saveConfig(next);
+    setConfig(next);
+    const saving = updateSettings({ ...settingsChanges(before, after), ...patch });
+    // The daemon refused it: show what is really saved.
+    void saving.then((result) => { if (result === 'failed') void reloadSettings(); });
+    return saving;
+  }, [reloadSettings]);
   const completionFeedbackGestureConsumedRef = useRef(false);
   useEffect(() => {
     if (completionFeedbackGestureConsumedRef.current) return undefined;
@@ -748,14 +774,9 @@ function AppInner() {
   const [skillsLoading, setSkillsLoading] = useState(true);
   const [projectsLoading, setProjectsLoading] = useState(true);
   const [failedProjectListGeneration, setFailedProjectListGeneration] = useState<number | null>(null);
-  // Goes true once the daemon-persisted config (agentId/designSystemId/etc.)
-  // has merged into local state. Auto-selection effects below wait on this
-  // so they don't race ahead of the daemon-stored choice and overwrite it
-  // with a freshly picked first-available agent.
-  const [daemonConfigLoaded, setDaemonConfigLoaded] = useState(false);
-  // True only when GET /api/app-config returned a real config object. Used to
-  // gate silent-update default seeding: a failed/null fetch must not be treated
-  // as "no preference yet" or we would overwrite a daemon-backed opt-out.
+  // True once the daemon's settings were read and merged into `config`. Until then a
+  // setting that looks unset may only be unread, so nothing here may decide on it:
+  // not the agent to pick, not first-run setup and not the usage question.
   const [daemonAppConfigReady, setDaemonAppConfigReady] = useState(false);
   const route = useRoute();
   useLayoutEffect(() => {
@@ -1043,7 +1064,7 @@ function AppInner() {
   const guide = useFirstRunGuide();
   const guideOnScreen = guide?.status === 'active' && route.kind === 'project' && route.projectId === guide.projectId;
   const showPrivacyConsent =
-    daemonConfigLoaded &&
+    daemonAppConfigReady &&
     config.privacyDecisionAt == null &&
     canSendAnalytics &&
     config.onboardingCompleted === true &&
@@ -1090,8 +1111,6 @@ function AppInner() {
         setAgentsLoading(false);
         setSkillsLoading(false);
         setProjectsLoading(false);
-        setDaemonConfigLoaded(true);
-        setDaemonAppConfigReady(false);
         return;
       }
 
@@ -1144,78 +1163,47 @@ function AppInner() {
         setAppVersionInfo(info);
       });
 
-      // Daemon-persisted config + composio config + media provider config land
-      // together so the welcome-modal decision and daemon-backed settings
-      // apply in one merge, avoiding a flash where local-only state is shown
-      // before daemon overrides it.
-      void Promise.all([
-        fetchDaemonConfig(),        fetchMediaProvidersFromDaemon(),
-      ]).then(async ([
-        daemonConfig,
-        daemonMediaProvidersResult,
-      ]) => {
-        if (cancelled) return;
-        const daemonMediaProvidersLoaded =
-          daemonMediaProvidersResult.status === 'ok'
-            ? daemonMediaProvidersResult.providers
-            : null;
-        setDaemonMediaProviders(daemonMediaProvidersLoaded);
-        setDaemonMediaProvidersFetchState(daemonMediaProvidersResult.status);
-        setMediaProvidersNotice(
-          daemonMediaProvidersResult.status === 'error'
-            ? t('settings.mediaProviderLoadError')
-            : null,
-        );
-        // Settings and the composer remain interactive while daemon hydration
-        // is in flight. Hydrate the config boot started from, then rebase what
-        // the user changed since onto it, so the boot snapshot cannot overwrite
-        // a user write here or through the write-back below.
-        const baseConfig = latestPersistedConfigRef.current;
-        const migratedLocalMediaProviders = shouldSyncLocalMediaProvidersToDaemon(
-          baseConfig.mediaProviders,
-          daemonMediaProvidersLoaded,
-        );
-        const next = mergeDaemonMediaProviders(
-          rebaseConfigEdits(
-            configAtBootStart,
-            baseConfig,
-            mergeDaemonConfig(configAtBootStart, daemonConfig),
-          ),
-          daemonMediaProvidersLoaded,
-        );
-        saveConfig(next);
-        if (
-          daemonMediaProvidersResult.status === 'ok'
-          && migratedLocalMediaProviders
-          && hasAnyConfiguredProvider(next.mediaProviders)
-        ) {
-          void syncMediaProvidersToDaemon(next.mediaProviders, {
-            daemonProviders: daemonMediaProvidersLoaded,
-          });
-        }
-        // Migrate localStorage prefs to the daemon. Write only what it does not
-        // hold yet: outside the desktop app every settings write opens a system
-        // dialog, and with no answer from the daemon a write could overwrite it.
-        if (changesDaemonConfig(next, daemonConfig)) void syncConfigToDaemon(next);
-        latestPersistedConfigRef.current = next;
-        daemonSettingsReadRef.current = daemonConfig != null;
-        setConfig(next);
-        // No answer from the daemon says nothing about the walkthrough; it is not "never offered".
-        if (daemonConfig) publishFirstRunGuide(daemonConfig.firstRunGuide);
+      // Asks again until the daemon answers. Meanwhile the user can change settings;
+      // `changeConfig` keeps those changes and they are laid over what comes in here.
+      const settings = loadSettings(startup.signal);
+      // The provider keys have an endpoint of their own, so they do not wait for the
+      // settings when those cannot be read.
+      const media = await fetchMediaProvidersFromDaemon();
+      if (cancelled) return;
+      const daemonProviders = media.status === 'ok' ? media.providers : null;
+      setDaemonMediaProviders(daemonProviders);
+      setDaemonMediaProvidersFetchState(media.status);
+      setMediaProvidersNotice(media.status === 'error' ? t('settings.mediaProviderLoadError') : null);
+      const local = latestPersistedConfigRef.current;
+      const withProviders = mergeDaemonMediaProviders(local, daemonProviders);
+      latestPersistedConfigRef.current = withProviders;
+      saveConfig(withProviders);
+      setConfig(withProviders);
+      if (
+        media.status === 'ok'
+        && shouldSyncLocalMediaProvidersToDaemon(local.mediaProviders, daemonProviders)
+        && hasAnyConfiguredProvider(withProviders.mediaProviders)
+      ) {
+        void syncMediaProvidersToDaemon(withProviders.mediaProviders, { daemonProviders });
+      }
 
-        // Route first-run users through the global onboarding panel.
-        // The onboarding panel and the privacy banner have independent
-        // lifecycles: onboarding keys off `onboardingCompleted`, the
-        // banner keys off `privacyDecisionAt`. They may coexist on the
-        // first launch; the banner sits above the modal layer so it
-        // stays actionable regardless of the active view.
-        if (shouldRouteToFirstRunOnboarding(next, window.location.pathname)) {
-          navigate({ kind: 'home', view: 'onboarding' }, { replace: true });
-        }
-        setDaemonConfigLoaded(true);
-        // Only a non-null GET payload means we actually observed daemon prefs.
-        setDaemonAppConfigReady(daemonConfig != null);
-      });
+      const held = await settings;
+      if (cancelled || !held) return;
+      const next = adoptSettings(configAtBootStart, held);
+      // Hand over what older versions kept only in this browser. Only that: outside the
+      // desktop app every settings write opens a system dialog.
+      void updateSettings(settingsToHandOver(next, held));
+
+      // Route first-run users through the global onboarding panel.
+      // The onboarding panel and the privacy banner have independent
+      // lifecycles: onboarding keys off `onboardingCompleted`, the
+      // banner keys off `privacyDecisionAt`. They may coexist on the
+      // first launch; the banner sits above the modal layer so it
+      // stays actionable regardless of the active view.
+      if (shouldRouteToFirstRunOnboarding(next, window.location.pathname)) {
+        navigate({ kind: 'home', view: 'onboarding' }, { replace: true });
+      }
+      setDaemonAppConfigReady(true);
     })();
     return () => {
       cancelled = true;
@@ -1246,15 +1234,10 @@ function AppInner() {
     if (config.onboardingCompleted !== true) return;
     if (!needsAgentPick(config)) return;
     const picked = pickAvailableAgentId(agents);
-    if (!picked) return;
-    setConfig((prev) => {
-      if (!needsAgentPick(prev)) return prev;
-      const next: AppConfig = { ...prev, agentId: picked };
-      saveConfig(next);
-      void syncConfigToDaemon(readSettingsOnly(next));
-      return next;
-    });
+    if (!picked || !needsAgentPick(latestPersistedConfigRef.current)) return;
+    void changeConfig({ ...latestPersistedConfigRef.current, agentId: picked });
   }, [
+    changeConfig,
     daemonAppConfigReady,
     agentsLoading,
     agents,
@@ -1320,8 +1303,9 @@ function AppInner() {
   const silentUpdatePreferenceWriterRef = useRef(
     createSilentUpdatePreferenceWriter<AppConfig>({
       readBase: () => latestPersistedConfigRef.current,
-      writeDaemon: async (next) => {
-        await syncConfigToDaemon(readSettingsOnly(next), { throwOnError: true });
+      writeDaemon: async ({ allowSilentUpdates }) => {
+        const result = await updateSettings({ allowSilentUpdates }, { retry: false });
+        if (result !== 'saved') throw new Error('The update preference was not saved');
       },
       commit: (allowSilentUpdates) => {
         const next: AppConfig = {
@@ -1341,101 +1325,52 @@ function AppInner() {
   }, []);
 
   /**
-   * Autosave-driven persistence path. The settings dialog calls this on
-   * every committed edit (via a debounced effect) so localStorage and
-   * the daemon stay in lock-step with the user's draft. We deliberately
-   * do NOT touch the Composio secret here — it has its own gesture
-   * (handleConfigPersistComposioKey) so partial keys never leave the
-   * browser. Onboarding is also left alone; the dialog's close path
-   * is the canonical "I'm done" signal.
+   * Saves a config that a screen edited. `base` is the config it started from, when that
+   * is not the one on screen now. The Settings dialog calls this on every committed edit,
+   * through a debounced effect. Onboarding is left alone: closing the dialog is the "I'm
+   * done" signal, and an unmount autosave must not open the welcome flow again.
    */
   const handleConfigPersist = useCallback(async (
     next: AppConfig,
-    options?: { forceMediaProviderSync?: boolean },
-  ) => {
-    // Strip the in-flight Composio secret before anything hits disk so
-    // a half-typed key can't survive in localStorage. If the dialog is
-    // closing, preserve any onboarding completion that the close gesture
-    // already committed so an unmount autosave cannot re-open the welcome flow.
-    // allowSilentUpdates is daemon-owned and must not be applied optimistically:
-    // keep the previous value in memory until the daemon write succeeds.
-    const prevSilent = latestPersistedConfigRef.current.allowSilentUpdates;
-    const nextSilent = next.allowSilentUpdates;
-    const silentChanged = nextSilent !== prevSilent;
-    const nextForOptimistic = silentChanged
-      ? { ...next, allowSilentUpdates: prevSilent }
-      : next;
-    const persisted = buildPersistedConfig(nextForOptimistic, configRef.current);
-    latestPersistedConfigRef.current = persisted;
-    saveConfig(persisted);
-    setConfig(persisted);
+    { base = configRef.current, forceMediaProviderSync }: { base?: AppConfig; forceMediaProviderSync?: boolean } = {},
+  ): Promise<void> => {
+    // Silent updates are saved on their own, and shown only once the daemon has them.
+    const after = buildPersistedConfig({ ...next, allowSilentUpdates: base.allowSilentUpdates }, base);
+    const saving = changeConfig(after, { before: base });
+    const { mediaProviders } = latestPersistedConfigRef.current;
     const shouldSyncMediaProviders =
       daemonMediaProvidersFetchState === 'ok'
-      && shouldSyncMediaProvidersOnSave(persisted.mediaProviders, {
-        force: options?.forceMediaProviderSync,
-      });
-    const daemonPayload = silentChanged
-      ? { ...persisted, allowSilentUpdates: nextSilent }
-      : persisted;
-    await Promise.all([
+      && shouldSyncMediaProvidersOnSave(mediaProviders, { force: forceMediaProviderSync });
+    const [result] = await Promise.all([
+      saving,
       shouldSyncMediaProviders
-        ? syncMediaProvidersToDaemon(persisted.mediaProviders, {
-            force: options?.forceMediaProviderSync,
+        ? syncMediaProvidersToDaemon(mediaProviders, {
+            force: forceMediaProviderSync,
             daemonProviders: daemonMediaProviders,
-            throwOnError: options?.forceMediaProviderSync,
+            throwOnError: forceMediaProviderSync,
           })
-        : Promise.resolve(),
-      syncConfigToDaemon(readSettingsOnly(daemonPayload), { throwOnError: true }),
+        : undefined,
     ]);
-    if (silentChanged) {
-      latestPersistedConfigRef.current = {
-        ...latestPersistedConfigRef.current,
-        allowSilentUpdates: nextSilent,
-      };
-      setConfig((curr) => ({ ...curr, allowSilentUpdates: nextSilent }));
-    }
-  }, [daemonMediaProviders, daemonMediaProvidersFetchState]);
-
-  const handleSettingsDraftChange = useCallback((draft: AppConfig) => {
-    settingsDraftConfigRef.current = draft;
-  }, []);
+    if (result === 'failed') throw new Error('The settings change was not saved');
+  }, [changeConfig, daemonMediaProviders, daemonMediaProvidersFetchState]);
 
   const handlePrivacyConsentChoice = useCallback((share: boolean) => {
-    const base = settingsDraftConfigRef.current ?? latestPersistedConfigRef.current;
-    const installationId = share
-      ? base.installationId ?? generateInstallationIdSafe()
-      : null;
-    void handleConfigPersist({
-      ...base,
-      installationId,
+    const current = latestPersistedConfigRef.current;
+    void changeConfig({
+      ...current,
+      installationId: share ? current.installationId ?? generateInstallationIdSafe() : null,
       privacyDecisionAt: Date.now(),
-      telemetry: {
-        ...(base.telemetry ?? {}),
-        metrics: share,
-      },
+      telemetry: { ...current.telemetry, metrics: share },
     });
-  }, [handleConfigPersist]);
+  }, [changeConfig]);
 
-  const handleModeChange = useCallback(
-    (mode: AppConfig['mode']) => {
-      const next = { ...latestPersistedConfigRef.current, mode };
-      latestPersistedConfigRef.current = next;
-      saveConfig(next);
-      setConfig(next);
-    },
-    [],
-  );
+  const handleModeChange = useCallback((mode: AppConfig['mode']) => {
+    void changeConfig({ ...latestPersistedConfigRef.current, mode });
+  }, [changeConfig]);
 
-  const handleAgentChange = useCallback(
-    (agentId: string) => {
-      const next = { ...latestPersistedConfigRef.current, agentId };
-      latestPersistedConfigRef.current = next;
-      saveConfig(next);
-      void syncConfigToDaemon(readSettingsOnly(next));
-      setConfig(next);
-    },
-    [],
-  );
+  const handleAgentChange = useCallback((agentId: string) => {
+    void changeConfig({ ...latestPersistedConfigRef.current, agentId });
+  }, [changeConfig]);
 
   // OPEND-3205: this action changes the runtime in the current project. Do not
   // optimistically acknowledge a daemon write or arm a Settings-return retry.
@@ -1450,13 +1385,9 @@ function AppInner() {
         ...(current.agentModels ?? {}),
         [agentId]: merged,
       };
-      const next = { ...current, agentModels: nextAgentModels };
-      latestPersistedConfigRef.current = next;
-      saveConfig(next);
-      void syncConfigToDaemon(readSettingsOnly(next));
-      setConfig(next);
+      void changeConfig({ ...current, agentModels: nextAgentModels });
     },
-    [],
+    [changeConfig],
   );
 
   // BYOK protocol switch — also flips `mode` to 'api' so the user does
@@ -1465,16 +1396,9 @@ function AppInner() {
   // user had previously configured for the target protocol.
   const handleApiProtocolChange = useCallback(
     (protocol: ApiProtocol) => {
-      const next = switchApiProtocolConfig(
-        latestPersistedConfigRef.current,
-        protocol,
-      );
-      latestPersistedConfigRef.current = next;
-      saveConfig(next);
-      void syncConfigToDaemon(readSettingsOnly(next));
-      setConfig(next);
+      void changeConfig(switchApiProtocolConfig(latestPersistedConfigRef.current, protocol));
     },
-    [],
+    [changeConfig],
   );
 
   // BYOK model picker — patches `model` (and the per-protocol shadow
@@ -1482,31 +1406,16 @@ function AppInner() {
   // mid-session without retyping their key.
   const handleApiModelChange = useCallback(
     (model: string) => {
-      const next = updateCurrentApiProtocolConfig(
-        latestPersistedConfigRef.current,
-        { model },
-      );
-      latestPersistedConfigRef.current = next;
-      saveConfig(next);
-      void syncConfigToDaemon(readSettingsOnly(next));
-      setConfig(next);
+      void changeConfig(updateCurrentApiProtocolConfig(latestPersistedConfigRef.current, { model }));
     },
-    [],
+    [changeConfig],
   );
 
   const refreshAgents = useCallback(
     async (options?: { throwOnError?: boolean; agentCliEnv?: AppConfig['agentCliEnv']; refresh?: boolean }) => {
       if (options && Object.prototype.hasOwnProperty.call(options, 'agentCliEnv')) {
-        const current = latestPersistedConfigRef.current;
-        const nextConfig = {
-          ...current,
-          agentCliEnv: options.agentCliEnv ?? {},
-        };
-        latestPersistedConfigRef.current = nextConfig;
-
-        saveConfig(nextConfig);
-        setConfig(nextConfig);
-        await syncConfigToDaemon(readSettingsOnly(nextConfig));
+        const before = configRef.current;
+        await changeConfig({ ...before, agentCliEnv: options.agentCliEnv ?? {} }, { before });
       }
       const agentRequestId = beginAgentStreamRequest();
       setAgentsLoading(true);
@@ -1537,7 +1446,7 @@ function AppInner() {
         return [];
       }
     },
-    [beginAgentStreamRequest, isCurrentAgentStreamRequest],
+    [beginAgentStreamRequest, changeConfig, isCurrentAgentStreamRequest],
   );
 
   useEffect(() => {
@@ -1565,22 +1474,11 @@ function AppInner() {
 
   useEffect(() => {
     const handleAppConfigChanged = () => {
-      void fetchDaemonConfig().then((daemonConfig) => {
-        if (daemonConfig) {
-          daemonSettingsReadRef.current = true;
-          publishFirstRunGuide(daemonConfig.firstRunGuide);
-        }
-        const previous = latestPersistedConfigRef.current;
-        const next = mergeDaemonConfig(previous, daemonConfig);
-        latestPersistedConfigRef.current = next;
-        saveConfig(next);
-        setConfig(next);
-        void refreshAgents({ refresh: false });
-      });
+      void reloadSettings().then(() => refreshAgents({ refresh: false }));
     };
     window.addEventListener(APP_CONFIG_CHANGED_EVENT, handleAppConfigChanged);
     return () => window.removeEventListener(APP_CONFIG_CHANGED_EVENT, handleAppConfigChanged);
-  }, [refreshAgents]);
+  }, [refreshAgents, reloadSettings]);
 
   /**
    * Undo an optimistic hand-off that will not become a project: drop the
@@ -2594,12 +2492,8 @@ function AppInner() {
   const handleCompleteOnboarding = useCallback(() => {
     const current = latestPersistedConfigRef.current;
     if (current.onboardingCompleted) return;
-    const next: AppConfig = { ...current, onboardingCompleted: true };
-    latestPersistedConfigRef.current = next;
-    saveConfig(next);
-    void syncConfigToDaemon(readSettingsOnly(next));
-    setConfig(next);
-  }, []);
+    void changeConfig({ ...current, onboardingCompleted: true });
+  }, [changeConfig]);
 
   // Cmd+, (mac) / Ctrl+, (win/linux) opens Settings. Capture phase so we
   // beat the browser's default Preferences dialog. Platform-gated so
@@ -2633,14 +2527,8 @@ function AppInner() {
     const next = route.kind === 'home' && route.view === 'onboarding'
       ? latestPersistedConfigRef.current
       : resolveSettingsCloseConfig(config, latestPersistedConfigRef.current);
-    if (!next.onboardingCompleted || !config.onboardingCompleted) {
-      latestPersistedConfigRef.current = next;
-      saveConfig(next);
-      void syncConfigToDaemon(readSettingsOnly(next));
-      setConfig(next);
-    }
+    void changeConfig(next);
     setSettingsOpen(false);
-    settingsDraftConfigRef.current = null;
     if (route.kind === 'home' && route.view === 'settings') {
       const returnTarget = settingsReturnTargetRef.current;
       settingsReturnTargetRef.current = null;
@@ -2650,15 +2538,13 @@ function AppInner() {
 
   const handleResetOnboarding = useCallback((requested: AppConfig) => {
     // An explicit re-run forgets the chosen path so setup cannot finish itself.
-    const next = prepareOnboardingRerun(requested);
-    latestPersistedConfigRef.current = next;
-    saveConfig(next);
-    void syncConfigToDaemon(readSettingsOnly(next), { allowOnboardingReset: true });
-    setConfig(next);
+    void changeConfig(prepareOnboardingRerun(requested), {
+      before: configRef.current,
+      patch: { onboardingCompleted: false },
+    });
     setSettingsOpen(false);
-    settingsDraftConfigRef.current = null;
     navigate({ kind: 'home', view: 'onboarding' });
-  }, []);
+  }, [changeConfig]);
 
 
   const renderSettingsSurface = (presentation: 'modal' | 'page') => (
@@ -2681,7 +2567,6 @@ function AppInner() {
         });
       }}
       onSilentUpdatePreferenceChange={handleSilentUpdatePreferenceChange}
-      onDraftChange={handleSettingsDraftChange}
       onClose={handleCloseSettings}
       onResetOnboarding={handleResetOnboarding}
 
@@ -2730,7 +2615,7 @@ function AppInner() {
   const pendingFirstRunOnboardingRoute =
     route.kind === 'home' &&
     (route.view === 'onboarding' || (route.view === 'home' && config.onboardingCompleted !== true)) &&
-    !daemonConfigLoaded;
+    !daemonAppConfigReady;
   if (pendingFirstRunOnboardingRoute) {
     appMain = (
       <div className="entry-shell entry-shell--no-header">
@@ -2969,7 +2854,6 @@ function AppInner() {
               setAgentsLoading(true);
               setSkillsLoading(true);
               setProjectsLoading(true);
-              setDaemonConfigLoaded(false);
               setStartupRetry((value) => value + 1);
             }}>{t('promptTemplates.retry')}</Button>
           </div>

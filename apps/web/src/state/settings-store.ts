@@ -7,7 +7,7 @@
 import { useSyncExternalStore } from 'react';
 import { appConfigWriteChanges, type AppConfigPrefs } from '@openpixo/contracts';
 import type { AppConfig } from '../types';
-import { appConfigPrefsFor, fetchDaemonConfig, isSameConfigValue, rebaseEdits } from './config';
+import { appConfigPrefsFor, DEFAULT_CONFIG, fetchDaemonConfig, rebaseEdits } from './config';
 
 /**
  * The settings to change. A setting left out is not touched; null, or an empty map or
@@ -227,7 +227,7 @@ const CHOICE_LEVELS: { [Key in keyof AppConfigPrefs]?: number } = {
 export function settingsChanges(before: AppConfig, after: AppConfig): SettingsPatch {
   const from: Record<string, unknown> = { ...appConfigPrefsFor(before) };
   const to: Record<string, unknown> = { ...appConfigPrefsFor(after) };
-  const changed = new Set(Object.keys(to).filter((key) => !isSameConfigValue(from[key], to[key])));
+  const changed = new Set(Object.keys(to).filter((key) => appConfigWriteChanges({ [key]: to[key] ?? null }, from)));
   if (PRIVACY_SETTINGS.some((key) => changed.has(key))) for (const key of PRIVACY_SETTINGS) changed.add(key);
   return Object.fromEntries([...changed].map((key) => {
     const levels = CHOICE_LEVELS[key as keyof AppConfigPrefs];
@@ -235,10 +235,14 @@ export function settingsChanges(before: AppConfig, after: AppConfig): SettingsPa
   })) as SettingsPatch;
 }
 
-/** What this window has and the daemon does not, for the first read: older versions kept it only here. */
+/**
+ * What this window has and the daemon does not, for the first read: older versions kept it
+ * only here. A default is not something it has; nobody chose it.
+ */
 export function settingsToHandOver(config: AppConfig, held: AppConfigPrefs): SettingsPatch {
+  const defaults = appConfigPrefsFor(DEFAULT_CONFIG);
   return Object.fromEntries(Object.entries(appConfigPrefsFor(config))
-    .filter(([key, value]) => appConfigWriteChanges({ [key]: value }, held)));
+    .filter(([key, value]) => [held, defaults].every((known) => appConfigWriteChanges({ [key]: value }, known))));
 }
 
 /** Test seam: a window that has read and changed nothing. */

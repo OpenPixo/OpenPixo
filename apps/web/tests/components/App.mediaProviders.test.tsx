@@ -5,13 +5,13 @@ import { useSyncExternalStore } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { App } from '../../src/App';
+import { settingsWrites } from '../helpers/settings-writes';
 import { openMediaSettings } from '../../src/settings-navigation';
 import type { AppConfig } from '../../src/types';
 import {
   loadConfig,
   mergeDaemonConfig,
   saveConfig,
-  syncConfigToDaemon,
   syncMediaProvidersToDaemon,
 } from '../../src/state/config';
 import {
@@ -146,7 +146,6 @@ vi.mock('../../src/state/config', async () => {
     loadConfig: vi.fn(),
     mergeDaemonConfig: vi.fn(),
     saveConfig: vi.fn(),
-    syncConfigToDaemon: vi.fn().mockResolvedValue(undefined),
     syncMediaProvidersToDaemon: vi.fn().mockResolvedValue(undefined),
   };
 });
@@ -161,7 +160,6 @@ const mockedListTemplates = vi.mocked(listTemplates);
 const mockedLoadConfig = vi.mocked(loadConfig);
 const mockedMergeDaemonConfig = vi.mocked(mergeDaemonConfig);
 const mockedSaveConfig = vi.mocked(saveConfig);
-const mockedSyncConfigToDaemon = vi.mocked(syncConfigToDaemon);
 const mockedSyncMediaProvidersToDaemon = vi.mocked(syncMediaProvidersToDaemon);
 
 const baseConfig: AppConfig = {
@@ -282,19 +280,8 @@ describe('App media provider sync flows', () => {
         },
       }),
     );
-    expect(mockedSyncConfigToDaemon).toHaveBeenCalledWith(
-      expect.objectContaining({
-        onboardingCompleted: true,
-        mediaProviders: {
-          openai: {
-            apiKey: 'media-key',
-            baseUrl: 'https://api.openai.com/v1',
-            model: '',
-          },
-        },
-      }),
-      expect.objectContaining({ throwOnError: true }),
-    );
+    // Provider keys have an endpoint of their own; no other setting changed.
+    expect(settingsWrites()).toEqual([]);
   });
 
   it('opens the media section when generation requests provider setup', async () => {

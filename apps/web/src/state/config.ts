@@ -2,7 +2,6 @@ import {
   isRetiredOpenPixoAgentModel,
   OPENPIXO_AGENT_AUTO_MODEL,
   OPENPIXO_AGENT_ID,
-  appConfigWriteChanges,
   type AppConfigPrefs,
 } from '@openpixo/contracts';
 import { MEDIA_PROVIDERS } from '../media/models';
@@ -1282,17 +1281,11 @@ export async function fetchDaemonConfig(): Promise<AppConfigPrefs | null> {
   }
 }
 
-/** The body `syncConfigToDaemon` sends for `config`. */
-export function appConfigPrefsFor(
-  config: AppConfig,
-  options?: { allowOnboardingReset?: boolean },
-): AppConfigPrefs {
+/** The settings in `config` that the daemon keeps, as it keeps them. */
+export function appConfigPrefsFor(config: AppConfig): AppConfigPrefs {
   return {
-    ...(config.onboardingCompleted === true
-      ? { onboardingCompleted: true }
-      : options?.allowOnboardingReset
-        ? { onboardingCompleted: false }
-        : {}),
+    // Finished only: a copy that does not know it yet must not start onboarding again.
+    ...(config.onboardingCompleted === true ? { onboardingCompleted: true } : {}),
     agentId: config.agentId,
     agentModels: config.agentModels,
     agentApprovalModes: config.agentApprovalModes,
@@ -1314,35 +1307,3 @@ export function appConfigPrefsFor(
   };
 }
 
-/**
- * Whether saving `config` would change what the daemon returned as `held`.
- * Without the daemon's answer it says no: a write made blind could replace
- * what the daemon keeps (CLI keys never reach localStorage) with this copy.
- */
-export function changesDaemonConfig(config: AppConfig, held: AppConfigPrefs | null): boolean {
-  return held !== null && appConfigWriteChanges(appConfigPrefsFor(config), held);
-}
-
-export async function syncConfigToDaemon(
-  config: AppConfig,
-  options?: {
-    throwOnError?: boolean;
-    allowOnboardingReset?: boolean;
-  },
-): Promise<void> {
-  const prefs = appConfigPrefsFor(config, options);
-  try {
-    const response = await fetch('/api/app-config', {
-      method: 'PUT',
-      headers: {
-        'content-type': 'application/json',
-
-      },
-      body: JSON.stringify(prefs),
-    });
-    if (!response.ok) throw new Error(`Failed to sync app config (${response.status})`);
-  } catch (error) {
-    if (options?.throwOnError) throw error;
-    // Daemon offline; localStorage keeps the user's copy for the next save.
-  }
-}

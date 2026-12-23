@@ -260,7 +260,7 @@ export interface AppConfig {
   // the one-click opt-out. Complete-context object manifests follow the
   // Metrics preferences A daemon-stored override always wins over these client
   // defaults — once the user picks a value the modal / PrivacySection persist
-  // it through `syncConfigToDaemon`.
+  // it through `updateSettings`.
   telemetry?: TelemetryConfig;
   customInstructions?: string;
   projectLocations?: ProjectLocationPrefs[];

@@ -4,6 +4,7 @@ import { act, fireEvent, cleanup, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { App } from '../../src/App';
+import { settingsWrites } from '../helpers/settings-writes';
 import type { AppConfig } from '../../src/types';
 import { loadConfig, mergeDaemonConfig, fetchDaemonConfig } from '../../src/state/config';
 import {
@@ -95,7 +96,6 @@ vi.mock('../../src/state/config', async () => {
       status: 'ok',
       providers: null,
     }),
-    syncConfigToDaemon: vi.fn().mockResolvedValue(undefined),
     syncMediaProvidersToDaemon: vi.fn().mockResolvedValue(undefined),
   };
 });
@@ -208,8 +208,6 @@ describe('App first-run agent auto-select', () => {
   });
 
   it('does not auto-pick a default agent while first-run onboarding is in progress', async () => {
-    const { syncConfigToDaemon } = await import('../../src/state/config');
-    const mockedSync = vi.mocked(syncConfigToDaemon);
     mockedLoadConfig.mockReturnValue(firstRunConfig());
     // Daemon has nothing persisted yet (fresh install): no agentId, onboarding
     // not completed.
@@ -230,10 +228,7 @@ describe('App first-run agent auto-select', () => {
     expect(screen.getByTestId('agent-id').textContent).toBe('none');
     // And it must not have persisted a Claude default to the daemon, which is
     // what later clobbers the user's AMR pick on the next launch.
-    const wroteClaude = mockedSync.mock.calls.some(
-      ([cfg]) => (cfg as AppConfig | undefined)?.agentId === 'claude',
-    );
-    expect(wroteClaude).toBe(false);
+    expect(settingsWrites().some((sent) => sent.agentId === 'claude')).toBe(false);
   });
 
   it('auto-picks the first available agent once onboarding is complete', async () => {

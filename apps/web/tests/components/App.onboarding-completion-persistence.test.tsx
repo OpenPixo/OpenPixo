@@ -18,11 +18,12 @@ import { cleanup, act, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { App } from '../../src/App';
+import { settingsWrites } from '../helpers/settings-writes';
 import type { SettingsSection } from '../../src/components/SettingsDialog';
 import { openMediaSettings } from '../../src/settings-navigation';
 import { createCloudAccountPreference } from '../../src/state/account';
 import type { AppConfig } from '../../src/types';
-import { loadConfig, fetchDaemonConfig, syncConfigToDaemon } from '../../src/state/config';
+import { loadConfig, fetchDaemonConfig } from '../../src/state/config';
 import {
   daemonIsLive,
   fetchAgentsStream,
@@ -202,7 +203,6 @@ vi.mock('../../src/state/config', async () => {
       status: 'ok',
       providers: null,
     }),
-    syncConfigToDaemon: vi.fn().mockResolvedValue(undefined),
     syncMediaProvidersToDaemon: vi.fn().mockResolvedValue(undefined),
   };
 });
@@ -217,7 +217,6 @@ const mockedListProjects = vi.mocked(listProjects);
 const mockedListTemplates = vi.mocked(listTemplates);
 const mockedLoadConfig = vi.mocked(loadConfig);
 const mockedFetchDaemonConfig = vi.mocked(fetchDaemonConfig);
-const mockedSyncConfigToDaemon = vi.mocked(syncConfigToDaemon);
 
 function returningUserConfig(): AppConfig {
   return {
@@ -309,17 +308,14 @@ describe('App onboarding completion persistence', () => {
     render(<App />);
 
     await waitFor(() => {
-      expect(mockedSyncConfigToDaemon).toHaveBeenCalled();
+      expect(settingsWrites()).toContainEqual(expect.objectContaining({ onboardingCompleted: true }));
     });
 
     expect(await navigatedToOnboarding()).toBe(false);
     expect(screen.getByTestId('onboarding-completed').textContent).toBe('true');
     // And the rollback must not be written back — persisting it is what makes
     // the symptom recur on every subsequent launch.
-    const wroteRollback = mockedSyncConfigToDaemon.mock.calls.some(
-      ([cfg]) => (cfg as AppConfig | undefined)?.onboardingCompleted === false,
-    );
-    expect(wroteRollback).toBe(false);
+    expect(settingsWrites().some((sent) => sent.onboardingCompleted === false)).toBe(false);
   });
 
   it.each(['media', 'doctor'] as const)('returns from first-run %s settings without completing or remounting onboarding', async (section) => {
@@ -328,7 +324,7 @@ describe('App onboarding completion persistence', () => {
     mockedFetchDaemonConfig.mockResolvedValue({ onboardingCompleted: false });
     render(<App />);
     await waitFor(() => {
-      expect(mockedSyncConfigToDaemon).toHaveBeenCalled();
+      expect(settingsWrites()).not.toEqual([]);
       expect(entryViewCapture.openSettings).toEqual(expect.any(Function));
     });
     const onboardingSurface = screen.getByTestId('onboarding-completed');
@@ -349,7 +345,7 @@ describe('App onboarding completion persistence', () => {
     expect(screen.getByTestId('onboarding-completed')).toBe(onboardingSurface);
     expect(screen.queryByTestId('settings-onboarding-completed')).toBeNull();
     expect(presentation).toBe('modal');
-    expect(mockedSyncConfigToDaemon.mock.calls.some(([config]) => config.onboardingCompleted === true)).toBe(false);
+    expect(settingsWrites().some((sent) => 'onboardingCompleted' in sent)).toBe(false);
   });
 
   it('forwards the account sign-out reset through EntryView and returns to onboarding', async () => {
@@ -361,7 +357,7 @@ describe('App onboarding completion persistence', () => {
     mockedFetchDaemonConfig.mockResolvedValue(completed);
     render(<App />);
     await waitFor(() => {
-      expect(mockedSyncConfigToDaemon).toHaveBeenCalled();
+      expect(mockedFetchDaemonConfig).toHaveBeenCalled();
       expect(entryViewCapture.resetOnboarding).toEqual(expect.any(Function));
     });
     expect(screen.getByTestId('account-mode').textContent).toBe('cloud');
@@ -375,35 +371,7 @@ describe('App onboarding completion persistence', () => {
     expect(screen.getByTestId('account-mode').textContent).toBe('none');
     expect(screen.getByTestId('onboarding-completed').textContent).toBe('false');
     expect(routerState.current).toEqual({ kind: 'home', view: 'onboarding' });
-    expect(mockedSyncConfigToDaemon).toHaveBeenLastCalledWith(
-      expect.objectContaining({ account: null, onboardingCompleted: false }),
-      { allowOnboardingReset: true },
-    );
-  });
-
-  it('only sends onboarding false through the explicit reset channel', async () => {
-    const actualConfig = await vi.importActual<typeof import('../../src/state/config')>(
-      '../../src/state/config',
-    );
-    const fetchMock = vi.fn(
-      async (_input: RequestInfo | URL, _init?: RequestInit) =>
-        new Response('{}', { status: 200 }),
-    );
-    vi.stubGlobal('fetch', fetchMock);
-
-    await actualConfig.syncConfigToDaemon(firstRunConfig());
-    await actualConfig.syncConfigToDaemon(returningUserConfig());
-    await actualConfig.syncConfigToDaemon(
-      firstRunConfig(),
-      { allowOnboardingReset: true },
-    );
-
-    const bodies = fetchMock.mock.calls.map(([, init]) =>
-      JSON.parse(String((init as RequestInit).body)) as Record<string, unknown>
-    );
-    expect(bodies[0]).not.toHaveProperty('onboardingCompleted');
-    expect(bodies[1]).toMatchObject({ onboardingCompleted: true });
-    expect(bodies[2]).toMatchObject({ onboardingCompleted: false });
+    await waitFor(() => expect(settingsWrites().at(-1)).toEqual({ onboardingCompleted: false }));
   });
 
   it('does not let a pre-hydration direct-route callback downgrade daemon completion', async () => {
@@ -441,12 +409,8 @@ describe('App onboarding completion persistence', () => {
     });
 
     expect(screen.getByTestId('onboarding-completed').textContent).toBe('true');
-    expect(mockedSyncConfigToDaemon).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        onboardingCompleted: true,
-        agentId: 'claude-code',
-      }),
-    );
+    await waitFor(() => expect(settingsWrites().at(-1)).toEqual({ agentId: 'claude-code' }));
+    expect(settingsWrites().some((sent) => sent.onboardingCompleted === false)).toBe(false);
   });
 
   it('owns explicit reset in App and can persist completion again', async () => {
@@ -472,19 +436,14 @@ describe('App onboarding completion persistence', () => {
     await waitFor(() => {
       expect(screen.getByTestId('onboarding-completed').textContent).toBe('false');
     });
-    expect(mockedSyncConfigToDaemon).toHaveBeenLastCalledWith(
-      expect.objectContaining({ onboardingCompleted: false }),
-      { allowOnboardingReset: true },
-    );
+    await waitFor(() => expect(settingsWrites().at(-1)).toEqual({ onboardingCompleted: false }));
 
     act(() => {
       entryViewCapture.firstCompleteOnboarding?.();
     });
 
     expect(screen.getByTestId('onboarding-completed').textContent).toBe('true');
-    expect(mockedSyncConfigToDaemon).toHaveBeenLastCalledWith(
-      expect.objectContaining({ onboardingCompleted: true }),
-    );
+    await waitFor(() => expect(settingsWrites().at(-1)).toEqual({ onboardingCompleted: true }));
   });
 
   it('does not roll back an agent change while an agent refresh sync is pending', async () => {
@@ -495,12 +454,11 @@ describe('App onboarding completion persistence', () => {
 
     await waitFor(() => {
       expect(entryViewCapture.firstRefreshAgents).not.toBeNull();
-      expect(mockedSyncConfigToDaemon).toHaveBeenCalled();
+      expect(settingsWrites()).not.toEqual([]);
     });
 
-    mockedSyncConfigToDaemon.mockClear();
-    const pendingSync = deferred<void>();
-    mockedSyncConfigToDaemon.mockReturnValueOnce(pendingSync.promise);
+    const pendingSave = deferred<Response>();
+    vi.mocked(fetch).mockReset().mockReturnValue(pendingSave.promise);
 
     let refreshPromise: unknown;
     act(() => {
@@ -516,7 +474,7 @@ describe('App onboarding completion persistence', () => {
     expect(screen.getByTestId('agent-id').textContent).toBe('codex');
 
     await act(async () => {
-      pendingSync.resolve();
+      pendingSave.resolve(new Response('{}'));
       await refreshPromise;
     });
 

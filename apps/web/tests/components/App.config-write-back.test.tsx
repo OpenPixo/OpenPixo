@@ -9,8 +9,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppConfigPrefs } from '@openpixo/contracts';
 
 import { App } from '../../src/App';
+import { settingsWrites } from '../helpers/settings-writes';
 import type { AppConfig } from '../../src/types';
-import { fetchDaemonConfig, loadConfig, syncConfigToDaemon } from '../../src/state/config';
+import { fetchDaemonConfig, loadConfig } from '../../src/state/config';
 import {
   daemonIsLive,
   fetchAgentsStream,
@@ -63,7 +64,6 @@ vi.mock('../../src/state/config', async () => ({
   saveConfig: vi.fn(),
   fetchDaemonConfig: vi.fn(),
   fetchMediaProvidersFromDaemon: vi.fn().mockResolvedValue({ status: 'ok', providers: null }),
-  syncConfigToDaemon: vi.fn().mockResolvedValue(undefined),
   syncMediaProvidersToDaemon: vi.fn().mockResolvedValue(undefined),
 }));
 
@@ -137,21 +137,20 @@ describe('App settings write-back on load', () => {
     render(<App />);
     await settled();
     expect(screen.getByTestId('agent-id').textContent).toBe('claude');
-    expect(vi.mocked(syncConfigToDaemon)).not.toHaveBeenCalled();
+    expect(settingsWrites()).toEqual([]);
   });
 
   it('writes nothing when the daemon gave no answer, so it cannot overwrite what it holds', async () => {
     vi.mocked(fetchDaemonConfig).mockResolvedValue(null);
     render(<App />);
     await settled();
-    expect(vi.mocked(syncConfigToDaemon)).not.toHaveBeenCalled();
+    expect(settingsWrites()).toEqual([]);
   });
 
-  it('writes once what the daemon does not hold yet', async () => {
+  it('writes once what the daemon does not hold yet, and only that', async () => {
     vi.mocked(fetchDaemonConfig).mockResolvedValue({ ...heldByDaemon(), onboardingCompleted: false });
     render(<App />);
     await settled();
-    expect(vi.mocked(syncConfigToDaemon)).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(syncConfigToDaemon).mock.calls[0]?.[0]).toMatchObject({ onboardingCompleted: true, agentId: 'claude' });
+    expect(settingsWrites()).toEqual([{ onboardingCompleted: true }]);
   });
 });

@@ -14,9 +14,8 @@ import { resetProjectCoverSnapshots } from '../../src/lib/project-cover-cache';
 import { resetThumbnailLoadGateForTests } from '../../src/lib/thumbnail-load-gate';
 import { resetSharedCancellableGet } from '../../src/lib/shared-cancellable-get';
 import { resetProjectRunStatusStore } from '../../src/hooks/useProjectRunStatuses';
-import { resetSettingsStoreForTests } from '../../src/state/settings-store';
 
-beforeEach(() => {
+beforeEach(async () => {
   resetCoalescedGet();
   // useWorkspaceContext keeps the last resolved context at module scope so a
   // home-view remount does not flash the signed-out state; clear it too, or a
@@ -36,5 +35,6 @@ beforeEach(() => {
   // never seed the next.
   resetProjectRunStatusStore();
   // The settings store remembers that settings were read and which changes wait.
-  resetSettingsStoreForTests();
+  // Imported here, so that a file that mocks `state/config` gives the store its mock.
+  (await import('../../src/state/settings-store')).resetSettingsStoreForTests();
 });

@@ -245,6 +245,11 @@ describe('settingsChanges', () => {
     expect(settingsChanges(config({ theme: 'light' }), config({ theme: 'dark' }))).toEqual({});
   });
 
+  it('takes an empty setting and a missing one for the same', () => {
+    expect(settingsChanges(config({ agentApprovalModes: {}, customInstructions: '' }),
+      config({ agentApprovalModes: undefined, customInstructions: '' }))).toEqual({});
+  });
+
   it('never sends the keys and usage choice this window has not read', async () => {
     const held = { agentCliEnv: KEYS, telemetry: { metrics: true }, installationId: 'id', privacyDecisionAt: 5 };
     const daemon = await applied(held, config(), config({ agentId: 'codex' }));
@@ -295,9 +300,11 @@ describe('settingsChanges', () => {
 
 describe('settingsToHandOver', () => {
   it('names only what the daemon does not have', () => {
-    const held = { agentId: 'claude', projectLocations: [], defaultProjectLocationId: 'default', telemetry: { metrics: false } };
-
-    expect(settingsToHandOver(config({ agentId: 'claude', customInstructions: 'Be brief' }), held))
+    expect(settingsToHandOver(config({ agentId: 'claude', customInstructions: 'Be brief' }), { agentId: 'claude' }))
       .toEqual({ customInstructions: 'Be brief' });
+  });
+
+  it('does not pass a default off as a choice', () => {
+    expect(settingsToHandOver(config(), {})).toEqual({});
   });
 });
