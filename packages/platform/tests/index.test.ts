@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -582,11 +582,11 @@ describe("createCommandInvocation", () => {
       writeFileSync(join(dir, "tool.cmd"), `@"${process.execPath}" "%~dp0print.cjs" %*\r\n`);
       const args = ["--setting-sources", "", "--tools", "TodoWrite", "two words", ""];
       const invocation = createCommandInvocation({ command: join(dir, "tool.cmd"), args });
-      const out = execFileSync(invocation.command, invocation.args, {
+      const { stdout } = spawnSync(invocation.command, invocation.args, {
         encoding: "utf8",
         windowsVerbatimArguments: invocation.windowsVerbatimArguments === true,
       });
-      expect(JSON.parse(out)).toEqual(args);
+      expect(JSON.parse(stdout)).toEqual(args);
     } finally {
       rmSync(dir, { force: true, recursive: true });
     }
