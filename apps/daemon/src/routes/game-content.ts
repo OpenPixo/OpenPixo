@@ -1,13 +1,11 @@
 import type { Express, Request, Response } from 'express';
 import { gamePlanIsPending, isGameContentRequest } from '@openpixo/contracts';
-import { getProject } from '../db.js';
 import { applyGameContent, GameContentError, readGameContent } from '../game/content.js';
-import { bearerTokenFromRequest } from '../http/tool-request-auth.js';
+import { authorizeProjectCaller, GAME_PLAN_NOT_APPROVED } from '../http/project-caller.js';
 import { resolveProjectDir } from '../projects.js';
 import { checkpointStore } from '../projects/checkpoint-store.js';
 import type { ProjectMutations } from '../projects/mutations.js';
 import type { RouteDeps } from '../server-context.js';
-import { toolTokenRegistry } from '../tool-tokens.js';
 import { publicFileMutationHandler } from './public-file-mutation-handler.js';
 
 export interface RegisterGameContentRoutesDeps extends RouteDeps<'db' | 'http' | 'paths' | 'authorizeProjectRequest' | 'authorizeProjectToolRequest'> {
@@ -15,34 +13,22 @@ export interface RegisterGameContentRoutesDeps extends RouteDeps<'db' | 'http' |
 }
 
 export function registerGameContentRoutes(app: Express, ctx: RegisterGameContentRoutesDeps): void {
-  const { sendApiError, requireLocalDaemonRequest, isLocalSameOrigin, resolvedPortRef } = ctx.http;
+  const { sendApiError, requireLocalDaemonRequest } = ctx.http;
   const endpoint = '/api/projects/:id/game/content';
+  const planning = 'Approve the game plan before saving content';
 
   async function respond(req: Request, res: Response): Promise<void> {
     try {
       const id = String(req.params.id);
       const body: unknown = req.method === 'GET' ? undefined : req.body;
       const write = req.method === 'POST' && req.body?.action === 'replace';
-      const mode = write ? { mode: 'write' as const, capability: 'writeFiles' as const } : { mode: 'read' as const };
-      const token = bearerTokenFromRequest(req);
-      if (token?.startsWith('pixott_')) {
-        const grant = toolTokenRegistry.validate(token, { operation: write ? 'game:content:write' : 'game:content:read', endpoint });
-        if (!grant.ok || grant.grant.projectId !== id) {
-          sendApiError(res, 403, 'FORBIDDEN', 'A content token for this project is required');
-          return;
-        }
-        if (!await ctx.authorizeProjectToolRequest(res, id, mode)) return;
-      } else {
-        if (req.method === 'POST' && !isLocalSameOrigin(req, resolvedPortRef.current)) {
-          sendApiError(res, 403, 'FORBIDDEN', 'Local origin required');
-          return;
-        }
-        if (!await ctx.authorizeProjectRequest(req, res, id, mode)) return;
-      }
-      const project = getProject(ctx.db, id);
-      if (!project) { sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'Project not found'); return; }
+      const caller = await authorizeProjectCaller(ctx, req, res, id, { operation: write ? 'game:content:write' : 'game:content:read', write,
+        refusals: { token: 'A content token for this project is required', origin: 'Local origin required', planning } });
+      if (!caller) return;
+      const { project } = caller;
+      // The content table comes from the plan, so here the user waits for it too.
       if (write && gamePlanIsPending(project.metadata)) {
-        sendApiError(res, 409, 'GAME_PLAN_NOT_APPROVED', 'Approve the game plan before saving content');
+        sendApiError(res, 409, GAME_PLAN_NOT_APPROVED, planning);
         return;
       }
       const root = resolveProjectDir(ctx.paths.PROJECTS_DIR, id, project.metadata);
