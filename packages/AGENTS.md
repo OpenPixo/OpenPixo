@@ -16,7 +16,7 @@ Each directory below is a package under `packages/` with the matching `@openpixo
 | `registry-protocol` | Plugin registry schemas and backend interfaces for list, search, resolve, manifest, doctor and optional publish/yank. Implement network and storage elsewhere. |
 | `diagnostics` | Daemon and desktop log collection, redaction, manifests, crash discovery and ZIP export. |
 | `download` | Resumable, checksum-verified transfers, deduplication, locking, inspection, removal, copy-and-clear and pruning. Callers supply identity and storage base. |
-| `metatool` | Reusable hashing, checks and writes for local build metadata. Each tool owns its `meta.json`. |
+| `metatool` | Reusable hashing, checks and writes for local build metadata. Each tool owns its `meta.json`. Development-only helpers that `tools-dev` and test setups import from source: stale package builds and agent isolation. |
 | `release` | Pure channel, version, metadata, storage prefix, namespace and app identity rules. No files, GitHub/R2 calls, builds or workflows. |
 | `launcher-proto` | Launcher validation, paths, runtime and cleanup descriptors, target selection and after-quit arguments. Launchers own process orchestration. |
 | `standalone` | Signed distribution metadata, verified resources, generation state, namespace bindings and handoff to the selected launcher. Keep it independent of apps and shells. |

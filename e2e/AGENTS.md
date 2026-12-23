@@ -7,11 +7,14 @@ Paths here are relative to `e2e/`.
 
 ## Before running a suite
 
-The harness inherits the caller's environment. For offline tests clear
-`FAL_KEY` and `PIXO_FAL_KEY`, disable live gates and exclude real agent CLIs
-from the daemon's `PATH` and `*_BIN` settings. A fake first choice alone leaves
-automatic retries able to reach a real CLI. Use temporary server mocks and
-fixtures. Never use real provider accounts, keys, or a hands-on installation.
+The Vitest and Playwright configs remove agent CLIs, `*_BIN` settings and provider
+keys from the environment that every test and daemon inherits
+([isolation.ts](lib/tools-dev/isolation.ts)). The harness starts `tools-dev` with
+`--no-env-file`. An open `OPENPIXO_LIVE_*` gate switches the removal off for the
+whole run, so name only the live test file. `PIXO_E2E_*_BIN` still runs the real
+CLI you point it at. Scripts in `scripts/` started outside these configs are not
+covered. Use temporary server mocks and fixtures. Never use real provider
+accounts, keys, or a hands-on installation.
 
 Live provider tests and real-agent captures spend quota. They require explicit
 user approval **for that run**. Check the per-provider gates in
