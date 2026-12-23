@@ -124,7 +124,7 @@ it('names the price and the flag when the plan is full', async () => {
   await runPublishCli([], { pollMs: 0 });
   const text = errors.mock.calls.flat().join('\n');
   expect(text).toContain('100 credits, charged once');
-  expect(text).toContain('pixo publish --pay-extra-game');
+  expect(text).toContain('pixo publish --pay-extra-game --price 100');
   expect(process.exitCode).toBe(1);
 });
 
@@ -156,12 +156,37 @@ it('sends the agreement with --pay-extra-game and prints the result as JSON', as
   expect(JSON.parse(output.mock.calls[0]![0] as string)).toEqual(final);
 });
 
+it('sends the price the creator was told, and none for an agent', async () => {
+  replies([202, { job: extraRequired }]);
+  await runPublishCli(['--pay-extra-game', '--price', '90', '--no-build'], { pollMs: 0 });
+  expect(JSON.parse(request.mock.calls[0]![1].body as string)).toEqual({ payExtraGame: true, expectedCredits: 90, skipBuild: true });
+  // refused at another price, it is not published again by itself
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(errors.mock.calls.flat().join('\n')).toContain('--pay-extra-game --price 100');
+  vi.stubEnv('PIXO_TOOL_TOKEN', 'pixott_test');
+  request.mockClear();
+  replies([403, { error: { code: 'FORBIDDEN', message: 'The creator must confirm it.' } }]);
+  await runPublishCli(['--pay-extra-game', '--price', '100', '--no-build'], { pollMs: 0 });
+  expect(JSON.parse(request.mock.calls[0]![1].body as string)).toEqual({ payExtraGame: true, skipBuild: true });
+});
+
+it.each([
+  [['--price', '100'], '--price goes with --pay-extra-game.'],
+  [['--pay-extra-game', '--price', 'x'], '--price must be a whole number of credits.'],
+])('publishes nothing for %j', async (args, message) => {
+  replies();
+  await runPublishCli(args, { pollMs: 0 });
+  expect(request).not.toHaveBeenCalled();
+  expect(errors.mock.calls.flat().join('\n')).toContain(message);
+  expect(process.exitCode).toBe(1);
+});
+
 it('offers the extra game in status when the plan is full', async () => {
   replies([200, status(null, { publishPlan: { planRequired: false, sku: 'plan_starter_monthly_v3', maxLiveGames: 10, maxGameBytes: 104_857_600, liveGames: 10, extraGameCredits: 100, extraGames: 1 } })]);
   await runPublishCli(['status'], { pollMs: 0 });
   const text = output.mock.calls.flat().join('\n');
   expect(text).toContain('Extra games (paid once, not counted): 1');
-  expect(text).toContain('Publish this one for 100 credits, charged once: pixo publish --pay-extra-game');
+  expect(text).toContain('Publish this one for 100 credits, charged once: pixo publish --pay-extra-game --price 100');
 });
 
 it.each([false, true])('reports a refused request and exits 1 (json=%s)', async json => {

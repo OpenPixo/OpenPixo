@@ -8,7 +8,8 @@ import type { OpenPixoAccountService } from '../account/service.js';
 export type StoreAccount = Pick<OpenPixoAccountService, 'storePurchase' | 'entitlements' | 'storeDownload'>;
 
 export class StorePurchaseError extends Error {
-  constructor(readonly status: number, readonly code: ApiErrorCode, message: string) { super(message); }
+  /** `credits` is the item's price now, with STORE_PRICE_CHANGED. */
+  constructor(readonly status: number, readonly code: ApiErrorCode, message: string, readonly credits?: number) { super(message); }
 }
 
 const UNAVAILABLE = 'Buying Workshop items with credits opens soon.';
@@ -18,14 +19,15 @@ const ACCOUNT_ERRORS: Partial<Record<OpenPixoAccountErrorCode, [number, ApiError
   INSUFFICIENT_CREDITS: [402, 'INSUFFICIENT_CREDITS'],
   BILLING_SKU_UNKNOWN: [404, 'NOT_FOUND'],
   STORE_PURCHASE_UNAVAILABLE: [503, 'STORE_PURCHASE_UNAVAILABLE'],
+  STORE_PRICE_CHANGED: [409, 'STORE_PRICE_CHANGED'],
   ACCOUNT_NOT_CONFIGURED: [503, 'STORE_PURCHASE_UNAVAILABLE'],
   ACCOUNT_SECURE_STORAGE_UNAVAILABLE: [503, 'STORE_PURCHASE_UNAVAILABLE'],
 };
 
 /**
  * Spends credits on a paid Workshop item through the cloud entitlement endpoint.
- * Only the catalogue SKU leaves the daemon; the cloud prices it and charges an
- * item the account already owns only once.
+ * Only the catalogue SKU and the price the user agreed to leave the daemon; the
+ * cloud prices the item, charges that price or nothing, and an owned item only once.
  */
 export async function purchaseStoreItem(account: StoreAccount | undefined, entry: MarketplacePluginEntry,
   request: StorePurchaseRequest): Promise<StorePurchaseResponse> {
@@ -33,10 +35,13 @@ export async function purchaseStoreItem(account: StoreAccount | undefined, entry
   if (!account || !sku) throw new StorePurchaseError(503, 'STORE_PURCHASE_UNAVAILABLE', UNAVAILABLE);
   let result: Awaited<ReturnType<StoreAccount['storePurchase']>>;
   try {
-    result = await account.storePurchase(sku);
+    result = await (request.expectedCredits === undefined ? account.storePurchase(sku) : account.storePurchase(sku, request.expectedCredits));
   } catch (error) {
     const known = error instanceof AccountError ? ACCOUNT_ERRORS[error.code] : undefined;
-    if (known) throw new StorePurchaseError(known[0], known[1], (error as AccountError).message);
+    if (known) {
+      const { message, credits } = error as AccountError;
+      throw new StorePurchaseError(...known, credits === undefined ? message : `This item now costs ${credits} credits. Nothing was charged.`, credits);
+    }
     throw new StorePurchaseError(503, 'UPSTREAM_UNAVAILABLE', new AccountError('CLOUD_UNAVAILABLE').message);
   }
   if (result.itemName.toLowerCase() !== entry.name.toLowerCase()) {

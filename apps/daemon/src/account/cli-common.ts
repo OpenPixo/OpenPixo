@@ -66,3 +66,10 @@ export async function openAccountBrowser(url: string, noBrowser = false): Promis
   });
   if (!opened) console.error('Open the printed URL in your browser / 请在浏览器中打开上方链接。');
 }
+
+/** `--price <credits>`: the price the user was told and agrees to. Undefined when it was not given. */
+export function agreedPriceOption(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  if (!/^\d{1,9}$/u.test(value)) throw new Error('--price must be a whole number of credits.');
+  return Number(value);
+}

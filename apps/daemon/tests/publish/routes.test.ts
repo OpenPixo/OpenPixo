@@ -151,12 +151,17 @@ describe('publish', () => {
     expect(refused.job).toMatchObject({ phase: 'failed', error: { code: 'PUBLISH_EXTRA_GAME_REQUIRED', credits: 100 } });
     expect(refused.publishPlan).toMatchObject({ extraGameCredits: 100 });
     expect(build).not.toHaveBeenCalled();
-    const status = await publishAndWait({ payExtraGame: true });
+    const status = await publishAndWait({ payExtraGame: true, expectedCredits: 100 });
     expect(status.job).toMatchObject({ phase: 'done' });
-    expect(account.publishBegin.mock.calls[0]![0]).toMatchObject({ payExtraGame: true });
+    expect(account.publishBegin.mock.calls[0]![0]).toMatchObject({ payExtraGame: true, expectedCredits: 100 });
   });
 
-  it.each([[{ title: '' }], [{ title: 'x'.repeat(81) }], [{ title: 3 }], [{ acceptTerms: 'yes' }], [{ skipBuild: 1 }], [{ payExtraGame: 'yes' }], [[1]]])('rejects the body %j', async body => {
+  it('drops a price without the agreement to pay it', async () => {
+    expect((await publishAndWait({ expectedCredits: 100 })).job).toMatchObject({ phase: 'done' });
+    expect(account.publishBegin.mock.calls[0]![0]).not.toHaveProperty('expectedCredits');
+  });
+
+  it.each([[{ title: '' }], [{ title: 'x'.repeat(81) }], [{ title: 3 }], [{ acceptTerms: 'yes' }], [{ skipBuild: 1 }], [{ payExtraGame: 'yes' }], [{ payExtraGame: true, expectedCredits: -1 }], [{ payExtraGame: true, expectedCredits: '100' }], [{ payExtraGame: true, expectedCredits: null }], [[1]]])('rejects the body %j', async body => {
     expect((await request('/publish', 'POST', body)).status).toBe(400);
     expect(account.publishBegin).not.toHaveBeenCalled();
   });

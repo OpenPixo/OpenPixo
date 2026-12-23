@@ -1,11 +1,13 @@
 import { PRODUCT_CLI_NAME } from '@openpixo/contracts';
 import { parseArgs } from 'node:util';
 import { resolveDaemonUrl } from '../daemon-url.js';
-import type { ApiErrorResponse, StoreCatalogResponse, StoreInstallRequest, StoreInstallResponse, StoreItemDetail, StorePurchaseRequest, StorePurchaseResponse } from '@openpixo/contracts';
+import { agreedPriceOption } from '../account/cli-common.js';
+import type { ApiErrorResponse, StoreCatalogResponse, StoreInstallRequest, StoreInstallResponse, StoreItemDetail, StorePriceChangedDetails, StorePurchaseRequest, StorePurchaseResponse } from '@openpixo/contracts';
 
 const USAGE = `${PRODUCT_CLI_NAME} store list [--kind <kind>] [--engine <engine>] [--free|--paid] [--json]
 ${PRODUCT_CLI_NAME} store info <name> [--json]
-${PRODUCT_CLI_NAME} store buy <name> [--version <v>] [--json]
+${PRODUCT_CLI_NAME} store buy <name> [--version <v>] [--price <credits>] [--json]
+    Charges the price the Workshop lists, or the one given with --price; when it costs something else now, nothing is charged.
 ${PRODUCT_CLI_NAME} store install <name>[@version] [--project <id>] [--json]`;
 
 export async function runStoreCli(args: string[]): Promise<void> {
@@ -16,10 +18,26 @@ export async function runStoreCli(args: string[]): Promise<void> {
     if (!['list', 'info', 'install', 'buy'].includes(command!)) throw new Error(USAGE);
     const { values, positionals } = parseArgs({ args: args.slice(1), allowPositionals: true, options: {
       json: { type: 'boolean' }, kind: { type: 'string' }, engine: { type: 'string' }, version: { type: 'string' },
-      free: { type: 'boolean' }, paid: { type: 'boolean' }, project: { type: 'string' }, 'daemon-url': { type: 'string' },
+      free: { type: 'boolean' }, paid: { type: 'boolean' }, price: { type: 'string' }, project: { type: 'string' }, 'daemon-url': { type: 'string' },
     } });
     if (positionals.length !== (command === 'list' ? 0 : 1) || (values.free && values.paid)) throw new Error(USAGE);
+    const told = agreedPriceOption(values.price);
     const base = (await resolveDaemonUrl({ flagUrl: values['daemon-url'] ?? null })).replace(/\/$/, '');
+    const headers: Record<string, string> = { 'Content-Type': 'application/json', Origin: new URL(base).origin };
+    if (process.env.PIXO_TOOL_TOKEN) headers.authorization = `Bearer ${process.env.PIXO_TOOL_TOKEN}`;
+    /** The answer, or undefined once a refusal was printed. */
+    const send = async (route: string, body?: unknown): Promise<unknown> => {
+      const response = await fetch(`${base}${route}`, { method: body ? 'POST' : 'GET', headers, ...(body ? { body: JSON.stringify(body) } : {}) });
+      const result = await response.json();
+      if (response.ok) return result;
+      const error = (result as ApiErrorResponse).error, now = (error?.details as Partial<StorePriceChangedDetails> | undefined)?.credits;
+      if (json) console.log(JSON.stringify(result));
+      else console.error(`${error?.message ?? `Request failed (${response.status})`}${error?.code === 'STORE_PRICE_CHANGED' && now !== undefined
+        ? ` To buy it at this price: ${PRODUCT_CLI_NAME} store buy ${positionals[0]} --price ${now}` : ''}`);
+      process.exitCode = 1;
+      return undefined;
+    };
+    const item = (name: string) => `/api/store/items/${encodeURIComponent(name)}`;
     let route: string;
     let body: StoreInstallRequest | StorePurchaseRequest | undefined;
     if (command === 'list') {
@@ -28,9 +46,17 @@ export async function runStoreCli(args: string[]): Promise<void> {
       if (values.engine) query.set('engine', values.engine);
       if (values.free || values.paid) query.set('pricing', values.paid ? 'paid' : 'free');
       route = `/api/store/catalog${query.size ? `?${query}` : ''}`;
-    } else if (command === 'info') route = `/api/store/items/${encodeURIComponent(positionals[0]!)}`;
+    } else if (command === 'info') route = item(positionals[0]!);
     else if (command === 'buy') {
-      body = { name: positionals[0]!, ...(values.version !== undefined ? { version: values.version } : {}) };
+      // The price the user goes by: the one they gave, otherwise the one the Workshop lists. An agent may not buy, and names none.
+      let price = told;
+      if (process.env.PIXO_TOOL_TOKEN) price = undefined;
+      else if (price === undefined) {
+        const listed = await send(item(positionals[0]!)) as StoreItemDetail | undefined;
+        if (!listed) return;
+        if (listed.pricing.type === 'paid') price = listed.pricing.credits;
+      }
+      body = { name: positionals[0]!, ...(values.version !== undefined ? { version: values.version } : {}), ...(price !== undefined ? { expectedCredits: price } : {}) };
       route = '/api/store/purchase';
     } else {
       const specifier = positionals[0]!;
@@ -41,15 +67,8 @@ export async function runStoreCli(args: string[]): Promise<void> {
         ...(projectId ? { projectId } : {}) };
       route = '/api/store/install';
     }
-    const headers: Record<string, string> = { 'Content-Type': 'application/json', Origin: new URL(base).origin };
-    if (process.env.PIXO_TOOL_TOKEN) headers.authorization = `Bearer ${process.env.PIXO_TOOL_TOKEN}`;
-    const response = await fetch(`${base}${route}`, { method: body ? 'POST' : 'GET', headers,
-      ...(body ? { body: JSON.stringify(body) } : {}) });
-    const result = await response.json();
-    if (!response.ok) {
-      if (json) console.log(JSON.stringify(result)); else console.error((result as ApiErrorResponse).error?.message ?? `Request failed (${response.status})`);
-      process.exitCode = 1; return;
-    }
+    const result = await send(route, body);
+    if (result === undefined) return;
     if (json) console.log(JSON.stringify(result, null, 2));
     else if (command === 'list') console.log((result as StoreCatalogResponse).items.map(item =>
       `${item.name}@${item.version}\t${item.kind}\t${priceText(item)}${builtInNote(item)}`).join('\n'));

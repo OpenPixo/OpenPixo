@@ -89,11 +89,19 @@ export interface WorkshopPackManifest {
   animations: Array<{ name: string; frames: string[]; fps: number }>;
 }
 
-/** Spend credits on a paid Workshop item. The cloud prices it by SKU; the client never sends an amount. */
+/** Spend credits on a paid Workshop item. The cloud prices it by SKU. */
 export interface StorePurchaseRequest {
   name: string;
   version?: string;
+  /**
+   * The price the user saw and agreed to. When the item costs something else now, the answer is STORE_PRICE_CHANGED
+   * with `StorePriceChangedDetails`, and nothing is charged. Without it the item costs what it costs now.
+   */
+  expectedCredits?: number;
 }
+
+/** `error.details` of STORE_PRICE_CHANGED: the price now, when the cloud said it. */
+export interface StorePriceChangedDetails { credits: number }
 
 export interface StorePurchaseResponse {
   name: string;

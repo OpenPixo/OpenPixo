@@ -202,13 +202,17 @@ describe('from a portrait to a moving character', () => {
       ['/motion/portraits', 'POST', { text: 'x' }], ['/motion/portraits', 'POST', { text: 'x'.repeat(601) }], ['/motion/portraits', 'POST', { text: 'a fox', requestId: 'short' }],
       ['/motion/jobs', 'POST', { portraitId: PORTRAIT, name: '', requestId: 'request-1' }], ['/motion/jobs', 'POST', { portraitId: PORTRAIT, name: 'x'.repeat(41), requestId: 'request-1' }], ['/motion/jobs', 'POST', { portraitId: '../x', name: 'Fox', requestId: 'request-1' }],
       [`/motion/characters/${CHARACTER}`, 'PATCH', { name: ' ' }],
+      ...[-1, 1.5, 'four', '', null].flatMap(expectedCredits => [
+        ['/motion/portraits', 'POST', { text: 'a fox', expectedCredits }], ['/motion/jobs', 'POST', { portraitId: PORTRAIT, name: 'Fox', requestId: 'request-1', expectedCredits }],
+        ['/motion/living-cg', 'POST', { name: 'Fox', picture: { type: 'image/png', data: PNG.toString('base64') }, expectedCredits }],
+      ] as const),
     ] as const) expect((await call(route, method, body)).status, JSON.stringify(body)).toBe(400);
     for (const route of ['/motion/characters/..%2fx', '/motion/portraits/x', `/motion/characters/a.b.c.d.e.f/file`]) expect((await call(route)).status, route).toBe(404);
     expect(asked).toEqual([]);
   });
 
   it('passes on the cloud\'s codes with its own words', async () => {
-    for (const code of ['MOTION_PORTRAIT_LIMIT', 'MOTION_PORTRAIT_USED', 'INSUFFICIENT_CREDITS', 'MOTION_PAUSED']) {
+    for (const code of ['MOTION_PRICE_CHANGED', 'MOTION_PORTRAIT_LIMIT', 'MOTION_PORTRAIT_USED', 'INSUFFICIENT_CREDITS', 'MOTION_PAUSED']) {
       cloud = () => new Response(JSON.stringify({ error: { code, message: 'SECRET' } }), { status: 409 });
       expect((await call('/motion/jobs', 'POST', { portraitId: PORTRAIT, name: 'Fox', requestId: 'request-1' })).json.error).toMatchObject({ code, message: expect.stringMatching(/\w/u) });
     }
@@ -327,6 +331,23 @@ describe('an agent', () => {
     expect((await call('/motion/jobs', 'POST', { portraitId: PORTRAIT, name: 'Fox', requestId: 'request-1' })).status).toBe(403);
     expect((await call('/motion/living-cg', 'POST', cgForm)).status).toBe(403);
     expect(asked).toEqual([]);
+  });
+
+  it('sends the price the user agreed to with a portrait, a character and a Living CG', async () => {
+    await call('/motion/portraits', 'POST', { text: 'a knight', requestId: 'request-agreed-1', expectedCredits: 4 });
+    expect(asked.at(-1)!.body).toEqual({ text: 'a knight', requestId: 'request-agreed-1', expectedCredits: 4 });
+    // the page and the command line send a form
+    const form = pictureForm(PNG);
+    form.append('expectedCredits', '7');
+    await call('/motion/portraits', 'POST', form);
+    expect(asked.at(-1)!.body).toMatchObject({ picture: { type: 'image/png' }, expectedCredits: 7 });
+    await call('/motion/jobs', 'POST', { portraitId: PORTRAIT, name: 'Fox', requestId: 'request-agreed-2', expectedCredits: 60 });
+    expect(asked.at(-1)!.body).toEqual({ portraitId: PORTRAIT, name: 'Fox', requestId: 'request-agreed-2', expectedCredits: 60 });
+    const cg = new FormData();
+    for (const [name, value] of [['name', 'Lu Cheng'], ['removeUi', 'true'], ['hairBangs', 'true'], ['parallax', 'true'], ['requestId', 'request-agreed-3'], ['expectedCredits', '105']] as const) cg.append(name, value);
+    cg.append('picture', new Blob([new Uint8Array(PNG)]), 'cg.png');
+    expect((await call('/motion/living-cg', 'POST', cg)).status).toBe(200);
+    expect(asked.at(-1)!.body).toMatchObject({ requestId: 'request-agreed-3', expectedCredits: 105 });
   });
 
   it('forwards full-body portrait mode and user-only Living CG orders', async () => {

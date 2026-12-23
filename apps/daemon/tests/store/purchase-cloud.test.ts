@@ -44,6 +44,25 @@ it('posts only the SKU with the user token and returns the parsed purchase', asy
   expect(request!.headers.authorization).toBe(`Bearer ${ACCESS}`);
 });
 
+it('sends the price the user agreed to, and passes on the new one when the cloud refuses it', async () => {
+  await purchaseStoreItem(account, ENTRY, { name: ENTRY.name, expectedCredits: 600 });
+  expect(calls('/functions/v1/store-purchase')[0]!.body).toEqual({ sku: 'workshop.pixel-dungeon-kit', expectedCredits: 600 });
+
+  const answer = (credits: unknown) => cloud.handlers.set('POST /functions/v1/store-purchase', () => ({ status: 409,
+    body: { error: { code: 'STORE_PRICE_CHANGED', message: 'cloud text', credits } } }));
+  const buy = () => purchaseStoreItem(account, ENTRY, { name: ENTRY.name, expectedCredits: 600 }).catch(cause => cause);
+  for (const credits of [750, 0]) {
+    answer(credits);
+    const error = await buy();
+    expect(error).toMatchObject({ status: 409, code: 'STORE_PRICE_CHANGED', credits });
+    expect(error.message).toBe(`This item now costs ${credits} credits. Nothing was charged.`);
+  }
+  // a price that is no price is left out, and the refusal stays
+  answer('750');
+  expect(await buy()).toMatchObject({ status: 409, code: 'STORE_PRICE_CHANGED', credits: undefined,
+    message: 'The price of this item has changed. Nothing was charged.' });
+});
+
 it('passes INSUFFICIENT_CREDITS and paused purchases through as store errors', async () => {
   for (const [code, status] of [['INSUFFICIENT_CREDITS', 402], ['STORE_PURCHASE_UNAVAILABLE', 503]] as const) {
     cloud.handlers.set('POST /functions/v1/store-purchase', () => ({ status, body: { error: { code, message: 'cloud text' } } }));

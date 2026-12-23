@@ -90,6 +90,11 @@ export interface PublishRequest {
    * Refused from an agent token: only the creator can spend credits on this.
    */
   payExtraGame?: boolean;
+  /**
+   * With `payExtraGame`: the price the creator saw and agreed to. When it is another one now, a publish that would be
+   * charged is refused with PUBLISH_EXTRA_GAME_REQUIRED and the price now. Without it the price is the one now.
+   */
+  expectedCredits?: number;
 }
 
 export interface PublishStartResponse {

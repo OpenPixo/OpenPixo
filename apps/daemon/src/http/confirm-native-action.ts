@@ -32,6 +32,8 @@ export function confirmationMessage(scope: UserApprovalSignRequest, method: stri
     field('Minor units / 最小货币单位', body.expectedChargeMinor);
   }
   if (scope.action.startsWith('store-')) field('Item / 商品', body.name);
+  // The cloud charges this price or nothing, so it is what a Yes here can cost.
+  if (scope.action === 'store-purchase' || scope.action === 'motion-order') field('Credits / 积分', body.expectedCredits);
   if (scope.action === 'style-reference') {
     lines.push(body.autoReference === true
       ? 'Automatic image sharing with the image generator ON / 自动向图像生成服务发送参考图，开启'

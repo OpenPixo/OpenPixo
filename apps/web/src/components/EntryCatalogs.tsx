@@ -46,9 +46,9 @@ function createWorkshop(locale: Locale) {
       }
       return entry;
     },
-    // A completed purchase or installation beats any earlier GET, including
-    // a read started on hover. Never carry a change into a different account.
-    update(name: string, change: Pick<StoreCatalogItem, 'owned' | 'installedVersion'>) {
+    // A completed purchase or installation, or a price the cloud just named, beats any earlier GET,
+    // including a read started on hover. Never carry a change into a different account.
+    update(name: string, change: Partial<Pick<StoreCatalogItem, 'owned' | 'installedVersion' | 'pricing'>>) {
       const { value, pending } = catalog.get();
       if (value) catalog.set({ items: value.items.map(item => item.name === name ? { ...item, ...change } : item) });
       else if (pending) void catalog.refresh({ force: true });

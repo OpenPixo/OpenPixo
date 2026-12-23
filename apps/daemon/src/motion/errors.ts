@@ -5,6 +5,7 @@ const ERRORS: Record<MotionApiErrorCode, [status: number, message: string]> = {
   ACCOUNT_SIGNED_OUT: [401, 'Sign in to your OpenPixo account first.'],
   CLOUD_UNAVAILABLE: [503, 'OpenPixo cloud is temporarily unavailable. Please try again.'],
   INSUFFICIENT_CREDITS: [402, 'Not enough credits for this.'],
+  MOTION_PRICE_CHANGED: [409, 'The price has changed. Nothing was charged. Look at the new price before you order again.'],
   MOTION_PAUSED: [503, 'Moving characters are temporarily paused.'],
   MOTION_REQUEST_INVALID: [400, 'This request is not valid.'],
   MOTION_REQUEST_CONFLICT: [409, 'This request id was already used for something else.'],

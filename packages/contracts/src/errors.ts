@@ -11,6 +11,7 @@ export const API_ERROR_CODES = [
   'STORE_PURCHASE_REQUIRED',
   // Spending credits on Workshop items is not live yet (cloud entitlements pending).
   'STORE_PURCHASE_UNAVAILABLE',
+  'STORE_PRICE_CHANGED',
   'INSUFFICIENT_CREDITS',
   // The OpenPixo-credits agent model refused the run: paused by the operator, or
   // a per-run / daily token cap was reached. Not retryable as-is.

@@ -38,23 +38,28 @@ export const fetchMotionStatus = (): Promise<MotionStatus> => json('/api/motion/
 export const fetchMotionCharacters = async (signal?: AbortSignal): Promise<MotionCharactersResponse> =>
   (await send('/api/motion/characters', 'GET', undefined, undefined, signal)).json();
 export const fetchMotionCharacter = (id: string): Promise<MotionCharacter> => json(of(id));
+/** `expectedCredits`, here and below: the price on the button. Another price is refused and nothing is charged. */
+type AgreedPrice = number | null;
 /** Paid per portrait, within the daily limit. The same request id again answers the same portrait. */
-export function paintPortrait(text: string, picture: File | null, requestId: string, mode?: MotionRigMode): Promise<MotionPortrait> {
+export function paintPortrait(text: string, picture: File | null, requestId: string, expectedCredits: AgreedPrice, mode?: MotionRigMode): Promise<MotionPortrait> {
   const form = new FormData();
   form.append('text', text);
   form.append('requestId', requestId);
+  if (expectedCredits !== null) form.append('expectedCredits', String(expectedCredits));
   if (mode) form.append('mode', mode);
   if (picture) form.append('picture', picture, picture.name || 'picture');
   return json('/api/motion/portraits', 'POST', form, 'motion-portrait');
 }
 export const fetchPortrait = (id: string): Promise<MotionPortrait> => json(`/api/motion/portraits/${encodeURIComponent(id)}`);
 /** Spends credits. The same request id again answers the same job. */
-export const orderMotion = (portraitId: string, name: string, requestId: string): Promise<MotionJob> => json('/api/motion/jobs', 'POST', { portraitId, name, requestId }, 'motion-order');
+export const orderMotion = (portraitId: string, name: string, requestId: string, expectedCredits: AgreedPrice): Promise<MotionJob> =>
+  json('/api/motion/jobs', 'POST', { portraitId, name, requestId, ...(expectedCredits === null ? {} : { expectedCredits }) }, 'motion-order');
 /** Spends credits directly to animate an uploaded illustration without changing its pose. */
-export function orderLivingCg(opts: { name: string; picture: File; removeUi: boolean; hairBangs: boolean; parallax: boolean; requestId: string }): Promise<MotionJob> {
+export function orderLivingCg(opts: { name: string; picture: File; removeUi: boolean; hairBangs: boolean; parallax: boolean; requestId: string; expectedCredits: AgreedPrice }): Promise<MotionJob> {
   const form = new FormData();
   form.append('name', opts.name);
   form.append('requestId', opts.requestId);
+  if (opts.expectedCredits !== null) form.append('expectedCredits', String(opts.expectedCredits));
   form.append('removeUi', String(opts.removeUi));
   form.append('hairBangs', String(opts.hairBangs));
   form.append('parallax', String(opts.parallax));

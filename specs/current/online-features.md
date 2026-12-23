@@ -62,6 +62,8 @@ per game (bounds overshoot between settlements).
     OpenPixo to publish more games for 100 credits each."
   - with it, and spendable credits below the price: the existing `INSUFFICIENT_CREDITS`.
   - with it and enough credits: mark the share `extra_pending` and go on.
+  - `expectedCredits?` beside it is the price the creator agreed to. When it is not the price now, the
+    cloud answers as without `payExtraGame`: the refusal with the price now where a charge is due.
 - The charge happens when the version activates (`publish_pending` / finish), once, with the ledger
   idempotency key `extra-game:<shareId>`, and sets `extra_paid_at`. A failed upload charges nothing.
   Spendable credits are the same ones generation spends.
@@ -73,7 +75,8 @@ per game (bounds overshoot between settlements).
 - Contracts (`api/publish.ts`): `PublishRequest.payExtraGame?`, `PublishPlan.extraGameCredits?` and
   `extraGames?`, `PublishedGame.extraPaid?`, error code `PUBLISH_EXTRA_GAME_REQUIRED`.
 - The daemon refuses `payExtraGame` from an agent token (403, a message telling the agent to ask the
-  creator to confirm in the Share dialog). `pixo publish --pay-extra-game` for the creator.
+  creator to confirm in the Share dialog). `pixo publish --pay-extra-game` for the creator, with
+  `--price <credits>` to agree to that price only. The Share dialog always sends the price it showed.
 - Share dialog: when the plan count is full, before the creator presses Publish, say so and offer
   **Publish for 100 credits** (one click, shows balance) and **Upgrade plan**. Too few credits offers
   **Buy credits**. The same panel appears if the cloud answers `PUBLISH_EXTRA_GAME_REQUIRED`.

@@ -420,6 +420,75 @@ describe('a paid order whose answer is lost', () => {
   });
 });
 
+describe('a price that changed', () => {
+  /** The service, whose price is `now`: another agreed one is refused, as the cloud does. */
+  function priced(path: string, now: number, change: Partial<MotionStatus['service'] & object>) {
+    const base = fetchMock.getMockImplementation() as (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+    const agreed: number[] = [], numbers: string[] = [];
+    fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) !== path || init?.method !== 'POST') return base(input, init);
+      const body = init.body instanceof FormData ? Object.fromEntries(init.body) : JSON.parse(String(init.body)) as Record<string, unknown>;
+      agreed.push(Number(body.expectedCredits)); numbers.push(String(body.requestId));
+      if (Number(body.expectedCredits) === now) return base(input, init);
+      status = { ...status, service: { ...status.service!, ...change } };
+      return Promise.resolve(Response.json({ error: { code: 'MOTION_PRICE_CHANGED', message: '' } }, { status: 409 }));
+    });
+    return { agreed, numbers };
+  }
+  const press = async (button: string): Promise<void> => { await act(async () => { fireEvent.click(screen.getByTestId(button)); }); await flush(); };
+  beforeEach(() => { localStorage.clear(); available = 1000; });
+
+  it.each([
+    ['portrait', '/api/motion/portraits', 'motion-paint', 4, 5, { portraitPrice: 5 }, async () => {
+      await show({ characterId: MOTION_NEW });
+      fireEvent.change(screen.getByTestId('motion-text'), { target: { value: 'a fox knight' } });
+    }],
+    ['character', '/api/motion/jobs', 'motion-make', 60, 75, { price: 75 }, async () => {
+      localStorage.setItem('openpixo.motion.portrait', PORTRAIT);
+      painted = portrait({ state: 'ready', expiresAt: '2999-01-01T00:00:00.000Z' });
+      await show({ characterId: MOTION_NEW });
+      fireEvent.click(screen.getByTestId('motion-use'));
+      fireEvent.change(screen.getByTestId('motion-name'), { target: { value: 'Fox' } });
+    }],
+    ['Living CG', '/api/motion/living-cg', 'motion-cg-make', 90, 110, { livingCgPrice: 110 }, async () => {
+      await show({ characterId: MOTION_NEW_CG });
+      fireEvent.change(screen.getByTestId('motion-cg-input'), { target: { files: [new File(['png'], 'lu.png', { type: 'image/png' })] } });
+    }],
+  ] as const)('of a %s is shown and asked about again, never paid by itself', async (_what, path, button, old, now, change, open) => {
+    const { agreed, numbers } = priced(path, now, change);
+    await open();
+    expect(screen.getByTestId(button).textContent).toContain(String(old));
+    await press(button);
+    expect(agreed).toEqual([old]);
+    expect(screen.getByRole('alert').textContent).toBe('The price has changed. Nothing was charged. Look at the new price before you pay.');
+    expect(screen.getByTestId(button).textContent).toContain(String(now));
+    await press(button);
+    expect(agreed).toEqual([old, now]);
+    expect(numbers[1]).not.toBe(numbers[0]);
+  });
+
+  it('answers a lost order with what became of it, and only then with the new price', async () => {
+    const { agreed, numbers } = priced('/api/motion/portraits', 5, { portraitPrice: 5 });
+    const refusing = fetchMock.getMockImplementation() as (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+    let lose = true;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const answer = await refusing(input, init);
+      return lose && String(input) === '/api/motion/portraits' ? Response.json({ error: { code: 'CLOUD_UNAVAILABLE', message: '' } }, { status: 503 }) : answer;
+    });
+    await show({ characterId: MOTION_NEW });
+    fireEvent.change(screen.getByTestId('motion-text'), { target: { value: 'a fox knight' } });
+    await press('motion-paint');
+    expect(screen.getByRole('alert').textContent).toContain('charged twice');
+    lose = false;
+    // the same order at the price it was placed at
+    await press('motion-paint');
+    expect(agreed).toEqual([4, 4]);
+    expect(numbers[1]).toBe(numbers[0]);
+    // it was never placed, so nothing may have gone through any more
+    expect(screen.getByRole('alert').textContent).toBe('The price has changed. Nothing was charged. Look at the new price before you pay.');
+  });
+});
+
 describe('waiting for a portrait', () => {
   beforeEach(() => { localStorage.clear(); });
   const polls = (): number => fetchMock.mock.calls.filter(([url]) => String(url) === `/api/motion/portraits/${PORTRAIT}`).length;

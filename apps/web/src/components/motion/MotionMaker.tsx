@@ -39,7 +39,8 @@ const unsure = (error: unknown): boolean => { const code = motionErrorCode(error
 const refusedHere = (error: unknown): boolean => error instanceof MotionRequestError && error.code === null && error.status >= 400 && error.status < 500;
 const ANSWERS: PaidAnswers = {
   unanswered: error => unsure(error) && !refusedHere(error),
-  numberRefused: error => motionErrorCode(error) === 'MOTION_REQUEST_CONFLICT',
+  // The cloud looks for the order before it compares prices, so a changed price also says that it was never placed.
+  numberRefused: error => ['MOTION_REQUEST_CONFLICT', 'MOTION_PRICE_CHANGED'].includes(motionErrorCode(error) ?? ''),
 };
 
 /** What is being made. The page holds it, so a look at a character loses nothing. */
@@ -151,16 +152,18 @@ export function MotionCreate({ maker, service, available, sampleId, balance, onB
   const characterOrder = (portrait: MotionPortrait): PaidOrder => ({ what: { kind: 'motion-character', portraitId: portrait.id }, price: makePriceOf(portrait) });
   const cgOrder: PaidOrder = { what: { kind: 'motion-living-cg', picture, removeUi: cgRemoveUi }, price: cgPrice };
 
-  async function buy<T>(order: PaidOrder, send: (number: string) => Promise<T>): Promise<PaidResult<T>> {
+  async function buy<T>(order: PaidOrder, send: (number: string, price: number | null) => Promise<T>): Promise<PaidResult<T>> {
     setError(null);
     setCredits(false);
     const result = await pay(order, send);
+    // The buttons have to show the new price before the user is asked again.
+    if ('error' in result && motionErrorCode(result.error) === 'MOTION_PRICE_CHANGED') await refreshMotionStatus();
     if (alive.current && 'error' in result) setError(errorText(t, result.error));
     return result;
   }
 
   async function paint(): Promise<void> {
-    const result = await buy(portraitOrder, number => paintPortrait(text.trim(), picture, number, rigMode === 'full' ? 'full' : undefined));
+    const result = await buy(portraitOrder, (number, price) => paintPortrait(text.trim(), picture, number, price, rigMode === 'full' ? 'full' : undefined));
     if (result.kind !== 'paid') return;
     // Paid for, so it is kept even when the user left meanwhile.
     const portrait = result.value;
@@ -178,14 +181,14 @@ export function MotionCreate({ maker, service, available, sampleId, balance, onB
   }
 
   async function order(portrait: MotionPortrait): Promise<void> {
-    settle(await buy(characterOrder(portrait), number => orderMotion(portrait.id, name.trim(), number)));
+    settle(await buy(characterOrder(portrait), (number, price) => orderMotion(portrait.id, name.trim(), number, price)));
   }
 
   async function submitLivingCg(): Promise<void> {
     if (!picture) return;
     const finalName = name.trim() || nameFromFile(picture.name) || 'Living CG';
-    settle(await buy(cgOrder, number => orderLivingCg({
-      name: finalName, picture, removeUi: cgRemoveUi, hairBangs: true, parallax: true, requestId: number,
+    settle(await buy(cgOrder, (number, price) => orderLivingCg({
+      name: finalName, picture, removeUi: cgRemoveUi, hairBangs: true, parallax: true, requestId: number, expectedCredits: price,
     })));
   }
 

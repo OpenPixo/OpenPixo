@@ -213,6 +213,7 @@ export function StoreItemPage({ name, projects, onTryExample, onStartGameWithPac
           </div>
           <BuyDialog item={item} open={buyOpen} onClose={() => setBuyOpen(false)}
             onPurchased={bought => workshop.update(bought.name, { owned: true })}
+            onPriceChanged={(changed, credits) => workshop.update(changed.name, { pricing: { ...changed.pricing, credits } })}
             onGetCredits={onOpenAccount} />
         </> : null}
         {error ? <div className={styles.error} role="alert"><p>{error}</p>{errorReason ? <p className={styles.errorReason}>{t('workshop.pack.reason', { reason: errorReason })}</p> : null}{!item ? <Button onClick={() => void detail.refresh({ force: true })}>{t('store.retry')}</Button> : null}</div> : null}

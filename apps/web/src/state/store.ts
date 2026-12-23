@@ -36,7 +36,8 @@ export function openGenerate(projectId?: string, replace = false): void {
 
 /** A failed Workshop request, carrying the daemon's error code so the UI can pick a state instead of parsing text. */
 export class StoreRequestError extends Error {
-  constructor(message: string, readonly code: string | null, readonly status: number) {
+  /** `credits` is the item's price now, with STORE_PRICE_CHANGED. */
+  constructor(message: string, readonly code: string | null, readonly status: number, readonly credits?: number) {
     super(message);
     this.name = 'StoreRequestError';
   }
@@ -51,12 +52,13 @@ async function storeRequest<T>(route: string, body?: StoreInstallRequest | Store
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   } : signal ? { signal } : undefined;
   const response = approval ? await fetchAsUser(approval, route, init) : await fetch(route, init);
-  const result = await response.json().catch(() => null) as { error?: { code?: unknown; message?: unknown } | string } | null;
+  const result = await response.json().catch(() => null) as { error?: { code?: unknown; message?: unknown; details?: { credits?: unknown } } | string } | null;
   if (!response.ok) {
     const error = typeof result?.error === 'object' ? result.error : undefined;
     const message = typeof error?.message === 'string' ? error.message
       : typeof result?.error === 'string' ? result.error : 'Request failed (' + response.status + ')';
-    throw new StoreRequestError(message, typeof error?.code === 'string' ? error.code : null, response.status);
+    const credits = error?.details?.credits;
+    throw new StoreRequestError(message, typeof error?.code === 'string' ? error.code : null, response.status, typeof credits === 'number' ? credits : undefined);
   }
   return result as T;
 }
@@ -76,7 +78,7 @@ export function installStoreItem(body: StoreInstallRequest): Promise<StoreInstal
   return storeRequest('/api/store/install', body);
 }
 
-/** Spends credits on a paid item. The daemon prices it; the client never sends an amount. */
+/** Spends credits on a paid item: `expectedCredits`, the price the user saw, or nothing at all. */
 export async function purchaseStoreItem(body: StorePurchaseRequest): Promise<StorePurchaseResponse> {
   return storeRequest('/api/store/purchase', body, { action: 'store-purchase', projectId: null });
 }

@@ -33,7 +33,7 @@ beforeEach(async () => {
   await new Promise<void>(done => server.listen(0, '127.0.0.1', () => done()));
   url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 });
-afterEach(async () => { vi.restoreAllMocks(); process.exitCode = 0; server.closeAllConnections(); await new Promise(done => server.close(done)); await rm(dir, { recursive: true, force: true }); });
+afterEach(async () => { vi.restoreAllMocks(); vi.unstubAllEnvs(); process.exitCode = 0; server.closeAllConnections(); await new Promise(done => server.close(done)); await rm(dir, { recursive: true, force: true }); });
 const run = async (...args: string[]): Promise<void> => { process.exitCode = 0; await runMotionCli([...args, '--daemon-url', url]); };
 const AWAY: [number, unknown] = [503, { error: { code: 'CLOUD_UNAVAILABLE', message: 'away' } }];
 const json = (): any => JSON.parse(out.join('\n'));
@@ -131,6 +131,70 @@ describe('pixo motion order', () => {
     answers = (route) => route === '/motion/service' ? [200, service] : route === '/motion/jobs' ? [200, job('waiting')] : [200, job('failed', { errorCode: 'MOTION_BUILD_FAILED' })];
     await run('order', PORTRAIT, '--name', 'Fox', '--yes', '--wait');
     expect(err.join('\n')).toContain('Nothing was charged');
+    expect(process.exitCode).toBe(5);
+  });
+});
+
+describe('the price that was agreed', () => {
+  const sentPrices = (): unknown[] => asked.filter(a => a.method === 'POST').map(a => a.body.startsWith('{') ? (JSON.parse(a.body) as { expectedCredits?: number }).expectedCredits
+    : Number(/name="expectedCredits"\r\n\r\n([^\r]+)/u.exec(a.body)?.[1] ?? Number.NaN));
+  const commands: [string, () => string[], number][] = [
+    ['portrait', () => ['portrait', '--text', 'a fox knight'], 4],
+    ['full-body order', () => ['order', PORTRAIT, '--name', 'Fox'], 320],
+    ['Living CG', () => ['living-cg', '--image', path.join(dir, 'cg.png'), '--name', 'Lu Cheng', '--remove-ui'], 105],
+  ];
+  beforeEach(async () => {
+    await writeFile(path.join(dir, 'cg.png'), 'CG-BYTES');
+    answers = (route, method) => route === '/motion/service' ? [200, service] : method === 'GET' ? [200, portrait('ready', 'full')]
+      : route === '/motion/portraits' ? [200, portrait('painting')] : [200, job('waiting')];
+  });
+
+  it.each(commands)('of a %s is shown, and goes with the order that names it', async (_what, args, price) => {
+    await run(...args());
+    expect(out.join('\n')).toContain(`Add --yes --price ${price} to `);
+    expect(sentPrices()).toEqual([]);
+    await run(...args(), '--yes', '--price', String(price));
+    expect(sentPrices()).toEqual([price]);
+    expect(process.exitCode).toBe(0);
+  });
+
+  it.each(commands)('of a %s is said and sent when only --yes is given', async (_what, args, price) => {
+    await run(...args(), '--yes');
+    expect(err.join('\n')).toContain(`Price: ${price} credits.`);
+    expect(sentPrices()).toEqual([price]);
+  });
+
+  it.each(commands)('of a %s places no order when it is not the price now', async (_what, args, price) => {
+    await run(...args(), '--yes', '--price', '3');
+    expect(err.join('\n')).toContain(`The price is now ${price} credits, not 3. Nothing was charged.`);
+    expect(process.exitCode).toBe(5);
+    out.length = 0;
+    await run(...args(), '--yes', '--price', '3', '--json');
+    expect(json()).toMatchObject({ error: { code: 'MOTION_PRICE_CHANGED' }, price });
+    expect(sentPrices()).toEqual([]);
+  });
+
+  it.each(commands)('of a %s that changed on the way is asked about once, not again at the new price', async (_what, args, price) => {
+    const before = answers;
+    answers = (route, method) => method === 'POST' ? [409, { error: { code: 'MOTION_PRICE_CHANGED', message: 'The price has changed. Nothing was charged.' } }] : before(route, method);
+    await run(...args(), '--yes');
+    expect(sentPrices()).toEqual([price]);
+    expect(err.join('\n')).toContain('The price has changed. Nothing was charged.');
+    expect(process.exitCode).toBe(5);
+  });
+
+  it.each(commands)('of a %s is never named by an agent', async (_what, args) => {
+    vi.stubEnv('PIXO_TOOL_TOKEN', 'agent-token');
+    answers = (route, method) => method === 'POST' ? [403, { error: { code: 'MOTION_USER_ONLY', message: 'Only the user can do this.' } }] : route === '/motion/service' ? [200, service] : [200, portrait('ready', 'full')];
+    await run(...args(), '--yes', '--price', '1');
+    const posts = asked.filter(a => a.method === 'POST');
+    expect(posts).toHaveLength(1);
+    expect(posts[0]!.body).not.toContain('expectedCredits');
+  });
+
+  it('must be a whole number', async () => {
+    await run('portrait', '--text', 'a fox knight', '--yes', '--price', 'four');
+    expect(asked).toEqual([]);
     expect(process.exitCode).toBe(5);
   });
 });

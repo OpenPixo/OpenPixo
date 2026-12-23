@@ -115,6 +115,15 @@ it('is one order when it is asked for again from another screen before the answe
   expect(reopened.current.unanswered(order())).toBeNull();
 });
 
+it('sends the price that was on the button with the order, a repeat included', async () => {
+  const paid = setup(), sent: unknown[] = [];
+  const send = async (number: string, price: number | null) => { sent.push([number, price]); if (sent.length === 1) throw lost; return 'job'; };
+  await act(async () => { await paid.current.pay(order({}, 4), send); });
+  await act(async () => { await paid.current.pay(order({}, 4), send); });
+  await act(async () => { await paid.current.pay({ what: 'quoted', price: null }, send, quote('quote-1')); });
+  expect(sent).toEqual([[(sent[0] as string[])[0], 4], [(sent[0] as string[])[0], 4], ['quote-1', null]]);
+});
+
 describe('a price held by a quote', () => {
   const quoted: PaidOrder = { what: { words: 'a fox' }, price: null };
 

@@ -63,6 +63,8 @@ export interface MotionPortraitRequest {
   picture?: { type: MotionPictureType; data: string };
   /** Asking again with the same id answers the same portrait. */
   requestId: string;
+  /** The price the user saw and agreed to. Another price is refused with MOTION_PRICE_CHANGED and nothing is charged. Without it the price is the one now. */
+  expectedCredits?: number;
 }
 
 export interface MotionPortrait {
@@ -85,7 +87,7 @@ export interface MotionPortrait {
   expiresAt: string;
 }
 
-export interface MotionOrderRequest { portraitId: string; name: string; requestId: string }
+export interface MotionOrderRequest { portraitId: string; name: string; requestId: string; /** As for a portrait. */ expectedCredits?: number }
 
 /** Direct pose-preserving Living CG order from an uploaded illustration (no portrait step). */
 export interface MotionLivingCgOrderRequest {
@@ -98,6 +100,8 @@ export interface MotionLivingCgOrderRequest {
   /** Enable multi-plane background parallax. Default true. */
   parallax?: boolean;
   requestId: string;
+  /** As for a portrait. */
+  expectedCredits?: number;
 }
 
 export interface MotionJob {
@@ -137,7 +141,7 @@ export interface MotionDownload {
 }
 
 export const MOTION_ERROR_CODES = [
-  'ACCOUNT_SIGNED_OUT', 'CLOUD_UNAVAILABLE', 'INSUFFICIENT_CREDITS', 'MOTION_PAUSED', 'MOTION_REQUEST_INVALID', 'MOTION_REQUEST_CONFLICT',
+  'ACCOUNT_SIGNED_OUT', 'CLOUD_UNAVAILABLE', 'INSUFFICIENT_CREDITS', 'MOTION_PRICE_CHANGED', 'MOTION_PAUSED', 'MOTION_REQUEST_INVALID', 'MOTION_REQUEST_CONFLICT',
   'MOTION_PICTURE_INVALID', 'MOTION_NOT_FOUND', 'MOTION_PORTRAIT_LIMIT', 'MOTION_PORTRAIT_NOT_READY', 'MOTION_PORTRAIT_USED', 'MOTION_PORTRAIT_EXPIRED',
   'MOTION_BUSY', 'MOTION_RATE_LIMITED',
   // why a portrait or a job failed
@@ -157,11 +161,17 @@ export interface MotionErrorResponse { error: { code: MotionApiErrorCode; messag
 export interface MotionStatus { available: boolean; signedIn: boolean; service: MotionService | null }
 
 /**
- * POST /api/motion/portraits. JSON `{ text, mode?, picture?, requestId? }` with the picture as base64, or multipart with the
- * fields `text`, `mode`, `requestId` and the file `picture` (the web page and the CLI send that, so a big picture fits).
- * Without a request id the daemon makes one.
+ * POST /api/motion/portraits. JSON `{ text, mode?, picture?, requestId?, expectedCredits? }` with the picture as base64, or multipart
+ * with the fields `text`, `mode`, `requestId`, `expectedCredits` and the file `picture` (the web page and the CLI send that, so a big
+ * picture fits). Without a request id the daemon makes one.
  */
-export interface MotionPortraitCreateRequest { text: string; mode?: MotionRigMode; picture?: { type: MotionPictureType; data: string }; requestId?: string }
+export interface MotionPortraitCreateRequest {
+  text: string;
+  mode?: MotionRigMode;
+  picture?: { type: MotionPictureType; data: string };
+  requestId?: string;
+  expectedCredits?: number;
+}
 
 /** POST /api/motion/living-cg: multipart or JSON direct pose-preserving Living CG order. */
 export interface MotionLivingCgCreateRequest {
@@ -171,6 +181,7 @@ export interface MotionLivingCgCreateRequest {
   hairBangs?: boolean;
   parallax?: boolean;
   requestId?: string;
+  expectedCredits?: number;
 }
 
 /** POST /api/motion/jobs: spends credits. The same `requestId` again answers the same job. */

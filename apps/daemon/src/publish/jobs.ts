@@ -134,7 +134,8 @@ export class PublishJobs {
     if (!status.termsAccepted && !request.acceptTerms) throw new PublishCloudError('SHARE_TERMS_REQUIRED');
     // A full plan offers the extra game; the creator has to have agreed before a build the cloud would refuse.
     const extraCredits = extraGamePrice(status.publishPlan, status.game);
-    if (extraCredits !== null && !request.payExtraGame) throw new PublishCloudError('PUBLISH_EXTRA_GAME_REQUIRED', undefined, undefined, extraCredits);
+    const agreed = request.payExtraGame && (request.expectedCredits === undefined || request.expectedCredits === extraCredits);
+    if (extraCredits !== null && !agreed) throw new PublishCloudError('PUBLISH_EXTRA_GAME_REQUIRED', undefined, undefined, extraCredits);
     if (request.publicFiles && context.profile.commands.build) {
       throw new PublishBundleError('PUBLISH_REFUSED', 'The game now has a build command. Review the game again.');
     }
@@ -162,7 +163,8 @@ export class PublishJobs {
   private async begin(projectId: string, context: PublishProjectContext, bundle: PublishBundle, request: PublishRequest) {
     const body = { title: request.title ?? context.title, ...(request.acceptTerms ? { acceptTerms: true } : {}),
       // Always explicit: the cloud reads a request without the field as an app that cannot pay, and answers PUBLISH_QUOTA.
-      payExtraGame: request.payExtraGame === true, files: bundle.files };
+      payExtraGame: request.payExtraGame === true, ...(request.payExtraGame && request.expectedCredits !== undefined ? { expectedCredits: request.expectedCredits } : {}),
+      files: bundle.files };
     // This is the first remote mutation and may charge for an extra game.
     checkApproval(context);
     if (!context.shareId) return this.deps.account.publishBegin(body);

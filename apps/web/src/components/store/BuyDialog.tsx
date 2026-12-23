@@ -3,7 +3,8 @@ import { Button, Dialog, DialogFooter, VisuallyHidden } from '@openpixo/componen
 import type { StoreCatalogItem, StorePurchaseResponse } from '@openpixo/contracts';
 import { useI18n } from '../../i18n';
 import { isCloudAccountAvailable, refreshOpenPixoCredits, useOpenPixoAccount, useOpenPixoCredits } from '../../hooks/useOpenPixoAccount';
-import { purchaseStoreItem, storeErrorCode, type WorkshopKind } from '../../state/store';
+import { usePaidRequest, type PaidAnswers, type PaidOrder } from '../../hooks/usePaidRequest';
+import { purchaseStoreItem, storeErrorCode, StoreRequestError, type WorkshopKind } from '../../state/store';
 import { formatCredits, unavailableReasonKey } from '../account/account-format';
 import { SignInPanel } from '../account/CloudSignIn';
 import { StoreCover } from './StoreCover';
@@ -11,18 +12,28 @@ import { CreditAmount } from './StorePrice';
 import { itemTitle } from './workshop-catalog';
 import styles from './BuyDialog.module.css';
 
-type Phase = 'confirm' | 'buying' | 'success' | 'soon';
+type Phase = 'confirm' | 'success' | 'soon';
+
+const ANSWERS: PaidAnswers = {
+  // The daemon answers 5xx when the cloud gave it none; a closed Workshop is an answer.
+  unanswered: error => !(error instanceof StoreRequestError) || (error.status >= 500 && error.code !== 'STORE_PURCHASE_UNAVAILABLE'),
+  // The cloud looks whether the item is owned before it compares prices, so an earlier press did not buy it either.
+  numberRefused: error => storeErrorCode(error) === 'STORE_PRICE_CHANGED',
+};
 
 /**
  * Spending credits on one paid Workshop item. Every account situation gets
  * its own state (checking, unavailable, signed out, short on credits, ready),
  * and the "purchases open soon" answer is a friendly end state, not an error.
+ * A price that changed is shown and asked about again; it is never paid without another press.
  */
-export function BuyDialog({ item, open, onClose, onPurchased, onChooseGame, onGetCredits }: {
+export function BuyDialog({ item, open, onClose, onPurchased, onPriceChanged, onChooseGame, onGetCredits }: {
   item: StoreCatalogItem | null;
   open: boolean;
   onClose: () => void;
   onPurchased: (item: StoreCatalogItem, result: StorePurchaseResponse) => void;
+  /** The item costs `credits` now. The catalogue has to say so, here and wherever else the price is shown. */
+  onPriceChanged: (item: StoreCatalogItem, credits: number) => void;
   /**
    * Offered after a purchase made away from the item's page, to open the page where a game is picked.
    * Buying never adds anything to a game: the user chooses the game, then adds.
@@ -39,34 +50,44 @@ export function BuyDialog({ item, open, onClose, onPurchased, onChooseGame, onGe
   const [phase, setPhase] = useState<Phase>('confirm');
   const [error, setError] = useState('');
   const [result, setResult] = useState<StorePurchaseResponse>();
+  const { busy, pay, unanswered } = usePaidRequest(ANSWERS);
   useEffect(() => { if (open) { setPhase('confirm'); setError(''); setResult(undefined); } }, [open, item?.name]);
   if (!item) return null;
 
   const title = itemTitle(item, locale);
   const price = item.pricing.credits ?? 0;
   const balance = credits.credits?.available;
-  const shortfall = balance === undefined ? 0 : Math.max(0, price - balance);
-  const busy = phase === 'buying';
+  const order: PaidOrder = { what: { kind: 'workshop-item', name: item.name }, price };
+  // An earlier press got no answer. It can be asked about whatever is left: its credits may be what is missing.
+  const mayBePaid = unanswered(order) !== null;
+  const missing = balance === undefined ? 0 : Math.max(0, price - balance), shortfall = busy || mayBePaid ? 0 : missing;
   const fmt = (value: number) => formatCredits(value, locale);
 
   async function buy() {
     if (!item || busy) return;
-    setPhase('buying'); setError('');
-    try {
-      const response = await purchaseStoreItem({ name: item.name, version: item.version });
-      setResult(response);
+    setError('');
+    // The cloud charges an item once per account, so the order's number has nothing to add here.
+    const answer = await pay(order, (_number, agreed) => purchaseStoreItem({ name: item.name, version: item.version, ...(agreed === null ? {} : { expectedCredits: agreed }) }));
+    if (answer.kind === 'paid') {
+      setResult(answer.value);
       setPhase('success');
-      onPurchased(item, response);
-      void refreshOpenPixoCredits();
-    } catch (cause) {
-      const code = storeErrorCode(cause);
-      if (code === 'STORE_PURCHASE_UNAVAILABLE') { setPhase('soon'); return; }
-      setPhase('confirm');
-      if (code === 'INSUFFICIENT_CREDITS') { setError(t('workshop.buy.insufficientTitle')); void refreshOpenPixoCredits(); return; }
-      if (code === 'ACCOUNT_SIGNED_OUT' || code === 'ACCOUNT_LOGIN_EXPIRED') { setError(t('workshop.buy.signInAgain')); return; }
-      console.warn('[Store] purchase failed:', cause);
-      setError(t('workshop.buy.failed'));
+      onPurchased(item, answer.value);
+      return;
     }
+    if (!('error' in answer)) return;
+    const cause = answer.error, code = storeErrorCode(cause);
+    if (code === 'STORE_PURCHASE_UNAVAILABLE') { setPhase('soon'); return; }
+    if (code === 'INSUFFICIENT_CREDITS') { setError(t('workshop.buy.insufficientTitle')); return; }
+    if (code === 'ACCOUNT_SIGNED_OUT' || code === 'ACCOUNT_LOGIN_EXPIRED') { setError(t('workshop.buy.signInAgain')); return; }
+    if (cause instanceof StoreRequestError && code === 'STORE_PRICE_CHANGED') {
+      const { credits: now } = cause;
+      setError(now === undefined ? t('pay.priceChanged') : t('workshop.buy.priceChanged', { count: fmt(now) }));
+      if (now !== undefined) onPriceChanged(item, now);
+      return;
+    }
+    console.warn('[Store] purchase failed:', cause);
+    // Without an answer, `pay.again` below says what to do.
+    if (answer.kind === 'refused') setError(t('workshop.buy.failed'));
   }
 
   const getCredits = () => { onClose(); onGetCredits(); };
@@ -113,11 +134,12 @@ export function BuyDialog({ item, open, onClose, onPurchased, onChooseGame, onGe
       <dl className={styles.ledger}>
         <div><dt>{t('workshop.buy.balance')}</dt><dd><CreditAmount credits={balance} /></dd></div>
         <div><dt>{t('workshop.buy.price')}</dt><dd className={styles.minus}>−&nbsp;<CreditAmount credits={price} /></dd></div>
-        <div className={styles.total} data-short={shortfall > 0}><dt>{t('workshop.buy.after')}</dt>
-          <dd>{shortfall > 0 ? <span className={styles.short}>{t('workshop.buy.shortfall', { count: fmt(shortfall) })}</span> : <CreditAmount credits={balance - price} />}</dd></div>
+        {mayBePaid || missing > shortfall ? null : <div className={styles.total} data-short={shortfall > 0}><dt>{t('workshop.buy.after')}</dt>
+          <dd>{shortfall > 0 ? <span className={styles.short}>{t('workshop.buy.shortfall', { count: fmt(shortfall) })}</span> : <CreditAmount credits={balance - price} />}</dd></div>}
       </dl>
       {shortfall > 0 ? <p className={styles.hint}>{t('workshop.buy.insufficientBody')}</p> : null}
       <p className={styles.note}>{t('workshop.buy.note')}</p>
+      {mayBePaid ? <p className={styles.inlineError} role="alert">{t('pay.again')}</p> : null}
     </>;
     footer = <>
       <Button variant="ghost" disabled={busy} onClick={onClose}>{t('store.action.cancel')}</Button>

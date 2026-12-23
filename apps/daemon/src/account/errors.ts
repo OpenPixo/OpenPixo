@@ -24,6 +24,7 @@ const ERRORS: Record<OpenPixoAccountErrorCode, { status: number; message: string
   REDEEM_RATE_LIMITED: { status: 429, message: 'Too many redeem attempts. Wait a few minutes and try again.' },
   INSUFFICIENT_CREDITS: { status: 402, message: 'Not enough credits for this item.' },
   STORE_PURCHASE_UNAVAILABLE: { status: 503, message: 'Buying Workshop items with credits opens soon.' },
+  STORE_PRICE_CHANGED: { status: 409, message: 'The price of this item has changed. Nothing was charged.' },
   STORE_ITEM_NOT_OWNED: { status: 402, message: 'Buy this pack before downloading it.' },
   GENERATION_PAUSED: { status: 503, message: 'Hosted generation is temporarily paused. Local and own-key providers still work.' },
   GENERATION_SERVICE_UNKNOWN: { status: 404, message: 'This hosted generation service is unavailable.' },
@@ -58,6 +59,8 @@ export class AccountError extends Error {
   readonly status: number;
   /** Set by the cloud client; logged, never sent to the UI, the CLI or an agent. */
   cloud?: CloudFailure;
+  /** The item's price now, with STORE_PRICE_CHANGED. */
+  credits?: number;
   constructor(readonly code: OpenPixoAccountErrorCode, readonly retryAfterSec?: number, readonly reason?: 'service', message?: string) {
     super(message ?? (reason === 'service' ? CLOUD_SERVICE_MESSAGE : ERRORS[code].message));
     this.status = ERRORS[code].status;
@@ -65,7 +68,8 @@ export class AccountError extends Error {
   response(): OpenPixoAccountErrorResponse {
     return { error: { code: this.code, message: this.message,
       ...(this.retryAfterSec === undefined ? {} : { retryAfterSec: this.retryAfterSec }),
-      ...(this.reason === undefined ? {} : { reason: this.reason }) } };
+      ...(this.reason === undefined ? {} : { reason: this.reason }),
+      ...(this.credits === undefined ? {} : { credits: this.credits }) } };
   }
 }
 
