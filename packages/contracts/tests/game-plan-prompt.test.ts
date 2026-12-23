@@ -444,6 +444,8 @@ describe('a finished game has its finishing parts and needs its own idea', () =>
     // An eight-minute build had handed out its last new thing at 4:49, and one win paid for every upgrade.
     expect(gameplay).toMatch(/what new thing arrives when, up to its last minute/);
     expect(gameplay).toMatch(/still buy after the first win/);
+    // Three museum rooms had three looks and one solution: hide, run to the jewel, run to the door.
+    expect(gameplay).toMatch(/In a game of levels or rooms, say what each asks of the player that the one before did not/);
   });
 
   it('has the written plan name the finishing parts, give each a stage and count their art', () => {
@@ -487,9 +489,14 @@ describe('a finished game has its finishing parts and needs its own idea', () =>
     // Verification allows 60 to 90 seconds of looking at pictures; that would end this check halfway.
     expect(build).toMatch(/This last check is worth several minutes: the 60 to 90 seconds in Verification are for one changed screen/);
     // Both builds stopped after about 35 minutes of a 2 to 4 hour size, with still characters and bare walls.
-    expect(build).toMatch(/open every screen once .* the three weakest things a new player would notice .* fix them/);
+    // Asked for "the three weakest things", both rebuilt games named layout slips. Their characters stood
+    // still, one made the player watch 88 seconds a run, and mouse players never saw two of three rules.
+    expect(build).toMatch(/once with the mouse alone and once with the keys alone when it takes both/);
+    expect(build).toMatch(/Slips against a layout image are fixed before this and do not count/);
+    for (const question of ['what moves while the player does nothing', 'only watch', 'can be skipped', 'that the first did not', 'small or silent']) expect(build).toContain(question);
+    expect(build).toMatch(/Fix the two weakest answers in this stage/);
     const textOnly = planBlock({ gamePlan: { status: 'approved', approvedPlan: 'Stage 1: place a tenant' }, streamFormat: 'plain' });
-    expect(textOnly).not.toMatch(/three weakest things/);
+    expect(textOnly).not.toMatch(/two weakest answers|mouse alone/);
     expect(textOnly).toMatch(/In the last stage, build the finishing parts the plan lists/);
     expect(textOnly).not.toMatch(/--fast/);
     expect(textOnly).toMatch(/a player who ignores the rule the game is about would lose/);
