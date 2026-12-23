@@ -382,6 +382,7 @@ import { formatLocalProjectTimestamp } from './services/project-timestamp.js';
 import { createDiagnosticsExportHandler, resolveDaemonPreviousLogPath } from './diagnostics-export.js';
 
 import { configureDiagnosticsEvidence } from './services/diagnostics-evidence.js';
+import { logPreviousDaemonExit } from './services/daemon-exit-log.js';
 import { beginDaemonHealthSession } from './services/daemon-health.js';
 import { readSqlitePageStats } from './storage/db-inspect.js';
 import {
@@ -2193,6 +2194,8 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
   registerAgentTokenBoundary(app);
   // Heap/SQLite health: begun before the first SQLite open so a daemon that
   // dies seconds into startup still leaves a checkpoint for the next boot.
+  // The checkpoint on disk is still the previous process's until the next call replaces it.
+  logPreviousDaemonExit(RUNTIME_DATA_DIR);
   const daemonHealth = beginDaemonHealthSession({
     dataRoot: RUNTIME_DATA_DIR,
     previousLogPath: resolveDaemonPreviousLogPath(runtime),

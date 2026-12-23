@@ -1,6 +1,7 @@
 import { APP_KEYS, SIDECAR_MESSAGES, isSidecarSource } from "@openpixo/sidecar-proto";
 import { LaunchPeer, SidecarFactory, type SidecarClient } from "@openpixo/sidecar";
 
+import { installDaemonExitLog } from "../services/daemon-exit-log.js";
 import { startDaemonSidecar, type DaemonSidecarHandle } from "./server.js";
 import {
   executeLegacyPayloadDesktopHandoff,
@@ -9,6 +10,7 @@ import {
 import { waitForParentMonitorRelease } from "./parent-monitor-gate.js";
 
 async function main(): Promise<void> {
+  const exitLog = installDaemonExitLog();
   const peer = LaunchPeer.consume();
   let runtimeHandle: DaemonSidecarHandle | null = null;
   const invoke = async (action: string, input: unknown) => {
@@ -48,7 +50,8 @@ async function main(): Promise<void> {
       async status(runtime) {
         return await runtime.status();
       },
-      async stop(runtime) {
+      async stop(runtime, reason) {
+        exitLog.stopping(reason);
         await waitForParentMonitorRelease();
         await runtime.stop();
         runtimeHandle = null;

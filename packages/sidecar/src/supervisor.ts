@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { writeSync } from "node:fs";
 
 import {
   captureProcessSnapshot,
@@ -14,7 +15,13 @@ import {
 import type { SidecarGenerationHandoffRequest } from "./client.js";
 import { requestJsonIpc } from "./json-ipc.js";
 import { retireSupervisedSidecarTargetTree } from "./process-retirement.js";
-import { ownerHasExited, supervisorExitCode } from "./supervisor-exit.js";
+import {
+  describeTargetExit,
+  ownerHasExited,
+  SUPERVISOR_LOG_PREFIX,
+  supervisorExitCode,
+  type TargetExitTrigger,
+} from "./supervisor-exit.js";
 import {
   readCurrentSidecarArgvStamp,
   resolvePrivateIpcPath,
@@ -66,7 +73,20 @@ function spawnTarget(next: SupervisorTarget & { cwd?: string; env?: NodeJS.Proce
   });
 }
 
+/**
+ * Writes to the log this process shares with its target. Synchronous, so the
+ * line is written before the supervisor exits, and never a reason to fail.
+ */
+function log(line: string): void {
+  try {
+    writeSync(2, `${line}\n`);
+  } catch {
+    // No log to write to.
+  }
+}
+
 let child = spawnTarget(target);
+let targetStartedAtMs = Date.now();
 let pendingHandoff: SidecarGenerationHandoffRequest | null = null;
 
 function acceptChildMessage(message: unknown): void {
@@ -89,6 +109,7 @@ async function stopTargetAfterOwnerDeath(): Promise<void> {
   ownerExpired = true;
   if (child.pid == null) return;
   const rootPid = child.pid;
+  log(`${SUPERVISOR_LOG_PREFIX} ${new Date().toISOString()} ${stamp.app} pid=${rootPid} stopping: owner process ${ownerPid} is gone`);
   let snapshots;
   try {
     snapshots = await captureProcessSnapshot();
@@ -167,7 +188,19 @@ function observeTarget(): void {
   child.once("exit", (code, signal) => {
     const handoff = pendingHandoff;
     pendingHandoff = null;
-    if (handoff != null && forwardedSignal == null && !ownerExpired) {
+    const handsOff = handoff != null && forwardedSignal == null && !ownerExpired;
+    const trigger: TargetExitTrigger | null = forwardedSignal ?? (ownerExpired ? "owner-exited" : handsOff ? "handoff" : null);
+    log(describeTargetExit({
+      app: stamp.app,
+      code,
+      endedAtMs: Date.now(),
+      pid: child.pid ?? null,
+      signal,
+      startedAtMs: targetStartedAtMs,
+      trigger,
+    }));
+    if (handsOff) {
+      targetStartedAtMs = Date.now();
       child = spawnTarget({
         args: [...(handoff.args ?? [])],
         command: handoff.command,
