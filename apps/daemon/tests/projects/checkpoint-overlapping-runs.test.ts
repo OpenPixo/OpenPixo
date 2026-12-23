@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { checkpointStore, type CheckpointStore } from '../../src/projects/checkpoint-store.js';
 import { ProjectCheckpoints } from '../../src/projects/checkpoints.js';
 import { createRunCheckpointHook, type CheckpointRun } from '../../src/projects/checkpoint-run.js';
+import { closeDatabase, insertConversation, insertProject, openDatabase, upsertMessage } from '../../src/db.js';
+import { rewindConversation } from '../../src/routes/project/conversation-rewind.js';
 
 /**
  * H16 (2026-12-22): three conversations of one game ran agents at once. Each run's checkpoint
@@ -166,6 +168,31 @@ describe('runs that overlap in one project', () => {
     // As the confirm step said: the shared file is back to before the attack run.
     expect(await readFile(path.join(folder, 'src', 'shared.ts'), 'utf8')).toBe(SHARED_BEFORE);
   }, 30_000);
+
+  it('keeps the other conversation\'s files when a sent message is edited', async () => {
+    const runs = harness();
+    const attack = await runs.start('run-attack', 'Add attack effects');
+    const sound = await runs.start('run-sound', 'Add sound');
+    await attack.write('src/attackFx.ts', 'export const attackFx = 1;\n');
+    await sound.write('src/sound.ts', 'export const sound = 1;\n');
+    await attack.end();
+    await sound.end();
+
+    const db = openDatabase(root, { dataDir: root });
+    try {
+      const now = Date.now();
+      insertProject(db, { id: 'project-1', name: 'P', createdAt: now, updatedAt: now });
+      insertConversation(db, { id: 'conversation-run-attack', projectId: 'project-1', title: 'C', createdAt: now, updatedAt: now });
+      upsertMessage(db, 'conversation-run-attack', { id: 'asked', role: 'user', content: 'Add attack effects' });
+      upsertMessage(db, 'conversation-run-attack', { id: 'answered', role: 'assistant', content: 'Done', runId: 'run-attack', runStatus: 'succeeded' });
+
+      const { files } = await rewindConversation({ db, checkpoints: new ProjectCheckpoints(folder, undefined, store) },
+        'conversation-run-attack', { fromMessageId: 'asked', restoreFiles: true });
+      expect.soft(files.restored && paths(files.restoredFiles)).toEqual(['src/attackFx.ts']);
+      await expect.soft(readFile(path.join(folder, 'src', 'attackFx.ts'))).rejects.toMatchObject({ code: 'ENOENT' });
+      await expect(readFile(path.join(folder, 'src', 'sound.ts'), 'utf8')).resolves.toBe('export const sound = 1;\n');
+    } finally { closeDatabase(); }
+  }, 20_000);
 
   it('keeps today\'s behaviour for a run that ran alone', async () => {
     const runs = harness();
