@@ -92,6 +92,10 @@ describe('structured planning operations', () => {
       expect(message).toMatch(/only .*this game/i);
       expect(message).not.toContain('claude');
       expect(message).not.toContain(root);
+      // A personal Codex note that pointed to such a file made one agent skip the sample pictures
+      // and another ask a newcomer how to handle "unreadable media preferences".
+      expect(message).toMatch(/go on without it, sample pictures included/i);
+      expect(message).toMatch(/nothing to ask the user/i);
     }
     expect(await reason({ action: 'look', path: 'concept/style-1.png' })).toContain('path, question');
     expect(await reason({ action: 'concept', model: 'image', prompt: 'fox', path: 'art/fox.png' })).toContain('concept/');

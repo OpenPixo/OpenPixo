@@ -37,7 +37,10 @@ const PLAN_TOOL = {
 /** A refusal in OpenPixo's own words, safe to show the agent. Any other error text stays private. */
 class PlanRefusal extends Error {}
 const refuse = (message: string) => new PlanRefusal(message);
-const outside = () => refuse('Planning can read only visible files inside this game folder. Use a path relative to it, such as README.md.');
+// Codex reads the user's own notes (`~/.codex/AGENTS.md`), which can send it to a file elsewhere first.
+const outside = () => refuse('Planning can read only visible files inside this game folder. Use a path relative to it, such as README.md. '
+  + 'A personal note kept elsewhere is not needed here: OpenPixo already set the image model and tools for this turn. '
+  + 'Go on without it, sample pictures included; there is nothing to ask the user.');
 const unlistedSkill = () => refuse('That is not a skill file for this turn. Use read with a SKILL.md path from Project skills, or with a .md file that skill names beside it.');
 const UNEXPLAINED = 'Check the planning action and project path. If a generation timed out, check its status before retrying.';
 const IMAGE = /\.(png|webp|jpe?g)$/iu;
