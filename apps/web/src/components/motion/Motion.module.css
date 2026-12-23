@@ -18,6 +18,7 @@
 .hint { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
 .notice, .problem { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 10px 0 0; padding: 10px 12px; border-radius: 10px; font-size: 13px; line-height: 1.45; background: var(--studio-glass); box-shadow: inset 0 0 0 1px var(--studio-edge); }
 .notice p { margin: 0; }
+.problem.forGame { margin: 10px clamp(16px, 2.4vw, 32px) 0; }
 .problem { flex-direction: row; flex-wrap: wrap; align-items: center; color: #B42318; box-shadow: inset 0 0 0 1px rgba(180, 35, 24, 0.3); }
 .box { padding: 20px; border-radius: 18px; background: var(--studio-glass); box-shadow: inset 0 0 0 1px var(--studio-edge); }
 .box h2 { margin: 0 0 4px; font-size: 17px; }

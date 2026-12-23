@@ -1,6 +1,6 @@
 import {
   MOTION_API_ERROR_CODES,
-  type InstalledMotionCharacter, type MotionApiErrorCode, type MotionCharacter, type MotionCharactersResponse, type MotionJob, type MotionPortrait, type MotionRigMode, type MotionStatus, type UserApprovalAction,
+  type EngineProfileResponse, type GameEngineId, type InstalledMotionCharacter, type MotionApiErrorCode, type MotionCharacter, type MotionCharactersResponse, type MotionJob, type MotionPortrait, type MotionRigMode, type MotionStatus, type UserApprovalAction,
 } from '@openpixo/contracts';
 import { createCharacterService } from './character-service';
 import { fetchAsUser } from './user-approval';
@@ -65,6 +65,10 @@ export const fetchMotionJob = (id: string): Promise<MotionJob> => json(`/api/mot
 export const renameMotion = (id: string, name: string): Promise<MotionCharacter> => json(of(id), 'PATCH', { name }, 'motion-manage');
 export const deleteMotion = (id: string): Promise<unknown> => json(of(id), 'DELETE', undefined, 'motion-manage');
 export const installMotion = (id: string, projectId: string): Promise<InstalledMotionCharacter> => json(`${of(id)}/install`, 'POST', { projectId });
+/** What a game is made with; null when that cannot be told. */
+export const fetchGameEngine = async (projectId: string, signal?: AbortSignal): Promise<GameEngineId | null> => {
+  try { return (await (await send(`/api/projects/${encodeURIComponent(projectId)}/engine`, 'GET', undefined, undefined, signal)).json() as EngineProfileResponse).profile.engine; } catch { return null; }
+};
 export const dropMotionSuggestion = (id: string): Promise<unknown> => json(`/api/motion/suggestions/${encodeURIComponent(id)}`, 'DELETE', undefined, 'motion-manage');
 /** The finished file, as bytes for the player. */
 export const fetchMotionFile = async (id: string): Promise<ArrayBuffer> => await (await send(`${of(id)}/file`, 'GET')).arrayBuffer();

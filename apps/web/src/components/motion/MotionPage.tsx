@@ -13,6 +13,7 @@ import theme from '../generate/studio-theme.module.css';
 import { Crumbs } from '../tools/Crumbs';
 import neutral from '../tools/tools-theme.module.css';
 import { MOTION_NEW, MOTION_NEW_CG } from './motion-routes';
+import { engineRefusal, useGameEngine } from './motion-engines';
 import { errorText, isOpen } from './motion-text';
 import { MotionCard } from './MotionCard';
 import { MotionDetail } from './MotionDetail';
@@ -45,7 +46,7 @@ export function MotionPage(props: MotionPageProps) {
 }
 
 function MotionLibraryPage({ characterId, games, onOpenAccount, onOpenProject }: MotionPageProps) {
-  const { t, locale } = useI18n();
+  const i18n = useI18n(), { t, locale } = i18n;
   const status = useMotionStatus(), signedIn = Boolean(status?.signedIn);
   const { credits } = useOpenPixoCredits(signedIn);
   const { entry, value, error, pending } = useMotionLibrary(signedIn);
@@ -96,6 +97,11 @@ function MotionLibraryPage({ characterId, games, onOpenAccount, onOpenProject }:
   const sortedGames = useMemo(() => [...games].sort((a, b) => time(b) - time(a)), [games]);
   const creating = characterId === MOTION_NEW || characterId === MOTION_NEW_CG;
   const createKind = characterId === MOTION_NEW_CG ? 'living-cg' : 'standing';
+  // The game a suggestion came from: the one time the page knows where a character is meant to go before it is paid for.
+  const [forGame, setForGame] = useState<{ id: string; name: string } | null>(null);
+  const forEngine = useGameEngine(creating ? forGame?.id ?? null : null);
+  const makingMode = createKind === 'living-cg' ? 'living-cg' : 'portrait' in maker.step ? maker.step.portrait.mode : maker.rigMode;
+  const unplayable = creating && forGame ? engineRefusal(i18n, forEngine, makingMode) : null;
   const { setCreateKind } = maker;
   useEffect(() => { if (creating) setCreateKind(createKind); }, [creating, createKind, setCreateKind]);
   const open = characterId && !creating ? characters?.find(c => c.id === characterId) : undefined;
@@ -107,8 +113,9 @@ function MotionLibraryPage({ characterId, games, onOpenAccount, onOpenProject }:
 
   const toList = (): void => navigate({ kind: 'home', view: 'motion' });
   const toTools = (): void => navigate({ kind: 'home', view: 'tools' });
-  const toNew = (kind: 'standing' | 'living-cg' = 'standing'): void => {
+  const toNew = (kind: 'standing' | 'living-cg' = 'standing', game: { id: string; name: string } | null = null): void => {
     maker.setCreateKind(kind);
+    setForGame(game);
     navigate({ kind: 'home', view: 'motion', motionId: kind === 'living-cg' ? MOTION_NEW_CG : MOTION_NEW });
   };
   const page = `${theme.studio} ${neutral.neutral} ${neutral.light} ${styles.page}`;
@@ -122,6 +129,7 @@ function MotionLibraryPage({ characterId, games, onOpenAccount, onOpenProject }:
   if (creating && status?.available && signedIn) {
     const sample = characters?.find(c => c.state === 'ready')?.id ?? null;
     return <main className={page} data-testid="motion-create">
+      {unplayable && <p className={`${styles.problem} ${styles.forGame}`} role="alert" data-testid="motion-engines"><strong>{t('motion.suggested', { game: forGame!.name })}</strong><span>{unplayable}</span></p>}
       <MotionCreate maker={maker} service={status.service} available={credits?.available ?? null} sampleId={sample} balance={balance} onBack={toTools} onOpenAccount={onOpenAccount}
         onOrdered={job => { setOrdered(job.characterId); void read(true).then(() => { if (alive.current) navigate({ kind: 'home', view: 'motion', motionId: job.characterId }, { replace: true }); }); }} />
     </main>;
@@ -145,7 +153,7 @@ function MotionLibraryPage({ characterId, games, onOpenAccount, onOpenProject }:
       {failed && <p className={styles.notice} role="alert">{failed}</p>}
       {suggestions.map(s => <div key={s.id} className={styles.suggestion}>
         <div><strong>{t('motion.suggested', { game: s.projectName })}</strong><p>{s.text}</p></div>
-        <Button size="sm" variant="primary" onClick={() => { maker.setText(s.text); maker.setStep({ kind: 'describe' }); dismiss(s.id); toNew('standing'); }}>{t('motion.useSuggestion')}</Button>
+        <Button size="sm" variant="primary" onClick={() => { maker.setText(s.text); maker.setStep({ kind: 'describe' }); dismiss(s.id); toNew('standing', { id: s.projectId, name: s.projectName }); }}>{t('motion.useSuggestion')}</Button>
         <Button size="sm" variant="ghost" onClick={() => dismiss(s.id)}>{t('motion.dismiss')}</Button>
       </div>)}
       <div className={styles.ways}>

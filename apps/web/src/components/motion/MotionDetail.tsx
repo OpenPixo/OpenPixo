@@ -5,7 +5,9 @@ import { useI18n } from '../../i18n';
 import { deleteMotion, installMotion, motionDownload, renameMotion } from '../../providers/motion';
 import { Icon } from '../Icon';
 import { Crumbs } from '../tools/Crumbs';
+import { engineRefusal, useGameEngine } from './motion-engines';
 import { codeText, errorText } from './motion-text';
+import { MotionEngines } from './MotionEngines';
 import { MotionProgress } from './MotionProgress';
 import { MotionViewer } from './MotionViewer';
 import styles from './Motion.module.css';
@@ -25,10 +27,11 @@ export function MotionDetail({ character: c, games, balance, onBack, onTools, on
   onDeleted: (id: string) => void;
   onOpenProject: (id: string) => void;
 }) {
-  const { t } = useI18n();
+  const i18n = useI18n(), { t } = i18n;
   const [naming, setNaming] = useState<string | null>(null), [asking, setAsking] = useState(false), [busy, setBusy] = useState(false);
   const [game, setGame] = useState(games[0]?.id ?? ''), [installed, setInstalled] = useState<(InstalledMotionCharacter & { game: string }) | null>(null), [problem, setProblem] = useState<string | null>(null);
   const picked = games.some(g => g.id === game) ? game : games[0]?.id ?? '';
+  const engine = useGameEngine(c.state === 'ready' && picked ? picked : null), unplayable = engineRefusal(i18n, engine, c.mode) !== null;
 
   async function act(work: () => Promise<void>): Promise<void> {
     setBusy(true);
@@ -54,8 +57,9 @@ export function MotionDetail({ character: c, games, balance, onBack, onTools, on
         <Select value={picked} aria-label={t('motion.pickGame')} disabled={busy} onChange={e => { setGame(e.target.value); setInstalled(null); }} data-testid="motion-game">
           {games.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
         </Select>
-        <Button size="sm" variant="primary" disabled={busy || !picked} onClick={() => void install()} data-testid="motion-install">{busy ? t('motion.adding') : t('motion.add')}</Button>
+        <Button size="sm" variant="primary" disabled={busy || !picked || unplayable} onClick={() => void install()} data-testid="motion-install">{busy ? t('motion.adding') : t('motion.add')}</Button>
       </div> : <p className={styles.hint}>{t('motion.noGames')}</p>}
+      <MotionEngines mode={c.mode} engine={engine} />
       {installed && <div className={styles.notice} role="status">
         <p>{installed.playerState === 'edited' ? t('motion.addedEdited', { file: installed.file }) : t('motion.added', { file: installed.file })}</p>
         <pre className={styles.usage}>{installed.usage}</pre>

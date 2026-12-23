@@ -3050,6 +3050,12 @@ export interface Dict {
   'motion.get.doesText': string;
   'motion.get.where': string;
   'motion.get.whereText': string;
+  'motion.engines.web': string;
+  'motion.engines.bust': string;
+  'motion.engines.full': string;
+  'motion.engines.livingCg': string;
+  'motion.engines.plays': string;
+  'motion.engines.cannot': string;
   'motion.nameFirst': string;
   'motion.new': string;
   'motion.newHint': string;
