@@ -442,7 +442,7 @@ it('returns the same actionable unavailable host reason from the HTTP capture en
   const app = express(); app.use(express.json());
   registerGameVerifyRoutes(app, {
     db, paths: { PROJECTS_DIR: root, ARTIFACTS_DIR: artifactDir, RUNTIME_DATA_DIR: root },
-    http: { requireLocalDaemonRequest, sendApiError: (res: Response, code: number, _error: string, message: string) => res.status(code).json({ error: message }) },
+    http: { requireLocalDaemonRequest, isLocalSameOrigin: () => true, resolvedPortRef: { current: 0 }, sendApiError: (res: Response, code: number, _error: string, message: string) => res.status(code).json({ error: message }) },
     authorizeProjectRequest: async () => true,
   } as unknown as RegisterGameVerifyRoutesDeps);
   const server = app.listen(0, '127.0.0.1');

@@ -9,10 +9,11 @@ import { getProject } from '../db.js';
 import { detectEngineProfile } from '../game/engine-detect.js';
 import { gameLocalUrl, gameToolResolver, verifyGame, type GameWebCapture } from '../game/verify.js';
 import { firstScreenReview, gameVerifyArtifact, gameVerifyArtifactDir, gameVerifyImage, registerGameVerifyResult } from '../game/verify-store.js';
-import { bearerTokenFromRequest } from '../http/tool-request-auth.js';
+import { authorizeProjectCaller } from '../http/project-caller.js';
+import { isAgentToken } from '../http/tool-request-auth.js';
 import { resolveProjectDir } from '../projects.js';
 import type { RouteDeps } from '../server-context.js';
-import { toolTokenRegistry, type ToolTokenGrant } from '../tool-tokens.js';
+import type { ToolTokenGrant } from '../tool-tokens.js';
 import { gameVerifiedProperties, type GameFunnelRecorder } from '../game/game-funnel.js';
 
 export interface RegisterGameVerifyRoutesDeps extends RouteDeps<'db' | 'http' | 'paths' | 'authorizeProjectRequest' | 'authorizeProjectToolRequest'> {
@@ -46,22 +47,12 @@ async function withFirstScreen(result: GameVerifyResult, dir: string, projectDir
 export function registerGameVerifyRoutes(app: Express, ctx: RegisterGameVerifyRoutesDeps): void {
   const { sendApiError, requireLocalDaemonRequest, isLocalSameOrigin, resolvedPortRef } = ctx.http;
   const error = (res: Response, caught: unknown) => sendApiError(res, 400, 'BAD_REQUEST', caught instanceof Error ? caught.message : String(caught));
-  const agentToken = (req: Request) => bearerTokenFromRequest(req)?.startsWith('pixott_') === true;
   // A CLI-registered result was produced elsewhere; the engine the daemon last recorded is enough to group it.
   const registeredEngine = (id: string) => getProject(ctx.db, id)?.metadata?.engineProfile?.engine;
   async function authorize(req: Request, res: Response, write: boolean): Promise<{ grant?: ToolTokenGrant } | null> {
-    const id = String(req.params.id);
-    if (!getProject(ctx.db, id)) { sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'project not found'); return null; }
-    const mode = write ? { mode: 'write' as const, capability: 'writeFiles' as const } : { mode: 'read' as const };
-    if (agentToken(req)) {
-      const validation = toolTokenRegistry.validate(bearerTokenFromRequest(req), { operation: 'game:verify', endpoint: req.route.path });
-      if (!validation.ok || validation.grant.projectId !== id) {
-        sendApiError(res, 403, 'FORBIDDEN', 'A valid verification token for this project is required'); return null;
-      }
-      if (!await ctx.authorizeProjectToolRequest(res, id, mode)) return null;
-      return { grant: validation.grant };
-    }
-    return await ctx.authorizeProjectRequest(req, res, id, mode) ? {} : null;
+    const caller = await authorizeProjectCaller(ctx, req, res, String(req.params.id), { operation: 'game:verify', write,
+      refusals: { token: 'A valid verification token for this project is required' } });
+    return caller && (caller.grant ? { grant: caller.grant } : {});
   }
   async function context(req: Request, grant?: ToolTokenGrant): Promise<GameVerifyContext> {
     const id = String(req.params.id);
@@ -88,7 +79,7 @@ export function registerGameVerifyRoutes(app: Express, ctx: RegisterGameVerifyRo
   });
   app.post('/api/projects/:id/game/verify', requireLocalDaemonRequest, async (req, res) => {
     // Reject even expired/revoked agent tokens. This route must never become a sandbox escape.
-    if (agentToken(req)) { sendApiError(res, 403, 'FORBIDDEN', `Agent verification must execute inside the ${PRODUCT_CLI_NAME} CLI process`); return; }
+    if (isAgentToken(req)) { sendApiError(res, 403, 'FORBIDDEN', `Agent verification must execute inside the ${PRODUCT_CLI_NAME} CLI process`); return; }
     if (!isLocalSameOrigin(req, resolvedPortRef.current)) { sendApiError(res, 403, 'FORBIDDEN', 'local origin required'); return; }
     try {
       if (!await authorize(req, res, true)) return;
