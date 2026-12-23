@@ -240,11 +240,19 @@ function configuredEnvForAgent(
 }
 
 
+/**
+ * `lastListed`: what this same executable listed before. A listing that failed or ran out of time says
+ * nothing about the models, so that list stands instead of the built-in one, which can be far behind
+ * and lack the model the user picked. An answer, an empty one included, always replaces it.
+ */
 async function fetchModels(
   def: RuntimeAgentDef,
   resolvedBin: string,
   env: NodeJS.ProcessEnv,
+  lastListed?: RuntimeModelOption[],
 ): Promise<FetchedRuntimeModels> {
+  const unanswered = (): FetchedRuntimeModels =>
+    lastListed ? { models: lastListed, source: 'live' } : { models: def.fallbackModels, source: 'fallback' };
   if (typeof def.fetchModels === 'function') {
     try {
       const parsed = await def.fetchModels(resolvedBin, env);
@@ -253,7 +261,7 @@ async function fetchModels(
       }
       return { models: mergeFallbackModelMetadata(def, parsed), source: 'live' };
     } catch {
-      return { models: def.fallbackModels, source: 'fallback' };
+      return unanswered();
     }
   }
   if (!def.listModels) {
@@ -277,7 +285,7 @@ async function fetchModels(
     }
     return { models: mergeFallbackModelMetadata(def, parsed), source: 'live' };
   } catch {
-    return { models: def.fallbackModels, source: 'fallback' };
+    return unanswered();
   }
 }
 
@@ -636,6 +644,7 @@ async function probe(
   def: RuntimeAgentDef,
   configuredEnv: Record<string, string>,
   isCurrent: () => boolean,
+  previous?: DetectedAgent,
 ): Promise<DetectedAgent> {
   // The remembered version stays until this pass has an answer (`rememberRuntimeVersions`): a run
   // starting meanwhile must not lose a version that is still true.
@@ -760,7 +769,8 @@ async function probe(
     await Promise.all([
       probeCapabilities(def, launch.launchPath, probeEnv),
       probeHiddenCapabilityFlags(def, launch.launchPath, probeEnv),
-      fetchModels(def, launch.launchPath, probeEnv),
+      fetchModels(def, launch.launchPath, probeEnv,
+        previous?.modelsSource === 'live' && previous.path === launch.selectedPath ? previous.models : undefined),
       probeAgentAuthStatus(def, launch.launchPath, probeEnv),
     ]);
   // `probeCapabilities` returns null when the agent declares no help metadata;
@@ -861,16 +871,6 @@ function keepAnsweredSignIn(previous: DetectedAgent | undefined, next: DetectedA
   return { ...rest, authStatus: 'ok', ...(diagnostics ? { diagnostics } : {}) };
 }
 
-/**
- * The same for the model list: a listing that failed or ran out of time says nothing about the
- * models, so the last list this executable gave stands instead of the built-in one, which can be
- * years behind and lack the model the user picked.
- */
-function keepListedModels(previous: DetectedAgent | undefined, next: DetectedAgent): DetectedAgent {
-  if (previous?.modelsSource !== 'live' || next.modelsSource !== 'fallback' || !next.available
-    || previous.path !== next.path) return next;
-  return { ...next, models: previous.models, modelsSource: 'live' };
-}
 
 export async function detectAgent(
   def: RuntimeAgentDef,
@@ -888,12 +888,11 @@ export async function detectAgent(
   const pending = (async () => {
     let agent: DetectedAgent;
     try {
-      agent = await probe(def, configuredEnv, isCurrent);
+      agent = await probe(def, configuredEnv, isCurrent, snapshot.agent);
     } catch {
       // A broken adapter must not blank the picker or its healthy peers.
       agent = unavailableAgent(def, [], undefined, configuredEnv);
     }
-    agent = keepListedModels(snapshot.agent, agent);
     snapshot.agent = keepAnsweredSignIn(snapshot.agent, agent);
     snapshot.expiresAt = Date.now() + DETECTION_TTL_MS;
     // A probe for an old configuration may finish after a new one. Only the

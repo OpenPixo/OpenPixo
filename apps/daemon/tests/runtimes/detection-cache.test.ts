@@ -300,6 +300,19 @@ test('a re-probe that cannot list the models keeps the last listed ones; a new l
   expect((await getDetectedAgents())[0]?.models.map((model) => model.id)).toEqual(['updated']);
 });
 
+test('a CLI that answers with an empty list does not keep the old one', async () => {
+  const { detectAgents, getDetectedAgents } = await import('../../src/runtimes/detection.js');
+  await detectAgents();
+  // For example a Claude Code user who emptied their own model routes: the models are gone.
+  state.defs[0]!.fetchModels.mockResolvedValue([]);
+  await detectAgents();
+  expect((await getDetectedAgents())[0]).toMatchObject({ available: true, modelsSource: 'fallback', models: [] });
+  // And a failure after that has no listed models to keep.
+  state.defs[0]!.fetchModels.mockRejectedValue(new Error('timed out'));
+  await detectAgents();
+  expect((await getDetectedAgents())[0]).toMatchObject({ modelsSource: 'fallback', models: [] });
+});
+
 test('a CLI that can no longer be started does not keep its listed models', async () => {
   const { detectAgents, getDetectedAgents } = await import('../../src/runtimes/detection.js');
   await detectAgents();
