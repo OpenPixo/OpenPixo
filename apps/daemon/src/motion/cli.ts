@@ -233,7 +233,7 @@ export async function runMotionCli(args: string[]): Promise<void> {
         takes(1);
         const status = await api.json<MotionStatus>('/motion/service');
         if (!status.service) throw new Error(!status.available ? 'Moving characters are not available in this build.' : !status.signedIn ? 'Sign in to make moving characters.' : 'OpenPixo cloud is unavailable.');
-        let mode: MotionPortrait['mode'] = 'bust';
+        let mode = 'bust' as MotionPortrait['mode'];
         const where = await plays(async () => mode = (await api.json<MotionPortrait>(`/motion/portraits/${encodeURIComponent(first!)}`).catch((error: unknown) => { if (values.yes) throw error; return null; }))?.mode ?? 'bust');
         if (!values.yes) {
           const price = mode === 'full' ? status.service.fullPrice : status.service.price;
