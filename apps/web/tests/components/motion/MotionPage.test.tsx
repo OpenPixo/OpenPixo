@@ -254,11 +254,11 @@ describe('the game a character was suggested for', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Use' }));
     await open(MOTION_NEW);
     // a bust plays there
-    expect(screen.queryByTestId('motion-engines')).toBeNull();
+    expect(screen.queryByTestId('motion-plays-in')).toBeNull();
     fireEvent.click(screen.getByTestId('motion-rig-full'));
-    expect(screen.getByTestId('motion-engines').textContent).toBe('Suggested for FoxholeGodot games cannot play full-body characters yet. Works in web and Phaser games.');
+    expect(screen.getByTestId('motion-plays-in').textContent).toBe('Suggested for FoxholeGodot games cannot play full-body characters yet. Works in web and Phaser games.');
     await open(MOTION_NEW_CG);
-    expect(screen.getByTestId('motion-engines').textContent).toContain('Godot games cannot play Living CGs yet.');
+    expect(screen.getByTestId('motion-plays-in').textContent).toContain('Godot games cannot play Living CGs yet.');
   });
 
   it('is not asked about when a character is started without one', async () => {
@@ -266,7 +266,7 @@ describe('the game a character was suggested for', () => {
     const { open } = await show();
     fireEvent.click(screen.getByTestId('motion-new-cg'));
     await open(MOTION_NEW_CG);
-    expect(screen.queryByTestId('motion-engines')).toBeNull();
+    expect(screen.queryByTestId('motion-plays-in')).toBeNull();
   });
 });
 
@@ -505,11 +505,11 @@ describe('one moving character', () => {
     await show({ characterId: ID, games: [{ id: 'game', name: 'Foxhole', updatedAt: 2 }, { id: 'web', name: 'Webby', updatedAt: 1 }] });
     await flush();
     fireEvent.click(screen.getByRole('tab', { name: 'Use' }));
-    expect(screen.getByTestId('motion-engines').textContent).toBe(`Godot games cannot play ${words} yet. Works in web and Phaser games.`);
+    expect(screen.getByTestId('motion-plays-in').textContent).toBe(`Godot games cannot play ${words} yet. Works in web and Phaser games.`);
     expect((screen.getByTestId('motion-install') as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(screen.getByTestId('motion-game'), { target: { value: 'web' } });
     await flush();
-    expect(screen.getByTestId('motion-engines').textContent).toBe('Works in web and Phaser games.');
+    expect(screen.getByTestId('motion-plays-in').textContent).toBe('Works in web and Phaser games.');
     expect((screen.getByTestId('motion-install') as HTMLButtonElement).disabled).toBe(false);
   });
 
@@ -524,7 +524,7 @@ describe('one moving character', () => {
     await show({ characterId: ID, games: [] }, 'zh-CN');
     await flush();
     fireEvent.click(screen.getByRole('tab', { name: '使用' }));
-    expect(screen.getByTestId('motion-engines').textContent).toMatch(/网页.*Phaser/u);
+    expect(screen.getByTestId('motion-plays-in').textContent).toMatch(/网页.*Phaser/u);
     expect(screen.queryByText(/Godot/u)).toBeNull();
   });
 

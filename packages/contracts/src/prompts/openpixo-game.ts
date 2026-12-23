@@ -33,7 +33,7 @@ import type {
 } from '../api/game-setup.js';
 import { GAME_PLAN_APPROVE_LABELS, GAME_PLAN_RECORD_MAX_CHARS, GAME_PLAN_TARGET_CHARS, type GameEngineOption, type GamePlanArtStyle, type GamePlanPromptInput } from '../api/game-plan.js';
 import { GAME_STAGE_MAX } from '../api/game-stage.js';
-import { motionEngineWords } from '../api/pixo-motion-engines.js';
+import { motionEngineWords } from '../api/pixo-motion-players.js';
 
 /** 16000 as "16,000", the same in every runtime: the prompt must not depend on the host's locale data. */
 function groupedCount(n: number): string {

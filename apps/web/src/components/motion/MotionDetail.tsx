@@ -5,7 +5,7 @@ import { useI18n } from '../../i18n';
 import { deleteMotion, installMotion, motionDownload, renameMotion } from '../../providers/motion';
 import { Icon } from '../Icon';
 import { Crumbs } from '../tools/Crumbs';
-import { engineRefusal, useGameEngine } from './motion-engines';
+import { engineRefusal, useGameEngine } from './game-engines';
 import { codeText, errorText } from './motion-text';
 import { MotionEngines } from './MotionEngines';
 import { MotionProgress } from './MotionProgress';
