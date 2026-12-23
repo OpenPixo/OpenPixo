@@ -2787,6 +2787,7 @@ export const en: Dict = {
   'motion.error.cloud': 'OpenPixo cloud is temporarily unavailable. Please try again.',
   'motion.error.unknown': 'Something went wrong. Try again.',
   'pay.again': 'There was no answer, so this may have gone through already. Press again: it is the same order, and you will not be charged twice.',
+  'pay.lookFirst': 'An earlier press got no answer and may have gone through. Look at your results before you pay again.',
   'characters.title': 'Characters',
   'characters.gear': 'Gear',
   'characters.new': 'New character',

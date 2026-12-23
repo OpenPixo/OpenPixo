@@ -175,7 +175,7 @@ export function RecipeRunner({ projectId, saveTo, detail, onOpenAccount, files, 
         <Button type="button" size="sm" onClick={onOpenMediaSettings}>{copy.setupProvider}</Button>
       </p>}
       {(error || priced.error) && <p role="alert" className={styles.error}>{error || priced.error}</p>}
-      {confirmation && <QuoteNotice className={styles.muted} quote={confirmation.quote} />}
+      {confirmation && <QuoteNotice className={styles.muted} quote={confirmation.quote} again={confirmation.again} />}
       {blocked ? <Button type="button" variant="primary" className={styles.runAction} onClick={onOpenMediaSettings}>{copy.setupProvider}</Button> :
       confirmation ? <div className={styles.runAction}>
         <Button type="button" variant="ghost" onClick={priced.reset}>{t('studio.cloud.cancel')}</Button>

@@ -350,7 +350,7 @@ export function ResultDetail({ run, candidate, title, readOnly, games, defaultGa
           return confirming
             ? <div key={recipe.id}>
               {recipe.verified !== true && <p role="note">{t('studio.panel.untestedNote')}</p>}
-              <QuoteNotice quote={confirming.quote} />
+              <QuoteNotice quote={confirming.quote} again={confirming.again} />
               <Button className={styles.saveButton} onClick={press} data-testid="generate-action-confirm">
                 {confirming.quote.paid ? t('generate.actionConfirm', { name, count: formatCredits(confirming.quote.credits, locale) }) : t('studio.styleReference.confirmOwn')}
               </Button>

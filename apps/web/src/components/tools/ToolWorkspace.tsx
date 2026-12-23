@@ -392,7 +392,7 @@ function StepButton({ stepKey, request, state, disabled, free, onPress, onOpenAc
   const working = mine && state.kind === 'working';
   const confirm = confirmedPrice(state, stepKey, request);
   return <div className={styles.stepAction}>
-    {confirm && <QuoteNotice quote={confirm.quote} />}
+    {confirm && <QuoteNotice quote={confirm.quote} again={confirm.again} />}
     <Button variant="primary" className={styles.runButton} disabled={disabled || (state.kind === 'working' && !working)} aria-busy={working}
       onClick={onPress} data-testid={confirm ? 'tools-confirm' : 'tools-run'}>
       {confirm ? !confirm.quote.paid ? t('studio.styleReference.confirmOwn') : t('tools.confirm', { count: formatCredits(confirm.quote.credits, locale) })

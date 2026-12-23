@@ -3121,6 +3121,7 @@ export interface Dict {
   'motion.error.cloud': string;
   'motion.error.unknown': string;
   'pay.again': string;
+  'pay.lookFirst': string;
   'characters.title': string;
   'characters.gear': string;
   'characters.new': string;

@@ -2870,6 +2870,7 @@ export const zhCN: Dict = {
   'motion.error.cloud': 'OpenPixo 云暂时不可用，请重试。',
   'motion.error.unknown': '出了点问题，请重试。',
   'pay.again': '没有收到回复，这一单可能已经成功。再按一次就行，还是同一单，不会重复扣积分。',
+  'pay.lookFirst': '之前有一次没有收到回复，可能已经成功。再次付费前，先看看结果里有没有。',
   'characters.title': '角色',
   'characters.gear': '装备',
   'characters.new': '新角色',

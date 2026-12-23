@@ -5,6 +5,7 @@ import type { RecipeCandidate, RecipeRun, RecipeSummary } from '@openpixo/contra
 import { I18nProvider } from '../../src/i18n';
 import { ResultDetail } from '../../src/components/generate/ResultDetail';
 import { resetOpenPixoAccountStoreForTests } from '../../src/hooks/useOpenPixoAccount';
+import { forgetPaidRequestsForTests } from '../../src/hooks/usePaidRequest';
 
 // A paid next step is priced, then confirmed. If the user moved to another result while the
 // price was on its way, the late price used to turn into a confirm button for the result they
@@ -20,22 +21,25 @@ const variations: RecipeSummary = { id: 'image-variations', title: 'Variations',
 
 let quotes: Array<{ body: Record<string, unknown>; resolve: (response: Response) => void }>;
 let started: Array<Record<string, unknown>>;
+/** The next start reaches the daemon, but its answer never arrives. */
+let loseAnswer: boolean;
 
 beforeEach(() => {
-  quotes = []; started = [];
+  quotes = []; started = []; loseAnswer = false;
   vi.stubGlobal('fetch', vi.fn((input: string, init?: RequestInit) => {
     const url = new URL(input, 'http://localhost');
     const body = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : {};
     if (url.pathname === '/api/generate/quote') return new Promise<Response>(resolve => { quotes.push({ body, resolve }); });
     if (url.pathname === '/api/generate/runs' && init?.method === 'POST') {
       started.push(body);
+      if (loseAnswer) { loseAnswer = false; return Promise.reject(new TypeError('Failed to fetch')); }
       return Promise.resolve(Response.json({ ...run, id: 'run-2', status: 'generating', candidates: [] }, { status: 202 }));
     }
     if (url.pathname === '/api/openpixo/credits') return Promise.resolve(Response.json({ available: 40, reserved: 0, subscription: null }));
     return Promise.resolve(Response.json({}, { status: 404 }));
   }));
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); resetOpenPixoAccountStoreForTests(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); resetOpenPixoAccountStoreForTests(); forgetPaidRequestsForTests(); });
 
 function detail(shown: RecipeCandidate) {
   return <I18nProvider initial="en"><ResultDetail run={run} candidate={shown} title="a slime" games={[{ id: 'p1', name: 'Slime Game' }]}
@@ -108,5 +112,31 @@ describe('ResultDetail paid next step', () => {
     await settle();
     expect(started).toHaveLength(1);
     expect(started[0]).toMatchObject({ recipeId: 'image-variations', quoteId: QUOTE_ID, sourceCandidate: { runId: 'run-1', candidateId: 'c2' } });
+  });
+
+  it('sends the same order when its answer is lost and it is pressed again, even after looking at another result', async () => {
+    const view = render(detail(run.candidates[0]!));
+    fireEvent.click(screen.getByTestId('generate-action'));
+    await settle();
+    quotes[0]!.resolve(paidQuote());
+    await settle();
+    loseAnswer = true;
+    fireEvent.click(screen.getByTestId('generate-action-confirm'));
+    await settle();
+    expect(screen.getByText(/you will not be charged twice/)).toBeTruthy();
+
+    // Result 2 has not been ordered, so nothing about result 1 is said there.
+    view.rerender(detail(run.candidates[1]!));
+    await settle();
+    expect(screen.queryByText(/you will not be charged twice/)).toBeNull();
+    view.rerender(detail(run.candidates[0]!));
+    await settle();
+    fireEvent.click(screen.getByTestId('generate-action'));
+    await settle();
+    expect(quotes).toHaveLength(1);
+    fireEvent.click(screen.getByTestId('generate-action-confirm'));
+    await settle();
+    expect(started).toHaveLength(2);
+    expect(started[1]).toEqual(started[0]);
   });
 });

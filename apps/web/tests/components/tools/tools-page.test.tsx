@@ -10,6 +10,7 @@ import { ToolGallery, ToolsPage } from '../../../src/components/tools/ToolsPage'
 import { ToolWorkspace } from '../../../src/components/tools/ToolWorkspace';
 import { findTool, stepInputs, toolCopy, toolFileName, toolRuns, toolSlots, toolsInGroup } from '../../../src/components/tools/tools-catalog';
 import { resetOpenPixoAccountStoreForTests } from '../../../src/hooks/useOpenPixoAccount';
+import { forgetPaidRequestsForTests } from '../../../src/hooks/usePaidRequest';
 import { handedPicture, handOffPicture, resetHandedPictureForTests } from '../../../src/components/tools/picture-handoff';
 import { refreshMotionStatus } from '../../../src/providers/motion';
 import { MotionPage } from '../../../src/components/motion/MotionPage';
@@ -45,6 +46,10 @@ function sheetRun(overrides: Partial<RecipeRun> = {}): RecipeRun {
 }
 
 let api: { runs: RecipeRun[]; quoted: Array<Record<string, unknown>>; started: Array<Record<string, unknown>>; credits: number;
+  /** The ids of the next prices, in order; then `QUOTE_ID`. */
+  quoteIds: string[];
+  /** How the next starts fail, in order: `lost` reaches the daemon but its answer never arrives, `forgot` is a price the daemon no longer knows. */
+  startFails: Array<'lost' | 'forgot'>;
   /** While set, a quote answers only once it settles: a slow price. */
   quoteGate?: Promise<void>;
   /** While set, reading the recipe list fails. */
@@ -59,7 +64,7 @@ let api: { runs: RecipeRun[]; quoted: Array<Record<string, unknown>>; started: A
   motionCharacters?: unknown[] };
 beforeEach(() => {
   resetStudioCacheForTests();
-  api = { runs: [], quoted: [], started: [], credits: 12, uploads: [] };
+  api = { runs: [], quoted: [], started: [], credits: 12, uploads: [], quoteIds: [], startFails: [] };
   vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
     const url = new URL(input, 'http://localhost');
     const body = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : undefined;
@@ -80,11 +85,14 @@ beforeEach(() => {
       case '/api/generate/quote': api.quoted.push(body!);
         if (api.quoteGate) await api.quoteGate;
         return Response.json({ ...(body?.projectId === 'styled' && !body.noReference ? { styleReference: 'guide.png' } : {}),
-          paid: true, quoteId: QUOTE_ID, model: { provider: 'openpixo', id: 'x' }, count: 1, credits: api.credits, available: 40,
-          candidates: [{ credits: api.credits }], expiresAt: '2026-12-08T13:00:00.000Z', warnings: [] });
+          paid: true, quoteId: api.quoteIds.shift() ?? QUOTE_ID, model: { provider: 'openpixo', id: 'x' }, count: 1, credits: api.credits, available: 40,
+          candidates: [{ credits: api.credits }], expiresAt: '2999-12-08T13:00:00.000Z', warnings: [] });
       case '/api/generate/runs':
         if (init?.method === 'POST') {
           api.started.push(body!);
+          const fails = api.startFails.shift();
+          if (fails === 'lost') throw new TypeError('Failed to fetch');
+          if (fails === 'forgot') return Response.json({ error: { code: 'RECIPE_QUOTE_UNKNOWN', message: 'This price has expired or was never given.' } }, { status: 409 });
           const run = sheetRun({ id: `run-${api.started.length}`, recipeId: String(body!.recipeId), status: 'generating', candidates: [], createdAt: 2_000 + api.started.length });
           api.runs = [run, ...api.runs];
           return Response.json(run, { status: 202 });
@@ -94,7 +102,7 @@ beforeEach(() => {
     }
   }));
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); resetOpenPixoAccountStoreForTests(); resetHandedPictureForTests(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); resetOpenPixoAccountStoreForTests(); resetHandedPictureForTests(); forgetPaidRequestsForTests(); });
 
 describe('the Tools page catalogue', () => {
   it('finds each input a tool starts from', () => {
@@ -477,6 +485,85 @@ describe('a price buys only what it was shown for', () => {
     expect(api.quoted.at(-1)).toMatchObject({ count: 3 });
     await act(async () => { fireEvent.click(await first.findByTestId('tools-confirm')); });
     expect(api.started).toEqual([expect.objectContaining({ count: 3, quoteId: QUOTE_ID })]);
+  });
+});
+
+describe('a paid step whose answer is lost', () => {
+  const AGAIN = /you will not be charged twice/;
+  function show() {
+    return render(<I18nProvider initial="en"><ToolWorkspace tool={walkSheet} recipes={[walkSheet, walk]} projectId={null} files={[]} games={[]}
+      onBack={vi.fn()} onOpenAccount={vi.fn()} onFilesChanged={vi.fn()} onOpenFile={vi.fn()} /></I18nProvider>);
+  }
+  const step = (n: number) => within(screen.getAllByTestId('tools-step').find(entry => entry.dataset.step === String(n))!);
+  const pressStep = async () => { await act(async () => { fireEvent.click(stepButton(step(2))); }); };
+  /** Opens step 2 on step 1's result, and presses until it was ordered once with no answer. */
+  async function loseTheAnswer() {
+    api.runs = [sheetRun()];
+    api.quoteIds = ['price-1', 'price-2'];
+    api.startFails = ['lost'];
+    const view = show();
+    fireEvent.click(await screen.findByTestId('tools-result'));
+    await waitFor(() => expect(stepButton(step(2)).disabled).toBe(false));
+    await pressStep();
+    await step(2).findByTestId('tools-confirm');
+    await pressStep();
+    expect(api.started).toHaveLength(1);
+    return view;
+  }
+
+  it('is the same order when it is pressed again, and says so', async () => {
+    await loseTheAnswer();
+    expect(screen.getByText(AGAIN)).toBeTruthy();
+    while (api.started.length < 2) await pressStep();
+    expect(api.started.map(body => body.quoteId)).toEqual(['price-1', 'price-1']);
+    expect(screen.queryByText(AGAIN)).toBeNull();
+  });
+
+  it('is still the same order after the tool was closed and opened again', async () => {
+    const view = await loseTheAnswer();
+    view.unmount();
+    show();
+    fireEvent.click(await screen.findByTestId('tools-result'));
+    await waitFor(() => expect(stepButton(step(2)).disabled).toBe(false));
+    await pressStep();
+    expect(screen.getByText(AGAIN)).toBeTruthy();
+    while (api.started.length < 2) await pressStep();
+    expect(api.started.map(body => body.quoteId)).toEqual(['price-1', 'price-1']);
+  });
+
+  it('is another order, priced afresh, once a setting changed', async () => {
+    await loseTheAnswer();
+    fireEvent.change(step(2).getByRole('combobox'), { target: { value: '7' } });
+    expect(screen.queryByText(AGAIN)).toBeNull();
+    await pressStep();
+    expect(api.started).toHaveLength(1);
+    await pressStep();
+    expect(api.started[1]).toMatchObject({ quoteId: 'price-2', inputs: { frames: '7' } });
+  });
+
+  it('sends the user to the results first when the daemon no longer knows the price', async () => {
+    await loseTheAnswer();
+    api.startFails = ['forgot'];
+    await pressStep();
+    expect(screen.getByText(/Look at your results before you pay again/)).toBeTruthy();
+    // Paying again is a new order now, so it needs its own price and its own yes.
+    await pressStep();
+    expect(api.started).toHaveLength(2);
+    expect(step(2).getByTestId('tools-confirm')).toBeTruthy();
+    expect(api.quoted).toHaveLength(2);
+  });
+
+  it('asks for a new price instead of sending one that has run out', async () => {
+    api.runs = [sheetRun()];
+    show();
+    fireEvent.click(await screen.findByTestId('tools-result'));
+    await waitFor(() => expect(stepButton(step(2)).disabled).toBe(false));
+    await pressStep();
+    await step(2).findByTestId('tools-confirm');
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('3000-01-01T00:00:00.000Z'));
+    try { await pressStep(); } finally { vi.mocked(Date.now).mockRestore(); }
+    expect(api.started).toEqual([]);
+    expect(step(2).queryByTestId('tools-confirm')).toBeNull();
   });
 });
 
