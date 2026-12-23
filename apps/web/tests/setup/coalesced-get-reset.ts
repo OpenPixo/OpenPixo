@@ -14,6 +14,7 @@ import { resetProjectCoverSnapshots } from '../../src/lib/project-cover-cache';
 import { resetThumbnailLoadGateForTests } from '../../src/lib/thumbnail-load-gate';
 import { resetSharedCancellableGet } from '../../src/lib/shared-cancellable-get';
 import { resetProjectRunStatusStore } from '../../src/hooks/useProjectRunStatuses';
+import { resetSettingsStoreForTests } from '../../src/state/settings-store';
 
 beforeEach(() => {
   resetCoalescedGet();
@@ -34,4 +35,6 @@ beforeEach(() => {
   // its last answer at once; clear it so one test's statuses (or spent ✓s)
   // never seed the next.
   resetProjectRunStatusStore();
+  // The settings store remembers that settings were read and which changes wait.
+  resetSettingsStoreForTests();
 });

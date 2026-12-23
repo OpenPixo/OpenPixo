@@ -578,13 +578,25 @@ describe('rebaseConfigEdits', () => {
     expect(merged.telemetry).toEqual({ metrics: false });
   });
 
-  it('keeps a list edited after the read whole', () => {
+  it('keeps a skill switched off, or on, after the read without touching the others', () => {
+    const off = landRead({ ...atRead, disabledSkills: ['skill-b'] }, { disabledSkills: ['skill-a'] });
+    expect(off.disabledSkills).toEqual(['skill-a', 'skill-b']);
+
+    const base: AppConfig = { ...atRead, disabledSkills: ['skill-a', 'skill-b'] };
+    const on = landRead({ ...base, disabledSkills: ['skill-b'] }, { disabledSkills: ['skill-a', 'skill-b'] }, base);
+    expect(on.disabledSkills).toEqual(['skill-b']);
+  });
+
+  it('keeps an API key the browser never held when the user empties what it shows of that agent', () => {
+    const base: AppConfig = { ...atRead, agentCliEnv: { codex: { CODEX_BIN: 'old-codex' } } };
+
     const merged = landRead(
-      { ...atRead, disabledSkills: ['skill-b'] },
-      { disabledSkills: ['skill-a'] },
+      { ...base, agentCliEnv: {} },
+      { agentCliEnv: { codex: { CODEX_BIN: 'old-codex', OPENAI_API_KEY: 'sk-daemon' } } },
+      base,
     );
 
-    expect(merged.disabledSkills).toEqual(['skill-b']);
+    expect(merged.agentCliEnv).toEqual({ codex: { OPENAI_API_KEY: 'sk-daemon' } });
   });
 
   it('keeps onboarding the user finished, or explicitly reset, after the read', () => {
