@@ -7,6 +7,9 @@
  *   GET  /api/projects/:id/game/export  → GameExportStatusResponse
  *   POST /api/projects/:id/game/export  → HTML or a hosting ZIP (an attachment), or an error
  *
+ * Files that stop an export come back as `VALIDATION_FAILED` (422), named in the message
+ * and in `error.details.refusedFiles`.
+ *
  * The CLI (`pixo game export`) and the export menu call the same routes.
  */
 

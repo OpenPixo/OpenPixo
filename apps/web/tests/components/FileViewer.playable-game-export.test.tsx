@@ -45,6 +45,19 @@ describe('the export menu on a web game', () => {
     expect(screen.queryByRole('menuitem', { name: /Export as standalone HTML/i })).toBeNull();
   });
 
+  it('names the files that stop the export instead of asking for another try', async () => {
+    const { exportPlayableGame } = await vi.importActual<typeof import('../../src/runtime/exports')>('../../src/runtime/exports');
+    seam.status.mockResolvedValue({ available: true, entry: 'index.html' });
+    seam.exportPlayable.mockImplementation(exportPlayableGame);
+    vi.stubGlobal('fetch', vi.fn(async (url: unknown) => String(url).endsWith('/game/export')
+      ? Response.json({ error: { code: 'VALIDATION_FAILED', message: 'refused', details: { refusedFiles: ['art/hero.psd', 'questions/history.json'] } } }, { status: 422 })
+      : Response.json({ deployments: [] })));
+    await openMenu(page('index.html'));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Export playable game' }));
+    expect(await screen.findByText(/art\/hero\.psd, questions\/history\.json/)).toBeTruthy();
+    expect(screen.queryByText('This export did not complete. Please try again.')).toBeNull();
+  });
+
   it('reviews a static game ZIP instead of sending a full project backup', async () => {
     seam.status.mockResolvedValue({ available: true, entry: 'index.html', requiresFileReview: true });
     seam.exportPlayable.mockResolvedValue('download');

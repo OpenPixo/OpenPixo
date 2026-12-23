@@ -160,6 +160,14 @@ export async function fetchGameExportStatus(projectId: string, signal?: AbortSig
   }
 }
 
+/** These files stop the export: their type, size, name or content is not allowed. Trying again does not help. */
+export class GameExportRefusedError extends Error {
+  constructor(message: string, readonly files: string[]) {
+    super(message);
+    this.name = 'GameExportRefusedError';
+  }
+}
+
 /**
  * Builds the web game and saves it as one HTML file that plays offline
  * (`POST /api/projects/:id/game/export`, the same route as `pixo game export`).
@@ -172,12 +180,15 @@ export async function exportPlayableGame(opts: { projectId: string; fallbackTitl
   });
   if (!resp.ok) {
     let message = `game export request failed (${resp.status})`;
+    let refused: unknown;
     try {
       const body = await resp.json();
       if (body?.error?.message) message = String(body.error.message);
+      refused = body?.error?.details?.refusedFiles;
     } catch {
       // Keep the status-based fallback when the response is not JSON.
     }
+    if (Array.isArray(refused) && refused.length) throw new GameExportRefusedError(message, refused.map(String));
     throw new Error(message);
   }
   const blob = await resp.blob();

@@ -68,6 +68,7 @@ import {
   exportProjectAsHtml,
   exportPlayableGame,
   fetchGameExportStatus,
+  GameExportRefusedError,
   exportProjectAsPdf,
   exportProjectAsZip,
   exportProjectImageDataUrl,
@@ -5959,6 +5960,10 @@ useEffect(() => {
     setReviewExport(null);
     fireShareExport(zip ? 'zip' : 'playable_game', () => exportPlayableGame({
       projectId, fallbackTitle: exportTitle, ...(zip ? { format: 'zip' } : {}), ...(publicFiles ? { publicFiles } : {}),
+    }).catch((err: unknown) => {
+      if (!(err instanceof GameExportRefusedError)) throw err;
+      const files = `${err.files.slice(0, 5).join(', ')}${err.files.length > 5 ? '…' : ''}`;
+      throw new LocalizedExportError(t('fileViewer.exportRefusedFiles', { files }));
     }));
   };
   const openDownloadMenu = () => {
