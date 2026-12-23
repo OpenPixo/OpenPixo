@@ -17,36 +17,15 @@ const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE', 'ALL']);
 
 /** Found by this list and not closed yet. Each fix takes its line out; nothing is ever added. */
 const KNOWN_GAPS = new Set<string>([
-  'POST /api/active',
-  'POST /api/applied-plugins/export',
-  'POST /api/applied-plugins/prune',
-  'POST /api/attribution/bridge-url',
-  'POST /api/attribution/claim',
-  'POST /api/daemon/db/vacuum',
-  'POST /api/daemon/db/verify',
-  'POST /api/daemon/shutdown',
-  'POST /api/dialog/open-folder',
   'POST /api/generate/runs/:runId/cancel',
-  'POST /api/openpixo/credits/plan-change/preview',
   'POST /api/projects/:id/assets/edit',
   'POST /api/projects/:id/assets/tags',
   'PUT /api/projects/:id/assets/grid',
-  'POST /api/projects/:id/engine/refresh',
-  'POST /api/projects/:id/export/pdf',
   'POST /api/projects/:id/recipe-runs',
   'POST /api/projects/:id/recipe-runs/quote',
   'POST /api/projects/:id/recipe-runs/:runId/cancel',
   'PUT /api/projects/:id/art-style',
   'PUT /api/projects/:id/style-reference',
-  'POST /api/provider/models',
-  'POST /api/runs/:id/cancel',
-  'POST /api/templates',
-  'DELETE /api/templates/:id',
-  'POST /api/test/connection',
-  'POST /api/xai/oauth/cancel',
-  'POST /api/xai/oauth/complete',
-  'POST /api/xai/oauth/disconnect',
-  'POST /api/xai/oauth/start',
 ]);
 
 const key = (route: RouteRegistration) => `${route.method} ${route.path}`;

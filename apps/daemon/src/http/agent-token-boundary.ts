@@ -31,6 +31,18 @@ export const USER_ONLY_ROUTES: readonly UserOnlyRoute[] = [
   },
   // A chat holds the plan the user approves and every answer they gave.
   { path: /^\/api\/projects\/[^/]+\/conversations(?:\/|$)/u, methods: 'write', refusal: 'Only the user can start, change or delete a chat.' },
+  { path: /^\/api\/projects\/[^/]+\/engine\/refresh\/?$/u, methods: 'write', refusal: 'Only the user can detect a game\'s engine again.' },
+  { path: /^\/api\/projects\/[^/]+\/export\/pdf\/?$/u, methods: 'write', refusal: 'Only the user can save a PDF from the app window. An agent exports with `pixo export`.' },
+  { path: /^\/api\/runs\/[^/]+\/cancel\/?$/u, methods: 'write', refusal: 'Only the user can stop a run.' },
+  { path: /^\/api\/daemon\/(?:shutdown|db)(?:\/|$)/u, methods: 'write', refusal: 'Only the user can stop OpenPixo or work on its database.' },
+  { path: /^\/api\/active\/?$/u, methods: 'write', refusal: 'Only the app window can say which game the user has open.' },
+  { path: /^\/api\/dialog(?:\/|$)/u, methods: 'write', refusal: 'Only the user can open a folder dialog.' },
+  { path: /^\/api\/templates(?:\/|$)/u, methods: 'write', refusal: 'Only the user can save or delete a template.' },
+  { path: /^\/api\/applied-plugins(?:\/|$)/u, methods: 'write', refusal: 'Only the user can export or clear plugin records.' },
+  { path: /^\/api\/xai\/oauth(?:\/|$)/u, methods: 'write', refusal: 'Only the user can sign in to or out of a provider.' },
+  { path: /^\/api\/(?:test\/connection|provider\/models)\/?$/u, methods: 'write', refusal: 'Only the user can test a provider.' },
+  { path: /^\/api\/attribution(?:\/|$)/u, methods: 'write', refusal: 'Only the app window can record where an install came from.' },
+  { path: /^\/api\/openpixo\/credits\/plan-change\/preview\/?$/u, methods: 'write', refusal: 'Only the user can look up a plan change.' },
 ];
 
 /**
