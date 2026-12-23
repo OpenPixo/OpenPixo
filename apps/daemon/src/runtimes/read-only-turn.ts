@@ -56,6 +56,8 @@ export function readOnlyTurnHasPlanTool(input: {
 }
 
 export const PLAN_MCP_SERVER_ID = 'pixo_plan';
+/** Its name inside codex, where `codexProjectMcpConfig` prefixes every server the host adds. */
+export const PLAN_CODEX_MCP_SERVER = `openpixo_${PLAN_MCP_SERVER_ID}`;
 
 /**
  * Codex refuses an MCP call that needs approval when the approval policy is

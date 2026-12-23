@@ -524,7 +524,7 @@ import { detectEngineProfile } from './game/engine-detect.js';
 import { engineMcpServers } from './game/engine-mcp.js';
 import { openCodeRunExtraConfig } from './runtimes/opencode-permissions.js';
 import { stageOpenCodeProjectNotes } from './runtimes/opencode-project-notes.js';
-import { PLAN_CODEX_APPROVED_TOOLS, planMcpServers, readOnlyTurnHasPlanTool, restrictPlanningEnv, READ_ONLY_TURN_TOOL_OPERATIONS } from './runtimes/read-only-turn.js';
+import { PLAN_CODEX_APPROVED_TOOLS, PLAN_CODEX_MCP_SERVER, planMcpServers, readOnlyTurnHasPlanTool, restrictPlanningEnv, READ_ONLY_TURN_TOOL_OPERATIONS } from './runtimes/read-only-turn.js';
 
 import { TranscriptExportLockedError } from './transcript-export.js';
 import { registerChatRoutes } from './routes/chat.js';
@@ -7176,6 +7176,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         sandboxMode: codexResolvedSandboxMode({ readOnlyTurn }),
         approvalMode,
         config: extensionPlan?.rpcConfig,
+        awaitMcpServer: extensionPlan?.rpcConfig?.mcp_servers?.[PLAN_CODEX_MCP_SERVER] ? PLAN_CODEX_MCP_SERVER : undefined,
         ...(nativeCodexProvider ? {
           modelProvider: nativeCodexProvider.providerId,
           suppressReasoningSummary: nativeCodexProvider.suppressReasoningSummary,
