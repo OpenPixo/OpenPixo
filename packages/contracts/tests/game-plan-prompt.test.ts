@@ -109,7 +109,9 @@ describe('a new game is planned before it is built', () => {
     expect(gameplay).toMatch(/keeping the game as it is/);
     // Same test: two platformer runs searched for the file (the staged skill folder is hidden from
     // file search) at 4-5 credits a turn, and 5 of 8 replies printed the step label twice.
-    expect(gameplay).toContain('if its text is available in this turn (skip missing references)');
+    // The planning tool opens it by path. A runtime without that tool may not have it at all.
+    expect(gameplay).not.toContain('if its text is available');
+    expect(composeOpenPixoGamePrompt({ gamePlan: planning, planTool: false })).toContain('if its text is available in this turn (skip missing references)');
     expect(gameplay).not.toContain('open that path directly');
     expect(gameplay).toMatch(/do not repeat the label after it/);
     const plain = blockOf(composeOpenPixoGamePrompt({ gamePlan: planning, streamFormat: 'plain' }), GAME_PLAN_BLOCK_HEADING);
@@ -482,6 +484,19 @@ describe('a runtime without the host planning tool makes the style samples first
     expect(withTool).toBe(composeOpenPixoGamePrompt({ gamePlan: planning }));
     expect(withTool).toContain('action: "concept"');
     expect(withTool).not.toMatch(/Stage 1 opens with the style samples/);
+  });
+
+  // 2026-12-23: every read-only turn was told to use only the skill text it was given, and since 1.1.0
+  // that was none, while the art step told it to follow the `game-key-image` skill.
+  it('opens skill files through the planning tool where there is one', () => {
+    const review = { gamePlan: { status: 'approved' as const, approvedPlan: '阶段 1：跳跃' }, sessionMode: 'plan' as const };
+    for (const turn of [{ gamePlan: planning }, review]) {
+      const withTool = composeOpenPixoGamePrompt({ ...turn, planTool: true });
+      expect(withTool).toContain('Open skill files only with the `pixo_plan` tool’s `read` action');
+      expect(withTool).not.toContain('Use only skill text provided in this turn');
+      expect(composeOpenPixoGamePrompt({ ...turn, planTool: false })).toContain('Use only skill text provided in this turn');
+    }
+    expect(composeOpenPixoGamePrompt({ gamePlan: planning, streamFormat: 'plain' })).not.toMatch(/skill files|skill text/);
   });
 });
 

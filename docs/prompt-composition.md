@@ -116,6 +116,13 @@ source `SKILL.md` as an absolute fallback, with the existing runtime read-access
 policy. Companion paths resolve from the skill directory. These staging aliases
 are workspace resources governed by the root data-directory contract's exception.
 
+A read-only turn copies nothing, so it lists each skill under the path its copy would have.
+The planning tool's `read` action opens the Markdown files of those skills, and no others,
+from where they are installed (`planSkillPaths` and `planSkillsFile` in
+`apps/daemon/src/runtimes/read-only-turn.ts`). On a runtime without that tool default skills are
+left out. From 1.1.0 to 1.1.2 every planning turn went without: the prompt named the skills,
+and no agent could list or open one (2026-12-23).
+
 Explicit `skillId`, `skillIds` and plugin-bound selections keep their complete
 bodies in the game prompt; automatic context does not duplicate those canonical skill ids or directories.
 Because they cost their full text every time, they stay narrow (2026-11-11): a skill picked with `@` in the

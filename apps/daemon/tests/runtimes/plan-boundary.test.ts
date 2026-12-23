@@ -110,12 +110,12 @@ describe('Plan mode host injection', () => {
   it('only exposes the project grant to the dedicated stdio handlers', () => {
     const servers = planMcpServers({
       cli: '/app/cli.js', dataDir: 'data', daemonUrl: 'http://127.0.0.1:1111',
-      project: 'workspace', projectId: 'p', token: 'fake-grant',
+      project: 'workspace', projectId: 'p', token: 'fake-grant', skillsFile: 'run/plan-skills.json',
     });
     expect(servers).toHaveLength(1);
     expect(servers[0]).toMatchObject({
       id: 'pixo_plan', command: process.execPath, args: ['/app/cli.js', 'mcp', 'plan'],
-      env: { PIXO_TOOL_TOKEN: 'fake-grant', PIXO_PROJECT_ID: 'p', PIXO_PROJECT_DIR: 'workspace' },
+      env: { PIXO_TOOL_TOKEN: 'fake-grant', PIXO_PROJECT_ID: 'p', PIXO_PROJECT_DIR: 'workspace', PIXO_PLAN_SKILLS: 'run/plan-skills.json' },
     });
     const env: NodeJS.ProcessEnv = {
       PIXO_TOOL_TOKEN: 'ambient', PixO_Tool_Token: 'duplicate', PIXO_DATA_DIR: 'data',

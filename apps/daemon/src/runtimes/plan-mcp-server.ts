@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs';
 import { lstat, open, opendir, realpath } from 'node:fs/promises';
 import path from 'node:path';
+import { SKILLS_CWD_ALIAS } from '../cwd-aliases.js';
 import { runStdioTools, type JsonRpcRequest } from './approvals-mcp-server.js';
 
 type PlanHost = {
@@ -7,6 +9,8 @@ type PlanHost = {
   projectId: string;
   token: string;
   base: string;
+  /** Installed folders of the skills this turn lists, by their name under `.pixo-skills/`. */
+  skills: ReadonlyMap<string, string>;
   request: (url: string, init: RequestInit) => Promise<Response>;
 };
 
@@ -18,7 +22,7 @@ const FIELDS = {
 
 const PLAN_TOOL = {
   name: 'plan',
-  description: 'Inspect this game or make a style sample. list/read use relative paths and return text. For an image use look with path and question. concept needs model, prompt and a new concept/name.png path. Use wait with the returned task id. styleReference records a sample for manual guidance only. Use id for styleSet, styleInfo or recipeInfo.',
+  description: 'Inspect this game or make a style sample. list/read use relative paths and return text. read also opens the skill files listed in Project skills. For an image use look with path and question. concept needs model, prompt and a new concept/name.png path. Use wait with the returned task id. styleReference records a sample for manual guidance only. Use id for styleSet, styleInfo or recipeInfo.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -34,6 +38,7 @@ const PLAN_TOOL = {
 class PlanRefusal extends Error {}
 const refuse = (message: string) => new PlanRefusal(message);
 const outside = () => refuse('Planning can read only visible files inside this game folder. Use a path relative to it, such as README.md.');
+const unlistedSkill = () => refuse('That is not a skill file for this turn. Use read with a SKILL.md path from Project skills, or with a .md file that skill names beside it.');
 const UNEXPLAINED = 'Check the planning action and project path. If a generation timed out, check its status before retrying.';
 const IMAGE = /\.(png|webp|jpe?g)$/iu;
 const visible = (part: string) => Boolean(part && !/^[.-]|[. ]$|[\\/:*?"<>|\x00-\x1f]|^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/iu.test(part));
@@ -57,7 +62,7 @@ async function entry(root: string, relative: string) {
   return { file: resolved, stat };
 }
 
-async function inspect(project: string, relative: string, list: boolean): Promise<string> {
+async function inspect(project: string, relative: string, list: boolean, limit = 16 * 1024): Promise<string> {
   const { file, stat } = await entry(project, relative);
   if (list && stat.isDirectory()) {
     const names: string[] = [];
@@ -73,13 +78,26 @@ async function inspect(project: string, relative: string, list: boolean): Promis
   try {
     const opened = await handle.stat();
     if (!opened.isFile() || opened.nlink !== 1 || opened.dev !== stat.dev || opened.ino !== stat.ino) throw outside();
-    const buffer = Buffer.alloc(16 * 1024);
+    const buffer = Buffer.alloc(limit);
     const { bytesRead } = await handle.read(buffer);
     if (buffer.subarray(0, bytesRead).includes(0)) throw refuse('That file is not text.');
-    return buffer.toString('utf8', 0, bytesRead);
+    const text = buffer.toString('utf8', 0, bytesRead);
+    return opened.size > bytesRead ? `${text}\n\n[Cut here: the file is longer than one read returns.]` : text;
   } finally {
     await handle.close();
   }
+}
+
+/**
+ * A planning turn copies no skill into the game. The prompt lists each one under the path its copy
+ * would have, and that path opens the installed file here.
+ */
+async function readSkill(skills: PlanHost['skills'], relative: string): Promise<string> {
+  const [, folder = '', ...rest] = relative.split('/');
+  const dir = skills.get(folder);
+  const file = rest.join('/') || 'SKILL.md';
+  if (!dir || !/\.md$/iu.test(file)) throw unlistedSkill();
+  return inspect(dir, file, false, 48 * 1024).catch((error: unknown) => { throw error instanceof PlanRefusal ? unlistedSkill() : error; });
 }
 
 async function plan(input: unknown, host: PlanHost) {
@@ -121,8 +139,13 @@ async function plan(input: unknown, host: PlanHost) {
   }
   switch (action) {
     case 'list':
-    case 'read':
-      return { text: await inspect(host.project, action === 'list' && args.path === undefined ? '' : required('path'), action === 'list'), isError: false };
+    case 'read': {
+      const list = action === 'list';
+      const file = list && args.path === undefined ? '' : required('path');
+      if (file.split('/')[0] !== SKILLS_CWD_ALIAS) return { text: await inspect(host.project, file, list), isError: false };
+      if (list) throw unlistedSkill();
+      return { text: await readSkill(host.skills, file), isError: false };
+    }
     case 'styles': return api('/api/styles');
     case 'styleInfo': return api('/api/styles/' + id());
     case 'styleGet': return api(project + '/art-style');
@@ -179,10 +202,16 @@ export async function handlePlanRequest(request: JsonRpcRequest, host: PlanHost)
   }
 }
 
+/** Reads what `planSkillsFile` (`read-only-turn.ts`) wrote for this run. */
+export function planSkillFolders(file: string): ReadonlyMap<string, string> {
+  return new Map(Object.entries(JSON.parse(readFileSync(file, 'utf8')) as Record<string, string>));
+}
+
 export function runPlanMcpServer() {
-  const { PIXO_PROJECT_ID: projectId, PIXO_PROJECT_DIR: project, PIXO_TOOL_TOKEN: token, PIXO_DAEMON_URL: url } = process.env;
+  const { PIXO_PROJECT_ID: projectId, PIXO_PROJECT_DIR: project, PIXO_TOOL_TOKEN: token, PIXO_DAEMON_URL: url, PIXO_PLAN_SKILLS: skillsFile } = process.env;
   if (!projectId || !project || !token || !url) throw new Error('A project run is required.');
   const base = new URL(url);
   if (base.protocol !== 'http:' || !['localhost', '127.0.0.1', '[::1]'].includes(base.hostname)) throw new Error('The planning server talks to the local OpenPixo only.');
-  return runStdioTools(request => handlePlanRequest(request, { projectId, project, token, base: base.origin, request: fetch }));
+  const skills = skillsFile ? planSkillFolders(skillsFile) : new Map<string, string>();
+  return runStdioTools(request => handlePlanRequest(request, { projectId, project, token, base: base.origin, skills, request: fetch }));
 }

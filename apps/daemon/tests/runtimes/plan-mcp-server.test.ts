@@ -6,10 +6,11 @@ import { handlePlanRequest } from '../../src/runtimes/plan-mcp-server.js';
 
 let root: string;
 let project: string;
+let skills: ReadonlyMap<string, string>;
 const request = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ ok: true }));
 const call = (args: Record<string, unknown>) => handlePlanRequest({
   method: 'tools/call', id: 1, params: { name: 'plan', arguments: args },
-}, { token: 'test-grant', project, projectId: 'current', base: 'http://127.0.0.1:1111', request });
+}, { token: 'test-grant', project, projectId: 'current', base: 'http://127.0.0.1:1111', skills, request });
 
 beforeEach(async () => {
   root = await mkdtemp(path.join(os.tmpdir(), 'plan-mcp-'));
@@ -18,6 +19,7 @@ beforeEach(async () => {
   await writeFile(path.join(project, 'README.md'), 'project notes');
   await writeFile(path.join(project, '.env'), 'private marker');
   await writeFile(path.join(root, 'outside'), 'outside marker');
+  skills = new Map();
 
   request.mockClear();
 });
@@ -93,6 +95,51 @@ describe('structured planning operations', () => {
     expect(await reason({ action: 'concept', model: 'image', prompt: 'fox', path: 'art/fox.png' })).toContain('concept/');
     expect(await reason({ action: 'concept', model: 'image', prompt: 'fox', path: 'concept/style-1.png' })).toMatch(/already exists/i);
     expect(request).not.toHaveBeenCalled();
+  });
+
+  // 2026-12-23: since 1.1.0 a planning turn copies nothing into the game, and nothing took the place of
+  // the copies, so three first games were planned without any of the planning skills.
+  describe('skill files', () => {
+    const text = async (file: string) => ((await call({ action: 'read', path: file })) as { result?: { content: Array<{ text: string }> } }).result?.content[0]!.text;
+    const reason = async (args: Record<string, unknown>) => (await call(args) as { error: { message: string } }).error.message;
+
+    beforeEach(async () => {
+      const dir = path.join(root, 'installed', 'game-key-image');
+      await mkdir(path.join(dir, 'references'), { recursive: true });
+      await writeFile(path.join(dir, 'SKILL.md'), 'KEY IMAGE WORKFLOW');
+      await writeFile(path.join(dir, 'references', 'looks.md'), 'LOOKS');
+      await writeFile(path.join(dir, 'secret.json'), 'installed marker');
+      skills = new Map([['game-key-image-0123456789', dir]]);
+    });
+
+    it('reads a listed skill and its side files where they are installed, copying nothing', async () => {
+      expect(await text('.pixo-skills/game-key-image-0123456789/SKILL.md')).toBe('KEY IMAGE WORKFLOW');
+      expect(await text('.pixo-skills/game-key-image-0123456789/references/looks.md')).toBe('LOOKS');
+      expect(await text('.pixo-skills/game-key-image-0123456789')).toBe('KEY IMAGE WORKFLOW');
+      expect(await readdir(project)).toHaveLength(2);
+    });
+
+    it('opens nothing else through that path, and says where skill files are listed', async () => {
+      for (const file of [
+        '.pixo-skills/another-0123456789/SKILL.md', '.pixo-skills/game-key-image-0123456789/secret.json',
+        '.pixo-skills/game-key-image-0123456789/../../outside', '.pixo-skills/game-key-image-0123456789/references/none.md', '.pixo-skills/',
+      ]) {
+        const message = await reason({ action: 'read', path: file });
+        expect(message, file).toContain('Project skills');
+        expect(message, file).not.toMatch(/marker|installed/);
+      }
+      expect(await reason({ action: 'list', path: '.pixo-skills/game-key-image-0123456789' })).toContain('Project skills');
+    });
+
+    it('shows a long skill in full and says when a file was cut', async () => {
+      const dir = skills.get('game-key-image-0123456789')!;
+      await writeFile(path.join(dir, 'SKILL.md'), 'a'.repeat(30_000));
+      expect(await text('.pixo-skills/game-key-image-0123456789/SKILL.md')).toBe('a'.repeat(30_000));
+      await writeFile(path.join(dir, 'SKILL.md'), 'a'.repeat(60_000));
+      expect(await text('.pixo-skills/game-key-image-0123456789/SKILL.md')).toMatch(/^a{40000,}\n\n\[.*longer.*\]$/);
+      await writeFile(path.join(project, 'README.md'), 'b'.repeat(30_000));
+      expect(await text('README.md')).toMatch(/^b{16000,}\n\n\[.*longer.*\]$/);
+    });
   });
 
   it('names a slow request instead of blaming the call', async () => {
