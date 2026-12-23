@@ -20,8 +20,9 @@ if (mode === 'hang') {
     stdio: 'ignore', windowsHide: true,
   }).pid;
 }
+const calls = 1 + await readFile(process.env.T6_CODEX_RECORD!, 'utf8').then(text => JSON.parse(text).calls ?? 0, () => 0);
 await writeFile(process.env.T6_CODEX_RECORD!, JSON.stringify({
-  args, input, cwd: process.cwd(), entries: await readdir(process.cwd()),
+  calls, args, input, cwd: process.cwd(), entries: await readdir(process.cwd()),
   references: await Promise.all((await readdir(process.cwd())).filter(name => /^reference-\d+\.png$/u.test(name))
     .sort().map(async name => (await readFile(name)).toString('base64'))),
   pid: process.pid, childPid, dataRoot: process.env.PIXO_DATA_DIR,
@@ -48,6 +49,14 @@ if (mode === 'hang') {
   // stage, the thread exits 0 with no image and says so in its last agent message.
   process.stdout.write(JSON.stringify({ type: 'item.completed', item: { id: 'item_1', type: 'agent_message',
     text: 'Image generation was blocked by the safety system. No image was created.' } }) + '\n');
+  process.stdout.write(JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } }) + '\n');
+} else if (mode === 'asks' || (mode === 'asks-once' && calls === 1)) {
+  // Recorded 2026-12-23 (codex-cli 0.177.4): the user's global AGENTS.md told Codex to read a
+  // preferences file before making images. It asked for the file and exited 0 without image_gen.
+  process.stdout.write(JSON.stringify({ type: 'item.completed', item: { id: 'item_0', type: 'agent_message',
+    text: 'I’ll check whether I can read the media preferences without shell commands.' } }) + '\n');
+  process.stdout.write(JSON.stringify({ type: 'item.completed', item: { id: 'item_1', type: 'agent_message',
+    text: 'Please paste the **Media preferences** section from `~/.claude/CLAUDE.md`. I can’t read it without shell commands.' } }) + '\n');
   process.stdout.write(JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } }) + '\n');
 } else {
   const count = Number(/exactly (\d+) image/.exec(input)?.[1] ?? '1');

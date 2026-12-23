@@ -120,6 +120,29 @@ describe('Codex image CLI adapter (fake executable only)', () => {
   it.each(['none', 'foreign'])('reports no output for %s and never steals another thread image', async value => {
     mode = value;
     await expect(generateCodexImages(options())).rejects.toMatchObject({ code: 'CODEX_IMAGE_NO_OUTPUT' });
+    // Codex said it was done, so an image may have been drawn and paid for: never draw it again.
+    expect((await record()).calls).toBe(1);
+  });
+  // 2026-12-23: a rule in the user's own Codex instructions made the job ask for a file instead of
+  // drawing. The style picture was lost and the agent was told to switch models.
+  it('asks once more when Codex only answered in words', async () => {
+    mode = 'asks-once';
+    expect(await generateCodexImages(options())).toHaveLength(1);
+    expect((await record()).calls).toBe(2);
+  });
+  it('stops after the second answer in words and keeps it for the log only', async () => {
+    mode = 'asks';
+    const failure = await generateCodexImages(options()).catch((error: unknown) => error) as CodexImageError;
+    expect(failure).toMatchObject({ code: 'CODEX_IMAGE_NO_OUTPUT' });
+    expect((await record()).calls).toBe(2);
+    expect(failure.logDetail).toMatch(/^Please paste the \*\*Media preferences/);
+    expect(JSON.stringify(mediaTaskErrorFromFailure(failure, { model: 'codex-image' }))).not.toContain('paste');
+  });
+  it('tells Codex that nobody can answer and that the tool is already chosen', async () => {
+    await generateCodexImages(options());
+    const { input } = await record();
+    expect(input).toContain('Nobody can answer questions during this job');
+    expect(input.indexOf('Nobody can answer')).toBeLessThan(input.indexOf('Image request:'));
   });
   it('reports a safety-system block as a content refusal, so the agent rewords instead of switching models', async () => {
     mode = 'safety';

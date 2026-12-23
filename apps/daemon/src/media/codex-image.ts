@@ -35,6 +35,9 @@ const DIAGNOSTIC_LIMIT = 16 * 1024;
  * 12.9k + 15.4k input tokens (28k), where the old thread took 167k. The user's MCP servers stay configured: an empty `mcp_servers` table
  * merges instead of clearing them. Image runs only; the agent runtime keeps the
  * user's full setup.
+ *
+ * The user's global `AGENTS.md` in CODEX_HOME still arrives: Codex has no switch for it.
+ * `codexImageInstruction` says which of its rules this job already settles.
  */
 export const CODEX_IMAGE_CONTEXT_ARGS: readonly string[] = [
   '-c', 'project_doc_max_bytes=0',
@@ -61,6 +64,8 @@ export class CodexImageError extends Error {
    * Never copied into task state, CLI output or the UI.
    */
   logDetail?: string;
+  /** Codex ended the job with an answer in words and never drew, so asking again costs no image. */
+  answeredInWords?: boolean;
   constructor(readonly code: CodexImageReasonCode, message: string,
     readonly status = 502, readonly retryable = false) {
     super(message);
@@ -170,6 +175,8 @@ export function codexImageInstruction(options: CodexImageOptions): string {
   return [
     `Use your built-in image_gen tool to generate exactly ${options.count ?? 1} image(s).`,
     'Make one image_gen call per image. Do not use API/CLI fallbacks, write code, or run shell commands.',
+    'The user already chose this tool for this image. Standing instructions about which image tool to use, or which file or skill to read before making images, are settled: do not look for them.',
+    'Nobody can answer questions during this job. Never ask one: draw the best reading of the request.',
     ...(options.images?.length ? ['The attached images are references or edit targets. Preserve what the request does not ask to change.'] : []),
     ...(options.background === 'transparent' ? ['Use a genuinely transparent background and preserve the alpha channel.',
       ...(options.keyColor ? [`If you cannot return alpha: ${keyedBackgroundInstruction(options.keyColor)}`] : [])] : []),
@@ -214,8 +221,21 @@ async function directories(root: string): Promise<string[]> {
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error; }
 }
 
-/** A new thread owns its output directory. Never search other threads as a fallback. */
+/**
+ * One image job. When Codex only answers in words, asks once more: on 2026-12-23 a rule in the user's
+ * own Codex instructions made one of six jobs ask for a preferences file, and the user lost the picture.
+ */
 export async function generateCodexImages(options: CodexImageOptions): Promise<Array<{ bytes: Buffer; ext: string }>> {
+  try {
+    return await runCodexImageJob(options);
+  } catch (error) {
+    if (!(error instanceof CodexImageError) || !error.answeredInWords || options.signal?.aborted) throw error;
+    return runCodexImageJob(options);
+  }
+}
+
+/** A new thread owns its output directory. Never search other threads as a fallback. */
+async function runCodexImageJob(options: CodexImageOptions): Promise<Array<{ bytes: Buffer; ext: string }>> {
   const count = options.count ?? 1;
   if (!Number.isInteger(count) || count < 1 || count > 4) throw new Error('Codex image count must be an integer from 1 to 4');
   if (options.signal?.aborted) throw new CodexImageError('CODEX_IMAGE_CANCELLED', 'Codex image generation was cancelled.', 499);
@@ -250,7 +270,14 @@ export async function generateCodexImages(options: CodexImageOptions): Promise<A
     let diagnostic = '';
     // The last reason Codex's own error events gave, for the daemon log.
     let failureReason: string | undefined;
+    let lastMessage = '';
     const failed = (error: CodexImageError) => withLogDetail(error, failureReason);
+    const noOutput = () => {
+      const error = new CodexImageError('CODEX_IMAGE_NO_OUTPUT', 'Codex did not produce an image. Try another prompt or image provider.');
+      // After DONE an image may exist somewhere and be paid for. Any other last word means none was drawn.
+      error.answeredInWords = lastMessage !== '' && !/^done\b/i.test(lastMessage);
+      return withLogDetail(error, failureReason ?? (error.answeredInWords ? codexFailureReason(lastMessage) : undefined));
+    };
     let pendingLine = '';
     let stopReason: CodexImageError | undefined;
     let stopping: Promise<void> | undefined;
@@ -268,7 +295,10 @@ export async function generateCodexImages(options: CodexImageOptions): Promise<A
           const message = event.type === 'error' ? event.message : event.error?.message;
           if (typeof message === 'string') failureReason = codexFailureReason(message) ?? failureReason;
         }
-        if (event.item?.type === 'agent_message' && typeof event.item.text === 'string') appendDiagnostic(event.item.text);
+        if (event.item?.type === 'agent_message' && typeof event.item.text === 'string') {
+          appendDiagnostic(event.item.text);
+          lastMessage = event.item.text.trim();
+        }
       } catch { /* Non-JSON CLI diagnostics are not output paths. */ }
     };
     const spawnedAtMs = Date.now();
@@ -317,7 +347,7 @@ export async function generateCodexImages(options: CodexImageOptions): Promise<A
       if (!threadId || existingThreads.has(threadId)) {
         const failure = failureFromDiagnostic(diagnostic);
         if (failure.code !== 'CODEX_IMAGE_FAILED') throw failed(failure);
-        throw failed(new CodexImageError('CODEX_IMAGE_NO_OUTPUT', 'Codex did not produce an image. Try another prompt or image provider.'));
+        throw noOutput();
       }
       const threadRoot = path.join(imageRoot, threadId);
       const names = await directories(threadRoot);
@@ -333,7 +363,7 @@ export async function generateCodexImages(options: CodexImageOptions): Promise<A
       if (!images.length) {
         const failure = failureFromDiagnostic(diagnostic);
         if (failure.code !== 'CODEX_IMAGE_FAILED') throw failed(failure);
-        throw failed(new CodexImageError('CODEX_IMAGE_NO_OUTPUT', 'Codex did not produce an image. Try another prompt or image provider.'));
+        throw noOutput();
       }
       return images;
     } finally {

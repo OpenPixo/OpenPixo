@@ -169,7 +169,7 @@ const SHUTDOWN_GRACE_MS = 3_000;
  * codex connects MCP servers in the background and begins a turn without the ones still
  * connecting, so their tools are missing from the first model step. With 14 servers in the
  * user's own codex settings the planning tool came up after the model had told the user it
- * could not draw the style samples (codex-cli 0.160.0, 2026-12-23). codex reports `failed`
+ * could not draw the style samples (codex-cli 0.177.4, 2026-12-23). codex reports `failed`
  * at its own startup timeout; this bound only catches a status that never settles.
  */
 const HOST_SERVER_WAIT_MS = 30_000;
