@@ -13,7 +13,9 @@ import { buildPath, parseRoute } from '../../../src/router';
 
 const signedIn = (id: string) => ({ availability: 'available', signedIn: true, user: { id } });
 let account: ReturnType<typeof signedIn>;
+const refreshCredits = vi.hoisted(() => vi.fn(async () => null));
 vi.mock('../../../src/hooks/useOpenPixoAccount', () => ({
+  refreshOpenPixoCredits: refreshCredits,
   useOpenPixoAccount: () => ({ status: account, loading: false, failed: false }),
   useOpenPixoCredits: () => ({ credits: { available: 100, reserved: 0, subscription: null } }),
   isCloudAccountAvailable: () => true,
@@ -231,6 +233,59 @@ describe('making one', () => {
     await flush();
     expect(screen.getByRole('alert').textContent).toContain('Describe it in other words');
     expect(screen.getByTestId('motion-describe')).toBeTruthy();
+  });
+});
+
+describe('a paid order whose answer is lost', () => {
+  /** The cloud keeps one portrait per order number, as the real one does; `lose` drops the answer after the order is placed. */
+  function portraitOrders() {
+    const orders = new Map<string, MotionPortrait>(), state = { lose: true };
+    const base = fetchMock.getMockImplementation() as (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) !== '/api/motion/portraits' || init?.method !== 'POST') return base(input, init);
+      const number = String((init.body as FormData).get('requestId'));
+      if (!orders.has(number)) orders.set(number, portrait({ id: `portrait-${orders.size + 1}` }));
+      if (state.lose) return Response.json({ error: { code: 'CLOUD_UNAVAILABLE', message: 'No answer in 30 seconds.' } }, { status: 503 });
+      return Response.json(orders.get(number));
+    });
+    return { orders, state };
+  }
+  const paint = async (): Promise<void> => { await act(async () => { fireEvent.click(screen.getByTestId('motion-paint')); }); await flush(); };
+
+  beforeEach(() => { localStorage.clear(); });
+
+  it('paints a portrait once when the answer is lost and the button is pressed again', async () => {
+    const { orders, state } = portraitOrders();
+    await show({ characterId: MOTION_NEW });
+    fireEvent.change(screen.getByTestId('motion-text'), { target: { value: 'a fox knight' } });
+    await paint();
+    expect(screen.getByRole('alert')).toBeTruthy();
+    state.lose = false;
+    await paint();
+    expect(sent('/api/motion/portraits', 'POST')).toHaveLength(2);
+    expect([...orders.keys()]).toHaveLength(1);
+    expect(screen.getByTestId('motion-painting')).toBeTruthy();
+  });
+
+  it('reads the balance again after a portrait is paid for, answered or not', async () => {
+    const { state } = portraitOrders();
+    await show({ characterId: MOTION_NEW });
+    fireEvent.change(screen.getByTestId('motion-text'), { target: { value: 'a fox knight' } });
+    await paint();
+    expect(refreshCredits).toHaveBeenCalledTimes(1);
+    state.lose = false;
+    await paint();
+    expect(refreshCredits).toHaveBeenCalledTimes(2);
+  });
+
+  it('orders another portrait when the words changed after a lost answer', async () => {
+    const { orders } = portraitOrders();
+    await show({ characterId: MOTION_NEW });
+    fireEvent.change(screen.getByTestId('motion-text'), { target: { value: 'a fox knight' } });
+    await paint();
+    fireEvent.change(screen.getByTestId('motion-text'), { target: { value: 'an owl wizard' } });
+    await paint();
+    expect([...orders.keys()]).toHaveLength(2);
   });
 });
 

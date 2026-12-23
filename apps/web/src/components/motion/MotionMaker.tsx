@@ -6,6 +6,7 @@ import {
 } from '@openpixo/contracts';
 import { useI18n } from '../../i18n';
 import type { Dict } from '../../i18n/types';
+import { refreshOpenPixoCredits } from '../../hooks/useOpenPixoAccount';
 import { fetchPortrait, motionErrorCode, orderLivingCg, orderMotion, paintPortrait, portraitPicture, refreshMotionStatus } from '../../providers/motion';
 import { Icon } from '../Icon';
 import { Crumbs } from '../tools/Crumbs';
@@ -41,6 +42,8 @@ export function useMotionMaker() {
   const [name, setName] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null), [painted, setPainted] = useState<MotionPortrait[]>([]);
   const [cgRemoveUi, setCgRemoveUi] = useState(false);
   const [cgRequestId, setCgRequestId] = useState(() => crypto.randomUUID());
+  /** The portrait asked for whose answer never came: asked for again under the same number, so it is paid for once. */
+  const unansweredPortrait = useRef<{ text: string; picture: File | null; rigMode: MotionRigMode; requestId: string } | null>(null);
   const setStep = useCallback((next: Step) => {
     setStepRaw(next);
     if (next.kind === 'portrait') setPainted(all => [...all.filter(p => p.id !== next.portrait.id), next.portrait].slice(-KEEP_PAINTED));
@@ -70,7 +73,7 @@ export function useMotionMaker() {
   return {
     createKind, setCreateKind, rigMode, setRigMode,
     text, setText, picture, setPicture, step, setStep, name, setName, busy, setBusy, error, setError, painted,
-    cgRemoveUi, setCgRemoveUi, cgRequestId, setCgRequestId,
+    cgRemoveUi, setCgRemoveUi, cgRequestId, setCgRequestId, unansweredPortrait,
     reset,
   };
 }
@@ -102,7 +105,7 @@ export function MotionCreate({ maker, service, available, sampleId, balance, onB
   const {
     createKind, rigMode, setRigMode,
     text, setText, picture, setPicture, step, setStep, name, setName, busy, setBusy, error, setError, painted,
-    cgRemoveUi, setCgRemoveUi, cgRequestId, setCgRequestId,
+    cgRemoveUi, setCgRemoveUi, cgRequestId, setCgRequestId, unansweredPortrait,
     reset,
   } = maker;
   const [preview, setPreview] = useState<string | null>(null), [credits, setCredits] = useState(false), [dropping, setDropping] = useState(false);
@@ -133,14 +136,23 @@ export function MotionCreate({ maker, service, available, sampleId, balance, onB
     setBusy(true);
     setError(null);
     setCredits(false);
+    const words = text.trim(), last = unansweredPortrait.current;
+    const requestId = last && last.text === words && last.picture === picture && last.rigMode === rigMode ? last.requestId : crypto.randomUUID();
+    unansweredPortrait.current = { text: words, picture, rigMode, requestId };
     try {
-      const portrait = await paintPortrait(text.trim(), picture, crypto.randomUUID(), rigMode === 'full' ? 'full' : undefined);
+      const portrait = await paintPortrait(words, picture, requestId, rigMode === 'full' ? 'full' : undefined);
+      unansweredPortrait.current = null;
       if (!alive.current) return;
       setStep(portrait.state === 'ready' ? { kind: 'portrait', portrait } : { kind: 'painting', portraitId: portrait.id });
       void refreshMotionStatus();
-    } catch (e) { if (alive.current) setError(errorText(t, e)); }
-    finally { if (alive.current) setBusy(false); }
-  }, [picture, rigMode, setBusy, setError, setStep, t, text]);
+    } catch (e) {
+      if (!unsure(e)) unansweredPortrait.current = null;
+      if (alive.current) setError(errorText(t, e));
+    } finally {
+      void refreshOpenPixoCredits();
+      if (alive.current) setBusy(false);
+    }
+  }, [picture, rigMode, setBusy, setError, setStep, t, text, unansweredPortrait]);
 
   async function order(portrait: MotionPortrait, requestId: string): Promise<void> {
     setBusy(true);
