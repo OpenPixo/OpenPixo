@@ -9,12 +9,14 @@ import { resolveOnPath } from '../runtimes/executables.js';
  * the Editor. Editor arguments such as `-batchmode` make the CLI fail with
  * "unknown option", so a PATH match counts only when it is an Editor. The
  * Editor is in a Unity Hub version folder that is not on PATH, so those
- * folders are searched next. An Editor is identified by the `Data` folder next
+ * folders are searched next. The folder variables can be missing when the
+ * daemon was started with a trimmed environment, so each has a fallback. An
+ * Editor is identified by the `Data` folder next
  * to it on Windows and Linux, or by its app bundle on macOS. The lookup reads
  * a few directories and runs nothing.
  */
 
-export type UnitySearchEnv = Partial<Record<'ProgramFiles' | 'APPDATA' | 'HOME', string>>;
+export type UnitySearchEnv = Partial<Record<'ProgramFiles' | 'APPDATA' | 'USERPROFILE' | 'SystemDrive' | 'HOME', string>>;
 
 function isFile(file: string): boolean {
   try { return statSync(file).isFile(); } catch { return false; }
@@ -38,9 +40,12 @@ function hubSecondaryInstallPath(settingsDir: string | undefined): string | null
 export function unityHubEditorRoots(env: UnitySearchEnv, platform: NodeJS.Platform): string[] {
   const roots: Array<string | null> = [];
   if (platform === 'win32') {
-    const programFiles = env.ProgramFiles?.trim();
-    roots.push(programFiles ? path.join(programFiles, 'Unity', 'Hub', 'Editor') : null);
-    roots.push(hubSecondaryInstallPath(env.APPDATA?.trim() ? path.join(env.APPDATA.trim(), 'UnityHub') : undefined));
+    const systemDrive = env.SystemDrive?.trim() || 'C:';
+    const home = env.USERPROFILE?.trim();
+    const programFiles = env.ProgramFiles?.trim() || path.join(systemDrive + path.sep, 'Program Files');
+    const appData = env.APPDATA?.trim() || (home && path.join(home, 'AppData', 'Roaming'));
+    roots.push(path.join(programFiles, 'Unity', 'Hub', 'Editor'));
+    roots.push(hubSecondaryInstallPath(appData ? path.join(appData, 'UnityHub') : undefined));
   } else if (platform === 'darwin') {
     const home = env.HOME?.trim();
     roots.push('/Applications/Unity/Hub/Editor');

@@ -878,7 +878,7 @@ else { process.stderr.write("unexpected gh call: " + args + "\\n"); process.exit
             pnpm --filter @openpixo/packaged test
             pnpm --filter @openpixo/tools-pack test
             if [ "\${{ fromJSON(needs.plan.outputs.run).e2e_vitest }}" != "true" ]; then
-              pnpm --filter @openpixo/e2e test tests/packaged-launcher-update-loop.test.ts
+              pnpm --filter @openpixo/e2e test tests/packaged-launcher-update-loop.test.ts tests/packaged/baked-settings.test.ts
             fi
           fi`);
   });

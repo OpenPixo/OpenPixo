@@ -122,8 +122,6 @@ export type ToolPackConfig = {
   roots: ToolPackRoots;
   silent: boolean;
   signed: boolean;
-  
-  telemetryRelayUrl?: string;
   /**
    * OpenPixo's usage-events ingest address (its own Cloudflare Worker), from
    * PIXO_USAGE_EVENTS_URL at packaging time (never the upstream POSTHOG_*).
@@ -361,7 +359,6 @@ export function resolveToolPackConfig(
     // Do not bake upstream analytics configuration or sourcemap credentials into a fork:
     // the upstream POSTHOG_* names stay ignored. OpenPixo's own ingest key comes only from
     // PIXO_USAGE_EVENTS_URL (its own Worker), and the app still sends nothing until the user says yes.
-    telemetryRelayUrl: undefined,
     updateMetadataUrl: resolveToolPackUpdateMetadataUrl(process.env.PIXO_UPDATE_METADATA_URL, releaseChannel),
     usageEventsUrl: resolveOpenPixoUsageEventsUrl(process.env.PIXO_USAGE_EVENTS_URL),
     

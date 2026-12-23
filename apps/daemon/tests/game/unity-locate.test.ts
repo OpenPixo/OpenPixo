@@ -80,6 +80,21 @@ it('reads the install folder chosen in Unity Hub', async () => {
   expect(findInstalledUnityEditor('6000.6.6f1', env(), 'win32')).toBe(editor);
 });
 
+it('finds the Hub editor when the daemon was started without the Windows folder variables', async () => {
+  // The installed app's daemon got the system drive and the profile, but neither ProgramFiles nor APPDATA.
+  const editor = await hubEditor(path.join(root, 'Program Files', 'Unity', 'Hub', 'Editor'), '6000.6.6f1');
+  expect(findUnityEditor('6000.6.6f1', () => null, { SystemDrive: root }, 'win32')).toBe(editor);
+});
+
+it('reads the install folder chosen in Unity Hub from the profile when APPDATA is missing', async () => {
+  const chosen = path.join(root, 'D', 'UnityEditors');
+  const editor = await hubEditor(chosen, '6000.6.6f1');
+  const settings = path.join(root, 'profile', 'AppData', 'Roaming', 'UnityHub');
+  await mkdir(settings, { recursive: true });
+  await writeFile(path.join(settings, 'secondaryInstallPath.json'), JSON.stringify(chosen));
+  expect(findInstalledUnityEditor('6000.6.6f1', { SystemDrive: root, USERPROFILE: path.join(root, 'profile') }, 'win32')).toBe(editor);
+});
+
 it('finds no editor when only the Unity CLI is installed', async () => {
   const cli = await unityCli();
   expect(findUnityEditor(undefined, () => cli, env(), 'win32')).toBeNull();

@@ -3,6 +3,8 @@ import { isAbsolute, join, resolve, sep } from "node:path";
 import { isReleaseChannel, RELEASE_CHANNELS, type ReleaseChannel } from "@openpixo/release";
 import { normalizeNamespace } from "@openpixo/sidecar-proto";
 
+export * from "./baked-config.js";
+
 export const LAUNCHER_SCHEMA_VERSION = 1 as const;
 export const LAUNCHER_AFTER_QUIT_FLAG = "--pixo-launcher-after-quit" as const;
 export const LAUNCHER_AFTER_QUIT_TARGET_PID_ARG = "--pixo-launcher-target-pid" as const;

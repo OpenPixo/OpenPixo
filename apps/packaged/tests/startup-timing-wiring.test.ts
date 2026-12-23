@@ -41,7 +41,7 @@ describe("packaged daemon spawn wiring", () => {
   // Regression: deleting the retired cloud fields also dropped this spread, so every
   // packaged daemon started without PIXO_DAEMON_CLI_PATH and crashed resolving
   // '@openpixo/daemon/package.json' (and lost the desktop-auth gate).
-  it("spawns the packaged daemon with the pure daemon spawn env", () => {
+  it("spawns the packaged daemon with exactly what the environment builder returns", () => {
     const sidecarsFile = fileURLToPath(new URL("../src/sidecars.ts", import.meta.url));
     const compiler = new API();
     try {
@@ -51,7 +51,7 @@ describe("packaged daemon spawn wiring", () => {
       const daemonSpawn = select(ast, (node) => ts.isCallExpression(node)
         && node.expression.getText(ast) === "spawnSidecarChild"
         && /app:\s*APP_KEYS\.DAEMON\b/.test(node.getText(ast)));
-      expect(daemonSpawn.getText(ast)).toMatch(/env:\s*\{[^}]*\.\.\.buildPackagedDaemonSpawnEnv\(paths,/s);
+      expect(daemonSpawn.getText(ast)).toMatch(/env:\s*\(\)\s*=>\s*buildPackagedDaemonEnv\(paths,/);
     } finally {
       compiler.close();
     }

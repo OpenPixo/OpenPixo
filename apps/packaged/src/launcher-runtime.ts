@@ -5,7 +5,10 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import {
   LAUNCHER_SCHEMA_VERSION,
+  bakedServices,
   compareLauncherVersions,
+  mergeBakedServices,
+  parseBakedConfig,
   type LauncherChannel,
   type LauncherDesktopHandoffDescriptor,
   type LauncherHandoffResumeRequest,
@@ -25,7 +28,7 @@ import {
 } from "@openpixo/launcher-proto";
 import { releaseChannelFromNamespace, releaseChannelFromVersion } from "@openpixo/release";
 
-import type { PackagedConfig, PackagedWebOutputMode, RawPackagedConfig } from "./config.js";
+import type { PackagedConfig, PackagedWebOutputMode } from "./config.js";
 import type { PackagedNamespacePaths } from "./paths.js";
 
 type LauncherPayloadManifest = {
@@ -304,17 +307,13 @@ async function resolvePayloadConfig(
     : join(versionPaths.versionRoot, manifest.payloadRoot, "resources");
   const packagedConfigPath = join(resourcesPath, "openpixo-config.json");
   if (!(await pathExists(packagedConfigPath))) return null;
-  const raw = await readJsonFile<RawPackagedConfig>(packagedConfigPath);
+  const raw = parseBakedConfig(await readFile(packagedConfigPath, "utf8"));
   const webOutputMode = raw.webOutputMode === "standalone" || raw.webOutputMode === "server"
     ? raw.webOutputMode
     : config.webOutputMode;
-  const resourceRoot = raw.resourceRoot == null || raw.resourceRoot.length === 0
-    ? join(resourcesPath, "openpixo")
-    : raw.resourceRoot;
-  const relativeNodeCommand =
-    raw.nodeCommandRelative == null || raw.nodeCommandRelative.length === 0
-      ? join("openpixo", "bin", process.platform === "win32" ? "node.exe" : "node")
-      : raw.nodeCommandRelative;
+  const resourceRoot = raw.resourceRoot ?? join(resourcesPath, "openpixo");
+  const relativeNodeCommand = raw.nodeCommandRelative
+    ?? join("openpixo", "bin", process.platform === "win32" ? "node.exe" : "node");
   const nodeCommand = await resolveOptionalPayloadEntry(resourcesPath, relativeNodeCommand);
   const electronNodeCommand = manifest.platform === "win32"
     ? await resolveWindowsElectronNodeCommand(
@@ -322,9 +321,8 @@ async function resolvePayloadConfig(
       await resolveOptionalVersionEntry(versionPaths.versionRoot, manifest.entry.executable),
     )
     : null;
-  const rawWebStandaloneRoot = raw.webStandaloneRoot == null || raw.webStandaloneRoot.length === 0
-    ? webOutputMode === "standalone" ? join(resourcesPath, "openpixo-web-standalone") : null
-    : raw.webStandaloneRoot;
+  const rawWebStandaloneRoot = raw.webStandaloneRoot
+    ?? (webOutputMode === "standalone" ? join(resourcesPath, "openpixo-web-standalone") : null);
   const webStandaloneRoot = await resolveWindowsWebStandaloneRoot(
     versionPaths,
     manifest.platform,
@@ -333,12 +331,12 @@ async function resolvePayloadConfig(
   return {
     config: {
       ...config,
-      appVersion: raw.appVersion?.trim() || manifest.version,
+      appVersion: raw.appVersion ?? manifest.version,
       daemonCliEntry: await resolveOptionalPayloadEntry(resourcesPath, raw.daemonCliEntryRelative),
       daemonSidecarEntry: await resolveOptionalPayloadEntry(resourcesPath, raw.daemonSidecarEntryRelative),
       nodeCommand,
       resourceRoot,
-      telemetryRelayUrl: raw.telemetryRelayUrl?.trim() || config.telemetryRelayUrl,
+      services: mergeBakedServices(config.services, bakedServices(raw)),
       webOutputMode: webOutputMode as PackagedWebOutputMode,
       webSidecarEntry: await resolveOptionalPayloadEntry(resourcesPath, raw.webSidecarEntryRelative),
       webStandaloneRoot,

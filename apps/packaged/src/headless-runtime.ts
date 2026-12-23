@@ -231,19 +231,10 @@ export async function runPackagedHeadless(
     },
     startSidecars: async () =>
       await startPackagedSidecars(runtime, paths, {
-        appVersion: activeConfig.appVersion,
-        
-        daemonCliEntry: activeConfig.daemonCliEntry,
-        daemonSidecarEntry: activeConfig.daemonSidecarEntry,
+        config: activeConfig,
         electronNodeCommand: launcherRuntime.electronNodeCommand,
         mcpBootstrapArgs: mcpBootstrap.args,
         mcpBootstrapCommand: mcpBootstrap.command,
-        nodeCommand: activeConfig.nodeCommand,
-        telemetryRelayUrl: activeConfig.telemetryRelayUrl,
-        usageEventsUrl: activeConfig.usageEventsUrl,
-        cloud: activeConfig.cloud,
-        
-        
         // PR #974 round-5 (lefarcen P2): headless packaged mode uses the signed
         // Electron entry as a lifecycle owner, but creates no BrowserWindow and
         // exposes no privileged shell.openPath surface.
@@ -253,9 +244,6 @@ export async function runPackagedHeadless(
         // The Electron entry counterpart in `apps/packaged/src/index.ts`
         // passes `true` because it does start that desktop bridge.
         requireDesktopAuth: false,
-        webSidecarEntry: activeConfig.webSidecarEntry,
-        webStandaloneRoot: activeConfig.webStandaloneRoot,
-        webOutputMode: activeConfig.webOutputMode,
       }),
         });
       },

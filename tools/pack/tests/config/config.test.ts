@@ -96,7 +96,7 @@ describe("OpenPixo packaging telemetry isolation", () => {
     process.env.POSTHOG_HOST = "https://us.i.posthog.com";
     delete process.env.PIXO_USAGE_EVENTS_URL;
     const config = resolveToolPackConfig("win", { namespace: "telemetry-test" });
-    expect(config.telemetryRelayUrl).toBeUndefined();
+    expect(config).not.toHaveProperty("telemetryRelayUrl");
     expect(config.usageEventsUrl).toBeUndefined();
     expect(config.posthogCliApiKey).toBeUndefined();
     expect(config.posthogCliProjectId).toBeUndefined();

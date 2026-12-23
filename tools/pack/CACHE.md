@@ -138,9 +138,8 @@ Current materialization-time parameters:
   fails if the sizes it reads back differ. The icon's content also stays in the
   `win.electron-builder-dir` key as `winIcon`.
 - **Namespace / channel and runtime endpoints.**
-  `win.electron-builder-dir` omits them. `openpixo-config.json` — which
-  carries `namespace`, `amrProfile`, `telemetryRelayUrl`, `updateMetadataUrl`,
-  `posthogKey`/`posthogHost`, `webOutputMode`, and `namespaceBaseRoot` — is
+  `win.electron-builder-dir` omits them. `openpixo-config.json` — whose fields
+  are the tables in `packages/launcher-proto/src/baked-config.ts` — is
   regenerated on the materialization path by `writePackagedConfig`.
 
 The downstream `win.nsis-payload-overlay`, `win.nsis-installer`,
@@ -175,10 +174,7 @@ both hold:
 Adding a materialization-time parameter without (2) is not permitted.
 
 > Known asymmetry: app version satisfies (2). The other regenerated config
-> fields — `namespace`, `amrProfile`, `telemetryRelayUrl`,
-> `updateMetadataUrl`, `posthogKey`, `posthogHost`, `webOutputMode`,
-> `namespaceBaseRoot`, and the packaged entrypoint fields — currently satisfy
-> only (1): they are rewritten but not asserted.
+> fields currently satisfy only (1): they are rewritten but not asserted.
 
 ## Signing boundary
 

@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 
+import { renderPackagedConfig, type PackagedLayout } from "../config/baked.js";
 import type { ToolPackConfig } from "../config/index.js";
 import { readRuntimeAppVersion } from "../versioning/index.js";
 import { pathExists } from "./fs.js";
@@ -10,53 +11,21 @@ export async function readPackagedVersion(config: ToolPackConfig): Promise<strin
   return readRuntimeAppVersion(config);
 }
 
-type PackagedConfigEntrypoints = {
-  daemonCliEntryRelative?: string;
-  daemonSidecarEntryRelative?: string;
-  webSidecarEntryRelative?: string;
-};
-
-function createPackagedConfig(
-  config: ToolPackConfig,
-  packagedVersion: string,
-  entrypoints: PackagedConfigEntrypoints = {},
-): Record<string, unknown> {
-  return {
-    
-    appVersion: packagedVersion,
-    ...entrypoints,
-    namespace: config.namespace,
-    ...(config.telemetryRelayUrl == null ? {} : { telemetryRelayUrl: config.telemetryRelayUrl }),
-    ...(config.updateMetadataUrl == null ? {} : { updateMetadataUrl: config.updateMetadataUrl }),
-    ...(config.cloud == null ? {} : { cloudUrl: config.cloud.url, cloudAnonKey: config.cloud.anonKey, cloudAgentUrl: config.cloud.agentUrl }),
-    ...(config.cloud?.characterUrl ? { cloudCharacterUrl: config.cloud.characterUrl } : {}),
-    ...(config.usageEventsUrl == null ? {} : { usageEventsUrl: config.usageEventsUrl }),
-    
-    
-    webOutputMode: config.webOutputMode,
-    ...(config.portable ? {} : { namespaceBaseRoot: config.roots.runtime.namespaceBaseRoot }),
-  };
-}
-
 export async function writePackagedConfigFile(
   filePath: string,
   config: ToolPackConfig,
   packagedVersion: string,
-  entrypoints: PackagedConfigEntrypoints = {},
+  entrypoints: PackagedLayout = {},
 ): Promise<void> {
   await mkdir(dirname(filePath), { recursive: true });
-  await writeFile(
-    filePath,
-      `${JSON.stringify(createPackagedConfig(config, packagedVersion, entrypoints), null, 2)}\n`,
-    "utf8",
-  );
+  await writeFile(filePath, renderPackagedConfig(config, packagedVersion, entrypoints), "utf8");
 }
 
 export async function writePackagedConfig(
   config: ToolPackConfig,
   paths: WinPaths,
   packagedVersion: string,
-  entrypoints: PackagedConfigEntrypoints = {},
+  entrypoints: PackagedLayout = {},
 ): Promise<void> {
   await writePackagedConfigFile(paths.packagedConfigPath, config, packagedVersion, entrypoints);
 }

@@ -332,8 +332,9 @@ Rule `certain-packaged-leaf-sources` covers only:
 It claims `tools_dev_tests_required`, `tools_pack_tests_required`, and
 `workspace_validation_required`. A pure matching merge group keeps
 preflight/typecheck, workspace unit tests, desktop/packaged/tools-pack tests,
-and the focused packaged launcher update-loop fallback. It skips web workspace
-tests, broad E2E Vitest, UI P0, critical Playwright, and visual Playwright.
+and the focused packaged launcher update-loop and baked-settings fallback. It
+skips web workspace tests, broad E2E Vitest, UI P0, critical Playwright, and
+visual Playwright.
 
 The Windows job runs launcher payload tests, desktop, packaged lifecycle,
 platform and sidecar tests, plus focused daemon checks for approval, process

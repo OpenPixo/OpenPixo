@@ -5,6 +5,7 @@ import { dirname, join, relative } from "node:path";
 
 import { rebuild, type RebuildOptions } from "@electron/rebuild";
 
+import { renderPackagedConfig } from "../config/baked.js";
 import type { ToolPackConfig } from "../config/index.js";
 import {
   MAC_DAEMON_PREBUNDLE_ESM_REQUIRE_BANNER,
@@ -161,29 +162,13 @@ export function renderMacPackagedConfig(options: {
   config: ToolPackConfig;
   usePrebundledStandaloneWeb: boolean;
 }): string {
-  return `${JSON.stringify(
-    {
-      
-      appVersion: options.appVersion,
-      ...(options.usePrebundledStandaloneWeb ? { daemonCliEntryRelative: MAC_PREBUNDLED_DAEMON_CLI_RELATIVE_PATH } : {}),
-      ...(options.usePrebundledStandaloneWeb
-        ? { daemonSidecarEntryRelative: MAC_PREBUNDLED_DAEMON_SIDECAR_RELATIVE_PATH }
-        : {}),
-      namespace: options.config.namespace,
-      ...(options.config.telemetryRelayUrl == null ? {} : { telemetryRelayUrl: options.config.telemetryRelayUrl }),
-      ...(options.config.updateMetadataUrl == null ? {} : { updateMetadataUrl: options.config.updateMetadataUrl }),
-      ...(options.config.cloud == null ? {} : { cloudUrl: options.config.cloud.url, cloudAnonKey: options.config.cloud.anonKey, cloudAgentUrl: options.config.cloud.agentUrl }),
-      ...(options.config.cloud?.characterUrl ? { cloudCharacterUrl: options.config.cloud.characterUrl } : {}),
-      ...(options.config.usageEventsUrl == null ? {} : { usageEventsUrl: options.config.usageEventsUrl }),
-      
-      
-      ...(options.usePrebundledStandaloneWeb ? { webSidecarEntryRelative: MAC_PREBUNDLED_WEB_SIDECAR_RELATIVE_PATH } : {}),
-      webOutputMode: options.config.webOutputMode,
-      ...(options.config.portable ? {} : { namespaceBaseRoot: options.config.roots.runtime.namespaceBaseRoot }),
-    },
-    null,
-    2,
-  )}\n`;
+  return renderPackagedConfig(options.config, options.appVersion, options.usePrebundledStandaloneWeb
+    ? {
+        daemonCliEntryRelative: MAC_PREBUNDLED_DAEMON_CLI_RELATIVE_PATH,
+        daemonSidecarEntryRelative: MAC_PREBUNDLED_DAEMON_SIDECAR_RELATIVE_PATH,
+        webSidecarEntryRelative: MAC_PREBUNDLED_WEB_SIDECAR_RELATIVE_PATH,
+      }
+    : {});
 }
 
 export async function copyMacPrebundleRuntimeDependencies(

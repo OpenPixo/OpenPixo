@@ -60,16 +60,13 @@ afterEach(() => {
 function fakeConfig(root: string, appVersion = "1.2.3-beta.4"): PackagedConfig {
   return {
     appVersion,
-    cloud: null,
     daemonCliEntry: null,
     daemonSidecarEntry: null,
     namespace: "release-beta",
     namespaceBaseRoot: join(root, "namespaces"),
     nodeCommand: null,
-    usageEventsUrl: null,
     resourceRoot: join(root, "installed", "resources", "openpixo"),
-    telemetryRelayUrl: null,
-    updateMetadataUrl: null,
+    services: {},
     webOutputMode: "server",
     webSidecarEntry: null,
     webStandaloneRoot: null,

@@ -168,15 +168,27 @@ describe("buildDockerArgs", () => {
     expect(args).toContain("ELECTRON_BUILDER_CACHE=/home/builder/.cache/electron-builder");
   });
 
-  it("passes the telemetry relay URL into containerized builds when configured", () => {
+  it("passes every baked address into containerized builds, which resolve their own config", () => {
     const args = buildDockerArgs(
       {
         ...makeConfig(),
-        telemetryRelayUrl: "https://telemetry.example.test/api/langfuse",
+        cloud: {
+          url: "https://cloud.example.test", anonKey: "public-key",
+          agentUrl: "https://agent.example.test", characterUrl: "https://characters.example.test",
+        },
+        updateMetadataUrl: "https://updates.example.test/metadata.json",
+        usageEventsUrl: "https://events.example.test",
       },
       { uid: 1000, gid: 1000 },
     );
-    expect(args).toContain("PIXO_TELEMETRY_RELAY_URL=https://telemetry.example.test/api/langfuse");
+    expect(args.filter((arg) => /^PIXO_(?:CLOUD|AGENT|CHARACTER|UPDATE|USAGE)/u.test(arg))).toEqual([
+      "PIXO_CLOUD_URL=https://cloud.example.test",
+      "PIXO_CLOUD_ANON_KEY=public-key",
+      "PIXO_AGENT_URL=https://agent.example.test",
+      "PIXO_CHARACTER_URL=https://characters.example.test",
+      "PIXO_UPDATE_METADATA_URL=https://updates.example.test/metadata.json",
+      "PIXO_USAGE_EVENTS_URL=https://events.example.test",
+    ]);
   });
 
   it("runs the built tools-pack CLI through node inside the container without generated package-bin shims", () => {
