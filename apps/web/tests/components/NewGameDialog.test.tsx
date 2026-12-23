@@ -605,6 +605,31 @@ describe('NewGameDialog (1-screen launcher)', () => {
     await waitFor(() => expect(onCreated).toHaveBeenCalled());
   });
 
+  it('takes only the moving characters the chosen engine can play, and says why the others stay out', async () => {
+    const livingCg: MotionCharacter = { ...readyMotionChar, id: 'char_cg01', name: 'Night Rain', mode: 'living-cg' };
+    vi.mocked(fetchMotionCharacters).mockResolvedValue({ characters: [readyMotionChar, livingCg], suggestions: [] });
+    vi.mocked(createGameFromTemplate).mockResolvedValue(created);
+    vi.mocked(installMotion).mockResolvedValue({ characterId: readyMotionChar.id, slug: 'sora', name: 'Sora', file: 'assets/characters/sora.pxmo', engine: 'godot', player: [], playerState: 'written', usage: '' });
+    render(<NewGameDialog onClose={vi.fn()} onCreated={vi.fn()} />);
+    await engineRow();
+    // both go into the Phaser game that is offered first
+    fireEvent.click(await screen.findByTestId('new-game-pick-motion'));
+    for (const name of [/Sora/, /Night Rain/]) fireEvent.click(await screen.findByRole('button', { name }));
+    expect(screen.queryByTestId('new-game-motion-unplayable')).toBeNull();
+    // a Godot game cannot play the Living CG: it is said before the game is made
+    await showEngines();
+    fireEvent.click(await screen.findByRole('radio', { name: 'Godot 4 · 2D' }));
+    const said = screen.getByTestId('new-game-motion-unplayable').textContent!;
+    expect(said).toContain('Night Rain');
+    expect(said).toContain('Godot games cannot play Living CGs yet. Works in web and Phaser games.');
+    expect((within(screen.getByTestId('new-game-motion-drawer')).getByRole('button', { name: /Night Rain/ }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByTestId('new-game-submit'));
+    await waitFor(() => expect(installMotion).toHaveBeenCalled());
+    expect(vi.mocked(createGameFromTemplate).mock.calls[0]![0]).toMatchObject({ templateId: 'godot4-2d', followUps: { characters: ['char_sora01'] } });
+    expect(vi.mocked(installMotion).mock.calls).toEqual([['char_sora01', 'game-id']]);
+    expect(sessionStorage.getItem('pixo:auto-send-prompt:game-id') ?? '').not.toContain('Night Rain');
+  });
+
   it('shows the quick sample failure in the preselected fallback dialog', async () => {
     render(
       <NewGameDialog

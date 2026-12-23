@@ -22,6 +22,8 @@ import {
   gameStarterKit,
   gameStarterModules,
   gameTemplateConflicts,
+  MOTION_MODES,
+  motionPlaysIn,
   parseNewGameFollowUps,
   USER_APPROVAL_INVALID,
   type CheckGameTargetResponse,
@@ -70,6 +72,7 @@ import { IdeaField } from './new-game/IdeaField';
 import { LookPicker } from './new-game/LookPicker';
 import { ScopePicker } from './new-game/ScopePicker';
 import { MoreSettings, ToggleRow } from './new-game/SetupFields';
+import { engineRefusal } from './motion/motion-engines';
 import { orderLooks } from './new-game/style-order';
 import { saveGameSetup, uploadReferences } from './new-game/game-setup-api';
 import { useReleaseReferenceUrls } from './new-game/reference-urls';
@@ -583,7 +586,7 @@ export function NewGameDialog({
       const declared = parseNewGameFollowUps({
         ...(references.length ? { references: references.length, setup: true } : {}),
         ...(selectedPack ? { pack: { name: selectedPack.name } } : {}),
-        ...(selectedMotionIds.length ? { characters: selectedMotionIds } : {}),
+        ...(selectedMotions.length ? { characters: selectedMotions.map(character => character.id) } : {}),
         ...(firstMessage || draft.kickoff ? { firstMessage: true } : {}),
       });
       const followUps = declared.ok && Object.keys(declared.followUps).length ? { followUps: declared.followUps } : {};
@@ -723,16 +726,20 @@ export function NewGameDialog({
     if (!normalizedAssetQuery) return true;
     return character.name.toLocaleLowerCase(locale).includes(normalizedAssetQuery);
   }), [motionItems, motionFilter, normalizedAssetQuery, locale]);
+  // What the chosen engine's player cannot play stays out of the game. It stays picked, so another engine takes it back.
+  const gameEngine = starter?.engine;
   const selectedMotions = useMemo(
-    () => motionItems.filter(character => selectedMotionIds.includes(character.id)),
-    [motionItems, selectedMotionIds],
+    () => motionItems.filter(character => selectedMotionIds.includes(character.id) && motionPlaysIn(gameEngine, character.mode) !== false),
+    [motionItems, selectedMotionIds, gameEngine],
   );
+  const unplayableModes = MOTION_MODES.filter(mode => motionPlaysIn(gameEngine, mode) === false
+    && motionItems.some(character => character.mode === mode && (openAssetTab === 'motion' || selectedMotionIds.includes(character.id))));
   const toggleAssetTab = (next: 'pack' | 'motion') => {
     setAssetQuery('');
     setOpenAssetTab(current => (current === next ? null : next));
   };
   const targetPath = preview && preview.name ? `${preview.parent}${preview.name}` : '';
-  const hasInstallingAssets = Boolean(selectedPack || selectedMotionIds.length > 0 || references.length > 0);
+  const hasInstallingAssets = Boolean(selectedPack || selectedMotions.length > 0 || references.length > 0);
   return (
     <div onKeyDown={event => { if (event.key === 'Escape' && picking) { event.preventDefault(); stopWaiting(); } }}>
       <Dialog
@@ -859,14 +866,14 @@ export function NewGameDialog({
                         className={styles.assetTrigger}
                         data-testid="new-game-pick-motion"
                         aria-expanded={openAssetTab === 'motion'}
-                        data-active={selectedMotionIds.length > 0 || openAssetTab === 'motion' || undefined}
+                        data-active={selectedMotions.length > 0 || openAssetTab === 'motion' || undefined}
                         disabled={busy}
                         onClick={() => toggleAssetTab('motion')}
                       >
                         <Sparkles size={14} aria-hidden="true" />
                         <span>
-                          {selectedMotionIds.length > 0
-                            ? `${t('game.launcher.pickMotion')} (${selectedMotionIds.length})`
+                          {selectedMotions.length > 0
+                            ? `${t('game.launcher.pickMotion')} (${selectedMotions.length})`
                             : t('game.launcher.pickMotion')}
                         </span>
                         <ChevronDown size={13} aria-hidden="true" className={styles.assetChevron} data-open={openAssetTab === 'motion' || undefined} />
@@ -974,14 +981,14 @@ export function NewGameDialog({
                     {filteredMotions.length > 0 ? (
                       <div className={styles.assetScrollStrip} role="group" aria-label={t('game.launcher.motionLabel')}>
                         {filteredMotions.map(character => {
-                          const active = selectedMotionIds.includes(character.id);
+                          const active = selectedMotions.includes(character);
                           return (
                             <button
                               key={character.id}
                               type="button"
                               className={styles.assetChip}
                               aria-pressed={active}
-                              disabled={busy}
+                              disabled={busy || motionPlaysIn(gameEngine, character.mode) === false}
                               onClick={() => toggleMotion(character.id)}
                             >
                               <span className={styles.assetChipThumb}>
@@ -1000,6 +1007,15 @@ export function NewGameDialog({
                       <p className={styles.assetEmpty}>{t('game.launcher.noAssetMatch')}</p>
                     )}
                   </div>
+                ) : null}
+
+                {unplayableModes.length > 0 ? (
+                  <Notice tone="warning" className={styles.engineNotice} data-testid="new-game-motion-unplayable">
+                    {unplayableModes.map(mode => {
+                      const names = motionItems.filter(character => character.mode === mode && selectedMotionIds.includes(character.id)).map(character => character.name);
+                      return <div key={mode}>{names.length ? <strong>{new Intl.ListFormat(locale).format(names)} </strong> : null}{engineRefusal({ t, locale }, gameEngine, mode)}</div>;
+                    })}
+                  </Notice>
                 ) : null}
               </section>
             ) : null}

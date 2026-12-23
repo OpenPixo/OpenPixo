@@ -39,11 +39,13 @@ The rules below that keep production methods private cover that cloud service. T
 
 - 动态角色 / Moving character (`/motion`, `apps/web/src/components/motion/`) makes one moving 2D character from one portrait, made by OpenPixo Cloud for credits and delivered as a `.pxmo` file. The page, `/api/motion/*` and `pixo motion` come and go with `characterUrl`.
 - The user describes the character or gives a picture, sees a portrait first (each one paid for, within a daily limit; the credits come back if it fails), then the character's price; the character is charged only when its file is delivered.
+- A Living CG starts from the user's own finished picture instead. The cloud refuses a shape it cannot use before it reserves credits (short side under 256 pixels, long side over 8,000 pixels or more than 2.5 times the short one). It looks at the picture before making anything: a known character or unsafe content ends the order with `MOTION_CONTENT_BLOCKED`, and the credits come back.
 - The cloud answers results only; `apps/daemon/src/motion/wire.ts` rebuilds every answer field by field, and downloads go to the service's own origin alone. Nothing on this path may say how the cloud makes a character.
 - Only the user's own requests paint a portrait, order, rename or delete, as decided by `requireUserApproval`. An agent's token reads, downloads, installs into its own game and suggests.
 
 ### Players (`game-sdk/openpixo-motion`)
 
 - The players in `game-sdk/openpixo-motion/` (web, Phaser, Godot) are built elsewhere and copied in as they are; do not edit them by hand.
+- Which player can play which kind is written down once, in `MOTION_ENGINE_MODES` (`packages/contracts/src/api/pixo-motion-engines.ts`): web (Three.js included) and Phaser play bust, full-body and Living CG, Godot plays bust only, and Unity has no player. Installing refuses what the game's player cannot play, and the page, New game and `pixo motion` say so before anything is paid. `e2e/tests/motion/player-modes.test.ts` holds the table against the player files, so a player that learns a kind changes the table in the same change. Never promise an engine in a text without asking it.
 - The `.d.ts` files beside the web and Phaser players are written here, and `apps/daemon/tests/motion/motion-install-types.test.ts` checks them against the players' exports; update them when a new player changes its API.
 - Installing puts the `.pxmo` and the player for the game's engine into the game (with the declarations when the game is TypeScript) and leaves a player that was changed by hand alone.

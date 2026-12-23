@@ -18,7 +18,7 @@ import { toolTokenRegistry } from '../tool-tokens.js';
 import { MotionCloud, type MotionAccount } from './cloud.js';
 import { MotionError, motionError } from './errors.js';
 import { MotionFiles, type MotionFetch } from './files.js';
-import { installedMotionCharacters, installMotionCharacter, MOTION_SDK, motionSlug } from './install.js';
+import { installedMotionCharacters, installMotionCharacter, MOTION_SDK, motionSlug, requireMotionPlayer } from './install.js';
 import { MotionRecords } from './records.js';
 import { MOTION_ID } from './wire.js';
 
@@ -223,9 +223,11 @@ export function registerMotionRoutes(app: Express, ctx: RegisterMotionRoutesDeps
     if (o.slug !== undefined && typeof o.slug !== 'string') return invalid();
     const character = await cloud.get(id(req));
     if (character.state !== 'ready' || !character.file) throw new MotionError(character.state === 'failed' ? 'MOTION_NOT_FOUND' : 'MOTION_BUSY');
-    const folder = await files.character(character.id, character), dir = await ensureProject(ctx.paths.PROJECTS_DIR, project.id, project.metadata) as string;
+    const dir = await ensureProject(ctx.paths.PROJECTS_DIR, project.id, project.metadata) as string, profile = () => detectEngineProfile(dir, { resolveOnPath: () => null });
+    requireMotionPlayer(profile(), character);
+    const folder = await files.character(character.id, character);
     if (!recheckUserApproval(req, res)) return;
-    return installMotionCharacter({ projectDir: dir, profile: detectEngineProfile(dir, { resolveOnPath: () => null }), sdkDir: ctx.sdkDir, character, folder, ...(o.slug ? { slug: o.slug as string } : {}) });
+    return installMotionCharacter({ projectDir: dir, profile: profile(), sdkDir: ctx.sdkDir, character, folder, ...(o.slug ? { slug: o.slug as string } : {}) });
   });
 
   /** An agent proposes; the user sees it on the Moving character page and makes it there, or not. */

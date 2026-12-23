@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { EngineProfile, InstalledMotionCharacter, MotionCharacter, MotionPlayer } from '@openpixo/contracts';
 import { isWebProject, webProjectCwd } from '../publish/web-project.js';
 import { recipePath } from '../recipes/paths.js';
+import { motionEngineRefusal } from './engines.js';
 import { MotionError } from './errors.js';
 import { MOTION_ID } from './wire.js';
 
@@ -151,10 +152,18 @@ export interface MotionInstallInput {
   slug?: string;
 }
 
+/** Refuses a character that the player for this game's engine cannot play, before anything is downloaded or written. */
+export function requireMotionPlayer(profile: EngineProfile, character: MotionCharacter): void {
+  const refusal = motionEngineRefusal(profile.engine, character.mode);
+  if (refusal) throw new MotionError('MOTION_INSTALL_FAILED', refusal);
+}
+
 /** Puts a moving character's file and the player for the engine into a game, or updates them. */
 export async function installMotionCharacter(input: MotionInstallInput): Promise<InstalledMotionCharacter> {
-  const { projectDir, profile, character } = input, place = await placeFor(projectDir, profile);
-  if (!place) throw new MotionError('MOTION_INSTALL_FAILED', profile.engine === 'unknown' ? 'This game has no engine project yet. Set the game up first.' : `There is no player for ${profile.engine} games yet. Moving characters work in web, Phaser and Godot games.`);
+  const { projectDir, profile, character } = input;
+  requireMotionPlayer(profile, character);
+  const place = await placeFor(projectDir, profile);
+  if (!place) throw new MotionError('MOTION_INSTALL_FAILED', 'This game has no engine project yet. Set the game up first.');
   const known = (await installedMotionCharacters(projectDir, profile)).find(c => c.characterId === character.id);
   let slug = input.slug ?? known?.slug ?? motionSlug(character.name, character.id);
   if (!SLUG.test(slug) || slug.length > 60) throw new MotionError('MOTION_REQUEST_INVALID', 'The file name takes small letters, numbers and hyphens.');

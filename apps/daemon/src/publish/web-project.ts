@@ -4,7 +4,7 @@ import type { EngineProfile } from '@openpixo/contracts';
 
 const WEB_ENGINES = new Set<EngineProfile['engine']>(['phaser', 'threejs', 'web-generic']);
 
-const ENGINE_NAMES: Partial<Record<EngineProfile['engine'], string>> = {
+export const ENGINE_NAMES: Partial<Record<EngineProfile['engine'], string>> = {
   godot: 'Godot', unity: 'Unity', unreal: 'Unreal Engine', 'cocos-creator': 'Cocos Creator', bevy: 'Bevy', 'rpg-maker': 'RPG Maker',
 };
 

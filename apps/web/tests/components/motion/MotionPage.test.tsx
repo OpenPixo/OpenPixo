@@ -31,13 +31,14 @@ const job = (change: Partial<MotionJob> = {}): MotionJob => ({ id: 'job-00000001
 const fox = (change: Partial<MotionCharacter> = {}): MotionCharacter => ({ id: ID, name: 'Fox Knight', mode: 'bust', state: 'ready', portraitId: PORTRAIT, file: { bytes: 4, sha256: 'a'.repeat(64) }, job: null, createdAt: at, updatedAt: at, ...change });
 
 let status: MotionStatus, answer: MotionCharactersResponse, painted: MotionPortrait, fetchMock: ReturnType<typeof vi.fn>;
-let libraryResponse: (() => Promise<Response>) | undefined;
+let libraryResponse: (() => Promise<Response>) | undefined, engines: Record<string, string>;
 const sent = (path: string, method: string): unknown[] => fetchMock.mock.calls.filter(([url, init]) => String(url) === path && (init?.method ?? 'GET') === method).map(([, init]) => init?.body ?? null);
 const flush = async (): Promise<void> => { await act(async () => { await new Promise(r => setTimeout(r, 0)); }); };
 
 beforeEach(async () => {
   account = signedIn('one');
   libraryResponse = undefined;
+  engines = { game: 'phaser' };
   actor.canvas = document.createElement('canvas');
   actor.kind = 'standing';
   status = { available: true, signedIn: true, service: { paused: false, priceVersion: 4, price: 60, fullPrice: 320, livingCgPrice: 90, livingCgRemoveUiPrice: 15, outfitPrice: 30, portraitPrice: 4, portraitPicturePrice: 7, portraitsPerDay: 10, portraitsLeft: 7 } };
@@ -46,6 +47,8 @@ beforeEach(async () => {
   fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input), method = init?.method ?? 'GET';
     if (path === '/api/motion/service') return Response.json(status);
+    const game = /^\/api\/projects\/([^/]+)\/engine$/u.exec(path)?.[1];
+    if (game) return engines[game] ? Response.json({ profile: { engine: engines[game] } }) : new Response('{}', { status: 400 });
     if (path === '/api/motion/characters') return libraryResponse ? libraryResponse() : Response.json(answer);
     if (path === `/api/motion/characters/${ID}` && method === 'DELETE') return Response.json({});
     if (path === '/api/motion/portraits' && method === 'POST') return Response.json(portrait());
@@ -63,10 +66,13 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); vi.clear
 
 async function show(props: Partial<Parameters<typeof MotionPage>[0]> = {}, locale: Locale = 'en') {
   const onOpenAccount = vi.fn(), onOpenProject = vi.fn();
-  render(<I18nProvider initial={locale}><MotionPage characterId={undefined} games={[{ id: 'game', name: 'Foxhole' }]} onOpenAccount={onOpenAccount} onOpenProject={onOpenProject} {...props} /></I18nProvider>);
+  const page = (more: Partial<Parameters<typeof MotionPage>[0]> = {}) => <I18nProvider initial={locale}><MotionPage characterId={undefined} games={[{ id: 'game', name: 'Foxhole' }]} onOpenAccount={onOpenAccount} onOpenProject={onOpenProject} {...props} {...more} /></I18nProvider>;
+  const { rerender } = render(page());
   await flush();
   await flush();
-  return { onOpenAccount, onOpenProject };
+  /** Goes to another address on the same page, as the router does. */
+  const open = async (characterId: string): Promise<void> => { rerender(page({ characterId })); await flush(); await flush(); };
+  return { onOpenAccount, onOpenProject, open };
 }
 
 describe('the page', () => {
@@ -229,8 +235,32 @@ describe('making one', () => {
     await flush();
     await act(async () => { vi.advanceTimersByTime(2_000); });
     await flush();
-    expect(screen.getByRole('alert').textContent).toContain('Describe it in other words');
+    expect(screen.getByRole('alert').textContent).toContain('Try other words or another picture');
     expect(screen.getByTestId('motion-describe')).toBeTruthy();
+  });
+});
+
+describe('the game a character was suggested for', () => {
+  it('is checked before anything is paid', async () => {
+    engines = { game: 'godot' };
+    answer = { characters: [], suggestions: [{ id: 's1', projectId: 'game', projectName: 'Foxhole', text: 'a fox knight', createdAt: at }] };
+    const { open } = await show();
+    fireEvent.click(screen.getByRole('button', { name: 'Use' }));
+    await open(MOTION_NEW);
+    // a bust plays there
+    expect(screen.queryByTestId('motion-engines')).toBeNull();
+    fireEvent.click(screen.getByTestId('motion-rig-full'));
+    expect(screen.getByTestId('motion-engines').textContent).toBe('Suggested for FoxholeGodot games cannot play full-body characters yet. Works in web and Phaser games.');
+    await open(MOTION_NEW_CG);
+    expect(screen.getByTestId('motion-engines').textContent).toContain('Godot games cannot play Living CGs yet.');
+  });
+
+  it('is not asked about when a character is started without one', async () => {
+    engines = { game: 'godot' };
+    const { open } = await show();
+    fireEvent.click(screen.getByTestId('motion-new-cg'));
+    await open(MOTION_NEW_CG);
+    expect(screen.queryByTestId('motion-engines')).toBeNull();
   });
 });
 
@@ -310,6 +340,36 @@ describe('one moving character', () => {
     expect(screen.getByText(/await addPixoMotion/u)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Open game' }));
     expect(onOpenProject).toHaveBeenCalledWith('game');
+  });
+
+  it.each([['full', 'full-body characters'], ['living-cg', 'Living CGs']] as const)('will not put a %s character into a Godot game, and says which games can play it', async (mode, words) => {
+    actor.kind = mode === 'living-cg' ? 'living-cg' : 'standing';
+    answer = { characters: [fox({ mode })], suggestions: [] };
+    engines = { game: 'godot', web: 'web-generic' };
+    await show({ characterId: ID, games: [{ id: 'game', name: 'Foxhole', updatedAt: 2 }, { id: 'web', name: 'Webby', updatedAt: 1 }] });
+    await flush();
+    fireEvent.click(screen.getByRole('tab', { name: 'Use' }));
+    expect(screen.getByTestId('motion-engines').textContent).toBe(`Godot games cannot play ${words} yet. Works in web and Phaser games.`);
+    expect((screen.getByTestId('motion-install') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByTestId('motion-game'), { target: { value: 'web' } });
+    await flush();
+    expect(screen.getByTestId('motion-engines').textContent).toBe('Works in web and Phaser games.');
+    expect((screen.getByTestId('motion-install') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('puts a bust into a Godot game, and says in Chinese where it works when there is no game yet', async () => {
+    engines = { game: 'godot' };
+    await show({ characterId: ID });
+    await flush();
+    fireEvent.click(screen.getByRole('tab', { name: 'Use' }));
+    expect((screen.getByTestId('motion-install') as HTMLButtonElement).disabled).toBe(false);
+    cleanup();
+    answer = { characters: [fox({ mode: 'full' })], suggestions: [] };
+    await show({ characterId: ID, games: [] }, 'zh-CN');
+    await flush();
+    fireEvent.click(screen.getByRole('tab', { name: '使用' }));
+    expect(screen.getByTestId('motion-engines').textContent).toMatch(/网页.*Phaser/u);
+    expect(screen.queryByText(/Godot/u)).toBeNull();
   });
 
   it('shows the steps while it is made', async () => {

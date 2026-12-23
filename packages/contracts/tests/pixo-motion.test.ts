@@ -35,6 +35,8 @@ describe('moving characters in the game prompt', () => {
     const prompt = composeOpenPixoGamePrompt({ ...input, motion: { installed: [{ slug: 'fox-knight', name: 'Fox Knight', file: 'public/assets/characters/fox-knight.pxmo' }] } });
     expect(prompt).toContain(GAME_MOTION_BLOCK_HEADING);
     expect(prompt).toContain('`fox-knight` (Fox Knight) in `public/assets/characters/fox-knight.pxmo`');
+    // an agent in a Godot game knows which ones it can use
+    expect(prompt).toContain('Bust characters play in web, Phaser and Godot games, full-body characters and Living CGs only in web and Phaser games');
     expect(composeOpenPixoGamePrompt({ ...input, motion: { installed: [] }, gamePlan: { status: 'planning' } })).not.toContain(GAME_MOTION_BLOCK_HEADING);
   });
 

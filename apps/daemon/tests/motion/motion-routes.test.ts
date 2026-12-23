@@ -30,7 +30,7 @@ const character = (change: Partial<MotionCharacter> = {}): MotionCharacter => ({
 
 let runsActive = false;
 let facts: MotionFacts, root: string, sdk: string, db: ReturnType<typeof openDatabase>, server: Server, base: string, sameOrigin: boolean, signedIn: boolean, available: boolean, balanceReads: number;
-let asked: { route: string; method: string; body: any }[], downloads: string[], painted: boolean, jobState: MotionJob['state'], files: Map<string, Buffer>, baseUrl: string, cloud: (route: string, method: string, body: unknown) => unknown;
+let asked: { route: string; method: string; body: any }[], downloads: string[], painted: boolean, jobState: MotionJob['state'], files: Map<string, Buffer>, baseUrl: string, listed: MotionCharacter, cloud: (route: string, method: string, body: unknown) => unknown;
 
 function answer(route: string, method: string): unknown {
   if (route === 'motion/service') return { ...SECRET, paused: false, priceVersion: 4, price: 250, fullPrice: 320, livingCgPrice: 90, livingCgRemoveUiPrice: 15, outfitPrice: 30, portraitPrice: 4, portraitPicturePrice: 7, portraitsPerDay: 10, portraitsLeft: 7 };
@@ -43,7 +43,7 @@ function answer(route: string, method: string): unknown {
   if (route === 'motion/characters') return { characters: [{ ...character(), ...SECRET }] };
   if (route === `motion/characters/${CHARACTER}/download`) return { id: CHARACTER, baseUrl, token: 'file-token', expiresAt: at, files: [...files].map(([name, b]) => ({ name, bytes: b.length, sha256: sha(b) })) };
   if (route === `motion/characters/${CHARACTER}` && method === 'DELETE') return { id: CHARACTER, deleted: true };
-  if (route === `motion/characters/${CHARACTER}`) return { ...character(), ...SECRET };
+  if (route === `motion/characters/${CHARACTER}`) return { ...listed, ...SECRET };
   return new Response(JSON.stringify({ error: { code: 'MOTION_NOT_FOUND', message: 'SECRET' } }), { status: 404 });
 }
 
@@ -64,7 +64,7 @@ beforeEach(async () => {
   for (const [id, name] of [['game', 'Foxhole'], ['other', 'Other']]) db.prepare('INSERT INTO projects (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)').run(id, name, 1, 1);
   sameOrigin = signedIn = available = true;
   balanceReads = 0;
-  asked = []; downloads = []; painted = false; jobState = 'building'; baseUrl = `${ORIGIN}/files/c`; cloud = answer;
+  asked = []; downloads = []; painted = false; jobState = 'building'; baseUrl = `${ORIGIN}/files/c`; listed = character(); cloud = answer;
   files = new Map([['character.pxmo', PXMO], ['poster.png', POSTER]]);
   const app = express();
   app.use(express.json({ limit: '4mb' }));
@@ -268,6 +268,26 @@ describe('in a game', () => {
     expect(installed.usage).toContain('hero.file_path = "res://assets/characters/fox-knight.pxmo"');
     for (const f of GODOT_PLAYER_FILES) expect(await exists(game('addons', 'pixo_motion', f)), f).toBe(true);
     expect(await exists(game('assets', 'characters', 'fox-knight.pxmo'))).toBe(true);
+  });
+
+  it.each(['full', 'living-cg'] as const)('refuses to put a %s character into a Godot game, whose player cannot read it, and says what works', async mode => {
+    await mkdir(game(), { recursive: true });
+    await writeFile(game('project.godot'), 'config_version=5\n');
+    listed = character({ mode });
+    const refused = await call(`/motion/characters/${CHARACTER}/install`, 'POST', { projectId: 'game' });
+    expect(refused.status).toBe(409);
+    expect(refused.json.error.code).toBe('MOTION_INSTALL_FAILED');
+    expect(refused.json.error.message).toMatch(/Godot games.*web and Phaser games/u);
+    // nothing was downloaded, and nothing is in the game
+    expect(downloads).toEqual([]);
+    expect(await exists(game('assets'))).toBe(false);
+    expect(await exists(game('addons'))).toBe(false);
+  });
+
+  it.each(['full', 'living-cg'] as const)('puts a %s character into a Phaser game', async mode => {
+    await phaserGame();
+    listed = character({ mode });
+    expect((await call(`/motion/characters/${CHARACTER}/install`, 'POST', { projectId: 'game' })).json).toMatchObject({ engine: 'phaser', file: 'public/assets/characters/fox-knight.pxmo' });
   });
 
   it('refuses a game without a player, and one that is not there', async () => {
