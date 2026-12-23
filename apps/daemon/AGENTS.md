@@ -53,7 +53,7 @@ DELETE route gives one of these answers, and
 | --- | --- |
 | works on the game in its path | Wrap the handler in `projectCallerRoute` from `src/http/project-caller.ts` |
 | belongs to the user alone and its handler ignores tokens | Add it to `USER_ONLY_ROUTES` in `src/http/agent-token-boundary.ts` |
-| is a user action the desktop app confirms | Add it to `HOST_ACTIONS` in `packages/contracts/src/api/user-approval.ts` and call `requireUserApproval` |
+| is a user action the desktop app signs | Add it to `HOST_ACTIONS` in `packages/contracts/src/api/user-approval.ts`; `src/http/host-action-boundary.ts` then asks for the approval. With `'tool'`, a working token of the same game passes too, so the handler still checks its operation |
 | learns its game from the body or a run, or checks another way | Call `authorizeProjectCaller` where there is a game, and name the route in `tests/http/write-route-exceptions.ts` with its kind and reason |
 
 - The shared check runs token, game, local origin, storage access and plan
