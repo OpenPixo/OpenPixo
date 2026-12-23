@@ -1691,7 +1691,7 @@ export const en: Dict = {
   'settings.mediaProviderReloadError': 'Could not refresh provider settings.',
   'settings.mediaProviderReloadSuccess': 'Provider settings refreshed.',
   'settings.mediaProviderLoadError': 'Could not load provider settings. Using locally saved settings for now.',
-  'settings.unread': 'OpenPixo can’t read your saved settings yet, so some may look unset. It keeps trying, and what you change now is saved once it can.',
+  'settings.unread': 'OpenPixo can’t read your saved settings yet, so some may look unset. It keeps trying, and what you change now is saved once it can, so please keep it open.',
   'settings.unsaved': 'Your last settings change isn’t saved yet. OpenPixo is trying again, so please keep it open.',
   'settings.refused': 'That settings change was not saved. Please try it again.',
   'settings.privacy': 'Privacy',

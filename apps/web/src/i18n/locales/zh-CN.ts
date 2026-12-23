@@ -1710,7 +1710,7 @@ export const zhCN: Dict = {
   "settings.mediaProviderReloadError": "无法刷新提供商设置。",
   "settings.mediaProviderReloadSuccess": "提供商设置已刷新。",
   "settings.mediaProviderLoadError": "无法加载提供商设置，暂时使用本地保存的设置。",
-  "settings.unread": "暂时读不到你保存的设置，有些设置可能显示为空。OpenPixo 正在重试，你现在做的更改会在读到后保存。",
+  "settings.unread": "暂时读不到你保存的设置，有些设置可能显示为空。OpenPixo 正在重试，你现在做的更改会在读到后保存，在那之前请先不要关闭。",
   "settings.unsaved": "刚才的设置更改还没有保存。OpenPixo 正在重试，请先不要关闭。",
   "settings.refused": "刚才的设置更改没有保存，请再试一次。",
   "settings.privacy": "隐私",
