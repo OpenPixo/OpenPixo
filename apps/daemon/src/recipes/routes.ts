@@ -29,7 +29,7 @@ import { renderRecipeTemplate } from './template.js';
 import { resolveArtStyleForGeneration } from '../styles/service.js';
 import { gameLookFromMetadata, type RecipeLook } from './game-look.js';
 import { registerGenerateRoutes } from './generate-routes.js';
-import { GAME_PLAN_NOT_APPROVED } from '../routes/game-plan.js';
+import { GAME_PLAN_NOT_APPROVED } from '../http/project-caller.js';
 import { GENERATE_AREA_DIR, assertNoGameRequest, pictureType, saveGenerateReference } from './generate-area.js';
 import { imageRefFromBytes } from '../media/index.js';
 import { NOOP_GAME_FUNNEL, recipeCandidatesAdoptedProperties, recipeRunSettledProperties, type GameFunnelRecorder } from '../game/game-funnel.js';

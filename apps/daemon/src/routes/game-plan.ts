@@ -28,6 +28,7 @@ import { getConversation, getProject, insertConversation, updateProject } from '
 import { detectEngineProfile } from '../game/engine-detect.js';
 import { approvedPlanText, folderHoldsExistingWork } from '../game/plan.js';
 import { copyGameTemplateInto, GameTemplateError, gameTemplateErrorCode, listGameTemplates, requireGameTemplate } from '../game/templates.js';
+import { GAME_PLAN_NOT_APPROVED } from '../http/project-caller.js';
 import { bearerTokenFromRequest, isAgentToken } from '../http/tool-request-auth.js';
 import { requireUserApproval, sendRunStarted } from '../http/user-approval.js';
 import { resolveProjectDir } from '../projects.js';
@@ -36,8 +37,6 @@ import { firstScreenReview, gameVerifyArtifactDir, stageReplayPassed } from '../
 import { seedVisualInventory } from '../game/visual-inventory.js';
 import { toolTokenRegistry } from '../tool-tokens.js';
 import { gamePlanApprovedProperties, type GameFunnelRecorder } from '../game/game-funnel.js';
-
-export const GAME_PLAN_NOT_APPROVED = 'GAME_PLAN_NOT_APPROVED';
 
 interface ReviewTurn {
   id: string;

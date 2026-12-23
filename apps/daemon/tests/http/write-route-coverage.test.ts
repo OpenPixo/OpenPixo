@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
-import type { Express } from 'express';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { hostActionScope } from '@openpixo/contracts';
 import { userOnlyRefusal } from '../../src/http/agent-token-boundary.js';
@@ -10,8 +9,8 @@ import { toolTokenRegistry } from '../../src/tool-tokens.js';
 import { WRITE_ROUTE_EXCEPTIONS } from './write-route-exceptions.js';
 
 /**
- * Every route that can change something says who may call it: `HOST_ACTIONS`, `USER_ONLY_ROUTES`
- * or a named exception. A route that says nothing fails here, because a forgotten check is
+ * Every route that can change something says who may call it: `HOST_ACTIONS`, `USER_ONLY_ROUTES`,
+ * `projectCallerRoute` or a named exception. A route that says nothing fails here, because a forgotten check is
  * otherwise silent: the route simply works for an agent that should not reach it.
  */
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE', 'ALL']);
@@ -67,10 +66,10 @@ function samplePath(route: RouteRegistration, projectId: string): string {
   return sample;
 }
 
-/** Which table answers for the route, or null when neither does. */
-function tableFor(method: string, path: string): string | null {
-  if (userOnlyRefusal(method, path, true)) return 'USER_ONLY_ROUTES';
-  return hostActionScope(method, path, {}) ? 'HOST_ACTIONS' : null;
+/** Whether the route's caller is checked where the code can see it: in a table or by the shared check. */
+function isChecked(route: RouteRegistration, projectId: string): boolean {
+  const method = route.method === 'ALL' ? 'POST' : route.method, path = samplePath(route, projectId);
+  return route.projectCaller === true || userOnlyRefusal(method, path, true) !== null || hostActionScope(method, path, {}) !== null;
 }
 
 describe('who may call each write route', () => {
@@ -120,12 +119,12 @@ describe('who may call each write route', () => {
   const probe = (route: RouteRegistration, token: string) =>
     send(route.method === 'ALL' ? 'POST' : route.method, samplePath(route, mine), sampleBody(route), token);
   const explained = (route: RouteRegistration) => WRITE_ROUTE_EXCEPTIONS[key(route)] !== undefined
-    || tableFor(route.method === 'ALL' ? 'POST' : route.method, samplePath(route, mine)) !== null;
+    || isChecked(route, mine);
   /** Only a route that claims to refuse is sent a token. Calling any other would run it. */
   const refuses = (route: RouteRegistration) => explained(route) && WRITE_ROUTE_EXCEPTIONS[key(route)]?.kind !== 'open';
 
   it('sees every route the server really answers', () => {
-    const app = server.listeners('request')[0] as unknown as Express & { router: { stack: Array<{
+    const app = server.listeners('request')[0] as unknown as { router: { stack: Array<{
       route?: { path: unknown; stack: Array<{ method?: string }> }; handle?: { stack?: unknown };
     }> } };
     const layers = app.router.stack;
@@ -145,7 +144,7 @@ describe('who may call each write route', () => {
     const listed = new Map(writes.map(route => [key(route), route]));
     const stale = [...Object.keys(WRITE_ROUTE_EXCEPTIONS), ...KNOWN_GAPS].filter(name => {
       const route = listed.get(name);
-      return !route || tableFor(route.method === 'ALL' ? 'POST' : route.method, samplePath(route, mine)) !== null;
+      return !route || isChecked(route, mine);
     });
     expect(stale).toEqual([]);
   });

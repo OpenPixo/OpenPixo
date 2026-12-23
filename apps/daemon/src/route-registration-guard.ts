@@ -1,4 +1,5 @@
 import type { Express } from 'express';
+import { isProjectCallerRoute } from './http/project-caller.js';
 
 export interface RouteRegistration {
   method: string;
@@ -6,6 +7,8 @@ export interface RouteRegistration {
   path: string;
   /** The regular expression itself, when the route was registered with one. */
   pattern?: RegExp;
+  /** The handler came from `projectCallerRoute`, so it checks its caller. */
+  projectCaller?: true;
 }
 
 const routeInventorySymbol = Symbol.for('openpixo.routeInventory');
@@ -31,10 +34,13 @@ export function installRouteRegistrationGuard(app: Express): void {
   for (const method of guardedMethods) {
     const original = (app as any)[method].bind(app) as (...args: unknown[]) => unknown;
     (app as any)[method] = (path: unknown, ...handlers: unknown[]) => {
-      if (typeof path === 'string') {
-        inventory.push({ method: method.toUpperCase(), path });
-      } else if (path instanceof RegExp) {
-        inventory.push({ method: method.toUpperCase(), path: String(path), pattern: path });
+      if (typeof path === 'string' || path instanceof RegExp) {
+        inventory.push({
+          method: method.toUpperCase(),
+          path: String(path),
+          ...(path instanceof RegExp ? { pattern: path } : {}),
+          ...(handlers.some(isProjectCallerRoute) ? { projectCaller: true } : {}),
+        });
       }
       const key = guardedRouteKey(method, path);
       if (key) {

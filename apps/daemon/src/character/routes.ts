@@ -11,7 +11,7 @@ import { bearerTokenFromRequest, isAgentToken } from '../http/tool-request-auth.
 import { requireUserApproval } from '../http/user-approval.js';
 import { sendValidatedFile } from '../http/send-file.js';
 import { ensureProject, resolveProjectDir } from '../projects.js';
-import { GAME_PLAN_NOT_APPROVED } from '../routes/game-plan.js';
+import { GAME_PLAN_NOT_APPROVED } from '../http/project-caller.js';
 import type { RouteDeps } from '../server-context.js';
 import { toolTokenRegistry } from '../tool-tokens.js';
 import { CharacterCloud, type CharacterAccount } from './cloud.js';
