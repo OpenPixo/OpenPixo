@@ -3381,8 +3381,7 @@ async function renderSenseAudioTTS(ctx: MediaContext, credentials: ProviderConfi
 const SENSEAUDIO_IMAGE_PROMPT_LIMIT = 2000;
 
 // SenseAudio's image gateway rejects non-standard pixel sizes with a 400
-// `参数错误：size`. Keep this table in sync with byok-tools.ts's
-// ASPECT_TO_SIZE — both paths hit the same /v1/image/sync endpoint.
+// `参数错误：size`, so stick to common HD / SD sizes it is known to accept.
 function senseAudioImageSize(aspect?: string): string {
   if (aspect === '16:9') return '1280x720';
   if (aspect === '9:16') return '720x1280';
@@ -3497,9 +3496,7 @@ async function renderAIHubMixImage(ctx: MediaContext, credentials: ProviderConfi
 
   // The live catalogue exposes Gemini/Imagen-family image models, which reject
   // the OpenAI `/images/generations` shape ("Unknown name prompt/n/size") and
-  // must use the Gemini-native generateContent wire instead. Mirror the chat
-  // tool's per-model branch (executeAIHubMixGenerateImage) so the Home / New
-  // Project / CLI media path handles the same catalogue it now exposes.
+  // must use the Gemini-native generateContent wire instead.
   if (classifyAIHubMixModel(wireModel) === 'gemini') {
     return renderAIHubMixGeminiImage(ctx, credentials, baseUrl, wireModel);
   }
@@ -3554,9 +3551,9 @@ async function renderAIHubMixImage(ctx: MediaContext, credentials: ProviderConfi
 }
 
 // Gemini/Imagen-family image models on AIHubMix: the OpenAI image shape 400s
-// for these, so route them through the shared Gemini-native helper the chat
-// tool also uses (aihubmixGeminiImageBytes), passing the media request-init
-// wrapper so proxy/abort settings still apply.
+// for these, so route them through the Gemini-native helper
+// (aihubmixGeminiImageBytes), passing the media request-init wrapper so
+// proxy/abort settings still apply.
 async function renderAIHubMixGeminiImage(
   ctx: MediaContext,
   credentials: ProviderConfig,

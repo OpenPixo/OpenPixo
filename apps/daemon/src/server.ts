@@ -624,8 +624,6 @@ function projectCreatePreparationTimeoutMsFromEnv(): number | null {
 /** @typedef {import('@openpixo/contracts').ApiErrorResponse} ApiErrorResponse */
 /** @typedef {import('@openpixo/contracts').ChatRequest} ChatRequest */
 /** @typedef {import('@openpixo/contracts').ChatSseEvent} ChatSseEvent */
-/** @typedef {import('@openpixo/contracts').ProxyStreamRequest} ProxyStreamRequest */
-/** @typedef {import('@openpixo/contracts').ProxySseEvent} ProxySseEvent */
 /** @typedef {import('@openpixo/contracts').ProjectConversationCreatedSsePayload} ProjectConversationCreatedSsePayload */
 
 const __filename = fileURLToPath(import.meta.url);
@@ -1829,7 +1827,7 @@ export function createSseResponse(
   res.on('finish', cleanup);
 
   return {
-    /** @param {ChatSseEvent['event'] | ProxySseEvent['event'] | string} event */
+    /** @param {ChatSseEvent['event'] | string} event */
     send(event, data, id: string | number | null | undefined = null) {
       if (!canWrite()) return false;
       // Assemble the full SSE event into a single write so id/event/data land
@@ -7842,17 +7840,10 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
   // to chat-routes.ts if needed.
 
   registerChatRoutes(app, {
-    db,
-    design,
     http: httpDeps,
-    authorizeProjectRequest,
     paths: pathDeps,
-    chat: { startChatRun },
     agents: agentDeps,
     appConfig: { readAppConfig },
-    validation: validationDeps,
-    lifecycle: { isDaemonShuttingDown: () => daemonShuttingDown },
-    telemetry: { },
   });
 
   registerStaticSpaFallback(app, staticDir);

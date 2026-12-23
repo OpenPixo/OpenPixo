@@ -206,7 +206,7 @@ describe('aihubmix media generation', () => {
   it('routes a Gemini-family catalogue image model to the gemini generateContent wire', async () => {
     // gemini/imagen image models reject the OpenAI /images/generations shape, so
     // the media renderer must branch to the Gemini-native endpoint and read the
-    // inline base64 image — mirroring the chat tool's classifyAIHubMixModel split.
+    // inline base64 image.
     const fetchMock = vi.fn().mockResolvedValueOnce(
       jsonResp({
         candidates: [

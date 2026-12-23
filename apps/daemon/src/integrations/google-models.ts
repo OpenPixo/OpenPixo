@@ -22,10 +22,6 @@ export function googleGenerateContentUrl(baseUrl: string, model: string): string
   return `${googleGenerativeLanguageBaseUrl(baseUrl)}/v1beta/models/${googleModelPathSegment(model)}:generateContent`;
 }
 
-export function googleStreamGenerateContentUrl(baseUrl: string, model: string): string {
-  return `${googleGenerativeLanguageBaseUrl(baseUrl)}/v1beta/models/${googleModelPathSegment(model)}:streamGenerateContent?alt=sse`;
-}
-
 export function googleProviderModelsUrl(baseUrl: string, apiKey: string): string {
   const url = new URL(`${googleGenerativeLanguageBaseUrl(baseUrl)}/v1beta/models`);
   url.searchParams.set('key', apiKey);

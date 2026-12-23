@@ -4,7 +4,7 @@
 // gateway: a single API key fronts OpenAI / Anthropic / Gemini models, routed
 // by model name on the upstream side (`claude*` → Anthropic, `gemini*/imagen*`
 // → Gemini, everything else → OpenAI). Because the wire shape is identical to
-// OpenAI's, the chat proxy, connection test, model discovery and media
+// OpenAI's, the connection test, model discovery and media
 // renderers all reuse the OpenAI call shape — the ONLY thing that differs is
 // the outbound headers, which is why every outbound call point funnels through
 // `aihubmixHeaders()` rather than hand-building `Authorization` inline.
@@ -22,7 +22,7 @@
 export const AIHUBMIX_APP_CODE = 'DMCY9912';
 
 // Default base URL the daemon assumes when the BYOK form leaves the field
-// blank. Kept here as the single source of truth so the chat proxy, media
+// blank. Kept here as the single source of truth so the media
 // renderers and connection test all default to the same origin.
 export const AIHUBMIX_DEFAULT_BASE_URL = 'https://aihubmix.com/v1';
 
@@ -55,8 +55,7 @@ export function aihubmixAppCodeHeader(): Record<string, string> {
 // AIHubMix dispatches by model name on its side, but for native fidelity
 // (claude thinking, gemini-specific features, imagen) the recommended client
 // pattern is to call each family on its native wire/endpoint rather than the
-// unified OpenAI endpoint. We classify here and route in the chat proxy +
-// media renderer.
+// unified OpenAI endpoint. We classify here and route in the media renderer.
 export type AIHubMixProtocol = 'openai' | 'anthropic' | 'gemini';
 
 export function classifyAIHubMixModel(model: string): AIHubMixProtocol {
@@ -111,11 +110,10 @@ export interface AIHubMixGeminiImageRequest {
  * return the decoded image bytes.
  *
  * gemini/imagen-family image models reject the OpenAI `/images/generations`
- * shape ("Unknown name prompt/n/size"), so both the in-chat tool
- * (`executeAIHubMixGenerateImage`) and the Home/New Project/CLI media renderer
- * (`renderAIHubMixImage`) route those models here. This helper owns the single
+ * shape ("Unknown name prompt/n/size"), so the media renderer
+ * (`renderAIHubMixImage`) routes those models here. This helper owns the single
  * source of truth for the request body and the inline-image response parse;
- * `doFetch` lets each caller apply its own request-init wrapper (proxy
+ * `doFetch` lets the caller apply its request-init wrapper (proxy
  * dispatcher, abort signal, redirect policy). Throws on a non-OK status or a
  * response without inline image data.
  */
@@ -280,16 +278,3 @@ export function parseAIHubMixCatalog(
   }
   return out;
 }
-
-// Aspect → pixel size for the chat `generate_image` tool. Tuned for the
-// default model (gpt-image-1, which accepts 1024×1024 / 1536×1024 /
-// 1024×1536). The CLI/media renderer path uses media.ts's model-aware
-// `openaiSizeFor` instead; this conservative table keeps the tool call from
-// 400-ing on an unsupported size.
-export const AIHUBMIX_IMAGE_ASPECT_TO_SIZE: Record<string, string> = {
-  '1:1': '1024x1024',
-  '16:9': '1536x1024',
-  '9:16': '1024x1536',
-  '4:3': '1536x1024',
-  '3:4': '1024x1536',
-};

@@ -12,9 +12,9 @@
 // configuration works" answer without users having to send a real chat to
 // discover that the API key, model, base URL, or CLI is broken.
 //
-// The streaming counterpart for chat lives in `server.ts` under the
-// `/api/proxy/*/stream` routes; both paths share the base URL policy from
-// contracts so Settings and daemon-side checks reject the same hosts.
+// Chat on the user's own API key runs through the bundled OpenCode
+// (`runtimes/byok-opencode.ts`). The base URL policy comes from contracts so
+// Settings and daemon-side checks reject the same hosts.
 
 import { spawn } from 'node:child_process';
 import { promises as dnsPromises, lookup as dnsLookupCb } from 'node:dns';
@@ -216,12 +216,9 @@ export function validateUserProviderBaseUrl(
  * discriminated union so callers don't have to repeat the
  * `validated.error || !validated.parsed` plumbing.
  *
- * Two callers today:
- *   - `byok-tools.ts` for the chat-tool image/video downloads
- *   - `media.ts` `renderSenseAudioImage` for the CLI agent path
- * Both hand the URL straight to `fetch(...)` next, so pair this
- * guard with `redirect: 'error'` on the fetch to also block a
- * 3xx hop into private space.
+ * The renderers in `media/index.ts` hand the URL straight to `fetch(...)`
+ * next, so pair this guard with `redirect: 'error'` on the fetch to also
+ * block a 3xx hop into private space.
  *
  * Returns the DNS-resolved addresses that passed validation on the `ok` branch
  * so callers (e.g. {@link assertAndFetchExternalAsset}) can pin the actual

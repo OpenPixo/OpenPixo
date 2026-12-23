@@ -14,7 +14,7 @@ static serving and the `pixo` command. Keep the web app behind the HTTP API.
 | HTTP endpoints | `src/routes/` and its domain subfolders. Reuse `src/http/` for mounting, origin checks and error handling. |
 | Shared services and persistence | `src/services/` for request-independent behavior, `src/storage/` for persistence abstractions. Keep SQLite facade changes in `src/db.ts` when tightly coupled. |
 | Projects and local skills | `src/projects/project-access.ts` and `src/services/skill-catalog.ts`. |
-| Provider clients and assets | Use the owning domain, e.g. `src/media/`, `src/media-adapters/`, `src/artifacts/`, `src/plugins/`, `src/registry/` or `src/research/`. Use `src/integrations/` for provider glue without a domain owner. |
+| Provider clients and assets | Use the owning domain, e.g. `src/media/`, `src/artifacts/`, `src/plugins/`, `src/registry/` or `src/research/`. Use `src/integrations/` for provider glue without a domain owner. |
 | Host process and control plane | `src/sidecar/`. Keep sidecar concepts out of application logic. |
 
 Reserve top-level `src/` files for daemon-wide wiring and primitives. Work in the

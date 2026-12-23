@@ -4,13 +4,10 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { assertAndFetchExternalAsset } from '../src/connectionTest.js';
-import {
-  executeAIHubMixGenerateVideo,
-  executeAIHubMixGenerateImage,
-} from '../src/byok-tools.js';
+import { generateMedia } from '../src/media/index.js';
 
 // Regression guard for the BLOCKING SSRF reviews on PR #3583: every AIHubMix
-// asset download (chat video / chat image / media image / media video) routes
+// asset download (media image / media video) routes
 // the upstream-controlled URL through `assertAndFetchExternalAsset`, which
 // validates the literal host AND pins `redirect: 'error'`. Without the pinned
 // redirect, a validated public URL could 302 the daemon into 169.254.169.254 /
@@ -61,31 +58,30 @@ describe('assertAndFetchExternalAsset', () => {
 describe('AIHubMix asset downloads pin redirect:"error"', () => {
   let root: string;
   let projectsRoot: string;
-  const PROJECT_ID = 'test-project';
   const realFetch = globalThis.fetch;
+  const originalMediaConfigDir = process.env.PIXO_MEDIA_CONFIG_DIR;
+  const originalDataDir = process.env.PIXO_DATA_DIR;
 
   beforeEach(async () => {
     root = await mkdtemp(path.join(tmpdir(), 'pixo-aihubmix-ssrf-'));
-    projectsRoot = path.join(root, 'projects');
+    projectsRoot = path.join(root, '.pixo', 'projects');
+    delete process.env.PIXO_MEDIA_CONFIG_DIR;
+    delete process.env.PIXO_DATA_DIR;
+    process.env.PIXO_AIHUBMIX_API_KEY = 'ahm-test-key';
   });
 
   afterEach(async () => {
     globalThis.fetch = realFetch;
     vi.unstubAllGlobals();
+    delete process.env.PIXO_AIHUBMIX_API_KEY;
+    if (originalMediaConfigDir == null) delete process.env.PIXO_MEDIA_CONFIG_DIR;
+    else process.env.PIXO_MEDIA_CONFIG_DIR = originalMediaConfigDir;
+    if (originalDataDir == null) delete process.env.PIXO_DATA_DIR;
+    else process.env.PIXO_DATA_DIR = originalDataDir;
     await rm(root, { recursive: true, force: true });
   });
 
-  const baseCtx = () => ({
-    projectRoot: root,
-    projectsRoot,
-    projectId: PROJECT_ID,
-    upstreamApiKey: 'ahm-byok-key',
-    upstreamBaseUrl: 'https://aihubmix.com/v1',
-    // Keep tests fast — 1 ms between polls instead of the production interval.
-    videoPollIntervalMs: 1,
-  });
-
-  it('chat video download (executeAIHubMixGenerateVideo) sets redirect:"error"', async () => {
+  it('media video download sets redirect:"error" and keeps the key from a third-party host', async () => {
     const mp4Bytes = Buffer.from([0x00, 0x00, 0x00, 0x18]);
     let downloadInit: RequestInit | undefined;
     const fetchMock = vi.fn(async (input: unknown, init?: RequestInit) => {
@@ -116,12 +112,23 @@ describe('AIHubMix asset downloads pin redirect:"error"', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    const result = await executeAIHubMixGenerateVideo({ prompt: 'clip' }, baseCtx());
-    expect(result.ok).toBe(true);
+    const result = await generateMedia({
+      surface: 'video',
+      model: 'aihubmix-veo-3',
+      prompt: 'clip',
+      aspect: '16:9',
+      output: 'clip.mp4',
+      projectRoot: root,
+      projectsRoot,
+      projectId: 'test-project',
+    });
+    expect(result.providerId).toBe('aihubmix');
     expect(downloadInit?.redirect).toBe('error');
-  });
+    expect(JSON.stringify(downloadInit?.headers ?? {})).not.toContain('ahm-test-key');
+    // The renderer waits a fixed four seconds before its first status poll.
+  }, 20_000);
 
-  it('chat image download (executeAIHubMixGenerateImage) sets redirect:"error"', async () => {
+  it('media image download sets redirect:"error"', async () => {
     const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
     let downloadInit: RequestInit | undefined;
     const fetchMock = vi.fn(async (input: unknown, init?: RequestInit) => {
@@ -143,13 +150,19 @@ describe('AIHubMix asset downloads pin redirect:"error"', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    // Force an OpenAI-family model so the executor takes the /images/generations
-    // + url-download branch (not the Gemini-native inline-bytes branch).
-    const result = await executeAIHubMixGenerateImage(
-      { prompt: 'a cat', model: 'aihubmix-gpt-image-1' },
-      baseCtx(),
-    );
-    expect(result.ok).toBe(true);
+    // An OpenAI-family model takes the /images/generations + url-download
+    // branch (not the Gemini-native inline-bytes branch).
+    const result = await generateMedia({
+      surface: 'image',
+      model: 'aihubmix-gpt-image-1',
+      prompt: 'a cat',
+      aspect: '1:1',
+      output: 'cat.png',
+      projectRoot: root,
+      projectsRoot,
+      projectId: 'test-project',
+    });
+    expect(result.providerId).toBe('aihubmix');
     expect(downloadInit?.redirect).toBe('error');
   });
 });
