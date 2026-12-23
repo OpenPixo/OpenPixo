@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { Express, Request, Response } from 'express';
 import multer from 'multer';
 import {
-  gamePlanIsPending, MOTION_NAME_MAX, MOTION_PICTURE_MAX_BYTES, MOTION_RIG_MODES, MOTION_TEXT_MAX,
+  MOTION_NAME_MAX, MOTION_PICTURE_MAX_BYTES, MOTION_RIG_MODES, MOTION_TEXT_MAX,
   type GameMotionPromptInput, type MotionCharactersResponse, type MotionPictureType, type MotionPortraitRequest, type MotionRigMode, type MotionStatus, type MotionSuggestion, type Project, type UserApprovalAction,
 } from '@openpixo/contracts';
 import { getProject } from '../db.js';
@@ -12,7 +12,7 @@ import { bearerTokenFromRequest, isAgentToken } from '../http/tool-request-auth.
 import { recheckUserApproval, requireUserApproval } from '../http/user-approval.js';
 import { sendValidatedFile } from '../http/send-file.js';
 import { ensureProject, resolveProjectDir } from '../projects.js';
-import { GAME_PLAN_NOT_APPROVED } from '../routes/game-plan.js';
+import { authorizeProjectCaller, GAME_PLAN_NOT_APPROVED } from '../http/project-caller.js';
 import type { RouteDeps } from '../server-context.js';
 import { toolTokenRegistry } from '../tool-tokens.js';
 import { MotionCloud, type MotionAccount } from './cloud.js';
@@ -75,9 +75,9 @@ function picture(data: Buffer): NonNullable<MotionPortraitRequest['picture']> {
  * paints a portrait, orders, renames or deletes.
  */
 export function registerMotionRoutes(app: Express, ctx: RegisterMotionRoutesDeps): MotionFacts {
-  const { requireLocalDaemonRequest, isLocalSameOrigin, resolvedPortRef, sendApiError } = ctx.http;
+  const { requireLocalDaemonRequest, sendApiError } = ctx.http;
   const root = path.join(ctx.paths.RUNTIME_DATA_DIR, 'motion'), cloud = new MotionCloud(ctx.account), files = new MotionFiles(root, cloud, ctx.fetchFile), records = new MotionRecords(root);
-  const agentGrant = (req: Request) => toolTokenRegistry.validate(bearerTokenFromRequest(req), { operation: 'media:generate', endpoint: '/api/tools/media/generate' });
+  const artGrant = { operation: 'media:generate', endpoint: '/api/tools/media/generate' };
 
   /** Reading, or one of the user's own actions (`requireUserApproval`). */
   type Access = 'read' | Extract<UserApprovalAction, `motion-${string}`>;
@@ -85,7 +85,7 @@ export function registerMotionRoutes(app: Express, ctx: RegisterMotionRoutesDeps
   async function allowed(req: Request, res: Response, access: Access): Promise<boolean> {
     const refuse = (): false => { const error = new MotionError('MOTION_USER_ONLY'); res.status(error.status).json(error.response()); return false; };
     // reading goes with the right to make art for a game
-    if (isAgentToken(req)) return access === 'read' && agentGrant(req).ok || refuse();
+    if (isAgentToken(req)) return access === 'read' && toolTokenRegistry.validate(bearerTokenFromRequest(req), artGrant).ok || refuse();
     return access === 'read' || await requireUserApproval(req, res, ctx.http, { action: access, projectId: null }) !== null;
   }
 
@@ -120,17 +120,10 @@ export function registerMotionRoutes(app: Express, ctx: RegisterMotionRoutesDeps
 
   /** A game that this request may write into: the user's own, or the agent's own one once its plan was approved. */
   async function writableProject(req: Request, res: Response, projectId: unknown): Promise<Project | null> {
-    const project = typeof projectId === 'string' ? getProject(ctx.db, projectId) as Project | null : null;
-    if (!project) { sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'project not found'); return null; }
-    const options = { mode: 'write' as const, capability: 'writeFiles' as const };
-    if (isAgentToken(req)) {
-      const grant = agentGrant(req);
-      if (!grant.ok || grant.grant.projectId !== project.id) { sendApiError(res, 403, 'FORBIDDEN', 'A tool token for this project is required'); return null; }
-      if (gamePlanIsPending(project.metadata)) throw new MotionError('MOTION_USER_ONLY', `${GAME_PLAN_NOT_APPROVED}: putting characters into the game waits until the user approves the plan.`);
-      return await ctx.authorizeProjectToolRequest(res, project.id, options) ? project : null;
-    }
-    if (!isLocalSameOrigin(req, resolvedPortRef.current)) { sendApiError(res, 403, 'FORBIDDEN', 'local origin required'); return null; }
-    return await ctx.authorizeProjectRequest(req, res, project.id, options) ? project : null;
+    if (typeof projectId !== 'string' || !projectId) { sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'project not found'); return null; }
+    const caller = await authorizeProjectCaller(ctx, req, res, projectId, { ...artGrant, write: true,
+      refusals: { planning: { status: 403, code: 'MOTION_USER_ONLY', message: `${GAME_PLAN_NOT_APPROVED}: putting characters into the game waits until the user approves the plan.` } } });
+    return caller?.project ?? null;
   }
 
   /** Like `on`, for what an agent may do in its own game; the handler checks the game. */

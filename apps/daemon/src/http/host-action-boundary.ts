@@ -3,6 +3,7 @@ import { hostActionScope, type ApiErrorCode, type UserApprovalAction } from '@op
 import { isDesktopAuthGateActive } from '../desktop-auth.js';
 import { toolTokenRegistry } from '../tool-tokens.js';
 import { sendApiError } from './api-errors.js';
+import { GAME_PLAN_NOT_APPROVED } from './project-caller.js';
 import { bearerTokenFromRequest, isAgentToken } from './tool-request-auth.js';
 import { requireUserApproval, type UserApprovalHttp } from './user-approval.js';
 
@@ -25,7 +26,7 @@ export function registerHostActionBoundary(app: Express, http: UserApprovalHttp,
     if (isAgentToken(req)) {
       if (scope.tool && scope.projectId && isScopedTool(req, scope.projectId, scope.action)) {
         if (!isPlanning(scope.projectId)) return next();
-        sendApiError(res, 409, 'GAME_PLAN_NOT_APPROVED' as ApiErrorCode, 'Wait for plan approval before changing this game.');
+        sendApiError(res, 409, GAME_PLAN_NOT_APPROVED as ApiErrorCode, 'Wait for plan approval before changing this game.');
         return;
       }
       sendApiError(res, 403, 'FORBIDDEN', 'This operation requires the user or a valid tool for this game.');

@@ -4,17 +4,15 @@ import {
   SOUND_LIBRARY_ID, SOUND_LIBRARY_KINDS, SOUND_LIBRARY_MAX_ADD, SOUND_LIBRARY_MAX_LIMIT, SOUND_LIBRARY_TERMS_NOTE,
   type SoundLibraryAddRequest, type SoundLibraryAddResponse, type SoundLibraryKind, type SoundLibrarySearchQuery, type SoundLibrarySearchResponse,
 } from '@openpixo/contracts';
-import { getProject } from '../db.js';
 import { detectEngineProfile } from '../game/engine-detect.js';
 import { publicErrorMessage } from '../http/api-errors.js';
+import { authorizeProjectCaller } from '../http/project-caller.js';
 import { resolveProjectDir, resolveProjectWritePath } from '../projects.js';
 import { noteRunFileWrites } from '../projects/run-file-writes.js';
-import { bearerTokenFromRequest } from '../http/tool-request-auth.js';
-import { toolTokenRegistry } from '../tool-tokens.js';
 import type { RouteDeps } from '../server-context.js';
 import { SoundLibraryError, type SoundLibraryService } from './service.js';
 
-export interface RegisterSoundLibraryRoutesDeps extends RouteDeps<'db' | 'http' | 'paths' | 'authorizeProjectRequest'> {
+export interface RegisterSoundLibraryRoutesDeps extends RouteDeps<'db' | 'http' | 'paths' | 'authorizeProjectRequest' | 'authorizeProjectToolRequest'> {
   soundLibrary: Pick<SoundLibraryService, 'search' | 'add'>;
 }
 
@@ -74,10 +72,10 @@ function searchQuery(req: Request): SoundLibrarySearchQuery {
 /**
  * `GET /api/sound-library` searches OpenPixo's free sound library and `POST /api/sound-library/add`
  * downloads chosen files into one game. Both serve the web picker on 生成 and `pixo sound`. An agent may
- * add files to its own game: they cost nothing, and the game's write permission decides, as for any file.
+ * add files to its own game once the plan is approved: they cost nothing, so no budget is asked.
  */
 export function registerSoundLibraryRoutes(app: Express, ctx: RegisterSoundLibraryRoutesDeps): void {
-  const { requireLocalDaemonRequest, sendApiError, isLocalSameOrigin, resolvedPortRef } = ctx.http;
+  const { requireLocalDaemonRequest, sendApiError } = ctx.http;
 
   app.get('/api/sound-library', requireLocalDaemonRequest, async (req, res) => {
     let query: SoundLibrarySearchQuery;
@@ -89,7 +87,6 @@ export function registerSoundLibraryRoutes(app: Express, ctx: RegisterSoundLibra
 
   app.post('/api/sound-library/add', requireLocalDaemonRequest, async (req, res) => {
     try {
-      if (!isLocalSameOrigin(req, resolvedPortRef.current)) return sendApiError(res, 403, 'FORBIDDEN', 'local origin required');
       const body = req.body as Partial<SoundLibraryAddRequest> | undefined;
       if (!body || typeof body.projectId !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/u.test(body.projectId)) {
         return sendApiError(res, 400, 'BAD_REQUEST', 'projectId is required');
@@ -102,10 +99,11 @@ export function registerSoundLibraryRoutes(app: Express, ctx: RegisterSoundLibra
         return sendApiError(res, 400, 'BAD_REQUEST', 'folder must be a project-relative folder');
       }
       const projectId = body.projectId;
-      if (!getProject(ctx.db, projectId)) return sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'project not found');
-      if (!await ctx.authorizeProjectRequest(req, res, projectId, { mode: 'write', capability: 'writeFiles' })) return;
-      const project = getProject(ctx.db, projectId);
-      if (!project) return sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'project not found');
+      // Free files share the grant of the art tools, as `pixo asset` does.
+      const caller = await authorizeProjectCaller(ctx, req, res, projectId, { operation: 'media:generate', endpoint: '/api/tools/media/generate', write: true,
+        refusals: { planning: 'Adding sounds waits until the user approves the plan' } });
+      if (!caller) return;
+      const { project, grant } = caller;
       const engine = project.metadata?.engineProfile
         ?? detectEngineProfile(resolveProjectDir(ctx.paths.PROJECTS_DIR, projectId, project.metadata));
       const result = await ctx.soundLibrary.add({
@@ -113,11 +111,9 @@ export function registerSoundLibraryRoutes(app: Express, ctx: RegisterSoundLibra
         resolvePath: relative => resolveProjectWritePath(ctx.paths.PROJECTS_DIR, projectId, relative, project.metadata),
       });
       // An agent's `pixo sound add` writes into its game: those files are its run's own (run-file-writes.ts).
-      const token = bearerTokenFromRequest(req);
-      const grant = token?.startsWith('pixott_') ? toolTokenRegistry.validate(token) : null;
-      if (grant?.ok && grant.grant.projectId === projectId) {
+      if (grant) {
         const folder = resolveProjectDir(ctx.paths.PROJECTS_DIR, projectId, project.metadata);
-        noteRunFileWrites(grant.grant.runId, result.added.filter(file => !file.alreadyPresent)
+        noteRunFileWrites(grant.runId, result.added.filter(file => !file.alreadyPresent)
           .flatMap(file => [file.path, file.record]).map(relative => path.resolve(folder, relative)));
       }
       return res.json({ projectId, ...result, termsNote: SOUND_LIBRARY_TERMS_NOTE } satisfies SoundLibraryAddResponse);

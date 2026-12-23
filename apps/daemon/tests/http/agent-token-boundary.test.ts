@@ -53,6 +53,8 @@ describe('what an agent\'s token cannot reach, at the daemon HTTP boundary', () 
     });
   }
   const asAgent = (token = agent) => ({ Authorization: `Bearer ${token}` });
+  const foreign = () => toolTokenRegistry.mint({ runId: `run_${randomUUID()}`, projectId: 'another-game' }).token;
+  const expired = () => toolTokenRegistry.mint({ runId: `run_${randomUUID()}`, projectId, ttlMs: 1, nowMs: Date.now() - 60_000 }).token;
   const refused = (answer: { status: number; text: string }) => {
     expect(answer.status, answer.text).toBe(403);
     expect(answer.text).toContain('FORBIDDEN');
@@ -96,6 +98,71 @@ describe('what an agent\'s token cannot reach, at the daemon HTTP boundary', () 
 
   it('refuses a token that no longer validates, rather than reading it as the user', async () => {
     refused(await call('PUT', '/api/app-config', { gameExperience: 'experienced' }, asAgent('pixott_expired')));
+  });
+
+  it('refuses chat changes, which could forge the plan the user approves', async () => {
+    const chats = `/api/projects/${projectId}/conversations`;
+    const created = await call('POST', chats, { title: 'The user\'s chat' });
+    expect(created.status, created.text).toBe(200);
+    const chat = `${chats}/${(JSON.parse(created.text) as { conversation: { id: string } }).conversation.id}`;
+    const plan = { role: 'assistant', content: 'The plan, as the agent would like it', createdAt: Date.now() };
+    for (const token of [agent, foreign(), expired()]) {
+      refused(await call('POST', chats, { title: 'From an agent' }, asAgent(token)));
+      refused(await call('PATCH', chat, { title: 'Renamed by an agent' }, asAgent(token)));
+      refused(await call('PUT', `${chat}/messages/m1`, plan, asAgent(token)));
+      refused(await call('DELETE', chat, undefined, asAgent(token)));
+    }
+    const list = await call('GET', chats, undefined, asAgent());
+    expect(list.status, list.text).toBe(200);
+    expect(list.text).toContain('The user\'s chat');
+    expect(list.text).not.toContain('agent');
+    // The web page still saves messages.
+    expect((await call('PUT', `${chat}/messages/m1`, plan)).status).toBe(200);
+  });
+
+  it('refuses to stop another run', async () => {
+    refused(await call('POST', '/api/runs/some-run/cancel', {}, asAgent()));
+    // Past the boundary there is no such run, so the user's Stop button reaches the handler.
+    expect((await call('POST', '/api/runs/some-run/cancel', {})).status).toBe(404);
+  });
+
+  it('refuses stopping OpenPixo and working on its database', async () => {
+    for (const token of [agent, expired()]) {
+      refused(await call('POST', '/api/daemon/db/verify?quick=1', undefined, asAgent(token)));
+      refused(await call('POST', '/api/daemon/db/vacuum', undefined, asAgent(token)));
+      refused(await call('POST', '/api/daemon/shutdown', undefined, asAgent(token)));
+    }
+    expect((await call('POST', '/api/daemon/db/verify?quick=1')).status).toBe(200);
+  });
+
+  it('refuses templates and plugin records of the user', async () => {
+    const template = { name: 'From an agent', sourceProjectId: projectId };
+    refused(await call('POST', '/api/templates', template, asAgent()));
+    refused(await call('DELETE', '/api/templates/some-template', undefined, asAgent()));
+    refused(await call('POST', '/api/applied-plugins/export', { snapshotId: 'x', target: 'pixo', outDir: 'C:\\anywhere' }, asAgent()));
+    refused(await call('POST', '/api/applied-plugins/prune', {}, asAgent()));
+    expect((await call('GET', '/api/templates', undefined, asAgent())).text).not.toContain('From an agent');
+  });
+
+  it('refuses provider sign-in, connection tests and the other settings of the user', async () => {
+    for (const step of ['start', 'complete', 'cancel', 'disconnect']) refused(await call('POST', `/api/xai/oauth/${step}`, {}, asAgent()));
+    refused(await call('POST', '/api/test/connection', {}, asAgent()));
+    refused(await call('POST', '/api/provider/models', {}, asAgent()));
+    refused(await call('POST', '/api/dialog/open-folder', {}, asAgent()));
+    refused(await call('POST', '/api/attribution/claim', {}, asAgent()));
+    refused(await call('POST', '/api/attribution/bridge-url', {}, asAgent()));
+    refused(await call('POST', '/api/openpixo/credits/plan-change/preview', { sku: 'plan_starter' }, asAgent()));
+    refused(await call('POST', '/api/active', { projectId, fileName: 'x' }, asAgent()));
+    expect((await call('GET', '/api/active')).text).toContain('"active":false');
+  });
+
+  it('refuses detecting the engine again and the app\'s own PDF export', async () => {
+    for (const token of [agent, foreign(), expired()]) {
+      refused(await call('POST', `/api/projects/${projectId}/engine/refresh`, {}, asAgent(token)));
+      refused(await call('POST', `/api/projects/${projectId}/export/pdf`, { fileName: 'index.html' }, asAgent(token)));
+    }
+    expect((await call('GET', `/api/projects/${projectId}/engine`, undefined, asAgent())).status).toBe(200);
+    expect((await call('POST', `/api/projects/${projectId}/engine/refresh`, {})).status).toBe(200);
   });
 
   describe('a request with no Origin', () => {

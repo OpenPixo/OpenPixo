@@ -11,7 +11,7 @@ import { bearerTokenFromRequest, isAgentToken } from '../http/tool-request-auth.
 import { requireUserApproval } from '../http/user-approval.js';
 import { sendValidatedFile } from '../http/send-file.js';
 import { ensureProject, resolveProjectDir } from '../projects.js';
-import { GAME_PLAN_NOT_APPROVED } from '../routes/game-plan.js';
+import { GAME_PLAN_NOT_APPROVED, projectCallerRoute } from '../http/project-caller.js';
 import type { RouteDeps } from '../server-context.js';
 import { toolTokenRegistry } from '../tool-tokens.js';
 import { CharacterCloud, type CharacterAccount } from './cloud.js';
@@ -84,7 +84,9 @@ export interface CharacterFacts {
 }
 
 export function registerCharacterRoutes(app: Express, ctx: RegisterCharacterRoutesDeps): CharacterFacts {
-  const { requireLocalDaemonRequest, isLocalSameOrigin, resolvedPortRef, sendApiError } = ctx.http;
+  const { requireLocalDaemonRequest } = ctx.http;
+  // Reading and the free changes go with the right to make art for a game.
+  const artGrant = { operation: 'media:generate', endpoint: '/api/tools/media/generate' };
   const root = path.join(ctx.paths.RUNTIME_DATA_DIR, 'characters'), cloud = new CharacterCloud(ctx.account), records = new CharacterRecords(root);
   const packages = new CharacterPackages(root, cloud, ctx.fetchFile);
 
@@ -95,8 +97,7 @@ export function registerCharacterRoutes(app: Express, ctx: RegisterCharacterRout
     const refuse = (error: CharacterError): false => { res.status(error.status).json(error.response()); return false; };
     if (isAgentToken(req)) {
       if (access !== 'read' && access !== 'free') return refuse(new CharacterError('CHARACTER_USER_ONLY'));
-      // Reading and the free changes go with the right to make art for a game.
-      const grant = toolTokenRegistry.validate(bearerTokenFromRequest(req), { operation: 'media:generate', endpoint: '/api/tools/media/generate' });
+      const grant = toolTokenRegistry.validate(bearerTokenFromRequest(req), artGrant);
       if (!grant.ok) return refuse(new CharacterError('CHARACTER_USER_ONLY'));
       if (access === 'free') {
         const project = grant.grant.projectId && getProject(ctx.db, grant.grant.projectId);
@@ -225,31 +226,20 @@ export function registerCharacterRoutes(app: Express, ctx: RegisterCharacterRout
 
   // --- Characters in a game
 
-  function onProject(method: 'get' | 'post' | 'delete', route: string, handler: (project: Project, req: Request, write: boolean) => Promise<unknown>): void {
-    const write = method !== 'get';
-    app[method](`/api/projects/:id/${route}`, requireLocalDaemonRequest, async (req: Request, res: Response) => {
+  function onProject(method: 'get' | 'post' | 'delete', route: string, handler: (project: Project, req: Request) => Promise<unknown>): void {
+    app[method](`/api/projects/:id/${route}`, requireLocalDaemonRequest, projectCallerRoute(ctx, {
+      ...artGrant, write: method !== 'get',
+      refusals: { planning: { status: 403, code: 'CHARACTER_USER_ONLY', message: `${GAME_PLAN_NOT_APPROVED}: putting characters into the game waits until the user approves the plan.` } },
+    }, async (req, res, { project }) => {
       try {
-        const project = getProject(ctx.db, param(req, 'id')) as Project | null;
-        if (!project) { sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'project not found'); return; }
-        const options = write ? { mode: 'write' as const, capability: 'writeFiles' as const } : { mode: 'read' as const };
-        if (isAgentToken(req)) {
-          const grant = toolTokenRegistry.validate(bearerTokenFromRequest(req), { operation: 'media:generate', endpoint: '/api/tools/media/generate' });
-          if (!grant.ok || grant.grant.projectId !== project.id) { sendApiError(res, 403, 'FORBIDDEN', 'A tool token for this project is required'); return; }
-          if (!await ctx.authorizeProjectToolRequest(res, project.id, options)) return;
-        } else {
-          if (write && !isLocalSameOrigin(req, resolvedPortRef.current)) { sendApiError(res, 403, 'FORBIDDEN', 'local origin required'); return; }
-          if (!await ctx.authorizeProjectRequest(req, res, project.id, options)) return;
-        }
         res.setHeader('Cache-Control', 'no-store');
-        res.json(await handler(project, req, write));
+        res.json(await handler(project, req));
       } catch (error) {
         const failure = characterError(error);
         if (!res.headersSent) res.status(failure.status).json(failure.response());
       }
-    });
+    }));
   }
-  /** An agent writes no files into a game whose plan waits for the user. */
-  const planned = (project: Project, req: Request): void => { if (isAgentToken(req) && gamePlanIsPending(project.metadata)) throw new CharacterError('CHARACTER_USER_ONLY', `${GAME_PLAN_NOT_APPROVED}: putting characters into the game waits until the user approves the plan.`); };
 
   /** The character, with what was saved put into a package first: that is free, and a game should get what the user sees. */
   async function upToDate(characterId: string): Promise<AnimatedCharacter> {
@@ -267,7 +257,6 @@ export function registerCharacterRoutes(app: Express, ctx: RegisterCharacterRout
 
   onProject('get', 'heroes', async (project): Promise<InstalledCharactersResponse> => ({ characters: await heroesOf(project) }));
   onProject('post', 'heroes', async (project, req) => {
-    planned(project, req);
     const o = record(req.body);
     if (typeof o.characterId !== 'string' || !CHARACTER_ID.test(o.characterId) || (o.slug !== undefined && typeof o.slug !== 'string')) return invalid();
     const character = await upToDate(o.characterId), packed = await packages.newest(character.id), dir = await ensureProject(ctx.paths.PROJECTS_DIR, project.id, project.metadata) as string;
@@ -276,7 +265,6 @@ export function registerCharacterRoutes(app: Express, ctx: RegisterCharacterRout
     return installed;
   });
   onProject('delete', 'heroes/:slug', async (project, req) => {
-    planned(project, req);
     const dir = projectDir(project);
     await removeCharacter(dir, detectEngineProfile(dir, { resolveOnPath: () => null }), param(req, 'slug'));
     return { ok: true };

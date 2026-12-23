@@ -28,6 +28,7 @@ import { getConversation, getProject, insertConversation, updateProject } from '
 import { detectEngineProfile } from '../game/engine-detect.js';
 import { approvedPlanText, folderHoldsExistingWork } from '../game/plan.js';
 import { copyGameTemplateInto, GameTemplateError, gameTemplateErrorCode, listGameTemplates, requireGameTemplate } from '../game/templates.js';
+import { GAME_PLAN_NOT_APPROVED, projectCallerRoute } from '../http/project-caller.js';
 import { bearerTokenFromRequest, isAgentToken } from '../http/tool-request-auth.js';
 import { requireUserApproval, sendRunStarted } from '../http/user-approval.js';
 import { resolveProjectDir } from '../projects.js';
@@ -36,8 +37,6 @@ import { firstScreenReview, gameVerifyArtifactDir, stageReplayPassed } from '../
 import { seedVisualInventory } from '../game/visual-inventory.js';
 import { toolTokenRegistry } from '../tool-tokens.js';
 import { gamePlanApprovedProperties, type GameFunnelRecorder } from '../game/game-funnel.js';
-
-export const GAME_PLAN_NOT_APPROVED = 'GAME_PLAN_NOT_APPROVED';
 
 interface ReviewTurn {
   id: string;
@@ -269,26 +268,15 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
     return res.json(body);
   });
 
-  app.post('/api/projects/:id/game/scaffold', http.requireLocalDaemonRequest, async (req, res) => {
-    const id = String(req.params.id);
-    const project = store.get(id);
-    if (!project) return http.sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'project not found');
-    const write = { mode: 'write' as const, capability: 'writeFiles' as const };
-    if (isAgentToken(req)) {
-      const validation = toolTokenRegistry.validate(bearerTokenFromRequest(req), { operation: 'game:scaffold', endpoint: '/api/projects/:id/game/scaffold' });
-      if (!validation.ok || validation.grant.projectId !== id) {
-        return http.sendApiError(res, 403, 'FORBIDDEN', 'A valid token for this project is required');
-      }
-      if (!await ctx.authorizeProjectToolRequest(res, id, write)) return;
-    } else {
-      if (!http.isLocalSameOrigin(req, http.resolvedPortRef.current)) return http.sendApiError(res, 403, 'FORBIDDEN', 'local origin required');
-      if (!await ctx.authorizeProjectRequest(req, res, id, write)) return;
-    }
+  const unapproved = 'The user has not approved the plan yet';
+  app.post('/api/projects/:id/game/scaffold', http.requireLocalDaemonRequest, projectCallerRoute(ctx, {
+    operation: 'game:scaffold', write: true, refusals: { token: 'A valid token for this project is required', planning: unapproved },
+  }, async (req, res, { project }) => {
+    const { id } = project;
     const { templateId } = (req.body ?? {}) as Partial<GameScaffoldRequest>;
     if (typeof templateId !== 'string' || !templateId) return http.sendApiError(res, 400, 'BAD_REQUEST', 'templateId required');
-    if (gamePlanIsPending(project.metadata)) {
-      return http.sendApiError(res, 409, GAME_PLAN_NOT_APPROVED, 'The user has not approved the plan yet');
-    }
+    // The plan picks the starter, so here the user waits for it too.
+    if (gamePlanIsPending(project.metadata)) return http.sendApiError(res, 409, GAME_PLAN_NOT_APPROVED, unapproved);
     try {
       const template = requireGameTemplate(await listGameTemplates(ctx.templatesRoot), templateId, project.metadata?.gameSetup);
       const projectDir = resolveProjectDir(ctx.paths.PROJECTS_DIR, id, project.metadata);
@@ -310,7 +298,7 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
       const status = error instanceof GameTemplateError && error.reasonCode === 'TEMPLATE_NOT_FOUND' ? 404 : 400;
       return http.sendApiError(res, status, gameTemplateErrorCode(error), error instanceof Error ? error.message : String(error));
     }
-  });
+  }));
 
   function hold(res: Response, message: string) {
     return http.sendApiError(res, 409, GAME_PLAN_NOT_APPROVED, message);

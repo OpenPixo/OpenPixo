@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import type { Server } from 'node:http';
 import os from 'node:os';
@@ -6,6 +7,7 @@ import express from 'express';
 import type { SoundLibraryAddResponse, SoundLibrarySearchResponse } from '@openpixo/contracts';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { closeDatabase, openDatabase, updateProject } from '../../src/db.js';
+import { toolTokenRegistry } from '../../src/tool-tokens.js';
 import { registerSoundLibraryRoutes, type RegisterSoundLibraryRoutesDeps } from '../../src/sound-library/routes.js';
 import { SoundLibraryService } from '../../src/sound-library/service.js';
 import { cloudCatalog, mp3Bytes } from './fixture.js';
@@ -39,6 +41,7 @@ beforeEach(async () => {
     http: { requireLocalDaemonRequest: (_req, _res, next) => next(), isLocalSameOrigin: () => allowOrigin, resolvedPortRef: { current: 0 },
       sendApiError: (res, status, code, message) => res.status(status).json({ error: { code, message } }) } as RegisterSoundLibraryRoutesDeps['http'],
     authorizeProjectRequest: authorize as unknown as RegisterSoundLibraryRoutesDeps['authorizeProjectRequest'],
+    authorizeProjectToolRequest: async (_res, projectId) => ({ projectId }),
   };
   registerSoundLibraryRoutes(app, deps);
   server = await new Promise<Server>(resolve => { const listening = app.listen(0, '127.0.0.1', () => resolve(listening)); });
@@ -52,8 +55,9 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-const add = (body: unknown) => fetch(`${base}/api/sound-library/add`, {
-  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+const add = (body: unknown, token?: string) => fetch(`${base}/api/sound-library/add`, {
+  method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) });
+const written = () => existsSync(path.join(root, 'projects', 'game', 'audio'));
 
 it('searches with the filters in the query', async () => {
   const response = await fetch(`${base}/api/sound-library?kind=sfx&feel=soft&maxSeconds=1&limit=10`);
@@ -76,6 +80,35 @@ it('adds to the game in its engine\'s folder once the user may write files there
   expect(authorize).toHaveBeenCalledWith(expect.anything(), expect.anything(), 'game', { mode: 'write', capability: 'writeFiles' });
   const record = JSON.parse(await readFile(path.join(root, 'projects', 'game', 'audio', 'sfx', 'sound-library.json'), 'utf8'));
   expect(record.files[0].id).toBe('ambience-rain-on-roof');
+});
+
+it('adds for an agent whose run belongs to the game', async () => {
+  const { token } = toolTokenRegistry.mint({ runId: 'run-own', projectId: 'game' });
+  expect((await add({ projectId: 'game', ids: ['ambience-rain-on-roof'] }, token)).status).toBe(200);
+  expect(written()).toBe(true);
+  // The token decides, not the user's own authority over the folder.
+  expect(authorize).not.toHaveBeenCalled();
+});
+
+it('refuses an agent of another game and one whose run is over', async () => {
+  const foreign = toolTokenRegistry.mint({ runId: 'run-other', projectId: 'other-game' }).token;
+  const expired = toolTokenRegistry.mint({ runId: 'run-over', projectId: 'game', ttlMs: 1, nowMs: Date.now() - 60_000 }).token;
+  for (const token of [foreign, expired]) {
+    const response = await add({ projectId: 'game', ids: ['ambience-rain-on-roof'] }, token);
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ error: { code: 'FORBIDDEN' } });
+  }
+  expect(written()).toBe(false);
+});
+
+it('waits for the plan before an agent adds files, while the user still may', async () => {
+  updateProject(db, 'game', { metadata: { kind: 'other', gamePlan: { status: 'planning' }, engineProfile: { engine: 'godot', assetRoots: ['.'] } } as never });
+  const { token } = toolTokenRegistry.mint({ runId: 'run-planning', projectId: 'game' });
+  const response = await add({ projectId: 'game', ids: ['ambience-rain-on-roof'] }, token);
+  expect(response.status).toBe(409);
+  expect(await response.json()).toMatchObject({ error: { code: 'GAME_PLAN_NOT_APPROVED' } });
+  expect(written()).toBe(false);
+  expect((await add({ projectId: 'game', ids: ['ambience-rain-on-roof'] })).status).toBe(200);
 });
 
 it('answers a signed-out add with a notice, not an error', async () => {

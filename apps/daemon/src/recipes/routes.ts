@@ -3,7 +3,7 @@ import { mkdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { skillFitsEngine } from '../game/default-skills.js';
 import type { Express, NextFunction, Request, Response } from 'express';
-import { gamePlanIsPending, isLocalRecipe, PRODUCT_CLI_NAME, recipeActsOnResultOf, RecipeAdoptRequestSchema, RecipeQuoteRequestSchema, RecipeRunRequestSchema, resolveLocalizedText, type CharacterUpdateRequest, type EngineProfile, type RecipeCodeRunResponse, type RecipeDetail, type RecipeQuoteRequest, type RecipeRun, type RecipeRunListResponse, type RecipeRunQuote, type RecipeRunRequest } from '@openpixo/contracts';
+import { isLocalRecipe, PRODUCT_CLI_NAME, recipeActsOnResultOf, RecipeAdoptRequestSchema, RecipeQuoteRequestSchema, RecipeRunRequestSchema, resolveLocalizedText, type CharacterUpdateRequest, type EngineProfile, type RecipeCodeRunResponse, type RecipeDetail, type RecipeQuoteRequest, type RecipeRun, type RecipeRunListResponse, type RecipeRunQuote, type RecipeRunRequest } from '@openpixo/contracts';
 import { getProject } from '../db.js';
 import { ensureProject, resolveProjectDir } from '../projects.js';
 import { readMaskedConfig } from '../media/config.js';
@@ -29,7 +29,7 @@ import { renderRecipeTemplate } from './template.js';
 import { resolveArtStyleForGeneration } from '../styles/service.js';
 import { gameLookFromMetadata, type RecipeLook } from './game-look.js';
 import { registerGenerateRoutes } from './generate-routes.js';
-import { GAME_PLAN_NOT_APPROVED } from '../routes/game-plan.js';
+import { authorizeProjectCaller, namedTokenRefusal, projectCallerRoute, type ProjectCaller, type ProjectCallerAccess } from '../http/project-caller.js';
 import { GENERATE_AREA_DIR, assertNoGameRequest, pictureType, saveGenerateReference } from './generate-area.js';
 import { imageRefFromBytes } from '../media/index.js';
 import { NOOP_GAME_FUNNEL, recipeCandidatesAdoptedProperties, recipeRunSettledProperties, type GameFunnelRecorder } from '../game/game-funnel.js';
@@ -107,13 +107,16 @@ export interface RunTarget {
   root: string;
 }
 
+/** What a request wants from a game: to read it, to change it, or a price for the user to confirm. */
+export type GameUse = 'read' | 'write' | 'price';
+
 /** What the per-game routes and the 鐢熸垚 page's `/api/generate/*` routes share. */
 export interface RecipeRunHandlers {
   executor: RecipeExecutor;
   http: HttpDeps;
   fail(res: Response, error: unknown): void;
   /** A game the request may read or write, with its folder; sends the refusal and returns null otherwise. */
-  game(req: Request, res: Response, write: boolean, id: string): Promise<RunTarget | null>;
+  game(req: Request, res: Response, use: GameUse, id: string): Promise<RunTarget | null>;
   /** No game: refuses an agent's token, and a write from anywhere but the local app or CLI. */
   noGame(req: Request, res: Response, write: boolean): Promise<RunTarget | null>;
   /** True when the request carries an agent's token (sends a refusal for a bad one and returns null). */
@@ -150,29 +153,36 @@ export function registerRecipeRoutes(app: Express, ctx: RecipeRoutesDeps): Recip
     sendApiError(res, error instanceof RecipeNoModelError ? 409 : code === 'ENOENT' ? 404 : code === 'EEXIST' ? 409 : 400,
       error instanceof RecipeNoModelError ? error.code : 'RECIPE_INVALID', publicErrorMessage(error));
   }
+  // Recipes reuse the media generation capability, which already permits generation and project writes.
+  const artGrant = { operation: 'media:generate', endpoint: '/api/tools/media/generate' };
   function mediaGrant(req: Request, res: Response): ToolTokenGrant | null | undefined {
     const token = bearerTokenFromRequest(req);
     if (!token?.startsWith('pixott_')) return undefined;
-    // Recipes reuse the media generation capability, which already permits generation and project writes.
-    const result = toolTokenRegistry.validate(token, { operation: 'media:generate', endpoint: '/api/tools/media/generate' });
+    const result = toolTokenRegistry.validate(token, artGrant);
     if (!result.ok) { sendApiError(res, 403, result.code, result.message); return null; }
     return result.grant;
   }
-  async function game(req: Request, res: Response, write: boolean, id: string): Promise<RunTarget | null> {
-    const grant = mediaGrant(req, res); if (grant === null) return null;
-    if (grant && grant.projectId !== id) { sendApiError(res, 403, 'FORBIDDEN', 'Project does not match tool token'); return null; }
-    const value = getProject(ctx.db, id);
-    if (!value) { sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'project not found'); return null; }
-    const options = write ? { mode: 'write' as const, capability: 'writeFiles' as const } : { mode: 'read' as const };
-    if (grant) { if (!await ctx.authorizeProjectToolRequest(res, id, options)) return null; }
-    else {
-      if (write && !isLocalSameOrigin(req, resolvedPortRef.current)) { sendApiError(res, 403, 'FORBIDDEN', 'local origin required'); return null; }
-      if (!await ctx.authorizeProjectRequest(req, res, id, options)) return null;
-    }
+  /** An agent never prices a recipe, before or after the plan is approved, so it hears the same thing either way. */
+  const agentPrice = { status: 403, code: 'GENERATION_CONFIRMATION_REQUIRED', message: 'An agent\'s recipes are paid from the art budget; only the user confirms a price.' };
+  const accessFor = (use: GameUse): ProjectCallerAccess => ({ ...artGrant, write: use !== 'read', refusals: {
+    token: 'Project does not match tool token', invalidToken: namedTokenRefusal,
+    planning: use === 'price' ? agentPrice : 'Asset recipes wait until the user approves the plan',
+  } });
+  async function targetOf({ project: value, grant }: ProjectCaller, use: GameUse): Promise<RunTarget> {
     // A managed project gets its folder on its first write; a run, a quote or an adopt may be that first write.
-    const root = write ? await ensureProject(ctx.paths.PROJECTS_DIR, id, value.metadata) : resolveProjectDir(ctx.paths.PROJECTS_DIR, id, value.metadata);
-    return { id, value, grant: grant ?? null, root: root as string };
+    const root = use !== 'read' ? await ensureProject(ctx.paths.PROJECTS_DIR, value.id, value.metadata) : resolveProjectDir(ctx.paths.PROJECTS_DIR, value.id, value.metadata);
+    return { id: value.id, value: value as RunTarget['value'], grant, root: root as string };
   }
+  async function game(req: Request, res: Response, use: GameUse, id: string): Promise<RunTarget | null> {
+    const caller = await authorizeProjectCaller(ctx, req, res, id, accessFor(use));
+    return caller && targetOf(caller, use);
+  }
+  /** A route on the game in its path. */
+  const onGame = (use: GameUse, handler: (target: RunTarget & { id: string }, req: Request, res: Response, next: NextFunction) => Promise<unknown>) =>
+    projectCallerRoute(ctx, accessFor(use), async (req, res, caller, next) => {
+      try { await handler({ ...await targetOf(caller, use), id: caller.project.id }, req, res, next); }
+      catch (error) { fail(res, error); }
+    });
   async function noGame(req: Request, res: Response, write: boolean): Promise<RunTarget | null> {
     const grant = mediaGrant(req, res); if (grant === null) return null;
     // An agent makes art for the game it is working on, from that game's art budget.
@@ -181,7 +191,6 @@ export function registerRecipeRoutes(app: Express, ctx: RecipeRoutesDeps): Recip
     await mkdir(generateRoot, { recursive: true });
     return { id: null, value: null, grant: null, root: generateRoot };
   }
-  const project = (req: Request, res: Response, write: boolean) => game(req, res, write, String(req.params.id));
   const engineOf = (target: RunTarget): EngineProfile | null | undefined => target.value?.metadata?.engineProfile;
   /**
    * An action recipe run on a result that is not saved yet (`sourceCandidate`): the result's
@@ -299,7 +308,7 @@ export function registerRecipeRoutes(app: Express, ctx: RecipeRoutesDeps): Recip
   // Prices every candidate of a run for the user to confirm. Nothing is spent here. Only the
   // local UI or the user's own CLI may ask: an agent's recipes are paid from the art budget.
   async function quote(target: RunTarget, request: RecipeQuoteRequest, req: Request, res: Response): Promise<void> {
-    if (target.grant) { sendApiError(res, 403, 'GENERATION_CONFIRMATION_REQUIRED', 'An agent\'s recipes are paid from the art budget; only the user confirms a price.'); return; }
+    if (target.grant) { sendApiError(res, agentPrice.status, agentPrice.code, agentPrice.message); return; }
     request = await withSource(target, request);
     const detail = recipeFor(target, request);
     const recipe = detail.manifest.pixo!.recipe!;
@@ -361,11 +370,6 @@ export function registerRecipeRoutes(app: Express, ctx: RecipeRoutesDeps): Recip
   }
 
   async function run(target: RunTarget, request: RecipeRunRequest, req: Request, res: Response, next: NextFunction): Promise<void> {
-    // Every route that starts a run comes through here (the per-game route and the 生成 page's,
-    // which `pixo recipe run` uses), so the planning hold lives here and not on a path.
-    if (target.grant && gamePlanIsPending(target.value?.metadata)) {
-      sendApiError(res, 409, GAME_PLAN_NOT_APPROVED, 'Asset recipes wait until the user approves the plan'); return;
-    }
     const approval = target.grant ? undefined : await requireUserApproval(req, res, ctx.http, {
       action: 'recipe-run', projectId: target.id, refusal: 'Only the user can start this recipe.',
     });
@@ -499,71 +503,43 @@ export function registerRecipeRoutes(app: Express, ctx: RecipeRoutesDeps): Recip
     } catch (error) { fail(res, error); }
   });
   // One game's runs: the same runs `/api/generate/*` serves, for an agent and older callers.
-  app.get('/api/projects/:id/recipe-runs', requireLocalDaemonRequest, async (req, res) => {
-    try {
-      const target = await project(req, res, false); if (!target) return;
-      const body = await list(target.id, req.query);
-      res.setHeader('Cache-Control', 'no-store');
-      res.json(body);
-    } catch (error) { fail(res, error); }
-  });
-  app.post('/api/projects/:id/recipe-runs/quote', requireLocalDaemonRequest, async (req, res) => {
-    try {
-      const target = await project(req, res, true); if (!target) return;
-      await quote(target, RecipeQuoteRequestSchema.parse(req.body), req, res);
-    } catch (error) { fail(res, error); }
-  });
-  app.post('/api/projects/:id/recipe-runs', requireLocalDaemonRequest, async (req, res, next) => {
-    try {
-      const target = await project(req, res, true); if (!target) return;
-      await run(target, RecipeRunRequestSchema.parse(req.body), req, res, next);
-    } catch (error) { fail(res, error); }
-  });
-  app.get('/api/projects/:id/recipe-runs/:runId', requireLocalDaemonRequest, async (req, res) => {
-    try { const target = await project(req, res, false); if (target) { res.setHeader('Cache-Control', 'no-store'); res.json(await executor.get(target.id, String(req.params.runId))); } }
-    catch (error) { fail(res, error); }
-  });
-  app.get('/api/projects/:id/recipe-runs/:runId/candidates/:candidateId/files/:index', requireLocalDaemonRequest, async (req, res) => {
-    try {
-      const target = await project(req, res, false); if (!target) return;
-      const staged = await executor.stagedFile(target.id, String(req.params.runId), String(req.params.candidateId), Number(req.params.index));
-      res.setHeader('Cache-Control', 'no-store');
-      sendValidatedFile(res.type(staged.mime), staged.file);
-    } catch (error) { fail(res, error); }
-  });
-  app.post('/api/projects/:id/recipe-runs/:runId/adopt', requireLocalDaemonRequest, async (req, res) => {
-    try {
-      const target = await project(req, res, true); if (!target) return;
-      const request = RecipeAdoptRequestSchema.parse(req.body);
-      const result = await executor.adopt(target.id, String(req.params.runId), request.candidateIds, { projectId: target.id!, root: target.root, engine: engineOf(target) });
-      adopted(req, result, request.candidateIds);
-      res.json(result);
-    } catch (error) { fail(res, error); }
-  });
-  app.post('/api/projects/:id/recipe-runs/:runId/cancel', requireLocalDaemonRequest, async (req, res) => {
-    try { const target = await project(req, res, true); if (target) res.json(await executor.cancel(target.id, String(req.params.runId))); }
-    catch (error) { fail(res, error); }
-  });
-  app.get('/api/projects/:id/characters', requireLocalDaemonRequest, async (req, res) => {
-    try { const target = await project(req, res, false); if (target) res.json(await listCharacters(target.root)); }
-    catch (error) { fail(res, error); }
-  });
-  app.get('/api/projects/:id/characters/:slug', requireLocalDaemonRequest, async (req, res) => {
-    try { const target = await project(req, res, false); if (target) res.json(await getCharacter(target.root, String(req.params.slug))); }
-    catch (error) { fail(res, error); }
-  });
-  app.post('/api/projects/:id/characters', requireLocalDaemonRequest, async (req, res) => {
-    try { const target = await project(req, res, true); if (target) res.status(201).json(await createCharacter(target.root, req.body)); }
-    catch (error) { fail(res, error); }
-  });
-  app.put('/api/projects/:id/characters/:slug', requireLocalDaemonRequest, async (req, res) => {
-    try { const target = await project(req, res, true); if (target) res.json(await updateCharacter(target.root, String(req.params.slug), req.body as CharacterUpdateRequest)); }
-    catch (error) { fail(res, error); }
-  });
-  app.delete('/api/projects/:id/characters/:slug', requireLocalDaemonRequest, async (req, res) => {
-    try { const target = await project(req, res, true); if (target) { await deleteCharacter(target.root, String(req.params.slug)); res.json({ deleted: true }); } }
-    catch (error) { fail(res, error); }
-  });
+  app.get('/api/projects/:id/recipe-runs', requireLocalDaemonRequest, onGame('read', async (target, req, res) => {
+    const body = await list(target.id, req.query);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(body);
+  }));
+  app.post('/api/projects/:id/recipe-runs/quote', requireLocalDaemonRequest, onGame('price', (target, req, res) =>
+    quote(target, RecipeQuoteRequestSchema.parse(req.body), req, res)));
+  app.post('/api/projects/:id/recipe-runs', requireLocalDaemonRequest, onGame('write', (target, req, res, next) =>
+    run(target, RecipeRunRequestSchema.parse(req.body), req, res, next)));
+  app.get('/api/projects/:id/recipe-runs/:runId', requireLocalDaemonRequest, onGame('read', async (target, req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(await executor.get(target.id, String(req.params.runId)));
+  }));
+  app.get('/api/projects/:id/recipe-runs/:runId/candidates/:candidateId/files/:index', requireLocalDaemonRequest, onGame('read', async (target, req, res) => {
+    const staged = await executor.stagedFile(target.id, String(req.params.runId), String(req.params.candidateId), Number(req.params.index));
+    res.setHeader('Cache-Control', 'no-store');
+    sendValidatedFile(res.type(staged.mime), staged.file);
+  }));
+  app.post('/api/projects/:id/recipe-runs/:runId/adopt', requireLocalDaemonRequest, onGame('write', async (target, req, res) => {
+    const request = RecipeAdoptRequestSchema.parse(req.body);
+    const result = await executor.adopt(target.id, String(req.params.runId), request.candidateIds, { projectId: target.id, root: target.root, engine: engineOf(target) });
+    adopted(req, result, request.candidateIds);
+    res.json(result);
+  }));
+  app.post('/api/projects/:id/recipe-runs/:runId/cancel', requireLocalDaemonRequest, onGame('write', async (target, req, res) =>
+    res.json(await executor.cancel(target.id, String(req.params.runId)))));
+  app.get('/api/projects/:id/characters', requireLocalDaemonRequest, onGame('read', async (target, _req, res) => res.json(await listCharacters(target.root))));
+  app.get('/api/projects/:id/characters/:slug', requireLocalDaemonRequest, onGame('read', async (target, req, res) =>
+    res.json(await getCharacter(target.root, String(req.params.slug)))));
+  app.post('/api/projects/:id/characters', requireLocalDaemonRequest, onGame('write', async (target, req, res) =>
+    res.status(201).json(await createCharacter(target.root, req.body))));
+  app.put('/api/projects/:id/characters/:slug', requireLocalDaemonRequest, onGame('write', async (target, req, res) =>
+    res.json(await updateCharacter(target.root, String(req.params.slug), req.body as CharacterUpdateRequest))));
+  app.delete('/api/projects/:id/characters/:slug', requireLocalDaemonRequest, onGame('write', async (target, req, res) => {
+    await deleteCharacter(target.root, String(req.params.slug));
+    res.json({ deleted: true });
+  }));
   registerGenerateRoutes(app, { executor, http: ctx.http, fail, game, noGame, agentGrant: mediaGrant, quote, run, list, generateRoot, adopted });
   return executor;
 }
