@@ -1564,6 +1564,7 @@ export const en: Dict = {
   'account.ledger.promoGrant': "Redeem code",
   'account.ledger.creditReturn': "Credit return",
   'account.ledger.usage': "Hosted model usage",
+  'account.ledger.other': "Other change",
   'account.ledger.usageCharges': "{n} charges",
   'account.alipayOneMonth': "1 month with Alipay",
   'account.alipayOneMonthNote': "Alipay plans are for 1 month only (no month-to-month auto-renewal).",

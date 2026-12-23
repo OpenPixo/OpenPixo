@@ -1493,6 +1493,7 @@ export interface Dict {
   'account.ledger.promoGrant': string;
   'account.ledger.creditReturn': string;
   'account.ledger.usage': string;
+  'account.ledger.other': string;
   'account.ledger.usageCharges': string;
   'account.alipayOneMonth': string;
   'account.alipayOneMonthNote': string;

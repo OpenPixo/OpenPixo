@@ -555,6 +555,18 @@ describe('Settings › Account & credits', () => {
     await waitFor(() => expect(screen.getByTestId('account-signed-in').textContent).toContain('200'));
   });
 
+  it('shows a credit movement newer than the app as another change, with its amount', async () => {
+    installAccountFetch(signedInRoutes({
+      'GET /api/openpixo/credits/ledger': { nextCursor: null, entries: [
+        { id: 'e-new', kind: 'other', amount: -100, balanceAfter: 900, createdAt: '2026-12-20T10:00:00Z', reference: 'later:1' },
+      ] },
+    }));
+    renderSection();
+    const row = (await screen.findByText('Other change')).closest('li')!;
+    expect(row.textContent).toContain('100');
+    expect(row.textContent).toContain('900');
+  });
+
   it('offers 1-month Alipay plan passes without auto-renewal and redeems voucher codes', async () => {
     const fetchMock = installAccountFetch(signedInRoutes({
       'GET /api/openpixo/credits': { available: 0, reserved: 0, subscription: null },

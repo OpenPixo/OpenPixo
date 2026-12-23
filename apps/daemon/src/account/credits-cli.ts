@@ -31,6 +31,7 @@ export function ledgerKindLabel(kind: string): string {
   if (kind === 'multiplayer') return 'Live rooms / 联机房间';
   if (kind === 'promo_grant') return 'Redeem code / 兑换码';
   if (kind === 'credit_return') return 'Credit return / 积分退回';
+  if (kind === 'other') return 'Other change / 其他变动';
   return kind;
 }
 

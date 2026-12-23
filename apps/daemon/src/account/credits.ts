@@ -1,6 +1,6 @@
 import type {
   CreateOpenPixoCheckoutResponse, OpenPixoBillingPortalResponse, OpenPixoCatalogResponse,
-  OpenPixoCreditsSummary, OpenPixoEntitlement, OpenPixoLedgerEntry, OpenPixoLedgerResponse,
+  OpenPixoCreditsSummary, OpenPixoEntitlement, OpenPixoLedgerEntry, OpenPixoLedgerKind, OpenPixoLedgerResponse,
   OpenPixoPendingDowngrade, OpenPixoPendingUpgrade, OpenPixoPlanChangeOutcome, OpenPixoPlanChangeQuote,
   OpenPixoPlanChangeRequest, OpenPixoPlanChangeResponse, OpenPixoStoreDownloadResponse, OpenPixoStorePurchaseResponse, OpenPixoSubscription,
   RedeemOpenPixoCodeResponse,
@@ -69,16 +69,22 @@ export function creditsSummary(value: unknown): OpenPixoCreditsSummary {
     subscription: subscription(item.subscription) };
 }
 
+/** Typed so that a kind added to the contract does not compile until it is listed here. */
+const LEDGER_KINDS: Readonly<Record<Exclude<OpenPixoLedgerKind, 'other'>, true>> = {
+  topup: true, subscription_grant: true, promo_grant: true, credit_return: true, reserve: true, settle: true, release: true,
+  refund: true, adjustment: true, purchase: true, multiplayer: true, plan_expiry: true, usage: true,
+};
+function ledgerKind(value: unknown): OpenPixoLedgerKind {
+  const kind = text(value, 64);
+  return Object.hasOwn(LEDGER_KINDS, kind) ? kind as OpenPixoLedgerKind : 'other';
+}
+
 export function creditsLedger(value: unknown): OpenPixoLedgerResponse {
   const item = record(value);
   const entries: OpenPixoLedgerEntry[] = list(item.entries).map((entry) => {
     const row = record(entry);
-    const kind = row.kind;
-    if (kind !== 'topup' && kind !== 'subscription_grant' && kind !== 'promo_grant' && kind !== 'credit_return'
-      && kind !== 'reserve' && kind !== 'settle'
-      && kind !== 'release' && kind !== 'refund' && kind !== 'adjustment' && kind !== 'purchase'
-      && kind !== 'multiplayer' && kind !== 'plan_expiry' && kind !== 'usage') invalid();
-    return { id: text(row.id), kind, amount: integer(row.amount, true), balanceAfter: integer(row.balanceAfter, true),
+    // A kind newer than this app keeps its row and its exact amounts: one entry must not hide the whole history.
+    return { id: text(row.id), kind: ledgerKind(row.kind), amount: integer(row.amount, true), balanceAfter: integer(row.balanceAfter, true),
       createdAt: date(row.createdAt), reference: nullableText(row.reference) };
   });
   return { entries, nextCursor: nullableText(item.nextCursor) };

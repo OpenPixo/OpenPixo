@@ -188,7 +188,9 @@ export type OpenPixoLedgerKind =
   | 'purchase'
   | 'multiplayer'
   | 'plan_expiry'
-  | 'usage';
+  | 'usage'
+  /** The daemon's name for a kind that is newer than this app. The cloud never sends it. */
+  | 'other';
 
 export interface OpenPixoLedgerEntry {
   id: string;
