@@ -34,6 +34,10 @@ export function registerHostActionBoundary(app: Express, http: UserApprovalHttp,
     // A native picker signs exactly one directory. Do not replace its narrower
     // authority with a general action approval or double-prompt its owner.
     if (scope.action === 'project-import' && isDesktopAuthGateActive()) return next();
+    // A permission prompt waits only while its agent runs, and that agent's shell can
+    // send the same answer. The desktop app signs the user's. Without one, the browser
+    // and pixo are the only places left to answer, so the prompt stays answerable there.
+    if (scope.action === 'agent-permission' && !isDesktopAuthGateActive()) return next();
     if (await requireUserApproval(req, res, http, scope)) next();
   });
 }
