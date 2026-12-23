@@ -1,4 +1,4 @@
-import type { ChatSessionMode } from '@openpixo/contracts';
+import { turnCutShortReason, type ChatSessionMode } from '@openpixo/contracts';
 import {
   containsQuestionFormAsk,
   containsUnrenderableQuestionForm,
@@ -94,6 +94,8 @@ export function resolveDesignDeliveryOutcome(
     return 'delivered';
   }
   if (input.persistenceFailed) return 'delivery_failed';
+  // Cut short before it wrote anything: the reply says so and offers to continue, so it is not a missing file.
+  if (turnCutShortReason(input.events)) return 'awaiting_input';
   if (containsUnrenderableQuestionForm(input.content)) return 'no_result';
   if (!hasFileMutationToolUse(input.events) && input.content.trim().length > 0) {
     return 'report_only';

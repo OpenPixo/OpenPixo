@@ -47,6 +47,7 @@ const LABEL: Record<Exclude<RunActivity, 'generating'>, keyof Dict> = {
   awaitingApproval: 'chat.status.awaitingApproval',
   reconnecting: 'chat.status.reconnecting',
   done: 'chat.status.done',
+  cutShort: 'chat.status.cutShort',
   failed: 'chat.status.failed',
   stopped: 'chat.status.stopped',
 };

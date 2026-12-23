@@ -3,6 +3,7 @@ import type { RunResultPackageResponse, RunWorkspace } from './workspaces.js';
 import type { ResearchOptions } from './research';
 import type { RunContextSelection } from './context.js';
 import type { MediaExecutionPolicy, RunMediaTaskFailure } from './media.js';
+import type { TurnCutShortReason } from './run-completeness.js';
 import type { AppliedPluginSnapshot } from '../plugins/apply.js';
 import type { ChatRunPurpose } from '../prompts/conversation-compaction.js';
 import type { McpAuthMode, McpServerConfig, McpTransport } from './mcp';
@@ -663,6 +664,9 @@ export interface ChatRunStatusResponse {
    *  Judged by the canonical `todoSnapshotHasUnfinishedWork` predicate so it can
    *  never diverge from the chat footer's `unfinishedTodosFromEvents`. */
   endedWithUnfinishedWork?: boolean;
+  /** Set when a `succeeded` run stopped at its output or step limit instead of finishing.
+   *  `endedWithUnfinishedWork` is then true too. Sending "continue" resumes the session. */
+  cutShort?: TurnCutShortReason | null;
   /** Media generations this run dispatched that the DAEMON itself recorded as
    *  failed. Empty/absent means the host watched none fail — never that the
    *  agent said so. Present so a terminal turn can render the real failure card
@@ -1075,6 +1079,8 @@ export type PersistedAgentEvent =
   | ({ kind: 'context_usage'; usedTokens: number; limitTokens?: number; autoCompactAtTokens?: number } & ContextUsageParts)
   // The runtime summarized the conversation. Renders as one short line in the turn.
   | { kind: 'context_compacted'; trigger?: 'auto' | 'manual'; tokensBefore?: number }
+  // The run stopped at a limit with work left; the turn's footer says which one and offers to continue.
+  | { kind: 'turn_cut_short'; reason: TurnCutShortReason }
   // Skills the host put into the prompt in full. With the skills the agent read, they
   // make up the turn's "used these skills" line.
   | { kind: 'skills_loaded'; skillIds: string[] }

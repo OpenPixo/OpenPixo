@@ -4191,6 +4191,13 @@ export interface Dict {
   'assistant.unfinishedDetail': string;
   'assistant.unfinishedMore': string;
   'assistant.continueRemaining': string;
+  /* A turn that a limit ended early. The two messages are what the continue button sends. */
+  'assistant.cutShortLabel': string;
+  'assistant.cutShortOutputDetail': string;
+  'assistant.cutShortStepsDetail': string;
+  'assistant.continueCutShort': string;
+  'assistant.cutShortOutputMessage': string;
+  'assistant.cutShortStepsMessage': string;
   'chat.resumeRunCta': string;
   'chat.runError.contactSupportCta': string;
   'chat.runError.exportLogsCta': string;
@@ -4675,6 +4682,7 @@ export interface Dict {
   'chat.status.awaitingApproval': string;
   'chat.status.reconnecting': string;
   'chat.status.done': string;
+  'chat.status.cutShort': string;
   'chat.status.failed': string;
   'chat.status.stopped': string;
   'chat.status.label': string;

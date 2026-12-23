@@ -81,6 +81,7 @@ export {
 } from './http/api-errors.js';
 import { applyBakedPreviews, PLUGIN_PREVIEWS_ROUTE } from './plugins/plugin-preview-bakes.js';
 import { userFacingAgentLabel } from './user-facing-agent-label.js';
+import { resolveTurnCutShort } from './runtimes/turn-cut-short.js';
 import { stageAntigravityStandingRules } from './runtimes/antigravity-standing-rules.js';
 import { UPLOAD_DIR, composeChatAgentTextPayload, composeLiveInstructionPrompt, formatDesignFilesWorkspaceHint, formatProjectAttachmentHint, resolveChatExtraAllowedDirs, chatToolOutputDirs, describeStablePromptCache, resolveResearchCommandContract, resolveSafeProjectAttachments, resolveSafePromptImagePaths } from './runtimes/chat-prompt-inputs.js';
 import {
@@ -1111,8 +1112,9 @@ function captureRunWorkCompletenessSignals(run, ev) {
     if (Array.isArray(todos)) run.lastTodoSnapshot = todos;
     return;
   }
-  if ((ev.type === 'turn_end' || ev.type === 'usage') && stopReasonIsTruncation(ev.stopReason)) {
-    run.truncatedMidTurn = true;
+  // The last reported reason decides: a step cut short can still go on to finish the turn.
+  if ((ev.type === 'turn_end' || ev.type === 'usage') && typeof ev.stopReason === 'string') {
+    run.truncatedMidTurn = stopReasonIsTruncation(ev.stopReason);
   }
 }
 
@@ -7392,12 +7394,20 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
           return finishWithRetryDecision('failed', code ?? 1, signal ?? null);
         }
       }
+      const cutShort = resolveTurnCutShort({
+        truncatedMidTurn: run.truncatedMidTurn,
+        atStepLimit: openPixoAgentGateway.stoppedAtStepLimit(run.id),
+        visibleText: run.askUserScanText,
+      });
       // Empty-output guard: a clean `code === 0` exit with no visible
       // output means the run silently finished without producing anything.
       // Surface an explicit failure so the chat shows a clear reason.
+      // A reply that was all thinking up to its limit has no text either; that
+      // turn was cut short, and nothing is wrong with the sign-in or the model.
       if (
         code === 0 &&
         !run.cancelRequested &&
+        !cutShort &&
         trackingSubstantiveOutput &&
         !agentProducedOutput
       ) {
@@ -7660,6 +7670,10 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
           persistDeliveredAgentSessionState();
         } catch (err) {
           console.warn('[sessions] delivered session persistence failed', err);
+        }
+        if (cutShort) {
+          run.cutShort = cutShort;
+          send('agent', { type: 'turn_cut_short', reason: cutShort });
         }
       }
       const retried = finishWithRetryDecision(status, code, signal);

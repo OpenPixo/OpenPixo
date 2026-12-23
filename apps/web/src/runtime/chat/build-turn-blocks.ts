@@ -1019,6 +1019,8 @@ export function buildTurnBlocks(input: BuildTurnInput): TurnBlock[] {
       // 这一轮载入了哪些技能,画在消息开头的一行里(`turn-skills.ts`)
       || event.kind === 'skills_loaded'
       || event.kind === 'done_key'
+      // The host's note that a limit ended this turn; the shell head and the footer say it
+      || event.kind === 'turn_cut_short'
       || event.kind === 'next_steps'
       || event.kind === 'artifact_focus'
     ) continue;

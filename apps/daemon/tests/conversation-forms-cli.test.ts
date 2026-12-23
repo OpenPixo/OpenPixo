@@ -10,7 +10,7 @@ import {
   startFormAnswerRun,
   type MessageView,
 } from '../src/conversation-forms-cli.js';
-import { RunWaitTimeout, waitForRunEnd } from '../src/run-wait-cli.js';
+import { RunWaitTimeout, runWaitSummary, waitForRunEnd } from '../src/run-wait-cli.js';
 
 const FORM = `第 2 步 / 共 5 步：画风
 
@@ -130,6 +130,14 @@ describe('pixo run wait', () => {
     expect(result.status).toBe('succeeded');
     expect(result.events).toEqual({ start: 1, 'agent:text_delta': 2, end: 1 });
     expect(result.run).toEqual({ id: 'r1', status: 'succeeded' });
+  });
+
+  it('says when a limit cut the run short, although the run succeeded', () => {
+    const result = { runId: 'r1', status: 'succeeded', waitedMs: 1_500, events: {}, run: {} };
+    expect(runWaitSummary(result)).toBe('[run] r1 succeeded after 1.5 s');
+    expect(runWaitSummary({ ...result, run: { cutShort: 'output_limit' } }))
+      .toBe('[run] r1 succeeded after 1.5 s\n[run] stopped early at the output limit, the work may not be finished');
+    expect(runWaitSummary({ ...result, run: { cutShort: 'step_limit' } })).toContain('stopped early at the step limit');
   });
 
   it('gives up after the timeout', async () => {

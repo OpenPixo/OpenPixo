@@ -117,6 +117,8 @@ export interface ExecutionShellProps {
    * 「已取消」: the turn was interrupted for the new message, not cancelled.
    */
   stoppedForQueuedSend?: boolean;
+  /** A limit ended this turn early: the head says unfinished, never done. */
+  cutShort?: boolean;
 }
 
 export function ExecutionShell({
@@ -131,6 +133,7 @@ export function ExecutionShell({
   concluded = false,
   pixoCardScope,
   stoppedForQueuedSend = false,
+  cutShort = false,
 }: ExecutionShellProps): ReactElement {
   const t = useT();
   const running = shell.status === 'running' && !shell.stopped;
@@ -276,7 +279,7 @@ export function ExecutionShell({
         </>
       );
     }
-    return <span>{t('chat.record.done')}</span>;
+    return <span>{t(cutShort ? 'chat.record.unfinished' : 'chat.record.done')}</span>;
   })();
 
   /**

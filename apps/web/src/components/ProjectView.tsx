@@ -18,6 +18,7 @@ import { ProjectCheckpointHistory } from './checkpoints/ProjectCheckpointHistory
 import { useProjectCheckpoints } from './checkpoints/useProjectCheckpoints';
 import { UndoLastTurnDialog } from './chat/UndoLastTurnDialog';
 import { lastTurnFirstRunId } from '../runtime/chat/last-turn-run';
+import { continueTurnPrompt } from '../runtime/chat/continue-turn-prompt';
 import { createQueuedSteerer, type QueuedSteerHost } from '../runtime/chat/queued-steer';
 import { turnStartBaseline } from '../runtime/turn-baseline';
 import type { ComposerSlashAction } from './ChatComposer';
@@ -77,7 +78,7 @@ import { resolveRecoveryActionBlockReason } from '../runtime/chat/recovery-gatin
 import { concurrentRunsDetail } from '../runtime/chat/concurrent-runs';
 import { listNamesConversation, routedConversationVerdict } from '../runtime/chat/routed-conversation';
 import { loadConversationTranscript } from '../state/load-conversation-transcript';
-import { agentSupportsMidTurnSteering, CONVERSATION_COMPACT_COMMAND, nativeCodexProviderForConfig, type ChatRunPurpose } from '@openpixo/contracts';
+import { agentSupportsMidTurnSteering, CONVERSATION_COMPACT_COMMAND, nativeCodexProviderForConfig, turnCutShortReason, type ChatRunPurpose } from '@openpixo/contracts';
 import type { ChatRunStatusResponse, ProjectCheckpoint, RewindConversationResponse } from '@openpixo/contracts';
 import { watchedRunId } from '../runtime/chat/stale-run';
 import { useStaleRunWatchdog } from '../hooks/useStaleRunWatchdog';
@@ -2738,13 +2739,15 @@ export function ProjectView({
         ? 'failed'
         : last.runStatus;
     if (status !== 'succeeded' && status !== 'failed') return;
+    // A limit ended the turn: neither "completed" nor an error.
+    const cutShort = status === 'succeeded' ? turnCutShortReason(last.events) : null;
 
     // The desktop flashes the taskbar button only when the window is in the background.
     getOpenPixoHost()?.attention?.request();
 
     const cfg = config.notifications ?? DEFAULT_NOTIFICATIONS;
     if (cfg.soundEnabled) {
-      playSound(status === 'succeeded' ? cfg.successSoundId : cfg.failureSoundId);
+      playSound(status === 'succeeded' && !cutShort ? cfg.successSoundId : cfg.failureSoundId);
     }
 
     if (cfg.desktopEnabled) {
@@ -2753,10 +2756,14 @@ export function ProjectView({
       const isHidden = typeof document !== 'undefined' && document.hidden;
       const isFocused = typeof document === 'undefined' ? true : document.hasFocus();
       if (isHidden || !isFocused) {
-        const title = status === 'succeeded'
+        const title = cutShort
+          ? t('assistant.cutShortLabel')
+          : status === 'succeeded'
           ? t('notify.successTitle')
           : t('notify.failureTitle');
-        const fallbackBody = status === 'succeeded'
+        const fallbackBody = cutShort
+          ? t(cutShort === 'output_limit' ? 'assistant.cutShortOutputDetail' : 'assistant.cutShortStepsDetail')
+          : status === 'succeeded'
           ? t('notify.successBody')
           : t('notify.failureBody');
         const trimmed = (last.content ?? '').trim();
@@ -7563,24 +7570,12 @@ export function ProjectView({
   }, [activeConversationId, autoAuditRepairSeed, currentConversationBusy, handleSend, messagesInitialized]);
 
   const handleContinueRemainingTasks = useCallback(
-    async (_assistantMessage: ChatMessage, todos: TodoItem[]) => {
-      if (currentConversationActionDisabled || todos.length === 0) return false;
-      const remainingList = todos
-        .map((todo, i) => {
-          const label =
-            todo.status === 'in_progress' && todo.activeForm ? todo.activeForm : todo.content;
-          return `${i + 1}. [${todo.status}] ${label}`;
-        })
-        .join('\n');
-      const prompt =
-        'Continue the remaining unfinished tasks from the previous run. ' +
-        'Do not redo completed work. Focus only on these unfinished todos:\n\n' +
-        `${remainingList}\n\n` +
-        'Before making changes, inspect the current project files as needed. ' +
-        'Update TodoWrite as you complete each remaining task.';
-      return handleSend(prompt, [],);
+    async (assistantMessage: ChatMessage, todos: TodoItem[]) => {
+      if (currentConversationActionDisabled) return false;
+      const prompt = continueTurnPrompt(assistantMessage, todos, t);
+      return prompt ? handleSend(prompt, [],) : false;
     },
-    [currentConversationActionDisabled, handleSend],
+    [currentConversationActionDisabled, handleSend, t],
   );
 
   const selectedPluginActionAgent =

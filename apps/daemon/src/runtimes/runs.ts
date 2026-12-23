@@ -6,6 +6,7 @@ import { createInterface } from 'node:readline';
 import {
   todoSnapshotHasUnfinishedWork,
   turnEndedByAskingUser,
+  type TurnCutShortReason,
 } from '@openpixo/contracts';
 import {
   selectOwnedProcessTree,
@@ -592,6 +593,7 @@ function durableRunState(run) {
     ...(Array.isArray(run.artifactPaths) ? { artifactPaths: run.artifactPaths } : {}),
     ...(run.concurrentRun === true ? { concurrentRun: true } : {}),
     endedWithUnfinishedWork: Boolean(run.endedWithUnfinishedWork),
+    ...(run.cutShort ? { cutShort: run.cutShort } : {}),
     ...(runHasHostRecordedDeliveryFailure(run)
       ? { mediaTaskFailures: run.mediaTaskFailures }
       : {}),
@@ -1142,6 +1144,8 @@ export function createChatRunService({
       // `endedWithUnfinishedWork` from them via the canonical predicate.
       lastTodoSnapshot: null,
       truncatedMidTurn: false,
+      // Why a turn that exited normally stopped before its work was done (runtimes/turn-cut-short.ts).
+      cutShort: null as TurnCutShortReason | null,
       // The turn's visible assistant text, capped, accumulated by the `send`
       // sink in server.ts — the one point every text path reaches. finish()
       // scans it ONCE, at the terminal choke point, to ask the canonical
@@ -1434,6 +1438,8 @@ export function createChatRunService({
     run.deliverableSyntaxRepair = undefined;
     run.deliverableSyntaxValidation = undefined;
     run.endedWithUnfinishedWork = false;
+    run.truncatedMidTurn = false;
+    run.cutShort = null;
     // Host-observed failures belong to the attempt that produced them. A resume
     // that finally delivers must not inherit the previous attempt's verdict.
     run.mediaTaskFailures = [];
@@ -1594,6 +1600,7 @@ export function createChatRunService({
     retryable: run.retryable ?? null,
     resumable: run.resumable ?? false,
     endedWithUnfinishedWork: !!run.endedWithUnfinishedWork,
+    cutShort: run.cutShort ?? null,
     ...(runHasHostRecordedDeliveryFailure(run)
       ? { mediaTaskFailures: run.mediaTaskFailures }
       : {}),
@@ -1698,6 +1705,7 @@ export function createChatRunService({
       status === 'succeeded' && runHasHostRecordedDeliveryFailure(run);
     run.endedWithUnfinishedWork =
       Boolean(run.truncatedMidTurn)
+      || Boolean(run.cutShort)
       || hostRecordedDeliveryFailure
       || (!authenticatedDoneProvesDelivery
         && !endedByAskingUser
@@ -1727,6 +1735,7 @@ export function createChatRunService({
       terminalAt,
       resumable: run.resumable ?? false,
       endedWithUnfinishedWork: run.endedWithUnfinishedWork,
+      ...(run.cutShort ? { cutShort: run.cutShort } : {}),
       ...(runHasHostRecordedDeliveryFailure(run)
         ? { mediaTaskFailures: run.mediaTaskFailures }
         : {}),

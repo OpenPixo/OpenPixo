@@ -55,6 +55,27 @@ describe('resolveDesignDeliveryOutcome', () => {
     }
   });
 
+  it('does not call a turn that was cut short a missing file, but keeps what it did deliver', () => {
+    // 2026-12-23: a reply that was all thinking ended at the output limit, and the message said
+    // "No previewable file" with a failure card while the status line offered to continue.
+    const input = {
+      sessionMode: 'design' as const,
+      runStatus: 'succeeded' as const,
+      content: '',
+      producedFileCount: 0,
+      traceObjectFileCount: 0,
+    };
+    for (const reason of ['output_limit', 'step_limit'] as const) {
+      const events = [
+        { kind: 'tool_use' as const, id: 'w-1', name: 'Write', input: { file_path: 'map.js' } },
+        { kind: 'turn_cut_short' as const, reason },
+      ];
+      expect(resolveDesignDeliveryOutcome({ ...input, events })).toBe('awaiting_input');
+      expect(resolveDesignDeliveryOutcome({ ...input, events, producedFileCount: 1 })).toBe('delivered');
+      expect(resolveDesignDeliveryOutcome({ ...input, events, persistenceFailed: true })).toBe('delivery_failed');
+    }
+  });
+
   it('does not accept an empty answer as a report-only result', () => {
     expect(
       resolveDesignDeliveryOutcome({

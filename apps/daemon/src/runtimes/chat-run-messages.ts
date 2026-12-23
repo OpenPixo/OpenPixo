@@ -1,7 +1,7 @@
 import { performance } from 'node:perf_hooks';
 import type Database from 'better-sqlite3';
 import type { PersistedAgentEvent } from '@openpixo/contracts';
-import { contextUsageParts, MAX_ARTIFACT_FOCUS_SHOW, MAX_NEXT_STEP_SUGGESTIONS } from '@openpixo/contracts';
+import { contextUsageParts, isTurnCutShortReason, MAX_ARTIFACT_FOCUS_SHOW, MAX_NEXT_STEP_SUGGESTIONS } from '@openpixo/contracts';
 import type { RunFinishedProps } from '@openpixo/contracts/analytics';
 import {
   appendMessageAgentEvents,
@@ -674,6 +674,9 @@ function unboundedAgentPayloadToPersistedAgentEvent(data: unknown): PersistedAge
       ...(typeof data.tokensBefore === 'number' && Number.isSafeInteger(data.tokensBefore) && data.tokensBefore > 0
         ? { tokensBefore: data.tokensBefore } : {}),
     };
+  }
+  if (type === 'turn_cut_short') {
+    return isTurnCutShortReason(data.reason) ? { kind: 'turn_cut_short', reason: data.reason } : null;
   }
   if (type === 'skills_loaded') {
     const skillIds = Array.isArray(data.skillIds)

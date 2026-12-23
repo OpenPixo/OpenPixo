@@ -27,7 +27,34 @@ import { emittedRenderableQuestionForm } from './question-form-markup.js';
 export const MID_TURN_TRUNCATION_STOP_REASONS: ReadonlySet<string> = new Set([
   'max_tokens',
   'max_output_tokens',
+  // OpenCode and other OpenAI-shaped runtimes.
+  'length',
 ]);
+
+/**
+ * Why the host says a turn stopped before its work was done, although the agent exited normally.
+ * - `output_limit`: the last reply used up its output allowance (possibly on thinking alone).
+ * - `step_limit`: the runtime reached its step limit, turned tools off and asked for a report.
+ */
+export type TurnCutShortReason = 'output_limit' | 'step_limit';
+
+export function isTurnCutShortReason(value: unknown): value is TurnCutShortReason {
+  return value === 'output_limit' || value === 'step_limit';
+}
+
+/**
+ * Why the latest run of a message was cut short, from its persisted events. A message can hold
+ * several runs; each opens with a `done_key`, so an earlier run's mark ends there.
+ */
+export function turnCutShortReason(events: unknown): TurnCutShortReason | null {
+  if (!Array.isArray(events)) return null;
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const event = events[i] as { kind?: unknown; reason?: unknown } | null | undefined;
+    if (event?.kind === 'done_key') return null;
+    if (event?.kind === 'turn_cut_short' && isTurnCutShortReason(event.reason)) return event.reason;
+  }
+  return null;
+}
 
 /** True when a turn stop reason indicates a mid-generation truncation. */
 export function stopReasonIsTruncation(stopReason: unknown): boolean {
@@ -289,20 +316,22 @@ export function isTodoWriteToolName(name: unknown): boolean {
  */
 export function eventsEndedWithUnfinishedWork(events: unknown): boolean {
   if (!Array.isArray(events)) return false;
+  // The host saw the run stop at a limit. That outranks the agent's own account: real
+  // runs at the step limit wrote the completion marker and then listed what was left.
+  if (turnCutShortReason(events) !== null) return true;
   // A max_tokens truncation is recorded on the persisted `usage` event's
   // stopReason. It flags the run incomplete regardless of the TodoWrite state,
   // so a generation cut off mid-stream never reads "Completed" — even after the
-  // in-memory run ages out.
+  // in-memory run ages out. The last reported reason decides: a runtime that
+  // reports every step can cut one short and still go on to finish.
+  let truncated = false;
   for (const event of events) {
-    if (
-      event &&
-      typeof event === 'object' &&
-      (event as { kind?: unknown }).kind === 'usage' &&
-      stopReasonIsTruncation((event as { stopReason?: unknown }).stopReason)
-    ) {
-      return true;
-    }
+    if (!event || typeof event !== 'object') continue;
+    const { kind, stopReason } = event as { kind?: unknown; stopReason?: unknown };
+    if (kind === 'done_key') truncated = false;
+    else if (kind === 'usage' && typeof stopReason === 'string') truncated = stopReasonIsTruncation(stopReason);
   }
+  if (truncated) return true;
   // A matching nonce plus a visible conclusion is the agent's authenticated
   // completion declaration. The per-turn contract says to emit this marker
   // only once the work is done, so it outranks an older Todo snapshot.

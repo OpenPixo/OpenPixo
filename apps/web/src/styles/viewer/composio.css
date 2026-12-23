@@ -3577,6 +3577,8 @@ legend.qf-color-legend {
   font-weight: 500;
   color: var(--text-faint);
   font-size: var(--font-size-15);
+  /* 窄时让后面那句正文折行,状态词自己不从中间断开。 */
+  word-break: keep-all;
 }
 /* 产品《报错文案》S24a / S24c(OPEND-2849):状态词是标题,紧跟一句正文。
    正文比状态词低一档、颜色同为 faint,和状态词同一行流式排布(窄时自然折行)。 */

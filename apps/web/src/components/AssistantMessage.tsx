@@ -117,7 +117,7 @@ import type {
   ProjectFile,
   ProjectMetadata,
 } from "../types";
-import type { ProjectMediaTask } from '@openpixo/contracts';
+import { turnCutShortReason, type ProjectMediaTask, type TurnCutShortReason } from '@openpixo/contracts';
 
 type TranslateFn = (
   key: keyof Dict,
@@ -399,11 +399,18 @@ function AssistantMessageImpl({
   );
   const currentRunEvents = events;
   const currentRunContent = message.content;
+  // The host saw this turn stop at a limit. The run still exited normally (`succeeded`), so
+  // every "done" below asks this first; agents wrote the completion marker at the limit too.
+  const cutShort = useMemo(
+    () => (!streaming && message.runStatus === "succeeded" ? turnCutShortReason(currentRunEvents) : null),
+    [currentRunEvents, message.runStatus, streaming],
+  );
   const completedWithAuthenticatedDone = useMemo(
     () =>
       message.runStatus === "succeeded" &&
+      !cutShort &&
       eventsHaveAuthenticatedDoneConclusion(currentRunEvents),
-    [currentRunEvents, message.runStatus],
+    [currentRunEvents, cutShort, message.runStatus],
   );
   /**
    * **这一轮的 done 标记到了没有** —— 和上面那个同一条判据,只是**不问 run 结没结束**。
@@ -938,7 +945,7 @@ function AssistantMessageImpl({
       streaming,
       message,
       hasEmptyResponse,
-      hasUnfinishedTodos: unfinishedTodos.length > 0,
+      hasUnfinishedTodos: unfinishedTodos.length > 0 || cutShort !== null,
     });
   /*
    * OPEND-2542 supersedes the 2026-08-26 "last turn only" decision. Every
@@ -1055,7 +1062,8 @@ function AssistantMessageImpl({
   // have no answer control and retain recovery. Streaming turns already contribute
   // no continuableTodos, including when their Todo snapshot was inherited.
   const continueRemaining =
-    ownsContinuableTurn && !hasPendingCompleteQuestionForm && onContinueRemainingTasks && continuableTodos.length > 0
+    ownsContinuableTurn && !hasPendingCompleteQuestionForm && onContinueRemainingTasks
+      && (continuableTodos.length > 0 || cutShort)
       ? () => onContinueRemainingTasks(continuableTodos)
       : undefined;
   /**
@@ -1178,6 +1186,7 @@ function AssistantMessageImpl({
   const ownsTrailingNextStep = !!isLast || !!isLastTurn;
   const showNextStepActions =
     !streaming &&
+    !cutShort &&
     unfinishedTodos.length === 0 &&
     !hasPendingQuestionForm &&
     !hasPendingArtRequest &&
@@ -1301,6 +1310,8 @@ function AssistantMessageImpl({
               onRetryImage={onRetryImage}
               runTerminal={isTerminalRunStatus(turnRunStatus)}
               stoppedForQueuedSend={message.cancelOrigin === "queued_send"}
+              cutShort={cutShort !== null
+                && entry.key === turnFlow.filter(item => item.kind === 'shell').at(-1)?.key}
               checkpointAction={!streaming && isTerminalRunStatus(turnRunStatus) && projectId && message.runId
                 && entry.key === turnFlow.filter(item => item.kind === 'shell').at(-1)?.key
                 ? <RunCheckpointUndo projectId={projectId} runId={message.runId} /> : undefined}
@@ -1443,6 +1454,7 @@ function AssistantMessageImpl({
                 streaming={streaming}
                 hasUnfinishedTodos={unfinishedTodos.length > 0}
                 unfinishedTodoCount={unfinishedTodos.length}
+                cutShort={cutShort}
                 hasEmptyResponse={hasEmptyResponse}
                 canceled={message.runStatus === "canceled"}
                 interruptedForQueuedSend={message.cancelOrigin === "queued_send"}
@@ -2114,6 +2126,8 @@ interface AssistantFooterProps {
    * 和 `hasUnfinishedTodos` 同源(`unfinishedTodos.length`);不传或为 0 就不出那行正文。
    */
   unfinishedTodoCount?: number;
+  /** A limit ended this turn early; outranks the todo count, with or without a todo list. */
+  cutShort?: TurnCutShortReason | null;
   hasEmptyResponse: boolean;
   canceled?: boolean;
   /**
@@ -2152,8 +2166,9 @@ interface AssistantFooterProps {
  *  `AssistantMessageImpl` 与下面的 `AssistantFeedback`。 */
 export function AssistantFooter({
   streaming,
-  hasUnfinishedTodos,
+  hasUnfinishedTodos: hasOpenTodos,
   unfinishedTodoCount = 0,
+  cutShort = null,
   hasEmptyResponse,
   canceled = false,
   interruptedForQueuedSend = false,
@@ -2171,6 +2186,7 @@ export function AssistantFooter({
   hostedUsage = null,
 }: AssistantFooterProps) {
   const t = useT();
+  const hasUnfinishedTodos = hasOpenTodos || cutShort !== null;
   if (
     !forceVisible &&
     !streaming &&
@@ -2232,16 +2248,20 @@ export function AssistantFooter({
               ? t("assistant.emptyResponseLabel")
               : canceled
               ? t(interruptedForQueuedSend ? "assistant.interruptedForQueuedLabel" : "assistant.canceledLabel")
+              : cutShort
+              ? t("assistant.cutShortLabel")
               : hasUnfinishedTodos
               ? t("assistant.unfinishedLabel")
               : t("assistant.doneLabel")}
           </span>
           {/* 产品《报错文案》S24c / S24a(OPEND-2849):这两档的状态词是「标题」,
               紧跟一句正文。其余各档只有状态词。 */}
-          {!streaming && !hasEmptyResponse && (canceled || (hasUnfinishedTodos && unfinishedTodoCount > 0)) ? (
+          {!streaming && !hasEmptyResponse && (canceled || cutShort || (hasUnfinishedTodos && unfinishedTodoCount > 0)) ? (
             <span className="assistant-label-detail" data-testid="assistant-label-detail">
               {canceled
                 ? t(interruptedForQueuedSend ? "assistant.interruptedForQueuedDetail" : "assistant.canceledDetail")
+                : cutShort
+                ? t(cutShort === "output_limit" ? "assistant.cutShortOutputDetail" : "assistant.cutShortStepsDetail")
                 : t("assistant.unfinishedDetail", { n: unfinishedTodoCount })}
             </span>
           ) : null}
@@ -2264,7 +2284,7 @@ export function AssistantFooter({
               data-testid="assistant-continue-remaining"
               onClick={onContinueRemaining}
             >
-              {t("assistant.continueRemaining")}
+              {t(cutShort ? "assistant.continueCutShort" : "assistant.continueRemaining")}
             </button>
           ) : null}
           {/* 稿子的顺序是 赞 → 踩 → 复制 → Fork:先是「这答案好不好」,再是「拿它做点什么」 */}

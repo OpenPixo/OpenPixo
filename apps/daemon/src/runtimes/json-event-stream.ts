@@ -342,6 +342,8 @@ function handleOpenCodeEvent(obj: unknown, onEvent: StreamEventHandler, state: P
         type: 'usage',
         usage,
         costUsd: typeof part.cost === 'number' ? part.cost : undefined,
+        // `length` on the last step means the reply was cut off. OpenCode goes on after an earlier one.
+        ...(typeof part.reason === 'string' ? { stopReason: part.reason } : {}),
       });
     }
     const usedTokens = openCodeUsedTokens(part.tokens);

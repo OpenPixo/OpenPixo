@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { advanceAuthenticatedDoneCapture, eventsHaveAuthenticatedDoneConclusion, eventsEndedByAskingUser, eventsEndedWithUnfinishedWork, isTodoWriteToolName, turnEndedByAskingUser, todoSnapshotHasUnfinishedWork, todoStatusIsUnfinished } from '../src/api/run-completeness';
+import { advanceAuthenticatedDoneCapture, eventsHaveAuthenticatedDoneConclusion, eventsEndedByAskingUser, eventsEndedWithUnfinishedWork, isTodoWriteToolName, turnEndedByAskingUser, todoSnapshotHasUnfinishedWork, todoStatusIsUnfinished, stopReasonIsTruncation, turnCutShortReason } from '../src/api/run-completeness';
 import { renderDoneMarker } from '../src/api/done-marker';
 
 // Canonical "unfinished declared work" predicate shared by the daemon run
@@ -129,6 +129,44 @@ describe('eventsEndedWithUnfinishedWork', () => {
   it('is false for a text-only answer with no TodoWrite', () => {
     expect(eventsEndedWithUnfinishedWork([{ kind: 'text', text: 'done' }])).toBe(false);
     expect(eventsEndedWithUnfinishedWork(undefined)).toBe(false);
+  });
+});
+
+describe('a turn the host cut short', () => {
+  const key = 'a7f3c91ed2b40561';
+  const claimsDone = [
+    { kind: 'done_key', key },
+    { kind: 'text', text: `<pixo-done key="${key}"/>这轮步数用完了，还差验证。` },
+  ];
+
+  it('is unfinished even when the agent declared itself done', () => {
+    // Real runs that hit the step limit wrote the marker and listed open work under it.
+    expect(eventsEndedWithUnfinishedWork(claimsDone)).toBe(false);
+    for (const reason of ['step_limit', 'output_limit'] as const) {
+      const events = [...claimsDone, { kind: 'turn_cut_short', reason }];
+      expect(turnCutShortReason(events)).toBe(reason);
+      expect(eventsEndedWithUnfinishedWork(events)).toBe(true);
+    }
+  });
+
+  it('is over once a later run of the same message ran', () => {
+    const events = [{ kind: 'turn_cut_short', reason: 'step_limit' }, ...claimsDone];
+    expect(turnCutShortReason(events)).toBeNull();
+    expect(eventsEndedWithUnfinishedWork(events)).toBe(false);
+  });
+
+  it('ignores unknown reasons and answers that simply changed no file', () => {
+    expect(turnCutShortReason([{ kind: 'turn_cut_short', reason: 'other' }])).toBeNull();
+    expect(turnCutShortReason([{ kind: 'text', text: '主角每秒走 4 格。' }, { kind: 'usage', stopReason: 'stop' }])).toBeNull();
+    expect(turnCutShortReason(undefined)).toBeNull();
+  });
+
+  it('judges a truncation by the last stop reason, since a cut step can go on', () => {
+    expect(stopReasonIsTruncation('length')).toBe(true);
+    expect(eventsEndedWithUnfinishedWork([{ kind: 'usage', stopReason: 'length' }])).toBe(true);
+    expect(eventsEndedWithUnfinishedWork([
+      { kind: 'usage', stopReason: 'length' }, { kind: 'text', text: 'All done.' }, { kind: 'usage', stopReason: 'stop' },
+    ])).toBe(false);
   });
 });
 

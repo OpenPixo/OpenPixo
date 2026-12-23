@@ -447,7 +447,7 @@ function projectDisplayStatusForRunRow(
  * can read, in order — and nothing else.
  *
  * Invariant: that predicate's verdict depends only on `usage` (stop reason),
- * `done_key`, `text` (done conclusion, question form) and TodoWrite-shaped
+ * `turn_cut_short`, `done_key`, `text` (done conclusion, question form) and TodoWrite-shaped
  * `tool_use` events; every other event — raw lines, tool results, statuses,
  * thinking — is skipped by it. So the verdict over this subset is the verdict
  * over the whole log, and selecting the subset inside SQLite keeps a run's tool
@@ -469,7 +469,7 @@ function completenessEventsStatement(db: SqliteDb): Database.Statement {
       WHERE m.id = ?
         AND event.type = 'object'
         AND (
-          json_extract(event.value, '$.kind') IN ('usage', 'done_key', 'text')
+          json_extract(event.value, '$.kind') IN ('usage', 'turn_cut_short', 'done_key', 'text')
           OR (
             json_extract(event.value, '$.kind') = 'tool_use'
             AND (
