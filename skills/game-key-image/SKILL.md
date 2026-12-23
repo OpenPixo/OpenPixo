@@ -64,7 +64,7 @@ Asked for "a game", an image model draws a poster: one big hero, dramatic light,
 
    With only a genre to go on, include the look most players picture for it. When the user's words contradict Game setup's style, the words win and the reply says so. An attached picture or a named game gives the traits the user asked for; the confirmed camera, controls and rules stay.
 
-3. **Lay out the screen once for all candidates** ([screen-layouts.md](references/screen-layouts.md)): how an engine would build this world, then what sits where. Counts, readouts and controls agree with the rules, so a board with two empty slots shows two gaps. Describe each actor by what is visible: build, hair or hat, clothes, colours. Keep a quiet moment quiet and a crowded one crowded. When fighting has its own screen, the sample shows the screen where the player spends most of the game.
+3. **Lay out the screen once for all candidates** ([screen-layouts.md](references/screen-layouts.md)): how an engine would build this world, then what sits where. Counts, readouts and controls agree with the rules, so a board with two empty slots shows two gaps and a gecko hidden by its colour has the colour of the wall behind it. Describe each actor by what is visible: build, hair or hat, clothes, colours. Keep a quiet moment quiet and a crowded one crowded. When fighting has its own screen, the sample shows the screen where the player spends most of the game.
 
 4. **Write one Style DNA per candidate** ([prompt-templates.md](references/prompt-templates.md)): a short paragraph built from its installed style. State the signature a fan would name first at full strength. Once the user picks it, its wording stays.
 

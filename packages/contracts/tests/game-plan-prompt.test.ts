@@ -486,6 +486,8 @@ describe('a finished game has its finishing parts and needs its own idea', () =>
     expect(build).toMatch(/The first two have to lose or do clearly worse/);
     expect(build).toMatch(/something new has to arrive until close to the end/);
     expect(build).toMatch(/rules-only simulation/);
+    // The plan said "you touch a blue painting, turn blue". The gecko stayed turquoise and the screen said HIDDEN.
+    expect(build).toMatch(/Read the plan's one minute of play beside your frames: .* has to show on screen/);
     // Verification allows 60 to 90 seconds of looking at pictures; that would end this check halfway.
     expect(build).toMatch(/This last check is worth several minutes: the 60 to 90 seconds in Verification are for one changed screen/);
     // Both builds stopped after about 35 minutes of a 2 to 4 hour size, with still characters and bare walls.
@@ -496,7 +498,7 @@ describe('a finished game has its finishing parts and needs its own idea', () =>
     for (const question of ['what moves while the player does nothing', 'only watch', 'can be skipped', 'that the first did not', 'small or silent']) expect(build).toContain(question);
     expect(build).toMatch(/Fix the two weakest answers in this stage/);
     const textOnly = planBlock({ gamePlan: { status: 'approved', approvedPlan: 'Stage 1: place a tenant' }, streamFormat: 'plain' });
-    expect(textOnly).not.toMatch(/two weakest answers|mouse alone/);
+    expect(textOnly).not.toMatch(/two weakest answers|mouse alone|beside your frames/);
     expect(textOnly).toMatch(/In the last stage, build the finishing parts the plan lists/);
     expect(textOnly).not.toMatch(/--fast/);
     expect(textOnly).toMatch(/a player who ignores the rule the game is about would lose/);
