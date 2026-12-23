@@ -235,7 +235,7 @@ describe('making one', () => {
     await flush();
     await act(async () => { vi.advanceTimersByTime(2_000); });
     await flush();
-    expect(screen.getByRole('alert').textContent).toContain('Describe it in other words');
+    expect(screen.getByRole('alert').textContent).toContain('Try other words or another picture');
     expect(screen.getByTestId('motion-describe')).toBeTruthy();
   });
 });
