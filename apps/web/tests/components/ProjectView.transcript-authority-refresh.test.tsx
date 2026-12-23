@@ -21,7 +21,6 @@ vi.mock('../../src/i18n', () => ({
   useT: () => (key: string) => key,
 }));
 vi.mock('../../src/router', () => ({ navigate: vi.fn() }));
-vi.mock('../../src/providers/anthropic', () => ({ streamMessage: vi.fn() }));
 vi.mock('../../src/providers/daemon', () => ({
   fetchChatRunStatus: vi.fn(),
   listActiveChatRuns: vi.fn().mockResolvedValue([]),

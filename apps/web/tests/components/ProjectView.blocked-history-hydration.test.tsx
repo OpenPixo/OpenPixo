@@ -14,7 +14,6 @@ import type { ProjectEvent } from '../../src/providers/project-events';
 const observedChat = vi.hoisted(() => ({ messages: [] as ChatMessage[], proofCompletions: [] as string[], onProjectEvent: undefined as ((event: ProjectEvent) => void) | undefined }));
 
 vi.mock('../../src/router', () => ({ navigate: vi.fn(), registerNavigationGuard: vi.fn(() => () => {}) }));
-vi.mock('../../src/providers/anthropic', () => ({ streamMessage: vi.fn() }));
 vi.mock('../../src/providers/daemon', async () => {
   const actual = await vi.importActual<typeof import('../../src/providers/daemon')>('../../src/providers/daemon');
   return { ...actual, fetchAmrWalletSnapshot: vi.fn().mockResolvedValue(null),

@@ -12,7 +12,6 @@ import type { AppConfig, ChatMessage, Project, ProjectFile } from '../../src/typ
 import { createDocumentInLibrary } from '../helpers/project-panel';
 
 vi.mock('../../src/router', () => ({ navigate: vi.fn(), registerNavigationGuard: vi.fn(() => () => {}) }));
-vi.mock('../../src/providers/anthropic', () => ({ streamMessage: vi.fn() }));
 vi.mock('../../src/providers/daemon', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../src/providers/daemon')>(),
   GENERIC_DAEMON_DISCONNECT_CODE: 'DAEMON_STREAM_DISCONNECTED',

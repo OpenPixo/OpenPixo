@@ -56,8 +56,6 @@ vi.mock('../../src/hooks/useProjectRunStatuses', () => ({
   acknowledgeProjectCompletion: vi.fn(),
 }));
 
-vi.mock('../../src/providers/anthropic', () => ({ streamMessage: vi.fn() }));
-
 vi.mock('../../src/providers/daemon', () => ({
   GENERIC_DAEMON_DISCONNECT_CODE: 'GENERIC_DAEMON_DISCONNECT',
   RUNS_CHANGED_EVENT: 'pixo:runs-changed',

@@ -55,8 +55,6 @@ vi.mock('../../src/i18n', () => ({
   useT: () => ((value: string) => value),
 }));
 
-vi.mock('../../src/providers/anthropic', () => ({ streamMessage: vi.fn() }));
-
 vi.mock('../../src/providers/daemon', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../src/providers/daemon')>(),
   GENERIC_DAEMON_DISCONNECT_CODE: 'GENERIC_DAEMON_DISCONNECT',

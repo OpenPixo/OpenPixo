@@ -47,7 +47,6 @@ vi.mock('../../src/router', async () => ({
   navigate: vi.fn(),
 }));
 
-vi.mock('../../src/providers/anthropic', () => ({ streamMessage: vi.fn() }));
 vi.mock('../../src/providers/daemon', () => ({
   fetchChatRunStatus: vi.fn(),
   listActiveChatRuns: vi.fn().mockResolvedValue([]),

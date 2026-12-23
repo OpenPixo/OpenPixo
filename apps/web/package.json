@@ -28,7 +28,6 @@
     "test": "vitest run -c vitest.config.ts --maxWorkers=2"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "0.32.1",
     "@fontsource/instrument-serif": "5.2.8",
     "@fontsource/noto-serif-sc": "5.2.8",
     "@formkit/auto-animate": "0.9.0",

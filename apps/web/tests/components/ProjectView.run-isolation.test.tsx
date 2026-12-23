@@ -37,7 +37,6 @@ const reattachDaemonRun = vi.fn();
 const publishDaemonRunFinishedEvent = vi.fn();
 const fetchAmrWalletSnapshot = vi.fn();
 const streamViaDaemon = vi.fn();
-const streamMessage = vi.fn();
 const saveMessage = vi.fn();
 const createConversation = vi.fn();
 const patchConversation = vi.fn();
@@ -105,10 +104,6 @@ vi.mock('../../src/i18n', () => ({
     t: (key: string) => key,
   }),
   useT: () => (key: string) => key,
-}));
-
-vi.mock('../../src/providers/anthropic', () => ({
-  streamMessage: (...args: unknown[]) => streamMessage(...args),
 }));
 
 
