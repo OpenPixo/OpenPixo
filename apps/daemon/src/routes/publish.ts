@@ -22,15 +22,17 @@ function parseRequest(body: unknown): PublishRequest | { problem: string } {
   const invalid = { problem: 'That publish request could not be read.' };
   if (body === undefined || body === null) return {};
   if (typeof body !== 'object' || Array.isArray(body)) return invalid;
-  const { title, acceptTerms, skipBuild, payExtraGame, publicFiles } = body as Record<string, unknown>;
+  const { title, acceptTerms, skipBuild, payExtraGame, expectedCredits, publicFiles } = body as Record<string, unknown>;
   if (publicFiles !== undefined && !isPublicSelection(publicFiles)) return invalid;
   const trimmed = typeof title === 'string' ? title.trim() : undefined;
   if (title !== undefined && !trimmed) return { problem: 'Give the game a title.' };
   if (trimmed && trimmed.length > TITLE_MAX) return { problem: `The game title can be at most ${TITLE_MAX} characters.` };
   const flag = (value: unknown) => value === undefined || typeof value === 'boolean';
   if (!flag(acceptTerms) || !flag(skipBuild) || !flag(payExtraGame)) return invalid;
+  const priced = typeof expectedCredits === 'number' && Number.isSafeInteger(expectedCredits) && expectedCredits >= 0;
+  if (expectedCredits !== undefined && !priced) return invalid;
   return { ...(publicFiles ? { publicFiles } : {}), ...(trimmed ? { title: trimmed } : {}), ...(acceptTerms === true ? { acceptTerms: true } : {}), ...(skipBuild === true ? { skipBuild: true } : {}),
-    ...(payExtraGame === true ? { payExtraGame: true } : {}) };
+    ...(payExtraGame === true ? { payExtraGame: true, ...(priced ? { expectedCredits } : {}) } : {}) };
 }
 
 export function registerPublishRoutes(app: Express, ctx: RegisterPublishRoutesDeps): PublishService {

@@ -641,8 +641,25 @@ describe('extra public games', () => {
     expect(screen.queryByTestId('share-extra-buy')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Publish for 100 credits' }));
     await flush();
-    expect(bodyOf(calls('/publish', 'POST')[0])).toEqual({ title: 'Slime Dash', payExtraGame: true });
+    expect(bodyOf(calls('/publish', 'POST')[0])).toEqual({ title: 'Slime Dash', payExtraGame: true, expectedCredits: 100 });
     expect(shareView()).toBe('publishing');
+  });
+
+  it('says that the price changed and asks again, without publishing by itself', async () => {
+    stubDaemon({ publishPlan: full() }, {}, { '/publish': postJob, '/api/openpixo/credits': credits(1240) });
+    await openDialog({ onOpenAccount: vi.fn() });
+    await flush();
+    fireEvent.click(screen.getByRole('button', { name: 'Publish for 100 credits' }));
+    await flush();
+    daemon.status = status({ publishPlan: full({ extraGameCredits: 250 }), job: job({ id: 'j2', phase: 'failed',
+      error: { code: 'PUBLISH_EXTRA_GAME_REQUIRED', message: 'All in use.', credits: 250 } }) });
+    await advance(1_000);
+    await flush();
+    expect(screen.getByTestId('share-extra-offer').textContent).toContain('The price has changed. Nothing was charged.');
+    expect(calls('/publish', 'POST')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Publish for 250 credits' }));
+    await flush();
+    expect(bodyOf(calls('/publish', 'POST')[1])).toEqual({ title: 'Slime Dash', payExtraGame: true, expectedCredits: 250 });
   });
 
   it('offers Buy credits instead when the balance is too low, and Upgrade plan beside it', async () => {

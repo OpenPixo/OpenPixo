@@ -13,6 +13,8 @@ export interface PublishBeginInput {
    * always send it, false included: the cloud reads its absence as an older app.
    */
   payExtraGame?: boolean;
+  /** With `payExtraGame`: the price the creator agreed to. The cloud charges that one or refuses. */
+  expectedCredits?: number;
   files: { path: string; size: number; sha256: string }[];
 }
 

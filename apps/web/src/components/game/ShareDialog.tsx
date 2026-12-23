@@ -99,12 +99,15 @@ export function ShareDialog({ projectId, projectName, open, onClose, onOpenAccou
   const balance = credits.credits?.available ?? null;
   const offerShort = offer !== null && extraGameShort(offer, balance);
   const [review, setReview] = useState<{ project: string; request: PublishRequest } | null>(null);
-  useEffect(() => { if (!open) setReview(null); }, [open]);
-  const publish = (publishTitle: string | undefined, payExtraGame = false) => {
+  /** What the creator agreed to pay last, to say so when the offer comes back at another price. */
+  const [agreed, setAgreed] = useState<number | null>(null);
+  useEffect(() => { if (!open) { setReview(null); setAgreed(null); } }, [open]);
+  const publish = (publishTitle: string | undefined, pay: ExtraGameOffer | null = null) => {
+    setAgreed(pay?.credits ?? null);
     const request: PublishRequest = {
       ...(publishTitle ? { title: publishTitle } : {}),
       ...(termsChecked ? { acceptTerms: true } : {}),
-      ...(payExtraGame ? { payExtraGame: true } : {}),
+      ...(pay ? { payExtraGame: true, expectedCredits: pay.credits } : {}),
     };
     if (status?.requiresFileReview) setReview({ project: projectId, request });
     else void share.publish(request);
@@ -114,7 +117,7 @@ export function ShareDialog({ projectId, projectName, open, onClose, onOpenAccou
     if (view.kind !== 'form' || busy || !title.trim() || (view.needsTerms && !termsChecked)) return;
     // Pressing the offer's button is the creator's agreement to the one-time charge.
     if (offer && offerShort && onOpenAccount) return;
-    publish(title.trim(), offer !== null);
+    publish(title.trim(), offer);
   };
   const terms = <TermsCheckbox termsUrl={status?.termsUrl} checked={termsChecked} onChange={setTermsChecked} />;
 
@@ -160,7 +163,7 @@ export function ShareDialog({ projectId, projectName, open, onClose, onOpenAccou
               <p className={styles.text}>{t('gameShare.whatHappens')}</p>
               {view.needsTerms ? terms : null}
               {offer ? (
-                <ExtraGameOfferPanel offer={offer} balance={balance} balanceLoading={credits.loading} short={offerShort}
+                <ExtraGameOfferPanel offer={offer} priceChanged={agreed !== null && agreed !== offer.credits} balance={balance} balanceLoading={credits.loading} short={offerShort}
                   publishing={busy === 'publish'} canPublish={!busy && Boolean(title.trim()) && !(view.needsTerms && !termsChecked)}
                   onOpenAccount={onOpenAccount ? () => closeThen(onOpenAccount) : undefined} />
               ) : (
@@ -251,7 +254,7 @@ export function ShareDialog({ projectId, projectName, open, onClose, onOpenAccou
         )}
       </DialogBody>
       {open && review?.project === projectId ? <GameFilesDialog key={projectId} projectId={projectId}
-        confirmLabel={review.request.payExtraGame && offer ? t('gameShare.extraPublish', { credits: offer.credits }) : t('gameShare.publish')}
+        confirmLabel={review.request.expectedCredits !== undefined ? t('gameShare.extraPublish', { credits: review.request.expectedCredits }) : t('gameShare.publish')}
         onClose={() => setReview(null)}
         onConfirm={publicFiles => {
           setReview(null);
@@ -281,8 +284,9 @@ export function ShareDialog({ projectId, projectName, open, onClose, onOpenAccou
  * The plan's public games are all in use: one click publishes this one for a
  * one-time charge. Too few credits turns that button into Buy credits.
  */
-function ExtraGameOfferPanel({ offer, balance, balanceLoading, short, publishing, canPublish, onOpenAccount }: {
+function ExtraGameOfferPanel({ offer, priceChanged, balance, balanceLoading, short, publishing, canPublish, onOpenAccount }: {
   offer: ExtraGameOffer;
+  priceChanged: boolean;
   balance: number | null;
   balanceLoading: boolean;
   short: boolean;
@@ -303,6 +307,7 @@ function ExtraGameOfferPanel({ offer, balance, balanceLoading, short, publishing
     : short ? t('gameShare.extraShortUnknown') : balanceLoading ? t('gameShare.extraBalanceLoading') : null;
   return (
     <div className={styles.offer} data-testid="share-extra-offer">
+      {priceChanged ? <p className={styles.text} role="alert">{t('pay.priceChanged')}</p> : null}
       <p className={styles.text}>{body}</p>
       {balanceText ? <p className={`${styles.muted} ${styles.offerBalance} ${short ? styles.offerShort : ''}`} data-testid="share-extra-balance">{balanceText}</p> : null}
       <div className={styles.actions}>

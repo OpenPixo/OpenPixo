@@ -4,6 +4,7 @@ import { resolveDaemonUrl } from '../daemon-url.js';
 import { gameToolResolver } from '../game/verify.js';
 import { runProjectBuild } from './build.js';
 import { FILE_REVIEW_USAGE, readPublicSelection } from './file-selection-cli.js';
+import { agreedPriceOption } from '../account/cli-common.js';
 import { extraGamePrice } from './extra-game.js';
 import { isWebProject } from './web-project.js';
 
@@ -13,6 +14,7 @@ const USAGE = `${PRODUCT_CLI_NAME} publish [--project <id>] [--title <text>] [--
     --accept-terms is your agreement to the sharing rules, needed once per account.
     --pay-extra-game agrees to the one-time credit charge for a game beyond your plan's game count.
       Updates to that game stay free. Only the creator can give it, never an agent.
+      With --price <credits> it agrees to that price only: at another one nothing is published or charged.
 ${PRODUCT_CLI_NAME} publish status [--project <id>] [--json]
 ${PRODUCT_CLI_NAME} publish remove [--project <id> | --share <share id>] [--json]
     --share removes any link on your account by its id, also one whose project is gone.
@@ -77,7 +79,7 @@ function printExtraGameHint(job: PublishJob): void {
   const price = credits === null ? 'the one-time credit charge' : `${credits} credits, charged once`;
   console.error(process.env.PIXO_TOOL_TOKEN
     ? `This spends the creator's credits. Ask the creator to confirm it in the Share dialog, or to run ${PRODUCT_CLI_NAME} publish --pay-extra-game themselves.`
-    : `To publish it for ${price}, run ${PRODUCT_CLI_NAME} publish --pay-extra-game. Or see the plans: ${PRODUCT_CLI_NAME} credits catalog`);
+    : `To publish it for ${price}, run ${PRODUCT_CLI_NAME} publish --pay-extra-game${credits === null ? '' : ` --price ${credits}`}. Or see the plans: ${PRODUCT_CLI_NAME} credits catalog`);
 }
 
 function printFailedJob(job: PublishJob): void {
@@ -104,7 +106,7 @@ function printStatus(status: PublishStatusResponse): void {
     console.log(`Live games: ${status.publishPlan.liveGames} of ${status.publishPlan.maxLiveGames}\nMost per game: ${megabytes} MB`);
     if (status.publishPlan.extraGames) console.log(`Extra games (paid once, not counted): ${status.publishPlan.extraGames}`);
     const price = extraGamePrice(status.publishPlan, status.game);
-    if (price !== null) console.log(`All of your plan's games are in use. Publish this one for ${price} credits, charged once: ${PRODUCT_CLI_NAME} publish --pay-extra-game`);
+    if (price !== null) console.log(`All of your plan's games are in use. Publish this one for ${price} credits, charged once: ${PRODUCT_CLI_NAME} publish --pay-extra-game --price ${price}`);
   }
   if (!status.termsAccepted && status.termsUrl) console.log(`Sharing rules: ${status.termsUrl}`);
 }
@@ -146,7 +148,7 @@ export async function runPublishCli(args: string[], options: PublishCliOptions =
     const { values, positionals } = parseArgs({ args, allowPositionals: true, options: {
       json: { type: 'boolean' }, project: { type: 'string' }, share: { type: 'string' }, title: { type: 'string' }, 'accept-terms': { type: 'boolean' },
       'review-files': { type: 'boolean' }, 'public-files': { type: 'string' },
-      'pay-extra-game': { type: 'boolean' }, 'no-build': { type: 'boolean' }, 'daemon-url': { type: 'string' },
+      'pay-extra-game': { type: 'boolean' }, price: { type: 'string' }, 'no-build': { type: 'boolean' }, 'daemon-url': { type: 'string' },
     } });
     json = values.json === true;
     const command = positionals[0] ?? 'publish';
@@ -182,9 +184,13 @@ export async function runPublishCli(args: string[], options: PublishCliOptions =
       console.log(JSON.stringify(await api('/game/export?review=1'), null, 2));
       return;
     }
+    const price = agreedPriceOption(values.price);
+    if (price !== undefined && !values['pay-extra-game']) throw new Error('--price goes with --pay-extra-game.');
     const request: PublishRequest = { ...(values.title !== undefined ? { title: values.title } : {}),
       ...(values['public-files'] !== undefined ? { publicFiles: await readPublicSelection(values['public-files']) } : {}),
       ...(values['accept-terms'] ? { acceptTerms: true } : {}), ...(values['pay-extra-game'] ? { payExtraGame: true } : {}),
+      // An agent may not pay, and names no price.
+      ...(price !== undefined && !process.env.PIXO_TOOL_TOKEN ? { expectedCredits: price } : {}),
       ...(values['no-build'] ? { skipBuild: true } : {}) };
     if (process.env.PIXO_TOOL_TOKEN && !request.skipBuild) {
       if (!json) console.error(PHASE_TEXT.building);

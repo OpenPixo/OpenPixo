@@ -274,6 +274,22 @@ describe('extra public games', () => {
     expect(account.publishBegin.mock.calls[0]![0]).toMatchObject({ payExtraGame: true });
   });
 
+  it('takes the price the creator agreed to, or asks again with the price now before it builds', async () => {
+    account.shareStatus.mockResolvedValue(shareStatus({ publishPlan: FULL }));
+    expect(await finish(jobs(), { payExtraGame: true, expectedCredits: 80 })).toMatchObject({ phase: 'failed', error: { code: 'PUBLISH_EXTRA_GAME_REQUIRED', credits: 100 } });
+    expect(build).not.toHaveBeenCalled();
+    expect(account.publishBegin).not.toHaveBeenCalled();
+    expect((await finish(jobs(), { payExtraGame: true, expectedCredits: 100 })).phase).toBe('done');
+    // the cloud compares it again, since the build took a while
+    expect(account.publishBegin.mock.calls[0]![0]).toMatchObject({ payExtraGame: true, expectedCredits: 100 });
+  });
+
+  it('does not ask about a price where nothing is charged', async () => {
+    existingShare = 'share-1';
+    account.shareStatus.mockResolvedValue(shareStatus({ game: GAME, publishPlan: FULL }));
+    expect((await finish(jobs(), { payExtraGame: true, expectedCredits: 80 })).phase).toBe('done');
+  });
+
   it('always tells the cloud whether the creator agreed, so it never mistakes this app for an old one', async () => {
     expect((await finish(jobs())).phase).toBe('done');
     expect(account.publishBegin.mock.calls[0]![0].payExtraGame).toBe(false);
