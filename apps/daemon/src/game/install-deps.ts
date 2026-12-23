@@ -2,6 +2,7 @@ import { stopGameProcess, superviseGameProcess } from './process.js';
 import { GAME_PACKAGE_LOCKS, gamePackageManager } from './package-manager.js';
 import { npmRegistryEnv } from './npm-registry.js';
 import { gamePackageCacheSetup } from './package-caches.js';
+import { nodeOfPackageManager, packageManagerPathEnv } from './node-locate.js';
 import { beginGameInstall, gameInstallState } from './install-state.js';
 import { projectCommandEnv } from '../daemon-mode-env.js';
 import { withEnv } from './child-env.js';
@@ -114,7 +115,7 @@ export async function resolveGameCommandTool(argv: readonly string[], resolveToo
 }
 
 type InstallPlan = Omit<GameInstallDepsResult, 'status' | 'reasonCode'> & { status: 'ready' | 'failed';
-  reasonCode?: 'NODE_INCOMPATIBLE' | 'NODE_MISSING' | 'PACKAGE_MANAGER_MISSING'; executable?: string; argv?: string[]; node?: string };
+  reasonCode?: 'NODE_INCOMPATIBLE' | 'NODE_MISSING' | 'NPM_MISSING' | 'PACKAGE_MANAGER_MISSING'; executable?: string; argv?: string[]; node?: string };
 /** Probe the selected executable only when a project directly executes typed scripts. */
 export async function supportsGameScripts(cwd: string, node: string | null, requested?: readonly string[]): Promise<boolean> {
   const manifest = await readPackageManifest(cwd).catch(() => null);
@@ -132,14 +133,21 @@ export async function supportsGameScripts(cwd: string, node: string | null, requ
 
 export async function prepareGameDependencyInstall(cwd: string, resolveTool: GameToolResolver): Promise<InstallPlan> {
   const requestedPackageManager = await detectGamePackageManager(cwd);
-  const node = await resolveTool('node');
-  if (!node) return { status: 'failed', reasonCode: 'NODE_MISSING', requestedPackageManager,
+  const found = await resolveTool('node');
+  if (!found) return { status: 'failed', reasonCode: 'NODE_MISSING', requestedPackageManager,
     message: 'Install Node.js, restart OpenPixo, and try again. https://nodejs.org/en/download' };
+  const resolved = await resolveGamePackageManager(requestedPackageManager, resolveTool);
+  // An npm from a Node.js that is not on PATH brings that Node.js along; the game runs on it too.
+  const node = (resolved && nodeOfPackageManager(resolved.executable)) ?? found;
   if (!await supportsGameScripts(cwd, node)) return { status: 'failed', reasonCode: 'NODE_INCOMPATIBLE', requestedPackageManager,
     message: 'This game runs TypeScript directly. Select Node.js 24 with type stripping enabled, restart OpenPixo and try again.' };
-  const resolved = await resolveGamePackageManager(requestedPackageManager, resolveTool);
+  // Node.js is there, so neither answer may tell the user to go and install it.
+  if (!resolved && requestedPackageManager === 'npm') return { status: 'failed', reasonCode: 'NPM_MISSING', requestedPackageManager,
+    message: `Found Node.js at ${node}, but not npm, which comes with Node.js and installs the game's packages. `
+      + 'Run the Node.js installer again with npm selected. If npm is in a folder of its own, add that folder to PATH. Then restart OpenPixo and run the game again.' };
   if (!resolved) return { status: 'failed', reasonCode: 'PACKAGE_MANAGER_MISSING', requestedPackageManager,
-    message: `Neither ${requestedPackageManager} nor npm is available on PATH` };
+    message: `This game installs its packages with ${requestedPackageManager}. OpenPixo found Node.js at ${node}, but neither ${requestedPackageManager} nor npm, which it can use instead. `
+      + `Install ${requestedPackageManager}, or run the Node.js installer again with npm selected. Then restart OpenPixo and run the game again.` };
   const { packageManager, executable } = resolved;
   const argv = packageManager === 'pnpm' && await belongsToForeignPnpmWorkspace(cwd) ? ['install', '--ignore-workspace'] : ['install'];
   return { status: 'ready', packageManager, requestedPackageManager, fallback: packageManager !== requestedPackageManager,
@@ -190,7 +198,7 @@ async function executeInstall(packageManager: GamePackageManager, executable: st
     cwd, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32', windowsHide: true,
     windowsVerbatimArguments: invocation.windowsVerbatimArguments,
     env: withEnv(projectCommandEnv(process.env), { ...registry, ...caches.env,
-      PATH: `${path.dirname(node)}${path.delimiter}${process.env.PATH ?? ''}`, PIXO_DATA_DIR: dataDir }),
+      PATH: [path.dirname(node), packageManagerPathEnv(executable).PATH ?? process.env.PATH ?? ''].join(path.delimiter), PIXO_DATA_DIR: dataDir }),
   });
   superviseGameProcess(child, spawnedAtMs, invocation.command, recoveryRoot);
   let timedOut = false;

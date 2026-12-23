@@ -1,12 +1,12 @@
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { watch } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { networkInterfaces, tmpdir } from 'node:os';
 import path from 'node:path';
 import express, { type Response } from 'express';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { EngineProfile, GameRunStatus } from '@openpixo/contracts';
 import { closeDatabase, insertProject, openDatabase } from '../../src/db.js';
-import { GAME_RUN_LOG_LIMIT, GameRunManager, gameWebServerArgs, gameRunUrlFromOutput, type GameRunContext } from '../../src/game/run.js';
+import { GAME_RUN_LOG_LIMIT, GameRunManager, gamePortsFromOutput, gameWebServerArgs, gameRunUrlFromOutput, type GameRunContext } from '../../src/game/run.js';
 import { gameToolResolver } from '../../src/game/verify.js';
 import { requireLocalDaemonRequest } from '../../src/http/local-daemon-request.js';
 import { registerGameRunRoutes, type RegisterGameRunRoutesDeps } from '../../src/routes/game-run.js';
@@ -33,11 +33,21 @@ beforeEach(async () => {
     fs.writeFileSync(path.join(data, 'process.json'), JSON.stringify({ descendantPid: descendant.pid, args, data }));
     const at = args.indexOf('--port');
     if (at >= 0 || (args[0] === 'run' && process.env.PORT)) {
-      const port = Number(at >= 0 ? args[at + 1] : process.env.PORT);
+      const says = /^elsewhere:(.*)$/.exec(process.env.PIXO_GAME_RUN_TEST_MODE ?? '');
+      // A server with its own fixed port: it listens and answers, but not where OpenPixo looks.
+      if (says && says[1].includes('BOTH')) http.createServer((_req, res) => res.end('game')).listen(Number(process.env.PORT), '127.0.0.1');
+      const port = says ? 0 : Number(at >= 0 ? args[at + 1] : process.env.PORT);
       const server = http.createServer((_req, res) => res.end('game'));
-      server.listen(port, '127.0.0.1', () => {
-        process.stdout.write('x'.repeat(${GAME_RUN_LOG_LIMIT + 128}));
-        if (process.env.PIXO_GAME_RUN_TEST_MODE !== 'silent') console.log('\\nLocal: http://127.0.0.1:' + port + '/');
+      server.listen(port, says && says[1].includes('SIX') ? '::1' : '127.0.0.1', () => {
+        if (says) {
+          const actual = server.address().port;
+          if (says[1].includes('CLOSED')) server.close();
+          fs.writeFileSync(path.join(data, 'ports.json'), JSON.stringify({ actual, given: Number(process.env.PORT) }));
+          console.log(says[1].replace(/PORT|CLOSED|BOTH|SIX/, actual));
+        } else {
+          process.stdout.write('x'.repeat(${GAME_RUN_LOG_LIMIT + 128}));
+          if (process.env.PIXO_GAME_RUN_TEST_MODE !== 'silent') console.log('\\nLocal: http://127.0.0.1:' + port + '/');
+        }
       });
     } else { console.log('Godot is running'); setInterval(() => {}, 1000); }
   `);
@@ -123,6 +133,17 @@ it('accepts only complete loopback HTTP URLs at the selected port', () => {
   }
 });
 
+it('reads the port a server says it opened, and nothing else', () => {
+  const ports = (output: string) => gamePortsFromOutput(output, 41234);
+  expect(ports('  Local:   \x1b[36mhttp://localhost:\x1b[1m5173\x1b[22m/\x1b[39m\n  Network: http://192.168.1.5:5173/\n')).toEqual([5173]);
+  expect(ports('API listening on :3001, game at http://0.0.0.0:3000\n')).toEqual([3000, 3001]);
+  for (const line of ['Listening on 3000', 'Server started on port: 3000', 'running at 127.0.0.1:3000', '\u670d\u52a1\u5668\u8fd0\u884c\u5728\u7aef\u53e3 3000']) expect(ports(`${line}\n`), line).toEqual([3000]);
+  for (const line of ['Local: http://localhost:41234/', 'Port 5173 is in use, trying another one...', 'Error: listen EADDRINUSE: address already in use :::3000',
+    'Debugger listening on ws://127.0.0.1:9229/1f', 'started at 12:30:45', 'ready in 3000 ms', 'See https://example.com:8443/']) expect(ports(`${line}\n`), line).toEqual([]);
+  // A port split across two chunks is read when the rest arrives.
+  expect(ports('http://localhost:51')).toEqual([]);
+});
+
 it('returns explicit unsupported, dependency, and missing-tool fixes without launching commands', async () => {
   const runs = manager();
   expect(await runs.start('unknown', async () => context('unknown'))).toMatchObject({ status: 'failed', reasonCode: 'UNSUPPORTED_ENGINE' });
@@ -191,6 +212,53 @@ it('fails a silent web startup exactly at its profile deadline', async () => {
     vi.useRealTimers();
     await runs.stop('silent');
   } finally { watcher.close(); vi.useRealTimers(); }
+});
+
+/*
+ * 2026-12-23: a game whose server had its own fixed port was stopped after 30 s with
+ * "did not report a local URL", which names neither the reason nor the fix.
+ */
+async function runUntilDeadline(says: string): Promise<{ state: GameRunStatus; actual: number; given: number }> {
+  vi.stubEnv('PIXO_GAME_RUN_TEST_MODE', `elsewhere:${says}`);
+  await mkdir(path.join(projectDir, 'node_modules'));
+  const runs = manager();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  await runs.start('game', async () => context());
+  const printed = says.split(/PORT|CLOSED|BOTH|SIX/u)[0]!;
+  // The real child has to have said it before the virtual startup deadline.
+  await vi.waitFor(() => expect(runs.status('game').logTail).toContain(printed), { timeout: 10_000 });
+  expect(runs.status('game').status).toBe('starting');
+  await vi.advanceTimersByTimeAsync(30_000);
+  vi.useRealTimers();
+  await vi.waitFor(() => expect(runs.status('game').status).toBe('failed'), { timeout: 5000 });
+  const state = runs.status('game');
+  await runs.stop('game');
+  return { state, ...JSON.parse(await readFile(path.join(dataDir, 'ports.json'), 'utf8')) };
+}
+
+// Vite, started through another command, listens on `::1` alone.
+const ipv6 = Object.values(networkInterfaces()).some(addresses => addresses?.some(({ address }) => address === '::1'));
+it.each([...(ipv6 ? ['  Local:   http://localhost:SIX/'] : []), 'Game ready at http://localhost:PORT/', 'Local: \x1b[36mhttp://127.0.0.1:\x1b[1mPORT\x1b[22m/\x1b[39m', 'Server listening on port PORT', '服务器已启动，端口：PORT'])(
+  'says which port the game opened when it is not the one it was given (%j)', async says => {
+    const { state, actual, given } = await runUntilDeadline(says);
+    expect(state).toMatchObject({ status: 'failed', reasonCode: 'WRONG_PORT', actualPort: actual, expectedPort: given });
+    expect(state.message).toContain(String(actual));
+    expect(state.message).toContain(String(given));
+    expect(state.message).toContain('process.env.PORT');
+    expect(state.logTail).toContain(state.message);
+    expect(state).not.toHaveProperty('url');
+  });
+
+it.each([
+  ['nothing listens there', 'Then open http://localhost:CLOSED/'],
+  ['the game does use the port it was given', 'Chat server listening on port BOTH'],
+])('does not blame a port the game mentions when %s', async (_why, says) => {
+  const { state, actual, given } = await runUntilDeadline(says);
+  expect(state).toMatchObject({ status: 'failed', reasonCode: 'START_TIMEOUT' });
+  expect(state).not.toHaveProperty('actualPort');
+  expect(state.message).toContain(String(given));
+  expect(state.message).toContain('process.env.PORT');
+  expect(state.message).not.toContain(String(actual));
 });
 
 it('runs the HTTP lifecycle once per project, bounds logs, and stops the entire tree on stop and daemon disposal', async () => {

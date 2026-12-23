@@ -7,6 +7,7 @@ import type { EngineCommand } from '@openpixo/contracts';
 import { projectCommandEnv } from '../daemon-mode-env.js';
 import { waitForGameInstall } from './install-state.js';
 import { withEnv } from './child-env.js';
+import { packageManagerPathEnv } from './node-locate.js';
 
 export const VERIFY_LOG_LIMIT = 1024 * 1024;
 /** Only loopback HTTP dev servers may cross the privileged capture boundary. */
@@ -45,7 +46,7 @@ export async function executeGameProcess<T = never>(options: {
   const invocation = createCommandInvocation({ command: options.executable, args: argv.slice(1) });
   const spawnedAtMs = Date.now();
   const child = spawn(invocation.command, invocation.args, { cwd, stdio: ['ignore', 'pipe', 'pipe'],
-    env: withEnv(projectCommandEnv(process.env), options.env ?? {}),
+    env: withEnv(projectCommandEnv(process.env), { ...packageManagerPathEnv(options.executable), ...options.env }),
     detached: process.platform !== 'win32', windowsHide: true, windowsVerbatimArguments: invocation.windowsVerbatimArguments });
   superviseGameProcess(child, spawnedAtMs, invocation.command);
   let tail = '', closedAlready = false;

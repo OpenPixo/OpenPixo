@@ -6,6 +6,7 @@ import { resolveOnPath } from '../runtimes/executables.js';
 import { discoverUnityBuild } from './verify-unity-build.js';
 import { findInstalledGodot, godotInConfiguredFolder } from './godot-locate.js';
 import { findUnityEditor } from './unity-locate.js';
+import { findInstalledNode, findInstalledNpm } from './node-locate.js';
 
 export const ENGINE_DETECTOR_VERSION = 6;
 const MAX_ENGINE_SUBDIRECTORIES = 50;
@@ -29,16 +30,22 @@ function executableFile(file: string): boolean {
   } catch { return false; }
 }
 
+/** A tool's executable on PATH, or where its installer puts it when PATH does not lead there. Never launches it. */
+export function findGameTool(id: string): string | null {
+  return resolveOnPath(id === 'cocosCreator' ? 'CocosCreator' : id)
+    ?? (id === 'godot' ? findInstalledGodot() : id === 'npm' ? findInstalledNpm() : id === 'node' ? findInstalledNode() : null);
+}
+
 function toolStatus(id: string, opts: EngineDetectOptions, engineVersion?: string): EngineToolStatus {
   const configured = (id === 'godot' || id === 'unity' || id === 'cocosCreator') ? opts.enginePaths?.[id]?.trim() : undefined;
   if (configured) return { id, resolved: executableFile(configured) || (id === 'godot' && Boolean(godotInConfiguredFolder(configured))), source: 'settings' };
-  // An injected lookup is the whole answer (tests); the real one also finds Godot off PATH on Windows,
+  // An injected lookup is the whole answer (tests); the real one also finds Godot and npm off PATH,
   // and finds the Unity Editor for this version rather than the Unity CLI that shares its name.
   const resolved = opts.resolveOnPath
     ? Boolean(opts.resolveOnPath(id === 'cocosCreator' ? 'CocosCreator' : id))
     : id === 'unity'
       ? Boolean(findUnityEditor(engineVersion))
-      : Boolean(resolveOnPath(id === 'cocosCreator' ? 'CocosCreator' : id) ?? (id === 'godot' ? findInstalledGodot() : null));
+      : Boolean(findGameTool(id));
   return { id, resolved, ...(resolved ? { source: 'path' as const } : {}) };
 }
 

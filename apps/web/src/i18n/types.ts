@@ -4818,6 +4818,7 @@ export interface Dict {
   'gameRun.reason.MISSING_TOOL': string;
   'gameRun.reason.START_FAILED': string;
   'gameRun.reason.START_TIMEOUT': string;
+  'gameRun.reason.WRONG_PORT': string;
   'gameRun.reason.PROCESS_EXITED': string;
   // Game run, dependency install and new-game dialog
   'game.dialog.createParent': string;
@@ -5047,6 +5048,7 @@ export interface Dict {
   'gameVerify.visual.stale': string;
   'gameVerify.visual.reviewed': string;
   'gameRun.reason.NODE_MISSING': string;
+  'gameRun.reason.NPM_MISSING': string;
   'gameRun.reason.PACKAGE_MANAGER_MISSING': string;
   'gameRun.reason.INSTALL_BUSY': string;
   'gameRun.reason.INSTALL_FAILED': string;

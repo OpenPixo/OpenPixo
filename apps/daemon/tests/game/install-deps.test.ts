@@ -40,6 +40,24 @@ it('reports Node missing before recommending any install command', async () => {
   expect(await prepareGameDependencyInstall(root, () => null)).not.toHaveProperty('installCommand');
 });
 
+/*
+ * 2026-12-23: every one of these said "install Node.js", also to a user who has it.
+ */
+it('says npm is missing, not Node.js, when only npm is', async () => {
+  const result = await prepareGameDependencyInstall(root, id => id === 'node' ? '/tools/node' : null);
+  expect(result).toMatchObject({ status: 'failed', reasonCode: 'NPM_MISSING', requestedPackageManager: 'npm' });
+  expect(result.message).toContain('/tools/node');
+  expect(result.message).not.toMatch(/https?:/u);
+});
+
+it('names the package manager the game asks for when neither it nor npm is there', async () => {
+  await writeFile(path.join(root, 'yarn.lock'), '');
+  const result = await prepareGameDependencyInstall(root, id => id === 'node' ? '/tools/node' : null);
+  expect(result).toMatchObject({ status: 'failed', reasonCode: 'PACKAGE_MANAGER_MISSING', requestedPackageManager: 'yarn' });
+  expect(result.message).toMatch(/yarn.*npm/u);
+  expect(result.message).not.toMatch(/https?:/u);
+});
+
 it('captures failed install output and saves its bounded log under the supplied data root', async () => {
   const data = path.join(root, 'data');
   const project = path.join(root, 'project');
