@@ -1,10 +1,10 @@
-import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { vi } from 'vitest';
+
+import { isolateFromAgents } from '../../../packages/metatool/src/agent-isolation.js';
 
 // No OS dialogs during route fixture tests. The authorization suite separately
 // supplies refusals, failures and deliberately delayed confirmations.
@@ -12,27 +12,6 @@ vi.mock('../src/http/confirm-native-action.js', async importOriginal => ({
   ...await importOriginal<typeof import('../src/http/confirm-native-action.js')>(),
   confirmNativeAction: async () => true,
 }));
-
-const daemonRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const daemonCliDist = path.join(daemonRoot, 'dist', 'cli.js');
-
-function pnpmInvocation(): { args: string[]; command: string } {
-  const npmExecPath = process.env.npm_execpath;
-  if (npmExecPath && /\.(?:cjs|js)$/iu.test(npmExecPath)) {
-    return { command: process.execPath, args: [npmExecPath] };
-  }
-  return { command: process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm', args: [] };
-}
-
-function ensureDaemonCliBuilt() {
-  if (existsSync(daemonCliDist)) return;
-  const pnpm = pnpmInvocation();
-  execFileSync(pnpm.command, [...pnpm.args, 'run', 'build'], {
-    cwd: daemonRoot,
-    stdio: 'inherit',
-    env: process.env,
-  });
-}
 
 const TEST_DATA_DIR_SYMBOL = Symbol.for('openpixo.daemon.vitestDataDir');
 
@@ -52,8 +31,16 @@ if (!globalState[TEST_DATA_DIR_SYMBOL]) {
 // process to use one isolated data directory before any test imports server.ts,
 // so tests can never read or overwrite the developer's real repo `.pixo` data.
 process.env.PIXO_DATA_DIR = globalState[TEST_DATA_DIR_SYMBOL];
-// CLI-backed endpoints shell out through PIXO_NODE_BIN + PIXO_BIN (dist/cli.js).
-// Build the CLI artifact once per vitest process so package tests do not depend
-// on a prior manual `pnpm --filter @openpixo/daemon build`.
-ensureDaemonCliBuilt();
-process.env.PIXO_DAEMON_CLI_PATH = daemonCliDist;
+// A shell can point at a folder with saved provider keys, which would win over the data directory.
+delete process.env.PIXO_MEDIA_CONFIG_DIR;
+
+// CLI-backed endpoints shell out through PIXO_NODE_BIN + PIXO_BIN (dist/cli.js). A test
+// that lets them run checks that build with requireDaemonBuild() from helpers/daemon-build.ts.
+process.env.PIXO_DAEMON_CLI_PATH = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'cli.js');
+
+// Nothing a test starts can reach the agents or paid keys of the machine it runs on,
+// however the daemon looks for them and however often it retries. A test that needs an
+// agent puts the folder of its stand-in in front of PATH, or names it in a *_BIN setting.
+const toolsDir = mkdtempSync(path.join(tmpdir(), 'pixo-daemon-vitest-tools-'));
+process.once('exit', () => rmSync(toolsDir, { force: true, recursive: true }));
+isolateFromAgents(process.env, toolsDir);
