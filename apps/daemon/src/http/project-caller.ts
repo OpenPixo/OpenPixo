@@ -1,18 +1,19 @@
 import type { Request, RequestHandler, Response } from 'express';
-import { gamePlanIsPending, type Project } from '@openpixo/contracts';
+import { gamePlanIsPending, type ApiError, type ApiErrorCode, type Project } from '@openpixo/contracts';
 import { getProject } from '../db.js';
 import type { HttpDeps, RouteDeps } from '../server-context.js';
 import { toolTokenRegistry, type ToolOperation, type ToolTokenGrant, type ToolTokenValidationResult } from '../tool-tokens.js';
+import { sendApiError } from './api-errors.js';
 import { bearerTokenFromRequest, isAgentToken } from './tool-request-auth.js';
 
 /** The code a request gets when it has to wait until the user approves the game's plan. */
 export const GAME_PLAN_NOT_APPROVED = 'GAME_PLAN_NOT_APPROVED';
 
 export interface ProjectCallerDeps extends RouteDeps<'db' | 'authorizeProjectRequest' | 'authorizeProjectToolRequest'> {
-  http: Pick<HttpDeps, 'sendApiError' | 'isLocalSameOrigin' | 'resolvedPortRef'>;
+  http: Pick<HttpDeps, 'isLocalSameOrigin' | 'resolvedPortRef'>;
 }
 
-export interface Refusal { status: number; code: string; message: string; details?: unknown }
+export interface Refusal { status: number; code: string; message: string; details?: NonNullable<ApiError['details']> }
 export type InvalidToolToken = Extract<ToolTokenValidationResult, { ok: false }>;
 
 /** What one route asks of whoever calls it. */
@@ -61,9 +62,9 @@ export const namedTokenRefusal = ({ code, message }: InvalidToolToken): Refusal 
  */
 export async function authorizeProjectCaller(ctx: ProjectCallerDeps, req: Request, res: Response, projectId: string,
   access: ProjectCallerAccess): Promise<ProjectCaller | null> {
-  const { sendApiError, isLocalSameOrigin, resolvedPortRef } = ctx.http;
+  const { isLocalSameOrigin, resolvedPortRef } = ctx.http;
   const refuse = ({ status, code, message, details }: Refusal): null => {
-    sendApiError(res, status, code, message, ...(details === undefined ? [] : [{ details }]));
+    sendApiError(res, status, code as ApiErrorCode, message, details ? { details } : {});
     return null;
   };
   const { write, refusals = {} } = access;

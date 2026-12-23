@@ -5,7 +5,6 @@ import path from 'node:path';
 import express from 'express';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { closeDatabase, insertProject, openDatabase } from '../../src/db.js';
-import { sendApiError } from '../../src/http/api-errors.js';
 import { namedTokenRefusal, projectCallerRoute, type ProjectCallerAccess, type ProjectCallerDeps } from '../../src/http/project-caller.js';
 import { toolTokenRegistry } from '../../src/tool-tokens.js';
 
@@ -28,7 +27,7 @@ describe('the shared check for a route that works on one game', () => {
       metadata: { kind: 'other', gamePlan: { status: 'planning' } } });
     ctx = {
       db,
-      http: { sendApiError, isLocalSameOrigin: () => localOrigin, resolvedPortRef: { current: 0 } } as unknown as ProjectCallerDeps['http'],
+      http: { isLocalSameOrigin: () => localOrigin, resolvedPortRef: { current: 0 } } as unknown as ProjectCallerDeps['http'],
       authorizeProjectRequest: userStorage as unknown as ProjectCallerDeps['authorizeProjectRequest'],
       authorizeProjectToolRequest: toolStorage as unknown as ProjectCallerDeps['authorizeProjectToolRequest'],
     };

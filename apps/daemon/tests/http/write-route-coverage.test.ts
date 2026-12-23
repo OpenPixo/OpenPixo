@@ -21,8 +21,6 @@ const KNOWN_GAPS = new Set<string>([
   'POST /api/projects/:id/recipe-runs',
   'POST /api/projects/:id/recipe-runs/quote',
   'POST /api/projects/:id/recipe-runs/:runId/cancel',
-  'PUT /api/projects/:id/art-style',
-  'PUT /api/projects/:id/style-reference',
 ]);
 
 const key = (route: RouteRegistration) => `${route.method} ${route.path}`;
