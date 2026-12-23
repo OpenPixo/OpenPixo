@@ -480,6 +480,7 @@ function applyConfigValue(
 ): void {
   if (key === 'onboardingCompleted') {
     if (typeof value === 'boolean') target[key] = value;
+    else if (value === null) delete target[key];
     return;
   }
   if (key === 'agentId' || key === 'skillId') {

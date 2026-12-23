@@ -655,10 +655,30 @@ describe('app-config disabled lists', () => {
     }
   });
 
+  it('leaves alone what a write does not name, and clears what it names as null', async () => {
+    const saved = {
+      onboardingCompleted: true,
+      agentModels: { codex: { model: 'gpt-5.5' } },
+      agentCliEnv: { codex: { CODEX_HOME: 'codex-home' } },
+      disabledSkills: ['skill-a'],
+      allowSilentUpdates: true,
+      gameExperience: 'first' as const,
+    };
+    await writeAppConfig(dataDir, saved);
+    await writeAppConfig(dataDir, { agentId: 'codex' });
+    expect(await readAppConfig(dataDir)).toMatchObject({ ...saved, agentId: 'codex' });
+
+    // What `pixo config unset <key>` sends.
+    for (const key of Object.keys(saved)) await writeAppConfig(dataDir, { [key]: null });
+    const cleared = await readAppConfig(dataDir);
+    for (const key of Object.keys(saved)) expect(cleared).not.toHaveProperty(key);
+    expect(cleared.agentId).toBe('codex');
+  });
+
   it('keeps accepting whole-config writes that carry a saved image model this version no longer knows', async () => {
     await writeFile(path.join(dataDir, 'app-config.json'), JSON.stringify({ agentImageModel: 'retired-model' }), 'utf8');
     expect((await readAppConfig(dataDir)).agentImageModel).toBe('retired-model');
-    // What `pixo config set <other key>` sends: the whole config back, plus one change.
+    // What an older `pixo config set <other key>` sends: the whole config back, plus one change.
     await writeAppConfig(dataDir, { ...(await readAppConfig(dataDir)), onboardingCompleted: true });
     expect(await readAppConfig(dataDir)).toMatchObject({ agentImageModel: 'retired-model', onboardingCompleted: true });
   });
