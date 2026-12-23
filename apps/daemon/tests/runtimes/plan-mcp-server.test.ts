@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { link, mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
+import sharp from 'sharp';
 import { handlePlanRequest } from '../../src/runtimes/plan-mcp-server.js';
 
 let root: string;
@@ -21,7 +22,8 @@ beforeEach(async () => {
   await writeFile(path.join(root, 'outside'), 'outside marker');
   skills = new Map();
 
-  request.mockClear();
+  request.mockReset();
+  request.mockImplementation(async () => Response.json({ ok: true }));
 });
 
 afterEach(async () => { await rm(root, { recursive: true, force: true }); });
@@ -171,6 +173,33 @@ describe('structured planning operations', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  // 2026-12-23: `look` answers only the OpenPixo-credits agent, and `read` takes no pictures, so in all
+  // three first games the agent showed the user style pictures it had never seen, and said so.
+  it('gives the picture itself to an agent that looks with its own eyes', async () => {
+    await mkdir(path.join(project, 'concept'));
+    await writeFile(path.join(project, 'concept', 'style-1.png'),
+      await sharp({ create: { width: 3000, height: 1500, channels: 3, background: '#336699' } }).png().toBuffer());
+    request.mockImplementation(async () => Response.json({ error: { code: 'CONFLICT', message: 'open the image directly' } }, { status: 409 }));
+    const look = { action: 'look', path: 'concept/style-1.png', question: 'Is the score readable?' };
+    const { result } = await call(look) as { result: { isError: boolean; content: Array<{ type: string; text?: string; data?: string; mimeType?: string }> } };
+    expect(result.isError).toBe(false);
+    const [picture, note] = result.content;
+    expect(picture).toMatchObject({ type: 'image', mimeType: 'image/png' });
+    const { width = 0, height = 0 } = await sharp(Buffer.from(picture!.data!, 'base64')).metadata();
+    expect(width / height).toBeCloseTo(2, 1);
+    expect(width).toBeLessThanOrEqual(2048);
+    expect(note!.text).toContain('Is the score readable?');
+    expect(note!.text).not.toContain('open the image directly');
+  });
+
+  it('keeps the answer of the image viewer for the agent that needs one', async () => {
+    await mkdir(path.join(project, 'concept'));
+    await writeFile(path.join(project, 'concept', 'style-1.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0]));
+    request.mockImplementation(async () => Response.json({ answer: 'Yes, it is readable.' }));
+    const { result } = await call({ action: 'look', path: 'concept/style-1.png', question: 'Is it?' }) as { result: { content: unknown[] } };
+    expect(result.content).toEqual([{ type: 'text', text: '{"answer":"Yes, it is readable."}' }]);
   });
 
   it('names a slow request instead of blaming the call', async () => {

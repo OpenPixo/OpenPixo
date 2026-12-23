@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { lstat, open, opendir, realpath } from 'node:fs/promises';
+import { lstat, open, opendir, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { SKILLS_CWD_ALIAS } from '../cwd-aliases.js';
 import { runStdioTools, type JsonRpcRequest } from './approvals-mcp-server.js';
@@ -22,7 +22,7 @@ const FIELDS = {
 
 const PLAN_TOOL = {
   name: 'plan',
-  description: 'Inspect this game or make a style sample. list/read use relative paths and return text. read also opens the skill files listed in Project skills. For an image use look with path and question. concept needs model, prompt and a new concept/name.png path. Use wait with the returned task id. styleReference records a sample for manual guidance only. Use id for styleSet, styleInfo or recipeInfo.',
+  description: 'Inspect this game or make a style sample. list/read use relative paths and return text. read also opens the skill files listed in Project skills. For an image use look with path and question: it returns the picture, or an answer when this agent cannot see pictures. concept needs model, prompt and a new concept/name.png path. Use wait with the returned task id. styleReference records a sample for manual guidance only. Use id for styleSet, styleInfo or recipeInfo.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -102,7 +102,18 @@ async function readSkill(skills: PlanHost['skills'], relative: string): Promise<
   return inspect(dir, file, false, 48 * 1024).catch((error: unknown) => { throw error instanceof PlanRefusal ? unlistedSkill() : error; });
 }
 
-async function plan(input: unknown, host: PlanHost) {
+type Picture = { data: string; mimeType: string };
+type PlanAnswer = { text: string; isError: boolean; picture?: Picture };
+
+/** The picture for an agent that sees pictures itself, fitted the way the hosted viewer gets it. */
+async function picture(file: string): Promise<Picture> {
+  const { imageLookDataUrl } = await import('../openpixo-agent/look.js');
+  const [, mimeType, data] = /^data:([^;]+);base64,(.*)$/su.exec(await imageLookDataUrl(await readFile(file)).catch(() => '')) ?? [];
+  if (!mimeType || !data) throw refuse('That image could not be opened. Check that the picture was finished.');
+  return { data, mimeType };
+}
+
+async function plan(input: unknown, host: PlanHost): Promise<PlanAnswer> {
   const unknownAction = () => refuse(`Use one of these actions: ${Object.keys(FIELDS).join(', ')}.`);
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw unknownAction();
   const args = input as Record<string, unknown>;
@@ -137,7 +148,7 @@ async function plan(input: unknown, host: PlanHost) {
       headers: { authorization: 'Bearer ' + host.token, 'content-type': 'application/json', origin: new URL(host.base).origin },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
-    return { text: (await response.text()).slice(0, 16_384), isError: !response.ok };
+    return { text: (await response.text()).slice(0, 16_384), isError: !response.ok, status: response.status };
   }
   /**
    * The daemon answers as soon as it has progress past `since`. Asking from 0 every time got the
@@ -170,7 +181,14 @@ async function plan(input: unknown, host: PlanHost) {
     case 'recipes': return api('/api/recipes');
     case 'recipeInfo': return api('/api/recipes/' + id());
     case 'content': return api(project + '/game/content');
-    case 'look': return api('/api/tools/look', 'POST', { path: path.join(host.project, await image('path')), question: required('question') });
+    case 'look': {
+      const file = path.join(host.project, await image('path'));
+      const question = required('question');
+      const answer = await api('/api/tools/look', 'POST', { path: file, question });
+      // 409: this agent is not the OpenPixo-credits one, which cannot see pictures, so it looks for itself.
+      if (answer.status !== 409) return answer;
+      return { picture: await picture(file), text: `This is ${args.path}. Check it yourself: ${question}`, isError: false };
+    }
     case 'wait': return waitForTask('/api/media/tasks/' + id() + '/wait');
     case 'concept': {
       const output = required('path');
@@ -216,8 +234,8 @@ export async function handlePlanRequest(request: JsonRpcRequest, host: PlanHost)
     return { ...rpc, error: { code: -32601, message: 'Unknown planning tool.' } };
   }
   try {
-    const { text, isError } = await plan(request.params.arguments, host);
-    return { ...rpc, result: { content: [{ type: 'text', text }], isError } };
+    const { text, isError, picture: seen } = await plan(request.params.arguments, host);
+    return { ...rpc, result: { content: [...(seen ? [{ type: 'image', ...seen }] : []), { type: 'text', text }], isError } };
   } catch (error) {
     // Never expose filesystem or transport exception text to the agent.
     const message = error instanceof PlanRefusal ? error.message
