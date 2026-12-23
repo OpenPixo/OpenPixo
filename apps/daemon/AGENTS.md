@@ -42,6 +42,35 @@ Edit TypeScript sources and leave generated `dist/` output alone.
    Support `--json` and `--prompt-file <path|->` for long prompts. Explain any
    genuinely inapplicable surface in the PR.
 
+### Who may call a write route
+
+An agent's shell reaches every `/api/*` route on this machine, so a route that
+forgets to look at the caller silently works for it. Every POST, PUT, PATCH and
+DELETE route gives one of these answers, and
+`tests/http/write-route-coverage.test.ts` fails for a route that gives none.
+
+| The route | Do this |
+| --- | --- |
+| works on the game in its path | Wrap the handler in `projectCallerRoute` from `src/http/project-caller.ts` |
+| belongs to the user alone and its handler ignores tokens | Add it to `USER_ONLY_ROUTES` in `src/http/agent-token-boundary.ts` |
+| is a user action the desktop app confirms | Add it to `HOST_ACTIONS` in `packages/contracts/src/api/user-approval.ts` and call `requireUserApproval` |
+| learns its game from the body or a run, or checks another way | Call `authorizeProjectCaller` where there is a game, and name the route in `tests/http/write-route-exceptions.ts` with its kind and reason |
+
+- The shared check runs token, game, local origin, storage access and plan
+  approval in that order. State the `operation` a token needs and whether the
+  request is a `write`. Never copy those steps into a route.
+- An agent's write waits for the user to approve the plan. Set
+  `whilePlanning: true` only for a step of planning itself, such as choosing the
+  art style, and list the route in `ALLOWED_WHILE_PLANNING` with the reason.
+- `authorizeProjectRequest` and `authorizeProjectToolRequest` decide storage
+  access only. Neither looks at a token, so neither is enough on its own.
+- Keep a route's present refusal code and text through `refusals`. The CLI and
+  the prompts act on them.
+- An `open` exception is the one claim nothing checks. Its reason says what an
+  agent could do with the route and why that is fine.
+- Before tightening a route, check which `pixo` commands call it with a token.
+  A request without one counts as the user's.
+
 ### Project access and user approvals
 
 - Read the [daemon data directory contract](../../docs/daemon-data-directory.md)
