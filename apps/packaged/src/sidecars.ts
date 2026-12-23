@@ -89,12 +89,54 @@ const PACKAGED_DESKTOP_HANDOFF_ENV_KEYS = [
   "PIXO_UPDATE_PLATFORM",
 ] as const;
 
-function shouldForwardPackagedChildEnv(key: string, includeProviderSecrets = false): boolean {
+/**
+ * Where Windows keeps programs and user files. The daemon looks for the user's
+ * tools there (Unity Hub editors, Godot, Node.js, agent CLIs) and hands the
+ * same folders to the agents it starts.
+ *
+ * `ComSpec` and `PATHEXT` are left out on purpose. Terminals open `ComSpec`
+ * when it is set and PowerShell otherwise, and a broken inherited `PATHEXT`
+ * hides every installed program.
+ */
+const PACKAGED_DAEMON_WINDOWS_FOLDER_KEYS = [
+  "ALLUSERSPROFILE",
+  "APPDATA",
+  "CommonProgramFiles",
+  "CommonProgramFiles(x86)",
+  "CommonProgramW6432",
+  "HOMEDRIVE",
+  "HOMEPATH",
+  "LOCALAPPDATA",
+  "ProgramData",
+  "ProgramFiles",
+  "ProgramFiles(x86)",
+  "ProgramW6432",
+  "PUBLIC",
+  "SystemDrive",
+  "SystemRoot",
+  "TEMP",
+  "TMP",
+  "USERPROFILE",
+  "windir",
+] as const;
+
+// Windows treats `ProgramFiles` and `PROGRAMFILES` as one variable, and what
+// started the app decides the spelling.
+const PACKAGED_DAEMON_WINDOWS_FOLDERS = new Set<string>(
+  PACKAGED_DAEMON_WINDOWS_FOLDER_KEYS.map((key) => key.toUpperCase()),
+);
+
+/** `forDaemon` adds the provider keys and Windows folders the web process never gets. */
+function shouldForwardPackagedChildEnv(key: string, forDaemon = false): boolean {
   return (
     PACKAGED_CHILD_ENV_ALLOWLIST.includes(
       key as (typeof PACKAGED_CHILD_ENV_ALLOWLIST)[number],
     ) ||
-    (includeProviderSecrets && (key.endsWith("_API_KEY") || key.endsWith("_TOKEN")))
+    (forDaemon && (
+      key.endsWith("_API_KEY")
+      || key.endsWith("_TOKEN")
+      || PACKAGED_DAEMON_WINDOWS_FOLDERS.has(key.toUpperCase())
+    ))
   );
 }
 
@@ -656,13 +698,13 @@ export function resolvePackagedPathEnv(basePath = process.env.PATH ?? "", fallba
 
 export function resolvePackagedChildBaseEnv(
   env: NodeJS.ProcessEnv = process.env,
-  includeProviderSecrets = false,
+  forDaemon = false,
   systemProxyEnv: NodeJS.ProcessEnv = resolveSystemProxyEnv(),
   includeSystemProxyEnv = true,
 ): NodeJS.ProcessEnv {
   const forwardedEnv: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(env)) {
-    if (value != null && value.length > 0 && shouldForwardPackagedChildEnv(key, includeProviderSecrets)) {
+    if (value != null && value.length > 0 && shouldForwardPackagedChildEnv(key, forDaemon)) {
       forwardedEnv[key] = value;
     }
   }

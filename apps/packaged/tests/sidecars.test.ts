@@ -435,6 +435,39 @@ describe('packaged child Vite+ environment forwarding', () => {
     expect(env.RANDOM_INTERNAL_FLAG).toBeUndefined();
   });
 
+  // Unity Hub editors were not found by the installed app: `unity-locate.ts` asks for ProgramFiles
+  // and APPDATA, and the daemon's environment had neither.
+  const WINDOWS_USER_ENV = {
+    ALLUSERSPROFILE: 'C:\\ProgramData',
+    APPDATA: 'C:\\Users\\Ada\\AppData\\Roaming',
+    LOCALAPPDATA: 'C:\\Users\\Ada\\AppData\\Local',
+    // Git Bash and some launchers spell it in capitals; Windows treats both as one variable.
+    PROGRAMFILES: 'C:\\Program Files',
+    'ProgramFiles(x86)': 'C:\\Program Files (x86)',
+    ProgramData: 'C:\\ProgramData',
+    SystemDrive: 'C:',
+    SystemRoot: 'C:\\Windows',
+    USERPROFILE: 'C:\\Users\\Ada',
+  };
+
+  it('tells the daemon where Windows keeps programs and user files', () => {
+    expect(resolvePackagedChildBaseEnv(WINDOWS_USER_ENV, true, {}, false)).toEqual(WINDOWS_USER_ENV);
+  });
+
+  it('keeps provider keys, the Windows folders and everything else unlisted from the web process', () => {
+    const parent = { ...WINDOWS_USER_ENV, FAL_KEY: 'fal', OPENAI_API_KEY: 'sk', GITHUB_TOKEN: 'ghp', AWS_SECRET_ACCESS_KEY: 'aws' };
+    expect(resolvePackagedChildBaseEnv(parent, false, {})).toEqual({});
+    const daemon = resolvePackagedChildBaseEnv(parent, true, {}, false);
+    expect(daemon).toMatchObject({ OPENAI_API_KEY: 'sk', GITHUB_TOKEN: 'ghp' });
+    expect(daemon).not.toHaveProperty('AWS_SECRET_ACCESS_KEY');
+  });
+
+  it('leaves out ComSpec and PATHEXT, which would change what the installed daemon runs', () => {
+    // Terminals open ComSpec when it is set (PowerShell otherwise), and a broken inherited
+    // PATHEXT hides every installed program.
+    expect(resolvePackagedChildBaseEnv({ ComSpec: 'C:\\Windows\\system32\\cmd.exe', PATHEXT: '.CPL' }, true, {}, false)).toEqual({});
+  });
+
   it('puts the bundled Node.js after everything else so a Node the user installed still wins', () => {
     const userNode = join(tmpdir(), 'user-node');
     const bundled = join(tmpdir(), 'resources', 'openpixo', 'bin', 'libexec', 'node');
