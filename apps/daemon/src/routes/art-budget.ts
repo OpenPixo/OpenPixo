@@ -15,6 +15,7 @@ import {
 import { accountError } from '../account/errors.js';
 import { getProject } from '../db.js';
 import type { ArtBudgetLedger } from '../game/art-budget.js';
+import { picksHostedImages } from '../game/media-contract.js';
 import { bearerTokenFromRequest, isAgentToken } from '../http/tool-request-auth.js';
 import { requireUserApproval, sendRunStarted, UNSIGNED_WHILE_RUNNING_MESSAGE, type UserApproval } from '../http/user-approval.js';
 import type { RouteDeps } from '../server-context.js';
@@ -95,6 +96,8 @@ export function approveArtForUser(deps: Pick<ArtBudgetDeps, 'ledger' | 'isProjec
 export interface RegisterArtBudgetRoutesDeps extends RouteDeps<'db' | 'http' | 'authorizeProjectRequest'>, ArtBudgetDeps {
   /** Own image tools connected on this machine. */
   readImageTools: () => Promise<readonly string[]>;
+  /** The image model the user picked (`agentImageModel`), or undefined for automatic. */
+  readAgentImageModel: () => Promise<string | undefined>;
 }
 
 /**
@@ -131,8 +134,9 @@ export function registerArtBudgetRoutes(app: Express, ctx: RegisterArtBudgetRout
   async function userState(id: string): Promise<ArtBudgetResponse> {
     const account = await accountFacts(id);
     const ownImageTool = (await ctx.readImageTools().catch(() => [])).length > 0;
-    return { ...ledgerState(id), account, ownImageTool,
-      suggestedCredits: suggestedArtBudgetCredits(account.availableCredits, ownImageTool) };
+    const creditsChosen = picksHostedImages(await ctx.readAgentImageModel().catch(() => undefined));
+    return { ...ledgerState(id), account, ownImageTool, creditsChosen,
+      suggestedCredits: suggestedArtBudgetCredits(account.availableCredits, ownImageTool && !creditsChosen) };
   }
 
   const isPlanning = (id: string) => gamePlanIsPending(getProject(ctx.db, id)?.metadata);

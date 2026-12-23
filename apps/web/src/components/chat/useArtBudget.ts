@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import type { ArtBudgetResponse } from '@openpixo/contracts';
 import { fetchArtBudget, isArtBudgetResponse } from '../../state/art-budget';
+import { AGENT_IMAGE_MODEL_CHANGED_EVENT } from '../agent-image-model/agent-image-model';
 
 /** Often enough that the line visibly moves as images are made. */
 const RUNNING_POLL_MS = 5_000;
@@ -91,7 +92,11 @@ export function useArtBudget(projectId: string | null | undefined, { enabled, st
     if (!enabled || !projectId) return undefined;
     void refresh();
     const timer = streaming ? setInterval(() => { void refresh(); }, RUNNING_POLL_MS) : null;
+    // Picking credits (or an own tool) for images decides whether the project needs a budget.
+    const onPick = () => { void refresh(); };
+    window.addEventListener(AGENT_IMAGE_MODEL_CHANGED_EVENT, onPick);
     return () => {
+      window.removeEventListener(AGENT_IMAGE_MODEL_CHANGED_EVENT, onPick);
       if (timer) clearInterval(timer);
     };
   }, [enabled, projectId, refresh, streaming]);

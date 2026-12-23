@@ -14,20 +14,21 @@ export function unclaimedApprovalCredits(state: ArtBudgetResponse | null | undef
 
 export type ArtBudgetLineState =
   | { kind: 'hidden' }
-  /** Nothing is set, and credits are the only way this project can get art from the agent. */
-  | { kind: 'offer' }
+  /** Nothing is set, and credits are the only way this project can get art from the agent, or the one the user picked (`chosen`). */
+  | { kind: 'offer'; chosen?: boolean }
   | { kind: 'usage'; used: number; limit: number };
 
 /**
  * What the line above the composer says once planning is over. A person with an own
- * image tool and no budget has no use for it, and neither has anyone signed out, so
- * they see nothing at all.
+ * image tool and no budget has no use for it unless they picked credits for images, which
+ * draw nothing without a budget. Anyone signed out sees nothing at all.
  */
 export function artBudgetLine(state: ArtBudgetResponse | null): ArtBudgetLineState {
   if (!state?.account?.signedIn) return { kind: 'hidden' };
   if (state.budget && state.budget.limitCredits > 0) {
     return { kind: 'usage', used: state.budget.usedCredits, limit: state.budget.limitCredits };
   }
+  if (state.creditsChosen) return { kind: 'offer', chosen: true };
   return state.ownImageTool ? { kind: 'hidden' } : { kind: 'offer' };
 }
 

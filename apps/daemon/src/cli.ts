@@ -6054,7 +6054,7 @@ Common options:
       return;
     }
     case 'wait': {
-      const { RUN_WAIT_USAGE, RunWaitTimeout, waitForRunEnd } = await import('./run-wait-cli.js');
+      const { RUN_WAIT_USAGE, RunWaitTimeout, runWaitSummary, waitForRunEnd } = await import('./run-wait-cli.js');
       const id = positionalArgs(rest, new Set([...PROJECT_RESOURCE_STRING_FLAGS, 'timeout']))[0];
       const timeoutSeconds = flags.timeout === undefined ? undefined : Number(flags.timeout);
       if (!id || (timeoutSeconds !== undefined && !(timeoutSeconds > 0))) {
@@ -6072,7 +6072,7 @@ Common options:
         process.exit(1);
       }
       if (flags.json) process.stdout.write(JSON.stringify(result, null, 2) + '\n');
-      else console.log(`[run] ${result.runId} ${result.status} after ${(result.waitedMs / 1000).toFixed(1)} s`);
+      else console.log(runWaitSummary(result));
       if (result.status !== 'succeeded') process.exitCode = 1;
       return;
     }

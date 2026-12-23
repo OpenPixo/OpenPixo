@@ -26,7 +26,7 @@
  * 当前 todo 不改变 `activity`,只当细节(`step`):「正在编写代码 · 实现跳跃手感」。
  * 优先用 Claude TodoWrite 的 `activeForm`(它本来就是进行时的人话),其次 `content`。
  */
-import { isTodoWriteToolName, type ChatRunStatus, type PersistedAgentEvent, type ProjectMediaTask } from '@openpixo/contracts';
+import { isTodoWriteToolName, turnCutShortReason, type ChatRunStatus, type PersistedAgentEvent, type ProjectMediaTask } from '@openpixo/contracts';
 import { splitOnQuestionForms } from '../../artifacts/question-form';
 import { isMediaGenerateCommand } from './build-turn-blocks';
 import { mediaWaitCall } from './host-calls';
@@ -53,6 +53,8 @@ export type RunActivity =
   | 'awaitingApproval'
   | 'reconnecting'
   | 'done'
+  /** The run ended normally, but a limit stopped it before the work was done. */
+  | 'cutShort'
   | 'failed'
   | 'stopped';
 
@@ -130,7 +132,7 @@ export function deriveRunStatusLine(input: RunStatusInput): RunStatusLine {
   const { latest } = input;
   if (!latest) return input.streaming ? { activity: 'starting', tone: 'busy' } : { activity: 'idle', tone: 'idle' };
   const running = input.streaming || isActive(latest.runStatus);
-  if (!running) return settledLine(latest.runStatus, input.awaitingAnswer === true);
+  if (!running) return settledLine(latest, input.awaitingAnswer === true);
 
   const step = currentStep(input.todos);
   const base = (activity: RunActivity, tone: RunStatusTone = 'busy'): RunStatusLine => ({
@@ -158,11 +160,16 @@ export function deriveRunStatusLine(input: RunStatusInput): RunStatusLine {
   return base('thinking');
 }
 
-function settledLine(status: ChatRunStatus | undefined, awaitingAnswer: boolean): RunStatusLine {
+function settledLine(latest: NonNullable<RunStatusInput['latest']>, awaitingAnswer: boolean): RunStatusLine {
+  const status = latest.runStatus;
   if (awaitingAnswer) return { activity: 'awaitingAnswer', tone: 'attention' };
   if (status === 'failed') return { activity: 'failed', tone: 'error' };
   if (status === 'canceled') return { activity: 'stopped', tone: 'idle' };
-  if (status === 'succeeded') return { activity: 'done', tone: 'success' };
+  if (status === 'succeeded') {
+    return turnCutShortReason(latest.events)
+      ? { activity: 'cutShort', tone: 'attention' }
+      : { activity: 'done', tone: 'success' };
+  }
   // 没有 runStatus 的老消息 / 宿主自己补发的消息:没有一轮可讲,就当闲着
   return { activity: 'idle', tone: 'idle' };
 }

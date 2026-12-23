@@ -5,6 +5,7 @@ import {
   OPENPIXO_MODEL3D_SERVICES,
   type GetMediaCapabilitiesResponse,
   type InputField,
+  type RecipeSummary,
   type OpenPixoGenerationAspect,
   type OpenPixoGenerationResolution,
   type OpenPixoGenerationService,
@@ -14,6 +15,7 @@ import {
   type RecipeRun,
 } from '@openpixo/contracts';
 import { estimateGenerationCredits } from '../studio/hosted-estimate';
+import { missingRecipeCapabilities } from '../studio/media-capabilities';
 
 /**
  * What the 生成 view makes (specs/current/asset-generator.md §4): each kind is one
@@ -204,10 +206,17 @@ export function generateFormReady(form: GenerateForm): boolean {
   return true;
 }
 
-/** True when a tool of the user's own makes this kind, so nothing is spent. */
+/** True when a tool of the user's own makes this kind, so nothing is spent. Not for images once the user picked credits for them. */
 export function ownToolMakes(form: GenerateForm, media: GetMediaCapabilitiesResponse | null): boolean {
+  if (form.kind === 'image' && media?.hosted?.imagesFirst) return false;
   const capability = form.kind === 'image' && form.references.length ? 'i2i' : KIND_SPECS[form.kind].capability;
   return media?.capabilities?.[capability]?.configured === true;
+}
+
+/** The same for a preset, which says what it needs. */
+export function ownToolMakesPreset(preset: Pick<RecipeSummary, 'surface' | 'requires'> | null, media: GetMediaCapabilitiesResponse | null): boolean {
+  if (!media || !preset?.requires.length || (preset.surface === 'image' && media.hosted?.imagesFirst)) return false;
+  return missingRecipeCapabilities(preset, media).length === 0;
 }
 
 /** The hosted service this form is priced on when it is paid with credits. */

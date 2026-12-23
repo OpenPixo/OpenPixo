@@ -10,6 +10,7 @@ import {
   type TrackingRunTerminalTrigger,
   type RunTaskLineageProps,
 } from '@openpixo/contracts/analytics';
+import type { TurnCutShortReason } from '@openpixo/contracts';
 
 import { appendMessageStatusEvent } from '../db.js';
 import {
@@ -100,6 +101,7 @@ interface DurableRunState extends RestartRecoverableDurableRunState, RestartReco
   createdAt: number;
   artifactCount?: number;
   endedWithUnfinishedWork?: boolean;
+  cutShort?: TurnCutShortReason;
   userPrompt?: string;
   model?: string;
   resolvedModelId?: string;

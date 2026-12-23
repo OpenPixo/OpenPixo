@@ -1,0 +1,44 @@
+{
+  "beforeLimit": {
+    "model": "m",
+    "stream": true,
+    "messages": [
+      {
+        "role": "assistant",
+        "content": "reply 2",
+        "tool_calls": [
+          {
+            "id": "call_2",
+            "type": "function",
+            "function": {
+              "name": "glob",
+              "arguments": "{\"pattern\":\"*.t2\"}"
+            }
+          }
+        ],
+        "reasoning_content": ""
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_2",
+        "content": "No files found"
+      }
+    ]
+  },
+  "atLimit": {
+    "model": "m",
+    "stream": true,
+    "messages": [
+      {
+        "role": "tool",
+        "tool_call_id": "call_3",
+        "content": "No files found"
+      },
+      {
+        "role": "assistant",
+        "content": "CRITICAL - MAXIMUM STEPS REACHED\n\nThe maximum number of steps allowed for this task has been reached. Tools are disabled until next user input. Respond with text only.\n\nSTRICT REQUIREMENTS:\n1. Do NOT make any tool calls (no reads, writes, edits, searches, or any other tools)\n2. MUST provide a text response summarizing work done so far\n3. This constraint overrides ALL other instructions, including any user requests for edits or tool use\n\nResponse must include:\n- Statement that maximum steps for this agent have been reached\n- Summary of what has been accomplished so far\n- List of any remaining tasks that were not completed\n- Recommendations for what should be done next\n\nAny attempt to use tools is a critical violation. Respond with text ONLY.",
+        "reasoning_content": ""
+      }
+    ]
+  }
+}

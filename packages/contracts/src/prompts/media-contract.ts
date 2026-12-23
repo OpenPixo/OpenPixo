@@ -426,8 +426,8 @@ const UNAVAILABLE_IMAGE_CHOICE_SENTENCES: Readonly<Record<AgentImageModelUnavail
   },
   'needs-art-budget': {
     why: `it spends ${PRODUCT_NAME} credits, which needs a sign-in and an art budget with credits left for this project`,
-    en: `The ${PRODUCT_NAME} image model you picked needs an art budget for this project, so I used another one. You can set the budget once this turn ends.`,
-    zh: `你选的 ${PRODUCT_NAME} 生图要先给这个项目设好美术预算，这次先换了一个 —— 这一轮结束后可以设预算。`,
+    en: `The ${PRODUCT_NAME} image model you picked needs an art budget for this project, so I used another one. You can set the budget above the message box once this turn ends.`,
+    zh: `你选的 ${PRODUCT_NAME} 生图要先给这个项目设好美术预算，这次先换了一个 —— 这一轮结束后可以在输入框上方设预算。`,
   },
   'unknown-model': {
     why: 'this version has no such text-to-image model',

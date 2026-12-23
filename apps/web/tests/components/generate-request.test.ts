@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { OpenPixoGenerationService, RecipeRun } from '@openpixo/contracts';
 import {
-  fileNameFrom, formFromRun, generateEstimate, generateFormReady, generateRequest, initialGenerateForm, ownToolMakes, presetEstimate, presetFitsBox,
+  fileNameFrom, formFromRun, generateEstimate, generateFormReady, generateRequest, initialGenerateForm, ownToolMakes, ownToolMakesPreset, presetEstimate, presetFitsBox,
   presetKind, presetReady, presetRequest, sizeOffer, withKind, withPreset, withStyle, type PresetRecipe,
 } from '../../src/components/generate/generate-request';
 
@@ -54,6 +54,16 @@ describe('the 生成 request', () => {
     expect(ownToolMakes({ ...initialGenerateForm('image'), text: 'x', references: ['a.png'] }, media)).toBe(false);
     expect(ownToolMakes(initialGenerateForm('sfx'), media)).toBe(false);
     expect(ownToolMakes(initialGenerateForm('image'), null)).toBe(false);
+  });
+
+  it('shows the credit price of an image when the user picked credits, whatever own tool is there', () => {
+    const media = { capabilities: { t2i: { configured: true, providers: ['codex'] }, sfx: { configured: true, providers: ['own'] } },
+      hosted: { paidWith: 'credits' as const, artBudget: null, imagesFirst: true } };
+    expect(ownToolMakes({ ...initialGenerateForm('image'), text: 'x' }, media)).toBe(false);
+    expect(ownToolMakes(initialGenerateForm('sfx'), media)).toBe(true);
+    expect(ownToolMakesPreset({ surface: 'image', requires: ['t2i'] }, media)).toBe(false);
+    expect(ownToolMakesPreset({ surface: 'audio', requires: ['sfx'] }, media)).toBe(true);
+    expect(ownToolMakesPreset({ surface: 'image', requires: ['t2i'] }, { capabilities: media.capabilities })).toBe(true);
   });
 
   it('estimates every candidate on the service it will be priced on', () => {

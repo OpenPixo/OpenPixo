@@ -3,6 +3,7 @@ import type { ArtBudgetResponse } from '@openpixo/contracts';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ArtBudgetLine } from '../../../src/components/chat/ArtBudgetLine';
+import { AGENT_IMAGE_MODEL_CHANGED_EVENT } from '../../../src/components/agent-image-model/agent-image-model';
 import { en } from '../../../src/i18n/locales/en';
 import { zhCN } from '../../../src/i18n/locales/zh-CN';
 import { budgetTone } from '../../../src/components/chat/primitives/ProgressBar';
@@ -50,6 +51,7 @@ describe('what the line says', () => {
     ['signed out with a budget', state({ account: { signedIn: false, availableCredits: null, maxCredits: null, imageCredits: 4 } }), 'hidden'],
     ['an own tool and no budget', state({ budget: null, ownImageTool: true }), 'hidden'],
     ['an own tool and a budget of 0', state({ budget: { ...budget, limitCredits: 0, usedCredits: 0, remainingCredits: 0 }, ownImageTool: true }), 'hidden'],
+    ['credits picked for images beside an own tool', state({ budget: null, ownImageTool: true, creditsChosen: true }), 'offer'],
     ['no budget and no own tool', state({ budget: null }), 'offer'],
     ['a budget of 0 and no own tool', state({ budget: { ...budget, limitCredits: 0, usedCredits: 0, remainingCredits: 0 } }), 'offer'],
     ['a budget', state(), 'usage'],
@@ -118,6 +120,20 @@ describe('the art budget line', () => {
     await act(async () => {});
     expect(isOpen()).toBe(false);
     expect(screen.getByTestId('art-budget-change').getAttribute('tabindex')).toBe('-1');
+  });
+
+  it('opens as soon as the user picks credits for images, and says a budget comes first', async () => {
+    const daemon = stubDaemon(state({ budget: null, ownImageTool: true }));
+    renderLine();
+    await waitFor(() => expect(daemon.fetchMock).toHaveBeenCalled());
+    await act(async () => {});
+    expect(isOpen()).toBe(false);
+    daemon.setState(state({ budget: null, ownImageTool: true, creditsChosen: true }));
+    // What the Settings select and the composer chip send once the pick is saved.
+    act(() => { window.dispatchEvent(new Event(AGENT_IMAGE_MODEL_CHANGED_EVENT)); });
+    await waitFor(() => expect(isOpen()).toBe(true));
+    expect(screen.getByTestId('art-budget-summary').textContent).toBe(en['chat.artBudget.unsetChosen']);
+    expect(screen.getByTestId('art-budget-change').textContent).toBe(en['chat.artBudget.set']);
   });
 
   it('offers a budget on a project with no plan, signed in with no own tool', async () => {

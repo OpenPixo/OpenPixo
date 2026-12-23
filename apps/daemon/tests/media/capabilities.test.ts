@@ -73,6 +73,7 @@ interface CapabilitiesExtras {
   media?: Record<string, unknown>;
   auth?: Record<string, unknown>;
   projectStore?: Record<string, unknown>;
+  appConfig?: Record<string, unknown>;
   request?: Partial<Request>;
 }
 
@@ -111,7 +112,7 @@ async function capabilitiesResponse(
       readMaskedConfig: readConfig,
       ...extras.media,
     }),
-    appConfig: functionProxy(),
+    appConfig: extras.appConfig ?? functionProxy(),
     nativeDialogs: functionProxy(),
     projectStore: functionProxy(extras.projectStore),
     projectFiles: functionProxy(),
@@ -356,6 +357,12 @@ describe('GET /api/media/capabilities for a signed-in credits user', () => {
       expect(status.providers).not.toContain('openpixo');
       if (capability !== 'i2v-loop' && capability !== 'remove-bg') expect(status.hosted?.recipesOnly).toBeUndefined();
     }
+  });
+
+  it('says when the user picked credits for images, so a page shows their price', async () => {
+    const appConfig = (agentImageModel?: string) => functionProxy({ readAppConfig: async () => ({ agentImageModel }) });
+    expect((await signedIn({ appConfig: appConfig('openpixo-image') })).body.hosted).toEqual({ paidWith: 'credits', artBudget: null, imagesFirst: true });
+    expect((await signedIn({ appConfig: appConfig('codex-image') })).body.hosted).toEqual({ paidWith: 'credits', artBudget: null });
   });
 
   it('never names the upstream media vendor', async () => {

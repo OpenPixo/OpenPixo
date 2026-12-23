@@ -4191,6 +4191,13 @@ export interface Dict {
   'assistant.unfinishedDetail': string;
   'assistant.unfinishedMore': string;
   'assistant.continueRemaining': string;
+  /* A turn that a limit ended early. The two messages are what the continue button sends. */
+  'assistant.cutShortLabel': string;
+  'assistant.cutShortOutputDetail': string;
+  'assistant.cutShortStepsDetail': string;
+  'assistant.continueCutShort': string;
+  'assistant.cutShortOutputMessage': string;
+  'assistant.cutShortStepsMessage': string;
   'chat.resumeRunCta': string;
   'chat.runError.contactSupportCta': string;
   'chat.runError.exportLogsCta': string;
@@ -4603,6 +4610,7 @@ export interface Dict {
   'chat.artBudget.ownTool': string;
   'chat.artBudget.usage': string;
   'chat.artBudget.unset': string;
+  'chat.artBudget.unsetChosen': string;
   'chat.artBudget.change': string;
   'chat.artBudget.set': string;
   'chat.artBudget.save': string;
@@ -4674,6 +4682,7 @@ export interface Dict {
   'chat.status.awaitingApproval': string;
   'chat.status.reconnecting': string;
   'chat.status.done': string;
+  'chat.status.cutShort': string;
   'chat.status.failed': string;
   'chat.status.stopped': string;
   'chat.status.label': string;
@@ -4818,6 +4827,7 @@ export interface Dict {
   'gameRun.reason.MISSING_TOOL': string;
   'gameRun.reason.START_FAILED': string;
   'gameRun.reason.START_TIMEOUT': string;
+  'gameRun.reason.WRONG_PORT': string;
   'gameRun.reason.PROCESS_EXITED': string;
   // Game run, dependency install and new-game dialog
   'game.dialog.createParent': string;
@@ -5002,6 +5012,7 @@ export interface Dict {
   'agentImageModel.automaticNow': string;
   'agentImageModel.automaticNowShort': string;
   'agentImageModel.automaticHint': string;
+  'agentImageModel.hostedHint': string;
   'agentImageModel.none': string;
   'agentImageModel.chipTitle': string;
   'agentImageModel.codexOption': string;
@@ -5047,6 +5058,7 @@ export interface Dict {
   'gameVerify.visual.stale': string;
   'gameVerify.visual.reviewed': string;
   'gameRun.reason.NODE_MISSING': string;
+  'gameRun.reason.NPM_MISSING': string;
   'gameRun.reason.PACKAGE_MANAGER_MISSING': string;
   'gameRun.reason.INSTALL_BUSY': string;
   'gameRun.reason.INSTALL_FAILED': string;

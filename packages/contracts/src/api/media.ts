@@ -157,7 +157,12 @@ export interface MediaCapabilitiesArtBudget {
 export interface GetMediaCapabilitiesResponse {
   capabilities: Record<string, MediaCapabilityStatus>;
   /** Signed in: credits are available. `artBudget` is null when the request names no project. */
-  hosted?: { paidWith: 'credits'; artBudget: MediaCapabilitiesArtBudget | null };
+  hosted?: {
+    paidWith: 'credits';
+    artBudget: MediaCapabilitiesArtBudget | null;
+    /** The user picked credits as the image model: image recipes are paid before any own tool is used. */
+    imagesFirst?: boolean;
+  };
 }
 
 /**

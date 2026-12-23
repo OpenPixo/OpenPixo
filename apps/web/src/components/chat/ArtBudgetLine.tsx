@@ -91,7 +91,7 @@ export function ArtBudgetLine({
             <span className={styles.summary} data-testid="art-budget-summary">
               {line.kind === 'usage'
                 ? t('chat.artBudget.usage', { used: line.used, limit: line.limit })
-                : t('chat.artBudget.unset')}
+                : t(line.kind === 'offer' && line.chosen ? 'chat.artBudget.unsetChosen' : 'chat.artBudget.unset')}
             </span>
             {line.kind === 'usage' ? (
               <ProgressBar

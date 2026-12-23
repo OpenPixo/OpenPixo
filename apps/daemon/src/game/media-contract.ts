@@ -28,6 +28,11 @@ const AGENT_DISPATCHABLE_PROVIDERS: ReadonlySet<string> = new Set(MEDIA_PROVIDER
 /** Own tools first, like first-run setup (`setup-readiness.ts`): their providers may charge separately. */
 const CODEX_IMAGE_MODEL = 'codex-image';
 
+/** The user picked a model paid with OpenPixo credits (`agentImageModel`). */
+export function picksHostedImages(agentImageModel: string | null | undefined): boolean {
+  return agentImageModel ? findTextToImageModel(agentImageModel.trim())?.provider === OPENPIXO_MEDIA_PROVIDER_ID : false;
+}
+
 /**
  * Whether the image model the user picked (`agentImageModel`) can run with these
  * providers. A hosted one runs only when the art budget can pay, so picking it never

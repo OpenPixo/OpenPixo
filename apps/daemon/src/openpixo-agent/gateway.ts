@@ -5,6 +5,7 @@ import { agentRequestUsage } from '../account/agent-gateway.js';
 import { AccountError } from '../account/errors.js';
 import { record } from '../account/supabase.js';
 import { isLoopbackPeerAddress } from '../http/local-daemon-request.js';
+import { isOpenCodeStepLimitRequest } from '../runtimes/turn-cut-short.js';
 import { fitInlineImages, type FittedImageCache } from './inline-images.js';
 
 /**
@@ -59,6 +60,8 @@ interface RunState {
   reasoningEffort: OpenPixoAgentReasoningEffort | null;
   cutsInARow: number;
   context: string | null;
+  /** The agent's latest request was OpenCode's last one for this turn. */
+  atStepLimit: boolean;
 }
 
 /**
@@ -144,7 +147,7 @@ export class OpenPixoAgentGateway {
     const existing = this.runs.get(runId);
     if (existing) { existing.onUsage = onUsage; existing.reasoningEffort = reasoningEffort; existing.context = context; return existing.token.toString(); }
     const token = randomBytes(32).toString('base64url');
-    this.runs.set(runId, { token: Buffer.from(token), usage: emptyUsage(runId), terminalError: null, onUsage, reasoningEffort, cutsInARow: 0, context });
+    this.runs.set(runId, { token: Buffer.from(token), usage: emptyUsage(runId), terminalError: null, onUsage, reasoningEffort, cutsInARow: 0, context, atStepLimit: false });
     return token;
   }
 
@@ -165,6 +168,11 @@ export class OpenPixoAgentGateway {
 
   terminalError(runId: string): RunTerminalError | null {
     return this.runs.get(runId)?.terminalError ?? null;
+  }
+
+  /** Whether the run's agent used up its steps, so its last reply is a report and not an ending. */
+  stoppedAtStepLimit(runId: string): boolean {
+    return this.runs.get(runId)?.atStepLimit === true;
   }
 
   /**
@@ -298,6 +306,7 @@ export class OpenPixoAgentGateway {
     if (!Buffer.isBuffer(req.body) || req.body.length === 0) return sendError(res, 400, 'AGENT_REQUEST_INVALID', 'Expected a JSON body.');
     const body = await fitInlineImages(req.body, this.fittedImages, MAX_REQUEST_BYTES);
     if (body.length > MAX_REQUEST_BYTES) return sendError(res, 413, 'AGENT_REQUEST_INVALID', 'Request too large.');
+    state.atStepLimit = isOpenCodeStepLimitRequest(body);
 
     if (state.cutsInARow >= MAX_CUTS_IN_A_ROW) {
       state.terminalError ??= { code: 'AGENT_EXECUTION_FAILED', message: TOO_MANY_CUTS_MESSAGE };

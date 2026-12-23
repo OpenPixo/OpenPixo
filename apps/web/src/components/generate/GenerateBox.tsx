@@ -26,7 +26,7 @@ import { formatCredits } from '../account/account-format';
 import { SignInPanel } from '../account/CloudSignIn';
 import { Icon } from '../Icon';
 import { localizedRecipeCopy, localizedRecipeInputs } from '../studio/localization';
-import { missingRecipeCapabilities } from '../studio/media-capabilities';
+import { AGENT_IMAGE_MODEL_CHANGED_EVENT } from '../agent-image-model/agent-image-model';
 import { studioMedia, studioRecipeDetail, studioServices, useCacheEntry } from '../studio/studio-cache';
 import { StyleChoices, StyleThumbnail } from '../studio/StylePicker';
 import { StyleReferenceToggle } from '../studio/StyleReferenceToggle';
@@ -35,7 +35,7 @@ import { leadExample, PresetCards, recipeExampleUrl, type PresetSample } from '.
 import { ReferenceUpload, type UploadedReference } from './ReferenceUpload';
 import { CountPicker, ShapePicker } from './SizePopover';
 import {
-  AUDIO_KINDS, KIND_SPECS, generateEstimate, generateFormReady, generateRequest, hostedServiceId, ownToolMakes, presetEstimate, presetFitsBox, sizeOffer,
+  AUDIO_KINDS, KIND_SPECS, generateEstimate, generateFormReady, generateRequest, hostedServiceId, ownToolMakes, ownToolMakesPreset, presetEstimate, presetFitsBox, sizeOffer,
   presetPromptField, presetReady, presetRequest, presetSettings, tabOfKind, withKind,
   type GenerateForm, type GenerateKind, type PresetRecipe,
 } from './generate-request';
@@ -159,8 +159,13 @@ export function GenerateBox({ projectId, files, uploads, onUploaded, form, onFor
   useEffect(() => {
     const recheck = () => { void mediaEntry.refresh(); if (cloudAvailable) void servicesEntry.refresh(); };
     window.addEventListener('focus', recheck);
+    window.addEventListener(AGENT_IMAGE_MODEL_CHANGED_EVENT, recheck);
     const timer = paused ? window.setInterval(recheck, PAUSED_RECHECK_MS) : undefined;
-    return () => { window.removeEventListener('focus', recheck); window.clearInterval(timer); };
+    return () => {
+      window.removeEventListener('focus', recheck);
+      window.removeEventListener(AGENT_IMAGE_MODEL_CHANGED_EVENT, recheck);
+      window.clearInterval(timer);
+    };
   }, [cloudAvailable, paused, mediaEntry, servicesEntry]);
   const recipe = presetDetail?.manifest.pixo?.recipe;
   const canReference = form.kind === 'image' && (!presetId || (recipe && canUseGameStyleReference(recipe)));
@@ -197,7 +202,7 @@ export function GenerateBox({ projectId, files, uploads, onUploaded, form, onFor
   // separately from the subject slots, so never write it into the form or the request.
   const priced = applied ? { ...form, references: [...new Set([...(presetId ? [] : form.references), applied])] } : form;
   const ownTool = presetId && !applied
-    ? Boolean(media && presetSummary && presetSummary.requires.length && !missingRecipeCapabilities(presetSummary, media).length)
+    ? ownToolMakesPreset(presetSummary, media)
     : ownToolMakes(priced, media);
   const estimate = ownTool ? null : presetId && !applied ? presetEstimate(form, presetSummary?.requires ?? [], services) : generateEstimate(priced, services);
   const ready = media !== null && (presetId ? Boolean(presetRecipe && presetReady(form, presetRecipe)) : generateFormReady(form));

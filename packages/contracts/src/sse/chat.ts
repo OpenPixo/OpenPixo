@@ -7,6 +7,7 @@ import type {
   RunFailureDetail,
 } from '../api/chat.js';
 import type { RunMediaTaskFailure } from '../api/media.js';
+import type { TurnCutShortReason } from '../api/run-completeness.js';
 import type {
   DeliverableSyntaxRepairState,
   DeliverableSyntaxValidationEvidence,
@@ -104,6 +105,8 @@ export interface ChatSseEndPayload {
    *  assistant message so every status surface avoids showing "Completed" for an
    *  incomplete run. Mirrors ChatRunStatusResponse.endedWithUnfinishedWork. */
   endedWithUnfinishedWork?: boolean;
+  /** Mirrors ChatRunStatusResponse.cutShort. */
+  cutShort?: TurnCutShortReason | null;
   /** Media generations this run dispatched that the daemon itself recorded as
    *  failed. Carried on the terminal frame for the same reason the failure
    *  classification below is: the chat decides what the finished turn says
@@ -376,6 +379,8 @@ export type DaemonAgentPayload =
   | ({ type: 'context_usage'; usedTokens: number; limitTokens?: number; autoCompactAtTokens?: number } & ContextUsageParts)
   /** The runtime just summarized the conversation to free up context. */
   | { type: 'context_compacted'; trigger?: 'auto' | 'manual'; tokensBefore?: number }
+  /** The run stopped at a limit with work left. Sent once, before `end`; the user can continue it. */
+  | { type: 'turn_cut_short'; reason: TurnCutShortReason }
   /**
    * Skills the host put into this run's prompt in full, by id: the user's pick, a
    * recipe's or a plugin's, or a text-only provider's inline fallback. Sent once,

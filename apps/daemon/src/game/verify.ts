@@ -4,7 +4,6 @@ import { mkdir, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs
 import path from 'node:path';
 import { GAME_CAPTURE_WAIT_DEFAULT_MS, GAME_SCREENSHOT_HOST_UNAVAILABLE, gameUrlWithQuery, parseGameCompareTarget, type EngineProfile, type GameCaptureSettings,
   type GameVerifyRequest, type GameVerifyResult, type GameVerifyStep, type GameVerifyStepName, type GameWebCaptureRequest, type GameWebCaptureResult } from '@openpixo/contracts';
-import { resolveOnPath } from '../runtimes/executables.js';
 import { missingGameToolGuidance } from './verify-tools.js';
 import { resolveGameCommandDirectory, resolveGameCommandTool, supportsGameScripts, type GameToolContext, type GameToolResolver } from './install-deps.js';
 import { executeGameProcess, GameCommandTimeout, VERIFY_LOG_LIMIT } from './verify-process.js';
@@ -14,8 +13,10 @@ import { auditVisualScreen } from './visual-check.js';
 import { saveGameComparison, saveGameFrame } from './frame-store.js';
 import { godotMovieArgs } from './playtest-godot.js';
 import { godotHomeEnv } from './godot-home.js';
-import { findInstalledGodot, godotInConfiguredFolder } from './godot-locate.js';
+import { findGameTool } from './engine-detect.js';
+import { godotInConfiguredFolder } from './godot-locate.js';
 import { findUnityEditor } from './unity-locate.js';
+import { nodeOfPackageManager } from './node-locate.js';
 import { createGodotErrorCollector, godotProjectUsesCSharp } from './playtest-diagnostics.js';
 import { findOutsideProjectReferences, formatOutsideProjectReferences } from './project-boundary.js';
 export { gameLocalUrl, VERIFY_LOG_LIMIT } from './verify-process.js';
@@ -23,7 +24,8 @@ export type GameWebCapture = (input: GameWebCaptureRequest) => Promise<GameWebCa
 
 /**
  * Where a game tool's executable is: the path set in Settings, else PATH, and
- * for Godot also where Windows users unpack or install it (`godot-locate.ts`).
+ * for Godot also where Windows users unpack or install it (`godot-locate.ts`),
+ * and for Node.js and npm the installer's folder (`node-locate.ts`).
  * A Godot path in Settings may name the folder Godot was unpacked into.
  * `unity` is the Editor, never the Unity CLI of the same name: the one on PATH
  * when it is an Editor, else Unity Hub's editor for the project's version
@@ -33,7 +35,7 @@ export function gameToolResolver(overrides: Partial<Record<string, string>> = {}
   return (id, context) => {
     const configured = overrides[id]?.trim();
     if (!configured && id === 'unity') return findUnityEditor(context?.engineVersion);
-    if (!configured) return resolveOnPath(id === 'cocosCreator' ? 'CocosCreator' : id) ?? (id === 'godot' ? findInstalledGodot() : null);
+    if (!configured) return findGameTool(id);
     if (id === 'godot') {
       const inFolder = godotInConfiguredFolder(configured);
       if (inFolder) return inFolder;
@@ -130,15 +132,15 @@ export async function verifyGame(options: {
     const command = await resolveGameCommandTool(argv, resolveTool, { engineVersion: profile.engineVersion });
     if (!command) result.missingTools.push(argv[0]); else resolved.set(name, command);
   }
-  const scriptGroups = new Map<string, string[]>();
+  const scriptGroups = new Map<string, { scripts: string[]; executable: string }>();
   for (const [step, tool] of resolved) {
     if (tool.argv[1] !== 'run' || !tool.argv[2]) continue;
     const cwd = profile.commands[step]!.cwd;
-    scriptGroups.set(cwd, [...(scriptGroups.get(cwd) ?? []), tool.argv[2]]);
+    scriptGroups.set(cwd, { scripts: [...(scriptGroups.get(cwd)?.scripts ?? []), tool.argv[2]], executable: tool.executable });
   }
-  for (const [relative, scripts] of scriptGroups) {
+  for (const [relative, { scripts, executable }] of scriptGroups) {
     const cwd = await resolveGameCommandDirectory(options.projectDir, relative);
-    if (!await supportsGameScripts(cwd, await resolveTool('node'), scripts)) result.missingTools.push('node');
+    if (!await supportsGameScripts(cwd, nodeOfPackageManager(executable) ?? await resolveTool('node'), scripts)) result.missingTools.push('node');
   }
   result.missingTools = [...new Set(result.missingTools)];
   if (result.missingTools.length) { result.missingToolGuidance = missingGameToolGuidance(result.missingTools); return result; }

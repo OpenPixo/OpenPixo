@@ -245,6 +245,36 @@ it('shows a localized Node installation guide with a download link and no sugges
   expect(screen.queryByText('npm install')).toBeNull();
 });
 
+// 2026-12-23: a user who has Node.js was told to install it, because npm was not on PATH.
+it.each([
+  ['zh-CN', 'npm', 'NPM_MISSING', /没有找到 npm/, /已经找到 Node\.js/],
+  ['zh-CN', 'pnpm', 'PACKAGE_MANAGER_MISSING', /这个游戏用 pnpm 安装软件包/, /npm/],
+  ['en', 'npm', 'NPM_MISSING', /could not find npm/, /found Node\.js/],
+  ['en', 'yarn', 'PACKAGE_MANAGER_MISSING', /installs its packages with yarn/, /npm/],
+] as const)('says what is missing without sending the user to the Node download (%s, %s)', async (locale, requestedPackageManager, reasonCode, missing, context) => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ status: 'failed', reasonCode, requestedPackageManager, message: 'Found Node.js at C:\\tools\\node.exe' })));
+  renderGameView(runOnly, locale);
+  await flush();
+  const notice = screen.getByTestId('game-run-notice');
+  expect(notice.textContent).toMatch(missing);
+  expect(notice.textContent).toMatch(context);
+  expect(notice.querySelector('a')).toBeNull();
+  expect(notice.textContent).not.toContain('{');
+  expect(screen.getByText('Found Node.js at C:\\tools\\node.exe').closest('details')?.open).toBe(false);
+});
+
+it.each([
+  ['zh-CN', /启动在 5173 端口.*41234/],
+  ['en', /started on port 5173.*41234/],
+] as const)('says which port the game used and what to change (%s)', async (locale, text) => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ status: 'failed', reasonCode: 'WRONG_PORT', actualPort: 5173, expectedPort: 41234, message: 'cli text' })));
+  renderGameView(runOnly, locale);
+  await flush();
+  const notice = screen.getByTestId('game-run-notice');
+  expect(notice.textContent).toMatch(text);
+  expect(notice.textContent).toContain('process.env.PORT');
+});
+
 it('keeps unknown errors behind a technical-details disclosure', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ status: 'failed', reasonCode: 'FUTURE_REASON', message: 'opaque backend detail' })));
   renderGameView(runOnly);
@@ -296,7 +326,7 @@ it('continues to show run errors after a successful dependency installation', as
   renderGameView(runOnly);
   await flush();
   fireEvent.click(screen.getByRole('button', { name: 'Install and run' })); await flush();
-  expect(screen.getByText('The game server did not become ready. Check the recent output, then try again.')).toBeTruthy();
+  expect(screen.getByText(/its server never reported an address/)).toBeTruthy();
 });
 
 it.each([['en', 'Run', 'Starting…', 'Running in Godot', 'Stop', 'Game stopped', 'The game is running in its own window'],

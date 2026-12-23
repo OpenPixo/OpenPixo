@@ -1,8 +1,9 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { packageManagerPathEnv } from './node-locate.js';
 import { stopGameProcess, superviseGameProcess } from './process.js';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, realpath, stat, utimes, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:net';
+import { connect, createServer } from 'node:net';
 import path from 'node:path';
 import { createCommandInvocation } from '@openpixo/platform';
 import type { EngineCommand, EngineProfile, GameInstallDepsResult, GameRunStatus } from '@openpixo/contracts';
@@ -17,6 +18,8 @@ import type { InstantPackages } from './templates.js';
 
 export const GAME_RUN_LOG_LIMIT = 64 * 1024;
 const GAME_RUN_STOP_TIMEOUT_MS = 5000;
+const PORT_PROBE_TIMEOUT_MS = 1000;
+const MAX_PORTS_TRIED = 10;
 /**
  * After touching a run's changes, how long a dev server gets to take them in before a view
  * reloads the game: a watcher event and its invalidation take milliseconds, and a bundler
@@ -69,6 +72,61 @@ export function gameRunUrlFromOutput(output: string, expectedPort?: number): str
     if (local && (expectedPort === undefined || Number(new URL(local).port || 80) === expectedPort)) return local;
   }
   return null;
+}
+
+/**
+ * Ports a server's output names as its own, except the one it was given: from a web address
+ * first, then from a line such as "listening on port 3000". Like the address above, a number
+ * counts only once something follows it, so a port split across chunks is never misread.
+ */
+export function gamePortsFromOutput(output: string, givenPort: number): number[] {
+  const lines = output.replace(/\x1b\[[0-9;]*m/g, '').split(/(?<=\n)/u).filter(line => !/in use|EADDRINUSE|debugger|\u5360\u7528/iu.test(line));
+  const ports = [
+    /https?:\/\/(?:localhost|\[[\da-f:]*\]|\d{1,3}(?:\.\d{1,3}){3}):(\d{2,5})(?=\D)/giu,
+    /(?:\bport\b|\u7aef\u53e3)\D{0,4}(\d{3,5})(?=\D)/giu,
+    /\b(?:listening|running|started|serving)\b[^\n]{0,40}?(?::|\bon )(\d{3,5})(?=\D)/giu,
+  ].flatMap(pattern => lines.flatMap(line => [...line.matchAll(pattern)].map(match => Number(match[1]))));
+  return [...new Set(ports)].filter(port => port > 0 && port < 65_536 && port !== givenPort);
+}
+
+/** Whether a server on this computer listens on `port`. Nothing is sent to it. */
+async function isListening(port: number): Promise<boolean> {
+  const answers = await new Promise<boolean>(resolve => {
+    const socket = connect({ port, host: '127.0.0.1' });
+    const settle = (open: boolean) => { socket.destroy(); resolve(open); };
+    socket.setTimeout(PORT_PROBE_TIMEOUT_MS, () => settle(false));
+    socket.once('connect', () => settle(true));
+    socket.once('error', () => settle(false));
+  });
+  if (answers) return true;
+  // Vite's `localhost` is often `::1` alone, and some VPNs block every connection to that address.
+  // Whether the port is taken there can be asked without connecting.
+  return new Promise(resolve => {
+    const server = createServer();
+    server.once('error', error => resolve((error as NodeJS.ErrnoException).code === 'EADDRINUSE'));
+    server.listen(port, '::1', () => server.close(() => resolve(false)));
+  });
+}
+
+/**
+ * The first of `ports` that is really open, so that one the game only mentioned is not reported
+ * as its own. None when `givenPort` is open: then the game is where it should be and only did
+ * not say so.
+ */
+async function openedInstead(givenPort: number, ports: readonly number[]): Promise<number | undefined> {
+  const [given, ...others] = await Promise.all([givenPort, ...ports].map(isListening));
+  return given ? undefined : ports[others.indexOf(true)];
+}
+
+/** Why a server that never reported the address it was given was stopped, and what to change in the game. */
+function startupFailure(givenPort: number, openedPort: number | undefined, timeoutMs: number): Pick<GameRunStatus, 'message' | 'expectedPort' | 'actualPort'> & {
+  reasonCode: 'WRONG_PORT' | 'START_TIMEOUT'; message: string;
+} {
+  if (openedPort !== undefined) return { reasonCode: 'WRONG_PORT', expectedPort: givenPort, actualPort: openedPort,
+    message: `The game started on port ${openedPort}, but OpenPixo gave it port ${givenPort} and only opens that one, so it stopped the server. Make the game's server listen on process.env.PORT, then run it again.` };
+  return { reasonCode: 'START_TIMEOUT',
+    message: `The game's server did not report an address on port ${givenPort}, the port OpenPixo gave it, within ${timeoutMs / 1000} seconds, so it was stopped. Check its output for errors. `
+      + `If there are none, make the server listen on process.env.PORT and print its address (http://127.0.0.1:${givenPort}/) once it is ready, then run it again.` };
 }
 
 async function loopbackPort(): Promise<number> {
@@ -204,8 +262,9 @@ export class GameRunManager {
     }
   }
 
-  private fail(entry: RunEntry, reasonCode: NonNullable<GameRunStatus['reasonCode']>, message: string): void {
-    entry.state = { ...entry.state, status: 'failed', reasonCode, message, exitedAt: Date.now() };
+  private fail(entry: RunEntry, reasonCode: NonNullable<GameRunStatus['reasonCode']>, message: string,
+    ports: Pick<GameRunStatus, 'expectedPort' | 'actualPort'> = {}): void {
+    entry.state = { ...entry.state, ...ports, status: 'failed', reasonCode, message, exitedAt: Date.now() };
     this.append(entry, `\n${message}\n`);
   }
 
@@ -320,7 +379,7 @@ export class GameRunManager {
       // Only hide console windows for web dev servers; on Windows `windowsHide: true` passes SW_HIDE and hides Godot's GUI window.
       cwd, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32', windowsHide: web,
       windowsVerbatimArguments: invocation.windowsVerbatimArguments,
-      env: withEnv(projectCommandEnv(process.env), { PIXO_DATA_DIR: this.dataDir,
+      env: withEnv(projectCommandEnv(process.env), { ...packageManagerPathEnv(executable), PIXO_DATA_DIR: this.dataDir,
         ...(web ? { HOST: '127.0.0.1', PORT: String(port) } : {}) }),
     });
     superviseGameProcess(child, entry.spawnedAtMs, invocation.command, this.dataDir);
@@ -348,12 +407,14 @@ export class GameRunManager {
     });
     let urlTail = '';
     let ready = !web;
+    /** Ports the server named that are not the one it was given; looked at only when it is given up on. */
+    const otherPorts = new Set<number>();
     const output = (chunk: Buffer) => {
       this.append(entry, chunk);
       if (ready || entry.stopRequested || !(instant || entry.state.status === 'starting')) return;
       urlTail = (urlTail + chunk.toString('utf8')).slice(-8192);
       const url = gameRunUrlFromOutput(urlTail, port);
-      if (!url) return;
+      if (!url) { for (const other of gamePortsFromOutput(urlTail, port!)) otherPorts.add(other); return; }
       ready = true;
       clearTimeout(entry.startupTimer);
       if (!instant) { this.markRunning(projectId, entry, url); return; }
@@ -365,10 +426,15 @@ export class GameRunManager {
     if (entry.stopRequested) return;
     if (!web && entry.state.status === 'starting') this.markRunning(projectId, entry);
     else if (!ready && (instant || entry.state.status === 'starting')) {
-      entry.startupTimer = setTimeout(() => {
-        const message = 'The game server did not report a local URL before the startup timeout';
-        if (instant) this.append(entry, `\n${message}\n`); else this.fail(entry, 'START_TIMEOUT', message);
+      const giveUp = (openedPort?: number) => {
+        // While a port was tried, the server may have reported its address, ended or been stopped.
+        if (ready || entry.stopRequested || entry.child !== child) return;
+        const { reasonCode, message, ...ports } = startupFailure(port!, openedPort, command.timeoutMs);
+        if (instant) this.append(entry, `\n${message}\n`); else this.fail(entry, reasonCode, message, ports);
         void this.cleanupTree(entry).catch(error => this.append(entry, `\nCould not stop game process: ${String(error)}\n`));
+      };
+      entry.startupTimer = setTimeout(() => {
+        if (otherPorts.size) void openedInstead(port!, [...otherPorts].slice(0, MAX_PORTS_TRIED)).then(giveUp); else giveUp();
       }, command.timeoutMs);
       entry.startupTimer.unref();
     }

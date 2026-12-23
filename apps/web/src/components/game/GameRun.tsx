@@ -47,6 +47,8 @@ export function previewUrl(value?: string): string | null {
 }
 
 const IDLE: GameRunStatus = { status: 'idle' };
+/** Reasons whose daemon message adds something the text above it leaves out, such as which Node.js was found. */
+const DETAILED_REASONS = new Set<GameRunStatus['reasonCode']>(['START_FAILED', 'NPM_MISSING', 'PACKAGE_MANAGER_MISSING']);
 
 function useGameRun(projectId: string, enabled: boolean, watchClosely: boolean, hidden: boolean) {
   const sessionRef = useRef<Session | null>(null);
@@ -284,15 +286,17 @@ export function GameRunNotice({ controller, disabled, onOpenSettings }: {
   const t = useT();
   const { run, busy, error, requestError, installation, installLogTail, installRequestError, installing, active, openFailed } = controller;
   const dependencyInfo = installation ?? run;
-  const nodeMissing = dependencyInfo.reasonCode === 'NODE_INCOMPATIBLE' || dependencyInfo.reasonCode === 'NODE_MISSING' || dependencyInfo.reasonCode === 'PACKAGE_MANAGER_MISSING';
+  // Only a missing or unsuitable Node.js is fixed by downloading it; a missing npm or pnpm is not.
+  const nodeMissing = dependencyInfo.reasonCode === 'NODE_INCOMPATIBLE' || dependencyInfo.reasonCode === 'NODE_MISSING';
   const needsDependencies = run.reasonCode === 'DEPENDENCIES_MISSING' && installation?.status !== 'installed' && !active && !installing;
   const logTail = installation?.logTail ?? (needsDependencies ? installLogTail : '');
   const showInstallCommand = !active && (needsDependencies || installing || installation?.status === 'failed');
   const installCommand = installation?.installCommand ?? run.installCommand;
   const detail = requestError?.detail
     ?? installation?.message
-    ?? (run.message && (run.reasonCode === 'START_FAILED' || gameRunErrorKey(run.reasonCode) === 'gameRun.unknownError') ? run.message : undefined);
-  const reason = run.reasonCode && !installation ? t(gameRunErrorKey(run.reasonCode)) : null;
+    ?? (run.message && (DETAILED_REASONS.has(run.reasonCode) || gameRunErrorKey(run.reasonCode) === 'gameRun.unknownError') ? run.message : undefined);
+  const reasonFacts = { manager: dependencyInfo.requestedPackageManager ?? '', actual: run.actualPort ?? '', expected: run.expectedPort ?? '' };
+  const reason = run.reasonCode && !installation ? t(gameRunErrorKey(run.reasonCode), reasonFacts) : null;
   const guidance = run.missingToolGuidance ?? [];
   const content = error || reason || installing || installation?.reasonCode || nodeMissing || (showInstallCommand && installCommand)
     || detail || guidance.length || openFailed || needsDependencies || logTail;
@@ -302,7 +306,7 @@ export function GameRunNotice({ controller, disabled, onOpenSettings }: {
   return <section className={styles.notice} data-tone={tone} data-testid="game-run-notice" aria-label={t('gameRun.title')}>
     {error ? <p role="alert">{t(requestError?.code ? gameRunErrorKey(requestError.code) : 'gameRun.requestFailed')}</p> : null}
     {reason ? <p>{reason}</p> : null}
-    {installation?.reasonCode ? <p role="alert">{t(gameRunErrorKey(installRequestError?.code ?? installation.reasonCode))}</p> : null}
+    {installation?.reasonCode ? <p role="alert">{t(gameRunErrorKey(installRequestError?.code ?? installation.reasonCode), reasonFacts)}</p> : null}
     {nodeMissing ? <p>{t('gameRun.nodeGuide')}{' '}<a href="https://nodejs.org/en/download" target="_blank" rel="noreferrer">{t('gameRun.nodeDownload')}</a></p> : null}
     {installing && installation && !installation.cancelling ? <p>{t(installation.runAfter ? 'gameRun.installAndRunHint' : 'gameRun.installOnlyHint')}</p> : null}
     {controller.cancelInstallation ? <Button size="sm" variant="secondary" onClick={controller.cancelInstallation}>{t('common.cancel')}</Button> : null}

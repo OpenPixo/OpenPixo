@@ -34,6 +34,7 @@ import { automaticStyleReference, projectStyleReference } from '../styles/refere
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 import { configuredRecipeProviders } from '../recipes/models.js';
+import { picksHostedImages } from '../game/media-contract.js';
 
 import type { ImageGenerationRequestSummary } from '../media/image-generation-retry.js';
 import type { RouteDeps } from '../server-context.js';
@@ -1057,7 +1058,9 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
     const grant = optionalToolGrantFromRequest(req) ?? null;
     const named = typeof req.query?.projectId === 'string' ? req.query.projectId : '';
     const projectId = grant ? grant.projectId : isAgentToken(req) ? '' : named;
-    return { paidWith: 'credits', artBudget: projectId && getProject(db, projectId) ? capabilitiesArtBudget(ctx.media.artBudget, projectId, grant?.runId ?? null) : null };
+    const imagesFirst = picksHostedImages((await Promise.resolve(readAppConfig(RUNTIME_DATA_DIR)).catch(() => null))?.agentImageModel);
+    return { paidWith: 'credits', artBudget: projectId && getProject(db, projectId) ? capabilitiesArtBudget(ctx.media.artBudget, projectId, grant?.runId ?? null) : null,
+      ...(imagesFirst ? { imagesFirst } : {}) };
   };
 
   app.get('/api/media/capabilities', async (req, res) => {

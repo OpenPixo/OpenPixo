@@ -5,6 +5,7 @@ import type { AgentImageModelsResponse } from '@openpixo/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fetchAgentImageModels } from '../../src/components/agent-image-model/agent-image-model';
 import { AgentImageModelChip, AgentImageModelSetting } from '../../src/components/agent-image-model/AgentImageModelPicker';
+import { en } from '../../src/i18n/locales/en';
 
 const LIST: AgentImageModelsResponse = {
   selected: null,
@@ -54,6 +55,13 @@ describe('the image model the AI uses', () => {
     await waitFor(() => expect(writes).toEqual([{ agentImageModel: 'gpt-image-2' }]));
     fireEvent.change(select, { target: { value: '' } });
     await waitFor(() => expect(writes).toEqual([{ agentImageModel: 'gpt-image-2' }, { agentImageModel: 'auto' }]));
+  });
+
+  it('says what a credits pick needs before it draws', async () => {
+    mockDaemon({ ...LIST, selected: 'openpixo-image' });
+    render(<><AgentImageModelSetting /><AgentImageModelChip /></>);
+    expect(await screen.findByText(en['agentImageModel.hostedHint'])).toBeTruthy();
+    expect((await screen.findByTestId('agent-image-model-chip-picker')).getAttribute('title')).toBe(en['agentImageModel.hostedHint']);
   });
 
   it('says why a saved pick cannot run now', async () => {

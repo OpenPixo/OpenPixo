@@ -54,6 +54,12 @@ describe('deriveRunStatusLine — the run has stopped', () => {
       .toEqual({ activity: 'done', tone: 'success' });
   });
 
+  it('succeeded but cut short by a limit → stopped early, not done', () => {
+    const events: PersistedAgentEvent[] = [{ kind: 'text', text: 'Half of it.' }, { kind: 'turn_cut_short', reason: 'step_limit' }];
+    expect(deriveRunStatusLine({ latest: { runStatus: 'succeeded', events }, streaming: false }))
+      .toEqual({ activity: 'cutShort', tone: 'attention' });
+  });
+
   it('failed → failed with the error tone', () => {
     expect(deriveRunStatusLine({ latest: { runStatus: 'failed' }, streaming: false }))
       .toEqual({ activity: 'failed', tone: 'error' });

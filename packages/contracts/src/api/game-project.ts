@@ -135,8 +135,11 @@ export interface GameRunStatus {
   exitedAt?: number;
   exitCode?: number | null;
   reasonCode?: 'UNSUPPORTED_ENGINE' | 'DEPENDENCIES_MISSING' | 'MISSING_TOOL'
-    | 'START_FAILED' | 'START_TIMEOUT' | 'PROCESS_EXITED' | 'NODE_INCOMPATIBLE' | 'NODE_MISSING' | 'PACKAGE_MANAGER_MISSING' | 'INSTALL_BUSY';
+    | 'START_FAILED' | 'START_TIMEOUT' | 'WRONG_PORT' | 'PROCESS_EXITED' | 'NODE_INCOMPATIBLE' | 'NODE_MISSING' | 'NPM_MISSING' | 'PACKAGE_MANAGER_MISSING' | 'INSTALL_BUSY';
   message?: string;
+  /** For `WRONG_PORT`: the port the game's server was given in `PORT`, and the one it opened instead. */
+  expectedPort?: number;
+  actualPort?: number;
   installCommand?: string;
   packageManager?: GamePackageManager;
   requestedPackageManager?: GamePackageManager;
@@ -608,7 +611,11 @@ export interface GameInstallDepsResult {
   requestedPackageManager?: GamePackageManager;
   fallback?: boolean;
   installCommand?: string;
-  reasonCode?: 'NODE_INCOMPATIBLE' | 'NODE_MISSING' | 'PACKAGE_MANAGER_MISSING' | 'UNSUPPORTED_ENGINE'
+  /**
+   * `NPM_MISSING`: Node.js is there without npm. `PACKAGE_MANAGER_MISSING`: neither the manager
+   * the game asks for (`requestedPackageManager`) nor npm, which would do instead.
+   */
+  reasonCode?: 'NODE_INCOMPATIBLE' | 'NODE_MISSING' | 'NPM_MISSING' | 'PACKAGE_MANAGER_MISSING' | 'UNSUPPORTED_ENGINE'
     | 'INSTALL_FAILED' | 'INSTALL_TIMEOUT' | 'INSTALL_CANCELLED' | 'INSTALL_BUSY';
   message?: string;
   exitCode?: number | null;
