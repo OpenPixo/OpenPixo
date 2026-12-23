@@ -259,7 +259,7 @@ first because 2–4 mount inside it.
    Owns `FilesPanel.tsx`, `GameAssetsPanel.*`, `components/files/*`,
    `components/studio/StudioPanel.tsx` container.
 
-i18n keys for all slices go in `types.ts`, `en.ts` and `zh-CN.ts` together.
+i18n keys for all slices go in `en.ts` and `zh-CN.ts` together.
 
 ## 9. Acceptance
 

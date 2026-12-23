@@ -2,7 +2,7 @@
  * OPEND-2807 · 报错卡上那颗常驻按钮从〔联系支持〕改成〔联系我们〕,2 语齐。
  *
  * 工单逐字给的是「联系我们」。这条改的**只有值**,`chat.runError.contactSupportCta`
- * 这个键本身早就在 `i18n/types.ts` 里,按钮位置、行为、testid 都不动。
+ * 这个键本身早就在 `i18n/locales/en.ts` 里,按钮位置、行为、testid 都不动。
  *
  * ⚠️ 稿子 `body-scene.html:302` 的 `data-tip` 写的还是「联系支持」——**工单较新,
  * 以工单为准**(同一条裁决也写在 `w124-chat-tooltips-and-panel-head.test.tsx` 里)。

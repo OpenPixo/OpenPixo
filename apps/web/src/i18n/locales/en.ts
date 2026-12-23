@@ -1,7 +1,8 @@
 import { PRODUCT_CLI_NAME } from '@openpixo/contracts';
-import type { Dict } from '../types';
 
-export const en: Dict = {
+// The English texts are the list of UI keys: `Dict` in `../types` is derived
+// from this object, so do not annotate it with `Dict`.
+export const en = {
   "appError.title": "OpenPixo hit a problem",
   "appError.body": "Your game files on disk are not affected. Reload to keep working.",
   "appError.reload": "Reload OpenPixo",
@@ -918,6 +919,10 @@ export const en: Dict = {
   'chat.runError.title.authRequired': 'Authorization required',
   'chat.runError.title.balance': 'Insufficient allowance',
   'chat.runError.title.connectionDropped': 'Network connection lost',
+  /**
+   * S02 · 本地 agent 没登录 / 登录过期。`{agent}` 由报错卡在渲染时填 ——
+   * 「哪一个 agent 没登录」是这句话的全部信息量,主语不能省。
+   */
   'chat.runError.title.signInRequired.other': '{agent} is not signed in',
   'chat.runError.title.rateLimited': 'Model service is busy',
   'chat.runError.title.modelWindowLimit': 'High demand right now',
@@ -941,6 +946,7 @@ export const en: Dict = {
   "chat.runError.tierUpgradeRequiredMessage": "Your current plan cannot continue this task. Please upgrade your plan and try again.",
   "chat.runError.title.generic": "The task could not be completed",
   'chat.runError.title.artifactMissing': "No files to preview",
+  /** S23 · 以前这一格没有正文,报错卡因此落到兜底句上。 */
   'chat.runError.artifactMissingMessage': "This task produced no files to preview. Add what you want generated and try again.",
   'chat.runError.hostedSignIn': 'Sign in to OpenPixo to use credits, or choose your own AI tool.',
   'chat.runError.saveFilesFailed': 'OpenPixo could not save the generated files to this game.',
@@ -953,12 +959,27 @@ export const en: Dict = {
   "chat.runError.requestRejectedMessage": "The model service refused this conversation's request and gave no reason. Retrying sends the same conversation again, so start a new conversation to continue. This happens when a conversation has collected too many images or too much content.",
   'chat.runError.newConversationCta': 'New conversation',
   'chat.runError.title.modelUnavailable': "This model is unavailable",
+  /**
+   * S13 ·「模型能力不支持」。和 `title.modelUnavailable`(S07「当前模型不可用」)
+   * 是产品文档里的两行,不是一句话的两种说法 —— 一个说「用不了」,一个说「做不了」。
+   */
   'chat.runError.title.modelCapabilityUnsupported': "This model doesn’t support this task",
   'chat.runError.title.upstreamUnavailable': 'Model service unavailable',
   'chat.runError.title.providerBusy': 'Model provider is busy',
   "chat.runError.title.toolLoop": "The task cannot continue",
   'chat.runError.title.outputInvalid': 'No valid reply generated',
   'chat.runError.title.runtimeConfig': "OpenPixo error",
+  /**
+   * S05 · 自带 API key 没配好(daemon `failure_detail: invalid_api_key`)。
+   *
+   * 主语固定,没有插值槽 —— 说的是「你填的那把 key」,不是「哪一个 agent」,
+   * 所以它和 S02 的 `title.signInRequired.other` 不是同一句话:那边要点名是哪个
+   * 本地 agent 还没登录,这边说的是 key 本身填错了。
+   *
+   * 只给 BYOK / API 提供商那一档用(判据 `byokApiKeyIsEditableInSettings`,
+   * `utils/byokProvider.ts`)。本机 CLI 报同一条 detail 时留在 S02 —— 它们的登录
+   * 在用户自己的终端里,详见 `runtime/failure-guidance.ts` 的 `apiKeyInvalidCardFor`。
+   */
   'chat.runError.title.apiKeyInvalid': 'Incomplete model settings',
   'chat.runError.cliMissingMessage': 'Check that {agent} is installed on this computer, then try again.',
   'chat.runError.byokOpencodeUnavailableMessage': 'BYOK API runs require OpenCode. Install OpenCode, then rescan under Local CLI in Settings and try again.',
@@ -974,6 +995,7 @@ export const en: Dict = {
   "chat.runError.toolLoopMessage": "The AI got stuck on the same step and could not continue after several attempts. Please retry, or switch models and try again.",
   'chat.runError.outputInvalidMessage': 'Try generating again, or switch models and retry. If this keeps happening, contact support.',
   'chat.runError.runtimeConfigMessage': 'Try generating again, or switch models and retry. If this keeps happening, contact support.',
+  /** S05 的正文。同样没有插值槽。 */
   'chat.runError.apiKeyInvalidMessage': 'The API key is misconfigured. Re-enter it, then try again.',
   'chat.runError.title.quotaExhausted': "Quota exhausted",
   'chat.runError.title.timedOut': "Reply timed out",
@@ -1785,6 +1807,7 @@ export const en: Dict = {
   'settings.mcpRunningNote': 'Keep OpenPixo running. Restart your coding agent after setup.',
   'entry.openSettingsTitle': 'Settings',
   'entry.openSettingsAria': 'Open settings',
+  /** Label beside the mail glyph in the rail's account dock social row. */
   'entry.accountSettings': 'Settings',
   'chat.collapsePane': 'Collapse the conversation pane',
   'entry.loadingWorkspace': 'Loading workspace…',
@@ -1821,7 +1844,9 @@ export const en: Dict = {
   'home.serviceOffline': 'OpenPixo could not reach the local service. Retry to load your projects.',
   'chat.runMissing': 'OpenPixo can no longer find this run. Check the saved conversation and project files before sending again.',
   'home.daemonRecovering': 'Local connection lost\nCan’t reach the OpenPixo service on this computer right now. Please restart the app.',
+  /** Toast after POST /api/projects answered PROJECT_CREATE_PREPARATION_TIMEOUT. */
   'home.createTimedOut': 'Project setup timed out before it could start. Try sending again.',
+  /** Name of the identity row on the local (signed-out) account dock. */
   "entry.localAccountName": "Local mode",
   'workspaceTabs.project': 'Project',
   'workspaceTabs.pluginDetails': 'Plugin details',
@@ -1922,6 +1947,7 @@ export const en: Dict = {
   'recentProjects.sortNewest': 'Newest first',
   'recentProjects.sortOldest': 'Oldest first',
   'recentProjects.sortName': 'Name',
+  /** Heading of the rail's recent-projects disclosure (最近浏览过). */
   'recentProjects.viewList': 'List view',
   'recentProjects.ownOnlyMutation': 'Only projects you created can be changed or deleted.',
   'recentProjects.duplicateInProgress': 'Duplicating…',
@@ -2283,10 +2309,32 @@ export const en: Dict = {
   'chat.conversationsTitle': 'Conversations',
   'chat.conversationsAria': 'Conversation history',
   'chat.newConversation': 'New conversation',
+  /**
+   * 面板头图标键的名字,也是**聊天面板内唯一**的「新会话」说法。稿子 `729fa43ce7` 的
+   * `docs/design/chat-panel/src/body-scene.html:8`:`aria-label="新会话" data-tip="新会话"`。
+   *
+   * 产品裁决 2026-09-03:**只统一聊天面板内**。面板内原来三种说法收成一句 ——
+   * 这一条、回合动作行的 `assistant.forkConversation`、以及历史下拉里那颗
+   * 「新建」(`chat.new`,连按钮一起删了)。面板**外**的 `chat.newConversation`
+   * (「新建对话」)不动。
+   *
+   * ⚠️ 稿子自己这两处不一致:面板头写「新会话」,回合动作行写「新开会话」
+   * (`src/body-components.html:1189`)。取「新会话」的依据也在稿子里 ——
+   * `src/body-components.html:1243` 那条 fork 分界线是 `aria-label="新会话从这里开始"`,
+   * 稿子自己把 Fork 产出的东西叫「新会话」。于是词族定成 名词「新会话」+ 动词「开始」。
+   * 非中文语种沿用各自既有的「新建对话」措辞,不引入新词。
+   */
   'chat.newSession': 'New conversation',
   'chat.conversationsHeading': 'Conversations',
   'chat.emptyConversations': 'No conversations yet.',
   'chat.untitledConversation': 'Untitled conversation',
+  /**
+   * 回合动作行那颗按钮失败时的提示。key 名还带 `fork` 是历史,**文案不带** ——
+   * 它和 `assistant.forkConversation` / `assistant.forkingConversation` 是同一颗
+   * 按钮的三个态,过去 hover 说「新开会话」、按下去变「正在分叉…」、失败说
+   * 「无法分叉这个对话」,一颗按钮两套词。产品裁决 2026-09-03 统一成
+   * 名词「新会话」+ 动词「开始」那一族。
+   */
   'chat.forkConversationFailed': 'Could not start a new conversation.',
   'chat.startTitle': 'Start a conversation',
   'chat.jumpToLatest': 'Jump to latest',
@@ -2299,6 +2347,7 @@ export const en: Dict = {
   'chat.record.retryImage': '{count} of the illustrations failed to generate — please try those again',
   'chat.quote.add': 'Add to chat',
   'chat.quote.count': '{count} notes',
+  /** 重复添加同一段文案时的轻提示(OPEND-2546) */
   'chat.quote.duplicate': 'Already added to the chat',
   'chat.quote.removeAria': 'Remove notes',
   'chat.support.title': 'Contact support',
@@ -2367,6 +2416,8 @@ export const en: Dict = {
   'chat.mode.plan.costNote': 'Reads the project and writes a plan; no files are changed.',
   'chat.mode.design.cost': 'Heavy',
   'chat.mode.design.costNote': 'Edits files and may generate media, so a run can use the most.',
+  // Composer mode picker (#5517): trigger/clear aria copy. Mode names and
+  // descriptions reuse `chat.mode.*.label` / `chat.mode.*.summary`.
   'chat.modePicker.choose': 'Choose a mode',
   'chat.modePicker.current': 'Mode: {name}',
   'chat.modePicker.clear': 'Clear mode',
@@ -2403,14 +2454,31 @@ export const en: Dict = {
   'chat.queuedReorder': 'Drag to reorder',
   'chat.queuedEdit': 'Edit',
   'chat.queuedHeader': 'Queued',
+  /** B11: visible label on the queue row's third button. */
   'chat.queuedSteer': 'Steer this turn',
+  /**
+   * B11 hover copy: pressing that button interrupts the run in progress and
+   * sends this queued row straight away (OPEND-2602). Names the button first so
+   * the accessible name still contains the visible label.
+   */
   'chat.queuedSteerInterrupts': 'Steer this turn — interrupts the run in progress',
+  /** Why steering is unavailable: the current agent's CLI stops reading input mid-turn. */
   'chat.queuedSteerUnsupported': 'This agent can’t take a message mid-turn',
+  /** Steering was refused because the turn already stopped reading input. */
   'chat.queuedSteerClosed': 'This turn already stopped reading input',
+  /** Steering failed for any other reason (network / daemon). */
   'chat.queuedSteerFailed': 'Couldn’t steer the turn',
+  /** This queued item carries attachments, which a mid-turn message cannot deliver. */
   'chat.queuedSteerTextOnly': 'Only text fits into a running turn — send this one with its attachments separately',
+  /**
+   * C18: the queue row's leading button while a turn runs that cannot take the
+   * message (the agent has no mid-turn input, or the row carries more than
+   * text). Not steering: it stops the turn, then sends.
+   */
   'chat.queuedStopAndSend': 'Stop and send',
+  /** C18: the queue row's leading button when nothing is running. */
   'chat.queuedSendNow': 'Send now',
+  /** C18: confirm dialog before 「停止并发送」 ends the running turn. */
   'chat.queuedStopAndSendTitle': 'Stop this turn and send?',
   'chat.queuedStopAndSendBody': 'The agent can’t read a new message while this turn is running. Sending now stops the turn: files it already wrote stay, and its unfinished steps end. Your message then starts a new turn.',
   'chat.queuedStopAndSendConfirm': 'Stop and send',
@@ -2455,8 +2523,20 @@ export const en: Dict = {
   'preview.errorTitle': 'Couldn\'t load this example.',
   'preview.errorBody': 'The example HTML failed to fetch. Make sure OpenPixo is running and try again.',
   'preview.retry': 'Retry',
+  // Friendly placeholder copy for surfaces whose `pixo.preview.type` is
+  // not `html`, or whose manifest declares a preview entry that doesn't
+  // ship on disk — they have no fetchable example artifact, so the
+  // loading / error states are misleading. Issues #897, #2840, #3216.
+  // Body uses the `{kind}` placeholder (raw `pixo.preview.type` token,
+  // e.g. "markdown" or "image"); both keys use the `{noun}` placeholder
+  // so the same wording reads correctly on skills, plugins, and design
+  // templates (filled from one of the `preview.noun.*` keys below).
   'preview.unavailableTitle': 'No shipped preview for {noun}.',
   'preview.unavailableBody': 'Run the prompt in chat to generate {kind} output.',
+  // Noun variants so the unavailable placeholder reads with the right
+  // word for each surface — Skills tab vs. Community/Plugins vs. deck
+  // design-templates. Keep these short, capitalised by the host
+  // language's conventions, and translatable in every locale.
   'preview.nounSkill': 'this skill',
   'preview.nounPlugin': 'this plugin',
   'preview.nounTemplate': 'this template',
@@ -3807,19 +3887,30 @@ export const en: Dict = {
   'assistant.doneLabel': 'Done',
   'assistant.hostedCreditsUsed': 'OpenPixo credits used: {credits}',
   'assistant.hostedCreditsDetail': '{requests} model requests · input {input} tokens ({cached} cached) · output {output} tokens',
+  /** Run title while the last turn's question form is still unanswered (OPEND-2744). */
   'assistant.canceledLabel': 'Task stopped',
   'assistant.canceledDetail': 'This run was stopped at your request.',
+  /** C18: footer of a turn the user stopped to send a queued message (`cancelOrigin: 'queued_send'`). */
   'assistant.interruptedForQueuedLabel': 'Interrupted',
   'assistant.interruptedForQueuedDetail': 'This turn was interrupted to send your new message.',
   'assistant.copyMarkdown': 'Copy',
+  /**
+   * 回合动作行那颗按钮的名字。**必须和 `chat.newSession` 同字** —— 聊天面板内
+   * 只有一句「新会话」(产品裁决 2026-09-03),守卫在
+   * `tests/components/chat/w129-new-session-single-entry.test.tsx`。
+   */
   'assistant.forkConversation': 'New conversation',
+  /** 上面那颗按钮的进行态。同一族词:名词「新会话」+ 动词「开始」。 */
   'assistant.forkingConversation': 'Starting new conversation…',
+  /** 分叉分界线下面那行脚注 —— 告诉人 Fork 不是跳走,上文已经带过去了。 */
   'assistant.forkNote': 'Continued from chat',
   'assistant.feedbackPrompt': 'Feedback',
   'assistant.feedbackPositive': 'Helpful',
   'assistant.feedbackNegative': 'Not helpful',
   'assistant.feedbackReasonTitle': 'Tell us why',
+  /** 点踩那一路的问句(交付稿第 40 格写的是「哪里不对?」);点赞仍用上面那条中性文案 */
   "assistant.feedbackReasonTitleNegative": "What went wrong?",
+  /** 社区入口那一句。`{discord}` 会被替换成可点的 Discord 链接 */
   'assistant.feedbackReasonPositiveMatched': 'Understood my request',
   'assistant.feedbackReasonPositiveVisual': 'Looks good',
   'assistant.feedbackReasonPositiveUseful': 'Useful structure',
@@ -3839,6 +3930,7 @@ export const en: Dict = {
   'assistant.unfinishedDetail': 'This task still has {n} unfinished item(s).',
   'assistant.unfinishedMore': '+{n} more',
   'assistant.continueRemaining': 'Continue remaining tasks',
+  /* A turn that a limit ended early. The two messages are what the continue button sends. */
   'assistant.cutShortLabel': 'Stopped early',
   'assistant.cutShortOutputDetail': 'It reached the length limit for one reply, so the work may not be finished.',
   'assistant.cutShortStepsDetail': 'It used all the steps allowed in one turn, so the work may not be finished.',
@@ -3849,6 +3941,8 @@ export const en: Dict = {
   'chat.runError.contactSupportCta': "Contact us",
   'chat.runError.exportLogsCta': "Export logs",
   'chat.runError.openSettingsCta': 'Open settings',
+  /* 恢复动作被挡住时,卡面上那一句「为什么现在动不了」(OPEND-2821)。
+     四句对应 `runtime/chat/recovery-gating.ts` 的四档,不是四个新的门。 */
   "chat.runError.title.readOnlyAccess": "No project editing permission",
   "chat.runError.title.messagesUnavailable": "Conversation content failed to load",
   "chat.runError.actionBlocked.readOnly": "You currently have view-only access to this project, so you can't run tasks.",
@@ -3860,6 +3954,9 @@ export const en: Dict = {
   "nextStep.imageVariants": "Generate variations / another batch",
   "nextStep.imageStyle": "Adjust style / composition",
   'nextStep.title': 'Next step',
+  // Accessible name for the three agent-written follow-up rows under a
+  // delivered turn. The suggestions themselves are model-written in the
+  // conversation's own language and deliberately never enter the dictionary.
   'nextStep.suggestionsLabel': 'Suggested next steps',
   'nextStep.more': 'More',
   'nextStep.download': 'Download',
@@ -3888,7 +3985,13 @@ export const en: Dict = {
   'qf.needsYourChoice': 'Your choice needed',
   "qf.unanswered": "Unanswered",
   "qf.unansweredContinued": "This question was not answered. The conversation has continued.",
+  /** 「已回答」陈述块的标题(交付稿 `.answered .k`) */
   'qf.answeredConfirmed': 'Confirmed',
+  /**
+   * 「已回答」陈述块里,被跳过那道题的值。提交出去的文本给它写的是 `(skipped)`,
+   * 这一行就是同一件事的人话版本 —— 不能整行吞掉,吞掉之后收口会退回
+   * 「答案已发送」那句兜底,而实际上一个答案都没发。
+   */
   'qf.answeredSkipped': 'Skipped',
   "chat.att.cancelUpload": "Cancel upload of {name}",
   "chat.att.retry": "Retry",
@@ -3926,6 +4029,7 @@ export const en: Dict = {
   "qf.colorPreview": "Preview: this is how the accent color looks in the interface.",
   "qf.colorInvalid": "Enter a 6-digit hex color, for example #3b82f6",
   'qf.customPlaceholder': 'Type your own answer...',
+  /** 「自己填」—— 选项列表最后一项的标签(交付稿 `.own-l`) */
   'qf.ownAnswer': 'Write your own',
   'qf.required': 'required',
   'qf.lockedSubmitted': 'Answers sent — agent is using these for the rest of the session.',
@@ -3940,6 +4044,9 @@ export const en: Dict = {
   'composer.slashMcp': 'Open MCP server settings or insert a server tool hint.',
   'composer.slashSearch': 'Search the web through the OD research command.',
   'composer.slashSearchArg': '<query>',
+  // Notifications (settings + system notifications)
+  // `systemPrefs*` heads the System preferences block on Settings → General,
+  // which groups the completion sound and desktop notification rows.
   'settings.systemPrefsTitle': 'System preferences',
   'settings.systemPrefsHint': 'Completion sound, browser notifications, and task status alerts.',
   'settings.notifications': 'Notifications',
@@ -4058,6 +4165,8 @@ export const en: Dict = {
   'updater.ready': 'Update ready',
   'updater.readyGeneric': 'A new version is ready. OpenPixo will close and open the installer.',
   'updater.readyVersion': 'OpenPixo {version} is ready. OpenPixo will close and open the installer.',
+  // Forced installer reinstall (feed control.launcher.version.min gate).
+  // Copy priority: operator jump link (reinstall.url) > these defaults.
   'updater.reinstallLearnMore': 'Learn more',
   'updater.reinstallReadyGeneric': 'This update requires a full reinstall. OpenPixo will close and open the installer.',
   'updater.reinstallReadyVersion': 'OpenPixo {version} requires a full reinstall. OpenPixo will close and open the installer.',
@@ -4075,6 +4184,11 @@ export const en: Dict = {
   'updater.upToDate': 'You\'re already on the latest version.',
   'updater.viewVersionFeatures': 'Explore new features',
   'updater.manualDownload': 'Download manually',
+  // Post-update "what's new" dialog on the home surface. Cover art, release
+  // headline and highlight bullets come from the hosted highlights document;
+  // these keys cover the dialog chrome only. `updatedTitle` takes the RUNNING
+  // app version — never a literal. `cta` opens the release notes, so it names
+  // that destination rather than teasing "see what's new".
   'whatsNew.updatedTitle': 'OpenPixo {version} is here',
   'whatsNew.cta': 'View the release notes',
   'diagnostics.exportTitle': 'Export diagnostics',
@@ -4287,6 +4401,7 @@ export const en: Dict = {
   'experienceSurvey.skip': "Skip",
   'experienceSurvey.thanksTitle': "Thank you!",
   'experienceSurvey.thanksBody': "Your feedback goes straight to the team.",
+  /* 执行记录(chat 重构):动词、状态词、计数。数值与措辞来自 wangchenglong 交付稿 */
   'chat.record.verb.read': "Read",
   'chat.record.verb.write': "Wrote",
   'chat.record.verb.edit': "Edited",
@@ -4301,8 +4416,18 @@ export const en: Dict = {
   'chat.record.failed': "Failed",
   'chat.record.stopped': "Stopped",
   'chat.record.hits': "{count} hits",
+  /**
+   * S12「上游响应慢，已等 N 秒」。**2026-08-27 起没有调用点** —— 产品把这句文案从壳头
+   * 撤回了(裁决原文在 `components/chat/ExecutionShell.tsx` 的 `head` 注释里),
+   * 但明确要求「后续可能会用到,只不过用别的展现形式」。
+   *
+   * 键连同 en/zh-CN 两份译文一起留着,避免恢复展现形式时重新翻译。
+   * `scripts/i18n-check.ts` 只查「每个 locale 有没有 Dict 里的键」,
+   * 不查反向的「键有没有人用」,所以留着不会让任何检查变红(已核对)。
+   */
   'chat.record.running': "Working",
   'chat.record.thinking': "Thinking",
+  /** 思考行右边那个槽:「3.3k tokens」。`{count}` 已由 `formatThinkingTokens` 写好 */
   'chat.record.thinkingTokens': "{count} tokens",
   'chat.record.thoughts': "Thoughts",
   'chat.record.done': "Done",
@@ -4317,6 +4442,7 @@ export const en: Dict = {
   'chat.record.steps.searchOne': "searched {count} time",
   'chat.record.steps.commands': "ran {count} commands",
   'chat.record.steps.commandOne': "ran {count} command",
+  /* Plan 卡收起态那枚药丸(设计稿第 71 格):N = 当前正在做第几步,M = 总步数 */
   'chat.record.planStep': "Step {current} of {total}",
   'chat.record.planProgress': "{done} / {total} done",
   'chat.record.planProgressLabel': "Plan progress",
@@ -4324,8 +4450,16 @@ export const en: Dict = {
   'chat.record.imageCount': "{count} images",
   'chat.record.retry': "Retry",
   'chat.record.viewImage': "View image {index}",
+  /**
+   * 缩略图条上那枚 26×34 的可见提示。稿子 `729fa43ce7` 的
+   * `docs/design/chat-panel/src/body-components.html:1041`:`data-tip="查看大图"` ——
+   * 和带序号的 `chat.record.viewImage`(读屏用的 `aria-label`)是两句话:
+   * 稿子 `src/components.css:2533-2534` 写死了理由「26×34 已经小到看不出内容了,
+   * tip 是它唯一能自报家门的方式」。
+   */
   'chat.record.viewLarge': "View full size",
   'chat.record.imagePending': "Generating illustration…",
+  /* OPEND-2625:音频 / 视频不是「插图」,三类各说各的话 */
   'chat.record.audioBatch': "Generating audio",
   'chat.record.videoBatch': "Generating video",
   'chat.record.audioCount': "{count} clips",
@@ -4418,6 +4552,7 @@ export const en: Dict = {
   'chat.artRequest.approveRaiseBudget': "Raise budget to {limit} & approve",
   'chat.artRequest.needsBudgetUnset': "No art budget is set for this game yet. Approving sets it to {limit} credits and starts this batch.",
   'chat.artRequest.needsBudgetRaise': "This needs {needed} credits and {left} remain in the budget. Approving raises the budget to {limit} credits.",
+  /* 输入框上方那一行「现在整体在干什么」(`chat/RunStatusLine`,判据在 `runtime/chat/run-status.ts`) */
   'chat.status.idle': "Ready — tell me what to make",
   'chat.status.starting': "Getting started",
   'chat.status.thinking': "Thinking",
@@ -4459,6 +4594,7 @@ export const en: Dict = {
   'chat.changes.title': "Files changed: {count}",
   'chat.changes.viewAll': "View changes",
   'chat.changes.showMore': "Show {count} more",
+  /* 消息里那排本轮生成的图片缩略图与大图浮层(`chat/AssetGallery`,判据在 `runtime/chat/turn-assets.ts`) */
   'chat.assets.missing': "{name} could not be loaded. The file may have been moved or deleted.",
   'chat.assets.missingShort': "Could not load",
   'chat.audio.seek': "Playback position",
@@ -4522,8 +4658,15 @@ export const en: Dict = {
   'chat.conversationsNoMatches': "No conversations match.",
   'chat.attachments.preview': "Preview {name}",
   'chat.record.canceled': "Canceled",
+  /** C18: execution record head for a turn stopped to send a queued message. */
   'chat.record.interrupted': "Interrupted",
   'chat.record.pending': "Not started",
+  /**
+   * 一条步骤**没跑完就结束了** —— 不知道它成没成(`closeRunningSegments`)。
+   * 两种来源:轮次被用户停掉,或者轮次跑完了但 agent 收尾时没再发一次清单。
+   * 所以不能写成「已取消」(succeeded 那一档没人取消过它),也不能写成
+   * 「未开始」(它起过步)—— OPEND-2626。
+   */
   'chat.record.unfinished': "Unfinished",
   'settings.byokCodexNotice': "This provider runs through your local Codex CLI using Responses. Codex must be installed. Tool and image input capabilities depend on the provider and selected model.",
   "game.new": "New game",
@@ -5214,4 +5357,4 @@ export const en: Dict = {
   'contextMenu.session.deleteFailed': "Couldn't delete the conversation. Try again.",
   'contextMenu.session.renameFailed': "Couldn't rename the conversation. Try again.",
   'contextMenu.session.forkFailed': "Couldn't fork the conversation. Try again.",
-};
+} satisfies Record<string, string>;

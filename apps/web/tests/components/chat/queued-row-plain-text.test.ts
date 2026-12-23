@@ -26,7 +26,8 @@ const src = (p: string): string => readFileSync(resolve(__dirname, '../../../src
 
 const chatPane = src('components/ChatPane.tsx');
 const chatCss = src('styles/chat.css');
-const dictTypes = src('i18n/types.ts');
+// `Dict` 的键从英文词典推出来,所以查死键要看 `en.ts`。
+const enDict = src('i18n/locales/en.ts');
 
 describe('发送队列只显示纯文本', () => {
   it('那排 chip 的组件没了', () => {
@@ -39,7 +40,9 @@ describe('发送队列只显示纯文本', () => {
   });
 
   it('为它加的那批文案 key 一并清掉,不留死键', () => {
-    expect(dictTypes).not.toMatch(/queuedChip/);
+    /* 探针:词典源码确实读到了 */
+    expect(enDict).toContain('chat.queuedSteer');
+    expect(enDict).not.toMatch(/queuedChip/);
   });
 
   it('队列行其余部分都还在 —— 别把整行删了', () => {
