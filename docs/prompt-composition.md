@@ -278,6 +278,10 @@ and two steps never share a form. A step is never skipped because Game setup ans
   can read files is told to read `game-design-doc`'s `references/design-lenses.md` before its first
   gameplay form and offer its optional twists there (2026-12-02: linked only from the skill, Flash
   never opened it in planning).
+- Gameplay also settles what the idea asks of the player and why to play again. The written plan
+  names the finishing parts, and the last build stage builds and checks them. See
+  [the five steps](game-planning.md#the-five-steps-in-chat). The 3D line appears for a `-3d`
+  perspective, or for Three.js when no perspective is set.
 - When listed, [game-flow-review](../skills/game-flow-review/SKILL.md) informs the
   first minute, the content of style samples and the screen states in the plan.
   The shared prompt covers existing games and approved stages too. It scopes the

@@ -424,6 +424,68 @@ describe('the view and gameplay systems travel from setup through approval', () 
   });
 });
 
+// Three newcomer builds on 1.1.2 (2026-12-23): no approved plan named a title screen, controls,
+// pause or volume, so no stage built them, and two finished games could be won while ignoring
+// the idea they were about (camouflage never used, neighbours never considered).
+describe('a finished game has its finishing parts and needs its own idea', () => {
+  const planBlock = (input: Parameters<typeof composeOpenPixoGamePrompt>[0]) => blockOf(composeOpenPixoGamePrompt(input), GAME_PLAN_BLOCK_HEADING);
+  const between = (block: string, from: string, to: string) => block.slice(block.indexOf(from), block.indexOf(to));
+
+  it.each([
+    ['any size', {}],
+    ['quick', { gameSetup: { scope: 'quick' as const } }],
+    ['text only', { streamFormat: 'plain' as const }],
+  ])('settles what the idea asks of the player and why to play again in the gameplay step (%s)', (_name, extra) => {
+    const gameplay = between(planBlock({ gamePlan: planning, ...extra }), '1. **Gameplay**', '2. **Art**');
+    expect(gameplay).toMatch(/what goes wrong for a player who ignores it/);
+    expect(gameplay).toMatch(/why play again/i);
+    expect(gameplay).toMatch(/from a pool clearly larger than what is shown at once/);
+    expect(gameplay).toMatch(/A story told once needs no reason to play again/);
+  });
+
+  it('has the written plan name the finishing parts, give each a stage and count their art', () => {
+    const written = planBlock({ gamePlan: planning }).split('4. **Plan**')[1]!;
+    for (const part of ['title screen', 'controls', 'pause', 'music and effects volume', 'ending', 'saved']) expect(written).toContain(part);
+    expect(written).toMatch(/Put each in a stage/);
+    expect(written).toMatch(/count its art/);
+    expect(written).toMatch(/say so in the plan/);
+  });
+
+  // The gecko build drew 14 pose and prop sheets for a 3D game; none was ever on screen, and the
+  // user had approved a painted picture that shapes built in code could not match.
+  it('has a 3D plan say how its characters are made and count only pictures the player sees', () => {
+    const three: EngineProfile = { ...phaser, engine: 'threejs' };
+    for (const input of [{ engineProfile: three }, { gameSetup: { perspective: 'top-down-3d' as const } }]) {
+      const written = planBlock({ gamePlan: planning, ...input }).split('4. **Plan**')[1]!;
+      expect(written).toMatch(/how its characters and props are made/);
+      expect(written).toMatch(/look simpler than the sample, so tell the user/);
+      expect(written).toMatch(/Count only pictures the player will see/);
+    }
+    for (const input of [{}, { engineProfile: phaser }, { engineProfile: three, gameSetup: { perspective: 'hd-2d' as const } }]) {
+      expect(planBlock({ gamePlan: planning, ...input })).not.toMatch(/how its characters and props are made/);
+    }
+  });
+
+  it('builds them in the last stage, and asks first when the approved plan names none', () => {
+    const build = planBlock({ gamePlan: { status: 'approved', approvedPlan: 'Stage 1: place a tenant' } });
+    expect(build).toMatch(/In the last stage, build the finishing parts the plan lists/);
+    expect(build).toMatch(/When the plan names none, .* ask .* whether to add them/);
+  });
+
+  it('plays the whole game and checks that ignoring its idea loses before the last stage is complete', () => {
+    const build = planBlock({ gamePlan: { status: 'approved', approvedPlan: 'Stage 1: place a tenant' } });
+    expect(build).toMatch(/from the title to an ending and into a second game/);
+    expect(build).toMatch(/a player who ignores the rule the game is about .* has to lose or do clearly worse/);
+    expect(build).toMatch(/rules-only simulation/);
+    // Both builds stopped after about 35 minutes of a 2 to 4 hour size, with still characters and bare walls.
+    expect(build).toMatch(/open every screen once .* the three weakest things a new player would notice .* fix them/);
+    const textOnly = planBlock({ gamePlan: { status: 'approved', approvedPlan: 'Stage 1: place a tenant' }, streamFormat: 'plain' });
+    expect(textOnly).not.toMatch(/three weakest things/);
+    expect(textOnly).toMatch(/In the last stage, build the finishing parts the plan lists/);
+    expect(textOnly).not.toMatch(/one replay that never uses it/);
+  });
+});
+
 it('requires an inventory before art, a single playable screen and a bounded comparison', () => {
   const prompt = composeOpenPixoGamePrompt({ gamePlan: { status: 'approved' }, engineProfile: phaser });
   expect(prompt).toContain('src/visuals.json');
