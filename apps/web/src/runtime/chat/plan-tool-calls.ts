@@ -21,6 +21,7 @@ const COMMANDS: Readonly<Record<string, string>> = {
   recipes: 'pixo recipe list',
   recipeInfo: 'pixo recipe info',
   content: 'pixo game content',
+  planEdit: 'pixo game plan edit',
 };
 /** Codex's wrapping of a refusal: `tool call error: … Caused by: Mcp error: -32000: <what the tool said>`. */
 const CODEX_REFUSAL = /^tool call error:[\s\S]*?Mcp error: -?\d+: /;

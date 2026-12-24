@@ -39,6 +39,11 @@ const base = {
 };
 
 describe('agent 声明的 open', () => {
+  it('计划文件不开:它有自己的视图', () => {
+    expect(decideAgentFocusOpen({ ...base, projectFiles: [file('openpixo-plan.md')], declaredPath: 'openpixo-plan.md' }))
+      .toEqual({ shouldOpen: false, fileName: null });
+  });
+
   it('本轮新建的文件 —— 开', () => {
     expect(decideAgentFocusOpen({ ...base, declaredPath: 'index.html' })).toEqual({
       shouldOpen: true,

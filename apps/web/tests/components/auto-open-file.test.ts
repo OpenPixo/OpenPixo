@@ -6,6 +6,18 @@ import {
   selectAutoOpenTurnArtifact,
 } from '../../src/components/auto-open-file';
 
+describe('the game’s plan', () => {
+  const plan = { name: 'openpixo-plan.md', path: 'openpixo-plan.md', mtime: 9 };
+
+  it('never opens because a turn wrote it', () => {
+    expect(decideAutoOpenAfterWrite('/work/game/openpixo-plan.md', [plan])).toEqual({ shouldOpen: false, fileName: null });
+    expect(decideAutoOpenAfterWrite('openpixo-plan.md', [plan])).toEqual({ shouldOpen: false, fileName: null });
+    expect(selectAutoOpenProducedArtifact([plan])).toBeNull();
+    expect(selectAutoOpenTurnArtifact([], [plan], { turnStartedAt: 1 })).toBeNull();
+    expect(selectAutoOpenProducedArtifact([plan, { name: 'notes.md', mtime: 1 }])).toBe('notes.md');
+  });
+});
+
 describe('decideAutoOpenAfterWrite', () => {
   it('returns shouldOpen=false when filePath is empty', () => {
     const result = decideAutoOpenAfterWrite('', [{ name: 'index.html' }]);

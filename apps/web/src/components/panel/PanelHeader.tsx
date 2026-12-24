@@ -11,15 +11,21 @@ export const PANEL_HEADER_COMPACT_WIDTH = 520;
 
 const VIEW_LABEL_KEYS = {
   game: 'panel.view.game',
+  plan: 'panel.view.plan',
   changes: 'panel.view.changes',
   library: 'panel.view.library',
 } as const;
+const BADGE_LABEL_KEYS = { plan: 'gamePlan.badge', changes: 'panel.changesBadge' } as const;
 
 export interface PanelHeaderProps {
   view: PanelView;
   onViewChange: (view: PanelView) => void;
   /** Count shown on 改动; hidden when 0 or undefined (fed by the Changes slice). */
   changesBadge?: number;
+  /** False hides 计划: the game has no plan to show. */
+  planShown?: boolean;
+  /** Count shown on 计划: changes that wait for the user's yes. */
+  planBadge?: number;
   /** Focus mode docks the project tab strip at the start of this row. */
   leading?: ReactNode;
   /** Project-level controls: engine chip, then checkpoints. */
@@ -43,6 +49,8 @@ export function PanelHeader({
   view,
   onViewChange,
   changesBadge,
+  planShown = false,
+  planBadge,
   leading,
   actions,
   menuItems,
@@ -63,19 +71,22 @@ export function PanelHeader({
     return () => observer.disconnect();
   }, []);
 
-  const badge = changesBadge && changesBadge > 0 ? changesBadge : 0;
-  const items: SegmentedTab[] = PANEL_VIEWS.map((value) => ({
-    value,
-    id: `panel-view-${value}`,
-    label: value === 'changes' && badge > 0 ? (
-      <>
-        {t(VIEW_LABEL_KEYS[value])}
-        <span className={styles.badge} data-testid="panel-changes-badge" aria-label={t('panel.changesBadge', { n: badge })}>
-          {badge > 99 ? '99+' : badge}
-        </span>
-      </>
-    ) : t(VIEW_LABEL_KEYS[value]),
-  }));
+  const badges: Partial<Record<PanelView, number>> = { plan: planBadge ?? 0, changes: changesBadge ?? 0 };
+  const items: SegmentedTab[] = PANEL_VIEWS.filter((value) => value !== 'plan' || planShown).map((value) => {
+    const badge = badges[value] ?? 0;
+    return {
+      value,
+      id: `panel-view-${value}`,
+      label: (value === 'plan' || value === 'changes') && badge > 0 ? (
+        <>
+          {t(VIEW_LABEL_KEYS[value])}
+          <span className={styles.badge} data-testid={`panel-${value}-badge`} aria-label={t(BADGE_LABEL_KEYS[value], { n: badge })}>
+            {badge > 99 ? '99+' : badge}
+          </span>
+        </>
+      ) : t(VIEW_LABEL_KEYS[value]),
+    };
+  });
   const focusLabel = focusMode ? t('workspace.showChat') : t('projectShell.maximizePanel');
 
   return (

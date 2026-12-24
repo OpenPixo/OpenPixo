@@ -8,6 +8,7 @@ import {
   gamePlanIsPending,
   type GameEngineOption,
 } from '../src/api/game-plan.js';
+import { GAME_PLAN_FILE, gamePlanDocument, gameStagePictures, renderGamePlanText } from '../src/api/game-plan-file.js';
 import type { EngineProfile } from '../src/api/game-project.js';
 import type { GameProjectSetup } from '../src/api/game-setup.js';
 import {
@@ -27,6 +28,8 @@ import {
   GAME_VERIFICATION_BLOCK_HEADING,
   QUESTION_FORM_CONTRACT,
 } from '../src/prompts/openpixo-game.js';
+import { renderGamePlanEditRules, renderGamePlanFileRules } from '../src/prompts/game-plan-progress.js';
+import { orchard } from './game-plan-view-fixture.js';
 
 const engineOptions: GameEngineOption[] = [
   { engine: 'phaser', name: 'Phaser', templates: [{ id: 'phaser3-vite', name: 'Phaser 3 · 2D' }], available: true, missingTools: [] },
@@ -270,6 +273,24 @@ describe('a new game is planned before it is built', () => {
     expect(block).toMatch(/stage 1 is the smallest playable version of the core loop/);
     expect(block).toMatch(/what the user will be able to try at its end, which screens it adds and which art it needs/);
     expect(block).toMatch(/in the user's language and plain words/);
+    // The app compares this number after every turn, so more pictures wait for the user's yes.
+    expect(block).toContain('When a stage needs pictures, end its text with their number on a line of its own, "Pictures: 8" or "图片：8"');
+  });
+
+  // The whole line became the stage's title, repeated at the top of every building reply.
+  it('has each stage open with a short name and hold the rest below it', () => {
+    expect(block).toContain('Open each stage with a plain line of its own, "Stage 1: <short name>" or "阶段 1：<短名字>", numbered consecutively');
+    expect(block).toMatch(/Write the rest of the stage below that line: what to try, its screens, its art and its "Pictures:" or "图片：" line/);
+    expect(block).toMatch(/Start whatever follows the last stage, such as the art list, with a heading \("## Art", "## 美术"\), or it counts as part of that stage/);
+    expect(block).not.toMatch(/Stage 1: <what to try>|可试玩的内容/);
+    const written = gamePlanDocument('第 4 步 / 共 5 步：计划\n灯塔。\n\n阶段 1：过礁\n跳过一片礁石。新画面：海滩。\n图片：8\n\n## 美术\n一共八张。\n\n等待批准。')!;
+    expect(written.stages).toEqual([{ id: 's1', title: '过礁', body: '跳过一片礁石。新画面：海滩。\n图片：8' }]);
+    expect(written.rest).toBe('## 美术\n一共八张。');
+  });
+
+  it('shows the picture line in the form the app counts', () => {
+    const [english, chinese] = /"(Pictures: \d+)" or "(图片：\d+)"/.exec(block)!.slice(1);
+    expect([english, chinese].map(body => gameStagePictures({ body: `A tree and an owl.\n\n${body}` }))).toEqual([8, 8]);
   });
 
   it('aims the plan well under 8,000 characters and states the hard limit the host enforces', () => {
@@ -563,7 +584,9 @@ describe('a runtime without the host planning tool makes the style samples first
   });
 
   it('opens stage 1 of the written plan with the samples and counts them in the art', () => {
-    expect(written).toMatch(/Stage 1 opens with the style samples/);
+    expect(written).toMatch(/Stage 1 opens with the style samples: its text says first that it makes/);
+    expect(written).toMatch(/（先出 \d 张画风样图供你挑选，再……）|\(先出 \d 张画风样图供你挑选，再……\)/);
+    expect(written).not.toMatch(/its line says first|阶段 1：先出/);
     expect(written).toMatch(/count them in the art/);
     expect(written).not.toMatch(/style reference image by its path/);
     expect(block).toMatch(/Omit that line when samples were skipped/);
@@ -754,6 +777,89 @@ describe('after approval, and for games that already exist', () => {
   });
 });
 
+describe('an approved plan kept as a file in the project', () => {
+  const approvedPlan = renderGamePlanText({ ...orchard(), stages: orchard().stages.map((stage, i) => i ? stage : { ...stage, built: 'The basket is a hat.' }) });
+  const unity: EngineProfile = { ...phaser, engine: 'unity', evidence: ['Game/ProjectSettings/ProjectVersion.txt'], languages: ['C#'] };
+  /** The plan has headings of its own, so its block ends where the next one starts. */
+  const build = (input: Parameters<typeof composeOpenPixoGamePrompt>[0] = {}, planFile = true) => {
+    const prompt = composeOpenPixoGamePrompt({ engineProfile: phaser, gamePlan: { status: 'approved', approvedPlan, planFile }, ...input });
+    return prompt.slice(prompt.indexOf(GAME_PLAN_BLOCK_HEADING), prompt.indexOf(GAME_SHAPE_BLOCK_HEADING));
+  };
+  const rule = (block: string, start: string) => block.split('\n').find(line => line.startsWith(start)) ?? '';
+
+  it('gives the plan as text with the rules for its file, and one answer to which version wins', () => {
+    const block = build();
+    expect(block).toContain(`<approved-plan>\n${approvedPlan}\n</approved-plan>`);
+    expect(block).toContain('Built: The basket is a hat.');
+    expect(block).not.toMatch(/<!-- s1 -->|openpixo:plan/);
+    for (const line of renderGamePlanFileRules()) expect(block).toContain(line);
+    // The words for a plan that only lives in the chat would contradict the file.
+    expect(block).not.toMatch(/changes the user asked for in chat since then win over it/);
+    expect(block).not.toMatch(/The host recorded it when they approved/);
+    expect(block).toContain('Change the plan only as described above. Do not run the planning conversation again.');
+  });
+
+  it('takes the stage and its label from the turn\'s note, not from the conversation', () => {
+    const label = rule(build(), '- Start every build reply with the stage label');
+    expect(label).toContain('The "Game plan" note of the turn gives the stage and its label: use that label word for word');
+    // All stages are finished, a finished one is only fixed, or another chat builds.
+    expect(label).toContain('When the note gives no label, write none.');
+    expect(label).toContain('The `Built:` lines in the plan say what the earlier stages really hold');
+    expect(label).not.toMatch(/last stage label in this conversation|starts with their message naming it|Otherwise the first build turn is stage 1/);
+  });
+
+  it('asks for the note on how a stage came out before the completion line', () => {
+    const complete = rule(build(), '- Only after a passing input replay in this turn');
+    expect(complete).toContain(`and with the stage's \`Built:\` line in \`${GAME_PLAN_FILE}\`, write the exact line "Stage complete." or "阶段完成。"`);
+  });
+
+  it('leaves the check to the user in an engine the app cannot play, with and without a plan file', () => {
+    for (const planFile of [true, false]) {
+      const block = build({ engineProfile: unity }, planFile);
+      const complete = rule(block, '- Only after building and running it as far as this engine allows');
+      expect(complete).toMatch(/it has no `[^`]*game playtest`: the user's own try is the check, so say so and tell them exactly what to try/);
+      expect(complete.includes(GAME_PLAN_FILE)).toBe(planFile);
+      expect(block).not.toContain('Only after a passing input replay');
+    }
+  });
+
+  // The first building turn of a Unity game starts in an empty folder, so the engine is not known yet.
+  it('allows for an engine the app cannot play while the game has none', () => {
+    for (const planFile of [true, false]) {
+      const complete = rule(build({ engineProfile: null }, planFile), '- Only after a passing input replay in this turn and all required comparisons');
+      expect(complete).toMatch(/\(an engine without `[^`]*game playtest`, such as Unity: only after building and running it as far as it allows here; the user's own try is the check, so say so and tell them exactly what to try\)/);
+      expect(complete).toContain('write the exact line "Stage complete."');
+      expect(complete.includes(GAME_PLAN_FILE)).toBe(planFile);
+    }
+    expect(rule(build(), '- Only after')).not.toContain('Unity');
+    expect(rule(build({ engineProfile: null, streamFormat: 'plain' }, false), '- Only after')).not.toContain('playtest');
+  });
+
+  it('keeps the words of a plan without a file', () => {
+    const block = build({}, false);
+    expect(block).toBe(build({ gamePlan: { status: 'approved', approvedPlan } }));
+    expect(block).not.toMatch(/openpixo-plan|"Game plan" note|Built:` line/);
+    expect(block).toContain('The user approved this game\'s plan. The host recorded it when they approved; changes the user asked for in chat since then win over it:');
+    expect(rule(block, '- Start every build reply with the stage label')).toContain('Take the current stage from your last stage label in this conversation. A conversation the user opened for the next stage starts with their message naming it');
+    expect(block).toContain('- Only after a passing input replay in this turn and all required comparisons, write the exact line "Stage complete." or "阶段完成。" immediately before the final question form.');
+    expect(block).toContain('- Change the plan only when the user asks. Do not run the planning conversation again.');
+  });
+
+  it('lets a Plan mode turn change the plan and nothing else', () => {
+    const review = (planFile: boolean) => composeOpenPixoGamePrompt({ engineProfile: phaser, sessionMode: 'plan', gamePlan: { status: 'approved', approvedPlan, planFile } });
+    expect(review(true)).toContain('Do not run commands, write files, generate assets or start a build. A change to the plan that the user asks for is the one exception');
+    expect(review(true)).toContain(`This is the file \`${GAME_PLAN_FILE}\` as it was at the start of this conversation.`);
+    expect(review(true)).toContain(approvedPlan);
+    // It changes the plan by the same limits, and gets none of the work that goes with a building turn.
+    expect(review(true)).toContain(`</approved-plan>\n\nWhen you change the plan:\n${renderGamePlanEditRules(false).join('\n')}`);
+    expect(review(true)).not.toMatch(/Build it in stages|Keeping the plan true|before the completion line/);
+    const noTool = composeOpenPixoGamePrompt({ engineProfile: phaser, sessionMode: 'plan', planTool: false, gamePlan: { status: 'approved', approvedPlan, planFile: true } });
+    expect(noTool).not.toContain('When you change the plan:');
+    expect(review(false)).not.toMatch(/openpixo-plan|one exception/);
+    expect(review(false)).toContain(`## Approved plan for reference\n\n${approvedPlan}`);
+  });
+});
+
 describe('a game is a game, not a webpage', () => {
   it('keeps screen content tied to the first minute and to the affected path in existing games', () => {
     const fresh = composeOpenPixoGamePrompt({ gamePlan: planning });
@@ -917,6 +1023,14 @@ describe('the user reads their own language, at their own level', () => {
     expect(buildingNote).toContain('playtest its loop with real input');
     expect(buildingNote).not.toContain('(move, win, lose)');
     expect(buildingNote).toContain('in the user\'s language');
+    // Beside the "Game plan" note, which names the stage, its label and how it is checked.
+    const beside = renderGamePlanTurnNote('approved', 'zh-CN', { builds: true });
+    expect(beside).toMatch(/^New game, building: build at most one stage in this turn, .*tell the user how to try it, end with a <question-form>/);
+    expect(beside).toContain('in Simplified Chinese unless the user writes in another language');
+    expect(beside).not.toMatch(/label|playtest|real input/);
+    // A summary, or a second chat beside the one that builds, gets no order to build here either.
+    expect(renderGamePlanTurnNote('approved', 'zh-CN', { builds: false })).toBe('Write everything the user reads in Simplified Chinese unless the user writes in another language.');
+    expect(renderGamePlanTurnNote('planning', 'zh-CN', { builds: false })).toBe(planningNote);
     expect(renderGamePlanTurnNote(undefined, 'zh-CN')).toBe('');
     // Not part of the composed (cached) prompt.
     expect(composeOpenPixoGamePrompt({ locale: 'zh-CN', gamePlan: planning })).not.toContain(planningNote);

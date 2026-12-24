@@ -77,14 +77,14 @@ steps in the project's own playtest.
 - Every new game, any size, walks 玩法 → 画风 → 引擎与技术 → 计划 → 制作 in chat, one step at a time, each confirmed by the user and labelled in the user's language ("第 2 步 / 共 5 步：画风").
 - Setup answers are starting points to confirm, not settled facts.
 - Gameplay ends with a "one minute of play" the user confirms. Art shows 2–3 samples of the game, or on a runtime without the planning tool settles the look in words and makes the samples first in stage 1. The pick guides later art. Only the user can [enable automatic reuse](hosted-media-and-art-budget.md#reuse-a-style-image-for-game-art) or replace an automatic reference. Only a palette the user set is a requirement.
-- The plan lists 3–6 stages, or the number the user asks for (1–12, `GAME_STAGE_MAX`), each with the screens it adds. Every screen the style reference does not show gets its own layout image before it is built, and is checked beside it with `pixo game verify --screenshot --compare <image>` (2026-12-06: screens built from element lists came out as webpages). After approval the agent builds one stage per turn ("阶段 1 / 共 4：…", read from the conversation, no daemon state), says how to try it, ends with a `<question-form>` and waits. It lists art before generating it. Each stage's frames are read beside the confirmed minute of play: a rebuilt stealth game (2026-12-23) called its gecko hidden while it sat turquoise in front of a blue painting, where the plan said it turns blue.
+- The plan lists 3–6 stages, or the number the user asks for (1–12, `GAME_STAGE_MAX`), each with the screens it adds. A stage opens with a short name on a line of its own, because the name is its title in the app and is repeated at the top of every build reply. Every screen the style reference does not show gets its own layout image before it is built, and is checked beside it with `pixo game verify --screenshot --compare <image>` (2026-12-06: screens built from element lists came out as webpages). After approval the plan becomes [a file in the game's folder](#the-plan-file), and the agent builds one stage per turn ("阶段 1 / 共 4：…"), says how to try it, ends with a `<question-form>` and waits. It lists art before generating it. Each stage's frames are read beside the confirmed minute of play: a rebuilt stealth game (2026-12-23) called its gecko hidden while it sat turquoise in front of a blue painting, where the plan said it turns blue.
 - The gameplay step also settles what the game's own idea asks of the player, with what goes wrong for someone who ignores it, and why to play again. For a round longer than about three minutes it says what new thing arrives when, and what money or points still buy after the first win. In a game of levels or rooms it says what each asks of the player that the one before did not. A story told once needs no reason to replay.
 - The plan names the parts every finished game has: a title screen, the controls shown on screen, a pause with music and effects volume, every ending with a way back to a new game, and what is saved. Each gets a stage, usually the last, and its art is counted. A part the game has no use for is named as left out. For a 3D game the plan says how characters and props are made, says that shapes built in code look simpler than the sample, and counts only pictures the player will see.
 - Before the last stage is complete, the agent plays from the title to an ending and into a second game, then plays one whole round as three players: one who only confirms menus, one who ignores the game's own rule and one who uses it. The first two have to lose or do clearly worse, and something new has to arrive until close to the end. A web game plays these rounds in seconds with `pixo game playtest --fast --player`. It plays once with the mouse alone and once with the keys alone when the game takes both. It then answers four questions about the game in play and fixes the two weakest answers: what moves while the player does nothing, how long the player only watches, what a late minute or level asks that the first did not, and which big moment is small or silent. Asked for "the three weakest things", two rebuilt games (2026-12-23) named only slips against their layout images. An older plan without the finishing parts gets a question first. In three newcomer builds on 1.1.2 (2026-12-23) no plan named any of these parts, so none was built, and two finished games could be won without the idea they were about. In the third, an eight-minute horde game, a player who stood still reached the last minute, three different sensible players won with the same score, and the last new thing came at 4:49.
 - A quick game keeps every step, short. A game that already exists is not interviewed.
-- Text: `renderGamePlanBlock` and the per-turn `renderGamePlanTurnNote` (`packages/contracts/src/prompts/openpixo-game.ts`). App config `gameExperience` reaches the prompt as an explicit input.
+- Text: `renderGamePlanBlock` and the per-turn `renderGamePlanTurnNote` (`packages/contracts/src/prompts/openpixo-game.ts`), and for an approved plan `game-plan-progress.ts` beside it. App config `gameExperience` reaches the prompt as an explicit input.
 - Approval binds the full text and message ID of the displayed proposal. A complete proposal starts with the step 4 label, includes 1–12 consecutive lines beginning with `Stage 1:` or `阶段 1：` and ends with `Ready for approval.` or `等待批准。` on its own line. A question, a failed turn or another reply cannot grant approval. The prompt asks for a plan well under 8,000 characters (`GAME_PLAN_TARGET_CHARS`), because the user reads all of it. The hard limit is 16,000 (`GAME_PLAN_RECORD_MAX_CHARS`): the recorded plan sits in the cached part of every build prompt, so it only stops runaway replies. When the latest successful reply ends waiting for approval, or opens step 4 and lists stages, but fails a check (longer than 16,000 characters, no step label or approval line, no stage line or more than 12, a stage numbered out of order or written without its colon, or a target line that is not one image inside the project), `gamePlanProposalCheck` lists every reason. The bar opens with them and its buttons disabled, `GET /api/projects/:id/game-plan` returns them as `proposalProblems`, and `pixo game plan` prints them, so the user can ask the agent to fix the plan in one message. Review the proposal and the selected image before approval. For the CLI, inspect `pixo game plan --project <id>`, then pass the displayed fingerprint to `pixo game plan approve --project <id> --revision <sha256>`. Approving the plan never changes the art budget. Use `pixo game plan budget` separately.
-- The user can build the next stage in a fresh conversation of the project (`POST /api/projects/:id/game-plan/next-stage-conversation`, `pixo game plan next-stage`). Its first message names the stage. Stage progress stays in the conversation. To hand off a finished stage, the successful turn needs a matching stage label and an explicit final line of `Stage complete.` or `阶段完成。` before the question form. The label is the first line that opens with one, so progress notes a runtime streams into the same reply (Antigravity) may precede the report. The daemon checks the passing input replay from this run, plus any required comparison. Older conversations can ask the agent to replay the current stage and submit a fresh handoff.
+- The user can build the next stage in a fresh conversation of the project (`POST /api/projects/:id/game-plan/next-stage-conversation`, `pixo game plan next-stage`). Its first message names the stage. [The daemon keeps how far each stage is](#who-decides-what), so which stage comes next does not depend on the conversation it is opened from. Only a plan without numbered stages goes by that conversation's last stage label and completion line. To hand off a finished stage, the successful turn needs a matching stage label and an explicit final line of `Stage complete.` or `阶段完成。` before the question form, and the plan file needs the stage's `Built:` line. The label is the first line that opens with one, so progress notes a runtime streams into the same reply (Antigravity) may precede the report. The daemon checks the passing input replay from this run, plus any required comparison. In an engine without `pixo game playtest` the user's own try takes the replay's place. Opening the conversation changes nothing in the record. The stage they tried is finished when the run that builds the next one ends.
 
 ### Reviewing player flow
 
@@ -109,14 +109,163 @@ Offline replay can reproduce a recorded approval only when the replayed turn suc
 
 ## Plan state and the gate
 
-- The state is daemon-owned `metadata.gamePlan`, stamped at creation: `POST /api/projects` for kinds that can be a game, game-from-template except the finished sample, and an import of an empty folder. No stamp means no gate. `skipDiscoveryBrief` (`pixo project create --skip-plan`) opts out for scripted use.
+- The state is daemon-owned `metadata.gamePlan`, stamped at creation: `POST /api/projects` for kinds that can be a game, game-from-template except the finished sample, and an import of an empty folder. No stamp means no gate. It holds the status and the text the user approved. What happens to an approved plan afterwards is in [the plan file](#the-plan-file). `skipDiscoveryBrief` (`pixo project create --skip-plan`) opts out for scripted use.
 - Only the user approves: the bar above the composer (`apps/web/src/components/chat/GamePlanBar.tsx`) or `pixo game plan approve`, both through `POST /api/projects/:id/game-plan/approve`. That route takes a request for the user's only through `requireUserApproval` (see [hosted-media-and-art-budget.md](hosted-media-and-art-budget.md#who-is-the-user)): never an agent's token, any time with the desktop app's signature, and without one only while no agent run is active in any project. It also waits while this project has a run, so the plan recorded is the agent message the user just read. Do not add a path where the model's output ends planning, including a reserved form id.
 - While planning, `startChatRun` forces Plan mode. The host excludes project and global MCP servers, copies no skill files into the game, and keeps the project read-only. The prompt still lists the planning skills, and the planning tool opens them where they are installed ([prompt composition](prompt-composition.md#project-skills-and-progressive-disclosure)). The only game outputs are planning samples and advisory style choices. The user still controls automatic reference reuse and spending.
-- When supported, the daemon supplies one run-scoped stdio server (`pixo mcp plan`, implemented in `apps/daemon/src/runtimes/plan-mcp-server.ts`). Its `plan` tool takes structured actions for bounded reads of visible project files and the listed skills, image samples under `concept/`, task status, looking at images, styles, recipe inspection and game content. It rejects unknown actions and fields. The host fixes the project, daemon URL and token. Requests use the usual project, budget and media checks. No shell command is parsed or evaluated.
+- When supported, the daemon supplies one run-scoped stdio server (`pixo mcp plan`, implemented in `apps/daemon/src/runtimes/plan-mcp-server.ts`). Its `plan` tool takes structured actions for bounded reads of visible project files and the listed skills, image samples under `concept/`, task status, looking at images, styles, recipe inspection and game content. In an approved game its `planEdit` action changes one passage of the plan file, the only thing a Plan mode turn can change there. It rejects unknown actions and fields. The host fixes the project, daemon URL and token. Requests use the usual project, budget and media checks. No shell command is parsed or evaluated.
 - Codex receives the read-only sandbox even when a local override requests full access. The app-server transport receives the planning tool through private thread configuration. Claude Code runs with strict MCP configuration and a restricted list of built-ins. Antigravity must advertise support for the required deny settings, runs without permission bypass and gets no planning tool ([why](agent-adapters.md#no-planning-tool-in-plan-mode)). On a runtime without the host planning tool the prompt input carries `planTool: false`. Step 2 says the style samples come right after approval and settles the look in words. The written plan's stage 1 opens with the samples, and the first build turn makes them and waits for the user's pick before other art.
 - OpenCode, including the bundled and BYOK variants, runs without automatic permission grants. The base configuration denies every tool except the planning tool and the local task list. The optional guard checks tool names again and never enables a shell. Both preview and guard plugins use the version of the selected executable. If a version is unknown or a plugin cannot load, the shell remains disabled. Recheck the recorded protocol and an isolated fake-model run before certifying a different OpenCode version.
 - A generation is refused (`OUTPUT_IN_PROGRESS`) while a queued or running task of the project is still writing the same file, so a slow first try cannot land later and replace a picture the user already picked.
 - `apps/daemon/src/routes/game-plan.ts` refuses recipes and non-image media from an agent token (planning images have no count; paid ones are bounded by the user's art budget, see [hosted-media-and-art-budget.md](hosted-media-and-art-budget.md)), and refuses `pixo game scaffold`.
+
+## The plan file
+
+An approved plan becomes `openpixo-plan.md` at the root of the game's folder
+(`GAME_PLAN_FILE`). The agent edits it with its own file tools, like any other file of
+the game. The daemon reads it back when a run ends, however it ends, and records what
+changed. Two things are kept apart:
+
+- **What the game is going to be** is the file: the text before the stages, the stages,
+  how each finished one came out, and the text after them.
+- **What the user decided** is the daemon's: the yes to a change, how far each stage is,
+  the art budget, and the list of changes with the message each came from. The file shows
+  progress and changes on lines the app writes. Editing those lines changes nothing.
+
+[ADR 0014](adr/0014-plan-file.md) says why.
+
+### Who decides what
+
+| What happens | What the app does | Who decides |
+|---|---|---|
+| A stage gets built | It is ready to try once the reply names the stage and says it is complete, the file says how it came out, an input replay passed in that run and any required [first-screen comparison](#reviewing-the-first-screen) holds. Otherwise it stays "being built", with what is missing. A later turn that changes the game and is stopped, or has no replay, takes it back to that | The daemon, from its own checks |
+| The engine has no `pixo game playtest` (Unity and others) | The replay is not asked for. The agent says what to try, and the user's own try is the check | The user |
+| A stage is finished | The user goes on, in chat or in a fresh conversation: it counts when the run that builds the next stage ends. Or they mark it finished, which they cannot do while the app asked for its `Built:` line and it is missing. They can open it again, and then it comes before the stage they are trying | The user |
+| A stage came out differently from the plan | The agent writes a line starting `Built:` (`做出来：`) at the end of the stage. Without that line the stage does not count as built. An edit that leaves an earlier note out does not lose it. When the stage is built again, the turn is told to bring its line up to date | The agent writes it, the daemon looks for it |
+| The user asks for a change in chat | The agent changes the file and builds it. The list shows the change with the user's words. It can be taken back until it is built. A change to the text around the stages counts as built once every stage is. A change to the stage they are trying is built first, under that stage's label, and the app does not offer the next stage before that. When only the words of the plan were wrong, the turn sent to build it plays the stage, finds it in place, and that counts. One that is taken back after a turn worked on it, or a built stage that is dropped, is named to the next turn that builds, which takes it out of the game | The user, by asking |
+| The change adds or drops a stage, or a stage needs more pictures than before | The daemon notices by comparing the plan before and after the run. An amount that is not one plain number ("about 10") cannot be compared, so it counts too. The change waits, and turns are told to build only what was approved. When the plan is full, the app asks about the stage to drop before the one to add | The user, in the app. A yes in chat is not enough |
+| Something small in a finished stage | It is simply fixed. Anything bigger becomes a new stage, which waits | The user, by asking |
+| The agent has an idea of its own | It asks first and leaves the file alone | The user |
+| A turn is undone, or the conversation is taken back with its files | The plan returns to that moment with the game. What was asked for since then stays in the list as not done, and the next turn is told not to build it. What the user decided in the app since then stays decided where it still fits: a yes, a change taken back, an outside edit they accepted. What another turn added is asked about again when the plan has no room for it any more. For a moment before the app kept a record, the progress is worked out from the replies up to then | The user |
+| The file was edited outside a turn | The app shows what differs. Nothing is built from the edit, and only `Built:` lines are taken from it, until the user accepts it or puts the app's copy back. Accepting is for the version that was shown: a newer edit is asked about again. The yes is to what the edit itself changes, not to a change that was already waiting | The user |
+| An agent's edit cannot be read | The daemon keeps its record, leaves the file as it is and tells the next turn to repair it. The user can put the app's copy back instead. The next turn then hears what they had asked for, and makes it again only when they ask | The agent repairs it, or the user undoes it |
+
+The daemon cannot tell whether an edit was the user's wish or the agent's idea. The prompt
+asks for the difference, and the list shows the message behind every change, so an
+unwanted one can be seen and taken back.
+
+### What the file looks like
+
+```markdown
+<!-- openpixo:plan -->
+> OpenPixo: a line the app writes
+
+# Night Orchard
+
+You pick glowing fruit before the owls wake.
+
+## Stage 1: Pick one tree <!-- s1 -->
+
+> OpenPixo: finished
+
+A tree, a basket and one sleeping owl.
+
+Pictures: 5
+
+Built: The basket is a hat. It holds 12.
+
+---
+
+## Art
+
+Nine pictures in all.
+
+<!-- openpixo:changes -->
+
+## Changes
+
+- Changed stage "Pick one tree" (built). The user said: "can the basket be a hat?"
+```
+
+- The mark (`<!-- s1 -->`) keeps a stage the same stage when its title or number changes.
+  An agent that renumbers the headings often renumbers the marks with them, so a stage with a
+  known title or text is that stage, whatever its mark. A number alone decides only when nothing
+  else in the file is recognised. A new stage has no mark, and the app gives it one. A new stage
+  under a dropped one's number is a stage dropped and one added.
+- `Pictures:` or `图片：` is the amount the daemon compares: one plain number. Several such
+  lines add up. A first number on a stage that named none counts as more.
+- `Built:` belongs to the note on how a stage came out. A line of the approved plan that starts
+  that way becomes `To build:` (`要做出来：`), because nothing is built yet.
+- The file lists the newest 40 changes. The app has all of them.
+- A stage that waits for a yes has no number. Stages that were begun keep their place, so a
+  number the user has heard does not move to another stage.
+- A plan has at most 12 stages (`GAME_STAGE_MAX`). A file without stage headings, with too
+  many stages, with merge conflict marks or that is too long cannot be read. The app never
+  writes over such a file unasked.
+
+### How a turn learns where the plan stands
+
+The cached part of the prompt carries the plan as it was when the agent's session began.
+Each turn gets a "Game plan" note with the current stage and its label, what changed since
+that copy, what waits for a yes and what is missing. It names what was agreed and is not
+built yet, what the game may still have although it left the plan, and what was taken back or
+undone, because the chat still says it is in the plan.
+The note and the file win over the copy and the chat.
+See [prompt composition](prompt-composition.md#new-game-plan).
+
+A Plan mode turn in an approved game cannot write files. It changes the plan through the
+planning tool's `planEdit` action, which replaces one passage and is read like any other
+edit. The same limits hold, and the next turn that builds makes the change. When the file
+changed during a Plan mode turn that did not use `planEdit`, the edit counts as made outside.
+Antigravity has no planning tool, so there the agent repeats the change and it goes
+into the file in the next turn that builds. Text-only providers and compaction turns are
+told about the plan and change nothing.
+
+When two conversations build at the same time, only the first can finish a stage. The
+other is told to do what its message asks and leave the stage open. Runs lost to a crash
+or a restart are settled from the file the next time the plan is read.
+
+### Games approved before there was a file
+
+The daemon works out the first record from the approved text and the stage labels in the
+project's successful replies. The next turn writes the file. Stages finished that way have
+no note on how they came out, so the agent is told to look at the game itself. A plan
+without numbered stages gets no file and no record. It keeps the approved text, and its
+stage is read from the conversation.
+
+When a plan is approved in a folder that already holds an `openpixo-plan.md`, the old file is
+kept beside the new one under a free name.
+
+A copied game keeps its plan and progress. When a project is pointed at another folder that
+already holds a game, the plan is not written into it. The file alone approves nothing: a
+folder imported as a new project keeps it as an ordinary file, without a gate or progress.
+
+### Routes and commands
+
+`GET /api/projects/:id/game-plan` returns the plan as `view`, and a `game-plan-changed`
+project event tells open pages to read it again. The three routes for the user's decisions
+use [requireUserApproval](hosted-media-and-art-budget.md#who-is-the-user) and wait until
+this project has no run.
+
+| Decision | Route under `/api/projects/:id/game-plan` | Command |
+|---|---|---|
+| Say yes to a change or take it back | `POST /changes/:changeId` | `pixo game plan change approve\|take-back <changeId>` |
+| Finish a stage or open it again | `POST /stages/:stageId` | `pixo game plan stage finish\|reopen <stageId>` |
+| Accept an outside edit or put the app's copy back | `POST /file` | `pixo game plan file accept\|restore` |
+
+Accepting names the version by the `hash` the view came with, and an answer for another version
+is refused. A yes to a change names it by its `after` text in the same way, because another turn
+can have asked for more since.
+
+`pixo game plan` prints the stages and the changes. `pixo game plan check` shows how the
+file reads right now. `pixo game plan edit` is the command for `POST /edit`, the one route
+here an agent's token may call.
+
+The format, the comparison and the notes are pure functions in contracts
+(`api/game-plan-file.ts`, `api/game-plan-record.ts`, `prompts/game-plan-progress.ts`). The
+daemon's part is `apps/daemon/src/game/plan-record.ts` (how a record moves on),
+`plan-keeper.ts` (the file and the runs) and `plan-store.ts`. For a project whose plan the
+daemon keeps, checkpoints leave the plan file out, because the daemon takes the plan back
+itself. In any other project it is a file like the rest.
 
 ## Game shape
 

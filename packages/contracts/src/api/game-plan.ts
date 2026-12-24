@@ -4,6 +4,7 @@
 // daemon-owned, and is absent on projects that never needed planning (an
 // imported game, a project from before the rule).
 import { approvedVisualTarget, gameVisualTargetLines, gameVisualTargetValue } from './game-visual.js';
+import type { GamePlanView } from './game-plan-record.js';
 import type { GameEngineId, GameFirstScreenReview, GameTemplateSummary } from './game-project.js';
 import { GAME_STAGE_MAX } from './game-stage.js';
 import type { Project, ProjectMetadata } from './projects.js';
@@ -151,6 +152,8 @@ export function gamePlanProposal(turn: PlanTurn | null | undefined): (PlanPropos
 /** GET /api/projects/:id/game-plan. Only complete proposals are offered for review. */
 export interface GamePlanResponse {
   plan: GamePlanState | null;
+  /** Once approved: the plan as it reads now, with its progress and changes. Absent when the approved text has no numbered stages. */
+  view?: GamePlanView;
   proposal?: GamePlanProposal;
   /** While planning: the latest reply reads as a written plan but cannot be approved, and why. */
   proposalProblems?: GamePlanProposalProblem[];
@@ -160,7 +163,8 @@ export interface GamePlanResponse {
     firstScreen?: GameFirstScreenReview };
 }
 
-export type GameStageReview = 'needs-replay' | 'needs-comparison' | 'ready';
+/** `needs-record`: the plan file does not say yet how the stage came out. */
+export type GameStageReview = 'needs-replay' | 'needs-comparison' | 'needs-record' | 'ready';
 
 /** POST /api/projects/:id/game-plan/approve. Art spending has a separate authorization. */
 export interface ApproveGamePlanRequest {
@@ -210,6 +214,8 @@ export interface GamePlanPromptInput {
   engineOptions?: ReadonlyArray<GameEngineOption> | undefined;
   /** Installed art styles to offer while planning. The ones the user picked to compare also carry their style notes. */
   artStyles?: ReadonlyArray<GamePlanArtStyle> | undefined;
-  /** `GamePlanState.approvedPlan`, once approved. */
+  /** The plan as this conversation first got it, or `GamePlanState.approvedPlan` when it has no plan file. */
   approvedPlan?: string | undefined;
+  /** The approved plan is kept in the project as `GAME_PLAN_FILE`, and the turn note says how far it is. */
+  planFile?: boolean | undefined;
 }

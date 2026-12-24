@@ -3,12 +3,13 @@ import { checkpointRelativePath, literalPathspec, parseUnifiedDiff, splitFileDif
 import { CHECKPOINT_MAX_UNTRACKED_FILE_BYTES, checkpointStoreExcludes, exceedsCheckpointStoreLimits, type CheckpointStore, type CheckpointStoreLimits } from './checkpoint-store.js';
 import { isReservedProjectFilePath, RESERVED_PROJECT_FILE_SEGMENTS } from '../project-reserved-paths.js';
 import { isPackageStorePath, PACKAGE_STORE_DIR_NAMES } from '../project-ignored-dirs.js';
+import { isPlanFilePath, OLD_PLAN_FILES_GLOB } from './plan-file-names.js';
 import { reportedWriteKeys, writePathKey } from './run-file-writes.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { access, copyFile, lstat, mkdir, mkdtemp, realpath, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { CHECKPOINT_DIFF_LIMITS } from '@openpixo/contracts';
+import { CHECKPOINT_DIFF_LIMITS, GAME_PLAN_FILE } from '@openpixo/contracts';
 import type {
   CheckpointDiffTarget,
   CheckpointFileChange,
@@ -49,12 +50,19 @@ const activeRuns = new Map<string, number>();
  * Package stores (`.pnpm-store`) are left out the same way, at any depth. A
  * sandboxed pnpm install made one in a game whose .gitignore did not name it,
  * and the turn then reported 2,861 hash files as changed (B7, 2026-11-19).
+ *
+ * While the app keeps the plan of a game (`planKept`), the plan file at the root is left out too,
+ * and the older ones moved aside for it. The app has the plan's own history and takes it back with
+ * the game (`GamePlanKeeper.restored`), what was asked for included. In any other folder it is a
+ * file like the rest. Each checkpoint says whether it left the file out (`planLeftOut`): not having
+ * it then never means that a restore should delete it.
  */
 const UNRECORDED_SEGMENTS = [...RESERVED_PROJECT_FILE_SEGMENTS, ...PACKAGE_STORE_DIR_NAMES];
 const UNRECORDED_PATH_EXCLUSIONS = UNRECORDED_SEGMENTS.flatMap(name => [`:(exclude,glob)**/${name}`, `:(exclude,glob)**/${name}/**`]);
+const PLAN_FILE_EXCLUSIONS = [`:(exclude,icase,literal)${GAME_PLAN_FILE}`, `:(exclude,icase,glob)${OLD_PLAN_FILES_GLOB}`, `:(exclude,icase,glob)${OLD_PLAN_FILES_GLOB}/**`];
 
-function isUnrecordedPath(raw: unknown): boolean {
-  return isReservedProjectFilePath(raw) || isPackageStorePath(raw);
+function isUnrecordedPath(raw: unknown, planLeftOut: boolean): boolean {
+  return isReservedProjectFilePath(raw) || isPackageStorePath(raw) || (planLeftOut && typeof raw === 'string' && isPlanFilePath(raw));
 }
 
 /**
@@ -104,9 +112,9 @@ function fileChangedWhileRead(error: unknown): boolean {
     && /short read while indexing|failed to insert into database|unable to index file|No such file or directory/u.test(stderr);
 }
 
-/** Drops reserved paths and package stores from `ls-files --stage -z` or `ls-tree -r -z` output. */
-function withoutReservedEntries(listing: string): string {
-  return listing.split('\0').filter(entry => entry && !isUnrecordedPath(entry.slice(entry.indexOf('\t') + 1))).map(entry => `${entry}\0`).join('');
+/** Drops what a checkpoint leaves out from `ls-files --stage -z` or `ls-tree -r -z` output. */
+function withoutReservedEntries(listing: string, planLeftOut: boolean): string {
+  return listing.split('\0').filter(entry => entry && !isUnrecordedPath(entry.slice(entry.indexOf('\t') + 1), planLeftOut)).map(entry => `${entry}\0`).join('');
 }
 
 function projectKey(folder: string): string {
@@ -200,6 +208,8 @@ interface RecordEntry {
   oid: string;
   tree: string;
   parent: string;
+  /** Made while the app kept the plan, so its tree says nothing about the plan file. */
+  planLeftOut: boolean;
 }
 
 /** `empty`: checkpoints can be taken, but none has been yet (no store, or no folder, so far). */
@@ -221,7 +231,8 @@ async function pathExists(target: string): Promise<boolean> {
  * checkpoint it started from.
  */
 export class ProjectCheckpoints {
-  constructor(readonly folder: string, private readonly signal?: AbortSignal, private readonly store?: CheckpointStore) {}
+  /** `planKept`: the app keeps this game's plan and its history now (`GamePlanKeeper.keeps`). */
+  constructor(readonly folder: string, private readonly signal?: AbortSignal, private readonly store?: CheckpointStore, private readonly planKept = false) {}
   private scopeId?: Promise<string>;
   private storeGitDir?: Promise<string | undefined>;
 
@@ -352,6 +363,11 @@ export class ProjectCheckpoints {
     if (available.empty) throw new CheckpointError('CHECKPOINT_NOT_FOUND', 'Checkpoint not found');
   }
 
+  private exclusions(): string[] { return this.planKept ? [...SNAPSHOT_EXCLUSIONS, ...PLAN_FILE_EXCLUSIONS] : SNAPSHOT_EXCLUSIONS; }
+
+  /** Whether the plan file is no part of what `entry` can say or put back. */
+  private hidesPlan(entry: Pick<RecordEntry, 'planLeftOut'> | undefined): boolean { return this.planKept || entry?.planLeftOut === true; }
+
   private async records(): Promise<RecordEntry[]> {
     const expectedScope = await this.scope();
     const raw = await this.git(['for-each-ref', '--format=%(objectname)%00%(tree)%00%(parent)%00%(refname)%00%(contents:subject)', REF_PREFIX]);
@@ -360,11 +376,11 @@ export class ProjectCheckpoints {
       const [oid, tree, parent, ref, message] = line.split('\0');
       if (!message?.startsWith(MESSAGE_PREFIX) || !oid || !tree || !ref?.startsWith(REF_PREFIX)) continue;
       try {
-        const { scope, ...checkpoint } = JSON.parse(message.slice(MESSAGE_PREFIX.length)) as ProjectCheckpoint & { scope?: string };
+        const { scope, planLeftOut = false, ...checkpoint } = JSON.parse(message.slice(MESSAGE_PREFIX.length)) as ProjectCheckpoint & { scope?: string; planLeftOut?: boolean };
         if (scope !== expectedScope || !checkpoint || typeof checkpoint.id !== 'string' || ref !== `${REF_PREFIX}${checkpoint.id}`
           || typeof checkpoint.createdAt !== 'string' || typeof checkpoint.summary !== 'string') continue;
-        if (Array.isArray(checkpoint.runChanges)) checkpoint.runChanges = checkpoint.runChanges.filter(change => !isUnrecordedPath(change.path));
-        records.push({ checkpoint, oid, tree, parent: parent ?? '' });
+        if (Array.isArray(checkpoint.runChanges)) checkpoint.runChanges = checkpoint.runChanges.filter(change => !isUnrecordedPath(change.path, this.hidesPlan({ planLeftOut })));
+        records.push({ checkpoint, oid, tree, parent: parent ?? '', planLeftOut });
       } catch { /* Unrelated/corrupt refs are never interpreted as restore targets. */ }
     }
     return records.sort((a, b) => b.checkpoint.createdAt.localeCompare(a.checkpoint.createdAt) || b.checkpoint.id.localeCompare(a.checkpoint.id));
@@ -441,7 +457,7 @@ export class ProjectCheckpoints {
   /**
    * Fills `index` with what a snapshot records: the project's tracked entries (without stat data,
    * assume-unchanged or skip-worktree bits; tracked ignored files stay tracked) plus every file
-   * `git add -A` finds, minus `SNAPSHOT_EXCLUSIONS` and large untracked files. A seeded index
+   * `git add -A` finds, minus `exclusions()` and large untracked files. A seeded index
    * already holds the last snapshot and keeps the stat data of entries that are still right.
    */
   private async readFolderInto(index: string, options: { seedTime?: number | undefined; detached?: boolean }): Promise<void> {
@@ -452,7 +468,7 @@ export class ProjectCheckpoints {
       git(['ls-files', '--stage', '-z']), this.untrackedFiles(git), options.seedTime !== undefined ? this.readSeed(index, git) : null,
     ]);
     const { large } = untracked;
-    const trackedListing = withoutReservedEntries(trackedRaw);
+    const trackedListing = withoutReservedEntries(trackedRaw, this.planKept);
     if (seed !== null && options.seedTime !== undefined) {
       await this.reconcileSeed(index, trackedListing, untracked, seed, git);
       // Git rechecks equal-size files as recent as the index. A copy or update-index
@@ -460,7 +476,7 @@ export class ProjectCheckpoints {
       await utimes(index, options.seedTime, options.seedTime);
     } else await git(['update-index', '-z', '--index-info'], index, trackedListing);
     const pathspecFile = `${index}.pathspec`;
-    await writeFile(pathspecFile, `${['.', ...SNAPSHOT_EXCLUSIONS, ...[...large].map(file => `:(exclude,literal)${file}`)].join('\0')}\0`);
+    await writeFile(pathspecFile, `${['.', ...this.exclusions(), ...[...large].map(file => `:(exclude,literal)${file}`)].join('\0')}\0`);
     try {
       // A run keeps writing while the Changes view asks for its state, so a file can be cut short or
       // vanish while Git reads it. That is the moment, not the project: read the folder again.
@@ -506,7 +522,7 @@ export class ProjectCheckpoints {
    * which of them are over the size cap, by size alone: nothing is read, and the bytes of the rest.
    */
   private async untrackedFiles(git: (args: string[]) => Promise<string>): Promise<{ all: Set<string>; large: Set<string>; recordedBytes: number }> {
-    const listed = (await git(['ls-files', '--others', '--exclude-standard', '-z', '--', '.', ...SNAPSHOT_EXCLUSIONS])).split('\0').filter(Boolean);
+    const listed = (await git(['ls-files', '--others', '--exclude-standard', '-z', '--', '.', ...this.exclusions()])).split('\0').filter(Boolean);
     const large = new Set<string>();
     let recordedBytes = 0;
     for (let start = 0; start < listed.length; start += 64) {
@@ -522,7 +538,7 @@ export class ProjectCheckpoints {
 
   /**
    * Whether what a snapshot of this store would record (see `readFolderInto`: tracked entries, and
-   * untracked files under the project's ignore rules, `SNAPSHOT_EXCLUSIONS` and the size cap) is over
+   * untracked files under the project's ignore rules, `exclusions()` and the size cap) is over
    * `limits`. A store not created yet is stood in for by a throwaway repository outside the data
    * root with the same `info/exclude`, so asking creates no store for a project that may be too large.
    */
@@ -536,7 +552,7 @@ export class ProjectCheckpoints {
         await writeFile(path.join(probe, 'info', 'exclude'), checkpointStoreExcludes());
       }
       const [trackedRaw, untracked] = await Promise.all([git(['ls-files', '-z']), this.untrackedFiles(git)]);
-      const tracked = trackedRaw.split('\0').filter(file => file && !isUnrecordedPath(file));
+      const tracked = trackedRaw.split('\0').filter(file => file && !isUnrecordedPath(file, this.planKept));
       if (tracked.length + untracked.all.size - untracked.large.size > limits.maxFiles) return true;
       let bytes = untracked.recordedBytes;
       for (const file of tracked) {
@@ -553,11 +569,11 @@ export class ProjectCheckpoints {
     }
   }
 
-  private async changes(from: string, to: string): Promise<CheckpointFileChange[]> {
+  private async changes(from: string, to: string, planLeftOut: boolean): Promise<CheckpointFileChange[]> {
     const tokens = (await this.git(['diff-tree', '--no-commit-id', '--name-status', '--no-renames', '-r', '-z', from, to, '--'])).split('\0');
     const changes: CheckpointFileChange[] = [];
     for (let i = 0; i + 1 < tokens.length; i += 2) {
-      if (!tokens[i] || !tokens[i + 1] || isUnrecordedPath(tokens[i + 1])) continue;
+      if (!tokens[i] || !tokens[i + 1] || isUnrecordedPath(tokens[i + 1], planLeftOut)) continue;
       changes.push({ path: tokens[i + 1]!, status: tokens[i] === 'A' ? 'added' : tokens[i] === 'D' ? 'deleted' : 'modified' });
     }
     return changes;
@@ -566,7 +582,7 @@ export class ProjectCheckpoints {
   /** The tree an undo may write: an older checkpoint's, minus the reserved paths it still holds. */
   private async withoutReservedPaths(tree: string): Promise<string> {
     const listed = await this.git(['ls-tree', '-r', '-z', tree]);
-    const kept = withoutReservedEntries(listed);
+    const kept = withoutReservedEntries(listed, this.planKept);
     if (kept === listed) return tree;
     return this.withIndex(async index => {
       await this.git(['update-index', '-z', '--index-info'], index, kept);
@@ -600,9 +616,9 @@ export class ProjectCheckpoints {
     }
   }
 
-  private async writeCheckpoint(tree: string, checkpoint: ProjectCheckpoint, oldOid?: string): Promise<void> {
+  private async writeCheckpoint({ tree, checkpoint, planLeftOut }: Pick<RecordEntry, 'tree' | 'checkpoint' | 'planLeftOut'>, oldOid?: string): Promise<void> {
     const oid = (await this.git(['commit-tree', tree], undefined,
-      `${MESSAGE_PREFIX}${JSON.stringify({ ...checkpoint, scope: await this.scope() })}\n`)).trim();
+      `${MESSAGE_PREFIX}${JSON.stringify({ ...checkpoint, scope: await this.scope(), ...(planLeftOut ? { planLeftOut } : {}) })}\n`)).trim();
     await this.git(['update-ref', `${REF_PREFIX}${checkpoint.id}`, oid, ...(oldOid ? [oldOid] : [])]);
   }
 
@@ -613,7 +629,7 @@ export class ProjectCheckpoints {
     // Migrate legacy chains on first eviction. Compare-and-swap only the
     // identified private refs in this worktree, never branches or other scopes.
     if (old.length) for (const entry of records.slice(0, RETENTION)) {
-      if (entry.parent) await this.writeCheckpoint(entry.tree, entry.checkpoint, entry.oid);
+      if (entry.parent) await this.writeCheckpoint(entry, entry.oid);
     }
     const expired = new Set(old.map(entry => entry.checkpoint.id));
     const updates = old.map(entry => `delete ${REF_PREFIX}${entry.checkpoint.id} ${entry.oid}\n`);
@@ -648,7 +664,7 @@ export class ProjectCheckpoints {
   }
 
   /** `only`: keys (see `writePathKey`) of the files to report; others are left out. */
-  private async treeDiff(from: string, to: string, relative?: string, only?: ReadonlySet<string>): Promise<{ files: ProjectCheckpointFileDiff[]; truncated: boolean }> {
+  private async treeDiff(from: string, to: string, planLeftOut: boolean, relative?: string, only?: ReadonlySet<string>): Promise<{ files: ProjectCheckpointFileDiff[]; truncated: boolean }> {
     const pathspec = relative === undefined ? [] : [literalPathspec(relative)];
     const quiet = ['-c', 'core.quotePath=false'];
     const [rawOutput, numstatOutput] = await Promise.all([
@@ -660,7 +676,7 @@ export class ProjectCheckpoints {
     for (let i = 0; i + 1 < rawTokens.length; i += 2) {
       const meta = rawTokens[i]!;
       const filePath = rawTokens[i + 1]!;
-      if (!meta.startsWith(':') || !filePath || isUnrecordedPath(filePath) || (only && !only.has(writePathKey(filePath)))) continue;
+      if (!meta.startsWith(':') || !filePath || isUnrecordedPath(filePath, planLeftOut) || (only && !only.has(writePathKey(filePath)))) continue;
       const [, , oldOid = '', newOid = '', letter = ''] = meta.slice(1).split(' ');
       const status = letter.startsWith('A') ? 'added' : letter.startsWith('D') ? 'deleted' : 'modified';
       const existing = entries.find(item => item.path === filePath);
@@ -735,10 +751,10 @@ export class ProjectCheckpoints {
         id: `${Date.now().toString(36)}-${randomUUID()}`,
         runId: input.runId ?? null, conversationId: input.conversationId ?? null,
         createdAt: new Date().toISOString(), summary: input.summary.replace(/\s+/gu, ' ').trim().slice(0, 240),
-        kind: input.kind ?? 'run', changedFileCount: (await this.changes(parent || emptyTree, tree)).length,
+        kind: input.kind ?? 'run', changedFileCount: (await this.changes(parent || emptyTree, tree, this.hidesPlan(previous))).length,
         runChanges: null, completedAt: null,
       };
-      await this.writeCheckpoint(tree, checkpoint);
+      await this.writeCheckpoint({ tree, checkpoint, planLeftOut: this.planKept });
       await this.prune();
       return checkpoint;
     });
@@ -781,11 +797,11 @@ export class ProjectCheckpoints {
       return this.withIndex(async index => {
         const tree = await this.workingTree(index);
         const endMs = Date.now();
-        const window = await this.changes(entry.tree, tree);
+        const window = await this.changes(entry.tree, tree, this.hidesPlan(entry));
         const { runChanges, overlap } = await this.attributeRunChanges(entry, tree, endMs, window, options.reportedWrites ?? []);
         const checkpoint: ProjectCheckpoint = { ...entry.checkpoint, runChanges, completedAt: new Date(endMs).toISOString(), ...(overlap ? { overlap } : {}) };
         await this.git(['update-ref', `${RESULT_REF_PREFIX}${checkpoint.id}`, tree]);
-        await this.writeCheckpoint(entry.tree, checkpoint, entry.oid);
+        await this.writeCheckpoint({ ...entry, checkpoint }, entry.oid);
         return checkpoint;
       });
     });
@@ -832,7 +848,7 @@ export class ProjectCheckpoints {
       if (from.tree === to.tree) continue;
       const running = unknownBoundary ? others
         : others.filter(other => other.startMs <= from.ms && (other.endMs === null || other.endMs >= to.ms));
-      for (const change of await this.changes(from.tree, to.tree)) {
+      for (const change of await this.changes(from.tree, to.tree, this.hidesPlan(entry))) {
         const key = writePathKey(change.path);
         if (!running.length) { alone.add(key); continue; }
         const ids = runningWith.get(key) ?? new Set<string>();
@@ -903,7 +919,7 @@ export class ProjectCheckpoints {
    */
   private async runUndoPlan(entry: RecordEntry, current: string): Promise<{ restore: CheckpointFileChange[]; kept: CheckpointFileChange[];
     overlapFiles: NonNullable<GetProjectCheckpointResponse['overlapFiles']> }> {
-    const candidates = await this.changes(entry.tree, current);
+    const candidates = await this.changes(entry.tree, current, this.hidesPlan(entry));
     const overlap = entry.checkpoint.overlap;
     if (!overlap || !entry.checkpoint.runChanges) return { restore: candidates, kept: [], overlapFiles: [] };
     const overlapping = new Set(overlap.runs.map(run => run.runId));
@@ -959,7 +975,7 @@ export class ProjectCheckpoints {
       const entry = await this.record(id);
       return this.withIndex(async index => {
         const current = await this.workingTree(index);
-        if (scope === 'project') return { checkpoint: entry.checkpoint, currentChanges: await this.changes(entry.tree, current), busy: await this.busy(), scope };
+        if (scope === 'project') return { checkpoint: entry.checkpoint, currentChanges: await this.changes(entry.tree, current, this.hidesPlan(entry)), busy: await this.busy(), scope };
         const plan = await this.runUndoPlan(entry, current);
         return { checkpoint: entry.checkpoint, currentChanges: plan.restore, busy: await this.busy(), scope,
           overlapFiles: plan.overlapFiles, keptFiles: plan.kept };
@@ -981,7 +997,7 @@ export class ProjectCheckpoints {
       const own = entry.checkpoint.overlap && entry.checkpoint.runChanges
         ? new Set(entry.checkpoint.runChanges.map(change => writePathKey(change.path))) : undefined;
       return this.withRunEnd(entry, async (end, target) => {
-        const result = await this.treeDiff(entry.tree, end, filePath, own);
+        const result = await this.treeDiff(entry.tree, end, this.hidesPlan(entry), filePath, own);
         if (filePath !== undefined && result.files.length === 0) {
           throw new CheckpointError('CHECKPOINT_FILE_NOT_CHANGED', 'This run did not change that file');
         }
@@ -1019,8 +1035,13 @@ export class ProjectCheckpoints {
         conversationId: entry.checkpoint.conversationId, kind: 'before_restore' });
       const backup = await this.record(backupCheckpoint.id);
       const kept = scope === 'run' ? (await this.runUndoPlan(entry, backup.tree)).kept : [];
-      if (kept.length) target = await this.overlayTree(target, backup.tree, kept.map(change => change.path));
-      const restoredFiles = await this.changes(backup.tree, target);
+      const leave = kept.map(change => change.path);
+      // It left the plan file out, and nobody else takes that file back now: it stays as it is.
+      if (entry.planLeftOut && !this.planKept) {
+        leave.push(...(await this.changes(target, backup.tree, false)).map(change => change.path).filter(isPlanFilePath));
+      }
+      if (leave.length) target = await this.overlayTree(target, backup.tree, leave);
+      const restoredFiles = await this.changes(backup.tree, target, this.planKept);
       await this.withIndex(async index => {
         if (await this.workingTree(index) !== backup.tree) {
           throw new CheckpointError('CHECKPOINT_WORKTREE_CONFLICT', 'Files changed after the pre-restore snapshot; no files were restored');

@@ -109,8 +109,15 @@ import { ContextIndicator } from './chat/ContextIndicator';
 import { SkillNamesProvider } from './chat/SkillNames';
 import { latestContextUsage } from '../runtime/chat/context-usage';
 import { GamePlanBar } from './chat/GamePlanBar';
+import { GamePlanChangeLine } from './chat/GamePlanChangeLine';
 import { NextStageLine } from './chat/NextStageLine';
 import { ArtBudgetLine } from './chat/ArtBudgetLine';
+import { useGamePlan } from './game-plan/useGamePlan';
+import { PANEL_PLAN_ROOT } from './panel/panel-nav';
+import { useProjectRunStatuses } from '../hooks/useProjectRunStatuses';
+import { lastArtRequest } from '../runtime/chat/art-request';
+import { nextStageOffer } from '../runtime/chat/next-stage';
+import { planQuestion } from '../runtime/chat/plan-question';
 import { conversationWaitsFor, deriveRunStatusLine } from '../runtime/chat/run-status';
 import { RunApprovals } from './chat/CodexApprovals';
 import { QueuedSendStack, type QueuedSendDropEdge } from './chat/QueuedSendStack';
@@ -3301,6 +3308,24 @@ export function ChatPane({
   const latestAssistantText = latestTurn?.role === 'assistant' && latestTurn.runStatus === 'succeeded'
     ? latestTurn.content : '';
 
+  /*
+   * The approved plan above the composer. One question at a time: an art card that waits in the
+   * chat first, then what the plan asks, then the offer of the next stage. A form holds nothing back:
+   * every build turn ends with one. A turn anywhere in the project holds the plan, and right after
+   * one the plan read before it offers nothing.
+   */
+  const planApproved = projectMetadata?.gamePlan?.status === 'approved';
+  const gamePlan = useGamePlan(projectId, { enabled: planApproved && !viewerOnly, running: streaming });
+  const planKnown = gamePlan.settled && !gamePlan.behind;
+  const projectRunStatus = useProjectRunStatuses(projectId ? [projectId] : [], { enabled: gamePlan.view !== null }).get(projectId ?? '');
+  const planHeld = streaming || projectRunStatus === 'running' || projectRunStatus === 'queued';
+  const artAsks = planApproved && lastArtRequest(latestAssistantText) !== null;
+  const planAsks = useMemo(
+    () => (planApproved && planKnown && !viewerOnly && !artAsks ? planQuestion(gamePlan.view, planHeld) : null),
+    [planApproved, planKnown, viewerOnly, artAsks, gamePlan.view, planHeld],
+  );
+  const nextStageOffered = Boolean(onStartNextStageConversation) && nextStageOffer(projectMetadata?.gamePlan, latestAssistantText, gamePlan.view) !== null;
+
   const composerNode = (
     <>
       {/* 插件 / 设计百宝箱 live inside the composer's "+" menu (below 工作目录,
@@ -3330,13 +3355,21 @@ export function ChatPane({
         },
       } : {})}
     />
+    <GamePlanChangeLine
+      question={planAsks}
+      plan={gamePlan}
+      quiet={planHeld || nextStageOffered}
+      onSeePlan={onRequestOpenFile ? () => onRequestOpenFile(PANEL_PLAN_ROOT) : undefined}
+    />
     <NextStageLine
-      plan={projectMetadata?.gamePlan}
+      plan={planKnown ? projectMetadata?.gamePlan : null}
+      view={gamePlan.view}
       projectId={projectId}
       conversationId={activeConversationId}
       messageId={latestTurn?.id}
       latestReply={latestAssistantText}
-      streaming={streaming}
+      // The daemon starts no stage while any chat of the game has a turn.
+      streaming={planHeld}
       viewerOnly={viewerOnly}
       onStart={onStartNextStageConversation}
     />
@@ -3345,6 +3378,7 @@ export function ChatPane({
       plan={projectMetadata?.gamePlan}
       streaming={streaming}
       viewerOnly={viewerOnly}
+      quiet={planAsks !== null}
     />}
     <ChatComposer
       ref={composerRef}

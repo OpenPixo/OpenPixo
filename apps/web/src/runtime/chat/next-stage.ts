@@ -1,13 +1,58 @@
-import { nextGameStage, finishedGameStage, type GamePlanState, type NextGameStage } from '@openpixo/contracts';
+import {
+  approvedGameStages,
+  finishedGameStage,
+  nextGameStage,
+  type GamePlanState,
+  type GamePlanView,
+  type GameStageReview,
+  type GameStageView,
+  type NextGameStage,
+} from '@openpixo/contracts';
+import { planQuestion } from './plan-question';
+
+export function currentGameStage(view: GamePlanView): GameStageView | null {
+  return view.stages.find((stage) => stage.id === view.currentStageId) ?? null;
+}
 
 /**
  * Whether to offer the next build stage in a fresh conversation, and which one.
- * Only for a game whose plan is approved, under a finished build reply whose report
- * opens with a stage label (`阶段 2 / 共 4：…`) that is not the last stage. Planning replies and
- * replies without a label get no offer; the approve bar covers the start of stage 1.
+ * Only for a game whose plan is approved, under a finished reply; the approve bar covers
+ * the start of stage 1.
+ *
+ * `view` is the daemon's record of the plan and picks the same stage as the daemon does on
+ * the click (`GamePlanKeeper.next`). A plan without numbered stages has none: there the
+ * reply has to open with a stage label (`阶段 2 / 共 4：…`) that is not the last stage.
  */
-export function nextStageOffer(plan: GamePlanState | null | undefined, latestReply: string | null | undefined): NextGameStage | null {
+export function nextStageOffer(plan: GamePlanState | null | undefined, latestReply: string | null | undefined, view: GamePlanView | null = null): NextGameStage | null {
   if (plan?.status !== 'approved') return null;
+  if (view) return latestReply?.trim() ? nextPlanStage(view) : null;
   const label = finishedGameStage(latestReply);
   return label && (!plan.stageCount || label.total === plan.stageCount) ? nextGameStage(label, label.locale) : null;
+}
+
+/** Something agreed for the stage the user is trying is not in the game yet: “go on” builds that first. */
+export function hasAgreedWork(view: GamePlanView): boolean {
+  return currentGameStage(view)?.state === 'ready' && view.changes.some((change) => change.work === 'build' && change.stageId === view.currentStageId);
+}
+
+function nextPlanStage(view: GamePlanView): NextGameStage | null {
+  // What the plan asks the user comes first: the answer can change which stage is next.
+  if (planQuestion(view, false)) return null;
+  const stages = approvedGameStages(view), current = currentGameStage(view);
+  if (hasAgreedWork(view)) return null;
+  // `missing`: the AI called it complete. The offer is made and says what is still to do.
+  const next = current?.state === 'ready' || current?.missing.length
+    ? stages.find((stage) => stage.id !== current.id && stage.state === 'todo')
+    : current?.state === 'todo' && stages.some((stage) => stage.state === 'done') ? current : null;
+  return next?.number ? { stage: next.number, total: stages.length, locale: view.locale } : null;
+}
+
+/** Whether the user can go on from the stage they are at, as the daemon would answer the click. */
+export function planStageReview(view: GamePlanView): GameStageReview {
+  switch (currentGameStage(view)?.missing[0]) {
+    case 'built-note': return 'needs-record';
+    case 'playtest': return 'needs-replay';
+    case 'comparison': return 'needs-comparison';
+    default: return 'ready';
+  }
 }

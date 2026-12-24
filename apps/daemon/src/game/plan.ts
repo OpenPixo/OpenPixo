@@ -14,6 +14,7 @@ import {
   type GameTemplateSummary,
   type ProjectMetadata,
 } from '@openpixo/contracts';
+import { isPlanFilePath } from '../projects/plan-file-names.js';
 
 export function newGamePlan(now: number): GamePlanState {
   return { status: 'planning', startedAt: now };
@@ -55,8 +56,10 @@ const MAX_ENTRIES_CHECKED = 5000;
  * True when the folder holds anything beyond what a new game folder may
  * contain: any file other than notes, tool state, Workshop packs and media, at
  * any depth. A folder too large to walk cheaply is not a new one.
+ * A plan file counts: someone planned a game there. `ownPlan` leaves it out, for a project whose
+ * own plan it is. `texts` leaves out Markdown and plain text, the agent's notes among them.
  */
-export async function folderHoldsExistingWork(dir: string): Promise<boolean> {
+export async function folderHoldsExistingWork(dir: string, { ownPlan = false, texts = false } = {}): Promise<boolean> {
   const root = path.resolve(dir);
   const pending = [root];
   let checked = 0;
@@ -67,13 +70,13 @@ export async function folderHoldsExistingWork(dir: string): Promise<boolean> {
       throw error;
     });
     for (const entry of entries) {
-      if (NOT_WORK.test(entry.name)) continue;
+      if (NOT_WORK.test(entry.name) || (ownPlan && current === root && isPlanFilePath(entry.name))) continue;
       if ((checked += 1) > MAX_ENTRIES_CHECKED) return true;
       if (entry.isDirectory()) {
         const next = path.join(current, entry.name);
         if (path.relative(root, next).replaceAll('\\', '/').toLowerCase() === 'assets/packs') continue;
         pending.push(next);
-      } else if (!MEDIA_FILE.test(entry.name)) return true;
+      } else if (!MEDIA_FILE.test(entry.name) && !(texts && /\.(md|txt)$/iu.test(entry.name))) return true;
     }
   }
   return false;

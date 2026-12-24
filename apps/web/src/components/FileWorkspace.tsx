@@ -22,12 +22,13 @@ import {
 import { deriveUploadCohort } from '../analytics/upload-tracking';
 import { useI18n } from '../i18n';
 import { useStableHandler } from '../lib/use-stable-handler';
+import { useProjectRunStatuses } from '../hooks/useProjectRunStatuses';
 import { isMacPlatform } from '../utils/platform';
 import { deleteProjectFile, fetchProjectFolders, renameProjectFile, type UploadProjectFilesResult, uploadProjectFiles, writeProjectTextFile } from '../providers/registry';
 import type { Dict } from '../i18n/types';
 
 import { type AgentInfo, type AppConfig, type Conversation, conversationIdFromSideChatTabId, isSideChatTabId, isTerminalTabId, terminalIdFromTabId, type OpenTabsState, type ProjectFile, type ProjectFolder, terminalTabId } from '../types';
-import { type ChatSessionMode, type WorkspaceContextItem } from '@openpixo/contracts';
+import { GAME_PLAN_FILE, type ChatSessionMode, type WorkspaceContextItem } from '@openpixo/contracts';
 
 
 import { createTerminal, killTerminal, } from '../state/projects';
@@ -38,10 +39,12 @@ import { FileViewer, } from './FileViewer';
 import { useIframeKeepAlivePool } from './IframeKeepAlivePool';
 import { Icon } from './Icon';
 import { ProjectExtensionsPanel } from './ProjectExtensionsPanel';
+import { useGamePlan } from './game-plan/useGamePlan';
 import { ChangesView } from './panel/ChangesView';
 import { ChangeDiffViewer } from './changes/ChangeDiffViewer';
 import { GameView, type GameViewControls } from './panel/GameView';
 import { LibraryView } from './panel/LibraryView';
+import { PlanView } from './panel/PlanView';
 import { PanelHeader } from './panel/PanelHeader';
 import type { PanelMenuItem } from './panel/PanelMenu';
 import { PanelSheet } from './panel/PanelSheet';
@@ -66,7 +69,9 @@ import {
   type PanelNav,
   type PanelView,
   PANEL_CHANGES_ROOT,
+  PANEL_PLAN_ROOT,
   showPanelRoot,
+  withoutPlanView,
 } from './panel/panel-nav';
 import { openGenerateForGame } from './studio/entry';
 
@@ -202,6 +207,8 @@ interface Props {
   gameControls?: GameViewControls;
   /** Bumped by a starter Verify / Run request: switches the panel to 游戏. */
   gameViewRequest?: number;
+  /** The game has an approved plan, so 计划 may have something to show. */
+  gamePlanApproved?: boolean;
   /** Checklist "open assets": 资源库 showing its pictures; "generate" opens the 生成 page for this game. */
   gameTabRequest?: { tab: 'assets' | 'generate'; nonce: number } | null;
   /** Overrides the 改动 badge count the Changes view reports; hidden when 0. */
@@ -347,6 +354,7 @@ export function FileWorkspace({
   headerActions,
   gameControls,
   gameViewRequest,
+  gamePlanApproved = false,
   gameTabRequest,
   changesBadge,
   changesActions,
@@ -401,7 +409,21 @@ export function FileWorkspace({
       return nav === current.nav ? current : { ...current, nav };
     });
   }, []);
-  const panelView = panelNav.view;
+  // 计划: the tab is there once the plan was read, and while a remembered 计划 waits for that read.
+  const planEnabled = gamePlanApproved && !projectReadsHeld;
+  const gamePlan = useGamePlan(projectId, { enabled: planEnabled, running: runInFlight });
+  const planView = planEnabled ? gamePlan.view : null;
+  const planPending = planEnabled && !gamePlan.settled;
+  const planShown = planView !== null || (planPending && panelNav.view === 'plan');
+  const panelView = planShown ? panelNav.view : withoutPlanView(panelNav).view;
+  // Put away for good, not only out of sight: a plan approved later must not pull the panel to it.
+  useEffect(() => {
+    if (!planShown) updatePanelNav(withoutPlanView);
+  }, [planShown, updatePanelNav]);
+  // A turn in another conversation of this game holds the plan too.
+  const projectRuns = useProjectRunStatuses([projectId], { enabled: planView !== null });
+  const projectStatus = projectRuns.get(projectId);
+  const projectRunning = runInFlight || projectStatus === 'running' || projectStatus === 'queued';
   useEffect(() => {
     if (panelState.projectId === projectId) writeStoredPanelView(projectId, panelState.nav.view);
   }, [panelState.projectId, panelState.nav.view, projectId]);
@@ -675,6 +697,9 @@ export function FileWorkspace({
       updatePanel((state) => ({ ...state, extensionsOpen: false, nav: showPanelRoot(state.nav, 'changes') }));
       return;
     }
+    if (name === PANEL_PLAN_ROOT || isGamePlanItem(name)) {
+      if (showPlanRoot() || name === PANEL_PLAN_ROOT) return;
+    }
     updatePanel((state) => ({
       ...state,
       extensionsOpen: false,
@@ -690,6 +715,8 @@ export function FileWorkspace({
    * an item out of the view the user put it in.
    */
   function openFromHost(focus: string) {
+    // The plan has its own view, and the host never moves the user there.
+    if (focus === GAME_PLAN_FILE || focus === PANEL_PLAN_ROOT) return;
     setSourceLineRequest(null);
     updatePanelNav((nav) => {
       const where = panelItemView(nav, focus);
@@ -704,7 +731,16 @@ export function FileWorkspace({
     openInPanel(name);
   }
   function openInLibrary(name: string) {
+    if (name === GAME_PLAN_FILE && showPlanRoot()) return;
     openInPanel(name, 'library');
+  }
+  /** 计划 itself, not the file behind it. False when this game has no plan to show. */
+  function showPlanRoot(): boolean {
+    if (!planView) return false;
+    setUploadError(null);
+    setSourceLineRequest(null);
+    updatePanel((state) => ({ ...state, extensionsOpen: false, nav: showPanelRoot(state.nav, 'plan') }));
+    return true;
   }
   /** Bring an already-open item forward in its own view, or open it in 资源库. */
   function focusPanelItem(item: string) {
@@ -1144,6 +1180,7 @@ export function FileWorkspace({
   );
   const stableOpenFileReplacing = useStableHandler(openFileReplacing);
   const stableOpenFile = useStableHandler(openFile);
+  const stableOpenInPlan = useStableHandler((name: string) => openInPanel(name, 'plan'));
   // Only image viewers read this; a stable list keeps other viewers' memo intact.
   const imageFileNames = useMemo(
     () => files.filter((entry) => entry.kind === 'image').map((entry) => entry.name),
@@ -1398,6 +1435,8 @@ export function FileWorkspace({
         view={panelView}
         onViewChange={switchView}
         changesBadge={changesBadge ?? changesViewBadge}
+        planShown={planShown}
+        planBadge={planView ? planView.changes.filter((change) => change.state === 'waiting').length : 0}
         ready={!initialMaterializationPending}
         focusMode={focusMode}
         onFocusModeChange={onFocusModeChange}
@@ -1504,6 +1543,19 @@ export function FileWorkspace({
               onOpenFileAtLine={(path, line) => openFileAtLine(path, line)}
               onRefreshFiles={refreshFilesWithoutResult}
             />
+            {planShown ? (
+              <PlanView
+                key={`plan:${projectId}`}
+                projectId={projectId}
+                hidden={!(panelView === 'plan' && designFilesTabActive)}
+                plan={gamePlan}
+                running={projectRunning}
+                viewerOnly={viewerOnly}
+                files={visibleFiles}
+                resolvedDir={resolvedDir}
+                onOpenItem={stableOpenInPlan}
+              />
+            ) : null}
             {/* Even while hidden, ChangesView reads checkpoints for its badge. */}
             {!projectReadsHeld && (
               <ChangesView
@@ -1734,6 +1786,11 @@ export function FileWorkspace({
       </AnimatePresence>
     </div>
   );
+}
+
+/** The plan file, by its name or as what a turn did to it. */
+function isGamePlanItem(item: string): boolean {
+  return item === GAME_PLAN_FILE || parseChangeDiffItem(item)?.path === GAME_PLAN_FILE;
 }
 
 function normalizeProjectFilePath(path: string): string {

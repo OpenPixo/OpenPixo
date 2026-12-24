@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { ConfirmDialog } from '@openpixo/components';
 import type { ProjectCheckpoint } from '@openpixo/contracts';
 import { useT } from '../../i18n';
+import { useShownGamePlan } from '../game-plan/useGamePlan';
 import { restoreProjectCheckpoint } from '../checkpoints/client';
 
 /**
@@ -18,6 +19,7 @@ export function UndoLastTurnDialog({ projectId, checkpoint, onClose, onRestored 
   onRestored: () => void;
 }) {
   const t = useT();
+  const plan = useShownGamePlan(projectId);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   async function confirm() {
@@ -46,6 +48,7 @@ export function UndoLastTurnDialog({ projectId, checkpoint, onClose, onRestored 
       onAfterClose={() => setFailed(false)}
     >
       <p>{t('chat.undoLastBody')}</p>
+      {plan ? <p>{t('gamePlan.goesBack')}</p> : null}
       {failed ? <p role="alert">{t('chat.undoLastFailed')}</p> : null}
     </ConfirmDialog>
   );

@@ -238,6 +238,10 @@ export interface RegisterProjectRoutesDeps extends RouteDeps<'db' | 'design' | '
   /** Ends the game and terminals a project runs and closes the asset index's watcher, waiting for them to go. */
   projectHolds?: { release: (projectId: string) => Promise<void> };
   prepareCommentFile?: (projectId: string, filePath: string) => Promise<string | undefined>;
+  /** Gives a copied game the plan, progress and changes of the one it was copied from. */
+  planCopied?: (fromId: string, toId: string) => Promise<void>;
+  /** Keeps the plan file from being written into a game that is being deleted, until the answer is called. */
+  planLeaves?: (projectId: string) => () => void;
   pluginScope?: {
     loadRegistry: (options?: {}) => Promise<Parameters<typeof resolvePluginSnapshot>[0]['registry']>;
     getPlugin: (id: string, options?: {}) => Promise<unknown | null>;
@@ -2141,6 +2145,7 @@ export function registerProjectRoutes(app: Express, ctx: RegisterProjectRoutesDe
           // Open-tabs state is convenience metadata; file duplication succeeds
           // without it.
         }
+        await ctx.planCopied?.(sourceProject.id, targetProjectId);
         /** @type {import('@openpixo/contracts').DuplicateProjectResponse} */
         const body = {
           project,
@@ -2390,13 +2395,14 @@ export function registerProjectRoutes(app: Express, ctx: RegisterProjectRoutesDe
         return sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'not found');
       }
       if (!await authorizeProjectRequest(req, res, project.id, { mode: 'write', capability: 'delete' })) return;
-      // Stop any live agent run in this project before its row and directory
-      // are removed, otherwise the CLI subprocess is orphaned — it keeps
-      // billing and writes into a directory that no longer exists (#5468).
-      await cancelRunsOwnedBy(design.runs, { projectId: project.id });
       let settleDeletion = () => {};
-      projectDeletions.set(project.id, new Promise<void>((resolve) => { settleDeletion = resolve; }));
+      const planBack = ctx.planLeaves?.(project.id);
       try {
+        // Stop any live agent run in this project before its row and directory
+        // are removed, otherwise the CLI subprocess is orphaned — it keeps
+        // billing and writes into a directory that no longer exists (#5468).
+        await cancelRunsOwnedBy(design.runs, { projectId: project.id });
+        projectDeletions.set(project.id, new Promise<void>((resolve) => { settleDeletion = resolve; }));
         await releaseProjectHolds(project.id);
         // A page still open on the project can reopen a hold between attempts.
         const batch = randomId();
@@ -2433,6 +2439,7 @@ export function registerProjectRoutes(app: Express, ctx: RegisterProjectRoutesDe
       } finally {
         projectDeletions.delete(project.id);
         settleDeletion();
+        planBack?.();
       }
     } catch (err: any) {
       if (err?.code === 'PROJECT_FILES_IN_USE') {

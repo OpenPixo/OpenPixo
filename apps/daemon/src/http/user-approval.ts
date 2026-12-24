@@ -38,6 +38,8 @@ export interface UserApprovalScope {
   action: UserApprovalAction;
   /** The project the action is for; null for the account, the store, or art made for no game. */
   projectId: string | null;
+  /** What in the project it is about, by id, for the question to the user. No part of a signature. */
+  target?: string;
   /** The refusal an agent's token gets. */
   refusal?: string;
 }

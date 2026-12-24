@@ -36,6 +36,7 @@ import { migrateMediaTasks } from './media/tasks.js';
 import { migrateOpenPixoCloudJobs } from './media/openpixo-hosted.js';
 import { migrateProjectAssets } from './assets/store.js';
 import { migrateArtBudget } from './game/art-budget.js';
+import { migrateGamePlans } from './game/plan-store.js';
 import { migrateOpenPixoAutoModel } from './openpixo-agent/auto-model.js';
 import { compactionMessageIds, migrateConversationCompactions } from './conversation-compaction.js';
 import { migratePlugins } from './plugins/persistence.js';
@@ -328,6 +329,7 @@ function migrate(db: SqliteDb): void {
   migrateOpenPixoCloudJobs(db);
   migrateProjectAssets(db);
   migrateArtBudget(db);
+  migrateGamePlans(db);
   migrateOpenPixoAutoModel(db);
   migrateConversationCompactions(db);
   migratePlugins(db);

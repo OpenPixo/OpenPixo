@@ -11,6 +11,7 @@ import {
 } from '../../state/first-run-guide';
 import type { AgentInfo, AppConfig, ChatMessage, Project } from '../../types';
 import { SignInDialog } from '../account/SignInDialog';
+import { useGamePlan } from '../game-plan/useGamePlan';
 import { GUIDE_TUNING_KEY, firstRunHint, guideAgent, guideAsk, type GuideRun } from './guide-state';
 import { FirstRunHintStrip, GuideCard, type GuideTone } from './GuideCard';
 import styles from './GuideCard.module.css';
@@ -164,9 +165,12 @@ export function useProjectGuide(input: ProjectGuideInput): ProjectGuide {
       <Button size="sm" variant="ghost" data-testid="first-run-guide-finish" onClick={finishFirstRunGuide}>{t('guide.make.later')}</Button>
     </>} />;
 
+  // The chat and the panel read the plan; until they have it after a turn, the old one offers nothing.
+  const { view: plan, behind } = useGamePlan(project.id, { enabled: false, running });
+  const waits = running || (plan !== null && behind);
   const hint = useMemo(
-    () => firstRunHint({ guide, metadata: project.metadata, messages, running }),
-    [guide, project.metadata, messages, running],
+    () => firstRunHint({ guide, metadata: project.metadata, messages, running: waits, plan }),
+    [guide, project.metadata, messages, waits, plan],
   );
   const chat = step === 'ask' ? <>{askCard()}<SignInDialog open={signInOpen} onClose={() => setSignInOpen(false)} /></>
     : step === 'make' ? makeCard()

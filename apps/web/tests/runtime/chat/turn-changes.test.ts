@@ -56,6 +56,15 @@ describe('turnChangeRows', () => {
     expect(rows.map((row) => row.path)).toEqual(['src/a.js']);
   });
 
+  it('leaves the plan file to the line about the plan', () => {
+    const plan = tool({ file: { path: 'C:/games/demo/openpixo-plan.md', label: 'openpixo-plan.md' }, delta: { added: 2, removed: 0 } });
+    const names = (frozen: ProjectCheckpoint['runChanges']) => turnChangeRows({
+      blocks: shell(written, plan), scope, checkpoint: frozen && checkpoint(frozen), counts: new Map(), producedPaths: ['openpixo-plan.md'],
+    }).map((row) => row.path);
+    expect(names([{ path: 'openpixo-plan.md', status: 'modified' }, { path: 'docs/openpixo-plan.md', status: 'added' }])).toEqual(['docs/openpixo-plan.md']);
+    expect(names(null)).toEqual(['src/game.js']);
+  });
+
   it('says nothing when the run changed nothing', () => {
     expect(turnChangeRows({ blocks: shell(written), scope, checkpoint: checkpoint([]), counts: new Map() })).toEqual([]);
   });

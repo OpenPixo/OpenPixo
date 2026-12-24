@@ -11,10 +11,11 @@ import type { RecordFileScope } from "../runtime/chat/record-file-open";
 import { producedArtifactCardKind, FileOpsSummary } from "./FileOpsSummary";
 import { AssetGallery } from "./chat/AssetGallery";
 import { TurnChanges } from "./chat/TurnChanges";
+import { TurnPlanChanges } from "./chat/TurnPlanChanges";
 import { TurnSkills } from "./chat/TurnSkills";
 import { turnSkillIds } from "../runtime/chat/turn-skills";
 import { useRunChanges } from "./changes/useRunChanges";
-import { changeDiffItem, PANEL_CHANGES_ROOT } from "./panel/panel-nav";
+import { changeDiffItem, PANEL_CHANGES_ROOT, PANEL_PLAN_ROOT } from "./panel/panel-nav";
 import { collectTurnAssets, isTurnMediaPath, withCheckpointAssets, withoutGalleryImages } from "../runtime/chat/turn-assets";
 import { chatImageSrc, resolveChatImageTarget } from "../runtime/chat/chat-image-src";
 import { ImageLightbox, type LightboxImageItem } from "./image-viewer/ImageLightbox";
@@ -67,7 +68,7 @@ import {
   stripTrailingOpenQuestionForm,
   type QuestionForm,
 } from "../artifacts/question-form";
-import { foldArtifactFocusSelections, eventsHaveAuthenticatedDoneConclusion, declaredArtifactCards, narrowProducedFilesToFocus, pickPrimaryArtifacts, stripArtifactFocusMarkers, stripCritiqueGrammar, stripTrailingOpenPixoCard, todoStatusIsUnfinished, type ChatSessionMode, type PixoCard, type RunContextSelection, type WorkspaceContextItem } from "@openpixo/contracts";
+import { GAME_PLAN_FILE, foldArtifactFocusSelections, eventsHaveAuthenticatedDoneConclusion, declaredArtifactCards, narrowProducedFilesToFocus, pickPrimaryArtifacts, stripArtifactFocusMarkers, stripCritiqueGrammar, stripTrailingOpenPixoCard, todoStatusIsUnfinished, type ChatSessionMode, type PixoCard, type RunContextSelection, type WorkspaceContextItem } from "@openpixo/contracts";
 import { PixoCardView } from "./PixoCard";
 import { ArtRequestCard } from "./chat/ArtRequestCard";
 import { lastArtRequest, splitOnArtRequests, stripTrailingOpenArtRequest } from "../runtime/chat/art-request";
@@ -822,6 +823,8 @@ function AssistantMessageImpl({
    */
   const isQuietChange = useCallback((path: string) => {
     if (!projectId || producedArtifactCardKind(path) !== 'doc' || isTurnMediaPath(path)) return false;
+    // 游戏计划有自己的视图,永远不出卡(`TurnPlanChanges` 说这一轮改了什么)。
+    if (path.replace(/^\.\//, '') === GAME_PLAN_FILE) return true;
     const language = languageOfPath(path);
     if (language && language !== 'markdown') return true;
     return !artifactFocus.show && path.replace(/^\.\//, '') !== artifactFocus.open;
@@ -1360,6 +1363,13 @@ function AssistantMessageImpl({
             } : undefined}
           />
         ) : null}
+        {projectId && message.runId && turnSettled ? (
+          <TurnPlanChanges
+            projectId={projectId}
+            runId={message.runId}
+            onSeePlan={onRequestOpenFile ? () => onRequestOpenFile(PANEL_PLAN_ROOT) : undefined}
+          />
+        ) : null}
         {projectId && turnAssets.length > 0 ? (
           <AssetGallery
             assets={turnAssets}
@@ -1541,7 +1551,8 @@ function pickLatestPreviewableArtifact(files: ProjectFile[]): string | null {
   return latest ? latest.name : null;
 }
 
-const PLAN_DOCUMENT_EXCLUDES = new Set(['design.md', 'brand-system.md']);
+// The game's plan is not a document to hand over: it has its own view and its own yes.
+const PLAN_DOCUMENT_EXCLUDES = new Set(['design.md', 'brand-system.md', GAME_PLAN_FILE]);
 
 function isPlanDocument(f: ProjectFile): boolean {
   const name = f.name.toLowerCase();

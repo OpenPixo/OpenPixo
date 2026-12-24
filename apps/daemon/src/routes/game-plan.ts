@@ -12,10 +12,20 @@ import {
   nextGameStage,
   nextStageConversationTitle,
   renderNextStageKickoff,
+  type NextGameStage,
   type Conversation,
   type StartNextStageConversationRequest,
   type StartNextStageConversationResponse,
   type ApproveGamePlanRequest,
+  type DecideGamePlanChangeRequest,
+  type EditGamePlanRequest,
+  type EditGamePlanResponse,
+  type GamePlanView,
+  type GamePlanViewResponse,
+  type GameStageLabel,
+  type GameStageMissing,
+  type MarkGameStageRequest,
+  type ResolveGamePlanFileRequest,
   type ApproveGamePlanResponse,
   type GamePlanResponse,
   type GameScaffoldRequest,
@@ -34,6 +44,7 @@ import { requireUserApproval, sendRunStarted } from '../http/user-approval.js';
 import { resolveProjectDir } from '../projects.js';
 import type { RouteDeps } from '../server-context.js';
 import { firstScreenReview, gameVerifyArtifactDir, stageReplayPassed } from '../game/verify-store.js';
+import { GamePlanError, type GamePlanKeeper } from '../game/plan-keeper.js';
 import { seedVisualInventory } from '../game/visual-inventory.js';
 import { toolTokenRegistry } from '../tool-tokens.js';
 import { gamePlanApprovedProperties, type GameFunnelRecorder } from '../game/game-funnel.js';
@@ -103,6 +114,19 @@ export interface RegisterGamePlanRoutesDeps extends RouteDeps<'db' | 'http' | 'p
   isProjectBusy: (projectId: string) => boolean;
   /** Defaults to the project table; route tests stub it. */
   store?: ProjectStore;
+  /** The plan file and its record; route tests of the older gate leave it out. */
+  planKeeper?: GamePlanKeeper;
+}
+
+const STAGE_REVIEW: Record<GameStageMissing, GameStageReview> = { 'built-note': 'needs-record', playtest: 'needs-replay', comparison: 'needs-comparison' };
+
+/** Whether the user can go on from the stage this reply finished, as the plan's record has it. */
+function recordedReview(view: GamePlanView, label: GameStageLabel): GameStageReview | null {
+  const stage = view.stages.find(item => item.number === label.stage);
+  if (!stage) return null;
+  if (stage.id === view.currentStageId) return stage.state === 'ready' ? 'ready' : stage.missing[0] ? STAGE_REVIEW[stage.missing[0]] : null;
+  // Marked finished by hand, and nothing begun since.
+  return stage.state === 'done' && view.stages.find(item => item.id === view.currentStageId)?.state === 'todo' ? 'ready' : null;
 }
 
 /**
@@ -153,12 +177,18 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
     const check = plan?.status === 'planning' && !ctx.isProjectBusy(id) ? reviewedProposalCheck(id, store.latestTurn(id)) : undefined;
     const proposal = check?.proposal;
     const body: GamePlanResponse = { plan, ...(proposal && { proposal }), ...(check?.problems.length ? { proposalProblems: check.problems } : {}) };
+    const view = plan?.status === 'approved' ? await ctx.planKeeper?.view(id) : null;
+    if (view) body.view = view;
     const from = req.query.fromConversationId;
     if (plan?.status === 'approved' && typeof from === 'string' && from && !ctx.isProjectBusy(id)) {
       const turn = store.latestTurn(id, from);
       const label = turn?.role === 'assistant' && turn.runStatus === 'succeeded' &&
         (!turn.resultDeliveryState || turn.resultDeliveryState === 'delivered') ? finishedGameStage(turn.content) : null;
-      if (turn && label && (!plan.stageCount || label.total === plan.stageCount)) {
+      if (turn && label && view) {
+        const status = recordedReview(view, label);
+        const firstScreen = status === 'needs-comparison' ? (await reviewStage(project, turn)).firstScreen : undefined;
+        if (status) body.stageReview = { messageId: turn.id, status, ...(firstScreen ? { firstScreen } : {}) };
+      } else if (turn && label && (!plan.stageCount || label.total === plan.stageCount)) {
         body.stageReview = { messageId: turn.id, ...await reviewStage(project, turn) };
       }
     }
@@ -213,6 +243,7 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
     if (!stillCurrent() || latest.metadata?.gamePlan?.startedAt !== plan.startedAt) return stale();
     const updated = store.update(id, { metadata: { ...latest.metadata!, gamePlan: approved } });
     if (!updated) return http.sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'project not found');
+    await ctx.planKeeper?.approved(id);
     store.forgetAgentSessions(id);
     ctx.gameFunnel?.record(req, 'game_plan_approved', gamePlanApprovedProperties({
       setup: project.metadata?.gameSetup, startedAt: plan.startedAt, now: approved.approvedAt,
@@ -221,9 +252,77 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
     return res.json(body);
   });
 
+  /**
+   * One step only the user takes on an approved plan: a yes, a change taken back, a stage marked
+   * finished, an edit from outside. It waits for this project's runs, because their end writes the plan too.
+   * `target`: the change or stage it is about, for the question to a user outside the desktop app.
+   */
+  async function userPlanStep(req: Request, res: Response, target: string | undefined, step: (keeper: GamePlanKeeper, projectId: string) => Promise<GamePlanView> | null) {
+    const id = String(req.params.id);
+    if (!store.get(id)) return http.sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'project not found');
+    const approval = await requireUserApproval(req, res, http, { action: 'game-plan-change', projectId: id, refusal: 'Only the user can decide about the plan', ...(target ? { target } : {}) });
+    if (!approval) return;
+    if (!await ctx.authorizeProjectRequest(req, res, id, { mode: 'write', capability: 'writeFiles' })) return;
+    if (!approval.stillHolds()) return sendRunStarted(res);
+    if (ctx.isProjectBusy(id)) return http.sendApiError(res, 409, 'RUN_ACTIVE', 'The plan can be changed here when the current run has ended');
+    if (store.get(id)?.metadata?.gamePlan?.status !== 'approved' || !ctx.planKeeper) {
+      return http.sendApiError(res, 409, GAME_PLAN_NOT_APPROVED, 'This project has no approved plan');
+    }
+    try {
+      const pending = step(ctx.planKeeper, id);
+      if (!pending) return http.sendApiError(res, 400, 'BAD_REQUEST', 'Unknown decision');
+      const body: GamePlanViewResponse = { view: await pending };
+      return res.json(body);
+    } catch (error) {
+      if (error instanceof GamePlanError) return http.sendApiError(res, error.status, error.code, error.message);
+      throw error;
+    }
+  }
+
+  app.post('/api/projects/:id/game-plan/changes/:changeId', http.requireLocalDaemonRequest, (req, res) => userPlanStep(req, res, String(req.params.changeId), (keeper, id) => {
+    const { decision, after } = (req.body ?? {}) as Partial<DecideGamePlanChangeRequest>;
+    if (decision === 'take-back') return keeper.decide(id, String(req.params.changeId), decision);
+    // A yes names what it is to: another turn can have asked for more before it arrives.
+    const shown = after === null || (typeof after === 'object' && typeof after.text === 'string' && ['string', 'undefined'].includes(typeof after.title));
+    return decision === 'approve' && shown ? keeper.decide(id, String(req.params.changeId), decision, after) : null;
+  }));
+
+  app.post('/api/projects/:id/game-plan/stages/:stageId', http.requireLocalDaemonRequest, (req, res) => userPlanStep(req, res, String(req.params.stageId), (keeper, id) => {
+    const { finished } = (req.body ?? {}) as Partial<MarkGameStageRequest>;
+    return typeof finished === 'boolean' ? keeper.mark(id, String(req.params.stageId), finished) : null;
+  }));
+
+  app.post('/api/projects/:id/game-plan/file', http.requireLocalDaemonRequest, (req, res) => userPlanStep(req, res, undefined, (keeper, id) => {
+    const { resolution, hash } = (req.body ?? {}) as Partial<ResolveGamePlanFileRequest>;
+    if (hash !== undefined && typeof hash !== 'string') return null;
+    // A yes names the edit it is to: the file can be edited again before it arrives.
+    return resolution === 'restore' || (resolution === 'accept' && hash) ? keeper.resolveFile(id, resolution, hash) : null;
+  }));
+
+  // A Plan mode turn cannot write files, so its change to the plan comes through here. What
+  // needs the user's yes still waits for it: the end of the run reads this edit like any other.
+  app.post('/api/projects/:id/game-plan/edit', http.requireLocalDaemonRequest, projectCallerRoute(ctx, {
+    operation: 'game:plan:edit', write: true, refusals: { token: 'A valid token for this project is required', planning: 'The user has not approved the plan yet' },
+  }, async (req, res, { project, grant }) => {
+    const { find, replace } = (req.body ?? {}) as Partial<EditGamePlanRequest>;
+    if (typeof find !== 'string' || !find || typeof replace !== 'string') return http.sendApiError(res, 400, 'BAD_REQUEST', 'find and replace required');
+    if (project.metadata?.gamePlan?.status !== 'approved' || !ctx.planKeeper) {
+      return http.sendApiError(res, 409, GAME_PLAN_NOT_APPROVED, 'This project has no approved plan');
+    }
+    try {
+      const body: EditGamePlanResponse = { file: await ctx.planKeeper.edit(project.id, grant?.runId ?? null, { find, replace }) };
+      return res.json(body);
+    } catch (error) {
+      if (error instanceof GamePlanError) return http.sendApiError(res, error.status, error.code, error.message);
+      throw error;
+    }
+  }));
+
   // A new game's next build stage in a fresh conversation of the same project. The
-  // plan and the notes reach it on their own; the first message names the stage, read
-  // from the newest stage label of the conversation the user came from.
+  // plan and the notes reach it on their own; the first message names the stage. It comes
+  // from the plan's record, or for a plan without numbered stages from the newest stage
+  // label of the conversation the user came from. Only the conversation is new: the stage the
+  // user tried is finished by the run that builds the next one.
   app.post('/api/projects/:id/game-plan/next-stage-conversation', http.requireLocalDaemonRequest, async (req, res) => {
     const id = String(req.params.id);
     const project = store.get(id);
@@ -238,8 +337,22 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
     if (typeof fromConversationId !== 'string' || !fromConversationId) return http.sendApiError(res, 400, 'BAD_REQUEST', 'fromConversationId required');
     if (!store.ownsConversation(id, fromConversationId)) return http.sendApiError(res, 404, 'NOT_FOUND', 'conversation not found in this project');
     if (ctx.isProjectBusy(id)) return http.sendApiError(res, 409, 'RUN_ACTIVE', 'A new conversation can start when the current run has ended');
+    const open = (next: NextGameStage) => {
+      const conversation = store.createConversation(id, nextStageConversationTitle(next));
+      const body: StartNextStageConversationResponse = { conversation, firstMessage: renderNextStageKickoff(next), stage: next.stage, total: next.total };
+      return res.json(body);
+    };
     const turn = store.latestTurn(id, fromConversationId);
     const plan = project.metadata.gamePlan;
+    try {
+      // The record says which stage was built and what its check found, whatever the chat's last words were.
+      const recorded = await ctx.planKeeper?.next(id);
+      if (recorded) return open(recorded);
+    } catch (error) {
+      if (!(error instanceof GamePlanError)) throw error;
+      const firstScreen = error.missing === 'comparison' && turn ? (await reviewStage(project, turn)).firstScreen : undefined;
+      return http.sendApiError(res, error.status, error.code, firstScreen ? firstScreenComparisonMessage(plan.visualTarget, firstScreen) : error.message);
+    }
     const initial = !!plan.approvedRevision && reviewedProposal(id, turn)?.revision === plan.approvedRevision;
     const latest = turn?.role === 'assistant' && turn.runStatus === 'succeeded' &&
       (!turn.resultDeliveryState || turn.resultDeliveryState === 'delivered') ? finishedGameStage(turn.content) : null;
@@ -263,9 +376,7 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
     }
     const next = nextGameStage(latest, typeof locale === 'string' ? locale : null);
     if (!next) return http.sendApiError(res, 409, 'LAST_STAGE_DONE', 'The last stage of the plan is already built');
-    const conversation = store.createConversation(id, nextStageConversationTitle(next));
-    const body: StartNextStageConversationResponse = { conversation, firstMessage: renderNextStageKickoff(next), stage: next.stage, total: next.total };
-    return res.json(body);
+    return open(next);
   });
 
   const unapproved = 'The user has not approved the plan yet';
@@ -281,7 +392,7 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
       const template = requireGameTemplate(await listGameTemplates(ctx.templatesRoot), templateId, project.metadata?.gameSetup);
       const projectDir = resolveProjectDir(ctx.paths.PROJECTS_DIR, id, project.metadata);
       await mkdir(projectDir, { recursive: true });
-      if (await folderHoldsExistingWork(projectDir)) {
+      if (await folderHoldsExistingWork(projectDir, { ownPlan: true })) {
         return http.sendApiError(res, 409, 'PROJECT_NOT_EMPTY', 'This project already holds files, so a starter would overwrite them');
       }
       const files = await copyGameTemplateInto(ctx.templatesRoot, template, projectDir, project.metadata?.gameSetup, ctx.sdkRoot);

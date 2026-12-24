@@ -2,13 +2,25 @@ import { parseArgs } from 'node:util';
 import {
   ART_SPENDING_MODE_DEFAULT,
   ART_SPENDING_MODES,
+  GAME_PLAN_FILE,
   PRODUCT_CLI_NAME,
+  gamePlanFileNotes,
   parseArtApprovalCredits,
   parseArtBudgetCredits,
   parseArtSpendingMode,
   type ApproveArtRequest,
   type ApproveGamePlanResponse,
   type ArtBudgetResponse,
+  type DecideGamePlanChangeRequest,
+  type EditGamePlanRequest,
+  type EditGamePlanResponse,
+  type GamePlanDifference,
+  type GamePlanFileProblem,
+  type GamePlanFileState,
+  type GamePlanView,
+  type GamePlanViewResponse,
+  type MarkGameStageRequest,
+  type ResolveGamePlanFileRequest,
   type ArtSpendingMode,
   type SetArtBudgetRequest,
   type GamePlanProposalProblem,
@@ -18,13 +30,24 @@ import {
   type StartNextStageConversationResponse,
 } from '@openpixo/contracts';
 import { resolveDaemonUrl } from '../daemon-url.js';
+import { recipeCliText } from '../recipes/cli-common.js';
 
 export const GAME_PLAN_USAGE = `${PRODUCT_CLI_NAME} game plan [approve --revision <sha256>] [--project <id>] [--json]
-  Review the proposal and its revision. Only the user can approve that exact revision.
+  Review the proposal and its revision. Only the user can approve that exact revision. Once approved: its stages, how far each has come, and every change with the message that asked for it.
+${PRODUCT_CLI_NAME} game plan change approve|take-back <changeId> [--project <id>] [--json]
+  Say yes to a change that waits, or take back one that is not built yet. Only the user can, while the project is idle.
+${PRODUCT_CLI_NAME} game plan stage finish|reopen <stageId> [--project <id>] [--json]
+  Mark a stage finished, or open a finished one again. Only the user can, while the project is idle.
+${PRODUCT_CLI_NAME} game plan check [--project <id>] [--json]
+  Show how OpenPixo reads ${GAME_PLAN_FILE} right now: edits it has not taken in yet, and what makes the file unreadable.
+${PRODUCT_CLI_NAME} game plan file accept|restore [--project <id>] [--json]
+  Show an edit made to ${GAME_PLAN_FILE} outside a turn and take it in, or write OpenPixo's copy back. Only the user can, while the project is idle.
+${PRODUCT_CLI_NAME} game plan edit --find <text> --replace <text> [--project <id>] [--json]
+  Replace one passage of ${GAME_PLAN_FILE}. <text> to find occurs once in the file; --prompt-file <path|-> reads the replacement instead. A new or dropped stage, or more pictures, still waits for the user's yes.
 ${PRODUCT_CLI_NAME} game plan budget [--credits <n>] [--mode ask|auto] [--project <id>] [--json]
   Show or set the art budget. Zero disables spending. During planning, images use the budget without art cards. During the build, ask requires approval for each batch and auto spends within the budget. Only the user can change it while the project is idle.
 ${PRODUCT_CLI_NAME} game plan next-stage --from <conversationId> [--locale <locale>] [--project <id>] [--json]
-  Open a new conversation for the next build stage, after the newest stage label in <conversationId>, and print the message to send there first. The plan and project notes reach it on their own. An agent cannot do this.
+  Open a new conversation for the next build stage and print the message to send there first. The current stage has to be ready to try or marked finished. A plan without numbered stages goes by the last stage label and completion line in <conversationId>. The plan and project notes reach the new conversation on their own. An agent cannot do this.
 ${PRODUCT_CLI_NAME} game plan approve-art --credits <n> [--project <id>] [--json]
   Approve the agent's art card as the user: its next turn may spend up to <n> credits, within the budget. An agent cannot approve.
 ${PRODUCT_CLI_NAME} game scaffold --template <id> [--project <id>] [--json]
@@ -80,9 +103,34 @@ export function proposalProblemText(problem: GamePlanProposalProblem): string {
   }
 }
 
-function planLines({ plan, proposal, proposalProblems }: GamePlanResponse): string {
+const FILE_PROBLEMS: Record<GamePlanFileProblem, string> = {
+  'no-stages': 'it has no stage headings', 'too-many-stages': 'it has too many stages', 'too-long': 'it is too long', 'merge-conflict': 'it holds merge conflict marks',
+};
+const DIFFERENCES: Record<GamePlanDifference['kind'], (title: string) => string> = {
+  add: title => `adds stage "${title}"`, drop: title => `drops stage "${title}"`, edit: title => `changes stage "${title}"`,
+  about: () => 'changes the text before the stages', rest: () => 'changes the text after the stages', order: () => 'changes the order of the stages',
+};
+
+/** How the app reads the plan file. */
+function fileLines({ status, problem, changes }: GamePlanFileState): string {
+  if (status === 'missing') return `${GAME_PLAN_FILE} is not in the game's folder. The next turn writes it again.`;
+  if (status === 'unreadable') return `${GAME_PLAN_FILE} cannot be read as a plan: ${problem ? FILE_PROBLEMS[problem] : 'it is a folder or a link, not a file'}.`;
+  if (status === 'same') return `${GAME_PLAN_FILE} says what OpenPixo has.`;
+  return [`${GAME_PLAN_FILE} was edited and OpenPixo has not taken this in yet. The edit:`, ...changes.map(change => `- ${DIFFERENCES[change.kind](reviewText(change.title))}`)].join('\n');
+}
+
+function viewLines(view: GamePlanView): string[] {
+  const notes = gamePlanFileNotes(view);
+  return [
+    ...view.stages.map(stage => reviewText(`${stage.number ?? '-'}. ${stage.title} [${stage.id}] ${notes.stages[stage.id]?.join('. ') ?? ''}`)),
+    ...(view.changes.length ? ['Changes, newest first:', ...view.changes.map((change, i) => reviewText(`- [${change.id}] ${notes.changes[i]}`))] : []),
+    ...(view.file.status === 'same' ? [] : [fileLines(view.file)]),
+  ];
+}
+
+function planLines({ plan, view, proposal, proposalProblems }: GamePlanResponse): string {
   if (!plan) return 'This project needs no plan.';
-  const lines = [`Plan: ${plan.status}`];
+  const lines = [`Plan: ${plan.status}`, ...(view ? viewLines(view) : [])];
   if (proposal) {
     lines.push(`Proposal: ${reviewText(proposal.messageId)}`, reviewText(proposal.content));
     if (proposal.visualTarget) lines.push(`Visual target: ${reviewText(proposal.visualTarget)}`);
@@ -112,6 +160,7 @@ export async function runGamePlanCli(args: string[]): Promise<void> {
       'art-budget': { type: 'string' }, credits: { type: 'string' }, mode: { type: 'string' },
       help: { type: 'boolean', short: 'h' }, 'daemon-url': { type: 'string' },
       from: { type: 'string' }, locale: { type: 'string' }, revision: { type: 'string' },
+      find: { type: 'string' }, replace: { type: 'string' }, 'prompt-file': { type: 'string' },
     } });
     json = values.json === true;
     if (values.help) { console.log(GAME_PLAN_USAGE); return; }
@@ -123,8 +172,29 @@ export async function runGamePlanCli(args: string[]): Promise<void> {
     const agentToken = process.env.PIXO_TOOL_TOKEN;
     if (agentToken) headers.authorization = `Bearer ${agentToken}`;
 
-    let result: GamePlanResponse | ApproveGamePlanResponse | GameScaffoldResponse | ArtBudgetResponse | StartNextStageConversationResponse;
+    let result: GamePlanResponse | ApproveGamePlanResponse | GameScaffoldResponse | ArtBudgetResponse | StartNextStageConversationResponse
+      | GamePlanViewResponse | GamePlanFileState | EditGamePlanResponse;
     let line: string;
+    const post = <T,>(route: string, body: unknown) => call<T>(base, `${project}/game-plan/${route}`, { method: 'POST', headers, body: JSON.stringify(body) });
+    /** The daemon refuses an agent's token for these too; failing here says why without a round trip. */
+    const onlyTheUser = () => {
+      if (agentToken) throw Object.assign(new Error('Only the user can decide about the plan. Ask them to do it on the Plan page.'), { code: 'FORBIDDEN' });
+    };
+    const userStep = async (route: string, body: DecideGamePlanChangeRequest | MarkGameStageRequest | ResolveGamePlanFileRequest) => {
+      onlyTheUser();
+      return post<GamePlanViewResponse>(route, body);
+    };
+    /** Reading is open to everyone on this machine, and the route takes no agent's token. */
+    const readPlan = () => {
+      const { authorization: _agent, ...local } = headers;
+      return call<GamePlanResponse>(base, `${project}/game-plan`, { headers: local });
+    };
+    const planFileState = async () => {
+      const { view } = await readPlan();
+      if (!view) throw Object.assign(new Error('This project has no approved plan with stages.'), { code: 'NOT_FOUND' });
+      return view.file;
+    };
+    const [topic, verb, target] = positionals;
     if (command === 'scaffold') {
       if (!values.template) throw new Error(`--template required.\n${GAME_PLAN_USAGE}`);
       const body = await call<GameScaffoldResponse>(base, `${project}/game/scaffold`, { method: 'POST', headers, body: JSON.stringify({ templateId: values.template }) });
@@ -177,9 +247,52 @@ export async function runGamePlanCli(args: string[]): Promise<void> {
       const body = await call<ArtBudgetResponse>(base, `${project}/art-budget/approve`, { method: 'POST', headers, body: JSON.stringify(approveBody) });
       result = body;
       line = artBudgetLines(body);
+    } else if (topic === 'change' && (verb === 'approve' || verb === 'take-back') && target) {
+      onlyTheUser();
+      let request: DecideGamePlanChangeRequest = { decision: verb };
+      if (verb === 'approve') {
+        // The yes is to the change shown here, and the daemon refuses it when a turn has asked for something else since.
+        const { view } = await readPlan();
+        const at = view?.changes.findIndex(change => change.id === target) ?? -1;
+        if (!view || at < 0) throw Object.assign(new Error('No such change in this plan'), { code: 'NOT_FOUND' });
+        const { after } = view.changes[at]!;
+        if (!json) process.stdout.write(`${[gamePlanFileNotes(view).changes[at]!, ...(after ? [after.text] : [])].map(reviewText).join('\n')}\n`);
+        request = { ...request, after };
+      }
+      const body = await userStep(`changes/${encodeURIComponent(target)}`, request);
+      result = body;
+      line = viewLines(body.view).join('\n');
+    } else if (topic === 'stage' && (verb === 'finish' || verb === 'reopen') && target) {
+      const body = await userStep(`stages/${encodeURIComponent(target)}`, { finished: verb === 'finish' });
+      result = body;
+      line = viewLines(body.view).join('\n');
+    } else if (topic === 'file' && (verb === 'accept' || verb === 'restore')) {
+      onlyTheUser();
+      let request: ResolveGamePlanFileRequest = { resolution: verb };
+      if (verb === 'accept') {
+        // The yes is to the edit shown here, and the daemon refuses it when the file was edited again.
+        const file = await planFileState();
+        if (file.status !== 'changed' || !file.hash) throw Object.assign(new Error(fileLines(file)), { code: 'CONFLICT' });
+        if (!json) process.stdout.write(`${fileLines(file)}\n`);
+        request = { ...request, hash: file.hash };
+      }
+      const body = await userStep('file', request);
+      result = body;
+      line = viewLines(body.view).join('\n');
+    } else if (topic === 'edit') {
+      // PowerShell starts a file with a mark that would sit in the middle of the plan and hide a heading.
+      const replace = values['prompt-file'] === undefined ? values.replace : (await recipeCliText(values['prompt-file'])).replace(/^\uFEFF/u, '');
+      if (!values.find || replace === undefined) throw new Error(`--find and --replace required.\n${GAME_PLAN_USAGE}`);
+      const request: EditGamePlanRequest = { find: values.find, replace };
+      const body = await post<EditGamePlanResponse>('edit', request);
+      result = body;
+      line = fileLines(body.file);
+    } else if (topic === 'check') {
+      const file = await planFileState();
+      result = file;
+      line = fileLines(file);
     } else if (positionals.length === 0) {
-      const { authorization: _agent, ...local } = headers;
-      const body = await call<GamePlanResponse>(base, `${project}/game-plan`, { headers: local });
+      const body = await readPlan();
       result = body;
       line = planLines(body);
     } else {

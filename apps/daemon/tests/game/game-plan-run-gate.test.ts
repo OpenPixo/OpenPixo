@@ -109,6 +109,9 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   expect(building.prompt).toContain('approved this game');
   expect(building.prompt).not.toContain('**Gameplay');
   expect(building.prompt).toContain('New game, building:');
+  // The "Game plan" note alone says which label a reply takes, so the older note leaves it out.
+  expect(building.prompt).toMatch(/Game plan:\n- Stage 1 of \d+, "[^"]+", is next and not started/);
+  expect(building.prompt).not.toContain('start your reply with the label of the stage you are on');
   expect(building.prompt).toMatch(/Build only the current stage/);
 
   const review = await runTurn('Review the next stage without building it.', 'plan');

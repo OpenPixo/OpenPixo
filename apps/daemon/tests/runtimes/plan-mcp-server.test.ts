@@ -226,6 +226,52 @@ describe('structured planning operations', () => {
     expect(result.content).toEqual([{ type: 'text', text: '{"answer":"Yes, it is readable."}' }]);
   });
 
+  describe('planEdit', () => {
+    const reason = async (args: Record<string, unknown>) => (await call(args) as { error: { message: string } }).error.message;
+
+    it('is offered as the change the user asked for', async () => {
+      const { result } = await handlePlanRequest({ method: 'tools/list', id: 1 }, { token: 'test-grant', project, projectId: 'current', base: 'http://127.0.0.1:1111', skills, request }) as
+        { result: { tools: Array<{ description: string; inputSchema: { properties: Record<string, { enum?: string[] }> } }> } };
+      const [{ description, inputSchema }] = result.tools as [typeof result.tools[number]];
+      expect(description).toMatch(/planEdit changes the approved plan, only when the user asked for the change/u);
+      expect(inputSchema.properties.action!.enum).toContain('planEdit');
+      expect(Object.keys(inputSchema.properties)).toEqual(expect.arrayContaining(['find', 'replace']));
+    });
+
+    it('sends the passage and its new text to this game as they were written', async () => {
+      const find = '图片：3', replace = '图片：2\n  雨声 "很轻" — $1';
+      request.mockImplementation(async () => Response.json({ file: { status: 'changed', problem: null, changes: [] } }));
+      expect(await call({ action: 'planEdit', find, replace })).toMatchObject({ result: { isError: false, content: [{ text: expect.stringContaining('"changed"') }] } });
+      const [url, init] = request.mock.calls[0]!;
+      expect(url).toBe('http://127.0.0.1:1111/api/projects/current/game-plan/edit');
+      expect(init).toMatchObject({ method: 'POST', headers: { authorization: 'Bearer test-grant' } });
+      expect(JSON.parse(init.body as string)).toEqual({ find, replace });
+      // An empty new text takes the passage out.
+      await call({ action: 'planEdit', find, replace: '' });
+      expect(JSON.parse(request.mock.calls[1]![1].body as string)).toEqual({ find, replace: '' });
+    });
+
+    it('explains what is missing and never takes a passage out by accident', async () => {
+      expect(await reason({ action: 'planEdit', replace: 'Hail' })).toBe('find is missing. planEdit takes: find, replace.');
+      expect(await reason({ action: 'planEdit', find: ' ', replace: 'Hail' })).toContain('find must be text');
+      expect(await reason({ action: 'planEdit', find: 'Wind' })).toMatch(/^replace is missing\. planEdit takes: find, replace\. An empty replace takes the passage out/u);
+      expect(await reason({ action: 'planEdit', find: 'Wind', replace: 'Hail', path: 'README.md' })).toBe('planEdit takes: find, replace.');
+      expect(request).not.toHaveBeenCalled();
+    });
+
+    it('passes on why the app refused the edit', async () => {
+      request.mockImplementation(async () => Response.json({ error: { code: 'VALIDATION_FAILED', message: 'The passage to replace occurs more than once' } }, { status: 422 }));
+      expect(await call({ action: 'planEdit', find: 'Wind', replace: 'Hail' })).toMatchObject({ result: { isError: true, content: [{ text: expect.stringContaining('occurs more than once') }] } });
+    });
+
+    // A passage has to be copied exactly, and a long Chinese plan is several times one ordinary read.
+    it('can read the whole plan it edits', async () => {
+      const plan = `## 阶段 1：雨夜 <!-- s1 -->\n\n${'客人越来越急。'.repeat(2200)}\n\n## 阶段 2：天亮 <!-- s2 -->\n\n最后一位客人。\n`;
+      await writeFile(path.join(project, 'openpixo-plan.md'), plan);
+      expect(await call({ action: 'read', path: 'openpixo-plan.md' })).toMatchObject({ result: { content: [{ text: plan }] } });
+    });
+  });
+
   it('names a slow request instead of blaming the call', async () => {
     request.mockRejectedValueOnce(new DOMException('The operation was aborted due to timeout', 'TimeoutError'));
     const slow = await call({ action: 'wait', id: 'task-1' }) as { error: { message: string } };

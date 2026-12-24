@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { BackoffController } from '../lib/backoff';
 import { bindStreamVisibility } from '../lib/stream-visibility';
-import type { ChatArtifactRefsChangedSsePayload, ProjectConversationCreatedSsePayload } from '@openpixo/contracts';
+import type { ChatArtifactRefsChangedSsePayload, GamePlanChangedSsePayload, ProjectConversationCreatedSsePayload } from '@openpixo/contracts';
 
 
 export interface ProjectFileChangeEvent {
@@ -25,10 +25,14 @@ export type ProjectConversationCreatedEvent = ProjectConversationCreatedSsePaylo
  */
 export type ProjectChatArtifactRefsChangedEvent = ChatArtifactRefsChangedSsePayload;
 
+/** The plan, its progress or its changes moved on. Carries nothing: the consumer reads the plan again. */
+export type ProjectGamePlanChangedEvent = GamePlanChangedSsePayload;
+
 export type ProjectEvent =
   | ProjectFileChangeEvent
   | ProjectConversationCreatedEvent
-  | ProjectChatArtifactRefsChangedEvent;
+  | ProjectChatArtifactRefsChangedEvent
+  | ProjectGamePlanChangedEvent;
 
 export interface ProjectEventsConnectionOptions {
   /** Test seam: substitute a mock EventSource constructor. */
@@ -162,6 +166,22 @@ export function createProjectEventsConnection(
         ) {
           // eslint-disable-next-line no-console
           console.warn('[project-events] malformed chat-artifact-refs-changed payload', err);
+        }
+      }
+    });
+    es.addEventListener('game-plan-changed', (evt) => {
+      try {
+        const data = JSON.parse(
+          (evt as MessageEvent).data,
+        ) as ProjectGamePlanChangedEvent;
+        onChange(data);
+      } catch (err) {
+        if (
+          typeof process !== 'undefined'
+          && process.env?.NODE_ENV === 'development'
+        ) {
+          // eslint-disable-next-line no-console
+          console.warn('[project-events] malformed game-plan-changed payload', err);
         }
       }
     });

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from '@openpixo/components';
 import type { CheckpointRestoreScope, GetProjectCheckpointResponse, ProjectCheckpoint } from '@openpixo/contracts';
 import { useT } from '../../i18n';
+import { useShownGamePlan } from '../game-plan/useGamePlan';
 import { CheckpointRequestError, getProjectCheckpoint, restoreProjectCheckpoint } from './client';
 import styles from './Checkpoints.module.css';
 
@@ -56,6 +57,7 @@ export function CheckpointRestoreConfirm({ projectId, checkpoint, open, onClose,
   scope?: CheckpointRestoreScope;
 }) {
   const t = useT();
+  const plan = useShownGamePlan(projectId);
   const id = useId();
   const panel = useRef<HTMLDivElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
@@ -110,6 +112,7 @@ export function CheckpointRestoreConfirm({ projectId, checkpoint, open, onClose,
     <DialogHeader><DialogTitle id={id}>{t('checkpoint.restoreTitle')}</DialogTitle></DialogHeader>
     <DialogBody>
       <p>{t('checkpoint.restoreDescription')}</p>
+      {plan ? <p>{t('gamePlan.goesBack')}</p> : null}
       <p className={styles.summary}>{checkpoint.summary || t('checkpoint.noSummary')}</p>
       {!preview && !error ? <p role="status">{t('checkpoint.loading')}</p> : null}
       {preview ? <>

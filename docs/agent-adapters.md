@@ -221,6 +221,9 @@ So Plan turns keep `mcp(*)`. `readOnlyTurnHasPlanTool` reports no tool for
 Antigravity, and the prompt gets `planTool: false`. Step 2 then settles the look
 in words and says the samples come right after approval. Stage 1 makes them and
 waits for the user's pick ([game planning](game-planning.md#plan-state-and-the-gate)).
+In an approved game such a turn cannot change [the plan file](game-planning.md#the-plan-file)
+either. The agent repeats the change the user asked for, and it goes into the file in the
+next turn that builds.
 Revisit when agy gains a per-session MCP server or an exclusion rule. That change
 needs a new recording.
 
@@ -230,7 +233,8 @@ needs a new recording.
 shell commands and writable directory grants. Codex app-server, Claude with
 MCP support and OpenCode get a project-scoped planning tool; Antigravity does not
 (see above). `readOnlyTurnHasPlanTool` decides both the injection and what the
-prompt promises. Its stdio
+prompt promises. In an approved game the tool's `planEdit` action replaces one passage of
+[the plan file](game-planning.md#the-plan-file), the only thing a Plan mode turn can change in the game. Its stdio
 transport never accepts shell input. The local and bundled OpenCode variants
 probe the executable selected for the actual launch. The guard and preview
 plugins use that version, and loading the guard leaves the shell disabled.

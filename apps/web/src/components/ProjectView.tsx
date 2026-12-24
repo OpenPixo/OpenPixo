@@ -79,7 +79,7 @@ import { concurrentRunsDetail } from '../runtime/chat/concurrent-runs';
 import { followNewRun, followRun, type FollowedRun, type RunRetryCounts } from '../runtime/chat/run-consumer';
 import { listNamesConversation, routedConversationVerdict } from '../runtime/chat/routed-conversation';
 import { loadConversationTranscript } from '../state/load-conversation-transcript';
-import { agentSupportsMidTurnSteering, CONVERSATION_COMPACT_COMMAND, nativeCodexProviderForConfig, turnCutShortReason, type ChatRunPurpose } from '@openpixo/contracts';
+import { agentSupportsMidTurnSteering, CONVERSATION_COMPACT_COMMAND, GAME_PLAN_FILE, nativeCodexProviderForConfig, turnCutShortReason, type ChatRunPurpose } from '@openpixo/contracts';
 import type { ChatRunStatusResponse, ProjectCheckpoint, RewindConversationResponse } from '@openpixo/contracts';
 import { watchedRunId } from '../runtime/chat/stale-run';
 import { useStaleRunWatchdog } from '../hooks/useStaleRunWatchdog';
@@ -91,6 +91,7 @@ import {
   writeProjectTextFile,
 } from '../providers/registry';
 import { useProjectFileEvents, type ProjectEvent } from '../providers/project-events';
+import { refreshGamePlan } from './game-plan/useGamePlan';
 import { claimProjectTurnIndex, claimRunTurnIndex } from '../analytics/identity';
 import {
   buildInitialTaskAnalytics,
@@ -1037,6 +1038,10 @@ function workspaceContextItemsEqual(
   if (a.length !== b.length) return false;
   return a.every((item, index) => workspaceContextItemEqual(item, b[index] ?? null));
 }
+
+/** No page shows the game's plan file, so a plan that changed is no reason to reload one. */
+const withoutGamePlan = (files: ProjectFile[]): ProjectFile[] =>
+  files.filter((file) => (file.path ?? file.name) !== GAME_PLAN_FILE);
 
 function projectFileContentSnapshotsEqual(
   a: ProjectFile[],
@@ -3470,7 +3475,7 @@ export function ProjectView({
 
     if (
       !hadAcceptedSnapshot
-      || projectFileContentSnapshotsEqual(previousFiles, nextFiles)
+      || projectFileContentSnapshotsEqual(withoutGamePlan(previousFiles), withoutGamePlan(nextFiles))
     ) {
       return;
     }
@@ -3484,6 +3489,16 @@ export function ProjectView({
     refreshFilesAndDesignMd,
     { wait: 80, maxWait: 250 },
   );
+  // The plan file changed: 文件 lists its new size and time, and nothing that shows the
+  // game reloads. It is written in most turns, so the usual refresh would restart the game.
+  const refreshFileListQuietly = useCallback(() => {
+    invalidateProjectFilesCache(project.id);
+    void refreshProjectFiles({ fresh: true });
+  }, [project.id, refreshProjectFiles]);
+  const coalescedPlanFileRefresh = useCoalescedCallback(
+    refreshFileListQuietly,
+    { wait: 80, maxWait: 250 },
+  );
   // Track the local project event stream connection.
   const [projectEventsSseConnected, setProjectEventsSseConnected] = useState(false);
   // Same temporal-dead-zone dodge for the conversation re-read, used by the
@@ -3492,6 +3507,15 @@ export function ProjectView({
     null,
   );
   const handleProjectEvent = useCallback((evt: ProjectEvent) => {
+    if (evt.type === 'game-plan-changed') {
+      if (evt.projectId === project.id) refreshGamePlan(project.id);
+      return;
+    }
+    if (evt.type === 'file-changed' && evt.path === GAME_PLAN_FILE) {
+      refreshGamePlan(project.id);
+      coalescedPlanFileRefresh();
+      return;
+    }
     if (evt.type === 'file-changed') {
       iframeKeepAlivePool.evictProject(project.id);
       invalidateHtmlSourceSnapshotProject(project.id);
@@ -3559,7 +3583,7 @@ export function ProjectView({
       })();
       return;
     }
-  }, [coalescedFileChangedRefresh, iframeKeepAlivePool, onProjectsRefresh, recoverMaterializedConversations, project.id, projectRunAuthorityKey]);
+  }, [coalescedFileChangedRefresh, coalescedPlanFileRefresh, iframeKeepAlivePool, onProjectsRefresh, recoverMaterializedConversations, project.id, projectRunAuthorityKey]);
   const projectEventsEnabled = daemonLive && !projectReadsHeld;
   useProjectFileEvents(project.id, projectEventsEnabled, handleProjectEvent, {
     onConnectedChange: setProjectEventsSseConnected,
@@ -3569,6 +3593,7 @@ export function ProjectView({
     // event that arrived in the pre-handshake gap.
     onReady: () => {
       void reconcileFilesWhenProjectEventsBecomeReady();
+      refreshGamePlan(project.id);
     },
   });
 
@@ -9056,6 +9081,7 @@ export function ProjectView({
             ...(guide.game ? { guide: guide.game } : {}),
           }}
           gameViewRequest={gameRequest?.projectId === project.id ? gameRequest.nonce : 0}
+          gamePlanApproved={currentProject.metadata?.gamePlan?.status === 'approved'}
           onOpenEngineSettings={() => onOpenSettings('gameEngines', { modal: true })}
           onOpenAccount={() => onOpenSettings('account', { modal: true })}
           projectId={project.id}

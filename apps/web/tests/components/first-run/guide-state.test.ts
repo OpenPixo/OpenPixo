@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { FirstRunGuidePrefs, ProjectMetadata } from '@openpixo/contracts';
 import { firstRunHint, guideAgent, guideAsk } from '../../../src/components/first-run/guide-state';
 import type { AgentInfo, AppConfig, ChatMessage } from '../../../src/types';
+import { planView, waitingPlanView } from '../../helpers/game-plan';
 
 const reply = (content: string, runStatus: ChatMessage['runStatus'] = 'succeeded') => ({ role: 'assistant' as const, content, runStatus });
 const ask = { role: 'user' as const, content: 'double jump', runStatus: undefined };
@@ -66,6 +67,20 @@ describe('one-time hints', () => {
     expect(hint(approved, [art])).toBe('art');
     expect(hint(approved, [reply('阶段 1 / 共 4：能跑能跳\n\n点运行试试。')])).toBeNull();
     expect(hint(approved, [stage])).toBe('stage');
+  });
+
+  it('says to play a stage when the plan has one ready, whatever the reply is labelled', () => {
+    const at = (state: 'doing' | 'ready', missing: ('playtest')[] = []) => {
+      const view = planView();
+      return { ...view, stages: view.stages.map((item) => (item.id === 's3' ? { ...item, state, missing } : item)) };
+    };
+    const plain = reply('It rains harder now.');
+    expect(hint(approved, [plain], { plan: at('ready') })).toBe('stage');
+    // The reply calls it complete, but the app's own check did not pass: there is nothing to play yet.
+    expect(hint(approved, [stage], { plan: at('doing', ['playtest']) })).toBeNull();
+    expect(hint(approved, [stage], { plan: at('doing') })).toBeNull();
+    // What the plan asks the user comes first.
+    expect(hint(approved, [plain], { plan: { ...waitingPlanView(), stages: at('ready').stages } })).toBeNull();
   });
 
   it('waits for the latest successful reply before offering a stage hint', () => {

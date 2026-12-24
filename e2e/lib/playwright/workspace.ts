@@ -1,10 +1,10 @@
 import { expect } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
 
-export type PanelView = 'game' | 'changes' | 'library';
+export type PanelView = 'game' | 'plan' | 'changes' | 'library';
 
 export async function selectPanelView(page: Page, view: PanelView): Promise<void> {
-  const labels = { game: 'Game', changes: 'Changes', library: 'Files' };
+  const labels = { game: 'Game', plan: 'Plan', changes: 'Changes', library: 'Files' };
   const tab = page.getByTestId('panel-view-switcher').getByRole('tab', {
     name: labels[view], exact: true,
   });

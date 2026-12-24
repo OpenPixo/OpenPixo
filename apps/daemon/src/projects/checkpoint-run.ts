@@ -49,6 +49,14 @@ interface RunCheckpointDependencies {
    * another run of the same project going at the same time.
    */
   reportedWrites?: (run: CheckpointRun) => Iterable<string>;
+  /** Whether the app keeps the plan of this game, whose file is then no part of a checkpoint. */
+  planKept?: (projectId: string) => boolean;
+  /**
+   * Told about every run before anything else, so before it can end. `changed` settles after the
+   * run did: the paths that changed while it ran and that no other run says are its own, or null
+   * when nobody can say. An observer too.
+   */
+  onRun?: (run: CheckpointRun, changed: Promise<readonly string[] | null>) => void;
 }
 
 /**
@@ -59,11 +67,16 @@ interface RunCheckpointDependencies {
 export function createRunCheckpointHook(deps: RunCheckpointDependencies) {
   const warn = deps.warn ?? ((message, detail) => console.warn(message, detail));
   return async (run: CheckpointRun, facts: RunAnalyticsFacts, starter: () => Promise<unknown>): Promise<unknown> => {
+    let sayChanged!: (paths: readonly string[] | null) => void;
+    const changed = new Promise<readonly string[] | null>(resolve => { sayChanged = resolve; });
+    try { deps.onRun?.(run, changed); }
+    catch (error) { warn('[checkpoints] a run observer failed', { runId: run.id, error }); }
     if (!run.projectId) return starter();
     let folder: string | null = null;
     let checkpointId: string | null = null;
     let release: (() => void) | undefined;
     const store = deps.store?.(run.projectId);
+    const planKept = deps.planKept?.(run.projectId) ?? false;
     const reportedWrites = (): Iterable<string> => {
       try { return deps.reportedWrites?.(run) ?? []; } catch { return []; }
     };
@@ -75,7 +88,7 @@ export function createRunCheckpointHook(deps: RunCheckpointDependencies) {
         const summary = typeof body.currentPrompt === 'string' ? body.currentPrompt : typeof body.message === 'string' ? body.message : '';
         // A run waits for its snapshot at most this long. A big game's first one takes longer; it
         // goes on without the run and makes the next snapshot quick (see ProjectCheckpoints).
-        const checkpoint = await new ProjectCheckpoints(folder, AbortSignal.timeout(20_000), store).snapshot({
+        const checkpoint = await new ProjectCheckpoints(folder, AbortSignal.timeout(20_000), store, planKept).snapshot({
           runId: run.id, conversationId: run.conversationId ?? null, summary,
         });
         checkpointId = checkpoint?.id ?? null;
@@ -93,15 +106,17 @@ export function createRunCheckpointHook(deps: RunCheckpointDependencies) {
     let completion: Promise<void> | undefined;
     const finish = (): Promise<void> => {
       completion ??= (async () => {
+        let paths: string[] | null = null;
         try {
           if (folder && checkpointId) {
-            const checkpoint = await new ProjectCheckpoints(folder, AbortSignal.timeout(20_000), store).finish(checkpointId, { reportedWrites: reportedWrites() });
+            const checkpoint = await new ProjectCheckpoints(folder, AbortSignal.timeout(20_000), store, planKept).finish(checkpointId, { reportedWrites: reportedWrites() });
             if (checkpoint.runChanges?.length) notifyChanges(checkpoint.runChanges);
+            paths = [...checkpoint.runChanges ?? [], ...checkpoint.overlap?.unattributed ?? []].map(change => change.path);
           }
         } catch (error) {
           warnCheckpointFailureOnce(warn, folder ?? run.projectId ?? '', '[checkpoints] could not record completed run changes', { runId: run.id }, error);
         }
-        finally { release?.(); }
+        finally { release?.(); sayChanged(paths); }
       })();
       return completion;
     };

@@ -82,12 +82,14 @@ async function mountProjectApp(
   db: Db,
   runs: ReturnType<typeof createChatRunService>,
   tempDir: string,
+  { planLeaves, detach = async () => {} }: { planLeaves?: (projectId: string) => () => void; detach?: () => Promise<void> } = {},
 ) {
   const app = express();
   app.use(express.json());
   const noop = vi.fn();
   registerProjectRoutes(app, {
     db,
+    planLeaves,
     design: { runs },
     http: {
       sendApiError: (res: Response, status: number, code: string, message: string) =>
@@ -106,7 +108,7 @@ async function mountProjectApp(
       updateProject,
       dbDeleteProject,
       removeProjectDir: vi.fn(async () => {}),
-      stageProjectDirsForDelete: vi.fn(async () => ({ commit: async () => {}, rollback: async () => {} })),
+      stageProjectDirsForDelete: vi.fn(async () => { await detach(); return { commit: async () => {}, rollback: async () => {} }; }),
       validateLinkedDirs: vi.fn(() => ({ dirs: [], error: null })),
       // Real db-backed workspace-project lookups: the delete route's
       // workspace mutation gate dereferences these, and a bare project with
@@ -294,5 +296,19 @@ describe('DELETE project cancels its active runs (#5468)', () => {
     expect(runs.list({ projectId: 'p1', status: 'active' })).toEqual([]);
     expect(runs.list({ projectId: 'p2', status: 'active' })).toHaveLength(1);
     expect(getProject(db, 'p1')).toBeNull();
+  });
+
+  // The end of a run writes the plan file, which would bring the folder back.
+  it.each([['goes', 200], ['stays, its folder is in use,', 400]])('keeps the plan out of a game that %s until that is over', async (_name, status) => {
+    const runs = makeRunService(), steps: string[] = [];
+    const run = runs.create({ projectId: 'p1', conversationId: 'c1' });
+    const app = await mountProjectApp(db, runs, tempDir, {
+      planLeaves: (id) => { steps.push(`${id} leaves, its run is ${run.status}`); return () => { steps.push('over'); }; },
+      detach: async () => { steps.push('detached'); if (status !== 200) throw new Error('in use'); },
+    });
+    try {
+      expect((await fetch(`${app.base}/api/projects/p1`, { method: 'DELETE' })).status).toBe(status);
+    } finally { await app.close(); }
+    expect(steps).toEqual(['p1 leaves, its run is queued', 'detached', 'over']);
   });
 });

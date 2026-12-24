@@ -7,6 +7,9 @@ import { I18nProvider } from '../../src/i18n';
 import { ProjectCheckpointHistory } from '../../src/components/checkpoints/ProjectCheckpointHistory';
 import { TuningPanel } from '../../src/components/tuning/TuningPanel';
 import { RunCheckpointUndo } from '../../src/components/chat/RunCheckpointUndo';
+import { UndoLastTurnDialog } from '../../src/components/chat/UndoLastTurnDialog';
+import { useGamePlan } from '../../src/components/game-plan/useGamePlan';
+import { planView } from '../helpers/game-plan';
 
 const checkpoint: ProjectCheckpoint = { id: 'checkpoint-1', runId: 'run-1', conversationId: 'conversation-1', createdAt: '2026-10-30T12:00:00Z',
   kind: 'run', summary: 'Make jumping easier', changedFileCount: 1, runChanges: [{ path: 'game.ts', status: 'modified' }], completedAt: '2026-10-30T12:01:00Z' };
@@ -58,6 +61,20 @@ describe('project snapshot UI', () => {
     expect(api.reads).toEqual([`/api/projects/${projectId}/checkpoints/checkpoint-1?scope=run`]);
     expect(api.bodies).toEqual([{ confirmed: true, scope: 'run' }]);
     expect(await screen.findByRole('status')).toHaveTextContent('Snapshot restored');
+  });
+
+  it('says that the plan goes back too, only in a game that has one', async () => {
+    const api = mockApi();
+    render(<I18nProvider initial="zh-CN"><RunCheckpointUndo projectId={projectId} runId="run-1" />
+      <UndoLastTurnDialog projectId={projectId} checkpoint={checkpoint} onClose={vi.fn()} onRestored={vi.fn()} /></I18nProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: '撤销这次运行的改动', hidden: true }));
+    await screen.findByText('later edit.ts');
+    expect(screen.queryByText('计划也会一起退回。')).toBeNull();
+    // The Plan view beside the chat has read it.
+    function Panel() { useGamePlan(projectId, { enabled: true, running: false }); return null; }
+    api.fetcher.mockImplementation(async () => Response.json({ plan: null, view: planView() }));
+    render(<Panel />);
+    expect(await screen.findAllByText('计划也会一起退回。')).toHaveLength(2);
   });
 
   it('names the files an undo shares with runs that went at the same time, and what it keeps', async () => {

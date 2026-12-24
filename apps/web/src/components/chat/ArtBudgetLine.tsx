@@ -26,11 +26,14 @@ export function ArtBudgetLine({
   projectId,
   streaming,
   viewerOnly,
+  quiet = false,
 }: {
   projectId: string | null | undefined;
   plan?: GamePlanState | null | undefined;
   streaming: boolean;
   viewerOnly?: boolean | undefined;
+  /** The plan asks the user something above the composer: the budget steps back until that is answered. */
+  quiet?: boolean;
 }) {
   const t = useT();
   // Independent from planning: art credits and spending mode stay in one calm line throughout the project.
@@ -41,7 +44,7 @@ export function ArtBudgetLine({
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState<'chat.artBudget.failed' | 'chat.artBudget.busy' | null>(null);
   const line = enabled ? artBudgetLine(state) : { kind: 'hidden' as const };
-  const open = line.kind !== 'hidden';
+  const open = line.kind !== 'hidden' && (!quiet || draft !== null);
   const busy = streaming || state?.runActive === true;
   const editing = open && draft !== null && !busy;
   const maxCredits = state?.account?.maxCredits ?? null;

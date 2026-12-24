@@ -50,7 +50,10 @@ export const WRITE_ROUTE_EXCEPTIONS: Readonly<Record<string, WriteRouteException
 
   // The user's decisions about one game
   'POST /api/projects/:id/game-plan/approve': user('requireUserApproval: only the user approves a plan'),
-  'POST /api/projects/:id/game-plan/next-stage-conversation': user('Refuses agent tokens: starts the next build stage'),
+  'POST /api/projects/:id/game-plan/changes/:changeId': user('requireUserApproval: only the user says yes to a change of the plan'),
+  'POST /api/projects/:id/game-plan/stages/:stageId': user('requireUserApproval: only the user marks a stage finished'),
+  'POST /api/projects/:id/game-plan/file': user('requireUserApproval: only the user accepts an edit made outside a turn'),
+  'POST /api/projects/:id/game-plan/next-stage-conversation': user('Refuses agent tokens: only opens a conversation for the next build stage, the plan stays as it is'),
   'POST /api/projects/:id/art-budget': user('requireUserApproval: sets what agents may spend'),
   'POST /api/projects/:id/art-budget/approve': user('requireUserApproval: allows one spend'),
   'POST /api/projects/:id/media/openpixo-quote': user('A token gets GENERATION_CONFIRMATION_REQUIRED; for the user, requireUserApproval'),

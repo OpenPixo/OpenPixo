@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { lstat, open, opendir, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
+import { GAME_PLAN_FILE, GAME_PLAN_FILE_MAX_CHARS } from '@openpixo/contracts';
 import { SKILLS_CWD_ALIAS } from '../cwd-aliases.js';
 import { runStdioTools, type JsonRpcRequest } from './approvals-mcp-server.js';
 
@@ -18,11 +19,12 @@ const FIELDS = {
   list: ['path'], read: ['path'], concept: ['path', 'model', 'prompt', 'aspect', 'resolution', 'styleId', 'image'],
   wait: ['id'], look: ['path', 'question'], styles: [], styleInfo: ['id'], styleGet: [],
   styleSet: ['id'], styleReference: ['path'], recipes: [], recipeInfo: ['id'], content: [],
+  planEdit: ['find', 'replace'],
 } as const;
 
 const PLAN_TOOL = {
   name: 'plan',
-  description: 'Inspect this game or make a style sample. list/read use relative paths and return text. read also opens the skill files listed in Project skills. For an image use look with path and question: it returns the picture, or an answer when this agent cannot see pictures. concept needs model, prompt and a new concept/name.png path. Use wait with the returned task id. styleReference records a sample for manual guidance only. Use id for styleSet, styleInfo or recipeInfo.',
+  description: 'Inspect this game or make a style sample. list/read use relative paths and return text. read also opens the skill files listed in Project skills. For an image use look with path and question: it returns the picture, or an answer when this agent cannot see pictures. concept needs model, prompt and a new concept/name.png path. Use wait with the returned task id. styleReference records a sample for manual guidance only. Use id for styleSet, styleInfo or recipeInfo. planEdit changes the approved plan, only when the user asked for the change: find is a passage that occurs once in openpixo-plan.md, copied exactly, and replace is its new text.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -128,6 +130,8 @@ async function plan(input: unknown, host: PlanHost): Promise<PlanAnswer> {
   for (const [key, value] of Object.entries(args)) {
     if (key === 'action') continue;
     if (!keys.includes(key)) throw refuse(takes);
+    // An empty replacement takes the passage out.
+    if (key === 'replace' && value === '') continue;
     if (typeof value !== 'string' || !value.trim() || value.length > 16_000) throw refuse(`${key} must be text of 1 to 16,000 characters.`);
   }
   function required(key: string): string {
@@ -175,7 +179,9 @@ async function plan(input: unknown, host: PlanHost): Promise<PlanAnswer> {
     case 'read': {
       const list = action === 'list';
       const file = list && args.path === undefined ? '' : gamePath('path');
-      if (file.split('/')[0] !== SKILLS_CWD_ALIAS) return { text: await inspect(host.project, file, list), isError: false };
+      // planEdit takes a passage copied exactly, so the plan is read whole. A Chinese character is three bytes.
+      const limit = file === GAME_PLAN_FILE ? 3 * GAME_PLAN_FILE_MAX_CHARS : undefined;
+      if (file.split('/')[0] !== SKILLS_CWD_ALIAS) return { text: await inspect(host.project, file, list, limit), isError: false };
       if (list) throw unlistedSkill();
       return { text: await readSkill(host.skills, file), isError: false };
     }
@@ -187,6 +193,11 @@ async function plan(input: unknown, host: PlanHost): Promise<PlanAnswer> {
     case 'recipes': return api('/api/recipes');
     case 'recipeInfo': return api('/api/recipes/' + id());
     case 'content': return api(project + '/game/content');
+    case 'planEdit': {
+      const find = required('find');
+      if (args.replace === undefined) throw refuse(`replace is missing. ${takes} An empty replace takes the passage out.`);
+      return api(project + '/game-plan/edit', 'POST', { find, replace: args.replace });
+    }
     case 'look': {
       const file = path.join(host.project, await image('path'));
       const question = required('question');

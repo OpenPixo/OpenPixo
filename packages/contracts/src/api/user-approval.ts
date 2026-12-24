@@ -38,6 +38,7 @@ export function isUserConfirmationRefusal(value: unknown): value is UserConfirma
 /** Every action a signature can be made for; a signature for one never passes for another. */
 export const USER_APPROVAL_ACTIONS = [
   'game-plan-approve',
+  'game-plan-change',
   'art-budget-change',
   'art-approve',
   'media-quote',

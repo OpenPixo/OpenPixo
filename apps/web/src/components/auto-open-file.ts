@@ -16,6 +16,8 @@
 //      project file (those will have a slash in `filePath` and reach this
 //      step with zero suffix matches → declined).
 
+import { GAME_PLAN_FILE } from '@openpixo/contracts';
+
 interface CandidateFile {
   readonly name: string;
   readonly path?: string;
@@ -39,6 +41,12 @@ function basenameOf(p: string): string {
   return p.split('/').pop() ?? p;
 }
 
+// The game's plan is written in most turns and has its own view in the panel, so a turn
+// that touched it never takes the user there.
+function isGamePlanFile(file: CandidateFile): boolean {
+  return (file.path ?? file.name) === GAME_PLAN_FILE;
+}
+
 export function decideAutoOpenAfterWrite(
   filePath: string,
   nextFiles: ReadonlyArray<CandidateFile>,
@@ -47,10 +55,10 @@ export function decideAutoOpenAfterWrite(
   const moduleFileNames = options.moduleFileNames ?? NO_MODULES;
   // Resolve a positive identification into an open decision, declining files
   // that are modules of a multi-file HTML entry rather than standalone pages.
-  const resolve = (fileName: string): { shouldOpen: boolean; fileName: string | null } =>
-    moduleFileNames.has(fileName)
+  const resolve = (file: CandidateFile): { shouldOpen: boolean; fileName: string | null } =>
+    moduleFileNames.has(file.name) || isGamePlanFile(file)
       ? { shouldOpen: false, fileName: null }
-      : { shouldOpen: true, fileName };
+      : { shouldOpen: true, fileName: file.name };
 
   if (!filePath) return { shouldOpen: false, fileName: null };
 
@@ -71,7 +79,7 @@ export function decideAutoOpenAfterWrite(
     }
   }
   if (suffixMatches.length === 1) {
-    return resolve(suffixMatches[0]!.name);
+    return resolve(suffixMatches[0]!);
   }
   if (suffixMatches.length > 1) {
     // Multiple project files plausibly correspond to this path — refuse
@@ -92,7 +100,7 @@ export function decideAutoOpenAfterWrite(
     return rel ? basenameOf(rel) === filePath : false;
   });
   if (basenameMatches.length === 1) {
-    return resolve(basenameMatches[0]!.name);
+    return resolve(basenameMatches[0]!);
   }
   return { shouldOpen: false, fileName: null };
 }
@@ -139,6 +147,7 @@ function isMediaPreviewFile(file: CandidateFile): boolean {
 // fallback for media-only turns; non-previewable outputs such as decks and raw
 // text are left for the user to open from the produced-files chips.
 function autoOpenPreviewRank(file: CandidateFile): number {
+  if (isGamePlanFile(file)) return 0;
   if (isHtmlPreviewFile(file)) return 3;
   if (isMarkdownPreviewFile(file)) return 2;
   if (isMediaPreviewFile(file)) return 1;
@@ -391,7 +400,7 @@ export function decideAgentFocusOpen(
   // case where "the agent named an old file" is most likely.
   if (!preTurn || preTurn.has(file.name)) return declined;
 
-  if ((input.moduleFileNames ?? NO_MODULES).has(file.name)) return declined;
+  if ((input.moduleFileNames ?? NO_MODULES).has(file.name) || isGamePlanFile(file)) return declined;
   return { shouldOpen: true, fileName: file.name };
 }
 

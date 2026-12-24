@@ -34,7 +34,7 @@ export interface TurnPolicy {
   modeNote: string | null;
 }
 
-const REVIEW_TOOL_PROMPT = '## Planning tools\nInspect project files with the structured plan tool (pixo_plan) when available. No shell, external tools or project changes.';
+const REVIEW_TOOL_PROMPT = '## Planning tools\nInspect project files with the structured plan tool (pixo_plan) when available. Its planEdit action is the one change this turn can make: it edits the approved plan when the user asks for that. No shell, external tools or other project changes.';
 const PLANNING_TOOL_PROMPT = '## Planning tools\nUse only the structured plan tool (pixo_plan) for project inspection, concept images, style and look. Translate any CLI examples into its named actions. No shell or external tools. If the tool is unavailable, continue in chat and explain which samples or checks are missing.';
 const REVIEW_MODE_NOTE = 'Plan mode: review only. Wait for the user to request execution.';
 
