@@ -17,8 +17,9 @@
  */
 import type { ChatSseEvent, DaemonAgentPayload } from '../sse/chat.js';
 import { MAX_ARTIFACT_FOCUS_SHOW } from './artifact-focus-marker.js';
-import type { PersistedAgentEvent } from './chat.js';
+import { contextUsageParts, type PersistedAgentEvent } from './chat.js';
 import { MAX_NEXT_STEP_SUGGESTIONS } from './next-step-marker.js';
+import { isTurnCutShortReason } from './run-completeness.js';
 
 /**
  * Where a reported event goes: into the live chat, the saved message, both, or neither.
@@ -110,6 +111,8 @@ type RunEventRule =
       delivery: Exclude<ChatEventDelivery, 'neither'>;
       toChatEvent: (data: Fields, receivedAt: number) => PersistedAgentEvent | null;
     };
+
+const MAX_DIAGNOSTIC_FILES = 8;
 
 /** On the `input` of a `tool_use` whose call is still being written or is still running. */
 export const IN_FLIGHT_TOOL_INPUT_MARKER = 'pixo_input_streaming';
@@ -240,7 +243,128 @@ export const AGENT_EVENTS = {
       };
     },
   },
-} satisfies Partial<Record<DaemonAgentPayload['type'], RunEventRule>>;
+  usage: {
+    delivery: 'both',
+    toChatEvent: (data) => {
+      const usage = fieldsOf(data.usage);
+      return {
+        kind: 'usage',
+        ...numbers({ inputTokens: usage.input_tokens, outputTokens: usage.output_tokens, costUsd: data.costUsd, durationMs: data.durationMs }),
+        // Read again after a reload: `max_tokens` means the reply was cut off.
+        ...(typeof data.stopReason === 'string' ? { stopReason: data.stopReason } : {}),
+      };
+    },
+  },
+  context_usage: {
+    delivery: 'both',
+    toChatEvent: (data) => {
+      const usedTokens = tokenCount(data.usedTokens);
+      if (!usedTokens) return null;
+      const limitTokens = tokenCount(data.limitTokens);
+      const autoCompactAtTokens = tokenCount(data.autoCompactAtTokens);
+      return {
+        kind: 'context_usage',
+        usedTokens,
+        ...(limitTokens ? { limitTokens } : {}),
+        ...(autoCompactAtTokens ? { autoCompactAtTokens } : {}),
+        ...contextUsageParts(data),
+      };
+    },
+  },
+  context_compacted: {
+    delivery: 'both',
+    toChatEvent: (data) => {
+      const tokensBefore = tokenCount(data.tokensBefore);
+      return {
+        kind: 'context_compacted',
+        ...(data.trigger === 'auto' || data.trigger === 'manual' ? { trigger: data.trigger } : {}),
+        ...(tokensBefore ? { tokensBefore } : {}),
+      };
+    },
+  },
+  turn_cut_short: {
+    delivery: 'both',
+    toChatEvent: (data) => (isTurnCutShortReason(data.reason) ? { kind: 'turn_cut_short', reason: data.reason } : null),
+  },
+  skills_loaded: {
+    delivery: 'both',
+    toChatEvent: (data) => {
+      const skillIds = nonBlankStrings(data.skillIds);
+      return skillIds.length > 0 ? { kind: 'skills_loaded', skillIds } : null;
+    },
+  },
+  hosted_usage: {
+    delivery: 'both',
+    toChatEvent: (data) => ({
+      kind: 'hosted_usage',
+      requests: tokenCount(data.requests),
+      inputTokens: tokenCount(data.inputTokens),
+      cachedInputTokens: tokenCount(data.cachedInputTokens),
+      outputTokens: tokenCount(data.outputTokens),
+      costMicrocredits: tokenCount(data.costMicrocredits),
+      creditsCharged: tokenCount(data.creditsCharged),
+    }),
+  },
+  /**
+   * This and the next two draw nothing. The live chat keeps them all the same: the browser
+   * saves its own list too, and a list without them would take them out of the message.
+   */
+  request_usage: {
+    delivery: 'both',
+    toChatEvent: (data) => {
+      if (typeof data.requestId !== 'string') return null;
+      const usage = fieldsOf(data.usage);
+      return {
+        kind: 'request_usage',
+        requestId: data.requestId,
+        ...numbers({
+          inputTokens: usage.input_tokens,
+          outputTokens: usage.output_tokens,
+          cacheCreationInputTokens: usage.cache_creation_input_tokens,
+          cacheReadInputTokens: usage.cache_read_input_tokens,
+        }),
+      };
+    },
+  },
+  diagnostic: {
+    delivery: 'both',
+    toChatEvent: (data) => (typeof data.name === 'string' ? {
+      kind: 'diagnostic',
+      name: data.name,
+      ...(typeof data.source === 'string' ? { source: data.source } : {}),
+      ...(typeof data.reason === 'string' ? { reason: data.reason } : {}),
+      ...numbers({
+        elapsedMs: data.elapsedMs,
+        suppressedChars: data.suppressedChars,
+        suppressedChunks: data.suppressedChunks,
+        openedBlocks: data.openedBlocks,
+        closedBlocks: data.closedBlocks,
+        fileCount: data.fileCount,
+        pendingCandidateChars: data.pendingCandidateChars,
+      }),
+      ...(Array.isArray(data.files) ? { files: data.files.filter((file) => typeof file === 'string').slice(0, MAX_DIAGNOSTIC_FILES) } : {}),
+      ...(typeof data.suppressing === 'boolean' ? { suppressing: data.suppressing } : {}),
+      ...(isFields(data.shape) ? { shape: data.shape } : {}),
+    } : null),
+  },
+  raw: {
+    delivery: 'both',
+    toChatEvent: (data) => {
+      if (typeof data.line !== 'string') return null;
+      const originalBytes = finite(fieldsOf(data.truncated).originalBytes);
+      return { kind: 'raw', line: data.line, ...(originalBytes === undefined ? {} : { truncated: { originalBytes } }) };
+    },
+  },
+  turn_end: { delivery: 'neither' },
+  approval_request: { delivery: 'neither' },
+  approval_resolved: { delivery: 'neither' },
+} satisfies Record<DaemonAgentPayload['type'], RunEventRule>;
+
+/**
+ * Records the daemon keeps for its own reports. They share the stream, so a subscribed
+ * browser receives them and ignores them.
+ */
+export type RunRecordEventName = 'run_retry_finished' | 'run_resume_attempted' | 'steering_message';
 
 /** Every other stream event of a run. `agent` is looked up in `AGENT_EVENTS`. */
 export const RUN_STREAM_EVENTS = {
@@ -269,7 +393,17 @@ export const RUN_STREAM_EVENTS = {
       };
     },
   },
-} satisfies Partial<Record<Exclude<ChatSseEvent['event'], 'agent'>, RunEventRule>>;
+  /** The browser keeps stderr aside and quotes its end if the run fails without a message. */
+  stderr: { delivery: 'neither' },
+  diagnostic: { delivery: 'neither' },
+  /** How the run ended belongs to the message itself (`RunOutcome`), not to its events. */
+  end: { delivery: 'neither' },
+  /** The "retrying" row: the browser shows it until the new attempt produces something. */
+  run_retry_attempted: { delivery: 'neither' },
+  run_retry_finished: { delivery: 'neither' },
+  run_resume_attempted: { delivery: 'neither' },
+  steering_message: { delivery: 'neither' },
+} satisfies Record<Exclude<ChatSseEvent['event'], 'agent'> | RunRecordEventName, RunEventRule>;
 
 /** The chat event a live chat adds for one stream event received at `receivedAt`, or null when it adds none. */
 export function liveChatEvent(event: string, data: unknown, receivedAt: number): PersistedAgentEvent | null {
@@ -321,11 +455,6 @@ export function isAgentOutput(event: PersistedAgentEvent): boolean {
   }
 }
 
-/** True once this module decides what becomes of the event. */
-export function hasRunEventRule(event: string, data: unknown): boolean {
-  return runEventRule(event, fieldsOf(data)) !== undefined;
-}
-
 function chatEventFor(event: string, data: unknown, surface: 'live' | 'saved', receivedAt: number): PersistedAgentEvent | null {
   const fields = fieldsOf(data);
   const rule = runEventRule(event, fields);
@@ -371,8 +500,22 @@ function own<T>(table: Record<string, T>, name: unknown): T | undefined {
   return typeof name === 'string' && Object.hasOwn(table, name) ? table[name] : undefined;
 }
 
+function isFields(value: unknown): value is Fields {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
 function fieldsOf(value: unknown): Fields {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Fields : {};
+  return isFields(value) ? value : {};
+}
+
+/** The entries that are numbers. A runtime that did not report a figure leaves it out. */
+function numbers<Key extends string>(values: Record<Key, unknown>): Partial<Record<Key, number>> {
+  return Object.fromEntries(Object.entries(values).filter(([, value]) => finite(value) !== undefined)) as Partial<Record<Key, number>>;
+}
+
+/** A whole number of tokens, requests or credits; anything else counts as none. */
+function tokenCount(value: unknown): number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : 0;
 }
 
 function finite(value: unknown): number | undefined {

@@ -2,6 +2,7 @@
 import type {
   AgentEventPayloadTruncation,
   ContextUsageParts,
+  PersistedAgentEvent,
   RunFailureAction,
   RunFailureCategory,
   RunFailureDetail,
@@ -206,7 +207,7 @@ export type DaemonAgentPayload =
    * has ended, and runs 20-60% lower; by then the row this event feeds is gone.
    * Do not substitute one for the other.
    *
-   * NOT persisted — see `daemonAgentPayloadToPersistedAgentEvent`. The count
+   * NOT persisted — see `AGENT_EVENTS` in `api/run-chat-events.ts`. The count
    * describes a block that is still running; once the run is over the reader
    * has the finished thinking text (or, for the withheld case, no row at all).
    *
@@ -226,7 +227,7 @@ export type DaemonAgentPayload =
    * Live-only incremental tool-input fragment, emitted while the model is still
    * streaming a tool call's JSON arguments (Claude `input_json_delta`). `delta`
    * is a raw, possibly mid-token JSON fragment — not parseable on its own.
-   * NOT persisted — see `daemonAgentPayloadToPersistedAgentEvent`.
+   * NOT persisted — see `AGENT_EVENTS`.
    *
    * **This event exists for its arrival time, not its payload.** The web client
    * counts it as upstream-liveness evidence for the S12 silence probe
@@ -280,7 +281,7 @@ export type DaemonAgentPayload =
    * the finished row falls back to the emit-time stamp and reports only the
    * disk write, hiding the whole argument stream behind a "0.1s".
    *
-   * NOT persisted — see `runSseEventToPersistedAgentEvent`. After the run the
+   * NOT persisted — see `AGENT_EVENTS`. After the run the
    * finished `tool_use` carries the same path, and a reloaded conversation must
    * show one row per call, not two.
    */
@@ -347,7 +348,7 @@ export type DaemonAgentPayload =
    *
    * No `tool_result` ever accompanies this, and it must not make a turn count
    * as having produced concrete output. NOT persisted — see
-   * `runSseEventToPersistedAgentEvent`; after the run the settled `tool_use`
+   * `AGENT_EVENTS`; after the run the settled `tool_use`
    * carries the same facts, and a reloaded conversation must show one row.
    */
   | {
@@ -437,7 +438,17 @@ export type DaemonAgentPayload =
     }
   // A stdout line the parser did not recognise. The daemon bounds it before it
   // is streamed or stored; `truncated` is present when it was shortened.
-  | { type: 'raw'; line: string; truncated?: AgentEventPayloadTruncation };
+  | { type: 'raw'; line: string; truncated?: AgentEventPayloadTruncation }
+  /** A note for whoever reads the run's record. The chat keeps it and draws nothing. */
+  | ({ type: 'diagnostic' } & Omit<Extract<PersistedAgentEvent, { kind: 'diagnostic' }>, 'kind'>)
+  /** The model finished one response; `tool_use` means the turn goes on. For the daemon's own use. */
+  | { type: 'turn_end'; stopReason: string | null }
+  /**
+   * An approval the agent waits for, and its answer. The chat reads both from
+   * `/api/runs/:id/approvals`; these frames carry more and keep the run's record complete.
+   */
+  | { type: 'approval_request'; requestId: string }
+  | { type: 'approval_resolved'; requestId: string; decision: string };
 
 /**
  * The run-level automatic retry the daemon just started, as the browser sees it.

@@ -57,7 +57,23 @@ export const exampleAgentPayloads = {
   next_steps: { type: 'next_steps', suggestions: ['Add a second level', 'Tune the jump', 'Add a pause menu'] },
   artifact_focus: { type: 'artifact_focus', open: 'index.html', show: ['index.html', 'game.js'] },
   conversation_title: { type: 'conversation_title', title: 'Tiny platformer' },
-} satisfies { [T in DaemonAgentPayload['type']]?: Extract<DaemonAgentPayload, { type: T }> };
+  usage: { type: 'usage', usage: { input_tokens: 1_200, output_tokens: 340 }, costUsd: 0.02, durationMs: 8_000, stopReason: 'end_turn' },
+  context_usage: { type: 'context_usage', usedTokens: 42_000, limitTokens: 200_000, autoCompactAtTokens: 160_000, cachedInputTokens: 30_000 },
+  context_compacted: { type: 'context_compacted', trigger: 'auto', tokensBefore: 160_000 },
+  turn_cut_short: { type: 'turn_cut_short', reason: 'step_limit' },
+  skills_loaded: { type: 'skills_loaded', skillIds: ['game-ui'] },
+  hosted_usage: { type: 'hosted_usage', requests: 2, inputTokens: 900, cachedInputTokens: 600, outputTokens: 120, costMicrocredits: 45_000, creditsCharged: 1 },
+  request_usage: {
+    type: 'request_usage',
+    requestId: 'msg_1',
+    usage: { input_tokens: 600, output_tokens: 170, cache_creation_input_tokens: 40, cache_read_input_tokens: 500 },
+  },
+  diagnostic: { type: 'diagnostic', name: 'filesystem_empty_answer_autofilled', source: 'daemon-run-finalize', fileCount: 1, files: ['game.js'], suppressing: false, shape: { blocks: 1 } },
+  raw: { type: 'raw', line: 'unrecognised output', truncated: { originalBytes: 90_000 } },
+  turn_end: { type: 'turn_end', stopReason: 'tool_use' },
+  approval_request: { type: 'approval_request', requestId: 'request_1' },
+  approval_resolved: { type: 'approval_resolved', requestId: 'request_1', decision: 'accept' },
+} satisfies { [T in DaemonAgentPayload['type']]: Extract<DaemonAgentPayload, { type: T }> };
 
 export const exampleApiErrorResponse: ApiErrorResponse = {
   error: {

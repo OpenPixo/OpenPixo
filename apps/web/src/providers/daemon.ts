@@ -11,7 +11,7 @@ import { PRODUCT_NAME } from '@openpixo/contracts';
  *                 non-zero (tail appended to the error message).
  */
 import type { AgentEvent, ChatMessage } from '../types';
-import { contextUsageParts, hasRunEventRule, isAgentOutput, isTurnCutShortReason, liveChatEvent, nativeCodexProviderForConfig, renderCompactedConversationSummary, splitAtCompaction, type ChatRunPurpose } from '@openpixo/contracts';
+import { isAgentOutput, liveChatEvent, nativeCodexProviderForConfig, renderCompactedConversationSummary, splitAtCompaction, type ChatRunPurpose } from '@openpixo/contracts';
 
 
 import type { ApiErrorResponse, ChatAnalyticsHints, ChatConcurrentRun, ChatRunCancelRequest, ChatRunCreateResponse, ChatRunListResponse, ChatRunStatus, ChatRunStatusResponse, ChatRequest, ChatSessionMode, ChatSseEvent, DaemonAgentPayload, ByokChatProviderConfig, MediaExecutionPolicy, ResearchOptions, RunCancelOrigin, RunContextSelection, SseErrorPayload } from '@openpixo/contracts';
@@ -1577,7 +1577,7 @@ async function consumeDaemonPhysicalRun({
            *
            * 真机 run `7ed15c2f` 里它是 1346 条 agent 帧中的 **699 条**,那个 161.6 秒
            * 窗口里更是 126 条占 124 条。它**只在这里被用一次**(记一笔到达时刻),
-           * 之后走到下面 `translateAgentEvent` 没有它的分支、返回 `null` 被丢掉 ——
+           * 之后就被丢掉(contracts 的 `AGENT_EVENTS` 写着它不进对话)——
            * 载荷是半截入参 JSON,本来也 parse 不了。
            *
            * **别拿它去画界面。** 它是模型在写**下一个**工具调用的入参,此刻上一个工具
@@ -1597,22 +1597,6 @@ async function consumeDaemonPhysicalRun({
           }
 
           const event = parsed as unknown as ChatSseEvent;
-
-          /*
-           * 重跑真的接上了 = 第二次尝试吐出了**用户看得见**的东西。
-           *
-           * 不认 `start`:真机 `.pixo/runs/0e40b819-…` 里第二次尝试的 `start` 在
-           * 错误后 3.2 秒就到了,而第一个 token 还要再等 30 秒 —— 在 `start` 撤,
-           * 那一行一闪而过,最需要解释的那 30 秒照旧沉默。
-           *
-           * 也不认 `status`、完成密钥、载入的技能和用量:它们不是上游给的东西,重跑成不成
-           * 都会来(密钥和技能就紧跟在 `start` 后面)。判据在 contracts 的 `isAgentOutput`。
-           */
-          const clearAgentRetryOnVisibleOutput = (): void => {
-            if (!agentRetryPending) return;
-            agentRetryPending = false;
-            handlers.onAgentRetry?.({ attempt: 0, max: 0, phase: 'cleared' });
-          };
 
           if (event.event === 'run_retry_attempted') {
             // daemon 把这一轮重跑了。它写这条是为了埋点,但 `runs.ts` 的 `emit`
@@ -1636,37 +1620,33 @@ async function consumeDaemonPhysicalRun({
             continue;
           }
 
-          const deliverChatEvent = (chatEvent: AgentEvent): void => {
-            if (isAgentOutput(chatEvent)) clearAgentRetryOnVisibleOutput();
+          if (event.event === 'start') onRunStatus?.('running');
+          const chatEvent = liveChatEvent(event.event, event.data, Date.now());
+          if (chatEvent) {
+            /*
+             * 重跑真的接上了 = 第二次尝试吐出了**用户看得见**的东西。
+             *
+             * 不认 `start`:真机 `.pixo/runs/0e40b819-…` 里第二次尝试的 `start` 在
+             * 错误后 3.2 秒就到了,而第一个 token 还要再等 30 秒 —— 在 `start` 撤,
+             * 那一行一闪而过,最需要解释的那 30 秒照旧沉默。
+             *
+             * 也不认 `status`、完成密钥、载入的技能和用量:它们不是上游给的东西,重跑成不成
+             * 都会来(密钥和技能就紧跟在 `start` 后面)。
+             */
+            if (agentRetryPending && isAgentOutput(chatEvent)) {
+              agentRetryPending = false;
+              handlers.onAgentRetry?.({ attempt: 0, max: 0, phase: 'cleared' });
+            }
             if (chatEvent.kind === 'text') {
               acc += chatEvent.text;
               handlers.onDelta(chatEvent.text);
             }
             handlers.onAgentEvent(chatEvent);
-          };
-
-          if (event.event === 'stdout') {
-            const chatEvent = liveChatEvent('stdout', event.data, Date.now());
-            if (chatEvent) deliverChatEvent(chatEvent);
             continue;
           }
 
           if (event.event === 'stderr') {
             stderrBuf += event.data.chunk ?? '';
-            continue;
-          }
-
-          if (event.event === 'agent') {
-            const translated = translateAgentEvent(event.data);
-            if (!translated) continue;
-            deliverChatEvent(translated);
-            continue;
-          }
-
-          if (event.event === 'start') {
-            onRunStatus?.('running');
-            const chatEvent = liveChatEvent('start', event.data, Date.now());
-            if (chatEvent) deliverChatEvent(chatEvent);
             continue;
           }
 
@@ -1916,63 +1896,6 @@ function markErrorRunFailure(
   if (fields.failureAction) target.failureAction = fields.failureAction;
   if (typeof fields.retryable === 'boolean') target.retryable = fields.retryable;
   return err;
-}
-
-// Translate a raw `agent` SSE payload (what apps/daemon/src/claude-stream.ts emits)
-// into the UI's AgentEvent union. Keep this liberal — unknown types just
-// return null so the UI ignores them instead of rendering garbage.
-function translateAgentEvent(data: DaemonAgentPayload): AgentEvent | null {
-  if (hasRunEventRule('agent', data)) return liveChatEvent('agent', data, Date.now());
-  const t = data.type;
-  if (t === 'usage') {
-    const usage = (data.usage ?? {}) as Record<string, number>;
-    return {
-      kind: 'usage',
-      inputTokens: usage.input_tokens,
-      outputTokens: usage.output_tokens,
-      costUsd: typeof data.costUsd === 'number' ? data.costUsd : undefined,
-      durationMs: typeof data.durationMs === 'number' ? data.durationMs : undefined,
-      ...(typeof data.stopReason === 'string' ? { stopReason: data.stopReason } : {}),
-    };
-  }
-  if (t === 'turn_cut_short') return isTurnCutShortReason(data.reason) ? { kind: 'turn_cut_short', reason: data.reason } : null;
-  if (t === 'context_usage') {
-    const tokens = (value: unknown) => (typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : undefined);
-    const usedTokens = tokens(data.usedTokens);
-    if (usedTokens === undefined) return null;
-    const limitTokens = tokens(data.limitTokens);
-    const autoCompactAtTokens = tokens(data.autoCompactAtTokens);
-    return { kind: 'context_usage', usedTokens,
-      ...(limitTokens ? { limitTokens } : {}), ...(autoCompactAtTokens ? { autoCompactAtTokens } : {}), ...contextUsageParts(data as unknown as Record<string, unknown>) };
-  }
-  if (t === 'context_compacted') {
-    return { kind: 'context_compacted',
-      ...(data.trigger === 'auto' || data.trigger === 'manual' ? { trigger: data.trigger } : {}),
-      ...(typeof data.tokensBefore === 'number' && Number.isSafeInteger(data.tokensBefore) && data.tokensBefore > 0
-        ? { tokensBefore: data.tokensBefore } : {}) };
-  }
-  if (t === 'skills_loaded') {
-    const skillIds = Array.isArray(data.skillIds)
-      ? data.skillIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
-      : [];
-    return skillIds.length > 0 ? { kind: 'skills_loaded', skillIds } : null;
-  }
-  if (t === 'hosted_usage') {
-    const count = (value: unknown) => (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0);
-    return {
-      kind: 'hosted_usage',
-      requests: count(data.requests),
-      inputTokens: count(data.inputTokens),
-      cachedInputTokens: count(data.cachedInputTokens),
-      outputTokens: count(data.outputTokens),
-      costMicrocredits: count(data.costMicrocredits),
-      creditsCharged: count(data.creditsCharged),
-    };
-  }
-  if (t === 'raw' && typeof data.line === 'string') {
-    return { kind: 'raw', line: data.line };
-  }
-  return null;
 }
 
 export async function saveArtifact(

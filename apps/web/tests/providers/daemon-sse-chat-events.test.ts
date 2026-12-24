@@ -8,6 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { exampleAgentPayloads, liveChatEvent, savedChatEvent } from '@openpixo/contracts';
 import { reattachDaemonRun } from '../../src/providers/daemon';
+import { buildTurnBlocks } from '../../src/runtime/chat/build-turn-blocks';
 import type { AgentEvent } from '../../src/types';
 
 type Frame = [event: string, data: unknown];
@@ -46,6 +47,13 @@ describe('a live chat and the saved message', () => {
     if (saved) expect(events).toStrictEqual([saved]);
     else expect(events).toHaveLength(liveChatEvent('agent', data, 0) ? 1 : 0);
   });
+
+  it.each(['usage', 'request_usage', 'context_usage', 'hosted_usage', 'diagnostic', 'raw'] as const)(
+    'keep %s without opening an execution record for it', async (type) => {
+      const { events } = await liveChat([['agent', exampleAgentPayloads[type]]]);
+      expect(events).toHaveLength(1);
+      expect(buildTurnBlocks({ events, runStatus: 'succeeded' })).toEqual(buildTurnBlocks({ events: [], runStatus: 'succeeded' }));
+    });
 
   it.each([
     { type: 'status', label: 'agent_reconnecting', detail: '2/5' },

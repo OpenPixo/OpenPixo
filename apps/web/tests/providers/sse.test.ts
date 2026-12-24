@@ -251,9 +251,7 @@ describe('streamViaDaemon', () => {
   });
 
   /**
-   * 推理 token 计数过线。这一段是整条链**唯一没有别的守卫**的接缝:
-   * daemon 那头发得再对,`translateAgentEvent` 少一个分支就整条哑掉,而它返回 `null`
-   * 是完全无声的(`tool_input_delta` 走的正是那条静默丢弃的路)。
+   * 推理 token 计数过线。
    *
    * `at` 由**客户端**在这里盖 —— 它的唯一消费方拿聊天面板自己的 `nowMs` 去比,
    * 两个时刻必须是同一只钟,daemon 的时刻会把机器间的时钟偏差直接算进去。

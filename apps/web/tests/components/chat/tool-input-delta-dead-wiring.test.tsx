@@ -242,12 +242,8 @@ describe('tool_input_delta 是心跳,不是界面', () => {
    * 末尾那段 `text_delta` 是**正面对照**:没有它,前面两个 `toHaveLength(0)`
    * 可以靠「录音夹根本没接上」来通过。
    *
-   * **这条守的是行为,不是某一种写法。** 岔口删掉之后,拦住它的是
-   * `translateAgentEvent` —— 那个函数没有 `tool_input_delta` 分支,返回 `null`,
-   * 于是 `if (!translated) continue` 把它丢掉。改之前这里还有一句专门的
-   * `if (… === 'tool_input_delta') continue`,消融实测**删掉它全绿**
-   * (两套机制守同一条规则),所以那句已经撤了,只留这一条测试当守卫:
-   * 谁哪天给 `translateAgentEvent` 加上 `tool_input_delta` 分支,这里当场红。
+   * **这条守的是行为,不是某一种写法。** 拦住它的是 contracts 的 `AGENT_EVENTS`:
+   * 那张表写着 `tool_input_delta` 不进对话。谁哪天把它改成进对话,这里当场红。
    */
   it('它不进事件流、不进正文;同一条连接上的 text_delta 照进(正面对照)', async () => {
     await idle(0);

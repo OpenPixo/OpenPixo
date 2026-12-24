@@ -1,7 +1,7 @@
 import { performance } from 'node:perf_hooks';
 import type Database from 'better-sqlite3';
 import type { PersistedAgentEvent } from '@openpixo/contracts';
-import { contextUsageParts, hasRunEventRule, isTurnCutShortReason, savedChatEvent } from '@openpixo/contracts';
+import { savedChatEvent } from '@openpixo/contracts';
 import type { RunFinishedProps } from '@openpixo/contracts/analytics';
 import {
   appendMessageAgentEvents,
@@ -437,8 +437,9 @@ export function persistRunFailureClassification(
 }
 
 /**
- * The persisted form of one SSE run event, or `null` when the event is
- * live-only. Always within the per-event storage budget
+ * The persisted form of one SSE run event, or `null` when the message does not
+ * keep it. `run-chat-events.ts` in contracts decides that for the live chat and
+ * for this copy. Always within the per-event storage budget
  * (`boundPersistedAgentEvent`): this is where every run event enters the
  * pending batch, so an oversized tool payload is never held, flushed or
  * folded at full size.
@@ -447,129 +448,13 @@ export function runSseEventToPersistedAgentEvent(
   event: string,
   data: unknown,
 ): PersistedAgentEvent | null {
-  const persisted = unboundedPersistedAgentEvent(event, data);
-  return persisted ? boundPersistedAgentEvent(persisted) : null;
-}
-
-function unboundedPersistedAgentEvent(
-  event: string,
-  data: unknown,
-): PersistedAgentEvent | null {
-  if (hasRunEventRule(event, data)) return savedChatEvent(event, data);
-  if (event !== 'agent') return null;
-  return unboundedAgentPayloadToPersistedAgentEvent(data);
+  const saved = savedChatEvent(event, data);
+  return saved ? boundPersistedAgentEvent(saved) : null;
 }
 
 /** The persisted form of one `agent` SSE payload, within the storage budget. */
 export function daemonAgentPayloadToPersistedAgentEvent(data: unknown): PersistedAgentEvent | null {
-  const persisted = unboundedAgentPayloadToPersistedAgentEvent(data);
-  return persisted ? boundPersistedAgentEvent(persisted) : null;
-}
-
-function unboundedAgentPayloadToPersistedAgentEvent(data: unknown): PersistedAgentEvent | null {
-  if (!isRecord(data)) return null;
-  if (hasRunEventRule('agent', data)) return savedChatEvent('agent', data);
-  const type = data.type;
-  if (type === 'usage') {
-    const usage = isRecord(data.usage) ? data.usage : {};
-    return {
-      kind: 'usage',
-      ...(typeof usage.input_tokens === 'number' ? { inputTokens: usage.input_tokens } : {}),
-      ...(typeof usage.output_tokens === 'number' ? { outputTokens: usage.output_tokens } : {}),
-      ...(typeof data.costUsd === 'number' ? { costUsd: data.costUsd } : {}),
-      ...(typeof data.durationMs === 'number' ? { durationMs: data.durationMs } : {}),
-      // Persist the terminal stop reason so the project projection can read a
-      // max_tokens truncation as incomplete after reload (#1247 / #1060).
-      ...(typeof data.stopReason === 'string' ? { stopReason: data.stopReason } : {}),
-    };
-  }
-  if (type === 'context_usage') {
-    const tokens = (value: unknown) => (typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : null);
-    const usedTokens = tokens(data.usedTokens);
-    if (usedTokens === null) return null;
-    const limitTokens = tokens(data.limitTokens);
-    const autoCompactAtTokens = tokens(data.autoCompactAtTokens);
-    return {
-      kind: 'context_usage',
-      usedTokens,
-      ...(limitTokens ? { limitTokens } : {}),
-      ...(autoCompactAtTokens ? { autoCompactAtTokens } : {}),
-      ...contextUsageParts(data),
-    };
-  }
-  if (type === 'context_compacted') {
-    return {
-      kind: 'context_compacted',
-      ...(data.trigger === 'auto' || data.trigger === 'manual' ? { trigger: data.trigger } : {}),
-      ...(typeof data.tokensBefore === 'number' && Number.isSafeInteger(data.tokensBefore) && data.tokensBefore > 0
-        ? { tokensBefore: data.tokensBefore } : {}),
-    };
-  }
-  if (type === 'turn_cut_short') {
-    return isTurnCutShortReason(data.reason) ? { kind: 'turn_cut_short', reason: data.reason } : null;
-  }
-  if (type === 'skills_loaded') {
-    const skillIds = Array.isArray(data.skillIds)
-      ? data.skillIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
-      : [];
-    return skillIds.length > 0 ? { kind: 'skills_loaded', skillIds } : null;
-  }
-  if (type === 'hosted_usage') {
-    const count = (value: unknown) => (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0);
-    return {
-      kind: 'hosted_usage',
-      requests: count(data.requests),
-      inputTokens: count(data.inputTokens),
-      cachedInputTokens: count(data.cachedInputTokens),
-      outputTokens: count(data.outputTokens),
-      costMicrocredits: count(data.costMicrocredits),
-      creditsCharged: count(data.creditsCharged),
-    };
-  }
-  if (type === 'request_usage' && typeof data.requestId === 'string') {
-    const usage = isRecord(data.usage) ? data.usage : {};
-    return {
-      kind: 'request_usage',
-      requestId: data.requestId,
-      ...(typeof usage.input_tokens === 'number' ? { inputTokens: usage.input_tokens } : {}),
-      ...(typeof usage.output_tokens === 'number' ? { outputTokens: usage.output_tokens } : {}),
-      ...(typeof usage.cache_creation_input_tokens === 'number'
-        ? { cacheCreationInputTokens: usage.cache_creation_input_tokens }
-        : {}),
-      ...(typeof usage.cache_read_input_tokens === 'number'
-        ? { cacheReadInputTokens: usage.cache_read_input_tokens }
-        : {}),
-    };
-  }
-  if (type === 'diagnostic' && typeof data.name === 'string') {
-    return {
-      kind: 'diagnostic',
-      name: data.name,
-      ...(typeof data.source === 'string' ? { source: data.source } : {}),
-      ...(typeof data.elapsedMs === 'number' ? { elapsedMs: data.elapsedMs } : {}),
-      ...(typeof data.reason === 'string' ? { reason: data.reason } : {}),
-      ...(typeof data.suppressedChars === 'number' ? { suppressedChars: data.suppressedChars } : {}),
-      ...(typeof data.suppressedChunks === 'number' ? { suppressedChunks: data.suppressedChunks } : {}),
-      ...(typeof data.openedBlocks === 'number' ? { openedBlocks: data.openedBlocks } : {}),
-      ...(typeof data.closedBlocks === 'number' ? { closedBlocks: data.closedBlocks } : {}),
-      ...(typeof data.fileCount === 'number' ? { fileCount: data.fileCount } : {}),
-      ...(Array.isArray(data.files) ? { files: data.files.filter((file) => typeof file === 'string').slice(0, 8) } : {}),
-      ...(typeof data.pendingCandidateChars === 'number'
-        ? { pendingCandidateChars: data.pendingCandidateChars }
-        : {}),
-      ...(typeof data.suppressing === 'boolean' ? { suppressing: data.suppressing } : {}),
-      ...(isRecord(data.shape) ? { shape: data.shape } : {}),
-    };
-  }
-  if (type === 'raw' && typeof data.line === 'string') {
-    // The stream parsers already bound the line at the source; keep the
-    // metadata that says so.
-    const truncated = isRecord(data.truncated) && typeof data.truncated.originalBytes === 'number'
-      ? { originalBytes: data.truncated.originalBytes }
-      : undefined;
-    return truncated ? { kind: 'raw', line: data.line, truncated } : { kind: 'raw', line: data.line };
-  }
-  return null;
+  return runSseEventToPersistedAgentEvent('agent', data);
 }
 
 function stringValue(value: unknown): string {
