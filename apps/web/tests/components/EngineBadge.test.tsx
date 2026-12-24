@@ -32,6 +32,16 @@ it('opens evidence, re-detects through HTTP and links missing tools to settings'
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
+it('says which tool runs the game when the one it names is not installed, and asks for nothing', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ profile: { ...profile, engine: 'phaser', engineVersion: '3.90.0',
+    tools: [{ id: 'pnpm', resolved: true, standIn: 'npm' }] } }))));
+  render(<EngineBadge projectId="game" onOpenSettings={vi.fn()} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Phaser 3.90.0 · Certain' }));
+  expect(screen.getByText('pnpm').closest('li')!.textContent).toMatch(/Not installed, npm is used instead/);
+  expect(screen.queryByText(/Missing|Found/)).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Open game engine settings' })).toBeNull();
+});
+
 it('round-trips engine settings and omits daemon-owned profiles from metadata writes', async () => {
   const request = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ project: { id: 'game' } })));
   vi.stubGlobal('fetch', request);

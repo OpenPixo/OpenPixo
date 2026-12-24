@@ -231,6 +231,22 @@ describe('a new game is planned before it is built', () => {
     expect(ready).not.toMatch(/not found on this computer/);
   });
 
+  // 2026-12-24: a user was sent to Settings → Game engines for pnpm. That page has Godot, Unity and Cocos Creator only.
+  it('sends the user to the path setting only for an engine that has one', () => {
+    const promptMissing = (engine: EngineProfile['engine'], ...ids: string[]) => {
+      const prompt = composeOpenPixoGamePrompt({ gamePlan: planning, engineProfile: { ...phaser, engine, tools: ids.map(id => ({ id, resolved: false })) } });
+      return [blockOf(prompt, GAME_PLAN_BLOCK_HEADING), blockOf(prompt, GAME_ENGINE_BLOCK_HEADING)];
+    };
+    for (const text of [...promptMissing('godot', 'godot'), ...promptMissing('unity', 'unity'), ...promptMissing('cocos-creator', 'cocosCreator')]) {
+      expect(text).toMatch(/Settings → Game engines/);
+    }
+    for (const text of [...promptMissing('phaser', 'npm'), ...promptMissing('bevy', 'cargo')]) {
+      expect(text).toMatch(/not found on this/i);
+      expect(text).not.toMatch(/Settings → Game engines|path in Settings/);
+      expect(text).toMatch(/restart OpenPixo/);
+    }
+  });
+
   it('names the approve button and says the agent cannot approve', () => {
     expect(block).toContain(GAME_PLAN_APPROVE_LABELS.en);
     expect(block).toContain(GAME_PLAN_APPROVE_LABELS['zh-CN']);

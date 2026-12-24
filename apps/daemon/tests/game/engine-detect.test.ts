@@ -270,6 +270,22 @@ it.each(['pnpm', 'yarn', 'bun'])('uses packageManager metadata consistently with
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+/*
+ * 2026-12-24, a user of the installed app without pnpm: every web starter names pnpm, OpenPixo runs it
+ * with its own npm, yet the profile called pnpm missing. The agent then said that nothing could run here
+ * and sent the user to install it.
+ */
+it.each(['pnpm', 'yarn', 'bun'])('counts %s as found when npm is there to run the scripts instead', async manager => {
+  const root = await mkdtemp(path.join(tmpdir(), 'pixo-stand-in-'));
+  try {
+    await writeFile(path.join(root, 'package.json'), JSON.stringify({ packageManager: `${manager}@1.0.0`, dependencies: { phaser: '3' }, scripts: { dev: 'vite' } }));
+    const tools = (...installed: string[]) => detectEngineProfile(root, { resolveOnPath: id => installed.includes(id) ? process.execPath : null }).tools;
+    expect(tools('node', 'npm')).toEqual([{ id: manager, resolved: true, standIn: 'npm' }]);
+    expect(tools('node', 'npm', manager)).toEqual([{ id: manager, resolved: true, source: 'path' }]);
+    expect(tools('node')).toEqual([{ id: manager, resolved: false }]);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 it('recognizes a Cocos Creator 2 project, which names its engine in the main project file', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'op-cocos2-'));
   try {

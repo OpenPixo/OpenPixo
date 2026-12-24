@@ -20,6 +20,6 @@ export async function printProjectEngine(
   const { profile } = data;
   console.log(`${profile.engine}${profile.engineVersion ? ` ${profile.engineVersion}` : ''} (${profile.confidence})`);
   console.log(`Evidence: ${profile.evidence.join(', ') || '-'}`);
-  for (const tool of profile.tools) console.log(`${tool.id}: ${tool.resolved ? 'resolved' : 'missing'}${tool.source ? ` (${tool.source})` : ''}`);
+  for (const tool of profile.tools) console.log(`${tool.id}: ${tool.standIn ? `not installed, ${tool.standIn} is used instead` : tool.resolved ? 'resolved' : 'missing'}${tool.source ? ` (${tool.source})` : ''}`);
   for (const [step, reason] of Object.entries(profile.unavailableReasons ?? {})) console.log(`${step}: unavailable — ${reason}`);
 }

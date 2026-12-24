@@ -68,7 +68,7 @@ export function EngineBadge({ projectId,  onOpenSettings }: {
             : <p>{t('gameEngine.noEvidence')}</p>}
           <h3>{t('gameEngine.tools')}</h3>
           {profile.tools.length ? <ul>{profile.tools.map(tool => <li key={tool.id}>
-            <code>{tool.id}</code> · {t(tool.resolved ? 'gameEngine.resolved' : 'gameEngine.missing')}
+            <code>{tool.id}</code> · {tool.standIn ? t('gameEngine.standIn', { tool: tool.standIn }) : t(tool.resolved ? 'gameEngine.resolved' : 'gameEngine.missing')}
             {tool.source ? ` (${t(`gameEngine.source.${tool.source}`)})` : ''}
           </li>)}</ul> : <p>{t('gameEngine.noTools')}</p>}
         </> : null}
