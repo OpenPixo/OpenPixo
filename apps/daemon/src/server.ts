@@ -91,7 +91,6 @@ import {
   classifyChatRunCloseStatus,
   resolveActiveInactivityTimeoutMs,
   resolveChatRunArtifactQuietPeriodMs,
-  resolveChatRunFirstOutputTimeoutMs,
   resolveChatRunInactivityTimeoutMs,
   runtimeEmissionCountsAsAgentProgress,
   resolveChatRunShutdownGraceMs,
@@ -128,7 +127,6 @@ export {
   classifyChatRunCloseStatus,
   resolveActiveInactivityTimeoutMs,
   resolveChatRunArtifactQuietPeriodMs,
-  resolveChatRunFirstOutputTimeoutMs,
   resolveChatRunInactivityTimeoutMs,
   runtimeEmissionCountsAsAgentProgress,
 } from './runtimes/chat-run-lifecycle.js';
@@ -3455,7 +3453,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       agentId: requestedAgentId,
       message,
       currentPrompt,
-      priorTranscript,
       resumeContinuation,
       systemPrompt,
       imagePaths = [],
@@ -3663,7 +3660,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         'Failed to read one or more image attachments.',
       );
     }
-    const transportSourceImages = safeImages;
 
     // Project-scoped attachments: project-relative paths inside cwd. Each
     // is run through the same path-traversal guard the file CRUD endpoints
@@ -3685,11 +3681,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       typeof projectId === 'string' && projectId
         ? getProject(db, projectId)
         : null;
-    const effectiveRunSkillId = resolveSkillId(
-      typeof skillId === 'string' && skillId
-        ? skillId
-        : projectRecord?.skillId,
-    );
     const runContextPrompt = renderRunContextPrompt(context, projectRecord?.metadata);
     const linkedDirs = (() => {
       if (!Array.isArray(projectRecord?.metadata?.linkedDirs)) return [];
@@ -3848,7 +3839,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     hostedRun = false,
     cloudTools = [],
     planTool = true,
-    projectExtensions: suppliedProjectExtensions = null,
+    projectExtensions,
   }) => {
     const project =
       typeof projectId === 'string' && projectId
@@ -3867,12 +3858,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       console.warn('[app-config] readAppConfig failed', err);
     }
     const effectiveSkillId = typeof skillId === 'string' && skillId ? skillId : project?.skillId;
-        const projectExtensions = suppliedProjectExtensions ?? (projectId
-      ? await resolveProjectExtensions({
-          dataDir: RUNTIME_DATA_DIR, projectId, skillsRoots: [USER_SKILLS_DIR, SKILLS_DIR],
-          catalogSkills: await listAllSkills(),
-        })
-      : { skills: [], mcpServers: [] });
     let allSkillsPromise: ReturnType<typeof listAllSkillLikeEntries> | null = null;
     const loadAllSkills = async () => {
       allSkillsPromise ??= listAllSkillLikeEntries();
@@ -4092,11 +4077,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       selectedSkillIds,
       promptTelemetryParts: {
         skillPrompt: skillBody ?? '',
-        pluginStagePrompt: [
-          ...([pluginBlock]),
-        ]
-          .filter((part) => typeof part === 'string' && part.trim().length > 0)
-          .join('\n\n---\n\n'),
+        pluginStagePrompt: typeof pluginBlock === 'string' && pluginBlock.trim().length > 0 ? pluginBlock : '',
       },
       // Diagnostic only. The caller merges its own stable inputs
       // (runtimeToolPrompt, the client system prompt) in before hashing, so the
@@ -4478,15 +4459,12 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       }
     };
     const toolOutputDirs = await chatToolOutputDirs({ artifactsDir: ARTIFACTS_DIR, runtimeDataDir: RUNTIME_DATA_DIR }, projectId);
-    const extraAllowedDirs = [
-      ...resolveChatExtraAllowedDirs({
-        agentId,
-        linkedDirs,
-        activeSkillDirs,
-        toolOutputDirs,
-      }),
-      ...([]),
-    ];
+    const extraAllowedDirs = resolveChatExtraAllowedDirs({
+      agentId,
+      linkedDirs,
+      activeSkillDirs,
+      toolOutputDirs,
+    });
     const researchCommandContract = resolveResearchCommandContract(
       research,
       message,
@@ -4512,7 +4490,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     } catch {
       configuredAgentEnv = {};
     }
-    const requestedLiveModelScope = null;
     const configuredModel =
       typeof appConfigForRun?.agentModels?.[def.id]?.model === 'string'
         ? appConfigForRun.agentModels[def.id].model
@@ -4520,29 +4497,27 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     let safeModel = nativeCodexProvider?.model ?? resolveModelForAgent(
       def,
       typeof requestedRuntimeModel === 'string'
-        ? isKnownModel(def, requestedRuntimeModel, requestedLiveModelScope)
+        ? isKnownModel(def, requestedRuntimeModel)
           ? requestedRuntimeModel
           : sanitizeCustomModel(requestedRuntimeModel)
         : configuredModel,
-      requestedLiveModelScope,
     );
     const safeReasoning =
       typeof reasoning === 'string' &&
       (nativeCodexProvider?.provider.id === 'deepseek'
         ? ['low', 'high', 'max'].includes(reasoning)
-        : isKnownReasoningEffort(def, safeModel, reasoning, requestedLiveModelScope))
+        : isKnownReasoningEffort(def, safeModel, reasoning))
         ? reasoning
         : null;
     safeModel = nativeCodexProvider?.model ?? resolveModelForServiceTier(
       def,
       safeModel,
       typeof serviceTier === 'string' ? serviceTier : null,
-      requestedLiveModelScope,
     );
     const safeServiceTier =
       !nativeCodexProvider &&
       typeof serviceTier === 'string' &&
-      isKnownServiceTier(def, safeModel, serviceTier, requestedLiveModelScope)
+      isKnownServiceTier(def, safeModel, serviceTier)
         ? serviceTier
         : null;
     const agentOptions = {
@@ -4574,7 +4549,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     // directly. Public chat requests cannot reach this branch.
     const forceInternalResume =
       pendingNativeSessionContinue != null &&
-      (runtimeResumesSessionById(def)) &&
+      runtimeResumesSessionById(def) &&
       pendingNativeSessionContinue.sessionId.length > 0;
     const agentResumeCtx = forceInternalResume
       ? {
@@ -4783,7 +4758,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
      *
      * The game prompt's language rule (`renderLanguageRule`) states the same
      * fallback, but it lives in `daemonSystemPrompt` — the cache-stable head, which the payload below
-     * drops whenever `includeStableForPayload` is false. These three markers
+     * drops whenever `includeStableInstructions` is false. These three markers
      * are re-sent every turn because of the nonce, so on a resume turn the
      * marker contract was arriving with no locale attached and the follow-up
      * suggestions came back in English on a zh-CN run.
@@ -4840,7 +4815,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
      * `<pixo-focus>` — through its `clientSystemPrompt` slot, which is the same
      * position they occupied in the old array (after the title directive,
      * ahead of the system prompt). Unlike `systemPrompt` they are NOT gated on
-     * `includeStableForPayload`: each carries this turn's nonce, so it has to be
+     * `includeStableInstructions`: each carries this turn's nonce, so it has to be
      * restated every turn or the marker it authorises cannot be validated.
      */
     // Some models (notably claude-opus-4-7 with --include-partial-messages)
@@ -4859,14 +4834,10 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         : formIdForOverride !== null
           ? FORM_ANSWERED_GENERIC_OVERRIDE
           : '';
-    const agentFormOverride = formOverride;
-    const agentEchoGuard = ECHO_GUARD;
-    const includeStableForPayload = includeStableInstructions;
-    const promptImagePaths = safeImages;
     const composedResult = composeChatAgentTextPayload({
-      formOverride: agentFormOverride,
-      daemonSystemPrompt: includeStableForPayload ? daemonSystemPrompt : '',
-      runtimeToolPrompt: includeStableForPayload ? runtimeToolPrompt : '',
+      formOverride,
+      daemonSystemPrompt: includeStableInstructions ? daemonSystemPrompt : '',
+      runtimeToolPrompt: includeStableInstructions ? runtimeToolPrompt : '',
       researchCommandContract,
       runContextPrompt,
       connectedExternalMcpReference: mcpConnectedDirective,
@@ -4885,17 +4856,17 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
           : renderGamePlanTurnNote(projectRecord?.metadata?.gamePlan?.status, typeof locale === 'string' ? locale : undefined),
         firstScreenNote,
         renderProjectNotesTurnNote(openCodeProjectNotes.changedSinceSnapshot),
-        includeStableForPayload ? systemPrompt : '',
+        includeStableInstructions ? systemPrompt : '',
       ]
         .map((part) => (typeof part === 'string' ? part.trim() : ''))
         .filter(Boolean)
         .join('\n\n---\n\n'),
       cwdReference: cwdHint,
       linkedDirectoryReferences: linkedDirsHint,
-      echoGuard: agentEchoGuard,
+      echoGuard: ECHO_GUARD,
       requestOrStageText: userRequestPrompt,
       projectAttachmentReferences: attachmentHint,
-      imageReferences: promptImagePaths.map((p) => `@${p}`).join(' '),
+      imageReferences: safeImages.map((p) => `@${p}`).join(' '),
         });
     const {
       composedPrompt: composed,
@@ -4904,7 +4875,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     const promptTelemetry = buildPromptStackTelemetry({
       composedPrompt: composed,
       sections: [
-            { kind: 'formOverride', content: agentFormOverride },
+            { kind: 'formOverride', content: formOverride },
             // Phase 1 explicitly needs redactedContent for these aggregate prompts:
             // they are the quickest way to inspect the system context sent to the
             // model when diagnosing local run recordings.
@@ -4933,8 +4904,8 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
             },
             {
               kind: 'promptImagePaths',
-              content: promptImagePaths.join('\n'),
-              metadata: promptImagePaths,
+              content: safeImages.join('\n'),
+              metadata: safeImages,
             },
           ],
     });
@@ -5082,10 +5053,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       design.runs.emit(run, event, outgoing);
     };
     const retryAnalyticsBase = (decision, failure, errorCode) => {
-      const runProjectKind = resolveRunProjectKindForAnalytics({
-        hintProjectKind: null,
-        projectMetadata: projectRecord?.metadata,
-      });
       return {
         page_name: 'chat_panel',
         area: 'chat_panel',
@@ -5314,10 +5281,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       if (typeof code === 'number') return code === 0 ? 'exit_0' : 'exit_nonzero';
       return 'unknown';
     };
-    const finishStrategyAwarePhysicalRun = (status, code = null, signal = null) => {
-      const finished = finishRun(status, code, signal);
-      return finished;
-    };
     let protocolSession: CodexAppServerSession | null = null;
     const finishWithRetryDecision = (
       status,
@@ -5377,7 +5340,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         ...runSideEffectsForRun(run),
         cancelRequested: !!run.cancelRequested,
       };
-            const liveSessionId = agentResumeCtx.isResuming
+      const liveSessionId = agentResumeCtx.isResuming
         ? agentResumeCtx.resumeSessionId
         : agentCapturesSessionId
           ? capturedSessionId
@@ -5390,7 +5353,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         totalRetryAttemptCount: run.retryAttemptCount ?? 0,
         sideEffects,
         supportsNativeSessionContinue: runtimeResumesSessionById(def),
-
         hasNativeSession: !!run.conversationId && !!liveSessionId,
       });
       if (
@@ -5434,7 +5396,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         });
         logProviderBusyRetry(postToolResumeDecision, failure);
         run.nativeSessionContinuePending = {
-
           sessionId: liveSessionId,
           stablePromptHash: currentStableHash,
           stablePromptSections: currentStableSections,
@@ -5582,7 +5543,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
           });
         }
       }
-      finishStrategyAwarePhysicalRun(status, code, signal);
+      finishRun(status, code, signal);
       return false;
     };
 
@@ -5594,38 +5555,36 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       def.externalMcpInjection === 'claude-mcp-json' &&
       isManagedProjectCwd(cwd, PROJECTS_DIR)
     ) {
-      {
-        const target = path.join(cwd, '.mcp.json');
-        if (enabledExternalMcp.length > 0) {
-          try {
-            const claudeMcp = buildClaudeMcpJson(
-              enabledExternalMcp,
-              oauthTokensForSpawn,
-            );
-            if (claudeMcp) {
-              await fs.promises.mkdir(path.dirname(target), { recursive: true });
-              await fs.promises.writeFile(
-                target,
-                JSON.stringify(claudeMcp, null, 2),
-                'utf8',
-              );
-            }
-          } catch (err) {
-            console.warn(
-              '[mcp-config] failed to write project .mcp.json:',
-              err && err.message ? err.message : err,
+      const target = path.join(cwd, '.mcp.json');
+      if (enabledExternalMcp.length > 0) {
+        try {
+          const claudeMcp = buildClaudeMcpJson(
+            enabledExternalMcp,
+            oauthTokensForSpawn,
+          );
+          if (claudeMcp) {
+            await fs.promises.mkdir(path.dirname(target), { recursive: true });
+            await fs.promises.writeFile(
+              target,
+              JSON.stringify(claudeMcp, null, 2),
+              'utf8',
             );
           }
-        } else {
-          try {
-            await fs.promises.unlink(target);
-          } catch (err) {
-            if ((err && err.code) !== 'ENOENT') {
-              console.warn(
-                '[mcp-config] failed to remove stale .mcp.json:',
-                err && err.message ? err.message : err,
-              );
-            }
+        } catch (err) {
+          console.warn(
+            '[mcp-config] failed to write project .mcp.json:',
+            err && err.message ? err.message : err,
+          );
+        }
+      } else {
+        try {
+          await fs.promises.unlink(target);
+        } catch (err) {
+          if ((err && err.code) !== 'ENOENT') {
+            console.warn(
+              '[mcp-config] failed to remove stale .mcp.json:',
+              err && err.message ? err.message : err,
+            );
           }
         }
       }
@@ -5871,7 +5830,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       }
       args = def.buildArgs(
         composed,
-        promptImagePaths,
+        safeImages,
         extraAllowedDirs,
         agentOptions,
         {
@@ -5970,14 +5929,9 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       };
     }
 
-    // `runStartTimeMs` is consumed by the run-end artifact-manifest
-    // reconciler (#2893 / #3110) to skip artifacts whose mtime predates
-    // this run. The original main-side hunk also re-declared `const send`
-
-    // earlier, so we keep only the new `runStartTimeMs` declaration.
+    // Read by the run-end artifact-manifest reconciler (#2893 / #3110), which
+    // skips artifacts whose mtime predates this run.
     const runStartTimeMs = Date.now();
-    const firstOutputTimeoutMs =
-      resolveChatRunFirstOutputTimeoutMs();
     const artifactQuietPeriodMs = resolveChatRunArtifactQuietPeriodMs();
     // Grace before the inactivity watchdog escalates a stalled child from
     // SIGTERM to SIGKILL. Env-tunable like its PIXO_CHAT_RUN_* cancel-grace
@@ -5988,8 +5942,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     })();
     let inactivityTimer = null;
     const pendingApprovals = new Set<string>();
-    let firstOutputTimer = null;
-    let firstOutputSeen = false;
     let childStdoutSeen = false;
     let lastAgentEventPhase = 'spawn pending';
     let lastToolResultChars = 0;
@@ -6046,12 +5998,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         inactivityTimer = null;
       }
     };
-    const clearFirstOutputWatchdog = () => {
-      if (firstOutputTimer) {
-        clearTimeout(firstOutputTimer);
-        firstOutputTimer = null;
-      }
-    };
     let forcedChildShutdownTimers = [];
     let protocolAttemptTermination = null;
     const beginProtocolAttemptTermination = (
@@ -6097,11 +6043,10 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         }, inactivityKillGraceMs * 2),
       ];
     };
-    const failForInactivity = (reason: 'inactivity' | 'first_output' = 'inactivity') => {
+    const failForInactivity = () => {
       if (pendingApprovals.size > 0) return;
       if (run.cancelRequested || design.runs.isTerminal(run.status)) return;
       clearInactivityWatchdog();
-      clearFirstOutputWatchdog();
       if (artifactRegistered) {
         // The deliverable already exists. The agent process is either
         // genuinely idle (claude-code's stream-json child sitting on an
@@ -6150,27 +6095,19 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         }
       }
       if (!stallPayload) {
-        const timeoutMs =
-          reason === 'first_output' ? firstOutputTimeoutMs : inactivityTimeoutMs;
-        const timeoutDescription =
-          reason === 'first_output'
-            ? 'without emitting a first output'
-            : 'without emitting any new output';
         const message =
-          `Agent stalled ${timeoutDescription} for ${Math.round(timeoutMs / 1000)}s. ` +
+          `Agent stalled without emitting any new output for ${Math.round(inactivityTimeoutMs / 1000)}s. ` +
           'The model or CLI likely hung while generating. ' +
           `Phase details: spawned agent ${userFacingAgentLabel(agentId, resolvedBin)}; stdout arrived: ${childStdoutSeen ? 'yes' : 'no'}; ` +
           `last agent event: ${lastAgentEventPhase}; largest tool result observed: ${lastToolResultChars} chars. ` +
           'Retry the turn, pick a different model, or start a new conversation if the prior context is very large.';
         stallPayload = createSseErrorPayload('AGENT_EXECUTION_FAILED', message, { retryable: true });
       }
-      run.terminalTrigger = reason === 'first_output'
-        ? 'first_output_deadline'
-        : 'inactivity_watchdog';
+      run.terminalTrigger = 'inactivity_watchdog';
       send('error', stallPayload);
       if (protocolSession?.abort) {
         beginProtocolAttemptTermination(
-          `protocol_${reason}_timeout`,
+          'protocol_inactivity_timeout',
           { gracefulWaitMs: 100 },
         );
         protocolSession.abort();
@@ -6190,28 +6127,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         if (child && !child.killed) design.runs.signalChild(run, 'SIGTERM');
         scheduleForcedChildShutdown();
       }
-    };
-    const armFirstOutputWatchdog = () => {
-      if (firstOutputSeen || firstOutputTimer || firstOutputTimeoutMs <= 0) return;
-      firstOutputTimer = setTimeout(
-        () => failForInactivity('first_output'),
-        firstOutputTimeoutMs,
-      );
-      firstOutputTimer.unref?.();
-    };
-    const noteFirstOutputEvent = (payload) => {
-      const type = payload?.type ? String(payload.type) : '';
-      if (
-        type !== 'text_delta' &&
-        type !== 'thinking_delta' &&
-        type !== 'tool_use' &&
-        type !== 'tool_result' &&
-        type !== 'artifact'
-      ) {
-        return;
-      }
-      firstOutputSeen = true;
-      clearFirstOutputWatchdog();
     };
     const activeInactivityTimeoutMs = () =>
       resolveActiveInactivityTimeoutMs({
@@ -6236,8 +6151,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     const noteArtifactRegistered = () => {
       if (artifactRegistered) return;
       artifactRegistered = true;
-      firstOutputSeen = true;
-      clearFirstOutputWatchdog();
       // Switch the watchdog to the shorter quiet-period window
       // immediately so we don't have to wait for the next agent event
       // before the new ceiling takes effect. Call unconditionally:
@@ -6261,8 +6174,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     const observeApprovalEvent = (event) => {
       if (event.type === 'approval_request' && typeof event.requestId === 'string') {
         pendingApprovals.add(event.requestId);
-        firstOutputSeen = true;
-        clearFirstOutputWatchdog();
         clearInactivityWatchdog();
       } else if (event.type === 'approval_resolved' && typeof event.requestId === 'string') {
         pendingApprovals.delete(event.requestId);
@@ -6279,7 +6190,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       activeChatAgentEventSinks.set(toolTokenGrant.runId, (payload) => {
         lastAgentEventPhase = summarizeAgentEventForInactivity(payload);
         noteAgentActivity();
-        noteFirstOutputEvent(payload);
         send('agent', payload);
       });
       activeChatRunHandles.set(toolTokenGrant.runId, { noteArtifactRegistered });
@@ -6298,7 +6208,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
           'Install it and refresh the agent list (GET /api/agents) before retrying.',
         { retryable: true },
       ));
-      return finishStrategyAwarePhysicalRun('failed', 1, null);
+      return finishRun('failed', 1, null);
     }
     const configuredAgentSpawnEnv = createDaemonDataDirConfiguredAgentEnv(configuredAgentEnv);
     const agentSpawnEnv = await spawnEnvForAgentAsync(
@@ -6366,10 +6276,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     let writePromptToChildStdin = false;
     let promptDeliveredAtSpawn = false;
     let spawnedAgentEnv = null;
-    // The stream handler is block-scoped to its parser branch, but the OpenCode
-    // post-run child export runs in the shared close handler below — after the
-    // stream that produced the candidates is gone.
-    let jsonEventStreamHandler: ReturnType<typeof createJsonEventStreamHandler> | null = null;
     let agentStdoutTail = '';
     let agentStderrTail = '';
     const stderrRedactor = createCodexTextRedactor(runSecrets);
@@ -6536,7 +6442,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         'AGENT_EXECUTION_FAILED',
         `spawn failed: ${err.message}`,
       ));
-      finishStrategyAwarePhysicalRun('failed', 1, null);
+      finishRun('failed', 1, null);
       return;
     }
 
@@ -6757,7 +6663,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     function emitGuardedTextDelta(delta: string) {
       const safe = guardTextDelta(delta);
       if (safe.length > 0) {
-        noteFirstOutputEvent({ type: 'text_delta' });
         send('agent', { type: 'text_delta', delta: safe });
       }
       if (runGuard.contaminated && !runWarned) {
@@ -6901,10 +6806,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
        */
       if (ev?.type === 'thinking_delta' && typeof ev.delta === 'string') {
         const visible = thinkingGrammarStripper.strip(ev.delta);
-        if (strippingConsumedTheWholeFrame(ev.delta, visible)) {
-          noteFirstOutputEvent(ev);
-          return;
-        }
+        if (strippingConsumedTheWholeFrame(ev.delta, visible)) return;
         if (visible !== ev.delta) ev = { ...ev, delta: visible };
       }
       stampToolTiming(ev);
@@ -6912,7 +6814,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       // stream BEFORE the send, so run.lastTodoSnapshot / run.truncatedMidTurn are
       // set by the time finish() derives run.endedWithUnfinishedWork (#1247/#1060).
       captureRunWorkCompletenessSignals(run, ev);
-      noteFirstOutputEvent(ev);
       send('agent', ev);
       observeToolEventForLoop(ev);
       /*
@@ -7196,7 +7097,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
           lifecycle.mark('stdin_write_start');
         },
         onPromptSendEnd: () => { lifecycle.mark('stdin_write_end'); },
-        onTurnComplete: () => clearFirstOutputWatchdog(),
         onShutdownTimeout: (onChildSignal) => {
           beginProtocolAttemptTermination('protocol_shutdown_timeout', { onChildSignal });
         },
@@ -7220,11 +7120,8 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         def.eventParser || def.id,
         sendAgentEvent,
       );
-      jsonEventStreamHandler = handler;
       child.stdout.on('data', (chunk) => handler.feed(chunk));
-      child.on('close', (code, signal) => {
-        handler.flush();
-      });
+      child.on('close', () => handler.flush());
     }
     // Codex app-server supports protocol cancellation before child teardown.
     run.protocolSession = protocolSession;
@@ -7253,7 +7150,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
 
     child.on('error', (err) => {
       clearInactivityWatchdog();
-      clearFirstOutputWatchdog();
       cleanupExtensionPlan();
       flushVisibleAgentStderr();
       revokeToolToken('child_exit');
@@ -7268,7 +7164,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     child.on('close', async (code, signal) => {
       try {
       clearInactivityWatchdog();
-      clearFirstOutputWatchdog();
       clearForcedChildShutdown();
       flushVisibleAgentStderr();
       if (!attemptStillOwnsRun() || watchdogRetryRestarted) {
@@ -7286,13 +7181,12 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       if (protocolSession) beginProtocolAttemptTermination('protocol_child_close');
 
       // Resume-target-missing recovery runs BEFORE the generic fatal/stream-error
-      // short-circuits. The signal arrives differently per adapter: codex reports
-
+      // short-circuits.
       if (
         !run.cancelRequested &&
         !forceInternalResume &&
         !protocolSession?.deliveryUncertain() &&
-        (runtimeResumesSessionById(def) || def.resumesSessionViaAcpLoad === true) &&
+        runtimeResumesSessionById(def) &&
         run.conversationId &&
         resolveAgentResumeFailurePolicy({
           agentId: def.id,
@@ -7302,8 +7196,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
           resumeSessionId: agentResumePromptPolicy.resumeSessionId,
         }).autoReseedFullTranscript
       ) {
-        const resumeSideEffects = runSideEffectsForRun(run);
-        const safeColdProduction = undefined;
         // The resumed upstream session is gone (expired / pruned). Clear the dead
         // handle and TRANSPARENTLY re-run this same turn with a fresh session +
         // the full transcript rebuilt from the DB — exactly the pre-session-reuse
@@ -7343,7 +7235,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
           'The previous session could not be resumed (it may have expired). Resend your message to continue with a fresh session.',
           { retryable: true },
         ));
-        return finishStrategyAwarePhysicalRun('failed', code ?? 1, signal ?? null);
+        return finishRun('failed', code ?? 1, signal ?? null);
       }
       flushAgentTitleMarkerBuffer();
       if (agentStreamErrorObservedBeforeCancellation && agentStreamError) {
@@ -7522,7 +7414,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         })();
       }
       if (status === 'succeeded') {
-        let deliverableValid = false;
         let processTreeQuiescentForFinalization = true;
         // Every successful physical Run can produce a final Web deliverable,
         // even when retired Next-strategy Runtime State is absent. Resolve the settled
@@ -7533,8 +7424,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         }
         await resolveRunArtifactOutcomeBeforeFinishAsync();
         const deliverableFinalization = await finalizeSuccessfulRunDeliverable({
-          allowIndependentOutput: false,
-          allowMultipleOutputCandidates: undefined === 'discovery',
           ...(run.artifactOutcome?.diff && baselineEntryFile ? { baselineEntryFile } : {}),
           projectsRoot: PROJECTS_DIR,
           projectId: run.projectId ?? null,
@@ -7586,33 +7475,31 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
             run.deliverableSyntaxRepair = syntaxFinalization.validation.repairState;
           }
           design.runs.persistState(run);
-          {
-            design.runs.emit(run, 'diagnostic', {
-              type: 'deliverable_syntax_validation',
-              source: 'run_finalizer',
-              status: syntaxFinalization.validation.status,
-              checker: 'checker' in syntaxFinalization.validation ? syntaxFinalization.validation.checker : null,
-              candidateHash:
-                'candidateHash' in syntaxFinalization.validation ? syntaxFinalization.validation.candidateHash : null,
-              checkedFileCount:
-                'checkedFiles' in syntaxFinalization.validation ? syntaxFinalization.validation.checkedFiles.length : 0,
-              checkCount:
-                syntaxFinalization.validation.metrics?.checkCount ?? null,
-              checkerDurationMs:
-                syntaxFinalization.validation.metrics?.checkerDurationMs ?? null,
-              repairableCheckCount:
-                syntaxFinalization.validation.metrics?.repairableCheckCount ?? null,
-              repairExecutor:
-                syntaxFinalization.validation.metrics?.repairExecutor ?? null,
-              repairDurationMs:
-                syntaxFinalization.validation.metrics?.repairDurationMs ?? null,
-              appliedRepairRules:
-                syntaxFinalization.validation.metrics?.appliedRepairRules ?? [],
-              finalization: syntaxFinalization.validation.finalization,
-              safeFixProposalCount: syntaxFinalization.validation.metrics?.safeFixProposalCount ?? null,
-              safeFixProposalDurationMs: syntaxFinalization.validation.metrics?.safeFixProposalDurationMs ?? null,
-            });
-          }
+          design.runs.emit(run, 'diagnostic', {
+            type: 'deliverable_syntax_validation',
+            source: 'run_finalizer',
+            status: syntaxFinalization.validation.status,
+            checker: 'checker' in syntaxFinalization.validation ? syntaxFinalization.validation.checker : null,
+            candidateHash:
+              'candidateHash' in syntaxFinalization.validation ? syntaxFinalization.validation.candidateHash : null,
+            checkedFileCount:
+              'checkedFiles' in syntaxFinalization.validation ? syntaxFinalization.validation.checkedFiles.length : 0,
+            checkCount:
+              syntaxFinalization.validation.metrics?.checkCount ?? null,
+            checkerDurationMs:
+              syntaxFinalization.validation.metrics?.checkerDurationMs ?? null,
+            repairableCheckCount:
+              syntaxFinalization.validation.metrics?.repairableCheckCount ?? null,
+            repairExecutor:
+              syntaxFinalization.validation.metrics?.repairExecutor ?? null,
+            repairDurationMs:
+              syntaxFinalization.validation.metrics?.repairDurationMs ?? null,
+            appliedRepairRules:
+              syntaxFinalization.validation.metrics?.appliedRepairRules ?? [],
+            finalization: syntaxFinalization.validation.finalization,
+            safeFixProposalCount: syntaxFinalization.validation.metrics?.safeFixProposalCount ?? null,
+            safeFixProposalDurationMs: syntaxFinalization.validation.metrics?.safeFixProposalDurationMs ?? null,
+          });
           // A syntax warning is durable quality evidence, not an execution
           // failure. Continue the normal artifact/ref/version delivery path.
         }
@@ -7637,7 +7524,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
               ...(details ? { details } : {}),
             },
           ));
-          finishStrategyAwarePhysicalRun('failed', 1, signal);
+          finishRun('failed', 1, signal);
           return;
         }
         try {
@@ -7650,7 +7537,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
           send('agent', { type: 'turn_cut_short', reason: cutShort });
         }
       }
-      const retried = finishWithRetryDecision(status, code, signal);
+      finishWithRetryDecision(status, code, signal);
       } finally {
         cleanupExtensionPlan();
       }

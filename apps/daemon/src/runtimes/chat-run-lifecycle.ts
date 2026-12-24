@@ -1,5 +1,4 @@
 const DEFAULT_CHAT_RUN_INACTIVITY_TIMEOUT_MS = 10 * 60 * 1000;
-const DEFAULT_CHAT_RUN_FIRST_OUTPUT_TIMEOUT_MS = 0;
 const MAX_CHAT_RUN_INACTIVITY_TIMEOUT_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_CHAT_RUN_ARTIFACT_QUIET_PERIOD_MS = 60 * 1000;
 
@@ -9,14 +8,6 @@ export function resolveChatRunInactivityTimeoutMs() {
     return Math.min(MAX_CHAT_RUN_INACTIVITY_TIMEOUT_MS, Math.max(0, Math.floor(env)));
   }
   return DEFAULT_CHAT_RUN_INACTIVITY_TIMEOUT_MS;
-}
-
-export function resolveChatRunFirstOutputTimeoutMs(): number {
-  const env = Number(process.env.PIXO_CHAT_RUN_FIRST_OUTPUT_TIMEOUT_MS);
-  if (Number.isFinite(env)) {
-    return Math.min(MAX_CHAT_RUN_INACTIVITY_TIMEOUT_MS, Math.max(0, Math.floor(env)));
-  }
-  return DEFAULT_CHAT_RUN_FIRST_OUTPUT_TIMEOUT_MS;
 }
 
 export function resolveChatRunArtifactQuietPeriodMs() {

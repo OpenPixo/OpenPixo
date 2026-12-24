@@ -325,7 +325,6 @@ const TRACKED_ENV_KEYS = [
   'LANGFUSE_BASE_URL',
   'PIXO_TELEMETRY_RELAY_URL',
   'PIXO_CHAT_RUN_INACTIVITY_TIMEOUT_MS',
-  'PIXO_CHAT_RUN_FIRST_OUTPUT_TIMEOUT_MS',
 ] as const;
 
 function snapshotEnv(): Record<string, string | undefined> {
