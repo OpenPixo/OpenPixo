@@ -522,7 +522,8 @@ import { engineMcpServers } from './game/engine-mcp.js';
 import { openCodeRunExtraConfig } from './runtimes/opencode-permissions.js';
 import { stageOpenCodeProjectNotes } from './runtimes/opencode-project-notes.js';
 import { createRunAttempt, onRunFinalize } from './runtimes/run-attempt.js';
-import { PLAN_CODEX_APPROVED_TOOLS, PLAN_CODEX_MCP_SERVER, planMcpServers, planSkillPaths, planSkillsFile, readOnlyTurnHasPlanTool, restrictPlanningEnv, READ_ONLY_TURN_TOOL_OPERATIONS } from './runtimes/read-only-turn.js';
+import { PLAN_CODEX_APPROVED_TOOLS, PLAN_CODEX_MCP_SERVER, planMcpServers, planSkillPaths, planSkillsFile, readOnlyTurnHasPlanTool, restrictPlanningEnv } from './runtimes/read-only-turn.js';
+import { resolveTurnApproval, resolveTurnPolicy } from './runtimes/turn-policy.js';
 
 import { TranscriptExportLockedError } from './transcript-export.js';
 import { registerChatRoutes } from './routes/chat.js';
@@ -558,7 +559,6 @@ import { getRouteRegistrationInventory, installRouteRegistrationGuard } from './
 import { assertServerContextSatisfiesRoutes } from './route-context-contract.js';
 import {
   CHAT_TOOL_ENDPOINTS,
-  CHAT_TOOL_OPERATIONS,
   PROJECT_EXPORT_TOOL_ENDPOINT,
   resolveChatToolTokenTtlMs,
   toolTokenRegistry,
@@ -3522,15 +3522,15 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     const gamePlanPending = gamePlanIsPending(
       typeof projectId === 'string' && projectId ? getProject(db, projectId)?.metadata : null,
     );
-    const runSessionMode = gamePlanPending
-      ? 'plan'
-      : sessionMode === 'chat' || sessionMode === 'design' || sessionMode === 'plan'
-        ? normalizeConversationSessionMode(sessionMode)
-        : normalizeConversationSessionMode(conversationSession?.sessionMode);
-    if (gamePlanPending) run.sessionMode = runSessionMode;
-    const readOnlyTurn = runSessionMode === 'plan';
-    const reviewOnly = readOnlyTurn && !gamePlanPending;
-    run.readOnlyTurn = readOnlyTurn;
+    // Everything below that depends on the kind of turn reads it from here.
+    const turn = resolveTurnPolicy({
+      gamePlanPending,
+      requestedMode: sessionMode,
+      conversationMode: conversationSession?.sessionMode,
+      purpose: chatBody.purpose,
+    });
+    if (gamePlanPending) run.sessionMode = turn.sessionMode;
+    run.readOnlyTurn = turn.readOnly;
     // Single choke point for the codex transport switch. Every other
     // agent — and codex with the switch off — gets back the identical
     // registry object, so nothing below can tell this call happened.
@@ -3582,8 +3582,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
             runId: run.id,
             projectId: typeof projectId === 'string' ? projectId : null,
             conversationId: typeof conversationId === 'string' ? conversationId : null,
-            // A `/compact` summary is not one of the game's plan turns.
-            planPending: gamePlanPending && chatBody.purpose !== 'compact',
+            planPending: turn.planModel,
             planModelOffered: await openpixoAgentModelOffered(OPENPIXO_AGENT_AUTO_PLAN_MODEL),
           }).model
         : openpixoAgentModel(typeof model === 'string' ? model : null);
@@ -3704,7 +3703,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
           runId,
           projectId,
           allowedEndpoints: CHAT_TOOL_ENDPOINTS,
-          allowedOperations: readOnlyTurn ? READ_ONLY_TURN_TOOL_OPERATIONS : CHAT_TOOL_OPERATIONS,
+          allowedOperations: turn.toolOperations,
           ttlMs: toolTokenTtlMs,
         })
       : null;
@@ -3719,11 +3718,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       && openpixoAgentUsesImageViewer(openpixoAgentRunModel);
     const providerOpenCodeConfig = byokOpenCodeProvider?.config
       ?? (openpixoAgentRunModel ? buildOpenPixoAgentOpenCodeConfig(daemonUrl, openpixoAgentRunModel, { imageLook: openpixoAgentImageLook }) : null);
-    const runtimeToolPrompt = reviewOnly
-      ? '## Planning tools\nInspect project files with the structured plan tool (pixo_plan) when available. No shell, external tools or project changes.'
-      : readOnlyTurn
-      ? '## Planning tools\nUse only the structured plan tool (pixo_plan) for project inspection, concept images, style and look. Translate any CLI examples into its named actions. No shell or external tools. If the tool is unavailable, continue in chat and explain which samples or checks are missing.'
-      : createAgentRuntimeToolPrompt(daemonUrl, toolTokenGrant);
+    const runtimeToolPrompt = turn.toolPrompt ?? createAgentRuntimeToolPrompt(daemonUrl, toolTokenGrant);
 
     // Resolve external MCP config + stored OAuth tokens up-front so the
     // system prompt can warn the model away from Claude Code's synthetic
@@ -3732,7 +3727,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     // values further down at .mcp.json write time — see the spawn block
     // below — instead of re-reading.
     let externalMcpConfig = { servers: [] };
-    if (!readOnlyTurn && !SANDBOX_RUNTIME.enabled) {
+    if (turn.externalTools && !SANDBOX_RUNTIME.enabled) {
       try {
         externalMcpConfig = await readMcpConfig(RUNTIME_DATA_DIR);
       } catch (err) {
@@ -3742,7 +3737,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         );
       }
     }
-    const runScopedMcpServers = !readOnlyTurn && Array.isArray(run?.toolBundle?.mcpServers)
+    const runScopedMcpServers = turn.externalTools && Array.isArray(run?.toolBundle?.mcpServers)
       ? run.toolBundle.mcpServers
       : [];
     const {
@@ -4070,11 +4065,11 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     };
   };
 
-  const artBudgetFacts = reviewOnly || run?.mediaExecution?.mode === 'disabled' || (def?.streamFormat ?? 'plain') === 'plain'
+  const artBudgetFacts = !turn.workNotes || run?.mediaExecution?.mode === 'disabled' || (def?.streamFormat ?? 'plain') === 'plain'
       ? { budgetImages: false, budgetUnset: false, turnNote: '' }
       : await artBudgetRunFacts({ ledger: artBudgetLedger, hasSession: () => openPixoAccount.hasSession(), projectId, metadata: projectRecord?.metadata });
   // Per turn, outside the cached prefix: a stale first-screen proof and why (`renderFirstScreenProofTurnNote`).
-  const firstScreenNote = reviewOnly || typeof projectId !== 'string' || !projectId ? ''
+  const firstScreenNote = !turn.workNotes || typeof projectId !== 'string' || !projectId ? ''
     : await firstScreenTurnNote({ artifactsRoot: ARTIFACTS_DIR, projectsRoot: PROJECTS_DIR, projectId, metadata: projectRecord?.metadata });
   const turnHasPlanTool = Boolean(def) && readOnlyTurnHasPlanTool({ def, toolToken: toolTokenGrant?.token, cwd, projectId });
   const promptContext = await composeDaemonSystemPrompt({
@@ -4085,7 +4080,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         skillIds,
         streamFormat: def?.streamFormat ?? 'plain',
         locale,
-        sessionMode: runSessionMode,
+        sessionMode: turn.sessionMode,
         mediaExecution: await runMediaExecutionForPrompt(run?.mediaExecution, PROJECT_ROOT, artBudgetFacts.budgetImages, artBudgetFacts.budgetUnset),
         byokMediaDefaults,
         imageLook: openpixoAgentImageLook,
@@ -4110,9 +4105,9 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     // Default skills are copied like the rest, but stay out of `activeSkillDirs`:
     // that list also becomes each runtime's extra read access, one entry per skill.
     const skillDirsToStage = [...new Set([...activeSkillDirs, ...defaultSkills.map((skill) => skill.dir)])];
-    const planTool = readOnlyTurn && turnHasPlanTool;
+    const planTool = turn.readOnly && turnHasPlanTool;
     const stagedSkillDirs = planTool ? planSkillPaths(skillDirsToStage) : new Map<string, string>();
-    if (!readOnlyTurn && skillDirsToStage.length > 0) {
+    if (turn.projectFolders && skillDirsToStage.length > 0) {
       for (const skillDir of skillDirsToStage) {
         const result = await stageActiveSkill(
           effectiveCwd,
@@ -4609,7 +4604,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
           resumingSession: agentResumeCtx.isResuming === true,
         })
       : { files: [], changedSinceSnapshot: null };
-    const bundledOpenCodeExtraConfig = openCodeRunExtraConfig(def.id, providerOpenCodeConfig, readOnlyTurn, openCodeProjectNotes.files);
+    const bundledOpenCodeExtraConfig = openCodeRunExtraConfig(def.id, providerOpenCodeConfig, turn.readOnly, openCodeProjectNotes.files);
     // A continuation directive whose stored session the daemon just refused has
     // to be told which request it is continuing; see
     // `resolveResumeContinuationSeed`. Callers that ship their own transcript
@@ -4829,8 +4824,8 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         hostProtocol.artifactFocus,
         artBudgetFacts.turnNote,
         // Static per plan status, but resumed sessions skip the stable prompt: see `renderGamePlanTurnNote`.
-        reviewOnly ? 'Plan mode: review only. Wait for the user to request execution.'
-          : renderGamePlanTurnNote(projectRecord?.metadata?.gamePlan?.status, typeof locale === 'string' ? locale : undefined),
+        turn.modeNote
+          ?? renderGamePlanTurnNote(projectRecord?.metadata?.gamePlan?.status, typeof locale === 'string' ? locale : undefined),
         firstScreenNote,
         renderProjectNotesTurnNote(openCodeProjectNotes.changedSinceSnapshot),
         includeStableInstructions ? systemPrompt : '',
@@ -5704,7 +5699,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     }
 
     let args;
-    const projectMcpServers = readOnlyTurn ? [] : projectExtensions.mcpServers.map((server) => {
+    const projectMcpServers = !turn.externalTools ? [] : projectExtensions.mcpServers.map((server) => {
       const saved = externalMcpConfig.servers.find((entry) => entry.id === server.id);
       const token = saved?.url === server.url && saved?.authMode === 'oauth' && server.authMode === 'oauth'
         ? oauthTokensForSpawn[server.id] : null;
@@ -5712,7 +5707,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         ? { ...server, headers: { ...server.headers, Authorization: `Bearer ${token}` } } : server;
     });
     // A Unity project gets Unity's own MCP server, so the agent can work in the Editor the user has open.
-    if (!readOnlyTurn && !SANDBOX_RUNTIME.enabled && projectId && cwd) {
+    if (turn.externalTools && !SANDBOX_RUNTIME.enabled && projectId && cwd) {
       try {
         const stored = projectRecord?.metadata?.engineProfile;
         const engineProfile = stored && stored.engine !== 'unknown'
@@ -5729,26 +5724,24 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     const runSecrets = def.extensionInjector ? []
       : codexOutputSecrets(projectMcpServers, nativeCodexProvider?.env.OPENPIXO_CODEX_PROVIDER_KEY);
     const redactRunOutput = (value) => redactCodexOutput(value, runSecrets);
-    const requestedApprovalMode = appConfigForRun?.agentApprovalModes?.[def.id] ?? 'in-app';
-    // A read-only turn asks the user nothing: Codex stays inside its read-only
-    // sandbox, and the host answers Claude's permission requests itself.
-    const approvalMode = readOnlyTurn
-      ? (def.id === 'claude' && toolTokenGrant ? 'in-app' : 'skip')
-      : def.id === 'codex' || (def.id === 'claude' && toolTokenGrant)
-        ? requestedApprovalMode : 'skip';
+    const approval = resolveTurnApproval(turn, {
+      agentId: def.id,
+      hasToolToken: Boolean(toolTokenGrant),
+      requested: appConfigForRun?.agentApprovalModes?.[def.id] ?? 'in-app',
+    });
     let claudeInAppApprovals = false;
     try {
       // Optional argv flags are gated on the `--help` capability map, which used
       // to be filled only by `GET /api/agents`. Probe it here so a daemon that
       // has never served that route still builds the same argv as one that has.
       const launchCapabilities = await ensureDetectedRuntimeCapabilities(def.id, configuredAgentEnv, agentLaunch);
-      if (readOnlyTurn && def.id === 'antigravity' && !launchCapabilities?.settings) {
+      if (approval.needsVerifiedSettings && !launchCapabilities?.settings) {
         throw new Error('OpenPixo cannot verify read-only settings for this Antigravity CLI. Update it or select a different agent for planning.');
       }
       const claudeCaps = agentCapabilities.get('claude') ?? {};
-      claudeInAppApprovals = def.id === 'claude' && approvalMode === 'in-app'
+      claudeInAppApprovals = def.id === 'claude' && approval.mode === 'in-app'
         && claudeCaps.permissionPromptTool === true && claudeCaps.mcpConfig === true;
-      if (def.id === 'claude' && requestedApprovalMode === 'in-app' && !claudeInAppApprovals && !readOnlyTurn) {
+      if (approval.warnWhenUnsupported && !claudeInAppApprovals) {
         send('agent', { type: 'status', label: 'warning', detail: 'Claude Code cannot use in-app approval for this run; running with bypassPermissions. Update Claude Code to support --permission-prompt-tool and --mcp-config.' });
       }
       if (def.extensionInjector) {
@@ -5766,7 +5759,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
           ...(planTool ? { codexApprovedTools: PLAN_CODEX_APPROVED_TOOLS } : {}),
           globalMcpServers: enabledExternalMcp,
           globalMcpTokens: oauthTokensForSpawn,
-          projectSkills: readOnlyTurn ? [] : projectExtensions.skills,
+          projectSkills: turn.externalTools ? projectExtensions.skills : [],
           codexProviderKey: nativeCodexProvider?.env.OPENPIXO_CODEX_PROVIDER_KEY,
           ...(claudeInAppApprovals ? { claudeApprovalServer: {
             command: process.execPath,
@@ -5780,7 +5773,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
             },
           } } : {}),
           openCodeConfig: {
-            allowedDirectories: readOnlyTurn ? [] : [effectiveCwd, ...extraAllowedDirs],
+            allowedDirectories: turn.projectFolders ? [effectiveCwd, ...extraAllowedDirs] : [],
             ...(bundledOpenCodeExtraConfig ? { extraConfig: bundledOpenCodeExtraConfig } : {}),
           },
         });
@@ -5803,8 +5796,8 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         agentOptions,
         {
           cwd: effectiveCwd,
-          approvalMode,
-          readOnlyTurn,
+          approvalMode: approval.mode,
+          readOnlyTurn: turn.readOnly,
           standingRulesDir,
           resumeSessionId: agentResumePromptPolicy.resumeSessionId,
           newSessionId: agentResumeCtx.newSessionId,
@@ -6253,7 +6246,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       if (openpixoAgentRun) {
         // Auto has no effort of its own: each model it picks runs at its default.
         const token = openPixoAgentGateway.open(runId, (event) => send('agent', event), openpixoAgentAuto ? null : openpixoAgentEffort(reasoning),
-          agentRunContext(promptContext.engine, gamePlanPending));
+          agentRunContext(promptContext.engine, turn.kind === 'planning'));
         runSecrets.push(token);
         openpixoAgentEnv = { [OPENPIXO_AGENT_TOKEN_ENV]: token };
         onRunFinalize(run, () => openPixoAgentGateway.close(runId));
@@ -6291,13 +6284,13 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
           if (!versions?.agentCliVersion) {
             console.info('[opencode] optional tool previews disabled: CLI version unavailable; later launches retry detection after the short cache expires');
           }
-          await applyOpenCodeEventPlugin(env, RUNTIME_DATA_DIR, versions?.agentCliVersion, readOnlyTurn ? undefined : agentSpawnEnv.OPENCODE_CONFIG_CONTENT);
+          await applyOpenCodeEventPlugin(env, RUNTIME_DATA_DIR, versions?.agentCliVersion, turn.externalTools ? agentSpawnEnv.OPENCODE_CONFIG_CONTENT : undefined);
         } catch (error) {
           console.warn('[opencode] optional tool previews unavailable:', error instanceof Error ? error.message : String(error));
         }
         // The base config always denies the shell. The optional plugin adds
         // a second check without re-enabling general execution.
-        if (readOnlyTurn) {
+        if (turn.readOnly) {
           const guarded = await applyOpenCodeReadOnlyGuard(env, RUNTIME_DATA_DIR, openCodeVersion)
             .catch((error) => {
               console.warn('[opencode] read-only guard unavailable:', error instanceof Error ? error.message : String(error));
@@ -6312,7 +6305,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         attempt.dispose();
         return;
       }
-      if (readOnlyTurn) restrictPlanningEnv(env, def.extensionInjector === 'opencode-config-content' ? runScratchDir : undefined);
+      if (turn.readOnly) restrictPlanningEnv(env, def.extensionInjector === 'opencode-config-content' ? runScratchDir : undefined);
       spawnedAgentEnv = env;
       if (extensionPlan && runScratchDir) writeRuntimeExtensionFiles(extensionPlan, runScratchDir);
       const invocation = createCommandInvocation({
@@ -7001,8 +6994,8 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         model: safeModel,
         reasoning: safeReasoning,
         serviceTier: safeServiceTier,
-        sandboxMode: codexResolvedSandboxMode({ readOnlyTurn }),
-        approvalMode,
+        sandboxMode: codexResolvedSandboxMode({ readOnlyTurn: turn.readOnly }),
+        approvalMode: approval.mode,
         config: extensionPlan?.rpcConfig,
         awaitMcpServer: extensionPlan?.rpcConfig?.mcp_servers?.[PLAN_CODEX_MCP_SERVER] ? PLAN_CODEX_MCP_SERVER : undefined,
         ...(nativeCodexProvider ? {
