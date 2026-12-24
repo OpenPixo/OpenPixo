@@ -470,46 +470,6 @@ function unboundedAgentPayloadToPersistedAgentEvent(data: unknown): PersistedAge
   if (!isRecord(data)) return null;
   if (hasRunEventRule('agent', data)) return savedChatEvent('agent', data);
   const type = data.type;
-  if (type === 'tool_use' && typeof data.id === 'string' && typeof data.name === 'string') {
-    return {
-      kind: 'tool_use',
-      id: data.id,
-      name: data.name,
-      input: normalizePersistedToolInput(data.input),
-      ...(typeof data.startedAt === 'number' && Number.isFinite(data.startedAt)
-        ? { startedAt: data.startedAt }
-        : {}),
-    };
-  }
-  if (type === 'tool_input_delta') return null;
-  /*
-   * Live-only, like the delta it is derived from. Once the run is over the same
-   * path is in the finished `tool_use.input`, so persisting this would leave a
-   * reloaded conversation with two rows for one call — and the whole point of
-   * the event is a head start that no longer exists after the fact.
-   */
-  if (type === 'tool_input_target') return null;
-  /*
-   * `thinking_tokens` deliberately has NO branch here: it is live-only, so the
-   * fallthrough `return null` at the bottom is the whole implementation. The
-   * count describes a thinking block that is still running, and a reloaded
-   * conversation has no such block — either the reasoning text is there to
-   * read, or, in Claude's billed-but-withheld mode, the row itself is gone.
-   * Persisting it would also write ~40 rows per block to buy nothing back.
-   * Pinned by `tests/runtimes/w134-thinking-token-count.test.ts`.
-   */
-  if (type === 'tool_result' && typeof data.toolUseId === 'string') {
-    return {
-      kind: 'tool_result',
-      toolUseId: data.toolUseId,
-      content: String(data.content ?? ''),
-      isError: Boolean(data.isError),
-      ...(typeof data.completedAt === 'number' && Number.isFinite(data.completedAt)
-        ? { completedAt: data.completedAt }
-        : {}),
-      ...(data.stoppedByAgent === true ? { stoppedByAgent: true } : {}),
-    };
-  }
   if (type === 'usage') {
     const usage = isRecord(data.usage) ? data.usage : {};
     return {
@@ -610,14 +570,6 @@ function unboundedAgentPayloadToPersistedAgentEvent(data: unknown): PersistedAge
     return truncated ? { kind: 'raw', line: data.line, truncated } : { kind: 'raw', line: data.line };
   }
   return null;
-}
-
-function normalizePersistedToolInput(input: unknown): unknown {
-  if (!isRecord(input)) return input;
-  if (typeof input.filePath === 'string') {
-    return { ...input, file_path: input.filePath };
-  }
-  return input;
 }
 
 function stringValue(value: unknown): string {

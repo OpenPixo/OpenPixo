@@ -29,7 +29,6 @@ import { trackRunProgress, trackRunStart, trackRunTerminal } from '../observabil
 import { setChatCorrelation } from '../observability/chat-context';
 import { chatSurfaceRunEnded, chatSurfaceRunStarted } from '../observability/chat-health';
 import { markUpstreamActivity } from '../runtime/chat/upstream-activity';
-import { IN_FLIGHT_TOOL_INPUT_MARKER, IN_FLIGHT_TOOL_OUTPUT_KEY } from '../runtime/tool-events';
 
 
 /**
@@ -1647,7 +1646,7 @@ async function consumeDaemonPhysicalRun({
           };
 
           if (event.event === 'stdout') {
-            const chatEvent = liveChatEvent('stdout', event.data);
+            const chatEvent = liveChatEvent('stdout', event.data, Date.now());
             if (chatEvent) deliverChatEvent(chatEvent);
             continue;
           }
@@ -1666,7 +1665,7 @@ async function consumeDaemonPhysicalRun({
 
           if (event.event === 'start') {
             onRunStatus?.('running');
-            const chatEvent = liveChatEvent('start', event.data);
+            const chatEvent = liveChatEvent('start', event.data, Date.now());
             if (chatEvent) deliverChatEvent(chatEvent);
             continue;
           }
@@ -1919,166 +1918,12 @@ function markErrorRunFailure(
   return err;
 }
 
-function normalizeToolInput(input: unknown): unknown {
-  if (input == null || typeof input !== 'object') return input;
-  const obj = input as Record<string, unknown>;
-  if ('filePath' in obj && typeof obj.filePath === 'string') {
-    return { ...obj, file_path: obj.filePath };
-  }
-  return input;
-}
-
 // Translate a raw `agent` SSE payload (what apps/daemon/src/claude-stream.ts emits)
 // into the UI's AgentEvent union. Keep this liberal — unknown types just
 // return null so the UI ignores them instead of rendering garbage.
 function translateAgentEvent(data: DaemonAgentPayload): AgentEvent | null {
-  if (hasRunEventRule('agent', data)) return liveChatEvent('agent', data);
+  if (hasRunEventRule('agent', data)) return liveChatEvent('agent', data, Date.now());
   const t = data.type;
-  /*
-   * Reasoning progress for the block that is running right now. Stamped with
-   * the **client's** clock on arrival, not the daemon's: the only consumer asks
-   * "has this number moved recently?" by comparing against the chat panel's own
-   * `nowMs`, and a daemon timestamp would put a machine's clock skew straight
-   * into that comparison. Arrival time is a transport fact the client always
-   * knows — the same argument `BuildTurnInput.lastEventAtMs` is built on.
-   */
-  if (t === 'thinking_tokens' && typeof data.tokens === 'number' && Number.isFinite(data.tokens)) {
-    return { kind: 'thinking_tokens', tokens: data.tokens, at: Date.now() };
-  }
-  /*
-   * The write target of a call whose arguments are still streaming. This is the
-   * ONLY thing the client learns from a mid-flight tool call: `tool_input_delta`
-   * stays a heartbeat that is counted and dropped (see the table below), and the
-   * daemon reads the path out of its own buffer so the arguments never cross the
-   * wire. Rendering happens in `AssistantMessage`, which drops this event once
-   * the real `tool_use` for the same id arrives.
-   */
-  if (
-    t === 'tool_input_target' &&
-    typeof data.id === 'string' &&
-    typeof data.name === 'string' &&
-    typeof data.path === 'string' &&
-    data.path.length > 0
-  ) {
-    return {
-      kind: 'tool_use',
-      id: data.id,
-      name: data.name,
-      // The early form of this very call — same id, same path, no arguments.
-      // `dropSupersededInFlightToolUses` retires it when the real one lands.
-      input: { file_path: data.path, [IN_FLIGHT_TOOL_INPUT_MARKER]: true },
-      /*
-       * 这次调用的**不动的计时起点**(daemon 那边是 `content_block_start` 那一刻)。
-       *
-       * 少了它,`build-turn-blocks` 的 `spanElapsed(undefined, liveEndMs)` 返回
-       * null,行上那一格秒数是空的 —— 文件名在,秒表不走。`Edit` / `MultiEdit` /
-       * `NotebookEdit` / `replace` **只有**这一条早期事件(在途算不出 `−M`,所以
-       * `tool_input_progress` 一条都不发),它们没有第二次机会补上起点。
-       *
-       * 不是数字就当没有:宁可这一行没有秒表,也不能因为一个脏字段整行不上屏 ——
-       * 「调用开始就上屏」是红线,秒表是红线的一半。
-       */
-      ...(typeof data.startedAt === 'number' ? { startedAt: data.startedAt } : {}),
-    };
-  }
-  /*
-   * 同一条早期形态,**加上已经写了多少行**(W120)。行数走 `pixo_diff_stat` ——
-   * `diffStat` 认这个字段(codex 也是从这里进来的),于是行上那一格 `+N −0` 和
-   * 落定后走的是同一段渲染,一个新文案 key 都不用加。
-   *
-   * `removed` 写 0 不是拿 0 冒充:整份写下去的工具落定后 `diffStat` 给的就是
-   * `{ added, removed: 0 }`,这里逐字同一个形状。算不出 `−M` 的 `Edit` 那一档
-   * daemon 根本不发这条事件(见 `tool-input-path-scanner.ts`)。
-   *
-   * `startedAt` 是这次调用的**不动的起点**,秒数由 `build-turn-blocks` 在客户端
-   * 每秒算一次 —— daemon 不为了让秒数动而每秒推事件。
-   */
-  if (
-    t === 'tool_input_progress' &&
-    typeof data.id === 'string' &&
-    typeof data.name === 'string' &&
-    typeof data.path === 'string' &&
-    data.path.length > 0 &&
-    typeof data.lines === 'number' &&
-    Number.isInteger(data.lines) &&
-    data.lines >= 0
-  ) {
-    return {
-      kind: 'tool_use',
-      id: data.id,
-      name: data.name,
-      input: {
-        file_path: data.path,
-        pixo_diff_stat: { added: data.lines, removed: 0 },
-        [IN_FLIGHT_TOOL_INPUT_MARKER]: true,
-      },
-      ...(typeof data.startedAt === 'number' ? { startedAt: data.startedAt } : {}),
-    };
-  }
-  /*
-   * ACP 那条线的早期形态 —— 一次**已经开始、还没结束**的调用。
-   *
-   * 上面两条是 claude 专属的:它的入参是流式的,所以能提前说的只有「写哪个文件」
-   * 和「写了多少行」。ACP 的 agent 发的是整帧状态(`pending` → `in_progress` →
-   * 终态),OD 以前只转写最后一帧 —— 202 次真实 AMR 调用里,**每一次的整个生命
-   * 周期都不可见**,855 秒的工具时间对着一个空壳,最长那次 222 秒。
-   *
-   * 于是这里 `input` 是**整个入参对象**,不是一个路径:占掉 58% 隐藏时长的是
-   * bash,那一行上有意义的是命令,不是文件。也因此这条事件会**重复**到 ——
-   * 工具名和路径都是 ACP 从 `kind`/`title`/`locations` 推出来的,后一帧可能推得
-   * 更准。`dropSupersededInFlightToolUses` 按 id 留**最后一条**,所以先猜后改
-   * 是原地覆盖,不会多画一行。
-   */
-  if (
-    t === 'tool_in_flight' &&
-    typeof data.id === 'string' &&
-    typeof data.name === 'string' &&
-    typeof data.startedAt === 'number'
-  ) {
-    const input = data.input && typeof data.input === 'object' && !Array.isArray(data.input)
-      ? (data.input as Record<string, unknown>)
-      : {};
-    return {
-      kind: 'tool_use',
-      id: data.id,
-      name: data.name,
-      input: {
-        ...input,
-        // 还在跑的那一段输出。挂在 `input` 上而不是造一条 `tool_result`,是因为
-        // 有结果就等于「这一行结束了」—— 行会立刻不再是 pending,秒表停住,
-        // 而它明明还在跑。
-        ...(typeof data.output === 'string' && data.output
-          ? { [IN_FLIGHT_TOOL_OUTPUT_KEY]: data.output }
-          : {}),
-        [IN_FLIGHT_TOOL_INPUT_MARKER]: true,
-      },
-      startedAt: data.startedAt,
-    };
-  }
-  if (t === 'tool_use' && typeof data.id === 'string' && typeof data.name === 'string') {
-    // Carry the call's start/finish clock through. The daemon stamps both at its
-    // single agent-event choke point; dropping them here was the second place the
-    // timing was lost (the first was the SSE payload), which is why tool rows never
-    // showed a duration. Only pass numbers — a missing end means "unknown", and the
-    // UI must render nothing rather than `0.0s`.
-    return {
-      kind: 'tool_use',
-      id: data.id,
-      name: data.name,
-      input: normalizeToolInput(data.input),
-      ...(typeof data.startedAt === 'number' ? { startedAt: data.startedAt } : {}),
-    };
-  }
-  if (t === 'tool_result' && typeof data.toolUseId === 'string') {
-    return {
-      kind: 'tool_result',
-      toolUseId: data.toolUseId,
-      content: String(data.content ?? ''),
-      isError: Boolean(data.isError),
-      ...(typeof data.completedAt === 'number' ? { completedAt: data.completedAt } : {}),
-      ...(data.stoppedByAgent === true ? { stoppedByAgent: true } : {}),
-    };
-  }
   if (t === 'usage') {
     const usage = (data.usage ?? {}) as Record<string, number>;
     return {

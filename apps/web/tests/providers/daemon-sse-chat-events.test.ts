@@ -6,7 +6,7 @@
  * same frame; `apps/daemon/tests/run-event-table.test.ts` holds that side to it.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { exampleAgentPayloads, savedChatEvent } from '@openpixo/contracts';
+import { exampleAgentPayloads, liveChatEvent, savedChatEvent } from '@openpixo/contracts';
 import { reattachDaemonRun } from '../../src/providers/daemon';
 import type { AgentEvent } from '../../src/types';
 
@@ -43,7 +43,8 @@ describe('a live chat and the saved message', () => {
   it.each(agentFrames.map(([, data]) => [(data as { type: string }).type, data]))('agree on %s', async (_type, data) => {
     const saved = savedChatEvent('agent', data);
     const { events } = await liveChat([['agent', data]]);
-    if (saved) expect(JSON.parse(JSON.stringify(events))).toEqual([saved]);
+    if (saved) expect(events).toStrictEqual([saved]);
+    else expect(events).toHaveLength(liveChatEvent('agent', data, 0) ? 1 : 0);
   });
 
   it.each([

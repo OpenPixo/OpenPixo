@@ -42,6 +42,13 @@ export const exampleChatSseEvents: ChatSseEvent[] = [
 export const exampleAgentPayloads = {
   status: { type: 'status', label: 'initializing', model: 'claude-opus' },
   thinking_start: { type: 'thinking_start' },
+  thinking_tokens: { type: 'thinking_tokens', tokens: 1_200 },
+  tool_use: { type: 'tool_use', id: 'tool_1', name: 'Write', input: { filePath: 'game.js', content: 'start();' }, startedAt: 1_713_000_000_000 },
+  tool_input_delta: { type: 'tool_input_delta', id: 'tool_1', name: 'Write', delta: '{"file_pa' },
+  tool_input_target: { type: 'tool_input_target', id: 'tool_1', name: 'Write', path: 'game.js', startedAt: 1_713_000_000_000 },
+  tool_input_progress: { type: 'tool_input_progress', id: 'tool_1', name: 'Write', path: 'game.js', lines: 42, startedAt: 1_713_000_000_000 },
+  tool_in_flight: { type: 'tool_in_flight', id: 'tool_2', name: 'Bash', input: { command: 'npm test' }, startedAt: 1_713_000_000_000, output: 'ok 1' },
+  tool_result: { type: 'tool_result', toolUseId: 'tool_1', content: 'written', isError: false, completedAt: 1_713_000_001_000, stoppedByAgent: true },
   fabricated_role_marker: { type: 'fabricated_role_marker', marker: '## user' },
   tool_loop: { type: 'tool_loop', reason: 'repeated-failure', action: 'halt', toolName: 'Edit', signature: 'Edit game.js', count: 6 },
   text_delta: { type: 'text_delta', delta: 'Hello' },

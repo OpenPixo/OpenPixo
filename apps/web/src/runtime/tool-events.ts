@@ -1,3 +1,5 @@
+import { IN_FLIGHT_TOOL_INPUT_MARKER, IN_FLIGHT_TOOL_OUTPUT_KEY } from '@openpixo/contracts';
+
 import type { AgentEvent } from '../types';
 
 import { isSnapshotTool } from './chat/tool-kind';
@@ -32,30 +34,14 @@ export function dedupeToolUsesById(events: AgentEvent[] | undefined): AgentEvent
 }
 
 /**
- * 「入参还在传」的那一档写文件调用,在 `input` 上带的记号。
+ * 一次还没落定的调用在 `input` 上带的两个记号。
  *
- * daemon 在路径刚够完整时发一条 `tool_input_target`(几十字节,原始入参一个字节
- * 都不出 daemon);`providers/daemon.ts` 把它翻成**同一次调用的早期形态** ——
- * 一个只带 `file_path` 的 `tool_use`。这样动词、图标、文件名按钮全部复用已有的
- * `buildToolRow` / `ToolRow`,不新增文案 key,也不新增渲染分支:提前那一行长得
- * 就是最终那一行**减去** `+N −M`(那个要 `content` 才算得出来)。
- *
- * 记号放在 `input` 里而不是事件顶层,是因为 `input` 是 `unknown` ——
- * 早期形态因此是一个**合法的** `tool_use`,不用把 `PersistedAgentEvent` 撑宽成
- * 一个「落了库就不成立」的形状。它也从来不落库(daemon 那边
- * `runSseEventToPersistedAgentEvent` 直接丢掉 `tool_input_target`)。
+ * daemon 报出一次调用的早期形态(写哪个文件、写了多少行、正在跑什么),contracts 的
+ * `AGENT_EVENTS` 把它翻成**同一个 id** 的 `tool_use`,于是动词、图标、文件名按钮全部复用
+ * `buildToolRow` / `ToolRow`。记号放在 `input` 里,因为 `input` 是 `unknown`:早期形态
+ * 因此是一个合法的 `tool_use`,而且它从来不落库。
  */
-export const IN_FLIGHT_TOOL_INPUT_MARKER = 'pixo_input_streaming';
-
-/**
- * 早期形态上「到目前为止跑出来的输出」,ACP 那条线用(`tool_in_flight`)。
- *
- * 为什么不发一条 `tool_result`:`buildToolRow` 拿 `result == null` 判 `pending`,
- * 给一次还在跑的调用配个结果,行会立刻不再是 pending —— 秒表停住、状态显示成
- * 已完成,而命令还在跑。放在 `input` 上就只是「这一行现在知道的事情」多了一件,
- * 和文件名、命令是同一档,行本身仍然是未完成态。
- */
-export const IN_FLIGHT_TOOL_OUTPUT_KEY = 'pixo_output_streaming';
+export { IN_FLIGHT_TOOL_INPUT_MARKER, IN_FLIGHT_TOOL_OUTPUT_KEY };
 
 /** 这条 `tool_use` 是不是「入参还没传完」的早期形态。 */
 export function isInFlightToolUse(event: AgentEvent): boolean {

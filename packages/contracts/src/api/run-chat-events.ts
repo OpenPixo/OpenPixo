@@ -106,7 +106,19 @@ type Fields = Record<string, unknown>;
 /** An event no chat keeps has no chat form; every other rule says how to build it. */
 type RunEventRule =
   | { delivery: 'neither' }
-  | { delivery: Exclude<ChatEventDelivery, 'neither'>; toChatEvent: (data: Fields) => PersistedAgentEvent | null };
+  | {
+      delivery: Exclude<ChatEventDelivery, 'neither'>;
+      toChatEvent: (data: Fields, receivedAt: number) => PersistedAgentEvent | null;
+    };
+
+/** On the `input` of a `tool_use` whose call is still being written or is still running. */
+export const IN_FLIGHT_TOOL_INPUT_MARKER = 'pixo_input_streaming';
+
+/**
+ * What an in-flight call has printed so far. On `input` and not in a `tool_result`,
+ * because a result means the call is over: the row would stop its clock and read "done".
+ */
+export const IN_FLIGHT_TOOL_OUTPUT_KEY = 'pixo_output_streaming';
 
 /** Every agent event the daemon sends on the `agent` stream event, by `type`. */
 export const AGENT_EVENTS = {
@@ -121,6 +133,63 @@ export const AGENT_EVENTS = {
   thinking_delta: {
     delivery: 'both',
     toChatEvent: (data) => (typeof data.delta === 'string' ? { kind: 'thinking', text: data.delta } : null),
+  },
+  /**
+   * How far the current thinking block has come. Stamped with the browser's own clock:
+   * the chat asks whether the number moved recently, and a daemon clock would add its skew.
+   */
+  thinking_tokens: {
+    delivery: 'live',
+    toChatEvent: (data, receivedAt) => {
+      const tokens = finite(data.tokens);
+      return tokens === undefined ? null : { kind: 'thinking_tokens', tokens, at: receivedAt };
+    },
+  },
+  /** `startedAt` and `completedAt` time the row; without both it shows no duration. */
+  tool_use: { delivery: 'both', toChatEvent: (data) => toolUse(data, toolInput(data.input)) },
+  tool_result: {
+    delivery: 'both',
+    toChatEvent: (data) => {
+      if (typeof data.toolUseId !== 'string') return null;
+      const completedAt = finite(data.completedAt);
+      return {
+        kind: 'tool_result',
+        toolUseId: data.toolUseId,
+        content: String(data.content ?? ''),
+        isError: Boolean(data.isError),
+        ...(completedAt === undefined ? {} : { completedAt }),
+        ...(data.stoppedByAgent === true ? { stoppedByAgent: true } : {}),
+      };
+    },
+  },
+  /** A half-written fragment of a call. The browser counts its arrival as a sign of life. */
+  tool_input_delta: { delivery: 'neither' },
+  /**
+   * The three early forms of a call. Each is a `tool_use` with the id of the finished one,
+   * which replaces it, so a saved copy would leave a second row for one call.
+   *
+   * First the file a call is about to write, then how many lines are written so far.
+   * `pixo_diff_stat` is what a finished whole-file write shows too, so the number does not
+   * jump when the call lands.
+   */
+  tool_input_target: {
+    delivery: 'live',
+    toChatEvent: (data) => (typeof data.path === 'string' && data.path ? inFlightToolUse(data, { file_path: data.path }) : null),
+  },
+  tool_input_progress: {
+    delivery: 'live',
+    toChatEvent: (data) => {
+      if (typeof data.path !== 'string' || !data.path || !Number.isInteger(data.lines) || Number(data.lines) < 0) return null;
+      return inFlightToolUse(data, { file_path: data.path, pixo_diff_stat: { added: data.lines, removed: 0 } });
+    },
+  },
+  /** A call that is running, with its whole input: for a command that is the useful part. */
+  tool_in_flight: {
+    delivery: 'live',
+    toChatEvent: (data) => (finite(data.startedAt) === undefined ? null : inFlightToolUse(data, {
+      ...fieldsOf(data.input),
+      ...(typeof data.output === 'string' && data.output ? { [IN_FLIGHT_TOOL_OUTPUT_KEY]: data.output } : {}),
+    })),
   },
   /** Kept with the message so a reloaded turn checks its done markers against the same key. */
   done_key: {
@@ -202,14 +271,15 @@ export const RUN_STREAM_EVENTS = {
   },
 } satisfies Partial<Record<Exclude<ChatSseEvent['event'], 'agent'>, RunEventRule>>;
 
-/** The chat event a live chat adds for one stream event, or null when it adds none. */
-export function liveChatEvent(event: string, data: unknown): PersistedAgentEvent | null {
-  return chatEventFor(event, data, 'live');
+/** The chat event a live chat adds for one stream event received at `receivedAt`, or null when it adds none. */
+export function liveChatEvent(event: string, data: unknown, receivedAt: number): PersistedAgentEvent | null {
+  return chatEventFor(event, data, 'live', receivedAt);
 }
 
 /** The chat event a saved message keeps for one stream event, or null when it keeps none. */
 export function savedChatEvent(event: string, data: unknown): PersistedAgentEvent | null {
-  return chatEventFor(event, data, 'saved');
+  // Only live progress is stamped with its arrival, and that is never saved.
+  return chatEventFor(event, data, 'saved', 0);
 }
 
 /** The attempt a reconnect status counts, in either wording, or null for any other status. */
@@ -256,11 +326,11 @@ export function hasRunEventRule(event: string, data: unknown): boolean {
   return runEventRule(event, fieldsOf(data)) !== undefined;
 }
 
-function chatEventFor(event: string, data: unknown, surface: 'live' | 'saved'): PersistedAgentEvent | null {
+function chatEventFor(event: string, data: unknown, surface: 'live' | 'saved', receivedAt: number): PersistedAgentEvent | null {
   const fields = fieldsOf(data);
   const rule = runEventRule(event, fields);
   if (!rule || rule.delivery === 'neither') return null;
-  const chatEvent = rule.toChatEvent(fields);
+  const chatEvent = rule.toChatEvent(fields, receivedAt);
   if (!chatEvent) return null;
   const delivery = chatEvent.kind === 'status' ? statusLabelRule(chatEvent.label).delivery : rule.delivery;
   return delivery === 'both' || delivery === surface ? chatEvent : null;
@@ -276,6 +346,22 @@ function statusFrom(label: string, data: Fields): PersistedAgentEvent {
   return { kind: 'status', label, ...(detail ? { detail } : {}) };
 }
 
+function toolUse(data: Fields, input: unknown): PersistedAgentEvent | null {
+  if (typeof data.id !== 'string' || typeof data.name !== 'string') return null;
+  const startedAt = finite(data.startedAt);
+  return { kind: 'tool_use', id: data.id, name: data.name, input, ...(startedAt === undefined ? {} : { startedAt }) };
+}
+
+function inFlightToolUse(data: Fields, input: Fields): PersistedAgentEvent | null {
+  return toolUse(data, { ...input, [IN_FLIGHT_TOOL_INPUT_MARKER]: true });
+}
+
+/** Some runtimes write `filePath`; the chat reads `file_path`. */
+function toolInput(input: unknown): unknown {
+  const { filePath } = fieldsOf(input);
+  return typeof filePath === 'string' ? { ...fieldsOf(input), file_path: filePath } : input;
+}
+
 function runEventRule(event: string, fields: Fields): RunEventRule | undefined {
   return event === 'agent' ? own(AGENT_EVENTS, fields.type) : own(RUN_STREAM_EVENTS, event);
 }
@@ -287,6 +373,10 @@ function own<T>(table: Record<string, T>, name: unknown): T | undefined {
 
 function fieldsOf(value: unknown): Fields {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Fields : {};
+}
+
+function finite(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
 function nonBlankStrings(value: unknown): string[] {

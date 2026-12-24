@@ -4,6 +4,8 @@ import { MAX_ARTIFACT_FOCUS_SHOW } from '../src/api/artifact-focus-marker';
 import { MAX_NEXT_STEP_SUGGESTIONS } from '../src/api/next-step-marker';
 import {
   AGENT_EVENTS,
+  IN_FLIGHT_TOOL_INPUT_MARKER,
+  IN_FLIGHT_TOOL_OUTPUT_KEY,
   STATUS_LABELS,
   agentReconnectProgress,
   drawsStatusRow,
@@ -12,15 +14,17 @@ import {
   pendingAgentReconnect,
   savedChatEvent,
   statusLabelRule,
+  type ChatEventDelivery,
 } from '../src/api/run-chat-events';
 import type { PersistedAgentEvent } from '../src/api/chat';
 
-const live = (data: unknown) => liveChatEvent('agent', data);
+const RECEIVED_AT = 1_713_000_002_000;
+const live = (data: unknown) => liveChatEvent('agent', data, RECEIVED_AT);
 const saved = (data: unknown) => savedChatEvent('agent', data);
 
 describe('the live chat and the saved message', () => {
   it.each(Object.entries(exampleAgentPayloads))('agree on %s', (type, payload) => {
-    const delivery = AGENT_EVENTS[type as keyof typeof AGENT_EVENTS].delivery;
+    const delivery = AGENT_EVENTS[type as keyof typeof AGENT_EVENTS].delivery as ChatEventDelivery;
     if (delivery === 'both') {
       expect(live(payload)).not.toBeNull();
       // Compared as stored JSON: a key the live event carries as undefined is a difference.
@@ -32,9 +36,9 @@ describe('the live chat and the saved message', () => {
   });
 
   it('agree on plain output, and an empty chunk is no event', () => {
-    expect(liveChatEvent('stdout', { chunk: 'plain' })).toEqual({ kind: 'text', text: 'plain' });
+    expect(liveChatEvent('stdout', { chunk: 'plain' }, RECEIVED_AT)).toEqual({ kind: 'text', text: 'plain' });
     expect(savedChatEvent('stdout', { chunk: 'plain' })).toEqual({ kind: 'text', text: 'plain' });
-    expect(liveChatEvent('stdout', { chunk: '' })).toBeNull();
+    expect(liveChatEvent('stdout', { chunk: '' }, RECEIVED_AT)).toBeNull();
     expect(savedChatEvent('stdout', {})).toBeNull();
   });
 });
@@ -58,6 +62,49 @@ describe('text and turn markers', () => {
       { type: 'artifact_focus', open: '', show: [''] },
       { type: 'done_key', key: '' },
       { type: 'text_delta' },
+    ]) {
+      expect(live(data)).toBeNull();
+      expect(saved(data)).toBeNull();
+    }
+  });
+});
+
+describe('tool calls', () => {
+  it('shows a call while it is written and while it runs, under the id of the finished one', () => {
+    const marker = { [IN_FLIGHT_TOOL_INPUT_MARKER]: true };
+    const startedAt = 1_713_000_000_000;
+    expect(live(exampleAgentPayloads.tool_input_target)).toEqual({ kind: 'tool_use', id: 'tool_1', name: 'Write', input: { file_path: 'game.js', ...marker }, startedAt });
+    expect(live(exampleAgentPayloads.tool_input_progress)).toEqual({
+      kind: 'tool_use', id: 'tool_1', name: 'Write', input: { file_path: 'game.js', pixo_diff_stat: { added: 42, removed: 0 }, ...marker }, startedAt,
+    });
+    expect(live(exampleAgentPayloads.tool_in_flight)).toEqual({
+      kind: 'tool_use', id: 'tool_2', name: 'Bash', input: { command: 'npm test', [IN_FLIGHT_TOOL_OUTPUT_KEY]: 'ok 1', ...marker }, startedAt,
+    });
+  });
+
+  it('shows a file as soon as it is known, even without a start time', () => {
+    expect(live({ type: 'tool_input_target', id: 't', name: 'Edit', path: 'a.js', startedAt: null })).toStrictEqual({
+      kind: 'tool_use', id: 't', name: 'Edit', input: { file_path: 'a.js', [IN_FLIGHT_TOOL_INPUT_MARKER]: true },
+    });
+  });
+
+  it('reads either spelling of the file path', () => {
+    expect(saved(exampleAgentPayloads.tool_use)).toMatchObject({ input: { filePath: 'game.js', file_path: 'game.js' } });
+    expect(saved({ type: 'tool_use', id: 't', name: 'Bash', input: 'ls' })).toStrictEqual({ kind: 'tool_use', id: 't', name: 'Bash', input: 'ls' });
+  });
+
+  it('stamps thinking progress with the time it arrived', () => {
+    expect(live(exampleAgentPayloads.thinking_tokens)).toEqual({ kind: 'thinking_tokens', tokens: 1_200, at: RECEIVED_AT });
+  });
+
+  it('drops a call without the fields its row needs', () => {
+    for (const data of [
+      { type: 'tool_use', id: 't' },
+      { type: 'tool_result', content: 'x' },
+      { type: 'tool_input_target', id: 't', name: 'Write', path: '' },
+      { type: 'tool_input_progress', id: 't', name: 'Write', path: 'a.js', lines: 1.5 },
+      { type: 'tool_in_flight', id: 't', name: 'Bash', input: {} },
+      { type: 'thinking_tokens', tokens: 'many' },
     ]) {
       expect(live(data)).toBeNull();
       expect(saved(data)).toBeNull();
@@ -95,7 +142,7 @@ describe('status labels', () => {
 
   it('a run error is saved at once; the live chat adds its own when the run ends', () => {
     const error = { error: { message: 'Model overloaded', code: 'UPSTREAM' }, stderrTail: ' tail \n' };
-    expect(liveChatEvent('error', error)).toBeNull();
+    expect(liveChatEvent('error', error, RECEIVED_AT)).toBeNull();
     expect(savedChatEvent('error', error)).toEqual({ kind: 'status', label: 'error', detail: 'Model overloaded', code: 'UPSTREAM', stderrTail: 'tail' });
     expect(savedChatEvent('error', { message: 'Old shape' })).toEqual({ kind: 'status', label: 'error', detail: 'Old shape' });
   });
@@ -142,6 +189,6 @@ describe('anything else on the wire', () => {
       expect(live(data)).toBeNull();
       expect(saved(data)).toBeNull();
     }
-    expect(liveChatEvent('toString', {})).toBeNull();
+    expect(liveChatEvent('toString', {}, RECEIVED_AT)).toBeNull();
   });
 });
