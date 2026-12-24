@@ -18,7 +18,7 @@ import { ProjectCheckpointHistory } from './checkpoints/ProjectCheckpointHistory
 import { useProjectCheckpoints } from './checkpoints/useProjectCheckpoints';
 import { UndoLastTurnDialog } from './chat/UndoLastTurnDialog';
 import { lastTurnFirstRunId } from '../runtime/chat/last-turn-run';
-import { continueTurnPrompt } from '../runtime/chat/continue-turn-prompt';
+import { continueTurnPrompt, CUT_SHORT_DETAIL } from '../runtime/chat/continue-turn-prompt';
 import { createQueuedSteerer, type QueuedSteerHost } from '../runtime/chat/queued-steer';
 import { turnStartBaseline } from '../runtime/turn-baseline';
 import type { ComposerSlashAction } from './ChatComposer';
@@ -2737,7 +2737,7 @@ export function ProjectView({
           ? t('notify.successTitle')
           : t('notify.failureTitle');
         const fallbackBody = cutShort
-          ? t(cutShort === 'output_limit' ? 'assistant.cutShortOutputDetail' : 'assistant.cutShortStepsDetail')
+          ? t(CUT_SHORT_DETAIL[cutShort])
           : status === 'succeeded'
           ? t('notify.successBody')
           : t('notify.failureBody');

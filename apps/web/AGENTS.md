@@ -47,6 +47,7 @@ Before changing rendering, tool calls or execution records, read [the design and
 
 ### Run status, assets and changes
 
+- `runtime/chat/run-consumer.ts` builds the callbacks for following a run, on every agent and on an own API key, new or picked up after a reload. Recovery goes by the message's `runId`, never by the current setting.
 - Keep the fixed-height `RunStatusLine` above the composer in `composerNode`. `runtime/chat/run-status.ts` describes current activity without repeating the step number. A pending question can turn the line into a jump button while the composer still accepts typed answers.
 - `AssetGallery` and `TurnChanges` sit outside the execution record. Match new generation paths to `runtime/chat/turn-assets.ts` and `turn-changes.ts`. See [inline assets and status](../../specs/current/chat-inline-assets-and-run-status.md).
 
