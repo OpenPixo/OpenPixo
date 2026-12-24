@@ -487,7 +487,7 @@ import { registerCloudSkillsRoutes } from './cloud-skills/routes.js';
 import { CloudSkillsService } from './cloud-skills/service.js';
 import { registerSoundLibraryRoutes } from './sound-library/routes.js';
 import { SoundLibraryService } from './sound-library/service.js';
-import { chooseOpenPixoAutoRunModel } from './openpixo-agent/auto-model.js';
+import { chooseOpenPixoAutoRunModel, openPixoAutoPlanFallback } from './openpixo-agent/auto-model.js';
 import { contextLimitsForRun } from './runtimes/context-limits.js';
 import { gameRecipePromptEntries } from './recipes/catalog.js';
 import { registerProjectRoutes, registerProjectArtifactRoutes, registerProjectFileRoutes, registerProjectUploadRoutes } from './routes/project/index.js';
@@ -6231,7 +6231,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       if (openpixoAgentRun) {
         // Auto has no effort of its own: each model it picks runs at its default.
         const token = openPixoAgentGateway.open(runId, (event) => send('agent', event), openpixoAgentAuto ? null : openpixoAgentEffort(reasoning),
-          agentRunContext(promptContext.engine, turn.kind === 'planning'));
+          agentRunContext(promptContext.engine, turn.kind === 'planning'), openPixoAutoPlanFallback(db, run, openpixoAgentAuto));
         runSecrets.push(token);
         openpixoAgentEnv = { [OPENPIXO_AGENT_TOKEN_ENV]: token };
         onRunFinalize(run, () => openPixoAgentGateway.close(runId));

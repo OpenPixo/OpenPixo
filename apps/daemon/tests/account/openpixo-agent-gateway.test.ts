@@ -2,7 +2,7 @@ import express from 'express';
 import sharp from 'sharp';
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { OpenPixoAgentUsageEvent } from '@openpixo/contracts';
 import { OpenPixoAgentGateway, OPENPIXO_AGENT_PROXY_PATH, OPENPIXO_AGENT_TOKEN_ENV } from '../../src/openpixo-agent/gateway.js';
 import { agentModels, agentRequestUsage } from '../../src/account/agent-gateway.js';
@@ -235,6 +235,59 @@ describe('OpenPixo agent gateway', () => {
     const third = gateway.open('run-agent-0003', () => {});
     expect((await chat(third)).status).toBe(429);
     expect(gateway.terminalError('run-agent-0003')).toBeNull();
+  });
+
+  describe('when the cloud refuses the model Auto writes a plan with', () => {
+    const PLAN = 'openpixo-agent-claude-sonnet-5-5';
+    const FLASH = 'openpixo-agent-flash';
+    const paused = { status: 503, body: { error: { code: 'AGENT_PAUSED', message: 'The OpenPixo agent is temporarily unavailable.' } } };
+    const plan = { model: PLAN, stream: true, messages: [{ role: 'user', content: 'Write the plan.' }] };
+    const models = (harness: Awaited<ReturnType<typeof setup>>['harness']) => harness.cloud.requests
+      .filter((request) => request.url.pathname.endsWith('/chat/completions')).map((request) => request.body.model);
+
+    it('answers the same request on the fallback model and keeps the run there', async () => {
+      const { harness, gateway, chat } = await setup();
+      await harness.signIn();
+      harness.cloud.handlers.set(CHAT_ROUTE, (request) => request.body.model === PLAN ? paused
+        : { raw: VENDOR_STREAM, headers: { 'Content-Type': 'text/event-stream' } });
+      const switched = vi.fn();
+      const token = gateway.open(RUN, () => {}, null, null, { from: PLAN, to: FLASH, switched });
+      const first = await chat(token, plan);
+      expect(first.status).toBe(200);
+      expect(await first.text()).toBe(VENDOR_STREAM);
+      expect((await chat(token, plan)).status).toBe(200);
+      expect(models(harness)).toEqual([PLAN, FLASH, FLASH]);
+      expect(harness.cloud.requests.at(-1)!.body).toMatchObject({ stream: true, messages: plan.messages });
+      expect(switched).toHaveBeenCalledTimes(1);
+      expect(gateway.terminalError(RUN)).toBeNull();
+    });
+
+    it('fails the run when the fallback is refused too, and does not call that a switch', async () => {
+      const { harness, gateway, chat } = await setup();
+      await harness.signIn();
+      harness.cloud.handlers.set(CHAT_ROUTE, () => paused);
+      const switched = vi.fn();
+      const token = gateway.open(RUN, () => {}, null, null, { from: PLAN, to: FLASH, switched });
+      expect((await chat(token, plan)).status).toBe(403);
+      expect(models(harness)).toEqual([PLAN, FLASH]);
+      expect(switched).not.toHaveBeenCalled();
+      expect(gateway.terminalError(RUN)).toMatchObject({ code: 'HOSTED_AGENT_UNAVAILABLE' });
+    });
+
+    it('leaves a model the user chose alone, and a refusal that passes by itself', async () => {
+      const { harness, gateway, chat } = await setup();
+      await harness.signIn();
+      harness.cloud.handlers.set(CHAT_ROUTE, () => paused);
+      expect((await chat(gateway.open(RUN, () => {}), plan)).status).toBe(403);
+      expect(models(harness)).toEqual([PLAN]);
+
+      harness.cloud.handlers.set(CHAT_ROUTE, () => ({ status: 429, body: { error: { code: 'AGENT_RATE_LIMITED', message: 'Too many.' } } }));
+      const switched = vi.fn();
+      const busy = gateway.open('run-agent-0002', () => {}, null, null, { from: PLAN, to: FLASH, switched });
+      expect((await chat(busy, plan)).status).toBe(429);
+      expect(models(harness)).toEqual([PLAN, PLAN]);
+      expect(switched).not.toHaveBeenCalled();
+    });
   });
 
   it('refuses a signed-out run without contacting the agent gateway', async () => {

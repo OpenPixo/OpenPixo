@@ -457,6 +457,7 @@ fits it like the agent's own pictures and sends it with the question through the
 state, so its usage joins the run's hosted totals and out of credits fails the run as usual.
 Once the cloud lists a tool with id `look`, the route sends the question and image to that tool
 instead, and the look instructions live in the cloud; an older cloud still gets the app's own body.
+When the cloud refuses the viewer's model, Flash answers the look with the app's own body and the run goes on.
 
 ## Cloud skills, cloud tools and the run context tag (hosted agent)
 

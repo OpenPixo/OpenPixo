@@ -103,7 +103,10 @@ configured API providers remain available through this path. They are provider
 choices, not additional CLI runtimes. See [headless BYOK](headless-byok.md).
 
 `openpixo-agent` uses bundled OpenCode and the signed-in account through
-the daemon's local gateway. For project memory, see the [project notes
+the daemon's local gateway. Auto writes a new game's plan with a stronger model
+(`openpixo-agent/auto-model.ts`). When the cloud refuses that model, the gateway
+sends the same request to Flash, and the rest of that game's plan stays there. A
+model the user picked is never replaced; its run fails and says so. For project memory, see the [project notes
 contract](prompt-composition.md#host-contracts-that-remain). The daemon
 snapshots the first available `AGENTS.md`, `CLAUDE.md` or `CONTEXT.md` in the
 project folder. Resuming a session keeps the snapshot and flags changed notes

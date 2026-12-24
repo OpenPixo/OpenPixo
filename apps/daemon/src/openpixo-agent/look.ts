@@ -5,7 +5,7 @@ import {
   type CloudToolCloudRequest, type CloudToolResponse, type ImageLookRequest, type ImageLookResponse,
 } from '@openpixo/contracts';
 import { record } from '../account/supabase.js';
-import type { OpenPixoAgentGateway } from './gateway.js';
+import { MODEL_REFUSED, type GatewaySideRequestResult, type OpenPixoAgentGateway } from './gateway.js';
 import { fitImageDataUrl, MAX_ONE_IMAGE_BYTES, type FittedImageCache } from './inline-images.js';
 
 /**
@@ -18,6 +18,8 @@ import { fitImageDataUrl, MAX_ONE_IMAGE_BYTES, type FittedImageCache } from './i
 /** Short answers: the agent asks again for more. */
 const LOOK_MAX_TOKENS = 800;
 const LOOK_FALLBACK_MODELS = ['openpixo-agent-claude-haiku-5-5', 'openpixo-agent-flash'] as const;
+/** Who looks when the cloud refuses the viewer itself: a model of another vendor. */
+const LOOK_WHEN_REFUSED_MODEL = 'openpixo-agent-flash';
 const LOOK_SYSTEM_PROMPT = [
   'You are the eyes of an agent that is building a video game and cannot see images itself.',
   'Answer its question about this one image, and only that question.',
@@ -106,13 +108,16 @@ function lookErrorCode(code: string, status: number): string {
 
 /** Sends one look for a running hosted run and returns its answer and what it cost. */
 export async function lookThroughGateway(gateway: OpenPixoAgentGateway, runId: string, question: string, dataUrl: string,
-  signal: AbortSignal): Promise<ImageLookResponse> {
-  const candidates = [OPENPIXO_AGENT_IMAGE_VIEWER_MODEL, ...LOOK_FALLBACK_MODELS];
+  signal: AbortSignal, candidates: readonly string[] = [OPENPIXO_AGENT_IMAGE_VIEWER_MODEL, ...LOOK_FALLBACK_MODELS]): Promise<ImageLookResponse> {
   let lastFailure: ImageLookError | null = null;
+  let refused: string | null = null;
   for (let i = 0; i < candidates.length; i++) {
     const candidate = candidates[i]!;
+    // The viewer is listed twice so that a passing failure gets a second try. A refusal does not pass.
+    if (candidate === refused) continue;
     const result = await gateway.sideRequest(runId, Buffer.from(JSON.stringify(imageLookBody(question, dataUrl, candidate))), signal);
     if (!result.ok) {
+      if (result.code === MODEL_REFUSED) refused = candidate;
       const err = new ImageLookError(result.status, lookErrorCode(result.code, result.status), result.message);
       if (result.status < 500 || i === candidates.length - 1 || signal.aborted) throw err;
       lastFailure = err;
@@ -142,13 +147,27 @@ export function cloudToolAnswer(response: unknown): string {
 }
 
 /**
+ * One look through the cloud's own look tool. When the cloud refuses the model behind it, the app's
+ * prompt asks another model, so the agent is not left without eyes.
+ */
+export async function lookThroughCloudTool(gateway: OpenPixoAgentGateway, runId: string, tool: string, question: string, dataUrl: string,
+  signal: AbortSignal): Promise<ImageLookResponse> {
+  const result = await gateway.toolRequest(runId, tool, Buffer.from(JSON.stringify({ question, image: dataUrl } satisfies CloudToolCloudRequest)), signal);
+  if (!result.ok && result.code === MODEL_REFUSED) return lookThroughGateway(gateway, runId, question, dataUrl, signal, [LOOK_WHEN_REFUSED_MODEL]);
+  return { ...cloudToolResponse(result), model: tool };
+}
+
+/**
  * One cloud tool call for a running hosted run (`pixo tool`, and `pixo look` once the cloud holds
  * the look prompt). The cloud keeps the tool's instructions; only the question, the input and the
  * short answer cross the daemon.
  */
 export async function cloudToolThroughGateway(gateway: OpenPixoAgentGateway, runId: string, tool: string,
   body: CloudToolCloudRequest, signal: AbortSignal): Promise<CloudToolResponse> {
-  const result = await gateway.toolRequest(runId, tool, Buffer.from(JSON.stringify(body)), signal);
+  return cloudToolResponse(await gateway.toolRequest(runId, tool, Buffer.from(JSON.stringify(body)), signal));
+}
+
+function cloudToolResponse(result: GatewaySideRequestResult): CloudToolResponse {
   if (!result.ok) throw new ImageLookError(result.status, lookErrorCode(result.code, result.status), result.message);
   const answer = cloudToolAnswer(result.body);
   if (!answer) throw new ImageLookError(502, 'UPSTREAM_UNAVAILABLE', 'The tool gave no answer. Ask again with a more specific question.');

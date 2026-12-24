@@ -11,7 +11,7 @@ import { getProject } from '../db.js';
 import { gameVerifyArtifact, gameVerifyArtifactDir } from '../game/verify-store.js';
 import { createToolRequestAuth } from '../http/tool-request-auth.js';
 import type { OpenPixoAgentGateway } from '../openpixo-agent/gateway.js';
-import { assertImageLookExtension, cloudToolThroughGateway, ImageLookError, imageLookDataUrl, lookThroughGateway, parseImageLookRequest } from '../openpixo-agent/look.js';
+import { assertImageLookExtension, cloudToolThroughGateway, ImageLookError, imageLookDataUrl, lookThroughCloudTool, lookThroughGateway, parseImageLookRequest } from '../openpixo-agent/look.js';
 import { resolveProjectDir, resolveProjectFilePath } from '../projects.js';
 import type { RouteDeps } from '../server-context.js';
 import { CLOUD_TOOL_ENDPOINT, IMAGE_LOOK_TOOL_ENDPOINT, toolTokenRegistry } from '../tool-tokens.js';
@@ -104,8 +104,7 @@ export function registerImageLookRoutes(app: Express, ctx: RegisterImageLookRout
       const tools = await ctx.cloudTools?.().catch(() => []) ?? [];
       // Once the cloud holds the look prompt it answers as a tool; an older cloud gets the app's own prompt.
       const answer: ImageLookResponse = tools.some((tool) => tool.id === LOOK_TOOL_ID && tool.input === 'image')
-        ? { ...await cloudToolThroughGateway(ctx.gateway as OpenPixoAgentGateway, grant.runId, LOOK_TOOL_ID,
-          { question: request.question, image: dataUrl }, abort.signal), model: LOOK_TOOL_ID }
+        ? await lookThroughCloudTool(ctx.gateway as OpenPixoAgentGateway, grant.runId, LOOK_TOOL_ID, request.question, dataUrl, abort.signal)
         : await lookThroughGateway(ctx.gateway as OpenPixoAgentGateway, grant.runId, request.question, dataUrl, abort.signal);
       res.json(answer);
     } catch (error) {

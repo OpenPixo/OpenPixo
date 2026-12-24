@@ -1,8 +1,9 @@
 import type Database from 'better-sqlite3';
 import {
-  chooseOpenPixoAgentAutoModel, gamePlanStepOfReply, OPENPIXO_AGENT_AUTO_PLAN_TURNS_PER_GAME,
-  type OpenPixoAgentAutoChoice,
+  chooseOpenPixoAgentAutoModel, gamePlanStepOfReply, OPENPIXO_AGENT_AUTO_PLAN_MODEL, OPENPIXO_AGENT_AUTO_PLAN_TURNS_PER_GAME,
+  OPENPIXO_AGENT_DEFAULT_MODEL, type OpenPixoAgentAutoChoice,
 } from '@openpixo/contracts';
+import type { AgentModelFallback } from './gateway.js';
 
 /**
  * Auto, the hosted choice a user gets when they picked nothing: Flash for every turn
@@ -11,6 +12,10 @@ import {
  * The plan turns a game had are counted in their own table, not in project metadata,
  * because metadata is read-modify-written in many places and a lost count would let a
  * game run past its cap. Counting and recording happen in one synchronous transaction.
+ *
+ * The cloud can refuse the plan model while Flash works: its vendor does not serve every
+ * region, and has its own account limits. The turn then goes on with Flash
+ * ({@link openPixoAutoPlanFallback}), and so does the rest of that game's plan.
  */
 
 /** Newest assistant replies read for a step label; a reply that answered a side question has none. */
@@ -49,6 +54,32 @@ export function autoPlanTurnsUsed(db: Database.Database, projectId: string): num
   return row.n;
 }
 
+/** The plan turn of this run was written by Flash, because the cloud refused the plan model. */
+function recordOpenPixoAutoPlanRefused(db: Database.Database, runId: string): void {
+  db.prepare('UPDATE openpixo_auto_plan_turns SET model = ? WHERE run_id = ?').run(OPENPIXO_AGENT_DEFAULT_MODEL, runId);
+}
+
+function planModelRefused(db: Database.Database, projectId: string): boolean {
+  return db.prepare('SELECT 1 FROM openpixo_auto_plan_turns WHERE project_id = ? AND model = ? LIMIT 1')
+    .get(projectId, OPENPIXO_AGENT_DEFAULT_MODEL) !== undefined;
+}
+
+/** What an Auto run does when the cloud refuses its plan model; null for a run that is not on it. */
+export function openPixoAutoPlanFallback(db: Database.Database, run: { id: string; model?: string | null; resolvedModelId?: string | null },
+  auto: boolean): AgentModelFallback | null {
+  if (!auto || run.model !== OPENPIXO_AGENT_AUTO_PLAN_MODEL) return null;
+  return {
+    from: OPENPIXO_AGENT_AUTO_PLAN_MODEL,
+    to: OPENPIXO_AGENT_DEFAULT_MODEL,
+    switched: () => {
+      // Asked for the plan model, answered by Flash: the run's record keeps both.
+      run.resolvedModelId = OPENPIXO_AGENT_DEFAULT_MODEL;
+      console.warn(`[openpixo-agent] the cloud refused the plan model; run ${run.id} goes on with ${OPENPIXO_AGENT_DEFAULT_MODEL}`);
+      recordOpenPixoAutoPlanRefused(db, run.id);
+    },
+  };
+}
+
 export interface OpenPixoAutoRunInput {
   runId: string;
   projectId: string | null | undefined;
@@ -77,7 +108,7 @@ export function chooseOpenPixoAutoRunModel(
       planPending: projectId !== null && input.planPending,
       lastPlanStep: latestGamePlanStep(db, input.conversationId),
       planTurnsUsed: projectId ? autoPlanTurnsUsed(db, projectId) : OPENPIXO_AGENT_AUTO_PLAN_TURNS_PER_GAME,
-      planModelOffered: input.planModelOffered,
+      planModelOffered: input.planModelOffered && !(projectId !== null && planModelRefused(db, projectId)),
     });
     if (choice.planTurn && projectId) {
       db.prepare('INSERT INTO openpixo_auto_plan_turns (run_id, project_id, model, created_at) VALUES (?, ?, ?, ?)')
