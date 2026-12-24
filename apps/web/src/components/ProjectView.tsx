@@ -46,7 +46,7 @@ import { validateHtmlArtifact } from '../artifacts/validate';
 import { resolvePersistedArtifactHtml } from '../artifacts/recover';
 import { createArtifactParser } from '../artifacts/parser';
 import { useI18n } from '../i18n';
-import { type DaemonAgentRetryState, type DaemonReconnectState, fetchChatRunStatus, GENERIC_DAEMON_DISCONNECT_CODE, GENERIC_DAEMON_DISCONNECT_MESSAGE, listActiveChatRuns, listProjectRuns, QUEUED_SEND_CANCEL_REASON, reattachDaemonRun, steerChatRun, streamViaDaemon } from '../providers/daemon';
+import { fetchChatRunStatus, GENERIC_DAEMON_DISCONNECT_CODE, GENERIC_DAEMON_DISCONNECT_MESSAGE, listActiveChatRuns, listProjectRuns, QUEUED_SEND_CANCEL_REASON, reattachDaemonRun, steerChatRun, streamViaDaemon } from '../providers/daemon';
 import {
   type ChatReconnectSignal,
   type ChatReconnectView,
@@ -76,7 +76,7 @@ import {
 } from '../runtime/chat/turn-finalizer';
 import { resolveRecoveryActionBlockReason } from '../runtime/chat/recovery-gating';
 import { concurrentRunsDetail } from '../runtime/chat/concurrent-runs';
-import { followNewRun, type FollowedRun, type RunRetryCounts } from '../runtime/chat/run-consumer';
+import { followNewRun, followRun, type FollowedRun, type RunRetryCounts } from '../runtime/chat/run-consumer';
 import { listNamesConversation, routedConversationVerdict } from '../runtime/chat/routed-conversation';
 import { loadConversationTranscript } from '../state/load-conversation-transcript';
 import { agentSupportsMidTurnSteering, CONVERSATION_COMPACT_COMMAND, nativeCodexProviderForConfig, turnCutShortReason, type ChatRunPurpose } from '@openpixo/contracts';
@@ -4483,10 +4483,13 @@ export function ProjectView({
         let replayedContent = needsFullReplay ? '' : message.content;
         let replayedEvents: AgentEvent[] = needsFullReplay ? []
           : [...(message.events ?? [])];
-        let daemonArtifactCount = status.artifactCount;
-        let latestReattachRunStatus: ChatMessage['runStatus'] = status.status;
-        let authoritativeReattachArtifactPaths = status.artifactPaths;
-        let reattachArtifactPathsExclusive = status.concurrentRun === true;
+        const run: FollowedRun = {
+          id: runId,
+          status: status.status,
+          artifactCount: status.artifactCount,
+          artifactPaths: status.artifactPaths,
+          artifactPathsExclusive: status.concurrentRun === true,
+        };
         const applyContentDelta = (delta: string) => {
           for (const ev of parser.feed(delta)) {
             if (ev.type === 'artifact:start') {
@@ -4566,65 +4569,54 @@ export function ProjectView({
           initialLastEventId:
             needsFullReplay ? null : message.lastRunEventId ?? null,
           publishRunFinishedEvent: shouldPublishRunFinishedEvent,
-          onArtifactPaths: (paths, options) => {
-            authoritativeReattachArtifactPaths = paths;
-            reattachArtifactPathsExclusive = options?.concurrent === true;
-          },
-          handlers: {
-            onDelta: (delta) => {
-              // First payload from the resumed stream is real recovery — the daemon is
-              // sending data, not just answering REST status probes.  Reset the
-              // transient retry budgets so a future disconnect starts from zero, but
-              // only on genuine stream progress (not on a status fetch or queued→running
-              // transition). Terminal replay recovery is the exception: if a
-              // replay-only reconnect delivers partial output and then disconnects
-              // again, we must preserve the generic-disconnect retry budget long
-              // enough to status-probe and force a clean full replay instead of
-              // persisting that truncated transcript.
-              transientFailedRetriesRef.current.delete(runId);
-              if (!(replayingTerminalRun && !(message.producedFiles?.length))) {
-                genericDisconnectRetriesRef.current.delete(runId);
-              }
-              genericDisconnectBackoffUntilRef.current.delete(runId);
+          ...followRun({
+            run,
+            messageId: message.id,
+            conversationId: reattachConversationId,
+            retries: runRetryCounts,
+            // A replay of an ended run that stops halfway leaves a part of the reply
+            // behind. Its disconnects keep counting, so that the status is asked for
+            // and a clean replay follows instead of saving that part as the reply.
+            keepDisconnectCount: replayingTerminalRun && !(message.producedFiles?.length),
+            // A replay fills the message from empty. The text goes in before the event
+            // id or status that says how far the message has come.
+            textFirst: true,
+            flushText: textBuffer.flush,
+            updateMessage: updateMessageById,
+            persistSoon,
+            pushReconnectSignal,
+            onText: (delta) => {
               replayedContent += delta;
               textBuffer.appendContent(delta);
             },
-            onAgentEvent: (ev) => {
-              transientFailedRetriesRef.current.delete(runId);
-              if (!(replayingTerminalRun && !(message.producedFiles?.length))) {
-                genericDisconnectRetriesRef.current.delete(runId);
-              }
-              genericDisconnectBackoffUntilRef.current.delete(runId);
+            // History opens no files: every event goes to the message only.
+            onEvent: (ev) => {
               replayedEvents = appendCoalescedAgentEvent(replayedEvents, ev);
               textBuffer.appendEvent(ev);
             },
-            onArtifactCount: (count) => {
-              daemonArtifactCount = count;
-            },
-            // 组件 22 · 重连 · S29,重挂那条流上的同一份读数。
-            // 会话取被重挂消息自己的 `reattachConversationId`(后台重挂可能发生在
-            // 别的会话上),渲染前再按当前会话过一道,免得串到别人的流水里。
-            onReconnect: (state: DaemonReconnectState) => {
-              pushReconnectSignal({
-                kind: 'transport',
-                runId,
-                conversationId: reattachConversationId,
-                attempt: state.attempt,
-                max: state.max,
-                phase: state.phase,
-              });
-            },
-            // daemon 把这一轮重跑了 —— 同一行、同一套规矩,只有那句话不同。
-            onAgentRetry: (state: DaemonAgentRetryState) => {
-              pushReconnectSignal({
-                kind: 'agent-retry',
-                runId,
-                conversationId: reattachConversationId,
-                attempt: state.attempt,
-                max: state.max,
-                phase: state.phase,
-                ...(state.cause ? { cause: state.cause } : {}),
-              });
+            // The `start` of an ended run is history too, see `replayedRunStatusMayLand`.
+            statusCounts: (runStatus) => replayedRunStatusMayLand(
+              runStatus,
+              reattachTerminalVerdict,
+              activeReattachRunId === reattachRunId,
+            ),
+            // `onDone` saves the stopped reply as final, with the daemon's end time.
+            canceledSave: undefined,
+            onStatus: (runStatus) => {
+              if (!isTerminalRunStatus(runStatus)) return;
+              reattachHeardFromDaemon = true;
+              if (runStatus === 'canceled') {
+                textBuffer.cancel();
+                unregisterTextBuffer();
+                // Clear stale retry count for canceled run.
+                transientFailedRetriesRef.current.delete(runId);
+                genericDisconnectRetriesRef.current.delete(runId);
+                genericDisconnectBackoffUntilRef.current.delete(runId);
+                completeReattachRuns();
+                releaseReattachRuns();
+                clearCurrentRunStreamingMarker(reattachConversationId, controller, cancelController);
+              }
+              scheduleConversationMessageRefresh(reattachConversationId);
             },
             onDone: async () => {
               reattachHeardFromDaemon = true;
@@ -4678,15 +4670,15 @@ export function ProjectView({
                   content: needsFullReplay ? replayedContent : prev.content,
                   events: needsFullReplay ? replayedEvents : prev.events,
                   runStatus:
-                    latestReattachRunStatus === 'canceled' ? 'canceled' : 'succeeded',
+                    run.status === 'canceled' ? 'canceled' : 'succeeded',
                   endedAt,
                 }),
                 true,
-                latestReattachRunStatus === 'canceled'
+                run.status === 'canceled'
                   ? { telemetryFinalized: true }
                   : undefined,
               );
-              if (latestReattachRunStatus === 'canceled') return;
+              if (run.status === 'canceled') return;
               void (async () => {
                 const {
                   producedFiles: produced,
@@ -4708,8 +4700,8 @@ export function ProjectView({
                     readTouchedPaths: () => extractTouchedFilePathsFromEvents(
                       needsFullReplay ? replayedEvents : message.events,
                     ),
-                    readAuthoritativeArtifactPaths: () => authoritativeReattachArtifactPaths,
-                    readArtifactPathsExclusive: () => reattachArtifactPathsExclusive,
+                    readAuthoritativeArtifactPaths: () => run.artifactPaths,
+                    readArtifactPathsExclusive: () => run.artifactPathsExclusive,
                     readManualWrites: () => manualFileWrites,
                   },
                   TURN_POLICIES.reattachDone,
@@ -4724,7 +4716,7 @@ export function ProjectView({
                   events: deliveryEvents,
                   producedFileCount: produced.length,
                   traceObjectFileCount: traceObjectFiles.length,
-                  artifactCount: daemonArtifactCount,
+                  artifactCount: run.artifactCount,
                   persistenceSucceeded: artifactPersistenceSucceeded,
                   persistenceFailed: artifactPersistenceError !== undefined,
                 });
@@ -4993,61 +4985,7 @@ export function ProjectView({
                 scheduleConversationMessageRefresh(reattachConversationId);
               }
             },
-          },
-          onRunStatus: (runStatus) => {
-            textBuffer.flush();
-            /*
-             * 回放出来的「活着」不许压过 daemon 的终态裁定 —— 判据与理由见
-             * `replayedRunStatusMayLand`。挡下的帧连 `settled` 信号都不发:
-             * 什么都没有落定,重连那一行不该被一帧历史扰动。
-             */
-            if (
-              !replayedRunStatusMayLand(
-                runStatus,
-                reattachTerminalVerdict,
-                activeReattachRunId === reattachRunId,
-              )
-            ) {
-              return;
-            }
-            // 见发送路径同名回调:落终态就把重连那一行让出去。
-            pushReconnectSignal({ kind: 'settled', runId, status: runStatus });
-            updateMessageById(
-              message.id,
-              (prev) => ({
-                ...prev,
-                runStatus,
-                endedAt: isTerminalRunStatus(runStatus) ? prev.endedAt ?? Date.now() : prev.endedAt,
-              }),
-              true,
-            );
-            latestReattachRunStatus = runStatus;
-            if (isTerminalRunStatus(runStatus)) reattachHeardFromDaemon = true;
-            if (runStatus === 'canceled') {
-              textBuffer.cancel();
-              unregisterTextBuffer();
-              // Clear stale retry count for canceled run.
-              transientFailedRetriesRef.current.delete(runId);
-              genericDisconnectRetriesRef.current.delete(runId);
-              genericDisconnectBackoffUntilRef.current.delete(runId);
-              completeReattachRuns();
-              releaseReattachRuns();
-              clearCurrentRunStreamingMarker(reattachConversationId, controller, cancelController);
-            }
-            if (isTerminalRunStatus(runStatus)) {
-              scheduleConversationMessageRefresh(reattachConversationId);
-            }
-          },
-          /* 同上:重连接管的那条 run 被停掉时,来源同样落到它自己的消息上。 */
-          onCancelOrigin: (cancelOrigin) => {
-            textBuffer.flush();
-            updateMessageById(message.id, (prev) => ({ ...prev, cancelOrigin }), true);
-          },
-          onRunEventId: (lastRunEventId) => {
-            textBuffer.flush();
-            updateMessageById(message.id, (prev) => ({ ...prev, lastRunEventId }));
-            persistSoon();
-          },
+          }),
         })
           .catch((err) => {
             keepManualFileWritesForRecovery = false;
