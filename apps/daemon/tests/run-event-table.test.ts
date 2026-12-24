@@ -16,6 +16,23 @@ describe('what the daemon saves', () => {
     expect(runSseEventToPersistedAgentEvent('agent', payload)).toEqual(savedChatEvent('agent', payload));
   });
 
+  it('says the same about invented role text as the live chat, without an issue number', () => {
+    const saved = daemonAgentPayloadToPersistedAgentEvent({ type: 'fabricated_role_marker', marker: '## user' });
+    expect(saved).toEqual({
+      kind: 'status',
+      label: 'warning',
+      detail: 'Model emitted fabricated role marker ("## user"). Response was truncated to prevent unauthorized instruction injection.',
+    });
+  });
+
+  /** Codex app-server words a reconnect as free text; `codex exec` already names it. */
+  it('saves both of Codex\'s reconnect notices under one label', () => {
+    const appServer = { type: 'status', label: 'Reconnecting... 2/5 (stream disconnected before completion: early eof)' };
+    const exec = { type: 'status', label: 'agent_reconnecting', detail: '2/5' };
+    expect(daemonAgentPayloadToPersistedAgentEvent(appServer)).toEqual({ kind: 'status', label: 'agent_reconnecting', detail: '2/5' });
+    expect(daemonAgentPayloadToPersistedAgentEvent(exec)).toEqual({ kind: 'status', label: 'agent_reconnecting', detail: '2/5' });
+  });
+
   it('keeps the size limit on a saved event', () => {
     const payload = { type: 'tool_result', toolUseId: 't1', content: 'x'.repeat(200_000), isError: false };
     const saved = JSON.stringify(daemonAgentPayloadToPersistedAgentEvent(payload));

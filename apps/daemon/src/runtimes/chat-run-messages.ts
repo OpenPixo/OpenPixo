@@ -456,66 +456,9 @@ function unboundedPersistedAgentEvent(
   data: unknown,
 ): PersistedAgentEvent | null {
   if (hasRunEventRule(event, data)) return savedChatEvent(event, data);
-  const record = isRecord(data) ? data : {};
-  if (event === 'start') {
-    return {
-      kind: 'status',
-      label: 'starting',
-      ...(typeof record.bin === 'string' ? { detail: record.bin } : {}),
-    };
-  }
-  if (event === 'error') {
-    const error = isRecord(record.error) ? record.error : {};
-    const message = typeof error.message === 'string'
-      ? error.message
-      : typeof record.message === 'string'
-        ? record.message
-        : '';
-    // The stderr tail rides along so a reloaded conversation shows the same
-    // original cause the live stream did (see withFailureStderrTail).
-    const stderrTail = typeof record.stderrTail === 'string' ? record.stderrTail.trim() : '';
-    return {
-      kind: 'status',
-      label: 'error',
-      ...(message ? { detail: message } : {}),
-      ...(typeof error.code === 'string' ? { code: error.code } : {}),
-      ...(stderrTail ? { stderrTail } : {}),
-    };
-  }
   if (event !== 'agent') return null;
-  return unboundedAgentPayloadToPersistedAgentEvent(record);
+  return unboundedAgentPayloadToPersistedAgentEvent(data);
 }
-
-/**
- * ACP status labels that are purely protocol-internal. They carry no
- * user-visible detail and must be suppressed at persistence time so that
- * history replay doesn't render empty expandable rows in the assistant
- * process panel.
- *
- * The membership test is "would replaying this row tell the reader anything?",
- * not "is this label noisy while it streams". Everything listed here is
- * polling-shaped: it fires repeatedly, describes a state rather than an event,
- * and is superseded by whatever comes next — so the transcript is strictly
- * better without it.
- *
- * `agent_reconnecting` used to be on this list and is deliberately NOT any
- * more. It is the one label here that marks a real, irreversible, once-per-
- * occurrence upstream event: the agent's connection to the model dropped
- * mid-turn and the turn was restarted. When that happens the model can and does
- * re-generate text it had already streamed, so the transcript legitimately
- * contains the answer twice. Dropping the row left the reader with two
- * conclusions and nothing at all to explain the seam — the duplicate looked
- * like the product inventing text. Keeping one row is not a fix for the
- * duplication (that is the codex-app-server message-restart question), but it
- * turns "inexplicable" into "legible", which is worth one row.
- */
-const TRANSIENT_ACP_PERSISTED_STATUS_LABELS = new Set([
-  'waiting_for_first_output',
-  'tool_call',
-  'tool_call_update',
-  'session_update',
-  'opencode_compaction',
-]);
 
 /** The persisted form of one `agent` SSE payload, within the storage budget. */
 export function daemonAgentPayloadToPersistedAgentEvent(data: unknown): PersistedAgentEvent | null {
@@ -527,23 +470,6 @@ function unboundedAgentPayloadToPersistedAgentEvent(data: unknown): PersistedAge
   if (!isRecord(data)) return null;
   if (hasRunEventRule('agent', data)) return savedChatEvent('agent', data);
   const type = data.type;
-  if (type === 'status' && typeof data.label === 'string') {
-    // Filter out transient ACP status events that carry no user-visible content.
-    // The web-side translateAgentEvent already normalizes these for live display,
-    // but the daemon must also suppress them at persistence time so history replay
-    // doesn't show empty expandable rows labelled "tool_call" or "tool_call_update".
-    if (TRANSIENT_ACP_PERSISTED_STATUS_LABELS.has(data.label)) return null;
-    const detail =
-      typeof data.detail === 'string'
-        ? data.detail
-        : typeof data.model === 'string'
-          ? data.model
-          : typeof data.ttftMs === 'number'
-            ? `first token in ${Math.round(data.ttftMs / 100) / 10}s`
-            : undefined;
-    return { kind: 'status', label: data.label, ...(detail ? { detail } : {}) };
-  }
-  if (type === 'thinking_start') return { kind: 'status', label: 'thinking' };
   if (type === 'tool_use' && typeof data.id === 'string' && typeof data.name === 'string') {
     return {
       kind: 'tool_use',
@@ -674,22 +600,6 @@ function unboundedAgentPayloadToPersistedAgentEvent(data: unknown): PersistedAge
       ...(typeof data.suppressing === 'boolean' ? { suppressing: data.suppressing } : {}),
       ...(isRecord(data.shape) ? { shape: data.shape } : {}),
     };
-  }
-  if (type === 'fabricated_role_marker' && typeof data.marker === 'string') {
-    return {
-      kind: 'status',
-      label: 'warning',
-      detail: `Model emitted fabricated role marker ("${data.marker}"). Response was truncated at this point to prevent unauthorized instruction injection. See issue #3247.`,
-    };
-  }
-  if (type === 'tool_loop' && typeof data.toolName === 'string') {
-    const toolName = data.toolName;
-    const count = typeof data.count === 'number' ? data.count : 0;
-    const detail =
-      data.action === 'halt'
-        ? `Run stopped: the agent repeated a ${toolName} call ${count}× without progress. Re-check the actual target before retrying.`
-        : `Heads up — the agent has repeated a failing ${toolName} call ${count}× and may be stuck.`;
-    return { kind: 'status', label: 'warning', detail };
   }
   if (type === 'raw' && typeof data.line === 'string') {
     // The stream parsers already bound the line at the source; keep the

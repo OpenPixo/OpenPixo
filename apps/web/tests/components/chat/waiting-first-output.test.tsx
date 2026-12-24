@@ -57,11 +57,12 @@
  *    `head` 注释里),两条撤回理由是「读起来像故障」和「右边的总耗时在说同一段时间」。
  *    这一行两条都不重犯:句子不带秒数,壳头一个字不动。
  *
- * ── ⚠️ 这条测试为什么不自己捏 `label: 'running'` ───────────────────────
+ * ── ⚠️ 这条测试为什么走真传输层 ───────────────────────────────────────
  *
- * `providers/daemon.ts` 的 `normalizeAgentStatusLabel` 会把 `waiting_for_first_output`
- * 压平成 `running`。**喂一条已经压平的状态等于什么都没证**,所以下面全部走**真传输层**
- * (`reattachDaemonRun`),喂 daemon 逐字那一帧,传输层吐出来什么就拿什么当 UI 的输入。
+ * `waiting_for_first_output` 不进对话,直播和存档都不进(contracts 的 `STATUS_LABELS`)。
+ * 那一行因此只能从「这一轮开始了、还什么都没有」推出来。下面全部走**真传输层**
+ * (`reattachDaemonRun`),先喂每一轮都有的 `start`,再喂 daemon 逐字那一帧,
+ * 传输层吐出来什么就拿什么当 UI 的输入。
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, screen } from '@testing-library/react';
@@ -205,6 +206,11 @@ describe('等首个 token:壳里那一行读「思考中」(文案撤回,判据�
     vi.useRealTimers();
   });
 
+  /** ACP 那一轮的开头:`start`,然后是等首个输出那一帧 */
+  const startWaiting = async (): Promise<void> => {
+    live.push(sseEvent((frameId += 1), 'start', { bin: 'hermes' }));
+    await frame({ ...WAITING_FOR_FIRST_OUTPUT });
+  };
   const frame = async (data: Record<string, unknown>, ms = 0): Promise<void> => {
     live.push(sseEvent((frameId += 1), 'agent', data));
     await act(async () => {
@@ -228,8 +234,8 @@ describe('等首个 token:壳里那一行读「思考中」(文案撤回,判据�
   } as ChatMessage);
 
   it('ACP 那一轮等了一分多钟:那一行在,而且读的是「思考中」', async () => {
-    await frame({ ...WAITING_FOR_FIRST_OUTPUT });
-    expect(captured.length, '传输层把这一帧整个丢了 —— 后面的断言就无从谈起').toBeGreaterThan(0);
+    await startWaiting();
+    expect(captured, '等首个输出那一帧不进对话,和存档一致').toEqual([{ kind: 'status', label: 'starting', detail: 'hermes' }]);
 
     show(<AssistantMessage message={turnOf('m-acp', captured)} streaming projectId="p1" />);
     await idle(67_000);
@@ -245,7 +251,7 @@ describe('等首个 token:壳里那一行读「思考中」(文案撤回,判据�
   });
 
   it('⚠️ 但那一行不许再写一个秒数 —— 壳头那个就是同一个数(产品 2026-09-04)', async () => {
-    await frame({ ...WAITING_FOR_FIRST_OUTPUT });
+    await startWaiting();
     show(<AssistantMessage message={turnOf('m-acp-noms', captured)} streaming projectId="p1" />);
     await idle(67_000);
 
@@ -256,7 +262,7 @@ describe('等首个 token:壳里那一行读「思考中」(文案撤回,判据�
   });
 
   it('门槛之内一行都不多出 —— 快的那些轮次不许被打扰', async () => {
-    await frame({ ...WAITING_FOR_FIRST_OUTPUT });
+    await startWaiting();
     show(<AssistantMessage message={turnOf('m-acp-fast', captured)} streaming projectId="p1" />);
     await idle(WAITING_FIRST_OUTPUT_AFTER_MS - 1_000);
 
@@ -266,7 +272,7 @@ describe('等首个 token:壳里那一行读「思考中」(文案撤回,判据�
   });
 
   it('第一个 token 一落地就干净地收走,不留一行陈的', async () => {
-    await frame({ ...WAITING_FOR_FIRST_OUTPUT });
+    await startWaiting();
     const answered = turnOf('m-acp-answered', [...captured, { kind: 'text', text: '好的,' }], '好的,');
 
     show(<AssistantMessage message={answered} streaming projectId="p1" />);
@@ -306,7 +312,7 @@ describe('等首个 token:壳里那一行读「思考中」(文案撤回,判据�
      * **撤了**(探测保留)。这一行只管**首个输出之前**,越界就是替产品把撤回的东西
      * 换个名字请回来。
      */
-    await frame({ ...WAITING_FOR_FIRST_OUTPUT });
+    await startWaiting();
     const withTool = turnOf('m-acp-tool', [
       ...captured,
       { kind: 'tool_use', id: 't1', name: 'Read', input: { file_path: '/a.ts' }, startedAt: T0 + 1_000 },
@@ -325,7 +331,7 @@ describe('等首个 token:壳里那一行读「思考中」(文案撤回,判据�
      * 用户报的是第一轮,但「第二轮也等了一分钟」并不会因此变得好懂。
      * 判据挂在**这一轮的壳**上,所以天然是每轮各算各的 —— 这条把它钉住。
      */
-    await frame({ ...WAITING_FOR_FIRST_OUTPUT });
+    await startWaiting();
     const first = turnOf('m-turn-1', [...captured, { kind: 'text', text: '第一轮答完了' }], '第一轮答完了');
     const second = turnOf('m-turn-2', captured);
 

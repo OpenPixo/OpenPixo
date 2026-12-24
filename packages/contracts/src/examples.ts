@@ -40,6 +40,10 @@ export const exampleChatSseEvents: ChatSseEvent[] = [
 
 /** One agent event of every type, with every field a chat keeps. Replayed by the tests of both apps. */
 export const exampleAgentPayloads = {
+  status: { type: 'status', label: 'initializing', model: 'claude-opus' },
+  thinking_start: { type: 'thinking_start' },
+  fabricated_role_marker: { type: 'fabricated_role_marker', marker: '## user' },
+  tool_loop: { type: 'tool_loop', reason: 'repeated-failure', action: 'halt', toolName: 'Edit', signature: 'Edit game.js', count: 6 },
   text_delta: { type: 'text_delta', delta: 'Hello' },
   thinking_delta: { type: 'thinking_delta', delta: 'Consider the jump arc.' },
   done_key: { type: 'done_key', key: 'a7f3c91ed2b40561' },

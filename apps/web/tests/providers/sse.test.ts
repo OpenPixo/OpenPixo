@@ -2322,7 +2322,7 @@ describe('streamViaDaemon', () => {
     });
   });
 
-  it('maps transient ACP progress labels to hidden running status events', async () => {
+  it('adds nothing to the chat for transient ACP progress labels', async () => {
     const handlers = createDaemonHandlers();
     vi.stubGlobal('fetch', vi.fn()
       .mockResolvedValueOnce(jsonResponse({ runId: 'run-1' }))
@@ -2342,16 +2342,7 @@ describe('streamViaDaemon', () => {
       handlers,
     });
 
-    expect(handlers.onAgentEvent).toHaveBeenCalledWith({
-      kind: 'status',
-      label: 'running',
-    });
-    const statusLabels = handlers.onAgentEvent.mock.calls
-      .map(([event]) => event)
-      .filter((event) => event.kind === 'status')
-      .map((event) => event.label);
-    expect(statusLabels).not.toContain('waiting_for_first_output');
-    expect(statusLabels).not.toContain('tool_call_update');
+    expect(handlers.onAgentEvent).not.toHaveBeenCalled();
   });
 });
 

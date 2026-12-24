@@ -46,6 +46,20 @@ describe('a live chat and the saved message', () => {
     if (saved) expect(JSON.parse(JSON.stringify(events))).toEqual([saved]);
   });
 
+  it.each([
+    { type: 'status', label: 'agent_reconnecting', detail: '2/5' },
+    { type: 'status', label: 'Reconnecting... 2/5 (stream disconnected before completion: early eof)' },
+  ])('both keep a reconnect: $label', async (data) => {
+    const { events } = await liveChat([['agent', data]]);
+    expect(events).toEqual([{ kind: 'status', label: 'agent_reconnecting', detail: '2/5' }]);
+  });
+
+  it.each(['waiting_for_first_output', 'tool_call', 'tool_call_update', 'session_update', 'opencode_compaction'])(
+    'neither keeps the polling label %s', async (label) => {
+      expect(savedChatEvent('agent', { type: 'status', label })).toBeNull();
+      expect((await liveChat([['agent', { type: 'status', label }]])).events).toEqual([]);
+    });
+
   it('agree on plain output, which is also the reply text', async () => {
     const { events, text } = await liveChat([['stdout', { chunk: 'plain ' }], ['stdout', { chunk: '' }], ['stdout', { chunk: 'text' }]]);
     expect(events).toEqual([{ kind: 'text', text: 'plain ' }, { kind: 'text', text: 'text' }]);

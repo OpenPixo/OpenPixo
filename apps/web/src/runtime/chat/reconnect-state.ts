@@ -32,6 +32,9 @@ import type { ChatRunStatus } from '@openpixo/contracts';
  *
  *   `transport`   浏览器 ↔ daemon 的那条 SSE 断了,正在重连(组件 22 的原义)
  *   `agent-retry` 连接好好的,是 daemon 把 agent 那一轮重跑了一遍
+ *   `agent-reconnect` agent 自己到模型的那条线断了,正在重连。它不走这里的 reducer:
+ *                     读数就在这条消息的事件里(contracts 的 `pendingAgentReconnect`),
+ *                     所以刷新页面之后那一行还在
  *
  * 两件事分属不同层,但用户看到的是同一件事:系统在自救,等一下。交付稿
  * (`docs/design/chat-panel-next.html:4058`)对此有过明确裁决 ——「断线由
@@ -47,7 +50,7 @@ export type ChatSelfHealReason = 'transport' | 'agent-retry' | 'agent-reconnect'
 /** 流水尾部那一行的读数。`null` = 此刻不该有这一行。 */
 export interface ChatReconnectView {
   /** 这一行说的是哪一件自救。见 {@link ChatSelfHealReason}。 */
-  reason: ChatSelfHealReason;
+  reason: Exclude<ChatSelfHealReason, 'agent-reconnect'>;
   /**
    * 这一行属于哪一次运行。换一轮、翻历史、后台重挂的另一条流恢复了 —— 都靠它对齐,
    * 免得一条陈年重连留在流水里(「恢复后自动消失」的另一半)。
@@ -136,15 +139,6 @@ export type ChatReconnectSignal =
       phase: 'retrying' | 'cleared';
       /** 限流或服务商繁忙触发的重跑(见 `DaemonAgentRetryState.cause`)。 */
       cause?: 'rate_limit' | 'provider_busy';
-    }
-  /** Agent CLI is reconnecting its upstream model stream (for example Codex). */
-  | {
-      kind: 'agent-reconnect';
-      runId: string;
-      conversationId: string;
-      attempt: number;
-      max: number;
-      phase: 'reconnecting' | 'cleared';
     }
   /**
    * 本地不再跟这条流了:切会话、离开项目、组件卸载。不带 `runId` 就是全清。
@@ -245,7 +239,7 @@ export function nextChatReconnectView(
     };
   }
 
-  if (signal.kind === 'agent-retry' || signal.kind === 'agent-reconnect') {
+  if (signal.kind === 'agent-retry') {
     if (prev && prev.runId !== signal.runId) return prev;
     /*
      * 断线那一行盖得住重试那一行,反过来不行。
@@ -269,7 +263,7 @@ export function nextChatReconnectView(
       exhausted: false,
       manualRetry: false,
       offline: false,
-      ...(signal.kind === 'agent-retry' && signal.cause ? { retryCause: signal.cause } : {}),
+      ...(signal.cause ? { retryCause: signal.cause } : {}),
     };
   }
 

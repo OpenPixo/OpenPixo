@@ -11,10 +11,10 @@ import { PRODUCT_NAME } from '@openpixo/contracts';
  *                 non-zero (tail appended to the error message).
  */
 import type { AgentEvent, ChatMessage } from '../types';
-import { contextUsageParts, hasRunEventRule, isTurnCutShortReason, liveChatEvent, nativeCodexProviderForConfig, renderCompactedConversationSummary, splitAtCompaction, type ChatRunPurpose } from '@openpixo/contracts';
+import { contextUsageParts, hasRunEventRule, isAgentOutput, isTurnCutShortReason, liveChatEvent, nativeCodexProviderForConfig, renderCompactedConversationSummary, splitAtCompaction, type ChatRunPurpose } from '@openpixo/contracts';
 
 
-import type { ApiErrorResponse, ChatAnalyticsHints, ChatConcurrentRun, ChatRunCancelRequest, ChatRunCreateResponse, ChatRunListResponse, ChatRunStatus, ChatRunStatusResponse, ChatRequest, ChatSessionMode, ChatSseEvent, ChatSseStartPayload, DaemonAgentPayload, ByokChatProviderConfig, MediaExecutionPolicy, ResearchOptions, RunCancelOrigin, RunContextSelection, SseErrorPayload } from '@openpixo/contracts';
+import type { ApiErrorResponse, ChatAnalyticsHints, ChatConcurrentRun, ChatRunCancelRequest, ChatRunCreateResponse, ChatRunListResponse, ChatRunStatus, ChatRunStatusResponse, ChatRequest, ChatSessionMode, ChatSseEvent, DaemonAgentPayload, ByokChatProviderConfig, MediaExecutionPolicy, ResearchOptions, RunCancelOrigin, RunContextSelection, SseErrorPayload } from '@openpixo/contracts';
 
 
 import { BackoffController } from '../lib/backoff';
@@ -345,8 +345,6 @@ export interface DaemonStreamHandlers {
    * 让调用方撤掉那一行 —— 恢复后整行消失,不留「已恢复」。
    */
   onAgentRetry?: (state: DaemonAgentRetryState) => void;
-  /** Codex/agent CLI is reconnecting to its upstream model stream. */
-  onAgentReconnect?: (state: DaemonAgentReconnectState) => void;
 }
 
 /**
@@ -379,13 +377,6 @@ export interface DaemonAgentRetryState {
    * 那一行补一句「对方在忙,做好的不会丢」(C19)。其他原因不带,照旧说「正在重试」。
    */
   cause?: 'rate_limit' | 'provider_busy';
-}
-
-/** Upstream reconnect progress emitted by an agent runtime (not browser SSE). */
-export interface DaemonAgentReconnectState {
-  attempt: number;
-  max: number;
-  phase: 'reconnecting' | 'cleared';
 }
 
 /**
@@ -1339,7 +1330,6 @@ async function consumeDaemonPhysicalRun({
    * 不该因为换了条 TCP 就凭空消失或者重复宣告一次。
    */
   let agentRetryPending = false;
-  let agentReconnectPending = false;
   let stderrBuf = '';
   let exitCode: number | null = null;
   let exitSignal: string | null = null;
@@ -1616,18 +1606,13 @@ async function consumeDaemonPhysicalRun({
            * 错误后 3.2 秒就到了,而第一个 token 还要再等 30 秒 —— 在 `start` 撤,
            * 那一行一闪而过,最需要解释的那 30 秒照旧沉默。
            *
-           * 也不认 `status`(壳头那句「启动中」):它不是上游给的东西,重跑成不成
-           * 它都会来。
+           * 也不认 `status`、完成密钥、载入的技能和用量:它们不是上游给的东西,重跑成不成
+           * 都会来(密钥和技能就紧跟在 `start` 后面)。判据在 contracts 的 `isAgentOutput`。
            */
-          const clearAgentSelfHealOnVisibleOutput = (): void => {
-            if (agentRetryPending) {
-              agentRetryPending = false;
-              handlers.onAgentRetry?.({ attempt: 0, max: 0, phase: 'cleared' });
-            }
-            if (agentReconnectPending) {
-              agentReconnectPending = false;
-              handlers.onAgentReconnect?.({ attempt: 0, max: 0, phase: 'cleared' });
-            }
+          const clearAgentRetryOnVisibleOutput = (): void => {
+            if (!agentRetryPending) return;
+            agentRetryPending = false;
+            handlers.onAgentRetry?.({ attempt: 0, max: 0, phase: 'cleared' });
           };
 
           if (event.event === 'run_retry_attempted') {
@@ -1653,7 +1638,7 @@ async function consumeDaemonPhysicalRun({
           }
 
           const deliverChatEvent = (chatEvent: AgentEvent): void => {
-            if (chatEvent.kind !== 'status') clearAgentSelfHealOnVisibleOutput();
+            if (isAgentOutput(chatEvent)) clearAgentRetryOnVisibleOutput();
             if (chatEvent.kind === 'text') {
               acc += chatEvent.text;
               handlers.onDelta(chatEvent.text);
@@ -1675,29 +1660,14 @@ async function consumeDaemonPhysicalRun({
           if (event.event === 'agent') {
             const translated = translateAgentEvent(event.data);
             if (!translated) continue;
-            if (translated.kind === 'status' && translated.label === 'agent_reconnecting') {
-              const match = /^(\d+)\/(\d+)$/u.exec(translated.detail?.trim() ?? '');
-              const attempt = Number(match?.[1]);
-              const max = Number(match?.[2]);
-              if (Number.isFinite(attempt) && attempt > 0 && Number.isFinite(max) && max > 0) {
-                agentReconnectPending = true;
-                handlers.onAgentReconnect?.({ attempt, max, phase: 'reconnecting' });
-              }
-              // This is transport telemetry, never assistant content.
-              continue;
-            }
             deliverChatEvent(translated);
             continue;
           }
 
           if (event.event === 'start') {
-            const data = event.data as ChatSseStartPayload;
             onRunStatus?.('running');
-            handlers.onAgentEvent({
-              kind: 'status',
-              label: 'starting',
-              detail: typeof data.bin === 'string' ? data.bin : undefined,
-            });
+            const chatEvent = liveChatEvent('start', event.data);
+            if (chatEvent) deliverChatEvent(chatEvent);
             continue;
           }
 
@@ -1958,40 +1928,12 @@ function normalizeToolInput(input: unknown): unknown {
   return input;
 }
 
-const TRANSIENT_ACP_STATUS_LABELS = new Set([
-  'waiting_for_first_output',
-  'tool_call',
-  'tool_call_update',
-  'session_update',
-]);
-
-function normalizeAgentStatusLabel(label: string): string {
-  return TRANSIENT_ACP_STATUS_LABELS.has(label) ? 'running' : label;
-}
-
 // Translate a raw `agent` SSE payload (what apps/daemon/src/claude-stream.ts emits)
 // into the UI's AgentEvent union. Keep this liberal — unknown types just
 // return null so the UI ignores them instead of rendering garbage.
 function translateAgentEvent(data: DaemonAgentPayload): AgentEvent | null {
   if (hasRunEventRule('agent', data)) return liveChatEvent('agent', data);
   const t = data.type;
-  if (t === 'status' && typeof data.label === 'string') {
-    return {
-      kind: 'status',
-      label: normalizeAgentStatusLabel(data.label),
-      detail:
-        typeof data.detail === 'string'
-          ? data.detail
-          : typeof data.model === 'string'
-          ? data.model
-          : typeof data.ttftMs === 'number'
-            ? `first token in ${Math.round((data.ttftMs as number) / 100) / 10}s`
-            : undefined,
-    };
-  }
-  if (t === 'thinking_start') {
-    return { kind: 'status', label: 'thinking' };
-  }
   /*
    * Reasoning progress for the block that is running right now. Stamped with
    * the **client's** clock on arrival, not the daemon's: the only consumer asks
@@ -2181,22 +2123,6 @@ function translateAgentEvent(data: DaemonAgentPayload): AgentEvent | null {
       costMicrocredits: count(data.costMicrocredits),
       creditsCharged: count(data.creditsCharged),
     };
-  }
-  if (t === 'fabricated_role_marker' && typeof data.marker === 'string') {
-    return {
-      kind: 'status',
-      label: 'warning',
-      detail: `Model emitted fabricated role marker ("${data.marker}"). Response was truncated to prevent unauthorized instruction injection.`,
-    };
-  }
-  if (t === 'tool_loop' && typeof data.toolName === 'string') {
-    const toolName = data.toolName;
-    const count = typeof data.count === 'number' ? data.count : 0;
-    const detail =
-      data.action === 'halt'
-        ? `Run stopped: the agent repeated a ${toolName} call ${count}× without progress. Re-check the actual target before retrying.`
-        : `Heads up — the agent has repeated a failing ${toolName} call ${count}× and may be stuck.`;
-    return { kind: 'status', label: 'warning', detail };
   }
   if (t === 'raw' && typeof data.line === 'string') {
     return { kind: 'raw', line: data.line };
