@@ -45,6 +45,14 @@ export interface AgentCloud {
   creditsChanged?(): void;
 }
 
+/** Where a run goes on when the cloud refuses the model it started with (Auto's plan turn). */
+export interface AgentModelFallback {
+  from: string;
+  to: string;
+  /** Called once, when `to` has answered in place of `from`. */
+  switched(): void;
+}
+
 export interface RunTerminalError { code: ApiErrorCode; message: string }
 
 /** What one side request of a run (a `pixo look`) got back from the cloud. */
@@ -62,6 +70,9 @@ interface RunState {
   context: string | null;
   /** The agent's latest request was OpenCode's last one for this turn. */
   atStepLimit: boolean;
+  fallback: AgentModelFallback | null;
+  /** The cloud refused the run's own model, so its requests go to the fallback. */
+  onFallback: boolean;
 }
 
 /**
@@ -73,6 +84,9 @@ export function agentRunContext(engine: string | null | undefined, planning: boo
   const known = typeof engine === 'string' && /^[a-z0-9-]{1,32}$/u.test(engine) ? engine : 'unknown';
   return `engine=${known}; phase=${planning ? 'planning' : 'building'}`;
 }
+
+/** The cloud will not serve this model now: it is paused, or its vendor refused us. Another model may still answer. */
+export const MODEL_REFUSED = 'AGENT_PAUSED' satisfies OpenPixoAccountErrorCode;
 
 /**
  * Cloud refusals that no retry inside the same run can fix. They are relayed to
@@ -103,6 +117,14 @@ export function withReasoningEffort(body: Buffer, effort: OpenPixoAgentReasoning
     if (request.reasoning_effort !== undefined && request.reasoning_effort !== null) return body;
     return Buffer.from(JSON.stringify({ ...request, reasoning_effort: effort }));
   } catch { return body; }
+}
+
+/** The same request for the fallback model; null when it does not ask for the model being replaced. */
+function onFallbackModel(body: Buffer, fallback: AgentModelFallback): Buffer | null {
+  try {
+    const request = record(JSON.parse(body.toString('utf8')));
+    return request.model === fallback.from ? Buffer.from(JSON.stringify({ ...request, model: fallback.to })) : null;
+  } catch { return null; }
 }
 
 /** An error the cloud wrote into a stream it had to end; its message is OpenPixo's own. */
@@ -142,12 +164,13 @@ export class OpenPixoAgentGateway {
 
   /** Starts a run's gateway access and returns its token for the agent's environment. */
   open(runId: string, onUsage: (event: OpenPixoAgentUsageEvent) => void, reasoningEffort: OpenPixoAgentReasoningEffort | null = null,
-    context: string | null = null): string {
+    context: string | null = null, fallback: AgentModelFallback | null = null): string {
     // A retried attempt of the same run keeps its token and running totals.
     const existing = this.runs.get(runId);
-    if (existing) { existing.onUsage = onUsage; existing.reasoningEffort = reasoningEffort; existing.context = context; return existing.token.toString(); }
+    if (existing) { Object.assign(existing, { onUsage, reasoningEffort, context, fallback }); return existing.token.toString(); }
     const token = randomBytes(32).toString('base64url');
-    this.runs.set(runId, { token: Buffer.from(token), usage: emptyUsage(runId), terminalError: null, onUsage, reasoningEffort, cutsInARow: 0, context, atStepLimit: false });
+    this.runs.set(runId, { token: Buffer.from(token), usage: emptyUsage(runId), terminalError: null, onUsage, reasoningEffort, cutsInARow: 0, context, atStepLimit: false,
+      fallback, onFallback: false });
     return token;
   }
 
@@ -250,7 +273,8 @@ export class OpenPixoAgentGateway {
   /**
    * A non-streaming request the daemon itself makes for a running hosted run (`pixo look`), on
    * that run's cloud key and credits. Its usage joins the run's totals like the agent's own
-   * requests, and a refusal no retry can fix fails the run the same way. The body is never logged.
+   * requests, and a refusal no retry can fix fails the run the same way, except one of the model:
+   * another model answers the agent, so that one is the caller's to handle. The body is never logged.
    */
   async sideRequest(runId: string, body: Uint8Array, signal: AbortSignal): Promise<GatewaySideRequestResult> {
     return this.side(runId, () => this.cloud.agentCompletion(runId, body, signal));
@@ -268,6 +292,7 @@ export class OpenPixoAgentGateway {
     if (!state) return { ok: false, status: 409, code: 'CONFLICT', message: 'This run has no OpenPixo-credits agent.' };
     if (state.terminalError) return { ok: false, status: 409, code: state.terminalError.code, message: state.terminalError.message };
     const fail = (code: string, message: string, fallbackStatus: number): GatewaySideRequestResult => {
+      if (code === MODEL_REFUSED) return { ok: false, status: fallbackStatus, code, message };
       const refused = this.refusal(state, code, message, fallbackStatus);
       return { ok: false, status: refused.status, code: refused.terminal ?? code, message: refused.message };
     };
@@ -314,17 +339,29 @@ export class OpenPixoAgentGateway {
     }
     const abort = new AbortController();
     res.on('close', () => { if (!res.writableEnded) abort.abort(); });
+    const ask = (request: Buffer) =>
+      this.cloud.agentCompletion(runId, withReasoningEffort(request, state.reasoningEffort), abort.signal, state.context);
+    const { fallback } = state;
     let upstream: globalThis.Response;
+    let refusal: { code: string; message: string } | null = null;
     try {
-      upstream = await this.cloud.agentCompletion(runId, withReasoningEffort(body, state.reasoningEffort), abort.signal, state.context);
+      upstream = await ask((state.onFallback && fallback && onFallbackModel(body, fallback)) || body);
+      if (!upstream.ok) refusal = await OpenPixoAgentGateway.upstreamError(upstream);
+      // Refused before it wrote anything, so the same request can go to the other model unseen.
+      const again = refusal?.code === MODEL_REFUSED && fallback && !state.onFallback ? onFallbackModel(body, fallback) : null;
+      if (again && fallback) {
+        upstream = await ask(again);
+        refusal = upstream.ok ? null : await OpenPixoAgentGateway.upstreamError(upstream);
+        if (!refusal) {
+          state.onFallback = true;
+          try { fallback.switched(); } catch { /* bookkeeping must not break the relay */ }
+        }
+      }
     } catch (error) {
       const failure = error instanceof AccountError ? error : new AccountError('CLOUD_UNAVAILABLE');
       return this.refuse(state, res, failure.code, failure.message, failure.status);
     }
-    if (!upstream.ok) {
-      const { code, message } = await OpenPixoAgentGateway.upstreamError(upstream);
-      return this.refuse(state, res, code, message, upstream.status);
-    }
+    if (refusal) return this.refuse(state, res, refusal.code, refusal.message, upstream.status);
 
     const usageHeader = upstream.headers.get('x-openpixo-usage');
     const contentType = upstream.headers.get('content-type') ?? 'application/json';

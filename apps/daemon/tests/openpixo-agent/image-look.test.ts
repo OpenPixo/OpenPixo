@@ -219,6 +219,24 @@ describe('pixo look', () => {
     expect(gateway.terminalError('run-look-0002')).toBeNull();
   });
 
+  it('looks with Flash when the cloud refuses the viewer, and leaves the run alone', async () => {
+    await writeFile(path.join(projectDir, 'art', 'shot.png'), await png(32, 32));
+    const refused = () => new Response(JSON.stringify({ error: { code: 'AGENT_PAUSED', message: 'The OpenPixo agent is temporarily unavailable.' } }), { status: 503 });
+    reply = () => sent.at(-1)!.body.model === 'openpixo-agent-flash' ? okReply() : refused();
+    const token = hostedRunToken();
+    const response = await look(token, { path: 'art/shot.png', question: 'Is the sprite visible?' });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ answer: ANSWER });
+    expect(sent.map((entry) => entry.body.model)).toEqual([OPENPIXO_AGENT_IMAGE_VIEWER_MODEL, 'openpixo-agent-flash']);
+    expect(gateway.terminalError(RUN)).toBeNull();
+
+    // Nobody can look: the look fails and says why. Whether the run can go on is for its own model to say.
+    reply = refused;
+    const failed = await look(token, { path: 'art/shot.png', question: 'Is the sprite visible?' });
+    expect(failed.status).toBe(503);
+    expect(gateway.terminalError(RUN)).toBeNull();
+  });
+
   it('pixo look sends an absolute path and prints only the answer', async () => {
     await writeFile(path.join(projectDir, 'art', 'shot.png'), await png(32, 32));
     const token = hostedRunToken();

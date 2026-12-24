@@ -23,6 +23,7 @@ let root: string, projectDir: string, server: Server, base: string, gateway: Ope
 let tools: CloudToolInfo[];
 let toolCalls: Array<{ runKey: string; tool: string; body: any }>;
 let completions: number;
+let toolRefused: boolean;
 
 const answer = (text: string) => new Response(JSON.stringify({ answer: text }),
   { status: 200, headers: { 'Content-Type': 'application/json', 'x-openpixo-usage': JSON.stringify(USAGE) } });
@@ -39,6 +40,7 @@ beforeEach(async () => {
   ];
   toolCalls = [];
   completions = 0;
+  toolRefused = false;
   const cloud: AgentCloud = {
     agentCompletion: async () => {
       completions++;
@@ -53,6 +55,7 @@ beforeEach(async () => {
     },
     agentTool: async (runKey, tool, body) => {
       toolCalls.push({ runKey, tool, body: JSON.parse(Buffer.from(body).toString('utf8')) });
+      if (toolRefused) return new Response(JSON.stringify({ error: { code: 'AGENT_PAUSED', message: 'Unavailable.' } }), { status: 503 });
       if (tool === 'balance-check') return answer('Gold income doubles every level; cap it at level 10.');
       return answer('The score text is cut off at the right edge.');
     },
@@ -135,6 +138,19 @@ describe('pixo tool', () => {
     expect(await fallback.json()).toMatchObject({ answer: 'The score fits.' });
     expect(completions).toBe(1);
     expect(toolCalls).toHaveLength(1);
+  });
+});
+
+describe('pixo look when the cloud refuses the model behind its look tool', () => {
+  it('asks with the app’s own prompt instead, and the run goes on', async () => {
+    await writeFile(path.join(projectDir, 'art', 'hud.png'), await sharp({ create: { width: 64, height: 32, channels: 3, background: '#000' } }).png().toBuffer());
+    toolRefused = true;
+    const token = hostedRunToken();
+    const response = await post('/api/tools/look', token, { path: 'art/hud.png', question: 'Is the score cut off?' });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ answer: 'The score fits.' });
+    expect(toolCalls).toHaveLength(1);
+    expect(gateway.terminalError(RUN)).toBeNull();
   });
 });
 
