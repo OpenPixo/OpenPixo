@@ -1,7 +1,7 @@
 import { performance } from 'node:perf_hooks';
 import type Database from 'better-sqlite3';
 import type { PersistedAgentEvent } from '@openpixo/contracts';
-import { contextUsageParts, isTurnCutShortReason, MAX_ARTIFACT_FOCUS_SHOW, MAX_NEXT_STEP_SUGGESTIONS } from '@openpixo/contracts';
+import { contextUsageParts, hasRunEventRule, isTurnCutShortReason, savedChatEvent } from '@openpixo/contracts';
 import type { RunFinishedProps } from '@openpixo/contracts/analytics';
 import {
   appendMessageAgentEvents,
@@ -455,6 +455,7 @@ function unboundedPersistedAgentEvent(
   event: string,
   data: unknown,
 ): PersistedAgentEvent | null {
+  if (hasRunEventRule(event, data)) return savedChatEvent(event, data);
   const record = isRecord(data) ? data : {};
   if (event === 'start') {
     return {
@@ -462,10 +463,6 @@ function unboundedPersistedAgentEvent(
       label: 'starting',
       ...(typeof record.bin === 'string' ? { detail: record.bin } : {}),
     };
-  }
-  if (event === 'stdout') {
-    const chunk = typeof record.chunk === 'string' ? record.chunk : '';
-    return chunk ? { kind: 'text', text: chunk } : null;
   }
   if (event === 'error') {
     const error = isRecord(record.error) ? record.error : {};
@@ -528,6 +525,7 @@ export function daemonAgentPayloadToPersistedAgentEvent(data: unknown): Persiste
 
 function unboundedAgentPayloadToPersistedAgentEvent(data: unknown): PersistedAgentEvent | null {
   if (!isRecord(data)) return null;
+  if (hasRunEventRule('agent', data)) return savedChatEvent('agent', data);
   const type = data.type;
   if (type === 'status' && typeof data.label === 'string') {
     // Filter out transient ACP status events that carry no user-visible content.
@@ -544,60 +542,6 @@ function unboundedAgentPayloadToPersistedAgentEvent(data: unknown): PersistedAge
             ? `first token in ${Math.round(data.ttftMs / 100) / 10}s`
             : undefined;
     return { kind: 'status', label: data.label, ...(detail ? { detail } : {}) };
-  }
-  if (type === 'text_delta' && typeof data.delta === 'string') {
-    return { kind: 'text', text: data.delta };
-  }
-  /**
-   * Persisted so a reloaded conversation validates its `<pixo-done key="…"/>`
-   * markers against the same key the turn was recorded with. Without this the
-   * turn would render one way live and another way after refresh.
-   */
-  if (type === 'done_key' && typeof data.key === 'string' && data.key) {
-    return { kind: 'done_key', key: data.key };
-  }
-  /**
-   * Persisted so a reloaded conversation shows the same three follow-up rows it
-   * showed live. A turn with no such event renders no row at all — that is what
-   * every conversation from before this event looks like, and the suggestions
-   * are about what that specific turn built, so there is nothing to fall back
-   * to.
-   */
-  if (type === 'next_steps' && Array.isArray(data.suggestions)) {
-    const suggestions = data.suggestions
-      .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
-      .slice(0, MAX_NEXT_STEP_SUGGESTIONS);
-    if (suggestions.length === 0) return null;
-    return { kind: 'next_steps', suggestions };
-  }
-  /**
-   * Persisted so a reloaded conversation shows the same card set it showed
-   * live. Unlike `next_steps`, a turn with no such event is NOT rendered empty:
-   * the host falls back to its own produced-file inference, which is what every
-   * conversation recorded before this event looks like.
-   *
-   * Stored only when it carries something usable — an event with neither field
-   * would be a persisted no-op that later folds have to skip anyway.
-   */
-  if (type === 'artifact_focus') {
-    const open = typeof data.open === 'string' && data.open ? data.open : undefined;
-    const show = Array.isArray(data.show)
-      ? data.show
-          .filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
-          .slice(0, MAX_ARTIFACT_FOCUS_SHOW)
-      : undefined;
-    if (!open && (!show || show.length === 0)) return null;
-    return {
-      kind: 'artifact_focus',
-      ...(open ? { open } : {}),
-      ...(show && show.length > 0 ? { show } : {}),
-    };
-  }
-  if (type === 'conversation_title' && typeof data.title === 'string') {
-    return { kind: 'conversation_title', title: data.title };
-  }
-  if (type === 'thinking_delta' && typeof data.delta === 'string') {
-    return { kind: 'thinking', text: data.delta };
   }
   if (type === 'thinking_start') return { kind: 'status', label: 'thinking' };
   if (type === 'tool_use' && typeof data.id === 'string' && typeof data.name === 'string') {

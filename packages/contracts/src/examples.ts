@@ -8,7 +8,7 @@ import {
 import { DEFAULT_MEDIA_EXECUTION_POLICY } from './api/media';
 import type { HealthResponse } from './api/registry';
 import type { ApiErrorResponse, ApiValidationErrorDetails } from './errors';
-import type { ChatSseEvent } from './sse/chat';
+import type { ChatSseEvent, DaemonAgentPayload } from './sse/chat';
 
 export const exampleChatRequest: ChatRequest = {
   agentId: 'claude',
@@ -37,6 +37,16 @@ export const exampleChatSseEvents: ChatSseEvent[] = [
   { event: 'stdout', data: { chunk: 'plain output' } },
   { event: 'end', data: { code: 0 } },
 ];
+
+/** One agent event of every type, with every field a chat keeps. Replayed by the tests of both apps. */
+export const exampleAgentPayloads = {
+  text_delta: { type: 'text_delta', delta: 'Hello' },
+  thinking_delta: { type: 'thinking_delta', delta: 'Consider the jump arc.' },
+  done_key: { type: 'done_key', key: 'a7f3c91ed2b40561' },
+  next_steps: { type: 'next_steps', suggestions: ['Add a second level', 'Tune the jump', 'Add a pause menu'] },
+  artifact_focus: { type: 'artifact_focus', open: 'index.html', show: ['index.html', 'game.js'] },
+  conversation_title: { type: 'conversation_title', title: 'Tiny platformer' },
+} satisfies { [T in DaemonAgentPayload['type']]?: Extract<DaemonAgentPayload, { type: T }> };
 
 export const exampleApiErrorResponse: ApiErrorResponse = {
   error: {

@@ -11,7 +11,7 @@ import { PRODUCT_NAME } from '@openpixo/contracts';
  *                 non-zero (tail appended to the error message).
  */
 import type { AgentEvent, ChatMessage } from '../types';
-import { contextUsageParts, isTurnCutShortReason, nativeCodexProviderForConfig, renderCompactedConversationSummary, splitAtCompaction, type ChatRunPurpose } from '@openpixo/contracts';
+import { contextUsageParts, hasRunEventRule, isTurnCutShortReason, liveChatEvent, nativeCodexProviderForConfig, renderCompactedConversationSummary, splitAtCompaction, type ChatRunPurpose } from '@openpixo/contracts';
 
 
 import type { ApiErrorResponse, ChatAnalyticsHints, ChatConcurrentRun, ChatRunCancelRequest, ChatRunCreateResponse, ChatRunListResponse, ChatRunStatus, ChatRunStatusResponse, ChatRequest, ChatSessionMode, ChatSseEvent, ChatSseStartPayload, DaemonAgentPayload, ByokChatProviderConfig, MediaExecutionPolicy, ResearchOptions, RunCancelOrigin, RunContextSelection, SseErrorPayload } from '@openpixo/contracts';
@@ -1652,12 +1652,18 @@ async function consumeDaemonPhysicalRun({
             continue;
           }
 
+          const deliverChatEvent = (chatEvent: AgentEvent): void => {
+            if (chatEvent.kind !== 'status') clearAgentSelfHealOnVisibleOutput();
+            if (chatEvent.kind === 'text') {
+              acc += chatEvent.text;
+              handlers.onDelta(chatEvent.text);
+            }
+            handlers.onAgentEvent(chatEvent);
+          };
+
           if (event.event === 'stdout') {
-            const chunk = String(event.data.chunk ?? '');
-            acc += chunk;
-            clearAgentSelfHealOnVisibleOutput();
-            handlers.onDelta(chunk);
-            handlers.onAgentEvent({ kind: 'text', text: chunk });
+            const chatEvent = liveChatEvent('stdout', event.data);
+            if (chatEvent) deliverChatEvent(chatEvent);
             continue;
           }
 
@@ -1680,12 +1686,7 @@ async function consumeDaemonPhysicalRun({
               // This is transport telemetry, never assistant content.
               continue;
             }
-            if (translated.kind !== 'status') clearAgentSelfHealOnVisibleOutput();
-            if (translated.kind === 'text') {
-              acc += translated.text;
-              handlers.onDelta(translated.text);
-            }
-            handlers.onAgentEvent(translated);
+            deliverChatEvent(translated);
             continue;
           }
 
@@ -1972,6 +1973,7 @@ function normalizeAgentStatusLabel(label: string): string {
 // into the UI's AgentEvent union. Keep this liberal — unknown types just
 // return null so the UI ignores them instead of rendering garbage.
 function translateAgentEvent(data: DaemonAgentPayload): AgentEvent | null {
+  if (hasRunEventRule('agent', data)) return liveChatEvent('agent', data);
   const t = data.type;
   if (t === 'status' && typeof data.label === 'string') {
     return {
@@ -1986,48 +1988,6 @@ function translateAgentEvent(data: DaemonAgentPayload): AgentEvent | null {
             ? `first token in ${Math.round((data.ttftMs as number) / 100) / 10}s`
             : undefined,
     };
-  }
-  if (t === 'text_delta' && typeof data.delta === 'string') {
-    return { kind: 'text', text: data.delta };
-  }
-  // This turn's done-marker nonce. The daemon emits it before the first
-  // text_delta so `buildTurnBlocks` already holds the key by the time a
-  // `<pixo-done key="…"/>` can arrive.
-  if (t === 'done_key' && typeof data.key === 'string' && data.key) {
-    return { kind: 'done_key', key: data.key };
-  }
-  // This turn's follow-up suggestions, already parsed and key-checked by the
-  // daemon. The client never sees the `<pixo-next>` marker itself.
-  if (t === 'next_steps' && Array.isArray(data.suggestions)) {
-    const suggestions = data.suggestions.filter(
-      (s): s is string => typeof s === 'string' && s.trim().length > 0,
-    );
-    if (suggestions.length === 0) return null;
-    return { kind: 'next_steps', suggestions };
-  }
-  // This turn's display intent, already key-checked and path-resolved by the
-  // daemon. The client never sees the `<pixo-focus …/>` marker itself, and never
-  // resolves a path of its own — `open` is a project-relative path the daemon
-  // already proved lands inside the project root.
-  if (t === 'artifact_focus') {
-    const open = typeof data.open === 'string' && data.open ? data.open : undefined;
-    const show = Array.isArray(data.show)
-      ? (data.show as unknown[]).filter(
-          (p): p is string => typeof p === 'string' && p.trim().length > 0,
-        )
-      : undefined;
-    if (!open && (!show || show.length === 0)) return null;
-    return {
-      kind: 'artifact_focus',
-      ...(open ? { open } : {}),
-      ...(show && show.length > 0 ? { show } : {}),
-    };
-  }
-  if (t === 'conversation_title' && typeof data.title === 'string') {
-    return { kind: 'conversation_title', title: data.title };
-  }
-  if (t === 'thinking_delta' && typeof data.delta === 'string') {
-    return { kind: 'thinking', text: data.delta };
   }
   if (t === 'thinking_start') {
     return { kind: 'status', label: 'thinking' };
