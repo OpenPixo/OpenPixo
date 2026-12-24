@@ -1,5 +1,29 @@
 # Changelog
 
+## OpenPixo 1.1.3
+
+- **Plans that get finished.** While planning, the AI can read OpenPixo's design and art guides again, and it looks at your style samples before it shows them to you. On Auto with OpenPixo credits, a plan carries on with DeepSeek V4.1 Flash when the stronger model is unavailable, instead of stopping after you confirm the engine. Planning works again with a Claude Code installed through npm.
+- **Games with a beginning and an end.** Plans now include the parts every finished game needs: a title screen, the controls on screen, pause, volume and an ending. In the last stage the AI plays the game from the title through a second round. It can play a whole round of a web game in seconds with `pixo game playtest --fast`.
+- **No extra installs for web games.** OpenPixo no longer asks you to install pnpm for Phaser or Three.js games and uses its built-in npm. When a game can't start, the message names what is missing. Unity editors installed through Unity Hub are found again.
+- **Pay once.** When the answer to a paid step gets lost, pressing the button again asks about the same order and does not charge you twice. Moving characters say which engines they play in before you pay. Redeeming a code no longer shows an error after the credits were added.
+- **Settings that stay put.** Changing one setting no longer undoes another, and saved API keys are kept when settings can't be read. A notice tells you when a change is not saved yet.
+- **The AI stays inside its own game.** An agent can't approve its own permission prompts, write into your chats, or change files in another game or before you approve the plan.
+- **Fixes.** A run that stops early says so and offers to continue. Runs on your own API key pick up again after a lost connection or a reload. Editing an earlier message keeps files that another conversation changed. Codex pictures no longer leave large files in your Codex folder, and Codex shows its current models on a busy PC. Exporting and publishing name the files that stop them. The preview opens games whose start script does something before the server, and Cocos Creator 2 projects are recognised again.
+- **Usage data.** The installed app now follows your answer about sharing usage data. It asks if you have not answered yet, and sends nothing unless you agree. You can change this in Settings.
+
+This build is not code signed yet. Windows may show "Unknown publisher" the first time you run the installer; choose **More info**, then **Run anyway**. Windows with Smart App Control turned on will block it.
+
+- **计划能顺利做完。** 规划时，AI 又能读到 OpenPixo 的设计和美术指南，画风样图也会自己先看过再给你看。使用 OpenPixo 积分和自动模式时，如果较强的模型暂时不可用，会改用 DeepSeek V4.1 Flash 把计划写完，不再停在确认引擎之后。用 npm 安装的 Claude Code 又可以做规划了。
+- **游戏有头有尾。** 计划会写明每个完整游戏都需要的部分：标题画面、屏幕上的操作说明、暂停、音量和结局。最后一个阶段，AI 会从标题一直玩到第二局。用 `pixo game playtest --fast`，网页游戏的一整局几秒就能试玩完。
+- **做网页游戏不用另装工具。** 做 Phaser 或 Three.js 游戏时，OpenPixo 不再让你安装 pnpm，会直接用自带的 npm。游戏打不开时，提示会写明缺了什么。通过 Unity Hub 安装的 Unity 编辑器又能找到了。
+- **只付一次。** 付费操作没收到回应时，再按一次按钮问的是同一笔订单，不会重复扣款。动态角色会在付款前写明能用在哪些引擎里。兑换码到账后不再显示错误。
+- **设置不会丢。** 改一项设置不会再撤销另一项，读不到设置时也会保留已保存的 API 密钥。有改动还没保存时，会有提示告诉你。
+- **AI 只能动自己的游戏。** AI 不能批准自己的权限请求，不能往你的对话里写内容，也不能修改别的游戏，或在你批准计划之前改文件。
+- **修复。** 提前停下的任务会说明原因，并可以继续。使用自己 API 密钥的任务，断线或刷新后可以接着显示。修改之前的消息时，会保留其他对话改过的文件。Codex 画图不再在 Codex 文件夹里留下大文件，电脑繁忙时也能显示 Codex 当前的模型。导出和发布被拦下时，会列出是哪些文件。启动脚本会先做别的事再开服务器的游戏，现在可以预览。Cocos Creator 2 项目又能识别了。
+- **使用数据。** 安装版现在会按你的选择决定是否分享使用数据。还没回答过的话会问你，你不同意就什么都不发送。可以在设置里更改。
+
+这个版本还没有代码签名。第一次运行安装包时，Windows 可能提示“未知发布者”，请点“更多信息”，再点“仍要运行”。开启了智能应用控制（Smart App Control）的 Windows 会直接拦截。
+
 ## OpenPixo 1.1.2
 
 - **New game on one page.** Your idea, game details, look, engine and scope now sit on a single page. Pick one look, or several to compare, and planning makes a sample of your own game in each. The 17 style pictures are redrawn as in-game screens of the same hero, so you compare the style and not the scene.
