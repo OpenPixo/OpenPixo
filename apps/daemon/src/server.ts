@@ -521,6 +521,7 @@ import { detectEngineProfile } from './game/engine-detect.js';
 import { engineMcpServers } from './game/engine-mcp.js';
 import { openCodeRunExtraConfig } from './runtimes/opencode-permissions.js';
 import { stageOpenCodeProjectNotes } from './runtimes/opencode-project-notes.js';
+import { createRunAttempt, onRunFinalize } from './runtimes/run-attempt.js';
 import { PLAN_CODEX_APPROVED_TOOLS, PLAN_CODEX_MCP_SERVER, planMcpServers, planSkillPaths, planSkillsFile, readOnlyTurnHasPlanTool, restrictPlanningEnv, READ_ONLY_TURN_TOOL_OPERATIONS } from './runtimes/read-only-turn.js';
 
 import { TranscriptExportLockedError } from './transcript-export.js';
@@ -3707,34 +3708,17 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
           ttlMs: toolTokenTtlMs,
         })
       : null;
+    // Holds what this attempt must give back, on every way out of the code below.
+    const attempt = createRunAttempt({
+      run, runId, toolToken: toolTokenGrant, toolTokens: toolTokenRegistry,
+      eventSinks: activeChatAgentEventSinks, runHandles: activeChatRunHandles,
+    });
     // A hosted run that can call `pixo look` (it needs the tool token) sees no pictures in its conversation.
     const openpixoAgentImageLook = Boolean(openpixoAgentRunModel && toolTokenGrant)
       && await openpixoAgentModelOffered(OPENPIXO_AGENT_IMAGE_VIEWER_MODEL)
       && openpixoAgentUsesImageViewer(openpixoAgentRunModel);
     const providerOpenCodeConfig = byokOpenCodeProvider?.config
       ?? (openpixoAgentRunModel ? buildOpenPixoAgentOpenCodeConfig(daemonUrl, openpixoAgentRunModel, { imageLook: openpixoAgentImageLook }) : null);
-    let toolTokenRevoked = false;
-    let cleanupExtensionFiles = () => {};
-    const revokeToolToken = (reason) => {
-      if (toolTokenRevoked || !toolTokenGrant) return;
-      toolTokenRevoked = true;
-      toolTokenRegistry.revokeToken(toolTokenGrant.token, reason);
-    };
-    // The async startup phase below (compose prompt, prepare prompt file,
-    // probe models, …) has many awaits and no blanket try/finally; an
-    // exception there finalizes the run via runs.fail() without running the
-    // per-attempt cleanup wired to the child lifecycle. Register the grant +
-    // sink release on the run's terminal chokepoint so any exit path — startup
-    // throw included — revokes the capability token instead of leaking it for
-    // the token TTL. Idempotent with the explicit pre-spawn/child-close cleanup.
-    if (toolTokenGrant) {
-      run.onFinalize = () => {
-        revokeToolToken('run_finalized');
-        const sinkRunId = toolTokenGrant.runId ?? runId;
-        activeChatAgentEventSinks.delete(sinkRunId);
-        activeChatRunHandles.delete(sinkRunId);
-      };
-    }
     const runtimeToolPrompt = reviewOnly
       ? '## Planning tools\nInspect project files with the structured plan tool (pixo_plan) when available. No shell, external tools or project changes.'
       : readOnlyTurn
@@ -4450,14 +4434,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     // Chain onto the run service's terminal chokepoint so startup rejection,
     // direct cancellation, shutdown, and every explicit finish path all consume
     // their filesystem baseline before the terminal SSE frame is published.
-    const previousOnFinalize = run.onFinalize;
-    run.onFinalize = () => {
-      try {
-        previousOnFinalize?.();
-      } finally {
-        resolveRunArtifactOutcomeBeforeFinish();
-      }
-    };
+    onRunFinalize(run, () => { resolveRunArtifactOutcomeBeforeFinish(); });
     const toolOutputDirs = await chatToolOutputDirs({ artifactsDir: ARTIFACTS_DIR, runtimeDataDir: RUNTIME_DATA_DIR }, projectId);
     const extraAllowedDirs = resolveChatExtraAllowedDirs({
       agentId,
@@ -5102,7 +5079,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     // drive a second close-handler pass that finalizes the run as failed before
     // the retry ever spawns.
     const tearDownAttemptForRetry = () => {
-      cleanupExtensionFiles();
+      attempt.dispose();
       // Snapshot the failing attempt's child + process group BEFORE we detach
       // them, so the reap targets THIS attempt's group and never the next one.
       const priorChild = run.child;
@@ -5634,10 +5611,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
 
     // agentLaunch / resolvedBin are resolved above the resume guard (hoisted).
 
-    const cleanupExtensionPlan = () => {
-      cleanupExtensionFiles();
-    };
-
     // Codex CLI parses config.toml before processing any -c overrides. An
     // invalid `service_tier` value (the Codex app has written "priority",
     // "default", and other values the CLI rejects) causes an immediate parse
@@ -5675,8 +5648,8 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       if (agentLaunch.launchPath) {
         if (run.cancelRequested || design.runs.isTerminal(run.status)) {
           lifecycle.mark('launch_preflight_end');
-          cleanupExtensionPlan();
-              return;
+          attempt.dispose();
+          return;
         }
         const preflight = await preflightCodexDefaultModel({
           launchPath: agentLaunch.launchPath,
@@ -5686,8 +5659,8 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         });
         if (run.cancelRequested || design.runs.isTerminal(run.status)) {
           lifecycle.mark('launch_preflight_end');
-          cleanupExtensionPlan();
-              return;
+          attempt.dispose();
+          return;
         }
         if (preflight.status === 'compatible' || preflight.status === 'incompatible') {
           run.resolvedModelId = preflight.model;
@@ -5720,7 +5693,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
               },
             },
           ));
-          cleanupExtensionPlan();
+          attempt.dispose();
           // No child was spawned, so there is no process exit code to report.
           // Passing null preserves the preflight attribution instead of
           // polluting exit_nonzero transport metrics with a synthetic exit 1.
@@ -5813,12 +5786,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         });
         if (planSkills) extensionPlan.files.push(planSkills);
         const scratchDir = runScratchDir;
-        cleanupExtensionFiles = () => cleanupRuntimeExtensionFiles(scratchDir);
-        const previousExtensionFinalize = run.onFinalize;
-        run.onFinalize = () => {
-          try { previousExtensionFinalize?.(); }
-          finally { cleanupExtensionFiles(); }
-        };
+        attempt.holds(() => cleanupRuntimeExtensionFiles(scratchDir));
         runSecrets.push(...extensionPlan.secrets);
         if (extensionPlan.unsupported.length > 0) {
           send('agent', {
@@ -5851,7 +5819,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       );
       args.push(...(extensionPlan?.args ?? []));
     } catch (err) {
-      cleanupExtensionPlan();
+      attempt.dispose();
       throw err;
     }
 
@@ -5940,7 +5908,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       const raw = Number(process.env.PIXO_CHAT_RUN_INACTIVITY_KILL_GRACE_MS);
       return Number.isFinite(raw) && raw > 0 ? raw : 3_000;
     })();
-    let inactivityTimer = null;
     const pendingApprovals = new Set<string>();
     let childStdoutSeen = false;
     let lastAgentEventPhase = 'spawn pending';
@@ -5962,10 +5929,8 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     // Set when the no-output inactivity watchdog routed this attempt through
     // the same-run retry finalizer AND that finalizer restarted the run on a
     // fresh child. The stalled child is then SIGTERM'd, so its later `close`
-    // must NOT finalize the run a second time or unregister the new attempt's
-    // event sink / run handle (both keyed by the shared runId). The close
-    // handler bails early when this is true, revoking only this attempt's own
-    // tool token.
+    // must NOT finalize the run a second time. The close handler bails early
+    // when this is true.
     let watchdogRetryRestarted = false;
     const summarizeAgentEventForInactivity = (payload) => {
       const type = payload?.type ? String(payload.type) : 'unknown';
@@ -5991,12 +5956,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         return `status:${label}`;
       }
       return type;
-    };
-    const clearInactivityWatchdog = () => {
-      if (inactivityTimer) {
-        clearTimeout(inactivityTimer);
-        inactivityTimer = null;
-      }
     };
     let forcedChildShutdownTimers = [];
     let protocolAttemptTermination = null;
@@ -6046,7 +6005,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     const failForInactivity = () => {
       if (pendingApprovals.size > 0) return;
       if (run.cancelRequested || design.runs.isTerminal(run.status)) return;
-      clearInactivityWatchdog();
+      attempt.clearWatchdog();
       if (artifactRegistered) {
         // The deliverable already exists. The agent process is either
         // genuinely idle (claude-code's stream-json child sitting on an
@@ -6144,9 +6103,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       }
       const delay = activeInactivityTimeoutMs();
       if (delay <= 0) return;
-      clearInactivityWatchdog();
-      inactivityTimer = setTimeout(failForInactivity, delay);
-      inactivityTimer.unref?.();
+      attempt.armWatchdog(failForInactivity, delay);
     };
     const noteArtifactRegistered = () => {
       if (artifactRegistered) return;
@@ -6154,7 +6111,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       // Switch the watchdog to the shorter quiet-period window
       // immediately so we don't have to wait for the next agent event
       // before the new ceiling takes effect. Call unconditionally:
-      // an earlier `if (inactivityTimer)` gate left the run in limbo
+      // an earlier "only if a timer is set" gate left the run in limbo
       // when `PIXO_CHAT_RUN_INACTIVITY_TIMEOUT_MS=0` but
       // `PIXO_CHAT_RUN_ARTIFACT_QUIET_PERIOD_MS>0` — noteAgentActivity()
       // had returned early at run start (pre-artifact delay = 0,
@@ -6166,15 +6123,10 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       // combinations of pre / quiet timeouts.
       noteAgentActivity();
     };
-    const unregisterChatAgentEventSink = () => {
-      const sinkRunId = toolTokenGrant?.runId ?? runId;
-      activeChatAgentEventSinks.delete(sinkRunId);
-      activeChatRunHandles.delete(sinkRunId);
-    };
     const observeApprovalEvent = (event) => {
       if (event.type === 'approval_request' && typeof event.requestId === 'string') {
         pendingApprovals.add(event.requestId);
-        clearInactivityWatchdog();
+        attempt.clearWatchdog();
       } else if (event.type === 'approval_resolved' && typeof event.requestId === 'string') {
         pendingApprovals.delete(event.requestId);
         if (pendingApprovals.size === 0) noteAgentActivity();
@@ -6186,22 +6138,19 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         send('agent', redactRunOutput(event));
       });
     }
-    if (toolTokenGrant?.runId) {
-      activeChatAgentEventSinks.set(toolTokenGrant.runId, (payload) => {
+    if (toolTokenGrant) {
+      attempt.listen((payload) => {
         lastAgentEventPhase = summarizeAgentEventForInactivity(payload);
         noteAgentActivity();
         send('agent', payload);
-      });
-      activeChatRunHandles.set(toolTokenGrant.runId, { noteArtifactRegistered });
+      }, { noteArtifactRegistered });
     }
     // If detection can't find the binary, surface a friendly SSE error
     // pointing at /api/agents instead of silently falling back to
     // spawn(def.bin) — that fallback re-introduces the exact ENOENT symptom
     // from issue #10.
     if (!resolvedBin || !agentLaunch.launchPath) {
-      cleanupExtensionPlan();
-      revokeToolToken('child_exit');
-      unregisterChatAgentEventSink();
+      attempt.dispose();
       send('error', createSseErrorPayload(
         'AGENT_UNAVAILABLE',
         `Agent "${def.name}" (\`${def.bin}\`) is not installed or not on PATH. ` +
@@ -6232,9 +6181,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       analyticsContext: run.analyticsContext ?? null,
     });
     if (run.cancelRequested || design.runs.isTerminal(run.status)) {
-      cleanupExtensionPlan();
-      revokeToolToken('child_exit');
-      unregisterChatAgentEventSink();
+      attempt.dispose();
       return;
     }
 
@@ -6309,11 +6256,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
           agentRunContext(promptContext.engine, gamePlanPending));
         runSecrets.push(token);
         openpixoAgentEnv = { [OPENPIXO_AGENT_TOKEN_ENV]: token };
-        const previousGatewayFinalize = run.onFinalize;
-        run.onFinalize = () => {
-          try { previousGatewayFinalize?.(); }
-          finally { openPixoAgentGateway.close(runId); }
-        };
+        onRunFinalize(run, () => openPixoAgentGateway.close(runId));
       }
       const env = await applyAgentLaunchEnvAsync({
         // First, so anything the user or runtime set explicitly still wins.
@@ -6366,10 +6309,8 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       // Version detection and plugin staging above can yield while a cancel
       // request arrives. Never spawn a child after that cancellation.
       if (run.cancelRequested || design.runs.isTerminal(run.status)) {
-        cleanupExtensionPlan();
-        revokeToolToken('child_exit');
-        unregisterChatAgentEventSink();
-          return;
+        attempt.dispose();
+        return;
       }
       if (readOnlyTurn) restrictPlanningEnv(env, def.extensionInjector === 'opencode-config-content' ? runScratchDir : undefined);
       spawnedAgentEnv = env;
@@ -6435,9 +6376,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         writePromptToChildStdin = def.promptViaStdin === true && !promptDeliveredAtSpawn;
       }
     } catch (err) {
-      cleanupExtensionPlan();
-      revokeToolToken('child_exit');
-      unregisterChatAgentEventSink();
+      attempt.dispose();
       send('error', createSseErrorPayload(
         'AGENT_EXECUTION_FAILED',
         `spawn failed: ${err.message}`,
@@ -6853,7 +6792,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         );
         agentStreamErrorObservedBeforeCancellation = true;
         run.runtimeFailureObservedBeforeCancellation = true;
-        clearInactivityWatchdog();
+        attempt.clearWatchdog();
         const authFailure = classifyAgentAuthFailure(agentId, failureText);
         if (authFailure?.status === 'missing') {
           send('error', createSseErrorPayload(
@@ -6956,7 +6895,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
             agentStdoutTail,
             agentStderrTail,
           ].join('\n');
-          clearInactivityWatchdog();
+          attempt.clearWatchdog();
           // A parsed terminal Claude result has stronger provenance than text
           // sniffing across the combined stdout/stderr tail. In particular,
           // Claude can log `apiKeySource: none` alongside an upstream
@@ -7149,12 +7088,9 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     };
 
     child.on('error', (err) => {
-      clearInactivityWatchdog();
-      cleanupExtensionPlan();
+      attempt.dispose();
       flushVisibleAgentStderr();
-      revokeToolToken('child_exit');
       if (!attemptStillOwnsRun()) return;
-      unregisterChatAgentEventSink();
       if (run.pendingTerminalFinish) return;
       if (finishCanceledIfRequested(1, null)) return;
       if (protocolSession) beginProtocolAttemptTermination('protocol_child_error');
@@ -7162,21 +7098,13 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       finishWithRetryDecision('failed', 1, null);
     });
     child.on('close', async (code, signal) => {
-      try {
-      clearInactivityWatchdog();
+      // Only what this attempt holds: a late close leaves the retry's alone.
+      attempt.dispose();
       clearForcedChildShutdown();
       flushVisibleAgentStderr();
-      if (!attemptStillOwnsRun() || watchdogRetryRestarted) {
-        // Finalization and event-sink / run-handle ownership (keyed by the
-        // shared runId) now belong to another retry generation, so this
-        // child's late close must not re-run them.
-        // Revoke only THIS attempt's tool token (idempotent, keyed by its own
-        // token string) and bail; the `finally` block still cleans up logs.
-        revokeToolToken('child_exit');
-        return;
-      }
-      revokeToolToken('child_exit');
-      unregisterChatAgentEventSink();
+      // The end of the run now belongs to another retry generation, so this
+      // child's late close must not finish it.
+      if (!attemptStillOwnsRun() || watchdogRetryRestarted) return;
       if (run.pendingTerminalFinish) return;
       if (protocolSession) beginProtocolAttemptTermination('protocol_child_close');
 
@@ -7538,9 +7466,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         }
       }
       finishWithRetryDecision(status, code, signal);
-      } finally {
-        cleanupExtensionPlan();
-      }
     });
     if (promptDeliveredAtSpawn) {
       // The complete plain-text prompt became the child's stdin at spawn
