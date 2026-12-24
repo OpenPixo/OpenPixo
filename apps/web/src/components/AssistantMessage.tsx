@@ -2,6 +2,7 @@ import { Fragment, memo, type ReactNode, useCallback, useEffect, useMemo, useRef
 import { useCharReveal } from "./chat/useCharReveal";
 import { ExecutionShell } from "./chat/ExecutionShell";
 import { RunCheckpointUndo } from "./chat/RunCheckpointUndo";
+import { CUT_SHORT_DETAIL } from '../runtime/chat/continue-turn-prompt';
 import { buildTurnBlocks } from "../runtime/chat/build-turn-blocks";
 import { copyableTurnText } from "../runtime/chat/copyable-turn";
 import type { ExecutionShell as ExecutionShellData } from "../runtime/chat/contract";
@@ -2237,7 +2238,7 @@ export function AssistantFooter({
               {canceled
                 ? t(interruptedForQueuedSend ? "assistant.interruptedForQueuedDetail" : "assistant.canceledDetail")
                 : cutShort
-                ? t(cutShort === "output_limit" ? "assistant.cutShortOutputDetail" : "assistant.cutShortStepsDetail")
+                ? t(CUT_SHORT_DETAIL[cutShort])
                 : t("assistant.unfinishedDetail", { n: unfinishedTodoCount })}
             </span>
           ) : null}

@@ -36,10 +36,11 @@ export const MID_TURN_TRUNCATION_STOP_REASONS: ReadonlySet<string> = new Set([
  * - `output_limit`: the last reply used up its output allowance (possibly on thinking alone).
  * - `step_limit`: the runtime reached its step limit, turned tools off and asked for a report.
  */
-export type TurnCutShortReason = 'output_limit' | 'step_limit';
+export const TURN_CUT_SHORT_REASONS = ['output_limit', 'step_limit'] as const;
+export type TurnCutShortReason = (typeof TURN_CUT_SHORT_REASONS)[number];
 
 export function isTurnCutShortReason(value: unknown): value is TurnCutShortReason {
-  return value === 'output_limit' || value === 'step_limit';
+  return TURN_CUT_SHORT_REASONS.some((reason) => reason === value);
 }
 
 /**

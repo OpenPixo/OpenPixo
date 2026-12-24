@@ -10,7 +10,7 @@ import {
   type TrackingRunTerminalTrigger,
   type RunTaskLineageProps,
 } from '@openpixo/contracts/analytics';
-import type { TurnCutShortReason } from '@openpixo/contracts';
+import type { RunOutcomeFacts } from '@openpixo/contracts';
 
 import { appendMessageStatusEvent } from '../db.js';
 import {
@@ -88,7 +88,7 @@ interface AnalyticsRecovery {
   completedAt?: number;
 }
 
-interface DurableRunState extends RestartRecoverableDurableRunState, RestartRecoverableDurableRunState {
+interface DurableRunState extends RestartRecoverableDurableRunState, RunOutcomeFacts {
   schemaVersion: 1;
   id: string;
   projectId: string | null;
@@ -99,9 +99,6 @@ interface DurableRunState extends RestartRecoverableDurableRunState, RestartReco
   cancelOrigin?: TrackingRunCancelOrigin | null;
   terminalTrigger?: TrackingRunTerminalTrigger | null;
   createdAt: number;
-  artifactCount?: number;
-  endedWithUnfinishedWork?: boolean;
-  cutShort?: TurnCutShortReason;
   userPrompt?: string;
   model?: string;
   resolvedModelId?: string;

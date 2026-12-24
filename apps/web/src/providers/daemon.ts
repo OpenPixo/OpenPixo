@@ -11,10 +11,10 @@ import { PRODUCT_NAME } from '@openpixo/contracts';
  *                 non-zero (tail appended to the error message).
  */
 import type { AgentEvent, ChatMessage } from '../types';
-import { isAgentOutput, liveChatEvent, nativeCodexProviderForConfig, renderCompactedConversationSummary, splitAtCompaction, type ChatRunPurpose } from '@openpixo/contracts';
+import { isAgentOutput, isRunEndStatus, liveChatEvent, nativeCodexProviderForConfig, readRunOutcome, renderCompactedConversationSummary, splitAtCompaction, type ChatRunPurpose } from '@openpixo/contracts';
 
 
-import type { ApiErrorResponse, ChatAnalyticsHints, ChatConcurrentRun, ChatRunCancelRequest, ChatRunCreateResponse, ChatRunListResponse, ChatRunStatus, ChatRunStatusResponse, ChatRequest, ChatSessionMode, ChatSseEvent, DaemonAgentPayload, ByokChatProviderConfig, MediaExecutionPolicy, ResearchOptions, RunCancelOrigin, RunContextSelection, SseErrorPayload } from '@openpixo/contracts';
+import type { ApiErrorResponse, ChatAnalyticsHints, ChatConcurrentRun, ChatRunCancelRequest, ChatRunCreateResponse, ChatRunListResponse, ChatRunStatus, ChatRunStatusResponse, ChatRequest, ChatSessionMode, ChatSseEndPayload, ChatSseEvent, ByokChatProviderConfig, MediaExecutionPolicy, ResearchOptions, RunCancelOrigin, RunContextSelection, RunOutcome, SseErrorPayload } from '@openpixo/contracts';
 
 
 import { BackoffController } from '../lib/backoff';
@@ -1330,52 +1330,14 @@ async function consumeDaemonPhysicalRun({
    */
   let agentRetryPending = false;
   let stderrBuf = '';
-  let exitCode: number | null = null;
-  let exitSignal: string | null = null;
-  let endStatus: ChatRunStatus | null = null;
   let pendingStructuredError: Error | null = null;
-  // Tracks whether the server explicitly declared `status: 'succeeded'` in
-  // the SSE end payload (or via the fallback run-status fetch). Distinct
-  // from `endStatus === 'succeeded'`, which can be a local fallback when
-  // the SSE end event omits or sends an invalid `status` field. Only the
-  // explicit declaration is allowed to bypass the exit-code/signal safety
-  // net below — a missing-status fallback keeps the old behavior so a
-  // failure response with `{code:1}` or `{code:null,signal:"SIGTERM"}` and
-  // no `status` field still surfaces an error banner.
-  let serverDeclaredSuccess = false;
-  // Set when the daemon reports this terminal failure can be recovered by
-  // resuming the agent's CLI session (transient upstream drop / inactivity on
-  // a session-resuming runtime). Carried onto the surfaced error so the chat
-  // can offer a Continue affordance. See ChatRunStatusResponse.resumable.
-  let endResumable = false;
-  // Daemon failure classification carried onto the surfaced error so the chat's
-  // error card can name a specific failure type + fix (see resolveRunFailureUi).
-  // Sourced from the run-status fetch on the error frame and from the SSE `end`
-  // frame — both mirror the same finalize-time classification.
-  let endFailureCategory: ChatRunStatusResponse['failureCategory'] = null;
-  let endFailureDetail: ChatRunStatusResponse['failureDetail'] = null;
-  // The daemon's VERDICT on the same failure — what the user should do, and
-  // whether re-running can help at all. Tracked separately from the
-  // classification above because the card's button hangs off it: without these
-  // the chat could only re-derive retryability from the detail NAME, and its
-  // table disagreed with the daemon on forty-odd causes the daemon had already
-  // ruled futile. `undefined` means the daemon said nothing (an older build, or
-  // a run it never classified) and must stay distinguishable from a verdict of
-  // `false`, which is why neither starts at `null`.
-  let endFailureAction: ChatRunStatusResponse['failureAction'] | undefined;
-  let endRetryable: boolean | undefined;
-  let resolvedArtifactCount: number | undefined;
-  const reportArtifactCount = (value: unknown) => {
-    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return;
-    resolvedArtifactCount = value;
-    handlers.onArtifactCount?.(value);
-  };
-  const reportArtifactPaths = (value: unknown, concurrent: unknown) => {
-    if (!Array.isArray(value)) return;
-    const paths = value.filter(
-      (item): item is string => typeof item === 'string' && item.trim().length > 0,
-    );
-    onArtifactPaths?.([...new Set(paths)], { concurrent: concurrent === true });
+  /** How the run ended, once the daemon says so: in its `end` frame, or in its status when that frame was lost. */
+  let outcome: RunOutcome | null = null;
+  const receiveOutcome = (source: ChatSseEndPayload | ChatRunStatusResponse): RunOutcome => {
+    const received = readRunOutcome(source);
+    if (received.artifactCount !== undefined) handlers.onArtifactCount?.(received.artifactCount);
+    if (received.artifactPaths) onArtifactPaths?.(received.artifactPaths, { concurrent: received.concurrentRun === true });
+    return received;
   };
   let lastEventId: string | null = initialLastEventId ?? null;
   let canceled = false;
@@ -1460,7 +1422,7 @@ async function consumeDaemonPhysicalRun({
       return;
     }
 
-    for (let reconnects = 0; endStatus === null && reconnects < DAEMON_STREAM_RECONNECT_LIMIT;) {
+    for (let reconnects = 0; outcome === null && reconnects < DAEMON_STREAM_RECONNECT_LIMIT;) {
       const qs = lastEventId ? `?after=${encodeURIComponent(lastEventId)}` : '';
       let resp: Response;
       try {
@@ -1665,44 +1627,15 @@ async function consumeDaemonPhysicalRun({
           }
 
           if (event.event === 'end') {
-            exitCode = typeof event.data.code === 'number' ? event.data.code : null;
-            exitSignal = typeof event.data.signal === 'string' ? event.data.signal : null;
-            if (event.data.resumable === true) endResumable = true;
-            if (event.data.failureCategory) endFailureCategory = event.data.failureCategory;
-            if (event.data.failureDetail) endFailureDetail = event.data.failureDetail;
-            if (event.data.failureAction) endFailureAction = event.data.failureAction;
-            if (typeof event.data.retryable === 'boolean') endRetryable = event.data.retryable;
-            reportArtifactCount(event.data.artifactCount);
-            reportArtifactPaths(event.data.artifactPaths, event.data.concurrentRun);
-            // `serverDeclaredSuccess` records whether the server explicitly
-            // set `status: 'succeeded'` in the end payload — the local
-            // `'succeeded'` fallback below does not count and must keep
-            // hitting the exit-code/signal safety net later.
-            serverDeclaredSuccess = event.data.status === 'succeeded';
-            endStatus = isChatRunStatus(event.data.status) ? event.data.status : 'succeeded';
+            outcome = receiveOutcome(event.data);
           }
         }
       }
       let shouldResetReconnects = sawStreamProgress;
-      if (pendingStructuredError && endStatus === null) {
-        const status = await fetchChatRunStatus(runId).catch(() => null);
-        if (status && isChatRunStatus(status.status) && status.status !== 'queued' && status.status !== 'running') {
-          endStatus = status.status;
-          exitCode = status.exitCode ?? null;
-          exitSignal = status.signal ?? null;
-          serverDeclaredSuccess = status.status === 'succeeded';
-          if (status.resumable === true) endResumable = true;
-          // Carry the daemon failure classification off this terminal status
-          // too — this error-frame-then-status recovery path breaks before the
-          // SSE `end` frame, so without it markErrorRunFailure() below stamps
-          // null and the specific failureDetail card degrades to the generic
-          // run-error UI on reconnect.
-          if (status.failureCategory) endFailureCategory = status.failureCategory;
-          if (status.failureDetail) endFailureDetail = status.failureDetail;
-          if (status.failureAction) endFailureAction = status.failureAction;
-          if (typeof status.retryable === 'boolean') endRetryable = status.retryable;
-          reportArtifactCount(status.artifactCount);
-          reportArtifactPaths(status.artifactPaths, status.concurrentRun);
+      if (pendingStructuredError && outcome === null) {
+        const status = await fetchChatRunStatus(runId);
+        if (status && isRunEndStatus(status.status)) {
+          outcome = receiveOutcome(status);
           break;
         }
         if (!status) {
@@ -1721,35 +1654,19 @@ async function consumeDaemonPhysicalRun({
       if (sawRunEvent) clearReconnect(); else noteReconnectAttempt();
       reconnects = shouldResetReconnects ? 0 : reconnects + 1;
       if (shouldResetReconnects) reconnectBackoff.reset();
-      else if (endStatus === null && reconnects < DAEMON_STREAM_RECONNECT_LIMIT) {
+      else if (outcome === null && reconnects < DAEMON_STREAM_RECONNECT_LIMIT) {
         await waitBeforeReconnect();
       }
     }
 
     // 循环里 break 出来的都是已经拿到终态的路径 —— 那一行该撤了。
-    if (endStatus !== null) clearReconnect();
+    if (outcome !== null) clearReconnect();
 
-    if (endStatus === null) {
+    if (outcome === null) {
       const status = await fetchChatRunStatus(runId);
-      if (status && isChatRunStatus(status.status) && status.status !== 'queued' && status.status !== 'running') {
-        endStatus = status.status;
-        exitCode = status.exitCode ?? null;
-        exitSignal = status.signal ?? null;
-        // Fallback REST path: `status.status` is explicitly declared by the
-        // daemon's run record (it passed `isChatRunStatus()` above), so an
-        // explicit `'succeeded'` here is just as authoritative as the SSE
-        // end-event success.
-        serverDeclaredSuccess = status.status === 'succeeded';
-        if (status.resumable === true) endResumable = true;
-        if (status.failureCategory) endFailureCategory = status.failureCategory;
-        if (status.failureDetail) endFailureDetail = status.failureDetail;
-        if (status.failureAction) endFailureAction = status.failureAction;
-        if (typeof status.retryable === 'boolean') endRetryable = status.retryable;
-        reportArtifactCount(status.artifactCount);
-        reportArtifactPaths(status.artifactPaths, status.concurrentRun);
-        // 拿到终态就撤掉重连行。`onRunStatus` 不在这里发:合并 origin/main 后
-        // 它挪到了 strategy task 收敛之后统一发一次(见下方 `onRunStatus?.(endStatus)`),
-        // 在这里再发一次会让 blocked/canceled 的改写被旧值盖掉。
+      if (status && isRunEndStatus(status.status)) {
+        outcome = receiveOutcome(status);
+        // 拿到终态就撤掉重连行。
         clearReconnect();
       } else {
         // The browser has lost contact. Only the daemon may end a run.
@@ -1762,6 +1679,7 @@ async function consumeDaemonPhysicalRun({
       }
     }
 
+    const endStatus = outcome.status ?? 'succeeded';
     onRunStatus?.(endStatus);
 
     if (endStatus === 'canceled') {
@@ -1769,33 +1687,16 @@ async function consumeDaemonPhysicalRun({
       return;
     }
 
-    // Trust the server's authoritative success declaration. When the server
-    // explicitly sets `status: 'succeeded'` (either in the SSE end payload
-    // or via the fallback run-status fetch), the run completed cleanly even
-    // if the underlying process exited via a signal — some agents (e.g.
-    // ACP agents like Devin for Terminal) intentionally exit via SIGTERM
-    // after a clean prompt completion because they don't shut down on
-    // `stdin.end()`. The signal/non-zero-code safety net is bypassed only
-    // for that explicit declaration; a missing/invalid `status` from a
-    // compatible or older daemon still falls back to `endStatus =
-    // 'succeeded'` for the run-status surface but must keep the safety net
-    // intact so a real failure response like `{code:1}` or
-    // `{code:null,signal:"SIGTERM"}` without `status` still surfaces an
-    // error banner.
+    // A declared success stands even when the process ended on a signal: some agents
+    // exit that way after a clean turn. A frame without a status, from an older
+    // daemon, reads as a success only if the exit code and signal agree.
+    const { exitCode, signal: exitSignal } = outcome;
     const looksLikeFailure =
-      endStatus === 'failed' ||
-      (!serverDeclaredSuccess &&
-        (exitSignal || (exitCode !== null && exitCode !== 0)));
+      endStatus === 'failed'
+      || (outcome.status !== 'succeeded' && (exitSignal || (exitCode !== null && exitCode !== 0)));
     if (looksLikeFailure) {
       if (pendingStructuredError) {
-        handlers.onError(
-          markErrorRunFailure(markErrorResumable(pendingStructuredError, endResumable), {
-            failureCategory: endFailureCategory,
-            failureDetail: endFailureDetail,
-            failureAction: endFailureAction,
-            retryable: endRetryable,
-          }),
-        );
+        handlers.onError(withRunOutcome(pendingStructuredError, outcome));
         return;
       }
       if (shouldSuppressLifecycleExitFallback(agentId, exitCode, exitSignal, stderrBuf)) {
@@ -1807,20 +1708,10 @@ async function consumeDaemonPhysicalRun({
       const tail = (formattedOpenCodeError ?? cleanedStderr).trim().slice(-400);
       const fallbackTail =
         tail || (isOpenCodeExitFallback(agentId, stderrBuf) ? OPENCODE_INCOMPLETE_MESSAGE : '');
-      handlers.onError(
-        markErrorRunFailure(
-          markErrorResumable(
-            new Error(`agent exited with ${exitSignal ? `signal ${exitSignal}` : `code ${exitCode}`}${fallbackTail ? `\n${fallbackTail}` : ''}`),
-            endResumable,
-          ),
-          {
-            failureCategory: endFailureCategory,
-            failureDetail: endFailureDetail,
-            failureAction: endFailureAction,
-            retryable: endRetryable,
-          },
-        ),
-      );
+      handlers.onError(withRunOutcome(
+        new Error(`agent exited with ${exitSignal ? `signal ${exitSignal}` : `code ${exitCode}`}${fallbackTail ? `\n${fallbackTail}` : ''}`),
+        outcome,
+      ));
       return;
     }
 
@@ -1831,7 +1722,7 @@ async function consumeDaemonPhysicalRun({
     // resolved. If the watchdog was never armed (reattach paths that
     // hit the daemon for an already-finished run), trackRunTerminal
     // is a no-op for unknown runIds.
-    trackRunTerminal(runId, endStatus ?? (canceled ? 'canceled' : 'unknown'));
+    trackRunTerminal(runId, outcome ? outcome.status ?? 'succeeded' : canceled ? 'canceled' : 'unknown');
     /*
      * ORDER IS THE POINT, and it is the same defect this whole change exists
      * to remove.
@@ -1851,51 +1742,18 @@ async function consumeDaemonPhysicalRun({
   }
 }
 
-function isChatRunStatus(value: unknown): value is ChatRunStatus {
-  return value === 'queued' || value === 'running' || value === 'succeeded' || value === 'failed' || value === 'canceled';
-}
+const FAILURE_FACTS = ['failureCategory', 'failureDetail', 'failureAction', 'retryable'] as const;
 
-/** Tag an error surfaced to the chat with whether the failed run can be
- *  resumed (continued from its existing CLI session). Only stamps the property
- *  when true so non-resumable failures stay undefined. */
-function markErrorResumable(err: Error, resumable: boolean): Error {
-  if (resumable) (err as Error & { resumable?: boolean }).resumable = true;
-  return err;
-}
-
-/** Stamp the daemon's failure classification AND its verdict onto a surfaced
- *  error, so the chat error card can both name a specific failure type + fix
- *  (`failureDetail`) and lead with the action the daemon actually recommends
- *  (`failureAction` / `retryable`) instead of re-deriving retryability from the
- *  detail name (see resolveRunFailureUi).
+/**
+ * Puts what the daemon ruled about a failure on the error the chat shows, so the error card
+ * can name it and lead with the action the daemon recommends (`resolveRunFailureUi`).
  *
- *  Only stamps values the daemon actually sent: an older daemon that omits a
- *  field must leave the property ABSENT, not present-and-undefined, because the
- *  card distinguishes "the daemon had no verdict" from "the daemon said no" —
- *  the classifier's own last-resort `unknown` row is `retryable: false`, so
- *  reading absence as a verdict would strip Retry from exactly the
- *  unclassified failures that deserve it. `retryable` is therefore gated on a
- *  boolean type check rather than on truthiness. */
-function markErrorRunFailure(
-  err: Error,
-  fields: {
-    failureCategory?: ChatRunStatusResponse['failureCategory'];
-    failureDetail?: ChatRunStatusResponse['failureDetail'];
-    failureAction?: ChatRunStatusResponse['failureAction'];
-    retryable?: boolean;
-  },
-): Error {
-  const target = err as Error & {
-    failureCategory?: ChatRunStatusResponse['failureCategory'];
-    failureDetail?: ChatRunStatusResponse['failureDetail'];
-    failureAction?: ChatRunStatusResponse['failureAction'];
-    retryable?: boolean;
-  };
-  if (fields.failureCategory) target.failureCategory = fields.failureCategory;
-  if (fields.failureDetail) target.failureDetail = fields.failureDetail;
-  if (fields.failureAction) target.failureAction = fields.failureAction;
-  if (typeof fields.retryable === 'boolean') target.retryable = fields.retryable;
-  return err;
+ * A fact the daemon did not state stays absent. The card tells "no verdict" from "no": an
+ * unclassified failure must keep its Retry button.
+ */
+function withRunOutcome(err: Error, outcome: RunOutcome): Error {
+  const stated = FAILURE_FACTS.filter((fact) => outcome[fact] !== undefined).map((fact) => [fact, outcome[fact]]);
+  return Object.assign(err, Object.fromEntries(stated), outcome.resumable ? { resumable: true } : {});
 }
 
 export async function saveArtifact(

@@ -73,6 +73,7 @@ export * from './agent-setup.js';
 export * from './api/research.js';
 export * from './api/run-chat-events.js';
 export * from './api/run-completeness.js';
+export * from './api/run-outcome.js';
 export * from './api/reasoningExecution.js';
 export * from './api/social-share.js';
 export * from './product.js';
