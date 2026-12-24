@@ -1271,7 +1271,9 @@ function installByokOpenCodeConfig({ key }: { key: string }) {
   window.localStorage.setItem(
     key,
     JSON.stringify({
-      mode: 'daemon',
+      // In 'daemon' mode the app replaces this runtime without a key by an agent it finds.
+      mode: 'api',
+      apiProtocol: 'openai',
       apiKey: '',
       baseUrl: '',
       model: 'default',
@@ -1316,7 +1318,7 @@ async function resetDaemonAppConfig(page: Page) {
       skillId: null,
     },
   });
-  expect(response.ok()).toBeTruthy();
+  expect(response.ok(), await response.text()).toBeTruthy();
 }
 
 // App configuration changes require an idle daemon. A file can appear before
@@ -1399,7 +1401,8 @@ async function expectProjectFilesToContain(
   page: Page,
   projectId: string,
   expectedNames: string[],
-  timeout = 15_000,
+  // The first run after a fresh daemon starts can take 15 s on Windows to reach its agent.
+  timeout = T.long,
 ) {
   await expect
     .poll(async () => {
