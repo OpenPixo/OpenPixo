@@ -521,7 +521,7 @@ import { detectEngineProfile } from './game/engine-detect.js';
 import { engineMcpServers } from './game/engine-mcp.js';
 import { openCodeRunExtraConfig } from './runtimes/opencode-permissions.js';
 import { stageOpenCodeProjectNotes } from './runtimes/opencode-project-notes.js';
-import { createRunAttempt, onRunFinalize } from './runtimes/run-attempt.js';
+import { createRunAttempt, freshAttemptState, onRunFinalize } from './runtimes/run-attempt.js';
 import { PLAN_CODEX_APPROVED_TOOLS, PLAN_CODEX_MCP_SERVER, planMcpServers, planSkillPaths, planSkillsFile, readOnlyTurnHasPlanTool, restrictPlanningEnv } from './runtimes/read-only-turn.js';
 import { resolveTurnApproval, resolveTurnPolicy } from './runtimes/turn-policy.js';
 
@@ -5097,22 +5097,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       );
       run.status = 'queued';
       run.updatedAt = Date.now();
-      run.child = null;
-      run.processGroupId = null;
-      run.protocolSession = null;
-      run.exitCode = null;
-      run.signal = null;
-      run.error = null;
-      run.errorCode = null;
-      run.stdinOpen = false;
-      // Any run-scoped state that a single attempt writes and that later feeds
-      // terminal classification must be cleared before the next attempt spawns,
-      // or the prior attempt's verdict leaks forward. turnCompletedCleanly is
-      // set by a clean `turn_end` (applyClaudeStreamJsonRunBookkeeping); without
-      // this reset, a clean-but-empty attempt 1 would vouch for a crashed
-      // attempt 2, classifying the run 'succeeded' off a stale flag.
-      run.turnCompletedCleanly = false;
-      run.terminalTrigger = null;
+      Object.assign(run, freshAttemptState());
       lifecycle.resetForAttempt(run.retryAttemptCount ?? 0);
       // Spread, not replace: `resetForAttempt` has just stamped this attempt's
       // `attemptStartedAt`/`attemptIndex`, and replacing the object wholesale

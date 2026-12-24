@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createRunAttempt, onRunFinalize, type FinalizableRun, type RunAttempt } from '../../src/runtimes/run-attempt.js';
+import { createRunAttempt, freshAttemptState, onRunFinalize, type FinalizableRun, type RunAttempt } from '../../src/runtimes/run-attempt.js';
+import { createChatRunService } from '../../src/runtimes/runs.js';
 import { ToolTokenRegistry, type ToolTokenGrant } from '../../src/tool-tokens.js';
 
 const RUN = 'run-1';
@@ -130,6 +131,23 @@ describe('one attempt of an agent run', () => {
     attempt.holds(release);
     expect(() => attempt.dispose()).not.toThrow();
     expect(release).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the state a retry starts with', () => {
+  it('is what a new run starts with, whatever the first attempt left', () => {
+    const run = createChatRunService({
+      createSseResponse: () => ({ send: () => true, end: () => {}, cleanup: () => {} }),
+      createSseErrorPayload: (code: string, message: string) => ({ error: { code, message } }),
+    }).create({ projectId: 'game' }) as Record<string, unknown>;
+    const names = Object.keys(freshAttemptState());
+    const read = () => Object.fromEntries(names.map((name) => [name, run[name] ?? null]));
+    // A run gets this one only when a turn ends, and nothing tells its absence from `false`.
+    const onNewRun = { ...read(), turnCompletedCleanly: false };
+    for (const name of names) run[name] = 'left by the first attempt';
+
+    Object.assign(run, freshAttemptState());
+    expect(read()).toEqual(onNewRun);
   });
 });
 

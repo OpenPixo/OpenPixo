@@ -29,6 +29,28 @@ export function onRunFinalize(run: FinalizableRun, release: () => void): void {
   };
 }
 
+/**
+ * What one attempt writes on the run, as the next attempt must find it: the same
+ * as on a new run. Anything on the run that describes a single attempt and is read
+ * when the run ends belongs here, or the retry is judged by the attempt before it.
+ */
+export function freshAttemptState() {
+  return {
+    child: null,
+    processGroupId: null,
+    protocolSession: null,
+    exitCode: null,
+    signal: null,
+    error: null,
+    errorCode: null,
+    stdinOpen: false,
+    // Set by a clean end of the turn. Left behind, an attempt that ended cleanly
+    // with nothing to show would vouch for a retry that crashed.
+    turnCompletedCleanly: false,
+    terminalTrigger: null,
+  };
+}
+
 export interface RunAttempt {
   /** Receives the run's tool-side events. Does nothing once the attempt is disposed. */
   listen(sink: (payload: unknown) => unknown, handle: object): void;
