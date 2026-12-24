@@ -91,7 +91,6 @@ import {
   classifyChatRunCloseStatus,
   resolveActiveInactivityTimeoutMs,
   resolveChatRunArtifactQuietPeriodMs,
-  resolveChatRunFirstOutputTimeoutMs,
   resolveChatRunInactivityTimeoutMs,
   runtimeEmissionCountsAsAgentProgress,
   resolveChatRunShutdownGraceMs,
@@ -128,7 +127,6 @@ export {
   classifyChatRunCloseStatus,
   resolveActiveInactivityTimeoutMs,
   resolveChatRunArtifactQuietPeriodMs,
-  resolveChatRunFirstOutputTimeoutMs,
   resolveChatRunInactivityTimeoutMs,
   runtimeEmissionCountsAsAgentProgress,
 } from './runtimes/chat-run-lifecycle.js';
@@ -523,7 +521,9 @@ import { detectEngineProfile } from './game/engine-detect.js';
 import { engineMcpServers } from './game/engine-mcp.js';
 import { openCodeRunExtraConfig } from './runtimes/opencode-permissions.js';
 import { stageOpenCodeProjectNotes } from './runtimes/opencode-project-notes.js';
-import { PLAN_CODEX_APPROVED_TOOLS, PLAN_CODEX_MCP_SERVER, planMcpServers, planSkillPaths, planSkillsFile, readOnlyTurnHasPlanTool, restrictPlanningEnv, READ_ONLY_TURN_TOOL_OPERATIONS } from './runtimes/read-only-turn.js';
+import { createRunAttempt, freshAttemptState, onRunFinalize } from './runtimes/run-attempt.js';
+import { PLAN_CODEX_APPROVED_TOOLS, PLAN_CODEX_MCP_SERVER, planMcpServers, planSkillPaths, planSkillsFile, readOnlyTurnHasPlanTool, restrictPlanningEnv } from './runtimes/read-only-turn.js';
+import { resolveTurnApproval, resolveTurnPolicy } from './runtimes/turn-policy.js';
 
 import { TranscriptExportLockedError } from './transcript-export.js';
 import { registerChatRoutes } from './routes/chat.js';
@@ -559,7 +559,6 @@ import { getRouteRegistrationInventory, installRouteRegistrationGuard } from './
 import { assertServerContextSatisfiesRoutes } from './route-context-contract.js';
 import {
   CHAT_TOOL_ENDPOINTS,
-  CHAT_TOOL_OPERATIONS,
   PROJECT_EXPORT_TOOL_ENDPOINT,
   resolveChatToolTokenTtlMs,
   toolTokenRegistry,
@@ -3455,7 +3454,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       agentId: requestedAgentId,
       message,
       currentPrompt,
-      priorTranscript,
       resumeContinuation,
       systemPrompt,
       imagePaths = [],
@@ -3524,15 +3522,15 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     const gamePlanPending = gamePlanIsPending(
       typeof projectId === 'string' && projectId ? getProject(db, projectId)?.metadata : null,
     );
-    const runSessionMode = gamePlanPending
-      ? 'plan'
-      : sessionMode === 'chat' || sessionMode === 'design' || sessionMode === 'plan'
-        ? normalizeConversationSessionMode(sessionMode)
-        : normalizeConversationSessionMode(conversationSession?.sessionMode);
-    if (gamePlanPending) run.sessionMode = runSessionMode;
-    const readOnlyTurn = runSessionMode === 'plan';
-    const reviewOnly = readOnlyTurn && !gamePlanPending;
-    run.readOnlyTurn = readOnlyTurn;
+    // Everything below that depends on the kind of turn reads it from here.
+    const turn = resolveTurnPolicy({
+      gamePlanPending,
+      requestedMode: sessionMode,
+      conversationMode: conversationSession?.sessionMode,
+      purpose: chatBody.purpose,
+    });
+    if (gamePlanPending) run.sessionMode = turn.sessionMode;
+    run.readOnlyTurn = turn.readOnly;
     // Single choke point for the codex transport switch. Every other
     // agent — and codex with the switch off — gets back the identical
     // registry object, so nothing below can tell this call happened.
@@ -3584,8 +3582,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
             runId: run.id,
             projectId: typeof projectId === 'string' ? projectId : null,
             conversationId: typeof conversationId === 'string' ? conversationId : null,
-            // A `/compact` summary is not one of the game's plan turns.
-            planPending: gamePlanPending && chatBody.purpose !== 'compact',
+            planPending: turn.planModel,
             planModelOffered: await openpixoAgentModelOffered(OPENPIXO_AGENT_AUTO_PLAN_MODEL),
           }).model
         : openpixoAgentModel(typeof model === 'string' ? model : null);
@@ -3663,7 +3660,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         'Failed to read one or more image attachments.',
       );
     }
-    const transportSourceImages = safeImages;
 
     // Project-scoped attachments: project-relative paths inside cwd. Each
     // is run through the same path-traversal guard the file CRUD endpoints
@@ -3685,11 +3681,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       typeof projectId === 'string' && projectId
         ? getProject(db, projectId)
         : null;
-    const effectiveRunSkillId = resolveSkillId(
-      typeof skillId === 'string' && skillId
-        ? skillId
-        : projectRecord?.skillId,
-    );
     const runContextPrompt = renderRunContextPrompt(context, projectRecord?.metadata);
     const linkedDirs = (() => {
       if (!Array.isArray(projectRecord?.metadata?.linkedDirs)) return [];
@@ -3712,43 +3703,22 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
           runId,
           projectId,
           allowedEndpoints: CHAT_TOOL_ENDPOINTS,
-          allowedOperations: readOnlyTurn ? READ_ONLY_TURN_TOOL_OPERATIONS : CHAT_TOOL_OPERATIONS,
+          allowedOperations: turn.toolOperations,
           ttlMs: toolTokenTtlMs,
         })
       : null;
+    // Holds what this attempt must give back, on every way out of the code below.
+    const attempt = createRunAttempt({
+      run, runId, toolToken: toolTokenGrant, toolTokens: toolTokenRegistry,
+      eventSinks: activeChatAgentEventSinks, runHandles: activeChatRunHandles,
+    });
     // A hosted run that can call `pixo look` (it needs the tool token) sees no pictures in its conversation.
     const openpixoAgentImageLook = Boolean(openpixoAgentRunModel && toolTokenGrant)
       && await openpixoAgentModelOffered(OPENPIXO_AGENT_IMAGE_VIEWER_MODEL)
       && openpixoAgentUsesImageViewer(openpixoAgentRunModel);
     const providerOpenCodeConfig = byokOpenCodeProvider?.config
       ?? (openpixoAgentRunModel ? buildOpenPixoAgentOpenCodeConfig(daemonUrl, openpixoAgentRunModel, { imageLook: openpixoAgentImageLook }) : null);
-    let toolTokenRevoked = false;
-    let cleanupExtensionFiles = () => {};
-    const revokeToolToken = (reason) => {
-      if (toolTokenRevoked || !toolTokenGrant) return;
-      toolTokenRevoked = true;
-      toolTokenRegistry.revokeToken(toolTokenGrant.token, reason);
-    };
-    // The async startup phase below (compose prompt, prepare prompt file,
-    // probe models, …) has many awaits and no blanket try/finally; an
-    // exception there finalizes the run via runs.fail() without running the
-    // per-attempt cleanup wired to the child lifecycle. Register the grant +
-    // sink release on the run's terminal chokepoint so any exit path — startup
-    // throw included — revokes the capability token instead of leaking it for
-    // the token TTL. Idempotent with the explicit pre-spawn/child-close cleanup.
-    if (toolTokenGrant) {
-      run.onFinalize = () => {
-        revokeToolToken('run_finalized');
-        const sinkRunId = toolTokenGrant.runId ?? runId;
-        activeChatAgentEventSinks.delete(sinkRunId);
-        activeChatRunHandles.delete(sinkRunId);
-      };
-    }
-    const runtimeToolPrompt = reviewOnly
-      ? '## Planning tools\nInspect project files with the structured plan tool (pixo_plan) when available. No shell, external tools or project changes.'
-      : readOnlyTurn
-      ? '## Planning tools\nUse only the structured plan tool (pixo_plan) for project inspection, concept images, style and look. Translate any CLI examples into its named actions. No shell or external tools. If the tool is unavailable, continue in chat and explain which samples or checks are missing.'
-      : createAgentRuntimeToolPrompt(daemonUrl, toolTokenGrant);
+    const runtimeToolPrompt = turn.toolPrompt ?? createAgentRuntimeToolPrompt(daemonUrl, toolTokenGrant);
 
     // Resolve external MCP config + stored OAuth tokens up-front so the
     // system prompt can warn the model away from Claude Code's synthetic
@@ -3757,7 +3727,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     // values further down at .mcp.json write time — see the spawn block
     // below — instead of re-reading.
     let externalMcpConfig = { servers: [] };
-    if (!readOnlyTurn && !SANDBOX_RUNTIME.enabled) {
+    if (turn.externalTools && !SANDBOX_RUNTIME.enabled) {
       try {
         externalMcpConfig = await readMcpConfig(RUNTIME_DATA_DIR);
       } catch (err) {
@@ -3767,7 +3737,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         );
       }
     }
-    const runScopedMcpServers = !readOnlyTurn && Array.isArray(run?.toolBundle?.mcpServers)
+    const runScopedMcpServers = turn.externalTools && Array.isArray(run?.toolBundle?.mcpServers)
       ? run.toolBundle.mcpServers
       : [];
     const {
@@ -3848,7 +3818,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     hostedRun = false,
     cloudTools = [],
     planTool = true,
-    projectExtensions: suppliedProjectExtensions = null,
+    projectExtensions,
   }) => {
     const project =
       typeof projectId === 'string' && projectId
@@ -3867,12 +3837,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       console.warn('[app-config] readAppConfig failed', err);
     }
     const effectiveSkillId = typeof skillId === 'string' && skillId ? skillId : project?.skillId;
-        const projectExtensions = suppliedProjectExtensions ?? (projectId
-      ? await resolveProjectExtensions({
-          dataDir: RUNTIME_DATA_DIR, projectId, skillsRoots: [USER_SKILLS_DIR, SKILLS_DIR],
-          catalogSkills: await listAllSkills(),
-        })
-      : { skills: [], mcpServers: [] });
     let allSkillsPromise: ReturnType<typeof listAllSkillLikeEntries> | null = null;
     const loadAllSkills = async () => {
       allSkillsPromise ??= listAllSkillLikeEntries();
@@ -4092,11 +4056,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       selectedSkillIds,
       promptTelemetryParts: {
         skillPrompt: skillBody ?? '',
-        pluginStagePrompt: [
-          ...([pluginBlock]),
-        ]
-          .filter((part) => typeof part === 'string' && part.trim().length > 0)
-          .join('\n\n---\n\n'),
+        pluginStagePrompt: typeof pluginBlock === 'string' && pluginBlock.trim().length > 0 ? pluginBlock : '',
       },
       // Diagnostic only. The caller merges its own stable inputs
       // (runtimeToolPrompt, the client system prompt) in before hashing, so the
@@ -4105,11 +4065,11 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     };
   };
 
-  const artBudgetFacts = reviewOnly || run?.mediaExecution?.mode === 'disabled' || (def?.streamFormat ?? 'plain') === 'plain'
+  const artBudgetFacts = !turn.workNotes || run?.mediaExecution?.mode === 'disabled' || (def?.streamFormat ?? 'plain') === 'plain'
       ? { budgetImages: false, budgetUnset: false, turnNote: '' }
       : await artBudgetRunFacts({ ledger: artBudgetLedger, hasSession: () => openPixoAccount.hasSession(), projectId, metadata: projectRecord?.metadata });
   // Per turn, outside the cached prefix: a stale first-screen proof and why (`renderFirstScreenProofTurnNote`).
-  const firstScreenNote = reviewOnly || typeof projectId !== 'string' || !projectId ? ''
+  const firstScreenNote = !turn.workNotes || typeof projectId !== 'string' || !projectId ? ''
     : await firstScreenTurnNote({ artifactsRoot: ARTIFACTS_DIR, projectsRoot: PROJECTS_DIR, projectId, metadata: projectRecord?.metadata });
   const turnHasPlanTool = Boolean(def) && readOnlyTurnHasPlanTool({ def, toolToken: toolTokenGrant?.token, cwd, projectId });
   const promptContext = await composeDaemonSystemPrompt({
@@ -4120,7 +4080,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         skillIds,
         streamFormat: def?.streamFormat ?? 'plain',
         locale,
-        sessionMode: runSessionMode,
+        sessionMode: turn.sessionMode,
         mediaExecution: await runMediaExecutionForPrompt(run?.mediaExecution, PROJECT_ROOT, artBudgetFacts.budgetImages, artBudgetFacts.budgetUnset),
         byokMediaDefaults,
         imageLook: openpixoAgentImageLook,
@@ -4145,9 +4105,9 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     // Default skills are copied like the rest, but stay out of `activeSkillDirs`:
     // that list also becomes each runtime's extra read access, one entry per skill.
     const skillDirsToStage = [...new Set([...activeSkillDirs, ...defaultSkills.map((skill) => skill.dir)])];
-    const planTool = readOnlyTurn && turnHasPlanTool;
+    const planTool = turn.readOnly && turnHasPlanTool;
     const stagedSkillDirs = planTool ? planSkillPaths(skillDirsToStage) : new Map<string, string>();
-    if (!readOnlyTurn && skillDirsToStage.length > 0) {
+    if (turn.projectFolders && skillDirsToStage.length > 0) {
       for (const skillDir of skillDirsToStage) {
         const result = await stageActiveSkill(
           effectiveCwd,
@@ -4469,24 +4429,14 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     // Chain onto the run service's terminal chokepoint so startup rejection,
     // direct cancellation, shutdown, and every explicit finish path all consume
     // their filesystem baseline before the terminal SSE frame is published.
-    const previousOnFinalize = run.onFinalize;
-    run.onFinalize = () => {
-      try {
-        previousOnFinalize?.();
-      } finally {
-        resolveRunArtifactOutcomeBeforeFinish();
-      }
-    };
+    onRunFinalize(run, () => { resolveRunArtifactOutcomeBeforeFinish(); });
     const toolOutputDirs = await chatToolOutputDirs({ artifactsDir: ARTIFACTS_DIR, runtimeDataDir: RUNTIME_DATA_DIR }, projectId);
-    const extraAllowedDirs = [
-      ...resolveChatExtraAllowedDirs({
-        agentId,
-        linkedDirs,
-        activeSkillDirs,
-        toolOutputDirs,
-      }),
-      ...([]),
-    ];
+    const extraAllowedDirs = resolveChatExtraAllowedDirs({
+      agentId,
+      linkedDirs,
+      activeSkillDirs,
+      toolOutputDirs,
+    });
     const researchCommandContract = resolveResearchCommandContract(
       research,
       message,
@@ -4512,7 +4462,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     } catch {
       configuredAgentEnv = {};
     }
-    const requestedLiveModelScope = null;
     const configuredModel =
       typeof appConfigForRun?.agentModels?.[def.id]?.model === 'string'
         ? appConfigForRun.agentModels[def.id].model
@@ -4520,29 +4469,27 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     let safeModel = nativeCodexProvider?.model ?? resolveModelForAgent(
       def,
       typeof requestedRuntimeModel === 'string'
-        ? isKnownModel(def, requestedRuntimeModel, requestedLiveModelScope)
+        ? isKnownModel(def, requestedRuntimeModel)
           ? requestedRuntimeModel
           : sanitizeCustomModel(requestedRuntimeModel)
         : configuredModel,
-      requestedLiveModelScope,
     );
     const safeReasoning =
       typeof reasoning === 'string' &&
       (nativeCodexProvider?.provider.id === 'deepseek'
         ? ['low', 'high', 'max'].includes(reasoning)
-        : isKnownReasoningEffort(def, safeModel, reasoning, requestedLiveModelScope))
+        : isKnownReasoningEffort(def, safeModel, reasoning))
         ? reasoning
         : null;
     safeModel = nativeCodexProvider?.model ?? resolveModelForServiceTier(
       def,
       safeModel,
       typeof serviceTier === 'string' ? serviceTier : null,
-      requestedLiveModelScope,
     );
     const safeServiceTier =
       !nativeCodexProvider &&
       typeof serviceTier === 'string' &&
-      isKnownServiceTier(def, safeModel, serviceTier, requestedLiveModelScope)
+      isKnownServiceTier(def, safeModel, serviceTier)
         ? serviceTier
         : null;
     const agentOptions = {
@@ -4574,7 +4521,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     // directly. Public chat requests cannot reach this branch.
     const forceInternalResume =
       pendingNativeSessionContinue != null &&
-      (runtimeResumesSessionById(def)) &&
+      runtimeResumesSessionById(def) &&
       pendingNativeSessionContinue.sessionId.length > 0;
     const agentResumeCtx = forceInternalResume
       ? {
@@ -4657,7 +4604,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
           resumingSession: agentResumeCtx.isResuming === true,
         })
       : { files: [], changedSinceSnapshot: null };
-    const bundledOpenCodeExtraConfig = openCodeRunExtraConfig(def.id, providerOpenCodeConfig, readOnlyTurn, openCodeProjectNotes.files);
+    const bundledOpenCodeExtraConfig = openCodeRunExtraConfig(def.id, providerOpenCodeConfig, turn.readOnly, openCodeProjectNotes.files);
     // A continuation directive whose stored session the daemon just refused has
     // to be told which request it is continuing; see
     // `resolveResumeContinuationSeed`. Callers that ship their own transcript
@@ -4783,7 +4730,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
      *
      * The game prompt's language rule (`renderLanguageRule`) states the same
      * fallback, but it lives in `daemonSystemPrompt` — the cache-stable head, which the payload below
-     * drops whenever `includeStableForPayload` is false. These three markers
+     * drops whenever `includeStableInstructions` is false. These three markers
      * are re-sent every turn because of the nonce, so on a resume turn the
      * marker contract was arriving with no locale attached and the follow-up
      * suggestions came back in English on a zh-CN run.
@@ -4840,7 +4787,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
      * `<pixo-focus>` — through its `clientSystemPrompt` slot, which is the same
      * position they occupied in the old array (after the title directive,
      * ahead of the system prompt). Unlike `systemPrompt` they are NOT gated on
-     * `includeStableForPayload`: each carries this turn's nonce, so it has to be
+     * `includeStableInstructions`: each carries this turn's nonce, so it has to be
      * restated every turn or the marker it authorises cannot be validated.
      */
     // Some models (notably claude-opus-4-7 with --include-partial-messages)
@@ -4859,14 +4806,10 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         : formIdForOverride !== null
           ? FORM_ANSWERED_GENERIC_OVERRIDE
           : '';
-    const agentFormOverride = formOverride;
-    const agentEchoGuard = ECHO_GUARD;
-    const includeStableForPayload = includeStableInstructions;
-    const promptImagePaths = safeImages;
     const composedResult = composeChatAgentTextPayload({
-      formOverride: agentFormOverride,
-      daemonSystemPrompt: includeStableForPayload ? daemonSystemPrompt : '',
-      runtimeToolPrompt: includeStableForPayload ? runtimeToolPrompt : '',
+      formOverride,
+      daemonSystemPrompt: includeStableInstructions ? daemonSystemPrompt : '',
+      runtimeToolPrompt: includeStableInstructions ? runtimeToolPrompt : '',
       researchCommandContract,
       runContextPrompt,
       connectedExternalMcpReference: mcpConnectedDirective,
@@ -4881,21 +4824,21 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         hostProtocol.artifactFocus,
         artBudgetFacts.turnNote,
         // Static per plan status, but resumed sessions skip the stable prompt: see `renderGamePlanTurnNote`.
-        reviewOnly ? 'Plan mode: review only. Wait for the user to request execution.'
-          : renderGamePlanTurnNote(projectRecord?.metadata?.gamePlan?.status, typeof locale === 'string' ? locale : undefined),
+        turn.modeNote
+          ?? renderGamePlanTurnNote(projectRecord?.metadata?.gamePlan?.status, typeof locale === 'string' ? locale : undefined),
         firstScreenNote,
         renderProjectNotesTurnNote(openCodeProjectNotes.changedSinceSnapshot),
-        includeStableForPayload ? systemPrompt : '',
+        includeStableInstructions ? systemPrompt : '',
       ]
         .map((part) => (typeof part === 'string' ? part.trim() : ''))
         .filter(Boolean)
         .join('\n\n---\n\n'),
       cwdReference: cwdHint,
       linkedDirectoryReferences: linkedDirsHint,
-      echoGuard: agentEchoGuard,
+      echoGuard: ECHO_GUARD,
       requestOrStageText: userRequestPrompt,
       projectAttachmentReferences: attachmentHint,
-      imageReferences: promptImagePaths.map((p) => `@${p}`).join(' '),
+      imageReferences: safeImages.map((p) => `@${p}`).join(' '),
         });
     const {
       composedPrompt: composed,
@@ -4904,7 +4847,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     const promptTelemetry = buildPromptStackTelemetry({
       composedPrompt: composed,
       sections: [
-            { kind: 'formOverride', content: agentFormOverride },
+            { kind: 'formOverride', content: formOverride },
             // Phase 1 explicitly needs redactedContent for these aggregate prompts:
             // they are the quickest way to inspect the system context sent to the
             // model when diagnosing local run recordings.
@@ -4933,8 +4876,8 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
             },
             {
               kind: 'promptImagePaths',
-              content: promptImagePaths.join('\n'),
-              metadata: promptImagePaths,
+              content: safeImages.join('\n'),
+              metadata: safeImages,
             },
           ],
     });
@@ -5082,10 +5025,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       design.runs.emit(run, event, outgoing);
     };
     const retryAnalyticsBase = (decision, failure, errorCode) => {
-      const runProjectKind = resolveRunProjectKindForAnalytics({
-        hintProjectKind: null,
-        projectMetadata: projectRecord?.metadata,
-      });
       return {
         page_name: 'chat_panel',
         area: 'chat_panel',
@@ -5135,7 +5074,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     // drive a second close-handler pass that finalizes the run as failed before
     // the retry ever spawns.
     const tearDownAttemptForRetry = () => {
-      cleanupExtensionFiles();
+      attempt.dispose();
       // Snapshot the failing attempt's child + process group BEFORE we detach
       // them, so the reap targets THIS attempt's group and never the next one.
       const priorChild = run.child;
@@ -5158,22 +5097,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       );
       run.status = 'queued';
       run.updatedAt = Date.now();
-      run.child = null;
-      run.processGroupId = null;
-      run.protocolSession = null;
-      run.exitCode = null;
-      run.signal = null;
-      run.error = null;
-      run.errorCode = null;
-      run.stdinOpen = false;
-      // Any run-scoped state that a single attempt writes and that later feeds
-      // terminal classification must be cleared before the next attempt spawns,
-      // or the prior attempt's verdict leaks forward. turnCompletedCleanly is
-      // set by a clean `turn_end` (applyClaudeStreamJsonRunBookkeeping); without
-      // this reset, a clean-but-empty attempt 1 would vouch for a crashed
-      // attempt 2, classifying the run 'succeeded' off a stale flag.
-      run.turnCompletedCleanly = false;
-      run.terminalTrigger = null;
+      Object.assign(run, freshAttemptState());
       lifecycle.resetForAttempt(run.retryAttemptCount ?? 0);
       // Spread, not replace: `resetForAttempt` has just stamped this attempt's
       // `attemptStartedAt`/`attemptIndex`, and replacing the object wholesale
@@ -5314,10 +5238,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       if (typeof code === 'number') return code === 0 ? 'exit_0' : 'exit_nonzero';
       return 'unknown';
     };
-    const finishStrategyAwarePhysicalRun = (status, code = null, signal = null) => {
-      const finished = finishRun(status, code, signal);
-      return finished;
-    };
     let protocolSession: CodexAppServerSession | null = null;
     const finishWithRetryDecision = (
       status,
@@ -5377,7 +5297,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         ...runSideEffectsForRun(run),
         cancelRequested: !!run.cancelRequested,
       };
-            const liveSessionId = agentResumeCtx.isResuming
+      const liveSessionId = agentResumeCtx.isResuming
         ? agentResumeCtx.resumeSessionId
         : agentCapturesSessionId
           ? capturedSessionId
@@ -5390,7 +5310,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         totalRetryAttemptCount: run.retryAttemptCount ?? 0,
         sideEffects,
         supportsNativeSessionContinue: runtimeResumesSessionById(def),
-
         hasNativeSession: !!run.conversationId && !!liveSessionId,
       });
       if (
@@ -5434,7 +5353,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         });
         logProviderBusyRetry(postToolResumeDecision, failure);
         run.nativeSessionContinuePending = {
-
           sessionId: liveSessionId,
           stablePromptHash: currentStableHash,
           stablePromptSections: currentStableSections,
@@ -5582,7 +5500,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
           });
         }
       }
-      finishStrategyAwarePhysicalRun(status, code, signal);
+      finishRun(status, code, signal);
       return false;
     };
 
@@ -5594,38 +5512,36 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       def.externalMcpInjection === 'claude-mcp-json' &&
       isManagedProjectCwd(cwd, PROJECTS_DIR)
     ) {
-      {
-        const target = path.join(cwd, '.mcp.json');
-        if (enabledExternalMcp.length > 0) {
-          try {
-            const claudeMcp = buildClaudeMcpJson(
-              enabledExternalMcp,
-              oauthTokensForSpawn,
-            );
-            if (claudeMcp) {
-              await fs.promises.mkdir(path.dirname(target), { recursive: true });
-              await fs.promises.writeFile(
-                target,
-                JSON.stringify(claudeMcp, null, 2),
-                'utf8',
-              );
-            }
-          } catch (err) {
-            console.warn(
-              '[mcp-config] failed to write project .mcp.json:',
-              err && err.message ? err.message : err,
+      const target = path.join(cwd, '.mcp.json');
+      if (enabledExternalMcp.length > 0) {
+        try {
+          const claudeMcp = buildClaudeMcpJson(
+            enabledExternalMcp,
+            oauthTokensForSpawn,
+          );
+          if (claudeMcp) {
+            await fs.promises.mkdir(path.dirname(target), { recursive: true });
+            await fs.promises.writeFile(
+              target,
+              JSON.stringify(claudeMcp, null, 2),
+              'utf8',
             );
           }
-        } else {
-          try {
-            await fs.promises.unlink(target);
-          } catch (err) {
-            if ((err && err.code) !== 'ENOENT') {
-              console.warn(
-                '[mcp-config] failed to remove stale .mcp.json:',
-                err && err.message ? err.message : err,
-              );
-            }
+        } catch (err) {
+          console.warn(
+            '[mcp-config] failed to write project .mcp.json:',
+            err && err.message ? err.message : err,
+          );
+        }
+      } else {
+        try {
+          await fs.promises.unlink(target);
+        } catch (err) {
+          if ((err && err.code) !== 'ENOENT') {
+            console.warn(
+              '[mcp-config] failed to remove stale .mcp.json:',
+              err && err.message ? err.message : err,
+            );
           }
         }
       }
@@ -5675,10 +5591,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
 
     // agentLaunch / resolvedBin are resolved above the resume guard (hoisted).
 
-    const cleanupExtensionPlan = () => {
-      cleanupExtensionFiles();
-    };
-
     // Codex CLI parses config.toml before processing any -c overrides. An
     // invalid `service_tier` value (the Codex app has written "priority",
     // "default", and other values the CLI rejects) causes an immediate parse
@@ -5716,8 +5628,8 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       if (agentLaunch.launchPath) {
         if (run.cancelRequested || design.runs.isTerminal(run.status)) {
           lifecycle.mark('launch_preflight_end');
-          cleanupExtensionPlan();
-              return;
+          attempt.dispose();
+          return;
         }
         const preflight = await preflightCodexDefaultModel({
           launchPath: agentLaunch.launchPath,
@@ -5727,8 +5639,8 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         });
         if (run.cancelRequested || design.runs.isTerminal(run.status)) {
           lifecycle.mark('launch_preflight_end');
-          cleanupExtensionPlan();
-              return;
+          attempt.dispose();
+          return;
         }
         if (preflight.status === 'compatible' || preflight.status === 'incompatible') {
           run.resolvedModelId = preflight.model;
@@ -5761,7 +5673,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
               },
             },
           ));
-          cleanupExtensionPlan();
+          attempt.dispose();
           // No child was spawned, so there is no process exit code to report.
           // Passing null preserves the preflight attribution instead of
           // polluting exit_nonzero transport metrics with a synthetic exit 1.
@@ -5772,7 +5684,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     }
 
     let args;
-    const projectMcpServers = readOnlyTurn ? [] : projectExtensions.mcpServers.map((server) => {
+    const projectMcpServers = !turn.externalTools ? [] : projectExtensions.mcpServers.map((server) => {
       const saved = externalMcpConfig.servers.find((entry) => entry.id === server.id);
       const token = saved?.url === server.url && saved?.authMode === 'oauth' && server.authMode === 'oauth'
         ? oauthTokensForSpawn[server.id] : null;
@@ -5780,7 +5692,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         ? { ...server, headers: { ...server.headers, Authorization: `Bearer ${token}` } } : server;
     });
     // A Unity project gets Unity's own MCP server, so the agent can work in the Editor the user has open.
-    if (!readOnlyTurn && !SANDBOX_RUNTIME.enabled && projectId && cwd) {
+    if (turn.externalTools && !SANDBOX_RUNTIME.enabled && projectId && cwd) {
       try {
         const stored = projectRecord?.metadata?.engineProfile;
         const engineProfile = stored && stored.engine !== 'unknown'
@@ -5797,26 +5709,24 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     const runSecrets = def.extensionInjector ? []
       : codexOutputSecrets(projectMcpServers, nativeCodexProvider?.env.OPENPIXO_CODEX_PROVIDER_KEY);
     const redactRunOutput = (value) => redactCodexOutput(value, runSecrets);
-    const requestedApprovalMode = appConfigForRun?.agentApprovalModes?.[def.id] ?? 'in-app';
-    // A read-only turn asks the user nothing: Codex stays inside its read-only
-    // sandbox, and the host answers Claude's permission requests itself.
-    const approvalMode = readOnlyTurn
-      ? (def.id === 'claude' && toolTokenGrant ? 'in-app' : 'skip')
-      : def.id === 'codex' || (def.id === 'claude' && toolTokenGrant)
-        ? requestedApprovalMode : 'skip';
+    const approval = resolveTurnApproval(turn, {
+      agentId: def.id,
+      hasToolToken: Boolean(toolTokenGrant),
+      requested: appConfigForRun?.agentApprovalModes?.[def.id] ?? 'in-app',
+    });
     let claudeInAppApprovals = false;
     try {
       // Optional argv flags are gated on the `--help` capability map, which used
       // to be filled only by `GET /api/agents`. Probe it here so a daemon that
       // has never served that route still builds the same argv as one that has.
       const launchCapabilities = await ensureDetectedRuntimeCapabilities(def.id, configuredAgentEnv, agentLaunch);
-      if (readOnlyTurn && def.id === 'antigravity' && !launchCapabilities?.settings) {
+      if (approval.needsVerifiedSettings && !launchCapabilities?.settings) {
         throw new Error('OpenPixo cannot verify read-only settings for this Antigravity CLI. Update it or select a different agent for planning.');
       }
       const claudeCaps = agentCapabilities.get('claude') ?? {};
-      claudeInAppApprovals = def.id === 'claude' && approvalMode === 'in-app'
+      claudeInAppApprovals = def.id === 'claude' && approval.mode === 'in-app'
         && claudeCaps.permissionPromptTool === true && claudeCaps.mcpConfig === true;
-      if (def.id === 'claude' && requestedApprovalMode === 'in-app' && !claudeInAppApprovals && !readOnlyTurn) {
+      if (approval.warnWhenUnsupported && !claudeInAppApprovals) {
         send('agent', { type: 'status', label: 'warning', detail: 'Claude Code cannot use in-app approval for this run; running with bypassPermissions. Update Claude Code to support --permission-prompt-tool and --mcp-config.' });
       }
       if (def.extensionInjector) {
@@ -5834,7 +5744,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
           ...(planTool ? { codexApprovedTools: PLAN_CODEX_APPROVED_TOOLS } : {}),
           globalMcpServers: enabledExternalMcp,
           globalMcpTokens: oauthTokensForSpawn,
-          projectSkills: readOnlyTurn ? [] : projectExtensions.skills,
+          projectSkills: turn.externalTools ? projectExtensions.skills : [],
           codexProviderKey: nativeCodexProvider?.env.OPENPIXO_CODEX_PROVIDER_KEY,
           ...(claudeInAppApprovals ? { claudeApprovalServer: {
             command: process.execPath,
@@ -5848,18 +5758,13 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
             },
           } } : {}),
           openCodeConfig: {
-            allowedDirectories: readOnlyTurn ? [] : [effectiveCwd, ...extraAllowedDirs],
+            allowedDirectories: turn.projectFolders ? [effectiveCwd, ...extraAllowedDirs] : [],
             ...(bundledOpenCodeExtraConfig ? { extraConfig: bundledOpenCodeExtraConfig } : {}),
           },
         });
         if (planSkills) extensionPlan.files.push(planSkills);
         const scratchDir = runScratchDir;
-        cleanupExtensionFiles = () => cleanupRuntimeExtensionFiles(scratchDir);
-        const previousExtensionFinalize = run.onFinalize;
-        run.onFinalize = () => {
-          try { previousExtensionFinalize?.(); }
-          finally { cleanupExtensionFiles(); }
-        };
+        attempt.holds(() => cleanupRuntimeExtensionFiles(scratchDir));
         runSecrets.push(...extensionPlan.secrets);
         if (extensionPlan.unsupported.length > 0) {
           send('agent', {
@@ -5871,13 +5776,13 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       }
       args = def.buildArgs(
         composed,
-        promptImagePaths,
+        safeImages,
         extraAllowedDirs,
         agentOptions,
         {
           cwd: effectiveCwd,
-          approvalMode,
-          readOnlyTurn,
+          approvalMode: approval.mode,
+          readOnlyTurn: turn.readOnly,
           standingRulesDir,
           resumeSessionId: agentResumePromptPolicy.resumeSessionId,
           newSessionId: agentResumeCtx.newSessionId,
@@ -5892,7 +5797,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       );
       args.push(...(extensionPlan?.args ?? []));
     } catch (err) {
-      cleanupExtensionPlan();
+      attempt.dispose();
       throw err;
     }
 
@@ -5970,14 +5875,9 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       };
     }
 
-    // `runStartTimeMs` is consumed by the run-end artifact-manifest
-    // reconciler (#2893 / #3110) to skip artifacts whose mtime predates
-    // this run. The original main-side hunk also re-declared `const send`
-
-    // earlier, so we keep only the new `runStartTimeMs` declaration.
+    // Read by the run-end artifact-manifest reconciler (#2893 / #3110), which
+    // skips artifacts whose mtime predates this run.
     const runStartTimeMs = Date.now();
-    const firstOutputTimeoutMs =
-      resolveChatRunFirstOutputTimeoutMs();
     const artifactQuietPeriodMs = resolveChatRunArtifactQuietPeriodMs();
     // Grace before the inactivity watchdog escalates a stalled child from
     // SIGTERM to SIGKILL. Env-tunable like its PIXO_CHAT_RUN_* cancel-grace
@@ -5986,10 +5886,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       const raw = Number(process.env.PIXO_CHAT_RUN_INACTIVITY_KILL_GRACE_MS);
       return Number.isFinite(raw) && raw > 0 ? raw : 3_000;
     })();
-    let inactivityTimer = null;
     const pendingApprovals = new Set<string>();
-    let firstOutputTimer = null;
-    let firstOutputSeen = false;
     let childStdoutSeen = false;
     let lastAgentEventPhase = 'spawn pending';
     let lastToolResultChars = 0;
@@ -6010,10 +5907,8 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     // Set when the no-output inactivity watchdog routed this attempt through
     // the same-run retry finalizer AND that finalizer restarted the run on a
     // fresh child. The stalled child is then SIGTERM'd, so its later `close`
-    // must NOT finalize the run a second time or unregister the new attempt's
-    // event sink / run handle (both keyed by the shared runId). The close
-    // handler bails early when this is true, revoking only this attempt's own
-    // tool token.
+    // must NOT finalize the run a second time. The close handler bails early
+    // when this is true.
     let watchdogRetryRestarted = false;
     const summarizeAgentEventForInactivity = (payload) => {
       const type = payload?.type ? String(payload.type) : 'unknown';
@@ -6039,18 +5934,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         return `status:${label}`;
       }
       return type;
-    };
-    const clearInactivityWatchdog = () => {
-      if (inactivityTimer) {
-        clearTimeout(inactivityTimer);
-        inactivityTimer = null;
-      }
-    };
-    const clearFirstOutputWatchdog = () => {
-      if (firstOutputTimer) {
-        clearTimeout(firstOutputTimer);
-        firstOutputTimer = null;
-      }
     };
     let forcedChildShutdownTimers = [];
     let protocolAttemptTermination = null;
@@ -6097,11 +5980,10 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         }, inactivityKillGraceMs * 2),
       ];
     };
-    const failForInactivity = (reason: 'inactivity' | 'first_output' = 'inactivity') => {
+    const failForInactivity = () => {
       if (pendingApprovals.size > 0) return;
       if (run.cancelRequested || design.runs.isTerminal(run.status)) return;
-      clearInactivityWatchdog();
-      clearFirstOutputWatchdog();
+      attempt.clearWatchdog();
       if (artifactRegistered) {
         // The deliverable already exists. The agent process is either
         // genuinely idle (claude-code's stream-json child sitting on an
@@ -6150,27 +6032,19 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         }
       }
       if (!stallPayload) {
-        const timeoutMs =
-          reason === 'first_output' ? firstOutputTimeoutMs : inactivityTimeoutMs;
-        const timeoutDescription =
-          reason === 'first_output'
-            ? 'without emitting a first output'
-            : 'without emitting any new output';
         const message =
-          `Agent stalled ${timeoutDescription} for ${Math.round(timeoutMs / 1000)}s. ` +
+          `Agent stalled without emitting any new output for ${Math.round(inactivityTimeoutMs / 1000)}s. ` +
           'The model or CLI likely hung while generating. ' +
           `Phase details: spawned agent ${userFacingAgentLabel(agentId, resolvedBin)}; stdout arrived: ${childStdoutSeen ? 'yes' : 'no'}; ` +
           `last agent event: ${lastAgentEventPhase}; largest tool result observed: ${lastToolResultChars} chars. ` +
           'Retry the turn, pick a different model, or start a new conversation if the prior context is very large.';
         stallPayload = createSseErrorPayload('AGENT_EXECUTION_FAILED', message, { retryable: true });
       }
-      run.terminalTrigger = reason === 'first_output'
-        ? 'first_output_deadline'
-        : 'inactivity_watchdog';
+      run.terminalTrigger = 'inactivity_watchdog';
       send('error', stallPayload);
       if (protocolSession?.abort) {
         beginProtocolAttemptTermination(
-          `protocol_${reason}_timeout`,
+          'protocol_inactivity_timeout',
           { gracefulWaitMs: 100 },
         );
         protocolSession.abort();
@@ -6191,28 +6065,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         scheduleForcedChildShutdown();
       }
     };
-    const armFirstOutputWatchdog = () => {
-      if (firstOutputSeen || firstOutputTimer || firstOutputTimeoutMs <= 0) return;
-      firstOutputTimer = setTimeout(
-        () => failForInactivity('first_output'),
-        firstOutputTimeoutMs,
-      );
-      firstOutputTimer.unref?.();
-    };
-    const noteFirstOutputEvent = (payload) => {
-      const type = payload?.type ? String(payload.type) : '';
-      if (
-        type !== 'text_delta' &&
-        type !== 'thinking_delta' &&
-        type !== 'tool_use' &&
-        type !== 'tool_result' &&
-        type !== 'artifact'
-      ) {
-        return;
-      }
-      firstOutputSeen = true;
-      clearFirstOutputWatchdog();
-    };
     const activeInactivityTimeoutMs = () =>
       resolveActiveInactivityTimeoutMs({
         inactivityTimeoutMs,
@@ -6229,19 +6081,15 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       }
       const delay = activeInactivityTimeoutMs();
       if (delay <= 0) return;
-      clearInactivityWatchdog();
-      inactivityTimer = setTimeout(failForInactivity, delay);
-      inactivityTimer.unref?.();
+      attempt.armWatchdog(failForInactivity, delay);
     };
     const noteArtifactRegistered = () => {
       if (artifactRegistered) return;
       artifactRegistered = true;
-      firstOutputSeen = true;
-      clearFirstOutputWatchdog();
       // Switch the watchdog to the shorter quiet-period window
       // immediately so we don't have to wait for the next agent event
       // before the new ceiling takes effect. Call unconditionally:
-      // an earlier `if (inactivityTimer)` gate left the run in limbo
+      // an earlier "only if a timer is set" gate left the run in limbo
       // when `PIXO_CHAT_RUN_INACTIVITY_TIMEOUT_MS=0` but
       // `PIXO_CHAT_RUN_ARTIFACT_QUIET_PERIOD_MS>0` — noteAgentActivity()
       // had returned early at run start (pre-artifact delay = 0,
@@ -6253,17 +6101,10 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       // combinations of pre / quiet timeouts.
       noteAgentActivity();
     };
-    const unregisterChatAgentEventSink = () => {
-      const sinkRunId = toolTokenGrant?.runId ?? runId;
-      activeChatAgentEventSinks.delete(sinkRunId);
-      activeChatRunHandles.delete(sinkRunId);
-    };
     const observeApprovalEvent = (event) => {
       if (event.type === 'approval_request' && typeof event.requestId === 'string') {
         pendingApprovals.add(event.requestId);
-        firstOutputSeen = true;
-        clearFirstOutputWatchdog();
-        clearInactivityWatchdog();
+        attempt.clearWatchdog();
       } else if (event.type === 'approval_resolved' && typeof event.requestId === 'string') {
         pendingApprovals.delete(event.requestId);
         if (pendingApprovals.size === 0) noteAgentActivity();
@@ -6275,30 +6116,26 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         send('agent', redactRunOutput(event));
       });
     }
-    if (toolTokenGrant?.runId) {
-      activeChatAgentEventSinks.set(toolTokenGrant.runId, (payload) => {
+    if (toolTokenGrant) {
+      attempt.listen((payload) => {
         lastAgentEventPhase = summarizeAgentEventForInactivity(payload);
         noteAgentActivity();
-        noteFirstOutputEvent(payload);
         send('agent', payload);
-      });
-      activeChatRunHandles.set(toolTokenGrant.runId, { noteArtifactRegistered });
+      }, { noteArtifactRegistered });
     }
     // If detection can't find the binary, surface a friendly SSE error
     // pointing at /api/agents instead of silently falling back to
     // spawn(def.bin) — that fallback re-introduces the exact ENOENT symptom
     // from issue #10.
     if (!resolvedBin || !agentLaunch.launchPath) {
-      cleanupExtensionPlan();
-      revokeToolToken('child_exit');
-      unregisterChatAgentEventSink();
+      attempt.dispose();
       send('error', createSseErrorPayload(
         'AGENT_UNAVAILABLE',
         `Agent "${def.name}" (\`${def.bin}\`) is not installed or not on PATH. ` +
           'Install it and refresh the agent list (GET /api/agents) before retrying.',
         { retryable: true },
       ));
-      return finishStrategyAwarePhysicalRun('failed', 1, null);
+      return finishRun('failed', 1, null);
     }
     const configuredAgentSpawnEnv = createDaemonDataDirConfiguredAgentEnv(configuredAgentEnv);
     const agentSpawnEnv = await spawnEnvForAgentAsync(
@@ -6322,9 +6159,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       analyticsContext: run.analyticsContext ?? null,
     });
     if (run.cancelRequested || design.runs.isTerminal(run.status)) {
-      cleanupExtensionPlan();
-      revokeToolToken('child_exit');
-      unregisterChatAgentEventSink();
+      attempt.dispose();
       return;
     }
 
@@ -6366,10 +6201,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     let writePromptToChildStdin = false;
     let promptDeliveredAtSpawn = false;
     let spawnedAgentEnv = null;
-    // The stream handler is block-scoped to its parser branch, but the OpenCode
-    // post-run child export runs in the shared close handler below — after the
-    // stream that produced the candidates is gone.
-    let jsonEventStreamHandler: ReturnType<typeof createJsonEventStreamHandler> | null = null;
     let agentStdoutTail = '';
     let agentStderrTail = '';
     const stderrRedactor = createCodexTextRedactor(runSecrets);
@@ -6400,14 +6231,10 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       if (openpixoAgentRun) {
         // Auto has no effort of its own: each model it picks runs at its default.
         const token = openPixoAgentGateway.open(runId, (event) => send('agent', event), openpixoAgentAuto ? null : openpixoAgentEffort(reasoning),
-          agentRunContext(promptContext.engine, gamePlanPending));
+          agentRunContext(promptContext.engine, turn.kind === 'planning'));
         runSecrets.push(token);
         openpixoAgentEnv = { [OPENPIXO_AGENT_TOKEN_ENV]: token };
-        const previousGatewayFinalize = run.onFinalize;
-        run.onFinalize = () => {
-          try { previousGatewayFinalize?.(); }
-          finally { openPixoAgentGateway.close(runId); }
-        };
+        onRunFinalize(run, () => openPixoAgentGateway.close(runId));
       }
       const env = await applyAgentLaunchEnvAsync({
         // First, so anything the user or runtime set explicitly still wins.
@@ -6442,13 +6269,13 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
           if (!versions?.agentCliVersion) {
             console.info('[opencode] optional tool previews disabled: CLI version unavailable; later launches retry detection after the short cache expires');
           }
-          await applyOpenCodeEventPlugin(env, RUNTIME_DATA_DIR, versions?.agentCliVersion, readOnlyTurn ? undefined : agentSpawnEnv.OPENCODE_CONFIG_CONTENT);
+          await applyOpenCodeEventPlugin(env, RUNTIME_DATA_DIR, versions?.agentCliVersion, turn.externalTools ? agentSpawnEnv.OPENCODE_CONFIG_CONTENT : undefined);
         } catch (error) {
           console.warn('[opencode] optional tool previews unavailable:', error instanceof Error ? error.message : String(error));
         }
         // The base config always denies the shell. The optional plugin adds
         // a second check without re-enabling general execution.
-        if (readOnlyTurn) {
+        if (turn.readOnly) {
           const guarded = await applyOpenCodeReadOnlyGuard(env, RUNTIME_DATA_DIR, openCodeVersion)
             .catch((error) => {
               console.warn('[opencode] read-only guard unavailable:', error instanceof Error ? error.message : String(error));
@@ -6460,12 +6287,10 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       // Version detection and plugin staging above can yield while a cancel
       // request arrives. Never spawn a child after that cancellation.
       if (run.cancelRequested || design.runs.isTerminal(run.status)) {
-        cleanupExtensionPlan();
-        revokeToolToken('child_exit');
-        unregisterChatAgentEventSink();
-          return;
+        attempt.dispose();
+        return;
       }
-      if (readOnlyTurn) restrictPlanningEnv(env, def.extensionInjector === 'opencode-config-content' ? runScratchDir : undefined);
+      if (turn.readOnly) restrictPlanningEnv(env, def.extensionInjector === 'opencode-config-content' ? runScratchDir : undefined);
       spawnedAgentEnv = env;
       if (extensionPlan && runScratchDir) writeRuntimeExtensionFiles(extensionPlan, runScratchDir);
       const invocation = createCommandInvocation({
@@ -6529,14 +6354,12 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         writePromptToChildStdin = def.promptViaStdin === true && !promptDeliveredAtSpawn;
       }
     } catch (err) {
-      cleanupExtensionPlan();
-      revokeToolToken('child_exit');
-      unregisterChatAgentEventSink();
+      attempt.dispose();
       send('error', createSseErrorPayload(
         'AGENT_EXECUTION_FAILED',
         `spawn failed: ${err.message}`,
       ));
-      finishStrategyAwarePhysicalRun('failed', 1, null);
+      finishRun('failed', 1, null);
       return;
     }
 
@@ -6757,7 +6580,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     function emitGuardedTextDelta(delta: string) {
       const safe = guardTextDelta(delta);
       if (safe.length > 0) {
-        noteFirstOutputEvent({ type: 'text_delta' });
         send('agent', { type: 'text_delta', delta: safe });
       }
       if (runGuard.contaminated && !runWarned) {
@@ -6901,10 +6723,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
        */
       if (ev?.type === 'thinking_delta' && typeof ev.delta === 'string') {
         const visible = thinkingGrammarStripper.strip(ev.delta);
-        if (strippingConsumedTheWholeFrame(ev.delta, visible)) {
-          noteFirstOutputEvent(ev);
-          return;
-        }
+        if (strippingConsumedTheWholeFrame(ev.delta, visible)) return;
         if (visible !== ev.delta) ev = { ...ev, delta: visible };
       }
       stampToolTiming(ev);
@@ -6912,7 +6731,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       // stream BEFORE the send, so run.lastTodoSnapshot / run.truncatedMidTurn are
       // set by the time finish() derives run.endedWithUnfinishedWork (#1247/#1060).
       captureRunWorkCompletenessSignals(run, ev);
-      noteFirstOutputEvent(ev);
       send('agent', ev);
       observeToolEventForLoop(ev);
       /*
@@ -6952,7 +6770,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         );
         agentStreamErrorObservedBeforeCancellation = true;
         run.runtimeFailureObservedBeforeCancellation = true;
-        clearInactivityWatchdog();
+        attempt.clearWatchdog();
         const authFailure = classifyAgentAuthFailure(agentId, failureText);
         if (authFailure?.status === 'missing') {
           send('error', createSseErrorPayload(
@@ -7055,7 +6873,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
             agentStdoutTail,
             agentStderrTail,
           ].join('\n');
-          clearInactivityWatchdog();
+          attempt.clearWatchdog();
           // A parsed terminal Claude result has stronger provenance than text
           // sniffing across the combined stdout/stderr tail. In particular,
           // Claude can log `apiKeySource: none` alongside an upstream
@@ -7161,8 +6979,8 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         model: safeModel,
         reasoning: safeReasoning,
         serviceTier: safeServiceTier,
-        sandboxMode: codexResolvedSandboxMode({ readOnlyTurn }),
-        approvalMode,
+        sandboxMode: codexResolvedSandboxMode({ readOnlyTurn: turn.readOnly }),
+        approvalMode: approval.mode,
         config: extensionPlan?.rpcConfig,
         awaitMcpServer: extensionPlan?.rpcConfig?.mcp_servers?.[PLAN_CODEX_MCP_SERVER] ? PLAN_CODEX_MCP_SERVER : undefined,
         ...(nativeCodexProvider ? {
@@ -7196,7 +7014,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
           lifecycle.mark('stdin_write_start');
         },
         onPromptSendEnd: () => { lifecycle.mark('stdin_write_end'); },
-        onTurnComplete: () => clearFirstOutputWatchdog(),
         onShutdownTimeout: (onChildSignal) => {
           beginProtocolAttemptTermination('protocol_shutdown_timeout', { onChildSignal });
         },
@@ -7220,11 +7037,8 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         def.eventParser || def.id,
         sendAgentEvent,
       );
-      jsonEventStreamHandler = handler;
       child.stdout.on('data', (chunk) => handler.feed(chunk));
-      child.on('close', (code, signal) => {
-        handler.flush();
-      });
+      child.on('close', () => handler.flush());
     }
     // Codex app-server supports protocol cancellation before child teardown.
     run.protocolSession = protocolSession;
@@ -7252,13 +7066,9 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     };
 
     child.on('error', (err) => {
-      clearInactivityWatchdog();
-      clearFirstOutputWatchdog();
-      cleanupExtensionPlan();
+      attempt.dispose();
       flushVisibleAgentStderr();
-      revokeToolToken('child_exit');
       if (!attemptStillOwnsRun()) return;
-      unregisterChatAgentEventSink();
       if (run.pendingTerminalFinish) return;
       if (finishCanceledIfRequested(1, null)) return;
       if (protocolSession) beginProtocolAttemptTermination('protocol_child_error');
@@ -7266,33 +7076,23 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       finishWithRetryDecision('failed', 1, null);
     });
     child.on('close', async (code, signal) => {
-      try {
-      clearInactivityWatchdog();
-      clearFirstOutputWatchdog();
+      // Only what this attempt holds: a late close leaves the retry's alone.
+      attempt.dispose();
       clearForcedChildShutdown();
       flushVisibleAgentStderr();
-      if (!attemptStillOwnsRun() || watchdogRetryRestarted) {
-        // Finalization and event-sink / run-handle ownership (keyed by the
-        // shared runId) now belong to another retry generation, so this
-        // child's late close must not re-run them.
-        // Revoke only THIS attempt's tool token (idempotent, keyed by its own
-        // token string) and bail; the `finally` block still cleans up logs.
-        revokeToolToken('child_exit');
-        return;
-      }
-      revokeToolToken('child_exit');
-      unregisterChatAgentEventSink();
+      // The end of the run now belongs to another retry generation, so this
+      // child's late close must not finish it.
+      if (!attemptStillOwnsRun() || watchdogRetryRestarted) return;
       if (run.pendingTerminalFinish) return;
       if (protocolSession) beginProtocolAttemptTermination('protocol_child_close');
 
       // Resume-target-missing recovery runs BEFORE the generic fatal/stream-error
-      // short-circuits. The signal arrives differently per adapter: codex reports
-
+      // short-circuits.
       if (
         !run.cancelRequested &&
         !forceInternalResume &&
         !protocolSession?.deliveryUncertain() &&
-        (runtimeResumesSessionById(def) || def.resumesSessionViaAcpLoad === true) &&
+        runtimeResumesSessionById(def) &&
         run.conversationId &&
         resolveAgentResumeFailurePolicy({
           agentId: def.id,
@@ -7302,8 +7102,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
           resumeSessionId: agentResumePromptPolicy.resumeSessionId,
         }).autoReseedFullTranscript
       ) {
-        const resumeSideEffects = runSideEffectsForRun(run);
-        const safeColdProduction = undefined;
         // The resumed upstream session is gone (expired / pruned). Clear the dead
         // handle and TRANSPARENTLY re-run this same turn with a fresh session +
         // the full transcript rebuilt from the DB — exactly the pre-session-reuse
@@ -7343,7 +7141,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
           'The previous session could not be resumed (it may have expired). Resend your message to continue with a fresh session.',
           { retryable: true },
         ));
-        return finishStrategyAwarePhysicalRun('failed', code ?? 1, signal ?? null);
+        return finishRun('failed', code ?? 1, signal ?? null);
       }
       flushAgentTitleMarkerBuffer();
       if (agentStreamErrorObservedBeforeCancellation && agentStreamError) {
@@ -7522,7 +7320,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         })();
       }
       if (status === 'succeeded') {
-        let deliverableValid = false;
         let processTreeQuiescentForFinalization = true;
         // Every successful physical Run can produce a final Web deliverable,
         // even when retired Next-strategy Runtime State is absent. Resolve the settled
@@ -7533,8 +7330,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         }
         await resolveRunArtifactOutcomeBeforeFinishAsync();
         const deliverableFinalization = await finalizeSuccessfulRunDeliverable({
-          allowIndependentOutput: false,
-          allowMultipleOutputCandidates: undefined === 'discovery',
           ...(run.artifactOutcome?.diff && baselineEntryFile ? { baselineEntryFile } : {}),
           projectsRoot: PROJECTS_DIR,
           projectId: run.projectId ?? null,
@@ -7586,33 +7381,31 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
             run.deliverableSyntaxRepair = syntaxFinalization.validation.repairState;
           }
           design.runs.persistState(run);
-          {
-            design.runs.emit(run, 'diagnostic', {
-              type: 'deliverable_syntax_validation',
-              source: 'run_finalizer',
-              status: syntaxFinalization.validation.status,
-              checker: 'checker' in syntaxFinalization.validation ? syntaxFinalization.validation.checker : null,
-              candidateHash:
-                'candidateHash' in syntaxFinalization.validation ? syntaxFinalization.validation.candidateHash : null,
-              checkedFileCount:
-                'checkedFiles' in syntaxFinalization.validation ? syntaxFinalization.validation.checkedFiles.length : 0,
-              checkCount:
-                syntaxFinalization.validation.metrics?.checkCount ?? null,
-              checkerDurationMs:
-                syntaxFinalization.validation.metrics?.checkerDurationMs ?? null,
-              repairableCheckCount:
-                syntaxFinalization.validation.metrics?.repairableCheckCount ?? null,
-              repairExecutor:
-                syntaxFinalization.validation.metrics?.repairExecutor ?? null,
-              repairDurationMs:
-                syntaxFinalization.validation.metrics?.repairDurationMs ?? null,
-              appliedRepairRules:
-                syntaxFinalization.validation.metrics?.appliedRepairRules ?? [],
-              finalization: syntaxFinalization.validation.finalization,
-              safeFixProposalCount: syntaxFinalization.validation.metrics?.safeFixProposalCount ?? null,
-              safeFixProposalDurationMs: syntaxFinalization.validation.metrics?.safeFixProposalDurationMs ?? null,
-            });
-          }
+          design.runs.emit(run, 'diagnostic', {
+            type: 'deliverable_syntax_validation',
+            source: 'run_finalizer',
+            status: syntaxFinalization.validation.status,
+            checker: 'checker' in syntaxFinalization.validation ? syntaxFinalization.validation.checker : null,
+            candidateHash:
+              'candidateHash' in syntaxFinalization.validation ? syntaxFinalization.validation.candidateHash : null,
+            checkedFileCount:
+              'checkedFiles' in syntaxFinalization.validation ? syntaxFinalization.validation.checkedFiles.length : 0,
+            checkCount:
+              syntaxFinalization.validation.metrics?.checkCount ?? null,
+            checkerDurationMs:
+              syntaxFinalization.validation.metrics?.checkerDurationMs ?? null,
+            repairableCheckCount:
+              syntaxFinalization.validation.metrics?.repairableCheckCount ?? null,
+            repairExecutor:
+              syntaxFinalization.validation.metrics?.repairExecutor ?? null,
+            repairDurationMs:
+              syntaxFinalization.validation.metrics?.repairDurationMs ?? null,
+            appliedRepairRules:
+              syntaxFinalization.validation.metrics?.appliedRepairRules ?? [],
+            finalization: syntaxFinalization.validation.finalization,
+            safeFixProposalCount: syntaxFinalization.validation.metrics?.safeFixProposalCount ?? null,
+            safeFixProposalDurationMs: syntaxFinalization.validation.metrics?.safeFixProposalDurationMs ?? null,
+          });
           // A syntax warning is durable quality evidence, not an execution
           // failure. Continue the normal artifact/ref/version delivery path.
         }
@@ -7637,7 +7430,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
               ...(details ? { details } : {}),
             },
           ));
-          finishStrategyAwarePhysicalRun('failed', 1, signal);
+          finishRun('failed', 1, signal);
           return;
         }
         try {
@@ -7650,10 +7443,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
           send('agent', { type: 'turn_cut_short', reason: cutShort });
         }
       }
-      const retried = finishWithRetryDecision(status, code, signal);
-      } finally {
-        cleanupExtensionPlan();
-      }
+      finishWithRetryDecision(status, code, signal);
     });
     if (promptDeliveredAtSpawn) {
       // The complete plain-text prompt became the child's stdin at spawn
