@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import express from 'express';
@@ -1168,4 +1168,19 @@ describe('app-config origin guard', () => {
     });
     expect(res.status).toBe(403);
   });
+});
+
+// Windows refuses to replace a file while anything reads it, a virus scanner included.
+it('saves settings while something else is still reading the file', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'pixo-config-held-'));
+  try {
+    await writeAppConfig(dir, { agentId: 'codex' });
+    const reader = await open(path.join(dir, 'app-config.json'), 'r');
+    const released = new Promise((resolve) => setTimeout(resolve, 200)).then(() => reader.close());
+    const saving = writeAppConfig(dir, { agentId: 'claude' });
+    await Promise.all([saving, released]);
+    expect((await readAppConfig(dir)).agentId).toBe('claude');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

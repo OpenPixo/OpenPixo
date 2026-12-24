@@ -18,12 +18,13 @@
 // this machine.
 
 import { readFileSync } from 'node:fs';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createHash, randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { AGENT_IMAGE_MODEL_AUTOMATIC, FIRST_RUN_GUIDE_STATUSES, isGameExperience, parseFirstRunGuide,
   type AgentApprovalModes, type FirstRunGuidePrefs, type GameEnginePaths, type GameExperience } from '@openpixo/contracts';
 
+import { renameHeld } from './held-rename.js';
 import { expandHomePrefix } from './home-expansion.js';
 import { findTextToImageModel } from './media/models.js';
 
@@ -835,7 +836,7 @@ async function doWrite(
   await mkdir(path.dirname(file), { recursive: true });
   const tmp = file + '.' + randomBytes(4).toString('hex') + '.tmp';
   await writeFile(tmp, JSON.stringify(normalizedNext, null, 2), 'utf8');
-  await rename(tmp, file);
+  await renameHeld(tmp, file);
   const installationIdWasExplicitlyReset = Object.prototype.hasOwnProperty.call(partial, 'installationId')
     && (partial.installationId == null || (
       typeof existing.installationId === 'string'
