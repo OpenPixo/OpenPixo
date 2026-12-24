@@ -162,6 +162,18 @@ describe('RunStatusLine inside ChatPane', () => {
     expect(form!.contains(document.activeElement)).toBe(true);
   });
 
+  it('waits for the approval when the last turn asked to spend on art, and never says done', () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status: 503 }));
+    const content = 'Next I need the hero.\n\n<art-request credits="32">\n- Hero: 1 image\n</art-request>';
+    renderPane([user, assistant({ runStatus: 'succeeded', content, events: [{ kind: 'text', text: content }] })]);
+    expect(line().getAttribute('data-activity')).toBe('awaitingApproval');
+    expect(line().getAttribute('data-tone')).toBe('attention');
+    expect(within(line()).getByRole('status').textContent).toBe('Waiting for your approval');
+    // There is no question to jump to, and the composer does not claim one.
+    expect(screen.queryByTestId('chat-run-status-jump')).toBeNull();
+    expect(screen.queryByText('Answer the question above, or type your own reply here')).toBeNull();
+  });
+
   it('says done once the turn succeeded', () => {
     renderPane([user, assistant({ runStatus: 'succeeded', content: 'ok', events: [{ kind: 'text', text: 'ok' }] })]);
     expect(line().getAttribute('data-activity')).toBe('done');

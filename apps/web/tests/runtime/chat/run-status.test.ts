@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import type { PersistedAgentEvent, ProjectMediaTask } from '@openpixo/contracts';
 import {
   activityForTool,
-  conversationAwaitsAnswer,
+  conversationWaitsFor,
   deriveRunStatusLine,
   type RunStatusInput,
 } from '../../../src/runtime/chat/run-status';
@@ -70,12 +70,17 @@ describe('deriveRunStatusLine — the run has stopped', () => {
   });
 
   it('an unanswered question form outranks "done": the user has to act', () => {
-    expect(deriveRunStatusLine({ latest: { runStatus: 'succeeded' }, streaming: false, awaitingAnswer: true }))
+    expect(deriveRunStatusLine({ latest: { runStatus: 'succeeded' }, streaming: false, waitingFor: 'question' }))
       .toEqual({ activity: 'awaitingAnswer', tone: 'attention' });
   });
 
+  it('an art card waits for an approval, not for an answer', () => {
+    expect(deriveRunStatusLine({ latest: { runStatus: 'succeeded' }, streaming: false, waitingFor: 'art_approval' }))
+      .toEqual({ activity: 'awaitingApproval', tone: 'attention' });
+  });
+
   it('a form that is still streaming in does not claim "waiting for you" yet', () => {
-    const line = deriveRunStatusLine(running([{ kind: 'text', text: '<question-form' }], { awaitingAnswer: true }));
+    const line = deriveRunStatusLine(running([{ kind: 'text', text: '<question-form' }], { waitingFor: 'question' }));
     expect(line.activity).toBe('replying');
   });
 });
@@ -221,22 +226,28 @@ describe('activityForTool', () => {
   });
 });
 
-describe('conversationAwaitsAnswer', () => {
+describe('conversationWaitsFor', () => {
   const form = '<question-form id="q" title="t">\n{"questions":[{"id":"a","type":"text","label":"A","required":true}]}\n</question-form>';
 
   it('a trailing assistant form with no user reply after it is waiting', () => {
-    expect(conversationAwaitsAnswer([{ role: 'user', content: 'hi' }, { role: 'assistant', content: `问一下\n\n${form}` }])).toBe(true);
+    expect(conversationWaitsFor([{ role: 'user', content: 'hi' }, { role: 'assistant', content: `问一下\n\n${form}` }])).toBe('question');
   });
 
   it('a user message after the form means it was answered', () => {
-    expect(conversationAwaitsAnswer([{ role: 'assistant', content: form }, { role: 'user', content: '[form answers — q]' }])).toBe(false);
+    expect(conversationWaitsFor([{ role: 'assistant', content: form }, { role: 'user', content: '[form answers — q]' }])).toBeNull();
   });
 
   it('host-authored assistant messages after the form do not hide it', () => {
-    expect(conversationAwaitsAnswer([{ role: 'assistant', content: form }, { role: 'assistant', content: '记住了你的偏好' }])).toBe(true);
+    expect(conversationWaitsFor([{ role: 'assistant', content: form }, { role: 'assistant', content: '记住了你的偏好' }])).toBe('question');
   });
 
   it('plain prose is not a question', () => {
-    expect(conversationAwaitsAnswer([{ role: 'assistant', content: '你想要什么颜色？' }])).toBe(false);
+    expect(conversationWaitsFor([{ role: 'assistant', content: '你想要什么颜色？' }])).toBeNull();
+  });
+
+  it('an art card with no user reply after it is waiting too', () => {
+    const card = '<art-request credits="32">\n- 主角:1 张\n</art-request>';
+    expect(conversationWaitsFor([{ role: 'user', content: 'hi' }, { role: 'assistant', content: card }])).toBe('art_approval');
+    expect(conversationWaitsFor([{ role: 'assistant', content: card }, { role: 'user', content: '同意' }])).toBeNull();
   });
 });

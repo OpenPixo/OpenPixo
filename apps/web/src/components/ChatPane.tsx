@@ -111,7 +111,7 @@ import { latestContextUsage } from '../runtime/chat/context-usage';
 import { GamePlanBar } from './chat/GamePlanBar';
 import { NextStageLine } from './chat/NextStageLine';
 import { ArtBudgetLine } from './chat/ArtBudgetLine';
-import { conversationAwaitsAnswer, deriveRunStatusLine } from '../runtime/chat/run-status';
+import { conversationWaitsFor, deriveRunStatusLine } from '../runtime/chat/run-status';
 import { RunApprovals } from './chat/CodexApprovals';
 import { QueuedSendStack, type QueuedSendDropEdge } from './chat/QueuedSendStack';
 import { ChatScrollEdge } from './chat/ChatScrollEdge';
@@ -1330,7 +1330,7 @@ export function ChatPane({
     return deriveRunStatusLine({
       latest,
       streaming,
-      awaitingAnswer: conversationAwaitsAnswer(displayMessages),
+      waitingFor: conversationWaitsFor(displayMessages),
       awaitingApproval: pendingApprovalCount > 0,
       reconnecting: reconnect != null && !reconnect.exhausted,
       todos: planPillTodos,

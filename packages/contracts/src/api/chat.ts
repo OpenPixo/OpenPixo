@@ -752,7 +752,8 @@ export type ChatRunResultPackageResponse = RunResultPackageResponse;
 export interface ChatRunListResponse {
   runs: ChatRunStatusResponse[];
   /**
-   * Projects holding an unanswered `<question-form>` / `<ask-question>`.
+   * Projects holding an unanswered `<question-form>` / `<ask-question>`, or an
+   * art card nobody approved yet (`turnEndedByAskingUser`).
    *
    * `ChatRunStatus` cannot express "waiting on the user": that state outlives
    * the run that asked, so the run itself reads `succeeded` while the project

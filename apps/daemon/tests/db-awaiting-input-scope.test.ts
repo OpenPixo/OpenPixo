@@ -23,6 +23,7 @@ import { createAuthorizeProjectRequest } from '../src/projects/project-access.js
 import { registerRunRoutes } from '../src/routes/runs.js';
 
 const FORM = '<question-form>{"questions":[{"id":"dir","label":"Direction?"}]}</question-form>';
+const ART_CARD = 'I need art for the hero.\n\n<art-request credits="32">\n- Hero: 1 image\n- Hero run: 4 images\n</art-request>';
 
 let directory: string | null = null;
 let server: http.Server | null = null;
@@ -93,6 +94,28 @@ describe('listProjectsAwaitingInput scoped to one project', () => {
     for (const id of ['waiting', 'answered', 'quiet', 'stray-after-form', 'empty', 'no-such-project']) {
       expect(listProjectsAwaitingInput(db, id)).toEqual(everything.has(id) ? new Set([id]) : new Set());
     }
+  });
+});
+
+describe('an art card waits for the user like a question form does', () => {
+  it('reports the project and the conversation until the user replies', () => {
+    const db = openFixture();
+    seedProject(db, 'card', ['user', 'Make a game.'], ['assistant', ART_CARD]);
+    seedProject(db, 'upper-case', ['assistant', ART_CARD.replaceAll('art-request', 'ART-REQUEST')]);
+    seedProject(db, 'approved', ['assistant', ART_CARD], ['user', 'I approve 32 credits.']);
+    expect(listProjectsAwaitingInput(db)).toEqual(new Set(['card', 'upper-case']));
+    expect(listConversationsAwaitingInput(db)).toEqual(new Set(['conversation-card', 'conversation-upper-case']));
+    expect(listProjectsAwaitingInput(db, 'card')).toEqual(new Set(['card']));
+    expect(listConversationsAwaitingInput(db, 'approved')).toEqual(new Set());
+  });
+
+  it('ignores a card the chat does not draw: quoted in code, or with nothing to approve', () => {
+    const db = openFixture();
+    seedProject(db, 'quoted', ['assistant', `The syntax is:\n\n\`\`\`\n${ART_CARD}\n\`\`\`\n`]);
+    seedProject(db, 'empty-card', ['assistant', '<art-request credits="32">\n</art-request>']);
+    seedProject(db, 'mention', ['assistant', 'I will send an <art-request> card next.']);
+    expect(listProjectsAwaitingInput(db)).toEqual(new Set());
+    expect(listConversationsAwaitingInput(db)).toEqual(new Set());
   });
 });
 
