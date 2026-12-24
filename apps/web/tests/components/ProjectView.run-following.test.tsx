@@ -1,0 +1,436 @@
+// @vitest-environment jsdom
+/**
+ * The chat follows every run the same way, whoever pays for the model.
+ *
+ * The real stream reader, reconnect budget and recovery run here against
+ * `FakeRunDaemon`. Each case is told once and played for a local agent and for a
+ * run on the user's own API key, through OpenCode and through Codex.
+ */
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { ProjectView } from '../../src/components/ProjectView';
+import { I18nProvider } from '../../src/i18n';
+import type { ChatReconnectView } from '../../src/runtime/chat/reconnect-state';
+import { listMessages, saveMessage } from '../../src/state/projects';
+import type { AgentInfo, AppConfig, ChatMessage, Project } from '../../src/types';
+import { ANSWER_MS, FakeRunDaemon, projectFile } from '../helpers/fake-run-daemon';
+
+const pane = vi.hoisted(() => ({
+  messages: [] as unknown[],
+  streaming: false,
+  sendDisabled: false,
+  error: null as string | null,
+  reconnect: null as unknown,
+  send: (() => {}) as (prompt: string) => void,
+  stop: () => {},
+  reconnectNow: () => {},
+  select: (() => {}) as (conversationId: string) => void,
+}));
+
+vi.mock('../../src/router', () => ({ navigate: vi.fn(), registerNavigationGuard: vi.fn(() => () => {}) }));
+vi.mock('../../src/providers/project-events', () => ({ useProjectFileEvents: vi.fn() }));
+vi.mock('../../src/state/projects', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../src/state/projects')>(),
+  createConversation: vi.fn(),
+  getTemplate: vi.fn().mockResolvedValue(null),
+  listConversations: vi.fn(async (projectId: string) => [
+    { id: `conv-${projectId}`, projectId, title: null, createdAt: 1, updatedAt: 1 },
+    { id: 'conv-other', projectId, title: 'Boss fight', createdAt: 1, updatedAt: 0 },
+  ]),
+  listMessages: vi.fn(),
+  loadTabs: vi.fn().mockResolvedValue({ tabs: [], active: null }),
+  patchConversation: vi.fn(),
+  patchProject: vi.fn(),
+  saveMessage: vi.fn(),
+  saveTabs: vi.fn(),
+}));
+vi.mock('../../src/components/AppChromeHeader', () => ({ AppChromeHeader: () => null }));
+vi.mock('../../src/components/Loading', () => ({ CenteredLoader: () => null }));
+vi.mock('../../src/components/FileWorkspace', () => ({ FileWorkspace: () => null }));
+vi.mock('../../src/components/ChatPane', () => ({
+  ChatPane: (props: {
+    messages: ChatMessage[]; streaming: boolean; sendDisabled: boolean; error: string | null;
+    reconnect: ChatReconnectView | null; chatLogTray: ReactNode;
+    onSend: (prompt: string, attachments: []) => void; onStop: () => void; onManualReconnect: () => void;
+    onSelectConversation: (conversationId: string) => void;
+  }) => {
+    pane.messages = props.messages;
+    pane.streaming = props.streaming;
+    pane.sendDisabled = props.sendDisabled;
+    pane.error = props.error;
+    pane.reconnect = props.reconnect;
+    pane.send = (prompt) => props.onSend(prompt, []);
+    pane.stop = () => props.onStop();
+    pane.reconnectNow = props.onManualReconnect;
+    pane.select = props.onSelectConversation;
+    return <>{props.chatLogTray}</>;
+  },
+}));
+
+const OWN_KEY = 'sk-own-key-0123456789';
+const agent = (id: string): AgentInfo => ({ id, name: id, bin: id, available: true, models: [] });
+const ownKey: AppConfig = {
+  mode: 'api', apiProtocol: 'openai', apiKey: OWN_KEY,
+  baseUrl: 'https://provider.invalid', model: 'test-model', agentId: null, skillId: null,
+};
+const local: AppConfig = { ...ownKey, mode: 'daemon', agentId: 'opencode', apiKey: '' };
+const agents = [agent('opencode'), agent('codex'), agent('byok-opencode')];
+const KINDS: Array<{ kind: string; config: AppConfig }> = [
+  { kind: 'a local agent', config: local },
+  { kind: 'an own key on OpenCode', config: ownKey },
+  { kind: 'an own key on Codex', config: { ...ownKey, baseUrl: 'https://api.deepseek.com', model: 'deepseek-flash' } },
+];
+
+let sequence = 0;
+let project: Project;
+let daemon: FakeRunDaemon;
+let page: ReturnType<typeof render>;
+let logged: ReturnType<typeof vi.spyOn>[];
+
+function view(config: AppConfig) {
+  return <I18nProvider initial="en"><ProjectView
+    project={project} initialProjectDetail={{ project, resolvedDir: '/workspace/game' }}
+    routeFileName={null} config={config} agents={agents} skills={[]} designTemplates={[]} daemonLive
+    onModeChange={vi.fn()} onAgentChange={vi.fn()} onAgentModelChange={vi.fn()}
+    onRefreshAgents={vi.fn()} onOpenSettings={vi.fn()} onBack={vi.fn()}
+    onClearPendingPrompt={vi.fn()} onTouchProject={vi.fn()} onProjectChange={vi.fn()} onProjectsRefresh={vi.fn()}
+  /></I18nProvider>;
+}
+
+const lastReply = (messages: ChatMessage[]) => messages.filter((message) => message.role === 'assistant').at(-1);
+const reply = () => lastReply(pane.messages as ChatMessage[]);
+const row = () => pane.reconnect as ChatReconnectView | null;
+const savedReply = () => lastReply(daemon.savedMessages());
+/** Lets time pass one answer at a time: nothing renders inside one `act`. */
+async function settle(ms: number) {
+  for (let passed = 0; passed < ms; passed += ANSWER_MS) await act(async () => { await vi.advanceTimersByTimeAsync(ANSWER_MS); });
+}
+
+async function open(config: AppConfig) {
+  page = render(view(config));
+  await waitFor(() => {
+    expect(vi.mocked(listMessages)).toHaveBeenCalled();
+    expect(pane.sendDisabled).toBe(false);
+  });
+}
+
+/** Sends a message and waits until the first words of the answer show. */
+async function startRun(config: AppConfig) {
+  await open(config);
+  await act(async () => { pane.send('Make a game'); });
+  await waitFor(() => expect(daemon.created).toHaveLength(1));
+  // The key is in play, so the check for it after each test means something.
+  if (config.mode === 'api') expect(JSON.stringify(daemon.created)).toContain(OWN_KEY);
+  await act(async () => { daemon.say('First half, '); });
+  await waitFor(() => expect(reply()?.content).toBe('First half, '));
+}
+
+/** The page is closed and opened again; the agent may do things while it is closed. */
+async function reload(config: AppConfig, whileClosed: () => void = () => {}) {
+  // The last debounced save has gone out before the page closes.
+  await settle(600);
+  cleanup();
+  whileClosed();
+  vi.mocked(listMessages).mockClear();
+  page = render(view(config));
+  await waitFor(() => expect(vi.mocked(listMessages)).toHaveBeenCalled());
+}
+
+async function expectFinished(content: string, produced: string[]) {
+  await waitFor(() => {
+    expect(reply()).toMatchObject({ content, runStatus: 'succeeded' });
+    expect(reply()?.producedFiles?.map((file) => file.name)).toEqual(produced);
+    expect(savedReply()).toMatchObject({ content, runStatus: 'succeeded' });
+    expect(pane.streaming).toBe(false);
+  }, { timeout: 4000 });
+  expect(row()).toBeNull();
+  expect(pane.error).toBeNull();
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  project = { id: `following-${++sequence}`, name: 'Game', skillId: null, createdAt: 1, updatedAt: 1 };
+  daemon = new FakeRunDaemon(project.id);
+  daemon.files = [projectFile('input.html')];
+  vi.stubGlobal('fetch', vi.fn(daemon.fetch));
+  vi.mocked(listMessages).mockReset().mockImplementation(async (_project, conversation) => conversation === 'conv-other' ? [] : daemon.savedMessages());
+  vi.mocked(saveMessage).mockReset().mockImplementation(async (_project, _conversation, message) => daemon.save(message));
+  logged = (['log', 'info', 'warn', 'error', 'debug'] as const).map((level) => vi.spyOn(console, level));
+});
+
+afterEach(() => {
+  // Following a run costs nothing: whatever happened, one message is one run.
+  const sent = daemon.countRequests('POST /api/runs');
+  const saved = JSON.stringify(vi.mocked(saveMessage).mock.calls);
+  const logs = JSON.stringify(logged.map((spy) => spy.mock.calls));
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  window.localStorage.clear();
+  expect(sent).toBeLessThanOrEqual(1);
+  expect(saved).not.toContain(OWN_KEY);
+  expect(logs).not.toContain(OWN_KEY);
+});
+
+describe.each(KINDS)('following a run on $kind', ({ config }) => {
+  it('shows a lost connection and carries on when it comes back', async () => {
+    await startRun(config);
+    await act(async () => { daemon.goOffline(); });
+    await waitFor(() => expect(row()).toMatchObject({ reason: 'transport', runId: daemon.lastRunId(), exhausted: false }));
+    expect(reply()?.runStatus).toBe('running');
+
+    daemon.online = true;
+    await settle(4000);
+    await act(async () => { daemon.say('second half.'); });
+    await waitFor(() => expect(row()).toBeNull());
+    daemon.files.push(projectFile('index.html'));
+    await act(async () => { daemon.finish({ artifactPaths: ['index.html'] }); });
+    await expectFinished('First half, second half.', ['index.html']);
+  });
+
+  it('hands over a connection that stays lost, without calling the run failed', async () => {
+    await startRun(config);
+    await act(async () => { daemon.goOffline(); });
+    await settle(60_000);
+    expect(row()).toMatchObject({ reason: 'transport', runId: daemon.lastRunId(), exhausted: true });
+    expect(reply()).toMatchObject({ content: 'First half, ', runStatus: 'running' });
+    expect(pane.error).toBeNull();
+
+    daemon.online = true;
+    daemon.files.push(projectFile('index.html'));
+    daemon.say('second half.');
+    daemon.finish({ artifactPaths: ['index.html'] });
+    await act(async () => { pane.reconnectNow(); });
+    await settle(4000);
+    await expectFinished('First half, second half.', ['index.html']);
+  });
+
+  it('says that the daemon is trying the turn again', async () => {
+    await startRun(config);
+    await act(async () => {
+      daemon.emit('error', { message: 'upstream closed' });
+      daemon.emit('run_retry_attempted', { retry_attempt_index: 1, retry_max_attempts: 1, failure_category: 'rate_limit' });
+    });
+    await waitFor(() => expect(row()).toMatchObject({ reason: 'agent-retry', attempt: 1, max: 1, retryCause: 'rate_limit' }));
+    await act(async () => { daemon.say('second half.'); });
+    await waitFor(() => expect(row()).toBeNull());
+    await act(async () => { daemon.finish({ artifactPaths: [] }); });
+    await expectFinished('First half, second half.', []);
+  });
+
+  it('takes the retry row away when the retry fails too', async () => {
+    await startRun(config);
+    await act(async () => {
+      daemon.emit('run_retry_attempted', { retry_attempt_index: 1, retry_max_attempts: 1 });
+    });
+    await waitFor(() => expect(row()).not.toBeNull());
+    await act(async () => {
+      daemon.emit('error', { message: 'upstream closed' });
+      daemon.finish({ status: 'failed' });
+    });
+    await waitFor(() => expect(reply()?.runStatus).toBe('failed'));
+    expect(row()).toBeNull();
+    expect(pane.streaming).toBe(false);
+  });
+
+  it('picks a running run up again after a reload', async () => {
+    await startRun(config);
+    await reload(config, () => daemon.say('second '));
+    await waitFor(() => {
+      expect(pane.streaming).toBe(true);
+      expect(reply()).toMatchObject({ content: 'First half, second ', runStatus: 'running' });
+    }, { timeout: 4000 });
+    daemon.files.push(projectFile('index.html'));
+    await act(async () => {
+      daemon.say('half.');
+      daemon.finish({ artifactPaths: ['index.html'] });
+    });
+    await expectFinished('First half, second half.', ['index.html']);
+  });
+
+  it('completes a run that ended while the page was closed', async () => {
+    await startRun(config);
+    await reload(config, () => {
+      daemon.files.push(projectFile('index.html'));
+      daemon.say('second half.');
+      daemon.finish({ artifactPaths: ['index.html'] });
+    });
+    await settle(4000);
+    await expectFinished('First half, second half.', ['index.html']);
+  });
+
+  it('goes on with the run after a look at another conversation', async () => {
+    await startRun(config);
+    await settle(600);
+    await act(async () => { pane.select('conv-other'); });
+    await waitFor(() => expect(pane.messages).toEqual([]));
+    await act(async () => { daemon.say('second '); });
+    await act(async () => { pane.select(`conv-${project.id}`); });
+    await waitFor(() => {
+      expect(reply()).toMatchObject({ content: 'First half, second ', runStatus: 'running' });
+      expect(pane.streaming).toBe(true);
+    }, { timeout: 4000 });
+    await act(async () => {
+      daemon.say('half.');
+      daemon.finish({ artifactPaths: [] });
+    });
+    await expectFinished('First half, second half.', []);
+  });
+
+  it('credits a run only with its own files while another run works in the game', async () => {
+    daemon.concurrentRuns = [{ id: 'run-other', conversationId: 'conv-other' }] as never;
+    await startRun(config);
+    expect(screen.getByText(/already working in this game/)).toBeTruthy();
+    daemon.files.push(projectFile('index.html'), projectFile('boss.html'));
+    await act(async () => {
+      daemon.say('second half.');
+      daemon.finish({ artifactPaths: ['index.html'], concurrentRun: true });
+    });
+    await expectFinished('First half, second half.', ['index.html']);
+  });
+
+  it('stops the run once and leaves it stopped', async () => {
+    await startRun(config);
+    await act(async () => { pane.stop(); });
+    await waitFor(() => expect(reply()).toMatchObject({ runStatus: 'canceled', cancelOrigin: 'user_stop', content: 'First half, ' }));
+    const readsAfterStop = daemon.countRequests(`GET /api/runs/${daemon.lastRunId()}/events`);
+    await settle(30_000);
+    expect(daemon.countRequests(`POST /api/runs/${daemon.lastRunId()}/cancel`)).toBe(1);
+    expect(daemon.countRequests(`GET /api/runs/${daemon.lastRunId()}/events`)).toBe(readsAfterStop);
+    expect(savedReply()).toMatchObject({ runStatus: 'canceled', cancelOrigin: 'user_stop' });
+    expect(pane.streaming).toBe(false);
+    expect(row()).toBeNull();
+    expect(pane.error).toBeNull();
+  });
+
+  it('stops a run that lost its connection', async () => {
+    await startRun(config);
+    await act(async () => { daemon.dropConnections(); daemon.online = false; });
+    await waitFor(() => expect(row()).not.toBeNull());
+    daemon.online = true;
+    await act(async () => { pane.stop(); });
+    await waitFor(() => expect(reply()).toMatchObject({ runStatus: 'canceled', cancelOrigin: 'user_stop' }));
+    await settle(30_000);
+    expect(reply()?.runStatus).toBe('canceled');
+    expect(pane.streaming).toBe(false);
+    expect(row()).toBeNull();
+  });
+
+  it('shows a run stopped from elsewhere before its first words as stopped', async () => {
+    await open(config);
+    await act(async () => { pane.send('Make a game'); });
+    await waitFor(() => expect(daemon.created).toHaveLength(1));
+    await act(async () => { daemon.finish({ status: 'canceled' }); });
+    await waitFor(() => expect(reply()?.runStatus).toBe('canceled'));
+    await settle(4000);
+    expect(reply()).toMatchObject({ runStatus: 'canceled', content: '' });
+    expect(savedReply()?.runStatus).toBe('canceled');
+  });
+
+  it('asks the daemon when the stream never says that the run ended', async () => {
+    daemon.muteStreams = true;
+    await open(config);
+    await act(async () => { pane.send('Make a game'); });
+    await waitFor(() => expect(daemon.created).toHaveLength(1));
+    daemon.say('All of it.');
+    daemon.finish({ artifactPaths: [] });
+    // The run's stream stays open: only the watchdog can find out.
+    daemon.muteStreams = false;
+    await settle(45_000);
+    await expectFinished('All of it.', []);
+  });
+});
+
+describe('the setting changes while a run is going', () => {
+  it.each([
+    { from: 'an own key', to: 'a local agent', started: ownKey, now: local },
+    { from: 'a local agent', to: 'an own key', started: local, now: ownKey },
+  ])('from $from to $to: the run is still followed', async ({ started, now }) => {
+    await startRun(started);
+    page.rerender(view(now));
+    await act(async () => { daemon.goOffline(); });
+    await settle(60_000);
+    expect(row()).toMatchObject({ exhausted: true });
+    daemon.online = true;
+    await act(async () => { pane.reconnectNow(); });
+    await waitFor(() => expect(pane.streaming).toBe(true), { timeout: 4000 });
+    await act(async () => {
+      daemon.say('second half.');
+      daemon.finish({ artifactPaths: [] });
+    });
+    await expectFinished('First half, second half.', []);
+  });
+
+  it.each([
+    { from: 'an own key', to: 'a local agent', started: ownKey, now: local },
+    { from: 'a local agent', to: 'an own key', started: local, now: ownKey },
+  ])('from $from to $to, then a reload: the run is picked up', async ({ started, now }) => {
+    await startRun(started);
+    await reload(now, () => daemon.say('second half.'));
+    await waitFor(() => expect(pane.streaming).toBe(true), { timeout: 4000 });
+    await act(async () => { daemon.finish({ artifactPaths: [] }); });
+    await expectFinished('First half, second half.', []);
+  });
+});
+
+describe('own-key chats saved by an older version', () => {
+  const saved = (message: Partial<ChatMessage>): ChatMessage => ({
+    id: 'old-reply', role: 'assistant', agentId: 'openai-api', content: '', runId: 'old-run',
+    createdAt: Date.now() - 60_000, startedAt: Date.now() - 60_000, preTurnFileNames: ['input.html'], ...message,
+  });
+
+  it('recovers a reply that was called failed when only the connection was lost', async () => {
+    daemon.adopt(saved({
+      runStatus: 'failed', endedAt: Date.now() - 50_000, content: 'First half, ',
+      events: [
+        { kind: 'text', text: 'First half, ' },
+        { kind: 'status', label: 'error', detail: 'daemon stream disconnected before run completed', code: 'DAEMON_STREAM_DISCONNECTED' },
+      ],
+    }));
+    daemon.say('First half, ');
+    daemon.say('second half.');
+    const before = structuredClone(daemon.rows.get('old-reply')!);
+    daemon.finish({ artifactPaths: [] });
+    daemon.rows.set('old-reply', before);
+    await open(ownKey);
+    await settle(4000);
+    await expectFinished('First half, second half.', []);
+  });
+
+  it('saves the page a reply carried but never became a file', async () => {
+    const page = '<!doctype html><html><body><h1>Catch the stars</h1><canvas></canvas></body></html>';
+    const content = `<artifact identifier="game" type="text/html" title="Game">${page}</artifact>`;
+    daemon.adopt(saved({ runStatus: 'failed', endedAt: Date.now() - 50_000, content, events: [{ kind: 'text', text: content }] }), 'failed');
+    await open(ownKey);
+    await waitFor(() => expect(reply()?.producedFiles).toHaveLength(1), { timeout: 4000 });
+    expect(daemon.countRequests(`POST /api/projects/${project.id}/files`)).toBe(1);
+  });
+
+  it('keeps an empty answer as the empty answer it was', async () => {
+    const events: ChatMessage['events'] = [
+      { kind: 'status', label: 'empty_response', detail: 'test-model' },
+      { kind: 'text', text: 'This task failed to run.' },
+    ];
+    daemon.adopt(saved({ runStatus: 'failed', endedAt: Date.now() - 50_000, events }), 'succeeded');
+    await open(ownKey);
+    await settle(30_000);
+    expect(reply()).toMatchObject({ runStatus: 'failed', events });
+    expect(row()).toBeNull();
+    expect(pane.error).toBeNull();
+  });
+});
+
+it('keeps an empty answer on an own key failed once the daemon has called the run a success', async () => {
+  await open(ownKey);
+  await act(async () => { pane.send('Make a game'); });
+  await waitFor(() => expect(daemon.created).toHaveLength(1));
+  await act(async () => { daemon.finish({ artifactPaths: [] }); });
+  const empty = expect.arrayContaining([expect.objectContaining({ kind: 'status', label: 'empty_response' })]);
+  await waitFor(() => expect(reply()).toMatchObject({ runStatus: 'failed', events: empty }));
+  await settle(10_000);
+  expect(reply()).toMatchObject({ runStatus: 'failed', events: empty });
+});

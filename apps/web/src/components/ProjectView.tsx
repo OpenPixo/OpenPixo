@@ -76,6 +76,7 @@ import {
 } from '../runtime/chat/turn-finalizer';
 import { resolveRecoveryActionBlockReason } from '../runtime/chat/recovery-gating';
 import { concurrentRunsDetail } from '../runtime/chat/concurrent-runs';
+import { followNewRun, type FollowedRun, type RunRetryCounts } from '../runtime/chat/run-consumer';
 import { listNamesConversation, routedConversationVerdict } from '../runtime/chat/routed-conversation';
 import { loadConversationTranscript } from '../state/load-conversation-transcript';
 import { agentSupportsMidTurnSteering, CONVERSATION_COMPACT_COMMAND, nativeCodexProviderForConfig, turnCutShortReason, type ChatRunPurpose } from '@openpixo/contracts';
@@ -1856,6 +1857,11 @@ export function ProjectView({
   // budget is exhausted, so a flapping SSE endpoint does not trigger an
   // immediate reattach loop while the daemon still reports the run as active.
   const genericDisconnectBackoffUntilRef = useRef<Map<string, number>>(new Map());
+  const runRetryCounts = useMemo<RunRetryCounts>(() => ({
+    unanswered: transientFailedRetriesRef,
+    disconnects: genericDisconnectRetriesRef,
+    backoffUntil: genericDisconnectBackoffUntilRef,
+  }), []);
   // Timer handles for pending transient-retry callbacks; cleared on cleanup.
   const transientRetryTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
   const [recoveryTick, setRecoveryTick] = useState(0);
@@ -3931,9 +3937,7 @@ export function ProjectView({
   }, [cancelSendTextBuffer, clearStreamingMarker, scheduleConversationMessageRefresh, updateMessageById, project.id, setRunError, t]);
   useStaleRunWatchdog({
     runId: latestWatchedRunId,
-    watching: config.mode === 'daemon'
-      && daemonLive
-      && (currentConversationStreaming || latestWatchedRunActive),
+    watching: daemonLive && (currentConversationStreaming || latestWatchedRunActive),
     readStatus: async (id) => {
       let missing = false;
       const status = await fetchChatRunStatus(id, { onMissing: () => { missing = true; } });
@@ -4037,7 +4041,7 @@ export function ProjectView({
   );
 
   useEffect(() => {
-    if (config.mode !== 'daemon' || !daemonLive || !activeConversationId || streaming) return;
+    if (!daemonLive || !activeConversationId || streaming) return;
     let cancelled = false;
     const reattachConversationId = activeConversationId;
 
@@ -4089,7 +4093,9 @@ export function ProjectView({
           message.runStatus === 'failed' &&
           !!message.runId &&
           !message.content &&
-          !(message.producedFiles?.length);
+          !(message.producedFiles?.length) &&
+          // The chat gave this verdict on an own-key run the daemon calls a success.
+          !message.events?.some((event) => event.kind === 'status' && event.label === 'empty_response');
         const recoverableGenericDisconnectFailed =
           message.runStatus === 'failed' &&
           !!message.runId &&
@@ -5127,10 +5133,10 @@ export function ProjectView({
       }
       transientRetryTimersRef.current = new Set();
     };
-  }, [daemonLive, config.mode, activeConversationId, projectRunAuthorityKey, currentProject.metadata, streaming, messages, project.id, updateMessageById, persistMessageById, markStreamingConversation, clearStreamingMarker, clearActiveRunRefs, clearCurrentRunStreamingMarker, clearProjectTimeout, refreshProjectFiles, registerManualFileWrites, findDetachedManualFileWrites, readProjectHtml, persistArtifact, requestOpenFile, requestOpenTurnArtifacts, onProjectsRefresh, scheduleProjectTimeout, scheduleConversationMessageRefresh, recoveryTick]);
+  }, [daemonLive, activeConversationId, projectRunAuthorityKey, currentProject.metadata, streaming, messages, project.id, updateMessageById, persistMessageById, markStreamingConversation, clearStreamingMarker, clearActiveRunRefs, clearCurrentRunStreamingMarker, clearProjectTimeout, refreshProjectFiles, registerManualFileWrites, findDetachedManualFileWrites, readProjectHtml, persistArtifact, requestOpenFile, requestOpenTurnArtifacts, onProjectsRefresh, scheduleProjectTimeout, scheduleConversationMessageRefresh, recoveryTick]);
 
   useEffect(() => {
-    if (config.mode !== 'daemon' || !daemonLive || !activeConversationId) return;
+    if (!daemonLive || !activeConversationId) return;
     if (!currentConversationHasRecoverableArtifact) return;
     let cancelled = false;
     let recovering = false;
@@ -5309,7 +5315,7 @@ export function ProjectView({
       cancelled = true;
       window.clearInterval(interval);
     };
-  }, [daemonLive, config.mode, activeConversationId, project.id, projectDetail.resolvedDir, findDetachedManualFileWrites, currentConversationHasRecoverableArtifact, refreshProjectFiles, persistArtifact, requestOpenFile, updateMessageById, scheduleConversationMessageRefresh, onProjectsRefresh]);
+  }, [daemonLive, activeConversationId, project.id, projectDetail.resolvedDir, findDetachedManualFileWrites, currentConversationHasRecoverableArtifact, refreshProjectFiles, persistArtifact, requestOpenFile, updateMessageById, scheduleConversationMessageRefresh, onProjectsRefresh]);
 
   const commitQueuedChatSends = useCallback((next: QueuedChatSend[]) => {
     queuedChatSendsRef.current = next;
@@ -5603,13 +5609,10 @@ export function ProjectView({
         preTurnFileNames,
       };
       let latestAssistantMsg: ChatMessage = assistantMsg;
-      // Tracks the runId once POST /api/runs returns so that the live stream
-      // onError handler can mark the run as completed in completedReattachRunsRef.
-      // This prevents attachRecoverableRuns from attempting to reattach a run
-      // that just failed in the current session (the daemon status fetch is only
-      // needed on reload, not for runs that are already known to have failed).
-      let currentRunId: string | undefined = undefined;
-      let daemonArtifactCount: number | undefined;
+      const run: FollowedRun = { artifactPathsExclusive: false };
+      // A run on the user's own API key goes through the daemon's OpenCode or Codex.
+      const ownKeyRun = config.mode === 'api' || config.agentId === 'byok-opencode';
+      const runAgentId = ownKeyRun ? (nativeByokProvider ? 'codex' : 'byok-opencode') : config.agentId;
       const updateConversationLatestRun = (
         status: NonNullable<ChatMessage['runStatus']>,
         endedAt?: number,
@@ -6105,31 +6108,10 @@ export function ProjectView({
         controller, manualFileWrites, runConversationId,
       );
       const cancelController = new AbortController();
-      let authoritativeArtifactPaths: string[] | undefined;
-      let artifactPathsExclusive = false;
-      // onDone is delivered for a canceled run too; onRunStatus says which.
-      let runReportedCanceled = false;
       abortRef.current = controller;
       cancelRef.current = cancelController;
       const handlers = {
-        onDelta: (delta: string) => {
-          if (delta.trim()) {}
-          // See reattach-path comment above for rationale.  PR #4651 round 9.
-          if (currentRunId) {
-            transientFailedRetriesRef.current.delete(currentRunId);
-            genericDisconnectRetriesRef.current.delete(currentRunId);
-            genericDisconnectBackoffUntilRef.current.delete(currentRunId);
-          }
-          streamedText += delta;
-          textBuffer.appendContent(delta);
-        },
-        onAgentEvent: (ev: AgentEvent) => {
-          if (ev.kind === 'text' || ev.kind === 'thinking' || ev.kind === 'tool_use') {}
-          if (currentRunId) {
-            transientFailedRetriesRef.current.delete(currentRunId);
-            genericDisconnectRetriesRef.current.delete(currentRunId);
-            genericDisconnectBackoffUntilRef.current.delete(currentRunId);
-          }
+        onEvent: (ev: AgentEvent) => {
           if (ev.kind === 'conversation_title') {
             applyAgentGeneratedTitle(ev.title);
             return;
@@ -6144,38 +6126,7 @@ export function ProjectView({
             pushEvent(ev);
           }
         },
-        onArtifactCount: (count: number) => {
-          daemonArtifactCount = count;
-        },
-        // 组件 22 · 重连 · S29:掉线期间流水最后一行的读数。传输层如实上报,
-        // 该不该显示、显示到几分之几由 reconnect-state 判(它也负责与组件 20 互斥)。
-        onReconnect: (state: DaemonReconnectState) => {
-          if (!currentRunId) return;
-          pushReconnectSignal({
-            kind: 'transport',
-            runId: currentRunId,
-            conversationId: runConversationId,
-            attempt: state.attempt,
-            max: state.max,
-            phase: state.phase,
-          });
-        },
-        // 自动重试:daemon 把 agent 那一轮重跑了。走同一行(交付稿 4058 不许为
-        // 同一件事再立第三个模块),读数与预算取运行层自己的那一份。
-        onAgentRetry: (state: DaemonAgentRetryState) => {
-          if (!currentRunId) return;
-          pushReconnectSignal({
-            kind: 'agent-retry',
-            runId: currentRunId,
-            conversationId: runConversationId,
-            attempt: state.attempt,
-            max: state.max,
-            phase: state.phase,
-            ...(state.cause ? { cause: state.cause } : {}),
-          });
-        },
         onDone: (fullText = '') => {
-
           liveFocusClosed = true;
           // The daemon delivers onDone even for a canceled run, so a run
           // superseded by a "send now" interrupt can still land here and must
@@ -6209,6 +6160,7 @@ export function ProjectView({
           }
           const emptyApiResponse =
             config.mode === 'api' &&
+            run.status !== 'canceled' &&
             !fullText.trim() &&
             !streamedText.trim() &&
             !liveHtml.trim();
@@ -6257,7 +6209,7 @@ export function ProjectView({
               ...(summary ? { compaction: true as const } : {}),
             };
           });
-          const finalizingRunId = currentRunId;
+          const finalizingRunId = run.id;
           // File persistence can finish after the user has selected another
           // preview or moved on to a new run. Recheck focus ownership at each
           // open boundary without interrupting this run's output persistence.
@@ -6316,8 +6268,8 @@ export function ProjectView({
                     };
                   },
                   readTouchedPaths: () => traceTouchedFilePaths,
-                  readAuthoritativeArtifactPaths: () => authoritativeArtifactPaths,
-                  readArtifactPathsExclusive: () => artifactPathsExclusive,
+                  readAuthoritativeArtifactPaths: () => run.artifactPaths,
+                  readArtifactPathsExclusive: () => run.artifactPathsExclusive,
                   readManualWrites: () => manualFileWrites,
                   readLiveWrittenFiles: provenTraceTouchedFiles,
                 },
@@ -6340,7 +6292,7 @@ export function ProjectView({
                 events: deliveryCandidate.events,
                 producedFileCount: produced.length,
                 traceObjectFileCount: traceObjectFiles.length,
-                artifactCount: daemonArtifactCount,
+                artifactCount: run.artifactCount,
                 persistenceSucceeded: artifactPersistenceSucceeded,
                 persistenceFailed: artifactPersistenceError !== undefined,
               });
@@ -6378,6 +6330,7 @@ export function ProjectView({
           onProjectsRefresh();
         },
         onError: async (err: Error) => {
+          const currentRunId = run.id;
           liveFocusClosed = true;
           // Disconnect-time stamp, used as-is for non-generic-disconnect
           // failures. When the generic-disconnect retry-cap probe below
@@ -6532,8 +6485,8 @@ export function ProjectView({
                 }, 3000);
                 const latestRunStatus = await fetchChatRunStatus(runIdForGenericDisconnect).catch(() => null);
                 if (latestRunStatus?.artifactPaths) {
-                  authoritativeArtifactPaths = latestRunStatus.artifactPaths;
-                  artifactPathsExclusive = latestRunStatus.concurrentRun === true;
+                  run.artifactPaths = latestRunStatus.artifactPaths;
+                  run.artifactPathsExclusive = latestRunStatus.concurrentRun === true;
                 }
                 if (!latestRunStatus || isActiveRunStatus(latestRunStatus.status)) {
                 } else if (latestRunStatus.status === 'succeeded') {
@@ -6639,22 +6592,22 @@ export function ProjectView({
           }
           const authoritativeTouchedPaths = [
             ...traceTouchedFilePaths,
-            ...(authoritativeArtifactPaths ?? []),
+            ...(run.artifactPaths ?? []),
           ];
           void (async () => {
             await preTurnBaseline.ready;
             const nextFiles = await refreshProjectFiles({ fresh: true, afterChange: true });
-            if (authoritativeArtifactPaths === undefined) return;
+            if (run.artifactPaths === undefined) return;
             const attributedFiles = attributableRunFiles(
               nextFiles, manualFileWrites, authoritativeTouchedPaths, project.id, projectDetail.resolvedDir,
             );
-            const ownedFiles = artifactPathsExclusive
+            const ownedFiles = run.artifactPathsExclusive
               ? reportedRunFiles(attributedFiles, authoritativeTouchedPaths, project.id, projectDetail.resolvedDir)
               : attributedFiles;
             const produced = computeProducedFiles(
               beforeFileNames,
               ownedFiles,
-              authoritativeArtifactPaths,
+              run.artifactPaths,
               project.id,
               projectDetail.resolvedDir,
             ) ?? [];
@@ -6696,139 +6649,118 @@ export function ProjectView({
         },
       };
 
-      if (config.mode === 'daemon') {
-        if (!config.agentId) {
-          handlers.onError(new Error(t('settings.onboardingGateTooltipLocal')));
-          return true;
-        }
-        const choice = selectedAgentChoice;
-        const daemonByokOpenCode = config.agentId === 'byok-opencode';
-        const daemonAgentId = daemonByokOpenCode && nativeByokProvider ? 'codex' : config.agentId;
-        if (daemonByokOpenCode && !agentsById.get(daemonAgentId)?.available) {
-          handlers.onError(byokRuntimeRefusal(Boolean(nativeByokProvider), t));
-          return true;
-        }
-        // A caller-supplied entry_from (e.g. 'resume_continue' from the
-        // resumable-failure Continue action) overrides the DS default so the
-        // run is attributed to the affordance that started it.
-        //
-        // Session-dimension hints are stamped on every real run creation (this
-        // path only runs for non-queued sends): claim the next 0-based turn
-        // index for this browser session, and flag whether the project already
-        // had a generated artifact (project-scoped) so the run reads as an edit
-        // rather than a first creation.
-        const sessionTurn = claimRunTurnIndex();
-        // Per-project run turn index (project-lifetime, localStorage-backed):
-        // "within THIS project, which prompt / follow-up is this?". Sibling to
-        // the session-wide `sessionTurn` above — claimed together per real run
-        // so run_created / run_finished carry both the session-global and the
-        // project-scoped sequence.
-        const projectTurn = claimProjectTurnIndex(project.id);
-        const hasExistingArtifact = projectFilesRef.current.some(
-          (file) => Boolean(file.artifactManifest),
-        );
-        const runAnalyticsHints = {
+      if (!runAgentId) {
+        handlers.onError(new Error(t('settings.onboardingGateTooltipLocal')));
+        return true;
+      }
+      if (config.mode === 'api' && config.apiProtocol === 'bedrock') {
+        handlers.onError(new Error(BEDROCK_BYOK_UNSUPPORTED_MESSAGE));
+        return true;
+      }
+      if (ownKeyRun && !agentsById.get(runAgentId)?.available) {
+        handlers.onError(byokRuntimeRefusal(Boolean(nativeByokProvider), t));
+        return true;
+      }
+      if (config.mode === 'api') pushEvent({ kind: 'status', label: 'requesting', detail: config.model });
+      const runHistory = config.mode === 'api'
+        ? await historyWithApiAttachmentContext(
+            historyWithWorkspaceContext(nextHistory, userMsg.id, runContext),
+            userMsg.id,
+            project.id,
+            projectFiles,
+            { omitNativeImageAttachments: usesAnthropicProxy(config) },
+          )
+        : nextHistory;
+      // Counted here, because only a send that really starts a run gets this far:
+      // the run's place in this browser session and in the project, and whether
+      // the project already had a generated artifact, so that the run reads as an
+      // edit rather than a first creation.
+      const sessionTurn = claimRunTurnIndex();
+      const projectTurn = claimProjectTurnIndex(project.id);
+      const hasExistingArtifact = projectFilesRef.current.some((file) => Boolean(file.artifactManifest));
+      void streamViaDaemon({
+        agentId: runAgentId,
+        history: runHistory,
+        signal: controller.signal,
+        cancelSignal: cancelController.signal,
+        projectId: project.id,
+        conversationId: runConversationId,
+        userMessageId: userMsg.id,
+        assistantMessageId: assistantId,
+        clientRequestId,
+        skillId: project.skillId ?? null,
+        skillIds: Array.isArray(meta?.skillIds) ? meta.skillIds : [],
+        context: runContext,
+        attachments: runAttachments.map((a) => a.path),
+        sessionMode: runSessionMode,
+        ...(meta?.purpose ? { purpose: meta.purpose } : {}),
+        appliedPluginSnapshotId:
+          meta?.appliedPluginSnapshotId ?? meta?.appliedPluginSnapshot?.snapshotId ?? null,
+        pluginId: meta?.appliedPluginSnapshot?.pluginId,
+        pluginInputs: meta?.appliedPluginSnapshot?.inputs,
+        research: meta?.research,
+        mediaExecution: mediaExecutionPolicyForProjectMetadata(project.metadata),
+        ...(ownKeyRun
+          ? {
+              model: config.model,
+              reasoning: null,
+              serviceTier: null,
+              ...(byokOpenCodeProvider ? { byokProvider: byokOpenCodeProvider } : {}),
+              byokMediaDefaults: byokMediaDefaultsForRun({
+                imageModelOverride: byokImageModelOverride,
+                videoModelOverride: byokVideoModelOverride,
+                speechModelOverride: byokSpeechModelOverride,
+                speechVoiceOverride: byokSpeechVoiceOverride,
+                config,
+                imageModelOptions: byokImageModelOptionsPV,
+                videoModelOptions: byokVideoModelOptionsPV,
+                speechModelOptions: byokSpeechModelOptionsPV,
+              }),
+            }
+          : {
+              model: selectedAgentChoice?.model ?? null,
+              reasoning: selectedAgentChoice?.reasoning ?? null,
+              serviceTier: selectedAgentChoice?.serviceTier ?? null,
+            }),
+        titleGeneration: isFirstTurn ? { enabled: true } : undefined,
+        locale,
+        analyticsHints: {
+          // The affordance that started the run, e.g. 'resume_continue' from the
+          // Continue action of a resumable failure.
           ...(meta?.entryFrom ? { entryFrom: meta.entryFrom } : {}),
           ...(sessionTurn
             ? { turnIndex: sessionTurn.turnIndex, isFirstRun: sessionTurn.isFirstRun }
             : {}),
           ...(projectTurn ? { projectTurnIndex: projectTurn.projectTurnIndex } : {}),
-          ...(meta?.dsEnrichment ? { dsEnrichment: true } : {}),
+          ...(config.mode === 'daemon' && meta?.dsEnrichment ? { dsEnrichment: true } : {}),
           hasExistingArtifact,
-          runtimeType: daemonByokOpenCode
-            ? ('byok' as const)
-            : 'local_cli' as const,
+          runtimeType: ownKeyRun ? 'byok' : 'local_cli',
           taskExecutionId: taskAnalytics.taskExecutionId,
           initialRunId: taskAnalytics.initialRunId,
           sourceRunId: taskAnalytics.sourceRunId,
           taskRunIndex: taskAnalytics.taskRunIndex,
           recoveryActionType: taskAnalytics.recoveryActionType,
           recoveryActionInstanceId: taskAnalytics.recoveryActionInstanceId,
-        };
-        void streamViaDaemon({
-          agentId: daemonAgentId,
-          history: nextHistory,
-          signal: controller.signal,
-          cancelSignal: cancelController.signal,
-          handlers,
-          projectId: project.id,
+        },
+        ...followNewRun({
+          run,
+          agentId: runAgentId,
+          messageId: assistantId,
           conversationId: runConversationId,
-          userMessageId: userMsg.id,
-          assistantMessageId: assistantId,
-          clientRequestId,
-          skillId: project.skillId ?? null,
-          skillIds: Array.isArray(meta?.skillIds) ? meta.skillIds : [],
-          context: runContext,
-
-          attachments: runAttachments.map((a) => a.path),
-          sessionMode: runSessionMode,
-          ...(meta?.purpose ? { purpose: meta.purpose } : {}),
-          appliedPluginSnapshotId:
-            meta?.appliedPluginSnapshotId ?? meta?.appliedPluginSnapshot?.snapshotId ?? null,
-          pluginId: meta?.appliedPluginSnapshot?.pluginId,
-          pluginInputs: meta?.appliedPluginSnapshot?.inputs,
-          research: meta?.research,
-          mediaExecution: mediaExecutionPolicyForProjectMetadata(project.metadata),
-          model: daemonByokOpenCode ? config.model : choice?.model ?? null,
-          reasoning: daemonByokOpenCode ? null : choice?.reasoning ?? null,
-          serviceTier: daemonByokOpenCode ? null : choice?.serviceTier ?? null,
-          ...(daemonByokOpenCode && byokOpenCodeProvider
-            ? { byokProvider: byokOpenCodeProvider }
-            : {}),
-          ...(daemonByokOpenCode
-            ? {
-                byokMediaDefaults: byokMediaDefaultsForRun({
-                  imageModelOverride: byokImageModelOverride,
-                  videoModelOverride: byokVideoModelOverride,
-                  speechModelOverride: byokSpeechModelOverride,
-                  speechVoiceOverride: byokSpeechVoiceOverride,
-                  config,
-                  imageModelOptions: byokImageModelOptionsPV,
-                  videoModelOptions: byokVideoModelOptionsPV,
-                  speechModelOptions: byokSpeechModelOptionsPV,
-                }),
-              }
-            : {}),
-          titleGeneration: isFirstTurn ? { enabled: true } : undefined,
-          locale,
-          ...(runAnalyticsHints ? { analyticsHints: runAnalyticsHints } : {}),
-          onRunCreated: (runId) => {
-            rememberConversationAgent(runConversationId, daemonAgentId);
-            consumeConversationAgentChoice(runConversationId, config.agentId);
-            // A successor boundary must include the final predecessor delta
-            // and buffered text event even when the 250ms UI batch has not
-            // fired yet.
-            textBuffer.flush();
-            const resolvedTaskAnalytics = {
-              ...taskAnalytics,
-              initialRunId: taskAnalytics.initialRunId ?? runId,
-            };
-            const pinnedAssistant = {
-              ...latestAssistantMsg,
-              runId,
-              runStatus: 'queued' as const,
-              taskAnalytics: resolvedTaskAnalytics,
-              lastRunEventId: undefined,
-            };
-            latestAssistantMsg = pinnedAssistant;
-            currentRunId = runId;
-            manualFileWriteRegistration.bindRun(runId);
-            // The view may already be on a different project/conversation;
-            // pin the daemon run to the original row so returning can reattach.
-            void saveMessage(project.id, runConversationId, pinnedAssistant, {
-
-            });
-            updateMessageById(assistantId, (prev) => ({
-              ...prev,
-              runId,
-              runStatus: 'queued',
-              taskAnalytics: resolvedTaskAnalytics,
-              lastRunEventId: undefined,
-            }));
+          taskAnalytics,
+          retries: runRetryCounts,
+          flushText: textBuffer.flush,
+          updateMessage: updateMessageById,
+          persistSoon: persistAssistantSoon,
+          pushReconnectSignal,
+          rememberAgent: (conversationId, agentId) => {
+            rememberConversationAgent(conversationId, agentId);
+            consumeConversationAgentChoice(conversationId, config.agentId);
           },
-          onArtifactPaths: (paths, options) => {
-            authoritativeArtifactPaths = paths;
-            artifactPathsExclusive = options?.concurrent === true;
+          bindManualWrites: manualFileWriteRegistration.bindRun,
+          pinMessage: (pin) => {
+            latestAssistantMsg = { ...latestAssistantMsg, ...pin };
+            void saveMessage(project.id, runConversationId, latestAssistantMsg, {});
           },
           onConcurrentRuns: (others) => {
             // Another conversation's agent is already working in this game's folder (H16).
@@ -6840,209 +6772,24 @@ export function ProjectView({
               scope: 'chat-pane',
             });
           },
-          onRunStatus: (runStatus) => {
-            // streamViaDaemon reports `failed` before onError when POST
-            // /api/runs itself fails. Until onRunCreated supplies an id there is
-            // no assistant run to finalize or persist; onError moves the failure
-            // to the user row instead.
-            if (!currentRunId && runStatus === 'failed') return;
-            runReportedCanceled = runStatus === 'canceled';
-            const endedAt = isTerminalRunStatus(runStatus) ? Date.now() : undefined;
-            const runMayFinalize =
-              !supersededRunsRef.current.has(controller);
-            // 这一轮落终态,掉线那一行就该消失。canceled 由回合 footer 报结果,
-            // succeeded 同样不留「已恢复」。见 reconnect-state 的规则表。
-            if (currentRunId) {
-              pushReconnectSignal({ kind: 'settled', runId: currentRunId, status: runStatus });
-            }
-            updateMessageById(
-              assistantId,
-              (prev) => ({
-                ...prev,
-                runStatus,
-                endedAt: endedAt === undefined ? prev.endedAt : prev.endedAt ?? endedAt,
-              }),
-              true,
-              runStatus === 'canceled' ? { telemetryFinalized: true } : undefined,
-            );
-            if (!runMayFinalize) return;
+          onText: (delta) => {
+            streamedText += delta;
+            textBuffer.appendContent(delta);
+          },
+          onStatus: (runStatus, endedAt) => {
+            if (supersededRunsRef.current.has(controller)) return;
             updateConversationLatestRun(runStatus, endedAt);
-            if (isTerminalRunStatus(runStatus)) {
-              clearCurrentRunStreamingMarker(runConversationId, controller, cancelController);
-              scheduleConversationMessageRefresh(runConversationId);
-              // Keep receipts until the failure handler can reconcile any
-              // deliverables. A canceled run releases them immediately.
-              if (runStatus !== 'succeeded') clearTraceTouchedFilePaths(runStatus === 'failed');
-            }
+            if (!isTerminalRunStatus(runStatus)) return;
+            clearCurrentRunStreamingMarker(runConversationId, controller, cancelController);
+            scheduleConversationMessageRefresh(runConversationId);
+            // Keep receipts until the failure handler can reconcile any
+            // deliverables. A canceled run releases them immediately.
+            if (runStatus !== 'succeeded') clearTraceTouchedFilePaths(runStatus === 'failed');
           },
-          /*
-           * 「这一轮是谁停的」——只在服务端答得出来时才落到消息上。
-           * 交付稿第 81 格那一行「已手动暂停任务」只认 `user_stop`;
-           * 存进消息(而不是只留在 run 对象里)是因为刷新之后那一行还得在,
-           * 而且还得是同一个来源(盘点 R8)。
-           */
-          onCancelOrigin: (cancelOrigin) => {
-            updateMessageById(assistantId, (prev) => ({ ...prev, cancelOrigin }), true);
-          },
-          onRunEventId: (lastRunEventId) => {
-            updateMessageById(assistantId, (prev) => ({ ...prev, lastRunEventId }));
-            persistAssistantSoon();
-          },
-        });
-        return true;
-      } else {
-        if (config.apiProtocol === 'bedrock') {
-          handlers.onError(new Error(BEDROCK_BYOK_UNSUPPORTED_MESSAGE));
-          return true;
-        }
-        const byokAgentId = nativeByokProvider ? 'codex' : 'byok-opencode';
-        if (!agentsById.get(byokAgentId)?.available) {
-          handlers.onError(byokRuntimeRefusal(Boolean(nativeByokProvider), t));
-          return true;
-        }
-        pushEvent({ kind: 'status', label: 'requesting', detail: config.model });
-        const byokOpenCodeHistory = await historyWithApiAttachmentContext(
-          historyWithWorkspaceContext(nextHistory, userMsg.id, runContext),
-          userMsg.id,
-          project.id,
-          projectFiles,
-          {
-            omitNativeImageAttachments: usesAnthropicProxy(config),
-
-          },
-        );
-        // Session-dimension hints on the BYOK-OpenCode path too, so
-        // run_created / run_finished carry the same session-global and
-        // project-scoped run sequence on every runtime (cli / byok).
-        const byokSessionTurn = claimRunTurnIndex();
-        const byokProjectTurn = claimProjectTurnIndex(project.id);
-        const byokHasExistingArtifact = projectFilesRef.current.some(
-          (file) => Boolean(file.artifactManifest),
-        );
-        void streamViaDaemon({
-          agentId: byokAgentId,
-          history: byokOpenCodeHistory,
-          signal: controller.signal,
-          cancelSignal: cancelController.signal,
-          handlers,
-          projectId: project.id,
-          conversationId: runConversationId,
-          userMessageId: userMsg.id,
-          assistantMessageId: assistantId,
-          clientRequestId,
-          skillId: project.skillId ?? null,
-          skillIds: Array.isArray(meta?.skillIds) ? meta.skillIds : [],
-          context: runContext,
-
-          attachments: runAttachments.map((a) => a.path),
-          sessionMode: runSessionMode,
-          ...(meta?.purpose ? { purpose: meta.purpose } : {}),
-          appliedPluginSnapshotId:
-            meta?.appliedPluginSnapshotId ?? meta?.appliedPluginSnapshot?.snapshotId ?? null,
-          pluginId: meta?.appliedPluginSnapshot?.pluginId,
-          pluginInputs: meta?.appliedPluginSnapshot?.inputs,
-          research: meta?.research,
-          mediaExecution: mediaExecutionPolicyForProjectMetadata(project.metadata),
-          model: config.model,
-          reasoning: null,
-          serviceTier: null,
-          ...(byokOpenCodeProvider ? { byokProvider: byokOpenCodeProvider } : {}),
-          byokMediaDefaults: byokMediaDefaultsForRun({
-            imageModelOverride: byokImageModelOverride,
-            videoModelOverride: byokVideoModelOverride,
-            speechModelOverride: byokSpeechModelOverride,
-            speechVoiceOverride: byokSpeechVoiceOverride,
-            config,
-            imageModelOptions: byokImageModelOptionsPV,
-            videoModelOptions: byokVideoModelOptionsPV,
-            speechModelOptions: byokSpeechModelOptionsPV,
-          }),
-          titleGeneration: isFirstTurn ? { enabled: true } : undefined,
-          locale,
-          analyticsHints: {
-            ...(meta?.entryFrom ? { entryFrom: meta.entryFrom } : {}),
-            ...(byokSessionTurn
-              ? { turnIndex: byokSessionTurn.turnIndex, isFirstRun: byokSessionTurn.isFirstRun }
-              : {}),
-            ...(byokProjectTurn ? { projectTurnIndex: byokProjectTurn.projectTurnIndex } : {}),
-            hasExistingArtifact: byokHasExistingArtifact,
-            runtimeType: 'byok',
-            taskExecutionId: taskAnalytics.taskExecutionId,
-            initialRunId: taskAnalytics.initialRunId,
-            sourceRunId: taskAnalytics.sourceRunId,
-            taskRunIndex: taskAnalytics.taskRunIndex,
-            recoveryActionType: taskAnalytics.recoveryActionType,
-            recoveryActionInstanceId: taskAnalytics.recoveryActionInstanceId,
-          },
-          onRunCreated: (runId) => {
-            rememberConversationAgent(runConversationId, byokAgentId);
-            consumeConversationAgentChoice(runConversationId, config.agentId);
-            manualFileWriteRegistration.bindRun(runId);
-            textBuffer.flush();
-            const resolvedTaskAnalytics = {
-              ...taskAnalytics,
-              initialRunId: taskAnalytics.initialRunId ?? runId,
-            };
-            const pinnedAssistant = {
-              ...latestAssistantMsg,
-              runId,
-              runStatus: 'queued' as const,
-              taskAnalytics: resolvedTaskAnalytics,
-              lastRunEventId: undefined,
-            };
-            latestAssistantMsg = pinnedAssistant;
-            void saveMessage(project.id, runConversationId, pinnedAssistant, {
-
-            });
-            updateMessageById(assistantId, (prev) => ({
-              ...prev,
-              runId,
-              runStatus: 'queued',
-              taskAnalytics: resolvedTaskAnalytics,
-              lastRunEventId: undefined,
-            }));
-          },
-          onRunStatus: (runStatus) => {
-            runReportedCanceled = runStatus === 'canceled';
-            const endedAt = isTerminalRunStatus(runStatus) ? Date.now() : undefined;
-            const runMayFinalize = !supersededRunsRef.current.has(controller);
-            // 见 CLI 路径同名回调:落终态就把重连那一行让出去。
-            if (currentRunId) {
-              pushReconnectSignal({ kind: 'settled', runId: currentRunId, status: runStatus });
-            }
-            updateMessageById(
-              assistantId,
-              (prev) => ({
-                ...prev,
-                runStatus,
-                endedAt: endedAt === undefined ? prev.endedAt : prev.endedAt ?? endedAt,
-              }),
-              true,
-              runStatus === 'canceled' ? { telemetryFinalized: true } : undefined,
-            );
-            if (!runMayFinalize) return;
-            updateConversationLatestRun(runStatus, endedAt);
-            if (isTerminalRunStatus(runStatus)) {
-              clearCurrentRunStreamingMarker(runConversationId, controller, cancelController);
-              scheduleConversationMessageRefresh(runConversationId);
-            }
-          },
-          /*
-           * 「这一轮是谁停的」——只在服务端答得出来时才落到消息上。
-           * 交付稿第 81 格那一行「已手动暂停任务」只认 `user_stop`;
-           * 存进消息(而不是只留在 run 对象里)是因为刷新之后那一行还得在,
-           * 而且还得是同一个来源(盘点 R8)。
-           */
-          onCancelOrigin: (cancelOrigin) => {
-            updateMessageById(assistantId, (prev) => ({ ...prev, cancelOrigin }), true);
-          },
-          onRunEventId: (lastRunEventId) => {
-            updateMessageById(assistantId, (prev) => ({ ...prev, lastRunEventId }));
-            persistAssistantSoon();
-          },
-        });
-        return true;
-      }
+          ...handlers,
+        }),
+      });
+      return true;
     },
     [ rememberConversationAgent, consumeConversationAgentChoice, supersedeRetriedError, activeConversationId, activeSessionMode, currentConversationBusy, queueChatSendForCurrentConversation, messages, config, locale, agentsById, onTouchProject, project.id, project.name, projectFiles, refreshProjectFiles, readProjectHtml, requestOpenFile, requestOpenTurnArtifacts, persistMessage, persistMessageById, updateMessageById, markStreamingConversation, clearStreamingMarker, clearCurrentRunStreamingMarker, clearProjectTimeout, scheduleConversationMessageRefresh, scheduleProjectTimeout, onProjectsRefresh, onProjectChange, onOpenSettings, byokImageModelOverride, byokVideoModelOverride, byokSpeechModelOverride, byokSpeechVoiceOverride, byokImageModelOptionsPV, byokVideoModelOptionsPV, byokSpeechModelOptionsPV, projectRunAuthorityKey, registerManualFileWrites, null, null, true, false],
   );
