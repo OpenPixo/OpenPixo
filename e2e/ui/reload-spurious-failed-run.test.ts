@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { expect, test } from '@/playwright/suite';
 import { runErrorCard } from '@/playwright/chat';
 import { createProjectViaApi } from '@/playwright/local-project';
@@ -12,8 +13,12 @@ const SLOW_RELOAD_HEADING = 'Slow Reload Daemon Smoke';
 
 let fakeRuntimes: Awaited<ReturnType<typeof createFakeAgentRuntimes>>;
 
-test.beforeAll(async () => {
-  fakeRuntimes = await createFakeAgentRuntimes();
+test.beforeAll(async ({ toolsDev }) => {
+  // The stand-in for the confirmation dialog only accepts a fake agent from this folder.
+  fakeRuntimes = await createFakeAgentRuntimes({
+    root: join(toolsDev.root, 'scratch', 'fake-agent-runtimes'),
+    runtimeIds: ['codex'],
+  });
 });
 
 test.beforeEach(async ({ page }) => {
