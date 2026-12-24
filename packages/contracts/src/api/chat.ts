@@ -2,8 +2,9 @@ import type { ProjectFile, ProjectFileKind } from './files';
 import type { RunResultPackageResponse, RunWorkspace } from './workspaces.js';
 import type { ResearchOptions } from './research';
 import type { RunContextSelection } from './context.js';
-import type { MediaExecutionPolicy, RunMediaTaskFailure } from './media.js';
+import type { MediaExecutionPolicy } from './media.js';
 import type { TurnCutShortReason } from './run-completeness.js';
+import type { RunOutcomeFacts } from './run-outcome.js';
 import type { AppliedPluginSnapshot } from '../plugins/apply.js';
 import type { ChatRunPurpose } from '../prompts/conversation-compaction.js';
 import type { McpAuthMode, McpServerConfig, McpTransport } from './mcp';
@@ -29,10 +30,6 @@ import type {
   TrackingRunPosthogErrorType,
   TrackingRunMatureUnfinishedState,
 } from '../analytics/events.js';
-import type {
-  DeliverableSyntaxRepairState,
-  DeliverableSyntaxValidationEvidence,
-} from './deliverable-syntax.js';
 
 // The daemon's run-failure taxonomy, re-exported under product-facing names so
 // the run-status/error surface can carry the specific cause the daemon already
@@ -593,7 +590,8 @@ export interface ChatRunExecutionDiagnostics {
   };
 }
 
-export interface ChatRunStatusResponse {
+/** A run as `GET /api/runs/:id` reports it. How it ended is in the facts it shares with every other source. */
+export interface ChatRunStatusResponse extends RunOutcomeFacts {
   id: string;
   projectId: string | null;
   conversationId: string | null;
@@ -606,8 +604,6 @@ export interface ChatRunStatusResponse {
   status: ChatRunStatus;
   createdAt: number;
   updatedAt: number;
-  /** The immutable instant this Run entered its terminal status, when terminal. */
-  terminalAt?: number | null;
   cancelRequested?: boolean;
   /**
    * Actor or lifecycle path that requested cancellation. Only `user_stop`
@@ -627,64 +623,6 @@ export interface ChatRunStatusResponse {
   signal?: string | null;
   error?: string | null;
   errorCode?: string | null;
-  /** Coarse failure family the daemon classified this failure into (auth,
-   *  rate_limit, model_unavailable, …). Lets the UI refine guidance beyond the
-   *  raw `errorCode` — e.g. distinguishing a transient 429 from a hard quota
-   *  that share `errorCode: 'RATE_LIMITED'`. Absent on success / older daemons. */
-  failureCategory?: RunFailureCategory | null;
-  /** Fine-grained failure cause within the category (hard_quota,
-   *  cli_not_installed, invalid_api_key, …). Primary key the UI maps to a named
-   *  failure type + fix. Absent on success / older daemons. */
-  failureDetail?: RunFailureDetail | null;
-  /** Recommended recovery action derived from the same failure classification. */
-  failureAction?: RunFailureAction | null;
-  /** The classifier's own verdict on whether re-running this can help
-   *  (`run-failure-classification.ts` → `retryable`). Published alongside
-   *  `failureAction` because the two are written independently: a failure can be
-   *  `retryable: false` and still carry an action other than `'none'`
-   *  (install the CLI, switch model, recharge). Absent on success / older
-   *  daemons, and an absent verdict must be read as "no verdict" rather than
-   *  as `false` — the classifier's own last-resort `unknown` row is stamped
-   *  `retryable: false` by default, so treating absence as a verdict would
-   *  strip Retry from precisely the unclassified failures that deserve it. */
-  retryable?: boolean | null;
-  /** True when this terminal failure can be recovered by resuming the agent's
-   *  existing CLI session (a transient upstream drop / inactivity timeout on a
-   *  session-resuming runtime), rather than only restarting from scratch. The
-   *  chat uses it to offer a Continue affordance; the next turn in the same
-   *  conversation resumes the persisted session. Absent/false on success,
-   *  non-resumable failures, and runtimes without CLI session resume. */
-  resumable?: boolean;
-  /** True when a terminal `succeeded` run ended with its declared work
-   *  unfinished — the agent left a TodoWrite task in a non-`completed` state
-   *  (pending / in_progress / stopped) or the turn was truncated mid-generation
-   *  (max_tokens). Lets every status surface (Pet task center, project pill, CLI
-   *  --json) avoid reading an incomplete run as "Completed" (#1247 / #1060).
-   *  Absent/false = finished, so older daemons stay "Completed" (backward-compat).
-   *  Judged by the canonical `todoSnapshotHasUnfinishedWork` predicate so it can
-   *  never diverge from the chat footer's `unfinishedTodosFromEvents`. */
-  endedWithUnfinishedWork?: boolean;
-  /** Set when a `succeeded` run stopped at its output or step limit instead of finishing.
-   *  `endedWithUnfinishedWork` is then true too. Sending "continue" resumes the session. */
-  cutShort?: TurnCutShortReason | null;
-  /** Media generations this run dispatched that the DAEMON itself recorded as
-   *  failed. Empty/absent means the host watched none fail — never that the
-   *  agent said so. Present so a terminal turn can render the real failure card
-   *  (with the task's own retryability verdict) instead of leaving the user with
-   *  a green check and an apology in prose. */
-  mediaTaskFailures?: RunMediaTaskFailure[];
-  /** Authoritative artifact files created or modified by this run. Mirrors
-   *  ChatSseEndPayload.artifactCount and run_finished.artifact_count. */
-  artifactCount?: number;
-  /** Authoritative project-relative artifact files created or modified by
-   *  this run. Unlike a before/after browser snapshot, this includes edits to
-   *  existing files and excludes untouched reference inputs. */
-  artifactPaths?: string[];
-  /** Another run worked in the same project folder at the same time. Then
-   *  `artifactPaths` lists only the files this run reported writing (its tool
-   *  calls and the daemon's writes for it), and a file that is merely new in
-   *  the project since the turn began is not this run's. */
-  concurrentRun?: boolean;
   /** Filesystem-backed validation of the one canonical artifact entry this
    *  run can deliver. Present for terminal runs when the daemon can inspect
    *  the project; callers must not infer validity from artifactCount alone. */
@@ -719,10 +657,6 @@ export interface ChatRunStatusResponse {
   deliverableEntryFile?: string;
   /** File kind of deliverableEntryFile, derived from the daemon file index. */
   deliverableArtifactKind?: ProjectFileKind;
-  /** Bounded repair-loop state, when the host asked the active Agent turn to repair. */
-  deliverableSyntaxRepair?: DeliverableSyntaxRepairState;
-  /** Latest parse-only syntax evidence from the Agent tool or run finalizer. */
-  deliverableSyntaxValidation?: DeliverableSyntaxValidationEvidence;
   /** Absolute path to the per-run JSONL event log the daemon mirrors
    *  the SSE stream to (see runs.ts `runsLogDir`). Null when the
    *  daemon was launched without event persistence configured. */
@@ -752,7 +686,8 @@ export type ChatRunResultPackageResponse = RunResultPackageResponse;
 export interface ChatRunListResponse {
   runs: ChatRunStatusResponse[];
   /**
-   * Projects holding an unanswered `<question-form>` / `<ask-question>`.
+   * Projects holding an unanswered `<question-form>` / `<ask-question>`, or an
+   * art card nobody approved yet (`turnEndedByAskingUser`).
    *
    * `ChatRunStatus` cannot express "waiting on the user": that state outlives
    * the run that asked, so the run itself reads `succeeded` while the project
@@ -1228,7 +1163,7 @@ export function isChatArtifactStaticCoverReady(
   return chatArtifactStaticCoverUrl(ref) !== null;
 }
 
-export interface ChatMessage {
+export interface ChatMessage extends Pick<RunOutcomeFacts, 'resumable'> {
   id: string;
   role: ChatRole;
   content: string;
@@ -1239,11 +1174,6 @@ export interface ChatMessage {
   runId?: string;
   runStatus?: ChatRunStatus;
   resultDeliveryState?: ResultDeliveryState;
-  /** True when this message's failed run can be recovered by resuming the
-   *  agent's CLI session (transient upstream drop / inactivity on a
-   *  session-resuming runtime). Drives the chat's Continue affordance; mirrors
-   *  ChatRunStatusResponse.resumable. */
-  resumable?: boolean;
   lastRunEventId?: string;
   startedAt?: number;
   endedAt?: number;

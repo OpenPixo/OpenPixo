@@ -4,9 +4,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import {
+  clearedRunOutcome,
+  runOutcomeFacts,
   todoSnapshotHasUnfinishedWork,
   turnEndedByAskingUser,
-  type TurnCutShortReason,
 } from '@openpixo/contracts';
 import {
   selectOwnedProcessTree,
@@ -577,26 +578,13 @@ function durableRunState(run) {
     status: run.status,
     createdAt: run.createdAt,
     updatedAt: run.updatedAt,
-    terminalAt: run.terminalAt ?? null,
     exitCode: run.exitCode,
     signal: run.signal,
+    ...runOutcomeFacts(run),
     error: run.error,
     errorCode: run.errorCode,
-    failureCategory: run.failureCategory ?? null,
-    failureDetail: run.failureDetail ?? null,
-    failureAction: run.failureAction ?? null,
-    retryable: run.retryable ?? null,
     cancelOrigin: run.cancelOrigin ?? null,
     terminalTrigger: run.terminalTrigger ?? null,
-    resumable: run.resumable ?? false,
-    artifactCount: Number.isFinite(run.artifactCount) ? run.artifactCount : 0,
-    ...(Array.isArray(run.artifactPaths) ? { artifactPaths: run.artifactPaths } : {}),
-    ...(run.concurrentRun === true ? { concurrentRun: true } : {}),
-    endedWithUnfinishedWork: Boolean(run.endedWithUnfinishedWork),
-    ...(run.cutShort ? { cutShort: run.cutShort } : {}),
-    ...(runHasHostRecordedDeliveryFailure(run)
-      ? { mediaTaskFailures: run.mediaTaskFailures }
-      : {}),
     ...(typeof run.userPrompt === 'string' ? { userPrompt: run.userPrompt } : {}),
     ...(typeof run.model === 'string' ? { model: run.model } : {}),
     ...(typeof run.resolvedModelId === 'string'
@@ -607,11 +595,6 @@ function durableRunState(run) {
       : {}),
     ...(typeof run.reasoning === 'string' ? { reasoning: run.reasoning } : {}),
     ...(typeof run.skillId === 'string' ? { skillId: run.skillId } : {}),
-    ...(typeof undefined === 'string' ? { } : {}),
-    ...(typeof undefined === 'string' ? { } : {}),
-    ...(typeof undefined === 'string'
-      ? { }
-      : {}),
     ...(typeof run.clientType === 'string' ? { clientType: run.clientType } : {}),
     ...(run.workspaceScope !== undefined ? { workspaceScope: run.workspaceScope } : {}),
     ...(run.analyticsTelemetry ? { analyticsTelemetry: run.analyticsTelemetry } : {}),
@@ -651,14 +634,13 @@ function durableRunState(run) {
     ...(typeof run.deliverableArtifactKind === 'string'
       ? { deliverableArtifactKind: run.deliverableArtifactKind }
       : {}),
-    ...(run.deliverableSyntaxRepair
-      ? { deliverableSyntaxRepair: run.deliverableSyntaxRepair }
-      : {}),
-    ...(run.deliverableSyntaxValidation
-      ? { deliverableSyntaxValidation: run.deliverableSyntaxValidation }
-      : {}),
     ...(run.terminalLifecycle ? { terminalLifecycle: run.terminalLifecycle } : {}),
   };
+}
+
+/** The `end` frame's data: every fact of the outcome, so the chat needs no second request. */
+function runEndPayload(run) {
+  return { code: run.exitCode, signal: run.signal, status: run.status, ...runOutcomeFacts(run) };
 }
 
 function readString(value) {
@@ -734,14 +716,7 @@ function readHydratedRunEvents(eventsLogPath, restartInterruption) {
     {
       id: nextEventId + 1,
       event: 'end',
-      data: {
-        code: 1,
-        signal: null,
-        status: 'failed',
-        terminalAt: timestamp,
-        resumable: false,
-        endedWithUnfinishedWork,
-      },
+      data: runEndPayload({ status: 'failed', exitCode: 1, signal: null, terminalAt: timestamp, endedWithUnfinishedWork }),
       timestamp,
     },
   );
@@ -1100,7 +1075,7 @@ export function createChatRunService({
       status: 'queued',
       createdAt: now,
       updatedAt: now,
-      terminalAt: null,
+      ...clearedRunOutcome(),
       events: [],
       nextEventId: 1,
       clients: new Set(),
@@ -1110,8 +1085,6 @@ export function createChatRunService({
       childPid: null,
       processGroupId: null,
       childExitObservedAt: null,
-      exitCode: null,
-      signal: null,
       error: null,
       errorCode: null,
       cancelRequested: false,
@@ -1144,8 +1117,6 @@ export function createChatRunService({
       // `endedWithUnfinishedWork` from them via the canonical predicate.
       lastTodoSnapshot: null,
       truncatedMidTurn: false,
-      // Why a turn that exited normally stopped before its work was done (runtimes/turn-cut-short.ts).
-      cutShort: null as TurnCutShortReason | null,
       // The turn's visible assistant text, capped, accumulated by the `send`
       // sink in server.ts — the one point every text path reaches. finish()
       // scans it ONCE, at the terminal choke point, to ask the canonical
@@ -1157,18 +1128,7 @@ export function createChatRunService({
       authenticatedDoneConclusion: false,
       completionMarkerTail: '',
       completionMarkerAwaitingConclusion: false,
-      // Media generations this attempt dispatched that the host itself watched
-      // fail, recorded by `noteMediaTaskFailure` from routes/media.ts. The one
-      // completeness signal on this run that is not the model's self-report.
-      mediaTaskFailures: [],
-      endedWithUnfinishedWork: false,
-      artifactCount: undefined as number | undefined,
-      artifactPaths: undefined as string[] | undefined,
-      // Another run worked in the same folder at the same time: `artifactPaths` is only this run's.
-      concurrentRun: undefined as boolean | undefined,
       artifactOutcome: undefined,
-      deliverableSyntaxRepair: undefined,
-      deliverableSyntaxValidation: undefined,
       eventsLogPath: runsLogDir ? path.join(runsLogDir, id, 'events.jsonl') : null,
       statePath: runsLogDir ? path.join(runsLogDir, id, 'state.json') : null,
       eventsLogStream: null,
@@ -1405,16 +1365,11 @@ export function createChatRunService({
     run.cleanupGeneration = (run.cleanupGeneration ?? 0) + 1;
     run.status = 'queued';
     run.updatedAt = resumedAt;
-    run.terminalAt = null;
-    run.exitCode = null;
-    run.signal = null;
+    // How the previous attempt ended, down to the failures the host saw, is not
+    // this attempt's verdict.
+    Object.assign(run, clearedRunOutcome());
     run.error = null;
     run.errorCode = null;
-    run.failureCategory = null;
-    run.failureDetail = null;
-    run.failureAction = null;
-    run.retryable = null;
-    run.resumable = false;
     run.cancelRequested = false;
     run.cancelOrigin = null;
     run.terminalTrigger = null;
@@ -1427,22 +1382,12 @@ export function createChatRunService({
     run.retrySuppressedReason = undefined;
     run.retryOriginFailure = null;
     run.retryOriginErrorCode = null;
-    run.artifactCount = undefined;
-    run.artifactPaths = undefined;
-    run.concurrentRun = undefined;
     run.artifactOutcome = undefined;
     run.deliverableValid = undefined;
     run.deliverableValidation = undefined;
     run.deliverableEntryFile = undefined;
     run.deliverableArtifactKind = undefined;
-    run.deliverableSyntaxRepair = undefined;
-    run.deliverableSyntaxValidation = undefined;
-    run.endedWithUnfinishedWork = false;
     run.truncatedMidTurn = false;
-    run.cutShort = null;
-    // Host-observed failures belong to the attempt that produced them. A resume
-    // that finally delivers must not inherit the previous attempt's verdict.
-    run.mediaTaskFailures = [];
     run.askUserScanText = '';
     run.authenticatedDoneConclusion = false;
     run.completionMarkerTail = '';
@@ -1582,7 +1527,7 @@ export function createChatRunService({
     status: run.status,
     createdAt: run.createdAt,
     updatedAt: run.updatedAt,
-    terminalAt: run.terminalAt ?? null,
+    ...runOutcomeFacts(run),
     cancelRequested: !!run.cancelRequested,
     cancelOrigin: run.cancelOrigin ?? null,
     terminalTrigger: run.terminalTrigger ?? null,
@@ -1594,19 +1539,6 @@ export function createChatRunService({
     signal: run.signal,
     error: run.error ?? null,
     errorCode: run.errorCode ?? null,
-    failureCategory: run.failureCategory ?? null,
-    failureDetail: run.failureDetail ?? null,
-    failureAction: run.failureAction ?? null,
-    retryable: run.retryable ?? null,
-    resumable: run.resumable ?? false,
-    endedWithUnfinishedWork: !!run.endedWithUnfinishedWork,
-    cutShort: run.cutShort ?? null,
-    ...(runHasHostRecordedDeliveryFailure(run)
-      ? { mediaTaskFailures: run.mediaTaskFailures }
-      : {}),
-    ...(Number.isFinite(run.artifactCount) ? { artifactCount: run.artifactCount } : {}),
-    ...(Array.isArray(run.artifactPaths) ? { artifactPaths: run.artifactPaths } : {}),
-    ...(run.concurrentRun === true ? { concurrentRun: true } : {}),
     eventsLogPath: run.eventsLogPath ?? null,
     workspace: projectWorkspaceProvenance(run.projectMetadata),
     mediaExecution: run.mediaExecution ?? normalizeMediaExecutionPolicyForRun(null),
@@ -1641,12 +1573,6 @@ export function createChatRunService({
       : {}),
     ...(typeof run.deliverableArtifactKind === 'string'
       ? { deliverableArtifactKind: run.deliverableArtifactKind }
-      : {}),
-    ...(run.deliverableSyntaxRepair
-      ? { deliverableSyntaxRepair: run.deliverableSyntaxRepair }
-      : {}),
-    ...(run.deliverableSyntaxValidation
-      ? { deliverableSyntaxValidation: run.deliverableSyntaxValidation }
       : {}),
     ...(run.terminalLifecycle ? { terminalLifecycle: run.terminalLifecycle } : {}),
     ...executionDiagnosticsBody(run),
@@ -1728,36 +1654,7 @@ export function createChatRunService({
     // terminal timestamp snapshot. Persist once more before publishing `end`
     // so restart hydration sees the same artifact result as live clients.
     persistTerminalState(run);
-    emit(run, 'end', {
-      code,
-      signal,
-      status,
-      terminalAt,
-      resumable: run.resumable ?? false,
-      endedWithUnfinishedWork: run.endedWithUnfinishedWork,
-      ...(run.cutShort ? { cutShort: run.cutShort } : {}),
-      ...(runHasHostRecordedDeliveryFailure(run)
-        ? { mediaTaskFailures: run.mediaTaskFailures }
-        : {}),
-      ...(Number.isFinite(run.artifactCount) ? { artifactCount: run.artifactCount } : {}),
-      ...(Array.isArray(run.artifactPaths) ? { artifactPaths: run.artifactPaths } : {}),
-      ...(run.concurrentRun === true ? { concurrentRun: true } : {}),
-      failureCategory: run.failureCategory ?? null,
-      failureDetail: run.failureDetail ?? null,
-      ...(run.deliverableSyntaxRepair
-        ? { deliverableSyntaxRepair: run.deliverableSyntaxRepair }
-        : {}),
-      ...(run.deliverableSyntaxValidation
-        ? { deliverableSyntaxValidation: run.deliverableSyntaxValidation }
-        : {}),
-      // The verdict, not just the classification: what the user should do, and
-      // whether re-running can help. The chat picks the error card's button off
-      // this frame, so leaving them out forced it to re-derive retryability from
-      // the detail NAME — a lookup table that disagreed with the daemon on
-      // forty-odd causes it had already ruled futile.
-      failureAction: run.failureAction ?? null,
-      retryable: run.retryable ?? null,
-    }, terminalAt, false);
+    emit(run, 'end', runEndPayload(run), terminalAt, false);
     for (const sse of run.clients) sse.end();
     run.clients.clear();
     for (const waiter of run.waiters) waiter(statusBody(run));

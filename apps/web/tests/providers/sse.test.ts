@@ -251,9 +251,7 @@ describe('streamViaDaemon', () => {
   });
 
   /**
-   * 推理 token 计数过线。这一段是整条链**唯一没有别的守卫**的接缝:
-   * daemon 那头发得再对,`translateAgentEvent` 少一个分支就整条哑掉,而它返回 `null`
-   * 是完全无声的(`tool_input_delta` 走的正是那条静默丢弃的路)。
+   * 推理 token 计数过线。
    *
    * `at` 由**客户端**在这里盖 —— 它的唯一消费方拿聊天面板自己的 `nowMs` 去比,
    * 两个时刻必须是同一只钟,daemon 的时刻会把机器间的时钟偏差直接算进去。
@@ -2322,7 +2320,7 @@ describe('streamViaDaemon', () => {
     });
   });
 
-  it('maps transient ACP progress labels to hidden running status events', async () => {
+  it('adds nothing to the chat for transient ACP progress labels', async () => {
     const handlers = createDaemonHandlers();
     vi.stubGlobal('fetch', vi.fn()
       .mockResolvedValueOnce(jsonResponse({ runId: 'run-1' }))
@@ -2342,16 +2340,7 @@ describe('streamViaDaemon', () => {
       handlers,
     });
 
-    expect(handlers.onAgentEvent).toHaveBeenCalledWith({
-      kind: 'status',
-      label: 'running',
-    });
-    const statusLabels = handlers.onAgentEvent.mock.calls
-      .map(([event]) => event)
-      .filter((event) => event.kind === 'status')
-      .map((event) => event.label);
-    expect(statusLabels).not.toContain('waiting_for_first_output');
-    expect(statusLabels).not.toContain('tool_call_update');
+    expect(handlers.onAgentEvent).not.toHaveBeenCalled();
   });
 });
 

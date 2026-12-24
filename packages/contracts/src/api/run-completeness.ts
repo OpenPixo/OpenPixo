@@ -36,10 +36,11 @@ export const MID_TURN_TRUNCATION_STOP_REASONS: ReadonlySet<string> = new Set([
  * - `output_limit`: the last reply used up its output allowance (possibly on thinking alone).
  * - `step_limit`: the runtime reached its step limit, turned tools off and asked for a report.
  */
-export type TurnCutShortReason = 'output_limit' | 'step_limit';
+export const TURN_CUT_SHORT_REASONS = ['output_limit', 'step_limit'] as const;
+export type TurnCutShortReason = (typeof TURN_CUT_SHORT_REASONS)[number];
 
 export function isTurnCutShortReason(value: unknown): value is TurnCutShortReason {
-  return value === 'output_limit' || value === 'step_limit';
+  return TURN_CUT_SHORT_REASONS.some((reason) => reason === value);
 }
 
 /**
@@ -202,16 +203,21 @@ function markdownCodeRanges(text: string): CodeRange[] {
   return ranges;
 }
 
+/** What a turn left for the user: a form to answer, or art spending to approve. */
+export type UserAsk = 'question' | 'art_approval';
+
 /**
- * True when the turn ended by handing the baton back to the user.
+ * What the turn handed back to the user, or null when it asked for nothing.
  *
  * `text` is the turn's VISIBLE assistant text. The turn asked when that text
- * rendered a `<question-form>`/`<ask-question>` the user can answer — the same
- * `emittedRenderableQuestionForm` the daemon already uses to report a project
- * as `awaiting_input` (`listPartitionsAwaitingInput` in apps/daemon/src/db.ts)
- * and to score `run_finished.asked_user_question`. This is deliberately not a
- * new product rule: it is the existing awaiting-input rule, finally consulted
- * by the surfaces that judge completeness.
+ * rendered a `<question-form>`/`<ask-question>` the user can answer, or an art
+ * card the user can approve. This is the one rule for "waiting for the user":
+ * the daemon reports a project or a conversation as waiting by it
+ * (`listPartitionsAwaitingInput` in apps/daemon/src/db.ts), the web's status line
+ * says what it waits for by it (`runtime/chat/run-status.ts`), and the surfaces
+ * that judge completeness ask it through `turnEndedByAskingUser`. A question
+ * outranks a card in the same turn, because only the question needs an answer
+ * before the user can judge the spending.
  *
  * Why completeness has to ask it. A discovery/clarification turn writes its
  * plan with TodoWrite, asks its question, and exits 0 — nothing stopped it, and
@@ -229,16 +235,22 @@ function markdownCodeRanges(text: string): CodeRange[] {
  * quoted in prose, or the literal markup inside a generated HTML artifact, is
  * NOT a question. Only a closed block whose body the web parser would actually
  * turn into a form card counts, so an artifact-writing turn that happens to
- * print the tag keeps reporting its real completeness.
+ * print the tag keeps reporting its real completeness. The same goes for a card:
+ * in "ask first" the agent must stop and wait for the click
+ * (`api/art-request.ts`), and only a card the chat draws can be clicked.
  *
  * Callers combine this with the run's terminal status themselves, exactly as
  * they already do for `authenticatedDoneConclusion`: a turn the user STOPPED,
  * or one that failed, is stopped whatever it asked on the way out.
  */
+export function turnAskedUserFor(text: unknown): UserAsk | null {
+  if (emittedRenderableQuestionForm(text)) return 'question';
+  return lastLiveArtRequest(text) !== null ? 'art_approval' : null;
+}
+
+/** True when the turn ended by handing the baton back to the user. See `turnAskedUserFor`. */
 export function turnEndedByAskingUser(text: unknown): boolean {
-  // An art card asks too: in "ask first" the agent must stop and wait for the click
-  // (`api/art-request.ts`). Only a card the chat draws counts, by the same rule.
-  return emittedRenderableQuestionForm(text) || lastLiveArtRequest(text) !== null;
+  return turnAskedUserFor(text) !== null;
 }
 
 /**

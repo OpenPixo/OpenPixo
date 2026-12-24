@@ -4,18 +4,12 @@ import { describe, test } from 'vitest';
 import { daemonAgentPayloadToPersistedAgentEvent } from '../src/runtimes/chat-run-messages.js';
 
 /**
- * `agent_reconnecting` must survive into the transcript.
+ * `agent_reconnecting` is saved with the message, as the live chat keeps it.
  *
- * Recorded case (isolated runtime, conversation
- * `f75a2c50-…`): codex's connection to the model dropped mid-turn, the daemon
- * surfaced one `Reconnecting... 1/5`, and after the reconnect the model wrote
- * its whole conclusion a second time — differently worded, because it was
- * re-generated rather than replayed. The transcript therefore holds two
- * conclusions.
- *
- * The status row was being dropped at persistence time, so after a refresh
- * there was nothing left to explain the seam. Keeping the row does not stop the
- * duplication; it stops the duplication from being inexplicable.
+ * The reply's last row says "reconnecting n/m" while the agent's line to the model is
+ * down, and it is read from these events. A page reloaded in the middle of a reconnect
+ * therefore needs them. Once the agent works again the row goes, live and after a reload:
+ * `apps/web/tests/components/chat/agent-reconnect-row.test.tsx`.
  */
 describe('重连状态落库', () => {
   test('agent_reconnecting 要落库,并带上第几次重连', () => {

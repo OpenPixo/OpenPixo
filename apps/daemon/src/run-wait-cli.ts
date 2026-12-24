@@ -1,4 +1,4 @@
-import { isTurnCutShortReason, PRODUCT_CLI_NAME } from '@openpixo/contracts';
+import { isTurnCutShortReason, PRODUCT_CLI_NAME, type TurnCutShortReason } from '@openpixo/contracts';
 
 /**
  * `pixo run wait`: block until a run ends and print one summary, for scripts that
@@ -19,12 +19,14 @@ export interface RunWaitResult {
   run: Record<string, unknown>;
 }
 
+const LIMIT_NAME: Record<TurnCutShortReason, string> = { output_limit: 'output', step_limit: 'step' };
+
 /** The text form of the result. A run that a limit cut short still says `succeeded`, so name the limit. */
 export function runWaitSummary(result: RunWaitResult): string {
   const line = `[run] ${result.runId} ${result.status} after ${(result.waitedMs / 1000).toFixed(1)} s`;
   const { cutShort } = result.run;
   if (!isTurnCutShortReason(cutShort)) return line;
-  return `${line}\n[run] stopped early at the ${cutShort === 'output_limit' ? 'output' : 'step'} limit, the work may not be finished`;
+  return `${line}\n[run] stopped early at the ${LIMIT_NAME[cutShort]} limit, the work may not be finished`;
 }
 
 export class RunWaitTimeout extends Error {

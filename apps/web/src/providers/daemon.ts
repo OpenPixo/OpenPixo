@@ -11,10 +11,10 @@ import { PRODUCT_NAME } from '@openpixo/contracts';
  *                 non-zero (tail appended to the error message).
  */
 import type { AgentEvent, ChatMessage } from '../types';
-import { contextUsageParts, isTurnCutShortReason, nativeCodexProviderForConfig, renderCompactedConversationSummary, splitAtCompaction, type ChatRunPurpose } from '@openpixo/contracts';
+import { isAgentOutput, isRunEndStatus, liveChatEvent, nativeCodexProviderForConfig, readRunOutcome, renderCompactedConversationSummary, splitAtCompaction, type ChatRunPurpose } from '@openpixo/contracts';
 
 
-import type { ApiErrorResponse, ChatAnalyticsHints, ChatConcurrentRun, ChatRunCancelRequest, ChatRunCreateResponse, ChatRunListResponse, ChatRunStatus, ChatRunStatusResponse, ChatRequest, ChatSessionMode, ChatSseEvent, ChatSseStartPayload, DaemonAgentPayload, ByokChatProviderConfig, MediaExecutionPolicy, ResearchOptions, RunCancelOrigin, RunContextSelection, SseErrorPayload } from '@openpixo/contracts';
+import type { ApiErrorResponse, ChatAnalyticsHints, ChatConcurrentRun, ChatRunCancelRequest, ChatRunCreateResponse, ChatRunListResponse, ChatRunStatus, ChatRunStatusResponse, ChatRequest, ChatSessionMode, ChatSseEndPayload, ChatSseEvent, ByokChatProviderConfig, MediaExecutionPolicy, ResearchOptions, RunCancelOrigin, RunContextSelection, RunOutcome, SseErrorPayload } from '@openpixo/contracts';
 
 
 import { BackoffController } from '../lib/backoff';
@@ -29,7 +29,6 @@ import { trackRunProgress, trackRunStart, trackRunTerminal } from '../observabil
 import { setChatCorrelation } from '../observability/chat-context';
 import { chatSurfaceRunEnded, chatSurfaceRunStarted } from '../observability/chat-health';
 import { markUpstreamActivity } from '../runtime/chat/upstream-activity';
-import { IN_FLIGHT_TOOL_INPUT_MARKER, IN_FLIGHT_TOOL_OUTPUT_KEY } from '../runtime/tool-events';
 
 
 /**
@@ -345,8 +344,6 @@ export interface DaemonStreamHandlers {
    * 让调用方撤掉那一行 —— 恢复后整行消失,不留「已恢复」。
    */
   onAgentRetry?: (state: DaemonAgentRetryState) => void;
-  /** Codex/agent CLI is reconnecting to its upstream model stream. */
-  onAgentReconnect?: (state: DaemonAgentReconnectState) => void;
 }
 
 /**
@@ -379,13 +376,6 @@ export interface DaemonAgentRetryState {
    * 那一行补一句「对方在忙,做好的不会丢」(C19)。其他原因不带,照旧说「正在重试」。
    */
   cause?: 'rate_limit' | 'provider_busy';
-}
-
-/** Upstream reconnect progress emitted by an agent runtime (not browser SSE). */
-export interface DaemonAgentReconnectState {
-  attempt: number;
-  max: number;
-  phase: 'reconnecting' | 'cleared';
 }
 
 /**
@@ -1339,54 +1329,15 @@ async function consumeDaemonPhysicalRun({
    * 不该因为换了条 TCP 就凭空消失或者重复宣告一次。
    */
   let agentRetryPending = false;
-  let agentReconnectPending = false;
   let stderrBuf = '';
-  let exitCode: number | null = null;
-  let exitSignal: string | null = null;
-  let endStatus: ChatRunStatus | null = null;
   let pendingStructuredError: Error | null = null;
-  // Tracks whether the server explicitly declared `status: 'succeeded'` in
-  // the SSE end payload (or via the fallback run-status fetch). Distinct
-  // from `endStatus === 'succeeded'`, which can be a local fallback when
-  // the SSE end event omits or sends an invalid `status` field. Only the
-  // explicit declaration is allowed to bypass the exit-code/signal safety
-  // net below — a missing-status fallback keeps the old behavior so a
-  // failure response with `{code:1}` or `{code:null,signal:"SIGTERM"}` and
-  // no `status` field still surfaces an error banner.
-  let serverDeclaredSuccess = false;
-  // Set when the daemon reports this terminal failure can be recovered by
-  // resuming the agent's CLI session (transient upstream drop / inactivity on
-  // a session-resuming runtime). Carried onto the surfaced error so the chat
-  // can offer a Continue affordance. See ChatRunStatusResponse.resumable.
-  let endResumable = false;
-  // Daemon failure classification carried onto the surfaced error so the chat's
-  // error card can name a specific failure type + fix (see resolveRunFailureUi).
-  // Sourced from the run-status fetch on the error frame and from the SSE `end`
-  // frame — both mirror the same finalize-time classification.
-  let endFailureCategory: ChatRunStatusResponse['failureCategory'] = null;
-  let endFailureDetail: ChatRunStatusResponse['failureDetail'] = null;
-  // The daemon's VERDICT on the same failure — what the user should do, and
-  // whether re-running can help at all. Tracked separately from the
-  // classification above because the card's button hangs off it: without these
-  // the chat could only re-derive retryability from the detail NAME, and its
-  // table disagreed with the daemon on forty-odd causes the daemon had already
-  // ruled futile. `undefined` means the daemon said nothing (an older build, or
-  // a run it never classified) and must stay distinguishable from a verdict of
-  // `false`, which is why neither starts at `null`.
-  let endFailureAction: ChatRunStatusResponse['failureAction'] | undefined;
-  let endRetryable: boolean | undefined;
-  let resolvedArtifactCount: number | undefined;
-  const reportArtifactCount = (value: unknown) => {
-    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return;
-    resolvedArtifactCount = value;
-    handlers.onArtifactCount?.(value);
-  };
-  const reportArtifactPaths = (value: unknown, concurrent: unknown) => {
-    if (!Array.isArray(value)) return;
-    const paths = value.filter(
-      (item): item is string => typeof item === 'string' && item.trim().length > 0,
-    );
-    onArtifactPaths?.([...new Set(paths)], { concurrent: concurrent === true });
+  /** How the run ended, once the daemon says so: in its `end` frame, or in its status when that frame was lost. */
+  let outcome: RunOutcome | null = null;
+  const receiveOutcome = (source: ChatSseEndPayload | ChatRunStatusResponse): RunOutcome => {
+    const received = readRunOutcome(source);
+    if (received.artifactCount !== undefined) handlers.onArtifactCount?.(received.artifactCount);
+    if (received.artifactPaths) onArtifactPaths?.(received.artifactPaths, { concurrent: received.concurrentRun === true });
+    return received;
   };
   let lastEventId: string | null = initialLastEventId ?? null;
   let canceled = false;
@@ -1471,7 +1422,7 @@ async function consumeDaemonPhysicalRun({
       return;
     }
 
-    for (let reconnects = 0; endStatus === null && reconnects < DAEMON_STREAM_RECONNECT_LIMIT;) {
+    for (let reconnects = 0; outcome === null && reconnects < DAEMON_STREAM_RECONNECT_LIMIT;) {
       const qs = lastEventId ? `?after=${encodeURIComponent(lastEventId)}` : '';
       let resp: Response;
       try {
@@ -1588,7 +1539,7 @@ async function consumeDaemonPhysicalRun({
            *
            * 真机 run `7ed15c2f` 里它是 1346 条 agent 帧中的 **699 条**,那个 161.6 秒
            * 窗口里更是 126 条占 124 条。它**只在这里被用一次**(记一笔到达时刻),
-           * 之后走到下面 `translateAgentEvent` 没有它的分支、返回 `null` 被丢掉 ——
+           * 之后就被丢掉(contracts 的 `AGENT_EVENTS` 写着它不进对话)——
            * 载荷是半截入参 JSON,本来也 parse 不了。
            *
            * **别拿它去画界面。** 它是模型在写**下一个**工具调用的入参,此刻上一个工具
@@ -1608,27 +1559,6 @@ async function consumeDaemonPhysicalRun({
           }
 
           const event = parsed as unknown as ChatSseEvent;
-
-          /*
-           * 重跑真的接上了 = 第二次尝试吐出了**用户看得见**的东西。
-           *
-           * 不认 `start`:真机 `.pixo/runs/0e40b819-…` 里第二次尝试的 `start` 在
-           * 错误后 3.2 秒就到了,而第一个 token 还要再等 30 秒 —— 在 `start` 撤,
-           * 那一行一闪而过,最需要解释的那 30 秒照旧沉默。
-           *
-           * 也不认 `status`(壳头那句「启动中」):它不是上游给的东西,重跑成不成
-           * 它都会来。
-           */
-          const clearAgentSelfHealOnVisibleOutput = (): void => {
-            if (agentRetryPending) {
-              agentRetryPending = false;
-              handlers.onAgentRetry?.({ attempt: 0, max: 0, phase: 'cleared' });
-            }
-            if (agentReconnectPending) {
-              agentReconnectPending = false;
-              handlers.onAgentReconnect?.({ attempt: 0, max: 0, phase: 'cleared' });
-            }
-          };
 
           if (event.event === 'run_retry_attempted') {
             // daemon 把这一轮重跑了。它写这条是为了埋点,但 `runs.ts` 的 `emit`
@@ -1652,51 +1582,33 @@ async function consumeDaemonPhysicalRun({
             continue;
           }
 
-          if (event.event === 'stdout') {
-            const chunk = String(event.data.chunk ?? '');
-            acc += chunk;
-            clearAgentSelfHealOnVisibleOutput();
-            handlers.onDelta(chunk);
-            handlers.onAgentEvent({ kind: 'text', text: chunk });
+          if (event.event === 'start') onRunStatus?.('running');
+          const chatEvent = liveChatEvent(event.event, event.data, Date.now());
+          if (chatEvent) {
+            /*
+             * 重跑真的接上了 = 第二次尝试吐出了**用户看得见**的东西。
+             *
+             * 不认 `start`:真机 `.pixo/runs/0e40b819-…` 里第二次尝试的 `start` 在
+             * 错误后 3.2 秒就到了,而第一个 token 还要再等 30 秒 —— 在 `start` 撤,
+             * 那一行一闪而过,最需要解释的那 30 秒照旧沉默。
+             *
+             * 也不认 `status`、完成密钥、载入的技能和用量:它们不是上游给的东西,重跑成不成
+             * 都会来(密钥和技能就紧跟在 `start` 后面)。
+             */
+            if (agentRetryPending && isAgentOutput(chatEvent)) {
+              agentRetryPending = false;
+              handlers.onAgentRetry?.({ attempt: 0, max: 0, phase: 'cleared' });
+            }
+            if (chatEvent.kind === 'text') {
+              acc += chatEvent.text;
+              handlers.onDelta(chatEvent.text);
+            }
+            handlers.onAgentEvent(chatEvent);
             continue;
           }
 
           if (event.event === 'stderr') {
             stderrBuf += event.data.chunk ?? '';
-            continue;
-          }
-
-          if (event.event === 'agent') {
-            const translated = translateAgentEvent(event.data);
-            if (!translated) continue;
-            if (translated.kind === 'status' && translated.label === 'agent_reconnecting') {
-              const match = /^(\d+)\/(\d+)$/u.exec(translated.detail?.trim() ?? '');
-              const attempt = Number(match?.[1]);
-              const max = Number(match?.[2]);
-              if (Number.isFinite(attempt) && attempt > 0 && Number.isFinite(max) && max > 0) {
-                agentReconnectPending = true;
-                handlers.onAgentReconnect?.({ attempt, max, phase: 'reconnecting' });
-              }
-              // This is transport telemetry, never assistant content.
-              continue;
-            }
-            if (translated.kind !== 'status') clearAgentSelfHealOnVisibleOutput();
-            if (translated.kind === 'text') {
-              acc += translated.text;
-              handlers.onDelta(translated.text);
-            }
-            handlers.onAgentEvent(translated);
-            continue;
-          }
-
-          if (event.event === 'start') {
-            const data = event.data as ChatSseStartPayload;
-            onRunStatus?.('running');
-            handlers.onAgentEvent({
-              kind: 'status',
-              label: 'starting',
-              detail: typeof data.bin === 'string' ? data.bin : undefined,
-            });
             continue;
           }
 
@@ -1715,44 +1627,15 @@ async function consumeDaemonPhysicalRun({
           }
 
           if (event.event === 'end') {
-            exitCode = typeof event.data.code === 'number' ? event.data.code : null;
-            exitSignal = typeof event.data.signal === 'string' ? event.data.signal : null;
-            if (event.data.resumable === true) endResumable = true;
-            if (event.data.failureCategory) endFailureCategory = event.data.failureCategory;
-            if (event.data.failureDetail) endFailureDetail = event.data.failureDetail;
-            if (event.data.failureAction) endFailureAction = event.data.failureAction;
-            if (typeof event.data.retryable === 'boolean') endRetryable = event.data.retryable;
-            reportArtifactCount(event.data.artifactCount);
-            reportArtifactPaths(event.data.artifactPaths, event.data.concurrentRun);
-            // `serverDeclaredSuccess` records whether the server explicitly
-            // set `status: 'succeeded'` in the end payload — the local
-            // `'succeeded'` fallback below does not count and must keep
-            // hitting the exit-code/signal safety net later.
-            serverDeclaredSuccess = event.data.status === 'succeeded';
-            endStatus = isChatRunStatus(event.data.status) ? event.data.status : 'succeeded';
+            outcome = receiveOutcome(event.data);
           }
         }
       }
       let shouldResetReconnects = sawStreamProgress;
-      if (pendingStructuredError && endStatus === null) {
-        const status = await fetchChatRunStatus(runId).catch(() => null);
-        if (status && isChatRunStatus(status.status) && status.status !== 'queued' && status.status !== 'running') {
-          endStatus = status.status;
-          exitCode = status.exitCode ?? null;
-          exitSignal = status.signal ?? null;
-          serverDeclaredSuccess = status.status === 'succeeded';
-          if (status.resumable === true) endResumable = true;
-          // Carry the daemon failure classification off this terminal status
-          // too — this error-frame-then-status recovery path breaks before the
-          // SSE `end` frame, so without it markErrorRunFailure() below stamps
-          // null and the specific failureDetail card degrades to the generic
-          // run-error UI on reconnect.
-          if (status.failureCategory) endFailureCategory = status.failureCategory;
-          if (status.failureDetail) endFailureDetail = status.failureDetail;
-          if (status.failureAction) endFailureAction = status.failureAction;
-          if (typeof status.retryable === 'boolean') endRetryable = status.retryable;
-          reportArtifactCount(status.artifactCount);
-          reportArtifactPaths(status.artifactPaths, status.concurrentRun);
+      if (pendingStructuredError && outcome === null) {
+        const status = await fetchChatRunStatus(runId);
+        if (status && isRunEndStatus(status.status)) {
+          outcome = receiveOutcome(status);
           break;
         }
         if (!status) {
@@ -1771,35 +1654,19 @@ async function consumeDaemonPhysicalRun({
       if (sawRunEvent) clearReconnect(); else noteReconnectAttempt();
       reconnects = shouldResetReconnects ? 0 : reconnects + 1;
       if (shouldResetReconnects) reconnectBackoff.reset();
-      else if (endStatus === null && reconnects < DAEMON_STREAM_RECONNECT_LIMIT) {
+      else if (outcome === null && reconnects < DAEMON_STREAM_RECONNECT_LIMIT) {
         await waitBeforeReconnect();
       }
     }
 
     // 循环里 break 出来的都是已经拿到终态的路径 —— 那一行该撤了。
-    if (endStatus !== null) clearReconnect();
+    if (outcome !== null) clearReconnect();
 
-    if (endStatus === null) {
+    if (outcome === null) {
       const status = await fetchChatRunStatus(runId);
-      if (status && isChatRunStatus(status.status) && status.status !== 'queued' && status.status !== 'running') {
-        endStatus = status.status;
-        exitCode = status.exitCode ?? null;
-        exitSignal = status.signal ?? null;
-        // Fallback REST path: `status.status` is explicitly declared by the
-        // daemon's run record (it passed `isChatRunStatus()` above), so an
-        // explicit `'succeeded'` here is just as authoritative as the SSE
-        // end-event success.
-        serverDeclaredSuccess = status.status === 'succeeded';
-        if (status.resumable === true) endResumable = true;
-        if (status.failureCategory) endFailureCategory = status.failureCategory;
-        if (status.failureDetail) endFailureDetail = status.failureDetail;
-        if (status.failureAction) endFailureAction = status.failureAction;
-        if (typeof status.retryable === 'boolean') endRetryable = status.retryable;
-        reportArtifactCount(status.artifactCount);
-        reportArtifactPaths(status.artifactPaths, status.concurrentRun);
-        // 拿到终态就撤掉重连行。`onRunStatus` 不在这里发:合并 origin/main 后
-        // 它挪到了 strategy task 收敛之后统一发一次(见下方 `onRunStatus?.(endStatus)`),
-        // 在这里再发一次会让 blocked/canceled 的改写被旧值盖掉。
+      if (status && isRunEndStatus(status.status)) {
+        outcome = receiveOutcome(status);
+        // 拿到终态就撤掉重连行。
         clearReconnect();
       } else {
         // The browser has lost contact. Only the daemon may end a run.
@@ -1812,6 +1679,7 @@ async function consumeDaemonPhysicalRun({
       }
     }
 
+    const endStatus = outcome.status ?? 'succeeded';
     onRunStatus?.(endStatus);
 
     if (endStatus === 'canceled') {
@@ -1819,33 +1687,16 @@ async function consumeDaemonPhysicalRun({
       return;
     }
 
-    // Trust the server's authoritative success declaration. When the server
-    // explicitly sets `status: 'succeeded'` (either in the SSE end payload
-    // or via the fallback run-status fetch), the run completed cleanly even
-    // if the underlying process exited via a signal — some agents (e.g.
-    // ACP agents like Devin for Terminal) intentionally exit via SIGTERM
-    // after a clean prompt completion because they don't shut down on
-    // `stdin.end()`. The signal/non-zero-code safety net is bypassed only
-    // for that explicit declaration; a missing/invalid `status` from a
-    // compatible or older daemon still falls back to `endStatus =
-    // 'succeeded'` for the run-status surface but must keep the safety net
-    // intact so a real failure response like `{code:1}` or
-    // `{code:null,signal:"SIGTERM"}` without `status` still surfaces an
-    // error banner.
+    // A declared success stands even when the process ended on a signal: some agents
+    // exit that way after a clean turn. A frame without a status, from an older
+    // daemon, reads as a success only if the exit code and signal agree.
+    const { exitCode, signal: exitSignal } = outcome;
     const looksLikeFailure =
-      endStatus === 'failed' ||
-      (!serverDeclaredSuccess &&
-        (exitSignal || (exitCode !== null && exitCode !== 0)));
+      endStatus === 'failed'
+      || (outcome.status !== 'succeeded' && (exitSignal || (exitCode !== null && exitCode !== 0)));
     if (looksLikeFailure) {
       if (pendingStructuredError) {
-        handlers.onError(
-          markErrorRunFailure(markErrorResumable(pendingStructuredError, endResumable), {
-            failureCategory: endFailureCategory,
-            failureDetail: endFailureDetail,
-            failureAction: endFailureAction,
-            retryable: endRetryable,
-          }),
-        );
+        handlers.onError(withRunOutcome(pendingStructuredError, outcome));
         return;
       }
       if (shouldSuppressLifecycleExitFallback(agentId, exitCode, exitSignal, stderrBuf)) {
@@ -1857,20 +1708,10 @@ async function consumeDaemonPhysicalRun({
       const tail = (formattedOpenCodeError ?? cleanedStderr).trim().slice(-400);
       const fallbackTail =
         tail || (isOpenCodeExitFallback(agentId, stderrBuf) ? OPENCODE_INCOMPLETE_MESSAGE : '');
-      handlers.onError(
-        markErrorRunFailure(
-          markErrorResumable(
-            new Error(`agent exited with ${exitSignal ? `signal ${exitSignal}` : `code ${exitCode}`}${fallbackTail ? `\n${fallbackTail}` : ''}`),
-            endResumable,
-          ),
-          {
-            failureCategory: endFailureCategory,
-            failureDetail: endFailureDetail,
-            failureAction: endFailureAction,
-            retryable: endRetryable,
-          },
-        ),
-      );
+      handlers.onError(withRunOutcome(
+        new Error(`agent exited with ${exitSignal ? `signal ${exitSignal}` : `code ${exitCode}`}${fallbackTail ? `\n${fallbackTail}` : ''}`),
+        outcome,
+      ));
       return;
     }
 
@@ -1881,7 +1722,7 @@ async function consumeDaemonPhysicalRun({
     // resolved. If the watchdog was never armed (reattach paths that
     // hit the daemon for an already-finished run), trackRunTerminal
     // is a no-op for unknown runIds.
-    trackRunTerminal(runId, endStatus ?? (canceled ? 'canceled' : 'unknown'));
+    trackRunTerminal(runId, outcome ? outcome.status ?? 'succeeded' : canceled ? 'canceled' : 'unknown');
     /*
      * ORDER IS THE POINT, and it is the same defect this whole change exists
      * to remove.
@@ -1901,347 +1742,18 @@ async function consumeDaemonPhysicalRun({
   }
 }
 
-function isChatRunStatus(value: unknown): value is ChatRunStatus {
-  return value === 'queued' || value === 'running' || value === 'succeeded' || value === 'failed' || value === 'canceled';
-}
+const FAILURE_FACTS = ['failureCategory', 'failureDetail', 'failureAction', 'retryable'] as const;
 
-/** Tag an error surfaced to the chat with whether the failed run can be
- *  resumed (continued from its existing CLI session). Only stamps the property
- *  when true so non-resumable failures stay undefined. */
-function markErrorResumable(err: Error, resumable: boolean): Error {
-  if (resumable) (err as Error & { resumable?: boolean }).resumable = true;
-  return err;
-}
-
-/** Stamp the daemon's failure classification AND its verdict onto a surfaced
- *  error, so the chat error card can both name a specific failure type + fix
- *  (`failureDetail`) and lead with the action the daemon actually recommends
- *  (`failureAction` / `retryable`) instead of re-deriving retryability from the
- *  detail name (see resolveRunFailureUi).
+/**
+ * Puts what the daemon ruled about a failure on the error the chat shows, so the error card
+ * can name it and lead with the action the daemon recommends (`resolveRunFailureUi`).
  *
- *  Only stamps values the daemon actually sent: an older daemon that omits a
- *  field must leave the property ABSENT, not present-and-undefined, because the
- *  card distinguishes "the daemon had no verdict" from "the daemon said no" —
- *  the classifier's own last-resort `unknown` row is `retryable: false`, so
- *  reading absence as a verdict would strip Retry from exactly the
- *  unclassified failures that deserve it. `retryable` is therefore gated on a
- *  boolean type check rather than on truthiness. */
-function markErrorRunFailure(
-  err: Error,
-  fields: {
-    failureCategory?: ChatRunStatusResponse['failureCategory'];
-    failureDetail?: ChatRunStatusResponse['failureDetail'];
-    failureAction?: ChatRunStatusResponse['failureAction'];
-    retryable?: boolean;
-  },
-): Error {
-  const target = err as Error & {
-    failureCategory?: ChatRunStatusResponse['failureCategory'];
-    failureDetail?: ChatRunStatusResponse['failureDetail'];
-    failureAction?: ChatRunStatusResponse['failureAction'];
-    retryable?: boolean;
-  };
-  if (fields.failureCategory) target.failureCategory = fields.failureCategory;
-  if (fields.failureDetail) target.failureDetail = fields.failureDetail;
-  if (fields.failureAction) target.failureAction = fields.failureAction;
-  if (typeof fields.retryable === 'boolean') target.retryable = fields.retryable;
-  return err;
-}
-
-function normalizeToolInput(input: unknown): unknown {
-  if (input == null || typeof input !== 'object') return input;
-  const obj = input as Record<string, unknown>;
-  if ('filePath' in obj && typeof obj.filePath === 'string') {
-    return { ...obj, file_path: obj.filePath };
-  }
-  return input;
-}
-
-const TRANSIENT_ACP_STATUS_LABELS = new Set([
-  'waiting_for_first_output',
-  'tool_call',
-  'tool_call_update',
-  'session_update',
-]);
-
-function normalizeAgentStatusLabel(label: string): string {
-  return TRANSIENT_ACP_STATUS_LABELS.has(label) ? 'running' : label;
-}
-
-// Translate a raw `agent` SSE payload (what apps/daemon/src/claude-stream.ts emits)
-// into the UI's AgentEvent union. Keep this liberal — unknown types just
-// return null so the UI ignores them instead of rendering garbage.
-function translateAgentEvent(data: DaemonAgentPayload): AgentEvent | null {
-  const t = data.type;
-  if (t === 'status' && typeof data.label === 'string') {
-    return {
-      kind: 'status',
-      label: normalizeAgentStatusLabel(data.label),
-      detail:
-        typeof data.detail === 'string'
-          ? data.detail
-          : typeof data.model === 'string'
-          ? data.model
-          : typeof data.ttftMs === 'number'
-            ? `first token in ${Math.round((data.ttftMs as number) / 100) / 10}s`
-            : undefined,
-    };
-  }
-  if (t === 'text_delta' && typeof data.delta === 'string') {
-    return { kind: 'text', text: data.delta };
-  }
-  // This turn's done-marker nonce. The daemon emits it before the first
-  // text_delta so `buildTurnBlocks` already holds the key by the time a
-  // `<pixo-done key="…"/>` can arrive.
-  if (t === 'done_key' && typeof data.key === 'string' && data.key) {
-    return { kind: 'done_key', key: data.key };
-  }
-  // This turn's follow-up suggestions, already parsed and key-checked by the
-  // daemon. The client never sees the `<pixo-next>` marker itself.
-  if (t === 'next_steps' && Array.isArray(data.suggestions)) {
-    const suggestions = data.suggestions.filter(
-      (s): s is string => typeof s === 'string' && s.trim().length > 0,
-    );
-    if (suggestions.length === 0) return null;
-    return { kind: 'next_steps', suggestions };
-  }
-  // This turn's display intent, already key-checked and path-resolved by the
-  // daemon. The client never sees the `<pixo-focus …/>` marker itself, and never
-  // resolves a path of its own — `open` is a project-relative path the daemon
-  // already proved lands inside the project root.
-  if (t === 'artifact_focus') {
-    const open = typeof data.open === 'string' && data.open ? data.open : undefined;
-    const show = Array.isArray(data.show)
-      ? (data.show as unknown[]).filter(
-          (p): p is string => typeof p === 'string' && p.trim().length > 0,
-        )
-      : undefined;
-    if (!open && (!show || show.length === 0)) return null;
-    return {
-      kind: 'artifact_focus',
-      ...(open ? { open } : {}),
-      ...(show && show.length > 0 ? { show } : {}),
-    };
-  }
-  if (t === 'conversation_title' && typeof data.title === 'string') {
-    return { kind: 'conversation_title', title: data.title };
-  }
-  if (t === 'thinking_delta' && typeof data.delta === 'string') {
-    return { kind: 'thinking', text: data.delta };
-  }
-  if (t === 'thinking_start') {
-    return { kind: 'status', label: 'thinking' };
-  }
-  /*
-   * Reasoning progress for the block that is running right now. Stamped with
-   * the **client's** clock on arrival, not the daemon's: the only consumer asks
-   * "has this number moved recently?" by comparing against the chat panel's own
-   * `nowMs`, and a daemon timestamp would put a machine's clock skew straight
-   * into that comparison. Arrival time is a transport fact the client always
-   * knows — the same argument `BuildTurnInput.lastEventAtMs` is built on.
-   */
-  if (t === 'thinking_tokens' && typeof data.tokens === 'number' && Number.isFinite(data.tokens)) {
-    return { kind: 'thinking_tokens', tokens: data.tokens, at: Date.now() };
-  }
-  /*
-   * The write target of a call whose arguments are still streaming. This is the
-   * ONLY thing the client learns from a mid-flight tool call: `tool_input_delta`
-   * stays a heartbeat that is counted and dropped (see the table below), and the
-   * daemon reads the path out of its own buffer so the arguments never cross the
-   * wire. Rendering happens in `AssistantMessage`, which drops this event once
-   * the real `tool_use` for the same id arrives.
-   */
-  if (
-    t === 'tool_input_target' &&
-    typeof data.id === 'string' &&
-    typeof data.name === 'string' &&
-    typeof data.path === 'string' &&
-    data.path.length > 0
-  ) {
-    return {
-      kind: 'tool_use',
-      id: data.id,
-      name: data.name,
-      // The early form of this very call — same id, same path, no arguments.
-      // `dropSupersededInFlightToolUses` retires it when the real one lands.
-      input: { file_path: data.path, [IN_FLIGHT_TOOL_INPUT_MARKER]: true },
-      /*
-       * 这次调用的**不动的计时起点**(daemon 那边是 `content_block_start` 那一刻)。
-       *
-       * 少了它,`build-turn-blocks` 的 `spanElapsed(undefined, liveEndMs)` 返回
-       * null,行上那一格秒数是空的 —— 文件名在,秒表不走。`Edit` / `MultiEdit` /
-       * `NotebookEdit` / `replace` **只有**这一条早期事件(在途算不出 `−M`,所以
-       * `tool_input_progress` 一条都不发),它们没有第二次机会补上起点。
-       *
-       * 不是数字就当没有:宁可这一行没有秒表,也不能因为一个脏字段整行不上屏 ——
-       * 「调用开始就上屏」是红线,秒表是红线的一半。
-       */
-      ...(typeof data.startedAt === 'number' ? { startedAt: data.startedAt } : {}),
-    };
-  }
-  /*
-   * 同一条早期形态,**加上已经写了多少行**(W120)。行数走 `pixo_diff_stat` ——
-   * `diffStat` 认这个字段(codex 也是从这里进来的),于是行上那一格 `+N −0` 和
-   * 落定后走的是同一段渲染,一个新文案 key 都不用加。
-   *
-   * `removed` 写 0 不是拿 0 冒充:整份写下去的工具落定后 `diffStat` 给的就是
-   * `{ added, removed: 0 }`,这里逐字同一个形状。算不出 `−M` 的 `Edit` 那一档
-   * daemon 根本不发这条事件(见 `tool-input-path-scanner.ts`)。
-   *
-   * `startedAt` 是这次调用的**不动的起点**,秒数由 `build-turn-blocks` 在客户端
-   * 每秒算一次 —— daemon 不为了让秒数动而每秒推事件。
-   */
-  if (
-    t === 'tool_input_progress' &&
-    typeof data.id === 'string' &&
-    typeof data.name === 'string' &&
-    typeof data.path === 'string' &&
-    data.path.length > 0 &&
-    typeof data.lines === 'number' &&
-    Number.isInteger(data.lines) &&
-    data.lines >= 0
-  ) {
-    return {
-      kind: 'tool_use',
-      id: data.id,
-      name: data.name,
-      input: {
-        file_path: data.path,
-        pixo_diff_stat: { added: data.lines, removed: 0 },
-        [IN_FLIGHT_TOOL_INPUT_MARKER]: true,
-      },
-      ...(typeof data.startedAt === 'number' ? { startedAt: data.startedAt } : {}),
-    };
-  }
-  /*
-   * ACP 那条线的早期形态 —— 一次**已经开始、还没结束**的调用。
-   *
-   * 上面两条是 claude 专属的:它的入参是流式的,所以能提前说的只有「写哪个文件」
-   * 和「写了多少行」。ACP 的 agent 发的是整帧状态(`pending` → `in_progress` →
-   * 终态),OD 以前只转写最后一帧 —— 202 次真实 AMR 调用里,**每一次的整个生命
-   * 周期都不可见**,855 秒的工具时间对着一个空壳,最长那次 222 秒。
-   *
-   * 于是这里 `input` 是**整个入参对象**,不是一个路径:占掉 58% 隐藏时长的是
-   * bash,那一行上有意义的是命令,不是文件。也因此这条事件会**重复**到 ——
-   * 工具名和路径都是 ACP 从 `kind`/`title`/`locations` 推出来的,后一帧可能推得
-   * 更准。`dropSupersededInFlightToolUses` 按 id 留**最后一条**,所以先猜后改
-   * 是原地覆盖,不会多画一行。
-   */
-  if (
-    t === 'tool_in_flight' &&
-    typeof data.id === 'string' &&
-    typeof data.name === 'string' &&
-    typeof data.startedAt === 'number'
-  ) {
-    const input = data.input && typeof data.input === 'object' && !Array.isArray(data.input)
-      ? (data.input as Record<string, unknown>)
-      : {};
-    return {
-      kind: 'tool_use',
-      id: data.id,
-      name: data.name,
-      input: {
-        ...input,
-        // 还在跑的那一段输出。挂在 `input` 上而不是造一条 `tool_result`,是因为
-        // 有结果就等于「这一行结束了」—— 行会立刻不再是 pending,秒表停住,
-        // 而它明明还在跑。
-        ...(typeof data.output === 'string' && data.output
-          ? { [IN_FLIGHT_TOOL_OUTPUT_KEY]: data.output }
-          : {}),
-        [IN_FLIGHT_TOOL_INPUT_MARKER]: true,
-      },
-      startedAt: data.startedAt,
-    };
-  }
-  if (t === 'tool_use' && typeof data.id === 'string' && typeof data.name === 'string') {
-    // Carry the call's start/finish clock through. The daemon stamps both at its
-    // single agent-event choke point; dropping them here was the second place the
-    // timing was lost (the first was the SSE payload), which is why tool rows never
-    // showed a duration. Only pass numbers — a missing end means "unknown", and the
-    // UI must render nothing rather than `0.0s`.
-    return {
-      kind: 'tool_use',
-      id: data.id,
-      name: data.name,
-      input: normalizeToolInput(data.input),
-      ...(typeof data.startedAt === 'number' ? { startedAt: data.startedAt } : {}),
-    };
-  }
-  if (t === 'tool_result' && typeof data.toolUseId === 'string') {
-    return {
-      kind: 'tool_result',
-      toolUseId: data.toolUseId,
-      content: String(data.content ?? ''),
-      isError: Boolean(data.isError),
-      ...(typeof data.completedAt === 'number' ? { completedAt: data.completedAt } : {}),
-      ...(data.stoppedByAgent === true ? { stoppedByAgent: true } : {}),
-    };
-  }
-  if (t === 'usage') {
-    const usage = (data.usage ?? {}) as Record<string, number>;
-    return {
-      kind: 'usage',
-      inputTokens: usage.input_tokens,
-      outputTokens: usage.output_tokens,
-      costUsd: typeof data.costUsd === 'number' ? data.costUsd : undefined,
-      durationMs: typeof data.durationMs === 'number' ? data.durationMs : undefined,
-      ...(typeof data.stopReason === 'string' ? { stopReason: data.stopReason } : {}),
-    };
-  }
-  if (t === 'turn_cut_short') return isTurnCutShortReason(data.reason) ? { kind: 'turn_cut_short', reason: data.reason } : null;
-  if (t === 'context_usage') {
-    const tokens = (value: unknown) => (typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : undefined);
-    const usedTokens = tokens(data.usedTokens);
-    if (usedTokens === undefined) return null;
-    const limitTokens = tokens(data.limitTokens);
-    const autoCompactAtTokens = tokens(data.autoCompactAtTokens);
-    return { kind: 'context_usage', usedTokens,
-      ...(limitTokens ? { limitTokens } : {}), ...(autoCompactAtTokens ? { autoCompactAtTokens } : {}), ...contextUsageParts(data as unknown as Record<string, unknown>) };
-  }
-  if (t === 'context_compacted') {
-    return { kind: 'context_compacted',
-      ...(data.trigger === 'auto' || data.trigger === 'manual' ? { trigger: data.trigger } : {}),
-      ...(typeof data.tokensBefore === 'number' && Number.isSafeInteger(data.tokensBefore) && data.tokensBefore > 0
-        ? { tokensBefore: data.tokensBefore } : {}) };
-  }
-  if (t === 'skills_loaded') {
-    const skillIds = Array.isArray(data.skillIds)
-      ? data.skillIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
-      : [];
-    return skillIds.length > 0 ? { kind: 'skills_loaded', skillIds } : null;
-  }
-  if (t === 'hosted_usage') {
-    const count = (value: unknown) => (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0);
-    return {
-      kind: 'hosted_usage',
-      requests: count(data.requests),
-      inputTokens: count(data.inputTokens),
-      cachedInputTokens: count(data.cachedInputTokens),
-      outputTokens: count(data.outputTokens),
-      costMicrocredits: count(data.costMicrocredits),
-      creditsCharged: count(data.creditsCharged),
-    };
-  }
-  if (t === 'fabricated_role_marker' && typeof data.marker === 'string') {
-    return {
-      kind: 'status',
-      label: 'warning',
-      detail: `Model emitted fabricated role marker ("${data.marker}"). Response was truncated to prevent unauthorized instruction injection.`,
-    };
-  }
-  if (t === 'tool_loop' && typeof data.toolName === 'string') {
-    const toolName = data.toolName;
-    const count = typeof data.count === 'number' ? data.count : 0;
-    const detail =
-      data.action === 'halt'
-        ? `Run stopped: the agent repeated a ${toolName} call ${count}× without progress. Re-check the actual target before retrying.`
-        : `Heads up — the agent has repeated a failing ${toolName} call ${count}× and may be stuck.`;
-    return { kind: 'status', label: 'warning', detail };
-  }
-  if (t === 'raw' && typeof data.line === 'string') {
-    return { kind: 'raw', line: data.line };
-  }
-  return null;
+ * A fact the daemon did not state stays absent. The card tells "no verdict" from "no": an
+ * unclassified failure must keep its Retry button.
+ */
+function withRunOutcome(err: Error, outcome: RunOutcome): Error {
+  const stated = FAILURE_FACTS.filter((fact) => outcome[fact] !== undefined).map((fact) => [fact, outcome[fact]]);
+  return Object.assign(err, Object.fromEntries(stated), outcome.resumable ? { resumable: true } : {});
 }
 
 export async function saveArtifact(

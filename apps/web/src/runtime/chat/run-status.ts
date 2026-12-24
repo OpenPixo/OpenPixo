@@ -10,7 +10,8 @@
  * ── 判据的先后(前面的压住后面的)───────────────────────────────────────
  *
  *   1. 轮次已经停了
- *        · 最后一条助手消息里有还没回答的 `<question-form>` → `awaitingAnswer`
+ *        · 最后一条助手消息里有还没回答的 `<question-form>` → `awaitingAnswer`;
+ *          有还没点同意的美术花费卡 → `awaitingApproval`
  *        · 成功 → `done`;失败 → `failed`;用户停 / 取消 → `stopped`
  *        · 整个会话还一条助手消息都没有 → `idle`
  *   2. 轮次在跑(`streaming` 或 `runStatus` 为 queued / running)
@@ -26,8 +27,7 @@
  * 当前 todo 不改变 `activity`,只当细节(`step`):「正在编写代码 · 实现跳跃手感」。
  * 优先用 Claude TodoWrite 的 `activeForm`(它本来就是进行时的人话),其次 `content`。
  */
-import { isTodoWriteToolName, turnCutShortReason, type ChatRunStatus, type PersistedAgentEvent, type ProjectMediaTask } from '@openpixo/contracts';
-import { splitOnQuestionForms } from '../../artifacts/question-form';
+import { isTodoWriteToolName, turnAskedUserFor, turnCutShortReason, type ChatRunStatus, type PersistedAgentEvent, type ProjectMediaTask, type UserAsk } from '@openpixo/contracts';
 import { isMediaGenerateCommand } from './build-turn-blocks';
 import { mediaWaitCall } from './host-calls';
 import { planCallsAsCommands } from './plan-tool-calls';
@@ -95,8 +95,8 @@ export interface RunStatusInput {
   } | null;
   /** 本地流式旗标(刷新后仍在跑的那一路由 `runStatus` 兜住) */
   streaming: boolean;
-  /** 最后一条助手消息里有没有还没回答的问题表单 */
-  awaitingAnswer?: boolean;
+  /** 会话停在等用户做什么上(`conversationWaitsFor`);没在等就是 null */
+  waitingFor?: UserAsk | null;
   /** 当前轮次有没有等用户批准的操作 */
   awaitingApproval?: boolean;
   /** 传输层在重连 */
@@ -110,30 +110,33 @@ export interface RunStatusInput {
 const isActive = (status: ChatRunStatus | undefined) => status === 'queued' || status === 'running';
 
 /**
- * 会话是不是停在「等你回答」上。
+ * 会话停在等用户做什么上;没在等就是 null。
  *
- * 判据:从末尾往前、在碰到下一条用户消息之前,有没有一条助手消息带着**完整的**
- * `<question-form>`。用户的回答本身就是下一条用户消息(`formatFormAnswers` →
- * `POST /api/chat`),所以「后面还没有用户消息」就是「还没答」。往前多看几条,是因为
- * 宿主会在一轮之后自己补发助手消息(记忆卡等),它们不改变「表单还没人答」这个事实。
+ * 判据:从末尾往前、在碰到下一条用户消息之前,有没有一条助手消息问了用户。「问了」由
+ * contracts 的 `turnAskedUserFor` 说了算(和 daemon 判项目 / 会话「等待回复」是同一条):
+ * 一张完整的问卷,或者一张还没点同意的美术花费卡。回答和同意本身都是下一条用户消息
+ * (`formatFormAnswers` / `ArtRequestCard` → `POST /api/chat`),所以「后面还没有用户
+ * 消息」就是「还没答」。往前多看几条,是因为宿主会在一轮之后自己补发助手消息
+ * (记忆卡等),它们不改变「还没人答」这个事实。
  */
-export function conversationAwaitsAnswer(
+export function conversationWaitsFor(
   messages: ReadonlyArray<{ role: string; content: string }>,
-): boolean {
+): UserAsk | null {
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const message = messages[i]!;
-    if (message.role === 'user') return false;
+    if (message.role === 'user') return null;
     if (message.role !== 'assistant') continue;
-    if (splitOnQuestionForms(message.content).some((segment) => segment.kind === 'form')) return true;
+    const ask = turnAskedUserFor(message.content);
+    if (ask) return ask;
   }
-  return false;
+  return null;
 }
 
 export function deriveRunStatusLine(input: RunStatusInput): RunStatusLine {
   const { latest } = input;
   if (!latest) return input.streaming ? { activity: 'starting', tone: 'busy' } : { activity: 'idle', tone: 'idle' };
   const running = input.streaming || isActive(latest.runStatus);
-  if (!running) return settledLine(latest, input.awaitingAnswer === true);
+  if (!running) return settledLine(latest, input.waitingFor ?? null);
 
   const step = currentStep(input.todos);
   const base = (activity: RunActivity, tone: RunStatusTone = 'busy'): RunStatusLine => ({
@@ -161,9 +164,10 @@ export function deriveRunStatusLine(input: RunStatusInput): RunStatusLine {
   return base('thinking');
 }
 
-function settledLine(latest: NonNullable<RunStatusInput['latest']>, awaitingAnswer: boolean): RunStatusLine {
+function settledLine(latest: NonNullable<RunStatusInput['latest']>, waitingFor: UserAsk | null): RunStatusLine {
   const status = latest.runStatus;
-  if (awaitingAnswer) return { activity: 'awaitingAnswer', tone: 'attention' };
+  if (waitingFor === 'question') return { activity: 'awaitingAnswer', tone: 'attention' };
+  if (waitingFor === 'art_approval') return { activity: 'awaitingApproval', tone: 'attention' };
   if (status === 'failed') return { activity: 'failed', tone: 'error' };
   if (status === 'canceled') return { activity: 'stopped', tone: 'idle' };
   if (status === 'succeeded') {

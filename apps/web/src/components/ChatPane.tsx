@@ -1,4 +1,4 @@
-import { PRODUCT_NAME, gamePlanIsPending } from '@openpixo/contracts';
+import { PRODUCT_NAME, gamePlanIsPending, pendingAgentReconnect } from '@openpixo/contracts';
 import { Button, ConfirmDialog } from '@openpixo/components';
 import { queuedLeadingAction, type QueuedLeadingAction } from '../runtime/chat/queue-leading-action';
 import { genreValue, kickoffPrompt, setupToDraft } from './new-game/wizard-state';
@@ -111,7 +111,7 @@ import { latestContextUsage } from '../runtime/chat/context-usage';
 import { GamePlanBar } from './chat/GamePlanBar';
 import { NextStageLine } from './chat/NextStageLine';
 import { ArtBudgetLine } from './chat/ArtBudgetLine';
-import { conversationAwaitsAnswer, deriveRunStatusLine } from '../runtime/chat/run-status';
+import { conversationWaitsFor, deriveRunStatusLine } from '../runtime/chat/run-status';
 import { RunApprovals } from './chat/CodexApprovals';
 import { QueuedSendStack, type QueuedSendDropEdge } from './chat/QueuedSendStack';
 import { ChatScrollEdge } from './chat/ChatScrollEdge';
@@ -1281,6 +1281,12 @@ export function ChatPane({
   const hasActiveRunMessage = displayMessages.some(
     (m) => m.role === 'assistant' && isActiveRunStatus(m.runStatus),
   );
+  /* The agent lost its line to the model and is reconnecting. Read from the
+     running reply's own events, so a page reloaded meanwhile shows it too. */
+  const agentReconnect = useMemo(() => {
+    const latest = displayMessages.filter((m) => m.role === 'assistant').at(-1);
+    return isActiveRunStatus(latest?.runStatus) ? pendingAgentReconnect(latest?.events) : null;
+  }, [displayMessages]);
   /*
    * 输入框上方那枚「第 N / M 步」药丸的两个输入。
    *
@@ -1330,13 +1336,13 @@ export function ChatPane({
     return deriveRunStatusLine({
       latest,
       streaming,
-      awaitingAnswer: conversationAwaitsAnswer(displayMessages),
+      waitingFor: conversationWaitsFor(displayMessages),
       awaitingApproval: pendingApprovalCount > 0,
-      reconnecting: reconnect != null && !reconnect.exhausted,
+      reconnecting: reconnect ? !reconnect.exhausted : agentReconnect != null,
       todos: planPillTodos,
       ...(latest?.runId ? { mediaTasks: mediaTasksByRunId.get(latest.runId) ?? [] } : {}),
     });
-  }, [displayMessages, streaming, pendingApprovalCount, reconnect, planPillTodos, mediaTasksByRunId]);
+  }, [displayMessages, streaming, pendingApprovalCount, reconnect, agentReconnect, planPillTodos, mediaTasksByRunId]);
   /*
    * A question form is waiting on the user (owner decision 2026-11-10: it must
    * be impossible to miss). The composer stays usable — a typed reply is a
@@ -3881,6 +3887,8 @@ export function ChatPane({
                        动作,也会让用户以为是自己网络的问题。 */
                     onReconnect={reconnect.reason === 'transport' ? onManualReconnect : undefined}
                   />
+                ) : agentReconnect ? (
+                  <Reconnect reason="agent-reconnect" attempt={agentReconnect.attempt} max={agentReconnect.max} />
                 ) : null}
                 <RunApprovals runId={viewerOnly ? null : approvalRunId} streaming={streaming} onPendingChange={setPendingApprovalCount} />
                 {/* Dynamic spacer: when a turn is anchored to the top, this

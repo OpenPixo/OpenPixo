@@ -2,6 +2,7 @@ import { Fragment, memo, type ReactNode, useCallback, useEffect, useMemo, useRef
 import { useCharReveal } from "./chat/useCharReveal";
 import { ExecutionShell } from "./chat/ExecutionShell";
 import { RunCheckpointUndo } from "./chat/RunCheckpointUndo";
+import { CUT_SHORT_DETAIL } from '../runtime/chat/continue-turn-prompt';
 import { buildTurnBlocks } from "../runtime/chat/build-turn-blocks";
 import { copyableTurnText } from "../runtime/chat/copyable-turn";
 import type { ExecutionShell as ExecutionShellData } from "../runtime/chat/contract";
@@ -117,7 +118,7 @@ import type {
   ProjectFile,
   ProjectMetadata,
 } from "../types";
-import { turnCutShortReason, type ProjectMediaTask, type TurnCutShortReason } from '@openpixo/contracts';
+import { drawsStatusRow, turnCutShortReason, type ProjectMediaTask, type TurnCutShortReason } from '@openpixo/contracts';
 
 type TranslateFn = (
   key: keyof Dict,
@@ -1247,30 +1248,6 @@ function AssistantMessageImpl({
         />
       );
     if (b.kind === "status") {
-      /*
-       * `error` 这一档**一律不出**。稿子里没有这种状态行,用户 2026-08-27
-       * 指认过两次:「为什么还会有这种错误样式?? 你的错误卡片呢??」
-       * 「设计稿里哪有这种状态行」。
-       *
-       * 它原来只在「这条消息正好拥有报错卡」时才藏,于是**任何历史失败轮次**
-       * 都还把上游英文原文顶着一个红框戳在回答中间。出事了该由谁说:
-       *  · 当前那一轮 → 报错卡(标题 + 人话 + 恢复动作);
-       *  · 历史轮次   → 壳头那句「运行失败」;
-       *  · 上游原文   → 卡上的「查看详情」,不裸奔。
-       * `warning` / `initializing` 早就按同一个道理去掉了,这是漏网的那一档。
-       */
-      if (b.label === "error") return null;
-      // The pre-output "initializing" status is surfaced by the footer's
-      // shimmering "Preparing…" label instead of its own pill.
-      if (b.label === "initializing") return null;
-      /*
-       * `warning` 这一档**不在对话里出**(产品裁决 2026-08-26:「这个 warning 也不要显示了」)。
-       *
-       * 真机上撞到的那条是「Skill descriptions were shortened to fit the skills
-       * context budget…」—— 这是**内部预算提示**,对用户既不可操作也看不懂,
-       * 却顶着一整块橙色戳在回答中间。`error` 那一档留着:那是真出事了。
-       */
-      if (b.label === "warning") return null;
       return <StatusPill key={key} label={b.label} detail={b.detail} />;
     }
     return null;
@@ -2261,7 +2238,7 @@ export function AssistantFooter({
               {canceled
                 ? t(interruptedForQueuedSend ? "assistant.interruptedForQueuedDetail" : "assistant.canceledDetail")
                 : cutShort
-                ? t(cutShort === "output_limit" ? "assistant.cutShortOutputDetail" : "assistant.cutShortStepsDetail")
+                ? t(CUT_SHORT_DETAIL[cutShort])
                 : t("assistant.unfinishedDetail", { n: unfinishedTodoCount })}
             </span>
           ) : null}
@@ -4057,46 +4034,9 @@ function buildBlocks(events: AgentEvent[]): Block[] {
       continue;
     }
     if (ev.kind === "status") {
-      if (
-        ev.label === "streaming" ||
-        ev.label === "starting" ||
-        ev.label === "running" ||
-        // Bare runtime lifecycle markers are transport telemetry, not
-        // assistant content. Detail-bearing rows are product workflow badges
-        // and must remain visible (for example plugin share/contribute).
-        ((ev.label === "working" ||
-          ev.label === "done" ||
-          ev.label === "completed") &&
-          !ev.detail?.trim()) ||
-        ev.label === "requesting" ||
-        ev.label === "thinking" ||
-        ev.label === "empty_response" ||
-        // Startup diagnostics remain in run events/CLI, outside chat content.
-        // Apply the same rule to live events and restored conversation history.
-        ev.label === "mcp_connection" ||
-        /*
-         * Historical model-selection statuses are internal metadata, not
-         * assistant content. The composer already shows the selected model.
-         * Hide the label when replaying history and on the live rendering path;
-         * this filter does not change the persisted events.
-         */
-        ev.label === "model" ||
-        // Older transcripts persisted internal OpenCode compaction progress
-        // as generic statuses. Keep those labels out of the chat content.
-        ev.label === "opencode_compaction" ||
-        // Codex versions before the normalized reconnect protocol persisted
-        // every `Reconnecting... n/5 (...)` warning as assistant history.
-        // New runs use the machine label and are dropped before persistence;
-        // suppress both shapes so old conversations remain compatible.
-        ev.label === "agent_reconnecting" ||
-        /^Reconnecting\.\.\.\s+\d+\/\d+\b/u.test(ev.label) ||
-        // Legacy transient tool-call statuses lack structured tool details.
-        // Hiding these bare labels avoids empty expandable status pills;
-        // structured tool-use and tool-result records remain visible.
-        ev.label === "tool_call" ||
-        ev.label === "tool_call_update"
-      )
-        continue;
+      // `STATUS_LABELS` in contracts says which labels the reply draws, for live
+      // replies and for ones saved by any earlier version.
+      if (!drawsStatusRow(ev)) continue;
       const last = out[out.length - 1];
       if (last && last.kind === "status" && last.label === ev.label) {
         // Update detail to the latest value rather than skip. An agent can
@@ -4104,11 +4044,6 @@ function buildBlocks(events: AgentEvent[]): Block[] {
         // that re-reports progress, for instance); the badge UI must reflect
         // the most recent detail, not the first one, or a later, truer value
         // is silently replaced by the stale initial one.
-        //
-        // `label: 'model'` used to be the worked example here — it fires once
-        // after `session/new` and again once model selection settles. It no
-        // longer reaches this branch: it is skipped above as AMR transport
-        // telemetry.
         last.detail = ev.detail;
         continue;
       }

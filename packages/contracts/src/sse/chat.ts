@@ -2,16 +2,10 @@
 import type {
   AgentEventPayloadTruncation,
   ContextUsageParts,
-  RunFailureAction,
-  RunFailureCategory,
-  RunFailureDetail,
+  PersistedAgentEvent,
 } from '../api/chat.js';
-import type { RunMediaTaskFailure } from '../api/media.js';
 import type { TurnCutShortReason } from '../api/run-completeness.js';
-import type {
-  DeliverableSyntaxRepairState,
-  DeliverableSyntaxValidationEvidence,
-} from '../api/deliverable-syntax.js';
+import type { RunEndStatus, RunOutcomeFacts } from '../api/run-outcome.js';
 import type { SseErrorPayload } from '../errors.js';
 import type { SseTransportEvent } from './common.js';
 
@@ -79,59 +73,16 @@ export interface ChatSseChunkPayload {
   chunk: string;
 }
 
-export interface ChatSseEndPayload {
+/**
+ * The run ended. The chat decides from this frame alone what the finished turn says and
+ * which button a failure leads with, so it carries every fact of the outcome.
+ */
+export interface ChatSseEndPayload extends RunOutcomeFacts {
+  /** The process's exit code. */
   code: number | null;
   signal?: string | null;
-  status?: 'succeeded' | 'failed' | 'canceled';
-  /** The immutable instant the Run entered its terminal status. */
-  terminalAt?: number;
-  /** Authoritative count of artifact files created or modified by this run.
-   *  Present when the daemon resolved the run's filesystem/tool-stream diff
-   *  before publishing the terminal frame. */
-  artifactCount?: number;
-  /** Project-relative artifact paths created or modified by this run. */
-  artifactPaths?: string[];
-  /** Mirrors ChatRunStatusResponse.concurrentRun: `artifactPaths` is only this
-   *  run's own, since another run worked in the same folder at the same time. */
-  concurrentRun?: boolean;
-  /** True when a `failed` run can be recovered by resuming the agent's CLI
-   *  session (transient upstream drop / inactivity on a session-resuming
-   *  runtime). Lets the chat offer a Continue affordance without a separate
-   *  run-status fetch. Mirrors ChatRunStatusResponse.resumable. */
-  resumable?: boolean;
-  /** True when this terminal run ended with unfinished declared work (a
-   *  non-`completed` TodoWrite task, or a max_tokens truncation). The browser
-   *  reads it straight off the terminal frame and carries it onto the persisted
-   *  assistant message so every status surface avoids showing "Completed" for an
-   *  incomplete run. Mirrors ChatRunStatusResponse.endedWithUnfinishedWork. */
-  endedWithUnfinishedWork?: boolean;
-  /** Mirrors ChatRunStatusResponse.cutShort. */
-  cutShort?: TurnCutShortReason | null;
-  /** Media generations this run dispatched that the daemon itself recorded as
-   *  failed. Carried on the terminal frame for the same reason the failure
-   *  classification below is: the chat decides what the finished turn says
-   *  without a status refetch, and "the host watched a generation fail" is the
-   *  one thing that must not be re-derived from the agent's prose.
-   *  Mirrors ChatRunStatusResponse.mediaTaskFailures. */
-  mediaTaskFailures?: RunMediaTaskFailure[];
-  /** Daemon failure classification for a `failed` run, so the chat can render
-   *  specific guidance straight off the terminal frame without a status refetch.
-   *  Mirror ChatRunStatusResponse.failureCategory / failureDetail. */
-  failureCategory?: RunFailureCategory | null;
-  failureDetail?: RunFailureDetail | null;
-  /** Bounded repair-loop state persisted before this terminal frame. */
-  deliverableSyntaxRepair?: DeliverableSyntaxRepairState;
-  /** Latest parse-only syntax evidence for the canonical Web deliverable. */
-  deliverableSyntaxValidation?: DeliverableSyntaxValidationEvidence;
-  /** The daemon's verdict on the same failure: what the user should do, and
-   *  whether re-running can help at all. Carried on the terminal frame for the
-   *  same reason as the classification above — the chat decides which button
-   *  the error card leads with, and re-deriving retryability from the detail
-   *  name on the client is exactly the drift these fields exist to end.
-   *  Mirror ChatRunStatusResponse.failureAction / retryable; both absent from
-   *  older daemons, and absence means "no verdict", not `retryable: false`. */
-  failureAction?: RunFailureAction | null;
-  retryable?: boolean | null;
+  /** Older daemons may leave it out. */
+  status?: RunEndStatus;
 }
 
 export type DaemonAgentPayload =
@@ -206,7 +157,7 @@ export type DaemonAgentPayload =
    * has ended, and runs 20-60% lower; by then the row this event feeds is gone.
    * Do not substitute one for the other.
    *
-   * NOT persisted — see `daemonAgentPayloadToPersistedAgentEvent`. The count
+   * NOT persisted — see `AGENT_EVENTS` in `api/run-chat-events.ts`. The count
    * describes a block that is still running; once the run is over the reader
    * has the finished thinking text (or, for the withheld case, no row at all).
    *
@@ -226,7 +177,7 @@ export type DaemonAgentPayload =
    * Live-only incremental tool-input fragment, emitted while the model is still
    * streaming a tool call's JSON arguments (Claude `input_json_delta`). `delta`
    * is a raw, possibly mid-token JSON fragment — not parseable on its own.
-   * NOT persisted — see `daemonAgentPayloadToPersistedAgentEvent`.
+   * NOT persisted — see `AGENT_EVENTS`.
    *
    * **This event exists for its arrival time, not its payload.** The web client
    * counts it as upstream-liveness evidence for the S12 silence probe
@@ -280,7 +231,7 @@ export type DaemonAgentPayload =
    * the finished row falls back to the emit-time stamp and reports only the
    * disk write, hiding the whole argument stream behind a "0.1s".
    *
-   * NOT persisted — see `runSseEventToPersistedAgentEvent`. After the run the
+   * NOT persisted — see `AGENT_EVENTS`. After the run the
    * finished `tool_use` carries the same path, and a reloaded conversation must
    * show one row per call, not two.
    */
@@ -347,7 +298,7 @@ export type DaemonAgentPayload =
    *
    * No `tool_result` ever accompanies this, and it must not make a turn count
    * as having produced concrete output. NOT persisted — see
-   * `runSseEventToPersistedAgentEvent`; after the run the settled `tool_use`
+   * `AGENT_EVENTS`; after the run the settled `tool_use`
    * carries the same facts, and a reloaded conversation must show one row.
    */
   | {
@@ -437,7 +388,17 @@ export type DaemonAgentPayload =
     }
   // A stdout line the parser did not recognise. The daemon bounds it before it
   // is streamed or stored; `truncated` is present when it was shortened.
-  | { type: 'raw'; line: string; truncated?: AgentEventPayloadTruncation };
+  | { type: 'raw'; line: string; truncated?: AgentEventPayloadTruncation }
+  /** A note for whoever reads the run's record. The chat keeps it and draws nothing. */
+  | ({ type: 'diagnostic' } & Omit<Extract<PersistedAgentEvent, { kind: 'diagnostic' }>, 'kind'>)
+  /** The model finished one response; `tool_use` means the turn goes on. For the daemon's own use. */
+  | { type: 'turn_end'; stopReason: string | null }
+  /**
+   * An approval the agent waits for, and its answer. The chat reads both from
+   * `/api/runs/:id/approvals`; these frames carry more and keep the run's record complete.
+   */
+  | { type: 'approval_request'; requestId: string }
+  | { type: 'approval_resolved'; requestId: string; decision: string };
 
 /**
  * The run-level automatic retry the daemon just started, as the browser sees it.

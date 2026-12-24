@@ -46,7 +46,7 @@ import { validateHtmlArtifact } from '../artifacts/validate';
 import { resolvePersistedArtifactHtml } from '../artifacts/recover';
 import { createArtifactParser } from '../artifacts/parser';
 import { useI18n } from '../i18n';
-import { type DaemonAgentReconnectState, type DaemonAgentRetryState, type DaemonReconnectState, fetchChatRunStatus, GENERIC_DAEMON_DISCONNECT_CODE, GENERIC_DAEMON_DISCONNECT_MESSAGE, listActiveChatRuns, listProjectRuns, QUEUED_SEND_CANCEL_REASON, reattachDaemonRun, steerChatRun, streamViaDaemon } from '../providers/daemon';
+import { type DaemonAgentRetryState, type DaemonReconnectState, fetchChatRunStatus, GENERIC_DAEMON_DISCONNECT_CODE, GENERIC_DAEMON_DISCONNECT_MESSAGE, listActiveChatRuns, listProjectRuns, QUEUED_SEND_CANCEL_REASON, reattachDaemonRun, steerChatRun, streamViaDaemon } from '../providers/daemon';
 import {
   type ChatReconnectSignal,
   type ChatReconnectView,
@@ -4620,16 +4620,6 @@ export function ProjectView({
                 ...(state.cause ? { cause: state.cause } : {}),
               });
             },
-            onAgentReconnect: (state: DaemonAgentReconnectState) => {
-              pushReconnectSignal({
-                kind: 'agent-reconnect',
-                runId,
-                conversationId: reattachConversationId,
-                attempt: state.attempt,
-                max: state.max,
-                phase: state.phase,
-              });
-            },
             onDone: async () => {
               reattachHeardFromDaemon = true;
               // A reattached run interrupted by a "send now" still receives a
@@ -6182,17 +6172,6 @@ export function ProjectView({
             max: state.max,
             phase: state.phase,
             ...(state.cause ? { cause: state.cause } : {}),
-          });
-        },
-        onAgentReconnect: (state: DaemonAgentReconnectState) => {
-          if (!currentRunId) return;
-          pushReconnectSignal({
-            kind: 'agent-reconnect',
-            runId: currentRunId,
-            conversationId: runConversationId,
-            attempt: state.attempt,
-            max: state.max,
-            phase: state.phase,
           });
         },
         onDone: (fullText = '') => {

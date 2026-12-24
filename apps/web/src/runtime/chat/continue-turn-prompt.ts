@@ -1,4 +1,4 @@
-import { turnCutShortReason } from '@openpixo/contracts';
+import { turnCutShortReason, type TurnCutShortReason } from '@openpixo/contracts';
 import type { ChatMessage } from '../../types';
 import type { Dict } from '../../i18n/types';
 import type { TodoItem } from '../todos';
@@ -7,7 +7,13 @@ const CUT_SHORT_MESSAGE = {
   // The reply was spent before anything was written, so ask for one small change at a time.
   output_limit: 'assistant.cutShortOutputMessage',
   step_limit: 'assistant.cutShortStepsMessage',
-} as const satisfies Record<string, keyof Dict>;
+} as const satisfies Record<TurnCutShortReason, keyof Dict>;
+
+/** What the reply's footer says about the limit it stopped at. */
+export const CUT_SHORT_DETAIL = {
+  output_limit: 'assistant.cutShortOutputDetail',
+  step_limit: 'assistant.cutShortStepsDetail',
+} as const satisfies Record<TurnCutShortReason, keyof Dict>;
 
 /** What the reply's continue button sends, or null when the turn left nothing to go on with. */
 export function continueTurnPrompt(

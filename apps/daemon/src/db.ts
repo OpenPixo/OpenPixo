@@ -10,12 +10,14 @@ import path from 'node:path';
 import fs from 'node:fs';
 import type { ChatMessage, ProjectBrowserWorkspaceTab, ProjectTabsState } from '@openpixo/contracts';
 import {
+  ART_REQUEST_TAG,
   eventsEndedWithUnfinishedWork,
   isTodoWriteToolName,
   latestTodoWriteInputFromEvents,
   stripArtifactFocusMarkers,
   stripDoneMarkers,
   stripNextStepMarkers,
+  turnEndedByAskingUser,
 } from '@openpixo/contracts';
 
 
@@ -38,7 +40,6 @@ import { migrateOpenPixoAutoModel } from './openpixo-agent/auto-model.js';
 import { compactionMessageIds, migrateConversationCompactions } from './conversation-compaction.js';
 import { migratePlugins } from './plugins/persistence.js';
 import { migrateProjectScenarioBindings } from './plugins/scenario-binding.js';
-import { emittedRenderableQuestionForm } from './question-form-detect.js';
 import {
   RUN_EVENT_JSON_BUDGET_BYTES,
   boundPersistedAgentEvent,
@@ -574,16 +575,17 @@ export function listLatestRunStatuses(db: SqliteDb) {
 /**
  * Cheap SQL prefilter for the awaiting-input latch.
  *
- * Only a prefilter: every renderable form necessarily contains one of these
- * substrings, so the predicate is a strict superset of the real answer and
- * cannot drop a genuine form. `ask-question` is an accepted alias for
+ * Only a prefilter: everything a turn can ask with necessarily contains one of
+ * these substrings, so the predicate is a strict superset of the real answer and
+ * cannot drop a genuine ask. `ask-question` is an accepted alias for
  * `question-form` (UI parser + daemon detector), so an alias-form turn must be
- * a candidate too. The authoritative test is `emittedRenderableQuestionForm`,
- * applied to the candidate content in JS.
+ * a candidate too. The authoritative test is `turnEndedByAskingUser`, applied
+ * to the candidate content in JS; a new way to ask needs its marker here.
  */
 const AWAITING_INPUT_MARKER_PREFILTER = `(
                 LOWER(m.content) LIKE '%<question-form%'
                 OR LOWER(m.content) LIKE '%<ask-question%'
+                OR LOWER(m.content) LIKE '%<${ART_REQUEST_TAG}%'
               )`;
 
 interface AwaitingInputCandidate {
@@ -597,19 +599,20 @@ interface AwaitingInputCandidate {
 type AwaitingInputWinner = Omit<AwaitingInputCandidate, 'partitionKey' | 'content'>;
 
 /**
- * Which partitions are still waiting on an answer to a form the user can see?
+ * Which partitions are still waiting on the user: a form to answer, or an art
+ * card to approve? Approving sends an ordinary user message, so a reply ends both.
  *
  * The invariant this preserves, unchanged from the single-statement query it
- * replaces: within each partition take the NEWEST form-bearing assistant
+ * replaces: within each partition take the NEWEST asking assistant
  * message (`created_at DESC, position DESC`), then report the partition only if
  * that message's own conversation has no later user message. A partition whose
- * newest form was already answered is not awaiting input, even when an older
- * unanswered form exists elsewhere in it.
+ * newest ask was already answered is not awaiting input, even when an older
+ * unanswered one exists elsewhere in it.
  *
  * The strict check has to run BEFORE the newest-per-partition pick, not after
  * it. Post-filtering the winning rows would silently change which message is
  * considered latest: a stray, unrenderable marker emitted after a real
- * unanswered form would win the partition, fail the check, and drop a project
+ * unanswered ask would win the partition, fail the check, and drop a project
  * that is genuinely waiting on the user. So the pick happens here, over rows
  * already reduced to those that actually render.
  */
@@ -618,13 +621,13 @@ function listPartitionsAwaitingInput(
   candidates: Iterable<AwaitingInputCandidate>,
 ): Set<string> {
   // Streamed, and the winner keeps no `content`: this runs on every
-  // `GET /api/projects`, and the candidate set is every form-bearing assistant
+  // `GET /api/projects`, and the candidate set is every asking assistant
   // message the database has ever stored. Materializing those turns' full text
   // would grow the cost of listing projects with the length of the history.
   const winners = new Map<string, AwaitingInputWinner>();
   for (const candidate of candidates) {
     if (winners.has(candidate.partitionKey)) continue;
-    if (!emittedRenderableQuestionForm(candidate.content)) continue;
+    if (!turnEndedByAskingUser(candidate.content)) continue;
     winners.set(candidate.partitionKey, {
       conversationId: candidate.conversationId,
       createdAt: candidate.createdAt,

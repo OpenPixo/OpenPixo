@@ -10,7 +10,7 @@
  *      在 `session/new`、`session/set_model` 完成、以及选型失败回落时,各发一次
  *      `{ type: 'status', label: 'model', model: <当前模型> }`。走 ACP 的 runtime
  *      才有这条 —— claude / codex / opencode 那些 stdout 协议的 runtime 一条都不发。
- *   2. `apps/web/src/providers/daemon.ts` 的 `translateAgentEvent` 把 `model` 字段
+ *   2. contracts 的 `run-chat-events.ts` 把 `model` 字段
  *      折进 `detail`,变成 `{ kind: 'status', label: 'model', detail: 'deepseek-v4-flash' }`。
  *   3. `AssistantMessage` 把它当成一条普通状态行,渲染成
  *      `<span class="status-label">model</span><span class="status-detail">deepseek-v4-flash</span>`,

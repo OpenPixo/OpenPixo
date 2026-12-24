@@ -1013,6 +1013,7 @@ export function buildTurnBlocks(input: BuildTurnInput): TurnBlock[] {
     // 时机提前到真正有东西之前。
     if (
       event.kind === 'usage'
+      || event.kind === 'request_usage'
       || event.kind === 'hosted_usage'
       // 上下文用量与压缩标记不属于执行记录:一个住在输入框旁,一个是消息底部的一行
       || event.kind === 'context_usage'

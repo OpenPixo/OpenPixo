@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { advanceAuthenticatedDoneCapture, eventsHaveAuthenticatedDoneConclusion, eventsEndedByAskingUser, eventsEndedWithUnfinishedWork, isTodoWriteToolName, turnEndedByAskingUser, todoSnapshotHasUnfinishedWork, todoStatusIsUnfinished, stopReasonIsTruncation, turnCutShortReason } from '../src/api/run-completeness';
+import { advanceAuthenticatedDoneCapture, eventsHaveAuthenticatedDoneConclusion, eventsEndedByAskingUser, eventsEndedWithUnfinishedWork, isTodoWriteToolName, turnAskedUserFor, turnEndedByAskingUser, todoSnapshotHasUnfinishedWork, todoStatusIsUnfinished, stopReasonIsTruncation, turnCutShortReason } from '../src/api/run-completeness';
 import { renderDoneMarker } from '../src/api/done-marker';
 
 // Canonical "unfinished declared work" predicate shared by the daemon run
@@ -265,6 +265,15 @@ describe('turnEndedByAskingUser', () => {
     expect(
       turnEndedByAskingUser('<question-form id="x">无需提出——直接开工。</question-form>'),
     ).toBe(false);
+  });
+
+  it('names what the user is asked for; a question outranks a card in the same turn', () => {
+    const card = '<art-request credits="40">\n- Tiles: 6 images\n</art-request>';
+    expect(turnAskedUserFor(RENDERABLE)).toBe('question');
+    expect(turnAskedUserFor(card)).toBe('art_approval');
+    expect(turnAskedUserFor(`${card}\n\n${RENDERABLE}`)).toBe('question');
+    expect(turnAskedUserFor('All done.')).toBeNull();
+    expect(turnAskedUserFor(undefined)).toBeNull();
   });
 
   it('is false for silence', () => {
