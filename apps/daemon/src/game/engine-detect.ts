@@ -1,6 +1,6 @@
 import { accessSync, constants, readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { GAME_PACKAGE_LOCKS, gamePackageManager } from './package-manager.js';
+import { GAME_PACKAGE_LOCKS, gamePackageManager, standInPackageManager } from './package-manager.js';
 import type { EngineCommand, EngineProfile, EngineToolStatus, GameEnginePaths } from '@openpixo/contracts';
 import { resolveOnPath } from '../runtimes/executables.js';
 import { discoverUnityBuild } from './verify-unity-build.js';
@@ -8,7 +8,7 @@ import { findInstalledGodot, godotInConfiguredFolder } from './godot-locate.js';
 import { findUnityEditor } from './unity-locate.js';
 import { findInstalledNode, findInstalledNpm } from './node-locate.js';
 
-export const ENGINE_DETECTOR_VERSION = 6;
+export const ENGINE_DETECTOR_VERSION = 7;
 const MAX_ENGINE_SUBDIRECTORIES = 50;
 const SKIPPED_ENGINE_DIRECTORIES = new Set(['node_modules', '.git', 'library', 'temp', 'obj', 'bin', 'build', 'dist']);
 
@@ -41,12 +41,13 @@ function toolStatus(id: string, opts: EngineDetectOptions, engineVersion?: strin
   if (configured) return { id, resolved: executableFile(configured) || (id === 'godot' && Boolean(godotInConfiguredFolder(configured))), source: 'settings' };
   // An injected lookup is the whole answer (tests); the real one also finds Godot and npm off PATH,
   // and finds the Unity Editor for this version rather than the Unity CLI that shares its name.
-  const resolved = opts.resolveOnPath
-    ? Boolean(opts.resolveOnPath(id === 'cocosCreator' ? 'CocosCreator' : id))
-    : id === 'unity'
-      ? Boolean(findUnityEditor(engineVersion))
-      : Boolean(findGameTool(id));
-  return { id, resolved, ...(resolved ? { source: 'path' as const } : {}) };
+  const found = (tool: string) => Boolean(opts.resolveOnPath
+    ? opts.resolveOnPath(tool === 'cocosCreator' ? 'CocosCreator' : tool)
+    : tool === 'unity' ? findUnityEditor(engineVersion) : findGameTool(tool));
+  if (found(id)) return { id, resolved: true, source: 'path' };
+  // Install, run, verify and publish use npm then (`resolveGamePackageManager`), so nothing is missing.
+  const standIn = standInPackageManager(id);
+  return standIn && found(standIn) ? { id, resolved: true, standIn } : { id, resolved: false };
 }
 
 function command(argv: string[], timeoutMs = 120_000): EngineCommand {

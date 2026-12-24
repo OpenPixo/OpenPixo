@@ -64,4 +64,22 @@ describe('the engine a run prompt states', () => {
     expect(plan).toMatch(/`godot` is not found on this computer/);
     expect(plan).toMatch(/switch to an engine that runs here \(Phaser\)/);
   });
+
+  /*
+   * 2026-12-24: a beginner chose Phaser, had no pnpm, and the plan stopped to have them install it.
+   * The app carries npm and runs these games with it.
+   */
+  it('plans a web game that names pnpm on a computer that only has npm', () => {
+    const webFolder = path.join(fixtures, 'phaser-pnpm');
+    const npmOnly = (id: string) => ['node', 'npm'].includes(id) ? process.execPath : null;
+    const gamePlan = { status: 'planning' as const, startedAt: 1 };
+    // Also a profile recorded before, which called pnpm missing.
+    for (const engineProfile of [undefined, detectEngineProfile(webFolder, { resolveOnPath: missing })]) {
+      const profile = promptEngineProfile({ gamePlan, ...(engineProfile ? { engineProfile } : {}) }, webFolder, { resolveOnPath: npmOnly });
+      const prompt = composeGameSystemPrompt({ baseDir: webFolder, engineProfile: profile, gamePlan: { status: 'planning', engineOptions: [] } });
+      expect(blockOf(prompt, GAME_PLAN_BLOCK_HEADING)).toMatch(/already chosen: Phaser, and it is ready here/);
+      expect(prompt).not.toMatch(/not found on this computer|Not found on this machine/);
+      expect(blockOf(prompt, GAME_ENGINE_BLOCK_HEADING)).toMatch(/`pnpm` is not installed here and is not needed.*with `npm`.*Never ask the user to install `pnpm`/);
+    }
+  });
 });

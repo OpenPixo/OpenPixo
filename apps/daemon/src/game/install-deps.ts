@@ -1,5 +1,5 @@
 import { stopGameProcess, superviseGameProcess } from './process.js';
-import { GAME_PACKAGE_LOCKS, gamePackageManager } from './package-manager.js';
+import { GAME_PACKAGE_LOCKS, gamePackageManager, isGamePackageManager, standInPackageManager } from './package-manager.js';
 import { npmRegistryEnv } from './npm-registry.js';
 import { gamePackageCacheSetup } from './package-caches.js';
 import { nodeOfPackageManager, packageManagerPathEnv } from './node-locate.js';
@@ -80,8 +80,6 @@ export async function resolveGameCommandDirectory(projectDir: string, relativeCw
   return cwd;
 }
 
-const GAME_PACKAGE_MANAGERS: readonly string[] = ['npm', 'pnpm', 'yarn', 'bun'] satisfies GamePackageManager[];
-
 /**
  * The package manager a game asks for, or npm when that one is not installed.
  * Install, run, verify, playtest and publish all pick it here, so a computer with
@@ -91,9 +89,10 @@ export async function resolveGamePackageManager(requested: GamePackageManager, r
   Promise<{ packageManager: GamePackageManager; executable: string } | null> {
   const executable = await resolveTool(requested);
   if (executable) return { packageManager: requested, executable };
-  if (requested === 'npm') return null;
-  const npm = await resolveTool('npm');
-  return npm ? { packageManager: 'npm', executable: npm } : null;
+  const packageManager = standInPackageManager(requested);
+  if (!packageManager) return null;
+  const standIn = await resolveTool(packageManager);
+  return standIn ? { packageManager, executable: standIn } : null;
 }
 
 /**
@@ -106,8 +105,8 @@ export async function resolveGameCommandTool(argv: readonly string[], resolveToo
   Promise<{ executable: string; argv: string[] } | null> {
   const [tool, ...rest] = argv;
   if (!tool) return null;
-  if (GAME_PACKAGE_MANAGERS.includes(tool) && rest[0] === 'run') {
-    const resolved = await resolveGamePackageManager(tool as GamePackageManager, resolveTool);
+  if (isGamePackageManager(tool) && rest[0] === 'run') {
+    const resolved = await resolveGamePackageManager(tool, resolveTool);
     return resolved && { executable: resolved.executable, argv: [resolved.packageManager, ...rest] };
   }
   const executable = await resolveTool(tool, context);

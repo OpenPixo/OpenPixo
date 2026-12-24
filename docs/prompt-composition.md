@@ -325,7 +325,11 @@ The engine profile a run states has its tools resolved for that run
 from its folder, and a stored profile keeps its detection but re-resolves each tool
 with the configured engine paths. When a tool is missing, the engine block tells the
 agent to say so plainly and wait for the user to install it, locate it in Settings or
-switch engine before building anything that needs it. Before approval the agent makes only the style samples of the art step.
+switch engine before building anything that needs it. Settings has a path for Godot, Unity
+and Cocos Creator only; for any other tool the agent asks for a restart after installing.
+A package manager the game names but the computer lacks (pnpm, yarn, bun) is not missing
+while npm is there: npm stands in for it everywhere (`standInPackageManager`), the app brings
+npm, and the engine block tells the agent to use it and never ask for the other one. Before approval the agent makes only the style samples of the art step.
 The prompt includes an image-only catalogue and structured `pixo_plan` actions
 for samples, style and inspection. Shell examples, asset production guidance
 and cloud tool commands appear only after approval.

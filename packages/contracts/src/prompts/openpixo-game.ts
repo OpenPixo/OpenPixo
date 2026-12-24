@@ -4,7 +4,7 @@ import { utf8Bytes } from './skill-index.js';
 import { INTEGRATIONS } from '../settings-nav.js';
 import { PRODUCT_CLI_NAME, PRODUCT_NAME } from '../product.js';
 import { ART_BUDGET_ESTIMATE_CREDITS } from '../api/art-budget.js';
-import type { GameExperience } from '../api/app-config.js';
+import type { GameEnginePaths, GameExperience } from '../api/app-config.js';
 import type { CloudToolInfo } from '../api/cloud-skills.js';
 import type { ChatSessionMode } from '../api/chat.js';
 import type { EngineCommand, EngineProfile, GameEngineId, GameFirstScreenReview } from '../api/game-project.js';
@@ -271,10 +271,13 @@ export function renderEngineProfileBlock(profile?: EngineProfile | null | undefi
     : '- Commands: none known for this engine. Verification will be limited; use the project\'s own scripts where they exist.');
   const playtest = ENGINE_PLAYTEST_FACTS[profile.engine];
   if (includePlaytest && playtest) lines.push(`- Playtest: ${playtest}`);
-  const missing = missingEngineTools(profile).map((id) => `\`${id}\``);
+  for (const { id, standIn } of profile.tools ?? []) {
+    if (standIn) lines.push(`- \`${id}\` is not installed here and is not needed: ${PRODUCT_NAME} installs the game's packages and runs the commands above with \`${standIn}\`. Where the project or a skill says \`${id}\`, use \`${standIn} install\` and \`${standIn} run <script>\` yourself. Never ask the user to install \`${id}\`.`);
+  }
+  const missing = missingEngineTools(profile);
   if (missing.length > 0) {
-    lines.push(`- Not found on this machine: ${missing.join(', ')}. Steps that need them come back \`unavailable\` until the user installs them or sets the path in Settings.`);
-    lines.push(`- ${ENGINE_MISSING_RULE}`);
+    lines.push(`- Not found on this machine: ${missing.map((id) => `\`${id}\``).join(', ')}. Steps that need them come back \`unavailable\` until the user installs them${hasPathSetting(missing) ? ' or sets the path in Settings' : ` and restarts ${PRODUCT_NAME}`}.`);
+    lines.push(`- ${engineMissingRule(missing)}`);
   }
   return `${GAME_ENGINE_BLOCK_HEADING}\n\n${lines.join('\n')}`;
 }
@@ -292,8 +295,17 @@ function missingEngineTools(profile: EngineProfile | null | undefined): string[]
   return (profile?.tools ?? []).filter((tool) => !tool.resolved).map((tool) => tool.id);
 }
 
+/** The tools Settings → Game engines has a path field for. Any other one is found on PATH, which is read at startup. */
+const TOOLS_WITH_PATH_SETTING: ReadonlySet<string> = new Set(['godot', 'unity', 'cocosCreator'] satisfies (keyof GameEnginePaths)[]);
+const hasPathSetting = (missing: readonly string[]) => missing.some((id) => TOOLS_WITH_PATH_SETTING.has(id));
+
 /** What the agent does when the project's own engine cannot run here. */
-const ENGINE_MISSING_RULE = 'Before writing code, scenes or assets that need a missing tool, say plainly at the start of your reply that it is not installed or not found on this computer, so nothing built with it can be run or checked here. Ask the user to install it (and to set its path in Settings → Game engines if it is installed but not found) or to switch to an engine that runs here, and wait for their answer. If they already said in this conversation to go ahead without it, do not ask again: go ahead and say which checks will not run.';
+function engineMissingRule(missing: readonly string[]): string {
+  const afterInstall = hasPathSetting(missing)
+    ? 'and to set its path in Settings → Game engines if it is installed but not found'
+    : `and then to restart ${PRODUCT_NAME}, which finds it only after a restart`;
+  return `Before writing code, scenes or assets that need a missing tool, say plainly at the start of your reply that it is not installed or not found on this computer, so nothing built with it can be run or checked here. Ask the user to install it (${afterInstall}) or to switch to an engine that runs here, and wait for their answer. If they already said in this conversation to go ahead without it, do not ask again: go ahead and say which checks will not run.`;
+}
 
 export const GAME_RECIPES_BLOCK_HEADING = '## Asset recipes';
 export const GAME_RECIPES_PROMPT_LIMIT = 22;
@@ -976,7 +988,7 @@ export function renderGamePlanBlock(
         '   If the user picks one that is not on this machine, say plainly that it has to be installed before anything can be built or run here, and ask them to install it or pick one that is ready. Do not plan around an engine that cannot run here without saying so.',
       ]
     : missingTools.length
-      ? [`3. **Engine and tech** (引擎与技术): already chosen: ${engineName}, so do not ask which engine again. But ${missingTools.map(id => `\`${id}\``).join(', ')} is not found on this computer, so nothing built in it can be run or checked here. In this step, say so plainly and ask whether the user will install it (then set its path in Settings → Game engines if it is not found) or switch to an engine that runs here${readyElsewhere.length ? ` (${readyElsewhere.join(', ')})` : ''}. If they keep ${engineName}, the written plan starts with installing it.`]
+      ? [`3. **Engine and tech** (引擎与技术): already chosen: ${engineName}, so do not ask which engine again. But ${missingTools.map(id => `\`${id}\``).join(', ')} is not found on this computer, so nothing built in it can be run or checked here. In this step, say so plainly and ask whether the user will install it (then ${hasPathSetting(missingTools) ? 'set its path in Settings → Game engines if it is not found' : `restart ${PRODUCT_NAME}, which finds it only after a restart`}) or switch to an engine that runs here${readyElsewhere.length ? ` (${readyElsewhere.join(', ')})` : ''}. If they keep ${engineName}, the written plan starts with installing it.`]
       : [`3. **Engine and tech** (引擎与技术): the engine is already chosen: ${engineName}, and it is ready here. Do not ask which engine again: confirm it in one sentence and one yes/no question, together with anything Game setup leaves open about the build (resolution, scaling, controls).${beginner}`];
 
   const artEstimate = `When the art would be paid with ${PRODUCT_NAME} credits, add an estimate of how many images that is and what it costs, at about ${ART_BUDGET_ESTIMATE_CREDITS.image} credits a new image and ${ART_BUDGET_ESTIMATE_CREDITS.edit} an image made from references. The user sets or adjusts the art budget anytime on the art budget line above the message box, or approves each batch on an art card when you generate it; approving the game plan itself does not spend credits and you cannot set the budget.`;

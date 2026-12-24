@@ -42,6 +42,8 @@ export interface EngineToolStatus {
   id: string;
   resolved: boolean;
   source?: 'settings' | 'path';
+  /** `id` is not installed, but this package manager is, and OpenPixo runs the game's install and scripts with it. */
+  standIn?: GamePackageManager;
 }
 
 export interface EngineProfile {

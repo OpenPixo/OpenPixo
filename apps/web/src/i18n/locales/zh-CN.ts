@@ -580,6 +580,7 @@ export const zhCN: Dict = {
   'gameEngine.noTools': '此引擎暂未提供验证命令。',
   'gameEngine.resolved': '已找到',
   'gameEngine.missing': '缺失',
+  'gameEngine.standIn': '未安装，改用 {tool}',
   'gameEngine.source.settings': '设置',
   'gameEngine.source.path': 'PATH',
   'gameEngine.configure': '打开游戏引擎设置',

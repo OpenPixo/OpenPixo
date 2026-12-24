@@ -289,14 +289,14 @@ const REGISTRY: readonly Entry[] = [
   {
     file: 'packages/contracts/src/prompts/openpixo-game.ts',
     match: 'Difficulty, balance, pacing and win rates',
-    chars: [714],
+    chars: [767],
     verdict: 'self-report',
     why: 'The agent explains which gameplay behavior it measured with its own script to support the reported verification.',
   },
   {
     file: 'packages/contracts/src/prompts/openpixo-game.ts',
     match: 'already chosen: ${engineName}, so do not ask which engine again',
-    chars: [550],
+    chars: [651],
     verdict: 'user-requested',
     why: 'The selected engine is unavailable. The user decides whether to install it or choose another engine before work continues.',
   },

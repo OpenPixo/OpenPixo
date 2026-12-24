@@ -581,6 +581,7 @@ export const en = {
   'gameEngine.noTools': 'No verification commands are available for this engine yet.',
   'gameEngine.resolved': 'Found',
   'gameEngine.missing': 'Missing',
+  'gameEngine.standIn': 'Not installed, {tool} is used instead',
   'gameEngine.source.settings': 'Settings',
   'gameEngine.source.path': 'PATH',
   'gameEngine.configure': 'Open game engine settings',
