@@ -184,6 +184,16 @@ function focusEvent(show: string[]): NonNullable<ChatMessage['events']>[number] 
   return { kind: 'artifact_focus', show } as never;
 }
 
+describe('the plan of the game', () => {
+  const plan = { ...pf('openpixo-plan.md', 'text', 'text/markdown'), mtime: ENDED_AT - 1 };
+
+  it('is never a card or a changed file, not even when the agent asks to show it', () => {
+    renderTurn(turn({ producedFiles: [plan, DELIVERABLE], events: [...writeEvents([DELIVERABLE, plan])!, focusEvent(['openpixo-plan.md', 'index.html'])] }));
+    expect(resultPanelNames()).toEqual(['index.html']);
+    expect(screen.queryByTestId('chat-turn-change-openpixo-plan.md')).toBeNull();
+  });
+});
+
 describe('OPEND-2774: the chosen HTML leads the completed artifact cards', () => {
   const notes = { ...pf('NOTES.md', 'text', 'text/markdown'), mtime: ENDED_AT - 1 };
   // associateRunProducedFiles persists newest-first: the clone writes index.html,

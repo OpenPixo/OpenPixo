@@ -4,7 +4,7 @@
 // purpose, so callers may hold fake timers.
 import { fireEvent, screen, within } from '@testing-library/react';
 
-export type PanelViewName = 'Game' | 'Changes' | 'Files';
+export type PanelViewName = 'Game' | 'Plan' | 'Changes' | 'Files';
 
 export function showPanelView(name: PanelViewName): void {
   const switcher = screen.getByTestId('panel-view-switcher');

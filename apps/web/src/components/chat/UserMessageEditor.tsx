@@ -4,6 +4,7 @@ import { Button } from '@openpixo/components';
 import type { Dict } from '../../i18n/types';
 import type { EditUserMessageOutcome } from '../../state/conversation-rewind';
 import { useProjectCheckpoints } from '../checkpoints/useProjectCheckpoints';
+import { useShownGamePlan } from '../game-plan/useGamePlan';
 import styles from './UserMessageEditor.module.css';
 
 type TranslateFn = (key: keyof Dict, vars?: Record<string, string | number>) => string;
@@ -36,6 +37,7 @@ export function UserMessageEditor({ initialText, projectId, nextRunId, onCancel,
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<keyof Dict | null>(null);
   const areaRef = useRef<HTMLTextAreaElement>(null);
+  const plan = useShownGamePlan(projectId);
   const { data } = useProjectCheckpoints(projectId ?? '', Boolean(projectId && nextRunId), { poll: false });
   const restorable = Boolean(
     nextRunId && data?.status === 'available'
@@ -97,7 +99,7 @@ export function UserMessageEditor({ initialText, projectId, nextRunId, onCancel,
             data-testid="user-message-editor-restore"
             onChange={(event) => setRestoreFiles(event.target.checked)}
           />
-          <span>{t('chat.editRestoreFiles')}</span>
+          <span>{t(plan ? 'chat.editRestoreFilesAndPlan' : 'chat.editRestoreFiles')}</span>
         </label>
       ) : nextRunId ? (
         <p className={styles.note}>{t('chat.editFilesStay')}</p>

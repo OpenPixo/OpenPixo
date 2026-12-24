@@ -1,4 +1,3 @@
-import * as verification from '../../src/game/verify-store.js';
 import { pendingTurn, proposalContent } from './proposal-fixture.js';
 import {
   GAME_PLAN_RECORD_MAX_CHARS,
@@ -151,6 +150,17 @@ describe('the plan state at the daemon HTTP boundary', () => {
       expect(metadata?.gamePlan?.status).toBe('planning');
     });
 
+    it('does not plan again where a folder brings its plan file', async () => {
+      const text = '## Stage 1: Tide\n\nOne tide.\n';
+      const dir = await folder('BringsPlan', { 'openpixo-plan.md': text });
+      const imported = await (await post('/api/import/folder', { baseDir: dir })).json() as ImportFolderResponse;
+      expect(imported.project.metadata?.gamePlan).toBeUndefined();
+      const id = await create(), other = await folder('BringsPlanToo', { 'openpixo-plan.md': text });
+      expect((await post(`/api/projects/${id}/working-dir`, { baseDir: other })).status).toBe(200);
+      expect((await project(id)).metadata?.gamePlan).toBeUndefined();
+      await expect(readFile(path.join(other, 'openpixo-plan.md'), 'utf8')).resolves.toBe(text);
+    });
+
     it('drops planning when the composer folder already holds a game', async () => {
       const dir = await folder('ExistingGame', { 'package.json': phaserPackage });
       const id = await create();
@@ -221,39 +231,21 @@ describe('the plan state at the daemon HTTP boundary', () => {
       await post(`/api/projects/${id}/game-plan/approve`, { proposal: { messageId: 'ns0', content } });
       // Approved, nothing built: stage 1, in the UI's language.
       const first = await (await next()).json() as StartNextStageConversationResponse;
-      expect(first).toMatchObject({ stage: 1, total: null, firstMessage: '在这个新对话里继续：计划已经批准。请按已批准的计划制作阶段 1。' });
+      expect(first).toMatchObject({ stage: 1, total: 4, firstMessage: '在这个新对话里继续：计划已经批准。请按已批准的计划制作阶段 1 / 共 4。' });
       expect(first.conversation.projectId).toBe(id);
       expect(first.conversation.id).not.toBe(conversationId);
 
-      expect((await put('ns1', { role: 'assistant', content: '**阶段 2 / 共 4：敌人与升级**\n\n做好了。' })).status).toBe(200);
-      expect((await put('ns2', { role: 'user', content: '把剑光改亮一点' })).status).toBe(200);
-      expect((await put('ns3', { role: 'assistant', content: '剑光改亮了，试试看。' })).status).toBe(200);
-      // Neither a heading from an earlier turn nor a completion claim with no replay can advance.
-      expect((await next()).status).toBe(409);
-      expect((await put('ns3b', { role: 'assistant', runId: 'fake-stage-run', runStatus: 'succeeded', content: 'Hello!\nStage 2 of 4: Fight\nStage complete.' })).status).toBe(200);
-      const unverified = await next();
-      expect(unverified.status).toBe(409);
-      expect(await unverified.text()).toContain('passing input replay');
-      const proof = vi.spyOn(verification, 'stageReplayPassed').mockImplementation(async (_dir, runId) => runId === 'fake-stage-run');
-      try {
-        const checked = await (await fetch(`${base}/api/projects/${id}/game-plan?fromConversationId=${conversationId}`)).json() as GamePlanResponse;
-        expect(checked.stageReview).toEqual({ messageId: 'ns3b', status: 'ready' });
-        const third = await (await next()).json() as StartNextStageConversationResponse;
-        expect(third).toMatchObject({ stage: 3, total: 4, conversation: { title: 'Stage 3 of 4' } });
-        expect(verification.stageReplayPassed).toHaveBeenCalledTimes(2);
-      } finally {
-        proof.mockRestore();
-      }
+      // What a chat claims is not a stage built: only a turn of the app moves the plan on.
+      // The checks before each next stage are in game-plan-routes.test.ts, with turns that ran.
+      expect((await put('ns1', { role: 'assistant', runId: 'no-such-run', runStatus: 'succeeded', content: 'Hello!\nStage 2 of 4: Fight\nStage complete.' })).status).toBe(200);
+      const review = await (await fetch(`${base}/api/projects/${id}/game-plan?fromConversationId=${conversationId}`)).json() as GamePlanResponse;
+      expect(review.view?.stages.map(stage => stage.state)).toEqual(['todo', 'todo', 'todo', 'todo']);
+      expect(review.stageReview).toBeUndefined();
+      expect(await (await next()).json()).toMatchObject({ stage: 1, total: 4 });
 
       const grant = toolTokenRegistry.mint({ runId: `run_${randomUUID()}`, projectId: id });
       expect((await post(`/api/projects/${id}/game-plan/next-stage-conversation`, { fromConversationId: conversationId }, { Authorization: `Bearer ${grant.token}` })).status).toBe(403);
       expect((await post(`/api/projects/${id}/game-plan/next-stage-conversation`, { fromConversationId: 'elsewhere' })).status).toBe(404);
-      expect((await put('ns4', { role: 'assistant', runStatus: 'succeeded', content: 'Stage 4 of 4: the boss\n\nStage complete.' })).status).toBe(200);
-      const last = await next();
-      expect(last.status).toBe(409);
-      expect(await last.text()).toContain('passing input replay');
-      const review = await (await fetch(`${base}/api/projects/${id}/game-plan?fromConversationId=${conversationId}`)).json() as GamePlanResponse;
-      expect(review.stageReview).toEqual({ messageId: 'ns4', status: 'needs-replay' });
     });
 
     it('approves and records a plan of 8,700 characters whole', async () => {
@@ -442,7 +434,7 @@ describe('the plan state at the daemon HTTP boundary', () => {
       const conversations = await (await fetch(`${base}/api/projects/${id}/conversations`)).json() as { conversations: Array<{ id: string }> };
       const from = conversations.conversations[0]!.id;
       const started = await cli(['plan', 'next-stage', '--project', id, '--from', from, '--locale', 'en']);
-      expect(started.body).toMatchObject({ stage: 1, firstMessage: 'Continuing in this new conversation: The plan is approved. Build stage 1 of the approved plan.' });
+      expect(started.body).toMatchObject({ stage: 1, firstMessage: 'Continuing in this new conversation: The plan is approved. Build stage 1 of 3 of the approved plan.' });
       const refused = await cli(['plan', 'next-stage', '--project', id, '--from', from], { PIXO_TOOL_TOKEN: 'pixott_x' });
       expect(refused.exitCode).toBe(1);
       expect(refused.body.error.code).toBe('FORBIDDEN');
@@ -507,7 +499,8 @@ describe('the plan state at the daemon HTTP boundary', () => {
       const mismatch = await scaffold('phaser3-survivors');
       expect(mismatch.status).toBe(400);
       expect((await mismatch.json() as ApiErrorResponse).error.code).toBe('INVALID_REQUEST');
-      expect(await folderHoldsExistingWork(dir)).toBe(false);
+      // All it holds is the plan the user just approved.
+      expect(await folderHoldsExistingWork(dir, { ownPlan: true })).toBe(false);
       const done = await scaffold('phaser3-vite');
       expect(done.status, await done.clone().text()).toBe(200);
       expect((await project(id)).metadata).toMatchObject({ templateId: 'phaser3-vite', gameSetup: setup });
@@ -527,7 +520,8 @@ describe('the plan state at the daemon HTTP boundary', () => {
       await expect(readFile(path.join(dir, 'game.js'), 'utf8')).resolves.toBe('mine');
     });
 
-    it('seeds the first screen from the chosen concept and holds expansion without observed visual evidence', async () => {
+    // What then holds the next stage is in game-plan-routes.test.ts, with turns that ran.
+    it('seeds the first screen from the chosen concept', async () => {
       const id = 'plan_' + randomUUID();
       const created = await post('/api/projects', { id, name: 'Reef', metadata: { kind: 'other' } });
       const { conversationId } = await created.json() as { conversationId: string };
@@ -544,19 +538,6 @@ describe('the plan state at the daemon HTTP boundary', () => {
       expect(JSON.parse(await readFile(path.join(dir, 'src/visuals.json'), 'utf8')).screens[0]).toMatchObject({
         target: 'concepts/glass-reef.png', components: expect.arrayContaining([expect.objectContaining({ id: 'background' })]),
       });
-      expect((await put('built', 'Stage 1 of 3: Combat\nStage complete.')).ok).toBe(true);
-      const held = await post(`/api/projects/${id}/game-plan/next-stage-conversation`, { fromConversationId: conversationId });
-      expect(held.status).toBe(409);
-      expect(await held.text()).toContain('first playable screen');
-      // A proof that went stale says which screen and what changed, to the user and in the refusal (H13).
-      const stale = vi.spyOn(verification, 'firstScreenReview').mockResolvedValue({ status: 'stale', screen: 'combat', changed: ['inventory'] });
-      try {
-        const review = await (await fetch(`${base}/api/projects/${id}/game-plan?fromConversationId=${conversationId}`)).json() as GamePlanResponse;
-        expect(review.stageReview).toMatchObject({ status: 'needs-comparison', firstScreen: { status: 'stale', screen: 'combat', changed: ['inventory'] } });
-        const refused = await post(`/api/projects/${id}/game-plan/next-stage-conversation`, { fromConversationId: conversationId });
-        expect(refused.status).toBe(409);
-        expect(await refused.text()).toContain('The first screen (combat) was compared before its entry in src/visuals.json changed, so that proof no longer counts.');
-      } finally { stale.mockRestore(); }
     });
 
     it('still scaffolds when planning left concept art in the folder', async () => {
@@ -738,6 +719,21 @@ describe('what counts as an empty folder', () => {
       await mkdir(path.join(dir, 'scripts'));
       await writeFile(path.join(dir, 'scripts', 'main.gd'), 'extends Node');
       await expect(folderHoldsExistingWork(dir)).resolves.toBe(true);
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+});
+
+describe('a folder that brings a plan of its own', () => {
+  it.each(['openpixo-plan.md', 'openpixo-plan.old.md', 'openpixo-plan.old-2.md'])('counts %s as existing work, unless the plan is this game\'s', async (name) => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'openpixo-planned-'));
+    try {
+      await writeFile(path.join(dir, name), '## Stage 1: Tide');
+      await expect(folderHoldsExistingWork(dir)).resolves.toBe(true);
+      await expect(folderHoldsExistingWork(dir, { ownPlan: true })).resolves.toBe(false);
+      // One further down belongs to some other game in there.
+      await mkdir(path.join(dir, 'older'));
+      await writeFile(path.join(dir, 'older', name), '## Stage 1: Tide');
+      await expect(folderHoldsExistingWork(dir, { ownPlan: true })).resolves.toBe(true);
     } finally { await rm(dir, { recursive: true, force: true }); }
   });
 });

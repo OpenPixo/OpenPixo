@@ -207,14 +207,16 @@ These rules govern agents **inside OpenPixo** across daemon, UI, CLI and prompts
 - **Planning** starts new games with setup and one confirmed step at a time.
   A game fills the window. The daemon owns `metadata.gamePlan` and enforces
   read-only Plan mode until the user approves. Model output cannot approve.
+  An approved plan is [a project file](docs/game-planning.md#the-plan-file) the agent
+  edits. The daemon keeps each yes and finished stage outside it.
   Preserve the [documented exceptions](docs/game-planning.md#plan-state-and-the-gate).
 - **First login** shows a working game before asking for payment. Never require
   a plan before the walkthrough. Only an absent `firstRunGuide` can auto-start it.
 - **User authority** goes through [requireUserApproval](apps/daemon/src/http/user-approval.ts).
   Reject agent tokens. Signed desktop actions bind to one action and project
   scope, expire and work once. Unsigned requests wait until all runs finish.
-  Plan approval, budget, spending mode and art approvals also wait for this
-  project's runs. [Recheck after awaits](docs/hosted-media-and-art-budget.md#who-is-the-user).
+  Plan approval, later plan decisions, budget, spending mode and art approvals
+  also wait for this project's runs. [Recheck after awaits](docs/hosted-media-and-art-budget.md#who-is-the-user).
 - **Art spending** uses only user-set limits and approvals. The daemon prices
   each agent request and reserves synchronously. Agents supply no quote, price
   or request ID. Count the charge until the cloud proves it kept nothing.

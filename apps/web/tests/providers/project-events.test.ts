@@ -92,6 +92,20 @@ describe('createProjectEventsConnection', () => {
     conn.close();
   });
 
+  it('passes on that the plan moved on', () => {
+    const seen: ProjectEvent[] = [];
+    const conn = createProjectEventsConnection(
+      'p1',
+      (evt) => seen.push(evt),
+      { EventSourceCtor: MockEventSource as unknown as typeof EventSource },
+    );
+    const es = MockEventSource.instances[0]!;
+    es.dispatch('game-plan-changed', { data: '{not-json' });
+    es.dispatch('game-plan-changed', { data: JSON.stringify({ type: 'game-plan-changed', projectId: 'p1', at: 7 }) });
+    expect(seen).toEqual([{ type: 'game-plan-changed', projectId: 'p1', at: 7 }]);
+    conn.close();
+  });
+
   it('parses conversation-created events emitted by routine reuse runs (#1361)', () => {
     const seen: ProjectEvent[] = [];
     const conn = createProjectEventsConnection(

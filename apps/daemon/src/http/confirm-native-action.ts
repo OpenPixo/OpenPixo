@@ -11,10 +11,24 @@ import {
 /** How a confirmation ended. A broker may answer `true` for approved and `false` for denied. */
 export type UserConfirmationOutcome = 'approved' | UserConfirmationRefusal;
 
-export type UserConfirmation = (scope: UserApprovalSignRequest, method: string, body: unknown) => Promise<boolean | UserConfirmationOutcome>;
+/** `target`: what in the project the request is about, when only its address says so. */
+export type ConfirmationScope = UserApprovalSignRequest & { target?: string };
+
+export type UserConfirmation = (scope: ConfirmationScope, method: string, body: unknown) => Promise<boolean | UserConfirmationOutcome>;
+
+/** What a decision about the plan is, in fixed words. Nothing for a request the route refuses anyway. */
+function planDecision({ decision, finished, resolution }: Record<string, unknown>): string[] {
+  if (decision === 'approve') return ['Say yes to a change of the plan', '同意计划中的一处修改'];
+  if (decision === 'take-back') return ['Take a change of the plan back', '撤回计划中的一处修改'];
+  if (finished === true) return ['Mark a stage as finished', '把一个阶段标为已完成'];
+  if (finished === false) return ['Open a finished stage again', '重新打开一个已完成的阶段'];
+  if (resolution === 'accept') return ['Use the plan file as it was edited', '采用改过的计划文件'];
+  if (resolution === 'restore') return ["Put OpenPixo's copy of the plan back. The edited file is lost.", '换回 OpenPixo 保存的计划，改过的文件不会保留'];
+  return [];
+}
 
 // Never display prompts, arbitrary command text, credentials or raw request data.
-export function confirmationMessage(scope: UserApprovalSignRequest, method: string, input: unknown): string {
+export function confirmationMessage(scope: ConfirmationScope, method: string, input: unknown): string {
   const body = input && typeof input === 'object' ? input as Record<string, unknown> : {};
   const lines = ['Allow this request from outside the desktop app?', '是否允许来自桌面应用外部的请求？', '',
     method + '   ' + scope.action.replaceAll('-', ' ')];
@@ -23,6 +37,10 @@ export function confirmationMessage(scope: UserApprovalSignRequest, method: stri
     if (typeof value === 'string' && /^[a-zA-Z0-9_./:@-]{1,160}$/u.test(value)) lines.push(name + '   ' + value);
   };
   field('Project / 项目', scope.projectId);
+  if (scope.action === 'game-plan-change') {
+    field('Change or stage / 修改或阶段', scope.target);
+    lines.push(...planDecision(body));
+  }
   if (scope.action === 'art-budget-change' || scope.action === 'art-approve') {
     field('Credits / 积分', body.credits);
     field('Mode / 模式', body.mode);

@@ -82,8 +82,12 @@ DELETE route gives one of these answers, and
   and require a local origin. Desktop signatures are single-use, expiring and
   scoped to the action and project (or `null`). An unsigned request must wait
   until **all** agent runs finish and receive native confirmation. Recheck `stillHolds()` after awaiting work
-  before writing. Plan approval, art budget, spending mode and art approval also
-  wait while the **same project** has a run, even with a signature.
+  before writing. Plan approval, later plan decisions, art budget, spending mode and
+  art approval also wait while the **same project** has a run, even with a signature.
+- Change an approved plan only through `GamePlanKeeper` in `src/game/plan-keeper.ts`. It does
+  one thing at a time per project and keeps the record and
+  [the plan file](../../docs/game-planning.md#the-plan-file) in step. Never take a yes or a
+  finished stage from the file: an agent can write it.
 - Keep plan approval separate from art spending. For agent spending use the
   [art budget ledger and settlement rules](../../docs/hosted-media-and-art-budget.md#pricing-and-settlement).
   Price in the daemon and keep the check and reservation synchronous. A timeout

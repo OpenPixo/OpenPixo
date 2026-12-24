@@ -120,6 +120,18 @@ describe('AssistantMessage next-step affordance', () => {
     expect(h.onNextStepSuggestion).toHaveBeenCalledWith('再加一页订单列表');
   });
 
+  it('hands over a plan the user asked for in Plan mode, never the plan of the game', () => {
+    const show = (names: string[]) => render(
+      <AssistantMessage message={baseMessage({ producedFiles: names.map((name) => producedFile(name, 'text')) })} streaming={false} projectId="proj-1"
+        isLast nextStepVariant="plan" {...handlers()} />,
+    );
+    show(['openpixo-plan.md']);
+    expect(document.querySelector('[data-testid^="next-step-plan-action-"]')).toBeNull();
+    cleanup();
+    show(['openpixo-plan.md', 'level-ideas.md']);
+    expect(document.querySelector('[data-testid^="next-step-plan-action-"]')).not.toBeNull();
+  });
+
   /**
    * 旧会话兼容(产品硬要求)。历史消息里没有 `next_steps` 事件 —— 这一行
    * **干脆不出**:既不退回原来那份固定工具箱目录,也不出一个空壳。

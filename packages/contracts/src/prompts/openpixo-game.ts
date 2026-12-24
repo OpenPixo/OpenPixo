@@ -31,6 +31,9 @@ import type {
   GameStore,
   GameWorld,
 } from '../api/game-setup.js';
+import { GAME_PLAN_FILE } from '../api/game-plan-file.js';
+import { gameEngineHasPlaytest } from '../api/game-plan-record.js';
+import { renderGamePlanEditRules, renderGamePlanFileRules } from './game-plan-progress.js';
 import { GAME_PLAN_APPROVE_LABELS, GAME_PLAN_RECORD_MAX_CHARS, GAME_PLAN_TARGET_CHARS, type GameEngineOption, type GamePlanArtStyle, type GamePlanPromptInput } from '../api/game-plan.js';
 import { GAME_STAGE_MAX } from '../api/game-stage.js';
 import { motionEngineWords } from '../api/pixo-motion-players.js';
@@ -897,7 +900,7 @@ export function renderGamePlanBlock(
   const engineChosen = engineIsKnown(engineProfile);
   const options = compatibleEngineOptions(plan.engineOptions ?? [], setup);
   const quick = setup?.scope === 'quick';
-  if (plan.status === 'approved') return renderApprovedPlanBlock(plan, engineChosen, options, canRunTools, quick);
+  if (plan.status === 'approved') return renderApprovedPlanBlock(plan, engineChosen, options, canRunTools, quick, engineChosen ? gameEngineHasPlaytest(engineProfile.engine) : null);
 
   const engineName = engineChosen ? GAME_ENGINE_NAMES[engineProfile.engine] ?? engineProfile.engine : '';
   const threeDimensional = setup?.perspective ? setup.perspective.endsWith('-3d') : engineProfile?.engine === 'threejs';
@@ -995,12 +998,12 @@ export function renderGamePlanBlock(
   const approveAsk = `Then ask the user to press "${GAME_PLAN_APPROVE_LABELS.en}" ("${GAME_PLAN_APPROVE_LABELS['zh-CN']}") above the message box, or to reply with changes. When they reply with changes, revise and ask again. Do not ask for approval with a form.`;
   const stages = quick ? '3' : '3 to 6';
   const writtenPlan = [
-    `4. **Plan** (计划): only once steps 1 to 3 are confirmed. Short, in the user's language and plain words: the game in a sentence, the confirmed one minute of play, ${deferSamples ? 'the look the user picked' : `the style reference image${canRunTools ? ' by its path' : ''}`} and art direction, and the engine. Then ${stages} build stages (阶段), numbered: stage 1 is the smallest playable version of the core loop, and each stage says what the user will be able to try at its end, which screens it adds and which art it needs.${deferSamples ? ` Stage 1 opens with the style samples: its line says first that it makes ${sampleCount} samples in the picked look for the user to choose from (阶段 1：先出 ${quick ? 2 : 3} 张画风样图供你挑选，再……), and you count them in the art.` : ''} ${canRunTools ? 'Every screen the style reference does not show (a character, bag, shop or upgrade screen, a map, a menu hub) gets its own layout image before it is built; count those images in the art.' : 'Every screen the style reference does not show gets a short written layout (what the player needs to see first, where the controls and supporting information sit) before it is built.'} List the art to be made in all, naming the animations of each character that moves (its states, one image each, plus its design). ${artEstimate} ${approveAsk}`,
+    `4. **Plan** (计划): only once steps 1 to 3 are confirmed. Short, in the user's language and plain words: the game in a sentence, the confirmed one minute of play, ${deferSamples ? 'the look the user picked' : `the style reference image${canRunTools ? ' by its path' : ''}`} and art direction, and the engine. Then ${stages} build stages (阶段), numbered: stage 1 is the smallest playable version of the core loop, and each stage says what the user will be able to try at its end, which screens it adds and which art it needs. When a stage needs pictures, end its text with their number on a line of its own, "Pictures: 8" or "图片：8", so a later change that needs more can be seen.${deferSamples ? ` Stage 1 opens with the style samples: its text says first that it makes ${sampleCount} samples in the picked look for the user to choose from (先出 ${quick ? 2 : 3} 张画风样图供你挑选，再……), and you count them in the art.` : ''} ${canRunTools ? 'Every screen the style reference does not show (a character, bag, shop or upgrade screen, a map, a menu hub) gets its own layout image before it is built; count those images in the art.' : 'Every screen the style reference does not show gets a short written layout (what the player needs to see first, where the controls and supporting information sit) before it is built.'} List the art to be made in all, naming the animations of each character that moves (its states, one image each, plus its design). ${artEstimate} ${approveAsk}`,
     'The approved gameplay concept is the first checkpoint. When there is a chosen image, put its exact project-relative path (a sample under concept/, or the user\'s own reference image when that is the chosen look) on a separate plain line in the written plan using "Gameplay target: <path>" or "画面目标：<path>". Include only the selected image on this line. Omit that line when samples were skipped. Never invent a path for skipped samples. Identify the decision and expected result for each screen. List its visible components with placement, dimensions, states, asset files and scaling rules. Include illustrated frames, controls, bars and the main subject in the art estimate.',
     'Under one short heading (成品包含 / The finished game), the plan also names the parts every finished game has: a title screen, the controls shown on screen when they are first needed, a pause with music and effects volume, every ending with a way back to a new game, and what is saved. Put each in a stage, the last one unless play needs it sooner, and count its art. Keep them light in a short game: one title picture, and one panel that serves pause and endings. When this game has no use for one, or the user does not want it, say so in the plan.',
     ...(threeDimensional ? ['This game is 3D, so say how its characters and props are made: ready models, generated models, or shapes built in code with painted surfaces. Shapes built in code look simpler than the sample, so tell the user. Count only pictures the player will see, such as wall and floor textures, flat props, interface art and the title. A sheet of poses drawn as a guide is not game art.'] : []),
     `Aim for well under ${groupedCount(GAME_PLAN_TARGET_CHARS)} characters: the user reads the whole plan before approving. A step 4 reply over ${groupedCount(GAME_PLAN_RECORD_MAX_CHARS)} characters cannot be approved. ` +
-    `Approval requires a complete step 4 reply. Begin with "Step 4 of 5: Plan" or "第 4 步 / 共 5 步：计划". Use one plain line per stage, "Stage 1: <what to try>" or "阶段 1：<可试玩的内容>", numbered consecutively. When the user asks for another number of stages, plan exactly that many, up to ${GAME_STAGE_MAX}. End with the exact line "Ready for approval." or "等待批准。" only when the full proposal is ready for review. When revising, repeat the complete proposal including its stage list.`,
+    `Approval requires a complete step 4 reply. Begin with "Step 4 of 5: Plan" or "第 4 步 / 共 5 步：计划". Open each stage with a plain line of its own, "Stage 1: <short name>" or "阶段 1：<短名字>", numbered consecutively. The name is repeated at the top of every build reply, so keep it to a few words. Write the rest of the stage below that line: what to try, its screens, its art and its "Pictures:" or "图片：" line. Start whatever follows the last stage, such as the art list, with a heading ("## Art", "## 美术"), or it counts as part of that stage. When the user asks for another number of stages, plan exactly that many, up to ${GAME_STAGE_MAX}. End with the exact line "Ready for approval." or "等待批准。" only when the full proposal is ready for review. When revising, repeat the complete proposal including its stage list.`,
     'Keep stage 1 to one playable screen. First assemble the background and actors at play size. Next skin the HUD and one representative action. Then make that interaction playable. Show it and compare it to the approved concept before expanding. Defer rewards, map and other systems to later stages.',
     '5. **Build** (制作) starts after approval, one stage at a time; this section says how once the plan is approved.',
   ];
@@ -1022,18 +1025,26 @@ function renderApprovedPlanBlock(
   options: ReadonlyArray<GameEngineOption>,
   canRunTools: boolean,
   quick: boolean,
+  /** Null while the game has no engine yet: the first building turn picks one, and it may have no playtest. */
+  hasPlaytest: boolean | null,
 ): string {
   const recorded = plan.approvedPlan?.trim();
+  const passedReplay = 'a passing input replay in this turn and all required comparisons';
+  const usersTry = 'the user\'s own try is the check, so say so and tell them exactly what to try';
   const lines = [
     GAME_PLAN_BLOCK_HEADING,
     '',
-    recorded
+    plan.planFile ? 'The user approved this game\'s plan:'
+      : recorded
       ? 'The user approved this game\'s plan. The host recorded it when they approved; changes the user asked for in chat since then win over it:'
       : 'The user approved this game\'s plan in this conversation: it is your last message before their approval.',
     ...(recorded ? ['', '<approved-plan>', recorded, '</approved-plan>'] : []),
+    ...(plan.planFile ? ['', ...renderGamePlanFileRules()] : []),
     '',
     `Build it in stages (阶段), one stage per turn${quick ? ', keeping each one short' : ''}:`,
-    `- Start every build reply with the stage label in the user's language, for example ${STAGE_LABEL_EXAMPLE}. Take the current stage from your last stage label in this conversation. A conversation the user opened for the next stage starts with their message naming it: build that stage, treat the earlier ones as built and confirmed, and read the project notes and files for what they hold. Otherwise the first build turn is stage 1. If the plan has no stages, open the first build turn by listing ${quick ? '3' : '3 to 6'} in a few lines (stage 1 is the smallest playable version of the core loop), then build stage 1.`,
+    `- Start every build reply with the stage label${plan.planFile ? '' : ' in the user\'s language'}, for example ${STAGE_LABEL_EXAMPLE}. ${plan.planFile
+      ? 'The "Game plan" note of the turn gives the stage and its label: use that label word for word, in the language it is written in. When the note gives no label, write none. The `Built:` lines in the plan say what the earlier stages really hold: start from those, the project notes and the files.'
+      : 'Take the current stage from your last stage label in this conversation. A conversation the user opened for the next stage starts with their message naming it: build that stage, treat the earlier ones as built and confirmed, and read the project notes and files for what they hold. Otherwise the first build turn is stage 1.'} If the plan has no stages, open the first build turn by listing ${quick ? '3' : '3 to 6'} in a few lines (stage 1 is the smallest playable version of the core loop), then build stage 1.`,
     '- When the project has a README.md at its root, read it before your first change. Reuse the systems that fit the approved plan. The confirmed camera and gameplay take priority over kit defaults.',
     ...(canRunTools ? [`- If the plan defers the style samples to stage 1 (its planning run could not make images) and \`${HOST_CLI} style get "$PIXO_PROJECT_ID" --json\` shows no style reference, open stage 1 with them, before any code: make them in the look the user picked as the \`game-key-image\` skill says, under \`${STYLE_SAMPLE_FOLDER}/style-<n>.png\`, show each by its path, and end the turn with a <question-form> asking the user to pick one or describe changes. The rule on listing art first applies to them. Once the user picks, record it with \`${HOST_CLI} style reference "$PIXO_PROJECT_ID" <path>\` and build the rest of stage 1 to match it.`] : []),
     '- Start with one playable screen even if a large first stage lists later screens. Treat those as the next checkpoints, preserving the approved scope. Break the first screen into three small tasks and preview each result separately. First place the setting, player and one opponent when applicable. Next finish the illustrated HUD and one action, such as a single card. Then make the interaction playable. Expose the playable preview immediately. Defer menus, rewards, map and the remaining systems until the user has seen this screen and given visual sign-off.',
@@ -1046,7 +1057,9 @@ function renderApprovedPlanBlock(
     '- Your to-do or plan tool holds only this stage\'s own steps, never the later stages: the host shows anything left open there as unfinished work and offers to continue it, and the next stage waits for the user.',
     `- Build only the current stage. Then ${canRunTools ? 'run it and playtest its loop with real input as Verification defines it, and say what you tried and what happened' : 'check it as well as you can and say it has not been playtested'}, and tell the user in plain words what is done and exactly how to try it: what to open or press, and which keys or clicks do what.`,
     ...(canRunTools ? ['- Read the plan\'s one minute of play beside your frames: whatever it says the player sees, as far as this stage goes, has to show on screen and not only in the rules (a gecko that turns the colour of the wall has that colour).'] : []),
-    '- Only after a passing input replay in this turn and all required comparisons, write the exact line "Stage complete." or "阶段完成。" immediately before the final question form. Keep the stage count from the approved plan. With missing or failed evidence, explain what remains and stay on this stage.',
+    `- Only after ${hasPlaytest === false ? `building and running it as far as this engine allows here (it has no \`${HOST_CLI} game playtest\`: ${usersTry})`
+      : hasPlaytest || !canRunTools ? passedReplay
+        : `${passedReplay} (an engine without \`${HOST_CLI} game playtest\`, such as Unity: only after building and running it as far as it allows here; ${usersTry})`}${plan.planFile ? `, and with the stage\'s \`Built:\` line in \`${GAME_PLAN_FILE}\`` : ''}, write the exact line "Stage complete." or "阶段完成。" immediately before the final question form. ${plan.planFile ? '' : 'Keep the stage count from the approved plan. '}With missing or failed evidence, explain what remains and stay on this stage.`,
     '- End the turn with a <question-form>: go on to the next stage (name it), or what to change first. Never start the next stage until the user says so. Apply the changes they ask for before moving on, and ask again.',
     '- Before generating any art, list what you will make (what, how many, the animation states of each character that moves, and about how many credits when it is paid from the art budget) and wait for the user\'s OK, unless they already approved that exact list in this stage. When it is paid from the art budget and the project asks before spending, that list is the art card ("Asking before spending" in the media section); when the turn note says the project spends without asking, list it and go ahead. Keep new art matching the style reference the plan names.',
     '- In the last stage, build the finishing parts the plan lists. When the plan names none, say which of these the game still lacks (title screen, controls on screen, pause with volume, endings, saving) and ask in this stage\'s form whether to add them.',
@@ -1054,7 +1067,7 @@ function renderApprovedPlanBlock(
       ? '- Before you call the last stage complete, play the whole game the way a new player would, in as many replays as it takes: from the title to an ending and into a second game, with a pause and a volume change on the way, once with the mouse alone and once with the keys alone when it takes both. This last check is worth several minutes: the 60 to 90 seconds in Verification are for one changed screen. Then play one whole round at its planned length as three different players: one who only confirms menus, one who makes sensible moves but ignores the rule the game is about (never uses the hook, plants the same crop every time), and one who uses it. A web game plays them in seconds with \`game playtest --fast --player\`; elsewhere use a rules-only simulation where the rules allow it, otherwise one replay each. The first two have to lose or do clearly worse, and something new has to arrive until close to the end. When that is not so, the levels or numbers are not finished: change them, or tell the user. In a story or a game nobody can lose, check instead that different choices lead somewhere different.'
       : '- Before you call the last stage complete, trace the whole game in the code: from the title to an ending and into a second game, and whether a player who ignores the rule the game is about would lose or do clearly worse. Say that it has not been played.',
     ...(canRunTools ? ['- Then look at the finished game in play, as a stranger would. Slips against a layout image are fixed before this and do not count. Answer each of these in your reply, in one line: what moves while the player does nothing; how long one round makes the player only watch, and whether that can be skipped or shortened; what a late minute or level asks that the first did not; which big moment is small or silent. Fix the two weakest answers in this stage and tell the user which they were.'] : []),
-    '- Change the plan only when the user asks. Do not run the planning conversation again.',
+    `- ${plan.planFile ? 'Change the plan only as described above.' : 'Change the plan only when the user asks.'} Do not run the planning conversation again.`,
     '- After the last stage, say what the finished game has and ask what the user wants next.',
   ];
   if (!engineChosen && canRunTools && options.some(option => option.templates.length > 0)) {
@@ -1070,16 +1083,21 @@ function renderApprovedPlanBlock(
  * The per-turn reminder for a new game. Static per plan status, but sent every turn
  * with the host protocol markers, because a resumed session is not sent the stable
  * prompt again and these are the rules the user notices when they slip. Empty for a
- * project with no plan state.
+ * project with no plan state. `besidePlanNote`: the "Game plan" note
+ * (`renderGamePlanProgressNote`) goes out with this turn too. It alone knows the stage,
+ * whether the reply takes a label and how the engine is checked, so this leaves that out.
  */
-export function renderGamePlanTurnNote(status: GamePlanPromptInput['status'] | null | undefined, locale?: string | undefined): string {
+export function renderGamePlanTurnNote(status: GamePlanPromptInput['status'] | null | undefined, locale?: string | undefined, besidePlanNote?: { builds: boolean } | null): string {
   if (!status) return '';
   const normalized = normalizePromptLocale(locale);
   const language = normalized
     ? `in ${promptLanguageName(normalized)} unless the user writes in another language`
     : 'in the user\'s language';
-  return status === 'planning'
-    ? `New game, planning: start your reply with the label of the step you are on (for example ${stepLabelExample(1)}), stay on that one step until the user confirms it, and write everything the user reads ${language}.`
+  if (status === 'planning') return `New game, planning: start your reply with the label of the step you are on (for example ${stepLabelExample(1)}), stay on that one step until the user confirms it, and write everything the user reads ${language}.`;
+  // A summary, or a second chat beside the one that builds: the plan's note gives it no work either.
+  if (besidePlanNote && !besidePlanNote.builds) return `Write everything the user reads ${language}.`;
+  return besidePlanNote
+    ? `New game, building: build at most one stage in this turn, check it and say what happened, tell the user how to try it, end with a <question-form> asking what to do next or what to change first, and write everything the user reads ${language}.`
     : `New game, building: start your reply with the label of the stage you are on (for example ${STAGE_LABEL_EXAMPLE}), build only that stage, playtest its loop with real input as Verification defines it and say what happened, tell the user how to try it, end with a <question-form> asking to go on or change something first, and write everything the user reads ${language}.`;
 }
 
@@ -1215,9 +1233,9 @@ export function composeOpenPixoGamePrompt(input: GameProjectPromptInput): string
   // A read-only review of an existing project must not start the next approved stage.
   const approved = input.gamePlan?.approvedPlan?.trim();
   const planBlock = reviewOnly
-    ? (approved ? `## Approved plan for reference\n\n${approved}` : '')
+    ? (approved ? `## Approved plan for reference\n\n${input.gamePlan?.planFile ? `This is the file \`${GAME_PLAN_FILE}\` as it was at the start of this conversation. The "Game plan" note sent with each turn says how far it is and what changed since, and wins over this copy.\n\n<approved-plan>\n${approved}\n</approved-plan>${planTool ? `\n\nWhen you change the plan:\n${renderGamePlanEditRules(false).join('\n')}` : ''}` : approved}` : '')
     : renderGamePlanBlock(input.gamePlan, input.engineProfile, canRunTools, input.gameSetup, input.gameExperience, planTool);
-  if (reviewOnly && canRunTools) parts.push(`${planTool ? 'Inspect project files with the `pixo_plan` tool’s `list` and `read` actions when available.' : 'Inspect project files with your own read-only file tools.'} Do not run commands, write files, generate assets or start a build.`);
+  if (reviewOnly && canRunTools) parts.push(`${planTool ? 'Inspect project files with the `pixo_plan` tool’s `list` and `read` actions when available.' : 'Inspect project files with your own read-only file tools.'} Do not run commands, write files, generate assets or start a build.${input.gamePlan?.planFile && planTool ? ' A change to the plan that the user asks for is the one exception: the "Game plan" note of the turn says how to make it.' : ''}`);
   if (planBlock) parts.push(planBlock);
   parts.push(renderGameShapeBlock(canRunTools && !reviewOnly));
   if (canRunTools && !reviewOnly && input.imageLook && !(planning && !planTool)) parts.push(planning
@@ -1304,6 +1322,7 @@ export function composeOpenPixoStandingRules(input: OpenPixoStandingRulesInput):
     'Ask the user with an inline <question-form> whose body is JSON, as "## Essential questions" in the complete instructions describes. The host returns the answers as the next user message.',
   ];
   if (canBuild) {
+    if (input.gamePlan?.planFile) parts.push(`The approved plan is the file \`${GAME_PLAN_FILE}\` in the project folder. The "Game plan" note sent with each turn says which stage you are on. The rules for keeping the file true are under "${GAME_PLAN_BLOCK_HEADING}" in the complete instructions.`);
     parts.push(
       GAME_HOST_CLI_RULE,
       GAME_PROJECT_BOUNDARY_RULE,

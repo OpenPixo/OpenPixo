@@ -1,6 +1,7 @@
 // Navigation model of the project side panel (specs/current/openpixo-game-panel.md §3).
 //
-// The panel shows one of three views (生成 is its own page beside 工坊). Each view keeps its own small stack of
+// The panel shows one of its views: 游戏, 计划 (only a game with an approved plan has it), 改动 and 文件
+// (生成 is its own page beside 工坊). Each view keeps its own small stack of
 // opened items — a file name, a `terminal:<id>` or a `chat:<id>` — and the top
 // of the current view's stack replaces that view's body. An empty stack shows
 // the view's own root. Switching views never touches a stack, so returning to
@@ -10,9 +11,9 @@
 // moves it, so a single viewer instance (one retained iframe, one terminal
 // surface) is never claimed by two views at once.
 
-export type PanelView = 'game' | 'changes' | 'library';
+export type PanelView = 'game' | 'plan' | 'changes' | 'library';
 
-export const PANEL_VIEWS: readonly PanelView[] = ['game', 'changes', 'library'];
+export const PANEL_VIEWS: readonly PanelView[] = ['game', 'plan', 'changes', 'library'];
 export const DEFAULT_PANEL_VIEW: PanelView = 'game';
 
 export type PanelStacks = Readonly<Record<PanelView, readonly string[]>>;
@@ -22,14 +23,14 @@ export interface PanelNav {
   stacks: PanelStacks;
 }
 
-const EMPTY_STACKS: PanelStacks = { game: [], changes: [], library: [] };
+const EMPTY_STACKS: PanelStacks = { game: [], plan: [], changes: [], library: [] };
 
 export function initialPanelNav(view: PanelView = DEFAULT_PANEL_VIEW): PanelNav {
   return { view, stacks: EMPTY_STACKS };
 }
 
 export function isPanelView(value: unknown): value is PanelView {
-  return value === 'game' || value === 'changes' || value === 'library';
+  return value === 'game' || value === 'plan' || value === 'changes' || value === 'library';
 }
 
 /** The item a view is showing, or null when it shows its own root. */
@@ -157,6 +158,17 @@ export function isChangeDiffItem(item: string): boolean {
  * It travels the same path as a file open, so it reveals a hidden panel too.
  */
 export const PANEL_CHANGES_ROOT = 'view:changes';
+
+/** The same for 计划. The plan file opened from the chat or from 文件 lands there too. */
+export const PANEL_PLAN_ROOT = 'view:plan';
+
+/**
+ * 计划 comes and goes with the game's plan. Without one the panel is on 游戏, and stays
+ * there when a plan arrives: only the user moves it.
+ */
+export function withoutPlanView(nav: PanelNav): PanelNav {
+  return nav.view === 'plan' ? { ...nav, view: DEFAULT_PANEL_VIEW } : nav;
+}
 
 /** Show `view`'s root: whatever it had opened is put away. */
 export function showPanelRoot(nav: PanelNav, view: PanelView): PanelNav {

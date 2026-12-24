@@ -31,7 +31,7 @@ describe('what a turn may do', () => {
     expect(review).toEqual({
       kind: 'review', sessionMode: 'plan', readOnly: true, toolOperations: READ_ONLY_TURN_TOOL_OPERATIONS,
       externalTools: false, projectFolders: false, workNotes: false, planModel: false,
-      toolPrompt: expect.stringContaining('No shell, external tools or project changes'),
+      toolPrompt: expect.stringMatching(/planEdit action is the one change this turn can make.*No shell, external tools or other project changes/u),
       modeNote: 'Plan mode: review only. Wait for the user to request execution.',
     });
   });

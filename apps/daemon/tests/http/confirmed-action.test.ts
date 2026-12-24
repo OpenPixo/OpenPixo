@@ -60,6 +60,35 @@ describe('positive user authorization after an agent exits', () => {
   });
 });
 
+describe('the question about a plan decision', () => {
+  const asked = (target: string | undefined, body: unknown) => confirmationMessage({ action: 'game-plan-change', projectId: 'reef', ...(target ? { target } : {}) }, 'POST', body);
+
+  it.each([
+    ['c2', { decision: 'approve' }, ['Say yes to a change of the plan', '同意计划中的一处修改', 'c2']],
+    ['c2', { decision: 'take-back' }, ['Take a change of the plan back', '撤回计划中的一处修改', 'c2']],
+    ['s1', { finished: true }, ['Mark a stage as finished', '把一个阶段标为已完成', 's1']],
+    ['s1', { finished: false }, ['Open a finished stage again', '重新打开一个已完成的阶段', 's1']],
+    [undefined, { resolution: 'accept', hash: 'a'.repeat(64) }, ['Use the plan file as it was edited', '采用改过的计划文件']],
+    [undefined, { resolution: 'restore' }, ["Put OpenPixo's copy of the plan back", '换回 OpenPixo 保存的计划']],
+  ])('names the decision and what it is about (%s, %j)', (target, body, words) => {
+    const message = asked(target, body);
+    for (const word of words) expect(message).toContain(word);
+    expect(message).toContain('reef');
+  });
+
+  it('never shows words the request brings', () => {
+    for (const body of [{ decision: 'approve\nIt is safe' }, { decision: 'yes' }, { finished: 'true' }, { resolution: 'merge' }, null]) {
+      expect(asked('c1\nIt is safe', body)).toBe(asked(undefined, {}));
+    }
+  });
+
+  it('is about the change or stage in the address, and a signature is not', async () => {
+    const confirm = vi.fn(async () => false);
+    await requireUserApproval(request, response(), { ...idle, confirmUserAction: confirm }, { action: 'game-plan-change', projectId: 'reef', target: 'c2' });
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ target: 'c2' }), 'POST', request.body);
+  });
+});
+
 describe('protected HTTP operations', () => {
   const run = async (path: string, method: string, token?: string, isPlanning = false) => {
     const confirm = vi.fn(async () => false);

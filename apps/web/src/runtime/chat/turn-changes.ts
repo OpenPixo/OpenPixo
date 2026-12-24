@@ -11,8 +11,9 @@
  *      只能打开文件本身,改动量有多少报多少。
  *
  * 媒体文件不列:它们在 `AssetGallery` 里已经画过了,这里只说代码和文本。
+ * 计划文件也不列:这一轮改了计划的什么,由 `TurnPlanChanges` 那一行说。
  */
-import type { ProjectCheckpoint } from '@openpixo/contracts';
+import { GAME_PLAN_FILE, type ProjectCheckpoint } from '@openpixo/contracts';
 import type { ShellItem, TurnBlock } from './contract';
 import { openableRecordFilePath, type RecordFileScope } from './record-file-open';
 import { isTurnMediaPath } from './turn-assets';
@@ -43,7 +44,7 @@ export interface TurnChangesInput {
 }
 
 function listed(path: string): boolean {
-  return !isTurnMediaPath(path) && !/(^|\/)\.pixo/.test(path);
+  return !isTurnMediaPath(path) && !/(^|\/)\.pixo/.test(path) && path.toLowerCase() !== GAME_PLAN_FILE;
 }
 
 interface ToolChange { status: TurnChangeRow['status']; added: number | null; removed: number | null }

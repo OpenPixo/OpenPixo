@@ -1,0 +1,246 @@
+// @vitest-environment jsdom
+
+// What the plan puts above the message box, with the chat around it: one question at a time,
+// nothing to decide during a turn, and no offer made from a plan read before the turn ended.
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type { GamePlanView } from '@openpixo/contracts';
+import type { ComponentProps } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ChatPane } from '../../src/components/ChatPane';
+import { refreshGamePlan } from '../../src/components/game-plan/useGamePlan';
+import { I18nProvider } from '../../src/i18n';
+import { RUNS_CHANGED_EVENT } from '../../src/providers/daemon';
+import type { ChatMessage, ProjectMetadata } from '../../src/types';
+import { planChange, planFile, planView, waitingPlanView } from '../helpers/game-plan';
+
+let plan: GamePlanView | null;
+let runs: Array<{ id: string; projectId: string; status: string; createdAt: number; updatedAt: number }>;
+/** Set to hold the answer to the next read of the plan. */
+let hold: Promise<void> | null;
+const posts: Array<{ url: string; body: unknown }> = [];
+
+beforeEach(() => {
+  plan = planView();
+  runs = [];
+  hold = null;
+  posts.length = 0;
+  HTMLElement.prototype.scrollTo ??= function () { /* jsdom has none */ };
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (init?.method === 'POST') {
+      posts.push({ url, body: JSON.parse(String(init.body)) });
+      if (url.includes('/game-plan/changes/')) {
+        const id = decodeURIComponent(url.split('/').at(-1)!);
+        plan = { ...plan!, changes: plan!.changes.map((change) => (change.id === id ? { ...change, state: 'applied' as const } : change)) };
+        return Response.json({ view: plan });
+      }
+      return Response.json({});
+    }
+    if (url.endsWith('/game-plan')) {
+      const answer = plan;
+      await hold;
+      return Response.json({ plan: null, ...(answer ? { view: answer } : {}) });
+    }
+    if (url.includes('/art-budget')) {
+      return Response.json({ budget: { limitCredits: 100, spentCredits: 12, reservedCredits: 0, usedCredits: 12, remainingCredits: 88 }, runActive: false,
+        account: { signedIn: true, availableCredits: 240, maxCredits: 252, imageCredits: 4 }, ownImageTool: false, suggestedCredits: 100 });
+    }
+    if (url.startsWith('/api/runs')) return Response.json({ runs, awaitingInputProjectIds: [] });
+    return Response.json({});
+  }));
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+const approved = { kind: 'prototype', gamePlan: { status: 'approved', startedAt: 1, approvedAt: 2 } } as ProjectMetadata;
+const reply = (content: string, runStatus: ChatMessage['runStatus'] = 'succeeded'): ChatMessage[] => [
+  { id: 'ask', role: 'user', content: 'make it rain', createdAt: 1 },
+  { id: 'turn', role: 'assistant', content, createdAt: 2, startedAt: 2, endedAt: runStatus === 'succeeded' ? 3 : undefined, runId: 'run-1', runStatus, events: [{ kind: 'text', text: content }] },
+];
+let project = 0;
+
+function show(props: Partial<ComponentProps<typeof ChatPane>> = {}) {
+  const projectId = `rain-${project += 1}`;
+  const onRequestOpenFile = vi.fn();
+  const pane = (more: Partial<ComponentProps<typeof ChatPane>>) => (
+    <I18nProvider initial="en">
+      <ChatPane messages={reply('It rains.')} streaming={false} error={null} projectId={projectId} projectFiles={[]} projectMetadata={approved}
+        onEnsureProject={async () => projectId} onSend={vi.fn()} onStop={vi.fn()} conversations={[]} activeConversationId="c1"
+        onSelectConversation={vi.fn()} onDeleteConversation={vi.fn()} onRequestOpenFile={onRequestOpenFile}
+        onStartNextStageConversation={vi.fn(async () => true)} {...props} {...more} />
+    </I18nProvider>
+  );
+  const shown = render(pane({}));
+  return { projectId, onRequestOpenFile, update: (more: Partial<ComponentProps<typeof ChatPane>>) => shown.rerender(pane(more)) };
+}
+const open = (id: string) => screen.getByTestId(id).getAttribute('aria-hidden') === 'false';
+const settle = () => act(async () => { await new Promise((done) => setTimeout(done, 20)); });
+const ready = () => { const view = planView(); return { ...view, stages: view.stages.map((stage) => (stage.id === 's3' ? { ...stage, state: 'ready' as const } : stage)) }; };
+
+describe('the plan above the message box', () => {
+  it('asks one change after another, then makes room for the rest again', async () => {
+    plan = { ...waitingPlanView(), changes: waitingPlanView().changes.slice(1) };
+    const { projectId, onRequestOpenFile } = show();
+    await waitFor(() => expect(open('game-plan-change-line')).toBe(true));
+    const line = screen.getByTestId('game-plan-change-line');
+    expect(line).toHaveTextContent('Add stage “The whale”? 1 of 2');
+    await settle();
+    expect(open('next-stage-line')).toBe(false);
+    expect(open('art-budget-line')).toBe(false);
+    fireEvent.click(screen.getByTestId('game-plan-change-see'));
+    expect(onRequestOpenFile).toHaveBeenCalledWith('view:plan');
+
+    fireEvent.click(screen.getByTestId('game-plan-change-yes'));
+    await waitFor(() => expect(line).toHaveTextContent('Drop stage “The ending”?'));
+    expect(line).not.toHaveTextContent(' of ');
+    fireEvent.click(screen.getByTestId('game-plan-change-no'));
+    await waitFor(() => expect(open('game-plan-change-line')).toBe(false));
+    expect(posts).toEqual([
+      { url: `/api/projects/${projectId}/game-plan/changes/c1`, body: { decision: 'approve', after: { title: 'The whale', text: 'A whale carries lost boats home.' } } },
+      { url: `/api/projects/${projectId}/game-plan/changes/c2`, body: { decision: 'take-back' } },
+    ]);
+    expect(open('art-budget-line')).toBe(true);
+  });
+
+  it('asks about a file edited outside before the changes', async () => {
+    plan = { ...waitingPlanView(), file: planFile({ status: 'changed' }) };
+    show();
+    await waitFor(() => expect(open('game-plan-change-line')).toBe(true));
+    expect(screen.getByTestId('game-plan-change-line')).toHaveTextContent('The plan file was edited by hand');
+    expect(screen.queryByTestId('game-plan-change-yes')).toBeNull();
+  });
+
+  const form = ['<question-form id="rain" title="Rain">', JSON.stringify({ questions: [{ id: 'q', label: 'How much rain?', type: 'text', required: true }] }), '</question-form>'].join('\n');
+  // Every build turn ends with a form to go on: the yes the AI announces has to be there with it.
+  it('asks beside a question form nobody has answered', async () => {
+    plan = waitingPlanView();
+    show({ messages: reply(form) });
+    await waitFor(() => expect(open('game-plan-change-line')).toBe(true));
+    expect(screen.getByTestId('game-plan-change-yes')).toBeEnabled();
+  });
+
+  it('lets the user approve art first', async () => {
+    plan = waitingPlanView();
+    const { update } = show({ messages: reply('I would draw these:\n<art-request credits="12">\n- Rain\n- Clouds\n</art-request>') });
+    await settle();
+    expect(screen.getByTestId('game-plan-change-line')).toHaveAttribute('aria-hidden', 'true');
+    update({ messages: reply('It rains a lot.') });
+    await waitFor(() => expect(open('game-plan-change-line')).toBe(true));
+  });
+
+  describe('after the last yes', () => {
+    const bigger = () => planView({ changes: [planChange('c1', { state: 'waiting', canTakeBack: true, pictures: { before: 3, after: 8 } })] });
+    const whale = (view: GamePlanView) => ({ ...view, changes: [planChange('c1', { kind: 'add', stageId: 's5', title: 'The whale', state: 'waiting', before: null })] });
+
+    it('says what is next, until the user goes on', async () => {
+      plan = bigger();
+      const { update } = show();
+      await waitFor(() => expect(open('game-plan-change-line')).toBe(true));
+      fireEvent.click(screen.getByTestId('game-plan-change-yes'));
+      const line = screen.getByTestId('game-plan-change-line');
+      await waitFor(() => expect(line).toHaveTextContent('“The storm” is changed in the plan.Say in the chat what should change, or “go on” and the AI continues.'));
+      await settle();
+      expect(open('game-plan-change-line')).toBe(true);
+      expect(open('art-budget-line')).toBe(true);
+      update({ streaming: true, messages: reply('', 'running') });
+      expect(open('game-plan-change-line')).toBe(false);
+      update({ streaming: false, messages: reply('Louder thunder.') });
+      await settle();
+      expect(open('game-plan-change-line')).toBe(false);
+    });
+
+    it('leaves the place to the next stage, which is the next step then', async () => {
+      plan = whale(ready());
+      show();
+      await waitFor(() => expect(open('game-plan-change-line')).toBe(true));
+      fireEvent.click(screen.getByTestId('game-plan-change-yes'));
+      await waitFor(() => expect(open('next-stage-line')).toBe(true));
+      await settle();
+      expect(open('game-plan-change-line')).toBe(false);
+    });
+  });
+
+  it.each([
+    ['during a turn', { streaming: true, messages: reply('', 'running') }],
+    ['for a viewer', { viewerOnly: true }],
+    ['before the plan is approved', { projectMetadata: { ...approved, gamePlan: { status: 'planning', startedAt: 1 } } as ProjectMetadata }],
+  ])('asks nothing %s', async (_name, props) => {
+    plan = waitingPlanView();
+    show(props);
+    await settle();
+    expect(open('game-plan-change-line')).toBe(false);
+  });
+
+  it('waits for a turn in another conversation of the game', async () => {
+    plan = waitingPlanView();
+    const { projectId } = show();
+    await waitFor(() => expect(open('game-plan-change-line')).toBe(true));
+    runs = [{ id: 'other', projectId, status: 'running', createdAt: 1, updatedAt: 1 }];
+    act(() => { window.dispatchEvent(new Event(RUNS_CHANGED_EVENT)); });
+    await waitFor(() => expect(open('game-plan-change-line')).toBe(false));
+    runs = [];
+    act(() => { window.dispatchEvent(new Event(RUNS_CHANGED_EVENT)); });
+    await waitFor(() => expect(open('game-plan-change-line')).toBe(true));
+  });
+});
+
+describe('the next stage from the plan', () => {
+  it('is offered under any finished reply while a stage is ready', async () => {
+    plan = ready();
+    show();
+    await waitFor(() => expect(open('next-stage-line')).toBe(true));
+    expect(screen.getByTestId('next-stage-start')).toHaveTextContent('Continue stage 4 of 4 in a new conversation');
+    expect(screen.getByTestId('next-stage-start')).toBeEnabled();
+  });
+
+  // The daemon starts no stage while any chat of the game has a turn, so the button would only fail.
+  it('waits for a turn in another conversation of the game', async () => {
+    plan = ready();
+    const { projectId } = show();
+    await waitFor(() => expect(open('next-stage-line')).toBe(true));
+    runs = [{ id: 'other', projectId, status: 'running', createdAt: 1, updatedAt: 1 }];
+    act(() => { window.dispatchEvent(new Event(RUNS_CHANGED_EVENT)); });
+    await waitFor(() => expect(open('next-stage-line')).toBe(false));
+    expect(screen.getByTestId('next-stage-start')).toBeDisabled();
+    runs = [];
+    act(() => { window.dispatchEvent(new Event(RUNS_CHANGED_EVENT)); });
+    await waitFor(() => expect(screen.getByTestId('next-stage-start')).toBeEnabled());
+  });
+
+  it('waits after a turn for the plan as that turn left it', async () => {
+    plan = ready();
+    const { update } = show();
+    await waitFor(() => expect(open('next-stage-line')).toBe(true));
+    update({ streaming: true, messages: reply('', 'running') });
+    await settle();
+    let answer!: () => void;
+    hold = new Promise((resolve) => { answer = resolve; });
+    // The turn asked for one more stage. The plan from before it still says "ready, go on".
+    plan = { ...ready(), changes: [planChange('c1', { kind: 'add', stageId: 's5', title: 'The whale', state: 'waiting', before: null })] };
+    update({ streaming: false, messages: reply('One more stage?') });
+    await settle();
+    expect(open('next-stage-line')).toBe(false);
+    expect(open('game-plan-change-line')).toBe(false);
+    await act(async () => { answer(); });
+    await waitFor(() => expect(open('game-plan-change-line')).toBe(true));
+    expect(open('next-stage-line')).toBe(false);
+  });
+
+  it('falls back to the reply for a plan without numbered stages', async () => {
+    plan = null;
+    show({ messages: reply('Stage 1 of 3: Rain\n\nIt rains.\nStage complete.') });
+    await waitFor(() => expect(open('next-stage-line')).toBe(true));
+    expect(screen.getByTestId('next-stage-start')).toHaveTextContent('Continue stage 2 of 3 in a new conversation');
+  });
+});
+
+describe('a turn that changed the plan', () => {
+  it('says so under the reply and opens the plan', async () => {
+    plan = planView({ changes: [planChange('c1', { runId: 'run-1' })] });
+    const { projectId, onRequestOpenFile } = show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Changed the plan: stage 3' }));
+    expect(onRequestOpenFile).toHaveBeenCalledWith('view:plan');
+    plan = planView({ changes: [planChange('c1', { runId: 'run-1', state: 'undone' })] });
+    act(() => { refreshGamePlan(projectId); });
+    await waitFor(() => expect(screen.queryByTestId('turn-plan-changes')).toBeNull());
+  });
+});

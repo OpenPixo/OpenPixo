@@ -3,11 +3,13 @@
 // By the build stages a new game's conversation holds 160-230k tokens of planning
 // and art iteration, and every request re-sends it. A fresh conversation of the
 // same project already receives the approved plan (`metadata.gamePlan.approvedPlan`)
-// and the project notes, so what it lacks is which stage comes next: the agent reads
-// that from the last stage label in its own conversation (no daemon stage state, by
-// the 2026-11-10 decision). The new conversation therefore opens with a user message
-// that names the stage, written here so the UI and `pixo game plan next-stage` send
-// the same words.
+// and the project notes. The new conversation opens with a user message that names the
+// stage, written here so the UI and `pixo game plan next-stage` send the same words.
+//
+// How far each stage has come is in the daemon's record of the plan (`game-plan-record.ts`),
+// which reads the label and the completion line of each building turn's reply when the turn
+// ends. An approved plan without numbered stages has no record: there the newest label in
+// the conversation still says which stage comes next.
 import type { Conversation } from './projects.js';
 
 /** The most stages a plan has; a larger number in a label is not a stage label. */
@@ -111,7 +113,11 @@ export function nextStageConversationTitle(next: NextGameStage): string {
 
 /** POST /api/projects/:id/game-plan/next-stage-conversation. */
 export interface StartNextStageConversationRequest {
-  /** The conversation whose newest stage label decides the next stage. */
+  /**
+   * The conversation the user goes on from. Which stage comes next is in the daemon's record of
+   * the plan; this conversation's last label and completion line say it only for a plan without
+   * numbered stages.
+   */
   fromConversationId: string;
   /** Language of the first message when no stage has a label yet; the UI locale. */
   locale?: string;

@@ -75,9 +75,11 @@ describe('calls of the planning tool in the execution record', () => {
     const rows = items([
       ...call({ action: 'styleGet' }, '{"styleId":"toon-3d"}'), ...call({ action: 'styleSet', id: 'toon-3d' }, '{"styleId":"toon-3d"}'),
       ...call({ action: 'list', path: 'concept' }, 'style-1.png'), ...call({ action: 'look', path: 'concept/style-1.png', question: 'Readable?' }, '[image]'),
+      ...call({ action: 'planEdit', find: 'Three waves.', replace: 'Five waves.' }, '{"file":{"status":"changed"}}'),
       ...call({ action: 'someLaterAction' }, 'ok'),
     ]);
-    expect(rows).toHaveLength(5);
+    expect(rows).toHaveLength(6);
+    expect(rows[4]).toMatchObject({ kind: 'tool', failed: false, command: 'pixo game plan edit' });
     expect(JSON.stringify(rows)).not.toContain('pixo_plan');
   });
 

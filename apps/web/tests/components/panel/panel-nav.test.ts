@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import {
   initialPanelNav,
+  isPanelView,
+  PANEL_VIEWS,
   panelItems,
   panelItemView,
   panelTop,
@@ -10,7 +12,9 @@ import {
   removePanelItems,
   renamePanelItem,
   replacePanelItem,
+  showPanelRoot,
   switchPanelView,
+  withoutPlanView,
 } from '../../../src/components/panel/panel-nav';
 
 describe('panel navigation model', () => {
@@ -37,6 +41,22 @@ describe('panel navigation model', () => {
     expect(nav.stacks.game).toEqual([]);
     expect(nav.stacks.library).toEqual(['b.png', 'a.png']);
     expect(panelItemView(nav, 'a.png')).toBe('library');
+  });
+
+  it('has 计划 between 游戏 and 改动, with a stack of its own', () => {
+    expect(PANEL_VIEWS).toEqual(['game', 'plan', 'changes', 'library']);
+    expect(PANEL_VIEWS.every(isPanelView)).toBe(true);
+    const nav = pushPanelItem(initialPanelNav(), 'plan', 'openpixo-plan.md', { activate: true });
+    expect(nav.view).toBe('plan');
+    expect(panelTop(nav)).toBe('openpixo-plan.md');
+    expect(panelTop(showPanelRoot(nav, 'plan'))).toBeNull();
+  });
+
+  it('falls back to 游戏 for a game without a plan, and leaves the other views alone', () => {
+    const plan = pushPanelItem(initialPanelNav('plan'), 'library', 'a.png');
+    expect(withoutPlanView(plan)).toEqual({ ...plan, view: 'game' });
+    const files = switchPanelView(plan, 'library');
+    expect(withoutPlanView(files)).toBe(files);
   });
 
   it('returns the same object when a push changes nothing', () => {

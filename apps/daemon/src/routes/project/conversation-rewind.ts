@@ -2,6 +2,7 @@ import type { Express } from 'express';
 import type Database from 'better-sqlite3';
 import type {
   ListProjectCheckpointsResponse,
+  ProjectCheckpoint,
   RestoreProjectCheckpointResponse,
   RewindConversationFiles,
   RewindConversationRequest,
@@ -11,6 +12,7 @@ import { getProject } from '../../db.js';
 import { isAgentToken } from '../../http/tool-request-auth.js';
 import { recheckUserApproval } from '../../http/user-approval.js';
 import type { ProjectMutations } from '../../projects/mutations.js';
+import { restorePlanWith, type PlanRestored } from '../project-checkpoints.js';
 import { publicFileMutationHandler } from '../public-file-mutation-handler.js';
 import { resolveProjectDir } from '../../projects.js';
 import { checkpointStore } from '../../projects/checkpoint-store.js';
@@ -29,6 +31,8 @@ export interface RewindCheckpoints {
 export interface RewindConversationDeps {
   db: SqliteDb;
   checkpoints: RewindCheckpoints;
+  /** Called with the checkpoint the files went back to. */
+  restored?: (checkpoint: ProjectCheckpoint) => Promise<void>;
 }
 
 export class RewindError extends Error {
@@ -65,7 +69,7 @@ export async function rewindConversation(
   if (rows[index]!.role !== 'user') throw new RewindError(400, 'NOT_A_USER_MESSAGE', 'Only your own messages can be edited');
   const removed = rows.slice(index);
 
-  const files = input.restoreFiles ? await restoreBefore(deps.checkpoints, removed) : { restored: false as const, reason: 'not_requested' as const };
+  const files = input.restoreFiles ? await restoreBefore(deps, removed) : { restored: false as const, reason: 'not_requested' as const };
 
   const ids = removed.map(row => row.id);
   deps.db.transaction(() => {
@@ -83,7 +87,7 @@ export async function rewindConversation(
  * conversation or another, are undone with it, as the turn undo button does.
  * Files that only runs overlapping that first run changed are kept.
  */
-async function restoreBefore(checkpoints: RewindCheckpoints, removed: readonly MessageRow[]): Promise<RewindConversationFiles> {
+async function restoreBefore({ checkpoints, restored }: RewindConversationDeps, removed: readonly MessageRow[]): Promise<RewindConversationFiles> {
   const firstRunId = removed.find(row => row.role === 'assistant' && row.runId)?.runId;
   if (!firstRunId) return { restored: false, reason: 'nothing_to_undo' };
   const list = await checkpoints.list();
@@ -91,6 +95,7 @@ async function restoreBefore(checkpoints: RewindCheckpoints, removed: readonly M
   const checkpoint = list.checkpoints.find(item => item.kind === 'run' && item.runId === firstRunId);
   if (!checkpoint) return { restored: false, reason: 'no_checkpoint' };
   const result = await checkpoints.restore(checkpoint.id, { scope: 'run' });
+  await restored?.(checkpoint);
   return { restored: true, checkpointId: checkpoint.id, restoredFiles: result.restoredFiles };
 }
 
@@ -102,6 +107,8 @@ export interface RegisterConversationRewindRoutesDeps {
   /** True while any run in the project is active; an agent's shell only exists during one. */
   isProjectBusy: (projectId: string) => boolean;
   publicFileMutations?: ProjectMutations;
+  planRestored?: PlanRestored;
+  planKept?: (projectId: string) => boolean;
   /** Route tests replace the project's checkpoints. */
   checkpointsFor?: (projectId: string, folder: string) => RewindCheckpoints;
 }
@@ -131,9 +138,9 @@ export function registerConversationRewindRoutes(app: Express, ctx: RegisterConv
     if (ctx.isProjectBusy(projectId)) return http.sendApiError(res, 409, 'RUN_ACTIVE', 'Wait for the current run to finish');
     const folder = resolveProjectDir(ctx.paths.PROJECTS_DIR, projectId, project.metadata);
     const checkpoints = ctx.checkpointsFor?.(projectId, folder)
-      ?? new ProjectCheckpoints(folder, undefined, checkpointStore(ctx.paths.RUNTIME_DATA_DIR, projectId));
+      ?? new ProjectCheckpoints(folder, undefined, checkpointStore(ctx.paths.RUNTIME_DATA_DIR, projectId), ctx.planKept?.(projectId));
     try {
-      const result = await rewindConversation({ db: ctx.db, checkpoints }, conversationId, {
+      const result = await rewindConversation({ db: ctx.db, checkpoints, restored: checkpoint => restorePlanWith(ctx.planRestored, projectId, checkpoint, 'run') }, conversationId, {
         fromMessageId: body.fromMessageId,
         restoreFiles: body.restoreFiles,
       });

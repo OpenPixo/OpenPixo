@@ -1,0 +1,438 @@
+/* 计划 view: a page to read, not a dashboard. White, no boxes and no fills; size, weight
+   and space carry the order. What waits for the user has its question and its buttons. */
+.scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  container-type: inline-size;
+}
+.page {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 24px 24px 48px;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 22px;
+}
+/* Low specificity: the plan's own paragraphs below keep their spacing. */
+.page :where(p) {
+  margin: 0;
+}
+
+.head {
+  margin-bottom: 20px;
+}
+.progress {
+  margin: 0 0 8px;
+  color: var(--text-strong);
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 28px;
+}
+.progress:focus {
+  outline: none;
+}
+.now {
+  color: var(--text-strong);
+  overflow-wrap: anywhere;
+}
+.next {
+  color: var(--text);
+}
+.quiet {
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 20px;
+}
+.head .quiet {
+  margin-top: 8px;
+}
+
+/* ── Stages ─────────────────────────────────────────────────────────────── */
+.stages {
+  margin: 8px -8px;
+  padding: 0;
+  list-style: none;
+}
+.stageHead {
+  margin: 0;
+  font: inherit;
+}
+/* A bare button is one line with a gap (`primitives.css`). These wrap long titles, and the
+   text they open starts right under theirs. */
+.stageRow,
+.disclosure {
+  display: grid;
+  gap: 0;
+  align-items: start;
+  width: 100%;
+  height: auto;
+  min-height: 36px;
+  border: 0;
+  border-radius: var(--shell-radius);
+  background: transparent;
+  box-shadow: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  white-space: normal;
+  cursor: pointer;
+  transition: background-color 140ms var(--ease-out);
+}
+.stageRow {
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  padding: 7px 8px;
+}
+.stageRow:hover,
+.disclosure:hover {
+  background: var(--bg-fill-tertiary);
+  transition-duration: 200ms;
+}
+.stageRow:focus-visible,
+.disclosure:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.mark {
+  display: flex;
+  align-items: center;
+  height: 22px;
+  color: var(--text-faint);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.mark[data-state='done'] {
+  margin-left: -3px;
+  color: var(--green);
+}
+.mark[data-state='new'] {
+  margin-left: -2px;
+}
+.stageTitle {
+  min-width: 0;
+  color: var(--text-muted);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.stage[data-state='done'] .stageTitle {
+  color: var(--text);
+}
+.stage[data-current] .stageTitle,
+.stage[data-current] .mark {
+  color: var(--text-strong);
+  font-weight: 600;
+}
+.stageState {
+  padding-left: 16px;
+  color: var(--text-muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.stageState[data-waiting],
+.changeState[data-state='waiting'] {
+  color: var(--amber-ink);
+}
+.stageBody {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 2px 8px 20px 36px;
+}
+.label {
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+}
+.stageBody .label {
+  margin-top: 6px;
+}
+.stageBody .label + .text {
+  margin-top: -8px;
+}
+.missing {
+  color: var(--text-strong);
+}
+.missing ul {
+  margin: 2px 0 0;
+  list-style: disc;
+  padding-inline-start: 1.25em;
+}
+.stageAction {
+  margin-top: 6px;
+}
+
+/* ── What waits for the user ────────────────────────────────────────────── */
+.decision {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 2px 8px 24px 36px;
+}
+.fileNotice {
+  margin: 0 0 24px;
+}
+.decisionTitle {
+  color: var(--text-strong);
+  font-weight: 600;
+}
+.newName {
+  color: var(--text-strong);
+  font-weight: 500;
+}
+.quote {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+.edits {
+  margin: 0 -8px;
+  padding: 0;
+  list-style: none;
+}
+
+/* ── One quiet line that opens ──────────────────────────────────────────── */
+.disclosure {
+  grid-template-columns: 20px minmax(0, 1fr);
+  width: calc(100% + 16px);
+  margin: 0 -8px;
+  padding: 7px 8px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+.disclosure:hover,
+.disclosure[aria-expanded='true'] {
+  color: var(--text-strong);
+}
+.chevron {
+  align-self: center;
+  color: var(--text-faint);
+  transition: transform 140ms var(--ease-out);
+}
+.disclosure[aria-expanded='true'] .chevron {
+  transform: rotate(90deg);
+  transition-duration: 200ms;
+}
+.disclosed {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px 0 16px 20px;
+}
+.edits .disclosure,
+.change .disclosure {
+  width: 100%;
+  margin: 0;
+}
+.edits .disclosed {
+  padding-left: 28px;
+}
+
+/* ── Changes ────────────────────────────────────────────────────────────── */
+.section {
+  margin-top: 28px;
+}
+.sectionTitle {
+  margin: 0 0 6px;
+  color: var(--text-strong);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 24px;
+}
+.changes {
+  margin: 0 -8px;
+  padding: 0;
+  list-style: none;
+}
+.change {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 16px;
+  padding-bottom: 8px;
+}
+.change .disclosure {
+  color: var(--text);
+}
+.change .quote {
+  padding-left: 28px;
+}
+.change .disclosed {
+  padding-left: 28px;
+}
+.changeSide {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  padding: 7px 8px 0 0;
+}
+.changeState {
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 22px;
+  text-align: right;
+}
+:global(.app) .takeBack {
+  margin-right: -11px;
+  font-weight: 500;
+}
+/* A button without a fill lines up by its words, not by its padding. */
+:global(.app) .quietAction {
+  margin-left: -11px;
+  font-weight: 500;
+}
+:global(.app) .more,
+:global(.app) .openFile {
+  align-self: flex-start;
+  margin-left: -11px;
+  color: var(--text-muted);
+  font-weight: 500;
+}
+.foot,
+:global(.app) .openFile {
+  margin-top: 28px;
+}
+.order {
+  margin: 0;
+  padding-inline-start: 1.5em;
+}
+
+.failed {
+  flex-shrink: 0;
+  margin: 0;
+  padding: 10px 24px;
+  border-top: 1px solid var(--line);
+  color: var(--red);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+/* ── The plan's own text ────────────────────────────────────────────────── */
+.text {
+  min-width: 0;
+  max-width: 100%;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.text > :global(*) {
+  margin-block: 0;
+}
+.text > :global(*) + :global(*) {
+  margin-top: 8px;
+}
+.text :global(.md-h) {
+  color: var(--text-strong);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 22px;
+}
+.text > :global(*) + :global(.md-h) {
+  margin-top: 16px;
+}
+.text :global(.md-ul),
+.text :global(.md-ol) {
+  padding-inline-start: 1.25em;
+}
+/* Inside the list of stages the browser would draw a second level's circles. */
+.text > :global(.md-ul) {
+  list-style: disc;
+}
+.text :global(.md-ul) li,
+.text :global(.md-ol) li {
+  margin-block: 2px;
+}
+.text :global(.md-ul) li::marker,
+.text :global(.md-ol) li::marker {
+  color: var(--text-faint);
+}
+.text :global(.md-quote) {
+  margin-inline: 0;
+  padding-inline-start: 12px;
+  border-inline-start: 2px solid var(--line);
+  color: var(--text-muted);
+}
+.text :global(.md-link) {
+  color: var(--accent-strong);
+  text-decoration: none;
+}
+.text :global(.md-link:hover) {
+  text-decoration: underline;
+}
+.text :global(.md-inline-code),
+.text :global(.md-code) {
+  font-family: var(--mono);
+  font-size: 13px;
+}
+.text :global(.md-code) {
+  margin: 0;
+  overflow-x: auto;
+  white-space: pre;
+}
+.text :global(.md-table-wrap) {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.text :global(.md-table) {
+  border-collapse: collapse;
+}
+.text :global(.md-table) th,
+.text :global(.md-table) td {
+  padding: 4px 16px 4px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+.text :global(.md-hr) {
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+/* ── A narrow panel ─────────────────────────────────────────────────────── */
+/* What stood beside a title goes under it, so long titles keep the width. */
+@container (max-width: 440px) {
+  .page {
+    padding: 16px 16px 40px;
+  }
+  .stageRow {
+    grid-template-columns: 28px minmax(0, 1fr);
+  }
+  .stageState {
+    grid-column: 2;
+    padding-left: 0;
+    line-height: 20px;
+  }
+  .change {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .changeSide {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 28px;
+    padding: 0 8px 0 28px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stageRow,
+  .disclosure,
+  .chevron {
+    transition: none;
+  }
+}

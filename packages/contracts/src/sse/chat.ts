@@ -54,6 +54,8 @@ export interface ChatArtifactRefsChangedSsePayload {
   at?: number;
 }
 
+// `GamePlanChangedSsePayload` travels on the same stream: see api/game-plan-record.ts.
+
 export const CHAT_SSE_PROTOCOL_VERSION = 1;
 
 export interface ChatSseStartPayload {

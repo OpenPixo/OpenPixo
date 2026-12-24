@@ -312,7 +312,11 @@ and two steps never share a form. A step is never skipped because Game setup ans
   starter fits the confirmed view and gameplay.
 - The plan, short and in plain words, lists 3-6 build stages: stage 1 is the smallest playable
   core loop, and each says what the user can try at its end, which screens it adds and which art it
-  needs. Every screen the style reference does not show gets its own layout image, counted in the
+  needs. A stage opens with a short name on a line of its own (`Stage 1: <short name>`), which
+  becomes its title and part of its label, and the rest stands below it. A stage that needs
+  pictures ends with their number on its own line (`Pictures: 8` or `图片：8`), so a later change
+  that needs more can be seen. What follows the last stage has a heading of its own, or it would
+  be read as part of that stage. Every screen the style reference does not show gets its own layout image, counted in the
   art (a text-only run writes a short layout in words instead). 2026-12-06, 暗影锻炉: the battle
   screen built from a concept image looked like a mobile game, while the bag and forge screens,
   built from element lists, came out as webpages.
@@ -345,9 +349,20 @@ transcript a fresh session is seeded with can drop it (another agent's turns cut
 is truncated), so the approved block quotes it in `<approved-plan>`; a plan approved before this
 falls back to "your last message before their approval".
 
+An approved plan with numbered stages is also [a file in the game's folder](game-planning.md#the-plan-file).
+`gamePlan.planFile` says so, and `approvedPlan` is then the plan as it was when the agent's
+session began, without what waits for the user's yes. The daemon keeps that copy for each
+conversation and agent, so an edit of the plan does not change the cached prefix. The block adds
+`renderGamePlanFileRules`: edit the file first when the user asks for a change, ask before an idea
+of your own, and write the stage's `Built:` line before calling it complete. A Plan mode turn with
+the planning tool gets only the part about editing (`renderGamePlanEditRules`). Without a plan file
+(a plan without numbered stages, a text-only provider) the block keeps its own words: the stage
+comes from the last label in the conversation, and later changes in chat win over the plan.
+
 After approval the block says to build one stage per turn: start with the stage label ("阶段 1 /
-共 4：能玩的最小版本"), taken from the last label in the conversation (no daemon state), build only
-that stage, verify it, say exactly how to try it, end with a `<question-form>` to go on or change
+共 4：能玩的最小版本") that the turn's "Game plan" note gives, build only that stage, verify it (in an engine without
+`pixo game playtest` the user's own try is the check, and a first build turn that has no engine yet is
+told so for both kinds), say exactly how to try it, end with a `<question-form>` to go on or change
 something, and never start the next stage before the user says so. Before writing a screen the
 style reference does not show, it makes that screen's layout image with the stage's art
 (`game-key-image` step 6), builds the screen to match it, checks it with `game verify --screenshot
@@ -364,7 +379,7 @@ agent to hand license failures to the user and to stay out of the Editor logs th
 writes, which contain the Unity account's access token.
 If there are no compatible choices, the agent explains the mismatch and asks how
 to proceed. A starter whose `template.json` lists `genres` is labelled as a kit
-with its view and systems. The approved plan and later changes from the user take
+with its view and systems. The approved plan, with the changes the user made to it, takes
 priority over the kit defaults. The block also says to read a root
 `README.md` before the first change, because starters and kits map what they already have there. The status and the recorded plan are stable inputs attributed to
 the `project` section, so approval resends the instructions to a resumed session.
@@ -372,16 +387,33 @@ the `project` section, so approval resends the instructions to a resumed session
 A user can start in a fresh conversation of the same project using the plan approval
 button or the next-stage line (`components/chat/NextStageLine.tsx`, `runtime/chat/next-stage.ts`).
 Both call `POST /api/projects/:id/game-plan/next-stage-conversation`
-(`pixo game plan next-stage --from <id>`). The host requires the approved turn for stage 1.
-A later stage needs the latest successful reply's explicit completion line, a passing
-input replay from that turn and any required visual comparison. The new conversation's
+(`pixo game plan next-stage --from <id>`). The daemon's record says which stage comes next. The
+current one has to be ready to try (its completion line, its `Built:` line in the plan file, a
+passing input replay where the engine has one and any required visual comparison) or marked finished
+by the user. Opening the conversation changes nothing in that record. A plan without numbered stages
+has none, so there stage 1 needs the approved turn, and a later stage needs the label and
+completion line of the conversation's latest successful reply. The new conversation's
 first message, from `renderNextStageKickoff`, names the stage and says the earlier ones are built and
-confirmed; the approved-plan block tells the agent to take the stage from that message. The plan and
-the project notes reach the new conversation as they reach every run, and no stage state is stored.
+confirmed. The plan and the project notes reach the new conversation as they reach every run. The
+daemon keeps how far each stage is, and the "Game plan" note repeats it.
 
 `renderGamePlanTurnNote` restates the step or stage label and the user's language in the
 per-turn slice beside the art budget note. It is static per status, but a resumed session is not
-sent the stable prompt again, and these are the rules the user notices when they slip.
+sent the stable prompt again, and these are the rules the user notices when they slip. Beside a
+"Game plan" note it is shorter: only that note knows the stage, whether the reply takes a label and
+how the engine is checked.
+
+For a plan file `renderGamePlanProgressNote` adds the "Game plan" note to the same slice, outside
+the cached prefix. It gives the current stage with its exact label and what is still missing, what
+changed in the plan since the conversation's copy, and what waits for the user's yes and must not
+be built. It names what was agreed for the stage the user is trying and is not built yet, to be
+built before the next stage, and what was taken back or undone. It also says when another
+conversation is building, when the file was edited outside a turn, when an edit left it unreadable,
+and how a turn that cannot write files changes the plan. A turn that must not build gets no order to
+build: no label, no completion line. The note goes out with every turn, so it is kept short:
+a line per fact, and at most 1,500 characters of changed text, with the rest named and read in the
+file. A Plan mode turn gets the plan for reference, the note, the rules for editing the plan and no
+build rules.
 
 A project with no `gamePlan` (an imported game, a project from before the rule, a
 caller that opted out with `skipDiscoveryBrief`) gets no block and proceeds on
@@ -677,7 +709,8 @@ The desktop sidecar hosts capture. A web-only `tools-dev run web` reports `SCREE
 ## Validation
 
 Shared prompt behavior is covered by contracts `openpixo-game-prompt.test.ts` (standing rules included) and
-`game-plan-prompt.test.ts`; the Antigravity rules folder by daemon `runtimes/antigravity-standing-rules.test.ts`,
+`game-plan-prompt.test.ts`; the plan file by contracts `game-plan-file.test.ts`, `game-plan-record.test.ts` and
+`game-plan-progress.test.ts`; the Antigravity rules folder by daemon `runtimes/antigravity-standing-rules.test.ts`,
 `runtimes/antigravity-standing-rules-run.test.ts` (a real daemon run) and `runtimes/antigravity.test.ts`; the plan gate by daemon `game/game-plan.test.ts`,
 `game/game-plan-run-gate.test.ts` and `runtimes/read-only-turn.test.ts`.
 Daemon tests cover game media parity, model policy, Plan mode, skill boundaries,

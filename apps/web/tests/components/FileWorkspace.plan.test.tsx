@@ -1,0 +1,227 @@
+// @vitest-environment jsdom
+
+// 计划 in the panel: when the tab is there, its badge, what opens it, and that nothing but
+// the user ever moves the panel to it.
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { GamePlanView } from '@openpixo/contracts';
+import { useState, type ComponentProps } from 'react';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FileWorkspace } from '../../src/components/FileWorkspace';
+import { refreshGamePlan } from '../../src/components/game-plan/useGamePlan';
+import { changeDiffItem, PANEL_PLAN_ROOT, panelViewStorageKey } from '../../src/components/panel/panel-nav';
+import { I18nProvider } from '../../src/i18n';
+import type { OpenTabsState, ProjectFile } from '../../src/types';
+import { planView, waitingPlanView } from '../helpers/game-plan';
+import { panelShownItem, showLibraryFiles, showPanelView } from '../helpers/project-panel';
+
+vi.mock('../../src/providers/registry', async () => ({
+  ...(await vi.importActual<typeof import('../../src/providers/registry')>('../../src/providers/registry')),
+  fetchProjectFolders: vi.fn().mockResolvedValue([]),
+}));
+vi.mock('../../src/components/tuning/tuning-api', async () => ({
+  ...(await vi.importActual<typeof import('../../src/components/tuning/tuning-api')>('../../src/components/tuning/tuning-api')),
+  listGameTuning: vi.fn(async () => ({ parameters: [], warnings: [] })),
+}));
+vi.mock('../../src/components/FileViewer', () => ({
+  FileViewer: ({ file }: { file: ProjectFile }) => <div data-testid="file-viewer">{file.name}</div>,
+}));
+
+const PLAN = 'openpixo-plan.md';
+const FILES: ProjectFile[] = [
+  { name: PLAN, path: PLAN, type: 'file', size: 10, mtime: 1, kind: 'text', mime: 'text/markdown' },
+  { name: 'hero.png', path: 'hero.png', type: 'file', size: 10, mtime: 1, kind: 'image', mime: 'image/png' },
+];
+
+/** What the daemon answers for the plan; `hold` keeps the read open. */
+let plan: GamePlanView | null = null;
+let runs: Array<Record<string, unknown>> = [];
+let release: (() => void) | null = null;
+const planReads = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/game-plan')).length;
+const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+  const url = String(input);
+  if (url.endsWith('/game-plan')) {
+    if (release) await new Promise<void>((resolve) => { release = resolve; });
+    return Response.json({ plan: null, ...(plan ? { view: plan } : {}) });
+  }
+  if (url.startsWith('/api/runs')) return Response.json({ runs });
+  return Response.json({});
+});
+
+beforeAll(() => {
+  globalThis.ResizeObserver = class { observe() {} disconnect() {} unobserve() {} };
+});
+beforeEach(() => {
+  window.localStorage.clear();
+  plan = planView();
+  runs = [];
+  release = null;
+  fetchMock.mockClear();
+  vi.stubGlobal('fetch', fetchMock);
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+type Props = ComponentProps<typeof FileWorkspace>;
+function Harness({ locale = 'en', ...props }: Partial<Props> & { locale?: 'en' | 'zh-CN' }) {
+  const [tabs, setTabs] = useState<OpenTabsState>({ tabs: [], active: null });
+  return (
+    <I18nProvider initial={locale}>
+      <FileWorkspace projectId="game" projectKind="prototype" files={FILES} onRefreshFiles={vi.fn()} gamePlanApproved {...props}
+        tabsState={tabs} onTabsStateChange={setTabs} />
+    </I18nProvider>
+  );
+}
+const tabs = () => screen.getAllByRole('tab').filter((tab) => tab.id.startsWith('panel-view-')).map((tab) => tab.textContent);
+const current = () => screen.getByTestId('file-workspace').getAttribute('data-panel-view');
+const ready = () => screen.findByRole('tab', { name: /^Plan/ });
+const settle = () => act(async () => { await new Promise((done) => setTimeout(done, 0)); });
+
+describe('the Plan tab', () => {
+  it.each([['en', ['Game', 'Plan', 'Changes', 'Files']], ['zh-CN', ['游戏', '计划', '改动', '文件']]] as const)('stands after Game in %s, without moving the panel', async (locale, expected) => {
+    render(<Harness locale={locale} />);
+    await waitFor(() => expect(tabs()).toEqual(expected));
+    expect(current()).toBe('game');
+    expect(screen.queryByTestId('panel-plan-badge')).toBeNull();
+  });
+
+  it('is not there while the game is planned, and nothing is asked for', async () => {
+    render(<Harness gamePlanApproved={false} />);
+    await settle();
+    expect(tabs()).toEqual(['Game', 'Changes', 'Files']);
+    expect(planReads()).toBe(0);
+  });
+
+  it('is not there for a plan without numbered stages', async () => {
+    plan = null;
+    render(<Harness />);
+    await waitFor(() => expect(planReads()).toBe(1));
+    await settle();
+    expect(tabs()).toEqual(['Game', 'Changes', 'Files']);
+  });
+
+  it('counts the changes that wait for the user', async () => {
+    plan = waitingPlanView();
+    render(<Harness />);
+    const tab = await ready();
+    expect(within(tab).getByTestId('panel-plan-badge').textContent).toBe('3');
+    expect(within(tab).getByTestId('panel-plan-badge')).toHaveAttribute('aria-label', '3 waiting for your yes');
+    plan = planView();
+    await act(async () => { refreshGamePlan('game'); });
+    await waitFor(() => expect(screen.queryByTestId('panel-plan-badge')).toBeNull());
+    expect(current()).toBe('game');
+  });
+});
+
+describe('the remembered view', () => {
+  const key = panelViewStorageKey('game');
+
+  it('comes back to the plan, also before its first read is in', async () => {
+    window.localStorage.setItem(key, 'plan');
+    release = () => {};
+    render(<Harness />);
+    expect(current()).toBe('plan');
+    await waitFor(() => expect(planReads()).toBe(1));
+    await act(async () => { release!(); });
+    expect(await screen.findByText('2 of 4 stages finished')).toBeVisible();
+    expect(window.localStorage.getItem(key)).toBe('plan');
+  });
+
+  it('falls back to Game for a game that has none, and a plan approved later does not pull it over', async () => {
+    window.localStorage.setItem(key, 'plan');
+    const { rerender } = render(<Harness gamePlanApproved={false} />);
+    expect(current()).toBe('game');
+    expect(window.localStorage.getItem(key)).toBe('game');
+    rerender(<Harness gamePlanApproved />);
+    await ready();
+    expect(current()).toBe('game');
+  });
+
+  it('falls back too when the plan turns out to have no numbered stages', async () => {
+    window.localStorage.setItem(key, 'plan');
+    plan = null;
+    render(<Harness />);
+    await waitFor(() => expect(current()).toBe('game'));
+    expect(window.localStorage.getItem(key)).toBe('game');
+  });
+});
+
+describe('opening the plan', () => {
+  it.each([
+    ['its file', PLAN],
+    ['what a turn did to its file', changeDiffItem('abc123', PLAN)],
+    ['the view itself', PANEL_PLAN_ROOT],
+  ])('goes to Plan when the chat opens %s', async (_name, name) => {
+    const { rerender } = render(<Harness />);
+    await ready();
+    rerender(<Harness openRequest={{ name, nonce: 1, origin: 'conversation' }} />);
+    await waitFor(() => expect(current()).toBe('plan'));
+    expect(panelShownItem()).toBeNull();
+  });
+
+  it('goes to Plan from the file list', async () => {
+    render(<Harness />);
+    await ready();
+    showLibraryFiles();
+    fireEvent.click(screen.getByTestId(`design-file-row-${PLAN}`).querySelector<HTMLElement>('.df-card-thumb, .df-row-name-btn')!);
+    expect(current()).toBe('plan');
+    expect(screen.queryByTestId('file-viewer')).toBeNull();
+  });
+
+  it('shows the file itself on request, with ← back to the plan', async () => {
+    render(<Harness />);
+    await ready();
+    showPanelView('Plan');
+    fireEvent.click(await screen.findByRole('button', { name: 'Open the file' }));
+    expect(panelShownItem()).toBe(PLAN);
+    expect(screen.getByTestId('file-viewer').textContent).toBe(PLAN);
+    fireEvent.click(screen.getByTestId('panel-stack-back'));
+    expect(panelShownItem()).toBeNull();
+    expect(current()).toBe('plan');
+  });
+
+  it('opens it as an ordinary file where there is no plan to show', async () => {
+    const { rerender } = render(<Harness gamePlanApproved={false} />);
+    rerender(<Harness gamePlanApproved={false} openRequest={{ name: PLAN, nonce: 1, origin: 'conversation' }} />);
+    await waitFor(() => expect(panelShownItem()).toBe(PLAN));
+    expect(current()).toBe('library');
+    rerender(<Harness gamePlanApproved={false} openRequest={{ name: PANEL_PLAN_ROOT, nonce: 2, origin: 'conversation' }} />);
+    await settle();
+    expect(panelShownItem()).toBe(PLAN);
+  });
+
+  it('never opens because a turn wrote it', async () => {
+    const { rerender } = render(<Harness />);
+    await ready();
+    rerender(<Harness openRequest={{ name: PLAN, nonce: 1 }} />);
+    await settle();
+    expect(current()).toBe('game');
+    showPanelView('Files');
+    expect(panelShownItem()).toBeNull();
+  });
+});
+
+describe('during a turn', () => {
+  it('locks the decisions for a turn of this conversation', async () => {
+    plan = waitingPlanView();
+    render(<Harness runInFlight />);
+    await ready();
+    showPanelView('Plan');
+    for (const button of screen.getAllByTestId('game-plan-yes')) expect(button).toBeDisabled();
+  });
+
+  it('and for one of another conversation of the same game', async () => {
+    plan = waitingPlanView();
+    runs = [{ id: 'r1', projectId: 'game', conversationId: 'other', status: 'running', createdAt: 1, updatedAt: 1 }];
+    render(<Harness />);
+    await ready();
+    showPanelView('Plan');
+    await waitFor(() => { for (const button of screen.getAllByTestId('game-plan-yes')) expect(button).toBeDisabled(); });
+  });
+
+  it('reads the plan again when it ends', async () => {
+    const { rerender } = render(<Harness runInFlight />);
+    await ready();
+    const before = planReads();
+    rerender(<Harness runInFlight={false} />);
+    await waitFor(() => expect(planReads()).toBe(before + 1));
+  });
+});

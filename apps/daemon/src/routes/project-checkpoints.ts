@@ -11,13 +11,26 @@ import { warnCheckpointFailureOnce } from '../projects/checkpoint-failure-log.js
 import { checkpointStore } from '../projects/checkpoint-store.js';
 import { CheckpointError, ProjectCheckpoints } from '../projects/checkpoints.js';
 import type { HttpDeps, PathDeps, RouteDeps } from '../server-context.js';
-import type { CheckpointFileChange, CheckpointRestoreScope, GetProjectCheckpointDiffResponse, GetProjectCheckpointFileDiffResponse } from '@openpixo/contracts';
+import type { CheckpointFileChange, CheckpointRestoreScope, GetProjectCheckpointDiffResponse, GetProjectCheckpointFileDiffResponse, ProjectCheckpoint } from '@openpixo/contracts';
 
 export interface RegisterProjectCheckpointRoutesDeps extends RouteDeps<'db' | 'authorizeProjectRequest' | 'authorizeProjectToolRequest'> {
   http: Pick<HttpDeps, 'requireLocalDaemonRequest' | 'sendApiError' | 'isLocalSameOrigin' | 'resolvedPortRef'>;
   paths: Pick<PathDeps, 'PROJECTS_DIR' | 'RUNTIME_DATA_DIR'>;
   isProjectBusy: (projectId: string) => boolean;
   publicFileMutations?: ProjectMutations;
+  planRestored?: PlanRestored;
+  /** Whether the app keeps the plan of this game (`GamePlanKeeper.keeps`). */
+  planKept?: (projectId: string) => boolean;
+}
+
+/** Takes the game's plan back with its files (`GamePlanKeeper.restored`). */
+export type PlanRestored = (projectId: string, at: number, keepRunIds?: readonly string[]) => Promise<void>;
+
+/** The files are already back by now, so a plan that cannot follow never fails the undo. */
+export async function restorePlanWith(planRestored: PlanRestored | undefined, projectId: string, checkpoint: ProjectCheckpoint, scope: CheckpointRestoreScope): Promise<void> {
+  const keep = scope === 'run' ? checkpoint.overlap?.runs.map(run => run.runId) ?? [] : [];
+  await planRestored?.(projectId, Date.parse(checkpoint.createdAt), keep)
+    .catch(error => console.warn('[game-plan] the plan did not go back with the files', { projectId, error }));
 }
 
 /** The HTTP boundary authorizes the selected project before reading any Git data. */
@@ -40,7 +53,7 @@ export function registerProjectCheckpointRoutes(app: Express, ctx: RegisterProje
         sendApiError(res, 400, 'CHECKPOINT_CONFIRM_REQUIRED', 'Confirm this project change first'); return;
       }
       const folder = resolveProjectDir(ctx.paths.PROJECTS_DIR, projectId, project.metadata);
-      const checkpoints = new ProjectCheckpoints(folder, writes ? undefined : abandoned.signal, checkpointStore(ctx.paths.RUNTIME_DATA_DIR, projectId));
+      const checkpoints = new ProjectCheckpoints(folder, writes ? undefined : abandoned.signal, checkpointStore(ctx.paths.RUNTIME_DATA_DIR, projectId), ctx.planKept?.(projectId));
       if (writes && !recheckUserApproval(req, res)) return;
       if (writes && ctx.isProjectBusy(projectId)) {
         sendApiError(res, 409, 'CHECKPOINT_BUSY', 'Wait for the project agent runs to finish'); return;
@@ -61,8 +74,10 @@ export function registerProjectCheckpointRoutes(app: Express, ctx: RegisterProje
       else if (action === 'diff') res.json(await checkpointDiff(checkpoints, String(req.params.checkpointId), req.query.path));
       else if (action === 'file') await sendCheckpointFile(res, checkpoints, String(req.params.checkpointId), req.query.path, req.query.side);
       else if (action === 'restore') {
-        const restored = await checkpoints.restore(String(req.params.checkpointId), { scope: restoreScope(req.body?.scope) });
+        const scope = restoreScope(req.body?.scope);
+        const restored = await checkpoints.restore(String(req.params.checkpointId), { scope });
         await recordRestoredVersions(ctx.paths.PROJECTS_DIR, projectId, project.metadata, folder, restored.restoredFiles);
+        await restorePlanWith(ctx.planRestored, projectId, restored.checkpoint, scope);
         res.json(restored);
       }
       else res.json(await checkpoints.enable());

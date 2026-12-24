@@ -1,5 +1,5 @@
 /* The 36px toolbar each panel view owns under the header (spec §3). Shared by
-   the three views so their toolbars line up; each view adds its own content. */
+   the views so their toolbars line up; each view adds its own content. */
 .toolbar {
   display: flex;
   align-items: center;

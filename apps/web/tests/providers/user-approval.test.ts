@@ -7,7 +7,7 @@ import { generateCloudMedia, quoteCloudMedia } from '../../src/providers/openpix
 import { quoteStudioRun, startStudioRun } from '../../src/providers/studio';
 import { setProjectStyleReference } from '../../src/providers/styles';
 import { approveArt, setArtBudget } from '../../src/state/art-budget';
-import { approveGamePlan } from '../../src/state/game-plan';
+import { approveGamePlan, decideGamePlanChange, GamePlanRequestError, markGameStage, resolveGamePlanFile } from '../../src/state/game-plan';
 import { purchaseStoreItem } from '../../src/state/store';
 
 /**
@@ -20,7 +20,7 @@ describe('user approvals on the web side', () => {
   let restoreHost: (() => void) | null = null;
   const sign = vi.fn(async ({ action, projectId }: { action: string; projectId: string | null }) =>
     ({ ok: true as const, token: `signed:${action}:${projectId ?? '-'}` }));
-  const fetchMock = vi.fn(async () => new Response(JSON.stringify({ project: {}, plan: {}, budget: null, runActive: false, ok: true, quoteId: 'q1', paid: false }), { status: 200 }));
+  const fetchMock = vi.fn(async () => new Response(JSON.stringify({ project: {}, plan: {}, view: {}, budget: null, runActive: false, ok: true, quoteId: 'q1', paid: false }), { status: 200 }));
 
   beforeEach(() => {
     sign.mockClear();
@@ -54,6 +54,10 @@ describe('user approvals on the web side', () => {
     restoreHost = installMockOpenPixoHost({ host: { approval: { sign } } });
     const cases: Array<[() => Promise<unknown>, string]> = [
       [() => approveGamePlan('p1', { messageId: 'm', content: 'reviewed' }), 'signed:game-plan-approve:p1'],
+      [() => decideGamePlanChange('p1', 'c1', { decision: 'approve', after: null }), 'signed:game-plan-change:p1'],
+      [() => decideGamePlanChange('p1', 'c1', { decision: 'take-back' }), 'signed:game-plan-change:p1'],
+      [() => markGameStage('p1', 's2', true), 'signed:game-plan-change:p1'],
+      [() => resolveGamePlanFile('p1', 'restore'), 'signed:game-plan-change:p1'],
       [() => setArtBudget('p1', 40), 'signed:art-budget-change:p1'],
       [() => approveArt('p1', 4), 'signed:art-approve:p1'],
       [() => quoteCloudMedia('p1', 'openpixo-image', { prompt: 'a slime' }), 'signed:media-quote:p1'],
@@ -87,6 +91,26 @@ describe('user approvals on the web side', () => {
     await approveGamePlan('p1', { messageId: 'm', content: 'reviewed' });
     expect(sentHeader()).toBeNull();
     expect(sign).not.toHaveBeenCalled();
+  });
+
+  it('sends each decision about the plan to its own route, and keeps the status and code of a refusal', async () => {
+    await decideGamePlanChange('p 1', 'c/1', { decision: 'take-back' });
+    await markGameStage('p 1', 's2', false);
+    await resolveGamePlanFile('p 1', 'accept', 'h1');
+    await resolveGamePlanFile('p 1', 'restore');
+    expect(fetchMock.mock.calls.map((call) => {
+      const [url, init] = call as unknown as [string, RequestInit];
+      return [init.method, url, JSON.parse(String(init.body))];
+    })).toEqual([
+      ['POST', '/api/projects/p%201/game-plan/changes/c%2F1', { decision: 'take-back' }],
+      ['POST', '/api/projects/p%201/game-plan/stages/s2', { finished: false }],
+      ['POST', '/api/projects/p%201/game-plan/file', { resolution: 'accept', hash: 'h1' }],
+      ['POST', '/api/projects/p%201/game-plan/file', { resolution: 'restore' }],
+    ]);
+    fetchMock.mockResolvedValueOnce(Response.json({ error: { code: 'RUN_ACTIVE', message: 'wait' } }, { status: 409 }));
+    const refused = await markGameStage('p1', 's2', true).catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(GamePlanRequestError);
+    expect(refused).toMatchObject({ status: 409, code: 'RUN_ACTIVE', message: 'wait' });
   });
 
   it('still sends the request when the host could not sign', async () => {

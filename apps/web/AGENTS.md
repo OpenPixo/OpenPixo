@@ -62,7 +62,7 @@ Preserve the single turn-end line for `context_compacted`. The daemon handles ru
 - `TurnSkills` lists skills loaded through `skills_loaded` or actually read, excluding mere prompt listings. A [named sub-skill](../../specs/current/secondary-skills.md) replaces the parent with `parent › topic`. See `runtime/chat/turn-skills.ts`.
 - `AssistantMessage` offers Continue remaining tasks on the latest eligible run turn with continuable tasks and a callback. A pending complete question form takes priority. Later host notifications must not steal the action.
 - Keep `mcp_connection` diagnostics in run events and CLI output, out of live and restored chat.
-- `GamePlanBar`, `ArtBudgetLine` and `ArtRequestCard` present user decisions. Keep enforcement in the daemon. Read [game planning](../../docs/game-planning.md) and [art spending](../../docs/hosted-media-and-art-budget.md).
+- `GamePlanBar`, `GamePlanChangeLine`, the Plan view (`components/game-plan/`), `ArtBudgetLine` and `ArtRequestCard` present user decisions. Keep enforcement in the daemon. The Plan view shows the daemon's `view` of the plan and works nothing out from the chat or the file. Above the composer the user gets one question at a time: an unapproved art card in the chat, then the plan (`runtime/chat/plan-question.ts`), then the next stage. An unanswered question form does not hold the plan's question back. `TurnPlanChanges` names a turn's plan changes. The plan file is never a file row or card. Read [game planning](../../docs/game-planning.md) and [art spending](../../docs/hosted-media-and-art-budget.md).
 
 ## Commands
 

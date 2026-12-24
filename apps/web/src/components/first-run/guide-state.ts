@@ -1,7 +1,7 @@
 // The rules of the first-login walkthrough and its one-time hints, over facts
 // the project page already has. No DOM and no requests: `ProjectGuide.tsx` draws.
-import { gamePlanIsPending, parseArtRequest, type FirstRunGuidePrefs, type FirstRunHint, type ProjectMetadata } from '@openpixo/contracts';
-import { nextStageOffer } from '../../runtime/chat/next-stage';
+import { gamePlanIsPending, parseArtRequest, type FirstRunGuidePrefs, type FirstRunHint, type GamePlanView, type ProjectMetadata } from '@openpixo/contracts';
+import { currentGameStage, nextStageOffer } from '../../runtime/chat/next-stage';
 import type { ChatMessage } from '../../types';
 import { SAMPLE_TEMPLATE_ID } from '../new-game/wizard-state';
 import { cloudCanSpend, HOSTED_AGENT_ID, readyAgentSource } from '../onboarding/setup-readiness';
@@ -69,15 +69,19 @@ export function firstRunHint(input: {
   metadata: Pick<ProjectMetadata, 'templateId' | 'gamePlan' | 'gameRunSucceededAt' | 'engineProfile'> | null | undefined;
   messages: readonly MessageFacts[];
   running: boolean;
+  /** How far each stage is, once the project page has read it. */
+  plan?: GamePlanView | null;
 }): FirstRunHint | null {
-  const { guide, metadata, messages, running } = input;
+  const { guide, metadata, messages, running, plan = null } = input;
   if (!guide || running || !metadata || metadata.templateId === SAMPLE_TEMPLATE_ID) return null;
   const unseen = (hint: FirstRunHint) => !guide.hintsSeen?.includes(hint);
   const latest = messages[messages.length - 1];
   const reply = latest?.role === 'assistant' && latest.runStatus === 'succeeded' ? latest.content : '';
   if (unseen('art') && reply && parseArtRequest(reply)) return 'art';
   if (unseen('plan') && gamePlanIsPending(metadata) && reply) return 'plan';
-  if (unseen('stage') && nextStageOffer(metadata.gamePlan, reply)) return 'stage';
+  // The hint says to play the stage that is ready. The offer can also be to start one, or say what a stage still lacks.
+  if (unseen('stage') && nextStageOffer(metadata.gamePlan, reply, plan)
+    && (!plan || currentGameStage(plan)?.state === 'ready')) return 'stage';
   // Sharing comes after the user has been told to try a stage, and has run one.
   if (unseen('share') && !unseen('stage') && metadata.gamePlan?.status === 'approved'
     && Number.isFinite(metadata.gameRunSucceededAt)

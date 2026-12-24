@@ -1,0 +1,79 @@
+/*
+ * What the plan asks the user above the composer. Owner: GamePlanChangeLine.
+ * Same quiet strip as the next-stage and art budget lines. The words get the width first;
+ * in a narrow pane the buttons go under them.
+ */
+.collapsible {
+  flex: none;
+}
+
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 0 8px 6px;
+  padding: 7px 7px 7px 12px;
+  border: var(--chat-stroke) solid var(--chat-border-soft);
+  border-radius: var(--chat-radius);
+  background: var(--chat-bg-subtle);
+  /* The composer slot lets clicks through to the chat log behind it. */
+  pointer-events: auto;
+}
+
+.text {
+  flex: 1 1 220px;
+  min-width: 0;
+  font-size: var(--chat-t-mini);
+  line-height: 20px;
+}
+
+.title,
+.quote,
+.next,
+.failed {
+  margin: 0;
+}
+
+/* Read in full: it is what the user says yes to. */
+.title {
+  color: var(--chat-text-strong);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.title:focus {
+  outline: none;
+}
+
+.count {
+  margin-left: 4px;
+  color: var(--chat-text-muted);
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+/* The user's own words, to recognise the change by. The Plan view has more of them. */
+.quote {
+  overflow: hidden;
+  color: var(--chat-text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* What to do now, read in full. */
+.next {
+  color: var(--chat-text-muted);
+}
+
+.failed {
+  color: var(--chat-red);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-left: auto;
+}

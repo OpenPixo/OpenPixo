@@ -1,0 +1,38 @@
+/* 消息里「改了计划：…」那一行,长相同 TurnSkills。只消费 --chat-*(chat/AGENTS.md §2)。 */
+.line {
+  margin: 6px 0;
+  color: var(--chat-text-muted);
+  font-size: var(--chat-t-mini);
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+button.open {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  padding: 0;
+  border: 0;
+  border-radius: var(--chat-radius-sm);
+  background: none;
+  font: inherit;
+  font-size: var(--chat-t-mini);
+  line-height: 20px;
+  text-align: start;
+  white-space: normal;
+  cursor: pointer;
+}
+button.open:hover {
+  color: var(--chat-text-strong);
+}
+button.open:focus-visible {
+  outline: 2px solid var(--chat-accent);
+  outline-offset: 2px;
+}
+
+/* 一段连续的文字:阶段名长的时候接着折行 */
+.icon {
+  margin-right: 6px;
+  color: var(--chat-text-soft);
+  vertical-align: -2px;
+}

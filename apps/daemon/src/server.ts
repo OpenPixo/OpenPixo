@@ -515,6 +515,7 @@ import { registerGameTemplateRoutes } from './routes/game-templates.js';
 import { registerGameSetupRoutes } from './routes/game-setup.js';
 import { registerGamePlanRoutes } from './routes/game-plan.js';
 import { gameEngineOptions, gamePlanPromptInput, planArtStyles } from './game/plan.js';
+import { GamePlanKeeper } from './game/plan-keeper.js';
 import { listGameTemplates } from './game/templates.js';
 import { gameToolResolver } from './game/verify.js';
 import { detectEngineProfile } from './game/engine-detect.js';
@@ -2457,6 +2458,11 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
   // The game routes register below. A run that ends makes the game Run started there serve
   // what it changed (D4); before they exist there is no such game.
   let refreshGamePreview: ((projectId: string, files: readonly string[]) => Promise<boolean>) | null = null;
+  const gamePlanKeeper = new GamePlanKeeper({
+    db, projectsRoot: PROJECTS_DIR, artifactsRoot: ARTIFACTS_DIR,
+    isRunActive: (runId) => design.runs.list({ status: 'active' }).some((run) => run.id === runId),
+    onChange: (event) => { emitProjectEvent(event.projectId, event); },
+  });
   const internalRunCreation = createInternalRunCreationService({
     runs: design.runs,
     claimAssistantMessage: (run, options) =>
@@ -2464,7 +2470,12 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     analyticsLifecycle: runAnalyticsLifecycle,
     checkpointRun: createRunCheckpointHook({ projectDirectory: checkpointProjectDirectoryResolver({ db, PROJECTS_DIR }), store: (projectId) => checkpointStore(RUNTIME_DATA_DIR, projectId), runs: design.runs,
       reportedWrites: (run) => reportedRunFileWrites(run),
-      onRunChanges: ({ projectId, changes }) => refreshGamePreview?.(projectId, changes.map(change => change.path)) }),
+      onRunChanges: ({ projectId, changes }) => refreshGamePreview?.(projectId, changes.map(change => change.path)),
+      planKept: (projectId) => gamePlanKeeper.keeps(projectId),
+      // However a run ends, its edit of the plan is read and the stage it built is marked.
+      onRun: (run, changed) => {
+        void design.runs.wait(run).then(() => gamePlanKeeper.endRun(run, changed)).catch((error) => console.warn('[game-plan] could not settle a run', { runId: run.id, error }));
+      } }),
   });
   // Runs are process-local, but their terminal obligations are durable. On a
   // fresh daemon boot, repair stale message rows and replay any PostHog or
@@ -2860,6 +2871,8 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
   const projectCreatePreparationTimeoutMs = projectCreatePreparationTimeoutMsFromEnv();
       registerProjectRoutes(app, {
     db,
+    planCopied: gamePlanKeeper.copied.bind(gamePlanKeeper),
+    planLeaves: gamePlanKeeper.leave.bind(gamePlanKeeper),
     publicFileMutations,
     projectHolds: {
       release: async (projectId: string) => {
@@ -2930,8 +2943,8 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
   registerProjectEngineRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest });
   const projectAssetRoutes = registerProjectAssetRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest });
   registerProjectNextStepsRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, mediaAssetCount: projectAssetRoutes.mediaAssetCount });
-  registerProjectCheckpointRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, publicFileMutations, isProjectBusy: checkpointProjectBusyReader(design.runs) });
-  registerConversationRewindRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, publicFileMutations, isProjectBusy: checkpointProjectBusyReader(design.runs) });
+  registerProjectCheckpointRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, publicFileMutations, isProjectBusy: checkpointProjectBusyReader(design.runs), planRestored: gamePlanKeeper.restored.bind(gamePlanKeeper), planKept: gamePlanKeeper.keeps.bind(gamePlanKeeper) });
+  registerConversationRewindRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, publicFileMutations, isProjectBusy: checkpointProjectBusyReader(design.runs), planRestored: gamePlanKeeper.restored.bind(gamePlanKeeper), planKept: gamePlanKeeper.keeps.bind(gamePlanKeeper) });
   registerAssetOpRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest });
   registerProjectExtensionRoutes(app, {
     db,
@@ -2987,7 +3000,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
   });
   // Ahead of the media and recipe routes: it guards what an agent spends before approval.
   registerGamePlanRoutes(app, {
-    db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, gameFunnel,
+    db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, gameFunnel, planKeeper: gamePlanKeeper,
     templatesRoot: gameTemplatesRoot,
     sdkRoot: gameSdkRoot,
     isProjectBusy: checkpointProjectBusyReader(design.runs),
@@ -3818,6 +3831,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     hostedRun = false,
     cloudTools = [],
     planTool = true,
+    approvedPlan,
     projectExtensions,
   }) => {
     const project =
@@ -4004,7 +4018,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       baseDir: cwd ?? PROJECT_ROOT,
       ...gamePromptProjectInputs(metadata),
       engineProfile: planEngineProfile,
-      ...(metadata?.gamePlan ? { gamePlan } : {}),
+      ...(metadata?.gamePlan ? { gamePlan: gamePlan && approvedPlan ? { ...gamePlan, approvedPlan: approvedPlan.text, planFile: approvedPlan.file } : gamePlan } : {}),
       gameExperience: appConfigForPrompt?.gameExperience ?? null,
       artStyle: (() => {
         const style = projectId ? getProjectArtStyle(db, PROJECT_ROOT, projectId, typeof locale === 'string' ? locale : undefined).style : null;
@@ -4072,6 +4086,13 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
   const firstScreenNote = !turn.workNotes || typeof projectId !== 'string' || !projectId ? ''
     : await firstScreenTurnNote({ artifactsRoot: ARTIFACTS_DIR, projectsRoot: PROJECTS_DIR, projectId, metadata: projectRecord?.metadata });
   const turnHasPlanTool = Boolean(def) && readOnlyTurnHasPlanTool({ def, toolToken: toolTokenGrant?.token, cwd, projectId });
+  // The approved plan as this conversation carries it, and where it stands this turn. Without one the recorded text is used as before.
+  const textOnly = (def?.streamFormat ?? 'plain') === 'plain';
+  const planTurn = typeof projectId === 'string' && projectId && projectRecord?.metadata?.gamePlan?.status === 'approved'
+    ? await gamePlanKeeper.startTurn({ projectId, run, agentId, readOnly: turn.readOnly, planTool: turn.readOnly && turnHasPlanTool,
+        passive: textOnly || chatBody.purpose === 'compact' })
+        .catch((error) => { console.warn('[game-plan] a turn started without the plan file', { projectId, error }); return null; })
+    : null;
   const promptContext = await composeDaemonSystemPrompt({
         agentId,
         projectId,
@@ -4087,6 +4108,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         hostedRun: Boolean(openpixoAgentRunModel),
         cloudTools: openpixoAgentRunModel && toolTokenGrant ? await cloudSkills.toolsForHostedRun() : [],
         planTool: turnHasPlanTool,
+        ...(planTurn ? { approvedPlan: { text: planTurn.approvedPlan, file: !textOnly } } : {}),
         // Plan §3.M2 / §3.V1 — forward the run's snapshot id so the
         // prompt composer can splice in `## Active stage` blocks.
         // Default ON; set PIXO_BUNDLED_ATOM_PROMPTS=0 to opt out.
@@ -4825,7 +4847,8 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         artBudgetFacts.turnNote,
         // Static per plan status, but resumed sessions skip the stable prompt: see `renderGamePlanTurnNote`.
         turn.modeNote
-          ?? renderGamePlanTurnNote(projectRecord?.metadata?.gamePlan?.status, typeof locale === 'string' ? locale : undefined),
+          ?? renderGamePlanTurnNote(projectRecord?.metadata?.gamePlan?.status, typeof locale === 'string' ? locale : undefined, planTurn),
+        planTurn?.note,
         firstScreenNote,
         renderProjectNotesTurnNote(openCodeProjectNotes.changedSinceSnapshot),
         includeStableInstructions ? systemPrompt : '',

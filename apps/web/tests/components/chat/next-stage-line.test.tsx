@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { GamePlanView, GameStageView } from '@openpixo/contracts';
 import { NextStageLine } from '../../../src/components/chat/NextStageLine';
+import { planFile, planView } from '../../helpers/game-plan';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -31,9 +33,16 @@ describe('the next-stage offer', () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ stageReview: { messageId: 'turn', status: 'needs-replay' } })));
     const onStart = vi.fn(async () => true);
     render(<NextStageLine projectId="p1" conversationId="c1" messageId="turn" plan={approved} latestReply={reply} streaming={false} onStart={onStart} />);
-    await screen.findByText(/passing input playtest/);
+    await screen.findByText(/has not played this version through without errors yet/);
     fireEvent.click(screen.getByTestId('next-stage-start'));
     expect(onStart).not.toHaveBeenCalled();
+  });
+
+  it('says that the AI still has to write down how the stage came out', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ stageReview: { messageId: 'turn', status: 'needs-record' } })));
+    render(<NextStageLine projectId="p1" conversationId="c1" messageId="turn" plan={approved} latestReply={reply} streaming={false} onStart={vi.fn(async () => true)} />);
+    await screen.findByText(/has not written down yet how this stage came out/);
+    expect(screen.getByTestId('next-stage-start').hasAttribute('disabled')).toBe(true);
   });
 
   // 合兵守堤 run, 2026-12-21: the button stayed disabled with a generic line after a later stage changed the first screen.
@@ -49,7 +58,7 @@ describe('the next-stage offer', () => {
   it('keeps the plain comparison hint for a first screen never compared', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ stageReview: { messageId: 'turn', status: 'needs-comparison', firstScreen: { status: 'pending' } } })));
     render(<NextStageLine projectId="p1" conversationId="c1" messageId="turn" plan={approved} latestReply={reply} streaming={false} onStart={vi.fn(async () => true)} />);
-    await screen.findByText(/Compare the first playable screen with its reference/);
+    await screen.findByText(/has not compared the first screen with the picture you chose yet/);
   });
 
   it.each([
@@ -69,5 +78,54 @@ describe('the next-stage offer', () => {
     await waitFor(() => expect(screen.getByTestId('next-stage-start').hasAttribute('disabled')).toBe(false));
     fireEvent.click(screen.getByTestId('next-stage-start'));
     await screen.findByRole('alert');
+  });
+});
+
+describe('for a plan the app keeps', () => {
+  /** The storm, stage 3 of 4, as far as the test says. */
+  const at = (stage: Partial<GameStageView>, over: Partial<GamePlanView> = {}): GamePlanView => {
+    const view = planView(over);
+    return { ...view, stages: view.stages.map((item) => (item.id === 's3' ? { ...item, ...stage } : item)) };
+  };
+  const line = () => screen.getByTestId('next-stage-line');
+  const start = () => screen.getByTestId('next-stage-start');
+
+  it('takes the stage from the plan at once, whatever the reply is labelled', async () => {
+    // The user had a stage added since: the reply still counts three stages, the plan four.
+    const { onStart } = renderLine({ view: at({ state: 'ready' }), latestReply: 'Stage 3 of 3: The storm\n\nDone.\nStage complete.' });
+    expect(line()).toHaveAttribute('aria-hidden', 'false');
+    expect(start()).toHaveTextContent('Continue stage 4 of 4 in a new conversation');
+    expect(start()).toBeEnabled();
+    expect(fetch).not.toHaveBeenCalled();
+    fireEvent.click(start());
+    await waitFor(() => expect(onStart).toHaveBeenCalledTimes(1));
+  });
+
+  it.each([
+    ['built-note', 'has not written down yet how this stage came out'],
+    ['playtest', 'has not played this version through without errors yet'],
+  ] as const)('says in words what the stage still lacks: %s', (missing, words) => {
+    renderLine({ view: at({ missing: [missing] }) });
+    expect(line().textContent).toContain(words);
+    expect(start()).toBeDisabled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('asks only which screen has to be compared again', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ stageReview: { messageId: 'turn', status: 'needs-comparison',
+      firstScreen: { status: 'stale', screen: 'prepare', changed: ['inventory'] } } })));
+    render(<NextStageLine projectId="p1" conversationId="c1" messageId="turn" plan={approved} view={at({ missing: ['comparison'] })} latestReply={reply} streaming={false} onStart={vi.fn(async () => true)} />);
+    expect(line().textContent).toContain('has not compared the first screen with the picture you chose yet');
+    await screen.findByText(/^The first screen \(prepare\) was compared before/);
+    expect(start()).toBeDisabled();
+  });
+
+  it.each([
+    ['once every stage is finished', planView({ currentStageId: null, stages: planView().stages.map((item) => ({ ...item, state: 'done' as const })) })],
+    ['while the stage is only partly built', at({ state: 'doing' })],
+    ['while the plan asks the user something', at({ state: 'ready' }, { file: planFile({ status: 'changed' }) })],
+  ])('stays closed %s', (_name, view) => {
+    renderLine({ view });
+    expect(line()).toHaveAttribute('aria-hidden', 'true');
   });
 });

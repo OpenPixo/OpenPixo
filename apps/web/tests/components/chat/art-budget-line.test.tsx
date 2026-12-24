@@ -95,6 +95,20 @@ describe('the art budget line', () => {
     expect(isOpen()).toBe(true);
   });
 
+  it('steps back while the plan asks something, but not while the user is changing it', async () => {
+    stubDaemon(state());
+    const { rerender } = renderLine({ quiet: true });
+    await waitFor(() => expect(screen.getByTestId('art-budget-summary').textContent).toContain('12 of 100'));
+    expect(isOpen()).toBe(false);
+    const again = (quiet: boolean) => rerender(<ArtBudgetLine projectId="p1" plan={approved} streaming={false} quiet={quiet} />);
+    again(false);
+    expect(isOpen()).toBe(true);
+    fireEvent.click(screen.getByTestId('art-budget-change'));
+    again(true);
+    expect(isOpen()).toBe(true);
+    expect(screen.getByTestId('art-budget-input')).toBeTruthy();
+  });
+
   it('stays available during planning independently of the plan approval bar', async () => {
     stubDaemon(state({ budget: null }));
     renderLine({ plan: { status: 'planning' as const, startedAt: 1 } });

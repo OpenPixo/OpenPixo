@@ -12,7 +12,7 @@ export const READ_ONLY_TURN_CLAUDE_DISALLOWED_TOOLS = [
 
 /** Required by the host planning tool. The daemon checks the project, budget and phase again. */
 export const READ_ONLY_TURN_TOOL_OPERATIONS = [
-  'approvals:request', 'project:next-steps:read', 'game:tuning:read', 'game:content:read', 'checkpoint:read',
+  'approvals:request', 'project:next-steps:read', 'game:plan:edit', 'game:tuning:read', 'game:content:read', 'checkpoint:read',
   'style:read', 'style:write', 'asset:read', 'image:look', 'cloud:tool', 'media:generate', 'deliverable-syntax:check',
 ] as const;
 

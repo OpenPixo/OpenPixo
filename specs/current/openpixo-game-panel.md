@@ -21,6 +21,9 @@ User direction 2026-11-06: too much at once, unclear what you are looking at.
 - 改动's list opens with "N files changed, +a −b". An image that was only added or
   only deleted shows one side, not an empty "before" box.
 
+A game with an approved plan has a view for it (§6a). A project without one, or whose
+plan has no numbered stages, does not show the view.
+
 ## 1. Why
 
 User direction, 2026-11-03: the right side panel "still not ideal". Review at
@@ -41,7 +44,8 @@ side pane.
 
 ## 2. Decisions (user, 2026-11-03)
 
-1. Direction: game-first panel with three views — 游戏 / 改动 / 资源库.
+1. Direction: game-first panel with three views — 游戏 / 改动 / 资源库. A game with a
+   plan has a fourth, 计划 (added 2026-12-25, §6a).
 2. Auto-follow: **badge only.** 改动 shows a count badge while the agent
    works; the panel never switches view on its own.
 3. Opened files: **in place, with back.** A file, image or diff replaces the
@@ -54,7 +58,7 @@ side pane.
 ## 3. Layout
 
 ```
-┌ [游戏] [改动 •3] [资源库]            engine ⟲ ⋯ ⤢ ┐  48px header
+┌ [游戏] [计划] [改动 •3] [资源库]     engine ⟲ ⋯ ⤢ ┐  48px header
 ├───────────────────────────────────────────────────┤
 │  view body (each view owns its own 36px toolbar)  │
 └───────────────────────────────────────────────────┘
@@ -62,8 +66,9 @@ side pane.
 
 Header, left to right:
 
-1. View switcher: 游戏 · 改动 · 资源库 (segmented control, `--shell-radius`,
-   active item `--accent`). 改动 carries the badge from §5.
+1. View switcher: 游戏 · 计划 · 改动 · 资源库 (segmented control, `--shell-radius`,
+   active item `--accent`). 改动 carries the badge from §5. 计划 is there only for a
+   game with a plan (§6a) and counts the changes that wait for the user's yes.
 2. Engine chip (dropped below 520px panel width, as today).
 3. Checkpoints (⟲) — existing `ProjectCheckpointHistory`.
 4. ⋯ menu: 项目扩展 (the former 扩展 section, as a sheet), terminals and side
@@ -222,6 +227,32 @@ files    M scripts/player.gd        +12 −3
 - `FilesPanel.tsx` (2,326 lines) is split while being merged: list/grid
   rendering, filters and folder actions become separate modules; behaviour
   owned by tests stays.
+
+## 6a. 计划 view
+
+Shows the approved plan of the game, so the user can see what was agreed, how far it is
+and what changed since. Rules and routes: [the plan file](../../docs/game-planning.md#the-plan-file).
+The view shows the daemon's record. It works nothing out from the chat or the file.
+
+- **Stages**, in order, each with how far it is. The current one is open and shows its
+  text and, once built, how it came out. A stage the agent called complete that the app
+  does not count says what is missing. In an engine the app cannot play, the view says
+  that the user's own try is the check.
+- **Finish or reopen** a stage by hand. Finishing is not offered while the app waits for the
+  note on how the stage came out.
+- **Changes that wait for a yes** are decided at the stage they are about, with what the
+  plan said before and says now. More pictures are named with both numbers, or with the plan's
+  words when the new amount is not a plain number. The chat offers the same decision above the
+  message box. When the plan is full, it asks about the stage to drop before the one to add.
+- **All changes**, newest first, each with the user's message it came from and what became
+  of it: waiting, in the plan, built, taken back or undone. One that is not built yet can
+  be taken back.
+- **An edit made outside a turn** shows what differs, and the user accepts it or puts the
+  app's copy back. The answer is for the version shown, so a newer edit is asked about again.
+  A file that cannot be read says why. When the AI left it that way, the view says that the AI
+  repairs it with the next message.
+- Decisions wait while the project has a run, because the daemon refuses them then.
+- A turn that writes the plan file never opens it as a file. The plan has this view.
 
 ## 7. Removed or moved
 

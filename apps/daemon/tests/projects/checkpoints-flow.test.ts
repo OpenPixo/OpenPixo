@@ -160,11 +160,27 @@ describe('checkpoint HTTP and physical run boundaries', () => {
   it('logs snapshot errors and still runs the requested agent', async () => {
     const warn = vi.fn();
     const starter = vi.fn(async () => 'agent ran');
+    const onRun = vi.fn<(run: { id: string }, changed: Promise<readonly string[] | null>) => void>();
     const hook = createRunCheckpointHook({ projectDirectory: () => { throw new Error('folder unavailable'); },
-      runs: { wait: async () => {}, isTerminal: () => false }, warn });
+      runs: { wait: async () => {}, isTerminal: () => false }, warn, onRun });
     expect(await hook({ id: 'run-1', projectId: 'project-1', status: 'queued' }, { body: {}, requestAnalyticsContext: null }, starter)).toBe('agent ran');
+    // Nobody can say what changed, which is not the same as nothing.
+    expect(await onRun.mock.calls[0]![1]).toBeNull();
     expect(warn).toHaveBeenCalled();
     expect(starter).toHaveBeenCalledOnce();
+  });
+
+  it.each(['the agent does not start', 'the user stopped it before', 'the observer fails'])('says what a run changed also when %s', async (how) => {
+    await new ProjectCheckpoints(folder).enable();
+    const run = { id: 'run-1', projectId: 'project-1', status: 'queued', cancelRequested: how === 'the user stopped it before' };
+    let changed!: Promise<readonly string[] | null>;
+    const hook = createRunCheckpointHook({ projectDirectory: () => folder, runs: { wait: async () => {}, isTerminal: () => false }, warn: vi.fn(),
+      onRun: (_run, paths) => { changed = paths; if (how === 'the observer fails') throw new Error('no'); } });
+    const running = hook(run, { body: {}, requestAnalyticsContext: null }, async () => { throw new Error('no such agent'); });
+    // It is told before anything is awaited, so before the run can end.
+    expect(changed).toBeInstanceOf(Promise);
+    await running.catch(() => {});
+    expect(await changed).toEqual([]);
   });
 
   it('reports unavailable when an untracked nested Git repository would make the snapshot incomplete', async () => {

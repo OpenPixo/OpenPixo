@@ -9,6 +9,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { UserMessageImpl } from '../../../src/components/ChatPane';
+import { useGamePlan } from '../../../src/components/game-plan/useGamePlan';
+import { planView } from '../../helpers/game-plan';
 
 const t = ((key: string) => key) as never;
 const message = { id: 'u1', role: 'user', content: 'make the jump higher', createdAt: Date.UTC(2026, 10, 8) } as never;
@@ -60,6 +62,18 @@ describe('editing a sent message', () => {
     fireEvent.change(box, { target: { value: 'make the jump twice as high' } });
     await act(async () => { fireEvent.keyDown(box, { key: 'Enter' }); });
     expect(onEdit).toHaveBeenCalledWith(message, 'make the jump twice as high', true);
+  });
+
+  it('says that the plan goes back with the files, in a game that has one', async () => {
+    stubCheckpoints(['run-1']);
+    renderMessage(vi.fn(), 'run-1', 'p-planned');
+    fireEvent.click(screen.getByTestId('user-message-edit'));
+    await screen.findByText('chat.editRestoreFiles');
+    // The Plan view beside the chat has read it.
+    function Panel() { useGamePlan('p-planned', { enabled: true, running: false }); return null; }
+    vi.mocked(globalThis.fetch).mockImplementation(async () => Response.json({ plan: null, view: planView() }));
+    render(<Panel />);
+    expect(await screen.findByText('chat.editRestoreFilesAndPlan')).toBeTruthy();
   });
 
   it('keeps the files when the user unticks the box', async () => {
