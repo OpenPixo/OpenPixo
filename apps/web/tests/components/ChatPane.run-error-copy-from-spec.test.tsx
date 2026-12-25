@@ -257,6 +257,13 @@ describe('S30 · 够不上「地区拦截」的成因,不许被说成地区不�
 });
 
 
+it('套餐用量恢复的时间也说中文，不夹 CLI 的英文', () => {
+  renderFailure('RATE_LIMITED', 'usage_limit', "You've hit your usage limit. Please try again in 2 hours.");
+  const body = screen.getByTestId('chat-run-error-description').textContent;
+  expect(body).toContain('还要 2小时 才恢复');
+  expect(body).not.toContain('hours');
+});
+
 describe('S30 · region copy follows the structured verdict, not raw English', () => {
   it('does not reinterpret a generic old-daemon 403 detail in the UI', () => {
     renderFailure(

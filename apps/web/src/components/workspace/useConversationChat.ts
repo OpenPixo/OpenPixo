@@ -13,6 +13,7 @@ import {
   createBufferedTextUpdates,
   finalizeActiveAssistantMessagesOnStop,
   resolveRetryTarget,
+  retryHistory,
   resolveSucceededRunStatus,
 } from '../ProjectView';
 import type {
@@ -232,9 +233,7 @@ export function useConversationChat(
         startedAt,
       };
 
-      const history = retryTarget
-        ? [...retryTarget.priorMessages, userMsg]
-        : [...messagesRef.current, userMsg];
+      const history = retryTarget ? retryHistory(retryTarget) : [...messagesRef.current, userMsg];
       // Provider context repeats the original request without its failed
       // output. The visible transcript retains that failed attempt unchanged.
       const nextMessages = retryTarget

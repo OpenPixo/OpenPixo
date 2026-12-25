@@ -1405,7 +1405,7 @@ export function userRequestBeforeAssistantMessage(
       // A missing anchor makes the subquery NULL, so `position < NULL` matches
       // nothing and the caller correctly gets null instead of the latest turn.
       `SELECT content FROM messages
-        WHERE conversation_id = ? AND role = 'user'
+        WHERE conversation_id = ? AND role = 'user' AND steered_run_id IS NULL
           AND position < (SELECT position FROM messages WHERE id = ?)
         ORDER BY position DESC LIMIT 1`,
     )

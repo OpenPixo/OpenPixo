@@ -85,6 +85,7 @@ import { QuickSwitcher } from './QuickSwitcher';
 import { useWorkspaceTabsDockRef } from './workspaceTabsDock';
 import { AnimatePresence } from 'motion/react';
 import type { ChatMessage } from '../types';
+import { isSteeredMessage } from '../runtime/chat/review-turn';
 import { runProgressSteps } from '../runtime/run-progress';
 
 type TranslateFn = (key: keyof Dict, vars?: Record<string, string | number>) => string;
@@ -534,6 +535,7 @@ export function FileWorkspace({
     if (!runInFlight) return null;
     for (let i = messages.length - 1; i >= 0; i--) {
       const message = messages[i]!;
+      if (isSteeredMessage(message)) continue;
       if (message.role === 'user') return null;
       if (message.role !== 'assistant') continue;
       return message.endedAt ? null : message.startedAt ?? null;

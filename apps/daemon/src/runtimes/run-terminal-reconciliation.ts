@@ -306,6 +306,11 @@ function reconcileMessages(
           SET run_status = ?, ended_at = COALESCE(ended_at, ?)
         WHERE id = ? AND run_status IN ('queued', 'running')`,
     ).run(status, state?.updatedAt ?? now, row.id);
+    // The daemon ended before `reconcileAssistantMessageOnRunEnd` could say who cancelled. Without
+    // an origin the chat takes a canceled reply for the user's own stop.
+    if (status === 'canceled' && state?.cancelOrigin) {
+      db.prepare('UPDATE messages SET cancel_origin = ? WHERE id = ?').run(state.cancelOrigin, row.id);
+    }
     appendMessageStatusEvent(db, row.id, status === 'failed'
       ? reconciledErrorEvent(state)
       : { label: status, detail: RECONCILED_STATUS_MESSAGE });

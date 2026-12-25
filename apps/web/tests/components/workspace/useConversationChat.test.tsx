@@ -209,6 +209,18 @@ describe('G9 side-chat retries preserve the persisted failed turn', () => {
     expect(hook.result.current.messages.filter((message) => message.role === 'user')).toEqual([originalUser]);
   });
 
+  it('sends what the user passed into the failed turn along with the original prompt', async () => {
+    const passedIn: ChatMessage = { id: 'passed-in', role: 'user', content: 'and keep it short', createdAt: 1500, steeredRunId: 'original-run' };
+    persisted.set(passedIn.id, passedIn);
+    const hook = renderHook(() => useConversationChat(projectId, conversationId, {
+      config: { ...config, agentId: 'amr' }, agentsById: new Map(), locale: 'en', sessionMode: 'chat',
+    }));
+    await waitFor(() => expect(hook.result.current.loading).toBe(false));
+    act(() => hook.result.current.onRetry(originalFailure));
+    expect(mockedStreamViaDaemon).toHaveBeenCalledOnce();
+    expect(mockedStreamViaDaemon.mock.calls[0]![0]).toMatchObject({ userMessageId: originalUser.id, history: [originalUser, passedIn] });
+  });
+
   it('keeps the original failed message while the accepted retry is pending', async () => {
     const hook = await loadSideChat();
     act(() => hook.result.current.onRetry(originalFailure));

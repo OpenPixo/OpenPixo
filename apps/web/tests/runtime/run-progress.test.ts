@@ -51,6 +51,12 @@ describe('runProgressSteps', () => {
     expect(steps).toEqual([]);
   });
 
+  it('keeps the steps of a turn the user passed a message into', () => {
+    const running = assistant([toolUse('1', 'Write', { file_path: 'index.html' })]);
+    const steps = runProgressSteps([user('Build a portfolio'), running, { ...user('and add a boat', 's1'), steeredRunId: 'run-1' }]);
+    expect(steps.map((step) => step.target)).toEqual(['index.html']);
+  });
+
   it('names a command by its first line and a fetch by host + path', () => {
     const steps = runProgressSteps([
       assistant([

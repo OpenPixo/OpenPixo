@@ -23,8 +23,13 @@ const pane = vi.hoisted(() => ({
   sendDisabled: false,
   error: null as string | null,
   reconnect: null as unknown,
+  queueHold: null as string | null | undefined,
+  queued: [] as Array<{ id: string; prompt: string }>,
   send: (() => {}) as (prompt: string) => void,
   stop: () => {},
+  retry: () => {},
+  sendQueuedNow: (() => {}) as (id: string) => void,
+  editQueued: (() => {}) as (id: string, prompt: string) => void,
   reconnectNow: () => {},
   select: (() => {}) as (conversationId: string) => void,
 }));
@@ -52,17 +57,24 @@ vi.mock('../../src/components/FileWorkspace', () => ({ FileWorkspace: () => null
 vi.mock('../../src/components/ChatPane', () => ({
   ChatPane: (props: {
     messages: ChatMessage[]; streaming: boolean; sendDisabled: boolean; error: string | null;
-    reconnect: ChatReconnectView | null; chatLogTray: ReactNode;
+    reconnect: ChatReconnectView | null; queueHold?: string | null; chatLogTray: ReactNode;
+    queuedItems: Array<{ id: string; prompt: string }>; onSendQueuedNow: (id: string) => void;
+    onUpdateQueuedSend: (id: string, update: { prompt: string; attachments: [] }) => void;
     onSend: (prompt: string, attachments: []) => void; onStop: () => void; onManualReconnect: () => void;
-    onSelectConversation: (conversationId: string) => void;
+    onSelectConversation: (conversationId: string) => void; onRetry: (failed: ChatMessage) => void;
   }) => {
     pane.messages = props.messages;
     pane.streaming = props.streaming;
     pane.sendDisabled = props.sendDisabled;
     pane.error = props.error;
     pane.reconnect = props.reconnect;
+    pane.queueHold = props.queueHold;
+    pane.queued = props.queuedItems;
+    pane.sendQueuedNow = props.onSendQueuedNow;
+    pane.editQueued = (id, prompt) => props.onUpdateQueuedSend(id, { prompt, attachments: [] });
     pane.send = (prompt) => props.onSend(prompt, []);
     pane.stop = () => props.onStop();
+    pane.retry = () => props.onRetry(lastReply(props.messages)!);
     pane.reconnectNow = props.onManualReconnect;
     pane.select = props.onSelectConversation;
     return <>{props.chatLogTray}</>;
@@ -88,6 +100,8 @@ let project: Project;
 let daemon: FakeRunDaemon;
 let page: ReturnType<typeof render>;
 let logged: ReturnType<typeof vi.spyOn>[];
+/** How many messages the test sends. */
+let sends: number;
 
 function view(config: AppConfig) {
   return <I18nProvider initial="en"><ProjectView
@@ -150,6 +164,7 @@ async function expectFinished(content: string, produced: string[]) {
 }
 
 beforeEach(() => {
+  sends = 1;
   vi.useFakeTimers({ shouldAdvanceTime: true });
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   project = { id: `following-${++sequence}`, name: 'Game', skillId: null, createdAt: 1, updatedAt: 1 };
@@ -171,7 +186,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   window.localStorage.clear();
-  expect(sent).toBeLessThanOrEqual(1);
+  expect(sent).toBeLessThanOrEqual(sends);
   expect(saved).not.toContain(OWN_KEY);
   expect(logs).not.toContain(OWN_KEY);
 });
@@ -343,6 +358,198 @@ describe.each(KINDS)('following a run on $kind', ({ config }) => {
     await settle(45_000);
     await expectFinished('All of it.', []);
   });
+});
+
+describe('a queued message while the page still learns how a run ended', () => {
+  const QUESTION = '<question-form id="look" title="Look">{"questions":[{"id":"q","label":"Which look?","type":"text"}]}</question-form>';
+
+  async function expectItWaitsForTheAnswer() {
+    await waitFor(() => expect(reply()).toMatchObject({ content: `First half, ${QUESTION}`, runStatus: 'succeeded' }), { timeout: 4000 });
+    await settle(1000);
+    expect(pane.queueHold).toBe('asked');
+    expect(daemon.created).toHaveLength(1);
+  }
+
+  it('waits for the question of a run that ended just after a reload', async () => {
+    await startRun(local);
+    await act(async () => { pane.send('and add a boat'); });
+    await reload(local, () => {
+      const readByThePage = savedReply()!;
+      daemon.say(QUESTION);
+      daemon.finish({ artifactPaths: [] });
+      daemon.save(readByThePage);
+    });
+    await expectItWaitsForTheAnswer();
+  });
+
+  it('waits for the question of a run whose stream went silent', async () => {
+    await startRun(local);
+    await act(async () => { pane.send('and add a boat'); });
+    await settle(600);
+    daemon.muteStreams = true;
+    daemon.say(QUESTION);
+    daemon.finish({ artifactPaths: [] });
+    daemon.muteStreams = false;
+    await settle(45_000);
+    await expectItWaitsForTheAnswer();
+  });
+
+  it('waits for the question of a run whose stream went silent, also when the saved reply is not read at once', async () => {
+    await startRun(local);
+    await act(async () => { pane.send('and add a boat'); });
+    await settle(600);
+    daemon.muteStreams = true;
+    daemon.say(QUESTION);
+    daemon.finish({ artifactPaths: [] });
+    daemon.muteStreams = false;
+    vi.mocked(listMessages).mockRejectedValueOnce(new Error('refused'));
+    await settle(45_000);
+    await expectItWaitsForTheAnswer();
+  });
+
+  /** The page closes, and the reply is saved as finished without what it says. */
+  async function reloadOntoAnEmptyReply(text: string, saved: Partial<ChatMessage> = {}) {
+    await startRun(local);
+    await act(async () => { pane.send('and add a boat'); });
+    await reload(local, () => {
+      daemon.say(text);
+      daemon.finish({ artifactPaths: [] });
+      daemon.save({ ...savedReply()!, content: '', events: [], ...saved });
+    });
+  }
+
+  it('waits for the question of a reply that was saved as finished but empty', async () => {
+    await reloadOntoAnEmptyReply(QUESTION);
+    await expectItWaitsForTheAnswer();
+  });
+
+  it('asks again how that run ended when the first try gets no answer', async () => {
+    let refusals = 1;
+    vi.stubGlobal('fetch', vi.fn(async (...request: Parameters<typeof daemon.fetch>) => (
+      /\/api\/runs\/[^/]+$/.test(String(request[0])) && refusals-- > 0 ? new Response('', { status: 503 }) : daemon.fetch(...request))));
+    await reloadOntoAnEmptyReply(QUESTION);
+    await settle(4000);
+    await expectItWaitsForTheAnswer();
+  });
+
+  // Everything the page tried in that time failed, and nothing made it try again.
+  it.each([['waits for the question', QUESTION], ['goes out', 'second half.']])('%s after an empty reply when the daemon was away for a while', async (_name, text) => {
+    sends = 2;
+    let left: number | null = null;
+    const away = () => left !== null && Date.now() < left + 20_000;
+    vi.stubGlobal('fetch', vi.fn(async (...request: Parameters<typeof daemon.fetch>) => {
+      if (/-1\/events/.test(String(request[0])) && savedReply()?.runStatus === 'succeeded') left ??= Date.now();
+      if (away()) throw new TypeError('Failed to fetch');
+      return daemon.fetch(...request);
+    }));
+    vi.mocked(listMessages).mockImplementation(async () => {
+      if (away()) throw new TypeError('Failed to fetch');
+      return daemon.savedMessages();
+    });
+    await reloadOntoAnEmptyReply(text);
+    await settle(30_000);
+    expect(left).not.toBeNull();
+    if (text === QUESTION) await expectItWaitsForTheAnswer();
+    else expect(daemon.created).toHaveLength(2);
+  }, 15_000);
+
+  it('goes out after an empty reply that turns out to ask nothing', async () => {
+    sends = 2;
+    await reloadOntoAnEmptyReply('second half.');
+    await waitFor(() => expect(daemon.created).toHaveLength(2), { timeout: 4000 });
+    expect((pane.messages as ChatMessage[]).map((message) => message.content)).toEqual(['Make a game', 'First half, second half.', 'and add a boat', '']);
+  });
+
+  it('goes out after an empty reply that nobody can read back any more', async () => {
+    sends = 2;
+    await reloadOntoAnEmptyReply(QUESTION, { runId: 'forgotten-run' });
+    await settle(1000);
+    expect(daemon.created).toHaveLength(1);
+    await settle(4000);
+    expect(daemon.created).toHaveLength(2);
+    expect(daemon.created[1]).toMatchObject({ currentPrompt: 'and add a boat' });
+    expect(daemon.countRequests('GET /api/runs/forgotten-run')).toBeLessThanOrEqual(4);
+  });
+
+  it('goes out after an empty reply whose event log is gone', async () => {
+    sends = 2;
+    vi.stubGlobal('fetch', vi.fn(async (...request: Parameters<typeof daemon.fetch>) => (
+      /-1\/events/.test(String(request[0])) && savedReply()?.runStatus === 'succeeded'
+        ? new Response('', { status: 404 }) : daemon.fetch(...request))));
+    await reloadOntoAnEmptyReply(QUESTION);
+    await settle(60_000);
+    expect(daemon.created).toHaveLength(2);
+  });
+
+  it('goes out at once with Send now while the page still waits for such a reply', async () => {
+    sends = 2;
+    await reloadOntoAnEmptyReply(QUESTION, { runId: 'forgotten-run' });
+    await waitFor(() => expect(pane.queued).toHaveLength(1));
+    await settle(400);
+    expect(daemon.created).toHaveLength(1);
+    await act(async () => { pane.sendQueuedNow(pane.queued[0]!.id); });
+    await settle(400);
+    expect(daemon.created).toHaveLength(2);
+  });
+
+  it('still goes out after a run that asks nothing', async () => {
+    sends = 2;
+    await startRun(local);
+    await act(async () => { pane.send('and add a boat'); });
+    await reload(local, () => {
+      const readByThePage = savedReply()!;
+      daemon.say('second half.');
+      daemon.finish({ artifactPaths: [] });
+      daemon.save(readByThePage);
+    });
+    await waitFor(() => expect(daemon.created).toHaveLength(2), { timeout: 4000 });
+    expect(daemon.created[1]).toMatchObject({ currentPrompt: 'and add a boat' });
+  });
+});
+
+it('takes a message typed under the question of a running reply for the answer, ahead of the queue', async () => {
+  sends = 3;
+  await startRun(local);
+  await act(async () => { pane.send('and add a boat'); });
+  await act(async () => { daemon.say('<question-form id="look" title="Look">{"questions":[{"id":"q","label":"Which look?","type":"text"}]}</question-form>'); });
+  await waitFor(() => expect(reply()?.content).toContain('</question-form>'));
+  await act(async () => { pane.send('a painted look'); });
+  await act(async () => { pane.editQueued(pane.queued[0]!.id, 'and add a red boat'); });
+  await act(async () => { pane.editQueued(pane.queued[1]!.id, 'a painted look, in oil'); });
+  await settle(400);
+  expect(daemon.created).toHaveLength(1);
+
+  await act(async () => { daemon.finish({ artifactPaths: [] }); });
+  await waitFor(() => expect(daemon.created).toHaveLength(2));
+  expect(daemon.created[1]).toMatchObject({ currentPrompt: 'a painted look, in oil' });
+  expect(pane.queued.map((item) => item.prompt)).toEqual(['and add a red boat']);
+
+  await act(async () => { daemon.say('Painted.'); daemon.finish({ artifactPaths: [] }); });
+  await waitFor(() => expect(daemon.created).toHaveLength(3));
+  expect(daemon.created[2]).toMatchObject({ currentPrompt: 'and add a red boat' });
+});
+
+it('tries a failed turn again with the message passed into it, and leaves the saved request alone', async () => {
+  const at = Date.now() - 60_000;
+  const request: ChatMessage = { id: 'request', role: 'user', content: 'Make a lighthouse game', createdAt: at };
+  const passedIn: ChatMessage = { id: 'passed-in', role: 'user', content: 'and add a boat', createdAt: at + 2, steeredRunId: 'old-run' };
+  daemon.save(request);
+  daemon.adopt({
+    id: 'failed', role: 'assistant', agentId: 'opencode', content: 'Half of it', runId: 'old-run', runStatus: 'failed',
+    createdAt: at + 1, startedAt: at + 1, endedAt: at + 3, events: [{ kind: 'text', text: 'Half of it' }],
+  }, 'failed');
+  daemon.save(passedIn);
+  await open(local);
+  await waitFor(() => expect(pane.messages).toHaveLength(3));
+  await act(async () => { pane.retry(); });
+  await waitFor(() => expect(daemon.created).toHaveLength(1));
+  // The daemon writes `currentPrompt` into the row named by `userMessageId`.
+  expect(daemon.created[0]).toMatchObject({ userMessageId: 'request', currentPrompt: 'Make a lighthouse game' });
+  expect(daemon.created[0]!.message).toContain('and add a boat');
+  await act(async () => { daemon.say('All of it.'); daemon.finish(); });
+  await waitFor(() => expect(reply()).toMatchObject({ content: 'All of it.', runStatus: 'succeeded' }));
+  expect((pane.messages as ChatMessage[]).map((message) => message.content)).toEqual(['Make a lighthouse game', 'Half of it', 'and add a boat', 'All of it.']);
+  expect([daemon.rows.get('request'), daemon.rows.get('passed-in')]).toEqual([request, passedIn]);
 });
 
 describe('the setting changes while a run is going', () => {

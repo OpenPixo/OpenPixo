@@ -411,6 +411,72 @@ export function formatModelWindowRetryAt(retryAt: string, locale: string): strin
   }
 }
 
+const RESET_INSTANT_RE = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)\s?(?:(Z|UTC)|([+-]\d{2}):?(\d{2}))$/i;
+const RESET_WAIT_PART_RE = /(\d+(?:\.\d+)?)\s?(?:(w|weeks?)|(d|days?)|(h|hrs?|hours?)|(m|mins?|minutes?)|(s|secs?|seconds?))(?![a-z])/gi;
+const RESET_WAIT_UNITS = ['week', 'day', 'hour', 'minute', 'second'] as const;
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+const WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+// An hour that runs into the date before it is not read: nobody can say where to split `Jan 15:00`.
+const RESET_MOMENT_RE = new RegExp(
+  String.raw`^(?:(?<weekday>${WEEKDAYS.join('|')})[a-z]*,?\s?)?`
+    + String.raw`(?:(?<month>${MONTHS.join('|')})[a-z]*\.?\s(?<day>\d{1,2})(?:st|nd|rd|th)?(?:,?\s(?<year>\d{4})\b)?`
+    + String.raw`|(?<isoYear>\d{4})-(?<isoMonth>\d{2})-(?<isoDay>\d{2}))?`
+    + String.raw`(?:(?:T|,?\s(?:at\s)?)?(?<=^|[\s,]|\dT)(?<hour>\d{1,2})(?::(?<minute>\d{2})(?::\d{2}(?:\.\d+)?)?)?(?:\s?(?<half>[ap])m)?)?`
+    + String.raw`(?:\s?(?<zone>\([^()]+\)))?$`,
+  'i',
+);
+
+/**
+ * When a plan's limit resets (`readUsageLimitReset`), for a reader in `locale`.
+ *
+ * Only a time that names its offset is put on the reader's clock. The CLI rarely says which
+ * zone it means, so any other time keeps its clock and only the words around it are translated.
+ * What is not surely read stays as the CLI wrote it: a wrong time is worse than an English one.
+ */
+export function formatUsageLimitReset(text: string, locale: string): string {
+  const [, date, time, utc, hours, minutes] = RESET_INSTANT_RE.exec(text) ?? [];
+  if (date) {
+    const instant = `${date}T${time}${utc ? 'Z' : `${hours}:${minutes}`}`;
+    const shown = formatModelWindowRetryAt(instant, locale);
+    return shown === instant ? text : shown;
+  }
+  if (locale.startsWith('en')) return text;
+  return translatedWait(text, locale) ?? translatedMoment(text, locale) ?? text;
+}
+
+function translatedWait(text: string, locale: string): string | null {
+  if (!/^(?:[\s,]|and\s)*$/i.test(text.replace(RESET_WAIT_PART_RE, ''))) return null;
+  const parts = [...text.matchAll(RESET_WAIT_PART_RE)].map(([, amount, ...units]) =>
+    new Intl.NumberFormat(locale, { style: 'unit', unit: RESET_WAIT_UNITS[units.findIndex(Boolean)], unitDisplay: 'long' }).format(Number(amount)));
+  return parts.length ? parts.join('') : null;
+}
+
+function translatedMoment(text: string, locale: string): string | null {
+  const said = RESET_MOMENT_RE.exec(text)?.groups;
+  if (!said) return null;
+  const dated = said.day ?? said.isoDay;
+  if (!dated && !said.weekday && !said.hour) return null;
+  if (said.hour && !said.minute && !said.half) return null;
+  if (said.half && (Number(said.hour) < 1 || Number(said.hour) > 12)) return null;
+  // Without a date, 1 January 2024 stands in: a Monday, in a year that has a 29 February.
+  const year = Number(said.year ?? said.isoYear ?? 2024);
+  const month = said.month ? MONTHS.indexOf(said.month.toLowerCase()) : Number(said.isoMonth ?? 1) - 1;
+  const day = Number(dated ?? WEEKDAYS.indexOf(said.weekday?.toLowerCase() ?? 'mon') + 1);
+  const hour = said.half ? (Number(said.hour) % 12) + (said.half.toLowerCase() === 'p' ? 12 : 0) : Number(said.hour ?? 0);
+  const minute = Number(said.minute ?? 0);
+  const moment = new Date(Date.UTC(year, month, day, hour, minute));
+  // A date or clock that does not exist rolls over into another one.
+  if (moment.getUTCMonth() !== month || moment.getUTCDate() !== day || moment.getUTCHours() !== hour || moment.getUTCMinutes() !== minute) return null;
+  const shown = new Intl.DateTimeFormat(locale, {
+    timeZone: 'UTC',
+    hourCycle: 'h23',
+    ...(said.year || said.isoYear ? { year: 'numeric' } : {}),
+    ...(dated ? { month: 'short', day: 'numeric' } : said.weekday ? { weekday: 'long' } : {}),
+    ...(said.hour ? { hour: '2-digit', minute: '2-digit' } : {}),
+  }).format(moment);
+  return said.zone ? `${shown} ${said.zone}` : shown;
+}
+
 /**
  * The rung-1 actions: the things we can do FOR the user in one click.
  *

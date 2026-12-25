@@ -9,7 +9,7 @@
 // 这条测试守的是 §4 R8:daemon 重启后,那一行不能显示成「你手动停了任务」。
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -22,6 +22,7 @@ import {
   upsertMessage,
 } from '../src/db.js';
 import { reconcileAssistantMessageOnRunEnd } from '../src/plugins/share-helpers.js';
+import { reconcileDurableRunTerminals } from '../src/runtimes/run-terminal-reconciliation.js';
 
 describe('reconcileAssistantMessageOnRunEnd records who cancelled', () => {
   let tempDir: string;
@@ -107,5 +108,21 @@ describe('reconcileAssistantMessageOnRunEnd records who cancelled', () => {
     const stored = listMessages(db, 'conv-1')[0]!;
     expect(stored.runStatus).toBe('succeeded');
     expect(stored.cancelOrigin).toBeUndefined();
+  });
+
+  // The process can end after the run's own record is written and before the message is.
+  it.each(['daemon_shutdown', 'user_stop'])('takes the origin %s from the run record at the next start', async (cancelOrigin) => {
+    const db = openDatabase(tempDir, { dataDir: tempDir });
+    seed(db, 'running');
+    const runsLogDir = path.join(tempDir, 'runs');
+    mkdirSync(path.join(runsLogDir, 'run-1'), { recursive: true });
+    writeFileSync(path.join(runsLogDir, 'run-1', 'state.json'), JSON.stringify({
+      schemaVersion: 1, id: 'run-1', assistantMessageId: 'assistant-1', status: 'canceled', cancelOrigin,
+      createdAt: 1_000, updatedAt: 2_000,
+    }));
+
+    await reconcileDurableRunTerminals({ analytics: { capture: () => undefined }, db, runsLogDir });
+
+    expect(listMessages(db, 'conv-1')[0]).toMatchObject({ runStatus: 'canceled', cancelOrigin });
   });
 });

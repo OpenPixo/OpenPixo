@@ -1,5 +1,6 @@
 import type { AgentEvent, ChatMessage } from '../types';
 import { toolCategoryForName } from '../components/ToolCard';
+import { isSteeredMessage } from './chat/review-turn';
 import { dedupeToolUsesById, dropSupersededInFlightToolUses } from './tool-events';
 
 /** One tool call, reduced to the line the Files empty state shows. */
@@ -51,7 +52,7 @@ const MAX_TARGET_CHARS = 44;
 export function runProgressSteps(messages: ChatMessage[]): RunProgressStep[] {
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i];
-    if (!message) continue;
+    if (!message || isSteeredMessage(message)) continue;
     if (message.role === 'user') return [];
     if (message.role !== 'assistant') continue;
     return stepsFromEvents(message.events ?? []);

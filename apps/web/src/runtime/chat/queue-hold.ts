@@ -1,15 +1,53 @@
+import { finishedGameStage, gamePlanIsPending, gamePlanProposalCheck, lastLiveArtRequest, turnAskedUserFor, type GamePlanState } from '@openpixo/contracts';
 import type { ChatMessage } from '../../types';
 import { assistantMessageNeverHadARun } from './host-authored-message';
-import { latestReviewTurn } from './review-turn';
+import { earlierPlanIn, latestReviewTurn, planApproval } from './review-turn';
+
+/** `unfinished`: the turn was stopped or failed. `asked`: it waits for an answer or an approval. */
+export type QueueHold = 'unfinished' | 'asked';
+
+const withoutNotices = (messages: readonly ChatMessage[]) => messages.filter((message) => !assistantMessageNeverHadARun(message));
 
 /**
- * Whether queued messages wait for the user instead of following the latest turn by themselves.
- * They do after a turn that was stopped or failed: the user stopped it for a reason, and what
- * failed one turn (a usage limit, a lost sign-in) fails the next one too. A turn that ends with
- * a question does not hold them, because most build turns end with one.
+ * Why queued messages wait for the user instead of following the latest turn by themselves.
+ * After a turn that was stopped or failed, because the user stopped it for a reason, and what
+ * failed one turn (a usage limit, a lost sign-in) fails the next one too. After a turn that asks
+ * something, because the next message would count as the answer. The question under a finished
+ * stage is the exception: it asks for changes, and a queued message is one.
+ *
+ * `plan` is the project's own (`metadata.gamePlan`). A plan in the chat holds the queue while it is
+ * there to be approved. The approved one holds it until the next message is out, because the build
+ * starts with that message, or in another conversation.
  */
-export function queueWaitsForUser(messages: readonly ChatMessage[]): boolean {
-  const latest = latestReviewTurn(messages.filter((message) => !assistantMessageNeverHadARun(message)));
-  if (!latest) return false;
-  return latest.role === 'user' ? latest.sendFailed === true : latest.runStatus === 'canceled' || latest.runStatus === 'failed';
+export function queueHold(messages: readonly ChatMessage[], plan: GamePlanState | null | undefined): QueueHold | null {
+  const turns = withoutNotices(messages);
+  const latest = latestReviewTurn(turns);
+  if (!latest) return null;
+  if (latest.role === 'user') return latest.sendFailed ? 'unfinished' : null;
+  if (latest.runStatus === 'canceled' || latest.runStatus === 'failed') return 'unfinished';
+  if (lastLiveArtRequest(latest.content)) return 'asked';
+  if (turnAskedUserFor(latest.content)) return finishedGameStage(latest.content) ? null : 'asked';
+  if (!gamePlanIsPending({ gamePlan: plan ?? undefined })) return isApprovedPlan(latest, plan) ? 'asked' : null;
+  const approval = planApproval(latest, earlierPlanIn(turns, latest));
+  return approval && approval.kind !== 'outdated' ? 'asked' : null;
+}
+
+/**
+ * Whether this reply is the plan the user approved, and not one that repeats it later. It goes by
+ * the text the daemon recorded, which leaves out only its markers, and by the time: the daemon's
+ * fingerprint (`approvedRevision`) cannot be computed while the page renders.
+ */
+function isApprovedPlan(reply: ChatMessage, plan: GamePlanState | null | undefined): boolean {
+  if (!plan?.approvedPlan || !plan.approvedAt || !gamePlanProposalCheck(reply).proposal) return false;
+  return (reply.createdAt ?? Infinity) <= plan.approvedAt
+    && plan.approvedPlan.split('\n').every((line) => reply.content.includes(line));
+}
+
+/**
+ * The reply that a message typed now answers: the latest one, once it shows a question or an art
+ * card. It can still be running, and then the message is queued with this id on it.
+ */
+export function replyBeingAnswered(messages: readonly ChatMessage[]): string | null {
+  const latest = latestReviewTurn(withoutNotices(messages));
+  return latest?.role === 'assistant' && turnAskedUserFor(latest.content) ? latest.id : null;
 }

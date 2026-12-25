@@ -28,6 +28,7 @@ import {
 import { trackRunProgress, trackRunStart, trackRunTerminal } from '../observability/stuck-run';
 import { setChatCorrelation } from '../observability/chat-context';
 import { chatSurfaceRunEnded, chatSurfaceRunStarted } from '../observability/chat-health';
+import { isSteeredMessage } from '../runtime/chat/review-turn';
 import { markUpstreamActivity } from '../runtime/chat/upstream-activity';
 
 
@@ -128,12 +129,20 @@ const API_MODE_AGENT_IDS = new Set([
   'bedrock-api',
 ]);
 
-export function latestUserPromptFromHistory(history: ChatMessage[]): string {
-  for (let i = history.length - 1; i >= 0; i -= 1) {
-    const message = history[i];
-    if (message?.role === 'user') return message.content;
+/**
+ * The request this run answers. After a retry a message passed into the failed attempt
+ * stands behind it: the daemon saves the request's row with this text, so never that one's.
+ */
+function latestRequestIndex(history: ChatMessage[]): number {
+  for (let index = history.length - 1; index >= 0; index -= 1) {
+    const message = history[index]!;
+    if (message.role === 'user' && !isSteeredMessage(message)) return index;
   }
-  return '';
+  return -1;
+}
+
+export function latestUserPromptFromHistory(history: ChatMessage[]): string {
+  return history[latestRequestIndex(history)]?.content ?? '';
 }
 
 function truncateForTranscript(content: string): string {
@@ -310,13 +319,7 @@ export function buildDaemonPriorTranscript(
   history: ChatMessage[],
   targetAgentId?: string,
 ): string {
-  let latestUserIndex = -1;
-  for (let index = history.length - 1; index >= 0; index -= 1) {
-    if (history[index]?.role === 'user') {
-      latestUserIndex = index;
-      break;
-    }
-  }
+  const latestUserIndex = latestRequestIndex(history);
   return latestUserIndex < 0
     ? buildDaemonTranscript(history, targetAgentId)
     : buildDaemonTranscript(history.slice(0, latestUserIndex), targetAgentId);
@@ -1169,13 +1172,13 @@ export async function reattachDaemonRun(options: DaemonReattachOptions): Promise
 
 export async function fetchChatRunStatus(
   runId: string,
-  options?: { onMissing?: () => void },
+  options?: { onMissing?: () => void; onUnreachable?: () => void },
 ): Promise<ChatRunStatusResponse | null> {
   try {
     const resp = await fetch(`/api/runs/${encodeURIComponent(runId)}`, {
       signal: AbortSignal.timeout(8_000),
       cache: 'no-store',
-    });
+    }).catch((error) => { options?.onUnreachable?.(); throw error; });
     if (!resp.ok) {
       if (resp.status === 404 && options?.onMissing) {
         const body: unknown = await resp.json();

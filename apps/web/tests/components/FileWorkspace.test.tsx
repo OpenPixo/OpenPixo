@@ -674,6 +674,11 @@ describe('FileWorkspace upload input', () => {
     expect(screen.getByTestId('file-list-building')).toBeTruthy();
 
     rerender(<FileWorkspace {...props} files={[writtenPage]} messages={[
+      ...props.messages!, { id: 'passed-in', role: 'user', content: 'and add a boat', steeredRunId: 'run-1' },
+    ]} />);
+    expect(screen.getByTestId('file-list-building')).toBeTruthy();
+
+    rerender(<FileWorkspace {...props} files={[writtenPage]} messages={[
       ...props.messages!, { id: 'next-user', role: 'user', content: 'Write notes' },
     ]} />);
     expect(screen.queryByTestId('file-list-building')).toBeNull();

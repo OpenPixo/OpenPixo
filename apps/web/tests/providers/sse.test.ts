@@ -13,6 +13,7 @@ import {
   type DaemonRunFinishedEventDetail,
 } from '../../src/providers/daemon';
 import { parseSseFrame } from '../../src/providers/sse';
+import type { ChatMessage } from '../../src/types';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -74,6 +75,30 @@ describe('streamViaDaemon', () => {
     expect(body.currentPrompt).toBe('post-consent revision');
     expect(body.userMessageId).toBe('3');
     expect(body.skillIds).toEqual(['frontend-design', 'imagegen']);
+  });
+
+  // The daemon writes `currentPrompt` into the row named by `userMessageId`.
+  it('never sends the text of a message passed into a turn as the text of the original request', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => (
+      String(input) === '/api/runs' ? jsonResponse({ runId: 'run-2' }) : sseResponse('event: end\ndata: {"code":0,"status":"succeeded"}\n\n')
+    ));
+    vi.stubGlobal('fetch', fetchMock);
+    const history: ChatMessage[] = [
+      { id: '1', role: 'user', content: 'an earlier request' },
+      { id: '2', role: 'assistant', content: 'an earlier reply' },
+      { id: '3', role: 'user', content: 'make a lighthouse game' },
+      { id: '4', role: 'user', content: 'and add a boat', steeredRunId: 'run-1' },
+    ];
+
+    await streamViaDaemon({
+      agentId: 'mock', userMessageId: '3', history, systemPrompt: '', signal: new AbortController().signal, handlers: createDaemonHandlers(),
+    });
+
+    const body = JSON.parse(String(fetchMock.mock.calls[0]![1]!.body));
+    expect(body).toMatchObject({ userMessageId: '3', currentPrompt: 'make a lighthouse game' });
+    expect(body.message).toContain('make a lighthouse game');
+    expect(body.message).toContain('and add a boat');
+    expect(buildDaemonPriorTranscript(history)).toBe('## user\nan earlier request\n\n## assistant\nan earlier reply');
   });
 
   it('sends the selected Local BYOK provider only to the local run endpoint', async () => {

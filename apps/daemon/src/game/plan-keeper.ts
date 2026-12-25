@@ -424,7 +424,7 @@ export class GamePlanKeeper {
   /** The message the run answers, with what the user added while it worked. */
   private request(open: OpenPlanRun, position: number | undefined, at: number): GamePlanChangeRequest | null {
     if (!open.conversationId || position === undefined) return null;
-    const asked = this.deps.db.prepare(`SELECT id, content FROM messages WHERE conversation_id = ? AND role = 'user' AND position < ? ORDER BY position DESC LIMIT 1`)
+    const asked = this.deps.db.prepare(`SELECT id, content FROM messages WHERE conversation_id = ? AND role = 'user' AND steered_run_id IS NULL AND position < ? ORDER BY position DESC LIMIT 1`)
       .get(open.conversationId, position) as { id: string; content: string } | undefined;
     const added = this.deps.db.prepare(`SELECT content FROM messages WHERE conversation_id = ? AND role = 'user' AND position > ? AND created_at <= ? ORDER BY position`)
       .all(open.conversationId, position, at) as Array<{ content: string }>;

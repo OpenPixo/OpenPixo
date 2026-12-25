@@ -1,3 +1,4 @@
+import type { QueueHold } from '../../runtime/chat/queue-hold';
 import type { RecoveryActionBlockReason } from '../../runtime/chat/recovery-gating';
 import { useT } from '../../i18n';
 import { Icon } from '../Icon';
@@ -60,7 +61,7 @@ export interface ActiveConversationChatState {
   onSteerQueuedSend?: (id: string) => void;
   queuedMidTurnSteering?: boolean;
   queuedTurnInFlight?: boolean;
-  queueHeld?: boolean;
+  queueHold?: QueueHold | null;
   steerBlockedReason?: string | null;
   onAssistantFeedback?: (
     assistantMessage: ChatMessage,
@@ -166,7 +167,7 @@ export function SideChatTab({
           onSteerQueuedSend={controlledChat?.onSteerQueuedSend}
           queuedMidTurnSteering={controlledChat?.queuedMidTurnSteering}
           queuedTurnInFlight={controlledChat?.queuedTurnInFlight}
-          queueHeld={controlledChat?.queueHeld}
+          queueHold={controlledChat?.queueHold}
           steerBlockedReason={controlledChat?.steerBlockedReason ?? null}
           error={controlledChat ? controlledChat.error : chat.error}
           errorSourceAssistantId={controlledChat?.errorSourceAssistantId}
