@@ -49,7 +49,7 @@ You write and revise the timeline. Changes to it that alter the core loop, verbs
 
 After building the opening, compare the observed actions and feedback with the confirmed timeline.
 
-- On Godot 4 or web, `pixo game playtest --script - --duration 30 --json` covers up to 30 seconds per replay. Capture events within that window. For later beats of a web game add `--fast`: `--duration` is then game time, up to 1200 seconds, and `--player <file>` plays on after the script. Elsewhere, check them from a reachable checkpoint or by playing through manually. A fresh replay from the start cannot establish what happened in the second half. On Unity, use the Editor.
+- On Godot 4 or web, `pixo game playtest --script - --duration 30 --json` covers up to 30 seconds per replay. Capture events within that window. For later beats of a web game add `--fast`: `--duration` is then game time, up to 3600 seconds, and `--player <file>` plays on after the script. Elsewhere, check them from a reachable checkpoint or by playing through manually. A fresh replay from the start cannot establish what happened in the second half. On Unity, use the Editor.
 - Inspect captured frames directly or use `pixo look` (text-only runs on OpenPixo credits only). Mark each beat as observed, different or untested. Separate timing differences from missing actions or unclear feedback.
 - Report the comparison to the user in the same plain words as the timeline.
 

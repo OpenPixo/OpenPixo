@@ -347,7 +347,7 @@ it('refuses fast claims without the fast clock, invented states and a fast run o
   const result = await fastRun(async () => fastCapture());
   const { fast: _fast, ...slow } = result.playtest;
   expect(() => normalizeGamePlaytestReport(slow, result.screenshots)).toThrow();
-  for (const states of [[{ atMs: 5, state: {} }, { atMs: 4, state: {} }], [{ atMs: 2_000_000, state: {} }], [{ atMs: 1 }], Array.from({ length: 41 }, () => ({ atMs: 1, state: {} }))]) {
+  for (const states of [[{ atMs: 5, state: {} }, { atMs: 4, state: {} }], [{ atMs: 4_000_000, state: {} }], [{ atMs: 1 }], Array.from({ length: 41 }, () => ({ atMs: 1, state: {} }))]) {
     expect(() => normalizeGamePlaytestReport({ ...result.playtest, states: states as never }, result.screenshots)).toThrow();
   }
   expect(() => normalizeGamePlaytestReport({ ...result.playtest, player: '../outside.js' }, result.screenshots)).toThrow();

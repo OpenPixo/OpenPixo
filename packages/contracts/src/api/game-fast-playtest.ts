@@ -31,6 +31,8 @@ const CALLBACK_MS = 50;
 const SILENT_MS = 15_000;
 /** How often a game may load its page again, for example to start the next round. */
 const RELOADS = 20;
+/** Game time drawn before each picture, so that trails and fades are in it. */
+const SEEN_MS = 100;
 const MAX_HELD_KEYS = 6;
 const MAX_STATE_FIELDS = 48;
 
@@ -68,6 +70,10 @@ export interface GameFastHost {
  * the browser, so loading works as usual. Afterwards frames, timers and all clocks advance
  * only inside `run()`. Every timer and frame callback gets a message of its own, so what it
  * resolved continues before the next one, as in a browser.
+ *
+ * A three.js game renders only the frames a picture can show. Preparing a frame for the graphics
+ * card costs far more than the game's own rules: without it a 3D round runs ten to seventy times
+ * faster (measured 2026-12-25), and 30 minutes fit into one playtest.
  *
  * Files and decoding still take real time. While the game waits for one the clock keeps real
  * time too, so a scene that loads does not use up its round. Sound and workers always keep
@@ -140,6 +146,25 @@ export const GAME_FAST_CLOCK = `(() => {
   w.clearTimeout = w.clearInterval = id => {
     const t = timers.get(id); native.clear(t ? t.handle : id); timers.delete(id);
   };
+  // three.js announces every renderer here. Only what an animation frame draws on screen is left out: a picture
+  // baked once into a texture stays, and places in the world are still worked out for aiming and collisions.
+  let seen = 0, drawing = false, unseen = [], unseenAt = -1;
+  const tools = w.__THREE_DEVTOOLS__ || (w.EventTarget ? w.__THREE_DEVTOOLS__ = new w.EventTarget() : null);
+  if (tools) tools.addEventListener('observe', ({ detail: renderer }) => {
+    if (!renderer || typeof renderer.render !== 'function' || typeof renderer.getRenderTarget !== 'function') return;
+    const render = renderer.render;
+    renderer.render = function (scene, camera, ...rest) {
+      if (now - zero >= seen) unseen = [];
+      else if (drawing && !renderer.getRenderTarget()) {
+        if (unseenAt !== now) { unseen = []; unseenAt = now; }
+        unseen.push(() => render.call(this, scene, camera, ...rest));
+        if (scene && scene.matrixWorldAutoUpdate && scene.updateMatrixWorld) scene.updateMatrixWorld();
+        if (camera && !camera.parent && camera.matrixWorldAutoUpdate && camera.updateMatrixWorld) camera.updateMatrixWorld();
+        return undefined;
+      }
+      return render.call(this, scene, camera, ...rest);
+    };
+  });
   // One frame: its due timers, then its animation callbacks. Each call runs one of them; next is 0 between frames.
   let next = 0, turn = null, fired = 0;
   const step = () => {
@@ -156,7 +181,7 @@ export const GAME_FAST_CLOCK = `(() => {
     }
     const id = turn.shift(), callback = frames.get(id);
     if (!turn.length) { turn = null; next = 0; }
-    if (callback) { frames.delete(id); call(callback, now); }
+    if (callback) { frames.delete(id); drawing = fast; call(callback, now); drawing = false; }
   };
   try { new PerformanceObserver(() => { quietSince = native.now(); }).observe({ type: 'resource', buffered: true }); } catch { /* Readiness then rests on the state hook. */ }
   const read = () => {
@@ -203,9 +228,17 @@ export const GAME_FAST_CLOCK = `(() => {
         .map(([name, value]) => [name, typeof value === 'string' ? value.slice(0, 80) : value])));
     },
     /** Settles once the window shows this moment: what a callback drew is on screen two native frames later. */
-    painted: () => new Promise(resolve => { native.raf(() => native.raf(() => resolve(true))); native.set(() => resolve(false), 250); }),
-    run: (until, slice, playing, hands, base) => new Promise(resolve => {
+    async painted() {
+      // The last frame was left out when the round ends without notice. A few more show it; a game that
+      // renders only on a change draws none, so its last one is made up for.
+      if (unseen.length) await this.run(now - zero + 50, ${SLICE_MS}, false, null, 0, 0);
+      for (const render of unseen.splice(0)) call(render);
+      return new Promise(resolve => { native.raf(() => native.raf(() => resolve(true))); native.set(() => resolve(false), 250); });
+    },
+    /** Frames before the game time \`from\` are not rendered. */
+    run: (until, slice, playing, hands, base, from = 0) => new Promise(resolve => {
       if (!fast) throw new Error('The page was loaded again');
+      seen = from;
       const end = native.now() + slice;
       const finish = extra => { job = null; resolve(JSON.stringify({ now: now - zero, ...extra })); };
       job = () => {
@@ -279,6 +312,7 @@ export async function runGameFastPlaytest(request: ParsedGamePlaytestRequest, ho
   const seconds = (ms: number) => (ms / 1000).toFixed(1) + ' s';
   let now = 0, base = 0, reloads = 0, played = false, done = false, outOfTime = false, silent = false, problem: string | undefined;
   let pointer: GamePlaytestPoint | null = null, nextFrame = request.captureIntervalMs, nextState = sampleMs;
+  let scripted = true; // A picture may follow each step of the script. The player's round has only the regular ones.
   const playerError = (text: string) => new Error(`The player ${request.player} stopped at ${seconds(now)}: ${text}.`);
   /** A callback that never ends keeps the page silent. Waiting for it would lose everything seen before. */
   const evaluate = async (code: string): Promise<unknown> => {
@@ -360,7 +394,7 @@ export async function runGameFastPlaytest(request: ParsedGamePlaytestRequest, ho
       try {
         // At most a second at once: console messages get the time of the slice they arrive in.
         const goal = Math.min(until, nextFrame, nextState, now + 1000) - base, hands = JSON.stringify({ hold: [...held].sort(), at: pointer });
-        reply = JSON.parse(String(await evaluate(`window.__openpixoClock.run(${goal}, ${SLICE_MS}, ${playing}, ${hands}, ${base})`)));
+        reply = JSON.parse(String(await evaluate(`window.__openpixoClock.run(${goal}, ${SLICE_MS}, ${playing}, ${hands}, ${base}, ${(scripted ? Math.min(until, nextFrame) : nextFrame) - SEEN_MS - base})`)));
       } catch (error) {
         // A game may load its page again, for example to start over. Its clock starts over with it.
         if (silent || host.remainingMs() < RESERVE_MS) throw error;
@@ -412,7 +446,7 @@ export async function runGameFastPlaytest(request: ParsedGamePlaytestRequest, ho
   const until = async (work: () => Promise<void>) => {
     try { await work(); } catch (error) { if (!outOfTime) problem ??= (error as Error).message; }
   };
-  await until(async () => { await playScript(); await advance(request.durationMs, Boolean(request.player)); });
+  await until(async () => { await playScript(); scripted = false; await advance(request.durationMs, Boolean(request.player)); });
   if (!silent) await until(async () => {
     for (const name of [...held]) await key(name, false);
     await readState(); await picture('final');
