@@ -5,6 +5,7 @@ import { isReservedProjectFilePath, RESERVED_PROJECT_FILE_SEGMENTS } from '../pr
 import { isPackageStorePath, PACKAGE_STORE_DIR_NAMES } from '../project-ignored-dirs.js';
 import { isPlanFilePath, OLD_PLAN_FILES_GLOB } from './plan-file-names.js';
 import { reportedWriteKeys, writePathKey } from './run-file-writes.js';
+import { warnCheckpointFailureOnce } from './checkpoint-failure-log.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { access, copyFile, lstat, mkdir, mkdtemp, realpath, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -34,8 +35,20 @@ const REF_PREFIX = 'refs/openpixo/checkpoints/';
 const RESULT_REF_PREFIX = 'refs/openpixo/checkpoint-results/';
 const MESSAGE_PREFIX = 'OpenPixo checkpoint ';
 const RETENTION = 50;
+const PRUNE_TIMEOUT_MS = 60_000;
+/**
+ * How old something must be before `tidy` deletes it, when nothing refers to it any more. In a
+ * game's own repository that is Git's own two weeks, because the user, an editor or an agent may
+ * be working there too. Only OpenPixo writes to a store.
+ */
+const TIDY_GRACE = { ownRepository: '2.weeks.ago', store: '1.day.ago' };
+/** Beside the repository; its time is when `tidy` last began. */
+const TIDY_FILE = 'openpixo-tidied';
+const TIDY_INTERVAL_MS = 24 * 60 * 60_000;
+const TIDY_TIMEOUT_MS = 5 * 60_000;
 const locks = new Map<string, Promise<unknown>>();
 const activeRuns = new Map<string, number>();
+const tidying = new Map<string, AbortController>();
 
 /**
  * A checkpoint describes the user's files, not OpenPixo's bookkeeping in the same
@@ -105,6 +118,12 @@ const statCacheBuilds = new Map<string, Promise<void>>();
 
 const WORKING_TREE_READ_ATTEMPTS = 3;
 
+/** Git's own words when an index names an object the repository does not have. */
+function namesMissingObject(error: unknown): boolean {
+  const stderr = (error as { stderr?: unknown } | null)?.stderr;
+  return typeof stderr === 'string' && /invalid object|error building trees/u.test(stderr);
+}
+
 /** Git's own words when a file was rewritten, truncated or removed between its scan and its read. */
 function fileChangedWhileRead(error: unknown): boolean {
   const stderr = (error as { stderr?: unknown } | null)?.stderr;
@@ -153,6 +172,7 @@ const activeRunDetails = new Map<string, Set<ActiveCheckpointRun>>();
 export async function markCheckpointRunActive(folder: string, run?: ActiveCheckpointRun): Promise<() => void> {
   const key = projectKey(await realpath(folder));
   activeRuns.set(key, (activeRuns.get(key) ?? 0) + 1);
+  tidying.get(key)?.abort();
   if (run) {
     const details = activeRunDetails.get(key) ?? new Set();
     details.add(run);
@@ -168,6 +188,22 @@ export async function markCheckpointRunActive(folder: string, run?: ActiveCheckp
       if (!details?.size) activeRunDetails.delete(key);
     }
   };
+}
+
+/**
+ * Frees the space of undo points dropped long ago and of what failed snapshots left behind (see
+ * `ProjectCheckpoints.tidy`). True when it did. A run that starts meanwhile, or an undo, stops it:
+ * Git deletes one unused file at a time, so stopping halfway only leaves some for the next time.
+ */
+export async function tidyCheckpoints(folder: string, store?: CheckpointStore): Promise<boolean> {
+  const key = projectKey(await realpath(folder));
+  const stop = new AbortController();
+  tidying.set(key, stop);
+  try { return await new ProjectCheckpoints(folder, AbortSignal.any([stop.signal, AbortSignal.timeout(TIDY_TIMEOUT_MS)]), store).tidy(); }
+  catch (error) {
+    if (stop.signal.aborted) return false;
+    throw error;
+  } finally { if (tidying.get(key) === stop) tidying.delete(key); }
 }
 
 /** Another run of the project as one run's completion sees it (see `attributeRunChanges`). */
@@ -212,8 +248,14 @@ interface RecordEntry {
   planLeftOut: boolean;
 }
 
-/** `empty`: checkpoints can be taken, but none has been yet (no store, or no folder, so far). */
-type Availability = { status: 'available'; folder: string; empty?: true } | { status: 'unavailable'; reason: CheckpointUnavailableReason };
+/**
+ * `empty`: checkpoints can be taken, but none has been yet (no store, or no folder, so far).
+ * `tracked`: the project's own index, listed for this answer, so that the same operation need not ask again.
+ */
+type Availability = { status: 'available'; folder: string; empty?: true; tracked?: string } | { status: 'unavailable'; reason: CheckpointUnavailableReason };
+
+/** What Git says about the project's folder. */
+interface RepositoryFacts { insideWorkTree: boolean; root: string; gitDir: string; commonDir: string }
 
 async function pathExists(target: string): Promise<boolean> {
   try { await access(target); return true; } catch { return false; }
@@ -235,6 +277,9 @@ export class ProjectCheckpoints {
   constructor(readonly folder: string, private readonly signal?: AbortSignal, private readonly store?: CheckpointStore, private readonly planKept = false) {}
   private scopeId?: Promise<string>;
   private storeGitDir?: Promise<string | undefined>;
+  private facts?: Promise<RepositoryFacts>;
+  /** Set only on the copy that `withLiveTree` hands out: Git writes objects here, not into the repository. */
+  private readonly objects?: string;
 
   /** The store's directory when this project's checkpoints live there. */
   private gitDir(): Promise<string | undefined> {
@@ -247,11 +292,25 @@ export class ProjectCheckpoints {
     return this.storeGitDir;
   }
 
+  /** One question for everything asked about the repository: on Windows each Git start costs tens of milliseconds. */
+  private repository(): Promise<RepositoryFacts> {
+    this.facts ??= (async () => {
+      const answer = await runProjectGit(this.folder, ['rev-parse', '--is-inside-work-tree', '--show-toplevel', '--absolute-git-dir', '--git-common-dir'], { signal: this.signal });
+      const [inside, root = '', gitDir = '', commonDir = ''] = answer.split(/\r?\n/u);
+      return { insideWorkTree: inside === 'true', root, gitDir, commonDir: path.resolve(this.folder, commonDir) };
+    })().catch((error: unknown) => {
+      delete this.facts;
+      throw error;
+    });
+    return this.facts;
+  }
+
+  /** Where the repository itself lives: the store, or the project's own Git directory. */
+  private async repositoryDir(): Promise<string> { return await this.gitDir() ?? (await this.repository()).gitDir; }
+
   private async isOwnRepositoryRoot(): Promise<boolean> {
-    try {
-      const root = await realpath((await runProjectGit(this.folder, ['rev-parse', '--show-toplevel'], { signal: this.signal })).trim());
-      return projectKey(root) === projectKey(await realpath(this.folder));
-    } catch { return false; }
+    try { return projectKey(await realpath((await this.repository()).root)) === projectKey(await realpath(this.folder)); }
+    catch { return false; }
   }
 
   private async initializeStore(gitDir: string): Promise<void> {
@@ -275,10 +334,8 @@ export class ProjectCheckpoints {
         const owner = await this.git(['config', '--local', '--default', current, '--get', STORE_OWNER]);
         return owner.trim() === current ? 'main' : current;
       }
-      const [gitDir, commonDir] = await Promise.all([
-        this.git(['rev-parse', '--absolute-git-dir']), this.git(['rev-parse', '--git-common-dir']),
-      ]);
-      return path.relative(await realpath(path.resolve(this.folder, commonDir.trim())), await realpath(gitDir.trim())).split(path.sep).join('/') || 'main';
+      const { gitDir, commonDir } = await this.repository();
+      return path.relative(await realpath(commonDir), await realpath(gitDir)).split(path.sep).join('/') || 'main';
     })();
     return this.scopeId;
   }
@@ -288,10 +345,10 @@ export class ProjectCheckpoints {
   }
 
   /** `detached`: work that outlives this caller (building the stat cache), on its own, longer clock. */
-  private async gitWith(args: string[], options: { index?: string | undefined; input?: string | undefined; detached?: boolean | undefined }): Promise<string> {
+  private async gitWith(args: string[], options: { index?: string | undefined; input?: string | undefined; detached?: boolean | undefined; timeoutMs?: number | undefined }): Promise<string> {
     return runProjectGit(this.folder, args, {
       index: options.index, input: options.input, gitDir: await this.gitDir(),
-      ...(options.detached ? { timeoutMs: STAT_CACHE_BUILD_TIMEOUT_MS } : { signal: this.signal }),
+      ...(options.detached ? { timeoutMs: STAT_CACHE_BUILD_TIMEOUT_MS } : { signal: this.signal, objects: this.objects, timeoutMs: options.timeoutMs }),
     });
   }
 
@@ -315,10 +372,10 @@ export class ProjectCheckpoints {
           await this.initializeStore(gitDir);
         }
       } else {
-        if ((await this.git(['rev-parse', '--is-inside-work-tree'])).trim() !== 'true') return { status: 'unavailable', reason: 'repository_unavailable' };
-        const root = await realpath((await this.git(['rev-parse', '--show-toplevel'])).trim());
+        const { insideWorkTree, root } = await this.repository();
+        if (!insideWorkTree) return { status: 'unavailable', reason: 'repository_unavailable' };
         // Never restore a parent repository's unrelated files through a child project.
-        if (projectKey(root) !== projectKey(await realpath(this.folder))) return { status: 'unavailable', reason: 'not_project_root' };
+        if (projectKey(await realpath(root)) !== projectKey(await realpath(this.folder))) return { status: 'unavailable', reason: 'not_project_root' };
       }
       const folder = await realpath(this.folder);
       const [tracked, untracked] = await Promise.all([
@@ -327,7 +384,7 @@ export class ProjectCheckpoints {
       if (tracked.split('\0').some(entry => entry.startsWith('160000 ')) || untracked.split('\0').some(entry => entry.endsWith('/'))) {
         return { status: 'unavailable', reason: 'unsupported_repository' };
       }
-      return { status: 'available', folder };
+      return { status: 'available', folder, tracked };
     } catch (error) {
       const failure = error as NodeJS.ErrnoException & { stderr?: string };
       const reason = failure.code === 'ENOENT' ? 'git_unavailable'
@@ -340,27 +397,27 @@ export class ProjectCheckpoints {
    * One operation per project at a time. Work whose signal fired while it waited is dropped before
    * it touches Git: a read on a large game takes seconds, and a caller that gave up (a closed
    * request, a timed-out run hook) must not keep the queue, and the daemon's heap, growing behind it.
+   * Nobody waits for `tidy`: it stops when anything else is asked of the project.
    */
   private async exclusive<T>(work: () => Promise<T>): Promise<T> {
     const key = projectKey(await realpath(this.folder));
-    const previous = locks.get(key) ?? Promise.resolve();
-    const pending = previous.catch(() => {}).then(() => {
+    tidying.get(key)?.abort();
+    return queued(key, () => {
       this.signal?.throwIfAborted();
       return work();
     });
-    locks.set(key, pending);
-    try { return await pending; }
-    finally { if (locks.get(key) === pending) locks.delete(key); }
   }
 
   private async busy(): Promise<boolean> {
     return (activeRuns.get(projectKey(await realpath(this.folder))) ?? 0) > 0;
   }
 
-  private async requireAvailable(): Promise<void> {
+  /** Answers the project's own index (`Availability.tracked`), for the operation's read of the folder. */
+  private async requireAvailable(): Promise<string | undefined> {
     const available = await this.availability();
     if (available.status !== 'available') throw new CheckpointError('CHECKPOINT_UNAVAILABLE', available.reason);
     if (available.empty) throw new CheckpointError('CHECKPOINT_NOT_FOUND', 'Checkpoint not found');
+    return available.tracked;
   }
 
   private exclusions(): string[] { return this.planKept ? [...SNAPSHOT_EXCLUSIONS, ...PLAN_FILE_EXCLUSIONS] : SNAPSHOT_EXCLUSIONS; }
@@ -368,12 +425,18 @@ export class ProjectCheckpoints {
   /** Whether the plan file is no part of what `entry` can say or put back. */
   private hidesPlan(entry: Pick<RecordEntry, 'planLeftOut'> | undefined): boolean { return this.planKept || entry?.planLeftOut === true; }
 
-  private async records(): Promise<RecordEntry[]> {
+  private async records(): Promise<RecordEntry[]> { return (await this.readRefs()).records; }
+
+  /** `strayEnds`: a recorded end is there without its checkpoint, after an interrupted clean-up. */
+  private async readRefs(): Promise<{ records: RecordEntry[]; strayEnds: boolean }> {
     const expectedScope = await this.scope();
-    const raw = await this.git(['for-each-ref', '--format=%(objectname)%00%(tree)%00%(parent)%00%(refname)%00%(contents:subject)', REF_PREFIX]);
+    const raw = await this.git(['for-each-ref', '--format=%(objectname)%00%(tree)%00%(parent)%00%(refname)%00%(contents:subject)', REF_PREFIX, RESULT_REF_PREFIX]);
     const records: RecordEntry[] = [];
+    const [points, ends] = [new Set<string>(), new Set<string>()];
     for (const line of raw.split('\n')) {
       const [oid, tree, parent, ref, message] = line.split('\0');
+      if (ref?.startsWith(REF_PREFIX)) points.add(ref.slice(REF_PREFIX.length));
+      if (ref?.startsWith(RESULT_REF_PREFIX)) ends.add(ref.slice(RESULT_REF_PREFIX.length));
       if (!message?.startsWith(MESSAGE_PREFIX) || !oid || !tree || !ref?.startsWith(REF_PREFIX)) continue;
       try {
         const { scope, planLeftOut = false, ...checkpoint } = JSON.parse(message.slice(MESSAGE_PREFIX.length)) as ProjectCheckpoint & { scope?: string; planLeftOut?: boolean };
@@ -383,19 +446,21 @@ export class ProjectCheckpoints {
         records.push({ checkpoint, oid, tree, parent: parent ?? '', planLeftOut });
       } catch { /* Unrelated/corrupt refs are never interpreted as restore targets. */ }
     }
-    return records.sort((a, b) => b.checkpoint.createdAt.localeCompare(a.checkpoint.createdAt) || b.checkpoint.id.localeCompare(a.checkpoint.id));
+    records.sort((a, b) => b.checkpoint.createdAt.localeCompare(a.checkpoint.createdAt) || b.checkpoint.id.localeCompare(a.checkpoint.id));
+    return { records, strayEnds: [...ends].some(id => !points.has(id)) };
   }
 
-  private async record(id: string): Promise<RecordEntry> {
+  /** The checkpoint `id`, and with it all the project's (`records`): most operations go on to look at the others. */
+  private async record(id: string): Promise<{ entry: RecordEntry; records: RecordEntry[] }> {
     if (!/^[a-z0-9-]{10,100}$/u.test(id)) throw new CheckpointError('CHECKPOINT_NOT_FOUND', 'Checkpoint not found');
-    const entry = (await this.records()).find(record => record.checkpoint.id === id);
+    const records = await this.records();
+    const entry = records.find(record => record.checkpoint.id === id);
     if (!entry) throw new CheckpointError('CHECKPOINT_NOT_FOUND', 'Checkpoint not found');
-    return entry;
+    return { entry, records };
   }
 
   private async withIndex<T>(work: (index: string) => Promise<T>): Promise<T> {
-    const gitDir = (await this.git(['rev-parse', '--absolute-git-dir'])).trim();
-    const index = path.join(gitDir, `openpixo-index-${randomUUID()}`);
+    const index = path.join(await this.repositoryDir(), `openpixo-index-${randomUUID()}`);
     try { return await work(index); }
     finally { await removeDisposableIndex(index); }
   }
@@ -405,10 +470,12 @@ export class ProjectCheckpoints {
    * `STAT_CACHE_FILE`), so Git reads only files whose size or time changed. With no such index
    * yet, one is built first; that read is not stopped when this caller gives up, so the next
    * snapshot finds it, and callers meanwhile wait for the same build instead of starting another.
+   * `tracked` is the project's own index when the caller has just listed it. A tree that goes into
+   * a checkpoint or an answer also needs `refuseNestedRepository`.
    */
-  private async workingTree(index: string): Promise<string> {
+  private async workingTree(index: string, tracked?: string, rebuilt = false): Promise<string> {
     const scope = await this.gitDir() ? await this.scope() : 'main';
-    const cache = path.join(path.dirname(index), scope === 'main' ? STAT_CACHE_FILE : `${STAT_CACHE_FILE}-${scope}`);
+    const cache = path.join(await this.repositoryDir(), scope === 'main' ? STAT_CACHE_FILE : `${STAT_CACHE_FILE}-${scope}`);
     if (!await pathExists(cache)) await untilAborted(this.buildStatCache(cache), this.signal);
     const scanStarted = Math.floor(Date.now() / 1000);
     let seedTime: number | undefined;
@@ -417,20 +484,47 @@ export class ProjectCheckpoints {
       await copyFile(cache, index);
       seedTime = Math.floor(cached.mtimeMs / 1000);
     } catch { await removeDisposableIndex(index); }
-    try { await this.readFolderInto(index, { seedTime }); }
-    catch (error) {
-      if (!(error as { unreadableSeed?: boolean }).unreadableSeed) throw error;
-      // A damaged cache is rebuilt, never trusted.
+    let tree: string;
+    try {
+      await this.readFolderInto(index, { seedTime, tracked });
+      tree = (await this.git(['write-tree'], index)).trim();
+    } catch (error) {
+      // A damaged cache is rebuilt, never trusted. So is one a failed snapshot left behind, once Git
+      // has cleaned up the files that only that snapshot had stored.
+      if (rebuilt || seedTime === undefined || !((error as { unreadableSeed?: boolean }).unreadableSeed || namesMissingObject(error))) throw error;
       await rm(cache, { force: true }).catch(() => {});
       await removeDisposableIndex(index);
-      return this.workingTree(index);
+      return this.workingTree(index, tracked, true);
     }
-    const tree = (await this.git(['write-tree'], index)).trim();
+    // A live read's index names files that only its throwaway object folder has.
+    if (!this.objects) await keepStatCache(index, cache, scanStarted);
+    return tree;
+  }
+
+  /** Git records a repository inside the project as a bare pointer: undoing would lose its files. */
+  private async refuseNestedRepository(tree: string): Promise<void> {
     if ((await this.git(['ls-tree', '-r', tree])).split('\n').some(entry => entry.startsWith('160000 '))) {
       throw new CheckpointError('CHECKPOINT_UNAVAILABLE', 'unsupported_repository');
     }
-    await keepStatCache(index, cache, scanStarted);
-    return tree;
+  }
+
+  /**
+   * Works on the project's files as they are now, only to compare them. What Git has to store for
+   * that goes into a throwaway folder: every read of a running game used to leave its half-finished
+   * pictures and builds in the game's `.git` for good (422 MB in one game). `live` runs Git there.
+   */
+  private async withLiveTree<T>(tracked: string | undefined, work: (tree: string, live: ProjectCheckpoints) => Promise<T>): Promise<T> {
+    const scratch = await mkdtemp(path.join(os.tmpdir(), 'pixo-checkpoint-read-'));
+    try {
+      const objects = path.join(scratch, 'objects');
+      const own = path.join(await this.gitDir() ?? (await this.repository()).commonDir, 'objects');
+      await mkdir(path.join(objects, 'info'), { recursive: true });
+      await writeFile(path.join(objects, 'info', 'alternates'), `${own.split(path.sep).join('/')}\n`);
+      const live: ProjectCheckpoints = Object.assign(Object.create(ProjectCheckpoints.prototype), this, { objects });
+      const tree = await live.workingTree(path.join(scratch, 'index'), tracked);
+      await live.refuseNestedRepository(tree);
+      return await work(tree, live);
+    } finally { await rm(scratch, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch(() => {}); }
   }
 
   private buildStatCache(cache: string): Promise<void> {
@@ -460,12 +554,12 @@ export class ProjectCheckpoints {
    * `git add -A` finds, minus `exclusions()` and large untracked files. A seeded index
    * already holds the last snapshot and keeps the stat data of entries that are still right.
    */
-  private async readFolderInto(index: string, options: { seedTime?: number | undefined; detached?: boolean }): Promise<void> {
+  private async readFolderInto(index: string, options: { seedTime?: number | undefined; tracked?: string | undefined; detached?: boolean }): Promise<void> {
     const git = (args: string[], target?: string, input?: string): Promise<string> => options.detached
       ? this.gitWith(args, { index: target, input, detached: true }) : this.git(args, target, input);
     // Independent reads, side by side: on Windows each Git start costs tens of milliseconds.
     const [trackedRaw, untracked, seed] = await Promise.all([
-      git(['ls-files', '--stage', '-z']), this.untrackedFiles(git), options.seedTime !== undefined ? this.readSeed(index, git) : null,
+      options.tracked ?? git(['ls-files', '--stage', '-z']), this.untrackedFiles(git), options.seedTime !== undefined ? this.readSeed(index, git) : null,
     ]);
     const { large } = untracked;
     const trackedListing = withoutReservedEntries(trackedRaw, this.planKept);
@@ -616,10 +710,22 @@ export class ProjectCheckpoints {
     }
   }
 
-  private async writeCheckpoint({ tree, checkpoint, planLeftOut }: Pick<RecordEntry, 'tree' | 'checkpoint' | 'planLeftOut'>, oldOid?: string): Promise<void> {
+  /** With `endTree`, the run's recorded end goes in with it: both or neither. */
+  private async writeCheckpoint({ tree, checkpoint, planLeftOut }: Pick<RecordEntry, 'tree' | 'checkpoint' | 'planLeftOut'>, oldOid?: string, endTree?: string): Promise<void> {
     const oid = (await this.git(['commit-tree', tree], undefined,
       `${MESSAGE_PREFIX}${JSON.stringify({ ...checkpoint, scope: await this.scope(), ...(planLeftOut ? { planLeftOut } : {}) })}\n`)).trim();
-    await this.git(['update-ref', `${REF_PREFIX}${checkpoint.id}`, oid, ...(oldOid ? [oldOid] : [])]);
+    if (endTree) await this.git(['update-ref', '--stdin'], undefined, `update ${RESULT_REF_PREFIX}${checkpoint.id} ${endTree}\nupdate ${REF_PREFIX}${checkpoint.id} ${oid}${oldOid ? ` ${oldOid}` : ''}\n`);
+    else await this.git(['update-ref', `${REF_PREFIX}${checkpoint.id}`, oid, ...(oldOid ? [oldOid] : [])]);
+  }
+
+  /**
+   * Drops the undo points past `RETENTION` as the project's next operation, on its own clock. The
+   * snapshot before it is complete by then: it neither waits for this nor fails with it, and what
+   * a failed clean-up leaves goes with the next one.
+   */
+  private pruneAfterwards(key: string): void {
+    void queued(key, () => new ProjectCheckpoints(this.folder, AbortSignal.timeout(PRUNE_TIMEOUT_MS), this.store, this.planKept).prune())
+      .catch(error => warnCheckpointFailureOnce((message, detail) => console.warn(message, detail), this.folder, '[checkpoints] could not drop old undo points', {}, error));
   }
 
   private async prune(): Promise<void> {
@@ -651,16 +757,47 @@ export class ProjectCheckpoints {
     if (updates.length) await this.git(['update-ref', '--stdin'], undefined, updates.join(''));
   }
 
+  /**
+   * Deletes the files in the repository that nothing refers to any more: no branch, stash, reflog,
+   * index or remaining undo point. Dropping an undo point only drops its name, and nothing OpenPixo
+   * runs makes Git clean up by itself. `git prune`, not `git gc`: packing a gigabyte of art again
+   * takes minutes and frees nothing more. At most once a day, and never while a run is going.
+   */
+  async tidy(): Promise<boolean> {
+    return queued(projectKey(await realpath(this.folder)), async () => {
+      this.signal?.throwIfAborted();
+      const marker = path.join(await this.repositoryDir(), TIDY_FILE);
+      const last = await lstat(marker).then(found => found.mtimeMs, () => 0);
+      if (Date.now() - last < TIDY_INTERVAL_MS || await this.busy()) return false;
+      const available = await this.availability();
+      if (available.status !== 'available' || available.empty) return false;
+      const ownRepository = !await this.gitDir();
+      if (ownRepository) {
+        // A user who chose when Git may clean up means OpenPixo too. No such setting is exit code 1.
+        const settings = await this.git(['config', '--get-regexp', '^gc\\.(auto|pruneexpire)$']).catch(error => {
+          if ((error as { code?: number }).code === 1) return '';
+          throw error;
+        });
+        if (/^gc\.(?:auto (?:0|-\d+)|pruneexpire .+)$/mu.test(settings)) return false;
+      }
+      // Before the work: Git reads the whole history first, and where that takes too long or is
+      // stopped, once a day is still enough to try.
+      await writeFile(marker, '');
+      await this.gitWith(['prune', `--expire=${ownRepository ? TIDY_GRACE.ownRepository : TIDY_GRACE.store}`], { timeoutMs: TIDY_TIMEOUT_MS });
+      return true;
+    });
+  }
+
   private async resultTree(id: string): Promise<string | null> {
     try { return (await this.git(['rev-parse', '--verify', '--quiet', `${RESULT_REF_PREFIX}${id}^{tree}`])).trim() || null; }
     catch { return null; }
   }
 
-  /** The run's other side: its recorded end state, or the current files while it has none. */
-  private async withRunEnd<T>(entry: RecordEntry, work: (tree: string, target: CheckpointDiffTarget) => Promise<T>): Promise<T> {
+  /** The run's other side: its recorded end state, or the current files while it has none. `reader` can read either. */
+  private async withRunEnd<T>(entry: RecordEntry, tracked: string | undefined, work: (tree: string, target: CheckpointDiffTarget, reader: ProjectCheckpoints) => Promise<T>): Promise<T> {
     const end = entry.checkpoint.completedAt ? await this.resultTree(entry.checkpoint.id) : null;
-    if (end) return work(end, 'run_end');
-    return this.withIndex(async index => work(await this.workingTree(index), 'working_tree'));
+    if (end) return work(end, 'run_end', this);
+    return this.withLiveTree(tracked, (tree, live) => work(tree, 'working_tree', live));
   }
 
   /** `only`: keys (see `writePathKey`) of the files to report; others are left out. */
@@ -737,26 +874,30 @@ export class ProjectCheckpoints {
     return { files, truncated };
   }
 
-  private async snapshotInner(input: SnapshotInput): Promise<ProjectCheckpoint> {
+  private async snapshotInner(input: SnapshotInput, tracked: string | undefined): Promise<{ checkpoint: ProjectCheckpoint; tree: string }> {
     return this.withIndex(async index => {
-      const tree = await this.workingTree(index);
-      const previous = (await this.records())[0];
+      const listed = this.readRefs();
+      listed.catch(() => { /* Reported below, after the read it runs beside. */ });
+      const tree = await this.workingTree(index, tracked);
+      const { records, strayEnds } = await listed;
+      const previous = records[0];
       let head = '';
       if (!previous) {
         try { head = (await this.git(['rev-parse', '--verify', 'HEAD'])).trim(); } catch { /* Unborn branch. */ }
       }
       const parent = previous?.oid ?? head;
       const emptyTree = !parent ? (await this.git(['hash-object', '-t', 'tree', '--stdin'], undefined, '')).trim() : '';
+      const [changed] = await Promise.all([this.changes(parent || emptyTree, tree, this.hidesPlan(previous)), this.refuseNestedRepository(tree)]);
       const checkpoint: ProjectCheckpoint = {
         id: `${Date.now().toString(36)}-${randomUUID()}`,
         runId: input.runId ?? null, conversationId: input.conversationId ?? null,
         createdAt: new Date().toISOString(), summary: input.summary.replace(/\s+/gu, ' ').trim().slice(0, 240),
-        kind: input.kind ?? 'run', changedFileCount: (await this.changes(parent || emptyTree, tree, this.hidesPlan(previous))).length,
+        kind: input.kind ?? 'run', changedFileCount: changed.length,
         runChanges: null, completedAt: null,
       };
       await this.writeCheckpoint({ tree, checkpoint, planLeftOut: this.planKept });
-      await this.prune();
-      return checkpoint;
+      if (records.length >= RETENTION || strayEnds) this.pruneAfterwards(projectKey(await realpath(this.folder)));
+      return { checkpoint, tree };
     });
   }
 
@@ -764,7 +905,7 @@ export class ProjectCheckpoints {
     const available = await this.availability();
     if (available.status !== 'available') return { ...available, checkpoints: [] };
     if (available.empty) return { status: 'available', checkpoints: [], busy: false };
-    return { status: 'available', checkpoints: (await this.records()).map(entry => entry.checkpoint), busy: await this.busy() };
+    return { status: 'available', checkpoints: (await this.records()).slice(0, RETENTION).map(entry => entry.checkpoint), busy: await this.busy() };
   }
 
   async snapshot(input: SnapshotInput): Promise<ProjectCheckpoint | null> {
@@ -783,7 +924,7 @@ export class ProjectCheckpoints {
       if (available.reason === 'not_git') return null;
       throw new CheckpointError('CHECKPOINT_UNAVAILABLE', available.reason);
     }
-    return this.snapshotInner(input);
+    return (await this.snapshotInner(input, available.tracked)).checkpoint;
   }
 
   /**
@@ -792,16 +933,15 @@ export class ProjectCheckpoints {
    */
   async finish(id: string, options: { reportedWrites?: Iterable<string> } = {}): Promise<ProjectCheckpoint> {
     return this.exclusive(async () => {
-      const entry = await this.record(id);
+      const { entry, records } = await this.record(id);
       if (entry.checkpoint.completedAt) return entry.checkpoint;
       return this.withIndex(async index => {
         const tree = await this.workingTree(index);
         const endMs = Date.now();
-        const window = await this.changes(entry.tree, tree, this.hidesPlan(entry));
-        const { runChanges, overlap } = await this.attributeRunChanges(entry, tree, endMs, window, options.reportedWrites ?? []);
+        const [window] = await Promise.all([this.changes(entry.tree, tree, this.hidesPlan(entry)), this.refuseNestedRepository(tree)]);
+        const { runChanges, overlap } = await this.attributeRunChanges(entry, records, tree, endMs, window, options.reportedWrites ?? []);
         const checkpoint: ProjectCheckpoint = { ...entry.checkpoint, runChanges, completedAt: new Date(endMs).toISOString(), ...(overlap ? { overlap } : {}) };
-        await this.git(['update-ref', `${RESULT_REF_PREFIX}${checkpoint.id}`, tree]);
-        await this.writeCheckpoint({ ...entry, checkpoint }, entry.oid);
+        await this.writeCheckpoint({ ...entry, checkpoint }, entry.oid, tree);
         return checkpoint;
       });
     });
@@ -818,10 +958,10 @@ export class ProjectCheckpoints {
    * checkpoint (its start) and recorded end split this run's time into spans in which the same
    * runs were going. A span with an unknown boundary (a run that took no checkpoint) counts as shared.
    */
-  private async attributeRunChanges(entry: RecordEntry, endTree: string, endMs: number, window: CheckpointFileChange[], reported: Iterable<string>):
+  private async attributeRunChanges(entry: RecordEntry, records: readonly RecordEntry[], endTree: string, endMs: number, window: CheckpointFileChange[], reported: Iterable<string>):
     Promise<{ runChanges: CheckpointFileChange[]; overlap?: CheckpointRunOverlap }> {
     const startMs = Date.parse(entry.checkpoint.createdAt);
-    const others = await this.overlappingRuns(entry, startMs, endMs);
+    const others = await this.overlappingRuns(entry, records, startMs, endMs);
     if (!others.length) return { runChanges: window };
     const folders = [this.folder, await realpath(this.folder)];
     const own = reportedWriteKeys(folders, reported);
@@ -880,14 +1020,14 @@ export class ProjectCheckpoints {
    * its start and recorded end, and those still going (registered by `markCheckpointRunActive`),
    * with or without one. A checkpoint never finished whose run is gone is left out.
    */
-  private async overlappingRuns(entry: RecordEntry, startMs: number, endMs: number): Promise<OverlappingRun[]> {
+  private async overlappingRuns(entry: RecordEntry, records: readonly RecordEntry[], startMs: number, endMs: number): Promise<OverlappingRun[]> {
     const folders = [this.folder, await realpath(this.folder)];
     const active = new Map<string, ActiveCheckpointRun>();
     for (const run of activeRunDetails.get(projectKey(await realpath(this.folder))) ?? []) {
       if (run.runId !== entry.checkpoint.runId) active.set(run.runId, run);
     }
     const others = new Map<string, OverlappingRun>();
-    for (const record of await this.records()) {
+    for (const record of records) {
       const checkpoint = record.checkpoint;
       if (checkpoint.kind !== 'run' || !checkpoint.runId || checkpoint.id === entry.checkpoint.id || checkpoint.runId === entry.checkpoint.runId) continue;
       if (others.has(checkpoint.runId)) continue;
@@ -917,7 +1057,7 @@ export class ProjectCheckpoints {
    * file only runs overlapping it changed (by their own records) is kept, and the files this run
    * shares with them, or that nobody claimed while they ran, are named for the confirm step.
    */
-  private async runUndoPlan(entry: RecordEntry, current: string): Promise<{ restore: CheckpointFileChange[]; kept: CheckpointFileChange[];
+  private async runUndoPlan(entry: RecordEntry, records: readonly RecordEntry[], current: string): Promise<{ restore: CheckpointFileChange[]; kept: CheckpointFileChange[];
     overlapFiles: NonNullable<GetProjectCheckpointResponse['overlapFiles']> }> {
     const candidates = await this.changes(entry.tree, current, this.hidesPlan(entry));
     const overlap = entry.checkpoint.overlap;
@@ -925,7 +1065,7 @@ export class ProjectCheckpoints {
     const overlapping = new Set(overlap.runs.map(run => run.runId));
     const claims = new Map<string, Set<string>>();
     const claim = (key: string, runId: string) => { const ids = claims.get(key) ?? new Set<string>(); ids.add(runId); claims.set(key, ids); };
-    for (const record of await this.records()) {
+    for (const record of records) {
       const runId = record.checkpoint.runId;
       if (record.checkpoint.kind !== 'run' || !runId || !overlapping.has(runId)) continue;
       for (const change of record.checkpoint.runChanges ?? []) claim(writePathKey(change.path), runId);
@@ -971,12 +1111,11 @@ export class ProjectCheckpoints {
   async show(id: string, options: { scope?: CheckpointRestoreScope } = {}): Promise<GetProjectCheckpointResponse> {
     const scope = options.scope ?? 'project';
     return this.exclusive(async () => {
-      await this.requireAvailable();
-      const entry = await this.record(id);
-      return this.withIndex(async index => {
-        const current = await this.workingTree(index);
-        if (scope === 'project') return { checkpoint: entry.checkpoint, currentChanges: await this.changes(entry.tree, current, this.hidesPlan(entry)), busy: await this.busy(), scope };
-        const plan = await this.runUndoPlan(entry, current);
+      const tracked = await this.requireAvailable();
+      const { entry, records } = await this.record(id);
+      return this.withLiveTree(tracked, async (current, live) => {
+        if (scope === 'project') return { checkpoint: entry.checkpoint, currentChanges: await live.changes(entry.tree, current, this.hidesPlan(entry)), busy: await this.busy(), scope };
+        const plan = await live.runUndoPlan(entry, records, current);
         return { checkpoint: entry.checkpoint, currentChanges: plan.restore, busy: await this.busy(), scope,
           overlapFiles: plan.overlapFiles, keptFiles: plan.kept };
       });
@@ -991,13 +1130,13 @@ export class ProjectCheckpoints {
   async diff(id: string, relative?: string): Promise<{ target: CheckpointDiffTarget; files: ProjectCheckpointFileDiff[]; truncated: boolean }> {
     const filePath = relative === undefined ? undefined : requireRelativePath(relative);
     return this.exclusive(async () => {
-      await this.requireAvailable();
-      const entry = await this.record(id);
+      const tracked = await this.requireAvailable();
+      const { entry } = await this.record(id);
       // A run that ran alongside others reports only its own files; the window holds theirs too.
       const own = entry.checkpoint.overlap && entry.checkpoint.runChanges
         ? new Set(entry.checkpoint.runChanges.map(change => writePathKey(change.path))) : undefined;
-      return this.withRunEnd(entry, async (end, target) => {
-        const result = await this.treeDiff(entry.tree, end, this.hidesPlan(entry), filePath, own);
+      return this.withRunEnd(entry, tracked, async (end, target, reader) => {
+        const result = await reader.treeDiff(entry.tree, end, this.hidesPlan(entry), filePath, own);
         if (filePath !== undefined && result.files.length === 0) {
           throw new CheckpointError('CHECKPOINT_FILE_NOT_CHANGED', 'This run did not change that file');
         }
@@ -1010,14 +1149,14 @@ export class ProjectCheckpoints {
   async fileVersion(id: string, relative: string, side: CheckpointFileSide): Promise<{ path: string; bytes: Buffer; target: CheckpointDiffTarget }> {
     const filePath = requireRelativePath(relative);
     return this.exclusive(async () => {
-      await this.requireAvailable();
-      const entry = await this.record(id);
-      return this.withRunEnd(entry, async (end, target) => {
+      const tracked = await this.requireAvailable();
+      const { entry } = await this.record(id);
+      return this.withRunEnd(entry, tracked, async (end, target, reader) => {
         const tree = side === 'before' ? entry.tree : end;
-        const [oid, type, size] = (await this.git(['cat-file', '--batch-check'], undefined, `${tree}:${filePath}\n`)).trim().split(' ');
+        const [oid, type, size] = (await reader.git(['cat-file', '--batch-check'], undefined, `${tree}:${filePath}\n`)).trim().split(' ');
         if (type !== 'blob' || !oid) throw new CheckpointError('CHECKPOINT_FILE_ABSENT', 'That file does not exist on this side of the run');
         if (Number(size) > CHECKPOINT_DIFF_LIMITS.maxRawFileBytes) throw new CheckpointError('CHECKPOINT_FILE_TOO_LARGE', 'That file is too large to show');
-        const bytes = await runProjectGitBytes(this.folder, ['cat-file', 'blob', oid], { maxBuffer: CHECKPOINT_DIFF_LIMITS.maxRawFileBytes + 1, signal: this.signal, gitDir: await this.gitDir() });
+        const bytes = await runProjectGitBytes(this.folder, ['cat-file', 'blob', oid], { maxBuffer: CHECKPOINT_DIFF_LIMITS.maxRawFileBytes + 1, signal: this.signal, gitDir: await this.gitDir(), objects: reader.objects });
         return { path: filePath, bytes, target };
       });
     });
@@ -1027,32 +1166,31 @@ export class ProjectCheckpoints {
   async restore(id: string, options: { scope?: CheckpointRestoreScope } = {}): Promise<RestoreProjectCheckpointResponse> {
     const scope = options.scope ?? 'project';
     return this.exclusive(async () => {
-      await this.requireAvailable();
+      const tracked = await this.requireAvailable();
       if (await this.busy()) throw new CheckpointError('CHECKPOINT_BUSY', 'Wait for the project agent runs to finish');
-      const entry = await this.record(id);
+      const { entry, records } = await this.record(id);
       let target = await this.withoutReservedPaths(entry.tree);
-      const backupCheckpoint = await this.snapshotInner({ summary: entry.checkpoint.summary,
-        conversationId: entry.checkpoint.conversationId, kind: 'before_restore' });
-      const backup = await this.record(backupCheckpoint.id);
-      const kept = scope === 'run' ? (await this.runUndoPlan(entry, backup.tree)).kept : [];
+      const { checkpoint: backupCheckpoint, tree: backupTree } = await this.snapshotInner({ summary: entry.checkpoint.summary,
+        conversationId: entry.checkpoint.conversationId, kind: 'before_restore' }, tracked);
+      const kept = scope === 'run' ? (await this.runUndoPlan(entry, records, backupTree)).kept : [];
       const leave = kept.map(change => change.path);
       // It left the plan file out, and nobody else takes that file back now: it stays as it is.
       if (entry.planLeftOut && !this.planKept) {
-        leave.push(...(await this.changes(target, backup.tree, false)).map(change => change.path).filter(isPlanFilePath));
+        leave.push(...(await this.changes(target, backupTree, false)).map(change => change.path).filter(isPlanFilePath));
       }
-      if (leave.length) target = await this.overlayTree(target, backup.tree, leave);
-      const restoredFiles = await this.changes(backup.tree, target, this.planKept);
+      if (leave.length) target = await this.overlayTree(target, backupTree, leave);
+      const restoredFiles = await this.changes(backupTree, target, this.planKept);
       await this.withIndex(async index => {
-        if (await this.workingTree(index) !== backup.tree) {
+        if (await this.workingTree(index) !== backupTree) {
           throw new CheckpointError('CHECKPOINT_WORKTREE_CONFLICT', 'Files changed after the pre-restore snapshot; no files were restored');
         }
         try {
           // read-tree permits overwriting ignored paths; explicitly protect
           // them before the merge, including file/directory prefix collisions.
           await this.assertIgnoredFilesSafe(target, index);
-          await this.git(['read-tree', '-n', '-m', '-u', backup.tree, target], index);
+          await this.git(['read-tree', '-n', '-m', '-u', backupTree, target], index);
           if (await this.busy()) throw new CheckpointError('CHECKPOINT_BUSY', 'Wait for the project agent runs to finish');
-          await this.git(['read-tree', '-m', '-u', backup.tree, target], index);
+          await this.git(['read-tree', '-m', '-u', backupTree, target], index);
         } catch (error) {
           if (error instanceof CheckpointError) throw error;
           throw Object.assign(new CheckpointError('CHECKPOINT_WORKTREE_CONFLICT', 'Files changed during restore or an ignored file blocks the snapshot; the pre-restore checkpoint is retained'), { cause: error });
@@ -1073,6 +1211,14 @@ export class ProjectCheckpoints {
       return this.list();
     });
   }
+}
+
+/** Runs `work` once everything queued for the project before it has settled, whatever became of that. */
+async function queued<T>(key: string, work: () => Promise<T>): Promise<T> {
+  const pending = (locks.get(key) ?? Promise.resolve()).catch(() => {}).then(work);
+  locks.set(key, pending);
+  try { return await pending; }
+  finally { if (locks.get(key) === pending) locks.delete(key); }
 }
 
 /**

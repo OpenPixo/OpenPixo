@@ -16,6 +16,8 @@ import { getOpenPixoHost } from '@openpixo/host';
 import { markConversationSeen } from '../state/conversation-seen';
 import { ProjectCheckpointHistory } from './checkpoints/ProjectCheckpointHistory';
 import { useProjectCheckpoints } from './checkpoints/useProjectCheckpoints';
+import { checkpointsChanged, lastProjectCheckpoints } from './checkpoints/client';
+import { projectFileChanged } from './changes/client';
 import { UndoLastTurnDialog } from './chat/UndoLastTurnDialog';
 import { lastTurnFirstRunId } from '../runtime/chat/last-turn-run';
 import { continueTurnPrompt, CUT_SHORT_DETAIL } from '../runtime/chat/continue-turn-prompt';
@@ -3512,12 +3514,17 @@ export function ProjectView({
       if (evt.projectId === project.id) refreshGamePlan(project.id);
       return;
     }
+    if (evt.type === 'checkpoints-changed') {
+      if (evt.projectId === project.id) checkpointsChanged(project.id);
+      return;
+    }
     if (evt.type === 'file-changed' && evt.path === GAME_PLAN_FILE) {
       refreshGamePlan(project.id);
       coalescedPlanFileRefresh();
       return;
     }
     if (evt.type === 'file-changed') {
+      projectFileChanged(project.id, evt);
       iframeKeepAlivePool.evictProject(project.id);
       invalidateHtmlSourceSnapshotProject(project.id);
       coalescedFileChangedRefresh();
@@ -3595,6 +3602,9 @@ export function ProjectView({
     onReady: () => {
       void reconcileFilesWhenProjectEventsBecomeReady();
       refreshGamePlan(project.id);
+      // The end of a run may have been said while nobody listened.
+      const undoPoints = lastProjectCheckpoints(project.id);
+      if (undoPoints?.status === 'available' && undoPoints.busy) checkpointsChanged(project.id);
     },
   });
 
@@ -3724,7 +3734,8 @@ export function ProjectView({
         if (found && !isPhantomDaemonRunMessage(found)) {
           void saveMessage(project.id, activeConversationId, found, {
             ...options,
-
+            // The save that ends the run carries the whole reply.
+            ...(found.runId && isActiveRunStatus(found.runStatus) ? { outputFromDaemon: true } : {}),
           });
         }
         return curr;
@@ -4493,7 +4504,7 @@ export function ProjectView({
           persistTimer = scheduleProjectTimeout(() => {
             persistTimer = null;
             persistMessageById(message.id);
-          }, 500);
+          }, assistantPersistWindowMs(replayedEvents.length));
         };
         const persistNow = (options?: SaveMessageOptions) => {
           if (persistTimer) {
@@ -9319,10 +9330,10 @@ const ASSISTANT_PERSIST_MAX_WINDOW_MS = 5_000;
 const ASSISTANT_PERSIST_MS_PER_EVENT = 10;
 
 /**
- * How long a streaming assistant message waits before its next PUT. Each PUT
- * sends the whole message, so past 50 events the window grows with its size to
- * hold the bytes written per second steady, up to a 5 s cap. The cap also bounds
- * what a crash can lose; terminal and keepalive writes do not wait for it.
+ * How long a streaming assistant message waits before its next PUT. The daemon
+ * reads and writes the whole stored row for each PUT, so past 50 events the
+ * window grows with the message, up to a 5 s cap. Terminal and keepalive writes
+ * do not wait for it.
  */
 export function assistantPersistWindowMs(eventCount: number): number {
   return Math.min(

@@ -120,6 +120,10 @@ output end the run in every case.
 - Plain-text stdin readers (`runtimeReadsPlainTextPromptFromStdin`) receive the
   whole prompt as file-backed stdin at spawn in `src/runtimes/agent-process.ts`.
   A child must never act on a partial plain-text prompt.
+- `spawn()` blocks the daemon for about 10 ms per megabyte of program on Windows, so
+  `agent-process.ts` lets cmd.exe start a large agent `.exe`. The child's PID is then
+  cmd.exe's. Keep prompts and anything with line breaks or `%` off the command line:
+  those start directly and block, and so does every agent where cmd.exe is switched off.
 - Codex app-server uses JSON-RPC over stdio. Use the session protocol for its
   prompt and steering.
 - Claude sets `promptInputFormat: 'stream-json'` and `--input-format stream-json`.

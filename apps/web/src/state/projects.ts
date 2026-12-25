@@ -901,6 +901,11 @@ export interface SaveMessageOptions {
   telemetryFinalized?: boolean;
   /** Claim the row once: the daemon keeps an existing row and returns it. */
   createOnly?: boolean;
+  /**
+   * The daemon records this reply's text and events itself and ignores what the
+   * page sends for them, so they stay out of the request.
+   */
+  outputFromDaemon?: boolean;
 
   // Set during page-unload paths (pagehide / visibilitychange→hidden) so
   // the in-flight PUT survives even if the document tears down before the
@@ -952,8 +957,9 @@ export async function saveMessage(
 ): Promise<ChatMessage | null> {
   if (options.durable) rememberPendingMessageSave({ projectId, conversationId, message });
   try {
+    const { content: _content, events: _events, lastRunEventId: _lastRunEventId, ...withoutOutput } = message;
     const body = {
-      ...message,
+      ...(options.outputFromDaemon ? withoutOutput : message),
       ...(options.telemetryFinalized ? { telemetryFinalized: true } : {}),
       ...(options.createOnly ? { createOnly: true } : {}),
     };

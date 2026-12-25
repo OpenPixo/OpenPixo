@@ -226,6 +226,8 @@ describe('project checkpoints in real git repositories', () => {
     refs.push(`create refs/openpixo/checkpoint-results/other-worktree ${tree}`);
     execFileSync('git', ['update-ref', '--stdin'], { cwd: folder, input: refs.join('\n') + '\n', windowsHide: true });
     await checkpoints.snapshot(input);
+    // Dropping the old ones is the project's next operation: this waits for it.
+    await checkpoints.edit(async () => undefined);
     const listed = await checkpoints.list();
     expect(listed.status).toBe('available');
     expect(listed.checkpoints).toHaveLength(50);

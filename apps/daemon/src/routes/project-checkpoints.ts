@@ -21,6 +21,8 @@ export interface RegisterProjectCheckpointRoutesDeps extends RouteDeps<'db' | 'a
   planRestored?: PlanRestored;
   /** Whether the app keeps the plan of this game (`GamePlanKeeper.keeps`). */
   planKept?: (projectId: string) => boolean;
+  /** Tells the project's open pages that its undo points changed: `pixo` restores them too. */
+  onListChanged?: (projectId: string) => void;
 }
 
 /** Takes the game's plan back with its files (`GamePlanKeeper.restored`). */
@@ -78,9 +80,14 @@ export function registerProjectCheckpointRoutes(app: Express, ctx: RegisterProje
         const restored = await checkpoints.restore(String(req.params.checkpointId), { scope });
         await recordRestoredVersions(ctx.paths.PROJECTS_DIR, projectId, project.metadata, folder, restored.restoredFiles);
         await restorePlanWith(ctx.planRestored, projectId, restored.checkpoint, scope);
+        ctx.onListChanged?.(projectId);
         res.json(restored);
       }
-      else res.json(await checkpoints.enable());
+      else {
+        const enabled = await checkpoints.enable();
+        ctx.onListChanged?.(projectId);
+        res.json(enabled);
+      }
     } catch (error) {
       if (abandoned.signal.aborted) return;
       if (error instanceof CheckpointError) {

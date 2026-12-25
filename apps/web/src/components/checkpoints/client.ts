@@ -2,6 +2,11 @@ import type { CheckpointRestoreScope, EnableProjectCheckpointsResponse, GetProje
 
 export const CHECKPOINTS_CHANGED = 'pixo:checkpoints-changed';
 export const CHECKPOINT_RESTORED = 'pixo:checkpoint-restored';
+/**
+ * How often a list is read again while the project is busy. The daemon says when it changed
+ * (`checkpoints-changed`); this is only for an event that never arrived.
+ */
+export const BUSY_LIST_REFRESH_MS = 30_000;
 const lists = new Map<string, { pending: boolean; at: number; promise: Promise<ListProjectCheckpointsResponse> }>();
 
 function trimLists() {

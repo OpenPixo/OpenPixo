@@ -396,6 +396,11 @@ function currentHelper(): Helper | null {
   return helper;
 }
 
+/** False once the helper is known not to work on this PC. */
+export function canContainAgentProcesses(): boolean {
+  return !unavailable;
+}
+
 /**
  * Put a freshly spawned Windows agent's process tree in a kill-on-close job.
  * Returns at once; the helper assigns the tree when it is ready. Null off

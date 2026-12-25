@@ -29,6 +29,7 @@ import {
   applyOsLocaleSwitch,
   createSplashWindow,
   setSplashStage,
+  setUpDesktopCrashReporter,
   createDesktopStartupTiming,
   type StartupTiming,
   type DesktopMainHandle,
@@ -406,6 +407,11 @@ async function main(): Promise<void> {
               ? "interface"
               : "interfaceReady";
       setSplashStage(splash?.window ?? null, stage);
+    },
+    // Holds this process for seconds on Windows. Not earlier: it would delay the two programs.
+    onSpawned: deferredHeadless ? undefined : () => {
+      setUpDesktopCrashReporter(join(paths.desktopLogsRoot, "crashes"));
+      markStartupStep("crash_reporter_ready");
     },
   });
   if (sidecars.daemon.url) {

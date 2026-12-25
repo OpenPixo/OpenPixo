@@ -385,6 +385,43 @@ describe('stale web message snapshot does not wipe daemon-owned run events', () 
     ).toBe('evt-5');
   });
 
+  it('keeps the reply it recorded when a save leaves the reply out', async () => {
+    delete process.env.PIXO_USAGE_EVENTS_URL;
+    delete process.env.POSTHOG_HOST;
+    delete process.env.PIXO_TELEMETRY_RELAY_URL;
+    started = (await startServer({ port: 0, returnServer: true })) as StartedServer;
+    const { projectId, conversationId } = await createConversation(started.url);
+    const messages = `${started.url}/api/projects/${encodeURIComponent(projectId)}/conversations/${encodeURIComponent(conversationId)}/messages`;
+    const save = async (id: string, message: Record<string, unknown>) => {
+      const response = await fetch(`${messages}/${id}`, {
+        method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, role: 'assistant', ...message }),
+      });
+      return { status: response.status, body: await response.json() as Record<string, unknown> };
+    };
+    const stored = (id: string) => fetchAssistantMessage(started!.url, projectId, conversationId, id);
+    const reply = { content: 'model output', lastRunEventId: '5', events: [{ kind: 'status', label: 'model' }, { kind: 'text', text: 'model output' }] };
+    const feedback = { rating: 1, createdAt: 1, updatedAt: 1 };
+    const updatedAt = async () => (await (await fetch(`${started!.url}/api/projects/${encodeURIComponent(projectId)}`)).json() as { project: { updatedAt: number } }).project.updatedAt;
+
+    // During the run, after it, and for a row that never learned which run it belongs to.
+    for (const [name, row] of Object.entries({ running: { runId: 'run-1', runStatus: 'running' }, ended: { runId: 'run-2', runStatus: 'succeeded' }, unowned: {} })) {
+      const id = `${name}_${randomUUID()}`;
+      expect((await save(id, { ...reply, ...row })).status).toBe(200);
+      const before = await updatedAt();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(await save(id, { runId: 'run-1', ...row, runStatus: 'running', startedAt: 3, feedback })).toEqual({ status: 200, body: { ok: true } });
+      const after = await stored(id);
+      expect({ content: after?.content, events: after?.events, lastRunEventId: after?.lastRunEventId }, name).toEqual(reply);
+      expect(after?.feedback?.rating, name).toBe(1);
+      expect(after?.runStatus, name).toBe(name === 'ended' ? 'succeeded' : 'running');
+      expect(await updatedAt()).toBeGreaterThan(before);
+    }
+
+    // A deleted reply does not come back empty.
+    expect((await save('gone', { runId: 'run-1', runStatus: 'running' })).status).toBe(404);
+    expect(await stored('gone')).toBeFalsy();
+  });
+
   it('preserves daemon content on equal-length stale snapshots', async () => {
     // nettee review (#6418): the accepted equal-length merge path must not let
     // a stale client snapshot clear content after the daemon has already

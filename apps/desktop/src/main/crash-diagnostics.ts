@@ -4,6 +4,8 @@ import { dirname } from "node:path";
 
 import { app, crashReporter } from "electron";
 
+let crashReporterSetUp = false;
+
 /**
  * Start local crash-dump collection and point Electron's minidump directory at
  * `crashDumpsDir` — a `crashes/` folder inside the desktop log tree the
@@ -17,8 +19,14 @@ import { app, crashReporter } from "electron";
  * root-cause such an opaque abort, which no text log records.
  *
  * Best-effort by construction: a failure here must never block startup.
+ *
+ * Only the first call does anything. `start` launches another copy of the
+ * program and holds the main process until it answers, 2 to 4.5 s on Windows,
+ * so the packaged entry calls this while it waits for the sidecars anyway.
  */
 export function setUpDesktopCrashReporter(crashDumpsDir: string): void {
+  if (crashReporterSetUp) return;
+  crashReporterSetUp = true;
   try {
     // MUST create the dir first: app.setPath("crashDumps", …) throws when the
     // target does not exist, and on a fresh runtime `logs/desktop/crashes` won't

@@ -2,11 +2,14 @@
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ProjectCheckpoint } from '@openpixo/contracts';
+import type { ChatMessage, ProjectCheckpoint } from '@openpixo/contracts';
 import { I18nProvider } from '../../src/i18n';
 import { ProjectCheckpointHistory } from '../../src/components/checkpoints/ProjectCheckpointHistory';
 import { TuningPanel } from '../../src/components/tuning/TuningPanel';
 import { RunCheckpointUndo } from '../../src/components/chat/RunCheckpointUndo';
+import { useProjectChanges } from '../../src/components/changes/useProjectChanges';
+import { useRunChanges } from '../../src/components/changes/useRunChanges';
+import { checkpointsChanged } from '../../src/components/checkpoints/client';
 import { UndoLastTurnDialog } from '../../src/components/chat/UndoLastTurnDialog';
 import { useGamePlan } from '../../src/components/game-plan/useGamePlan';
 import { planView } from '../helpers/game-plan';
@@ -144,16 +147,42 @@ describe('project snapshot UI', () => {
     expect(screen.queryByText(/Permission denied/)).toBeNull();
   });
 
-  it('refreshes a busy run only when the polling deadline arrives', async () => {
+  it('asks again when the daemon says so, not every second of a run', async () => {
+    vi.useFakeTimers();
+    const api = mockApi();
+    api.setBusy(true);
+    const running: ChatMessage = { id: 'm-2', role: 'assistant', content: '', runId: 'run-2', runStatus: 'running', events: [] };
+    // An older finished reply with its undo button, the running one, and the Changes view beside the chat.
+    function Project() {
+      useRunChanges({ projectId, runId: 'run-2', live: true, refreshKey: 'running' });
+      useProjectChanges({ projectId, conversationId: 'conversation-1', messages: [running], runInFlight: true, open: false });
+      return <RunCheckpointUndo projectId={projectId} runId="run-1" />;
+    }
+    await act(async () => { render(<Project />); });
+    expect(screen.getByRole('button', { name: 'Undo this run’s changes' })).toBeDisabled();
+    api.fetcher.mockClear();
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    // Two slow looks a minute, shared by all three, in case an event was lost.
+    expect(api.fetcher.mock.calls.length).toBeLessThanOrEqual(2);
+
+    api.fetcher.mockClear();
+    api.setBusy(false);
+    await act(async () => { checkpointsChanged(projectId); await vi.advanceTimersByTimeAsync(0); });
+    expect(api.fetcher).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'Undo this run’s changes' })).toBeEnabled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+    expect(api.fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it('frees the undo button by itself when the event that says so was lost', async () => {
     vi.useFakeTimers();
     const api = mockApi();
     api.setBusy(true);
     await act(async () => { render(<RunCheckpointUndo projectId={projectId} runId="run-1" />); });
-    expect(screen.getByRole('button', { name: 'Undo this run’s changes' })).toBeDisabled();
     api.setBusy(false);
-    await act(async () => { await vi.advanceTimersByTimeAsync(999); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(29_000); });
     expect(screen.getByRole('button', { name: 'Undo this run’s changes' })).toBeDisabled();
-    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
     expect(screen.getByRole('button', { name: 'Undo this run’s changes' })).toBeEnabled();
   });
 });

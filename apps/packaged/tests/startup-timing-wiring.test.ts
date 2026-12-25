@@ -1,21 +1,26 @@
 import { readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { stripTypeScriptTypes } from "node:module";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { API } from "@typescript/native/unstable/sync";
 import * as ts from "@typescript/native/unstable/ast";
 import type { Node, SourceFile } from "@typescript/native/unstable/ast";
+import { resolveLogFilePath, resolveRuntimeNamespaceRoot } from "@openpixo/sidecar";
+import { APP_KEYS, OPENPIXO_SIDECAR_CONTRACT, SIDECAR_MODES } from "@openpixo/sidecar-proto";
 import { describe, expect, it, vi } from "vitest";
+
+import { resolvePackagedNamespacePaths } from "../src/paths.js";
 
 const source = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
 const file = fileURLToPath(new URL("../src/index.ts", import.meta.url));
 
-function withSourceAst<T>(run: (ast: SourceFile) => T): T {
+function withSourceAst<T>(run: (ast: SourceFile) => T, sourceFile = file): T {
   const compiler = new API();
   try {
-    using snapshot = compiler.updateSnapshot({ openFiles: [file] });
-    const ast = snapshot.getDefaultProjectForFile(file)?.program.getSourceFile(file);
-    if (!ast) throw new Error(`Native TypeScript could not parse ${file}`);
+    using snapshot = compiler.updateSnapshot({ openFiles: [sourceFile] });
+    const ast = snapshot.getDefaultProjectForFile(sourceFile)?.program.getSourceFile(sourceFile);
+    if (!ast) throw new Error(`Native TypeScript could not parse ${sourceFile}`);
     return run(ast);
   } finally {
     compiler.close();
@@ -111,6 +116,69 @@ describe("packaged launch timing wiring", () => {
   });
 });
 
+// Starting the crash reporter holds the main process for 2 to 4.5 s on Windows. While both
+// sidecars boot there is nothing else for it to do; after them, it kept the splash up.
+describe("crash reporter wiring", () => {
+  const sidecarsFile = fileURLToPath(new URL("../src/sidecars.ts", import.meta.url));
+
+  it("reports both sidecars spawned once, when the daemon and the first web exist", async () => {
+    const { announce, spawn } = withSourceAst((ast) => {
+      const announceNode = select(ast, (node) => ts.isExpressionStatement(node) && node.getText(ast).includes("options.onSpawned?.()"));
+      const spawnNode = select(ast, (node) => ts.isPropertyAssignment(node) && node.name.getText(ast) === "spawn");
+      if (!ts.isPropertyAssignment(spawnNode)) throw new Error("startup wiring not found");
+      return { announce: announceNode.getText(ast), spawn: spawnNode.initializer.getText(ast) };
+    }, sidecarsFile);
+    const daemonSpawning = Promise.withResolvers<void>();
+    const webSpawned = Promise.withResolvers<void>();
+    const onSpawned = vi.fn();
+    const spawnSidecarChild = vi.fn(async () => "web child");
+    evaluate(announce, { Promise, daemonSpawning: daemonSpawning.promise, webSpawned, options: { onSpawned } });
+    const spawnWeb = evaluate(`let webPriorRetired = true; (${spawn});`, {
+      spawnSidecarChild, webSpawned, APP_KEYS: { WEB: "web" }, channel: "stable", webSidecarEntry: "web.js",
+      options: {}, config: {}, paths: {}, runtime: {},
+    }) as () => Promise<unknown>;
+    const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+    expect(await spawnWeb()).toBe("web child");
+    await settle();
+    expect(onSpawned).not.toHaveBeenCalled();
+    daemonSpawning.resolve();
+    await settle();
+    expect(onSpawned).toHaveBeenCalledOnce();
+    // A web sidecar that comes back later is not another start of the app.
+    await spawnWeb();
+    await settle();
+    expect(onSpawned).toHaveBeenCalledOnce();
+  });
+
+  it("sets the reporter up then, with the folder desktop main uses, and records the step", () => {
+    const text = withSourceAst((ast) => {
+      const node = select(ast, (candidate) => ts.isPropertyAssignment(candidate) && candidate.name.getText(ast) === "onSpawned");
+      if (!ts.isPropertyAssignment(node)) throw new Error("startup wiring not found");
+      return node.initializer.getText(ast);
+    });
+    const calls: unknown[] = [];
+    const globals = {
+      setUpDesktopCrashReporter: (dir: string) => calls.push(dir), markStartupStep: (step: string) => calls.push(step),
+      paths: { desktopLogsRoot: join("root", "logs", "desktop") }, join,
+    };
+    (evaluate(`(${text})`, { ...globals, deferredHeadless: false }) as () => void)();
+    expect(calls).toEqual([join("root", "logs", "desktop", "crashes"), "crash_reporter_ready"]);
+    // A headless start has no window yet; opening one sets the reporter up.
+    expect(evaluate(`(${text})`, { ...globals, deferredHeadless: true })).toBeUndefined();
+  });
+
+  it("names the same log folder as desktop main", () => {
+    const paths = resolvePackagedNamespacePaths({ namespaceBaseRoot: resolve("data", "namespaces"), resourceRoot: "resources" } as never, "stable");
+    expect(paths.desktopLogsRoot).toBe(dirname(resolveLogFilePath({
+      app: APP_KEYS.DESKTOP, contract: OPENPIXO_SIDECAR_CONTRACT,
+      runtimeRoot: resolveRuntimeNamespaceRoot({
+        contract: OPENPIXO_SIDECAR_CONTRACT, runtimeMode: SIDECAR_MODES.RUNTIME,
+        runtime: { base: paths.runtimeRoot, mode: SIDECAR_MODES.RUNTIME, namespace: "stable" },
+      }),
+    })));
+  });
+});
 
 it("does not create a process launch for deferred restores, including a failed restore retry", async () => {
   const { launch, timing } = withSourceAst((ast) => {

@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { BackoffController } from '../lib/backoff';
 import { bindStreamVisibility } from '../lib/stream-visibility';
-import type { ChatArtifactRefsChangedSsePayload, GamePlanChangedSsePayload, ProjectConversationCreatedSsePayload } from '@openpixo/contracts';
+import type { ChatArtifactRefsChangedSsePayload, CheckpointsChangedSsePayload, GamePlanChangedSsePayload, ProjectConversationCreatedSsePayload } from '@openpixo/contracts';
 
 
 export interface ProjectFileChangeEvent {
@@ -28,11 +28,15 @@ export type ProjectChatArtifactRefsChangedEvent = ChatArtifactRefsChangedSsePayl
 /** The plan, its progress or its changes moved on. Carries nothing: the consumer reads the plan again. */
 export type ProjectGamePlanChangedEvent = GamePlanChangedSsePayload;
 
+/** The undo points, or whether the project is busy, changed. Carries nothing: the consumer reads the list again. */
+export type ProjectCheckpointsChangedEvent = CheckpointsChangedSsePayload;
+
 export type ProjectEvent =
   | ProjectFileChangeEvent
   | ProjectConversationCreatedEvent
   | ProjectChatArtifactRefsChangedEvent
-  | ProjectGamePlanChangedEvent;
+  | ProjectGamePlanChangedEvent
+  | ProjectCheckpointsChangedEvent;
 
 export interface ProjectEventsConnectionOptions {
   /** Test seam: substitute a mock EventSource constructor. */
@@ -182,6 +186,22 @@ export function createProjectEventsConnection(
         ) {
           // eslint-disable-next-line no-console
           console.warn('[project-events] malformed game-plan-changed payload', err);
+        }
+      }
+    });
+    es.addEventListener('checkpoints-changed', (evt) => {
+      try {
+        const data = JSON.parse(
+          (evt as MessageEvent).data,
+        ) as ProjectCheckpointsChangedEvent;
+        onChange(data);
+      } catch (err) {
+        if (
+          typeof process !== 'undefined'
+          && process.env?.NODE_ENV === 'development'
+        ) {
+          // eslint-disable-next-line no-console
+          console.warn('[project-events] malformed checkpoints-changed payload', err);
         }
       }
     });

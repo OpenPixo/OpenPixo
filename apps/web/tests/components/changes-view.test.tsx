@@ -10,6 +10,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { ChatMessage, CheckpointFileChange, PersistedAgentEvent, ProjectCheckpoint } from '@openpixo/contracts';
 
 import { ChangeDiffViewer } from '../../src/components/changes/ChangeDiffViewer';
+import { projectFileChanged } from '../../src/components/changes/client';
 import { sessionRows } from '../../src/components/changes/changes-model';
 import { FileWorkspace } from '../../src/components/FileWorkspace';
 import { ChangesView } from '../../src/components/panel/ChangesView';
@@ -148,22 +149,89 @@ describe('改动 view lists', () => {
 });
 
 describe('改动 badge', () => {
-  it('counts paths of the running run not yet seen, clears when 改动 opens, and counts only new ones after', async () => {
-    let current: CheckpointFileChange[] = [{ path: 'a.gd', status: 'modified' }, { path: 'b.gd', status: 'added' }];
+  it('counts what a run changed without reading the game while 改动 is hidden, and reads it when it opens', async () => {
+    const files: CheckpointFileChange[] = Array.from({ length: 20 }, (_, index) => ({ path: `art/${index}.png`, status: 'added' as const }));
     const running = checkpoint('cp-live-dddd', 'run-3', 'conv-1', null, 4);
-    mockApi({ list: { status: 'available', busy: false, checkpoints: [running, RUN_1] }, current: () => current });
+    let current = files;
+    const fetcher = mockApi({ list: { status: 'available', busy: true, checkpoints: [running, RUN_1] }, current: () => current });
+    const shows = () => fetcher.mock.calls.filter(([input]) => String(input).endsWith('/checkpoints/cp-live-dddd')).length;
     const badge = vi.fn();
     const projectId = `changes-${sequence++}`;
     const props = { projectId, conversationId: 'conv-1', messages: [assistant('run-3', [], 'running')], runInFlight: true, onBadgeChange: badge };
-    const { rerender } = render(<ChangesView {...props} hidden active={false} refreshKey={1} />);
-    await waitFor(() => expect(badge).toHaveBeenLastCalledWith(2));
-    rerender(<ChangesView {...props} hidden={false} active refreshKey={1} />);
-    await waitFor(() => expect(badge).toHaveBeenLastCalledWith(0));
-    rerender(<ChangesView {...props} hidden active={false} refreshKey={1} />);
+    const { rerender } = render(<ChangesView {...props} hidden active={false} refreshKey={0} />);
+    await waitFor(() => expect(fetcher).toHaveBeenCalled());
+    for (const [index, file] of files.entries()) {
+      act(() => projectFileChanged(projectId, { path: file.path, kind: 'add' }));
+      rerender(<ChangesView {...props} hidden active={false} refreshKey={index + 1} />);
+    }
+    act(() => {
+      // Written again, made and dropped, replaced in one step, another game's, and OpenPixo's own.
+      projectFileChanged(projectId, { path: 'art/0.png', kind: 'change' });
+      projectFileChanged(projectId, { path: 'notes.txt', kind: 'add' });
+      projectFileChanged(projectId, { path: 'notes.txt', kind: 'unlink' });
+      projectFileChanged(projectId, { path: 'a.gd', kind: 'unlink' });
+      projectFileChanged(projectId, { path: 'a.gd', kind: 'add' });
+      projectFileChanged('another-game', { path: 'other.gd', kind: 'add' });
+      projectFileChanged(projectId, { path: '.file-versions/a/manifest.json', kind: 'add' });
+      projectFileChanged(projectId, { path: 'art/big.png.pixo-6c1706c4.tmp.png', kind: 'add' });
+    });
+    await waitFor(() => expect(badge).toHaveBeenLastCalledWith(21));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 900)); });
+    expect(shows()).toBe(0);
+
+    current = [...files, { path: 'a.gd', status: 'modified' }];
+    rerender(<ChangesView {...props} hidden={false} active refreshKey={20} />);
+    await waitFor(() => expect(rowPaths()).toHaveLength(21));
+    expect(shows()).toBe(1);
     expect(badge).toHaveBeenLastCalledWith(0);
-    current = [...current, { path: 'c.gd', status: 'added' }];
-    rerender(<ChangesView {...props} hidden active={false} refreshKey={2} />);
-    await waitFor(() => expect(badge).toHaveBeenLastCalledWith(1), { timeout: 3_000 });
+    // Hidden again, only files not seen here count.
+    rerender(<ChangesView {...props} hidden active={false} refreshKey={20} />);
+    act(() => {
+      projectFileChanged(projectId, { path: 'art/1.png', kind: 'change' });
+      projectFileChanged(projectId, { path: 'c.gd', kind: 'add' });
+    });
+    await waitFor(() => expect(badge).toHaveBeenLastCalledWith(1));
+    expect(shows()).toBe(1);
+  });
+
+  it('says it is still reading, not that nothing changed, when 改动 opens during a run', async () => {
+    const fetcher = mockApi({ list: { status: 'available', busy: true, checkpoints: [checkpoint('cp-live-ffff', 'run-3', 'conv-1', null, 4)] } });
+    const answer = fetcher.getMockImplementation()!;
+    let reply: Promise<Response> = new Promise(() => {});
+    fetcher.mockImplementation((input, init) => (String(input).endsWith('/checkpoints/cp-live-ffff') ? reply : answer(input, init)));
+    const props = { projectId: `changes-${sequence++}`, hidden: false, active: true, conversationId: 'conv-1', messages: [assistant('run-3', [], 'running')], runInFlight: true };
+    const { rerender } = render(<ChangesView {...props} refreshKey={0} />);
+    expect(await screen.findByText('Updating…')).toBeInTheDocument();
+    const files = within(screen.getByRole('region', { name: 'Files' }));
+    for (const scope of ['This turn', 'This session']) {
+      fireEvent.click(scopeTab(scope));
+      expect(files.getByText('Loading snapshots…')).toBeInTheDocument();
+      expect(files.queryByText(/has not changed/u)).toBeNull();
+    }
+    // A failed read says so, and the next file event reads again.
+    reply = Promise.resolve(new Response('{}', { status: 500 }));
+    rerender(<ChangesView {...props} refreshKey={1} />);
+    expect(await screen.findByRole('alert', {}, { timeout: 3_000 })).toBeInTheDocument();
+    expect(files.queryByText(/Loading|has not changed/u)).toBeNull();
+    reply = Promise.resolve(Response.json({ checkpoint: { ...RUN_1, id: 'cp-live-ffff' }, currentChanges: [{ path: 'a.gd', status: 'added' }], busy: true }));
+    rerender(<ChangesView {...props} refreshKey={2} />);
+    await waitFor(() => expect(rowPaths()).toEqual(['a.gd']), { timeout: 3_000 });
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('shows the recorded files once the run ended, whatever the events said', async () => {
+    let list: unknown = { status: 'available', busy: true, checkpoints: [checkpoint('cp-live-eeee', 'run-3', 'conv-1', null, 4)] };
+    mockApi({ get list() { return list; } });
+    const badge = vi.fn();
+    const projectId = `changes-${sequence++}`;
+    const props = { projectId, hidden: true, active: false, conversationId: 'conv-1', onBadgeChange: badge };
+    const { rerender } = render(<ChangesView {...props} messages={[assistant('run-3', [], 'running')]} runInFlight />);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    act(() => { for (const path of ['a.gd', 'b.gd', 'logs/ignored-by-git.txt']) projectFileChanged(projectId, { path, kind: 'add' }); });
+    await waitFor(() => expect(badge).toHaveBeenLastCalledWith(3));
+    list = { status: 'available', busy: false, checkpoints: [checkpoint('cp-live-eeee', 'run-3', 'conv-1', [{ path: 'a.gd', status: 'added' }, { path: 'b.gd', status: 'added' }], 4)] };
+    rerender(<ChangesView {...props} messages={[assistant('run-3')]} runInFlight={false} />);
+    await waitFor(() => expect(badge).toHaveBeenLastCalledWith(2));
   });
 
   it('does not badge a run that had already finished when the view first saw it', async () => {

@@ -190,7 +190,9 @@ describe('checkpoint diff', () => {
     const { checkpoint } = await finishedRun();
     expect(git('for-each-ref', '--format=%(refname)', 'refs/openpixo/checkpoint-results/')).toBe(`refs/openpixo/checkpoint-results/${checkpoint.id}`);
     git('update-ref', '-d', `refs/openpixo/checkpoints/${checkpoint.id}`);
-    await new ProjectCheckpoints(folder).snapshot({ summary: 'Prune' });
+    const checkpoints = new ProjectCheckpoints(folder);
+    await checkpoints.snapshot({ summary: 'Prune' });
+    await checkpoints.edit(async () => undefined); // The clean-up is the project's next operation.
     expect(git('for-each-ref', '--format=%(refname)', 'refs/openpixo/checkpoint-results/')).toBe('');
   });
 });

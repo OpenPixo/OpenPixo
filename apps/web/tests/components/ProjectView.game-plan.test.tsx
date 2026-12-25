@@ -27,6 +27,8 @@ import {
   setHtmlSourceSnapshot,
 } from '../../src/components/html-source-snapshot-cache';
 import { refreshGamePlan } from '../../src/components/game-plan/useGamePlan';
+import { CHECKPOINTS_CHANGED } from '../../src/components/checkpoints/client';
+import { PROJECT_FILE_CHANGED } from '../../src/components/changes/client';
 import { useProjectFileEvents, type ProjectEvent } from '../../src/providers/project-events';
 import { fetchProjectFiles } from '../../src/providers/registry';
 import type { ProjectFile } from '../../src/types';
@@ -278,6 +280,23 @@ describe('the plan and the game the user is playing', () => {
     expect(workspace().filesRefreshKey).toBe(before);
     expect(evictProjectMock).not.toHaveBeenCalled();
     expect(snapshot()).toBeTruthy();
+  });
+
+  it('passes the daemon’s word on undo points and changed files to the views that show them', async () => {
+    const seen: unknown[] = [];
+    const note = (event: Event) => seen.push([event.type, (event as CustomEvent).detail]);
+    for (const type of [CHECKPOINTS_CHANGED, PROJECT_FILE_CHANGED]) window.addEventListener(type, note);
+    try {
+      await send({ type: 'checkpoints-changed', projectId: project.id, at: 1 });
+      await send({ type: 'checkpoints-changed', projectId: 'another-game', at: 1 });
+      await send({ type: 'file-changed', path: 'src/hero.ts', kind: 'add' });
+      await send({ type: 'file-changed', path: PLAN, kind: 'change' });
+    } finally { for (const type of [CHECKPOINTS_CHANGED, PROJECT_FILE_CHANGED]) window.removeEventListener(type, note); }
+    // The plan is no part of what a run changed: its own view says what moved.
+    expect(seen).toEqual([
+      [CHECKPOINTS_CHANGED, { projectId: project.id }],
+      [PROJECT_FILE_CHANGED, { projectId: project.id, path: 'src/hero.ts', kind: 'add' }],
+    ]);
   });
 
   it('still reloads the game for any other file', async () => {

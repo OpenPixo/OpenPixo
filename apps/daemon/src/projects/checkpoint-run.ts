@@ -1,10 +1,10 @@
-import type { CheckpointFileChange } from '@openpixo/contracts';
+import type { CheckpointFileChange, ProjectCheckpoint } from '@openpixo/contracts';
 import { getProject } from '../db.js';
 import { ensureProject } from '../projects.js';
 import type { RunAnalyticsFacts } from '../services/run-analytics-lifecycle.js';
 import { warnCheckpointFailureOnce } from './checkpoint-failure-log.js';
 import type { CheckpointStore } from './checkpoint-store.js';
-import { markCheckpointRunActive, ProjectCheckpoints } from './checkpoints.js';
+import { markCheckpointRunActive, ProjectCheckpoints, tidyCheckpoints } from './checkpoints.js';
 
 export interface CheckpointRun {
   id: string;
@@ -49,6 +49,8 @@ interface RunCheckpointDependencies {
    * another run of the same project going at the same time.
    */
   reportedWrites?: (run: CheckpointRun) => Iterable<string>;
+  /** The project's list of checkpoints, or whether it is busy, has changed: a page that shows either reads it again. */
+  onListChanged?: (projectId: string) => void;
   /** Whether the app keeps the plan of this game, whose file is then no part of a checkpoint. */
   planKept?: (projectId: string) => boolean;
   /**
@@ -57,6 +59,24 @@ interface RunCheckpointDependencies {
    * when nobody can say. An observer too.
    */
   onRun?: (run: CheckpointRun, changed: Promise<readonly string[] | null>) => void;
+}
+
+/** Old undo points are cleaned up when a project has been left alone for this long after a run. */
+const TIDY_IDLE_MS = 2 * 60_000;
+const tidyTimers = new Map<string, NodeJS.Timeout>();
+
+function tidyWhenIdle(folder: string, store: CheckpointStore | undefined, warn: NonNullable<RunCheckpointDependencies['warn']>): void {
+  clearTimeout(tidyTimers.get(folder));
+  const timer = setTimeout(() => {
+    tidyTimers.delete(folder);
+    tidyCheckpoints(folder, store).catch((error: unknown) => {
+      // The project was deleted or moved away meanwhile.
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      warnCheckpointFailureOnce(warn, folder, '[checkpoints] could not free the space of old undo points', {}, error);
+    });
+  }, TIDY_IDLE_MS);
+  timer.unref();
+  tidyTimers.set(folder, timer);
 }
 
 /**
@@ -80,6 +100,10 @@ export function createRunCheckpointHook(deps: RunCheckpointDependencies) {
     const reportedWrites = (): Iterable<string> => {
       try { return deps.reportedWrites?.(run) ?? []; } catch { return []; }
     };
+    const listChanged = (): void => {
+      try { if (run.projectId) deps.onListChanged?.(run.projectId); }
+      catch (error) { warn('[checkpoints] a list observer failed', { runId: run.id, error }); }
+    };
     try {
       folder = await deps.projectDirectory(run.projectId);
       if (folder) {
@@ -96,6 +120,7 @@ export function createRunCheckpointHook(deps: RunCheckpointDependencies) {
     } catch (error) {
       warnCheckpointFailureOnce(warn, folder ?? run.projectId, '[checkpoints] automatic snapshot failed; continuing agent run', { runId: run.id }, error);
     }
+    listChanged();
 
     const notifyChanges = (changes: CheckpointFileChange[]): void => {
       const projectId = run.projectId;
@@ -103,20 +128,35 @@ export function createRunCheckpointHook(deps: RunCheckpointDependencies) {
       void (async () => deps.onRunChanges!({ projectId, runId: run.id, changes }))()
         .catch(error => warn('[checkpoints] a run-changes observer failed', { runId: run.id, error }));
     };
+    // Everything a run made is stored now, and hundreds of megabytes of new art can outlast the clock.
+    // What Git stored until then stays, so a second go has only the rest to do.
+    const recordEnd = async (into: string, id: string, goes = 2): Promise<ProjectCheckpoint> => {
+      const clock = AbortSignal.timeout(20_000);
+      try { return await new ProjectCheckpoints(into, clock, store, planKept).finish(id, { reportedWrites: reportedWrites() }); }
+      catch (error) {
+        if (!clock.aborted || goes === 1) throw error;
+        return recordEnd(into, id, goes - 1);
+      }
+    };
     let completion: Promise<void> | undefined;
     const finish = (): Promise<void> => {
       completion ??= (async () => {
         let paths: string[] | null = null;
         try {
           if (folder && checkpointId) {
-            const checkpoint = await new ProjectCheckpoints(folder, AbortSignal.timeout(20_000), store, planKept).finish(checkpointId, { reportedWrites: reportedWrites() });
+            const checkpoint = await recordEnd(folder, checkpointId);
             if (checkpoint.runChanges?.length) notifyChanges(checkpoint.runChanges);
             paths = [...checkpoint.runChanges ?? [], ...checkpoint.overlap?.unattributed ?? []].map(change => change.path);
           }
         } catch (error) {
           warnCheckpointFailureOnce(warn, folder ?? run.projectId ?? '', '[checkpoints] could not record completed run changes', { runId: run.id }, error);
         }
-        finally { release?.(); sayChanged(paths); }
+        finally {
+          release?.();
+          sayChanged(paths);
+          listChanged();
+          if (folder && checkpointId) tidyWhenIdle(folder, store, warn);
+        }
       })();
       return completion;
     };

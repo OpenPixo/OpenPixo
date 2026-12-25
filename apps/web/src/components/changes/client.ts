@@ -3,7 +3,16 @@ import type {
   GetProjectCheckpointDiffResponse,
   GetProjectCheckpointFileDiffResponse,
 } from '@openpixo/contracts';
+import type { ProjectFileChangeEvent } from '../../providers/project-events';
 import { CheckpointRequestError } from '../checkpoints/client';
+
+export const PROJECT_FILE_CHANGED = 'pixo:project-file-changed';
+export type ProjectFileChange = Pick<ProjectFileChangeEvent, 'path' | 'kind'>;
+
+/** The daemon saw a file of the project change: 改动 counts its badge from these while it is hidden. */
+export function projectFileChanged(projectId: string, { path, kind }: ProjectFileChange) {
+  window.dispatchEvent(new CustomEvent(PROJECT_FILE_CHANGED, { detail: { projectId, path, kind } }));
+}
 
 function base(projectId: string, checkpointId: string): string {
   return `/api/projects/${encodeURIComponent(projectId)}/checkpoints/${encodeURIComponent(checkpointId)}`;
