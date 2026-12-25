@@ -24,6 +24,7 @@ import { ProjectDeleteConfirmDialog } from './project-actions/ProjectDeleteConfi
 
 import { useProjectDeleteFlow } from './project-actions/useProjectDeleteFlow';
 import { useProjectDuplicateFlow } from './project-actions/useProjectDuplicateFlow';
+import { Toast } from './Toast';
 
 
 import { acknowledgeProjectCompletion, useProjectRunStatuses } from '../hooks/useProjectRunStatuses';
@@ -31,7 +32,7 @@ import { acknowledgeProjectCompletion, useProjectRunStatuses } from '../hooks/us
 import type { EntrySettingsSection } from './EntrySettingsMenu';
 import type { AppConfig, Project } from '../types';
 import { AccountChip } from './onboarding/AccountChip';
-import { useI18n } from '../i18n';
+import { useI18n, useT } from '../i18n';
 
 
 import type { EntryHomeView } from '../router';
@@ -203,6 +204,7 @@ export function RailRecentSection({
   activeConversationId?: string | null;
   activeFileName?: string | null;
 }) {
+  const t = useT();
   const [open, setOpen] = useState(readStoredRecentOpen);
   // The row actions report under the project-collection page the rail is
   // standing on; every other entry view files under Home, where the rail's
@@ -379,6 +381,17 @@ export function RailRecentSection({
           </ul>
         </div>
       </div>
+      {duplicateFlow.failure ? (
+        <Toast
+          message={t('designs.duplicateFailed', { name: duplicateFlow.failure.name })}
+          details={duplicateFlow.failure.reason}
+          role="alert"
+          tone="error"
+          ttlMs={10_000}
+          portalToBody
+          onDismiss={duplicateFlow.dismissFailure}
+        />
+      ) : null}
       <ProjectDeleteConfirmDialog
           projectName={deleteFlow.target?.name ?? null}
           keepsFolder={Boolean(deleteFlow.target?.metadata?.baseDir)}

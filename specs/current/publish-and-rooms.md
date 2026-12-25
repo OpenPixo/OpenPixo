@@ -68,13 +68,18 @@ directory, a file or folder whose name looks private, such as `history.json`
 or `secrets/`, stops the export or upload and is named. Leaving it out
 without a word would break a game that loads it.
 
-In the CLI, run `pixo game export --project <id> --review-files` and save the
-JSON outside the project. Remove unwanted records from `files` and keep
-the other fields unchanged. Pass the result with `--public-files <file>`
-to `pixo game export` for offline HTML, `pixo game export --zip` for a web
-host, or `pixo publish` for a link. The review endpoint is
-`GET /api/projects/:id/game/export?review=1`. A null file list indicates
-that the project uses a build directory.
+In the CLI, run `pixo publish --project <id> --review-files` for a link or
+`pixo game export --project <id> --review-files` for a file, and save the
+JSON outside the project. Remove unwanted records from `files` and keep the
+other fields unchanged. Pass the result with `--public-files <file>` to
+`pixo publish`, to `pixo game export` for offline HTML, or to
+`pixo game export --zip` for a web host. The review endpoint is
+`GET /api/projects/:id/game/export?review=1`, or `?review=export` for a file.
+A null file list indicates that the project uses a build directory.
+
+An exported file stays on the creator's disk, so it also takes game files
+that the upload rules below refuse, such as `.fbx`, `.obj`, `.flac` or
+`.glsl`, and single files up to 150 MB.
 
 ### Server upload rules
 

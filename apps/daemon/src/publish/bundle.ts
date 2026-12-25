@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { PublicGameFile } from '@openpixo/contracts';
+import { GAME_EXPORT_LIMITS, type PublicGameFile } from '@openpixo/contracts';
 import { lstat, open, readdir, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { containsPath, isPortableSegment } from '../projects/path-policy.js';
@@ -13,6 +13,10 @@ export const PUBLISH_ALLOWED_EXTENSIONS = new Set(['html', 'js', 'mjs', 'css', '
   'svg', 'avif', 'ico', 'mp3', 'ogg', 'wav', 'm4a', 'opus', 'webm', 'mp4', 'ttf', 'otf', 'woff', 'woff2', 'txt', 'xml', 'csv', 'atlas', 'fnt',
   'tmx', 'tsx', 'tmj', 'tsj', 'ldtk', 'bin', 'glb', 'gltf', 'ktx2', 'hdr', 'pxmo']);
 export const PUBLISH_PRECHECK_CAPS = { fileBytes: 50 * 1024 * 1024, files: 2000, pathLength: 512 };
+/** An export stays on the user's own disk, so it also takes game files that a public link refuses (`local` below). */
+const LOCAL_EXPORT_EXTENSIONS = new Set([...PUBLISH_ALLOWED_EXTENSIONS, 'fbx', 'obj', 'mtl', 'dae', 'stl', 'ply', 'vrm', 'vrma', 'drc', 'skel', 'moc3',
+  'exr', 'bmp', 'tga', 'dds', 'ktx', 'basis', 'aac', 'flac', 'oga', 'ogv', 'mid', 'glsl', 'vert', 'frag', 'wgsl', 'vtt', 'srt', 'webmanifest']);
+const maxFileBytes = (local: boolean) => local ? GAME_EXPORT_LIMITS.totalBytes : PUBLISH_PRECHECK_CAPS.fileBytes;
 
 /** The game host answers these paths itself on every game's subdomain. */
 const RESERVED_ROOTS = new Set(['__rooms', '__openpixo']);
@@ -128,7 +132,7 @@ interface WalkedFile { relative: string; size: number }
 interface Refusal { path: string; reason: string }
 
 /** Lists what would be uploaded. Dot segments are private by convention and are never sent. */
-async function walk(rootDir: string, staticRoot: boolean, refusals: Refusal[]): Promise<WalkedFile[]> {
+async function walk(rootDir: string, staticRoot: boolean, refusals: Refusal[], local: boolean): Promise<WalkedFile[]> {
   const files: WalkedFile[] = [];
   const pending = [''];
   while (pending.length) {
@@ -157,7 +161,7 @@ async function walk(rootDir: string, staticRoot: boolean, refusals: Refusal[]): 
         pending.push(relative);
       } else if (info.isFile()) {
         // The user selects from eligible static assets. A project may also contain source documents.
-        if (staticRoot && (publishPathProblem(relative) || info.size > PUBLISH_PRECHECK_CAPS.fileBytes)) continue;
+        if (staticRoot && (publishPathProblem(relative, local) || info.size > maxFileBytes(local))) continue;
         files.push({ relative, size: info.size });
       }
       if (files.length > PUBLISH_PRECHECK_CAPS.files) {
@@ -168,14 +172,14 @@ async function walk(rootDir: string, staticRoot: boolean, refusals: Refusal[]): 
   return files.sort((a, b) => (a.relative < b.relative ? -1 : a.relative > b.relative ? 1 : 0));
 }
 
-export function publishPathProblem(relative: string): string | null {
+export function publishPathProblem(relative: string, local = false): string | null {
   if (relative.length > PUBLISH_PRECHECK_CAPS.pathLength) return 'a file name that is too long';
   if (!relative.split('/').every(safeSegment)) return "a file name that can't be used";
   if (relative.split('/').some(privatePath)) return 'a private file';
   if (RESERVED_ROOTS.has(relative.split('/')[0]!.toLowerCase())) return 'a folder name OpenPixo reserves';
   const name = relative.slice(relative.lastIndexOf('/') + 1);
   const extension = name.includes('.') ? name.slice(name.lastIndexOf('.') + 1).toLowerCase() : '';
-  return PUBLISH_ALLOWED_EXTENSIONS.has(extension) ? null : 'file type not allowed';
+  return (local ? LOCAL_EXPORT_EXTENSIONS : PUBLISH_ALLOWED_EXTENSIONS).has(extension) ? null : 'file type not allowed';
 }
 
 /** Password prompts on an anonymous game link are how phishing pages are hosted, so the server refuses them too. */
@@ -184,9 +188,9 @@ export function htmlHasPasswordInput(html: string): boolean {
 }
 
 /** Bound the read to the inspected size and recheck both identity and content before sending. */
-export async function readPublicFile(rootDir: string, file: { path: string; size: number; sha256?: string }): Promise<Buffer> {
+export async function readPublicFile(rootDir: string, file: { path: string; size: number; sha256?: string }, local = false): Promise<Buffer> {
   const changed = () => new PublishBundleError('PUBLISH_REFUSED', 'The game files changed. Review the files again.', [file.path]);
-  if (publishPathProblem(file.path) || file.size > PUBLISH_PRECHECK_CAPS.fileBytes) throw changed();
+  if (publishPathProblem(file.path, local) || file.size > maxFileBytes(local)) throw changed();
   const absolute = path.join(rootDir, file.path);
   if (await realpath(absolute) !== absolute) throw changed();
   const handle = await open(absolute, 'r');
@@ -217,6 +221,8 @@ function refuse(refusals: Refusal[]): PublishBundleError {
 
 export interface CollectBundleOptions {
   publicFiles?: PublicGameFile[];
+  /** For a file on the user's own disk instead of a public link. */
+  local?: boolean;
   /**
    * The most a game may hold on the account's plan, as the cloud reported it. Plans differ, so
    * there is no size every account shares: without a number the cloud's own refusal at
@@ -226,13 +232,13 @@ export interface CollectBundleOptions {
 }
 
 /** Walks, checks and hashes one build folder. Nothing leaves the machine here. */
-async function inspectBundle({ rootDir: candidate, resolvedRoot, staticRoot }: BuildOutput, { maxTotalBytes, publicFiles }: CollectBundleOptions): Promise<PublishBundle> {
+async function inspectBundle({ rootDir: candidate, resolvedRoot, staticRoot }: BuildOutput, { maxTotalBytes, publicFiles, local = false }: CollectBundleOptions): Promise<PublishBundle> {
   const rootDir = await realpath(candidate);
   if (!(await lstat(candidate)).isDirectory() || (resolvedRoot !== undefined && rootDir !== resolvedRoot)) {
     throw new PublishBundleError('PUBLISH_REFUSED', 'The game folder changed. Review the files again.');
   }
   const refusals: Refusal[] = [];
-  const eligible = await walk(rootDir, staticRoot, refusals);
+  const eligible = await walk(rootDir, staticRoot, refusals, local);
   const selected = publicFiles && new Map(publicFiles.map(file => [file.path, file]));
   const walked = selected ? eligible.filter(file => selected.has(file.relative)) : eligible;
   if (selected && walked.length !== selected.size) throw new PublishBundleError('PUBLISH_REFUSED', 'Selected game files are missing. Review the files again.');
@@ -243,9 +249,9 @@ async function inspectBundle({ rootDir: candidate, resolvedRoot, staticRoot }: B
   let totalBytes = 0;
   for (const file of walked) {
     totalBytes += file.size;
-    const problem = publishPathProblem(file.relative);
+    const problem = publishPathProblem(file.relative, local);
     if (problem) refusals.push({ path: file.relative, reason: problem });
-    else if (file.size > PUBLISH_PRECHECK_CAPS.fileBytes) refusals.push({ path: file.relative, reason: `larger than ${PUBLISH_PRECHECK_CAPS.fileBytes / (1024 * 1024)} MB` });
+    else if (file.size > maxFileBytes(local)) refusals.push({ path: file.relative, reason: `larger than ${maxFileBytes(local) / (1024 * 1024)} MB` });
   }
   if (refusals.length) throw refuse(refusals);
   if (maxTotalBytes !== undefined && maxTotalBytes > 0 && totalBytes > maxTotalBytes) {
@@ -257,7 +263,7 @@ async function inspectBundle({ rootDir: candidate, resolvedRoot, staticRoot }: B
     while (next < walked.length) {
       const index = next++;
       const file = walked[index]!;
-      const bytes = await readPublicFile(rootDir, { path: file.relative, size: file.size });
+      const bytes = await readPublicFile(rootDir, { path: file.relative, size: file.size }, local);
       const digest = createHash('sha256').update(bytes).digest('hex');
       const expected = selected?.get(file.relative);
       if (expected && (expected.size !== file.size || expected.sha256 !== digest)) {
@@ -274,20 +280,20 @@ async function inspectBundle({ rootDir: candidate, resolvedRoot, staticRoot }: B
 }
 
 /** Never use the review listing as the bundle. Only the creator's explicit selection can leave a static game. */
-export async function reviewPublicFiles(output: BuildOutput): Promise<PublicGameFile[]> {
-  return (await inspectBundle(output, {})).files;
+export async function reviewPublicFiles(output: BuildOutput, local = false): Promise<PublicGameFile[]> {
+  return (await inspectBundle(output, { local })).files;
 }
 
-export function isPublicSelection(value: unknown): value is PublicGameFile[] {
+export function isPublicSelection(value: unknown, local = false): value is PublicGameFile[] {
   return Array.isArray(value) && value.length > 0 && value.length <= PUBLISH_PRECHECK_CAPS.files &&
-    value.every(file => file && typeof file.path === 'string' && !publishPathProblem(file.path)
+    value.every(file => file && typeof file.path === 'string' && !publishPathProblem(file.path, local)
       && typeof file.sha256 === 'string' && /^[a-f0-9]{64}$/u.test(file.sha256)
-      && Number.isSafeInteger(file.size) && file.size >= 0 && file.size <= PUBLISH_PRECHECK_CAPS.fileBytes)
+      && Number.isSafeInteger(file.size) && file.size >= 0 && file.size <= maxFileBytes(local))
     && new Set(value.map(file => file.path)).size === value.length && value.some(file => file.path === 'index.html');
 }
 
 export async function collectBundle(output: BuildOutput, options: CollectBundleOptions = {}): Promise<PublishBundle> {
-  if (output.staticRoot ? !isPublicSelection(options.publicFiles) : options.publicFiles !== undefined) {
+  if (output.staticRoot ? !isPublicSelection(options.publicFiles, options.local) : options.publicFiles !== undefined) {
     throw new PublishBundleError('PUBLISH_REFUSED', 'Review the public files first. In the CLI, use --review-files, then --public-files with the edited JSON.');
   }
   return inspectBundle(output, options);

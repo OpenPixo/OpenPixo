@@ -1,6 +1,6 @@
 import { runInNewContext } from 'node:vm';
 import type { WebContents } from 'electron';
-import { parseGamePlaytestRequest } from '@openpixo/contracts';
+import { GAME_POINTER_LOCK, parseGamePlaytestRequest } from '@openpixo/contracts';
 import { expect, it, vi } from 'vitest';
 import { captureGamePlaytest } from '../../src/main/game-capture-playtest.js';
 
@@ -70,7 +70,9 @@ it('plays a whole round on the fast clock through the debugger, muted, and gives
   const result = await captureGamePlaytest(contents as unknown as WebContents, request, async () => { events.push('load'); }, () => 60_000);
   if (result.status !== 'passed') throw new Error('Capture failed');
   expect(events).toEqual(['muted true', 'load']);
-  expect(commands.find(([method]) => method === 'Page.addScriptToEvaluateOnNewDocument')?.[1].source).toContain('__openpixoClock');
+  const installed = commands.filter(([method]) => method === 'Page.addScriptToEvaluateOnNewDocument').map(([, params]) => params.source);
+  // The clock, and a mouse lock a hidden window can grant: a first-person game's own request used to fail its playtest.
+  expect(installed).toEqual([GAME_POINTER_LOCK, expect.stringContaining('__openpixoClock')]);
   expect(result.playtest).toMatchObject({ completed: true, durationMs: 480_000, fps: null, played: true });
   expect(result.playtest!.states!.at(-1)).toEqual({ atMs: 480_000, state: { hp: 60 } });
   expect(result.playtest!.frames.at(-1)).toMatchObject({ atMs: 480_000, label: 'final' });

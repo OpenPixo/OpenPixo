@@ -6,7 +6,7 @@
   "scripts": {
     "check": "tsc --noEmit && node checks/view.ts",
     "dev": "vite --configLoader native --host 127.0.0.1",
-    "build": "tsc --noEmit && node checks/view.ts && vite build --configLoader native",
+    "build": "tsc --noEmit && node checks/view.ts && vite build --configLoader native --base ./",
     "preview": "vite preview --configLoader native --host 127.0.0.1"
   },
   "dependencies": { "three": "0.180.0" },

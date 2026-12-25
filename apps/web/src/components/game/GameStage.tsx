@@ -56,7 +56,7 @@ export function GameStage({ content, onRun, runDisabled, reloadKey = 0, starting
   return <div className={ring ? `${styles.stage} ${ring}` : styles.stage} data-testid="panel-game-stage" data-stage={content.kind}>
     {content.kind === 'live' ? <iframe key={`${content.url}#${reloadKey}`} className={styles.frame} title={t('gameRun.preview')}
       sandbox="allow-scripts allow-same-origin allow-pointer-lock" referrerPolicy="no-referrer"
-      allow="gamepad; camera 'none'; microphone 'none'; geolocation 'none'; display-capture 'none'"
+      allow="fullscreen; gamepad; camera 'none'; microphone 'none'; geolocation 'none'; display-capture 'none'"
       scrolling={content.fixedPage ? 'no' : undefined} data-testid="panel-game-frame" src={content.url} /> : null}
     {content.kind === 'shot' || (content.kind === 'native' && content.shot) ? (
       <img className={styles.shot} src={content.kind === 'shot' ? content.shot.src : content.shot!.src}

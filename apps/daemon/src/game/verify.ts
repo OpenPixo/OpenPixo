@@ -13,6 +13,7 @@ import { auditVisualScreen } from './visual-check.js';
 import { saveGameComparison, saveGameFrame } from './frame-store.js';
 import { godotMovieArgs } from './playtest-godot.js';
 import { godotHomeEnv } from './godot-home.js';
+import { rememberGodotImport } from './godot-import.js';
 import { findGameTool } from './engine-detect.js';
 import { godotInConfiguredFolder } from './godot-locate.js';
 import { findUnityEditor } from './unity-locate.js';
@@ -49,6 +50,8 @@ export function gameToolResolver(overrides: Partial<Record<string, string>> = {}
   };
 }
 
+/** Kept from a screenshot's time for the answer to get back. */
+const CAPTURE_REPLY_MS = 1000;
 const COMPARE_TARGET_MAX_BYTES = 25 * 1024 * 1024;
 
 /** The `compare` target names nothing in the project folder (never made, renamed or deleted). */
@@ -188,7 +191,8 @@ export async function verifyGame(options: {
         executable: tool.executable, output: append, env: engineEnv,
         ...(name === 'run' && web ? { action: async ({ urlReady, remainingMs }) => {
           const url = gameUrlWithQuery(await urlReady, request.query);
-          return request.screenshot ? options.captureWeb!({ url, timeoutMs: remainingMs(), waitMs: request.waitMs ?? GAME_CAPTURE_WAIT_DEFAULT_MS,
+          // The capture ends first, so a page that never got a canvas can still say why.
+          return request.screenshot ? options.captureWeb!({ url, timeoutMs: Math.max(1, remainingMs() - CAPTURE_REPLY_MS), waitMs: request.waitMs ?? GAME_CAPTURE_WAIT_DEFAULT_MS,
             ...(request.waitFor ? { waitFor: request.waitFor } : {}),
             ...(request.viewport ? { viewport: request.viewport } : {}) }) : undefined;
         } } : {}),
@@ -215,6 +219,11 @@ export async function verifyGame(options: {
               }
             }
           }
+          // The picture stays: it shows how far the game got.
+          if (outcome.value.errorText) {
+            step.status = 'failed';
+            step.message = [outcome.value.errorText, step.message].filter(Boolean).join('\n');
+          }
         }
       }
       if (movieDir && request.screenshot && step.status === 'passed') {
@@ -228,6 +237,8 @@ export async function verifyGame(options: {
           step.status = 'failed';
           step.message = errors.slice(0, 3).join('\n').slice(0, 1800) + '\nOpen the step log for the full Godot output.';
         }
+        // Godot's check is its import, so the next Run need not repeat it.
+        if (name === 'check' && step.status === 'passed') await rememberGodotImport(path.resolve(options.projectDir, command.cwd), started);
       }
     } catch (error) {
       step.status = 'failed'; step.timedOut = error instanceof GameCommandTimeout;

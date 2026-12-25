@@ -12,7 +12,7 @@ import { getProject } from '../../db.js';
 import { isAgentToken } from '../../http/tool-request-auth.js';
 import { recheckUserApproval } from '../../http/user-approval.js';
 import type { ProjectMutations } from '../../projects/mutations.js';
-import { restorePlanWith, type PlanRestored } from '../project-checkpoints.js';
+import { restorePlanWith, showRestoredFiles, type PlanRestored, type RefreshGamePreview } from '../project-checkpoints.js';
 import { publicFileMutationHandler } from '../public-file-mutation-handler.js';
 import { resolveProjectDir } from '../../projects.js';
 import { checkpointStore } from '../../projects/checkpoint-store.js';
@@ -109,6 +109,7 @@ export interface RegisterConversationRewindRoutesDeps {
   publicFileMutations?: ProjectMutations;
   planRestored?: PlanRestored;
   planKept?: (projectId: string) => boolean;
+  refreshGamePreview?: RefreshGamePreview;
   /** Route tests replace the project's checkpoints. */
   checkpointsFor?: (projectId: string, folder: string) => RewindCheckpoints;
 }
@@ -144,6 +145,7 @@ export function registerConversationRewindRoutes(app: Express, ctx: RegisterConv
         fromMessageId: body.fromMessageId,
         restoreFiles: body.restoreFiles,
       });
+      if (result.files.restored) showRestoredFiles(ctx.refreshGamePreview, projectId, result.files.restoredFiles);
       res.setHeader('Cache-Control', 'no-store');
       return res.json(result);
     } catch (error) {

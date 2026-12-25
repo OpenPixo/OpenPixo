@@ -1,5 +1,6 @@
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, rm, utimes, writeFile } from 'node:fs/promises';
 import { watch } from 'node:fs';
+import { createServer } from 'node:net';
 import { networkInterfaces, tmpdir } from 'node:os';
 import path from 'node:path';
 import express, { type Response } from 'express';
@@ -27,6 +28,13 @@ beforeEach(async () => {
     fs.appendFileSync(path.join(data, 'starts.log'), 'started\\n');
     fs.writeFileSync(path.join(data, 'launch-args.json'), JSON.stringify(args));
     fs.writeFileSync(path.join(data, 'launch-mode.json'), JSON.stringify(process.env.NODE_ENV ?? null));
+    if (args.includes('--import')) {
+      if (process.env.PIXO_GAME_RUN_TEST_MODE === 'import-hangs') Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
+      fs.mkdirSync('.godot', { recursive: true });
+      if (fs.existsSync('hero.png')) fs.writeFileSync('hero.png.import', 'imported');
+      console.log('hero.png: broken picture');
+      process.exit(process.env.PIXO_GAME_RUN_TEST_MODE === 'import-fails' ? 1 : 0);
+    }
     if (process.env.PIXO_GAME_RUN_TEST_MODE === 'exit') { console.error('game ended'); process.exit(0); }
     if (process.env.PIXO_GAME_RUN_TEST_MODE === 'fail') { console.error('game crashed'); process.exit(7); }
     const descendant = cp.spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'inherit' });
@@ -124,6 +132,51 @@ it('asks for an install when only some of a game\u2019s packages are there', asy
   await vi.waitFor(() => expect(runs.status('game').status).toBe('running'), { timeout: 10_000 });
 });
 
+// 2026-12-25: a browser keeps saves and best scores for an address, port included. Every start took
+// a random port, so a story, survivors or Phaser game forgot everything after Stop and Run.
+it('opens a game at the address of its last run, and no other game there', async () => {
+  await mkdir(path.join(projectDir, 'node_modules'));
+  const play = async (runs: GameRunManager, id: string) => {
+    await runs.start(id, async () => context());
+    await vi.waitFor(() => expect(runs.status(id).status, runs.status(id).message).toBe('running'), { timeout: 10_000 });
+    return runs.status(id).url!;
+  };
+  const before = manager();
+  const [game, other] = await Promise.all([play(before, 'game'), play(before, 'other')]);
+  expect(other).not.toBe(game);
+  await before.stop('game');
+  expect(await play(before, 'game')).toBe(game);
+  await before.dispose();
+  // Also after OpenPixo starts again, and when the other game starts first.
+  const after = manager();
+  expect(await play(after, 'other')).toBe(other);
+  expect(await play(after, 'game')).toBe(game);
+  await after.stop('game');
+
+  // Another program has the port: the game still starts, and is back at its saves the next time.
+  const program = createServer().listen(Number(new URL(game).port), '127.0.0.1');
+  await new Promise<void>(resolve => program.once('listening', resolve));
+  const moved = await play(after, 'game');
+  expect([game, other]).not.toContain(moved);
+  await after.stop('game');
+  expect(await play(after, 'game')).toBe(moved);
+  await after.stop('game');
+  await new Promise(resolve => program.close(resolve));
+  expect(await play(after, 'game')).toBe(game);
+}, 60_000);
+
+it.each([
+  ['is damaged', async (file: string) => writeFile(file, '{"game": [')],
+  ['holds something else', async (file: string) => writeFile(file, JSON.stringify({ game: 'port', other: [0, 99_999, 'x'] }))],
+  ['cannot be read', async (file: string) => { await mkdir(file); }],
+])('starts a game when the list of remembered ports %s', async (_name, spoil) => {
+  await mkdir(path.join(projectDir, 'node_modules'));
+  await spoil(path.join(dataDir, 'game-run-ports.json'));
+  const runs = manager();
+  await runs.start('game', async () => context());
+  await vi.waitFor(() => expect(runs.status('game').status).toBe('running'), { timeout: 10_000 });
+});
+
 it('accepts only complete loopback HTTP URLs at the selected port', () => {
   expect(gameRunUrlFromOutput('Local: http://localhost:51')).toBeNull();
   expect(gameRunUrlFromOutput('\x1b[32mLocal:\x1b[0m http://localhost:5199/\n', 5199)).toBe('http://localhost:5199/');
@@ -193,6 +246,54 @@ it('uses the Godot 3 profile tool with fixed main-scene arguments', async () => 
   await vi.waitFor(() => expect(runs.status('godot3').status).toBe('exited'), { timeout: 5000 });
   expect(JSON.parse(await readFile(path.join(dataDir, 'launch-args.json'), 'utf8'))).toEqual(['--path', expect.any(String)]);
 });
+
+// 2026-12-25: the running game reads art from Godot's import, which only the editor fills. A copied
+// game started without its pictures, and an undone picture stayed on screen even after Stop and Run.
+const importFirst = (timeoutMs = 30_000): GameRunContext => {
+  const prepared = context('godot', 'godot');
+  prepared.profile.commands.check = { argv: ['godot', '--headless', '--path', '.', '--import', '--quit'], cwd: '.', timeoutMs };
+  return prepared;
+};
+const starts = async () => (await readFile(path.join(dataDir, 'starts.log'), 'utf8')).split('\n').filter(Boolean).length;
+
+it('imports a Godot game before it starts when its files are not the imported ones', async () => {
+  const hero = path.join(projectDir, 'hero.png');
+  await writeFile(hero, 'first');
+  const runs = manager();
+  const play = async () => {
+    const before = await starts().catch(() => 0);
+    await runs.start('game', async () => importFirst());
+    await vi.waitFor(() => expect(runs.status('game')).toMatchObject({ status: 'running', logTail: expect.stringContaining('Godot is running') }), { timeout: 10_000 });
+    await runs.stop('game');
+    return await starts() - before;
+  };
+  expect(await play()).toBe(2);
+  // Nothing changed since; what the import wrote itself does not count.
+  expect(await play()).toBe(1);
+  // An undo or a newer picture, also one that keeps an old date.
+  await writeFile(hero, 'second');
+  await utimes(hero, new Date(0), new Date(0));
+  expect(await play()).toBe(2);
+  expect(await play()).toBe(1);
+  await rm(path.join(projectDir, '.godot'), { recursive: true });
+  expect(await play()).toBe(2);
+}, 60_000);
+
+it('starts a Godot game whose import fails, with its errors in the log', async () => {
+  vi.stubEnv('PIXO_GAME_RUN_TEST_MODE', 'import-fails');
+  const runs = manager();
+  await runs.start('game', async () => importFirst());
+  await vi.waitFor(() => expect(runs.status('game')).toMatchObject({ status: 'running', logTail: expect.stringMatching(/broken picture[\s\S]*import did not finish \(1\)[\s\S]*Godot is running/u) }), { timeout: 10_000 });
+});
+
+it('stops a Godot import with the run, and starts the game when the import never ends', async () => {
+  vi.stubEnv('PIXO_GAME_RUN_TEST_MODE', 'import-hangs');
+  const runs = manager();
+  expect(await runs.start('game', async () => importFirst())).toMatchObject({ status: 'starting' });
+  expect(await runs.stop('game')).toMatchObject({ status: 'exited' });
+  await runs.start('game', async () => importFirst(3_000));
+  await vi.waitFor(() => expect(runs.status('game')).toMatchObject({ status: 'running', logTail: expect.stringContaining('Godot is running') }), { timeout: 15_000 });
+}, 30_000);
 
 it('fails a silent web startup exactly at its profile deadline', async () => {
   vi.stubEnv('PIXO_GAME_RUN_TEST_MODE', 'silent');

@@ -64,7 +64,7 @@ import type { RouteDeps } from '../../server-context.js';
 import { gamePlanAppliesToKind, newGamePlan } from '../../game/plan.js';
 import { gameCreatedProperties } from '../../game/game-funnel.js';
 import { listSkills } from '../../skills.js';
-import { isSafeId, validateProjectPath } from '../../projects.js';
+import { copyProjectFolder, isSafeId, validateProjectPath } from '../../projects.js';
 import {
   getFirstProjectConversation,
 } from '../../db.js';
@@ -2089,32 +2089,10 @@ export function registerProjectRoutes(app: Express, ctx: RegisterProjectRoutesDe
       const metadata = cloneProjectMetadataForDuplicate(sourceProject);
       let insertedProject = false;
       try {
-        await ensureProject(PROJECTS_DIR, targetProjectId, metadata);
-        const sourceFiles = await listFiles(PROJECTS_DIR, sourceProject.id, {
-          metadata: sourceProject.metadata,
-        });
-        const copiedFiles: string[] = [];
-        for (const file of sourceFiles) {
-          if (!file?.name || typeof file.name !== 'string') continue;
-          const sourceFile = await readProjectFile(
-            PROJECTS_DIR,
-            sourceProject.id,
-            file.name,
-            sourceProject.metadata,
-          );
-          await writeProjectFile(
-            PROJECTS_DIR,
-            targetProjectId,
-            sourceFile.name,
-            sourceFile.buffer,
-            {
-              overwrite: true,
-              ...(sourceFile.artifactManifest ? { artifactManifest: sourceFile.artifactManifest } : {}),
-            },
-            metadata,
-          );
-          copiedFiles.push(sourceFile.name);
-        }
+        const copiedFiles = await copyProjectFolder(
+          await ensureProject(PROJECTS_DIR, sourceProject.id, sourceProject.metadata),
+          await ensureProject(PROJECTS_DIR, targetProjectId, metadata),
+        );
 
         const now = Date.now();
         const project = insertProject(db, {

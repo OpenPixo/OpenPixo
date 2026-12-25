@@ -6,7 +6,7 @@
 import { lstat, mkdir, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { GAME_EXPORT_FILES_HEADER, PRODUCT_CLI_NAME, type GameExportRequest, type GameVerifyContext } from '@openpixo/contracts';
+import { GAME_EXPORT_FILES_HEADER, GAME_EXPORT_ROOT_PATHS_HEADER, PRODUCT_CLI_NAME, type GameExportRequest, type GameVerifyContext } from '@openpixo/contracts';
 import { resolveDaemonUrl } from '../daemon-url.js';
 import { suggestedExportFilename } from '../export-cli-request.js';
 import { FILE_REVIEW_USAGE, readPublicSelection } from '../publish/file-selection-cli.js';
@@ -37,7 +37,7 @@ export async function runGameExportCli(args: string[]): Promise<void> {
     if (process.env.PIXO_TOOL_TOKEN) headers.authorization = `Bearer ${process.env.PIXO_TOOL_TOKEN}`;
     const project = `${base}/api/projects/${encodeURIComponent(projectId)}`;
     if (values['review-files']) {
-      const response = await fetch(`${project}/game/export?review=1`, { headers });
+      const response = await fetch(`${project}/game/export?review=export`, { headers });
       const result = await response.json() as { error?: { message?: string } };
       if (!response.ok) throw new Error(result.error?.message ?? 'Cannot review the game files.');
       console.log(JSON.stringify(result, null, 2));
@@ -46,7 +46,7 @@ export async function runGameExportCli(args: string[]): Promise<void> {
     const request: GameExportRequest = {
       ...(values['no-build'] ? { skipBuild: true } : {}),
       ...(values.zip ? { format: 'zip' } : {}),
-      ...(values['public-files'] !== undefined ? { publicFiles: await readPublicSelection(values['public-files']) } : {}),
+      ...(values['public-files'] !== undefined ? { publicFiles: await readPublicSelection(values['public-files'], true) } : {}),
     };
 
     if (process.env.PIXO_TOOL_TOKEN && !request.skipBuild) {
@@ -56,7 +56,7 @@ export async function runGameExportCli(args: string[]): Promise<void> {
       if (!response.ok) throw new Error(context.error?.message ?? `Could not read the project (${response.status})`);
       if (isWebProject(context.profile, context.projectDir)) {
         if (!json) console.error('Building the game...');
-        await runProjectBuild({ profile: context.profile, projectDir: context.projectDir, resolveTool: gameToolResolver({ ...context.toolPaths }), retry: 'export again' });
+        await runProjectBuild({ profile: context.profile, projectDir: context.projectDir, resolveTool: gameToolResolver({ ...context.toolPaths }), retry: 'export again', ...(values.zip ? { relativePaths: true } : {}) });
       }
       request.skipBuild = true;
     } else if (!json && !request.skipBuild) console.error('Building the game...');
@@ -78,7 +78,10 @@ export async function runGameExportCli(args: string[]): Promise<void> {
     }
     await writeFile(out, bytes, { flag: values.out === undefined ? 'wx' : 'w' });
     const files = Number(response.headers.get(GAME_EXPORT_FILES_HEADER) ?? 0);
-    if (json) process.stdout.write(`${JSON.stringify({ path: out, bytes: bytes.length, files }, null, 2)}\n`);
+    const warning = response.headers.get(GAME_EXPORT_ROOT_PATHS_HEADER)
+      ? 'The game asks for its files at the top of the site, so in a subfolder, as on itch.io, it stays blank or loses pictures and sounds. Use relative paths, then export again.' : undefined;
+    if (warning && !json) console.error(`Warning: ${warning}`);
+    if (json) process.stdout.write(`${JSON.stringify({ path: out, bytes: bytes.length, files, ...(warning ? { warning } : {}) }, null, 2)}\n`);
     else if (values.zip) console.log(`Exported: ${out} (${files} files for hosting).`);
     else console.log(`Exported: ${out} (${(bytes.length / (1024 * 1024)).toFixed(1)} MB, ${files} files inside). Double-click it to play; it needs no internet.`);
   } catch (error) {

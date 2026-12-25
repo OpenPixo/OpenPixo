@@ -18,6 +18,9 @@ describe('live game frame', () => {
     expect(previewUrl(window.location.origin + '/api/projects/fixture/raw/game.html')).toBeNull();
     expect(liveFrame('phaser').getAttribute('allow')).toContain("camera 'none'");
   });
+  it('lets the game use its own fullscreen button', () => {
+    expect(liveFrame('phaser').getAttribute('allow')).toMatch(/^fullscreen; gamepad;/);
+  });
   it.each(['phaser', 'threejs'] as const)('never shows page scrollbars for the canvas engine %s', (engine) => {
     expect(liveFrame(engine).getAttribute('scrolling')).toBe('no');
   });

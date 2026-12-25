@@ -94,8 +94,7 @@ const setJump = async (value: number) => {
 };
 const onSource = (url: string) => vi.waitFor(async () => {
   const page = await fetch(url, { redirect: 'manual' });
-  expect(page.status).toBe(302);
-  return page.headers.get('location')!;
+  expect([page.status, await page.text()]).toEqual([200, 'from source']);
 }, { timeout: 15_000 });
 
 it('plays the sample before its packages are there, then from its dev server, at one address', async () => {
@@ -124,11 +123,10 @@ it('plays the sample before its packages are there, then from its dev server, at
   expect(await (await fetch(`${started.url}src/main.ts`)).text()).toMatch(/const doubleJump\s*= true/u);
 
   await finishInstall();
-  const dev = await onSource(started.url!);
-  expect(await (await fetch(dev)).text()).toBe('from source');
-  expect(await (await fetch(`${dev}src/tuning.json?raw`)).text()).toContain('700');
+  await onSource(started.url!);
+  expect(await (await fetch(`${started.url}src/tuning.json?raw`)).text()).toContain('700');
   await setJump(300);
-  expect(await (await fetch(`${dev}src/tuning.json?raw`)).text()).toContain('300');
+  expect(await (await fetch(`${started.url}src/tuning.json?raw`)).text()).toContain('300');
   expect(await run()).toMatchObject({ status: 'running', url: started.url });
   expect([await lines('installs.log'), await lines('servers.log')]).toEqual([1, 1]);
 
@@ -140,6 +138,8 @@ it('plays the sample before its packages are there, then from its dev server, at
   expect((await run('POST')).status).toBe('starting');
   await vi.waitFor(async () => expect((await run()).status).toBe('running'), { timeout: 15_000 });
   expect(await (await fetch((await run()).url!)).text()).toBe('from source');
+  // A best score from the first minutes is still there: a browser keeps it for this address.
+  expect((await run()).url).toBe(started.url);
 });
 
 it('refuses stale cancellation and stops the specified dependency install without starting a game', async () => {

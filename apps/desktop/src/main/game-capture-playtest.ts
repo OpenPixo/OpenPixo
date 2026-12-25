@@ -1,5 +1,5 @@
 import type { WebContents } from 'electron';
-import { GAME_ASSERTION_LIMITS, isGameSnapshot, type GameSnapshot } from '@openpixo/contracts';
+import { GAME_ASSERTION_LIMITS, GAME_POINTER_LOCK, gameLoadFailure, isGameSnapshot, type GameSnapshot } from '@openpixo/contracts';
 import { GAME_FAST_CLOCK, GAME_PLAYTEST_FRAME_QUALITY, GAME_PLAYTEST_LIMITS, gamePlaytestFps, gamePlaytestKey, parseGameViewport, runGameFastPlaytest, type GamePlaytestConsole, type GamePlaytestPoint, type ParsedGamePlaytestRequest,
   type GameWebCaptureResult, type GameWebPlaytestFrame } from '@openpixo/contracts';
 
@@ -60,14 +60,16 @@ function delay(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-/** CDP installs diagnostics before page scripts and delivers trusted input to the hidden renderer.
- * The session is private to this capture window; no debugger/preload surface is exposed to the page. */
-export async function captureGamePlaytest(contents: WebContents, request: ParsedGamePlaytestRequest,
-  load: () => Promise<void>, remainingMs: () => number = () => request.durationMs): Promise<GameWebCaptureResult> {
-  const consoleMessages: GamePlaytestConsole[] = [], pageErrors: string[] = [], frames: GameWebPlaytestFrame[] = [];
-  const snapshots: GameSnapshot[] | undefined = request.assertGenre || request.assertions ? [] : undefined;
-  let started = Date.now(), encodedBytes = 0, gameTime = 0;
-  const atMs = () => request.fast ? gameTime : Math.min(request.durationMs, Math.max(0, Date.now() - started));
+/** What a capture page logs and throws; `stop` detaches from it. */
+export interface GamePageWatch { console: GamePlaytestConsole[]; pageErrors: string[]; stop: () => void }
+
+/**
+ * Listens to the page through CDP from before the game's first script, so an error while it loads
+ * counts too. The window needs a renderer first: load `about:blank` before this and the game after.
+ * The session is private to this capture window; no debugger/preload surface is exposed to the page.
+ */
+export async function watchGamePage(contents: WebContents, atMs: () => number = () => 0): Promise<GamePageWatch> {
+  const consoleMessages: GamePlaytestConsole[] = [], pageErrors: string[] = [];
   const debuggerApi = contents.debugger;
   const message = (_event: Electron.Event, method: string, params: Record<string, unknown>) => {
     if (method === 'Runtime.consoleAPICalled') {
@@ -79,9 +81,10 @@ export async function captureGamePlaytest(contents: WebContents, request: Parsed
       appendGameConsoleMessage(consoleMessages, { level, text, atMs: atMs() });
     }
     if (method === 'Log.entryAdded') {
-      const entry = params.entry as { level?: string; text?: string } | undefined;
+      const entry = params.entry as { level?: string; text?: string; url?: string } | undefined;
       const level = entry?.level === 'error' ? 'error' : entry?.level === 'warning' ? 'warning' : 'info';
-      appendGameConsoleMessage(consoleMessages, { level, text: String(entry?.text ?? ''), atMs: atMs() });
+      const text = String(entry?.text ?? '');
+      appendGameConsoleMessage(consoleMessages, { level, text, ...gameLoadFailure(text, entry?.url ?? ''), atMs: atMs() });
     }
     if (method === 'Runtime.exceptionThrown' && pageErrors.length < GAME_PLAYTEST_LIMITS.pageErrors) {
       const detail = params.exceptionDetails as { text?: string; exception?: { description?: string } } | undefined;
@@ -89,6 +92,29 @@ export async function captureGamePlaytest(contents: WebContents, request: Parsed
     }
     if (method === 'Page.javascriptDialogOpening') void debuggerApi.sendCommand('Page.handleJavaScriptDialog', { accept: false }).catch(() => {});
   };
+  const stop = () => {
+    debuggerApi.removeListener('message', message);
+    if (debuggerApi.isAttached()) debuggerApi.detach();
+  };
+  debuggerApi.attach('1.3');
+  debuggerApi.on('message', message);
+  try {
+    await debuggerApi.sendCommand('Runtime.enable');
+    await debuggerApi.sendCommand('Log.enable');
+    await debuggerApi.sendCommand('Page.enable');
+    await debuggerApi.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: GAME_POINTER_LOCK });
+  } catch (error) { stop(); throw error; }
+  return { console: consoleMessages, pageErrors, stop };
+}
+
+/** Delivers trusted input to the hidden renderer through CDP and samples frames, state and frame timing. */
+export async function captureGamePlaytest(contents: WebContents, request: ParsedGamePlaytestRequest,
+  load: () => Promise<void>, remainingMs: () => number = () => request.durationMs): Promise<GameWebCaptureResult> {
+  const frames: GameWebPlaytestFrame[] = [];
+  const snapshots: GameSnapshot[] | undefined = request.assertGenre || request.assertions ? [] : undefined;
+  let started = Date.now(), encodedBytes = 0, gameTime = 0;
+  const atMs = () => request.fast ? gameTime : Math.min(request.durationMs, Math.max(0, Date.now() - started));
+  const debuggerApi = contents.debugger;
   const held = new Set<string>();
   const key = async (name: string, down: boolean) => {
     if (down) held.add(name); else held.delete(name);
@@ -136,13 +162,9 @@ export async function captureGamePlaytest(contents: WebContents, request: Parsed
   };
   const periodicAbort = new AbortController();
   let periodic: Promise<void> | undefined;
-  debuggerApi.attach('1.3');
-  debuggerApi.on('message', message);
+  const page = await watchGamePage(contents, atMs);
   try {
-    await debuggerApi.sendCommand('Runtime.enable');
-    await debuggerApi.sendCommand('Log.enable');
     await debuggerApi.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
-    await debuggerApi.sendCommand('Page.enable');
     await debuggerApi.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: request.fast ? GAME_FAST_CLOCK : PROBE });
     if (request.fast) {
       // A round of sound effects would otherwise play from a hidden window in a few seconds.
@@ -162,7 +184,7 @@ export async function captureGamePlaytest(contents: WebContents, request: Parsed
       }, { viewport: parseGameViewport(request.viewport), keyName: gamePlaytestKey });
       if (!frames.length) throw new Error('No playtest frames captured');
       return { status: 'passed',
-        playtest: { completed: run.completed, durationMs: run.durationMs, frames, console: consoleMessages, pageErrors, fps: null, states: run.states,
+        playtest: { completed: run.completed, durationMs: run.durationMs, frames, console: page.console, pageErrors: page.pageErrors, fps: null, states: run.states,
           ...(run.played ? { played: true } : {}), ...(run.problem === undefined ? {} : { problem: run.problem }), ...(snapshots ? { snapshots: run.snapshots } : {}) } };
     }
     await load();
@@ -215,7 +237,7 @@ export async function captureGamePlaytest(contents: WebContents, request: Parsed
     const fps = gamePlaytestFps(Array.isArray(timestamps) ? timestamps.slice(0, 10_000) : []);
     if (!frames.length) throw new Error('No playtest frames captured');
     return { status: 'passed',
-      playtest: { completed: true, durationMs: Math.max(0, Date.now() - started), frames, console: consoleMessages, pageErrors, fps,
+      playtest: { completed: true, durationMs: Math.max(0, Date.now() - started), frames, console: page.console, pageErrors: page.pageErrors, fps,
         ...(snapshots ? { snapshots } : {}) } };
   } finally {
     periodicAbort.abort(); await periodic?.catch(() => {});
@@ -224,7 +246,6 @@ export async function captureGamePlaytest(contents: WebContents, request: Parsed
       for (const name of [...held]) await key(name, false).catch(() => {});
       if (buttonDown) await mouse('mouseReleased', pointer).catch(() => {});
     }
-    debuggerApi.removeListener('message', message);
-    if (debuggerApi.isAttached()) debuggerApi.detach();
+    page.stop();
   }
 }

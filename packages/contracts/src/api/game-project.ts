@@ -250,7 +250,8 @@ export interface GameWebCaptureRequest {
 }
 
 export type GameWebCaptureResult =
-  | { status: 'passed'; pngBase64: string; width: number; height: number; playtest?: undefined; visualProbe?: string }
+  /** `errorText` is `gamePageErrorText` of the page: a picture was taken, but the game is not working. */
+  | { status: 'passed'; pngBase64: string; width: number; height: number; playtest?: undefined; visualProbe?: string; errorText?: string }
   | { status: 'passed'; playtest: GameWebPlaytestCapture; visualProbe?: string }
   | { status: 'failed' | 'unavailable'; message: string; reasonCode?: 'SCREENSHOT_HOST_UNAVAILABLE' };
 
@@ -466,7 +467,7 @@ export type GamePlaytestReason = 'UNSUPPORTED_ENGINE' | 'RUN_COMMAND_UNAVAILABLE
   | 'SCREENSHOT_HOST_UNAVAILABLE' | 'CAPTURE_UNAVAILABLE' | 'GODOT_CAPTURE_UNAVAILABLE';
 export interface GamePlaytestFrame extends GameVerifyScreenshot { atMs: number; label?: string }
 export interface GamePlaytestReport extends Omit<GameWebPlaytestCapture, 'frames' | 'played' | 'problem'> {
-  /** At least one interaction was sent and the script ran to completion. */
+  /** At least one interaction was sent and the script ran to completion. False while a script with input did not finish. */
   inputReplayed?: boolean;
   frames: GamePlaytestFrame[]; inputSupported: boolean; reasonCode?: GamePlaytestReason;
   /** Evaluated by the daemon from the observed snapshots. */

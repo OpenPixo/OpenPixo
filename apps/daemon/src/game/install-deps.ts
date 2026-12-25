@@ -11,7 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createCommandInvocation } from '@openpixo/platform';
-import type { GameInstallDepsResult, GamePackageManager } from '@openpixo/contracts';
+import type { EngineCommand, GameInstallDepsResult, GamePackageManager } from '@openpixo/contracts';
 
 export const GAME_INSTALL_LOG_LIMIT = 64 * 1024;
 const INSTALL_TIMEOUT_MS = 5 * 60_000;
@@ -22,6 +22,24 @@ export type GameToolResolver = (id: string, context?: GameToolContext) => string
 /** package.json as npm reads it: a byte-order mark (Windows PowerShell 5.1 writes one) is not content. */
 async function readPackageManifest(cwd: string): Promise<Record<string, unknown>> {
   return JSON.parse((await readFile(path.join(cwd, 'package.json'), 'utf8')).replace(/^﻿/u, ''));
+}
+
+/** The text of the package script an engine command runs, or nothing when it runs none. */
+export async function gameCommandScript(cwd: string, command: EngineCommand): Promise<string> {
+  const script = command.argv[1] === 'run' ? command.argv[2] : undefined;
+  if (!script) return '';
+  try {
+    const text = ((await readPackageManifest(cwd)).scripts as Record<string, unknown> | undefined)?.[script];
+    return typeof text === 'string' ? text : '';
+  } catch { return ''; }
+}
+
+/**
+ * The package manager adds extra flags after a script's last command, so only that one says
+ * which flags it takes: Phaser's own starters run `node log.js dev & vite …`.
+ */
+export function lastScriptCommand(script: string): string {
+  return script.split(/[;&|\r\n]/u).at(-1)!.trim().replace(/^(?:npx\s+|cross-env\s+|\w+=\S*\s+)+/u, '');
 }
 
 /** A manifest selects a known tool, never an executable or shell expression. */

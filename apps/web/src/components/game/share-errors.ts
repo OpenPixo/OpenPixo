@@ -22,6 +22,7 @@ const SHARE_ERROR_KEYS: Readonly<Record<string, keyof Dict>> = {
   CONFLICT: 'gameShare.error.conflict',
   PUBLISH_NO_OUTPUT: 'gameShare.error.noOutput',
   PUBLISH_BUILD_FAILED: 'gameShare.error.buildFailed',
+  PUBLISH_PACKAGES_MISSING: 'game.packagesMissing',
   PUBLISH_FAILED: 'gameShare.error.failed',
   PUBLISH_FILES_CHANGED: 'gameShare.error.filesChanged',
   PUBLISH_UPLOAD_FAILED: 'gameShare.error.uploadFailed',
@@ -35,7 +36,7 @@ const ACCOUNT_CODES: ReadonlySet<string> = new Set(OPENPIXO_ACCOUNT_ERROR_CODES)
  * The daemon and the cloud write English with the specifics in it (a size, a
  * file, which limit), so an English UI shows them as written. Any other UI shows
  * the translation for the code, and the raw words only for a code it has never
- * heard of. A failed build keeps its output after the translation: that is a log.
+ * heard of. A failed build or install keeps its output after the translation: that is a log.
  */
 export function shareErrorMessage(error: ShareError | null | undefined, t: Translate, locale: Locale): string | null {
   const raw = error?.message?.trim() || null;
@@ -45,6 +46,6 @@ export function shareErrorMessage(error: ShareError | null | undefined, t: Trans
   if (ACCOUNT_CODES.has(code)) return accountErrorCodeMessage(code as OpenPixoAccountErrorCode, t);
   const key = SHARE_ERROR_KEYS[code];
   if (!key) return raw;
-  const log = code === 'PUBLISH_BUILD_FAILED' ? raw?.split('\n').slice(1).join('\n').trim() : '';
+  const log = code === 'PUBLISH_BUILD_FAILED' || code === 'PUBLISH_PACKAGES_MISSING' ? raw?.split('\n').slice(1).join('\n').trim() : '';
   return log ? `${t(key)}\n${log}` : t(key);
 }

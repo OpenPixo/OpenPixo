@@ -5,8 +5,10 @@ import { useT } from '../../i18n';
 import styles from './GameFilesDialog.module.css';
 
 /** A selection lives for one action. Reopening always inspects the current project. */
-export function GameFilesDialog({ projectId, confirmLabel, onConfirm, onClose }: {
+export function GameFilesDialog({ projectId, forExport = false, confirmLabel, onConfirm, onClose }: {
   projectId: string;
+  /** For a file on the user's own disk, which takes more file types than a public link. */
+  forExport?: boolean;
   confirmLabel: string;
   onConfirm: (files: PublicGameFile[]) => void;
   onClose: () => void;
@@ -21,7 +23,7 @@ export function GameFilesDialog({ projectId, confirmLabel, onConfirm, onClose }:
     const { signal } = controller;
     void (async () => {
       try {
-        const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/game/export?review=1`, { signal, cache: 'no-store' });
+        const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/game/export?review=${forExport ? 'export' : '1'}`, { signal, cache: 'no-store' });
         if (!response.ok) throw new Error();
         const review = await response.json() as GameFileReview;
         if (!Array.isArray(review.files) || !review.files.some(file => file.path === 'index.html')) throw new Error();
@@ -29,7 +31,7 @@ export function GameFilesDialog({ projectId, confirmLabel, onConfirm, onClose }:
       } catch { if (!signal.aborted) setFailed(true); }
     })();
     return () => controller.abort();
-  }, [projectId]);
+  }, [projectId, forExport]);
 
   return (
     <Dialog ariaLabelledBy={title} layout="sectioned" onClose={onClose}>

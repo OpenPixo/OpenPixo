@@ -13,11 +13,11 @@ const REASONS: Record<string, keyof Dict> = { ...RUN_REASONS,
 };
 const VERIFICATION_REASONS: Record<string, keyof Dict> = {
   SCREENSHOT_HOST_UNAVAILABLE: 'gameVerify.screenshotHostUnavailable',
-  RUN_COMMAND_UNAVAILABLE: 'gameVerify.stepUnavailableHint',
+  RUN_COMMAND_UNAVAILABLE: 'gameVerify.stepUnavailableHint', DEPENDENCIES_MISSING: 'game.packagesMissing',
   UNSUPPORTED_ENGINE: 'gameVerify.stepUnavailableHint',
 };
 const PLAYTEST_REASONS: Record<string, keyof Dict> = {
-  UNSUPPORTED_ENGINE: 'gamePlaytest.unsupported', RUN_COMMAND_UNAVAILABLE: 'gamePlaytest.noRun',
+  UNSUPPORTED_ENGINE: 'gamePlaytest.unsupported', RUN_COMMAND_UNAVAILABLE: 'gamePlaytest.noRun', DEPENDENCIES_MISSING: 'game.packagesMissing',
   SCRIPT_UNSUPPORTED: 'gamePlaytest.scriptUnsupported', SCREENSHOT_HOST_UNAVAILABLE: 'gamePlaytest.hostUnavailable',
   CAPTURE_UNAVAILABLE: 'gamePlaytest.captureUnavailable', GODOT_CAPTURE_UNAVAILABLE: 'gamePlaytest.godotUnavailable',
 };

@@ -1193,6 +1193,17 @@ export function RecentProjectsStrip({
         </Dialog>
       ) : null}
       {resultToast}
+      {duplicateFlow.failure ? (
+        <Toast
+          message={t('designs.duplicateFailed', { name: duplicateFlow.failure.name })}
+          details={duplicateFlow.failure.reason}
+          role="alert"
+          tone="error"
+          ttlMs={10_000}
+          portalToBody
+          onDismiss={duplicateFlow.dismissFailure}
+        />
+      ) : null}
       <ProjectDeleteConfirmDialog
         projectName={deleteFlow.target?.name ?? null}
         keepsFolder={Boolean(deleteFlow.target?.metadata?.baseDir)}

@@ -167,6 +167,15 @@ describe('EntryNavRail local (signed-out) shell', () => {
     expect(onDuplicate).toHaveBeenCalledWith('p1');
   });
 
+  it('says why a game could not be duplicated', async () => {
+    renderLocalRail({ onDuplicateRecentProject: async () => { throw new Error('"hero.png" is a link to another file.'); } });
+    fireEvent.click(screen.getAllByTestId('entry-nav-recent-more')[0]!);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Duplicate project' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Couldn\'t duplicate "');
+    expect(alert.textContent).toContain('"hero.png" is a link to another file.');
+  });
+
   it('hides the section when there are no local projects', () => {
     renderLocalRail({ recentProjects: [] });
     expect(screen.queryByTestId('entry-nav-recent-toggle')).toBeNull();
