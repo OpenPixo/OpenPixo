@@ -151,6 +151,39 @@ describe.each(layouts)('%s', (_name, own) => {
   });
 });
 
+describe('an undo in a repository whose settings turn LF into CRLF', () => {
+  beforeEach(async () => {
+    await prepare(true);
+    git(['config', 'core.autocrlf', 'true']);
+  });
+
+  it('starts Git again only for the files that came back with other line endings', async () => {
+    await writeFile(path.join(folder, 'menu.js'), 'const menu = 1;\r\n');
+    const checkpoint = (await checkpoints().snapshot({ runId: 'run-1', summary: 'Go' }))!;
+    await writeFile(path.join(folder, 'menu.js'), 'const menu = 2;\r\n');
+    const undo = await gitStarts(() => checkpoints().restore(checkpoint.id));
+    expect(undo.some(args => args.includes('checkout-index'))).toBe(false);
+
+    await writeFile(path.join(folder, 'game.js'), 'const speed = 2;\n');
+    const corrected = await gitStarts(() => checkpoints().restore(checkpoint.id));
+    expect(corrected.filter(args => args.includes('checkout-index'))).toHaveLength(1);
+    expect(await readFile(path.join(folder, 'game.js'), 'utf8')).toBe('const speed = 1;\n');
+  });
+
+  it('is done although a file\'s line endings could not be put right', async () => {
+    const checkpoint = (await checkpoints().snapshot({ runId: 'run-1', summary: 'Go' }))!;
+    await writeFile(path.join(folder, 'game.js'), 'const speed = 2;\n');
+    starts.before = args => { if (args.includes('checkout-index')) throw new Error('stopped'); };
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect((await checkpoints().restore(checkpoint.id)).restoredFiles).toEqual([{ path: 'game.js', status: 'modified' }]);
+      expect(starts.made.some(args => args.includes('checkout-index'))).toBe(true);
+      expect(warned).toHaveBeenCalledWith(expect.stringContaining('line endings'), expect.anything());
+    } finally { warned.mockRestore(); }
+    expect(await readFile(path.join(folder, 'game.js'), 'utf8')).toBe('const speed = 1;\r\n');
+  });
+});
+
 /** Fifty finished undo points made directly as Git objects: taking them one by one costs a minute. */
 async function seedCheckpoints(count: number): Promise<{ ids: string[]; pictures: Buffer[] }> {
   const ids: string[] = [];
@@ -355,6 +388,27 @@ describe('the run hook', () => {
     } finally { clocks.mockRestore(); }
     expect(warn).not.toHaveBeenCalled();
     expect((await checkpoints().list()).checkpoints[0]).toMatchObject({ runId: 'run-1', runChanges: [{ path: 'hero.png', status: 'added' }] });
+  });
+
+  it('gives a turn its undo point after a long wait for the end of the one before', async () => {
+    const warn = vi.fn();
+    const hook = createRunCheckpointHook({ projectDirectory: async () => folder, store, runs: { wait: async () => undefined, isTerminal: () => false }, warn });
+    let goOn!: () => void;
+    const recording = checkpoints().edit(() => new Promise<void>(resolve => { goOn = resolve; }));
+    // Every clock started while the turn still waits has run out by the time it is its turn.
+    const clocks = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => AbortSignal.abort(new DOMException('Out of time', 'TimeoutError')));
+    try {
+      const turn = hook({ id: 'run-1', projectId: 'project-1', conversationId: 'c', status: 'running' }, { body: { message: 'Go' }, requestAnalyticsContext: null }, async () => {
+        await writeFile(path.join(folder, 'game.js'), 'const speed = 2;\n');
+      });
+      await new Promise(resolve => setTimeout(resolve, 300)); // The turn has asked for its place by now.
+      clocks.mockRestore();
+      goOn();
+      await recording;
+      await turn;
+    } finally { clocks.mockRestore(); }
+    expect(warn).not.toHaveBeenCalled();
+    expect((await checkpoints().list()).checkpoints[0]).toMatchObject({ runId: 'run-1', runChanges: [{ path: 'game.js', status: 'modified' }] });
   });
 
   it('says that the list changed once the undo point is there and once the project is free again', async () => {

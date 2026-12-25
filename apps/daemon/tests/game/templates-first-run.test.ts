@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { copyGameTemplate, initializeGameTemplateGit, resolveGameTemplateParent } from '../../src/game/templates.js';
+import { DEVICE_NAME_EXCLUSIONS } from '../../src/projects/git.js';
 
 const templates = fileURLToPath(new URL('../../../../game-templates/', import.meta.url));
 let root: string;
@@ -43,7 +44,7 @@ it('initializes one commit with the local OpenPixo identity, without user git co
   const runGit = vi.fn(async (argv: string[], _input?: string) => argv[0] === 'write-tree' ? 'tree' : argv[0] === 'commit-tree' ? 'commit' : '');
   expect(await initializeGameTemplateGit(root, 'phaser3-vite', runGit)).toEqual({ status: 'initialized' });
   expect(runGit.mock.calls.map(call => call[0])).toEqual([
-    ['init', '--quiet'], ['add', '-A', '--', '.'], ['write-tree'], ['commit-tree', 'tree'], ['update-ref', 'HEAD', 'commit', ''],
+    ['init', '--quiet'], ['add', '-A', '--', '.', ...DEVICE_NAME_EXCLUSIONS], ['write-tree'], ['commit-tree', 'tree'], ['update-ref', 'HEAD', 'commit', ''],
   ]);
   expect(runGit.mock.calls[3]?.[1]).toBe('Initial project from phaser3-vite\n');
 });

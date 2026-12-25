@@ -5,7 +5,7 @@
 // (0xC0000005) while the agent kept writing (C23, 2026-11-21). No agent or model runs here.
 
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -29,8 +29,24 @@ async function write(relative: string, content: string | Buffer): Promise<void> 
   await writeFile(path.join(folder, relative), content);
 }
 
+async function read(relative: string): Promise<string> {
+  return readFile(path.join(folder, relative), 'utf8');
+}
+
 function checkpoints(): ProjectCheckpoints {
   return new ProjectCheckpoints(folder, undefined, store);
+}
+
+/** Runs `work` while the game holds files named like Windows devices. Only a `\\?\` path makes one from here, or removes it. */
+async function withDeviceFiles(names: readonly string[], work: () => Promise<void>): Promise<void> {
+  const real = `\\\\?\\${folder}`;
+  try {
+    for (const name of names) {
+      await mkdir(path.join(real, path.dirname(name)), { recursive: true });
+      await writeFile(path.join(real, name), 'hi\n');
+    }
+    await work();
+  } finally { await rm(real, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
 }
 
 /** Fail a fresh Git read without changing the recorded file's stat data. */
@@ -142,6 +158,38 @@ describe.each(layouts)('%s', (_name, prepare) => {
       { path: 'secret/key.txt', status: 'deleted' },
     ]);
   });
+
+  it('gives a file back with LF endings where the game\'s .gitattributes lets Git choose them', async () => {
+    await write('.gitattributes', '* text=auto\n');
+    await write('scripts/player.gd', 'extends Node\nvar speed = 1\n');
+    const checkpoint = (await checkpoints().snapshot(input))!;
+    await write('scripts/player.gd', 'extends Node\nvar speed = 2\n');
+    await checkpoints().finish(checkpoint.id);
+    const undone = await checkpoints().restore(checkpoint.id);
+    expect(undone.restoredFiles).toEqual([{ path: 'scripts/player.gd', status: 'modified' }]);
+    expect(await read('scripts/player.gd')).toBe('extends Node\nvar speed = 1\n');
+    await checkpoints().restore(undone.backupCheckpoint.id);
+    expect(await read('scripts/player.gd')).toBe('extends Node\nvar speed = 2\n');
+  });
+
+  it.runIf(process.platform === 'win32')('goes on when a file is named like a Windows device, which Git cannot read', async () => {
+    // `command > nul` in Git Bash makes a real file of that name.
+    const devices = ['nul', 'art/AUX.png', 'scripts/com1.gd', 'lpt1/notes.txt'];
+    await withDeviceFiles(devices, async () => {
+      const checkpoint = (await checkpoints().snapshot(input))!;
+      await write('scripts/main.gd', 'extends Node2D\n');
+      await write('scripts/nullable.gd', 'extends Node\n');
+      expect((await checkpoints().finish(checkpoint.id)).runChanges).toEqual([
+        { path: 'scripts/main.gd', status: 'modified' },
+        { path: 'scripts/nullable.gd', status: 'added' },
+      ]);
+      await checkpoints().restore(checkpoint.id);
+      expect(await read('scripts/main.gd')).toBe('extends Node\n');
+      const files = (await readdir(folder, { recursive: true })).map(file => file.split(path.sep).join('/'));
+      expect(files).toEqual(expect.arrayContaining(devices));
+      expect(files).not.toContain('scripts/nullable.gd');
+    });
+  });
 });
 
 describe('a game that is its own repository', () => {
@@ -156,6 +204,40 @@ describe('a game that is its own repository', () => {
     expect((await checkpoints().finish(checkpoint.id)).runChanges).toEqual([{ path: 'store/trailer.mp4', status: 'modified' }]);
   });
 
+  it('gives each file back with the line endings it had, whatever Git for Windows turns them into', async () => {
+    await write('scripts/unix.gd', 'extends Node\nvar speed = 1\n');
+    await write('scripts/windows.gd', 'extends Node\r\nvar speed = 1\r\n');
+    await write('scripts/export.gd', 'extends Node\r\nvar speed = 1\r\n');
+    // The game asks Git for CRLF in the file above. Windows needs it in these two, which nothing says.
+    await write('tools/build.bat', 'echo 1\r\n');
+    await write('tools/run.cmd', 'echo 1\r\n');
+    await write('.gitattributes', '*.gd text\nscripts/export.gd text eol=crlf\n');
+    const checkpoint = (await checkpoints().snapshot(input))!;
+    await write('scripts/unix.gd', 'extends Node\nvar speed = 2\n');
+    await write('scripts/windows.gd', 'extends Node\r\nvar speed = 2\r\n');
+    // Agents write LF.
+    await write('scripts/export.gd', 'extends Node\nvar speed = 2\n');
+    await write('tools/build.bat', 'echo 2\n');
+    await write('tools/run.cmd', 'echo 2\n');
+    await checkpoints().finish(checkpoint.id);
+    await checkpoints().restore(checkpoint.id);
+    expect(await read('scripts/unix.gd')).toBe('extends Node\nvar speed = 1\n');
+    expect(await read('scripts/windows.gd')).toBe('extends Node\r\nvar speed = 1\r\n');
+    expect(await read('scripts/export.gd')).toBe('extends Node\r\nvar speed = 1\r\n');
+    expect(await read('tools/build.bat')).toBe('echo 1\r\n');
+    expect(await read('tools/run.cmd')).toBe('echo 1\r\n');
+  });
+
+  it('gives a file stored with CRLF endings back as it was after a run rewrote it with LF', async () => {
+    git(folder, 'config', 'core.autocrlf', 'false');
+    await write('scripts/windows.gd', 'extends Node\r\nvar speed = 1\r\n');
+    const checkpoint = (await checkpoints().snapshot(input))!;
+    await write('scripts/windows.gd', 'extends Node\nvar speed = 2\n');
+    await checkpoints().finish(checkpoint.id);
+    await checkpoints().restore(checkpoint.id);
+    expect(await read('scripts/windows.gd')).toBe('extends Node\r\nvar speed = 1\r\n');
+  });
+
   it('follows the game\'s own commits between checkpoints', async () => {
     await write('scripts/enemy.gd', 'extends Node\n');
     git(folder, 'add', 'scripts/enemy.gd');
@@ -168,6 +250,15 @@ describe('a game that is its own repository', () => {
       { path: '.gitignore', status: 'added' },
       { path: 'scripts/enemy.gd', status: 'deleted' },
     ]);
+  });
+});
+
+describe('a folder without a repository', () => {
+  it.runIf(process.platform === 'win32')('gets version protection although a file is named like a Windows device', async () => {
+    await withDeviceFiles(['nul'], async () => {
+      expect(await new ProjectCheckpoints(folder).enable()).toMatchObject({ status: 'available' });
+      expect(git(folder, 'ls-tree', '-r', '--name-only', 'HEAD').split('\n')).toEqual(['project.godot', 'scripts/main.gd']);
+    });
   });
 });
 

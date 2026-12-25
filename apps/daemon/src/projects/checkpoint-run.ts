@@ -110,11 +110,12 @@ export function createRunCheckpointHook(deps: RunCheckpointDependencies) {
         release = await markCheckpointRunActive(folder, { runId: run.id, reportedWrites });
         const body = facts.body;
         const summary = typeof body.currentPrompt === 'string' ? body.currentPrompt : typeof body.message === 'string' ? body.message : '';
-        // A run waits for its snapshot at most this long. A big game's first one takes longer; it
-        // goes on without the run and makes the next snapshot quick (see ProjectCheckpoints).
-        const checkpoint = await new ProjectCheckpoints(folder, AbortSignal.timeout(20_000), store, planKept).snapshot({
+        // A run waits for its snapshot at most this long, counted from the project's turn: recording
+        // the end of a heavy run before it can take longer than that. A big game's first snapshot
+        // takes longer too; it goes on without the run and makes the next one quick (see ProjectCheckpoints).
+        const checkpoint = await new ProjectCheckpoints(folder, undefined, store, planKept).snapshot({
           runId: run.id, conversationId: run.conversationId ?? null, summary,
-        });
+        }, 20_000);
         checkpointId = checkpoint?.id ?? null;
       }
     } catch (error) {
