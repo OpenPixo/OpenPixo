@@ -12,7 +12,7 @@ function page(game: string) {
   const timers = { setTimeout, setInterval, clearTimeout };
   const later = <T>(ms: number, value: T) => new Promise<T>(done => setTimeout(() => done(value), ms));
   const window: Record<string, unknown> = {
-    performance: { now: () => performance.now() }, Event, URL, console,
+    performance: { now: () => performance.now() }, Event, EventTarget, CustomEvent, URL, console,
     document: { readyState: 'complete', querySelector: () => ({}), baseURI: 'http://127.0.0.1:5173/' },
     // Any file arrives after the milliseconds in its name, for example "/300.png".
     fetch: (url: string) => later(Number(/\d+/.exec(url)?.[0] ?? 0), { ok: true }),
@@ -349,13 +349,62 @@ describe('what a real game does to the fast clock', () => {
     expect(Math.max(...at.map((ms, i) => ms - (at[i - 1] ?? 0)))).toBeLessThanOrEqual(1100);
     expect(order).toEqual(Array.from({ length: order.length / 2 }, () => ['drawn', 'picture']).flat());
   });
+
+  // On 2026-12-25 a 3D game that promised 30 minutes got through 5 of them before the time for one
+  // playtest ran out, so its agent judged the game by a model of its own that always won.
+  describe('in a three.js game', () => {
+    const THREE = GAME + `
+      const s3 = window.s3 = { renders: 0, moved: 0, baked: 0, shown: 0 }; let target = null;
+      const renderer = window.renderer = { getRenderTarget: () => target, render() { s3.renders++; if (target) s3.baked++; else s3.shown = s.frames; } };
+      window.__THREE_DEVTOOLS__?.dispatchEvent(new CustomEvent('observe', { detail: { isScene: true } }));
+      window.__THREE_DEVTOOLS__?.dispatchEvent(new CustomEvent('observe', { detail: renderer }));
+      const scene = { matrixWorldAutoUpdate: true, updateMatrixWorld() { s3.moved++; } }, camera = { parent: null, matrixWorldAutoUpdate: true, updateMatrixWorld() { s3.moved++; } };
+      requestAnimationFrame(function draw() { renderer.render(scene, camera); if (s.frames % 600 === 0) { target = {}; renderer.render(scene, camera); target = null; } requestAnimationFrame(draw); });
+      window.openpixoState = () => ({ ...s, ...s3 });`;
+    const lag = (evaluate: GameFastHost['evaluate']) => evaluate('s.frames - s3.shown');
+
+    it('renders only the frames before a picture, and every picture shows its own moment', async () => {
+      const { evaluate, errors } = page(THREE), lags: unknown[] = [];
+      const { value } = host(evaluate, { frame: async () => { lags.push(await lag(evaluate)); } });
+      const result = await run({ fast: true, durationMs: 600_000, script: [{ wait: 20_000 }, { capture: 'title' }] }, value);
+      const end = result.states.at(-1)!.state;
+      expect(end.frames).toBeGreaterThan(35_900);
+      expect(Number(end.renders)).toBeLessThan(400);
+      expect(end.baked).toBeGreaterThanOrEqual(59); // A picture drawn once for later use is never left out.
+      expect(end.moved).toBeGreaterThan(70_000); // Aiming and collisions read these places.
+      expect(lags).toHaveLength(8);
+      for (const frames of lags) expect(frames).toBeLessThanOrEqual(1);
+      expect(errors).toEqual([]);
+    });
+
+    it('shows the last moment when the player ends the round', async () => {
+      const { evaluate } = page(THREE), lags: unknown[] = [];
+      await evaluate(`window.__openpixoClock.play(state => ({ done: state.frames > 3000 }))`);
+      const { value } = host(async code => code.includes('.load(') ? '' : evaluate(code), { frame: async () => { lags.push(await lag(evaluate)); } });
+      const result = await run({ fast: true, durationMs: 600_000, player: 'checks/player.js' }, value);
+      expect(result.completed).toBe(true);
+      expect(Number(result.states.at(-1)!.state.renders)).toBeLessThan(60);
+      expect(lags.at(-1)).toBeLessThanOrEqual(1);
+    });
+
+    it('draws a scene that is only rendered when something changes', async () => {
+      const { evaluate } = page(GAME + `
+        let shown = 0, wanted = 0; const renderer = { getRenderTarget: () => null, render() { shown = wanted; } };
+        window.__THREE_DEVTOOLS__?.dispatchEvent(new CustomEvent('observe', { detail: renderer }));
+        setTimeout(() => { wanted = 7; requestAnimationFrame(() => renderer.render({}, { parent: null })); }, 5000);
+        window.seen = () => shown;`), seen: unknown[] = [];
+      const { value } = host(evaluate, { frame: async () => { seen.push(await evaluate('seen()')); } });
+      await run({ fast: true, durationMs: 60_000 }, value);
+      expect(seen).toEqual([0, 7, 7, 7, 7, 7, 7]);
+    });
+  });
 });
 
 describe('the fast request', () => {
   it('allows a whole round only on the fast clock', () => {
     expect(parseGamePlaytestRequest({ fast: true, durationMs: 480_000, script: [{ wait: 470_000 }] })).toMatchObject({ fast: true, durationMs: 480_000, captureIntervalMs: 80_000 });
     expect(() => parseGamePlaytestRequest({ durationMs: 480_000 })).toThrow();
-    expect(() => parseGamePlaytestRequest({ fast: true, durationMs: 1_200_001 })).toThrow();
+    expect(() => parseGamePlaytestRequest({ fast: true, durationMs: 3_600_001 })).toThrow(/one hour/);
     expect(() => parseGamePlaytestRequest({ fast: 'yes' })).toThrow();
     expect(parseGamePlaytestRequest({ fast: false })).not.toHaveProperty('fast');
   });

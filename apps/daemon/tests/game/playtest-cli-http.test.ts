@@ -289,7 +289,7 @@ it('explains a long playtest without --fast and a player without it before conta
   expect(error).toHaveBeenLastCalledWith(expect.stringMatching(/--fast/));
   await runGameCli(['playtest', '--project', 'game', '--duration', '480']);
   expect(error).toHaveBeenLastCalledWith(expect.stringMatching(/30 seconds.*--fast/));
-  await runGameCli(['playtest', '--project', 'game', '--fast', '--duration', '1201']);
-  expect(error).toHaveBeenLastCalledWith(expect.stringMatching(/20 minutes/));
+  await runGameCli(['playtest', '--project', 'game', '--fast', '--duration', '3601']);
+  expect(error).toHaveBeenLastCalledWith(expect.stringMatching(/one hour/));
   expect(request).not.toHaveBeenCalled();
 });

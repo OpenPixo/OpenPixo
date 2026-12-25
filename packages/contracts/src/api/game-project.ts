@@ -393,7 +393,7 @@ export interface GameTemplateGitResult {
 export const GAME_PLAYTEST_LIMITS = {
   durationMs: 30_000, frames: 24, steps: 128, scriptBytes: 32_768,
   /** Longest game time on the fast clock (`fast`): a whole round. */
-  fastDurationMs: 1_200_000, fastStates: 40,
+  fastDurationMs: 3_600_000, fastStates: 40,
   consoleMessages: 200, pageErrors: 100, messageLength: 2000,
   /** Upper bound for one key hold or one drag gesture. */
   gestureMs: 5000,
@@ -565,8 +565,8 @@ export function parseGamePlaytestRequest(input: unknown): ParsedGamePlaytestRequ
   const viewport = parseGameViewport(value.viewport);
   const durationMs = value.durationMs ?? 5000;
   if (Number.isInteger(durationMs) && (durationMs as number) > longest) {
-    throw new Error(value.fast === true ? 'A fast playtest covers up to 20 minutes of game time.'
-      : 'A playtest covers up to 30 seconds. To see a whole round of a web game add --fast; --duration is then game time, up to 1200 seconds.');
+    throw new Error(value.fast === true ? 'A fast playtest covers up to one hour of game time.'
+      : 'A playtest covers up to 30 seconds. To see a whole round of a web game add --fast; --duration is then game time, up to 3600 seconds.');
   }
   const captureIntervalMs = value.captureIntervalMs ?? gamePlaytestDefaultCaptureInterval(durationMs);
   if (!Number.isInteger(durationMs) || (durationMs as number) < 100 || (durationMs as number) > longest
