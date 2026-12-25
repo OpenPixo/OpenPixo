@@ -29,13 +29,16 @@ function fixture(options: { deleteFails?: boolean; stageFails?: boolean | string
     options.order?.push('stage');
     if (typeof options.stageFails === 'string') throw Object.assign(new Error('held'), { code: options.stageFails });
     if (options.stageFails) throw new Error('folder is locked');
+    options.order?.push('detached');
     return { commit: cleanup, rollback };
   });
   const sendApiError = vi.fn((res: Response, status: number) => res.status(status).json({ ok: false }));
-  const deleteRow = vi.fn(() => { if (options.deleteFails) throw new Error('database is unavailable'); });
+  const deleteRow = vi.fn(() => { options.order?.push('delete row'); if (options.deleteFails) throw new Error('database is unavailable'); });
+  const stopProjectMedia = vi.fn(() => { options.order?.push('stop pictures'); });
   registerProjectRoutes(app, {
     db: {}, design: { runs: { list: () => [] } },
     http: { sendApiError },
+    stopProjectMedia,
     projectHolds: { release: async () => { options.order?.push('release holds'); } },
     paths: { PROJECTS_DIR: 'managed-projects', SKILLS_DIR: '', RUNTIME_DATA_DIR: options.dataRoot },
     projectStore: proxy({ getProject: () => ({ id: 'project-a', metadata: { baseDir: 'external-user-folder' } }),
@@ -48,7 +51,7 @@ function fixture(options: { deleteFails?: boolean; stageFails?: boolean | string
   status.mockReturnValue(response);
   const invoke = () => Promise.resolve(handler({ params: { id: 'project-a' } } as unknown as Request,
     response as unknown as Response, vi.fn()));
-  return { invoke, json, status, entered, finished, cleanup, rollback, stage, deleteRow, sendApiError };
+  return { invoke, json, status, entered, finished, cleanup, rollback, stage, deleteRow, stopProjectMedia, sendApiError };
 }
 describe('DELETE project response', () => {
   it.each([false, true])('detaches only this project’s guides and checkpoint store and restores them on rollback (deleteFails=%s)', async (deleteFails) => {
@@ -115,7 +118,21 @@ describe('DELETE project response', () => {
     const f = fixture({ order }); const request = f.invoke();
     try {
       await f.entered.promise;
-      expect(order).toEqual(['release holds', 'stage']);
+      expect(order.slice(0, 2)).toEqual(['release holds', 'stage']);
     } finally { f.finished.resolve(); await request; }
+  });
+  it('stops the pictures of the game once nothing can refuse the delete any more', async () => {
+    const order: string[] = [];
+    const f = fixture({ order }); const request = f.invoke();
+    try {
+      await f.entered.promise;
+      expect(order.slice(2)).toEqual(['detached', 'delete row', 'stop pictures']);
+      expect(f.stopProjectMedia).toHaveBeenCalledExactlyOnceWith('project-a');
+    } finally { f.finished.resolve(); await request; }
+  });
+  it.each([{ stageFails: 'PROJECT_FILES_IN_USE' }, { stageFails: true }, { deleteFails: true }])('lets the pictures of a game it could not delete finish: %o', async (failure) => {
+    const f = fixture(failure); f.finished.resolve(); await f.invoke();
+    expect(f.json).toHaveBeenCalledWith({ ok: false });
+    expect(f.stopProjectMedia).not.toHaveBeenCalled();
   });
 });

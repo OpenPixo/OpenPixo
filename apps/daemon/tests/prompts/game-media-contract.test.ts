@@ -80,6 +80,7 @@ describe('game media contract (daemon vs contracts)', () => {
   // `media wait` on a picture the user stopped answers `retry-later`, which alone means: send it again.
   it('does not have a picture the user stopped drawn again on its own', () => {
     const rule = renderGameMediaGenerationContract().split('\n').find(line => line.includes('CODEX_IMAGE_CANCELLED'));
+    expect(rule).toContain('MEDIA_CANCELLED');
     expect(rule).toContain('the user stopped this picture');
     expect(rule).toContain('only if their latest message still needs it');
   });

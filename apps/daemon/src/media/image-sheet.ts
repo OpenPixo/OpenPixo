@@ -68,9 +68,12 @@ export async function cutImageSheet(bytes: Buffer, plan: ImageSheetPlan): Promis
 export async function writeImageSheetPieces(input: {
   projectsRoot: string; projectId: string; metadata?: ProjectMetadata | undefined;
   sheetName: string; plan: ImageSheetPlan;
+  /** Called once the pieces are cut, which takes a moment. Throws when nobody wants them any more. */
+  beforeWrite?: () => void;
 }): Promise<{ sheet: MediaSheetResult; pieces: MediaSheetPiece[]; warnings: string[] }> {
   const source = await resolveProjectWritePath(input.projectsRoot, input.projectId, input.sheetName, input.metadata);
   const cut = await cutImageSheet(await readFile(source), input.plan);
+  input.beforeWrite?.();
   const folder = path.posix.dirname(input.sheetName);
   const pieces: MediaSheetPiece[] = [];
   for (const piece of cut.pieces) {

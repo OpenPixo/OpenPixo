@@ -27,6 +27,7 @@ import {
   PIXO_DONE_OPEN_TAG,
   PIXO_DONE_TAG_RE,
   findArtRequestBlocks,
+  isStoppedMediaError,
   stripCritiqueGrammar,
 } from '@openpixo/contracts';
 import type {
@@ -2023,7 +2024,7 @@ function mediaTaskRow(args: {
     if (task.status === 'done') {
       done += 1;
       cells[slot] = { taskId: task.taskId, status: 'done' as const, ...(path ? { path } : {}) };
-    } else if (task.error?.code === 'CODEX_IMAGE_CANCELLED') {
+    } else if (isStoppedMediaError(task.error)) {
       cells[slot] = { taskId: task.taskId, status: 'stopped' as const };
     } else if (task.status === 'failed' || task.status === 'interrupted') {
       failed += 1;

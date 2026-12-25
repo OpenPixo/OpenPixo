@@ -841,6 +841,79 @@ describe('chat run service shutdown', () => {
     });
   });
 
+  describe('the cancel hook', () => {
+    /** A running run whose agent ends on SIGTERM, and what the hook saw of it. */
+    function running(pid?: number) {
+      const asked: Array<{ origin: string | null; status: string; signals: string[] }> = [];
+      const child = new FakeChildProcess({ closeOn: 'SIGTERM', ...(pid ? { pid } : {}) });
+      const runs = createChatRunService({
+        createSseResponse: () => ({ send: vi.fn(() => true), end: vi.fn(), cleanup: vi.fn() }),
+        createSseErrorPayload: (code: string, message: string) => ({ error: { code, message } }),
+        shutdownGraceMs: 10,
+        ttlMs: 60_000,
+        onCancelRequested: ((run: any) => asked.push({ origin: run.cancelOrigin, status: run.status, signals: [...child.signals] })) as unknown as null,
+      });
+      const run = runs.create() as any;
+      run.status = 'running';
+      run.child = child;
+      return { runs, run, asked, child };
+    }
+
+    it('is called before the agent is asked to end', async () => {
+      const { runs, run, asked, child } = running();
+      await runs.cancel(run, 'user_stop');
+      expect(asked).toEqual([{ origin: 'user_stop', status: 'running', signals: [] }]);
+      expect(child.signals).toEqual(['SIGTERM']);
+      expect(run.status).toBe('canceled');
+    });
+
+    it('is not called for a run that ended, or one the daemon shuts down', async () => {
+      const ended = running();
+      ended.runs.finish(ended.run, 'succeeded', 0, null);
+      await ended.runs.cancel(ended.run, 'user_stop');
+      expect(ended.run.status).toBe('succeeded');
+      expect(ended.asked).toEqual([]);
+
+      const closing = running();
+      await closing.runs.shutdownActive({ graceMs: 10 });
+      expect(closing.run.cancelOrigin).toBe('daemon_shutdown');
+      expect(closing.asked).toEqual([]);
+    });
+
+    it('is not called for a run whose verdict only waits for its processes', async () => {
+      const { runs, run, asked, child } = running();
+      const ending = runs.terminateProcessTree(run, child, null, { termGraceMs: 10 });
+      runs.finish(run, 'succeeded', 0, null);
+      expect(run.status).toBe('running');
+      await Promise.all([runs.cancel(run, 'user_stop'), ending]);
+      expect(run.status).toBe('succeeded');
+      expect(asked).toEqual([]);
+    });
+
+    // Its pictures were let go on for the next message; the user's Stop has to reach them at once.
+    it('is called for a stop after the agent already ended for the next message', async () => {
+      const { runs, run, asked, child } = running();
+      const ending = runs.terminateProcessTree(run, child, null, { termGraceMs: 10 });
+      runs.finish(run, 'canceled', null, 'SIGTERM');
+      expect(run.status).toBe('running');
+      await Promise.all([runs.cancel(run, 'user_stop'), ending]);
+      expect(run.status).toBe('canceled');
+      expect(asked.map(call => call.origin)).toEqual(['user_stop']);
+    });
+
+    it.each([
+      ['user_stop', 'queued_send', 'user_stop'],
+      ['project_cleanup', 'queued_send', 'project_cleanup'],
+      ['queued_send', 'user_stop', 'user_stop'],
+      ['queued_send', 'project_cleanup', 'project_cleanup'],
+    ])('%s, then %s while the agent still ends, counts as %s', async (first, second, counts) => {
+      const { runs, run, asked } = running();
+      await Promise.all([runs.cancel(run, first), runs.cancel(run, second)]);
+      expect(asked.map(call => call.origin)).toEqual([first, counts]);
+      expect(runs.statusBody(run)).toMatchObject({ status: 'canceled', cancelOrigin: counts });
+    });
+  });
+
   describe('cancel kill fallback', () => {
     afterEach(() => {
       vi.useRealTimers();

@@ -93,6 +93,8 @@ export interface RecipeExecutorDeps {
    * instead of the run being called failed. Without it such a run fails as before.
    */
   hosted?: OpenPixoHostedMedia | undefined;
+  /** Whether the chat turn that asked for a run was stopped since (`cancelEndsMedia`). */
+  turnStopped?: ((chatRunId: string) => boolean) | undefined;
 }
 /** What a video recipe fixes about its clip (`generation.video`). */
 export interface RecipeVideo { duration: number; resolution?: string | undefined; loop?: boolean | undefined }
@@ -431,6 +433,11 @@ export class RecipeExecutor {
       ...(plan.background ? { background: plan.background } : {}), ...(plan.video ? { video: plan.video } : {}), ...(chatRunId ? { chatRunId } : {}), output, referenceHashes,
       ...(namesCharacter ? {} : { outputTemplate: { dir: recipe.output!.dir, name: recipe.output!.name } }), ...(prepared.standIn ? { standIn: prepared.standIn } : {}),
       ...(paid ? { finish: { steps, checks: recipe.checks ?? [], variables: prepared.variables, ...(aspect ? { aspect } : {}) } } : {}) };
+    // Preparing takes seconds. From here on `cancelForChatRun` finds the run.
+    if (chatRunId && this.deps.turnStopped?.(chatRunId)) {
+      releasePaid();
+      throw new RecipeSpendRefused(409, 'MEDIA_CANCELLED', 'The user stopped this turn, so the recipe was not started.');
+    }
     this.records.set(id, record);
     try { await this.save(record); }
     catch (error) { releasePaid(); throw error; }
@@ -473,7 +480,9 @@ export class RecipeExecutor {
       }
       // A media task belongs to a game; a run with no game keeps its state in this record only.
       const gameId = run.projectId;
-      const task = gameId === null ? detachedTask() : this.deps.mediaTasks.createMediaTask(randomUUID(), gameId, { surface, model: model.id });
+      const task = gameId === null ? detachedTask() : this.deps.mediaTasks.createMediaTask(randomUUID(), gameId, { surface, model: model.id,
+        // Used when the game is deleted. A run paid with credits is followed to its files.
+        ...(paidFor ? {} : { stop: () => this.controllers.get(run.id)?.abort() }) });
       task.status = 'running';
       // Saved before the generate, so a run a restart interrupts still knows its task.
       if (gameId !== null) { candidate.mediaTaskId = task.id; this.deps.mediaTasks.persistMediaTask(task as LiveTask); await this.save(record); }

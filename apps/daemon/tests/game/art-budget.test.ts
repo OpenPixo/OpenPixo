@@ -154,6 +154,8 @@ describe('the art budget', () => {
   let ownImageTool = false;
   let imagePick: string | undefined;
   let creditsChanged = () => {};
+  /** How the asking turn was cancelled, when it was. */
+  let cancelOrigin: string | null = null;
   let harness: Harness;
   let tasks: ReturnType<typeof createMediaTaskStore>;
   const projectsDir = () => path.join(root, 'projects');
@@ -193,7 +195,7 @@ describe('the art budget', () => {
       runs: {
         list: ({ projectId, status }: { projectId?: string; status?: string }) =>
           status === 'active' ? (projectId ? (busy.has(projectId) ? [{}] : []) : [...busy].map(() => ({}))) : [],
-        get: (id: string) => ({ id, mediaExecution: undefined }),
+        get: (id: string) => ({ id, mediaExecution: undefined, cancelOrigin }),
         noteMediaTaskFailure: () => {},
       },
       readAnalyticsContext: () => null, analytics: { capture: () => {} }, getAppVersion: () => 'test' };
@@ -235,6 +237,7 @@ describe('the art budget', () => {
     signedIn = true;
     ownImageTool = false;
     imagePick = undefined;
+    cancelOrigin = null;
     styleForTest.current = null;
     harness = await start();
   });
@@ -446,6 +449,21 @@ describe('the art budget', () => {
       expect((await agentGenerate(token(id))).status).toBe(202);
       await reachedCloud(1);
       expect(await budget(id)).toMatchObject({ usedCredits: 4, reservedCredits: 4, spentCredits: 0 });
+    });
+
+    it.each(['user_stop', 'project_cleanup'])('follows a paid picture to its file after its turn ends with %s', async (origin) => {
+      const id = project();
+      expect((await setBudget(id, 100)).status).toBe(200);
+      cloud.outcome = 'checking';
+      const runId = `run_${randomUUID()}`;
+      cancelOrigin = origin;
+      const pending = agentGenerate(token(id, runId), 'a pixel slime', { output: 'sprites/slime.png' });
+      await reachedCloud(1);
+      tasks.stopRunTasks(runId);
+      cloud.settle(cloud.lastJob(), 'succeeded');
+      expect((await finished(await pending)).status).toBe('done');
+      await expect(readFile(path.join(projectsDir(), id, 'sprites', 'slime.png'))).resolves.toEqual(PNG);
+      expect(await budget(id)).toMatchObject({ spentCredits: 4, reservedCredits: 0 });
     });
 
     it('keeps counting while the cloud cannot be reached, and retries the same request id', async () => {

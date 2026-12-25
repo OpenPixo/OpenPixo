@@ -107,6 +107,37 @@ it('stops what one chat turn started and nothing else', async () => {
   // The turn is the daemon's own bookkeeping, not part of the run a client reads.
   expect(JSON.stringify(await executor.get('p', stopped.id))).not.toContain('run-1');
 });
+it('starts nothing for a turn that was stopped while its recipe was prepared', async () => {
+  const generate = vi.fn(generateMedia);
+  const ended = new Set<string>();
+  const executor = new RecipeExecutor({ runtimeDataDir: data, projectRoot: root, db, mediaTasks: createMediaTaskStore(db), generate, turnStopped: runId => ended.has(runId) });
+  const start = (chatRunId?: string) => executor.start(recipeDetail(), 'p', project, { recipeId: 'test-sprite', inputs: {}, count: 1 }, model,
+    undefined, null, undefined, chatRunId ? 'agent' : 'user', undefined, () => { ended.add('run-1'); }, chatRunId);
+  await expect(start('run-1')).rejects.toMatchObject({ status: 409, code: 'MEDIA_CANCELLED' });
+  expect(await executor.list('p')).toEqual([]);
+  expect(generate).not.toHaveBeenCalled();
+  await executor.wait('p', (await start()).id);
+  expect(generate).toHaveBeenCalledTimes(1);
+});
+it('stops the runs of a deleted game, whoever started them', async () => {
+  db.exec("INSERT INTO projects VALUES ('other')");
+  const signals: AbortSignal[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const generate: typeof generateMedia = async args => { signals.push(args.signal!); await gate; return generateMedia({ ...args, output: 'primary.svg' }); };
+  const mediaTasks = createMediaTaskStore(db);
+  const executor = new RecipeExecutor({ runtimeDataDir: data, projectRoot: root, db, mediaTasks, generate });
+  const start = (game: string, chatRunId?: string) => executor.start(recipeDetail(), game, project, { recipeId: 'test-sprite', inputs: {}, count: 1 }, model,
+    undefined, null, undefined, chatRunId ? 'agent' : 'user', undefined, undefined, chatRunId);
+  const agents = await start('p', 'run-1'), users = await start('p'), elsewhere = await start('other');
+  await vi.waitFor(() => expect(signals).toHaveLength(3));
+  db.prepare("DELETE FROM projects WHERE id = 'p'").run();
+  mediaTasks.stopProjectTasks('p');
+  expect(signals.filter(signal => signal.aborted)).toHaveLength(2);
+  release();
+  for (const run of [agents, users]) expect((await executor.wait('p', run.id)).status).toBe('cancelled');
+  expect((await executor.wait('other', elsewhere.id)).status).toBe('ready');
+});
 it('cancels during generation and rejects late candidates and production stub output', async () => {
   let release!: () => void, entered!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });

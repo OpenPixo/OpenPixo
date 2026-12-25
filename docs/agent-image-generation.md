@@ -137,11 +137,16 @@ a later task of the same run makes the same requested file.
   a picture is refused.
 - Once the pictures are in the game, the job removes its own thread folder from
   Codex's `generated_images`. A recipe's candidates keep theirs.
-- **Stop** also ends the Codex pictures and the recipe runs the turn started
-  (`CODEX_IMAGE_CANCELLED`, shown as stopped, not failed). A later turn makes
+- **Stop** also ends the Codex pictures, the work made with the user's own API
+  keys and the recipe runs the turn started (`CODEX_IMAGE_CANCELLED` or
+  `MEDIA_CANCELLED`, shown as stopped, not failed). So does deleting the chat
+  while the turn runs. It happens at once, not when the agent has ended, and the
+  turn's tool token stops working with it, so the agent cannot ask for more. A
+  provider may still bill a request it had already accepted. A later turn makes
   them again only if it still needs them. "Send now" and a normal end let them
-  finish. Images from the user's own API keys cannot be stopped, and a job paid
-  with credits is followed to its file.
+  finish, and a job paid with credits is followed to its file.
+- **Deleting the game** ends all such work for it, also what an earlier turn or
+  the user asked for, as soon as the delete can no longer be refused.
 
 ## Known limits
 

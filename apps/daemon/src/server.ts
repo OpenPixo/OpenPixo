@@ -370,7 +370,7 @@ import {
   listRecentMediaTasks,
   reconcileMediaTasksOnBoot,
 } from './media/tasks.js';
-import { TASK_TTL_AFTER_DONE_MS, createMediaTaskStore } from './media/task-store.js';
+import { TASK_TTL_AFTER_DONE_MS, cancelEndsMedia, createMediaTaskStore } from './media/task-store.js';
 import { buildClaudeMcpJson, buildOpenCodeMcpConfigContent, isManagedProjectCwd, readMcpConfig } from './mcp-config.js';
 import {
   resolveExternalMcpServersForRun,
@@ -2413,6 +2413,17 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
   const gameFunnel = createGameFunnelRecorder({ analytics: analyticsService, dataDir: RUNTIME_DATA_DIR, appVersion: currentAppVersion, newInsertId });
   const settleArtBudgetAtRunEnd = artBudgetRunEndHook(artBudgetLedger);
   let cancelRecipesForChatRun: (runId: string) => Promise<void> = async () => {};
+  /**
+   * Stop also ends the pictures the turn is still making, and so does deleting its chat or game. A turn
+   * that only makes way for the next message, or finishes by itself, lets them land. The agent lives on
+   * for a moment and sees its pictures end: without its token it cannot ask for others, paid ones included.
+   */
+  const stopTurnMedia = (run: { id: string; cancelOrigin?: string | null }) => {
+    if (!cancelEndsMedia(run)) return;
+    toolTokenRegistry.revokeRun(run.id);
+    mediaTaskStore.stopRunTasks(run.id);
+    void cancelRecipesForChatRun(run.id).catch((error) => console.warn('[recipes] could not stop a stopped turn\'s runs', error));
+  };
   const design = {
     runs: createChatRunService({
       createSseResponse,
@@ -2440,12 +2451,10 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       onTerminal: (run, status) => {
         // What a run that could not finish left of an art approval waits for the next run.
         settleArtBudgetAtRunEnd(run, status);
-        // Stop also ends the pictures the turn is still making. A turn that only makes way for
-        // the next message, or finishes by itself, lets them land.
-        if (status !== 'canceled' || run.cancelOrigin !== 'user_stop') return;
-        mediaTaskStore.stopRunTasks(run.id);
-        void cancelRecipesForChatRun(run.id).catch((error) => console.warn('[recipes] could not stop a stopped turn\'s runs', error));
+        // Again, for anything still on its way when the user pressed Stop.
+        if (status === 'canceled') stopTurnMedia(run);
       },
+      onCancelRequested: stopTurnMedia,
     }),
     analytics: analyticsService,
     getAppVersion: currentAppVersion,
@@ -2894,6 +2903,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     db,
     planCopied: gamePlanKeeper.copied.bind(gamePlanKeeper),
     planLeaves: gamePlanKeeper.leave.bind(gamePlanKeeper),
+    stopProjectMedia: mediaTaskStore.stopProjectTasks,
     publicFileMutations,
     projectHolds: {
       release: async (projectId: string) => {
@@ -7590,7 +7600,8 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       openpixoHosted: openPixoHosted,
       hasSession: () => openPixoAccount.hasSession(),
       availableCredits: async () => (await openPixoAccount.balance()).available,
-    }, readAgentImageModel: async () => (await readAppConfig(RUNTIME_DATA_DIR)).agentImageModel, gameFunnel });
+    }, readAgentImageModel: async () => (await readAppConfig(RUNTIME_DATA_DIR)).agentImageModel, gameFunnel,
+    turnStopped: (runId) => cancelEndsMedia(design.runs.get(runId)) });
   cancelRecipesForChatRun = (runId) => recipeExecutor.cancelForChatRun(runId);
   registerImageLookRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectToolRequest, gateway: openPixoAgentGateway,
     cloudTools: () => cloudSkills.toolsForHostedRun(),

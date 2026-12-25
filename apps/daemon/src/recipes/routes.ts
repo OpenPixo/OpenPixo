@@ -51,6 +51,7 @@ export interface RecipeRoutesDeps {
   } | undefined;
   /** The image model the user picked for every agent (`agentImageModel`); image recipes try it first. */
   readAgentImageModel?: () => Promise<string | undefined>;
+  turnStopped?: RecipeExecutorDeps['turnStopped'];
   /** Counts finished runs and kept candidates, with the user's consent; absent in tests. */
   gameFunnel?: GameFunnelRecorder;
 }
@@ -140,7 +141,7 @@ export function registerRecipeRoutes(app: Express, ctx: RecipeRoutesDeps): Recip
   const executor = new RecipeExecutor({ runtimeDataDir: ctx.paths.RUNTIME_DATA_DIR, projectRoot: ctx.paths.PROJECT_ROOT, db: ctx.db, mediaTasks: ctx.mediaTasks,
     onRunSettled: run => funnel.record(null, 'recipe_run_settled', recipeRunSettledProperties(run, Date.now())),
     // A paid job a restart interrupted is followed back into its run.
-    hosted: ctx.artBudget?.openpixoHosted });
+    hosted: ctx.artBudget?.openpixoHosted, turnStopped: ctx.turnStopped });
   const adopted = (req: Request, run: RecipeRun, candidateIds: readonly string[]) =>
     funnel.record(req, 'recipe_candidates_adopted', recipeCandidatesAdoptedProperties(run, candidateIds, Date.now()));
   void executor.initialized.catch(error => console.error('[recipes] Initialization failed', error));

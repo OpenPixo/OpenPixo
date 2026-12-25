@@ -540,7 +540,7 @@ Branch on \`error.nextStep\` only, never on wording or HTTP status:
 - \`retry-later\`: dispatch the identical request once more.
 - \`revise-request\` with \`error.code: "STYLE_REFERENCE_CHOICE_REQUIRED"\`: for an advisory reference, retry once with \`--image <path>\` or, only for a deliberate change of look, \`--no-reference\`. Leave automatic reuse enabled.
 - \`wait-for-task\`: nothing failed. Another task is still making this file. Run \`media wait <error.taskId>\` first and use what it makes. If a different picture is needed now, dispatch your request once that task has ended. Do not report an error.
-- \`retry-later\` with \`error.code: "CODEX_IMAGE_CANCELLED"\`: nothing failed, the user stopped this picture. Dispatch it again only if their latest message still needs it.
+- \`retry-later\` with \`error.code: "CODEX_IMAGE_CANCELLED"\` or \`"MEDIA_CANCELLED"\`: nothing failed, the user stopped this picture. Dispatch it again only if their latest message still needs it.
 - \`add-credit\` with \`error.code: "CODEX_IMAGE_QUOTA_EXCEEDED"\`: send no more \`codex-image\` requests this turn, not for other assets either. Go on with the work that needs no new picture.
 - anything else: do not re-dispatch. It cannot change the outcome and may bill the user again.
 

@@ -6,7 +6,7 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { createCommandInvocation, forceStopWindowsProcessTree } from '@openpixo/platform';
 import type { CodexImageReasonCode, GeneratedProjectAssetFile, ImageOutputSize, ProjectMetadata } from '@openpixo/contracts';
-import { kindFor, mimeFor, resolveProjectWritePath } from '../projects.js';
+import { kindFor, mimeFor, resolveProjectDir, resolveProjectWritePath } from '../projects.js';
 import { clampCodexReasoning } from '../runtimes/defs/shared.js';
 import { codexImageDataRoot, resolveCodexImageRuntime, type CodexImageRuntime } from './codex-image-runtime.js';
 import { cropSafeAreaInstruction, finalSizeInstruction, keyedBackgroundInstruction, letterboxInstruction, type PixelSize, type RgbColor, type ShapedImage } from './image-output.js';
@@ -494,6 +494,9 @@ export async function generateCodexImageFiles(options: CodexImageFilesOptions) {
     const stem = options.output.slice(0, options.output.length - path.posix.extname(options.output).length);
     const name = `${stem}${outputs.length > 1 ? `-${index + 1}` : ''}${output.ext}`;
     const destination = await resolveProjectWritePath(options.projectsRoot, options.projectId, name, options.metadata);
+    // Shaping takes a moment, too. A picture must not land in a stopped game, nor bring back one that is being deleted.
+    if (options.signal?.aborted) throw cancelled();
+    await stat(resolveProjectDir(options.projectsRoot, options.projectId, options.metadata));
     await mkdir(path.dirname(destination), { recursive: true });
     await writeFile(destination, output.bytes);
     const info = await stat(destination);

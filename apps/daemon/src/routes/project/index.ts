@@ -242,6 +242,8 @@ export interface RegisterProjectRoutesDeps extends RouteDeps<'db' | 'design' | '
   planCopied?: (fromId: string, toId: string) => Promise<void>;
   /** Keeps the plan file from being written into a game that is being deleted, until the answer is called. */
   planLeaves?: (projectId: string) => () => void;
+  /** Ends what is still being made for a deleted game, except what credits paid for. */
+  stopProjectMedia?: (projectId: string) => void;
   pluginScope?: {
     loadRegistry: (options?: {}) => Promise<Parameters<typeof resolvePluginSnapshot>[0]['registry']>;
     getPlugin: (id: string, options?: {}) => Promise<unknown | null>;
@@ -2407,6 +2409,8 @@ export function registerProjectRoutes(app: Express, ctx: RegisterProjectRoutesDe
           await Promise.all([staged.rollback(), guides?.rollback(), checkpoints?.rollback()]);
           throw error;
         }
+        // Only now: up to here the delete can still be refused, and the game keeps its pictures then.
+        ctx.stopProjectMedia?.(project.id);
         const body: ProjectDeleteResponse = { ok: true };
         res.json(body);
         // The directory is detached before acknowledging deletion; walking its
