@@ -515,6 +515,8 @@ describe('a finished game has its finishing parts and needs its own idea', () =>
     expect(build).toMatch(/Measure how long it lasts: .* beside the length the plan or the user named/);
     expect(build).toMatch(/Do this already in the stage that lays out the whole world or all the rounds/);
     expect(build).toMatch(/Under half of the promised length, the game is not finished/);
+    // Asked for longer runs, an agent raised health and damage: a sensible first try died after ten seconds.
+    expect(build).toMatch(/Never stretch it with .* tougher enemies alone, and keep the opening easy/);
     expect(build).toMatch(/Give both numbers in your reply/);
     const textOnly = planBlock({ gamePlan: { status: 'approved', approvedPlan: 'Stage 1: place a tenant' }, streamFormat: 'plain' });
     expect(textOnly).toMatch(/how many minutes .* beside the length the plan names/);
