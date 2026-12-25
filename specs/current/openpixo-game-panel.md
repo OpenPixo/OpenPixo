@@ -166,7 +166,9 @@ files    M scripts/player.gd        +12 −3
   (`runtime/chat/turn-assets.ts`); do not invent a second detection rule.
 - **Badge.** Count of changed paths in the active run that the user has not
   opened in 改动 since they appeared. Cleared when the user opens 改动.
-  Never moves the panel.
+  Never moves the panel. While 改动 is hidden, the count comes from the
+  daemon's file events: reading the real list means reading the whole game.
+  A file the project's ignore rules leave out can count until the run ends.
 - **Row click** pushes a diff viewer (text) or a before/after viewer
   (image) in place. Binary non-image files open the current file.
 - **撤销这一轮** calls the existing checkpoint restore with its confirmation;

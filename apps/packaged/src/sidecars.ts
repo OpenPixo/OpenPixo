@@ -760,6 +760,8 @@ export async function startPackagedSidecars(
      * clears) instead of a frozen frame; headless callers omit it.
      */
     onPhase?: (phase: "daemon-spawning" | "daemon-ready" | "web-spawning" | "web-ready") => void;
+    /** Once, when both programs run and only their readiness is waited for: the moment for work that blocks. */
+    onSpawned?: () => void;
   },
 ): Promise<PackagedSidecarHandle> {
   const { config } = options;
@@ -899,6 +901,8 @@ export async function startPackagedSidecars(
       return status;
     })();
 
+    const webSpawned = Promise.withResolvers<void>();
+    void Promise.all([daemonSpawning, webSpawned.promise]).then(() => options.onSpawned?.()).catch(() => undefined);
     const supervisor = createWebSidecarSupervisor<ManagedSidecarChild, WebStatusSnapshot>({
       closeChild: (child) => closeManagedChild(child, shutdownObserver),
       hasExited: (web) => web.child.exitCode !== null || web.child.signalCode !== null,
@@ -931,6 +935,9 @@ export async function startPackagedSidecars(
         nodeCommand: config.nodeCommand,
         paths,
         runtime,
+      }).then((web) => {
+        webSpawned.resolve();
+        return web;
       }),
       waitUntilReady: async (web) => await waitForStatus<WebStatusSnapshot>(
         {

@@ -677,21 +677,29 @@ export function registerProjectConversationRoutes(app: Express, ctx: RegisterPro
     if (m.createOnly === true && existing !== null) {
       return res.json({ message: existing });
     }
-    const normalizedMessage = Array.isArray(m.events)
-      ? { ...m, events: compactAdjacentMessageAgentEvents(m.events) }
-      : m;
+    // While a run goes on the page leaves out the reply, which the daemon records itself: what is
+    // stored stays. A row that is gone cannot be made again from such a save.
+    const withoutReply = m.content === undefined && m.events === undefined;
+    if (withoutReply && existing === null) {
+      return res.status(404).json({ error: 'message not found' });
+    }
+    const normalizedMessage = withoutReply
+      ? { ...m, content: existing?.content ?? '', events: existing?.events, lastRunEventId: existing?.lastRunEventId }
+      : Array.isArray(m.events)
+        ? { ...m, events: compactAdjacentMessageAgentEvents(m.events) }
+        : m;
     const saved = upsertMessage(db, req.params.cid, {
       ...mergeMessageWriteForDaemonBacked(
         existing,
         normalizedMessage,
         // Read in SQLite: this runs on every PUT, and a sibling's event log can
         // hold any amount of tool output (see `listSiblingRunDoneKeys`).
-        listSiblingRunDoneKeys(db, req.params.cid, req.params.mid),
+        withoutReply ? new Set() : listSiblingRunDoneKeys(db, req.params.cid, req.params.mid),
       ),
       id: req.params.mid,
     });
     // Bump the parent project's updatedAt so the project list re-orders.
     updateProject(db, req.params.id, {});
-    res.json({ message: saved });
+    res.json(withoutReply ? { ok: true } : { message: saved });
   });
 }

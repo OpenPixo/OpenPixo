@@ -1560,7 +1560,7 @@ export function FileWorkspace({
                 onGoOn={onPlanGoOn}
               />
             ) : null}
-            {/* Even while hidden, ChangesView reads checkpoints for its badge. */}
+            {/* Even while hidden, ChangesView counts its badge. */}
             {!projectReadsHeld && (
               <ChangesView
                 key={`changes:${projectId}`}

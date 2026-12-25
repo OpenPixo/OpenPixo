@@ -908,6 +908,11 @@ function emitProjectEvent(projectId, payload) {
   return true;
 }
 
+/** The page's undo points read their list again, instead of asking for it every second of a run. */
+function emitCheckpointsChanged(projectId) {
+  emitProjectEvent(projectId, { type: 'checkpoints-changed', projectId, at: Date.now() });
+}
+
 // Broadcast a thin WORKSPACE-scoped invalidation only to the verified sink
 // partition for `workspaceId`. There is deliberately no account-wide fallback:
 // every producer below is attached to an explicit hub/poller/billing/project
@@ -2482,6 +2487,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       reportedWrites: (run) => reportedRunFileWrites(run),
       onRunChanges: ({ projectId, changes }) => refreshGamePreview?.(projectId, changes.map(change => change.path)),
       planKept: (projectId) => gamePlanKeeper.keeps(projectId),
+      onListChanged: emitCheckpointsChanged,
       // However a run ends, its edit of the plan is read and the stage it built is marked.
       onRun: (run, changed) => {
         void design.runs.wait(run).then(() => gamePlanKeeper.endRun(run, changed)).catch((error) => console.warn('[game-plan] could not settle a run', { runId: run.id, error }));
@@ -2953,8 +2959,8 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
   registerProjectEngineRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest });
   const projectAssetRoutes = registerProjectAssetRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest });
   registerProjectNextStepsRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, mediaAssetCount: projectAssetRoutes.mediaAssetCount });
-  registerProjectCheckpointRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, publicFileMutations, isProjectBusy: checkpointProjectBusyReader(design.runs), planRestored: gamePlanKeeper.restored.bind(gamePlanKeeper), planKept: gamePlanKeeper.keeps.bind(gamePlanKeeper) });
-  registerConversationRewindRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, publicFileMutations, isProjectBusy: checkpointProjectBusyReader(design.runs), planRestored: gamePlanKeeper.restored.bind(gamePlanKeeper), planKept: gamePlanKeeper.keeps.bind(gamePlanKeeper) });
+  registerProjectCheckpointRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, publicFileMutations, isProjectBusy: checkpointProjectBusyReader(design.runs), planRestored: gamePlanKeeper.restored.bind(gamePlanKeeper), planKept: gamePlanKeeper.keeps.bind(gamePlanKeeper), onListChanged: emitCheckpointsChanged });
+  registerConversationRewindRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, publicFileMutations, isProjectBusy: checkpointProjectBusyReader(design.runs), planRestored: gamePlanKeeper.restored.bind(gamePlanKeeper), planKept: gamePlanKeeper.keeps.bind(gamePlanKeeper), onListChanged: emitCheckpointsChanged });
   registerAssetOpRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest });
   registerProjectExtensionRoutes(app, {
     db,

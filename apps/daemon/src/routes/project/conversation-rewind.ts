@@ -109,6 +109,8 @@ export interface RegisterConversationRewindRoutesDeps {
   publicFileMutations?: ProjectMutations;
   planRestored?: PlanRestored;
   planKept?: (projectId: string) => boolean;
+  /** Tells the project's open pages that its undo points changed: `pixo conversation rewind` restores them too. */
+  onListChanged?: (projectId: string) => void;
   /** Route tests replace the project's checkpoints. */
   checkpointsFor?: (projectId: string, folder: string) => RewindCheckpoints;
 }
@@ -140,7 +142,10 @@ export function registerConversationRewindRoutes(app: Express, ctx: RegisterConv
     const checkpoints = ctx.checkpointsFor?.(projectId, folder)
       ?? new ProjectCheckpoints(folder, undefined, checkpointStore(ctx.paths.RUNTIME_DATA_DIR, projectId), ctx.planKept?.(projectId));
     try {
-      const result = await rewindConversation({ db: ctx.db, checkpoints, restored: checkpoint => restorePlanWith(ctx.planRestored, projectId, checkpoint, 'run') }, conversationId, {
+      const result = await rewindConversation({ db: ctx.db, checkpoints, restored: async checkpoint => {
+        await restorePlanWith(ctx.planRestored, projectId, checkpoint, 'run');
+        ctx.onListChanged?.(projectId);
+      } }, conversationId, {
         fromMessageId: body.fromMessageId,
         restoreFiles: body.restoreFiles,
       });

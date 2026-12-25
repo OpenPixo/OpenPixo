@@ -93,6 +93,16 @@ export interface GetProjectCheckpointResponse {
   keptFiles?: CheckpointFileChange[];
 }
 
+/**
+ * Thin signal on `/api/projects/:id/events`: a checkpoint was taken, finished or restored, or the
+ * project is free again after a run. Read the list again.
+ */
+export interface CheckpointsChangedSsePayload {
+  type: 'checkpoints-changed';
+  projectId: string;
+  at: number;
+}
+
 export interface RestoreProjectCheckpointRequest {
   confirmed: true;
   /** Default `project`. */

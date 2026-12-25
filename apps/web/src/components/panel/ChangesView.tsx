@@ -66,7 +66,7 @@ export function ChangesView({
 }: ChangesViewProps) {
   const t = useT();
   const [scope, setScope] = useState<ChangeScope>('run');
-  const data = useProjectChanges({ projectId, conversationId, messages, runInFlight, refreshKey });
+  const data = useProjectChanges({ projectId, conversationId, messages, runInFlight, refreshKey, open: !hidden });
   const { list, runCheckpoint, runMessage } = data;
   const runId = runMessage?.runId ?? null;
 
@@ -129,9 +129,11 @@ export function ChangesView({
 
   const unavailable = list?.status === 'unavailable' ? list : null;
   const nothingYet = !runMessage && images.length === 0 && rows.length === 0 && !unavailable;
+  const reading = !list || data.liveUnread;
   let filesNotice: string | null = null;
-  if (!unavailable && list && rows.length === 0) {
-    if (scope === 'run' && runMessage && !runCheckpoint && !runInFlight) filesNotice = t('panel.changes.noCheckpoint');
+  if (!unavailable && !data.failed && rows.length === 0) {
+    if (reading) filesNotice = t('checkpoint.loading');
+    else if (scope === 'run' && runMessage && !runCheckpoint && !runInFlight) filesNotice = t('panel.changes.noCheckpoint');
     else if (scope === 'run' && runCheckpoint) filesNotice = t('panel.changes.noRunFiles');
     else if (scope === 'session') filesNotice = t('panel.changes.noSessionFiles');
   }
@@ -214,8 +216,7 @@ export function ChangesView({
                   </span> : null}
                 </h3>
               ) : null}
-              {!list && !data.failed ? <p className={changes.notice} role="status">{t('checkpoint.loading')}</p> : null}
-              {filesNotice ? <p className={changes.notice}>{filesNotice}</p> : null}
+              {filesNotice ? <p className={changes.notice} role={reading ? 'status' : undefined}>{filesNotice}</p> : null}
               {rows.length ? (
                 <ul className={changes.rows} data-testid="panel-changes-files">
                   {rows.map((row) => <ChangeRowButton key={row.path} row={row} counts={counts.get(row.path)} onOpen={openRow} />)}
