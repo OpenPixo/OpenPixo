@@ -532,6 +532,18 @@ it('takes a message typed under the question of a running reply for the answer, 
   expect(daemon.created[2]).toMatchObject({ currentPrompt: 'and add a red boat' });
 });
 
+it('goes on after a finished turn when an older message that got lost is stored under it', async () => {
+  daemon.save({ id: 'again', role: 'user', content: 'make it red please', createdAt: 5 });
+  daemon.save({ id: 'red', role: 'assistant', content: 'Red now.', createdAt: 5, startedAt: 5, endedAt: 6, runId: 'run-0', runStatus: 'succeeded' });
+  daemon.save({ id: 'lost', role: 'user', content: 'make it red', createdAt: 4 });
+  window.localStorage.setItem(`pixo:chat-queued-sends:${project.id}:v1`, JSON.stringify([
+    { id: 'a', conversationId: `conv-${project.id}`, prompt: 'and add a boat', attachments: [], createdAt: 7 },
+  ]));
+  await open(local);
+  await waitFor(() => expect(daemon.created).toHaveLength(1), { timeout: 4000 });
+  expect(daemon.created[0]).toMatchObject({ currentPrompt: 'and add a boat' });
+});
+
 it('sends a queued message once when Send now is pressed again while its file is being read', async () => {
   daemon.files = [projectFile('notes.txt')];
   daemon.save({ id: 'ask', role: 'user', content: 'Make a game', createdAt: 1 });
@@ -551,6 +563,8 @@ it('sends a queued message once when Send now is pressed again while its file is
   await waitFor(() => expect(pane.queueHold).toBe('unfinished'));
   await act(async () => { pane.sendQueuedNow('a'); });
   await waitFor(() => expect(asked).toHaveBeenCalled());
+  // It is in the chat, so there is no row left whose button would do nothing, also after Stop.
+  expect(pane.queued).toEqual([]);
   await act(async () => { pane.sendQueuedNow('a'); });
   await settle(400);
   await act(async () => { read(); });

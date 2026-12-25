@@ -10,6 +10,18 @@ export type QueueHold = 'unfinished' | 'asked' | 'plan';
 const withoutNotices = (messages: readonly ChatMessage[]) => messages.filter((message) => !assistantMessageNeverHadARun(message));
 
 /**
+ * The turn that counts here. A message whose save came through late is stored at the end, below the
+ * reply to a newer one. That reply is still the latest turn.
+ */
+function latestTurn(turns: readonly ChatMessage[]): ChatMessage | undefined {
+  const latest = latestReviewTurn(turns);
+  if (latest?.role !== 'user') return latest;
+  const reply = latestReviewTurn(turns.filter((message) => message.role === 'assistant'));
+  const began = reply?.startedAt ?? reply?.createdAt;
+  return began !== undefined && (latest.createdAt ?? Infinity) <= began ? reply : latest;
+}
+
+/**
  * Why queued messages wait for the user instead of following the latest turn by themselves.
  * After a turn that was stopped or failed, because the user stopped it for a reason, and what
  * failed one turn (a usage limit, a lost sign-in) fails the next one too. That counts for a message
@@ -39,7 +51,7 @@ function planAsksUser(view: GamePlanView | null): boolean {
 
 function chatHold(messages: readonly ChatMessage[], plan: GamePlanState | null | undefined): QueueHold | null {
   const turns = withoutNotices(messages);
-  const latest = latestReviewTurn(turns);
+  const latest = latestTurn(turns);
   if (!latest || latest.role === 'user') return 'unfinished';
   if (latest.runStatus === 'canceled' || latest.runStatus === 'failed') return 'unfinished';
   if (lastLiveArtRequest(latest.content)) return 'asked';
@@ -65,6 +77,6 @@ function isApprovedPlan(reply: ChatMessage, plan: GamePlanState | null | undefin
  * card. It can still be running, and then the message is queued with this id on it.
  */
 export function replyBeingAnswered(messages: readonly ChatMessage[]): string | null {
-  const latest = latestReviewTurn(withoutNotices(messages));
+  const latest = latestTurn(withoutNotices(messages));
   return latest?.role === 'assistant' && turnAskedUserFor(latest.content) ? latest.id : null;
 }
