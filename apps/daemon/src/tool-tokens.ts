@@ -152,6 +152,7 @@ export type ToolTokenValidationResult =
 interface StoredToolTokenGrant extends ToolTokenGrant {
   tokenHash: string;
   expiresAtMs: number;
+  lastUsedAtMs: number | null;
   timer: NodeJS.Timeout;
 }
 
@@ -164,7 +165,7 @@ function createOpaqueToolToken(): string {
 }
 
 function asPublicGrant(stored: StoredToolTokenGrant): ToolTokenGrant {
-  const { tokenHash: _tokenHash, expiresAtMs: _expiresAtMs, timer: _timer, ...grant } = stored;
+  const { tokenHash: _tokenHash, expiresAtMs: _expiresAtMs, lastUsedAtMs: _lastUsedAtMs, timer: _timer, ...grant } = stored;
   return grant;
 }
 
@@ -197,6 +198,7 @@ export class ToolTokenRegistry {
       issuedAt: new Date(nowMs).toISOString(),
       expiresAt: new Date(expiresAtMs).toISOString(),
       expiresAtMs,
+      lastUsedAtMs: null,
       timer,
     };
 
@@ -234,7 +236,13 @@ export class ToolTokenRegistry {
       return { ok: false, code: 'TOOL_OPERATION_DENIED', message: 'tool operation is not allowed for this run' };
     }
 
+    stored.lastUsedAtMs = options.nowMs ?? Date.now();
     return { ok: true, grant: asPublicGrant(stored) };
+  }
+
+  /** When the run last made a request with this token. */
+  lastUsedAt(token: string): number | null {
+    return this.#byTokenHash.get(tokenHash(token))?.lastUsedAtMs ?? null;
   }
 
   refreshToken(

@@ -109,6 +109,12 @@ only the default terminal prompt. Recheck `openCodeUsesDefaultPrompt` and the
 [read-only planning guard](../../docs/game-planning.md#plan-state-and-the-gate)
 when changing OpenCode versions.
 
+Silence alone does not mean that a run hangs. Antigravity prints nothing while one of its
+commands stays open, although it waits for our pictures or goes on writing code. Before the
+inactivity watchdog stops a run, `runtimes/run-signs-of-work.ts` looks at the run's own media
+tasks, its last request with the tool token and changed project files. Two hours without any
+output end the run in every case.
+
 ### Prompt input and stdin
 
 - Plain-text stdin readers (`runtimeReadsPlainTextPromptFromStdin`) receive the

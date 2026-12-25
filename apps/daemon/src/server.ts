@@ -130,6 +130,7 @@ export {
   resolveChatRunInactivityTimeoutMs,
   runtimeEmissionCountsAsAgentProgress,
 } from './runtimes/chat-run-lifecycle.js';
+import { silentRunMayWaitMs } from './runtimes/run-signs-of-work.js';
 export {
   renderRunContextPrompt,
 } from './runtimes/chat-run-context.js';
@@ -6006,6 +6007,20 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       if (pendingApprovals.size > 0) return;
       if (run.cancelRequested || design.runs.isTerminal(run.status)) return;
       attempt.clearWatchdog();
+      const mayWaitMs = silentRunMayWaitMs({
+        runId: run.id,
+        windowMs: activeInactivityTimeoutMs(),
+        lastOutputAt: run.lastAgentActivityAt ?? Date.now(),
+        mediaTasks: mediaTaskStore.mediaTasks.values(),
+        lastRequestAt: toolTokenGrant ? toolTokenRegistry.lastUsedAt(toolTokenGrant.token) : null,
+        // Once the result is there, only work in progress keeps the run open, not a changed file.
+        projectDir: artifactRegistered ? null : cwd,
+      });
+      if (mayWaitMs > 0) {
+        if (toolTokenGrant) toolTokenRegistry.refreshToken(toolTokenGrant.token, { ttlMs: toolTokenTtlMs });
+        attempt.armWatchdog(failForInactivity, mayWaitMs);
+        return;
+      }
       if (artifactRegistered) {
         // The deliverable already exists. The agent process is either
         // genuinely idle (claude-code's stream-json child sitting on an
