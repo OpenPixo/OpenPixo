@@ -34,6 +34,7 @@ function setup(id?: string) {
     bindManualWrites: (runId) => { calls.push(`bind ${runId}`); },
     pinMessage: () => { calls.push('pin'); },
     onConcurrentRuns: () => {},
+    stopped: () => false,
   };
   return { calls, run, retries, saves, again, started, message: () => message };
 }
@@ -45,6 +46,18 @@ describe('following a run', () => {
     expect(run.id).toBe('run');
     expect(calls).toEqual(['conv uses agent', 'text', 'bind run', 'pin', 'message']);
     expect(message()).toMatchObject({ runId: 'run', runStatus: 'queued', taskAnalytics: { initialRunId: 'run' } });
+  });
+
+  it('keeps a turn stopped that was stopped before its run was created', () => {
+    const { calls, started, message } = setup();
+    const { onRunCreated, onRunStatus } = followNewRun({ ...started, stopped: () => true });
+    onRunCreated('run');
+    onRunStatus('queued');
+    onRunStatus('running');
+    expect(message()).toMatchObject({ runId: 'run', runStatus: 'canceled' });
+    expect(calls).toEqual(['conv uses agent', 'text', 'bind run', 'pin', 'message']);
+    onRunStatus('canceled');
+    expect(calls.slice(5)).toEqual(['settled', 'message', 'canceled']);
   });
 
   it('gives a run that was never created no status and no reconnect line', () => {

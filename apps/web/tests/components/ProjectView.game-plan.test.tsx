@@ -18,6 +18,7 @@ import type {
   SkillSummary,
 } from '../../src/types';
 import {
+  CONVERSATIONS_CHANGED_EVENT,
   createConversation,
   deleteConversation,
   listConversations,
@@ -28,6 +29,7 @@ import {
   getHtmlSourceSnapshot,
   setHtmlSourceSnapshot,
 } from '../../src/components/html-source-snapshot-cache';
+import { navigate } from '../../src/router';
 import { refreshGamePlan } from '../../src/components/game-plan/useGamePlan';
 import { CHECKPOINTS_CHANGED } from '../../src/components/checkpoints/client';
 import { PROJECT_FILE_CHANGED } from '../../src/components/changes/client';
@@ -466,6 +468,45 @@ describe('messages the user queued before a stage starts in a new conversation',
     expect(chat()).toMatchObject({ activeConversationId: 'conv-2', queueHold: 'unfinished' });
     expect(chat().queuedItems.map((item) => item.id)).toEqual(['b', 'a']);
     expect(sent()).toEqual([]);
+  });
+
+  it('still wait after a reload when that message could not be sent', async () => {
+    window.localStorage.setItem(STORE, JSON.stringify(inNewChat));
+    mockedListConversations.mockResolvedValue([{ ...conversation, id: 'conv-2', title: 'Stage 1' }, conversation]);
+    mockedListMessages.mockImplementation(async (_project, id) => (id === 'conv-2' ? [{ id: 'first', role: 'user', content: 'Build stage 1.', createdAt: 5 }] : last('succeeded')));
+    renderProjectView(CODEX);
+    await waitFor(() => expect(chat().messages).toHaveLength(1));
+    await pause();
+    expect(chat().queueHold).toBe('unfinished');
+    expect(sent()).toEqual([]);
+  });
+
+  it('are left alone when the user has left the game before the new chat was there', async () => {
+    let open!: () => void;
+    const opened = new Promise<void>((done) => { open = done; });
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (...request) => {
+      if (String(request[0]).endsWith('/next-stage-conversation')) await opened;
+      return await answer(...request);
+    });
+    const page = renderProjectView(CODEX);
+    await waitFor(() => expect(chat().messages).toHaveLength(2));
+    let started!: Promise<boolean>;
+    act(() => { started = chat().onStartNextStageConversation!(); });
+    page.unmount();
+    // Opened again meanwhile, the game has sent the first one.
+    window.localStorage.setItem(STORE, JSON.stringify(inOldChat.slice(1)));
+    vi.mocked(navigate).mockClear();
+    const listed = vi.fn();
+    window.addEventListener(CONVERSATIONS_CHANGED_EVENT, listed);
+    open();
+    expect(await started).toBe(true);
+    window.removeEventListener(CONVERSATIONS_CHANGED_EVENT, listed);
+    expect(stored()).toEqual(inOldChat.slice(1));
+    // The user stays where they are, and finds the message of the stage in the box of its chat.
+    expect(navigate).not.toHaveBeenCalled();
+    expect(window.localStorage.getItem('pixo:chat-composer:draft:project-1:conv-2')).toBe('Build stage 1.');
+    expect(listed.mock.calls.map(([event]) => (event as CustomEvent).detail)).toEqual([{ projectId: project.id }]);
   });
 
   // The message box of the next chat is a new one, and would take the text again.

@@ -28,7 +28,9 @@ const take = async () => {
   return pending.shift()!;
 };
 
-beforeEach(() => { pending = []; fetchMock.mockClear(); vi.stubGlobal('fetch', fetchMock); });
+const inOrder = fetchMock.getMockImplementation()!;
+
+beforeEach(() => { pending = []; fetchMock.mockReset().mockImplementation(inOrder); vi.stubGlobal('fetch', fetchMock); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 function mount(options: Partial<{ enabled: boolean; running: boolean }> = {}, projectId = 'p1') {
@@ -91,15 +93,6 @@ describe('useGamePlan', () => {
     expect(result.current).toMatchObject({ behind: true, view: { about: 'started' } });
     await (await take()).answer(named('ended'));
     expect(result.current).toMatchObject({ behind: false, view: { about: 'ended' } });
-  });
-
-  it('is not behind for ever when the plan cannot be read after a turn', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const { result, rerender } = mount({ running: true });
-    await (await take()).answer(named('before'));
-    rerender({ enabled: true, running: false });
-    await (await take()).answer(null, 500);
-    expect(result.current).toMatchObject({ behind: false, view: { about: 'before' } });
   });
 
   it('shows what was read to a line that never asks itself', async () => {
@@ -179,14 +172,84 @@ describe('useGamePlan', () => {
     expect(result.current.view?.about).toBe('moved on');
   });
 
-  it('keeps what was last known when a read fails', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const { result } = mount();
-    await (await take()).answer(named('known'));
+  it('reads again for a surface that turns to another chat, and is behind until then', async () => {
+    const { result, rerender } = renderHook((chat: string) => useGamePlan('p1', { enabled: true, running: false, chat }), { initialProps: 'c1' });
+    await (await take()).answer(named('before'));
     act(() => { refreshGamePlan('p1'); });
-    await (await take()).answer(null, 500);
-    expect(result.current).toMatchObject({ settled: true });
-    expect(result.current.view?.about).toBe('known');
+    const early = await take();
+    rerender('c2');
+    expect(result.current.behind).toBe(true);
+    await early.answer(named('on its way'));
+    expect(result.current.behind).toBe(true);
+    await (await take()).answer(named('after'));
+    expect(result.current).toMatchObject({ behind: false, view: { about: 'after' } });
+  });
+
+  describe('when a read fails', () => {
+    const ok = (about: string) => async () => Response.json({ plan: null, view: named(about) });
+    const refused = async () => new Response('', { status: 503 });
+    /** Takes the time limit of the request into account, as a real one does. */
+    const silent = (_url: string, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => { reject(init.signal!.reason as Error); });
+    });
+    const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+    });
+    afterEach(() => { vi.useRealTimers(); });
+
+    it('tries again before it says that a turn left nothing new', async () => {
+      fetchMock.mockImplementationOnce(ok('before')).mockImplementationOnce(refused).mockImplementationOnce(ok('ended'));
+      const { result, rerender } = mount({ running: true });
+      await pass(0);
+      rerender({ enabled: true, running: false });
+      await pass(0);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(result.current).toMatchObject({ behind: true, view: { about: 'before' } });
+      await pass(5_000);
+      expect(result.current).toMatchObject({ behind: false, view: { about: 'ended' } });
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    });
+
+    it('tries again before it says that a game has no plan', async () => {
+      fetchMock.mockImplementationOnce(refused).mockImplementationOnce(ok('there'));
+      const { result } = mount();
+      await pass(0);
+      expect(result.current.settled).toBe(false);
+      await pass(5_000);
+      expect(result.current).toMatchObject({ settled: true, view: { about: 'there' } });
+    });
+
+    it.each([['is refused', refused, 10_000], ['never answers', silent, 60_000]])('is not behind for ever when every try %s, and keeps what was last known', async (_name, answer, wait) => {
+      fetchMock.mockImplementationOnce(ok('before'));
+      const { result, rerender } = mount({ running: true });
+      await pass(0);
+      fetchMock.mockImplementation(answer);
+      rerender({ enabled: true, running: false });
+      await pass(wait);
+      expect(result.current).toMatchObject({ settled: true, behind: false, view: { about: 'before' } });
+      const tries = fetchMock.mock.calls.length;
+      await pass(60_000);
+      expect(fetchMock).toHaveBeenCalledTimes(tries);
+    });
+
+    it('does not take the failure of a read from before the turn ended for the answer after it', async () => {
+      let fail!: () => void;
+      fetchMock.mockImplementationOnce(ok('before'))
+        .mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = () => reject(new TypeError('Failed to fetch')); }))
+        .mockImplementationOnce(silent);
+      const { result, rerender } = mount();
+      await pass(0);
+      rerender({ enabled: true, running: true });
+      await pass(0);
+      rerender({ enabled: true, running: false });
+      fail();
+      await pass(0);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(result.current).toMatchObject({ behind: true, view: { about: 'before' } });
+    });
   });
 
   it('forgets a project nothing shows any more', async () => {

@@ -1,5 +1,6 @@
 import { PRODUCT_NAME, gamePlanIsPending, pendingAgentReconnect } from '@openpixo/contracts';
 import { Button, ConfirmDialog } from '@openpixo/components';
+import { composerDraftKey } from '../runtime/chat/composer-draft';
 import type { QueueHold } from '../runtime/chat/queue-hold';
 import { queuedLeadingAction, type QueuedLeadingAction } from '../runtime/chat/queue-leading-action';
 import { genreValue, kickoffPrompt, setupToDraft } from './new-game/wizard-state';
@@ -1793,7 +1794,7 @@ export function ChatPane({
     runFailureUi?.messageKey,
   ]);
   const composerDraftStorageKey = projectId && activeConversationId
-    ? `pixo:chat-composer:draft:${projectId}:${activeConversationId}`
+    ? composerDraftKey(projectId, activeConversationId)
     : undefined;
   const shouldBalanceFinishedTranscript =
     !loading &&

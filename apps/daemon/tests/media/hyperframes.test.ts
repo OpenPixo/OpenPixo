@@ -273,6 +273,37 @@ ${withAudio ? '<audio src="tone.wav" data-start="0" data-duration="0.1"></audio>
     })).rejects.toThrow(/desktop frame renderer is unavailable/i);
   });
 
+  it('hands over a finished film while another program still holds its temporary folder', async () => {
+    const compositionDir = '.hyperframes-cache/film';
+    const compDir = path.join(projectsRoot, 'project-1', compositionDir);
+    await mkdir(compDir, { recursive: true });
+    await writeFile(path.join(compDir, 'hyperframes.json'), '{}');
+    await writeFile(path.join(compDir, 'meta.json'), '{}');
+    await writeFile(path.join(compDir, 'index.html'), '<main data-composition-id="main" data-duration="0.1" data-width="320" data-height="180" data-fps="30"></main>');
+    const temp = path.join(root, 'temp');
+    await mkdir(temp);
+    for (const name of ['TEMP', 'TMP', 'TMPDIR']) vi.stubEnv(name, temp);
+    const png = await sharp({ create: { width: 320, height: 180, channels: 3, background: '#10253f' } }).png().toBuffer();
+    let holder: ChildProcess | undefined;
+    try {
+      const film = await generateMedia({ projectRoot, projectsRoot, projectId: 'project-1', surface: 'video', model: 'hyperframes-html',
+        output: 'film.mp4', compositionDir, desktopFrameRenderer: async (input) => {
+          await mkdir(input.outputDir);
+          for (let frame = 0; frame < 3; frame += 1) await writeFile(path.join(input.outputDir, `frame-${String(frame).padStart(8, '0')}.png`), png);
+          // Windows removes no folder that a program works in, as a virus scanner or a backup does for a while.
+          holder = execFile(process.execPath, ['-e', 'console.log("in"); setTimeout(() => {}, 60000)'], { cwd: input.outputDir, windowsHide: true });
+          await new Promise(resolve => holder!.stdout!.once('data', resolve));
+          return { fps: 30, frameCount: 3, framePattern: path.join(input.outputDir, 'frame-%08d.png'), ok: true };
+        } });
+      expect(film.name).toBe('film.mp4');
+      expect(isProcessAlive(holder!.pid)).toBe(true);
+    } finally {
+      holder?.kill();
+      vi.unstubAllEnvs();
+    }
+    await vi.waitFor(async () => expect(await readdir(temp)).toEqual([]), { timeout: 10_000 });
+  }, 20_000);
+
   describe('when the user presses Stop', () => {
     const compositionDir = '.hyperframes-cache/film';
     const frameName = (frame: number) => `frame-${String(frame).padStart(8, '0')}.png`;

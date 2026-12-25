@@ -150,6 +150,8 @@ export interface NewRunPort extends Omit<RunFollowPort, 'keepDisconnectCount' | 
   /** Saves the message with its run at once, also when another conversation is open by now. */
   pinMessage: (pin: Pick<ChatMessage, 'runId' | 'runStatus' | 'taskAnalytics' | 'lastRunEventId'>) => void;
   onConcurrentRuns: (others: ChatConcurrentRun[]) => void;
+  /** The user stopped the turn, perhaps before the daemon had answered that its run exists. */
+  stopped: () => boolean;
 }
 
 /** `followRun` for a run this chat starts itself, from the moment the daemon creates it. */
@@ -161,8 +163,9 @@ export function followNewRun(port: NewRunPort): NewRunCallbacks {
       keepDisconnectCount: false,
       textFirst: false,
       // The reader reports `failed` when the run could not be created. There is no run to
-      // give that status then; `onError` says what happens to the turn.
-      statusCounts: (status) => run.id !== undefined || status !== 'failed',
+      // give that status then; `onError` says what happens to the turn. A stopped turn
+      // only takes the end of its run, or it would look busy again until then.
+      statusCounts: (status) => (run.id !== undefined || status !== 'failed') && (isRunEndStatus(status) || !port.stopped()),
       canceledSave: { telemetryFinalized: true },
     }),
     onRunCreated: (runId) => {
@@ -172,7 +175,7 @@ export function followNewRun(port: NewRunPort): NewRunCallbacks {
       port.bindManualWrites(runId);
       const pin = {
         runId,
-        runStatus: 'queued' as const,
+        runStatus: port.stopped() ? 'canceled' as const : 'queued' as const,
         taskAnalytics: { ...taskAnalytics, initialRunId: taskAnalytics.initialRunId ?? runId },
         lastRunEventId: undefined,
       };

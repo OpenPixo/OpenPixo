@@ -4,15 +4,26 @@ import { assistantMessageNeverHadARun } from './host-authored-message';
 import { planQuestion } from './plan-question';
 import { earlierPlanIn, latestReviewTurn, planApproval } from './review-turn';
 
-/** `unfinished`: the turn was stopped or failed. `asked`: it waits for an answer or an approval. `plan`: the approved plan asks something. */
+/** `unfinished`: the turn was stopped or failed, or never began. `asked`: it waits for an answer or an approval. `plan`: the approved plan asks something. */
 export type QueueHold = 'unfinished' | 'asked' | 'plan';
 
 const withoutNotices = (messages: readonly ChatMessage[]) => messages.filter((message) => !assistantMessageNeverHadARun(message));
 
 /**
+ * The turn that counts here. A message whose save came through late is stored at the end, below the
+ * reply to a newer one, so what the user sent before the latest reply began is left out.
+ */
+function latestTurn(turns: readonly ChatMessage[]): ChatMessage | undefined {
+  const reply = latestReviewTurn(turns.filter((message) => message.role === 'assistant'));
+  const began = reply?.startedAt ?? reply?.createdAt ?? -Infinity;
+  return latestReviewTurn(turns.filter((message) => message.role === 'assistant' || (message.createdAt ?? Infinity) > began));
+}
+
+/**
  * Why queued messages wait for the user instead of following the latest turn by themselves.
  * After a turn that was stopped or failed, because the user stopped it for a reason, and what
- * failed one turn (a usage limit, a lost sign-in) fails the next one too. After a turn that asks
+ * failed one turn (a usage limit, a lost sign-in) fails the next one too. That counts for a message
+ * without a reply as well: it could not be sent, also when a reload has lost its mark. After a turn that asks
  * something, because the next message would count as the answer. The question under a finished
  * stage is the exception: it asks for changes, and a queued message is one. In a conversation
  * without a turn the first message is still to come, and what is queued follows it.
@@ -38,10 +49,11 @@ function planAsksUser(view: GamePlanView | null): boolean {
 
 function chatHold(messages: readonly ChatMessage[], plan: GamePlanState | null | undefined): QueueHold | null {
   const turns = withoutNotices(messages);
-  const latest = latestReviewTurn(turns);
-  if (!latest) return 'unfinished';
-  if (latest.role === 'user') return latest.sendFailed ? 'unfinished' : null;
+  const latest = latestTurn(turns);
+  if (!latest || latest.role === 'user') return 'unfinished';
   if (latest.runStatus === 'canceled' || latest.runStatus === 'failed') return 'unfinished';
+  // On an own API key the reply is there before its run, which waits for the attached files. Closed meanwhile, the page never started it.
+  if (!latest.runStatus && !latest.runId && latest.endedAt === undefined) return 'unfinished';
   if (lastLiveArtRequest(latest.content)) return 'asked';
   if (turnAskedUserFor(latest.content)) return finishedGameStage(latest.content) ? null : 'asked';
   if (!gamePlanIsPending({ gamePlan: plan ?? undefined })) return isApprovedPlan(latest, plan) ? 'asked' : null;
@@ -65,6 +77,6 @@ function isApprovedPlan(reply: ChatMessage, plan: GamePlanState | null | undefin
  * card. It can still be running, and then the message is queued with this id on it.
  */
 export function replyBeingAnswered(messages: readonly ChatMessage[]): string | null {
-  const latest = latestReviewTurn(withoutNotices(messages));
+  const latest = latestTurn(withoutNotices(messages));
   return latest?.role === 'assistant' && turnAskedUserFor(latest.content) ? latest.id : null;
 }

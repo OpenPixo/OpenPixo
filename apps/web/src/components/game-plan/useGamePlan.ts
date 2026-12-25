@@ -37,6 +37,11 @@ interface GamePlanSnapshot {
   answers: number;
 }
 
+/** A daemon that is busy or starting refuses a read for a moment: how long to wait before each further try. */
+const RETRY_AFTER_MS = [1_000, 3_000];
+/** All tries together. The daemon answers only once the turn before is settled, which can take over ten seconds. */
+const READ_LIMIT_MS = 30_000;
+
 const NOTHING_YET: GamePlanSnapshot = { view: null, settled: false, answers: 0 };
 const entries = new Map<string, Entry>();
 
@@ -59,6 +64,25 @@ function write(entry: Entry, view: GamePlanView | null, answers = entry.snapshot
   publish(entry, { view, settled: true, answers });
 }
 
+/** Gives up early when the plan is wanted afresh, because then the next read answers. */
+async function fetchPatiently(projectId: string, entry: Entry): Promise<GamePlanView | null> {
+  const limit = new AbortController();
+  const timer = setTimeout(() => limit.abort(new Error('Reading the plan took too long')), READ_LIMIT_MS);
+  try {
+    for (let tries = 0; ; tries += 1) {
+      try {
+        return await fetchGamePlan(projectId, limit.signal);
+      } catch (error) {
+        const wait = RETRY_AFTER_MS[tries];
+        if (wait === undefined || limit.signal.aborted || entry.again || entry.readers === 0) throw error;
+        await new Promise((resolve) => setTimeout(resolve, wait));
+      }
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function read(projectId: string, entry: Entry): Promise<void> {
   if (entry.inflight) {
     entry.again = true;
@@ -71,13 +95,14 @@ async function read(projectId: string, entry: Entry): Promise<void> {
       entry.again = false;
       const startedAt = entry.version;
       try {
-        const view = await fetchGamePlan(projectId);
+        const view = await fetchPatiently(projectId, entry);
         // Asked again meanwhile: this answer may be from before a turn ended, so it does not count as one after it.
         if (entry.version === startedAt) write(entry, view, entry.snapshot.answers + (entry.again ? 0 : 1));
       } catch (error) {
         // What was last known stays: this is for the user to read, and the daemon decides.
         console.warn('Failed to read the plan', error);
-        publish(entry, { ...entry.snapshot, settled: true, answers: entry.snapshot.answers + 1 });
+        // Asked again meanwhile, the next read answers.
+        if (!entry.again) publish(entry, { ...entry.snapshot, settled: true, answers: entry.snapshot.answers + 1 });
       }
     } while (entry.again && entry.readers > 0);
   })().finally(() => { entry.inflight = null; });
@@ -115,18 +140,20 @@ export function useShownGamePlan(projectId: string | null | undefined): GamePlan
 
 /**
  * The project's plan as the daemon reports it, and what only the user may do with it.
- * Reads when `enabled` turns on, when a turn starts or ends (`running`), after the game
+ * Reads when `enabled` turns on, when a turn starts or ends (`running`), when the surface
+ * turns to another `chat`, whose own last turn says nothing about the plan, after the game
  * went back to an earlier version, and on `refreshGamePlan`. The three actions reject with
  * the daemon's `GamePlanRequestError`.
  */
-export function useGamePlan(projectId: string | null | undefined, { enabled, running }: { enabled: boolean; running: boolean }) {
+export function useGamePlan(projectId: string | null | undefined, { enabled, running, chat: shown = null }: { enabled: boolean; running: boolean; chat?: string | null }) {
   const { view, settled, answers } = useSnapshot(projectId);
+  const chat = enabled ? shown : null;
 
   // A turn that started or ended moved the plan on. Until the next answer `view` is from before it:
   // good enough to read, too old to offer something from.
-  const [turn, setTurn] = useState({ projectId, running, answers: -1 });
-  if (turn.projectId !== projectId || turn.running !== running) {
-    setTurn({ projectId, running, answers: turn.projectId === projectId ? answers : -1 });
+  const [turn, setTurn] = useState({ projectId, running, chat, answers: -1 });
+  if (turn.projectId !== projectId || turn.running !== running || turn.chat !== chat) {
+    setTurn({ projectId, running, chat, answers: turn.projectId === projectId ? answers : -1 });
   }
   const behind = turn.answers === answers;
 
@@ -146,7 +173,7 @@ export function useGamePlan(projectId: string | null | undefined, { enabled, run
 
   useEffect(() => {
     if (enabled && projectId) refreshGamePlan(projectId);
-  }, [enabled, projectId, running]);
+  }, [enabled, projectId, running, chat]);
 
   const refresh = useCallback(() => { if (projectId) refreshGamePlan(projectId); }, [projectId]);
 

@@ -22,6 +22,15 @@ describe('queueHold', () => {
     ['a failed turn the user had steered', [user(), reply('failed'), user({ id: 's', steeredRunId: 'r' })], 'unfinished'],
     ['a failed turn with a notice saved under it', [user(), reply('failed'), { id: 'n', role: 'assistant', content: 'Saved.' }], 'unfinished'],
     ['a message that could not be sent', [user({ sendFailed: true })], 'unfinished'],
+    // The daemon does not store that mark, so after a reload this is all there is of it.
+    ['a message nobody answered', [user(), reply('succeeded'), user({ id: 'u2', createdAt: 3 })], 'unfinished'],
+    ['a reply whose run was never started', [user(), { ...reply(undefined, ''), runId: undefined }], 'unfinished'],
+    ['a finished reply without a run, from an older version', [user(), { ...reply(undefined), runId: undefined, endedAt: 3 }], null],
+    ['a message nobody answered with an older one under it', [reply('succeeded'), user({ id: 'u2', createdAt: 3 }), user()], 'unfinished'],
+    // Its save came through late, so it is stored below the reply to a newer message.
+    ['a finished turn with an older message under it', [reply('succeeded'), user()], null],
+    ['a question with an older message under it', [reply('succeeded', FORM), user()], 'asked'],
+    ['a stopped turn with an older message under it', [reply('canceled'), user()], 'unfinished'],
     ['a finished turn', [user(), reply('succeeded')], null],
     ['a finished turn after a failed one', [user(), reply('failed'), user({ id: 'u2' }), reply('succeeded')], null],
     ['nothing, in a conversation whose first message is not out yet', [], 'unfinished'],
@@ -85,7 +94,8 @@ describe('replyBeingAnswered', () => {
     ['a running reply the user has steered since', [user(), reply('running', FORM), user({ id: 's', steeredRunId: 'r' })], 'a'],
     ['a question that is still being written', [user(), reply('running', FORM.slice(0, -20))], null],
     ['a reply that asks nothing so far', [user(), reply('running', 'Working on it.')], null],
-    ['a question the user has answered', [user(), reply('succeeded', FORM), user({ id: 'u2' })], null],
+    ['a question the user has answered', [user(), reply('succeeded', FORM), user({ id: 'u2', createdAt: 3 })], null],
+    ['a running reply with a question and an older message under it', [reply('running', FORM), user()], 'a'],
     ['an empty conversation', [], null],
   ])('with %s', (_name, messages, id) => {
     expect(replyBeingAnswered(messages as ChatMessage[])).toBe(id);

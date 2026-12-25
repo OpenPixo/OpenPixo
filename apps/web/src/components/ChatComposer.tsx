@@ -113,6 +113,7 @@ import { quotePromptPrefix, splitQuotedPrompt, type ChatQuote } from '../runtime
 import {
   loadComposerDraftExtras,
   sanitizeQuotes,
+  saveComposerDraft,
   saveComposerDraftExtras,
   type ComposerDraftContext,
 } from '../runtime/chat/composer-draft';
@@ -4212,19 +4213,6 @@ function loadComposerDraft(key?: string): string | null {
     return window.localStorage.getItem(key);
   } catch {
     return null;
-  }
-}
-
-function saveComposerDraft(key: string | undefined, draft: string) {
-  if (!key || typeof window === 'undefined') return;
-  try {
-    if (draft) {
-      window.localStorage.setItem(key, draft);
-    } else {
-      window.localStorage.removeItem(key);
-    }
-  } catch {
-    // Storage can be unavailable in privacy modes; the composer should still work.
   }
 }
 

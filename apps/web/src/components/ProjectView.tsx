@@ -193,6 +193,7 @@ import type {
 } from '../types';
 import { startNextStageConversation } from '../state/game-plan';
 import { readQueuedChatSends, writeQueuedChatSends } from '../state/queued-chat-sends';
+import { composerDraftKey, saveComposerDraft } from '../runtime/chat/composer-draft';
 import { queueHold, replyBeingAnswered } from '../runtime/chat/queue-hold';
 import { historyWithApiAttachmentContext } from '../api-attachment-context';
 import { InlineModelSwitcher } from './InlineModelSwitcher';
@@ -2118,8 +2119,10 @@ export function ProjectView({
     || currentConversationHasActiveRun;
   const currentGamePlan = currentProject.metadata?.gamePlan;
   const planApproved = currentGamePlan?.status === 'approved' && !projectReadsHeld;
-  const planStore = useGamePlan(project.id, { enabled: planApproved, running: currentConversationControlStreaming || currentConversationHasActiveRun });
-  /** What the plan asks after the last turn is not known yet. It is as soon as the read ends, also when it failed. */
+  const planStore = useGamePlan(project.id, {
+    enabled: planApproved, running: currentConversationControlStreaming || currentConversationHasActiveRun, chat: activeConversationId,
+  });
+  /** What the plan asks after the last turn, or in the chat opened just now, is not known yet. It is as soon as the read ends, also when it failed. */
   const planBeingRead = planApproved && (!planStore.settled || planStore.behind);
   const planToDecide = planApproved && !planBeingRead ? planStore.view : null;
   const stageKickoffUnderWay = messages.length === 0 && pendingStageKickoff === activeConversationId;
@@ -6662,133 +6665,147 @@ export function ProjectView({
         return true;
       }
       if (config.mode === 'api') pushEvent({ kind: 'status', label: 'requesting', detail: config.model });
-      const runHistory = config.mode === 'api'
-        ? await historyWithApiAttachmentContext(
-            historyWithWorkspaceContext(nextHistory, userMsg.id, runContext),
-            userMsg.id,
-            project.id,
-            projectFiles,
-            { omitNativeImageAttachments: usesAnthropicProxy(config) },
-          )
-        : nextHistory;
-      // Counted here, because only a send that really starts a run gets this far:
-      // the run's place in this browser session and in the project, and whether
-      // the project already had a generated artifact, so that the run reads as an
-      // edit rather than a first creation.
-      const sessionTurn = claimRunTurnIndex();
-      const projectTurn = claimProjectTurnIndex(project.id);
-      const hasExistingArtifact = projectFilesRef.current.some((file) => Boolean(file.artifactManifest));
-      void streamViaDaemon({
-        agentId: runAgentId,
-        history: runHistory,
-        signal: controller.signal,
-        cancelSignal: cancelController.signal,
-        projectId: project.id,
-        conversationId: runConversationId,
-        userMessageId: userMsg.id,
-        assistantMessageId: assistantId,
-        clientRequestId,
-        skillId: project.skillId ?? null,
-        skillIds: Array.isArray(meta?.skillIds) ? meta.skillIds : [],
-        context: runContext,
-        attachments: runAttachments.map((a) => a.path),
-        sessionMode: runSessionMode,
-        ...(meta?.purpose ? { purpose: meta.purpose } : {}),
-        appliedPluginSnapshotId:
-          meta?.appliedPluginSnapshotId ?? meta?.appliedPluginSnapshot?.snapshotId ?? null,
-        pluginId: meta?.appliedPluginSnapshot?.pluginId,
-        pluginInputs: meta?.appliedPluginSnapshot?.inputs,
-        research: meta?.research,
-        mediaExecution: mediaExecutionPolicyForProjectMetadata(project.metadata),
-        ...(ownKeyRun
-          ? {
-              model: config.model,
-              reasoning: null,
-              serviceTier: null,
-              ...(byokOpenCodeProvider ? { byokProvider: byokOpenCodeProvider } : {}),
-              byokMediaDefaults: byokMediaDefaultsForRun({
-                imageModelOverride: byokImageModelOverride,
-                videoModelOverride: byokVideoModelOverride,
-                speechModelOverride: byokSpeechModelOverride,
-                speechVoiceOverride: byokSpeechVoiceOverride,
-                config,
-                imageModelOptions: byokImageModelOptionsPV,
-                videoModelOptions: byokVideoModelOptionsPV,
-                speechModelOptions: byokSpeechModelOptionsPV,
-              }),
-            }
-          : {
-              model: selectedAgentChoice?.model ?? null,
-              reasoning: selectedAgentChoice?.reasoning ?? null,
-              serviceTier: selectedAgentChoice?.serviceTier ?? null,
-            }),
-        titleGeneration: isFirstTurn ? { enabled: true } : undefined,
-        locale,
-        analyticsHints: {
-          // The affordance that started the run, e.g. 'resume_continue' from the
-          // Continue action of a resumable failure.
-          ...(meta?.entryFrom ? { entryFrom: meta.entryFrom } : {}),
-          ...(sessionTurn
-            ? { turnIndex: sessionTurn.turnIndex, isFirstRun: sessionTurn.isFirstRun }
-            : {}),
-          ...(projectTurn ? { projectTurnIndex: projectTurn.projectTurnIndex } : {}),
-          ...(config.mode === 'daemon' && meta?.dsEnrichment ? { dsEnrichment: true } : {}),
-          hasExistingArtifact,
-          runtimeType: ownKeyRun ? 'byok' : 'local_cli',
-          taskExecutionId: taskAnalytics.taskExecutionId,
-          initialRunId: taskAnalytics.initialRunId,
-          sourceRunId: taskAnalytics.sourceRunId,
-          taskRunIndex: taskAnalytics.taskRunIndex,
-          recoveryActionType: taskAnalytics.recoveryActionType,
-          recoveryActionInstanceId: taskAnalytics.recoveryActionInstanceId,
-        },
-        ...followNewRun({
-          run,
+      const startRun = (runHistory: ChatMessage[]) => {
+        // Counted here, because only a send that really starts a run gets this far:
+        // the run's place in this browser session and in the project, and whether
+        // the project already had a generated artifact, so that the run reads as an
+        // edit rather than a first creation.
+        const sessionTurn = claimRunTurnIndex();
+        const projectTurn = claimProjectTurnIndex(project.id);
+        const hasExistingArtifact = projectFilesRef.current.some((file) => Boolean(file.artifactManifest));
+        void streamViaDaemon({
           agentId: runAgentId,
-          messageId: assistantId,
+          history: runHistory,
+          signal: controller.signal,
+          cancelSignal: cancelController.signal,
+          projectId: project.id,
           conversationId: runConversationId,
-          taskAnalytics,
-          retries: runRetryCounts,
-          flushText: textBuffer.flush,
-          updateMessage: updateMessageById,
-          persistSoon: persistAssistantSoon,
-          pushReconnectSignal,
-          rememberAgent: (conversationId, agentId) => {
-            rememberConversationAgent(conversationId, agentId);
-            consumeConversationAgentChoice(conversationId, config.agentId);
+          userMessageId: userMsg.id,
+          assistantMessageId: assistantId,
+          clientRequestId,
+          skillId: project.skillId ?? null,
+          skillIds: Array.isArray(meta?.skillIds) ? meta.skillIds : [],
+          context: runContext,
+          attachments: runAttachments.map((a) => a.path),
+          sessionMode: runSessionMode,
+          ...(meta?.purpose ? { purpose: meta.purpose } : {}),
+          appliedPluginSnapshotId:
+            meta?.appliedPluginSnapshotId ?? meta?.appliedPluginSnapshot?.snapshotId ?? null,
+          pluginId: meta?.appliedPluginSnapshot?.pluginId,
+          pluginInputs: meta?.appliedPluginSnapshot?.inputs,
+          research: meta?.research,
+          mediaExecution: mediaExecutionPolicyForProjectMetadata(project.metadata),
+          ...(ownKeyRun
+            ? {
+                model: config.model,
+                reasoning: null,
+                serviceTier: null,
+                ...(byokOpenCodeProvider ? { byokProvider: byokOpenCodeProvider } : {}),
+                byokMediaDefaults: byokMediaDefaultsForRun({
+                  imageModelOverride: byokImageModelOverride,
+                  videoModelOverride: byokVideoModelOverride,
+                  speechModelOverride: byokSpeechModelOverride,
+                  speechVoiceOverride: byokSpeechVoiceOverride,
+                  config,
+                  imageModelOptions: byokImageModelOptionsPV,
+                  videoModelOptions: byokVideoModelOptionsPV,
+                  speechModelOptions: byokSpeechModelOptionsPV,
+                }),
+              }
+            : {
+                model: selectedAgentChoice?.model ?? null,
+                reasoning: selectedAgentChoice?.reasoning ?? null,
+                serviceTier: selectedAgentChoice?.serviceTier ?? null,
+              }),
+          titleGeneration: isFirstTurn ? { enabled: true } : undefined,
+          locale,
+          analyticsHints: {
+            // The affordance that started the run, e.g. 'resume_continue' from the
+            // Continue action of a resumable failure.
+            ...(meta?.entryFrom ? { entryFrom: meta.entryFrom } : {}),
+            ...(sessionTurn
+              ? { turnIndex: sessionTurn.turnIndex, isFirstRun: sessionTurn.isFirstRun }
+              : {}),
+            ...(projectTurn ? { projectTurnIndex: projectTurn.projectTurnIndex } : {}),
+            ...(config.mode === 'daemon' && meta?.dsEnrichment ? { dsEnrichment: true } : {}),
+            hasExistingArtifact,
+            runtimeType: ownKeyRun ? 'byok' : 'local_cli',
+            taskExecutionId: taskAnalytics.taskExecutionId,
+            initialRunId: taskAnalytics.initialRunId,
+            sourceRunId: taskAnalytics.sourceRunId,
+            taskRunIndex: taskAnalytics.taskRunIndex,
+            recoveryActionType: taskAnalytics.recoveryActionType,
+            recoveryActionInstanceId: taskAnalytics.recoveryActionInstanceId,
           },
-          bindManualWrites: manualFileWriteRegistration.bindRun,
-          pinMessage: (pin) => {
-            latestAssistantMsg = { ...latestAssistantMsg, ...pin };
-            void saveMessage(project.id, runConversationId, latestAssistantMsg, {});
-          },
-          onConcurrentRuns: (others) => {
-            // Another conversation's agent is already working in this game's folder (H16).
-            setProjectActionsToast({
-              message: t('chat.concurrentRunWarning', { count: others.length }),
-              details: concurrentRunsDetail(others, conversationsRef.current, t),
-              tone: 'default',
-              ttlMs: 9000,
-              scope: 'chat-pane',
-            });
-          },
-          onText: (delta) => {
-            streamedText += delta;
-            textBuffer.appendContent(delta);
-          },
-          onStatus: (runStatus, endedAt) => {
-            if (supersededRunsRef.current.has(controller)) return;
-            updateConversationLatestRun(runStatus, endedAt);
-            if (!isTerminalRunStatus(runStatus)) return;
-            clearCurrentRunStreamingMarker(runConversationId, controller, cancelController);
-            scheduleConversationMessageRefresh(runConversationId);
-            // Keep receipts until the failure handler can reconcile any
-            // deliverables. A canceled run releases them immediately.
-            if (runStatus !== 'succeeded') clearTraceTouchedFilePaths(runStatus === 'failed');
-          },
-          ...handlers,
-        }),
-      });
+          ...followNewRun({
+            run,
+            agentId: runAgentId,
+            messageId: assistantId,
+            conversationId: runConversationId,
+            taskAnalytics,
+            retries: runRetryCounts,
+            flushText: textBuffer.flush,
+            updateMessage: updateMessageById,
+            persistSoon: persistAssistantSoon,
+            pushReconnectSignal,
+            rememberAgent: (conversationId, agentId) => {
+              rememberConversationAgent(conversationId, agentId);
+              consumeConversationAgentChoice(conversationId, config.agentId);
+            },
+            bindManualWrites: manualFileWriteRegistration.bindRun,
+            pinMessage: (pin) => {
+              latestAssistantMsg = { ...latestAssistantMsg, ...pin, ...(pin.runStatus === 'canceled' ? { endedAt: Date.now() } : {}) };
+              void saveMessage(project.id, runConversationId, latestAssistantMsg, {});
+            },
+            stopped: () => cancelController.signal.aborted,
+            onConcurrentRuns: (others) => {
+              // Another conversation's agent is already working in this game's folder (H16).
+              setProjectActionsToast({
+                message: t('chat.concurrentRunWarning', { count: others.length }),
+                details: concurrentRunsDetail(others, conversationsRef.current, t),
+                tone: 'default',
+                ttlMs: 9000,
+                scope: 'chat-pane',
+              });
+            },
+            onText: (delta) => {
+              streamedText += delta;
+              textBuffer.appendContent(delta);
+            },
+            onStatus: (runStatus, endedAt) => {
+              if (supersededRunsRef.current.has(controller)) return;
+              updateConversationLatestRun(runStatus, endedAt);
+              if (!isTerminalRunStatus(runStatus)) return;
+              clearCurrentRunStreamingMarker(runConversationId, controller, cancelController);
+              scheduleConversationMessageRefresh(runConversationId);
+              // Keep receipts until the failure handler can reconcile any
+              // deliverables. A canceled run releases them immediately.
+              if (runStatus !== 'succeeded') clearTraceTouchedFilePaths(runStatus === 'failed');
+            },
+            ...handlers,
+          }),
+        });
+      };
+      if (config.mode === 'api') {
+        // Nobody waits for the attached files to be read: the message is in the chat, and what follows shows in its reply.
+        // Stopped before that, it never gets a run that could say so.
+        const stoppedBeforeRun = () => updateConversationLatestRun('canceled', Date.now());
+        cancelController.signal.addEventListener('abort', stoppedBeforeRun, { once: true });
+        void historyWithApiAttachmentContext(
+          historyWithWorkspaceContext(nextHistory, userMsg.id, runContext),
+          userMsg.id,
+          project.id,
+          projectFiles,
+          { omitNativeImageAttachments: usesAnthropicProxy(config) },
+        ).then((runHistory) => {
+          cancelController.signal.removeEventListener('abort', stoppedBeforeRun);
+          if (!cancelController.signal.aborted) startRun(runHistory);
+        }).catch((error) => {
+          if (!cancelController.signal.aborted) handlers.onError(error instanceof Error ? error : new Error(String(error)));
+        });
+      } else {
+        startRun(nextHistory);
+      }
       return true;
     },
     [ rememberConversationAgent, consumeConversationAgentChoice, supersedeRetriedError, activeConversationId, activeSessionMode, currentConversationBusy, queueChatSendForCurrentConversation, messages, config, locale, agentsById, onTouchProject, project.id, project.name, projectFiles, refreshProjectFiles, readProjectHtml, requestOpenFile, requestOpenTurnArtifacts, persistMessage, persistMessageById, updateMessageById, markStreamingConversation, clearStreamingMarker, clearCurrentRunStreamingMarker, clearProjectTimeout, scheduleConversationMessageRefresh, scheduleProjectTimeout, onProjectsRefresh, onProjectChange, onOpenSettings, byokImageModelOverride, byokVideoModelOverride, byokSpeechModelOverride, byokSpeechVoiceOverride, byokImageModelOptionsPV, byokVideoModelOptionsPV, byokSpeechModelOptionsPV, projectRunAuthorityKey, registerManualFileWrites, null, null, true, false],
@@ -7641,6 +7658,13 @@ export function ProjectView({
     setCreatingConversation(true);
     try {
       const started = await startNextStageConversation(project.id, activeConversationId, locale);
+      if (!mountedRef.current) {
+        // The user has left the game, and may have it open again with a queue that went on. Nothing is sent
+        // or moved from here: the message waits in the box of the new conversation.
+        saveComposerDraft(composerDraftKey(project.id, started.conversation.id), started.firstMessage);
+        window.dispatchEvent(new CustomEvent(CONVERSATIONS_CHANGED_EVENT, { detail: { projectId: project.id } }));
+        return true;
+      }
       pendingStageKickoffRef.current = { conversationId: started.conversation.id, text: started.firstMessage };
       setPendingStageKickoff(started.conversation.id);
       // The first message goes out by itself, so it goes to the agent of this conversation, not the one picked last in some other game.
