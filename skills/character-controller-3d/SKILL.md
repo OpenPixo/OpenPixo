@@ -216,7 +216,7 @@ function step(dt: number, wish: THREE.Vector3, jumpPressed: boolean): void {
 - Reuse module-level `stepDelta` / `pushVec` scratch vectors instead of allocating `new THREE.Vector3()` per frame, and iterate `capsuleIntersect` up to 3 times so touching a wall while standing on a floor still resolves both normals and keeps `grounded = true`.
 - Rotate visual 3D characters using shortest-angle wrap (`let diff = Math.atan2(wish.x, wish.z) - mesh.rotation.y; diff = Math.atan2(Math.sin(diff), Math.cos(diff)); mesh.rotation.y += diff * Math.min(1, 14 * dt)`), and place a `GridHelper`/patterned ground plus a dark circular blob shadow (`y = groundY + 0.02`) beneath the player so jumps and depth read clearly.
 - Pair `PointerLockControls` mouse look with `ArrowLeft` / `ArrowRight` keyboard yaw (`yaw += (Number(left) - Number(right)) * 2.2 * dt`) so laptop trackpads and automated `pixo game playtest` scripts can turn the camera without pointer lock.
-- Third person: cast a `THREE.Raycaster` from the head pivot to the desired boom position against static level meshes and pull the camera forward of the closest hit.
+- Third person: cast a `THREE.Ray` from the head pivot to the desired boom position through the same `Octree` (`const hit = world.rayIntersect(ray)`, then `hit && hit.distance < boom`) and pull the camera forward of the hit. The camera then stops at the same surface as the character. `Raycaster.intersectObject` over the level tests every triangle of each mesh the ray comes near: a handful of such rays took 3 ms of every frame in one island game, which a weak laptop does not have.
 
 ## Camera collision or lock-on, when requested
 
