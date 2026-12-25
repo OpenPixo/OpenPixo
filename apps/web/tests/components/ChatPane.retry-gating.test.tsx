@@ -163,6 +163,15 @@ describe('OPEND-2821 门控禁用动作，说明只使用已批准文案', () =>
   });
 });
 
+it('引导进失败那一轮的消息存在它的回复后面，不挡住重试', () => {
+  const { onRetry } = renderChat({
+    messages: [userMessage, failedMessage, { id: 'msg-passed-in', role: 'user', content: 'and add a boat', createdAt: 3, steeredRunId: 'run-1' }],
+  });
+  expect(screen.getByTestId('chat-run-error-card')).toBeTruthy();
+  fireEvent.click(screen.getByTestId('chat-error-retry'));
+  expect(onRetry).toHaveBeenCalledWith(failedMessage, 'manual_retry');
+});
+
 describe('2026-09-14 有效重试接管旧错误卡', () => {
   it('重试已上屏但尚无 runId：旧卡撤下，失败历史仍在', () => {
     renderChat({

@@ -15,6 +15,7 @@ import {
   stopProcesses,
 } from '@openpixo/platform';
 import { normalizeMediaExecutionPolicyForRun } from '../media/policy.js';
+import { cancelEndsMedia } from '../media/task-store.js';
 import {
   normalizeRunToolBundleForRun,
   summarizeRunToolBundle,
@@ -754,6 +755,10 @@ export function createChatRunService({
   // durable but before the terminal SSE event is published, so local outbox
   // writes share the exact terminal timestamp without delaying on delivery.
   onTerminal = null,
+  // Optional synchronous hook for an accepted `cancel`, called before the agent's processes are
+  // asked to end. That takes seconds, and what the user stopped must not go on meanwhile. Daemon
+  // shutdown does not call it.
+  onCancelRequested = null,
   // Snapshot the daemon version at Run creation so a later daemon version
   // cannot rewrite this Run's terminal telemetry during restart recovery.
   getAppVersionInfo = () => null,
@@ -2422,8 +2427,13 @@ export function createChatRunService({
     if (TERMINAL_RUN_STATUSES.has(run.status)) return statusBody(run);
     run.cancelRequested = true;
     run.approvalSession?.stop?.();
-    run.cancelOrigin = origin;
+    // Making way for the next message does not undo a stop or a delete that is still under way.
+    if (origin !== 'queued_send' || !cancelEndsMedia(run)) run.cancelOrigin = origin;
     run.updatedAt = Date.now();
+    // A run that already has a verdict of its own and only waits for its processes keeps it.
+    if (!run.pendingTerminalFinish || run.pendingTerminalFinish.status === 'canceled') {
+      try { onCancelRequested?.(run); } catch (error) { console.warn('[runs] cancel hook failed', error); }
+    }
     if (origin === 'user_stop' || origin === 'queued_send') observeDiagnosticLifecycle(run, 'user_cancel', run.updatedAt);
     clearPendingRetryRestart(run);
     if (!run.child) {

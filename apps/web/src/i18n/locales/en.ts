@@ -931,7 +931,7 @@ export const en = {
   'chat.runError.title.signInRequired.other': '{agent} is not signed in',
   'chat.runError.title.rateLimited': 'Model service is busy',
   'chat.runError.title.modelWindowLimit': 'High demand right now',
-  /** The limit of the user's own plan with a provider. `{reset}` is the time or the wait exactly as the CLI wrote it. */
+  /** The limit of the user's own plan with a provider. `{reset}` is the time or the wait the CLI named (`formatUsageLimitReset`). */
   'chat.runError.title.usageLimit': 'Usage limit reached',
   'chat.runError.usageLimitMessageAt': 'You have used up what your plan with this AI service allows for now. It resets at {reset}. Try again then, or switch to another model or AI service to go on now.',
   'chat.runError.usageLimitMessageIn': 'You have used up what your plan with this AI service allows for now. It resets in {reset}, counted from when this run stopped. Try again then, or switch to another model or AI service to go on now.',
@@ -2479,6 +2479,8 @@ export const en = {
   'chat.queuedWhileOpen': 'Sent one after another while this conversation is open.',
   /** In its place after a turn that was stopped or failed. Names the row's `chat.queuedSendNow` button. */
   'chat.queuedHeld': 'The last turn did not finish, so these wait. Press “Send now” to go on.',
+  /** The same while a question, an art card or a plan waits for the user. */
+  'chat.queuedHeldAsked': 'The AI is waiting for your answer, so these wait. Answer it, or press “Send now”.',
   /** Sidebar mark on a conversation that still holds queued messages. */
   'chat.queuedWaiting': 'Queued messages are waiting here',
   /** B11: visible label on the queue row's third button. */
@@ -4913,6 +4915,7 @@ export const en = {
   'gameRun.openBrowser': 'Open in browser',
   'gameRun.openFailed': 'Could not open the game. Check your browser popup settings and try again.',
   'gameRun.requestFailed': "Couldn't reach OpenPixo's local service. Restart OpenPixo and try again.",
+  'gameRun.usualAddressTaken': "Another program is using this game's usual address, so earlier progress and settings don't show in this run. They are not lost. Stop the game, close the other program and run the game again. Progress from this run is stored separately.",
   'gameRun.installDependencies': 'Run this command in the project folder, then try Run again:',
   'gameRun.enginePathHint': 'Set the executable path in game engine settings, then try Run again.',
   'gameRun.pathHint': 'After installing, add the tool to PATH and restart OpenPixo, then try Run again.',

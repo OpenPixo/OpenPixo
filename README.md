@@ -119,7 +119,7 @@ Each runtime is a declarative definition in [`apps/daemon/src/runtimes/defs/`](a
 
 | Engine | Detected from | Check / build / run | Scripted playtest | Starters |
 | --- | --- | --- | --- | --- |
-| Godot 4 | `project.godot` | Headless import, export with a preset, run | MovieMaker capture only | 2D, 3D, story kit |
+| Godot 4.3 or newer | `project.godot` | Headless import, export with a preset, run | MovieMaker capture only | 2D, 3D, story kit |
 | Phaser, three.js, plain web | `package.json`, `index.html` | The project's `check`, `build` and `dev` (or `preview`) scripts | ✓ (in-app browser) | Phaser 2D, platformer sample, story and horde survival kits, Three.js 3D |
 | Unity | `ProjectSettings/ProjectVersion.txt` | Batch-mode check with the Unity Hub Editor for the project's version; build when the project has an editor build method | — | The agent creates a Unity 6 project with the Unity CLI |
 | Bevy | `Cargo.toml` | `cargo check`, `cargo run` | — | — |

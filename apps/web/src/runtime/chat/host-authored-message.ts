@@ -1,4 +1,5 @@
 import type { ChatMessage } from '../../types';
+import { isSteeredMessage } from './review-turn';
 
 /**
  * Saved conversations may contain auxiliary assistant notices without a physical
@@ -26,14 +27,14 @@ export function lastAssistantTurnId(messages: readonly ChatMessage[]): string | 
   return undefined;
 }
 
-/** Historical auxiliary notices do not displace the transcript recovery owner. */
+/** Neither a historical auxiliary notice nor a message passed into the turn displaces the transcript recovery owner. */
 export function trailingMessageIgnoringHostCards(
   messages: readonly ChatMessage[],
 ): ChatMessage | null {
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const message = messages[i];
     if (!message) continue;
-    if (assistantMessageNeverHadARun(message)) continue;
+    if (assistantMessageNeverHadARun(message) || isSteeredMessage(message)) continue;
     return message;
   }
   return null;

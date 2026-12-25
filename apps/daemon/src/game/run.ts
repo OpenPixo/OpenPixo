@@ -280,6 +280,16 @@ export class GameRunManager {
     } catch (error) { await entry.instant?.close(); this.fail(entry, 'START_FAILED', error instanceof Error ? error.message : String(error)); }
   }
 
+  /** The port the game is opened on. When another program has the usual one, the run says why the saves are not there. */
+  private async gamePort(projectId: string, entry: RunEntry): Promise<number> {
+    const { port, usualTaken } = await this.ports.take(projectId);
+    if (usualTaken !== undefined) {
+      entry.state = { ...entry.state, usualAddressTaken: true };
+      this.append(entry, `Another program uses port ${usualTaken}, on which this game is usually opened. This run is on port ${port}, where its earlier saves do not show.\n`);
+    }
+    return port;
+  }
+
   private async openLog(entry: RunEntry): Promise<string> {
     const logRef = randomUUID();
     const logDir = path.join(this.dataDir, 'logs', 'game-runs');
@@ -298,7 +308,7 @@ export class GameRunManager {
     command: EngineCommand; cwd: string; projectDir: string; instant: InstantGame; resolveTool: GameRunContext['resolveTool'];
   }): Promise<void> {
     const folder = path.relative(projectDir, cwd).split(path.sep).join('/');
-    entry.instant = await startInstantServer({ port: await this.ports.take(projectId), root: cwd, packages: instant.packages, log: line => this.append(entry, `${line}\n`),
+    entry.instant = await startInstantServer({ port: await this.gamePort(projectId, entry), root: cwd, packages: instant.packages, log: line => this.append(entry, `${line}\n`),
       watch: onChange => instant.watch(file => {
         if (!folder) onChange(file);
         else if (file.startsWith(`${folder}/`)) onChange(file.slice(folder.length + 1));
@@ -374,7 +384,7 @@ export class GameRunManager {
   }): Promise<void> {
     const { instant } = entry;
     // Behind a game that already plays, the dev server's own port is not the one the game is opened on.
-    const port = !web ? undefined : instant ? await loopbackPort() : await this.ports.take(projectId);
+    const port = !web ? undefined : instant ? await loopbackPort() : await this.gamePort(projectId, entry);
     if (entry.stopRequested) { entry.state.status = 'exited'; return; }
     const script = web ? await gameCommandScript(cwd, command) : '';
     if (entry.stopRequested) { entry.state.status = 'exited'; return; }

@@ -4,6 +4,7 @@ import type { Express, Request, Response } from 'express';
 import { authorizeProjectCaller } from '../http/project-caller.js';
 import { recheckUserApproval } from '../http/user-approval.js';
 import type { ProjectMutations } from '../projects/mutations.js';
+import { followRestoredStarter } from './project/engine.js';
 import { publicFileMutationHandler } from './public-file-mutation-handler.js';
 import { recordRestoredProjectFileVersion } from '../project-file-versions.js';
 import { resolveProjectDir } from '../projects.js';
@@ -11,7 +12,7 @@ import { warnCheckpointFailureOnce } from '../projects/checkpoint-failure-log.js
 import { checkpointStore } from '../projects/checkpoint-store.js';
 import { CheckpointError, ProjectCheckpoints } from '../projects/checkpoints.js';
 import type { HttpDeps, PathDeps, RouteDeps } from '../server-context.js';
-import type { CheckpointFileChange, CheckpointRestoreScope, GetProjectCheckpointDiffResponse, GetProjectCheckpointFileDiffResponse, ProjectCheckpoint } from '@openpixo/contracts';
+import type { CheckpointFileChange, CheckpointRestoreScope, GetProjectCheckpointDiffResponse, GetProjectCheckpointFileDiffResponse, RestoreProjectCheckpointResponse } from '@openpixo/contracts';
 
 export interface RegisterProjectCheckpointRoutesDeps extends RouteDeps<'db' | 'authorizeProjectRequest' | 'authorizeProjectToolRequest'> {
   http: Pick<HttpDeps, 'requireLocalDaemonRequest' | 'sendApiError' | 'isLocalSameOrigin' | 'resolvedPortRef'>;
@@ -41,11 +42,13 @@ export function showRestoredFiles(refresh: RefreshGamePreview | undefined, proje
 /** Takes the game's plan back with its files (`GamePlanKeeper.restored`). */
 export type PlanRestored = (projectId: string, at: number, keepRunIds?: readonly string[]) => Promise<void>;
 
-/** The files are already back by now, so a plan that cannot follow never fails the undo. */
-export async function restorePlanWith(planRestored: PlanRestored | undefined, projectId: string, checkpoint: ProjectCheckpoint, scope: CheckpointRestoreScope): Promise<void> {
+/** The game's plan and starter go back with its files. Those are back by now, so what cannot follow never fails the undo. */
+export async function restoreGameStateWith(ctx: Pick<RegisterProjectCheckpointRoutesDeps, 'db' | 'paths' | 'planRestored'>, projectId: string, { checkpoint, keptFiles }: Pick<RestoreProjectCheckpointResponse, 'checkpoint' | 'keptFiles'>, scope: CheckpointRestoreScope): Promise<void> {
   const keep = scope === 'run' ? checkpoint.overlap?.runs.map(run => run.runId) ?? [] : [];
-  await planRestored?.(projectId, Date.parse(checkpoint.createdAt), keep)
+  const at = Date.parse(checkpoint.createdAt);
+  await ctx.planRestored?.(projectId, at, keep)
     .catch(error => console.warn('[game-plan] the plan did not go back with the files', { projectId, error }));
+  await followRestoredStarter(ctx, projectId, at, Boolean(keptFiles?.length));
 }
 
 /** The HTTP boundary authorizes the selected project before reading any Git data. */
@@ -92,7 +95,7 @@ export function registerProjectCheckpointRoutes(app: Express, ctx: RegisterProje
         const scope = restoreScope(req.body?.scope);
         const restored = await checkpoints.restore(String(req.params.checkpointId), { scope });
         await recordRestoredVersions(ctx.paths.PROJECTS_DIR, projectId, project.metadata, folder, restored.restoredFiles);
-        await restorePlanWith(ctx.planRestored, projectId, restored.checkpoint, scope);
+        await restoreGameStateWith(ctx, projectId, restored, scope);
         ctx.onListChanged?.(projectId);
         showRestoredFiles(ctx.refreshGamePreview, projectId, restored.restoredFiles);
         res.json(restored);

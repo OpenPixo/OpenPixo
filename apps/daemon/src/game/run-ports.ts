@@ -43,6 +43,12 @@ export async function loopbackPort(port = 0): Promise<number> {
 /** Windows also keeps some ports for itself, which only shows when one is asked for. */
 const isFree = (port: number) => loopbackPort(port).then(async () => !await isListening(port), () => false);
 
+export interface GameRunPort {
+  port: number;
+  /** The port the project's game is usually opened on, when another program has it now. */
+  usualTaken: number | undefined;
+}
+
 /**
  * The ports each project's game is opened on. A browser keeps a game's saves and best scores for
  * its address, port included, so a run gets the port of the last one. Two games made from one
@@ -55,19 +61,20 @@ export class GameRunPorts {
   constructor(private readonly file: string) {}
 
   /** One at a time, so that two games starting together cannot get one port. */
-  take(projectId: string): Promise<number> {
-    const port = this.turn.then(() => this.choose(projectId));
-    this.turn = port.catch(() => {});
-    return port;
+  take(projectId: string): Promise<GameRunPort> {
+    const choice = this.turn.then(() => this.choose(projectId));
+    this.turn = choice.catch(() => {});
+    return choice;
   }
 
-  private async choose(projectId: string): Promise<number> {
+  private async choose(projectId: string): Promise<GameRunPort> {
     const projects = await this.read();
     const own = projects?.get(projectId) ?? [];
+    const at = (port: number): GameRunPort => ({ port, usualTaken: port === own[0] ? undefined : own[0] });
     // In the order they were first used: a game that had to move comes back to its saves.
-    for (const port of own) if (await isFree(port)) return port;
+    for (const port of own) if (await isFree(port)) return at(port);
     // Without the list a new port could be another game's, so this run gets a passing one.
-    if (!projects) return loopbackPort();
+    if (!projects) return at(await loopbackPort());
     const taken = new Set([...projects.values()].flat());
     for (let tries = 0; tries < NEW_PORT_TRIES; tries += 1) {
       const port = randomInt(FIRST_PORT, LAST_PORT + 1);
@@ -75,9 +82,9 @@ export class GameRunPorts {
       projects.set(projectId, [...own, port]);
       await writePrivateFileAtomic(this.file, `${JSON.stringify(Object.fromEntries(projects))}\n`)
         .catch(error => console.warn('[game-run] could not remember the port of a game', { projectId, error }));
-      return port;
+      return at(port);
     }
-    return loopbackPort();
+    return at(await loopbackPort());
   }
 
   /** Null when the list is there but cannot be read now. A damaged one starts over. */

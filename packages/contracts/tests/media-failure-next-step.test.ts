@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   MEDIA_FAILURE_NEXT_STEPS,
+  isStoppedMediaError,
   mediaFailureNextStep,
 } from '../src/index';
 
@@ -19,6 +20,15 @@ import {
  *   3. nobody can fix it from the chat and support is the only lever
  *      (`contact-support`)
  */
+describe('isStoppedMediaError', () => {
+  it('knows a picture the user stopped from one that failed, whoever was making it', () => {
+    expect(isStoppedMediaError({ code: 'CODEX_IMAGE_CANCELLED' })).toBe(true);
+    expect(isStoppedMediaError({ code: 'MEDIA_CANCELLED' })).toBe(true);
+    for (const error of [{ code: 'CODEX_IMAGE_FAILED' }, { code: 'DAEMON_RESTART' }, {}, null, undefined]) expect(isStoppedMediaError(error)).toBe(false);
+    expect(mediaFailureNextStep({ code: 'MEDIA_CANCELLED', status: 499 })).toBe('retry-later');
+  });
+});
+
 describe('mediaFailureNextStep', () => {
   it('publishes a closed vocabulary that covers the run-error ladder', () => {
     expect(MEDIA_FAILURE_NEXT_STEPS).toEqual([

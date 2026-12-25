@@ -61,7 +61,8 @@ const GENERATED = /^(node_modules|dist|logs|\.godot|\.pnpm-store|\.file-versions
  * any depth. A folder too large to walk cheaply is not a new one.
  * A plan file counts: someone planned a game there. `ownPlan` leaves it out, for a project whose
  * own plan it is. `texts` leaves out Markdown and plain text, the agent's notes among them.
- * `starter`: files of a starter nobody has changed, by project path. They and what comes from running it are left out.
+ * `starter`: files of a starter nobody has changed, by project path. They and what comes from running it are left out,
+ * such as the import settings Godot puts beside a picture or a sound.
  */
 export async function folderHoldsExistingWork(
   dir: string, { ownPlan = false, texts = false, starter }: { ownPlan?: boolean; texts?: boolean; starter?: ReadonlySet<string> } = {},
@@ -84,7 +85,10 @@ export async function folderHoldsExistingWork(
       if (entry.isDirectory()) {
         if (inProject.toLowerCase() === 'assets/packs') continue;
         pending.push(next);
-      } else if (!starter?.has(inProject) && !MEDIA_FILE.test(entry.name) && !(texts && /\.(md|txt)$/iu.test(entry.name))) return true;
+      } else if (!starter?.has(inProject) && !MEDIA_FILE.test(entry.name) && !(texts && /\.(md|txt)$/iu.test(entry.name))) {
+        const imported = starter?.size && entry.isFile() ? /^(.+)\.import$/u.exec(entry.name)?.[1] : undefined;
+        if (!imported || !MEDIA_FILE.test(imported) || !entries.some(item => item.name === imported && item.isFile())) return true;
+      }
     }
   }
   return false;
@@ -155,7 +159,7 @@ export function planArtStyles(styles: readonly ArtStyle[], setup: GameProjectSet
 
 /** The plan facts one run's prompt needs; null when the project has no plan state. */
 export async function gamePlanPromptInput(
-  metadata: Pick<ProjectMetadata, 'gamePlan'> | null | undefined,
+  metadata: Pick<ProjectMetadata, 'gamePlan' | 'templateId'> | null | undefined,
   deps: {
     engineOptions: () => Promise<GameEngineOption[]>;
     artStyles: () => ReadonlyArray<GamePlanArtStyle>;
@@ -165,10 +169,12 @@ export async function gamePlanPromptInput(
   if (!plan) return null;
   // Also for a project that has an engine: planning may find another starter fits better, and the first build then swaps it.
   const engineOptions = await deps.engineOptions().catch(() => []);
+  const starter = plan.starters?.at(-1);
   return {
     status: plan.status,
     ...(engineOptions.length ? { engineOptions } : {}),
     ...(plan.status === 'planning' ? { artStyles: deps.artStyles() } : {}),
     ...(plan.status === 'approved' && plan.approvedPlan ? { approvedPlan: plan.approvedPlan } : {}),
+    ...(starter?.planned !== undefined && starter.templateId === metadata.templateId ? { settledEngine: starter.planned } : {}),
   };
 }

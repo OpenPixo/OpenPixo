@@ -456,6 +456,27 @@ describe('retry target resolution', () => {
     });
   });
 
+  it('goes back to the request over messages passed into a failed turn and notices saved under it', () => {
+    const passedIn: ChatMessage = { id: 'user-passed-in', role: 'user', content: 'and add a sign-up link', createdAt: 3, steeredRunId: 'run-1' };
+    const notice: ChatMessage = { id: 'notice', role: 'assistant', content: 'Saved to memory.' };
+    const again: ChatMessage = { ...failedAssistant, id: 'assistant-2' };
+    for (const [messages, failed] of [
+      [[userMessage, failedAssistant, passedIn], failedAssistant],
+      [[userMessage, failedAssistant, notice], failedAssistant],
+      [[userMessage, failedAssistant, passedIn, notice, again], again],
+    ] as Array<[ChatMessage[], ChatMessage]>) {
+      expect(resolveRetryTarget(messages, failed.id)).toEqual({
+        failedAssistant: failed,
+        userMsg: userMessage,
+        priorMessages: [],
+        preservedAttempts: messages.slice(1),
+      });
+    }
+    // Only the latest attempt can be tried again.
+    expect(resolveRetryTarget([userMessage, failedAssistant, passedIn, again], failedAssistant.id)).toBeNull();
+    expect(resolveRetryTarget([passedIn, failedAssistant], failedAssistant.id)).toBeNull();
+  });
+
   it('rejects non-terminal, non-last, or non-user-preceded retry targets', () => {
     expect(resolveRetryTarget([userMessage, { ...failedAssistant, runStatus: 'running' }], failedAssistant.id))
       .toBeNull();

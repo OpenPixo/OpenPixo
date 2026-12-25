@@ -49,6 +49,14 @@ export function mediaOutputKey(safeOutput: string): string {
   return safeOutput.replace(/\\/g, '/').toLowerCase();
 }
 
+/**
+ * Whether a cancelled run takes its unfinished pictures with it: the user stopped it, or deleted its
+ * chat or game. One that only makes way for the next message lets them land.
+ */
+export function cancelEndsMedia(run: { cancelOrigin?: string | null } | null | undefined): boolean {
+  return run?.cancelOrigin === 'user_stop' || run?.cancelOrigin === 'project_cleanup';
+}
+
 export interface MediaTaskStoreOptions {
   isRunActive?: ((runId: string) => boolean) | undefined;
 }
@@ -80,6 +88,7 @@ export function createMediaTaskStore(
   createMediaTask(taskId: string, projectId: string, info?: CreateMediaTaskInfo): LiveMediaTask;
   liveTaskWritingOutput(projectId: string, outputKey: string): LiveMediaTask | null;
   stopRunTasks(runId: string): void;
+  stopProjectTasks(projectId: string): void;
   persistMediaTask(task: LiveMediaTask): void;
   appendTaskProgress(task: LiveMediaTask, line: string): void;
   notifyTaskWaiters(task: LiveMediaTask): void;
@@ -160,11 +169,20 @@ export function createMediaTaskStore(
     return null;
   }
 
-  /** The user stopped this turn: what it was still making stops too, where that is possible. */
-  function stopRunTasks(runId: string): void {
+  function stopTasks(owned: (task: LiveMediaTask) => boolean): void {
     for (const task of mediaTasks.values()) {
-      if (task.runId === runId && !MEDIA_TERMINAL_STATUSES.has(task.status)) task.stop?.();
+      if (owned(task) && !MEDIA_TERMINAL_STATUSES.has(task.status)) task.stop?.();
     }
+  }
+
+  /** The turn is over for the user (`cancelEndsMedia`): what it was still making stops too, where that is possible. */
+  function stopRunTasks(runId: string): void {
+    stopTasks(task => task.runId === runId);
+  }
+
+  /** The game is deleted: so does everything still made for it, whichever turn asked for it, or the user. */
+  function stopProjectTasks(projectId: string): void {
+    stopTasks(task => task.projectId === projectId);
   }
 
   function persistMediaTask(task: LiveMediaTask): void {
@@ -243,6 +261,7 @@ export function createMediaTaskStore(
     createMediaTask,
     liveTaskWritingOutput,
     stopRunTasks,
+    stopProjectTasks,
     persistMediaTask,
     appendTaskProgress,
     notifyTaskWaiters,

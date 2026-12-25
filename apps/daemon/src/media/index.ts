@@ -63,6 +63,7 @@ import { createHash } from 'node:crypto';
 import { execFile as execFileCb, spawn } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { Agent as UndiciAgent } from 'undici';
@@ -134,7 +135,7 @@ type DesktopFrameRenderer = (
   input: DesktopRenderFramesInput,
 ) => Promise<DesktopRenderFramesResult>;
 export type ImageRef = { path: string; abs: string; mime: string; size: number; dataUrl: string };
-type MediaRequestInit = Pick<RequestInit, 'dispatcher'>;
+type MediaRequestInit = Pick<RequestInit, 'dispatcher' | 'signal'>;
 type MediaContext = {
   surface: MediaSurface;
   /**
@@ -235,6 +236,16 @@ class StubProviderDisabledError extends Error {
       `provider not configured: ${model}. Add your API key in ${SETTINGS_MEDIA_PROVIDERS_PATH} to enable real generation.`,
     );
     this.name = 'StubProviderDisabledError';
+  }
+}
+
+/** The user stopped work made with their own key or on this computer. Nobody here knows that it cost nothing. */
+class MediaCancelledError extends Error {
+  code = 'MEDIA_CANCELLED';
+  status = 499;
+  constructor() {
+    super('Stopped by the user. The provider may still charge for a request it had already accepted.');
+    this.name = 'MediaCancelledError';
   }
 }
 
@@ -414,7 +425,7 @@ export async function generateMedia(args: GenerateMediaFileArgs & {
   const file = await generateMediaFile({ ...rest, count: 1, ...(sheetBackground ? { background: sheetBackground } : {}) });
   if (file.providerError || file.usedStubFallback || file.intentionalStub) return file;
   const cut = await writeImageSheetPieces({ projectsRoot: args.projectsRoot, projectId: args.projectId, metadata: args.metadata,
-    sheetName: file.name, plan: sheet });
+    sheetName: file.name, plan: sheet, beforeWrite: () => { if (args.signal?.aborted) throw new MediaCancelledError(); } });
   return withImageNote({ ...file, sheet: cut.sheet, pieces: cut.pieces, warnings: [...(file.warnings ?? []), ...cut.warnings] });
 }
 
@@ -705,6 +716,7 @@ async function generateMediaFile(args: {
       ? reshapeWrittenImage(delivered, shapeHosted, { projectsRoot, projectId, metadata: args.metadata, onBytesWritten: args.onBytesWritten })
       : delivered;
   }
+  if (args.signal?.aborted) throw new MediaCancelledError();
   const wireModel = await resolveModelAlias(projectRoot, canonicalModel);
   const ctx: MediaContext = {
     surface,
@@ -735,7 +747,7 @@ async function generateMediaFile(args: {
     // Resolved reference image for i2v / image-edit flows. `null` when
     // the agent didn't pass --image. See resolveProjectImage below.
     imageRef,
-    requestInit: requestInit || {},
+    requestInit: { ...requestInit, ...(args.signal ? { signal: args.signal } : {}) },
     imageRefs,
     projectRoot,
     workspaceId,
@@ -968,6 +980,8 @@ async function generateMediaFile(args: {
       intentionalStub = true;
     }
   } catch (err) {
+    // First, so that a stopped picture never gets a placeholder file.
+    if (args.signal?.aborted) throw new MediaCancelledError();
     // Stub-disabled errors are intentional — propagate so the daemon
     // maps them to 503 and the CLI surfaces a clear "configure a real
     // provider" message rather than writing fake bytes.
@@ -1035,6 +1049,10 @@ async function generateMediaFile(args: {
   // Recheck after generation: a provider can change the extension, and the
   // project tree can change while a slow generation is in flight.
   const finalTarget = await resolveProjectWritePath(projectsRoot, projectId, finalOut, args.metadata);
+  // A HyperFrames render runs to its end; its video must not land in a stopped game either.
+  if (args.signal?.aborted) throw new MediaCancelledError();
+  // Fails when the game's folder is gone: a picture must not bring back a game that is being deleted.
+  await stat(dir);
   await mkdir(path.dirname(finalTarget), { recursive: true });
   await writeFile(finalTarget, bytes);
   const st = await stat(finalTarget);
@@ -1212,6 +1230,8 @@ function withMediaRequestInit(
   return {
     ...ctx.requestInit,
     ...init,
+    // A request with a time limit of its own still ends when the user stops it.
+    ...(ctx.requestInit.signal && init.signal ? { signal: AbortSignal.any([ctx.requestInit.signal, init.signal]) } : {}),
   };
 }
 
@@ -1430,6 +1450,7 @@ async function renderCustomOpenAIImage(ctx: MediaContext, credentials: ProviderC
       providerId: 'custom-image',
       ...summary,
     }),
+    { sleep: (delayMs) => sleep(delayMs, ctx.requestInit.signal) },
   );
   const data = await parseOpenAICompatibleJson(resp, 'custom image');
   const bytes = await bytesFromOpenAICompatibleData(data, 'custom image', ctx.requestInit);
@@ -1807,7 +1828,7 @@ async function renderVolcengineVideo(ctx: MediaContext, credentials: ProviderCon
     onProgress(`volcengine ${mode} task ${taskId} accepted; polling status…`);
   }
   while (Date.now() - startedAt < maxMs) {
-    await sleep(4000);
+    await sleep(4000, ctx.requestInit.signal);
     const pollResp = await fetch(`${baseUrl}/contents/generations/tasks/${encodeURIComponent(taskId)}`, withMediaRequestInit(ctx, {
       headers: { 'authorization': `Bearer ${credentials.apiKey}` },
     }));
@@ -2030,6 +2051,7 @@ async function renderNanoBananaImage(ctx: MediaContext, credentials: ProviderCon
       providerId: 'nanobanana',
       ...summary,
     }),
+    { sleep: (delayMs) => sleep(delayMs, ctx.requestInit.signal) },
   );
   const text = await resp.text();
   if (!resp.ok) {
@@ -2398,7 +2420,7 @@ async function renderOpenRouterVideo(
 
   while (Date.now() - startedAt < maxMs) {
     if (pollIntervalMs > 0) {
-      await sleep(pollIntervalMs);
+      await sleep(pollIntervalMs, ctx.requestInit.signal);
     }
     const pollResp = await fetch(pollingUrl, withMediaRequestInit(ctx, {
       headers: {
@@ -2581,7 +2603,7 @@ async function renderLeonardoImage(ctx: MediaContext, credentials: ProviderConfi
   let imageUrl: string | null = null;
 
   while (Date.now() - startedAt < maxPollMs) {
-    await new Promise(resolve => setTimeout(resolve, pollIntervalMs));
+    await sleep(pollIntervalMs, ctx.requestInit.signal);
 
     const pollResp = await fetch(`${baseUrl}/generations/${generationId}`, withMediaRequestInit(ctx, {
       headers: {
@@ -2695,7 +2717,7 @@ async function renderGrokVideo(ctx: MediaContext, credentials: ProviderConfig, o
       onProgress(`grok ${mode} task ${requestId} accepted; polling status…`);
     }
     while (Date.now() - startedAt < maxMs) {
-      await sleep(4000);
+      await sleep(4000, ctx.requestInit.signal);
       const pollResp = await fetch(`${baseUrl}/videos/${encodeURIComponent(requestId)}`, withMediaRequestInit(ctx, {
         headers: { 'authorization': `Bearer ${credentials.apiKey}` },
       }));
@@ -3696,7 +3718,7 @@ async function renderAIHubMixVideo(
   let directUrl: string | null = null;
   let done = false;
   while (Date.now() - startedAt < maxMs) {
-    await sleep(4000);
+    await sleep(4000, ctx.requestInit.signal);
     const pollResp = await fetch(`${baseUrl}/videos/${encodeURIComponent(taskId)}`, withMediaRequestInit(ctx, {
       headers: { ...aihubmixHeaders(credentials.apiKey) },
     }));
@@ -3937,6 +3959,7 @@ async function falQueueRun(
   apiKey: string,
   input: Record<string, unknown>,
   maxMs: number,
+  signal: AbortSignal | null,
   onProgress?: ProgressFn,
   modelLabel?: string,
 ): Promise<any> {
@@ -3946,6 +3969,7 @@ async function falQueueRun(
     method: 'POST',
     headers: { ...authHeader, 'content-type': 'application/json' },
     body: JSON.stringify(input),
+    signal,
   });
   const submitText = await submitResp.text();
   if (!submitResp.ok) {
@@ -3975,9 +3999,9 @@ async function falQueueRun(
 
   let firstPoll = true;
   while (Date.now() - startedAt < maxMs) {
-    if (!firstPoll) await sleep(3000);
+    if (!firstPoll) await sleep(3000, signal);
     firstPoll = false;
-    const statusResp = await fetch(statusUrl, { headers: authHeader });
+    const statusResp = await fetch(statusUrl, { headers: authHeader, signal });
     const statusText = await statusResp.text();
     if (!statusResp.ok) {
       throw new Error(`fal poll ${statusResp.status}: ${truncate(statusText, 240)}`);
@@ -3992,7 +4016,7 @@ async function falQueueRun(
       onProgress(`fal task ${requestId.slice(0, 8)} status=${lastStatus} (${elapsed}s)`);
     }
     if (lastStatus === 'COMPLETED') {
-      const resultResp = await fetch(resultUrl, { headers: authHeader });
+      const resultResp = await fetch(resultUrl, { headers: authHeader, signal });
       const resultText = await resultResp.text();
       if (!resultResp.ok) {
         throw new Error(`fal result ${resultResp.status}: ${truncate(resultText, 240)}`);
@@ -4034,6 +4058,7 @@ async function renderFalImage(ctx: MediaContext, credentials: ProviderConfig): P
     throw new Error(`no media gateway API key — pick another model or connect a provider in ${SETTINGS_MEDIA_PROVIDERS_PATH}`);
   }
   const queueBase = falQueueBase((credentials.baseUrl || 'https://fal.run').replace(/\/$/, ''));
+  const { signal = null } = ctx.requestInit;
   const endpoint = FAL_ENDPOINTS[ctx.model] ?? ctx.model;
   const aspectRatio = ctx.aspect ?? '1:1';
 
@@ -4052,13 +4077,13 @@ async function renderFalImage(ctx: MediaContext, credentials: ProviderConfig): P
     input.image_url = ctx.imageRef.dataUrl;
   }
 
-  const result = await falQueueRun(endpoint, queueBase, credentials.apiKey, input, falMaxPollMs(5 * 60 * 1000));
+  const result = await falQueueRun(endpoint, queueBase, credentials.apiKey, input, falMaxPollMs(5 * 60 * 1000), signal);
 
   const imageEntry = Array.isArray(result?.images) ? result.images[0] : null;
   if (!imageEntry?.url) {
     throw new Error(`fal image missing images[0].url: ${truncate(JSON.stringify(result), 200)}`);
   }
-  const dlResp = await fetch(imageEntry.url);
+  const dlResp = await fetch(imageEntry.url, { signal });
   if (!dlResp.ok) throw new Error(`fal image download ${dlResp.status}`);
   const bytes = Buffer.from(await dlResp.arrayBuffer());
   const sizeLabel = FAL_IMAGE_USES_ASPECT_RATIO.has(endpoint) ? aspectRatio : (FAL_IMAGE_SIZES[aspectRatio] ?? 'square_hd');
@@ -4088,13 +4113,14 @@ async function renderFalModel3d(ctx: MediaContext, credentials: ProviderConfig, 
   }
   if (!ctx.imageRef?.dataUrl) throw new Error('a 3D model needs a reference image: pass --image <project-relative path>');
   const queueBase = falQueueBase((credentials.baseUrl || 'https://fal.run').replace(/\/$/, ''));
+  const { signal = null } = ctx.requestInit;
   const known = FAL_MODEL3D[ctx.model];
   const endpoint = known?.endpoint ?? ctx.model;
   const result = await falQueueRun(endpoint, queueBase, credentials.apiKey, { image_url: ctx.imageRef.dataUrl, ...known?.input },
-    falMaxPollMs(10 * 60 * 1000), onProgress, ctx.model);
+    falMaxPollMs(10 * 60 * 1000), signal, onProgress, ctx.model);
   const url: unknown = result?.model_mesh?.url ?? result?.model_glb?.url;
   if (typeof url !== 'string' || !url) throw new Error(`fal 3D result has no model url: ${truncate(JSON.stringify(result), 200)}`);
-  const download = await fetch(url);
+  const download = await fetch(url, { signal });
   if (!download.ok) throw new Error(`fal 3D download ${download.status}`);
   const bytes = Buffer.from(await download.arrayBuffer());
   if (!isBinaryGltf(bytes)) throw new Error('fal 3D result is not a binary glTF file');
@@ -4106,6 +4132,7 @@ async function renderFalVideo(ctx: MediaContext, credentials: ProviderConfig, on
     throw new Error(`no media gateway API key — pick another model or connect a provider in ${SETTINGS_MEDIA_PROVIDERS_PATH}`);
   }
   const queueBase = falQueueBase((credentials.baseUrl || 'https://fal.run').replace(/\/$/, ''));
+  const { signal = null } = ctx.requestInit;
   const endpoint = FAL_ENDPOINTS[ctx.model] ?? ctx.model;
   const aspectRatio = ctx.aspect ?? '16:9';
   const durationSec = ctx.length ?? 5;
@@ -4119,10 +4146,10 @@ async function renderFalVideo(ctx: MediaContext, credentials: ProviderConfig, on
     const keyframed = await falQueueRun(endpoint, queueBase, credentials.apiKey, {
       prompt: ctx.prompt || 'The picture comes to life.', image_url: start, ...(end ? { end_image_url: end } : {}),
       duration: durationSec, resolution, prompt_expansion_mode: 'disabled',
-    }, falMaxPollMs(10 * 60 * 1000), onProgress, ctx.model);
+    }, falMaxPollMs(10 * 60 * 1000), signal, onProgress, ctx.model);
     const url: string | null = keyframed?.video?.url ?? null;
     if (!url) throw new Error(`fal video missing video.url: ${truncate(JSON.stringify(keyframed), 200)}`);
-    const response = await fetch(url);
+    const response = await fetch(url, { signal });
     if (!response.ok) throw new Error(`fal video download ${response.status}`);
     const bytes = Buffer.from(await response.arrayBuffer());
     return { bytes, providerNote: `fal/${endpoint} · ${resolution} · ${durationSec}s${ctx.loop ? ' · loop' : ''} · ${bytes.length} bytes`, suggestedExt: '.mp4' };
@@ -4158,7 +4185,7 @@ async function renderFalVideo(ctx: MediaContext, credentials: ProviderConfig, on
 
   const result = await falQueueRun(
     endpoint, queueBase, credentials.apiKey, input,
-    falMaxPollMs(10 * 60 * 1000), onProgress, ctx.model,
+    falMaxPollMs(10 * 60 * 1000), signal, onProgress, ctx.model,
   );
 
   const videoUrl: string | null =
@@ -4168,7 +4195,7 @@ async function renderFalVideo(ctx: MediaContext, credentials: ProviderConfig, on
   if (!videoUrl) {
     throw new Error(`fal video missing video.url: ${truncate(JSON.stringify(result), 200)}`);
   }
-  const dlResp = await fetch(videoUrl);
+  const dlResp = await fetch(videoUrl, { signal });
   if (!dlResp.ok) throw new Error(`fal video download ${dlResp.status}`);
   const bytes = Buffer.from(await dlResp.arrayBuffer());
   const durationPart = effectiveDurationLabel ? ` · ${effectiveDurationLabel}${durationSnappedNote}` : '';
@@ -4748,6 +4775,7 @@ function truncate(s: unknown, n: number): string {
   return v.slice(0, n - 1) + '…';
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+/** Rejects at once when the request is stopped, so nothing more is sent. */
+function sleep(ms: number, signal: MediaRequestInit['signal']): Promise<void> {
+  return delay(ms, undefined, signal ? { signal } : {});
 }

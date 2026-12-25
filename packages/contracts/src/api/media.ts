@@ -469,6 +469,8 @@ const MEDIA_FAILURE_NEXT_STEP_BY_CODE: Readonly<Record<string, MediaFailureNextS
   CODEX_IMAGE_NO_OUTPUT: 'switch-model',
   CODEX_IMAGE_TIMEOUT: 'retry-later',
   CODEX_IMAGE_CANCELLED: 'retry-later',
+  // The same, for a picture, sound, video or model made with the user's own key.
+  MEDIA_CANCELLED: 'retry-later',
   CODEX_IMAGE_FAILED: 'retry-later',
   // Codex's model is not offered to this sign-in: every image fails the same
   // way until the user picks another Codex model. Retrying cannot help.
@@ -515,6 +517,11 @@ const MEDIA_FAILURE_NEXT_STEP_BY_CODE: Readonly<Record<string, MediaFailureNextS
   OPENPIXO_CONTENT_BLOCKED: 'revise-request',
   OPENPIXO_VENDOR_INPUT_REJECTED: 'revise-request',
 };
+
+/** Whether the user stopped this piece of art: nothing failed, so nothing is reported as a failure. */
+export function isStoppedMediaError(error: Pick<MediaFailureSignal, 'code'> | null | undefined): boolean {
+  return error?.code === 'CODEX_IMAGE_CANCELLED' || error?.code === 'MEDIA_CANCELLED';
+}
 
 /**
  * Provider adapters throw a uniform `"<tag> <status>: <body>"` sentence

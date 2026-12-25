@@ -94,6 +94,8 @@ export interface PlanTurnInput {
 export interface PlanTurnFacts {
   /** For the cached part of the prompt; the same for the whole conversation. */
   approvedPlan: string;
+  /** The plan as it stands. */
+  planNow: string;
   /** For this turn only. */
   note: string;
   /** The turn works on the game's stages. One that cannot write, or beside another chat that builds, is given no work. */
@@ -265,6 +267,17 @@ export class GamePlanKeeper {
     });
   }
 
+  /** The plan as it stands, as text, with what the turn at work already wrote into the file. Null for a game whose plan the app does not keep. */
+  planNow(projectId: string): Promise<string | null> {
+    return this.inOrder(projectId, async () => {
+      const loaded = this.load(projectId);
+      if (!loaded) return null;
+      const { record, folder } = loaded;
+      const written = this.read(record, await readPlanFile(folder).catch(() => null))?.document;
+      return renderGamePlanText(gamePlanInForce(written ?? record.document, record.changes));
+    });
+  }
+
   /** The user just approved the plan. */
   approved(projectId: string): Promise<void> {
     return this.inOrder(projectId, async () => {
@@ -332,6 +345,7 @@ export class GamePlanKeeper {
       if (conversationId !== null && !snapshot && active) this.store.saveSnapshot(conversationId, input.agentId, inForce);
       return {
         approvedPlan: renderGamePlanText(snapshot ?? inForce),
+        planNow: renderGamePlanText(inForce),
         builds: open?.holds === true,
         note: renderGamePlanProgressNote({
           view: planView(record, { file: this.stateOf(record, null), checkedByUser: await this.checkedByUser(project.metadata, folder) }),
@@ -410,7 +424,7 @@ export class GamePlanKeeper {
   /** The message the run answers, with what the user added while it worked. */
   private request(open: OpenPlanRun, position: number | undefined, at: number): GamePlanChangeRequest | null {
     if (!open.conversationId || position === undefined) return null;
-    const asked = this.deps.db.prepare(`SELECT id, content FROM messages WHERE conversation_id = ? AND role = 'user' AND position < ? ORDER BY position DESC LIMIT 1`)
+    const asked = this.deps.db.prepare(`SELECT id, content FROM messages WHERE conversation_id = ? AND role = 'user' AND steered_run_id IS NULL AND position < ? ORDER BY position DESC LIMIT 1`)
       .get(open.conversationId, position) as { id: string; content: string } | undefined;
     const added = this.deps.db.prepare(`SELECT content FROM messages WHERE conversation_id = ? AND role = 'user' AND position > ? AND created_at <= ? ORDER BY position`)
       .all(open.conversationId, position, at) as Array<{ content: string }>;

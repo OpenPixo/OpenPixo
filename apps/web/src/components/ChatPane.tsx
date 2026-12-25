@@ -1,5 +1,6 @@
 import { PRODUCT_NAME, gamePlanIsPending, pendingAgentReconnect } from '@openpixo/contracts';
 import { Button, ConfirmDialog } from '@openpixo/components';
+import type { QueueHold } from '../runtime/chat/queue-hold';
 import { queuedLeadingAction, type QueuedLeadingAction } from '../runtime/chat/queue-leading-action';
 import { genreValue, kickoffPrompt, setupToDraft } from './new-game/wizard-state';
 import { conversationMetaLabel } from '../runtime/chat/conversation-time';
@@ -139,7 +140,7 @@ import {
   type NextStepActionsVariant,
 } from './NextStepActions';
 
-import { daemonFailureVerdictFrom, formatModelWindowRetryAt, isReconnectOwnedFailure, resolveRunErrorCardDescription, resolveRunFailureUi, RUN_FAILURE_FALLBACK_MESSAGE_KEY } from '../runtime/failure-guidance';
+import { daemonFailureVerdictFrom, formatModelWindowRetryAt, formatUsageLimitReset, isReconnectOwnedFailure, resolveRunErrorCardDescription, resolveRunFailureUi, RUN_FAILURE_FALLBACK_MESSAGE_KEY } from '../runtime/failure-guidance';
 
 
 import {
@@ -310,8 +311,8 @@ interface Props {
   queuedMidTurnSteering?: boolean;
   /** A turn is running in this conversation (the queue row's leading face depends on it). */
   queuedTurnInFlight?: boolean;
-  /** The last turn was stopped or failed, so the queue waits for the user to send one. */
-  queueHeld?: boolean;
+  /** Why the queue waits for the user (`runtime/chat/queue-hold`). */
+  queueHold?: QueueHold | null;
   /** Why steering is unavailable right now. Threaded but not rendered — see
    *  `QueuedSendStrip`'s docblock for why it is kept. */
   steerBlockedReason?: string | null;
@@ -694,7 +695,7 @@ export function ChatPane({
   onSteerQueuedSend,
   queuedMidTurnSteering = false,
   queuedTurnInFlight,
-  queueHeld,
+  queueHold,
   steerBlockedReason,
   onRequestOpenFile,
   onRequestPluginDetails,
@@ -1489,14 +1490,14 @@ export function ChatPane({
   // causes are themselves translated, and `failure-guidance` has no `t`. Resolved
   // here, next to `{agent}`, so the mapping table stays free of copy.
   const runFailureMessageVars = (() => {
-    const base = runFailureUi?.messageVars?.retryAt
-      ? {
-          ...runFailureUi.messageVars,
-          retryAt: formatModelWindowRetryAt(runFailureUi.messageVars.retryAt, locale),
-        }
-      : runFailureUi?.messageVars;
+    const { retryAt, reset } = runFailureUi?.messageVars ?? {};
+    const base = {
+      ...runFailureUi?.messageVars,
+      ...(retryAt ? { retryAt: formatModelWindowRetryAt(retryAt, locale) } : {}),
+      ...(reset ? { reset: formatUsageLimitReset(reset, locale) } : {}),
+    };
     if (!runFailureUi?.messageCauseKey) return base;
-    return { ...(base ?? {}), cause: t(runFailureUi.messageCauseKey) };
+    return { ...base, cause: t(runFailureUi.messageCauseKey) };
   })();
   /**
    * 标题和正文名的是**同一件事**,所以取值只有一份。
@@ -4077,7 +4078,7 @@ export function ChatPane({
                   }
                 : undefined}
               turnInFlight={queuedTurnInFlight ?? streaming}
-              held={queueHeld}
+              hold={queueHold}
               midTurnSteering={queuedMidTurnSteering}
               steerBlockedReason={steerBlockedReason ?? null}
             />
@@ -5232,7 +5233,7 @@ function queuedTipPlacement(
   onSendNow,
   onSteer,
   turnInFlight = false,
-  held = false,
+  hold = null,
   midTurnSteering = false,
   steerBlockedReason,
   onExpandedChange,
@@ -5257,8 +5258,8 @@ function queuedTipPlacement(
   onSteer?: (id: string) => void;
   /** A turn is running in this conversation right now. */
   turnInFlight?: boolean;
-  /** The last turn was stopped or failed, so nothing goes out until the user sends one. */
-  held?: boolean;
+  /** Why nothing goes out until the user sends one. Null: they go out by themselves. */
+  hold?: QueueHold | null;
   /**
    * The daemon's answer (`AgentInfo.midTurnSteering`): this agent's running
    * turn can take a message. Picks the leading button's face with
@@ -5382,7 +5383,7 @@ function queuedTipPlacement(
       containerRef={containerRef}
       onExpandedChange={onExpandedChange}
       label={`${t('chat.queuedHeader')} · ${items.length}`}
-      hint={t(held ? 'chat.queuedHeld' : 'chat.queuedWhileOpen')}
+      hint={t(hold === 'asked' ? 'chat.queuedHeldAsked' : hold ? 'chat.queuedHeld' : 'chat.queuedWhileOpen')}
       dragging={Boolean(dragState)}
       onDragLeave={(event) => {
         const related = event.relatedTarget;

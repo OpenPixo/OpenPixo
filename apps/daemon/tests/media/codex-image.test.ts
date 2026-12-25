@@ -271,6 +271,7 @@ describe('Codex image CLI adapter (fake executable only)', () => {
     await mkdir(path.join(generated, 'users-own-thread'), { recursive: true });
     await writeFile(path.join(generated, 'users-own-thread', 'cat.png'), 'cat');
     const projectsRoot = path.join(root, 'projects');
+    await mkdir(path.join(projectsRoot, 'game'), { recursive: true });
     const job = { ...options(), projectsRoot, projectId: 'game', output: 'sword.png', references: [] };
     await expect(generateCodexImageFiles({ ...job, discardCodexCopy: true, shape: async () => { throw new Error('cannot shape'); } })).rejects.toThrow('cannot shape');
     expect((await readdir(generated)).sort()).toEqual(['t6-thread', 'users-own-thread']);
@@ -283,6 +284,18 @@ describe('Codex image CLI adapter (fake executable only)', () => {
     expect(await readdir(generated)).toEqual(['users-own-thread']);
     expect(await readdir(path.join(generated, 'users-own-thread'))).toEqual(['cat.png']);
     expect((await readdir(path.join(projectsRoot, 'game'))).sort()).toEqual(['sword.png']);
+  });
+  it.each(['stopped', 'deleted'])('puts no picture into a game that is %s while the picture is being shaped', async how => {
+    const projectsRoot = path.join(root, 'projects');
+    const game = path.join(projectsRoot, 'game');
+    await mkdir(game, { recursive: true });
+    const stop = new AbortController();
+    await expect(generateCodexImageFiles({ ...options({ signal: stop.signal }), projectsRoot, projectId: 'game', output: 'sword.png', references: [],
+      shape: async bytes => {
+        if (how === 'stopped') stop.abort(); else await rm(game, { recursive: true });
+        return { bytes, ext: '.png', warnings: [] } as never;
+      } })).rejects.toMatchObject({ code: how === 'stopped' ? 'CODEX_IMAGE_CANCELLED' : 'ENOENT' });
+    expect(await readdir(how === 'stopped' ? game : projectsRoot)).toEqual([]);
   });
   // A Codex that hung before it drew anything held the game up for 15 minutes.
   it('gives one picture 8 minutes', async () => {

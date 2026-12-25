@@ -60,10 +60,19 @@ export function runProjectGitBytes(folder: string, args: string[], options: { ma
   });
 }
 
+/**
+ * Files named like a Windows device, alone or with an extension, and folders of that name. Git for
+ * Windows cannot read them, and one is enough to fail `git add -A` for the whole project. An agent
+ * makes one with `command > nul` in Git Bash. On other systems these are names like any other.
+ */
+export const DEVICE_NAME_EXCLUSIONS = process.platform !== 'win32' ? []
+  : ['con', 'prn', 'aux', 'nul', 'com[1-9]', 'lpt[0-9]'].flatMap(name => [name, `${name}.*`])
+    .flatMap(name => [`:(exclude,icase,glob)**/${name}`, `:(exclude,icase,glob)**/${name}/**`]);
+
 /** Initialize HEAD/index only after explicit project creation or version-protection opt-in. No hooks run. */
 export async function initializeProjectGit(runGit: ProjectGitRunner, message: string): Promise<void> {
   await runGit(['init', '--quiet']);
-  await runGit(['add', '-A', '--', '.']);
+  await runGit(['add', '-A', '--', '.', ...DEVICE_NAME_EXCLUSIONS]);
   const tree = (await runGit(['write-tree'])).trim();
   const commit = (await runGit(['commit-tree', tree], message + '\n')).trim();
   await runGit(['update-ref', 'HEAD', commit, '']);

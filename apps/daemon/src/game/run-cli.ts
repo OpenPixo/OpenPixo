@@ -30,6 +30,9 @@ export async function runGameRunCli(args: string[]): Promise<void> {
     else {
       console.log(`Game: ${result.status}`);
       if (result.url) console.log(`Preview: ${result.url}`);
+      if (result.usualAddressTaken && (result.status === 'starting' || result.status === 'running')) {
+        console.log("Another program is using this game's usual address, so earlier progress and settings don't show in this run. They are not lost. Stop the game, close the other program and run the game again. Progress from this run is stored separately.");
+      }
       if (result.message) console.log(result.message);
       if (result.installCommand) console.log(`Install dependencies: ${result.installCommand}`);
       if (result.fallback) console.log(`${result.requestedPackageManager} is unavailable; using npm.`);

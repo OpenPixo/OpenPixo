@@ -278,7 +278,7 @@ export function GameRunButton({ controller, disabled }: { controller: GameRunCon
  * What the Run dialog's body used to say, inline under the 游戏 toolbar:
  * failure reasons, dependency install, Node and tool guidance, the engine
  * settings shortcut and technical details. Renders nothing while the run is
- * healthy.
+ * healthy, except why the game's earlier saves are not there.
  */
 export function GameRunNotice({ controller, disabled, onOpenSettings }: {
   controller: GameRunController; disabled?: boolean; onOpenSettings?: () => void;
@@ -298,14 +298,16 @@ export function GameRunNotice({ controller, disabled, onOpenSettings }: {
   const reasonFacts = { manager: dependencyInfo.requestedPackageManager ?? '', actual: run.actualPort ?? '', expected: run.expectedPort ?? '' };
   const reason = run.reasonCode && !installation ? t(gameRunErrorKey(run.reasonCode), reasonFacts) : null;
   const guidance = run.missingToolGuidance ?? [];
+  const addressTaken = run.status === 'running' && run.usualAddressTaken;
   const content = error || reason || installing || installation?.reasonCode || nodeMissing || (showInstallCommand && installCommand)
-    || detail || guidance.length || openFailed || needsDependencies || logTail;
+    || detail || guidance.length || openFailed || needsDependencies || logTail || addressTaken;
   if (!content) return null;
   const tone = !installing && installation?.reasonCode !== 'INSTALL_CANCELLED'
     && (error || run.status === 'failed' || installation?.status === 'failed') ? 'danger' : undefined;
   return <section className={styles.notice} data-tone={tone} data-testid="game-run-notice" aria-label={t('gameRun.title')}>
     {error ? <p role="alert">{t(requestError?.code ? gameRunErrorKey(requestError.code) : 'gameRun.requestFailed')}</p> : null}
     {reason ? <p>{reason}</p> : null}
+    {addressTaken ? <p role="status" data-testid="game-run-address-taken">{t('gameRun.usualAddressTaken')}</p> : null}
     {installation?.reasonCode ? <p role="alert">{t(gameRunErrorKey(installRequestError?.code ?? installation.reasonCode), reasonFacts)}</p> : null}
     {nodeMissing ? <p>{t('gameRun.nodeGuide')}{' '}<a href="https://nodejs.org/en/download" target="_blank" rel="noreferrer">{t('gameRun.nodeDownload')}</a></p> : null}
     {installing && installation && !installation.cancelling ? <p>{t(installation.runAfter ? 'gameRun.installAndRunHint' : 'gameRun.installOnlyHint')}</p> : null}

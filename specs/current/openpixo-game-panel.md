@@ -121,7 +121,9 @@ toolbar: [▶ 运行 | ■ 停止]  [验证]  [试玩 ▾preset]          status
 - **One address per game.** A browser keeps saves and best scores for an
   address, port included, so every run of a project opens on the port of its
   last run and no other project gets that port. When another program holds it,
-  the run takes a second port, which is remembered too.
+  the run takes a second port, which is remembered too. The saves of the first
+  one do not show there, so the notice under the toolbar and `pixo game run` say
+  that nothing is lost and how to get back to them.
 - **Godot** imports the game's files before a run when they changed since the
   last import or there is none, as in a copied game. A failed import is in the
   log and the game starts anyway.

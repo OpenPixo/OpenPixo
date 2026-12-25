@@ -170,6 +170,20 @@ describe('a turn that changes the plan', () => {
     expect(text.length).toBeLessThanOrEqual(401);
   });
 
+  it('names the original request when a turn the user passed a message into is tried again', async () => {
+    const { db } = await open();
+    const failed = await game.begin('More wind please');
+    upsertMessage(db, 'chat', { id: 'passed-in', role: 'user', content: 'and make the lamp flicker', steeredRunId: failed.run.id, createdAt: game.tick() });
+    await game.finish(failed, { status: 'failed' });
+
+    const run = { ...failed.run, id: 'run-again', assistantMessageId: 'reply-again', status: 'running', sideEffectLedger: { writtenFilePaths: new Set<string>() } };
+    upsertMessage(db, 'chat', { id: 'reply-again', role: 'assistant', content: '', runId: run.id, runStatus: 'running', startedAt: game.now(), createdAt: game.tick() });
+    game.active.add(run.id);
+    const retry = { run, messageId: failed.messageId, facts: await game.keeper.startTurn({ projectId: 'game', run, agentId: 'codex', readOnly: false, planTool: false, passive: false }) };
+    await game.finish(retry, { plan: text => text.replace('Wind pushes every jump.', 'Wind pushes twice as hard.') });
+    expect((await game.view()).changes[0]!.request).toEqual({ messageId: failed.messageId, conversationId: 'chat', text: 'More wind please' });
+  });
+
   it('keeps the edit of a turn that failed and tells the next one that it stopped early', async () => {
     await open();
     await game.turn('Make it windier', { plan: text => text.replace('Wind pushes every jump.', 'Wind pushes twice as hard.'), wrote: ['src/wind.ts'], status: 'failed', reply: 'Stage 1 of 3: Crossing' });

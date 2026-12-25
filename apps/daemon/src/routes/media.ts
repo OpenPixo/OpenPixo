@@ -16,7 +16,7 @@ import type { AnalyticsContext } from '../analytics.js';
 import { defaultMediaExecutionPolicy, mediaPolicyDenial } from '../media/policy.js';
 import { formatMediaTaskDiagnostic, mediaFailureLogDetail } from '../media/diagnostics.js';
 import { findMediaModel, hostedModelSurface, type MediaModel } from '../media/models.js';
-import { gamePlanIsPending, ImageOutputSizeError, OPENPIXO_MEDIA_PROVIDER_ID, PRODUCT_CLI_NAME, isOpenPixoRemoveBgService, isOpenPixoVideoService, resolveImageOutputSize } from '@openpixo/contracts';
+import { gamePlanIsPending, ImageOutputSizeError, OPENPIXO_MEDIA_PROVIDER_ID, PRODUCT_CLI_NAME, isOpenPixoRemoveBgService, isOpenPixoVideoService, isStoppedMediaError, resolveImageOutputSize } from '@openpixo/contracts';
 import type { ArtBudgetLedger } from '../game/art-budget.js';
 import { isAgentToken } from '../http/tool-request-auth.js';
 import { requireUserApproval, sendRunStarted } from '../http/user-approval.js';
@@ -63,7 +63,7 @@ import { scaffoldHyperFramesComposition } from '../media/hyperframes-scaffold.js
 import { assignMediaTaskBatches } from '../media/task-batches.js';
 import { mediaTaskErrorFromFailure } from '../media/task-error.js';
 import { resolveSheetRequest } from '../media/sheet-request.js';
-import { mediaOutputKey, type LiveMediaTask } from '../media/task-store.js';
+import { cancelEndsMedia, mediaOutputKey, type LiveMediaTask } from '../media/task-store.js';
 import { sanitizePath } from '../projects.js';
 import type { ImageSheetPlan } from '../media/image-sheet.js';
 import { mergeImageArtStyle } from '../media/art-style.js';
@@ -643,6 +643,8 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
         ...(outputKey ? { outputKey } : {}),
         ...(stopped ? { stop: () => stopped.abort() } : {}),
       });
+      // A turn stopped while its request was being prepared had no task to stop yet.
+      if (options.grant?.runId && cancelEndsMedia(design.runs.get(options.grant.runId))) stopped?.abort();
       // Persist a failed attempt and notify its run without consuming a quote or sending media.
       if ('error' in proxyDispatcher) throw proxyDispatcher.error;
       const requestedProviderId = mediaProviderId(model);
@@ -822,7 +824,9 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
           task.error = mediaTaskErrorFromFailure(err, { model });
           task.endedAt = Date.now();
           persistMediaTask(task);
-          if (analyticsContext && providerRequestSummary) {
+          // What the user stopped did not fail, for the statistics as for the run below.
+          const stoppedByUser = isStoppedMediaError(task.error);
+          if (analyticsContext && providerRequestSummary && !stoppedByUser) {
             captureMediaGenerationResult({
               analyticsContext,
               durationMs: task.endedAt - task.startedAt,
@@ -847,8 +851,8 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
           }));
           // Last, and only after the waiters have been told: the run that asked
           // for this generation must not be able to report itself complete when
-          // the host just watched its deliverable fail. A picture the user stopped did not fail.
-          if (task.error.code !== 'CODEX_IMAGE_CANCELLED') reportFailureToRun(taskId, task.error);
+          // the host just watched its deliverable fail.
+          if (!stoppedByUser) reportFailureToRun(taskId, task.error);
         })
         .finally(() => proxyDispatcher.close());
       closeUnusedProxy = undefined; // The dispatched request owns it now.

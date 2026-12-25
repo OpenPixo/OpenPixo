@@ -1,4 +1,4 @@
-import { initializeProjectGit, runProjectGit, runProjectGitBytes } from './git.js';
+import { DEVICE_NAME_EXCLUSIONS, initializeProjectGit, runProjectGit, runProjectGitBytes } from './git.js';
 import { checkpointRelativePath, literalPathspec, parseUnifiedDiff, splitFileDiffs } from './checkpoint-diff.js';
 import { CHECKPOINT_MAX_UNTRACKED_FILE_BYTES, checkpointStoreExcludes, exceedsCheckpointStoreLimits, type CheckpointStore, type CheckpointStoreLimits } from './checkpoint-store.js';
 import { isReservedProjectFilePath, RESERVED_PROJECT_FILE_SEGMENTS } from '../project-reserved-paths.js';
@@ -7,7 +7,7 @@ import { isPlanFilePath, OLD_PLAN_FILES_GLOB } from './plan-file-names.js';
 import { reportedWriteKeys, writePathKey } from './run-file-writes.js';
 import { warnCheckpointFailureOnce } from './checkpoint-failure-log.js';
 import { createHash, randomUUID } from 'node:crypto';
-import { access, copyFile, lstat, mkdir, mkdtemp, realpath, rename, rm, utimes, writeFile } from 'node:fs/promises';
+import { access, copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { CHECKPOINT_DIFF_LIMITS, GAME_PLAN_FILE } from '@openpixo/contracts';
@@ -94,13 +94,14 @@ const IN_FLIGHT_WRITE_EXCLUSIONS = [':(exclude,glob)**/*.pixo-*.tmp*'];
  *   holds it locked, which failed every checkpoint taken during an export;
  * - `%SystemDrive%/` at the root, which Windows creates when a program the agent starts lacks that
  *   variable (C22), full of cache files another process holds open;
+ * - files Git for Windows cannot read (`DEVICE_NAME_EXCLUSIONS`): one `nul` left a game without undo;
  * - any untracked file over `CHECKPOINT_MAX_UNTRACKED_FILE_BYTES`: an export (`.pck`, `.exe`),
  *   a capture, a build archive. Each new one went into the game's `.git` as another 110 MB object.
  */
 const ENGINE_CACHE_SEGMENTS = ['.godot', '.import'];
 const NEVER_RECORDED_EXCLUSIONS = [
   ...ENGINE_CACHE_SEGMENTS.flatMap(name => [`:(exclude,glob)**/${name}`, `:(exclude,glob)**/${name}/**`]),
-  ':(exclude,glob)**/*.tmp', ':(exclude,glob)%SystemDrive%/**',
+  ':(exclude,glob)**/*.tmp', ':(exclude,glob)%SystemDrive%/**', ...DEVICE_NAME_EXCLUSIONS,
 ];
 const SNAPSHOT_EXCLUSIONS = [...UNRECORDED_PATH_EXCLUSIONS, ...IN_FLIGHT_WRITE_EXCLUSIONS, ...NEVER_RECORDED_EXCLUSIONS];
 export { CHECKPOINT_MAX_UNTRACKED_FILE_BYTES };
@@ -117,6 +118,11 @@ const STAT_CACHE_BUILD_TIMEOUT_MS = 10 * 60_000;
 const statCacheBuilds = new Map<string, Promise<void>>();
 
 const WORKING_TREE_READ_ATTEMPTS = 3;
+
+/** Windows wants CRLF in these. An undo leaves them as Git writes them. */
+const WINDOWS_SCRIPT = /\.(?:bat|cmd)$/iu;
+/** A larger file is hardly text: its line endings are not looked at. */
+const LINE_ENDINGS_MAX_BYTES = 5 * 1024 ** 2;
 
 /** Git's own words when an index names an object the repository does not have. */
 function namesMissingObject(error: unknown): boolean {
@@ -908,8 +914,10 @@ export class ProjectCheckpoints {
     return { status: 'available', checkpoints: (await this.records()).slice(0, RETENTION).map(entry => entry.checkpoint), busy: await this.busy() };
   }
 
-  async snapshot(input: SnapshotInput): Promise<ProjectCheckpoint | null> {
-    return this.edit(snapshot => snapshot(input));
+  /** With `timeoutMs` it has a clock of its own, which starts at the project's turn: waiting for the operations before it costs nothing. */
+  async snapshot(input: SnapshotInput, timeoutMs?: number): Promise<ProjectCheckpoint | null> {
+    if (timeoutMs === undefined) return this.edit(snapshot => snapshot(input));
+    return this.exclusive(() => new ProjectCheckpoints(this.folder, AbortSignal.timeout(timeoutMs), this.store, this.planKept).snapshotUnderLock(input));
   }
 
   /** Keep the read, optional snapshot and final replacement in the same queue
@@ -1180,6 +1188,7 @@ export class ProjectCheckpoints {
       }
       if (leave.length) target = await this.overlayTree(target, backupTree, leave);
       const restoredFiles = await this.changes(backupTree, target, this.planKept);
+      const unix = await this.withLineEndings('lf', restoredFiles.filter(change => change.status === 'modified' && !WINDOWS_SCRIPT.test(change.path)).map(change => change.path));
       await this.withIndex(async index => {
         if (await this.workingTree(index) !== backupTree) {
           throw new CheckpointError('CHECKPOINT_WORKTREE_CONFLICT', 'Files changed after the pre-restore snapshot; no files were restored');
@@ -1196,8 +1205,36 @@ export class ProjectCheckpoints {
           throw Object.assign(new CheckpointError('CHECKPOINT_WORKTREE_CONFLICT', 'Files changed during restore or an ignored file blocks the snapshot; the pre-restore checkpoint is retained'), { cause: error });
         }
       });
+      await this.keepUnixLineEndings(unix, target);
       return { checkpoint: entry.checkpoint, backupCheckpoint, restoredFiles, ...(scope === 'run' ? { keptFiles: kept } : {}) };
     });
+  }
+
+  private async withLineEndings(endings: 'lf' | 'crlf', files: readonly string[]): Promise<string[]> {
+    const found: string[] = [];
+    for (const file of files) if (await lineEndings(path.join(this.folder, file)) === endings) found.push(file);
+    return found;
+  }
+
+  /**
+   * In a game's own repository Git follows the user's settings, and Git for Windows then writes LF as
+   * CRLF; so does a `.gitattributes` with `text=auto` anywhere. `files` had LF before the undo wrote
+   * them: those with CRLF now are written again as stored, unless the game asks for CRLF by name
+   * (`eol=crlf`). A checkpoint does not say what a file had before its run, so one that the run itself
+   * turned from CRLF into LF stays LF. The contents are back by now: this never fails the undo.
+   */
+  private async keepUnixLineEndings(files: readonly string[], target: string): Promise<void> {
+    try {
+      const converted = await this.withLineEndings('crlf', files);
+      if (!converted.length) return;
+      // A fresh index knows no file's size and time, so Git takes none of them for up to date.
+      await this.withIndex(async index => {
+        await this.git(['read-tree', target], index);
+        await this.git(['-c', 'core.autocrlf=input', 'checkout-index', '--force', '-z', '--stdin'], index, `${converted.join('\0')}\0`);
+      });
+    } catch (error) {
+      warnCheckpointFailureOnce((message, detail) => console.warn(message, detail), this.folder, '[checkpoints] could not keep the line endings of undone files', {}, error);
+    }
   }
 
   /** Explicitly opted-in initialization is the only operation allowed to create HEAD/index. */
@@ -1232,6 +1269,17 @@ async function removeDisposableIndex(index: string): Promise<void> {
     try { await rm(file, { force: true, maxRetries: 3, retryDelay: 100 }); }
     catch { /* Best effort, see above. */ }
   }
+}
+
+/** `crlf` with at least one CRLF, `lf` with only LF; null without line breaks, and for what is no text file. */
+async function lineEndings(file: string): Promise<'lf' | 'crlf' | null> {
+  try {
+    const found = await lstat(file);
+    if (!found.isFile() || found.size > LINE_ENDINGS_MAX_BYTES) return null;
+    const bytes = await readFile(file);
+    if (bytes.includes(0) || !bytes.includes('\n')) return null;
+    return bytes.includes('\r\n') ? 'crlf' : 'lf';
+  } catch { return null; }
 }
 
 /** Keeps a snapshot's index for the next one. Best effort: without it the next read is only slower. */

@@ -31,15 +31,17 @@ it('places each new message in front without discarding older queued messages', 
   expect(screen.getAllByRole('button', { name: '立即发送' })).toHaveLength(4);
 });
 
-it('says when queued messages go out, and why they wait after a turn that did not finish', () => {
-  const strip = (props: { items: Array<typeof one>; held?: boolean }) => (
+it('says when queued messages go out, and why they wait for the user', () => {
+  const strip = (props: { items: Array<typeof one>; hold?: 'unfinished' | 'asked' }) => (
     <I18nProvider initial="zh-CN"><QueuedSendStrip {...callbacks()} {...props} /></I18nProvider>
   );
   const { rerender } = render(strip({ items: [one] }));
   expect(screen.getByTestId('chat-queued-send-hint').textContent).toBe('这个对话打开时，消息会依次发送。');
-  rerender(strip({ items: [one], held: true }));
+  rerender(strip({ items: [one], hold: 'unfinished' }));
   expect(screen.getByTestId('chat-queued-send-hint').textContent).toBe('上一轮没有完成，先不自动发送。点“立即发送”继续。');
-  rerender(strip({ items: [], held: true }));
+  rerender(strip({ items: [one], hold: 'asked' }));
+  expect(screen.getByTestId('chat-queued-send-hint').textContent).toBe('上一轮在等你回答，先不自动发送。回答后会继续，或点“立即发送”。');
+  rerender(strip({ items: [], hold: 'unfinished' }));
   expect(screen.queryByTestId('chat-queued-send-hint')).toBeNull();
 });
 

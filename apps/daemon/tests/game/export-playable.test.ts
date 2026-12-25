@@ -97,6 +97,22 @@ describe('a playable single-file export', () => {
     expect(new Function('location', `return ${expression}`)({ href: 'file:///C:/Games/farm.html' })).toBe('file:///C:/Games/assets/hero.png');
   });
 
+  // The address was put into the raw text, so its double quotes ended a string that only mentions it and the file opened blank.
+  it('leaves the same words alone in a string, a regular expression and a comment', () => {
+    const page = '<html><head><script type="module" src="./assets/index.js"></script></head><body></body></html>';
+    const words = 'const note="needs import.meta.url",rule=/import.meta.url/,other=note.import?.meta.url;/* import.meta.url */';
+    const { html } = buildPlayableHtml(page, files(`${words}const hero=\`import.meta.url ${'${new URL("hero.png",import.meta.url).href}'}\`;`));
+    expect(html).toContain(words);
+    const expression = /const hero=(.+?);<\/script>/u.exec(html)![1]!;
+    expect(new Function('location', `return ${expression}`)({ href: 'file:///C:/Games/farm.html' })).toBe('import.meta.url file:///C:/Games/assets/hero.png');
+  });
+
+  it('still fills in the address in a script the parser cannot read', () => {
+    const page = '<html><head><script type="module" src="./assets/index.js"></script></head><body></body></html>';
+    const { html } = buildPlayableHtml(page, files('@sealed class Hero{};const at=import.meta.url;'));
+    expect(html).toContain('const at=new URL("assets/index.js",location.href).href;');
+  });
+
   it('refuses a game split into several script files, which file:// cannot load', () => {
     const split = files('import{a}from"./vendor.js";a();');
     split.set('assets/vendor.js', Buffer.from('export const a=()=>{};'));

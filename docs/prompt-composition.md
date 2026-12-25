@@ -279,7 +279,8 @@ and two steps never share a form. A step is never skipped because Game setup ans
   gameplay form and offer its optional twists there (2026-12-02: linked only from the skill, Flash
   never opened it in planning).
 - Gameplay also settles what the idea asks of the player and why to play again. The written plan
-  names the finishing parts, and the last build stage builds and checks them. See
+  gives the engine a line of its own and names the finishing parts, and the last build stage builds
+  and checks them and rewrites `README.md` for this game. See
   [the five steps](game-planning.md#the-five-steps-in-chat).
 - `gameIs3d` decides what is said about characters: by the saved view, else by the starter the approved
   plan names, else by the project's own (`templateId`, or Three.js). A 3D plan says how characters and props are made, and a 3D build is told to
@@ -384,7 +385,11 @@ style reference does not show, it makes that screen's layout image with the stag
 --compare <image>` and names the image in the project notes. Before generating art it lists
 what it will make (and the credits, when budget-paid) and waits for the user's OK. The starters
 follow while no engine exists, or when the approved plan names another starter than the project's own
-(`plannedStarters`): `pixo game scaffold` then [replaces it](game-planning.md#plan-state-and-the-gate). When somebody
+(`plannedStarters`): `pixo game scaffold` then [replaces it](game-planning.md#plan-state-and-the-gate). Which of two engines
+a line asks for ("from A to B", "A, not B") is for the agent to read: it gets both facts and no order. Every starter copied
+in is noted in `metadata.gamePlan.starters` with what the plan in force said of the engine then (`planEngineLines`). Nothing
+is offered while the plan still says that. Undoing a swap, or undoing that undo, brings the starter of that time back with its
+files (`restoreGameStateWith`), so a swap can be made again. When somebody
 has changed the old starter, the command refuses and the agent asks the user before it replaces anything by hand. Both planning and building use the same catalogue
 filter. The composer matches the saved genre with `gameGenreId` and checks view and
 systems with `gameTemplateMatchesSetup`. Engines whose starters all conflict drop

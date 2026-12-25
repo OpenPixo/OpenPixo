@@ -1,22 +1,74 @@
+import type { GamePlanState } from '@openpixo/contracts';
 import { describe, expect, it } from 'vitest';
-import { queueWaitsForUser } from '../../../src/runtime/chat/queue-hold';
+import { queueHold, replyBeingAnswered } from '../../../src/runtime/chat/queue-hold';
 import type { ChatMessage } from '../../../src/types';
 
 const user = (extra: Partial<ChatMessage> = {}): ChatMessage => ({ id: 'u', role: 'user', content: 'go', createdAt: 1, ...extra });
 const reply = (runStatus: ChatMessage['runStatus'], content = 'ok'): ChatMessage => ({ id: 'a', role: 'assistant', content, createdAt: 2, startedAt: 2, runId: 'r', runStatus });
 
-describe('queueWaitsForUser', () => {
+const FORM = '<question-form id="look" title="Look">\n{"questions":[{"id":"q","label":"Which look?","type":"text"}]}\n</question-form>';
+const ART = '<art-request credits="12">\n- Three samples\n</art-request>';
+const PLAN = 'Step 4 of 5: Plan\nStage 1: Run\nStage 2: Race\nReady for approval.';
+const STAGE_DONE = 'Stage 1 of 3: Run\nThe hero runs.\nStage complete.';
+const PLANNING: GamePlanState = { status: 'planning', startedAt: 1 };
+const APPROVED: GamePlanState = { status: 'approved', startedAt: 1, approvedAt: 5, approvedPlan: PLAN };
+
+describe('queueHold', () => {
   it.each([
-    ['a stopped turn', [user(), reply('canceled')], true],
-    ['a failed turn', [user(), reply('failed')], true],
-    ['a failed turn the user had steered', [user(), reply('failed'), user({ id: 's', steeredRunId: 'r' })], true],
-    ['a failed turn with a notice saved under it', [user(), reply('failed'), { id: 'n', role: 'assistant', content: 'Saved.' }], true],
-    ['a message that could not be sent', [user({ sendFailed: true })], true],
-    ['a finished turn', [user(), reply('succeeded')], false],
-    ['a finished turn after a failed one', [user(), reply('failed'), user({ id: 'u2' }), reply('succeeded')], false],
-    ['a turn that ends with a question', [user(), reply('succeeded', '<question-form id="f">{}</question-form>')], false],
-    ['an empty conversation', [], false],
-  ])('after %s', (_name, messages, waits) => {
-    expect(queueWaitsForUser(messages as ChatMessage[])).toBe(waits);
+    ['a stopped turn', [user(), reply('canceled')], 'unfinished'],
+    ['a failed turn', [user(), reply('failed')], 'unfinished'],
+    ['a failed turn that had asked something', [user(), reply('failed', FORM)], 'unfinished'],
+    ['a failed turn the user had steered', [user(), reply('failed'), user({ id: 's', steeredRunId: 'r' })], 'unfinished'],
+    ['a failed turn with a notice saved under it', [user(), reply('failed'), { id: 'n', role: 'assistant', content: 'Saved.' }], 'unfinished'],
+    ['a message that could not be sent', [user({ sendFailed: true })], 'unfinished'],
+    ['a finished turn', [user(), reply('succeeded')], null],
+    ['a finished turn after a failed one', [user(), reply('failed'), user({ id: 'u2' }), reply('succeeded')], null],
+    ['an empty conversation', [], null],
+    ['a question', [user(), reply('succeeded', FORM)], 'asked'],
+    ['a question in a turn the user had steered', [user(), reply('succeeded', FORM), user({ id: 's', steeredRunId: 'r' })], 'asked'],
+    ['a question the user has answered', [user(), reply('succeeded', FORM), user({ id: 'u2' }), reply('succeeded')], null],
+    ['a form the chat cannot draw', [user(), reply('succeeded', '<question-form id="f">{}</question-form>')], null],
+    ['an art approval', [user(), reply('succeeded', ART)], 'asked'],
+    // The queued message is the change this question asks about.
+    ['a finished stage with its question', [user(), reply('succeeded', `${STAGE_DONE}\n${FORM}`)], null],
+    ['a finished stage with an art approval', [user(), reply('succeeded', `${STAGE_DONE}\n${ART}`)], 'asked'],
+    ['a finished stage with an art approval and a question', [user(), reply('succeeded', `${ART}\n${STAGE_DONE}\n${FORM}`)], 'asked'],
+    ['a plan to approve', [user(), reply('succeeded', PLAN)], 'asked'],
+    ['a plan that cannot be approved as it is', [user(), reply('succeeded', PLAN.replace('Stage 2', 'Stage 3'))], 'asked'],
+    ['an answer after the plan', [user(), reply('succeeded', PLAN), user({ id: 'u2' }), reply('succeeded', 'Three rivals.')], null],
+  ])('after %s', (_name, messages, hold) => {
+    expect(queueHold(messages as ChatMessage[], PLANNING)).toBe(hold);
+  });
+
+  it('knows no plan to approve in a project that is built without one', () => {
+    expect(queueHold([user(), reply('succeeded', PLAN)], undefined)).toBeNull();
+  });
+
+  it('waits behind the approved plan itself, because the message that starts the build comes after the approval', () => {
+    expect(queueHold([user(), reply('succeeded', PLAN)], APPROVED)).toBe('asked');
+    expect(queueHold([user(), reply('succeeded', `<pixo-title>Racer</pixo-title>\n\n\n${PLAN}`)], APPROVED)).toBe('asked');
+  });
+
+  it.each([
+    ['its stages with their progress', 6, 'Step 4 of 5: Plan\nStage 1 of 3: Run\nStage 2 of 3: Race\nStage 3 of 3: Boss\nStage 1 is done, stage 2 is next.'],
+    ['its stages with their progress, in Chinese', 6, '第 4 步 / 共 5 步：计划\n阶段 1/3：奔跑\n阶段 2/3：竞速\n阶段 3/3：首领\n第 1 阶段已完成，接下来是第 2 阶段。'],
+    ['all of it, word for word', 6, PLAN],
+    ['another plan than the approved one', 2, PLAN.replace('Race', 'Boss')],
+  ])('waits for nothing when a plan is approved and the reply shows %s', (_name, createdAt, content) => {
+    expect(queueHold([user(), { ...reply('succeeded', content), createdAt }], APPROVED)).toBeNull();
+  });
+});
+
+describe('replyBeingAnswered', () => {
+  it.each([
+    ['a running reply with a question', [user(), reply('running', FORM)], 'a'],
+    ['a running reply with an art card', [user(), reply('running', ART)], 'a'],
+    ['a running reply the user has steered since', [user(), reply('running', FORM), user({ id: 's', steeredRunId: 'r' })], 'a'],
+    ['a question that is still being written', [user(), reply('running', FORM.slice(0, -20))], null],
+    ['a reply that asks nothing so far', [user(), reply('running', 'Working on it.')], null],
+    ['a question the user has answered', [user(), reply('succeeded', FORM), user({ id: 'u2' })], null],
+    ['an empty conversation', [], null],
+  ])('with %s', (_name, messages, id) => {
+    expect(replyBeingAnswered(messages as ChatMessage[])).toBe(id);
   });
 });

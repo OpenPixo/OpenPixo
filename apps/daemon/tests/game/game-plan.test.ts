@@ -14,6 +14,8 @@ import {
   type ProjectMetadata,
   type ProjectResponse,
   type StartNextStageConversationResponse,
+  planEngineLines,
+  type GamePlanState,
 } from '@openpixo/contracts';
 import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
@@ -782,6 +784,20 @@ describe('engine options offered while planning', () => {
     const prompt = composeGameSystemPrompt({ baseDir: '/game', ...gamePromptProjectInputs(metadata), gamePlan });
     expect(prompt).toMatch(/switch to an engine that runs here \((?:Phaser, Three\.js|Three\.js, Phaser)\)/);
     expect(prompt).toContain('`threejs-vite`');
+  });
+
+  it('offer the swap to the planned starter only until it is in place', async () => {
+    const templates = await listGameTemplates(path.resolve(__dirname, '../../../../game-templates'));
+    const approvedPlan = 'A kart racer.\n\nEngine: from Phaser (`phaser3-vite`) to Three.js (`threejs-vite`)\n\nStage 1: Drive', planned = planEngineLines(approvedPlan);
+    const prompt = async (engine: 'phaser' | 'threejs', project: Pick<ProjectMetadata, 'templateId'>, starters?: GamePlanState['starters']) => {
+      const engineProfile: EngineProfile = { detectorVersion: 1, engine, confidence: 'certain', evidence: ['package.json'], languages: ['TypeScript'],
+        assetRoots: ['public'], importMetadata: 'none', commands: {}, tools: [{ id: 'npm', resolved: true }], detectedAt: 0 };
+      const metadata: ProjectMetadata = { kind: 'other', ...project, engineProfile, gamePlan: { status: 'approved', startedAt: 1, ...(starters ? { starters } : {}), approvedPlan } };
+      const gamePlan = await gamePlanPromptInput(metadata, { artStyles: () => [], engineOptions: async () => gameEngineOptions(templates, id => id === 'npm' ? 'npm' : null) });
+      return composeGameSystemPrompt({ baseDir: '/game', ...gamePromptProjectInputs(metadata), gamePlan });
+    };
+    expect(await prompt('phaser', { templateId: 'phaser3-vite' })).toMatch(/also names the starter below[^]*Starters:\n- Three\.js: `threejs-vite`/);
+    expect(await prompt('threejs', { templateId: 'threejs-vite' }, [{ at: 0, templateId: 'phaser3-vite' }, { at: 2, templateId: 'threejs-vite', planned }])).not.toContain('game scaffold');
   });
 });
 

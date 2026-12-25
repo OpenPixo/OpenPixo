@@ -58,7 +58,8 @@ import {
   settledSignalFromMessages,
 } from '../runtime/chat/reconnect-state';
 import { forkBoundaryMessageIndex } from '../runtime/chat/fork-boundary';
-import { assistantMessageNeverHadARun } from '../runtime/chat/host-authored-message';
+import { assistantMessageNeverHadARun, trailingMessageIgnoringHostCards } from '../runtime/chat/host-authored-message';
+import { isSteeredMessage } from '../runtime/chat/review-turn';
 import {
   artifactBaseNameFor,
   artifactExtensionFor,
@@ -192,7 +193,7 @@ import type {
 } from '../types';
 import { startNextStageConversation } from '../state/game-plan';
 import { readQueuedChatSends, writeQueuedChatSends } from '../state/queued-chat-sends';
-import { queueWaitsForUser } from '../runtime/chat/queue-hold';
+import { queueHold, replyBeingAnswered } from '../runtime/chat/queue-hold';
 import { historyWithApiAttachmentContext } from '../api-attachment-context';
 import { InlineModelSwitcher } from './InlineModelSwitcher';
 import { AgentImageModelChip } from './agent-image-model/AgentImageModelPicker';
@@ -600,6 +601,8 @@ interface QueuedChatSend {
   prompt: string;
   attachments: ChatAttachment[];
   meta?: ProjectChatSendMeta;
+  /** The reply whose question was on screen when the user sent this: the message is the answer to it. */
+  answersReplyId?: string;
   createdAt: number;
 }
 
@@ -2110,10 +2113,11 @@ export function ProjectView({
   const currentConversationBusy = currentConversationReadPending
     || currentConversationStreaming
     || currentConversationHasActiveRun;
-  /** The last turn was stopped or failed: queued messages wait for the user to send one. */
-  const currentConversationQueueHeld = useMemo(
-    () => !currentConversationBusy && queueWaitsForUser(messages),
-    [currentConversationBusy, messages],
+  /** Why queued messages wait for the user instead of following the last turn. */
+  const currentGamePlan = currentProject.metadata?.gamePlan;
+  const currentConversationQueueHold = useMemo(
+    () => (currentConversationBusy ? null : queueHold(messages, currentGamePlan)),
+    [currentConversationBusy, messages, currentGamePlan],
   );
   const currentConversationAwaitingActiveRunAttach =
     currentConversationHasActiveRun
@@ -3812,19 +3816,21 @@ export function ProjectView({
   );
 
   const refreshConversationMessagesFromServer = useCallback(
-    async (conversationId: string) => {
-      if (messagesConversationIdRef.current !== conversationId) return;
+    async (conversationId: string): Promise<boolean> => {
+      if (messagesConversationIdRef.current !== conversationId) return false;
       try {
         const serverMessages = await listMessages(project.id, conversationId);
-        if (messagesConversationIdRef.current !== conversationId) return;
+        if (messagesConversationIdRef.current !== conversationId) return false;
         setMessages((current) => mergeServerMessagesIntoConversation(current, serverMessages));
         const latestRun = latestConversationRun(serverMessages);
         if (latestRun) rememberConversationAgent(conversationId, latestRun.agentId);
         setMessagesInitialized(true);
         setMessagesConversationId(conversationId);
         setFailedMessagesConversationId(null);
+        return true;
       } catch (err) {
         console.warn('Failed to refresh conversation messages after run completion', err);
+        return false;
       }
     },
     [project.id, null],
@@ -3930,6 +3936,7 @@ export function ProjectView({
       return;
     }
     completedReattachRunsRef.current.delete(runId);
+    transientFailedRetriesRef.current.delete(runId);
     updateMessageById(
       message.id,
       (prev) => (isActiveRunStatus(prev.runStatus)
@@ -3940,10 +3947,25 @@ export function ProjectView({
             ...(status.resumable !== undefined ? { resumable: status.resumable } : {}),
           }
         : prev),
-      true,
+      // The page may lack the end of the reply, so it does not save its text as the finished one.
+      status.status !== 'succeeded',
     );
-    scheduleConversationMessageRefresh(conversationId);
-  }, [cancelSendTextBuffer, clearStreamingMarker, scheduleConversationMessageRefresh, updateMessageById, project.id, setRunError, t]);
+    // The run stays claimed until the saved reply is in: no replay and no queued message overtakes it.
+    const readBack = new AbortController();
+    reattachControllersRef.current.set(runId, readBack);
+    const readSavedReply = async (retries: number) => {
+      const read = await refreshConversationMessagesFromServer(conversationId);
+      if (reattachControllersRef.current.get(runId) !== readBack) return;
+      if (!read && retries > 0) {
+        scheduleProjectTimeout(() => void readSavedReply(retries - 1), 3000);
+        return;
+      }
+      reattachControllersRef.current.delete(runId);
+      setRecoveryTick((tick) => tick + 1);
+      setQueuedAutoStartTick((tick) => tick + 1);
+    };
+    void readSavedReply(MAX_TRANSIENT_RETRIES);
+  }, [cancelSendTextBuffer, clearStreamingMarker, refreshConversationMessagesFromServer, scheduleProjectTimeout, updateMessageById, project.id, setRunError, t]);
   useStaleRunWatchdog({
     runId: latestWatchedRunId,
     watching: daemonLive && (currentConversationStreaming || latestWatchedRunActive),
@@ -4053,6 +4075,13 @@ export function ProjectView({
     if (!daemonLive || !activeConversationId || streaming) return;
     let cancelled = false;
     const reattachConversationId = activeConversationId;
+    const retryRecoverySoon = () => {
+      const handle = setTimeout(() => {
+        transientRetryTimersRef.current.delete(handle);
+        setRecoveryTick((t) => t + 1);
+      }, 3000);
+      transientRetryTimersRef.current.add(handle);
+    };
 
     const attachRecoverableRuns = async () => {
       const missingRunIdMessages = messages.filter((m) => {
@@ -4159,12 +4188,25 @@ export function ProjectView({
           );
         }
 
+        let unreachable = false;
         const physicalStatus = fallbackRun
-          ?? await fetchChatRunStatus(runId);
+          ?? await fetchChatRunStatus(runId, { onUnreachable: () => { unreachable = true; } });
         if (cancelled) return;
         if (!physicalStatus) {
-          // A missing status response cannot invalidate persisted success.
-          if (message.runStatus === 'succeeded') continue;
+          // A missing status response cannot invalidate persisted success. The queue waits for
+          // this reply, so the status is asked for once more before the queue goes on without it.
+          // While nobody answers at all, a queued message would be lost too.
+          if (message.runStatus === 'succeeded') {
+            if (unreachable) {
+              retryRecoverySoon();
+              continue;
+            }
+            const attempts = (transientFailedRetriesRef.current.get(runId) ?? 0) + 1;
+            transientFailedRetriesRef.current.set(runId, attempts);
+            if (attempts < MAX_TRANSIENT_RETRIES) retryRecoverySoon();
+            else if (attempts === MAX_TRANSIENT_RETRIES) setQueuedAutoStartTick((tick) => tick + 1);
+            continue;
+          }
           // A transport failure cannot invalidate a saved active run. The
           // watchdog confirms missing ids separately, after a grace period.
           if (spuriouslyFailedPending || isActiveRunStatus(message.runStatus) || recoverableGenericDisconnectFailed) {
@@ -4182,11 +4224,7 @@ export function ProjectView({
               completedReattachRunsRef.current.add(runId);
             } else {
               transientFailedRetriesRef.current.set(runId, attempts + 1);
-              const handle = setTimeout(() => {
-                transientRetryTimersRef.current.delete(handle);
-                setRecoveryTick((t) => t + 1);
-              }, 3000);
-              transientRetryTimersRef.current.add(handle);
+              retryRecoverySoon();
             }
           } else {
             updateMessageById(
@@ -4992,6 +5030,8 @@ export function ProjectView({
               if (retryFullReplayAfterCleanup) setRecoveryTick((t) => t + 1);
               if (shouldRefreshConversationAfterCleanup) {
                 scheduleConversationMessageRefresh(reattachConversationId);
+                // The daemon may be away for that read too. What is still missing then is read back in another pass.
+                if (genericDisconnect) scheduleProjectTimeout(() => setRecoveryTick((t) => t + 1), 3000);
               }
             },
           }),
@@ -5045,6 +5085,8 @@ export function ProjectView({
              */
             if (!reattachHeardFromDaemon && !controller.signal.aborted) {
               completeReattachRuns();
+              // Nothing else tells the queue that this replay is over.
+              setQueuedAutoStartTick((tick) => tick + 1);
             }
             releaseReattachRuns();
             clearActiveRunRefs(reattachConversationId, controller, cancelController);
@@ -5355,12 +5397,14 @@ export function ProjectView({
       ...(input.meta ?? {}),
       clientRequestId,
     });
+    const answersReplyId = replyBeingAnswered(messagesRef.current);
     const enqueued = enqueueChatSend({
       id: clientRequestId,
       conversationId: input.conversationId,
       prompt: input.prompt,
       attachments: input.attachments,
       ...(queuedMeta === undefined ? {} : { meta: queuedMeta }),
+      ...(answersReplyId ? { answersReplyId } : {}),
       createdAt: Date.now(),
     });
     if (!enqueued) return;
@@ -5585,11 +5629,9 @@ export function ProjectView({
           ),
         );
       };
-      const nextHistory = retryTarget
-        ? [...retryTarget.priorMessages, userMsg]
-        : [...historyBase, userMsg];
+      const nextHistory = retryTarget ? retryHistory(retryTarget) : [...historyBase, userMsg];
       const nextVisibleMessages = retryTarget
-        ? [...nextHistory, ...retryTarget.preservedAttempts, assistantMsg]
+        ? [...retryTarget.priorMessages, userMsg, ...retryTarget.preservedAttempts, assistantMsg]
         : [...nextHistory, assistantMsg];
       /*
        * 画出去 —— 同时把画之前的样子记下来。预检拒绝时要**原样**放回去,而
@@ -7018,6 +7060,21 @@ export function ProjectView({
     void queuedSteerer.steer(item, runId);
   }, [currentConversationActiveRun, queuedSteerer]);
 
+  /**
+   * While a reply is read back after its run ended, it can still turn out to ask something. Also
+   * true before that replay starts, but not for a run this page followed to its end, nor once
+   * the replay was given up.
+   */
+  function latestReplyIsBeingReadBack(): boolean {
+    const runId = latestWatchedRunId;
+    if (runId === null) return false;
+    if (reattachControllersRef.current.has(runId)) return true;
+    return !finalizingLocalRunIdsRef.current.has(runId)
+      && !completedReattachRunsRef.current.has(runId)
+      && (transientFailedRetriesRef.current.get(runId) ?? 0) < MAX_TRANSIENT_RETRIES
+      && messages.some((message) => message.runId === runId && shouldReplayTerminalRunMessage(message));
+  }
+
   useEffect(() => {
     if (currentConversationBusy) {
       startingQueuedChatSendIdRef.current = null;
@@ -7027,13 +7084,16 @@ export function ProjectView({
     if (!activeConversationId) return;
     if (messagesConversationIdRef.current !== activeConversationId) return;
 
-    const next = queuedChatSendsRef.current.find(
-      (item) => item.conversationId === activeConversationId,
-    );
+    const rows = queuedChatSendsRef.current.filter((item) => item.conversationId === activeConversationId);
+    const released = rows[0]?.id === releasedQueuedSendIdRef.current;
+    // What the user sent under the question goes out as its answer, ahead of the rows from before it.
+    const question = currentConversationQueueHold === 'asked' && !released ? replyBeingAnswered(messages) : null;
+    const answer = question ? rows.find((item) => item.answersReplyId === question) : undefined;
+    const next = answer ?? rows[0];
     if (!next) return;
     // Its steer is still on its way; it settles before this row may go out.
     if (queuedSteerer.isSteering(next.id)) return;
-    if (currentConversationQueueHeld && releasedQueuedSendIdRef.current !== next.id) return;
+    if (!released && (latestReplyIsBeingReadBack() || (currentConversationQueueHold && !answer))) return;
     startingQueuedChatSendIdRef.current = next.id;
     void (async () => {
       const started = await startQueuedChatSend(next);
@@ -7051,7 +7111,7 @@ export function ProjectView({
         setQueuedAutoStartTick((tick) => tick + 1);
       }, 0);
     })();
-  }, [activeConversationId, config.mode, config.agentId, currentConversationBusy, currentConversationQueueHeld, queuedAutoStartTick, queuedChatSends, queuedSteerer, startQueuedChatSend, removeQueuedChatSend, scheduleProjectTimeout]);
+  }, [activeConversationId, config.mode, config.agentId, currentConversationBusy, currentConversationQueueHold, latestWatchedRunId, messages, queuedAutoStartTick, queuedChatSends, queuedSteerer, startQueuedChatSend, removeQueuedChatSend, scheduleProjectTimeout]);
 
   /*
    * 〔更换模型〕(E3)。交付稿 `error-ux-design.md:130`(S08)写的是
@@ -7875,11 +7935,11 @@ export function ProjectView({
             onSteerQueuedSend: steerQueuedChatSend,
             queuedMidTurnSteering: currentConversationMidTurnSteering,
             queuedTurnInFlight: currentConversationBusy,
-            queueHeld: currentConversationQueueHeld,
+            queueHold: currentConversationQueueHold,
             onAssistantFeedback: handleAssistantFeedback,
           }
         : undefined,
-    [currentConversationBusy, currentConversationQueueHeld, currentConversationMidTurnSteering, steerQueuedChatSend, activeConversationId, conversationLoadError, currentConversationActionDisabled, currentConversationActionBlockReason, retryPending, supersededErrorAssistantIds, currentConversationQueuedItems, currentConversationSendDisabled, currentConversationLoading, currentConversationControlStreaming, error, errorSourceAssistantId, handleAssistantFeedback, handleRetry, handleComposerSend, handleStop, messages, discardQueuedChatSend, reorderCurrentConversationQueuedChatSends, sendQueuedChatSendNow, updateQueuedChatSend],
+    [currentConversationBusy, currentConversationQueueHold, currentConversationMidTurnSteering, steerQueuedChatSend, activeConversationId, conversationLoadError, currentConversationActionDisabled, currentConversationActionBlockReason, retryPending, supersededErrorAssistantIds, currentConversationQueuedItems, currentConversationSendDisabled, currentConversationLoading, currentConversationControlStreaming, error, errorSourceAssistantId, handleAssistantFeedback, handleRetry, handleComposerSend, handleStop, messages, discardQueuedChatSend, reorderCurrentConversationQueuedChatSends, sendQueuedChatSendNow, updateQueuedChatSend],
   );
 
   // Signal that pushes a draft into the chat composer (the "Import repo" CTA).
@@ -8901,7 +8961,7 @@ export function ProjectView({
               onSteerQueuedSend={steerQueuedChatSend}
               queuedMidTurnSteering={currentConversationMidTurnSteering}
               queuedTurnInFlight={currentConversationBusy}
-              queueHeld={currentConversationQueueHeld}
+              queueHold={currentConversationQueueHold}
               onRequestOpenFile={requestConversationOpenFile}
               onRequestPluginDetails={handleOpenContextPluginDetails}
               onRequestPluginFolderAgentAction={handlePluginFolderAgentAction}
@@ -9429,6 +9489,7 @@ export interface RetryTarget {
   failedAssistant: ChatMessage;
   userMsg: ChatMessage;
   priorMessages: ChatMessage[];
+  /** Everything after the request: failed attempts, messages passed into them and saved notices. */
   preservedAttempts: ChatMessage[];
 }
 
@@ -9436,22 +9497,13 @@ export function resolveRetryTarget(
   messages: ChatMessage[],
   failedAssistantId: string,
 ): RetryTarget | null {
-  let failedIndex = messages.findIndex(
-    (message) =>
-      message.id === failedAssistantId &&
-      message.role === 'assistant',
-  );
-  if (failedIndex <= 0 || failedIndex !== messages.length - 1) return null;
-  const failedAssistant = messages[failedIndex]!;
-  if (!isRetryableAssistantTerminalFailure(failedAssistant)) return null;
+  const failedAssistant = trailingMessageIgnoringHostCards(messages);
+  if (failedAssistant?.id !== failedAssistantId || !isRetryableAssistantTerminalFailure(failedAssistant)) return null;
 
-  let userIndex = failedIndex;
-  while (userIndex >= 0 && messages[userIndex]?.role === 'assistant') {
-    const attemptMessage = messages[userIndex]!;
-    if (!isRetryableAssistantTerminalFailure(attemptMessage)) break;
-    userIndex -= 1;
-  }
-
+  const partOfTheTurn = (message: ChatMessage) =>
+    isRetryableAssistantTerminalFailure(message) || isSteeredMessage(message) || assistantMessageNeverHadARun(message);
+  let userIndex = messages.length - 1;
+  while (userIndex >= 0 && partOfTheTurn(messages[userIndex]!)) userIndex -= 1;
   const userMsg = messages[userIndex];
   if (!userMsg || userMsg.role !== 'user') return null;
 
@@ -9459,8 +9511,13 @@ export function resolveRetryTarget(
     failedAssistant,
     userMsg,
     priorMessages: messages.slice(0, userIndex),
-    preservedAttempts: messages.slice(userIndex + 1, failedIndex + 1),
+    preservedAttempts: messages.slice(userIndex + 1),
   };
+}
+
+/** What a retry tells the agent: the request and what the user passed into its attempts, without their output. */
+export function retryHistory({ priorMessages, userMsg, preservedAttempts }: RetryTarget): ChatMessage[] {
+  return [...priorMessages, userMsg, ...preservedAttempts.filter(isSteeredMessage)];
 }
 
 function pluginWorkflowTitle(_action: PluginFolderAgentAction): string {

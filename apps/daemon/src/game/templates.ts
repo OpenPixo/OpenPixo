@@ -215,6 +215,10 @@ export async function copyGameTemplate(
   return target;
 }
 
+/** Git for Windows, which an undo writes files with, has its own idea of line endings. */
+const sameButForLineEndings = (a: Buffer, b: Buffer) => a.equals(b)
+  || a.toString('latin1').replaceAll('\r\n', '\n') === b.toString('latin1').replaceAll('\r\n', '\n');
+
 /** What someone may have in a new game's folder before its starter comes. Theirs stays. */
 const OWN_NOTES = /^(AGENTS\.md|README\.md|\.gitignore)$/i;
 
@@ -236,7 +240,11 @@ export async function copyGameTemplateInto(
   if (replaces?.visualTarget) written.push([GAME_VISUAL_FILE, Buffer.from(draftVisualInventoryText(replaces.visualTarget, setup))]);
   const untouched = new Set<string>();
   for (const [file, contents] of written) {
-    if (await readFile(path.join(target, file)).then(there => there.equals(contents), () => false)) untouched.add(file);
+    if (!await readFile(path.join(target, file)).then(there => sameButForLineEndings(there, contents), () => false)) continue;
+    // Godot puts an id beside each script it has run. It is removed first, so a swap that is cut short leaves none alone.
+    const id = `${file}.uid`;
+    if (await readFile(path.join(target, id), 'utf8').then(there => /^uid:\/\/\w+\s*$/u.test(there), () => false)) untouched.add(id);
+    untouched.add(file);
   }
   if (await folderHoldsExistingWork(target, { ownPlan: true, texts: true, starter: untouched })) {
     throw new GameTemplateError('TARGET_EXISTS', 'This project already holds files, so a starter would overwrite them');

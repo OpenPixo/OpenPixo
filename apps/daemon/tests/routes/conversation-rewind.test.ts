@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import type { Server } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -6,7 +6,8 @@ import express from 'express';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ListProjectCheckpointsResponse, ProjectCheckpoint, RewindConversationResponse } from '@openpixo/contracts';
 import { resolveAgentResumeContext } from '../../src/agent-session-resume.js';
-import { closeDatabase, insertConversation, insertProject, listMessages, openDatabase, upsertAgentSession, upsertMessage } from '../../src/db.js';
+import { detectEngineProfile } from '../../src/game/engine-detect.js';
+import { closeDatabase, getProject, insertConversation, insertProject, listMessages, openDatabase, updateProject, upsertAgentSession, upsertMessage } from '../../src/db.js';
 import { CheckpointError } from '../../src/projects/checkpoints.js';
 import { registerConversationRewindRoutes, type RewindCheckpoints } from '../../src/routes/project/conversation-rewind.js';
 
@@ -99,6 +100,18 @@ describe('POST /api/projects/:id/conversations/:cid/rewind', () => {
     expect(ids()).toEqual(['u1', 'a1']);
     // The game that is running shows the files that came back.
     expect(refreshGamePreview).toHaveBeenCalledExactlyOnceWith('proj-1', ['game.js']);
+  });
+
+  it('knows the engine of the files that came back', async () => {
+    const db = openDatabase(dir, { dataDir: dir });
+    const engineProfile = { ...detectEngineProfile(dir), engine: 'threejs' as const };
+    updateProject(db, 'proj-1', { metadata: { kind: 'other', templateId: 'threejs-vite', engineProfile } });
+    mkdirSync(path.join(dir, 'proj-1'), { recursive: true });
+    writeFileSync(path.join(dir, 'proj-1', 'package.json'), JSON.stringify({ dependencies: { phaser: '3.90.0' } }));
+    await rewind({ fromMessageId: 'u2', restoreFiles: false });
+    expect(getProject(db, 'proj-1')?.metadata?.engineProfile?.engine).toBe('threejs');
+    expect((await rewind({ fromMessageId: 'u1', restoreFiles: true })).status).toBe(200);
+    expect(getProject(db, 'proj-1')?.metadata).toMatchObject({ templateId: 'threejs-vite', engineProfile: { engine: 'phaser' } });
   });
 
   it('does not reload the game for files that stay, or fail when it cannot be reloaded', async () => {

@@ -43,6 +43,12 @@ describe('the last reply’s first run', () => {
     expect(lastTurnFirstRunId([m('u1', 'user'), m('a1', 'assistant', 'r1'), m('u2', 'user'), m('a2', 'assistant', 'r2'), m('a3', 'assistant', 'r3')])).toBe('r2');
   });
 
+  it('counts a message passed into a running turn as part of that turn', () => {
+    const passedIn = { ...m('s1', 'user'), steeredRunId: 'r1' } as ChatMessage;
+    expect(lastTurnFirstRunId([m('u1', 'user'), m('a1', 'assistant', 'r1'), passedIn])).toBe('r1');
+    expect(lastTurnFirstRunId([m('u1', 'user'), m('a1', 'assistant', 'r1'), passedIn, m('a2', 'assistant', 'r2')])).toBe('r1');
+  });
+
   it('is null when the last message has no answer yet', () => {
     expect(lastTurnFirstRunId([m('u1', 'user'), m('a1', 'assistant', 'r1'), m('u2', 'user')])).toBeNull();
     expect(lastTurnFirstRunId([])).toBeNull();

@@ -250,7 +250,7 @@ vi.mock('../../src/components/ChatPane', () => ({
     onSelectConversation,
     onSend,
     onSendQueuedNow,
-    queueHeld,
+    queueHold,
     onStop,
     onNewConversation,
     error,
@@ -276,7 +276,7 @@ vi.mock('../../src/components/ChatPane', () => ({
       meta?: unknown,
     ) => void;
     onSendQueuedNow?: (id: string) => void;
-    queueHeld?: boolean;
+    queueHold?: string | null;
     onStop?: () => void;
     onNewConversation: () => void;
     onRetry?: (message: ChatMessage) => void;
@@ -470,7 +470,7 @@ vi.mock('../../src/components/ChatPane', () => ({
         >
           submit question form
         </button>
-        <output data-testid="queue-held">{String(queueHeld)}</output>
+        <output data-testid="queue-hold">{String(queueHold)}</output>
         <button type="button" data-testid="stop" onClick={() => onStop?.()}>
           stop
         </button>
@@ -1790,16 +1790,16 @@ describe('ProjectView conversation run isolation', () => {
     expect(screen.queryByTestId('send-queued-0')).toBeNull();
   });
 
-  describe('after a turn that did not finish', () => {
+  describe('after a turn that did not finish or asks something', () => {
     type Followed = {
-      handlers: { onDone: (fullText?: string) => void; onError: (error: Error) => void };
+      handlers: { onDelta: (delta: string) => void; onDone: (fullText?: string) => void; onError: (error: Error) => void };
       onRunCreated?: (runId: string) => void;
       onRunStatus?: (status: NonNullable<ChatMessage['runStatus']>) => void;
     };
     let current: Followed | null = null;
     const started: Followed[] = [];
 
-    async function queueTwoBehindTheRunningTurn() {
+    async function queueTwoBehindTheRunningTurn(renderProject = project) {
       started.length = 0;
       reattachDaemonRun.mockImplementation(async (input: unknown) => {
         current = input as Followed;
@@ -1809,12 +1809,12 @@ describe('ProjectView conversation run isolation', () => {
         started.push(input as Followed);
         started.at(-1)!.onRunCreated?.(`run-${started.length}`);
       });
-      const view = renderProjectView();
+      const view = renderProjectView(config, renderProject);
       await waitFor(() => expect(screen.getByTestId('streaming-state').textContent).toBe('streaming'));
       fireEvent.click(screen.getByTestId('send-message'));
       fireEvent.click(screen.getByTestId('send-message-alt'));
       await waitFor(() => expect(screen.getByTestId('send-queued-1')).toBeTruthy());
-      expect(screen.getByTestId('queue-held').textContent).toBe('false');
+      expect(screen.getByTestId('queue-hold').textContent).toBe('null');
       return view;
     }
     const settle = () => act(async () => { await new Promise((resolve) => window.setTimeout(resolve, 20)); });
@@ -1837,7 +1837,7 @@ describe('ProjectView conversation run isolation', () => {
       expect(streamViaDaemon).not.toHaveBeenCalled();
       expect(screen.getByTestId('send-queued-0').textContent).toBe('hello from b');
       expect(screen.getByTestId('send-queued-1').textContent).toBe('hello from c');
-      expect(screen.getByTestId('queue-held').textContent).toBe('true');
+      expect(screen.getByTestId('queue-hold').textContent).toBe('unfinished');
 
       conversationAMessages = [{ ...runningAssistant, runStatus: how === 'stopped' ? 'canceled' : 'failed', endedAt: 5 }];
       view.unmount();
@@ -1845,6 +1845,109 @@ describe('ProjectView conversation run isolation', () => {
       await waitFor(() => expect(screen.getByTestId('send-queued-1')).toBeTruthy());
       await settle();
       expect(streamViaDaemon).not.toHaveBeenCalled();
+    });
+
+    const FORM = '<question-form id="view" title="One detail">{"questions":[{"id":"view","label":"Which view?","type":"radio","options":["Side","Above"]}]}</question-form>';
+    const PLAN = 'Step 4 of 5: Plan\nStage 1: Run\nStage 2: Race\nReady for approval.';
+    /** The turn finishes with this as the end of its reply. */
+    async function finish(turn: Followed | null, text: string) {
+      await act(async () => {
+        turn?.handlers.onDelta(text);
+        turn?.onRunStatus?.('succeeded');
+        turn?.handlers.onDone('');
+      });
+      await settle();
+    }
+    const prompts = () => streamViaDaemon.mock.calls.map(([call]) => (call as { history: ChatMessage[] }).history.at(-1)?.content);
+
+    it('keeps queued messages behind a question, and sends what the user types as the answer', async () => {
+      await queueTwoBehindTheRunningTurn();
+      await finish(current, FORM);
+      expect(prompts()).toEqual([]);
+      expect(screen.getByTestId('queue-hold').textContent).toBe('asked');
+
+      fireEvent.click(screen.getByTestId('send-message-with-context'));
+      await waitFor(() => expect(prompts()).toEqual(['hello with staged context']));
+      expect(screen.getByTestId('send-queued-1').textContent).toBe('hello from c');
+      expect(screen.queryByTestId('send-queued-2')).toBeNull();
+
+      await finish(started[0]!, 'done');
+      expect(prompts()).toEqual(['hello with staged context', 'hello from b']);
+    });
+
+    it('goes on after a finished stage, whose question the queued message answers', async () => {
+      await queueTwoBehindTheRunningTurn();
+      await finish(current, `Stage 1 of 3: Run\nStage complete.\n${FORM}`);
+      expect(prompts()).toEqual(['hello from b']);
+    });
+
+    it('keeps queued messages behind a plan until the message that starts the build is out', async () => {
+      const planning: Project = { ...project, metadata: { kind: 'prototype', gamePlan: { status: 'planning', startedAt: 1 } } };
+      const view = await queueTwoBehindTheRunningTurn(planning);
+      await finish(current, PLAN);
+      expect(prompts()).toEqual([]);
+      expect(screen.getByTestId('queue-hold').textContent).toBe('asked');
+
+      view.rerender(projectViewElement(config, { ...planning, updatedAt: 2, metadata: { kind: 'prototype', gamePlan: { status: 'approved', startedAt: 1, approvedAt: 2, approvedPlan: PLAN } } }));
+      await settle();
+      expect(prompts()).toEqual([]);
+
+      fireEvent.click(screen.getByTestId('send-message-with-context'));
+      await waitFor(() => expect(prompts()).toEqual(['hello with staged context']));
+      await finish(started[0]!, 'done');
+      expect(prompts()).toEqual(['hello with staged context', 'hello from b']);
+    });
+
+    it('goes on after a reply that only lists the approved plan again', async () => {
+      await queueTwoBehindTheRunningTurn({ ...project, metadata: { kind: 'prototype', gamePlan: { status: 'approved', startedAt: 1, approvedAt: 2, approvedPlan: PLAN } } });
+      await finish(current, 'Step 4 of 5: Plan\nStage 1 of 2: Run\nStage 2 of 2: Race\nStage 1 is done, stage 2 is next.');
+      expect(prompts()).toEqual(['hello from b']);
+    });
+
+    /** The running turn shows this, and the user sends a third message, which is queued. */
+    async function typeWhileItShows(turn: Followed | null, text: string) {
+      await act(async () => { turn?.handlers.onDelta(text); });
+      await waitFor(() => expect(screen.getByTestId('assistant-summary').textContent).toContain('</question-form>'));
+      fireEvent.click(screen.getByTestId('send-message-with-context'));
+      await waitFor(() => expect(screen.getByTestId('send-queued-2').textContent).toBe('hello with staged context'));
+    }
+
+    it('sends what the user typed under a question first, also when the turn ended while the page was closed', async () => {
+      const view = await queueTwoBehindTheRunningTurn();
+      await typeWhileItShows(current, FORM);
+      expect(prompts()).toEqual([]);
+      view.unmount();
+      conversationAMessages = [{ ...runningAssistant, content: FORM, runStatus: 'succeeded', endedAt: Date.now() }];
+      renderProjectView();
+      await waitFor(() => expect(prompts()).toEqual(['hello with staged context']));
+      await settle();
+      expect(screen.getByTestId('send-queued-0').textContent).toBe('hello from b');
+      expect(screen.getByTestId('send-queued-1').textContent).toBe('hello from c');
+      expect(screen.queryByTestId('send-queued-2')).toBeNull();
+
+      await finish(started[0]!, 'done');
+      expect(prompts()).toEqual(['hello with staged context', 'hello from b']);
+    });
+
+    it('keeps the order when the reply asks nothing in the end, and takes no message for the answer to a later question', async () => {
+      await queueTwoBehindTheRunningTurn();
+      await typeWhileItShows(current, `Stage 1 of 3: Run\nStage complete.\n${FORM}`);
+      await finish(current, '');
+      expect(prompts()).toEqual(['hello from b']);
+
+      await finish(started[0]!, FORM);
+      expect(screen.getByTestId('queue-hold').textContent).toBe('asked');
+      expect(prompts()).toEqual(['hello from b']);
+
+      fireEvent.click(screen.getByTestId('send-queued-0'));
+      await waitFor(() => expect(prompts()).toEqual(['hello from b', 'hello from c']));
+    });
+
+    it('sends the message the user picked, not the answer, when they stop the turn for it', async () => {
+      await queueTwoBehindTheRunningTurn();
+      await typeWhileItShows(current, FORM);
+      fireEvent.click(screen.getByTestId('send-queued-1'));
+      await waitFor(() => expect(prompts()).toEqual(['hello from c']));
     });
 
     it('goes on with the queue once the user sends one and it finishes', async () => {
@@ -2613,6 +2716,26 @@ describe('ProjectView conversation run isolation', () => {
       expect(summary).toContain('assistant-failed|failed|Partial plan before the crash|partial.html');
       expect(summary).toContain(`${retryCall.assistantMessageId}|running|`);
     });
+  });
+
+  it('tries a turn again with what the user passed into it, still under the original request', async () => {
+    const request: ChatMessage = { id: 'user-request', role: 'user', content: 'make a lighthouse game', createdAt: 1 };
+    const failed: ChatMessage = { id: 'assistant-failed', role: 'assistant', content: 'Half of it', createdAt: 2, runId: 'run-1', runStatus: 'failed', events: [{ kind: 'text', text: 'Half of it' }] };
+    const passedIn: ChatMessage = { id: 'user-passed-in', role: 'user', content: 'and add a boat', createdAt: 3, steeredRunId: 'run-1' };
+    conversationAMessages = [request, failed, passedIn];
+    fetchChatRunStatus.mockResolvedValue(null);
+    streamViaDaemon.mockImplementation(async () => {});
+
+    renderProjectView();
+    await waitFor(() => expect(screen.getByTestId('chat-retry')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('chat-retry'));
+
+    await waitFor(() => expect(streamViaDaemon).toHaveBeenCalledTimes(1));
+    expect(streamViaDaemon.mock.calls[0]?.[0]).toMatchObject({ userMessageId: request.id, history: [request, passedIn] });
+    await waitFor(() => expect(screen.getByTestId('user-messages').textContent).toBe(
+      'user-request|sent|make a lighthouse game\nuser-passed-in|sent|and add a boat',
+    ));
+    expect(saveMessage.mock.calls.filter((call) => (call[2] as ChatMessage).role === 'user')).toEqual([]);
   });
 
   it.each(['no_result', 'delivery_failed'] as const)(

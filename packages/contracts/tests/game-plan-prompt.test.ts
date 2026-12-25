@@ -14,6 +14,7 @@ import type { GameProjectSetup } from '../src/api/game-setup.js';
 import {
   composeOpenPixoGamePrompt,
   gameIs3d,
+  planEngineLines,
   GAME_ENGINE_BLOCK_HEADING,
   GAME_EXPERIENCE_BLOCK_HEADING,
   GAME_MEDIA_CONTRACT_HEADING,
@@ -503,6 +504,13 @@ describe('a finished game has its finishing parts and needs its own idea', () =>
     const build = planBlock({ gamePlan: { status: 'approved', approvedPlan: 'Stage 1: place a tenant' } });
     expect(build).toMatch(/In the last stage, build the finishing parts the plan lists/);
     expect(build).toMatch(/When the plan names none, .* ask .* whether to add them/);
+  });
+
+  // Four finished games (2026-12-25) still had the starter's README.md, with "Phaser views" and "Ember Ridge".
+  it('has the last stage make README.md about the game', () => {
+    const approved = { status: 'approved' as const, approvedPlan: 'Stage 1: place a tenant' };
+    expect(planBlock({ gamePlan: approved })).toMatch(/In the last stage, also rewrite `README\.md` for this game .*controls, how to start it.*keeping only the starter notes that still apply/);
+    expect(planBlock({ gamePlan: approved, streamFormat: 'plain' })).not.toMatch(/rewrite `README/);
   });
 
   it('says where a promised length comes from, and measures it before the last stage is complete', () => {
@@ -1137,7 +1145,7 @@ describe('planning goes by the user\'s own words and what this computer can do',
 
   it('starts the build from the starter the approved plan names when the project holds another (PR2)', () => {
     const build = (approvedPlan: string, extra: object = {}) => planBlock({ ...onPhaser, gamePlan: { status: 'approved', engineOptions: shipped, approvedPlan }, ...extra });
-    const switched = build('A kart racer.\n\n**引擎：** Three.js（`threejs-vite`），替换 Phaser 起步模板\n\nStage 1: Drive');
+    const switched = build('A kart racer.\n\n**引擎：** Three.js（`threejs-vite`）\n\nStage 1: Drive');
     expect(switched).toContain('game scaffold --template <id> --json');
     expect(switched).toMatch(/This project was made with another starter than the approved plan names\. Before anything else/);
     expect(switched).toContain('Three.js: `threejs-vite` (Three.js · 3D); ready on this machine.');
@@ -1149,10 +1157,7 @@ describe('planning goes by the user\'s own words and what this computer can do',
     // Named as it is, already switched, or only mentioned beside the engine it has.
     for (const block of [
       build('Engine: Phaser\nNo Three.js needed.'), build('Phaser draws it, not Three.js.'), build('Stage 1: Drive'),
-      build('Engine: Three.js (`threejs-vite`), instead of Phaser', { engineProfile: { ...phaser, engine: 'threejs' }, templateId: 'threejs-vite' }),
-      // The other starter is named only to say it is not the pick.
-      build('Engine: Phaser 3 (`phaser3-vite`), not Three.js (`threejs-vite`)'),
-      build('引擎：Phaser 3（`phaser3-vite`），不用 Three.js（`threejs-vite`）'),
+      build('Engine: Three.js (`threejs-vite`)', { engineProfile: { ...phaser, engine: 'threejs' }, templateId: 'threejs-vite' }),
       // An earlier turn made it a Three.js game by hand: nothing is left to swap.
       build('Engine: Three.js (`threejs-vite`)', { engineProfile: { ...phaser, engine: 'threejs' } }),
     ]) expect(block).not.toContain('game scaffold');
@@ -1170,6 +1175,74 @@ describe('planning goes by the user\'s own words and what this computer can do',
   ])('reads the engine line of an approved plan with %s', (_name, line) => {
     const block = planBlock({ ...onPhaser, gamePlan: { status: 'approved', engineOptions: shipped, approvedPlan: `A kart racer.\n\n${line}\n\nStage 1: Drive` } });
     expect(block).toMatch(/Starters:\n- Three\.js: `threejs-vite`/);
+  });
+
+  // Which of two engines a sentence asks for is for the agent to read: every rule for it here failed on some wording,
+  // and then offered to bring the replaced starter back, or to replace the one the plan keeps.
+  it.each([
+    'Engine: from Phaser (`phaser3-vite`) to Three.js (`threejs-vite`)',
+    'Engine: Phaser 3 (`phaser3-vite`), not Three.js (`threejs-vite`)',
+    'Engine: Phaser 3 for now, we can move to Three.js later',
+    'Engine: replace Phaser with Three.js',
+    '引擎：Phaser 3，不换成 Three.js',
+    '引擎：不用 Phaser，用 Three.js（`threejs-vite`）',
+    '引擎：从 Phaser（`phaser3-vite`）切换到 Three.js（`threejs-vite`）',
+  ])('leaves a line that names both engines to the agent: %s', line => {
+    const approvedPlan = `A kart racer.\n\n${line}\n\nStage 1: Drive`;
+    const block = planBlock({ ...onPhaser, gamePlan: { status: 'approved', engineOptions: shipped, approvedPlan } });
+    expect(block).toMatch(/This project is a Phaser game now \(starter `phaser3-vite`\), and the approved plan also names the starter below\. Read which one it asks for\. When it keeps the project's own, skip this\. When it asks for the other, swap it before anything else/);
+    expect(block).toMatch(/delete nothing.*otherwise ask the user[^]*Starters:\n- Three\.js: `threejs-vite`/);
+    expect(block).not.toContain('another starter than the approved plan names');
+    // The starter was copied in for this plan, so nothing is left to read.
+    const done = { templateId: 'threejs-vite', engineProfile: { ...phaser, engine: 'threejs' } as EngineProfile,
+      gamePlan: { status: 'approved' as const, engineOptions: shipped, approvedPlan, settledEngine: planEngineLines(approvedPlan) } };
+    expect(planBlock(done)).not.toContain('game scaffold');
+    expect(gameIs3d(done)).toBe(true);
+  });
+
+  // The user can change the engine of the approved plan later, also in the chat that goes on with its first copy.
+  it('offers the starter of an engine line that changed after the swap', () => {
+    const plan = (line: string) => `A kart racer.\n\n${line}\n\nStage 1: Drive`;
+    const first = plan('Engine: Three.js (`threejs-vite`)');
+    const game = (approvedPlan: string, planNow?: string) => ({ templateId: 'threejs-vite', engineProfile: { ...phaser, engine: 'threejs' } as EngineProfile,
+      gamePlan: { status: 'approved' as const, engineOptions: shipped, settledEngine: planEngineLines(first), approvedPlan, planNow } });
+    const godot = plan('Engine: Godot (`godot4-2d`)');
+    for (const changed of [game(godot), game(first, godot)]) {
+      expect(planBlock(changed)).toMatch(/another starter than the approved plan names[^]*Starters:\n- Godot: `godot4-2d`/);
+      expect(gameIs3d(changed)).toBe(false);
+    }
+    // Another change to the plan is no reason to ask again.
+    expect(planBlock(game(`${first}\nStage 2: Race`))).not.toContain('game scaffold');
+  });
+
+  it('goes by the engine a line names first when it also mentions a third one', () => {
+    const game = { ...onPhaser, gamePlan: { status: 'approved' as const, engineOptions: shipped,
+      approvedPlan: 'A kart racer.\n\nEngine: Three.js (`threejs-vite`). Godot is not installed on this computer.\n\nStage 1: Drive' } };
+    expect(planBlock(game)).toMatch(/Starters:\n- Three\.js: `threejs-vite`/);
+    expect(gameIs3d(game)).toBe(true);
+  });
+
+  it.each(['4. **引擎：** Godot 4（`godot4-3d`）', '- **Game engine:** Godot 4 (`godot4-3d`)', '**游戏引擎**：Godot 4（`godot4-3d`）'])('finds the engine line %s', line => {
+    const block = planBlock({ ...onPhaser, gamePlan: { status: 'approved', engineOptions: shipped, approvedPlan: `A duel with phaser guns.\n\n${line}\n\nStage 1: Shoot` } });
+    expect(block).toMatch(/another starter than the approved plan names[^]*Starters:\n- Godot: `godot4-3d`/);
+  });
+
+  it('offers a kit the engine line names by its id', () => {
+    const kit = { id: 'threejs-survivors', name: 'Survivors kit', genres: ['roguelike' as const], perspectives: ['top-down-3d' as const] };
+    const engineOptions = shipped.map(option => option.engine === 'threejs' ? { ...option, templates: [...option.templates, kit] } : option);
+    const build = (approvedPlan: string) => planBlock({ ...onPhaser, gamePlan: { status: 'approved', engineOptions, approvedPlan } });
+    expect(build('Engine: Three.js (`threejs-survivors`), replaces `phaser3-vite`')).toMatch(/Starters:\n- Three\.js: `threejs-survivors` [^`]*$/);
+    expect(build('Engine: Three.js')).toMatch(/`threejs-vite`.*`threejs-survivors`/);
+  });
+
+  it('does not take a passing mention of another engine for the plan', () => {
+    const block = planBlock({
+      templateId: 'threejs-vite', engineProfile: { ...phaser, engine: 'threejs' },
+      gamePlan: { status: 'approved', engineOptions: shipped, approvedPlan: 'A duel with phaser guns.\n\nStage 1: Shoot', settledEngine: '' },
+    });
+    expect(block).not.toContain('game scaffold');
+    // A plan with this line is read there and nowhere else, so planning always asks for it.
+    expect(planBlock({ gamePlan: planning }).split('4. **Plan**')[1]).toMatch(/the engine on a line of its own \("Engine: <name>" or "引擎：<名字>"\) that names no other engine/);
   });
 
   it('keeps the number or size the user gave as the finished game (N4)', () => {

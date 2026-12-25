@@ -172,13 +172,13 @@ describe('tool_use 到达后:M 认 batchSize,不认命令行里数出来的次�
 });
 
 /** 用户按了停止:daemon 停下还没画完的那张,它没有失败,也不该摆一枚「重试」。 */
-it('停止时没画完的图是「已停止」,不算失败', () => {
+it.each(['CODEX_IMAGE_CANCELLED', 'MEDIA_CANCELLED'])('停止时没画完的图是「已停止」,不算失败(%s)', (code) => {
   const blocks = buildTurnBlocks({
     events: [],
     mediaTasks: [
       task({ taskId: 'm1', batchId: 'b1', batchIndex: 1, batchSize: 2, status: 'done', endedAt: 200, file: { name: 'a.png' } as never }),
       task({ taskId: 'm2', batchId: 'b1', batchIndex: 2, batchSize: 2, status: 'failed', endedAt: 200,
-        error: { message: 'Codex image generation was cancelled.', code: 'CODEX_IMAGE_CANCELLED' } }),
+        error: { message: 'Stopped.', code } }),
     ],
     runStatus: 'canceled',
   });
