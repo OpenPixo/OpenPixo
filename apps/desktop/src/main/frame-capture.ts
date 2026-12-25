@@ -131,7 +131,7 @@ export async function renderDeterministicFrames(
   let debuggerAttached = false;
 
   try {
-    await deadline.wait(mkdir(input.outputDir, { recursive: true }), {
+    await deadline.wait(createOutputDirectory(input.outputDir), {
       stage: "create-output-directory",
     });
     await deadline.wait(
@@ -274,6 +274,18 @@ export async function renderDeterministicFrames(
       }
     }
     if (!window.isDestroyed()) window.destroy();
+  }
+}
+
+/**
+ * The folder it goes in is the daemon's, which removes it when the user presses Stop. Making that one
+ * too would bring it back and render a film nobody waits for.
+ */
+async function createOutputDirectory(outputDir: string): Promise<void> {
+  try {
+    await mkdir(outputDir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
   }
 }
 

@@ -109,6 +109,7 @@ import {
 } from './hyperframes-runtime.js';
 import { ISO_FILES, ISO_REF, isoRefFile, isoWorkDir } from '../assets/ops/iso/store.js';
 import { prepareHyperFramesAudio, hyperFramesAudioEncodingArgs, type HyperFramesAudioTrack } from './hyperframes-audio.js';
+import { stopCliProcess } from '../runtimes/invocation.js';
 
 import {
   ensureProject,
@@ -917,13 +918,14 @@ async function generateMediaFile(args: {
       // so puppeteer behaves correctly. Agent-side npx is reserved for
       // the lighter HF subcommands (lint, transcribe, tts) that don't
       // need to spawn Chrome.
-      const result = await renderHyperFrames(
+      const result = await untilStopped(renderHyperFrames(
         ctx,
         dir,
         args.desktopFrameRenderer ?? null,
         safeOut.slice(0, safeOut.length - path.posix.extname(safeOut).length) + '.mp4',
+        args.signal,
         args.onProgress,
-      );
+      ), args.signal);
       bytes = result.bytes;
       providerNote = result.providerNote;
       suggestedExt = result.suggestedExt;
@@ -1049,7 +1051,6 @@ async function generateMediaFile(args: {
   // Recheck after generation: a provider can change the extension, and the
   // project tree can change while a slow generation is in flight.
   const finalTarget = await resolveProjectWritePath(projectsRoot, projectId, finalOut, args.metadata);
-  // A HyperFrames render runs to its end; its video must not land in a stopped game either.
   if (args.signal?.aborted) throw new MediaCancelledError();
   // Fails when the game's folder is gone: a picture must not bring back a game that is being deleted.
   await stat(dir);
@@ -4230,6 +4231,7 @@ async function renderHyperFrames(
   projectDir: string,
   desktopFrameRenderer: DesktopFrameRenderer | null,
   outputPath: string,
+  signal: AbortSignal | undefined,
   onProgress?: ProgressFn,
 ): Promise<RenderResult> {
   const compRel = ctx.compositionDir;
@@ -4295,16 +4297,18 @@ async function renderHyperFrames(
   const usesHeadlessOverride = Boolean(process.env.HYPERFRAMES_BROWSER_PATH?.trim());
   const usesDesktopRenderer = !usesHeadlessOverride && desktopFrameRenderer != null;
   try {
+    signal?.throwIfAborted();
     if (usesHeadlessOverride) {
       // Explicit daemon-only override. Never auto-discover or auto-download a
       // browser here: the packaged product path is the bundled Electron engine.
-      await runHyperFramesRender(compAbs, tmpOutput, onProgress);
+      await runHyperFramesRender(compAbs, tmpOutput, signal, onProgress);
     } else if (desktopFrameRenderer) {
       await renderHyperFramesWithDesktop(
         compAbs,
         tmpRoot,
         tmpOutput,
         desktopFrameRenderer,
+        signal,
         onProgress,
       );
     } else {
@@ -4312,6 +4316,7 @@ async function renderHyperFrames(
         'OpenPixo desktop frame renderer is unavailable. Open or upgrade the desktop client and try again.',
       );
     }
+    signal?.throwIfAborted();
     if (motionExport) await assertMotionExport(tmpOutput, motionExport);
     const bytes = await readFile(tmpOutput);
     return {
@@ -4325,7 +4330,9 @@ async function renderHyperFrames(
     const message = stderr || errorMessage(err);
     throw new Error(`hyperframes render failed: ${truncate(message, 480)}`);
   } finally {
-    await rm(tmpRoot, { recursive: true, force: true });
+    // After Stop nobody waits for this, and it is what ends the desktop app's work: its next frame has
+    // nowhere to go. A frame written during the removal keeps the folder, hence the retries.
+    await rm(tmpRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }
 
@@ -4334,6 +4341,7 @@ async function renderHyperFramesWithDesktop(
   tmpRoot: string,
   tmpOutput: string,
   desktopFrameRenderer: DesktopFrameRenderer,
+  signal: AbortSignal | undefined,
   onProgress?: ProgressFn,
 ): Promise<void> {
   const sourcePath = path.join(compAbs, 'index.html');
@@ -4350,21 +4358,22 @@ async function renderHyperFramesWithDesktop(
   const html = injectHyperFramesFrameBridge(audio.html, browserRuntime);
   const framesDir = path.join(tmpRoot, 'frames');
 
+  signal?.throwIfAborted();
   onProgress?.('Rendering HyperFrames with the bundled Electron Chromium…');
-  const rendered = await desktopFrameRenderer({
+  const rendered = await untilStopped(desktopFrameRenderer({
     baseHref: pathToFileURL(`${compAbs}${path.sep}`).href,
     fps,
     height,
     html,
     outputDir: framesDir,
     width,
-  });
+  }), signal);
   if (!rendered.ok || !rendered.framePattern || !rendered.frameCount || !rendered.fps) {
     throw new Error(rendered.error || 'desktop frame renderer returned no frames');
   }
 
   onProgress?.(`Encoding ${rendered.frameCount} frame(s) at ${rendered.fps} fps…`);
-  await encodeHyperFramesMp4(rendered.framePattern, rendered.fps, tmpOutput, audio.tracks, rendered.frameCount / rendered.fps);
+  await encodeHyperFramesMp4(rendered.framePattern, rendered.fps, tmpOutput, signal, audio.tracks, rendered.frameCount / rendered.fps);
 }
 
 export function hyperFramesCompositionMetrics(html: string): {
@@ -4494,11 +4503,13 @@ function encodeHyperFramesMp4(
   framePattern: string,
   fps: number,
   outputPath: string,
+  signal: AbortSignal | undefined,
   audioTracks: HyperFramesAudioTrack[] = [],
   duration = 0,
 ): Promise<void> {
   const ffmpegPath = process.env.HYPERFRAMES_FFMPEG_PATH?.trim() || ffmpegInstaller.path;
   return new Promise<void>((resolve, reject) => {
+    signal?.throwIfAborted();
     const child = spawn(
       ffmpegPath,
       [
@@ -4535,15 +4546,22 @@ function encodeHyperFramesMp4(
       child.kill('SIGKILL');
       reject(new Error('HyperFrames FFmpeg encoding timed out after 5 minutes'));
     }, HYPERFRAMES_RENDER_TIMEOUT_MS);
-    child.once('error', (error) => {
+    // After Stop its end settles this, not the kill: Windows cannot remove a file it still holds.
+    const stop = () => { child.kill('SIGKILL'); };
+    signal?.addEventListener('abort', stop, { once: true });
+    const release = () => {
       clearTimeout(timer);
+      signal?.removeEventListener('abort', stop);
+    };
+    child.once('error', (error) => {
+      release();
       reject(error);
     });
-    child.once('close', (code, signal) => {
-      clearTimeout(timer);
+    child.once('close', (code, killedBy) => {
+      release();
       if (code === 0) return resolve();
       reject(new Error(
-        `FFmpeg encoding failed (${signal ? `signal ${signal}` : `exit ${String(code)}`}): ${stderr.trim()}`,
+        `FFmpeg encoding failed (${killedBy ? `signal ${killedBy}` : `exit ${String(code)}`}): ${stderr.trim()}`,
       ));
     });
   });
@@ -4574,9 +4592,16 @@ async function assertHyperFramesCompositionFile(
  * agent's chat tool shows a long quiet spinner — users can't tell
  * whether anything is happening.
  */
-function runHyperFramesRender(compAbs: string, tmpOutput: string, onProgress?: ProgressFn): Promise<void> {
+function runHyperFramesRender(
+  compAbs: string,
+  tmpOutput: string,
+  signal: AbortSignal | undefined,
+  onProgress?: ProgressFn,
+): Promise<void> {
   return new Promise<void>((resolve, reject) => {
+    signal?.throwIfAborted();
     const hyperFramesCli = resolveHyperFramesCliPath();
+    const spawnedAtMs = Date.now();
     const child = spawn(
       resolveHyperFramesNodeBin(),
       [
@@ -4609,7 +4634,7 @@ function runHyperFramesRender(compAbs: string, tmpOutput: string, onProgress?: P
       s.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').replace(/\x1b\[\?[0-9]+[hl]/g, '');
 
     const emit = (chunk: Buffer): void => {
-      if (typeof onProgress !== 'function') return;
+      if (typeof onProgress !== 'function' || signal?.aborted) return;
       const text = stripAnsi(chunk.toString('utf8'));
       // HF refreshes a single progress line many times per second; split
       // on \r and \n so each "Capturing frame X/Y" update reaches the
@@ -4648,14 +4673,22 @@ function runHyperFramesRender(compAbs: string, tmpOutput: string, onProgress?: P
       );
     }, HYPERFRAMES_RENDER_TIMEOUT_MS);
 
-    child.on('error', (err) => {
+    // The command's own browser has to go with it.
+    const stop = () => { void stopCliProcess(child, spawnedAtMs); };
+    signal?.addEventListener('abort', stop, { once: true });
+    const release = () => {
       clearTimeout(timer);
+      signal?.removeEventListener('abort', stop);
+    };
+
+    child.on('error', (err) => {
+      release();
       reject(err);
     });
-    child.on('close', (code, signal) => {
-      clearTimeout(timer);
+    child.on('close', (code, killedBy) => {
+      release();
       if (code === 0) return resolve();
-      const reason = signal ? `signal ${signal}` : `exit ${code}`;
+      const reason = killedBy ? `signal ${killedBy}` : `exit ${code}`;
       const tail = stderrTail.trim().split('\n').slice(-12).join('\n');
       const err = new Error(
         `hyperframes render exited ${reason}` + (tail ? `\n${tail}` : ''),
@@ -4773,6 +4806,17 @@ function truncate(s: unknown, n: number): string {
   const v = String(s || '');
   if (v.length <= n) return v;
   return v.slice(0, n - 1) + '…';
+}
+
+/** Stop ends the wait at once. The work cleans up behind itself, and how it ends no longer matters. */
+function untilStopped<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return work;
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => reject(signal.reason);
+    if (signal.aborted) stop();
+    signal.addEventListener('abort', stop, { once: true });
+    void work.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop));
+  });
 }
 
 /** Rejects at once when the request is stopped, so nothing more is sent. */

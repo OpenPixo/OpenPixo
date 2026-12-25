@@ -251,6 +251,47 @@ describe('deterministic Electron frame capture', () => {
     await expect(readFile(frameFilePath(outputDir, 1))).rejects.toThrow();
   });
 
+  // Stop in the daemon takes the folder away; nothing else tells this window that nobody waits any more.
+  test.each([
+    ['before it starts', 0],
+    ['while it takes the second frame', 2],
+  ])('gives up and closes its window when its folder is removed %s', async (_when, lastFrame) => {
+    const parent = await mkdtemp(join(tmpdir(), 'pixo-frame-capture-removed-'));
+    scratch.push(parent);
+    let frames = 0;
+    const sendCommand = vi.fn(async (command: string) => {
+      if (command === 'Page.captureScreenshot' && ++frames === lastFrame) await rm(parent, { recursive: true });
+      return { data: '' };
+    });
+    const window = {
+      destroy: vi.fn(),
+      isDestroyed: vi.fn(() => false),
+      setContentSize: vi.fn(),
+      setOpacity: vi.fn(),
+      showInactive: vi.fn(),
+      webContents: {
+        debugger: { attach: vi.fn(), detach: vi.fn(), sendCommand },
+        executeJavaScript: vi.fn(async () => ({ duration: 1, fps: 30, hasAudio: false })),
+        on: vi.fn(),
+        setWindowOpenHandler: vi.fn(),
+      },
+    };
+    mocks.browserWindow.mockImplementation(function BrowserWindowMock() {
+      return window;
+    });
+    if (lastFrame === 0) await rm(parent, { recursive: true });
+
+    await expect(renderDeterministicFrames({
+      height: 180,
+      html: '<main></main>',
+      outputDir: join(parent, 'frames'),
+      width: 320,
+    })).resolves.toMatchObject({ errorCode: 'RENDER_FAILED', ok: false });
+    await expect(stat(parent)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(frames).toBe(lastFrame);
+    expect(window.destroy).toHaveBeenCalledOnce();
+  });
+
   test('[P0] real Electron captures a multi-second WebGL timeline without background paint stalls', async () => {
     const result = await probeRealElectronWebGlCapture();
     expect(result.frameCount).toBe(210);
