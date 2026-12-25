@@ -82,6 +82,14 @@ describe("renderer crash recovery keeps the user's page", () => {
     expect(loop.context.currentUrl).toBe(APP_URL);
   });
 
+  test("a page process that exits cleanly under an open window comes back too", async () => {
+    // Seen in a long build: reason clean-exit, exit code 0, window alive. It stayed blank until a restart.
+    const loop = bootRecoveryLoop({ locationAtCrash: CHAT_URL });
+    loop.crash("clean-exit");
+    await loop.tick();
+    expect(loop.loadURL).toHaveBeenCalledWith(CHAT_URL);
+  });
+
   test("the restored page is tried once; a second failure falls back to the app root", async () => {
     const loop = bootRecoveryLoop({ locationAtCrash: CHAT_URL });
     loop.crash();

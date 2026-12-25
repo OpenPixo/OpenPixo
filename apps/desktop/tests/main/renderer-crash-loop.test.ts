@@ -234,7 +234,7 @@ describe("isFirstPartyMailtoUrl", () => {
 
 // Execute the actual registered handler with native surfaces replaced by local
 // fakes. This observes recovery policy without starting an Electron app.
-test('actual renderer handler excludes clean teardown and bounds repeated native faults', async () => {
+test('actual renderer handler recovers a clean exit under a live window and bounds repeated faults', async () => {
   const block = /window\.webContents\.on\("render-process-gone",[\s\S]*?\n {2}\}\);/.exec(runtimeSource)![0];
   const report = vi.fn(); const reload = vi.fn(); const parked = vi.fn();
   const breaker = new RendererCrashLoopBreaker();
@@ -245,9 +245,9 @@ test('actual renderer handler excludes clean teardown and bounds repeated native
     reportRendererCrash: report, markRendererFailed: reload, showRendererCrashScreen: parked,
   });
   handler(null, { reason: 'clean-exit', exitCode: 0 });
-  expect(reload).not.toHaveBeenCalled(); expect(breaker.isOpen()).toBe(false);
+  expect(reload).toHaveBeenCalledOnce(); expect(breaker.isOpen()).toBe(false);
   for (const reason of ['killed', 'oom', 'crashed', 'crashed', 'crashed', 'crashed']) handler(null, { reason, exitCode: 1 });
-  expect(report).toHaveBeenCalledTimes(6); // one clean carrier + five bounded faults
+  expect(report).toHaveBeenCalledTimes(5); // the clean exit counts towards the five that open the breaker
   expect(report.mock.calls.at(-1)![1]).toMatchObject({ loop_tripped: true });
   expect(parked).toHaveBeenCalledOnce(); expect(breaker.isOpen()).toBe(true);
 });
