@@ -72,8 +72,8 @@ export interface GameFastHost {
  * resolved continues before the next one, as in a browser.
  *
  * A three.js game renders only the frames a picture can show. Preparing a frame for the graphics
- * card costs far more than the game's own rules: without it a 3D round runs ten to seventy times
- * faster (measured 2026-12-25), and 30 minutes fit into one playtest.
+ * card costs far more than the game's own rules. Measured 2026-12-25 on three games: 3 to 7 times
+ * faster with a player, 9 to 70 times on a title screen. A 25-minute voyage took 46 seconds.
  *
  * Files and decoding still take real time. While the game waits for one the clock keeps real
  * time too, so a scene that loads does not use up its round. Sound and workers always keep
