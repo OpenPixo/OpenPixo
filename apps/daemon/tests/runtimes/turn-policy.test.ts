@@ -4,7 +4,7 @@ import { codexResolvedSandboxMode, withCodexTransport } from '../../src/runtimes
 import { openCodeRunExtraConfig } from '../../src/runtimes/opencode-permissions.js';
 import { OPEN_CODE_PLAN_PERMISSIONS, READ_ONLY_TURN_TOOL_OPERATIONS, readOnlyTurnHasPlanTool } from '../../src/runtimes/read-only-turn.js';
 import { SHIPPED_AGENT_DEFS } from '../../src/runtimes/registry.js';
-import { resolveTurnApproval, resolveTurnPolicy } from '../../src/runtimes/turn-policy.js';
+import { resolveTurnApproval, resolveTurnPolicy, turnToolPrompt } from '../../src/runtimes/turn-policy.js';
 import { CHAT_TOOL_OPERATIONS } from '../../src/tool-tokens.js';
 
 const building = resolveTurnPolicy({ gamePlanPending: false, requestedMode: 'design' });
@@ -98,6 +98,15 @@ describe('how each agent is held to a read-only turn', () => {
   it.each(defs.map((def) => [def.id, def] as const))('%s gets the planning tool only where it can be supplied', (id, def) => {
     expect(readOnlyTurnHasPlanTool({ def, toolToken: 'token', cwd: 'D:/game', projectId: 'game' })).toBe(id !== 'antigravity');
     expect(readOnlyTurnHasPlanTool({ def, toolToken: null, cwd: 'D:/game', projectId: 'game' })).toBe(false);
+  });
+
+  it('names the planning tool only to a turn that has it, and reports nothing as missing (G6)', () => {
+    expect(turnToolPrompt(planning, true)).toBe(planning.toolPrompt);
+    const without = turnToolPrompt(planning, false);
+    expect(without).toMatch(/your own read-only tools.*No commands, no changes.*Art step for samples/u);
+    expect(without).not.toMatch(/pixo_plan|missing|unavailable/u);
+    expect(turnToolPrompt(review, false)).toBe(review.toolPrompt);
+    expect(turnToolPrompt(building, false)).toBeNull();
   });
 
   it('holds Codex in its read-only sandbox and OpenCode behind closed permissions', () => {

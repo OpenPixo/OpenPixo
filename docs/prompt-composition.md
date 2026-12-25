@@ -280,8 +280,14 @@ and two steps never share a form. A step is never skipped because Game setup ans
   never opened it in planning).
 - Gameplay also settles what the idea asks of the player and why to play again. The written plan
   names the finishing parts, and the last build stage builds and checks them. See
-  [the five steps](game-planning.md#the-five-steps-in-chat). The 3D line appears for a `-3d`
-  perspective, or for Three.js when no perspective is set.
+  [the five steps](game-planning.md#the-five-steps-in-chat).
+- `gameIs3d` decides what is said about characters: by the saved view, else by the starter the approved
+  plan names, else by the project's own (`templateId`, or Three.js). A 3D plan says how characters and props are made, and a 3D build is told to
+  draw no pose or walk sheets. `hd-2d` keeps the sprite rules.
+- A view the user left open is printed as not decided, and this step settles it. The user's own words
+  about it win over the starter the project was made with.
+- A number or size the user gave is the finished game: the stages lead there, and the agent never
+  recommends less (2026-12-25: "ten rooms" was planned as five).
 - When listed, [game-flow-review](../skills/game-flow-review/SKILL.md) informs the
   first minute, the content of style samples and the screen states in the plan.
   The shared prompt covers existing games and approved stages too. It scopes the
@@ -299,17 +305,26 @@ and two steps never share a form. A step is never skipped because Game setup ans
   done. Both stay out of planning and text-only prompts. The review records bursts of frames
   because still screenshots passed a game whose merge vanished in a single frame (2026-12-22).
 - Art makes 2-3 small style samples of the confirmed game (`concept/style-<n>.png`) and the user
-  picks one or asks for changes; the pick is the style reference the plan names. Samples made with a personal key or Codex use no OpenPixo credits.
-  The provider may bill separately. With only budget-paid models they cost about
-  `ART_BUDGET_ESTIMATE_CREDITS.image` each. With no image model the agent asks whether to make them
-  with credits and offers a planning budget card, which only the
-  user can use (see [Art budget](#art-budget)); otherwise it describes styles in words with
+  picks one or asks for changes; the pick is the style reference the plan names. How they are paid is said once, by
+  `planningMediaContract`, for the models this run really has: own tools use no OpenPixo credits,
+  budget-paid ones cost about `ART_BUDGET_ESTIMATE_CREDITS.image` each. With no model the agent offers a
+  planning budget card only while the user can set or raise a budget (`artBudgetUnset`, see
+  [Art budget](#art-budget)); otherwise it describes styles in words with
   concrete differences in rendering, lighting and composition. Planning images have no count (owner, 2026-11-20): the user may ask for as
   many rounds as they like, and paid ones are bounded by their art budget.
 - Engine and tech is one confirming sentence when the engine is chosen and ready. A missing
-  tool is raised and the user asked to install it or switch; an unchosen engine is recommended
-  only from the ready ones. A quick game prefers Phaser when a ready Phaser
+  tool is raised and the user asked to install it or switch, with the starters that run here. While the
+  view is open, the plain starters with a view this one lacks are listed too: when the confirmed game does not fit
+  the project's starter, the agent recommends one of those and the plan names it on an `Engine:` line. An unchosen
+  engine is recommended only from the ready ones. A quick game prefers Phaser when a ready Phaser
   starter fits the confirmed view and gameplay.
+- The approve button exists only while the latest reply is the complete plan, so the agent answers a question or a
+  yes in chat in a line or two and gives the complete plan again.
+- What each screen shows and lets the player do belongs in the plan. Pixel sizes, file names and version
+  numbers are left to the build, except for an experienced user.
+- `planArt` (`gamePlanArtFacts`) carries two facts from the model catalogue into the plan's art list: whether the
+  pictures would be paid with credits, and whether a moving character needs one per direction (never when credits pay,
+  because the budget covers the hosted clip too). The plan mentions credits only in the first case. It is its own input because a run without the planning tool gets no media section.
 - The plan, short and in plain words, lists 3-6 build stages: stage 1 is the smallest playable
   core loop, and each says what the user can try at its end, which screens it adds and which art it
   needs. A stage opens with a short name on a line of its own (`Stage 1: <short name>`), which
@@ -368,7 +383,9 @@ style reference does not show, it makes that screen's layout image with the stag
 (`game-key-image` step 6), builds the screen to match it, checks it with `game verify --screenshot
 --compare <image>` and names the image in the project notes. Before generating art it lists
 what it will make (and the credits, when budget-paid) and waits for the user's OK. The starters
-follow while no engine exists. Both planning and building use the same catalogue
+follow while no engine exists, or when the approved plan names another starter than the project's own
+(`plannedStarters`): `pixo game scaffold` then [replaces it](game-planning.md#plan-state-and-the-gate). When somebody
+has changed the old starter, the command refuses and the agent asks the user before it replaces anything by hand. Both planning and building use the same catalogue
 filter. The composer matches the saved genre with `gameGenreId` and checks view and
 systems with `gameTemplateMatchesSetup`. Engines whose starters all conflict drop
 out of the list. Installed engines without a starter keep their explicit label.
@@ -430,7 +447,8 @@ states the rules, audio's limits included. That is a stable input: it moves only
 
 The figures change with every image, so `renderArtBudgetTurnNote` sends them in the per-turn slice with
 the host protocol markers, never in the cached prefix. When the budget is used up the note replaces the
-"no image model" sentence, because the honest next step is raising the budget. The plan block asks for
+"no image model" sentence, because the honest next step is raising the budget. While planning, a used-up budget
+counts as unset, so the media section offers the card that raises it. For pictures paid with credits the plan block asks for
 an estimate of images and credits, and says the user sets the budget on the art budget line.
 
 Owner decision (2026-11-10): a budget the user saves before approval (the art budget line's Save
@@ -632,7 +650,9 @@ returned and writes each piece under its name; `--frames` puts them on one canva
 line. `pixo asset frames check|align` measure and fix frames deterministically and answer in numbers plus
 one sentence per problem, so a model that cannot see images can judge them. Every image's `file.note` says
 what was rendered, what the file became and what it cost (sizes and credits only, never a vendor or link).
-The "Small art in one image" and "Characters that move" sections teach only these commands.
+The "Small art in one image" and "Characters that move" sections teach only these commands. The two-step
+animation recipes need a model that can loop a clip (`loopVideo`). Without one the section and the recipe
+list leave them out, and every state is made from frame sheets, one for each direction.
 
 ## Music and sound effects
 

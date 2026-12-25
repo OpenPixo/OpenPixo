@@ -1,14 +1,17 @@
 import { initializeProjectGit, runProjectGit, type ProjectGitRunner } from '../projects/git.js';
 import { execFile } from 'node:child_process';
-import { cp, mkdir, readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, readdir, realpath, rm, rmdir, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { resolveDocumentsDirectory } from '@openpixo/platform';
 import { isSandboxModeEnabled } from '../sandbox-mode.js';
+import { folderHoldsExistingWork } from './plan.js';
+import { draftVisualInventoryText } from './visual-inventory.js';
 import {
   GAME_ENGINE_IDS,
   GAME_PERSPECTIVES,
+  GAME_VISUAL_FILE,
   GameArchitectureSchema,
   gameFolderNameProblem,
   gameStarterModules,
@@ -195,7 +198,7 @@ export async function copyGameTemplate(
   // Import policy runs before the first write, including data-root and
   // credential-directory rejection. The directory is then claimed exclusively.
   await validateTarget?.(target);
-  const starter = await prepareStarter(templatesRoot, template, input.setup, sdkRoot);
+  const starter = await starterFiles(templatesRoot, template, input.setup, sdkRoot);
   if (input.createParent === true) {
     const parent = path.dirname(target);
     await mkdir(parent, { recursive: true });
@@ -208,60 +211,86 @@ export async function copyGameTemplate(
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new GameTemplateError('TARGET_EXISTS', 'Target already exists');
     throw error;
   }
-  await copyStarterFiles(starter, target);
+  await writeStarterFiles(starter, target);
   return target;
 }
 
+/** What someone may have in a new game's folder before its starter comes. Theirs stays. */
+const OWN_NOTES = /^(AGENTS\.md|README\.md|\.gitignore)$/i;
+
 /**
- * Copy a starter into a project folder that already exists (the folder the user
- * chose, or a managed project). Never overwrites; the caller checks it is empty.
+ * Copy a starter into a project folder that already exists (the folder the user chose, or a
+ * managed project), beside the notes, art and plan it may hold. Every check comes before the
+ * first write, and nothing of the user's is overwritten.
+ * `replaces`: the starter this project was made with. Its files make way for the new one, but
+ * only while each is still as it was copied, with nothing of a game beside them.
  */
 export async function copyGameTemplateInto(
   templatesRoot: string, template: GameTemplateSummary, target: string, setup?: GameProjectSetup, sdkRoot?: string,
+  replaces?: { template: GameTemplateSummary; visualTarget?: string | undefined },
 ): Promise<string[]> {
-  return copyStarterFiles(await prepareStarter(templatesRoot, template, setup, sdkRoot), target);
-}
-
-// Resolve the SDK before claiming the project directory. Only framework-selected
-// module ids become filenames. No pitch, notes or external paths enter the starter.
-async function prepareStarter(
-  templatesRoot: string, template: GameTemplateSummary, setup?: GameProjectSetup,
-  sdkRoot = path.resolve(templatesRoot, '../game-sdk'),
-) {
-  if (!TEMPLATE_ID.test(template.id)) throw new GameTemplateError('TEMPLATE_NOT_FOUND', 'Unknown game template');
-  const web = checkWebStarter(template.id, setup);
-  const files = path.join(templatesRoot, template.id, 'files');
-  const entries = await readdir(files);
-  const modules = gameStarterModules(template.id, setup);
-  const config = web && (setup?.perspective || modules.length)
-    ? { perspective: setup?.perspective ?? (modules.includes('platformer') ? 'side-2d' : null), modules } : null;
-  const sources = await Promise.all(modules.map(async id => ({
-    id, contents: await readFile(path.join(sdkRoot, 'openpixo-gameplay', id + '.ts')),
-  })));
-  return { files, entries, config, sources };
-}
-
-async function copyStarterFiles(starter: Awaited<ReturnType<typeof prepareStarter>>, target: string) {
-  const { files, entries, config, sources } = starter;
-  const viewConfig = path.join('src', 'openpixo-view.json');
-  const defaultView = path.join(files, viewConfig);
-  for (const entry of entries) {
-    await cp(path.join(files, entry), path.join(target, entry), {
-      recursive: true, force: false, errorOnExist: true,
-      ...(config && { filter: (source: string) => source !== defaultView }),
-    });
+  const starter = await starterFiles(templatesRoot, template, setup, sdkRoot);
+  const written = [...starter];
+  if (replaces) written.push(...await starterFiles(templatesRoot, replaces.template, setup, sdkRoot));
+  // The app's own draft of the first screen is not the user's work either.
+  if (replaces?.visualTarget) written.push([GAME_VISUAL_FILE, Buffer.from(draftVisualInventoryText(replaces.visualTarget, setup))]);
+  const untouched = new Set<string>();
+  for (const [file, contents] of written) {
+    if (await readFile(path.join(target, file)).then(there => there.equals(contents), () => false)) untouched.add(file);
   }
-  if (config) {
-    await writeFile(path.join(target, viewConfig), JSON.stringify(config, null, 2) + '\n', { flag: 'wx' });
+  if (await folderHoldsExistingWork(target, { ownPlan: true, texts: true, starter: untouched })) {
+    throw new GameTemplateError('TARGET_EXISTS', 'This project already holds files, so a starter would overwrite them');
   }
-  if (sources.length) {
-    const destination = path.join(target, 'src', 'openpixo');
-    await mkdir(destination);
-    for (const { id, contents } of sources) {
-      await writeFile(path.join(destination, id + '.ts'), contents, { flag: 'wx' });
+  const present = new Set((await readdir(target)).filter(name => !untouched.has(name)).map(name => name.toLowerCase()));
+  for (const file of [...starter.keys()]) {
+    if (OWN_NOTES.test(file) && present.has(file.toLowerCase())) starter.delete(file);
+    else if (!untouched.has(file) && await lstat(path.join(target, file)).catch(() => null)) {
+      throw new GameTemplateError('TARGET_EXISTS', `This project already holds ${file}, so a starter would overwrite it`);
     }
   }
-  return entries;
+  const folders = new Set<string>();
+  for (const file of untouched) {
+    await rm(path.join(target, file));
+    for (let folder = path.posix.dirname(file); folder !== '.'; folder = path.posix.dirname(folder)) folders.add(folder);
+  }
+  // Folders this leaves empty go too, the deepest first. Any other stays.
+  for (const folder of [...folders].sort((a, b) => b.length - a.length)) await rmdir(path.join(target, folder)).catch(() => undefined);
+  await writeStarterFiles(starter, target);
+  return [...new Set([...starter.keys()].map(file => file.split('/')[0]!))];
+}
+
+/**
+ * Every file a starter puts into a project, by its path there. Read before claiming the project
+ * directory. Only framework-selected module ids become filenames. No pitch, notes or external
+ * paths enter the starter.
+ */
+async function starterFiles(
+  templatesRoot: string, template: GameTemplateSummary, setup?: GameProjectSetup,
+  sdkRoot = path.resolve(templatesRoot, '../game-sdk'),
+): Promise<Map<string, Buffer>> {
+  if (!TEMPLATE_ID.test(template.id)) throw new GameTemplateError('TEMPLATE_NOT_FOUND', 'Unknown game template');
+  const web = checkWebStarter(template.id, setup);
+  const root = path.join(templatesRoot, template.id, 'files');
+  const files = new Map<string, Buffer>();
+  for (const entry of await readdir(root, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const file = path.join(entry.parentPath, entry.name);
+    files.set(path.relative(root, file).replaceAll('\\', '/'), await readFile(file));
+  }
+  const modules = gameStarterModules(template.id, setup);
+  if (web && (setup?.perspective || modules.length)) {
+    const config = { perspective: setup?.perspective ?? (modules.includes('platformer') ? 'side-2d' : null), modules };
+    files.set('src/openpixo-view.json', Buffer.from(JSON.stringify(config, null, 2) + '\n'));
+  }
+  for (const id of modules) files.set(`src/openpixo/${id}.ts`, await readFile(path.join(sdkRoot, 'openpixo-gameplay', id + '.ts')));
+  return files;
+}
+
+async function writeStarterFiles(files: ReadonlyMap<string, Buffer>, target: string): Promise<void> {
+  for (const [file, contents] of files) {
+    await mkdir(path.dirname(path.join(target, file)), { recursive: true });
+    await writeFile(path.join(target, file), contents, { flag: 'wx' });
+  }
 }
 
 /** Only newly copied template folders call this; imported folders are never initialized. */

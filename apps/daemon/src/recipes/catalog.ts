@@ -188,10 +188,14 @@ function starterReferences(project: StarterContext | null | undefined, engine?: 
   }
 }
 
-export function gameRecipePromptEntries(bundledPluginsDir: string, engine?: string, locale?: string, project?: StarterContext | null): GameRecipePromptEntry[] {
+export function gameRecipePromptEntries(bundledPluginsDir: string, engine?: string, locale?: string, project?: StarterContext | null, loopVideo = true): GameRecipePromptEntry[] {
   const twoDimensionalEngine = engine === 'phaser';
-  const compatible = discoverRecipes(bundledPluginsDir)
-    .filter(recipe => recipe.engines.includes('any') || recipe.engines.includes(engine ?? 'unknown'));
+  const recipes = discoverRecipes(bundledPluginsDir);
+  // Where nothing can loop a clip, a walk's second step cannot run, and its sheet of poses is no animation without it.
+  const unusable = loopVideo ? [] : recipes.filter(recipe => recipe.requires.includes('i2v-loop'))
+    .flatMap(recipe => [recipe.manifest.name, ...(recipe.acts?.recipes ?? [])]);
+  const compatible = recipes
+    .filter(recipe => (recipe.engines.includes('any') || recipe.engines.includes(engine ?? 'unknown')) && !unusable.includes(recipe.manifest.name));
   const ids = starterReferences(project, engine);
   const starters = compatible.filter(recipe => recipe.category === 'starter' && recipe.surface === 'code'
     && ids.includes(recipe.id) && recipe.manifest.tags?.includes(`template:${project?.templateId}`));

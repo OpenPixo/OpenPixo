@@ -77,6 +77,13 @@ describe('the free tools in the catalogue', () => {
     ]));
   });
 
+  // Codex alone draws the sheet of poses, and nothing here can then animate it (review 2026-12-25, PR3).
+  it('leaves out both steps of an animation where nothing can loop a clip', () => {
+    const listed = gameRecipePromptEntries(BUNDLED, 'phaser', undefined, undefined, false).map(entry => entry.id);
+    expect(listed.filter(id => /\/sprite-(?:walk|idle|attack)/.test(id))).toEqual([]);
+    expect(listed).toEqual(expect.arrayContaining(['openpixo/item-icon-set', 'openpixo/tileset-seamless']));
+  });
+
   it('refuses a local tool that would do nothing, or one on another kind of file', () => {
     const tool = (recipe: Record<string, unknown>) => PluginManifestSchema.safeParse({ name: 'x/tool', version: '0.1.0', pixo: { kind: 'recipe', recipe: {
       surface: 'image', category: 'tool', acts: { on: ['image'] }, inputs: [{ name: 'source', type: 'image-ref', required: true }],

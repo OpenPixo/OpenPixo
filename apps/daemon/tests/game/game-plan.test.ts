@@ -9,7 +9,9 @@ import {
   type GameScaffoldResponse,
   type GameVerifyContext,
   type ImportFolderResponse,
+  type EngineProfile,
   type EngineProfileResponse,
+  type ProjectMetadata,
   type ProjectResponse,
   type StartNextStageConversationResponse,
 } from '@openpixo/contracts';
@@ -20,7 +22,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import express from 'express';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { approvedPlanText, folderHoldsExistingWork, gameEngineOptions } from '../../src/game/plan.js';
+import { approvedPlanText, folderHoldsExistingWork, gameEngineOptions, gamePlanPromptInput } from '../../src/game/plan.js';
+import { composeGameSystemPrompt, gamePromptProjectInputs } from '../../src/game/prompt.js';
 import { listGameTemplates } from '../../src/game/templates.js';
 import { runGamePlanCli } from '../../src/game/plan-cli.js';
 import { recordConversationCompaction } from '../../src/conversation-compaction.js';
@@ -765,6 +768,20 @@ describe('engine options offered while planning', () => {
     expect(options.find(option => option.engine === 'unity')).toMatchObject({ available: true, templates: [] });
     const none = gameEngineOptions(templates, () => null);
     expect(none.find(option => option.engine === 'phaser')).toMatchObject({ available: false, missingTools: ['npm'] });
+  });
+
+  // They were sent only while no engine was known, so a Godot project on a computer without Godot
+  // was told to "switch to an engine that runs here" and named none.
+  it('reach the prompt of a project that already has an engine', async () => {
+    const root = path.resolve(__dirname, '../../../../game-templates');
+    const engineProfile: EngineProfile = { detectorVersion: 1, engine: 'godot', confidence: 'certain', evidence: ['project.godot'], languages: ['GDScript'],
+      assetRoots: ['assets'], importMetadata: 'godot-import', commands: {}, tools: [{ id: 'godot', resolved: false }], detectedAt: 0 };
+    const metadata: ProjectMetadata = { kind: 'other', templateId: 'godot4-2d', engineProfile, gamePlan: { status: 'planning', startedAt: 1 } };
+    const gamePlan = await gamePlanPromptInput(metadata, { artStyles: () => [],
+      engineOptions: async () => gameEngineOptions(await listGameTemplates(root), id => id === 'npm' ? 'npm' : null) });
+    const prompt = composeGameSystemPrompt({ baseDir: '/game', ...gamePromptProjectInputs(metadata), gamePlan });
+    expect(prompt).toMatch(/switch to an engine that runs here \((?:Phaser, Three\.js|Three\.js, Phaser)\)/);
+    expect(prompt).toContain('`threejs-vite`');
   });
 });
 

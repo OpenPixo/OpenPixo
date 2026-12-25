@@ -124,6 +124,8 @@ Choose an animation by how many directions the character faces. Draw the sheet, 
 | Side idle | `sprite-idle-sheet-side` | `sprite-idle-side` |
 | Side attack, same `--input "attack=<action>"` on both steps | `sprite-attack-sheet-side` | `sprite-attack-side` |
 
+The animation step needs a model that can loop a video clip. When the media rules say nothing connected can, skip this table and make each state, for each direction, with the character state row above.
+
 Other states such as a jump use the character state row above, exported with `pixo asset export-spritesheet`. A `ready` run can still contain failed checks: review the staged files, then adopt the good one with `pixo recipe adopt <runId> --candidate <id> --json` and use the paths it returns. For an animation these IDs belong to the second run.
 
 ## Check every result

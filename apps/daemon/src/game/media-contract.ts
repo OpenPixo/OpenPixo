@@ -1,7 +1,7 @@
 import { AUDIO_MODELS_BY_KIND, IMAGE_MODELS, MEDIA_PROVIDERS, MODEL3D_MODELS, VIDEO_MODELS, findMediaModel, findTextToImageModel, type MediaModel } from '../media/models.js';
 import { readMaskedConfig, type MaskedConfigResponse } from '../media/config.js';
 import { configuredRecipeProviders } from '../recipes/models.js';
-import { OPENPIXO_MEDIA_PROVIDER_ID, renderGameMediaGenerationContract as renderCanonicalGameMediaContract, type AgentImageModelUnavailableReason, type ByokMediaDefaults, type EngineProfile, type GameMediaModelCatalog, type MediaExecutionPolicy } from '@openpixo/contracts';
+import { OPENPIXO_MEDIA_PROVIDER_ID, renderGameMediaGenerationContract as renderCanonicalGameMediaContract, type AgentImageModelUnavailableReason, type ByokMediaDefaults, type EngineProfile, type GameMediaContractInput, type GameMediaModelCatalog, type MediaExecutionPolicy } from '@openpixo/contracts';
 
 /**
  * A run's media policy plus what can really render on this machine right now. The
@@ -12,7 +12,7 @@ export interface RunMediaExecution extends MediaExecutionPolicy {
   usableProviders?: readonly string[] | undefined;
   /** This project's art budget can pay for hosted images, audio and 3D models in this run. */
   budgetImages?: boolean | undefined;
-  /** Signed in with no art budget set yet: credits could pay once the user sets one. */
+  /** Signed in with no art budget set yet, or one used up while planning: credits could pay once the user sets or raises it. */
   budgetUnset?: boolean | undefined;
 }
 
@@ -68,6 +68,9 @@ export function gameMediaModelCatalog(usableProviders?: readonly string[], budge
   const paidOf = (models: readonly MediaModel[]) => budgetImages ? models.filter((model) => model.provider === OPENPIXO_MEDIA_PROVIDER_ID).map((model) => model.id) : [];
   const budgetAudio = [AUDIO_MODELS_BY_KIND.sfx, AUDIO_MODELS_BY_KIND.speech, AUDIO_MODELS_BY_KIND.music].flatMap(paidOf);
   const budgetModel3d = paidOf(MODEL3D_MODELS);
+  const loops = (id: string) => findMediaModel(id)?.caps.includes('i2v-loop') === true;
+  const video = ids(VIDEO_MODELS);
+  const budgetSpriteAnimation = paidOf(VIDEO_MODELS).some(loops);
   // With nothing known about this machine there is no honest automatic default to name.
   const automatic = !usableProviders ? undefined
     : own.includes(CODEX_IMAGE_MODEL) ? CODEX_IMAGE_MODEL
@@ -75,7 +78,7 @@ export function gameMediaModelCatalog(usableProviders?: readonly string[], budge
   const choice = preferredImageModel?.trim() ? agentImageChoiceStatus(preferredImageModel, usableProviders, budgetImages) : null;
   return {
     image: [...own, ...paid],
-    video: ids(VIDEO_MODELS),
+    video,
     audioMusic: [...ids(AUDIO_MODELS_BY_KIND.music), ...paidOf(AUDIO_MODELS_BY_KIND.music)],
     audioSpeech: [...ids(AUDIO_MODELS_BY_KIND.speech), ...paidOf(AUDIO_MODELS_BY_KIND.speech)],
     audioSfx: [...ids(AUDIO_MODELS_BY_KIND.sfx), ...paidOf(AUDIO_MODELS_BY_KIND.sfx)],
@@ -87,9 +90,15 @@ export function gameMediaModelCatalog(usableProviders?: readonly string[], budge
     ...(budgetAudio.length ? { budgetAudioModels: budgetAudio } : {}),
     ...(budgetModel3d.length ? { budgetModel3dModels: budgetModel3d } : {}),
     // The hosted looping clip runs only through the animation recipes, after every own tool.
-    ...(paidOf(VIDEO_MODELS).some((id) => findMediaModel(id)?.caps.includes('i2v-loop')) ? { budgetSpriteAnimation: true } : {}),
+    ...(budgetSpriteAnimation ? { budgetSpriteAnimation } : {}),
+    loopVideo: budgetSpriteAnimation || video.some(loops),
     ...(budgetUnset && !budgetImages ? { artBudgetUnset: true } : {}),
   };
+}
+
+/** Whether this run can do the second step of the animation recipes, which turns a sheet of poses into a looping clip. */
+export function canLoopSpriteClips(mediaExecution: RunMediaExecution | undefined): boolean {
+  return gameMediaModelCatalog(mediaExecution?.usableProviders, mediaExecution?.budgetImages === true).loopVideo === true;
 }
 
 /** The providers that can make something now, read the way the recipe runner reads them. */
@@ -146,17 +155,19 @@ function usableRunDefaults(defaults: ByokMediaDefaults | undefined, catalog: Gam
 }
 
 /**
+ * What a run's media section is written from; the plan's art facts read the same input.
  * `agentImageModel` is the user's Settings pick, read by the daemon for every run.
  * When it can run, it replaces a provider's own BYOK image default: the user chose it
  * on purpose, for every agent. A model the user names in chat still wins over both.
  */
-export function renderGameMediaGenerationContract(
+export function gameMediaContractInput(
   mediaExecution?: RunMediaExecution | undefined,
   byokMediaDefaults?: ByokMediaDefaults | undefined,
   engineProfile?: EngineProfile | null | undefined,
   agentImageModel?: string | null | undefined,
   planning = false,
-): string {
+  threeDimensional = false,
+): GameMediaContractInput {
   // A run limited to named models keeps its limit; a pick outside it is left out.
   const allowed = mediaExecution?.allowedModels;
   const preferred = agentImageModel && allowed?.length && !allowed.includes(findTextToImageModel(agentImageModel)?.id ?? agentImageModel)
@@ -165,11 +176,16 @@ export function renderGameMediaGenerationContract(
   const modelCatalog = gameMediaModelCatalog(mediaExecution?.usableProviders, mediaExecution?.budgetImages === true, preferred, mediaExecution?.budgetUnset === true);
   const runDefaults = usableRunDefaults(byokMediaDefaults, modelCatalog);
   const { imageModel: _byokImageModel, ...withoutImage } = runDefaults ?? {};
-  return renderCanonicalGameMediaContract({
+  return {
     planning,
+    threeDimensional,
     mediaExecution,
     byokMediaDefaults: modelCatalog.defaultImageModelIsUserChoice && runDefaults ? withoutImage : runDefaults,
     engineProfile,
     modelCatalog,
-  });
+  };
+}
+
+export function renderGameMediaGenerationContract(...input: Parameters<typeof gameMediaContractInput>): string {
+  return renderCanonicalGameMediaContract(gameMediaContractInput(...input));
 }
