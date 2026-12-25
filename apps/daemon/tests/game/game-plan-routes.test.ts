@@ -572,6 +572,26 @@ describe('the starter of the approved plan', () => {
       await expectStarter('phaser3-vite');
     });
 
+    it('copies nothing for a chat that was stopped while its swap waited for its turn', async () => {
+      await open({ engine: null });
+      await scaffold('phaser3-vite');
+      const swap = await atWork('swap', 'chat');
+      let asked!: () => void;
+      vi.spyOn(game.keeper, 'planNow').mockImplementationOnce(async () => { asked(); return null; });
+      const waiting = new Promise<void>(resolve => { asked = resolve; });
+      const ahead = checkpoints().edit(async () => {
+        await waiting;
+        await new Promise(resolve => setTimeout(resolve, 100));
+        // What Stop does at once.
+        toolTokenRegistry.revokeRun('swap');
+      });
+      expect((await scaffoldIn('swap', 'threejs-vite')).status).toBe(403);
+      await ahead;
+      await swap.end();
+      await expectStarter('phaser3-vite');
+      expect((await scaffold('threejs-vite')).status).toBe(200);
+    });
+
     it('copies nothing when the plan cannot be read', async () => {
       await open({ engine: null });
       await scaffold('phaser3-vite');

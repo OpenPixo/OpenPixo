@@ -398,9 +398,9 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
     return open(next);
   });
 
-  const unapproved = 'The user has not approved the plan yet';
+  const unapproved = 'The user has not approved the plan yet', noToken = 'A valid token for this project is required';
   app.post('/api/projects/:id/game/scaffold', http.requireLocalDaemonRequest, projectCallerRoute(ctx, {
-    operation: 'game:scaffold', write: true, refusals: { token: 'A valid token for this project is required', planning: unapproved },
+    operation: 'game:scaffold', write: true, refusals: { token: noToken, planning: unapproved },
   }, async (req, res, { project, grant }) => {
     const { id } = project;
     const { templateId } = (req.body ?? {}) as Partial<GameScaffoldRequest>;
@@ -414,7 +414,9 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
       const config = await readAppConfig(ctx.paths.RUNTIME_DATA_DIR);
       const planNow = await ctx.planKeeper?.planNow(id);
       // In the order of the project's undo points: none is taken half way through, and another chat's copy comes before or after.
-      const body = await new ProjectCheckpoints(projectDir).edit(async (): Promise<GameScaffoldResponse> => {
+      const body = await new ProjectCheckpoints(projectDir).edit(async (): Promise<GameScaffoldResponse | null> => {
+        // The user may have stopped this chat while it waited for its turn. Its undo point is complete by then.
+        if (grant && !toolTokenRegistry.validate(bearerTokenFromRequest(req), { operation: 'game:scaffold' }).ok) return null;
         const { templateId: madeWith, gamePlan, gameSetup } = store.get(id)?.metadata ?? {};
         const template = requireGameTemplate(templates, templateId, gameSetup);
         // The approved plan may name another engine than the starter the project was made with.
@@ -431,7 +433,7 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
         if (latest?.metadata) store.update(id, { metadata: { ...latest.metadata, templateId, engineProfile: profile, ...(plan?.status === 'approved' ? { gamePlan: { ...plan, starters } } : {}) } });
         return { templateId, engine: profile.engine, projectDir, files: entries };
       });
-      return res.json(body);
+      return body ? res.json(body) : http.sendApiError(res, 403, 'FORBIDDEN', noToken);
     } catch (error) {
       const code = gameTemplateErrorCode(error), message = error instanceof Error ? error.message : String(error);
       if (code === 'TARGET_EXISTS') return http.sendApiError(res, 409, 'PROJECT_NOT_EMPTY', message);
