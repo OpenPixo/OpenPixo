@@ -234,21 +234,25 @@ const holds = (target: string, file: string, own: RegExp) => readFile(path.join(
  * `replaces`: the starter this project was made with. Its files make way for the new one, but
  * only while each is still as it was copied, with nothing of a game beside them.
  * `visualTarget`: the picture the Phaser starter's first screen is drafted from.
- * `changed` gets every file it wrote or removed, also when it fails half way.
+ * `changed` gets every file it wrote or removed, also when it fails half way. The answer names the
+ * project's new entries, and every file the two starters do not have in common (`swapped`), which
+ * also counts what it left alone or what an earlier try had moved.
  */
 export async function copyGameTemplateInto(
   templatesRoot: string, template: GameTemplateSummary, target: string, setup?: GameProjectSetup, sdkRoot?: string,
   { replaces, visualTarget, changed = new Set() }: { replaces?: GameTemplateSummary | undefined; visualTarget?: string | undefined; changed?: Set<string> } = {},
-): Promise<string[]> {
+): Promise<{ entries: string[]; swapped: string[] }> {
   const starter = await starterFiles(templatesRoot, template, setup, sdkRoot);
-  const written = [...starter];
-  if (replaces) written.push(...await starterFiles(templatesRoot, replaces, setup, sdkRoot));
+  const before = replaces ? await starterFiles(templatesRoot, replaces, setup, sdkRoot) : new Map<string, Buffer>();
+  const written = [...starter, ...before];
   if (visualTarget) {
     // The app's own draft of the first screen is not the user's work either.
     const draft = Buffer.from(draftVisualInventoryText(visualTarget, setup));
     written.push([GAME_VISUAL_FILE, draft]);
     if (template.id === 'phaser3-vite') starter.set(GAME_VISUAL_FILE, draft);
+    if (replaces?.id === 'phaser3-vite') before.set(GAME_VISUAL_FILE, draft);
   }
+  const swapped = [...new Set([...before.keys(), ...starter.keys()])].filter(file => !before.has(file) || !starter.get(file)?.equals(before.get(file)!));
   const shipped = new Set(written.map(([file]) => file));
   // A file that is already as the new starter has it stays, so it is no change of whoever asked for this copy.
   const untouched = new Set<string>(), inPlace = new Set<string>();
@@ -288,7 +292,7 @@ export async function copyGameTemplateInto(
   // Folders this leaves empty go too, the deepest first. Any other stays.
   for (const folder of [...folders].sort((a, b) => b.length - a.length)) await rmdir(path.join(target, folder)).catch(() => undefined);
   await writeStarterFiles(new Map([...starter].filter(([file]) => !inPlace.has(file))), target, changed);
-  return [...new Set([...starter.keys()].map(file => file.split('/')[0]!))];
+  return { entries: [...new Set([...starter.keys()].map(file => file.split('/')[0]!))], swapped };
 }
 
 /** The import settings Godot wrote in a project, but for those in Workshop packs, which stay as they came. Enters no linked folder. */

@@ -277,7 +277,7 @@ it('keeps the notes and ignore list a folder already has, and copies the rest of
   const own = { 'AGENTS.md': 'my notes', 'readme.md': 'my game', '.gitignore': 'secret/' };
   for (const [name, text] of Object.entries(own)) await writeFile(path.join(dir, name), text);
   const template = (await listGameTemplates(templatesRoot)).find(item => item.id === 'phaser3-vite')!;
-  const files = await copyGameTemplateInto(templatesRoot, template, dir);
+  const { entries: files } = await copyGameTemplateInto(templatesRoot, template, dir);
   expect(files.sort()).toEqual(['VISUALS.md', 'checks', 'index.html', 'package.json', 'src', 'tsconfig.json']);
   for (const [name, text] of Object.entries(own)) expect(await readFile(path.join(dir, name), 'utf8')).toBe(text);
   expect((await readdir(dir)).sort()).toEqual([...Object.keys(own), ...files].sort());
@@ -299,7 +299,9 @@ it('takes what Godot wrote beside a starter\'s own pictures and scripts away wit
   await copyGameTemplateInto(root, old, dir);
   for (const [file, text] of [['art/icon.png.import', '[remap]\n'], ['art/font.ttf.import', '[remap]\n'], ['main.gd.uid', 'uid://a1\n']] as const) await writeFile(path.join(dir, file), text);
   const changed = new Set<string>();
-  expect((await copyGameTemplateInto(root, next, dir, undefined, undefined, { replaces: old, changed })).sort()).toEqual(['README.md', 'boss.gd', 'project.godot']);
+  const { entries, swapped } = await copyGameTemplateInto(root, next, dir, undefined, undefined, { replaces: old, changed });
+  expect(entries.sort()).toEqual(['README.md', 'boss.gd', 'project.godot']);
+  expect(swapped.sort()).toEqual(['art/font.ttf', 'art/icon.png', 'boss.gd', 'main.gd', 'project.godot']);
   expect((await readdir(dir)).sort()).toEqual(['README.md', 'boss.gd', 'project.godot']);
   // The same file is in both starters, so it never changed.
   expect([...changed].sort()).toEqual(['art/font.ttf', 'art/font.ttf.import', 'art/icon.png', 'art/icon.png.import', 'boss.gd', 'main.gd', 'main.gd.uid', 'project.godot']);
@@ -312,7 +314,9 @@ it('changes nothing when the same starter is copied again, the draft of its firs
   expect(changed).toContain('src/visuals.json');
   expect(await readFile(path.join(dir, 'src/visuals.json'), 'utf8')).toContain(visualTarget);
   changed.clear();
-  expect(await copyGameTemplateInto(templatesRoot, template, dir, undefined, undefined, { replaces: template, visualTarget, changed })).toContain('package.json');
+  const again = await copyGameTemplateInto(templatesRoot, template, dir, undefined, undefined, { replaces: template, visualTarget, changed });
+  expect(again.entries).toContain('package.json');
+  expect(again.swapped).toEqual([]);
   expect([...changed]).toEqual([]);
 });
 

@@ -520,6 +520,66 @@ describe('the starter of the approved plan', () => {
       await expectStarter('phaser3-vite');
     });
 
+    it.each(['phaser3-vite', 'no starter'])('counts what the undone chat did to %s before the swap', async made => {
+      await open({ engine: null });
+      if (made !== 'no starter') await scaffold(made);
+      const note = await atWork('note', 'other'), swap = await atWork('swap', 'chat');
+      await note.write({ 'AGENTS.md': 'theirs' });
+      if (made !== 'no starter') await rm(path.join(game.folder(), 'src/platform-scene.ts'));
+      expect((await scaffoldIn('swap', 'threejs-vite')).status).toBe(200);
+      await swap.end();
+      await note.end();
+      await undo(note.id, 'run');
+      // Not the instructions of the starter that is gone, nor a file of it.
+      expect(await text('AGENTS.md')).toBe('theirs');
+      await put({ 'AGENTS.md': await readFile(path.join(repository, 'game-templates/threejs-vite/files/AGENTS.md'), 'utf8') });
+      await expectStarter('threejs-vite');
+    });
+
+    it.each(['note', 'failed'])('takes the whole starter back when a swap failed half way and a later turn asked again: %s undone', async undone => {
+      await open({ engine: null });
+      await scaffold('phaser3-vite');
+      const note = await atWork('note', 'other'), failed = await atWork('failed', 'chat');
+      vi.spyOn(templates, 'copyGameTemplateInto').mockImplementationOnce(async (_root, _template, target, _setup, _sdk, options) => {
+        for (const file of ['VISUALS.md', 'src/kit-data.ts']) {
+          await rm(path.join(target, file));
+          options!.changed!.add(file);
+        }
+        throw new Error('Another program holds the next file');
+      });
+      expect((await scaffoldIn('failed', 'threejs-vite')).status).toBe(400);
+      await note.write({ 'notes.md': 'theirs' });
+      if (undone === 'note') await note.end();
+      await failed.end();
+      const again = await atWork('again', 'chat');
+      expect((await scaffoldIn('again', 'threejs-vite')).status).toBe(200);
+      await again.end();
+      if (undone === 'failed') await note.end();
+      await undo(undone === 'note' ? note.id : failed.id, 'run');
+      await expectStarter('phaser3-vite', undone === 'note' ? [] : ['notes.md']);
+    });
+
+    it('swaps one after the other when both chats ask at the same moment', async () => {
+      await open({ engine: null });
+      await scaffold('phaser3-vite');
+      const first = await atWork('first', 'chat'), second = await atWork('second', 'other');
+      const answers = await Promise.all([scaffoldIn('first', 'threejs-vite'), scaffoldIn('second', 'godot4-2d')]);
+      expect(answers.map(answer => answer.status)).toEqual([200, 200]);
+      await expectStarter(game.project().metadata!.templateId);
+      await first.end();
+      await second.end();
+      await undo(first.id, 'run');
+      await expectStarter('phaser3-vite');
+    });
+
+    it('copies nothing when the plan cannot be read', async () => {
+      await open({ engine: null });
+      await scaffold('phaser3-vite');
+      vi.spyOn(game.keeper, 'planNow').mockRejectedValueOnce(new Error('The disk is gone'));
+      expect((await scaffold('threejs-vite')).status).toBe(400);
+      await expectStarter('phaser3-vite');
+    });
+
     it('knows the files of a swap that failed half way', async () => {
       await open({ engine: null });
       await scaffold('godot4-2d');

@@ -66,7 +66,7 @@ export interface GamePlanStarter {
   planned?: string;
   /** The run that copied it in, or whose copy an undo took back. None for the user's own. */
   runId?: string;
-  /** The files this wrote or removed, by their path in the project. An undo moves them as one. */
+  /** The files that differ from the starter before it, by their path in the project. An undo moves them as one. */
   files?: string[];
 }
 
