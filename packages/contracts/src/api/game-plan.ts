@@ -64,6 +64,10 @@ export interface GamePlanStarter {
   templateId?: string;
   /** What the plan said of the engine (`planEngineLines`) when this starter was copied in for it. */
   planned?: string;
+  /** The run that copied it in, or whose copy an undo took back. None for the user's own. */
+  runId?: string;
+  /** The files this wrote or removed, by their path in the project. An undo moves them as one. */
+  files?: string[];
 }
 
 /** Whether work on this project must wait for the user to approve its plan. */

@@ -222,29 +222,44 @@ const sameButForLineEndings = (a: Buffer, b: Buffer) => a.equals(b)
 /** What someone may have in a new game's folder before its starter comes. Theirs stays. */
 const OWN_NOTES = /^(AGENTS\.md|README\.md|\.gitignore)$/i;
 
+/** What Godot writes beside a file: the id of a script, and the import settings of a picture or a sound. */
+const GODOT_ID = /^uid:\/\/\w+\s*$/u;
+const GODOT_IMPORT = /^\[remap\]/u;
+const holds = (target: string, file: string, own: RegExp) => readFile(path.join(target, file), 'utf8').then(text => own.test(text), () => false);
+
 /**
  * Copy a starter into a project folder that already exists (the folder the user chose, or a
  * managed project), beside the notes, art and plan it may hold. Every check comes before the
  * first write, and nothing of the user's is overwritten.
  * `replaces`: the starter this project was made with. Its files make way for the new one, but
  * only while each is still as it was copied, with nothing of a game beside them.
+ * `visualTarget`: the picture the Phaser starter's first screen is drafted from.
+ * `changed` gets every file it wrote or removed, also when it fails half way.
  */
 export async function copyGameTemplateInto(
   templatesRoot: string, template: GameTemplateSummary, target: string, setup?: GameProjectSetup, sdkRoot?: string,
-  replaces?: { template: GameTemplateSummary; visualTarget?: string | undefined },
+  { replaces, visualTarget, changed = new Set() }: { replaces?: GameTemplateSummary | undefined; visualTarget?: string | undefined; changed?: Set<string> } = {},
 ): Promise<string[]> {
   const starter = await starterFiles(templatesRoot, template, setup, sdkRoot);
   const written = [...starter];
-  if (replaces) written.push(...await starterFiles(templatesRoot, replaces.template, setup, sdkRoot));
-  // The app's own draft of the first screen is not the user's work either.
-  if (replaces?.visualTarget) written.push([GAME_VISUAL_FILE, Buffer.from(draftVisualInventoryText(replaces.visualTarget, setup))]);
-  const untouched = new Set<string>();
+  if (replaces) written.push(...await starterFiles(templatesRoot, replaces, setup, sdkRoot));
+  if (visualTarget) {
+    // The app's own draft of the first screen is not the user's work either.
+    const draft = Buffer.from(draftVisualInventoryText(visualTarget, setup));
+    written.push([GAME_VISUAL_FILE, draft]);
+    if (template.id === 'phaser3-vite') starter.set(GAME_VISUAL_FILE, draft);
+  }
+  const shipped = new Set(written.map(([file]) => file));
+  // A file that is already as the new starter has it stays, so it is no change of whoever asked for this copy.
+  const untouched = new Set<string>(), inPlace = new Set<string>();
   for (const [file, contents] of written) {
-    if (!await readFile(path.join(target, file)).then(there => sameButForLineEndings(there, contents), () => false)) continue;
-    // Godot puts an id beside each script it has run. It is removed first, so a swap that is cut short leaves none alone.
-    const id = `${file}.uid`;
-    if (await readFile(path.join(target, id), 'utf8').then(there => /^uid:\/\/\w+\s*$/u.test(there), () => false)) untouched.add(id);
+    const there = await readFile(path.join(target, file)).catch(() => null);
+    if (!there || !sameButForLineEndings(there, contents)) continue;
+    // What Godot wrote beside it is removed first, so a swap that is cut short leaves none of that alone.
+    if (await holds(target, `${file}.uid`, GODOT_ID)) untouched.add(`${file}.uid`);
+    if (!shipped.has(`${file}.import`) && await holds(target, `${file}.import`, GODOT_IMPORT)) untouched.add(`${file}.import`);
     untouched.add(file);
+    if (starter.get(file)?.equals(there)) inPlace.add(file);
   }
   if (await folderHoldsExistingWork(target, { ownPlan: true, texts: true, starter: untouched })) {
     throw new GameTemplateError('TARGET_EXISTS', 'This project already holds files, so a starter would overwrite them');
@@ -256,15 +271,36 @@ export async function copyGameTemplateInto(
       throw new GameTemplateError('TARGET_EXISTS', `This project already holds ${file}, so a starter would overwrite it`);
     }
   }
+  const leaving = [...untouched].filter(file => !inPlace.has(file));
+  if (template.engine !== 'godot' && untouched.has('project.godot')) {
+    // Only Godot reads its cache and its import settings, and it makes the cache again after an undo.
+    // A link is not followed, and what a Godot that is still open holds on to stays.
+    const cache = path.join(target, '.godot');
+    if ((await lstat(cache).catch(() => null))?.isDirectory()) await rm(cache, { recursive: true, force: true }).catch(() => undefined);
+    leaving.unshift(...(await godotImports(target)).filter(file => !untouched.has(file)));
+  }
   const folders = new Set<string>();
-  for (const file of untouched) {
+  for (const file of leaving) {
     await rm(path.join(target, file));
+    changed.add(file);
     for (let folder = path.posix.dirname(file); folder !== '.'; folder = path.posix.dirname(folder)) folders.add(folder);
   }
   // Folders this leaves empty go too, the deepest first. Any other stays.
   for (const folder of [...folders].sort((a, b) => b.length - a.length)) await rmdir(path.join(target, folder)).catch(() => undefined);
-  await writeStarterFiles(starter, target);
+  await writeStarterFiles(new Map([...starter].filter(([file]) => !inPlace.has(file))), target, changed);
   return [...new Set([...starter.keys()].map(file => file.split('/')[0]!))];
+}
+
+/** The import settings Godot wrote in a project, but for those in Workshop packs, which stay as they came. Enters no linked folder. */
+async function godotImports(target: string, folder = ''): Promise<string[]> {
+  const found: string[] = [];
+  for (const entry of await readdir(path.join(target, folder), { withFileTypes: true })) {
+    const file = folder + entry.name;
+    if (entry.isDirectory()) {
+      if (!/^(?:\..*|node_modules)$/u.test(entry.name) && file.toLowerCase() !== 'assets/packs') found.push(...await godotImports(target, `${file}/`));
+    } else if (entry.isFile() && file.endsWith('.import') && await holds(target, file, GODOT_IMPORT)) found.push(file);
+  }
+  return found;
 }
 
 /**
@@ -294,10 +330,11 @@ async function starterFiles(
   return files;
 }
 
-async function writeStarterFiles(files: ReadonlyMap<string, Buffer>, target: string): Promise<void> {
+async function writeStarterFiles(files: ReadonlyMap<string, Buffer>, target: string, changed?: Set<string>): Promise<void> {
   for (const [file, contents] of files) {
     await mkdir(path.dirname(path.join(target, file)), { recursive: true });
     await writeFile(path.join(target, file), contents, { flag: 'wx' });
+    changed?.add(file);
   }
 }
 

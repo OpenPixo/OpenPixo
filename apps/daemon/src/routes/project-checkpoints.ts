@@ -43,12 +43,12 @@ export function showRestoredFiles(refresh: RefreshGamePreview | undefined, proje
 export type PlanRestored = (projectId: string, at: number, keepRunIds?: readonly string[]) => Promise<void>;
 
 /** The game's plan and starter go back with its files. Those are back by now, so what cannot follow never fails the undo. */
-export async function restoreGameStateWith(ctx: Pick<RegisterProjectCheckpointRoutesDeps, 'db' | 'paths' | 'planRestored'>, projectId: string, { checkpoint, keptFiles }: Pick<RestoreProjectCheckpointResponse, 'checkpoint' | 'keptFiles'>, scope: CheckpointRestoreScope): Promise<void> {
+export async function restoreGameStateWith(ctx: Pick<RegisterProjectCheckpointRoutesDeps, 'db' | 'paths' | 'planRestored'>, projectId: string, { checkpoint }: Pick<RestoreProjectCheckpointResponse, 'checkpoint'>, scope: CheckpointRestoreScope): Promise<void> {
   const keep = scope === 'run' ? checkpoint.overlap?.runs.map(run => run.runId) ?? [] : [];
   const at = Date.parse(checkpoint.createdAt);
   await ctx.planRestored?.(projectId, at, keep)
     .catch(error => console.warn('[game-plan] the plan did not go back with the files', { projectId, error }));
-  await followRestoredStarter(ctx, projectId, at, Boolean(keptFiles?.length));
+  await followRestoredStarter(ctx, projectId, at, keep);
 }
 
 /** The HTTP boundary authorizes the selected project before reading any Git data. */
@@ -85,7 +85,7 @@ export function registerProjectCheckpointRoutes(app: Express, ctx: RegisterProje
         if (result.status === 'available') result.busy ||= ctx.isProjectBusy(projectId);
         res.json(result);
       } else if (action === 'show') {
-        const result = await checkpoints.show(String(req.params.checkpointId), { scope: restoreScope(req.query.scope) });
+        const result = await checkpoints.show(String(req.params.checkpointId), { scope: restoreScope(req.query.scope), starters: project.metadata?.gamePlan?.starters });
         result.busy ||= ctx.isProjectBusy(projectId);
         res.json(result);
       }
@@ -93,7 +93,7 @@ export function registerProjectCheckpointRoutes(app: Express, ctx: RegisterProje
       else if (action === 'file') await sendCheckpointFile(res, checkpoints, String(req.params.checkpointId), req.query.path, req.query.side);
       else if (action === 'restore') {
         const scope = restoreScope(req.body?.scope);
-        const restored = await checkpoints.restore(String(req.params.checkpointId), { scope });
+        const restored = await checkpoints.restore(String(req.params.checkpointId), { scope, starters: project.metadata?.gamePlan?.starters });
         await recordRestoredVersions(ctx.paths.PROJECTS_DIR, projectId, project.metadata, folder, restored.restoredFiles);
         await restoreGameStateWith(ctx, projectId, restored, scope);
         ctx.onListChanged?.(projectId);

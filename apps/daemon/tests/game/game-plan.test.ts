@@ -112,6 +112,8 @@ describe('the plan state at the daemon HTTP boundary', () => {
       // Web clients round-trip the metadata they were given, or leave the key out.
       const current = (await project(id)).metadata;
       expect((await patch({ ...current, linkedDirs: [] })).status).toBe(200);
+      // An undo goes by who copied which starter in.
+      expect((await patch({ ...current, gamePlan: { ...current!.gamePlan, starters: [{ at: 1, templateId: 'godot4-2d', runId: 'mine' }] } })).status).toBe(400);
       expect((await patch({ kind: 'other', starterChecklistDismissed: true })).status).toBe(200);
       expect((await project(id)).metadata?.gamePlan?.status).toBe('planning');
     });

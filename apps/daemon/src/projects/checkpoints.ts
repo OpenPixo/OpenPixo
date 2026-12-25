@@ -5,6 +5,7 @@ import { isReservedProjectFilePath, RESERVED_PROJECT_FILE_SEGMENTS } from '../pr
 import { isPackageStorePath, PACKAGE_STORE_DIR_NAMES } from '../project-ignored-dirs.js';
 import { isPlanFilePath, OLD_PLAN_FILES_GLOB } from './plan-file-names.js';
 import { reportedWriteKeys, writePathKey } from './run-file-writes.js';
+import { starterSwapsSince } from './starter-swaps.js';
 import { warnCheckpointFailureOnce } from './checkpoint-failure-log.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { access, copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, utimes, writeFile } from 'node:fs/promises';
@@ -19,6 +20,7 @@ import type {
   CheckpointRestoreScope,
   CheckpointRunOverlap,
   CheckpointUnavailableReason,
+  GamePlanStarter,
   GetProjectCheckpointResponse,
   ListProjectCheckpointsResponse,
   ProjectCheckpoint,
@@ -243,6 +245,12 @@ interface SnapshotInput {
   conversationId?: string | null;
   summary: string;
   kind?: ProjectCheckpoint['kind'];
+}
+
+interface RestoreOptions {
+  scope?: CheckpointRestoreScope;
+  /** Where the game's files came from (`metadata.gamePlan.starters`). Only `run` scope reads it. */
+  starters?: readonly GamePlanStarter[] | undefined;
 }
 
 interface RecordEntry {
@@ -1064,8 +1072,9 @@ export class ProjectCheckpoints {
    * What undoing a run puts back, against `current`: today's whole-project restore, except that a
    * file only runs overlapping it changed (by their own records) is kept, and the files this run
    * shares with them, or that nobody claimed while they ran, are named for the confirm step.
+   * The files of the game's starter all go back or are all kept (`starterSwapsSince`), whoever changed them.
    */
-  private async runUndoPlan(entry: RecordEntry, records: readonly RecordEntry[], current: string): Promise<{ restore: CheckpointFileChange[]; kept: CheckpointFileChange[];
+  private async runUndoPlan(entry: RecordEntry, records: readonly RecordEntry[], current: string, starters: readonly GamePlanStarter[] = []): Promise<{ restore: CheckpointFileChange[]; kept: CheckpointFileChange[];
     overlapFiles: NonNullable<GetProjectCheckpointResponse['overlapFiles']> }> {
     const candidates = await this.changes(entry.tree, current, this.hidesPlan(entry));
     const overlap = entry.checkpoint.overlap;
@@ -1085,13 +1094,15 @@ export class ProjectCheckpoints {
     const kept: CheckpointFileChange[] = [];
     const overlapFiles: NonNullable<GetProjectCheckpointResponse['overlapFiles']> = [];
     const runOrder = (ids: Iterable<string>) => overlap.runs.map(run => run.runId).filter(id => new Set(ids).has(id));
+    const swaps = starterSwapsSince(starters, Date.parse(entry.checkpoint.createdAt), [...overlapping]);
+    const swapped = new Set(swaps.files.map(writePathKey));
     for (const change of candidates) {
       const key = writePathKey(change.path);
       const claimedBy = claims.get(key);
-      if (own.has(key)) {
+      if (swapped.has(key) ? !swaps.stay : own.has(key)) {
         restore.push(change);
         if (claimedBy?.size) overlapFiles.push({ path: change.path, runIds: runOrder(claimedBy), kind: 'shared' });
-      } else if (claimedBy?.size) {
+      } else if (claimedBy?.size || swapped.has(key)) {
         kept.push(change);
       } else {
         restore.push(change);
@@ -1116,14 +1127,14 @@ export class ProjectCheckpoints {
   }
 
   /** With `scope: 'run'`, what undoing only this run would put back (see `CheckpointRestoreScope`). */
-  async show(id: string, options: { scope?: CheckpointRestoreScope } = {}): Promise<GetProjectCheckpointResponse> {
+  async show(id: string, options: RestoreOptions = {}): Promise<GetProjectCheckpointResponse> {
     const scope = options.scope ?? 'project';
     return this.exclusive(async () => {
       const tracked = await this.requireAvailable();
       const { entry, records } = await this.record(id);
       return this.withLiveTree(tracked, async (current, live) => {
         if (scope === 'project') return { checkpoint: entry.checkpoint, currentChanges: await live.changes(entry.tree, current, this.hidesPlan(entry)), busy: await this.busy(), scope };
-        const plan = await live.runUndoPlan(entry, records, current);
+        const plan = await live.runUndoPlan(entry, records, current, options.starters);
         return { checkpoint: entry.checkpoint, currentChanges: plan.restore, busy: await this.busy(), scope,
           overlapFiles: plan.overlapFiles, keptFiles: plan.kept };
       });
@@ -1171,7 +1182,7 @@ export class ProjectCheckpoints {
   }
 
   /** With `scope: 'run'`, undo only this run (see `CheckpointRestoreScope`). */
-  async restore(id: string, options: { scope?: CheckpointRestoreScope } = {}): Promise<RestoreProjectCheckpointResponse> {
+  async restore(id: string, options: RestoreOptions = {}): Promise<RestoreProjectCheckpointResponse> {
     const scope = options.scope ?? 'project';
     return this.exclusive(async () => {
       const tracked = await this.requireAvailable();
@@ -1180,7 +1191,7 @@ export class ProjectCheckpoints {
       let target = await this.withoutReservedPaths(entry.tree);
       const { checkpoint: backupCheckpoint, tree: backupTree } = await this.snapshotInner({ summary: entry.checkpoint.summary,
         conversationId: entry.checkpoint.conversationId, kind: 'before_restore' }, tracked);
-      const kept = scope === 'run' ? (await this.runUndoPlan(entry, records, backupTree)).kept : [];
+      const kept = scope === 'run' ? (await this.runUndoPlan(entry, records, backupTree, options.starters)).kept : [];
       const leave = kept.map(change => change.path);
       // It left the plan file out, and nobody else takes that file back now: it stays as it is.
       if (entry.planLeftOut && !this.planKept) {

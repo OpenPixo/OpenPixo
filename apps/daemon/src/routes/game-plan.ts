@@ -1,4 +1,5 @@
 import { mkdir } from 'node:fs/promises';
+import path from 'node:path';
 import type Database from 'better-sqlite3';
 import type { Express, NextFunction, Request, Response } from 'express';
 import {
@@ -43,6 +44,7 @@ import { GAME_PLAN_NOT_APPROVED, projectCallerRoute } from '../http/project-call
 import { bearerTokenFromRequest, isAgentToken } from '../http/tool-request-auth.js';
 import { requireUserApproval, sendRunStarted } from '../http/user-approval.js';
 import { resolveProjectDir } from '../projects.js';
+import { noteRunFileWrites } from '../projects/run-file-writes.js';
 import type { RouteDeps } from '../server-context.js';
 import { firstScreenReview, gameVerifyArtifactDir, stageReplayPassed } from '../game/verify-store.js';
 import { GamePlanError, type GamePlanKeeper } from '../game/plan-keeper.js';
@@ -398,7 +400,7 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
   const unapproved = 'The user has not approved the plan yet';
   app.post('/api/projects/:id/game/scaffold', http.requireLocalDaemonRequest, projectCallerRoute(ctx, {
     operation: 'game:scaffold', write: true, refusals: { token: 'A valid token for this project is required', planning: unapproved },
-  }, async (req, res, { project }) => {
+  }, async (req, res, { project, grant }) => {
     const { id } = project;
     const { templateId } = (req.body ?? {}) as Partial<GameScaffoldRequest>;
     if (typeof templateId !== 'string' || !templateId) return http.sendApiError(res, 400, 'BAD_REQUEST', 'templateId required');
@@ -412,16 +414,17 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
       await mkdir(projectDir, { recursive: true });
       // The approved plan may name another engine than the starter the project was made with.
       const old = gamePlan?.status === 'approved' ? templates.find(item => item.id === madeWith) : undefined;
-      const files = await copyGameTemplateInto(ctx.templatesRoot, template, projectDir, gameSetup, ctx.sdkRoot,
-        old && { template: old, visualTarget: gamePlan?.visualTarget });
-      if (templateId === 'phaser3-vite' && gamePlan?.visualTarget) await seedVisualInventory(projectDir, gamePlan.visualTarget, gameSetup);
+      const changed = new Set<string>();
+      // An agent only ran a command for these files: they are its run's own, however far the copy got.
+      const files = await copyGameTemplateInto(ctx.templatesRoot, template, projectDir, gameSetup, ctx.sdkRoot, { replaces: old, visualTarget: gamePlan?.visualTarget, changed })
+        .finally(() => noteRunFileWrites(grant?.runId, [...changed].map(file => path.join(projectDir, file))));
       const config = await readAppConfig(ctx.paths.RUNTIME_DATA_DIR);
       const profile = detectEngineProfile(projectDir, { enginePaths: config.gameEnginePaths ?? {} });
       const planNow = await ctx.planKeeper?.planNow(id);
       const latest = store.get(id);
       const plan = latest?.metadata?.gamePlan;
       const starters = [...(plan?.starters ?? [{ at: 0, ...(madeWith ? { templateId: madeWith } : {}) }]),
-        { at: Date.now(), templateId, planned: planEngineLines(planNow ?? plan?.approvedPlan ?? '') }];
+        { at: Date.now(), templateId, planned: planEngineLines(planNow ?? plan?.approvedPlan ?? ''), ...(grant && { runId: grant.runId }), files: [...changed] }];
       if (latest?.metadata) store.update(id, { metadata: { ...latest.metadata, templateId, engineProfile: profile, ...(plan?.status === 'approved' ? { gamePlan: { ...plan, starters } } : {}) } });
       const body: GameScaffoldResponse = { templateId, engine: profile.engine, projectDir, files };
       return res.json(body);
