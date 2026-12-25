@@ -32,7 +32,7 @@ it('places each new message in front without discarding older queued messages', 
 });
 
 it('says when queued messages go out, and why they wait for the user', () => {
-  const strip = (props: { items: Array<typeof one>; hold?: 'unfinished' | 'asked' }) => (
+  const strip = (props: { items: Array<typeof one>; hold?: 'unfinished' | 'asked' | 'plan' }) => (
     <I18nProvider initial="zh-CN"><QueuedSendStrip {...callbacks()} {...props} /></I18nProvider>
   );
   const { rerender } = render(strip({ items: [one] }));
@@ -41,6 +41,8 @@ it('says when queued messages go out, and why they wait for the user', () => {
   expect(screen.getByTestId('chat-queued-send-hint').textContent).toBe('上一轮没有完成，先不自动发送。点“立即发送”继续。');
   rerender(strip({ items: [one], hold: 'asked' }));
   expect(screen.getByTestId('chat-queued-send-hint').textContent).toBe('上一轮在等你回答，先不自动发送。回答后会继续，或点“立即发送”。');
+  rerender(strip({ items: [one], hold: 'plan' }));
+  expect(screen.getByTestId('chat-queued-send-hint').textContent).toBe('计划里有一处要你决定，先不自动发送。决定后会继续，或点“立即发送”。');
   rerender(strip({ items: [], hold: 'unfinished' }));
   expect(screen.queryByTestId('chat-queued-send-hint')).toBeNull();
 });

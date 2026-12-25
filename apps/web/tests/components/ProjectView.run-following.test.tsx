@@ -7,15 +7,18 @@
  * run on the user's own API key, through OpenCode and through Codex.
  */
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import type { GamePlanView } from '@openpixo/contracts';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { refreshGamePlan } from '../../src/components/game-plan/useGamePlan';
 import { ProjectView } from '../../src/components/ProjectView';
 import { I18nProvider } from '../../src/i18n';
 import type { ChatReconnectView } from '../../src/runtime/chat/reconnect-state';
 import { listMessages, saveMessage } from '../../src/state/projects';
 import type { AgentInfo, AppConfig, ChatMessage, Project } from '../../src/types';
 import { ANSWER_MS, FakeRunDaemon, projectFile } from '../helpers/fake-run-daemon';
+import { planView, waitingPlanView } from '../helpers/game-plan';
 
 const pane = vi.hoisted(() => ({
   messages: [] as unknown[],
@@ -527,6 +530,104 @@ it('takes a message typed under the question of a running reply for the answer, 
   await act(async () => { daemon.say('Painted.'); daemon.finish({ artifactPaths: [] }); });
   await waitFor(() => expect(daemon.created).toHaveLength(3));
   expect(daemon.created[2]).toMatchObject({ currentPrompt: 'and add a red boat' });
+});
+
+describe('a queued message when a turn may have left a question in the plan', () => {
+  let plan: GamePlanView;
+  let answerForPlan: () => Promise<Response>;
+
+  beforeEach(() => {
+    project = { ...project, metadata: { kind: 'prototype', gamePlan: { status: 'approved', startedAt: 1, approvedAt: 2 } } };
+    plan = planView();
+    answerForPlan = async () => Response.json({ plan: null, view: plan });
+    vi.stubGlobal('fetch', vi.fn(async (...request: Parameters<typeof daemon.fetch>) => (
+      String(request[0]).endsWith('/game-plan') ? answerForPlan() : daemon.fetch(...request))));
+  });
+
+  async function endTheTurn(text = 'second half.') {
+    await act(async () => { daemon.say(text); daemon.finish({ artifactPaths: [] }); });
+    await settle(1000);
+  }
+  async function queueOneBehindTheTurn() {
+    await startRun(local);
+    await act(async () => { pane.send('and add a boat'); });
+    await waitFor(() => expect(pane.queued).toHaveLength(1));
+  }
+
+  it('waits until the user has decided, and goes on by itself then', async () => {
+    sends = 2;
+    await queueOneBehindTheTurn();
+    plan = waitingPlanView();
+    await endTheTurn();
+    expect(daemon.created).toHaveLength(1);
+    expect(pane.queueHold).toBe('plan');
+
+    plan = planView();
+    await act(async () => { refreshGamePlan(project.id); });
+    await waitFor(() => expect(daemon.created).toHaveLength(2));
+    expect(daemon.created[1]).toMatchObject({ currentPrompt: 'and add a boat' });
+  });
+
+  it('goes out at once with Send now', async () => {
+    sends = 2;
+    await queueOneBehindTheTurn();
+    plan = waitingPlanView();
+    await endTheTurn();
+    await act(async () => { pane.sendQueuedNow(pane.queued[0]!.id); });
+    await waitFor(() => expect(daemon.created).toHaveLength(2));
+  });
+
+  it.each([
+    ['asks nothing', () => Response.json({ plan: null, view: planView() })],
+    ['cannot be read', () => new Response('', { status: 503 })],
+  ])('waits without a word until the plan is read after the turn, and goes out when it %s', async (_name, answer) => {
+    sends = 2;
+    await queueOneBehindTheTurn();
+    let tell!: (response: Response) => void;
+    answerForPlan = () => new Promise((resolve) => { tell = resolve; });
+    await endTheTurn();
+    expect(daemon.created).toHaveLength(1);
+    expect(pane.queueHold).toBeNull();
+    await act(async () => { tell(answer()); });
+    await waitFor(() => expect(daemon.created).toHaveLength(2));
+  });
+
+  it('waits as well when the turn ended while the daemon could not be reached', async () => {
+    sends = 2;
+    await queueOneBehindTheTurn();
+    await act(async () => { daemon.goOffline(); });
+    answerForPlan = async () => { throw new TypeError('Failed to fetch'); };
+    await settle(60_000);
+    expect(row()).toMatchObject({ exhausted: true });
+
+    plan = waitingPlanView();
+    answerForPlan = async () => Response.json({ plan: null, view: plan });
+    daemon.online = true;
+    daemon.say('second half.');
+    daemon.finish({ artifactPaths: [] });
+    await act(async () => { pane.reconnectNow(); });
+    await waitFor(() => expect(reply()).toMatchObject({ runStatus: 'succeeded' }), { timeout: 4000 });
+    await settle(1000);
+    expect(daemon.created).toHaveLength(1);
+    expect(pane.queueHold).toBe('plan');
+  });
+
+  it('lets the answer to a finished stage go first, and keeps the rest', async () => {
+    sends = 2;
+    await queueOneBehindTheTurn();
+    await act(async () => { daemon.say('\nStage 1 of 3: Run\nStage complete.\n<question-form id="run" title="Run">{"questions":[{"id":"q","label":"Fast enough?","type":"text"}]}</question-form>'); });
+    await waitFor(() => expect(reply()?.content).toContain('</question-form>'));
+    await act(async () => { pane.send('a bit faster'); });
+    plan = waitingPlanView();
+    await endTheTurn('');
+    expect(daemon.created).toHaveLength(2);
+    expect(daemon.created[1]).toMatchObject({ currentPrompt: 'a bit faster' });
+
+    await endTheTurn('Faster now.');
+    expect(pane.queueHold).toBe('plan');
+    expect(pane.queued.map((item) => item.prompt)).toEqual(['and add a boat']);
+    expect(daemon.created).toHaveLength(2);
+  });
 });
 
 it('tries a failed turn again with the message passed into it, and leaves the saved request alone', async () => {

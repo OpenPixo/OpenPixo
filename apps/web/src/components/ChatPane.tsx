@@ -5383,7 +5383,7 @@ function queuedTipPlacement(
       containerRef={containerRef}
       onExpandedChange={onExpandedChange}
       label={`${t('chat.queuedHeader')} · ${items.length}`}
-      hint={t(hold === 'asked' ? 'chat.queuedHeldAsked' : hold ? 'chat.queuedHeld' : 'chat.queuedWhileOpen')}
+      hint={t(hold === 'asked' ? 'chat.queuedHeldAsked' : hold === 'plan' ? 'chat.queuedHeldPlan' : hold ? 'chat.queuedHeld' : 'chat.queuedWhileOpen')}
       dragging={Boolean(dragState)}
       onDragLeave={(event) => {
         const related = event.relatedTarget;

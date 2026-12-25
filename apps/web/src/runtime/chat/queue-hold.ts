@@ -1,10 +1,11 @@
-import { finishedGameStage, gamePlanIsPending, gamePlanProposalCheck, lastLiveArtRequest, turnAskedUserFor, type GamePlanState } from '@openpixo/contracts';
+import { finishedGameStage, gamePlanIsPending, gamePlanProposalCheck, lastLiveArtRequest, turnAskedUserFor, type GamePlanState, type GamePlanView } from '@openpixo/contracts';
 import type { ChatMessage } from '../../types';
 import { assistantMessageNeverHadARun } from './host-authored-message';
+import { planQuestion } from './plan-question';
 import { earlierPlanIn, latestReviewTurn, planApproval } from './review-turn';
 
-/** `unfinished`: the turn was stopped or failed. `asked`: it waits for an answer or an approval. */
-export type QueueHold = 'unfinished' | 'asked';
+/** `unfinished`: the turn was stopped or failed. `asked`: it waits for an answer or an approval. `plan`: the approved plan asks something. */
+export type QueueHold = 'unfinished' | 'asked' | 'plan';
 
 const withoutNotices = (messages: readonly ChatMessage[]) => messages.filter((message) => !assistantMessageNeverHadARun(message));
 
@@ -13,16 +14,32 @@ const withoutNotices = (messages: readonly ChatMessage[]) => messages.filter((me
  * After a turn that was stopped or failed, because the user stopped it for a reason, and what
  * failed one turn (a usage limit, a lost sign-in) fails the next one too. After a turn that asks
  * something, because the next message would count as the answer. The question under a finished
- * stage is the exception: it asks for changes, and a queued message is one.
+ * stage is the exception: it asks for changes, and a queued message is one. In a conversation
+ * without a turn the first message is still to come, and what is queued follows it.
  *
  * `plan` is the project's own (`metadata.gamePlan`). A plan in the chat holds the queue while it is
  * there to be approved. The approved one holds it until the next message is out, because the build
- * starts with that message, or in another conversation.
+ * starts with that message, or in another conversation. `view` is the approved plan as it stands,
+ * null while that is not known.
  */
-export function queueHold(messages: readonly ChatMessage[], plan: GamePlanState | null | undefined): QueueHold | null {
+export function queueHold(messages: readonly ChatMessage[], plan: GamePlanState | null | undefined, view: GamePlanView | null = null): QueueHold | null {
+  return chatHold(messages, plan) ?? (planAsksUser(view) ? 'plan' : null);
+}
+
+/**
+ * Whether the plan has something for the user to decide. It also counts while another chat of the
+ * game works, although the page asks only after that turn: the question still stands then. A file
+ * the AI broke itself is not for the user: the next message is what repairs it.
+ */
+function planAsksUser(view: GamePlanView | null): boolean {
+  const question = planQuestion(view, false);
+  return question !== null && !(question.kind === 'file' && question.byAgent);
+}
+
+function chatHold(messages: readonly ChatMessage[], plan: GamePlanState | null | undefined): QueueHold | null {
   const turns = withoutNotices(messages);
   const latest = latestReviewTurn(turns);
-  if (!latest) return null;
+  if (!latest) return 'unfinished';
   if (latest.role === 'user') return latest.sendFailed ? 'unfinished' : null;
   if (latest.runStatus === 'canceled' || latest.runStatus === 'failed') return 'unfinished';
   if (lastLiveArtRequest(latest.content)) return 'asked';
