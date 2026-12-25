@@ -16,12 +16,13 @@ import { ProjectView } from '../../src/components/ProjectView';
 import { I18nProvider } from '../../src/i18n';
 import type { ChatReconnectView } from '../../src/runtime/chat/reconnect-state';
 import { listMessages, saveMessage } from '../../src/state/projects';
-import type { AgentInfo, AppConfig, ChatMessage, Project } from '../../src/types';
+import type { AgentInfo, AppConfig, ChatMessage, Conversation, Project } from '../../src/types';
 import { ANSWER_MS, FakeRunDaemon, projectFile } from '../helpers/fake-run-daemon';
 import { planView, waitingPlanView } from '../helpers/game-plan';
 
 const pane = vi.hoisted(() => ({
   messages: [] as unknown[],
+  conversations: [] as Conversation[],
   streaming: false,
   sendDisabled: false,
   error: null as string | null,
@@ -59,7 +60,7 @@ vi.mock('../../src/components/Loading', () => ({ CenteredLoader: () => null }));
 vi.mock('../../src/components/FileWorkspace', () => ({ FileWorkspace: () => null }));
 vi.mock('../../src/components/ChatPane', () => ({
   ChatPane: (props: {
-    messages: ChatMessage[]; streaming: boolean; sendDisabled: boolean; error: string | null;
+    messages: ChatMessage[]; conversations: Conversation[]; streaming: boolean; sendDisabled: boolean; error: string | null;
     reconnect: ChatReconnectView | null; queueHold?: string | null; chatLogTray: ReactNode;
     queuedItems: Array<{ id: string; prompt: string }>; onSendQueuedNow: (id: string) => void;
     onUpdateQueuedSend: (id: string, update: { prompt: string; attachments: [] }) => void;
@@ -67,6 +68,7 @@ vi.mock('../../src/components/ChatPane', () => ({
     onSelectConversation: (conversationId: string) => void; onRetry: (failed: ChatMessage) => void;
   }) => {
     pane.messages = props.messages;
+    pane.conversations = props.conversations;
     pane.streaming = props.streaming;
     pane.sendDisabled = props.sendDisabled;
     pane.error = props.error;
@@ -544,36 +546,125 @@ it('goes on after a finished turn when an older message that got lost is stored 
   expect(daemon.created[0]).toMatchObject({ currentPrompt: 'and add a boat' });
 });
 
-it('sends a queued message once when Send now is pressed again while its file is being read', async () => {
-  daemon.files = [projectFile('notes.txt')];
-  daemon.save({ id: 'ask', role: 'user', content: 'Make a game', createdAt: 1 });
-  daemon.save({ id: 'stopped', role: 'assistant', content: 'Half', createdAt: 2, startedAt: 2, endedAt: 3, runId: 'run-0', runStatus: 'canceled' });
-  window.localStorage.setItem(`pixo:chat-queued-sends:${project.id}:v1`, JSON.stringify([
-    { id: 'a', conversationId: `conv-${project.id}`, prompt: 'use my notes', attachments: [{ path: 'notes.txt', name: 'notes.txt', kind: 'file' }], createdAt: 4 },
-  ]));
-  let read!: () => void;
-  const text = new Promise<Response>((resolve) => { read = () => resolve(new Response('a red boat')); });
-  const asked = vi.fn();
-  vi.stubGlobal('fetch', vi.fn(async (...request: Parameters<typeof daemon.fetch>) => {
-    if (!String(request[0]).includes('notes.txt')) return await daemon.fetch(...request);
-    asked();
-    return (await text).clone();
-  }));
-  await open(ownKey);
-  await waitFor(() => expect(pane.queueHold).toBe('unfinished'));
-  await act(async () => { pane.sendQueuedNow('a'); });
-  await waitFor(() => expect(asked).toHaveBeenCalled());
-  // It is in the chat, so there is no row left whose button would do nothing, also after Stop.
-  expect(pane.queued).toEqual([]);
-  await act(async () => { pane.sendQueuedNow('a'); });
-  await settle(400);
-  await act(async () => { read(); });
-  await waitFor(() => expect(daemon.created).toHaveLength(1));
-  await settle(1000);
-  expect(daemon.created).toHaveLength(1);
-  expect((pane.messages as ChatMessage[]).filter((message) => message.content === 'use my notes')).toHaveLength(1);
-  expect(pane.queued).toEqual([]);
+describe('a queued message whose attached file is being read, on an own key', () => {
+  let read: () => void;
+  let asked: ReturnType<typeof vi.fn<() => void>>;
+
+  beforeEach(() => {
+    daemon.files = [projectFile('notes.txt')];
+    daemon.save({ id: 'ask', role: 'user', content: 'Make a game', createdAt: 1 });
+    window.localStorage.setItem(`pixo:chat-queued-sends:${project.id}:v1`, JSON.stringify([
+      { id: 'a', conversationId: `conv-${project.id}`, prompt: 'use my notes', attachments: [{ path: 'notes.txt', name: 'notes.txt', kind: 'file' }], createdAt: 4 },
+      { id: 'b', conversationId: `conv-${project.id}`, prompt: 'and add a boat', attachments: [], createdAt: 5 },
+    ]));
+    const text = new Promise<Response>((resolve) => { read = () => resolve(new Response('a red boat')); });
+    asked = vi.fn();
+    vi.stubGlobal('fetch', vi.fn(async (...request: Parameters<typeof daemon.fetch>) => {
+      if (!String(request[0]).includes('notes.txt')) return await daemon.fetch(...request);
+      asked();
+      return (await text).clone();
+    }));
+  });
+
+  const lastTurn = (runStatus: ChatMessage['runStatus']) => {
+    daemon.save({ id: 'last', role: 'assistant', content: 'Made.', createdAt: 2, startedAt: 2, endedAt: 3, runId: 'run-0', runStatus });
+  };
+  const copies = () => (pane.messages as ChatMessage[]).filter((message) => message.content === 'use my notes');
+  const waiting = () => pane.queued.map((item) => item.prompt);
+
+  it('goes out once when Send now is pressed again', async () => {
+    lastTurn('canceled');
+    await open(ownKey);
+    await waitFor(() => expect(pane.queueHold).toBe('unfinished'));
+    await act(async () => { pane.sendQueuedNow('a'); });
+    await waitFor(() => expect(asked).toHaveBeenCalled());
+    // It is in the chat, so there is no row left whose button would do nothing.
+    expect(waiting()).toEqual(['and add a boat']);
+    await act(async () => { pane.sendQueuedNow('a'); });
+    await settle(400);
+    await act(async () => { read(); });
+    await waitFor(() => expect(daemon.created).toHaveLength(1));
+    await settle(1000);
+    expect(daemon.created).toHaveLength(1);
+    expect(copies()).toHaveLength(1);
+    expect(waiting()).toEqual(['and add a boat']);
+  });
+
+  it('starts no run any more once it was stopped', async () => {
+    lastTurn('succeeded');
+    await open(ownKey);
+    await waitFor(() => expect(asked).toHaveBeenCalled());
+    const latestRun = () => pane.conversations.find((conversation) => conversation.id === `conv-${project.id}`)?.latestRun?.status;
+    expect(latestRun()).toBe('queued');
+    await act(async () => { pane.stop(); });
+    // No run will ever say so for it.
+    expect(latestRun()).toBe('canceled');
+    await act(async () => { read(); });
+    await settle(1000);
+    expect(daemon.created).toEqual([]);
+    expect(copies()).toHaveLength(1);
+    expect(reply()?.runStatus).toBe('canceled');
+    expect(pane.queueHold).toBe('unfinished');
+    expect(waiting()).toEqual(['and add a boat']);
+  });
+
+  it('is not overtaken by the next one after a reload', async () => {
+    lastTurn('succeeded');
+    await open(ownKey);
+    await waitFor(() => expect(asked).toHaveBeenCalled());
+    await reload(ownKey);
+    await waitFor(() => expect(pane.queueHold).toBe('unfinished'));
+    await settle(1000);
+    expect(daemon.created).toEqual([]);
+    expect(copies()).toHaveLength(1);
+    expect(waiting()).toEqual(['and add a boat']);
+  });
+
+  it('is not overtaken by the next one when the user looks at another chat', async () => {
+    sends = 2;
+    lastTurn('succeeded');
+    await open(ownKey);
+    await waitFor(() => expect(asked).toHaveBeenCalled());
+    await act(async () => { pane.select('conv-other'); });
+    await settle(400);
+    await act(async () => { pane.select(`conv-${project.id}`); });
+    await settle(400);
+    expect(daemon.created).toEqual([]);
+    await act(async () => { read(); });
+    await waitFor(() => expect(daemon.created).toHaveLength(1));
+    expect(daemon.created[0]).toMatchObject({ currentPrompt: expect.stringContaining('use my notes') });
+    expect(waiting()).toEqual(['and add a boat']);
+    await settle(400);
+    await act(async () => { daemon.say('Read.'); daemon.finish({ artifactPaths: [] }); });
+    await waitFor(() => expect(daemon.created).toHaveLength(2), { timeout: 4000 });
+    expect(daemon.created[1]).toMatchObject({ currentPrompt: 'and add a boat' });
+  });
 });
+
+it.each([{ kind: 'a local agent', config: local }, { kind: 'an own key', config: ownKey }])(
+  'keeps a reply stopped when the answer that its run exists comes late, on $kind', async ({ config }) => {
+    sends = 2;
+    let answer!: () => void;
+    const held = new Promise<void>((resolve) => { answer = resolve; });
+    let posts = 0;
+    vi.stubGlobal('fetch', vi.fn(async (...request: Parameters<typeof daemon.fetch>) => {
+      const response = await daemon.fetch(...request);
+      if (String(request[0]) === '/api/runs' && request[1]?.method === 'POST' && ++posts === 1) await held;
+      return response;
+    }));
+    await open(config);
+    await act(async () => { pane.send('Make a game'); });
+    await waitFor(() => expect(daemon.created).toHaveLength(1));
+    await act(async () => { pane.stop(); });
+    const stopped = reply()!;
+    expect(stopped.runStatus).toBe('canceled');
+    await act(async () => { pane.send('Make a race'); });
+    await waitFor(() => expect(daemon.created).toHaveLength(2));
+    await act(async () => { answer(); });
+    await settle(400);
+    expect((pane.messages as ChatMessage[]).find((message) => message.id === stopped.id)?.runStatus).toBe('canceled');
+    expect(daemon.requests).toContain(`POST /api/runs/run-${project.id}-1/cancel`);
+  });
 
 describe('a queued message when a turn may have left a question in the plan', () => {
   let plan: GamePlanView;

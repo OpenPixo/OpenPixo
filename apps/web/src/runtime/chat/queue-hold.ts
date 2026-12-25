@@ -11,14 +11,12 @@ const withoutNotices = (messages: readonly ChatMessage[]) => messages.filter((me
 
 /**
  * The turn that counts here. A message whose save came through late is stored at the end, below the
- * reply to a newer one. That reply is still the latest turn.
+ * reply to a newer one, so what the user sent before the latest reply began is left out.
  */
 function latestTurn(turns: readonly ChatMessage[]): ChatMessage | undefined {
-  const latest = latestReviewTurn(turns);
-  if (latest?.role !== 'user') return latest;
   const reply = latestReviewTurn(turns.filter((message) => message.role === 'assistant'));
-  const began = reply?.startedAt ?? reply?.createdAt;
-  return began !== undefined && (latest.createdAt ?? Infinity) <= began ? reply : latest;
+  const began = reply?.startedAt ?? reply?.createdAt ?? -Infinity;
+  return latestReviewTurn(turns.filter((message) => message.role === 'assistant' || (message.createdAt ?? Infinity) > began));
 }
 
 /**
@@ -54,6 +52,8 @@ function chatHold(messages: readonly ChatMessage[], plan: GamePlanState | null |
   const latest = latestTurn(turns);
   if (!latest || latest.role === 'user') return 'unfinished';
   if (latest.runStatus === 'canceled' || latest.runStatus === 'failed') return 'unfinished';
+  // On an own API key the reply is there before its run, which waits for the attached files. Closed meanwhile, the page never started it.
+  if (!latest.runStatus && !latest.runId && latest.endedAt === undefined) return 'unfinished';
   if (lastLiveArtRequest(latest.content)) return 'asked';
   if (turnAskedUserFor(latest.content)) return finishedGameStage(latest.content) ? null : 'asked';
   if (!gamePlanIsPending({ gamePlan: plan ?? undefined })) return isApprovedPlan(latest, plan) ? 'asked' : null;

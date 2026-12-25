@@ -6754,9 +6754,10 @@ export function ProjectView({
             },
             bindManualWrites: manualFileWriteRegistration.bindRun,
             pinMessage: (pin) => {
-              latestAssistantMsg = { ...latestAssistantMsg, ...pin };
+              latestAssistantMsg = { ...latestAssistantMsg, ...pin, ...(pin.runStatus === 'canceled' ? { endedAt: Date.now() } : {}) };
               void saveMessage(project.id, runConversationId, latestAssistantMsg, {});
             },
+            stopped: () => cancelController.signal.aborted,
             onConcurrentRuns: (others) => {
               // Another conversation's agent is already working in this game's folder (H16).
               setProjectActionsToast({
@@ -6787,13 +6788,21 @@ export function ProjectView({
       };
       if (config.mode === 'api') {
         // Nobody waits for the attached files to be read: the message is in the chat, and what follows shows in its reply.
+        // Stopped before that, it never gets a run that could say so.
+        const stoppedBeforeRun = () => updateConversationLatestRun('canceled', Date.now());
+        cancelController.signal.addEventListener('abort', stoppedBeforeRun, { once: true });
         void historyWithApiAttachmentContext(
           historyWithWorkspaceContext(nextHistory, userMsg.id, runContext),
           userMsg.id,
           project.id,
           projectFiles,
           { omitNativeImageAttachments: usesAnthropicProxy(config) },
-        ).then(startRun).catch((error) => handlers.onError(error instanceof Error ? error : new Error(String(error))));
+        ).then((runHistory) => {
+          cancelController.signal.removeEventListener('abort', stoppedBeforeRun);
+          if (!cancelController.signal.aborted) startRun(runHistory);
+        }).catch((error) => {
+          if (!cancelController.signal.aborted) handlers.onError(error instanceof Error ? error : new Error(String(error)));
+        });
       } else {
         startRun(nextHistory);
       }

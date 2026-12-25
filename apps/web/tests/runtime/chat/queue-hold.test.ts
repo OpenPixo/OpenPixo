@@ -24,6 +24,9 @@ describe('queueHold', () => {
     ['a message that could not be sent', [user({ sendFailed: true })], 'unfinished'],
     // The daemon does not store that mark, so after a reload this is all there is of it.
     ['a message nobody answered', [user(), reply('succeeded'), user({ id: 'u2', createdAt: 3 })], 'unfinished'],
+    ['a reply whose run was never started', [user(), { ...reply(undefined, ''), runId: undefined }], 'unfinished'],
+    ['a finished reply without a run, from an older version', [user(), { ...reply(undefined), runId: undefined, endedAt: 3 }], null],
+    ['a message nobody answered with an older one under it', [reply('succeeded'), user({ id: 'u2', createdAt: 3 }), user()], 'unfinished'],
     // Its save came through late, so it is stored below the reply to a newer message.
     ['a finished turn with an older message under it', [reply('succeeded'), user()], null],
     ['a question with an older message under it', [reply('succeeded', FORM), user()], 'asked'],
