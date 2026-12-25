@@ -2,7 +2,7 @@
 
 This is a playable Phaser 3 and TypeScript horde survival game. Start by reading README.md and extend the existing loop.
 
-- `src/model.ts` owns gameplay. Run.step takes seconds and a movement vector. Keep randomness seeded and timers on the fixed clock. Upgrade and pause screens freeze the simulation.
+- `src/model.ts` owns gameplay. Run.step takes seconds and a movement vector. Keep randomness seeded and timers on the fixed clock. Every run a player starts takes a new seed from `runSeed`. Only `?seed=7` in the address repeats one, for checks. Upgrade and pause screens freeze the simulation.
 - `src/tuning.json` is editable in OpenPixo. Keep adjustable values here and their numeric validation in `src/tuning.ts`.
 - `src/art.ts` draws the arena and sprites. Preserve texture names and collision sizes when changing art.
 - `src/interface.ts` owns HUD and menu layout, card hit areas and English and Simplified Chinese text.

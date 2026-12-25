@@ -19,7 +19,7 @@ The game fits a 1280 × 720 canvas to the window. Landscape works best. The brow
 ## Make it yours
 
 1. In **Tune**, change the night length, spawn rate, movement speed, starting health, spark interval, pickup range or pulse radius. Restart the game to load the new values. These settings live in `src/tuning.json`.
-2. Try a 30-second night and a lower spawn rate while working on a new enemy. In `src/model.ts`, edit `FOES`, the six entries of `WAVES` or the upgrade rules. The simulation runs at 60 ticks per second with a fixed seed. Movement and choices affect each replay.
+2. Try a 30-second night and a lower spawn rate while working on a new enemy. In `src/model.ts`, edit `FOES`, the six entries of `WAVES` or the upgrade rules. The simulation runs at 60 ticks per second. Every run starts with a new shuffle. Open the game with `?seed=7` to repeat one while testing.
 3. Change the pixel patterns, palette or arena in `src/art.ts`. Keep the same texture names to reuse all existing movement and effects. Enemy collision sizes are defined separately in the model.
 4. Update names and descriptions in both languages in `src/interface.ts`. For a different game name, change `index.html`, the title drawing, the localized title and the best-score key in `src/main.ts`.
 
