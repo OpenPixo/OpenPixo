@@ -1254,6 +1254,18 @@ export async function listActiveChatRuns(
   }
 }
 
+/** Every run still going, in any project. `null` means the daemon did not answer. */
+export async function listRunningRuns(): Promise<ChatRunStatusResponse[] | null> {
+  try {
+    const resp = await fetch('/api/runs?status=active', { signal: AbortSignal.timeout(8_000), cache: 'no-store' });
+    if (!resp.ok) return null;
+    const body = (await resp.json()) as ChatRunListResponse;
+    return Array.isArray(body.runs) ? body.runs : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function listProjectRuns(): Promise<ChatRunStatusResponse[]> {
   try {
     const resp = await fetch('/api/runs');

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -193,6 +193,15 @@ describe('ProjectView error-card model switch retry', () => {
       agentId: 'codex', model: 'gpt-own-key-new',
       analyticsHints: { runtimeType: 'byok', recoveryActionType: 'switch_model_retry' },
     });
+  });
+
+  it('does not retry for a model chosen after the list was closed without a choice', async () => {
+    render(<ConfigOwner />);
+    await openFailedModelPicker();
+    act(() => surface.picker?.onDismiss?.());
+    fireEvent.click(screen.getByRole('button', { name: 'choose new model' }));
+    await waitFor(() => expect(surface.picker?.config.agentModels?.claude?.model).toBe('sonnet-new'));
+    expect(streamViaDaemon).not.toHaveBeenCalled();
   });
 
   it('cancels a pending model-switch retry when leaving its conversation', async () => {

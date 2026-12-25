@@ -35,8 +35,8 @@ import {
 const POLL_MS = 4000;
 /**
  * Every reader of this feed draws a glyph, so a hidden window has no one to show
- * a fresh answer to; completion notifications come from the project's own run
- * stream, not from here. Becoming visible refreshes at once.
+ * a fresh answer to; completion notifications come from the open project and
+ * from `useRunNotices`, not from here. Becoming visible refreshes at once.
  */
 const HIDDEN_POLL_MS = 30_000;
 

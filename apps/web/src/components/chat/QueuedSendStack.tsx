@@ -24,9 +24,11 @@ function expandedHeightLimit(bannerHeight: number): number {
 }
 
 /** Presentation only: collapsed overflow never removes a queued message. */
-export function QueuedSendStack({ items, label, containerRef, dragging, onDragLeave, onExpandedChange }: {
+export function QueuedSendStack({ items, label, hint, containerRef, dragging, onDragLeave, onExpandedChange }: {
   items: Banner[];
   label: string;
+  /** One line under the cards: when these messages go out. */
+  hint: string;
   containerRef?: MutableRefObject<HTMLDivElement | null>;
   dragging: boolean;
   onDragLeave: DragEventHandler<HTMLDivElement>;
@@ -153,6 +155,7 @@ export function QueuedSendStack({ items, label, containerRef, dragging, onDragLe
   const currentItems = new Map(items.map((item) => [item.id, item.content]));
   const dropIndicator = queuedDropIndicator(items, bannerHeight, fullHeight);
   return (
+    <>
     <div
       ref={(node) => { rootRef.current = node; if (containerRef) containerRef.current = node; }}
       className={styles.stack}
@@ -204,6 +207,8 @@ export function QueuedSendStack({ items, label, containerRef, dragging, onDragLe
         </div>
       </div>
     </div>
+    {liveCount > 0 ? <p className={styles.hint} data-testid="chat-queued-send-hint">{hint}</p> : null}
+    </>
   );
 }
 

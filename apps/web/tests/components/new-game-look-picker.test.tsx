@@ -61,6 +61,17 @@ describe('LookPicker', () => {
     expect(status()).toBe(t('game.look.described'));
   });
 
+  it('takes a long description in a field that wraps, as one paragraph', () => {
+    render(<Host />);
+    const field = screen.getByLabelText(t('game.look.describe')) as HTMLTextAreaElement;
+    expect(field.tagName).toBe('TEXTAREA');
+    fireEvent.change(field, { target: { value: 'ink on paper\nwith one lamp' } });
+    expect(field.value).toBe('ink on paper with one lamp');
+    // Enter would leave a stray space and throw the caret to the end. Choosing a word from an input method still works.
+    expect(fireEvent.keyDown(field, { key: 'Enter' })).toBe(false);
+    expect(fireEvent.keyDown(field, { key: 'Enter', isComposing: true })).toBe(true);
+  });
+
   it('folds the rest behind "show all" but never a picked one', () => {
     render(<Host picked={['look-11']} />);
     expect(tile('Look 11')).toBeTruthy();

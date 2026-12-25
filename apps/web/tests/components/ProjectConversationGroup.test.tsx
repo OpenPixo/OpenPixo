@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ProjectConversationGroup } from '../../src/components/entry-nav-rail/ProjectConversationGroup';
 import { CONVERSATIONS_CHANGED_EVENT, createConversation, listConversations } from '../../src/state/projects';
+import { writeQueuedChatSends } from '../../src/state/queued-chat-sends';
 import { navigate } from '../../src/router';
 import type { Conversation, Project } from '../../src/types';
 
@@ -94,6 +95,25 @@ describe('project session hierarchy', () => {
     expect(await screen.findByRole('button', { name: 'Session recovered' })).toBeTruthy();
   });
 
+  it('keeps the list when one refresh fails, and looks again by itself', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const working = { ...conversation('working'), latestRun: { status: 'running' as const, startedAt: 1 } };
+      vi.mocked(listConversations).mockResolvedValueOnce([working]).mockRejectedValueOnce(new Error('HTTP 503'))
+        .mockResolvedValue([{ ...working, title: 'Session done' }]);
+      render(view({ activeProjectId: 'game' }));
+      await screen.findByText('Session working');
+      await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+      expect(listConversations).toHaveBeenCalledTimes(2);
+      expect(screen.getByText('Session working')).toBeTruthy();
+      expect(screen.queryByRole('alert')).toBeNull();
+      await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+      expect(screen.getByText('Session done')).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('refreshes on conversation writes and remembers folder expansion across remounts', async () => {
     const mounted = render(view());
     fireEvent.click(screen.getByRole('button', { name: 'My game · Conversations' }));
@@ -129,6 +149,21 @@ describe('row status marks', () => {
     expect((await row('seen')).querySelector('[role="img"]')).toBeNull();
     expect((await row('never-opened')).querySelector('[role="img"]')).toBeNull();
     expect((await row('working')).querySelector('[aria-label="chat.record.running"]')).not.toBeNull();
+  });
+
+  it('marks a conversation whose queued messages wait until it is opened', async () => {
+    const row = (conversationId: string) => ({ id: `row-${conversationId}`, conversationId, prompt: 'next', attachments: [], createdAt: 1 });
+    writeQueuedChatSends('game', [row('waiting'), row('working'), row('open')]);
+    vi.mocked(listConversations).mockResolvedValue([
+      ended('waiting'), ended('open'), { ...conversation('working'), latestRun: { status: 'running', startedAt: 1_000 } },
+    ]);
+    render(view({ activeProjectId: 'game', activeConversationId: 'open' }));
+    const mark = async (id: string) => (await screen.findByText(`Session ${id}`)).closest('button')!.querySelector('[role="img"]')?.getAttribute('aria-label');
+    expect(await mark('waiting')).toBe('chat.queuedWaiting');
+    expect(await mark('working')).toBe('chat.record.running');
+    expect(await mark('open')).toBeUndefined();
+    act(() => writeQueuedChatSends('game', []));
+    expect(await mark('waiting')).toBeUndefined();
   });
 
   it('leaves the conversation on screen unmarked', async () => {

@@ -2464,6 +2464,12 @@ export const en = {
   'chat.queuedReorder': 'Drag to reorder',
   'chat.queuedEdit': 'Edit',
   'chat.queuedHeader': 'Queued',
+  /** Under the queued messages: the page only sends them for the conversation it shows. */
+  'chat.queuedWhileOpen': 'Sent one after another while this conversation is open.',
+  /** In its place after a turn that was stopped or failed. Names the row's `chat.queuedSendNow` button. */
+  'chat.queuedHeld': 'The last turn did not finish, so these wait. Press “Send now” to go on.',
+  /** Sidebar mark on a conversation that still holds queued messages. */
+  'chat.queuedWaiting': 'Queued messages are waiting here',
   /** B11: visible label on the queue row's third button. */
   'chat.queuedSteer': 'Steer this turn',
   /**

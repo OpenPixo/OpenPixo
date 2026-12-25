@@ -309,6 +309,8 @@ interface Props {
   queuedMidTurnSteering?: boolean;
   /** A turn is running in this conversation (the queue row's leading face depends on it). */
   queuedTurnInFlight?: boolean;
+  /** The last turn was stopped or failed, so the queue waits for the user to send one. */
+  queueHeld?: boolean;
   /** Why steering is unavailable right now. Threaded but not rendered — see
    *  `QueuedSendStrip`'s docblock for why it is kept. */
   steerBlockedReason?: string | null;
@@ -691,6 +693,7 @@ export function ChatPane({
   onSteerQueuedSend,
   queuedMidTurnSteering = false,
   queuedTurnInFlight,
+  queueHeld,
   steerBlockedReason,
   onRequestOpenFile,
   onRequestPluginDetails,
@@ -4065,6 +4068,7 @@ export function ChatPane({
                   }
                 : undefined}
               turnInFlight={queuedTurnInFlight ?? streaming}
+              held={queueHeld}
               midTurnSteering={queuedMidTurnSteering}
               steerBlockedReason={steerBlockedReason ?? null}
             />
@@ -5219,6 +5223,7 @@ function queuedTipPlacement(
   onSendNow,
   onSteer,
   turnInFlight = false,
+  held = false,
   midTurnSteering = false,
   steerBlockedReason,
   onExpandedChange,
@@ -5243,6 +5248,8 @@ function queuedTipPlacement(
   onSteer?: (id: string) => void;
   /** A turn is running in this conversation right now. */
   turnInFlight?: boolean;
+  /** The last turn was stopped or failed, so nothing goes out until the user sends one. */
+  held?: boolean;
   /**
    * The daemon's answer (`AgentInfo.midTurnSteering`): this agent's running
    * turn can take a message. Picks the leading button's face with
@@ -5366,6 +5373,7 @@ function queuedTipPlacement(
       containerRef={containerRef}
       onExpandedChange={onExpandedChange}
       label={`${t('chat.queuedHeader')} · ${items.length}`}
+      hint={t(held ? 'chat.queuedHeld' : 'chat.queuedWhileOpen')}
       dragging={Boolean(dragState)}
       onDragLeave={(event) => {
         const related = event.relatedTarget;

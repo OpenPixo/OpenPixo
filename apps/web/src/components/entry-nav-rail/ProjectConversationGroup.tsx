@@ -10,6 +10,7 @@ import { CONVERSATIONS_CHANGED_EVENT, createConversation, deleteConversation, li
 import { acknowledgeProjectCompletion } from '../../hooks/useProjectRunStatuses';
 import { RUNS_CHANGED_EVENT } from '../../providers/daemon';
 import { CONVERSATION_SEEN_EVENT, canMarkConversationUnread, conversationHasNewReply, conversationSeenTimes, markConversationUnread } from '../../state/conversation-seen';
+import { QUEUED_CHAT_SENDS_EVENT, conversationsWithQueuedSends } from '../../state/queued-chat-sends';
 import { copyToClipboard } from '../../lib/copy-to-clipboard';
 import { useContextMenu, type ContextMenuEntry } from '../context-menu/ContextMenu';
 import { Icon } from '../Icon';
@@ -28,17 +29,18 @@ function storedExpanded(key: string): boolean {
   try { return window.localStorage.getItem(key) === 'true'; } catch { return false; }
 }
 
-type ConversationDot = 'needs-input' | 'running' | 'new-reply' | null;
+type ConversationDot = 'needs-input' | 'running' | 'queued-sends' | 'new-reply' | null;
 
 /**
  * One mark per conversation row, most urgent first: waiting on the user
- * (orange), still working (green), a reply finished while the user was
- * elsewhere (blue). The conversation on screen needs neither of the two that
- * ask for attention.
+ * (orange), still working (green), holding queued messages that only go out
+ * once it is opened (orange), a reply finished while the user was elsewhere
+ * (blue). The conversation on screen needs none of those that ask for attention.
  */
-function conversationDotStatus(conversation: Conversation, seen: Readonly<Record<string, number>>, onScreen: boolean): ConversationDot {
+function conversationDotStatus(conversation: Conversation, seen: Readonly<Record<string, number>>, queued: ReadonlySet<string>, onScreen: boolean): ConversationDot {
   if (conversation.needsInput && !onScreen) return 'needs-input';
   if (conversation.latestRun?.status === 'running' || conversation.latestRun?.status === 'queued') return 'running';
+  if (!onScreen && queued.has(conversation.id)) return 'queued-sends';
   if (!onScreen && conversationHasNewReply(conversation, seen)) return 'new-reply';
   return null;
 }
@@ -46,6 +48,7 @@ function conversationDotStatus(conversation: Conversation, seen: Readonly<Record
 function ConversationStatusDot({ status, t }: { status: ConversationDot; t: ReturnType<typeof useT> }) {
   if (status === 'needs-input') return <span className={styles.needsInput} role="img" aria-label={t('designs.status.awaitingInput')} title={t('designs.status.awaitingInput')} data-testid="conversation-needs-input" />;
   if (status === 'running') return <span className={styles.running} role="img" aria-label={t('chat.record.running')} title={t('chat.record.running')} />;
+  if (status === 'queued-sends') return <span className={styles.needsInput} role="img" aria-label={t('chat.queuedWaiting')} title={t('chat.queuedWaiting')} data-testid="conversation-queued-sends" />;
   if (status === 'new-reply') return <span className={styles.newReply} role="img" aria-label={t('chat.newReply')} title={t('chat.newReply')} data-testid="conversation-new-reply" />;
   return null;
 }
@@ -95,9 +98,12 @@ export function ProjectConversationGroup({ project,  activeProjectId,
       setSnapshot({ scope, items: items.filter((item) => item.projectId === project.id)
         .sort((a, b) => b.updatedAt - a.updatedAt), loading: false, failed: false });
     } catch {
-      if (read === readGeneration.current && scope === scopeRef.current) {
-        setSnapshot({ scope, items: [], loading: false, failed: true });
-      }
+      if (read !== readGeneration.current || scope !== scopeRef.current) return;
+      // One failed read says nothing about the list already shown: keep it, and the timer below asks again.
+      setSnapshot((current) => {
+        const items = current.scope === scope ? current.items : [];
+        return { scope, items, loading: false, failed: items.length === 0 };
+      });
     }
   }, [project.id, scope]);
 
@@ -139,6 +145,14 @@ export function ProjectConversationGroup({ project,  activeProjectId,
       window.removeEventListener('storage', update);
     };
   }, []);
+
+  const [queued, setQueued] = useState<ReadonlySet<string>>(() => conversationsWithQueuedSends(project.id));
+  useEffect(() => {
+    const update = () => setQueued(conversationsWithQueuedSends(project.id));
+    update();
+    window.addEventListener(QUEUED_CHAT_SENDS_EVENT, update);
+    return () => window.removeEventListener(QUEUED_CHAT_SENDS_EVENT, update);
+  }, [project.id]);
 
   const contextMenu = useContextMenu();
   const [renaming, setRenaming] = useState<{ id: string; draft: string } | null>(null);
@@ -320,7 +334,7 @@ export function ProjectConversationGroup({ project,  activeProjectId,
                     <Icon name="comment" size={13} />
                     <span>{conversation.title || t('chat.untitledConversation')}</span>
                     <ConversationStatusDot
-                      status={conversationDotStatus(conversation, seen, active && activeConversationId === conversation.id)}
+                      status={conversationDotStatus(conversation, seen, queued, active && activeConversationId === conversation.id)}
                       t={t} />
                   </Button>
                   )}

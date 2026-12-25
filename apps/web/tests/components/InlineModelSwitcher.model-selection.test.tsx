@@ -91,6 +91,28 @@ describe('InlineModelSwitcher model selection', () => {
     ]);
   });
 
+  it.each([
+    ['Escape', () => fireEvent.keyDown(document, { key: 'Escape' })],
+    ['a click elsewhere', () => fireEvent.mouseDown(document.body)],
+    ['a second press on the chip', () => fireEvent.click(screen.getByTestId('inline-model-switcher-chip'))],
+    ['opening Settings', () => fireEvent.click(screen.getByTestId('inline-model-switcher-open-settings'))],
+  ])('says it was closed without a choice on %s', (_how, leave) => {
+    const onDismiss = vi.fn();
+    renderPicker({ onDismiss });
+    fireEvent.click(screen.getByTestId('inline-model-switcher-chip'));
+    expect(onDismiss).not.toHaveBeenCalled();
+    leave();
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not say it was closed without a choice when a model was picked', () => {
+    const onDismiss = vi.fn();
+    renderPicker({ onDismiss });
+    fireEvent.click(screen.getByTestId('inline-model-switcher-chip'));
+    fireEvent.click(screen.getByTestId('inline-model-switcher-compact-model-next'));
+    expect(onDismiss).not.toHaveBeenCalled();
+  });
+
   it('opens above a bottom composer in a viewport portal outside composer overflow', () => {
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
       x: 120, y: 680, left: 120, top: 680, right: 280, bottom: 710,

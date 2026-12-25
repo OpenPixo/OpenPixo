@@ -2561,6 +2561,38 @@ describe('SettingsDialog execution settings Local CLI interactions', () => {
     expect(optionNames(modelPopover)).toEqual(['gpt-4.1-mini', 'gpt-5.5', 'Custom (type below)…']);
   });
 
+  it('remembers the thinking level of each model, like the chat does', async () => {
+    const { onPersist } = renderSettingsDialog(
+      {
+        mode: 'daemon',
+        agentId: 'codex',
+        agentModels: { codex: { model: 'sol', reasoning: 'high', reasoningByModel: { sol: 'high' } } },
+      },
+      {
+        agents: [{
+          ...availableAgents[0]!,
+          models: [{ id: 'default', label: 'Default' }, { id: 'sol', label: 'Sol' }, { id: 'luna', label: 'Luna' }],
+          reasoningOptions: [{ id: 'default', label: 'Default' }, { id: 'low', label: 'Low' }, { id: 'high', label: 'High' }],
+        }],
+      },
+    );
+    fireEvent.click(screen.getByRole('tab', { name: /Local CLI/i }));
+    const pick = (name: string) => {
+      fireEvent.click(screen.getByRole('combobox', { name: en['settings.modelPicker'] }));
+      fireEvent.click(within(screen.getByTestId('settings-agent-model-popover-codex')).getByRole('option', { name }));
+    };
+    const level = () => screen.getByLabelText(en['settings.reasoningPicker']) as HTMLSelectElement;
+
+    fireEvent.change(level(), { target: { value: 'low' } });
+    pick('Luna');
+    expect(level().value).toBe('default');
+    pick('Sol');
+    expect(level().value).toBe('low');
+    await waitForPersist(onPersist, expect.objectContaining({
+      agentModels: { codex: { model: 'sol', reasoning: 'low', reasoningByModel: { sol: 'low' } } },
+    }), {});
+  });
+
   it('keeps the Local CLI custom model input clearable when default is the fallback model', () => {
     renderSettingsDialog(
       { mode: 'daemon', agentId: 'codex' },

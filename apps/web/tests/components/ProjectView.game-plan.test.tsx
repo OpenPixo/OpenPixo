@@ -28,6 +28,7 @@ import {
 } from '../../src/components/html-source-snapshot-cache';
 import { refreshGamePlan } from '../../src/components/game-plan/useGamePlan';
 import { useProjectFileEvents, type ProjectEvent } from '../../src/providers/project-events';
+import { streamViaDaemon } from '../../src/providers/daemon';
 import { fetchProjectFiles } from '../../src/providers/registry';
 import type { ProjectFile } from '../../src/types';
 
@@ -190,7 +191,7 @@ const file = (name: string, mtime: number): ProjectFile => ({
 const PLAN = 'openpixo-plan.md';
 
 const workspace = () => fileWorkspaceSpy.mock.calls.at(-1)![0] as { files: ProjectFile[]; filesRefreshKey: number; gamePlanApproved: boolean; onPlanGoOn?: () => Promise<void> };
-const chat = () => chatPaneSpy.mock.calls.at(-1)![0] as { messages: ChatMessage[]; composerDraftSignal?: unknown };
+const chat = () => chatPaneSpy.mock.calls.at(-1)![0] as { messages: ChatMessage[]; composerDraftSignal?: unknown; activeConversationId: string | null; onStartNextStageConversation?: () => Promise<boolean> };
 const events = () => vi.mocked(useProjectFileEvents).mock.calls.at(-1)! as [string, boolean, (event: ProjectEvent) => void, { onReady: () => void }];
 const send = (event: ProjectEvent) => act(async () => { events()[2](event); });
 /** Longer than the wait that folds a burst of file events into one refresh. */
@@ -240,6 +241,25 @@ describe('the plan and the game the user is playing', () => {
     expect(onOpenSettings).toHaveBeenCalledWith('execution', { modal: true });
     expect(chat().composerDraftSignal).toMatchObject({ text: 'gamePlan.goOn', onlyWhenEmpty: true });
     expect(chat().messages).toEqual([]);
+  });
+
+  it('opens the next stage with the agent that worked on this game, not the one picked elsewhere since', async () => {
+    cleanup();
+    mockedListConversations.mockResolvedValue([{ ...conversation, latestRunAgentId: 'antigravity' }]);
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => Response.json(String(input).endsWith('/next-stage-conversation')
+      ? { conversation: { ...conversation, id: 'conv-2', title: 'Stage 2' }, firstMessage: 'Build stage 2.', stage: 2, total: 3 } : {})));
+    try {
+      renderProjectView({
+        config: { ...config, mode: 'daemon', agentId: 'codex' },
+        agents: [{ id: 'codex', name: 'Codex', available: true }, { id: 'antigravity', name: 'Antigravity', available: true }] as AgentInfo[],
+      });
+      await waitFor(() => expect(chat().activeConversationId).toBe('conv-1'));
+      await act(async () => { await chat().onStartNextStageConversation!(); });
+      await waitFor(() => expect(streamViaDaemon).toHaveBeenCalledTimes(1));
+      expect(vi.mocked(streamViaDaemon).mock.calls[0]![0]).toMatchObject({ conversationId: 'conv-2', agentId: 'antigravity' });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('has no "go on" while an art card waits in the chat', async () => {

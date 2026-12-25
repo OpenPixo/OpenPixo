@@ -50,6 +50,15 @@ describe('showCompletionNotification', () => {
     });
   });
 
+  it('does not replace the notice of one game with that of another', async () => {
+    vi.stubGlobal('Notification', MockNotification as unknown as typeof Notification);
+    for (const game of ['one', 'two']) {
+      await showCompletionNotification({ status: 'succeeded', title: 'Task completed', body: game, url: `http://localhost/projects/${game}` });
+    }
+    const tags = MockNotification.instances.map((notice) => notice.options?.tag);
+    expect(new Set(tags).size).toBe(2);
+  });
+
   it('uses the service worker notification API when available', async () => {
     const showNotification = vi.fn().mockResolvedValue(undefined);
     const registration = { showNotification };

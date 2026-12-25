@@ -228,4 +228,20 @@ describe('GET /api/runs — awaiting-input query scope', () => {
     const all = await (await fetch(`${baseUrl}/api/runs`)).json() as { awaitingInputProjectIds: string[] };
     expect([...all.awaitingInputProjectIds].sort()).toEqual(['requested', 'unrelated']);
   });
+
+  it('reads no message at all for the list of active runs, which the app asks for every few seconds', async () => {
+    const db = openFixture();
+    seedProject(db, 'requested', ['assistant', `requested ${FORM}`]);
+    const baseUrl = await startRoutes(db);
+    const evaluated: string[] = [];
+    db.function('lower', (value: string) => {
+      evaluated.push(value);
+      return value.toLowerCase();
+    });
+
+    const active = await (await fetch(`${baseUrl}/api/runs?status=active`)).json() as { runs: unknown[]; awaitingInputProjectIds?: string[] };
+    expect(active.runs).toHaveLength(1);
+    expect(active.awaitingInputProjectIds).toBeUndefined();
+    expect(evaluated).toEqual([]);
+  });
 });
