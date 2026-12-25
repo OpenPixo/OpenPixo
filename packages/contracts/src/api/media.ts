@@ -356,7 +356,7 @@ export function resolveImageOutputSize(input: ImageOutputSizeInput): ImageOutput
  *   `switch-model`, `open-settings`, `sign-in`
  * - rung 2 · nothing to fix, it may just work next time — `retry-later`
  * - rung 3 · this path cannot work; take a different one — `add-credit`,
- *   `confirm-in-app`, `raise-art-budget`, `approve-art`, `update-app`, `unsupported`
+ *   `confirm-in-app`, `raise-art-budget`, `approve-art`, `wait-for-task`, `update-app`, `unsupported`
  * - rung 4 · retrying is futile and we have no other lever — `contact-support`
  *
  * Two failures that put the user in the same place get the SAME value on
@@ -380,6 +380,8 @@ export const MEDIA_FAILURE_NEXT_STEPS = [
   'raise-art-budget',
   /** Nothing failed: the project asks before spending, and the user has not approved this art yet. */
   'approve-art',
+  /** Nothing failed: another task is still writing this file. `taskId` on the error names it. */
+  'wait-for-task',
   /** Transient: upstream wobble, throttling, timeout, local restart. */
   'retry-later',
   /** The installed app/runtime is too old to place the request at all. */
@@ -429,6 +431,8 @@ export interface RunMediaTaskFailure {
   surface?: string;
   /** The requested media model id. */
   model?: string;
+  /** The project file it was to write. A later success of the same run with this file clears the failure. */
+  outputKey?: string;
   /** When the host recorded the failure. */
   failedAt: number;
   /** The task's own classified error, verbatim — same shape the media task
@@ -460,7 +464,8 @@ const MEDIA_FAILURE_NEXT_STEP_BY_CODE: Readonly<Record<string, MediaFailureNextS
   CODEX_CLI_AUTH_REQUIRED: 'sign-in',
   CODEX_CLI_AUTH_UNKNOWN: 'open-settings',
   CODEX_IMAGE_RATE_LIMITED: 'retry-later',
-  CODEX_IMAGE_QUOTA_EXCEEDED: 'retry-later',
+  // Empty until the plan resets, which the same request sent again cannot change.
+  CODEX_IMAGE_QUOTA_EXCEEDED: 'add-credit',
   CODEX_IMAGE_NO_OUTPUT: 'switch-model',
   CODEX_IMAGE_TIMEOUT: 'retry-later',
   CODEX_IMAGE_CANCELLED: 'retry-later',
@@ -495,6 +500,7 @@ const MEDIA_FAILURE_NEXT_STEP_BY_CODE: Readonly<Record<string, MediaFailureNextS
   GENERATION_CONFIRMATION_REQUIRED: 'confirm-in-app',
   ART_BUDGET_EXHAUSTED: 'raise-art-budget',
   ART_APPROVAL_REQUIRED: 'approve-art',
+  OUTPUT_IN_PROGRESS: 'wait-for-task',
   // What an agent's hosted request can meet in the cloud. Retrying these is safe:
   // the daemon re-sends an open request only under the id already charged.
   ACCOUNT_SIGNED_OUT: 'sign-in',

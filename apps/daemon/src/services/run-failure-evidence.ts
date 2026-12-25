@@ -9,7 +9,7 @@ import type {
 } from '../run-failure-classification.js';
 
 const POLICY_REASONS = new Set<TrackingRunPolicyReason>([
-  'model_window_limit', 'hard_quota',
+  'model_window_limit', 'usage_limit', 'hard_quota',
 
    'entitlement_required',
 ]);

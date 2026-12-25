@@ -17,6 +17,14 @@
   border-radius: var(--chat-radius-lg);
 }
 
+.hint {
+  flex: none;
+  margin: 0 12px 6px;
+  font-size: var(--chat-t-mini);
+  line-height: 20px;
+  color: var(--chat-text-muted);
+}
+
 .viewport {
   position: absolute;
   inset: auto 0 0;

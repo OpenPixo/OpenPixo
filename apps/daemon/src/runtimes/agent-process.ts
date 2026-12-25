@@ -30,7 +30,7 @@
  * (`<RUNTIME_DATA_DIR>/runs/<runId>`), which callers derive from
  * `RUNTIME_DATA_DIR`.
  */
-import { ChildProcess, spawn } from 'node:child_process';
+import { ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -44,7 +44,7 @@ import {
   terminateProcessGroup,
   type ProcessIdentity,
 } from '@openpixo/platform';
-import { containAgentProcessTree, type AgentProcessJob } from './windows-job.js';
+import { canContainAgentProcesses, containAgentProcessTree, type AgentProcessJob } from './windows-job.js';
 
 const STAGED_PROMPT_PREFIX = 'agent-stdin-';
 const STAGED_PROMPT_SUFFIX = '.prompt';
@@ -293,6 +293,59 @@ export type SpawnedAgentProcess = {
   promptDeliveredAtSpawn: boolean;
 };
 
+/** Windows checks a program before it starts it, about 10 ms per megabyte: 0.2 s from here on. */
+const LARGE_PROGRAM_BYTES = 16 * 1024 * 1024;
+/** cmd.exe reads at most 8,191 characters. */
+const CMD_LINE_LIMIT = 8_000;
+
+/**
+ * What Node really starts. `spawn()` returns only once Windows has checked and
+ * created the process, so a large agent program (opencode, codex and agy are
+ * 180 to 390 MB) stopped the whole daemon for 1.5 to 4 seconds. cmd.exe is
+ * small and does that waiting instead, as it already did for `.cmd` installs;
+ * stdin, output, exit code and the job pass through it.
+ *
+ * Started directly where cmd.exe could change what arrives (it cuts a line at a
+ * line break, fills in `%NAME%` and cannot work in a network folder), where no
+ * job would end the agent when the cmd.exe around it goes, and where the PC does
+ * not let cmd.exe run anything.
+ */
+function programToStart(request: SpawnAgentProcessRequest): Pick<SpawnAgentProcessRequest, 'command' | 'args' | 'windowsVerbatimArguments'> {
+  const { command, args, cwd } = request;
+  if (process.platform !== 'win32' || request.windowsVerbatimArguments || !/\.exe$/iu.test(command)) return request;
+  if (cwd.startsWith('\\\\') || [command, ...args].some((part) => /[%\r\n\0]/u.test(part)) || !canContainAgentProcesses()) return request;
+  try {
+    if (fs.statSync(command).size < LARGE_PROGRAM_BYTES) return request;
+  } catch {
+    return request; // Missing: the direct start says so.
+  }
+  // Quoted the way Node quotes for a program, then every character cmd.exe acts on made plain.
+  const line = [`"${command}"`, ...args.map((arg) => quoteProgramArg(arg).replace(/[()!^"<>&|]/gu, '^$&'))].join(' ');
+  const shell = process.env.ComSpec ?? 'cmd.exe';
+  const shellArgs = ['/d', '/v:off', '/s', '/c', `"${line}"`];
+  if (`"${shell}" ${shellArgs.join(' ')}`.length > CMD_LINE_LIMIT || !shellRuns(shell)) return request;
+  return { command: shell, args: shellArgs, windowsVerbatimArguments: true };
+}
+
+const shells = new Map<string, boolean>();
+/**
+ * A school or a company can switch cmd.exe off. It then starts, runs nothing and
+ * waits for a key, and no agent would ever answer. Asked once: about 20 ms.
+ */
+function shellRuns(shell: string): boolean {
+  let runs = shells.get(shell);
+  if (runs === undefined) {
+    runs = spawnSync(shell, ['/d', '/c', 'exit 7'], { stdio: 'ignore', windowsHide: true, timeout: 2_000 }).status === 7;
+    shells.set(shell, runs);
+  }
+  return runs;
+}
+
+function quoteProgramArg(arg: string): string {
+  if (arg !== '' && !/[\s"]/u.test(arg)) return arg;
+  return `"${arg.replace(/(\\*)"/gu, '$1$1\\"').replace(/\\+$/u, '$&$&')}"`;
+}
+
 /**
  * Spawn one chat-run agent CLI: a plain-text prompt is its complete
  * file-backed stdin from the first instruction, and the agent is on record
@@ -306,10 +359,11 @@ export function spawnAgentProcess(request: SpawnAgentProcessRequest): SpawnedAge
     ? openCompletePromptAsStdin(request.runDir, request.stdin.prompt)
     : null;
   const stdin = staged ? staged.fd : (request.stdin as 'pipe' | 'ignore');
+  const program = programToStart(request);
   const spawnedAtMs = Date.now();
   let child: ChildProcess;
   try {
-    child = spawn(request.command, [...request.args], {
+    child = spawn(program.command, [...program.args], {
       env: request.env,
       stdio: [stdin, 'pipe', 'pipe'],
       cwd: request.cwd,
@@ -321,7 +375,7 @@ export function spawnAgentProcess(request: SpawnAgentProcessRequest): SpawnedAge
       // Required when invocation wraps a Windows .cmd/.bat shim through
       // cmd.exe; without this, Node re-escapes the inner command line and
       // breaks paths containing spaces (issue #315).
-      windowsVerbatimArguments: request.windowsVerbatimArguments,
+      windowsVerbatimArguments: program.windowsVerbatimArguments,
     });
   } finally {
     staged?.releaseAfterSpawn();

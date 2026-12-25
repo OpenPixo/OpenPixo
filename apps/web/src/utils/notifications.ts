@@ -231,6 +231,8 @@ export interface CompletionNotificationOpts {
   status: 'succeeded' | 'failed';
   title: string;
   body: string;
+  /** The page the browser's service worker opens on a click; the page shown now when absent. */
+  url?: string;
   onClick?: () => void;
 }
 
@@ -243,14 +245,15 @@ export type CompletionNotificationResult =
 function notificationOptionsFor(
   opts: CompletionNotificationOpts,
 ): NotificationOptionsWithBrowserExtensions {
-  const tag = `pixo-task-${opts.status}`;
+  // A notice replaces the last one with the same tag, so a game that is not open gets its own.
+  const tag = `pixo-task-${opts.status}${opts.url ? `:${opts.url}` : ''}`;
   return {
     body: opts.body,
     tag,
     renotify: true,
     data: {
       status: opts.status,
-      url: typeof window === 'undefined' ? '/' : window.location.href,
+      url: opts.url ?? (typeof window === 'undefined' ? '/' : window.location.href),
     },
   };
 }

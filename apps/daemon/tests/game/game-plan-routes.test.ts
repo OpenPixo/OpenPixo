@@ -1,11 +1,11 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import type { ApiErrorResponse, ApproveGamePlanResponse, EditGamePlanResponse, GamePlanResponse, GamePlanViewResponse, StartNextStageConversationResponse } from '@openpixo/contracts';
 import express from 'express';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { upsertMessage } from '../../src/db.js';
+import { insertProject, upsertMessage } from '../../src/db.js';
 import * as verification from '../../src/game/verify-store.js';
 import { sendApiError } from '../../src/http/api-errors.js';
 import type { UserConfirmation } from '../../src/http/confirm-native-action.js';
@@ -13,6 +13,7 @@ import { registerGamePlanRoutes } from '../../src/routes/game-plan.js';
 import { toolTokenRegistry } from '../../src/tool-tokens.js';
 import { signedHeaders } from '../http/signed-request.js';
 import { openPlanGame, recordReplay, type PlanGame, type PlanGameOptions } from './plan-game-fixture.js';
+import { proposalContent } from './proposal-fixture.js';
 
 const repository = path.resolve(import.meta.dirname, '../../../..');
 
@@ -68,6 +69,54 @@ const built = (id: string, note = 'as the plan says.') => (plan: string) => plan
 /** The stage it adds, as the plan shows it. */
 const HARBOUR = { title: 'Harbour', text: 'The boats come home.' };
 const addHarbour = () => game.turn('Please add a harbour', { plan: text => text.replace('the sun comes up.', 'the sun comes up.\n\n## Stage 4: Harbour\n\nThe boats come home.') });
+
+describe('approving the plan', () => {
+  const planning = { approve: false, metadata: { gamePlan: { status: 'planning', startedAt: 1 } } } satisfies PlanGameOptions;
+  const say = (conversation: string, id: string, content: string, over: Record<string, unknown> = {}) =>
+    upsertMessage(game.db, game.conversation(conversation), { id, role: 'assistant', runStatus: 'succeeded', content, createdAt: game.tick(), ...over });
+  const approve = (messageId: string, content = proposalContent) => post('game-plan/approve', { proposal: { messageId, content } });
+
+  it('goes by the chat the plan is in, whatever was said later in another one', async () => {
+    await open(planning);
+    say('chat', 'plan', proposalContent);
+    say('other', 'question', 'A tide is the sea going up and down.');
+    // The command line and the page see the same plan.
+    expect((await read()).proposal?.messageId).toBe('plan');
+    expect((await approve('plan')).status).toBe(200);
+    expect((await read()).plan?.status).toBe('approved');
+  });
+
+  it('refuses a plan with a newer reply in its own chat, with a code of its own', async () => {
+    await open(planning);
+    say('chat', 'plan', proposalContent);
+    say('chat', 'answer', 'Stage 2 adds the storm.');
+    say('other', 'later', 'Hello.');
+    expect((await read()).proposal).toBeUndefined();
+    expect(await refusal(await approve('plan'))).toMatchObject({ status: 409, code: 'GAME_PLAN_PROPOSAL_OUTDATED' });
+    expect(await refusal(await approve('answer', 'Stage 2 adds the storm.'))).toMatchObject({ status: 409, code: 'GAME_PLAN_PROPOSAL_OUTDATED' });
+  });
+
+  it('takes the newest of two chats that both hold a plan, and says what one is missing when none is complete', async () => {
+    await open(planning);
+    say('chat', 'first', proposalContent);
+    say('other', 'second', proposalContent);
+    expect((await read()).proposal?.messageId).toBe('second');
+    say('other', 'broken', proposalContent.replace('Stage 2', 'Stage 5'));
+    expect((await read()).proposal?.messageId).toBe('first');
+    say('chat', 'question', 'Which one do you mean?');
+    const { proposal, proposalProblems } = await read();
+    expect(proposal).toBeUndefined();
+    expect(proposalProblems).toEqual([{ code: 'stage-numbers' }]);
+  });
+
+  it('knows nothing of a plan in another game', async () => {
+    await open(planning);
+    insertProject(game.db, { id: 'elsewhere', name: 'Elsewhere', createdAt: 1, updatedAt: 1, metadata: { kind: 'other', gamePlan: { status: 'planning', startedAt: 1 } } });
+    game.conversation('theirs', 'elsewhere');
+    say('theirs', 'plan', proposalContent);
+    expect(await refusal(await approve('plan'))).toMatchObject({ status: 409, code: 'GAME_PLAN_PROPOSAL_OUTDATED' });
+  });
+});
 
 describe('the plan with its record', () => {
   it('gives the page the stages, the changes and where the file stands', async () => {
@@ -159,6 +208,81 @@ describe('going on to the next stage', () => {
     expect(await (await goOn('chat', 'zh-CN')).json()).toMatchObject({ stage: 3, total: 4, conversation: { title: 'Stage 3 of 4' } });
     await game.turn('Go on', { played: true, reply: 'Stage 4 of 4: the boss\n\nStage complete.' });
     expect(await refusal(await goOn())).toMatchObject({ status: 409, code: 'LAST_STAGE_DONE' });
+  });
+});
+
+describe('the starter of the approved plan', () => {
+  const scaffold = (templateId: string) => post('game/scaffold', { templateId });
+  const put = async (files: Record<string, string>) => {
+    for (const [file, text] of Object.entries(files)) {
+      await mkdir(path.dirname(path.join(game.folder(), file)), { recursive: true });
+      await writeFile(path.join(game.folder(), file), text);
+    }
+  };
+  const text = (file: string) => readFile(path.join(game.folder(), file), 'utf8');
+  /** What a build turn that only made style samples leaves in the folder (G4). */
+  const notes = { 'AGENTS.md': 'my notes', 'art/style-bible.md': 'soft light', 'concept/style-1.png': 'png' };
+
+  it('is copied beside the notes and samples an earlier turn wrote', async () => {
+    await open({ engine: null });
+    await put(notes);
+    const response = await scaffold('phaser3-vite');
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect(await text('package.json')).toContain('phaser');
+    for (const [file, content] of Object.entries(notes)) expect(await text(file)).toBe(content);
+  });
+
+  it('takes the place of the starter the project was made with while nobody has worked on that one (PR2)', async () => {
+    const target = 'concept/style-1.png';
+    await open({ engine: null, metadata: { gamePlan: { status: 'approved', startedAt: 1, approvedAt: 1, approvedPlan: 'Stage 1: Drive', visualTarget: target } } });
+    // The app drafts the first screen into the Phaser starter, which is not anyone's work either.
+    expect((await scaffold('phaser3-vite')).status).toBe(200);
+    expect(await text('src/visuals.json')).toContain(target);
+    await put({ [target]: 'png', 'references/kart.png': 'png', 'node_modules/phaser/index.js': 'x', 'package-lock.json': '{}' });
+
+    const response = await scaffold('threejs-vite');
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect(await response.json()).toMatchObject({ templateId: 'threejs-vite', engine: 'threejs' });
+    expect(game.project().metadata).toMatchObject({ templateId: 'threejs-vite', engineProfile: { engine: 'threejs' } });
+    const starter = path.join(repository, 'game-templates/threejs-vite/files');
+    for (const file of ['package.json', 'index.html', 'AGENTS.md', 'README.md']) expect(await text(file)).toBe(await readFile(path.join(starter, file), 'utf8'));
+    expect((await readdir(path.join(game.folder(), 'src'))).sort()).toEqual((await readdir(path.join(starter, 'src'))).sort());
+    expect(await readdir(game.folder())).not.toContain('VISUALS.md');
+    expect(await text(target)).toBe('png');
+    expect(await text('references/kart.png')).toBe('png');
+    expect(await game.readPlan()).toContain('Stage 1');
+  });
+
+  it('keeps notes written into the old starter, and picks up a switch that was cut short', async () => {
+    await open({ engine: null });
+    await scaffold('phaser3-vite');
+    // One file of the old starter is gone, and one of the new is there already.
+    await rm(path.join(game.folder(), 'src/main.ts'));
+    await put({ 'AGENTS.md': 'my notes', 'package.json': await readFile(path.join(repository, 'game-templates/threejs-vite/files/package.json'), 'utf8') });
+    expect((await scaffold('threejs-vite')).status).toBe(200);
+    expect(await text('AGENTS.md')).toBe('my notes');
+    expect(await text('package.json')).toContain('three');
+  });
+
+  it.each([
+    ['a changed file', { 'src/main.ts': 'mine' }],
+    ['a new file', { 'src/boss.ts': 'mine' }],
+  ])('leaves a starter with %s alone', async (_name, work) => {
+    await open({ engine: null });
+    await scaffold('phaser3-vite');
+    await put(work);
+    const before = await readdir(game.folder(), { recursive: true });
+    expect(await refusal(await scaffold('threejs-vite'))).toMatchObject({ status: 409, code: 'PROJECT_NOT_EMPTY' });
+    expect(await readdir(game.folder(), { recursive: true })).toEqual(before);
+    expect(await text('package.json')).toContain('phaser');
+    expect(game.project().metadata).toMatchObject({ templateId: 'phaser3-vite', engineProfile: { engine: 'phaser' } });
+  });
+
+  it('never replaces a starter in a project that has no plan', async () => {
+    await open({ engine: null });
+    await scaffold('phaser3-vite');
+    game.patchMetadata({ gamePlan: undefined } as never);
+    expect(await refusal(await scaffold('threejs-vite'))).toMatchObject({ status: 409, code: 'PROJECT_NOT_EMPTY' });
   });
 });
 

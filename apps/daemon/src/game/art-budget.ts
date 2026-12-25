@@ -208,7 +208,8 @@ export async function artBudgetRunFacts(input: {
   if (!await input.hasSession().catch(() => false)) return none;
   if (!budget) return { ...none, budgetUnset: true };
   const spending = { mode: input.ledger.readMode(input.projectId), approval: input.ledger.readApproval(input.projectId), planning: gamePlanIsPending(input.metadata) };
-  return { budgetImages: budget.remainingCredits > 0, budgetUnset: false, turnNote: renderArtBudgetTurnNote(budget, spending) };
+  // Used up while planning, the budget can be raised on the same art card that sets one.
+  return { budgetImages: budget.remainingCredits > 0, budgetUnset: spending.planning && budget.remainingCredits <= 0, turnNote: renderArtBudgetTurnNote(budget, spending) };
 }
 
 export class ArtBudgetLedger {

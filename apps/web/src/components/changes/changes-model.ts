@@ -9,6 +9,7 @@ import type { ChatMessage, CheckpointFileChange, ProjectCheckpoint } from '@open
 import { buildTurnBlocks } from '../../runtime/chat/build-turn-blocks';
 import type { RecordFileScope } from '../../runtime/chat/record-file-open';
 import { collectTurnAssets, type TurnAsset } from '../../runtime/chat/turn-assets';
+import type { ProjectFileChange } from './client';
 import { dedupeToolUsesById, dropSupersededInFlightToolUses } from '../../runtime/tool-events';
 
 export type ChangeScope = 'run' | 'session';
@@ -95,6 +96,23 @@ export function changeImages(messages: readonly ChatMessage[], scope: RecordFile
     }
   }
   return out;
+}
+
+/** Files a run has written so far, by the daemon's file events: each path with the first thing that happened to it. */
+export type WrittenPaths = ReadonlyMap<string, ProjectFileChange['kind']>;
+
+/**
+ * Adds one file event. A file made and removed again is no change. Folders of tools and of OpenPixo
+ * (`.file-versions`, `.pixo-skills`) and files still being written are never part of a checkpoint.
+ * What only the project's ignore rules leave out can still be here: the recorded list settles it.
+ */
+export function withWrittenPath(written: WrittenPaths, { path, kind }: ProjectFileChange): WrittenPaths {
+  if (/(?:^|\/)\.[^/]+\//u.test(path) || /\.tmp$|\.pixo-[^/]*\.tmp[^/]*$/u.test(path)) return written;
+  const first = written.get(path);
+  if (first && !(first === 'add' && kind === 'unlink')) return written;
+  const next = new Map(written);
+  if (first) next.delete(path); else next.set(path, kind);
+  return next;
 }
 
 /** Changed paths the user has not seen in 改动 yet: the badge count. */

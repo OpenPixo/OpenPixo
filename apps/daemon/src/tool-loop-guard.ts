@@ -46,6 +46,10 @@ import { OPENPIXO_AGENT_ID } from '@openpixo/contracts';
  *      own `doom_loop` check does not catch it: it only counts identical calls
  *      inside one reply (tests/fixtures/opencode-cli-recordings).
  *
+ * A picture that is still being drawn is not a failure. `pixo media wait` answers it with
+ * exit code 2, so that answer changes no count. An accepted `pixo media generate` order
+ * counts as the success it is, even when PowerShell reports its stderr text as an error.
+ *
  * Two escalation tiers per trigger:
  *   - WARN  — emit a one-shot heads-up event so the UI/CLI surfaces "this run
  *             may be stuck" while it is still cheap to stop. Never destructive.
@@ -371,6 +375,18 @@ export function displayToolSignature(signature: string): string {
     : signature;
 }
 
+// The handoff line `pixo media generate|wait` prints, or the sentence of media/wait-hint.ts.
+const MEDIA_STILL_RUNNING = /"status"\s*:\s*"(?:queued|running)"|\bstill\s+running\s+after\b/u;
+// Another task in the same call failed.
+const MEDIA_FAILURE = /"error"\s*:\s*\{|\btask\s+(?:failed|interrupted)\s*:/u;
+
+/** Which `pixo media` command answered that its file is still being made, or null. */
+function mediaStillRunning(signature: string, content: string): 'generate' | 'wait' | null {
+  if (!MEDIA_STILL_RUNNING.test(content) || MEDIA_FAILURE.test(content)) return null;
+  if (/\bmedia\s+generate\b/u.test(signature)) return 'generate';
+  return /\bmedia\s+wait\b/u.test(signature) ? 'wait' : null;
+}
+
 /**
  * Create a run-scoped tool-loop guard. See the module docblock for the
  * detection model. Usage in the run loop:
@@ -428,6 +444,10 @@ export function createToolLoopGuard(options: ToolLoopGuardOptions = {}): ToolLoo
 
       const use = toolUseId ? uses.get(toolUseId) : undefined;
       if (toolUseId) uses.delete(toolUseId);
+
+      const stillRunning = use ? mediaStillRunning(use.signature, content ?? '') : null;
+      if (stillRunning === 'wait') return null;
+      if (stillRunning === 'generate') isError = false;
 
       // A success always breaks the strictly-consecutive error streak. Whether
       // it also clears the per-signature failure tally depends on whether it was

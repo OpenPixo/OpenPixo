@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { EngineProfile, PublishedGame, PublishJob, PublishPhase, PublishRequest } from '@openpixo/contracts';
+import type { EngineProfile, GameInstallDepsResult, PublishedGame, PublishJob, PublishPhase, PublishRequest } from '@openpixo/contracts';
 import { AccountError, PublishCloudError } from '../account/errors.js';
 import type { OpenPixoAccountService } from '../account/service.js';
 import { PublishBuildError } from './build.js';
@@ -16,6 +16,8 @@ export interface PublishProjectContext {
   profile: EngineProfile;
   title: string;
   shareId?: string;
+  /** Installs the game's packages the way Run does; absent where nothing can. */
+  installPackages?: () => Promise<GameInstallDepsResult>;
   stillHolds?: () => boolean;
 }
 
@@ -60,7 +62,7 @@ function failure(error: unknown): PublishJobFailure {
     return { error: { code: error.code, message: error.message }, ...(error.refusedFiles?.length ? { refusedFiles: error.refusedFiles } : {}) };
   }
   if (error instanceof AccountError || error instanceof PublishUploadError) return { error: { code: error.code, message: error.message } };
-  if (error instanceof PublishBuildError) return { error: { code: 'PUBLISH_BUILD_FAILED', message: error.message } };
+  if (error instanceof PublishBuildError) return { error: { code: error.packagesMissing ? 'PUBLISH_PACKAGES_MISSING' : 'PUBLISH_BUILD_FAILED', message: error.message } };
   // The Share dialog shows this as given, so an unexpected failure's own words stay in the log.
   console.error('[publish] job failed:', error);
   return { error: { code: 'PUBLISH_FAILED', message: 'Something went wrong while publishing. Your public link, if you have one, still shows the previous version. Try again.' } };

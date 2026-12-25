@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import sharp from 'sharp';
 import { createCommandInvocation, forceStopWindowsProcessTree } from '@openpixo/platform';
 import type { CodexImageReasonCode, GeneratedProjectAssetFile, ImageOutputSize, ProjectMetadata } from '@openpixo/contracts';
 import { kindFor, mimeFor, resolveProjectWritePath } from '../projects.js';
@@ -10,7 +11,14 @@ import { clampCodexReasoning } from '../runtimes/defs/shared.js';
 import { codexImageDataRoot, resolveCodexImageRuntime, type CodexImageRuntime } from './codex-image-runtime.js';
 import { cropSafeAreaInstruction, finalSizeInstruction, keyedBackgroundInstruction, letterboxInstruction, type PixelSize, type RgbColor, type ShapedImage } from './image-output.js';
 
-const DEFAULT_TIMEOUT_MS = 15 * 60 * 1000;
+/**
+ * How long a job may take: 8 minutes for one picture, 20 for four. The slowest of 300 finished local
+ * jobs took 6.3 minutes (2026-12); a Codex that stalls never ends by itself.
+ */
+const jobTimeoutMs = (count: number) => (4 + 4 * count) * 60 * 1000;
+/** Codex ended its turn at most 11 s after it saved the picture (98 local jobs). After this long it has stalled. */
+const STALLED_AFTER_PICTURE_MS = 30 * 1000;
+const PICTURE_CHECK_MS = 1000;
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
 const DIAGNOSTIC_LIMIT = 16 * 1024;
 
@@ -119,6 +127,8 @@ export interface CodexImageOptions {
   keyColor?: RgbColor | undefined;
   signal?: AbortSignal | undefined;
   timeoutMs?: number | undefined;
+  /** How long Codex may stay open once its pictures are saved. Tests shorten it. */
+  stalledAfterPictureMs?: number | undefined;
   onProgress?: ((message: string) => void) | undefined;
   /** Tests supply a fake executable; production always uses the runtime detector. */
   resolveRuntime?: ((dataRoot: string, options?: { generating?: boolean }) => Promise<CodexImageRuntime>) | undefined;
@@ -196,41 +206,105 @@ export function codexImageInstruction(options: CodexImageOptions): string {
 // check the refusal reads as an empty result and the agent is told to switch models.
 const SAFETY_BLOCK_RE = /moderation_blocked|(?:blocked|rejected) by (?:the |OpenAI'?s )?safety system|content[ _]polic(?:y|ies)/i;
 
-function failureFromDiagnostic(diagnostic: string): CodexImageError {
-  if (SAFETY_BLOCK_RE.test(diagnostic)) {
+// Codex's own sentence ("… or try again at Dec 28th, 2026 3:45 PM.") stays out of task state; only the time is taken.
+const RESET_TIME_RE = /(?:try again|resets?) ((?:at (?:[A-Z][a-z]{2,8} \d{1,2}(?:st|nd|rd|th)?,? (?:\d{4},? )?)?\d{1,2}:\d{2}(?: ?[AP]M)?)|(?:in \d+ (?:day|hour|minute)s?(?:,? (?:and )?\d+ (?:day|hour|minute)s?)*))/i;
+
+/** What one piece of Codex output says went wrong, or null when it names nothing known. */
+function knownFailure(text: string): CodexImageError | null {
+  if (SAFETY_BLOCK_RE.test(text)) {
     return new CodexImageError('CODEX_IMAGE_CONTENT_BLOCKED', 'The image request was blocked by the safety system. Reword it and try again.', 400, false);
   }
-  if (MODEL_UNSUPPORTED_RE.test(diagnostic)) {
+  if (MODEL_UNSUPPORTED_RE.test(text)) {
     return new CodexImageError('CODEX_IMAGE_MODEL_UNSUPPORTED',
       'Codex cannot use its model with this sign-in. Pick a different Codex model in OpenPixo, then try again.', 400, false);
   }
-  if (/not (?:logged|signed) in|not authenticated|login required|please (?:log|sign) in|unauthorized|401|token.{0,30}expired/i.test(diagnostic)) {
+  if (/quota|usage[_ ]limit|insufficient[_ ]credits?|credits?.{0,30}(?:exhausted|insufficient)|limit.{0,30}(?:reset|plan)|out of credits/i.test(text)) {
+    const resets = RESET_TIME_RE.exec(text)?.[1];
+    return new CodexImageError('CODEX_IMAGE_QUOTA_EXCEEDED',
+      `Your Codex plan image limit has been reached.${resets ? ` It resets ${resets}.` : ''} Wait for it to reset or choose another image model.`, 429);
+  }
+  if (/not (?:logged|signed) in|not authenticated|login required|please (?:log|sign) in|unauthorized|(?<![\w.,])401(?!\w)|token.{0,30}expired/i.test(text)) {
     return new CodexImageError('CODEX_CLI_AUTH_REQUIRED', 'Codex sign-in is required. Run codex login with your ChatGPT account.', 401);
   }
-  if (/quota|usage[_ ]limit|insufficient[_ ]credits?|credits?.{0,30}(?:exhausted|insufficient)|limit.{0,30}(?:reset|plan)|out of credits/i.test(diagnostic)) {
-    return new CodexImageError('CODEX_IMAGE_QUOTA_EXCEEDED', 'Your Codex plan image allowance has been reached. Wait for it to reset or switch providers.', 429);
-  }
-  if (/rate[_ -]?limit|too many requests|429|throttl/i.test(diagnostic)) {
+  if (/rate[_ -]?limit|too many requests|(?<![\w.,])429(?!\w)|throttl/i.test(text)) {
     return new CodexImageError('CODEX_IMAGE_RATE_LIMITED', 'Codex image generation is rate limited. Try again later.', 429, true);
   }
-  return new CodexImageError('CODEX_IMAGE_FAILED', 'Codex image generation failed. Check the CLI or choose another image provider.', 502, true);
+  return null;
 }
+
+/** What a job printed, apart by who said it. */
+interface CodexOutput { errors: string; words: string; stderr: string }
+
+/**
+ * Codex's own error events and answer decide. Its stderr also carries the log lines of the user's tool
+ * servers, where a time like `10:39:03.401` once read as a 401, so it counts only when Codex named no error.
+ * A Codex that ended its turn normally was signed in, so then a 401 there is a tool server's.
+ */
+function failureFrom({ errors, words, stderr }: CodexOutput, exit: number | null): CodexImageError {
+  const logged = errors ? null : knownFailure(stderr);
+  return knownFailure(`${errors}\n${words}`) ?? (exit === 0 && logged?.code === 'CODEX_CLI_AUTH_REQUIRED' ? null : logged)
+    ?? new CodexImageError('CODEX_IMAGE_FAILED', 'Codex image generation failed. Check the CLI or choose another image provider.', 502, true);
+}
+
+const cancelled = () => new CodexImageError('CODEX_IMAGE_CANCELLED', 'Codex image generation was cancelled.', 499);
 
 async function directories(root: string): Promise<string[]> {
   try { return await readdir(root); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error; }
 }
 
+/** One picture, and the file in Codex's own folder it was read from. */
+interface CodexPicture { bytes: Buffer; ext: string; file: string }
+
+/** The pictures Codex saved for one thread, in name order. */
+async function savedPictures(threadRoot: string): Promise<CodexPicture[]> {
+  const pictures: CodexPicture[] = [];
+  for (const name of (await directories(threadRoot)).sort()) {
+    const ext = path.extname(name).toLowerCase();
+    if (!IMAGE_EXTENSIONS.has(ext)) continue;
+    const file = path.join(threadRoot, name);
+    const info = await lstat(file);
+    if (!info.isFile() || info.isSymbolicLink()) continue;
+    pictures.push({ bytes: await readFile(file), ext, file });
+  }
+  return pictures;
+}
+
+/** Every picture asked for is there and whole. */
+async function isCompleteSet(pictures: readonly CodexPicture[], count: number): Promise<boolean> {
+  if (pictures.length < count) return false;
+  try { await Promise.all(pictures.map(picture => sharp(picture.bytes, { failOn: 'error' }).raw().toBuffer())); return true; }
+  catch { return false; }
+}
+
+/** The listed model that drew after Codex's own default was refused to this sign-in. */
+let workingModel: string | undefined;
+
 /**
- * One image job. When Codex only answers in words, asks once more: on 2026-12-23 a rule in the user's
- * own Codex instructions made one of six jobs ask for a preferences file, and the user lost the picture.
+ * One image request. A job that cannot have cost a picture is run once more:
+ *
+ * - Codex only answered in words. On 2026-12-23 a rule in the user's own Codex instructions made one of
+ *   six jobs ask for a preferences file, and the user lost the picture.
+ * - Codex's own default model is not offered to this sign-in, and the user picked none in OpenPixo. The
+ *   model only passes the request on, so another one Codex lists does as well.
  */
-export async function generateCodexImages(options: CodexImageOptions): Promise<Array<{ bytes: Buffer; ext: string }>> {
+export async function generateCodexImages(options: CodexImageOptions): Promise<CodexPicture[]> {
+  const count = options.count ?? 1;
+  if (!Number.isInteger(count) || count < 1 || count > 4) throw new Error('Codex image count must be an integer from 1 to 4');
+  if (options.signal?.aborted) throw cancelled();
+  const runtime = await (options.resolveRuntime ?? resolveCodexImageRuntime)(options.dataRoot, { generating: true });
+  const model = runtime.model ?? workingModel;
   try {
-    return await runCodexImageJob(options);
+    return await runCodexImageJob(options, count, runtime, model);
   } catch (error) {
-    if (!(error instanceof CodexImageError) || !error.answeredInWords || options.signal?.aborted) throw error;
-    return runCodexImageJob(options);
+    if (!(error instanceof CodexImageError) || options.signal?.aborted) throw error;
+    if (error.answeredInWords) return runCodexImageJob(options, count, runtime, model);
+    if (error.code !== 'CODEX_IMAGE_MODEL_UNSUPPORTED' || runtime.model) throw error;
+    const other = runtime.models?.find(id => id !== model && !error.logDetail?.includes(`'${id}'`));
+    if (!other) throw error;
+    const pictures = await runCodexImageJob(options, count, runtime, other);
+    workingModel = other;
+    return pictures;
   }
 }
 
@@ -238,11 +312,7 @@ export async function generateCodexImages(options: CodexImageOptions): Promise<A
 let keepSession = false;
 
 /** A new thread owns its output directory. Never search other threads as a fallback. */
-async function runCodexImageJob(options: CodexImageOptions): Promise<Array<{ bytes: Buffer; ext: string }>> {
-  const count = options.count ?? 1;
-  if (!Number.isInteger(count) || count < 1 || count > 4) throw new Error('Codex image count must be an integer from 1 to 4');
-  if (options.signal?.aborted) throw new CodexImageError('CODEX_IMAGE_CANCELLED', 'Codex image generation was cancelled.', 499);
-  const runtime = await (options.resolveRuntime ?? resolveCodexImageRuntime)(options.dataRoot, { generating: true });
+async function runCodexImageJob(options: CodexImageOptions, count: number, runtime: CodexImageRuntime, model: string | undefined): Promise<CodexPicture[]> {
   if (!runtime.status.available || !runtime.executable) {
     throw new CodexImageError(runtime.status.reasonCode ?? 'CODEX_CLI_NOT_FOUND', runtime.status.reason ?? 'Codex CLI is unavailable.', 503);
   }
@@ -269,11 +339,11 @@ async function runCodexImageJob(options: CodexImageOptions): Promise<Array<{ byt
     // Codex still writes the picture itself into generated_images (checked on 0.177.4). Every version
     // since at least 0.130 knows the flag; should one save no picture with it, the next job goes without.
     const args = ['exec', ...(keepSession ? [] : ['--ephemeral']), '--skip-git-repo-check', '-s', 'read-only', '--json', '--color', 'never',
-      ...CODEX_IMAGE_CONTEXT_ARGS, ...codexImageModelArgs(runtime.model),
+      ...CODEX_IMAGE_CONTEXT_ARGS, ...codexImageModelArgs(model),
       ...images.map(image => `--image=${image}`), '-C', cwd, '-'];
     const invocation = createCommandInvocation({ command: runtime.executable, args, env });
     let threadId: string | undefined;
-    let diagnostic = '';
+    const output: CodexOutput = { errors: '', words: '', stderr: '' };
     // The last reason Codex's own error events gave, for the daemon log.
     let failureReason: string | undefined;
     let lastMessage = '';
@@ -288,22 +358,38 @@ async function runCodexImageJob(options: CodexImageOptions): Promise<Array<{ byt
     let pendingLine = '';
     let stopReason: CodexImageError | undefined;
     let stopping: Promise<void> | undefined;
-    const appendDiagnostic = (text: string) => { diagnostic = (diagnostic + '\n' + text).slice(-DIAGNOSTIC_LIMIT); };
+    let ended = false;
+    let pictureCheck: NodeJS.Timeout | undefined;
+    let lastSeen = '';
+    // Codex can save its pictures and then stall without ending the turn (two of 102 on 2026-12-15).
+    const watchPictures = async (threadRoot: string): Promise<void> => {
+      // A file Codex is still writing can refuse to be read; the next check gets it.
+      const pictures = await savedPictures(threadRoot).catch(() => []);
+      const seen = pictures.map(picture => `${picture.file}:${picture.bytes.length}`).join();
+      const settled = seen === lastSeen && await isCompleteSet(pictures, count);
+      lastSeen = seen;
+      if (ended) return;
+      pictureCheck = settled
+        ? setTimeout(() => stop(), options.stalledAfterPictureMs ?? STALLED_AFTER_PICTURE_MS)
+        : setTimeout(() => void watchPictures(threadRoot), PICTURE_CHECK_MS);
+    };
+    const append = (kind: keyof CodexOutput, text: string) => { output[kind] = (output[kind] + '\n' + text).slice(-DIAGNOSTIC_LIMIT); };
     const parseLine = (line: string) => {
       try {
         const event = JSON.parse(line);
         if (event.type === 'thread.started' && typeof event.thread_id === 'string'
           && /^[a-zA-Z0-9_-]{1,128}$/.test(event.thread_id) && !threadId) {
-          threadId = event.thread_id;
+          threadId = event.thread_id as string;
+          if (!existingThreads.has(threadId)) void watchPictures(path.join(imageRoot, threadId));
           options.onProgress?.('Codex · image_gen');
         }
         if (event.type === 'error' || event.type === 'turn.failed') {
-          appendDiagnostic(line);
+          append('errors', line);
           const message = event.type === 'error' ? event.message : event.error?.message;
           if (typeof message === 'string') failureReason = codexFailureReason(message) ?? failureReason;
         }
         if (event.item?.type === 'agent_message' && typeof event.item.text === 'string') {
-          appendDiagnostic(event.item.text);
+          append('words', event.item.text);
           lastMessage = event.item.text.trim();
         }
       } catch { /* Non-JSON CLI diagnostics are not output paths. */ }
@@ -314,8 +400,9 @@ async function runCodexImageJob(options: CodexImageOptions): Promise<Array<{ byt
       windowsVerbatimArguments: invocation.windowsVerbatimArguments,
       detached: process.platform !== 'win32',
     });
-    const stop = (reason: CodexImageError) => {
-      if (stopReason) return;
+    // Without a reason: the pictures are there and only Codex's own end is missing.
+    const stop = (reason?: CodexImageError) => {
+      if (stopping) return;
       stopReason = reason;
       stopping = (async () => {
         if (!child.pid) return;
@@ -323,8 +410,8 @@ async function runCodexImageJob(options: CodexImageOptions): Promise<Array<{ byt
         else { try { process.kill(-child.pid, 'SIGKILL'); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error; } }
       })().catch(() => { child.kill('SIGKILL'); });
     };
-    const abort = () => stop(new CodexImageError('CODEX_IMAGE_CANCELLED', 'Codex image generation was cancelled.', 499));
-    const timeout = setTimeout(() => stop(new CodexImageError('CODEX_IMAGE_TIMEOUT', 'Codex image generation timed out. Try again or switch providers.', 504, true)), options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    const abort = () => stop(cancelled());
+    const timeout = setTimeout(() => stop(new CodexImageError('CODEX_IMAGE_TIMEOUT', 'Codex image generation timed out. Try again or switch providers.', 504, true)), options.timeoutMs ?? jobTimeoutMs(count));
     options.signal?.addEventListener('abort', abort, { once: true });
     if (options.signal?.aborted) abort();
     try {
@@ -339,7 +426,7 @@ async function runCodexImageJob(options: CodexImageOptions): Promise<Array<{ byt
           if (pendingLine.length > DIAGNOSTIC_LIMIT * 4) pendingLine = '';
         });
         child.stderr.setEncoding('utf8');
-        child.stderr.on('data', appendDiagnostic);
+        child.stderr.on('data', (chunk: string) => append('stderr', chunk));
         child.stdin.on('error', () => { /* Early exit is classified from close/error. */ });
         child.once('error', error => reject(new CodexImageError(
           (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'CODEX_CLI_NOT_FOUND' : 'CODEX_IMAGE_FAILED',
@@ -349,32 +436,18 @@ async function runCodexImageJob(options: CodexImageOptions): Promise<Array<{ byt
       });
       if (pendingLine) parseLine(pendingLine);
       if (stopping) await stopping;
+      if (options.signal?.aborted) throw cancelled();
+      const pictures = threadId && !existingThreads.has(threadId) ? await savedPictures(path.join(imageRoot, threadId)) : [];
+      // A finished job hands over what it drew. One that stalled or failed does so only with every picture whole.
+      if (pictures.length && ((exit === 0 && !stopping) || await isCompleteSet(pictures, count))) return pictures;
       if (stopReason) throw stopReason;
-      if (exit !== 0) throw failed(failureFromDiagnostic(diagnostic));
-      if (!threadId || existingThreads.has(threadId)) {
-        const failure = failureFromDiagnostic(diagnostic);
-        if (failure.code !== 'CODEX_IMAGE_FAILED') throw failed(failure);
-        throw noOutput();
-      }
-      const threadRoot = path.join(imageRoot, threadId);
-      const names = await directories(threadRoot);
-      const images: Array<{ bytes: Buffer; ext: string }> = [];
-      for (const name of names.sort()) {
-        const ext = path.extname(name).toLowerCase();
-        if (!IMAGE_EXTENSIONS.has(ext)) continue;
-        const file = path.join(threadRoot, name);
-        const info = await lstat(file);
-        if (!info.isFile() || info.isSymbolicLink()) continue;
-        images.push({ bytes: await readFile(file), ext });
-      }
-      if (!images.length) {
-        const failure = failureFromDiagnostic(diagnostic);
-        if (failure.code !== 'CODEX_IMAGE_FAILED') throw failed(failure);
-        throw noOutput();
-      }
-      return images;
+      const failure = failureFrom(output, exit);
+      if (exit !== 0 || failure.code !== 'CODEX_IMAGE_FAILED') throw failed(failure);
+      throw noOutput();
     } finally {
+      ended = true;
       clearTimeout(timeout);
+      clearTimeout(pictureCheck);
       options.signal?.removeEventListener('abort', abort);
       if (stopping) await stopping;
     }
@@ -384,7 +457,7 @@ async function runCodexImageJob(options: CodexImageOptions): Promise<Array<{ byt
 }
 
 /**
- * Best effort. On Windows the folder can stay busy for a moment after Codex
+ * Removes a folder a job made. Best effort. On Windows the folder can stay busy for a moment after Codex
  * exits (2026-12-21: EBUSY on rmdir), and a throw here would replace a finished
  * image with a failure after the user's image quota was already spent.
  */
@@ -403,6 +476,8 @@ export interface CodexImageFilesOptions extends Omit<CodexImageOptions, 'dataRoo
   metadata?: ProjectMetadata | undefined;
   output: string;
   references: Array<{ abs: string; dataUrl: string }>;
+  /** The files land in the game itself, so the copy Codex keeps in its own folder is removed afterwards. */
+  discardCodexCopy?: boolean | undefined;
   /** Exact size / real alpha post-process, applied to each image before it is written. */
   shape?: ((bytes: Buffer) => Promise<ShapedImage>) | undefined;
   onBytesWritten?: ((written: { bytes: Buffer; name: string; mime: string; kind: string; mtime: number }) => void | Promise<void>) | undefined;
@@ -442,5 +517,8 @@ export async function generateCodexImageFiles(options: CodexImageFilesOptions) {
     catch (error) { console.warn('[media] Codex image snapshot capture failed', error); }
     files.push(file);
   }
+  // Codex keeps every picture (about 1.7 MB) in a folder of its own thread, which nothing shows or cleans.
+  // That thread is this job's own, and every picture it drew is saved above.
+  if (options.discardCodexCopy) await removeCodexImageWorkdir(path.dirname(outputs[0]!.file));
   return { ...files[0]!, files };
 }

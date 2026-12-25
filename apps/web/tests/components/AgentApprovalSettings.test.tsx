@@ -55,7 +55,7 @@ describe('runtime approval settings', () => {
     const fetchMock = serveConfig();
     render(<AgentApprovalSettings agentId="opencode" onChange={vi.fn()} />);
     await act(async () => {});
-    expect(screen.getByText("This runtime can't ask for approval.")).toBeTruthy();
+    expect(screen.getByText("This AI can't ask for approval.")).toBeTruthy();
     expect(screen.queryByRole('combobox')).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
   });

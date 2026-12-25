@@ -2,23 +2,23 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { packageManagerPathEnv } from './node-locate.js';
 import { stopGameProcess, superviseGameProcess } from './process.js';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, realpath, stat, utimes, writeFile } from 'node:fs/promises';
-import { connect, createServer } from 'node:net';
+import { mkdir, realpath, stat, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createCommandInvocation } from '@openpixo/platform';
 import type { EngineCommand, EngineProfile, GameInstallDepsResult, GameRunStatus } from '@openpixo/contracts';
 import { gameLocalUrl } from './verify.js';
+import { godotNeedsImport, rememberGodotImport } from './godot-import.js';
 import { missingGameToolGuidance } from './verify-tools.js';
 import { withEnv } from './child-env.js';
 import { projectCommandEnv } from '../daemon-mode-env.js';
-import { gameDependenciesInstalled, prepareGameDependencyInstall, resolveGameCommandDirectory } from './install-deps.js';
+import { gameCommandScript, gameDependenciesInstalled, lastScriptCommand, prepareGameDependencyInstall, resolveGameCommandDirectory } from './install-deps.js';
 import { playsBeforeInstall, startInstantServer, warmUpDevServer, type InstantServer } from './instant-server.js';
+import { GameRunPorts, isListening, loopbackPort } from './run-ports.js';
 import { resolveSafeReal } from '../projects.js';
 import type { InstantPackages } from './templates.js';
 
 export const GAME_RUN_LOG_LIMIT = 64 * 1024;
 const GAME_RUN_STOP_TIMEOUT_MS = 5000;
-const PORT_PROBE_TIMEOUT_MS = 1000;
 const MAX_PORTS_TRIED = 10;
 /**
  * After touching a run's changes, how long a dev server gets to take them in before a view
@@ -89,25 +89,6 @@ export function gamePortsFromOutput(output: string, givenPort: number): number[]
   return [...new Set(ports)].filter(port => port > 0 && port < 65_536 && port !== givenPort);
 }
 
-/** Whether a server on this computer listens on `port`. Nothing is sent to it. */
-async function isListening(port: number): Promise<boolean> {
-  const answers = await new Promise<boolean>(resolve => {
-    const socket = connect({ port, host: '127.0.0.1' });
-    const settle = (open: boolean) => { socket.destroy(); resolve(open); };
-    socket.setTimeout(PORT_PROBE_TIMEOUT_MS, () => settle(false));
-    socket.once('connect', () => settle(true));
-    socket.once('error', () => settle(false));
-  });
-  if (answers) return true;
-  // Vite's `localhost` is often `::1` alone, and some VPNs block every connection to that address.
-  // Whether the port is taken there can be asked without connecting.
-  return new Promise(resolve => {
-    const server = createServer();
-    server.once('error', error => resolve((error as NodeJS.ErrnoException).code === 'EADDRINUSE'));
-    server.listen(port, '::1', () => server.close(() => resolve(false)));
-  });
-}
-
 /**
  * The first of `ports` that is really open, so that one the game only mentioned is not reported
  * as its own. None when `givenPort` is open: then the game is where it should be and only did
@@ -129,26 +110,10 @@ function startupFailure(givenPort: number, openedPort: number | undefined, timeo
       + `If there are none, make the server listen on process.env.PORT and print its address (http://127.0.0.1:${givenPort}/) once it is ready, then run it again.` };
 }
 
-async function loopbackPort(): Promise<number> {
-  const server = createServer();
-  return new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address();
-      if (!address || typeof address === 'string') { server.close(); reject(new Error('Could not allocate a local game port')); return; }
-      server.close(error => error ? reject(error) : resolve(address.port));
-    });
-  });
-}
-
-/**
- * Forward flags only to a known server. Custom servers receive HOST and PORT in the environment.
- * The package manager adds the flags after the script's last command, so only that one counts:
- * Phaser's own starters run `node log.js dev & vite …`.
- */
+/** Forward flags only to a known server. Custom servers receive HOST and PORT in the environment. */
 export function gameWebServerArgs(script: string, argv: readonly string[], port: number): string[] {
   const args = argv.slice(1);
-  const direct = script.split(/[;&|\r\n]/u).at(-1)!.trim().replace(/^(?:npx\s+|cross-env\s+|\w+=\S*\s+)+/u, '');
+  const direct = lastScriptCommand(script);
   const vite = /^vite(?:\s|$)/u.test(direct);
   const next = /^next\s+(?:dev|start)(?:\s|$)/u.test(direct);
   if (!vite && !next && !/^(?:webpack(?:-dev-server|\s+serve)|parcel|astro\s+(?:dev|preview))(?:\s|$)/u.test(direct)) return args;
@@ -158,22 +123,15 @@ export function gameWebServerArgs(script: string, argv: readonly string[], port:
   return args;
 }
 
-async function gameWebScript(cwd: string, command: EngineCommand): Promise<string> {
-  const script = command.argv[1] === 'run' ? command.argv[2] : undefined;
-  if (!script) return '';
-  try {
-    const manifest = JSON.parse((await readFile(path.join(cwd, 'package.json'), 'utf8')).replace(/^\uFEFF/u, '')) as { scripts?: Record<string, unknown> };
-    const text = manifest.scripts?.[script];
-    return typeof text === 'string' ? text : '';
-  } catch { return ''; }
-}
-
 /** Owns project processes until their pipes close; neither commands nor argv come from HTTP. */
 export class GameRunManager {
   private readonly entries = new Map<string, RunEntry>();
+  private readonly ports: GameRunPorts;
   private disposed = false;
 
-  constructor(private readonly dataDir: string, private readonly onRunning?: (projectId: string, state: GameRunStatus) => void) {}
+  constructor(private readonly dataDir: string, private readonly onRunning?: (projectId: string, state: GameRunStatus) => void) {
+    this.ports = new GameRunPorts(path.join(dataDir, 'game-run-ports.json'));
+  }
 
   status(projectId: string): GameRunStatus {
     const entry = this.entries.get(projectId);
@@ -316,7 +274,9 @@ export class GameRunManager {
         this.fail(entry, 'MISSING_TOOL', `Required game tool is missing: ${tool}`);
         entry.state.missingToolGuidance = missingGameToolGuidance([tool]); return;
       }
-      await this.startCommand(projectId, entry, { command, cwd, tool, executable, web });
+      const game = { command, cwd, tool, executable, web };
+      if (!web && profile.commands.check && await godotNeedsImport(cwd)) await this.importThenStart(projectId, entry, profile.commands.check, game);
+      else await this.startCommand(projectId, entry, game);
     } catch (error) { await entry.instant?.close(); this.fail(entry, 'START_FAILED', error instanceof Error ? error.message : String(error)); }
   }
 
@@ -331,14 +291,14 @@ export class GameRunManager {
 
   /**
    * Plays the game from its own files at once and moves it to its dev server when its
-   * packages are there. The address stays the same and the page on screen keeps playing;
-   * the next load of it comes from the dev server.
+   * packages are there. The address stays the same, so the game keeps its saves, and the page
+   * on screen keeps playing; the next load of it comes from the dev server.
    */
   private async launchInstant(projectId: string, entry: RunEntry, { command, cwd, projectDir, instant, resolveTool }: {
     command: EngineCommand; cwd: string; projectDir: string; instant: InstantGame; resolveTool: GameRunContext['resolveTool'];
   }): Promise<void> {
     const folder = path.relative(projectDir, cwd).split(path.sep).join('/');
-    entry.instant = await startInstantServer({ root: cwd, packages: instant.packages, log: line => this.append(entry, `${line}\n`),
+    entry.instant = await startInstantServer({ port: await this.ports.take(projectId), root: cwd, packages: instant.packages, log: line => this.append(entry, `${line}\n`),
       watch: onChange => instant.watch(file => {
         if (!folder) onChange(file);
         else if (file.startsWith(`${folder}/`)) onChange(file.slice(folder.length + 1));
@@ -361,14 +321,62 @@ export class GameRunManager {
     })().catch(error => this.append(entry, `\n${error instanceof Error ? error.message : String(error)}\n`));
   }
 
+  /**
+   * Lets Godot import the game's files before it starts. The running game reads its pictures and
+   * sounds from that import: a copied game had none, and an undone picture stayed on screen.
+   * A failed import is in the log, and the game starts as far as it can.
+   */
+  private async importThenStart(projectId: string, entry: RunEntry, check: EngineCommand, game: Parameters<GameRunManager['startCommand']>[2]): Promise<void> {
+    const logRef = await this.openLog(entry);
+    if (entry.stopRequested) { entry.state.status = 'exited'; return; }
+    entry.state = { ...entry.state, startedAt: Date.now(), logRef };
+    this.append(entry, 'Importing the game files...\n');
+    const child = this.spawn(entry, { executable: game.executable, argv: check.argv.slice(1), cwd: game.cwd, windowsHide: true });
+    const startedAt = entry.spawnedAtMs!;
+    const imported = new Promise<number | null>(resolve => child.once('close', resolve));
+    entry.closed = imported.then(() => { delete entry.child; clearTimeout(entry.startupTimer); });
+    for (const stream of [child.stdout!, child.stderr!]) stream.on('data', (chunk: Buffer) => this.append(entry, chunk));
+    await new Promise<void>((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
+    if (entry.stopRequested) return;
+    entry.startupTimer = setTimeout(() => {
+      void this.cleanupTree(entry).catch(error => this.append(entry, `\nCould not stop the import: ${String(error)}\n`));
+    }, check.timeoutMs);
+    entry.startupTimer.unref();
+    void (async () => {
+      const exitCode = await imported;
+      await entry.closed;
+      if (entry.stopRequested) return;
+      if (exitCode === 0) await rememberGodotImport(game.cwd, startedAt);
+      else this.append(entry, `\nThe import did not finish (${exitCode ?? 'signal'}). Pictures or sounds may be missing.\n`);
+      await this.startCommand(projectId, entry, game);
+    })().catch(error => this.fail(entry, 'START_FAILED', error instanceof Error ? error.message : String(error)));
+  }
+
+  /** One process of the run. Stopping the run ends it with everything it started. */
+  private spawn(entry: RunEntry, { executable, argv, cwd, windowsHide, env = {} }: {
+    executable: string; argv: string[]; cwd: string; windowsHide: boolean; env?: NodeJS.ProcessEnv;
+  }): ChildProcess {
+    const invocation = createCommandInvocation({ command: executable, args: argv });
+    entry.spawnedAtMs = Date.now();
+    const child = spawn(invocation.command, invocation.args, {
+      cwd, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32', windowsHide,
+      windowsVerbatimArguments: invocation.windowsVerbatimArguments,
+      env: withEnv(projectCommandEnv(process.env), { ...packageManagerPathEnv(executable), PIXO_DATA_DIR: this.dataDir, ...env }),
+    });
+    superviseGameProcess(child, entry.spawnedAtMs, invocation.command, this.dataDir);
+    entry.child = child;
+    return child;
+  }
+
   /** Starts the game's own command. A game that already plays keeps playing, whatever becomes of this command. */
   private async startCommand(projectId: string, entry: RunEntry, { command, cwd, tool, executable, web }: {
     command: EngineCommand; cwd: string; tool: string; executable: string; web: boolean;
   }): Promise<void> {
     const { instant } = entry;
-    const port = web ? await loopbackPort() : undefined;
+    // Behind a game that already plays, the dev server's own port is not the one the game is opened on.
+    const port = !web ? undefined : instant ? await loopbackPort() : await this.ports.take(projectId);
     if (entry.stopRequested) { entry.state.status = 'exited'; return; }
-    const script = web ? await gameWebScript(cwd, command) : '';
+    const script = web ? await gameCommandScript(cwd, command) : '';
     if (entry.stopRequested) { entry.state.status = 'exited'; return; }
     const argv = web ? gameWebServerArgs(script, [tool, ...command.argv.slice(1)], port!) : ['--path', cwd];
     if (!entry.logFile) {
@@ -376,17 +384,8 @@ export class GameRunManager {
       if (entry.stopRequested) { entry.state.status = 'exited'; return; }
       entry.state = { ...entry.state, startedAt: Date.now(), logRef };
     }
-    const invocation = createCommandInvocation({ command: executable, args: argv });
-    entry.spawnedAtMs = Date.now();
-    const child = spawn(invocation.command, invocation.args, {
-      // Only hide console windows for web dev servers; on Windows `windowsHide: true` passes SW_HIDE and hides Godot's GUI window.
-      cwd, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32', windowsHide: web,
-      windowsVerbatimArguments: invocation.windowsVerbatimArguments,
-      env: withEnv(projectCommandEnv(process.env), { ...packageManagerPathEnv(executable), PIXO_DATA_DIR: this.dataDir,
-        ...(web ? { HOST: '127.0.0.1', PORT: String(port) } : {}) }),
-    });
-    superviseGameProcess(child, entry.spawnedAtMs, invocation.command, this.dataDir);
-    entry.child = child;
+    // Only hide console windows for web dev servers; on Windows `windowsHide: true` passes SW_HIDE and hides Godot's GUI window.
+    const child = this.spawn(entry, { executable, argv, cwd, windowsHide: web, ...(web ? { env: { HOST: '127.0.0.1', PORT: String(port) } } : {}) });
     child.once('exit', () => {
       clearTimeout(entry.startupTimer);
       if (!entry.stopRequested) void this.cleanupTree(entry).catch(error => this.append(entry, `\nCould not stop game descendants: ${String(error)}\n`));

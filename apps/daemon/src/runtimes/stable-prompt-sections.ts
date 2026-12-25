@@ -33,7 +33,7 @@ import { createHash } from 'node:crypto';
  * `unattributed`, which is the alarm that this table has fallen behind.
  */
 const SECTION_INPUTS = {
-  project: ['baseDir', 'engineProfile', 'gameSetup', 'gamePlan'],
+  project: ['baseDir', 'engineProfile', 'templateId', 'gameSetup', 'gamePlan'],
   mode: ['sessionMode', 'streamFormat'],
   skill: ['skillBody', 'skillName'],
   plugin: ['pluginBlock', 'activeStageBlocks'],

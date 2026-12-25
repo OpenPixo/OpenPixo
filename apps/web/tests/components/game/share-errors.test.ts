@@ -38,6 +38,12 @@ describe('shareErrorMessage', () => {
     expect(shareErrorMessage(error, zh, 'zh-CN')).toBe(`${zhCN['gameShare.error.buildFailed']}\nerror TS2304: nope`);
   });
 
+  it('tells a Chinese user to press Run when the packages are missing, and keeps the install log', () => {
+    const error = { code: 'PUBLISH_PACKAGES_MISSING', message: "The game's packages are not installed.\nnpm error network" };
+    expect(shareErrorMessage(error, zh, 'zh-CN')).toBe(`${zhCN['game.packagesMissing']}\nnpm error network`);
+    expect(zhCN['game.packagesMissing']).toContain('「运行」');
+  });
+
   it('says nothing when there is nothing to say, so the dialog uses its generic line', () => {
     expect(shareErrorMessage(undefined, zh, 'zh-CN')).toBeNull();
     expect(shareErrorMessage({ code: null, message: null }, zh, 'zh-CN')).toBeNull();

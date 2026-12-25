@@ -82,6 +82,15 @@ describe('listProjectsAwaitingInput scoped to one project', () => {
     expect(details.some((detail) => /SCAN (m|messages)\b/i.test(detail))).toBe(false);
   });
 
+  it('still waits after a message that was passed into the asking turn', () => {
+    const db = openFixture();
+    seedProject(db, 'steered', ['user', 'Go'], ['assistant', FORM]);
+    upsertMessage(db, 'conversation-steered', { id: 'remark', role: 'user', createdAt: 20, content: 'Make it blue.', steeredRunId: 'run-1' });
+    expect(listProjectsAwaitingInput(db, 'steered')).toEqual(new Set(['steered']));
+    upsertMessage(db, 'conversation-steered', { id: 'answer', role: 'user', createdAt: 30, content: 'Left.' });
+    expect(listProjectsAwaitingInput(db, 'steered')).toEqual(new Set());
+  });
+
   it('answers exactly what the unscoped read answers for that project', () => {
     const db = openFixture();
     seedProject(db, 'waiting', ['assistant', FORM]);
@@ -218,5 +227,21 @@ describe('GET /api/runs — awaiting-input query scope', () => {
 
     const all = await (await fetch(`${baseUrl}/api/runs`)).json() as { awaitingInputProjectIds: string[] };
     expect([...all.awaitingInputProjectIds].sort()).toEqual(['requested', 'unrelated']);
+  });
+
+  it('reads no message at all for the list of active runs, which the app asks for every few seconds', async () => {
+    const db = openFixture();
+    seedProject(db, 'requested', ['assistant', `requested ${FORM}`]);
+    const baseUrl = await startRoutes(db);
+    const evaluated: string[] = [];
+    db.function('lower', (value: string) => {
+      evaluated.push(value);
+      return value.toLowerCase();
+    });
+
+    const active = await (await fetch(`${baseUrl}/api/runs?status=active`)).json() as { runs: unknown[]; awaitingInputProjectIds?: string[] };
+    expect(active.runs).toHaveLength(1);
+    expect(active.awaitingInputProjectIds).toBeUndefined();
+    expect(evaluated).toEqual([]);
   });
 });

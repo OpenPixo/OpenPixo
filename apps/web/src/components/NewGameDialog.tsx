@@ -32,6 +32,7 @@ import {
   type GameScope,
   type GameTemplateConflict,
   type GameTemplateSummary,
+  type MotionCharacter,
   type StoreCatalogItem,
 } from '@openpixo/contracts';
 import { Check, ChevronDown, Package, Search, Sparkles, X } from 'lucide-react';
@@ -52,6 +53,7 @@ import { pickLocalFolderPath } from '../state/projects';
 import { installStoreItem } from '../state/store';
 import { installMotion, motionPoster } from '../providers/motion';
 import { useMotionLibrary } from '../providers/motion-library';
+import { useOpenPixoAccount } from '../hooks/useOpenPixoAccount';
 import { openExternalUrl } from '../providers/registry';
 import { useUserConfirmationState } from '../providers/user-confirmation';
 import { holdFollowUpPasses } from '../providers/follow-up-passes';
@@ -77,6 +79,8 @@ import { orderLooks } from './new-game/style-order';
 import { saveGameSetup, uploadReferences } from './new-game/game-setup-api';
 import { useReleaseReferenceUrls } from './new-game/reference-urls';
 import { closeSetupGate } from './new-game/setup-routing';
+import { asksFor3d } from './new-game/idea-view';
+import { SignInDialog } from './account/SignInDialog';
 import { StoreCover } from './store/StoreCover';
 import { useArtStyles } from './studio/useArtStyles';
 import { itemTitle } from './store/workshop-catalog';
@@ -89,6 +93,7 @@ import {
   engineChoices,
   engineInstallHelp,
   folderNameFromTitle,
+  genreValue,
   isKitFor,
   lookDimension,
   perspectiveDimension,
@@ -102,6 +107,7 @@ import {
   starterEngineMissing,
   starterSetup,
   startersFor,
+  startersIn3d,
   startingStarter,
   suggestedLanguages,
   templateDimension,
@@ -120,7 +126,7 @@ export interface NewGameDialogProps {
   onMade?: (made: { projectId: string; templateId: string }) => void;
   initialTemplateId?: string;
   initialError?: unknown;
-  /** The idea typed on Home: it seeds the pitch and goes to the agent as the first message. */
+  /** The idea typed on Home. The window shows all of it to edit, and what it then says is the first message. */
   initialPrompt?: string;
   /** Images attached on Home, kept as the game's references. */
   initialFiles?: readonly File[];
@@ -169,7 +175,7 @@ function queueKickoff(projectId: string, prompt: string) {
 }
 
 function createInitialDraft(initialTemplateId: string, initialPrompt: string): WizardDraft {
-  const pitch = initialPrompt.trim().slice(0, GAME_SETUP_LIMITS.pitch);
+  const pitch = initialPrompt.trim();
   const scope: GameScope = rememberedScope() || 'crafted';
   return {
     ...emptyDraft(initialTemplateId),
@@ -178,6 +184,21 @@ function createInitialDraft(initialTemplateId: string, initialPrompt: string): W
     ...templateDraftDefaults(initialTemplateId),
     ...(pitch ? { pitch } : {}),
   };
+}
+
+const targetExists = (error: unknown) => error instanceof GameTemplateRequestError
+  && (error.code === 'TARGET_EXISTS' || /already exists/i.test(error.message));
+
+/** A game that exists but is not open yet, with what could not be added to it. */
+interface MadeGame {
+  response: OpenPixoHostProjectImportSuccess;
+  /** The first message is built from this when the game opens, so it names only what is really there. */
+  draft: WizardDraft;
+  missingReferences: number;
+  pack?: { title: string; folder?: string };
+  motionNames: string[];
+  missingPack: StoreCatalogItem | null;
+  missingMotions: MotionCharacter[];
 }
 
 /** `reason` is the daemon's own explanation and stays in view; `detail` is technical and folds away. */
@@ -198,7 +219,8 @@ export function NewGameDialog({
   const { t, locale } = useI18n();
   const id = useId();
   const hostMode = useMemo(() => isOpenPixoHostAvailable(), []);
-  const firstMessage = initialPrompt.trim();
+  /** An idea typed on Home always starts planning; its text is edited in the window like any other. */
+  const fromHome = Boolean(initialPrompt.trim());
   const isSampleFallback = initialTemplateId === SAMPLE_TEMPLATE_ID;
   const { templates: templateEntry, workshop, preferredParent, experienced } = useEntryCatalogs();
   const catalog = useCachedRead(templateEntry);
@@ -214,6 +236,9 @@ export function NewGameDialog({
   const [references, setReferences] = useState<WizardReference[]>(() =>
     initialAdmission.accepted.length ? referencesFromFiles(initialAdmission.accepted) : [],
   );
+  /** The Workshop gives packs to signed-in accounts only, so say so before the game is made without one. */
+  const { status: account } = useOpenPixoAccount({ load: false });
+  const [signInOpen, setSignInOpen] = useState(false);
   /** Outside the desktop app the daemon asks in a system dialog; the button says so while it waits. */
   const { waiting: awaitingConfirmation } = useUserConfirmationState();
   const { styles: installedLooks, loading: looksLoading, failed: looksFailed, retry: retryLooks } = useArtStyles(null);
@@ -222,6 +247,7 @@ export function NewGameDialog({
   /** Answers the last engine pick could not keep, and the draft from before it. */
   const [reopened, setReopened] = useState<{ conflicts: GameTemplateConflict[]; before: WizardDraft } | null>(null);
   const [selectedPack, setSelectedPack] = useState<StoreCatalogItem | null>(initialPack ?? null);
+  const packNeedsSignIn = Boolean(selectedPack) && account?.availability === 'available' && !account.signedIn;
   const availablePacks = useMemo(() => {
     const usable = packs.value?.items?.filter(item =>
       item.kind === 'asset-pack' && (item.pricing.type === 'free' || item.owned),
@@ -248,8 +274,8 @@ export function NewGameDialog({
   const [tokenExpired, setTokenExpired] = useState(false);
   const [picking, setPicking] = useState(false);
   const [creating, setCreating] = useState(false);
-  /** A game that was made while some reference images were not: it opens once the user has read why. */
-  const [made, setMade] = useState<OpenPixoHostProjectImportSuccess | null>(null);
+  /** A game that was made while some of its pictures, pack or characters were not: it opens once the user has read why. */
+  const [made, setMade] = useState<MadeGame | null>(null);
   const [closing, setClosing] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [nameTouched, setNameTouched] = useState(false);
@@ -271,8 +297,12 @@ export function NewGameDialog({
   const name = draft.name;
   const packTitle = selectedPack ? itemTitle(selectedPack, locale) : '';
   const derivedTitle = draft.title.trim() || (packTitle ? packTitle.slice(0, 32) : '');
-  const trimmedName = name.trim() || folderNameFromTitle(derivedTitle);
   const trimmedParent = parentPath.trim();
+  const derivedName = folderNameFromTitle(derivedTitle);
+  /** The free name found for a derived one that was taken in that folder ("my-game-2"). */
+  const [numbered, setNumbered] = useState<{ parent: string; from: string; name: string } | null>(null);
+  const autoName = numbered?.parent === trimmedParent && numbered.from === derivedName ? numbered.name : derivedName;
+  const trimmedName = name.trim() || autoName;
   const nameProblem = gameFolderNameProblem(trimmedName);
   const parentAbsolute = isAbsoluteFolderPath(trimmedParent);
   // A suspended window can accept a click before its expiry timer runs.
@@ -365,18 +395,22 @@ export function NewGameDialog({
   const result = check?.key === checkKey && check.phase === 'done' ? check.result : null;
   const checking = check?.key === checkKey && check.phase === 'checking';
 
-  async function preflight(signal?: AbortSignal) {
+  /** `spent`: a create already used the folder's one-time grant. */
+  async function preflight(signal?: AbortSignal, spent = false) {
     const atDefault = isDefaultParent(trimmedParent);
+    const typed = name.trim();
     const checked = await checkLocation(
-      { parentDir: trimmedParent, name: trimmedName, ...(createParent ? { createParent: true } : {}) },
+      { parentDir: trimmedParent, name: typed || derivedName, ...(createParent ? { createParent: true } : {}) },
       {
-        hostMode, token: currentToken(), createDefault: atDefault && autoCreateDefault,
+        hostMode, token: spent ? undefined : currentToken(), createDefault: atDefault && autoCreateDefault,
         renew: atDefault || !userEditedParent.current || picked?.path === trimmedParent || createParent,
+        numbered: !typed,
       },
       signal,
     );
     signal?.throwIfAborted();
     const { target, token: grant } = checked;
+    if (!typed) setNumbered({ parent: target.parentDir, from: derivedName, name: target.name });
     if (grant && grant !== token) {
       if (atDefault) defaultParent.current = target.parentDir;
       setParentPath(target.parentDir);
@@ -393,7 +427,8 @@ export function NewGameDialog({
 
   useEffect(() => {
     if (nameProblem || !parentAbsolute || picking) { setCheck(null); return; }
-    if (creating || result) return;
+    // Once the game is made, its own folder would count as taken.
+    if (creating || made || result) return;
     const controller = new AbortController();
     setCheck({ key: checkKey, phase: 'checking' });
     const timer = window.setTimeout(() => {
@@ -402,7 +437,7 @@ export function NewGameDialog({
       });
     }, CHECK_DEBOUNCE_MS);
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [checkKey, nameProblem, parentAbsolute, picking, creating, result]);
+  }, [checkKey, nameProblem, parentAbsolute, picking, creating, made, result]);
 
   useEffect(() => {
     if (picking) stopRef.current?.focus();
@@ -436,8 +471,8 @@ export function NewGameDialog({
 
   const blocked = Boolean(nameProblem) || !parentAbsolute || Boolean(nameMessage) || Boolean(locationMessage);
   const busy = creating || closing;
-  /** Once the game exists, the only way out is to open it. */
-  const closeLocked = busy || Boolean(made);
+  /** Once the game exists its answers are settled, and the only way out is to open it. */
+  const settled = busy || Boolean(made);
 
   const preview = result?.target
     ? splitTarget(result.target)
@@ -451,9 +486,15 @@ export function NewGameDialog({
   }), [installedLooks, draft.perspective, draft.genre, draft.styleIds]);
   const starters = startersFor(draft, templates);
   const packStarters = starters.filter(item => item.id !== SAMPLE_TEMPLATE_ID && selectedPack?.engines.includes(item.engine));
-  const recommended = recommendedStarter(draft, packStarters.length ? packStarters : starters, engines, look);
+  const pool = packStarters.length ? packStarters : starters;
+  const genreName = genreValue(draft);
+  const ideaIs3d = useMemo(() => asksFor3d([draft.pitch, draft.direction, genreName].join('\n')), [draft.pitch, draft.direction, genreName]);
+  // With no view and no look to decide it, the user's own words choose 2D or 3D, and nothing more.
+  const for3d = !draft.perspective && !look && ideaIs3d;
+  const dimension = for3d ? '3d' : look;
+  const recommended = recommendedStarter(draft, for3d ? startersIn3d(pool, engines) : pool, engines, dimension);
   // Store only deliberate choices, and submit the same starter the engine row names.
-  const starter = startingStarter(draft, templates, recommended, engines, look);
+  const starter = startingStarter(draft, templates, recommended, engines, dimension);
   const templateId = starter?.id ?? '';
   // The user's own engine cannot do an answer given since: say so instead of swapping it quietly.
   const pickedStarter = templates.find(item => item.id === draft.templateId);
@@ -478,7 +519,7 @@ export function NewGameDialog({
     perspective: draft.perspective || undefined, architecture: draft.architecture,
   })) : '';
   const missingEngine = starterEngineMissing(templateId, templates, engines);
-  const alternative = missingEngine ? runnableAlternative({ ...draft, templateId }, starters, engines, look) : null;
+  const alternative = missingEngine ? runnableAlternative({ ...draft, templateId }, starters, engines, dimension) : null;
 
   const moreNeedsAttention = Boolean(nameMessage || locationMessage || (isSampleFallback && error));
 
@@ -556,25 +597,90 @@ export function NewGameDialog({
     );
   }
 
-  async function openMade(response: OpenPixoHostProjectImportSuccess) {
+  /** Add what is still missing. Each part stands alone: one that fails does not stop the next. */
+  async function addAssets(game: MadeGame): Promise<MadeGame> {
+    const { projectId } = game.response;
+    const next: MadeGame = { ...game, motionNames: [...game.motionNames], missingMotions: [] };
+    if (game.missingPack) {
+      const { name: packName, version } = game.missingPack;
+      try {
+        const installed = await installStoreItem({ name: packName, version, projectId });
+        next.pack = { title: itemTitle(game.missingPack, locale), folder: installed.folder };
+        next.missingPack = null;
+      } catch (packErr) {
+        console.warn('[NewGameDialog] Workshop pack install after create failed:', packErr);
+      }
+    }
+    for (const character of game.missingMotions) {
+      try {
+        await installMotion(character.id, projectId);
+        next.motionNames.push(character.name);
+      } catch (motionErr) {
+        console.warn('[NewGameDialog] Motion install after create failed:', motionErr);
+        next.missingMotions.push(character);
+      }
+    }
+    return next;
+  }
+
+  /** Keep the made game back while something is missing from it, and say what. */
+  function explainMissing(game: MadeGame): boolean {
+    const missing = [...(game.missingPack ? [itemTitle(game.missingPack, locale)] : []), ...game.missingMotions.map(character => character.name)];
+    // Chinese quotes each name, as in LookPicker.
+    const names = locale.startsWith('zh') ? missing.join('”、“') : new Intl.ListFormat(locale).format(missing);
+    const message = [
+      game.missingReferences ? t('game.launcher.referencesFailed', { count: String(game.missingReferences) }) : '',
+      names ? t('game.launcher.assetsFailed', { names }) : '',
+    ].filter(Boolean).join(' ');
+    if (!message) return false;
+    setMade(game);
+    setError({ message });
+    return true;
+  }
+
+  async function openMade(game: MadeGame) {
+    if (fromHome || game.draft.kickoff) {
+      const kickoff = buildKickoffMessage(t, game.draft, {
+        ...(game.pack ? { pack: game.pack } : {}),
+        ...(game.motionNames.length ? { motionNames: game.motionNames } : {}),
+      });
+      if (kickoff) queueKickoff(game.response.projectId, kickoff);
+    }
     setCreating(true);
     try {
-      await onCreated(response);
+      await onCreated(game.response);
       requestClose();
+    } catch (err) {
+      // The game is there: the next try opens it instead of making another one.
+      setMade(game);
+      setError(localizedError(err, 'store.action.openFailed'));
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  async function retryAssets(game: MadeGame) {
+    if (busy) return;
+    setCreating(true);
+    setError(null);
+    try {
+      const next = await addAssets(game);
+      if (next.missingPack || next.missingMotions.length) explainMissing(next);
+      else await openMade(next);
     } finally {
       setCreating(false);
     }
   }
 
   async function create() {
-    if (made) { await openMade(made); return; }
+    if (made) { if (!busy) await openMade(made); return; }
     setSubmitted(true);
     if (!templateId || picking || busy || missingEngine || configuredParent === undefined) return;
     if (blocked) { focusBlockedField(); return; }
     setCreating(true);
     setError(null);
     try {
-      const checked = result?.status === 'available' && token === currentToken()
+      let checked = result?.status === 'available' && token === currentToken()
         ? { target: { parentDir: trimmedParent, name: trimmedName, ...(createParent ? { createParent: true } : {}) }, token, result }
         : await preflight();
       if (checked.result.status !== 'available') { focusBlockedField(checked.result); return; }
@@ -587,10 +693,17 @@ export function NewGameDialog({
         ...(references.length ? { references: references.length, setup: true } : {}),
         ...(selectedPack ? { pack: { name: selectedPack.name } } : {}),
         ...(selectedMotions.length ? { characters: selectedMotions.map(character => character.id) } : {}),
-        ...(firstMessage || draft.kickoff ? { firstMessage: true } : {}),
+        ...(startsPlanning ? { firstMessage: true } : {}),
       });
       const followUps = declared.ok && Object.keys(declared.followUps).length ? { followUps: declared.followUps } : {};
-      const created = await createGameFromTemplate({ templateId, ...checked.target, setup, ...followUps }, checked.token);
+      const make = () => createGameFromTemplate({ templateId, ...checked.target, setup, ...followUps }, checked.token);
+      const created = await make().catch(async err => {
+        // Taken since the check. A name the user never typed moves on to the next free one.
+        if (name.trim() || !targetExists(err)) throw err;
+        checked = await preflight(undefined, true);
+        if (checked.result.status !== 'available') throw err;
+        return make();
+      });
       holdFollowUpPasses(created.followUpPasses);
       if (userEditedParent.current) rememberGameParent(checked.target.parentDir);
       const projectId = created.project.id;
@@ -606,56 +719,22 @@ export function NewGameDialog({
         }
       }
 
-      // Install attached Workshop asset pack if selected.
-      let installedPackFolder: string | undefined;
-      if (selectedPack) {
-        try {
-          const installed = await installStoreItem({ name: selectedPack.name, version: selectedPack.version, projectId });
-          installedPackFolder = installed.folder;
-        } catch (packErr) {
-          console.warn('[NewGameDialog] Workshop pack install after create failed:', packErr);
-        }
-      }
-
-      // Install selected Pixo Motion characters / Living CGs if any.
-      const installedMotionNames: string[] = [];
-      for (const charItem of selectedMotions) {
-        try {
-          await installMotion(charItem.id, projectId);
-          installedMotionNames.push(charItem.name);
-        } catch (motionErr) {
-          console.warn('[NewGameDialog] Motion install after create failed:', motionErr);
-        }
-      }
-
-      // Queue kickoff message with the user's idea + any pre-installed real assets.
-      if (firstMessage || draft.kickoff) {
-        const kickoff = buildKickoffMessage(t, enrichedDraft, {
-          ...(firstMessage ? { firstMessage } : {}),
-          ...(selectedPack ? { pack: { title: packTitle, folder: installedPackFolder } } : {}),
-          ...(installedMotionNames.length ? { motionNames: installedMotionNames } : {}),
-        });
-        if (kickoff) queueKickoff(projectId, kickoff);
-      }
+      const game = await addAssets({
+        response: { ok: true, projectId, conversationId: created.conversationId, entryFile: created.entryFile },
+        draft: enrichedDraft, missingReferences, motionNames: [], missingPack: selectedPack, missingMotions: selectedMotions,
+      });
 
       rememberStudio(draft.studio);
       rememberScope(enrichedDraft.scope);
       // Everything the setup popup would ask was just offered here, so the project opens straight into its first turn.
       closeSetupGate(projectId);
       onMade?.({ projectId, templateId });
-      const response: OpenPixoHostProjectImportSuccess = { ok: true, projectId, conversationId: created.conversationId, entryFile: created.entryFile };
-      if (missingReferences) {
-        setMade(response);
-        setError({ message: t('game.launcher.referencesFailed', { count: String(missingReferences) }) });
-        return;
-      }
-      await onCreated(response);
-      requestClose();
+      if (!explainMissing(game)) await openMade(game);
     } catch (err) {
       // Creation may have consumed the single-use grant. Recheck before retrying.
       setTokenExpired(true);
       setCheck(null);
-      if (err instanceof GameTemplateRequestError && (err.code === 'TARGET_EXISTS' || /already exists/i.test(err.message))) {
+      if (targetExists(err)) {
         setCheck({ key: JSON.stringify([trimmedParent, trimmedName, undefined, createParent]), phase: 'done', result: { status: 'exists' } });
         openMore();
         window.setTimeout(() => nameRef.current?.focus(), 0);
@@ -706,7 +785,7 @@ export function NewGameDialog({
   const nameMessageId = `${id}-name-message`;
   const locationMessageId = `${id}-location-message`;
   const targetId = `${id}-target`;
-  const startsPlanning = Boolean(firstMessage) || draft.kickoff;
+  const startsPlanning = fromHome || draft.kickoff;
   const hasAssetsSection = !isSampleFallback && (availablePacks.length > 0 || motionItems.length > 0);
   const normalizedAssetQuery = assetQuery.trim().toLocaleLowerCase(locale);
   const filteredPacks = useMemo(() => {
@@ -750,7 +829,7 @@ export function NewGameDialog({
         initialFocusRef={ideaRef}
         className={styles.launcherDialog}
         layout="sectioned"
-        closeOnEscape={!closeLocked && !picking}
+        closeOnEscape={!settled && !picking}
         closeOnBackdrop={false}
         as="form"
         onSubmit={event => { event.preventDefault(); void create(); }}
@@ -766,7 +845,7 @@ export function NewGameDialog({
               size="sm"
               className={styles.closeBtn}
               onClick={requestClose}
-              disabled={closeLocked || picking}
+              disabled={settled || picking}
               aria-label={t('common.cancel')}
               title={t('common.cancel')}
             >
@@ -791,12 +870,17 @@ export function NewGameDialog({
                 <div className={styles.packBannerThumb}><StoreCover item={selectedPack} /></div>
                 <div className={styles.packBannerInfo}>
                   <span className={styles.packBannerTitle}>{packTitle}</span>
-                  <span className={styles.packBannerMeta}>{t('game.launcher.packAttached')}</span>
+                  {packNeedsSignIn || !made ? (
+                    <span className={styles.packBannerMeta}>{t(packNeedsSignIn ? 'workshop.pack.signInHint' : 'game.launcher.packAttached')}</span>
+                  ) : null}
                 </div>
+                {packNeedsSignIn ? (
+                  <Button size="sm" disabled={busy} onClick={() => setSignInOpen(true)}>{t('account.signIn')}</Button>
+                ) : null}
                 <Button
                   variant="ghost"
                   size="sm"
-                  disabled={busy}
+                  disabled={settled}
                   aria-label={t('game.launcher.packRemove')}
                   onClick={() => setSelectedPack(null)}
                 >
@@ -807,19 +891,19 @@ export function NewGameDialog({
 
             {!isSampleFallback ? (
               <>
-                <IdeaField inputRef={ideaRef} value={draft.pitch} onChange={pitch => update({ pitch })} disabled={busy}
+                <IdeaField inputRef={ideaRef} value={draft.pitch} onChange={pitch => update({ pitch })} disabled={settled}
                   references={references} onReferences={setReferences} initialRefused={initialAdmission.refused} />
-                <LookPicker looks={looks} loading={looksLoading} failed={looksFailed} onRetry={retryLooks} disabled={busy}
+                <LookPicker looks={looks} loading={looksLoading} failed={looksFailed} onRetry={retryLooks} disabled={settled}
                   picked={draft.styleIds} onPick={styleIds => update({ styleIds })}
                   direction={draft.direction} onDirection={direction => update({ direction })}
                   startsIn={starter ? templateDimension(starter) : null} />
-                <ScopePicker value={draft.scope || 'crafted'} onChange={scope => update({ scope })} disabled={busy} />
+                <ScopePicker value={draft.scope || 'crafted'} onChange={scope => update({ scope })} disabled={settled} />
               </>
             ) : null}
 
             <EnginePicker choices={engineChoices(draft, templates)} starter={starter} recommended={recommended}
-              chosen={Boolean(pickedStarter && starter && starter.engine === pickedStarter.engine)} engines={engines} loading={loading}
-              open={engineOpen} onOpen={setEngineOpen} onPick={pickStarter} disabled={busy}
+              chosen={Boolean(pickedStarter && starter && starter.engine === pickedStarter.engine)} for3d={for3d} engines={engines} loading={loading}
+              open={engineOpen} onOpen={setEngineOpen} onPick={pickStarter} disabled={settled}
               onAuto={() => { setRecheck('idle'); update({ templateId: '' }); }}>
               {replaced.length && pickedStarter && starter ? (
                 <Notice tone="warning" className={styles.engineNotice} data-testid="engine-replaced"
@@ -852,7 +936,7 @@ export function NewGameDialog({
                         data-testid="new-game-pick-pack"
                         aria-expanded={openAssetTab === 'pack'}
                         data-active={Boolean(selectedPack) || openAssetTab === 'pack' || undefined}
-                        disabled={busy}
+                        disabled={settled}
                         onClick={() => toggleAssetTab('pack')}
                       >
                         <Package size={14} aria-hidden="true" />
@@ -867,7 +951,7 @@ export function NewGameDialog({
                         data-testid="new-game-pick-motion"
                         aria-expanded={openAssetTab === 'motion'}
                         data-active={selectedMotions.length > 0 || openAssetTab === 'motion' || undefined}
-                        disabled={busy}
+                        disabled={settled}
                         onClick={() => toggleAssetTab('motion')}
                       >
                         <Sparkles size={14} aria-hidden="true" />
@@ -892,6 +976,7 @@ export function NewGameDialog({
                         <button
                           type="button"
                           className={styles.selectedPillRemove}
+                          disabled={settled}
                           aria-label={character.name}
                           onClick={() => toggleMotion(character.id)}
                         >
@@ -928,7 +1013,7 @@ export function NewGameDialog({
                               type="button"
                               className={styles.assetChip}
                               aria-pressed={active}
-                              disabled={busy}
+                              disabled={settled}
                               onClick={() => setSelectedPack(current => (current?.name === pack.name ? null : pack))}
                             >
                               <span className={styles.assetChipThumb}><StoreCover item={pack} /></span>
@@ -988,7 +1073,7 @@ export function NewGameDialog({
                               type="button"
                               className={styles.assetChip}
                               aria-pressed={active}
-                              disabled={busy || motionPlaysIn(gameEngine, character.mode) === false}
+                              disabled={settled || motionPlaysIn(gameEngine, character.mode) === false}
                               onClick={() => toggleMotion(character.id)}
                             >
                               <span className={styles.assetChipThumb}>
@@ -1029,7 +1114,7 @@ export function NewGameDialog({
             >
               {!isSampleFallback ? (
                 <div className={styles.optionalGrid}>
-                  <GameDetailFields draft={draft} update={update} disabled={busy} />
+                  <GameDetailFields draft={draft} update={update} disabled={settled} />
                   {supportsModules && (
                     <details className={styles.modulePicker}>
                       <summary>{t('game.launcher.modules.customize')}</summary>
@@ -1041,7 +1126,7 @@ export function NewGameDialog({
                           const automatic = included && !draft.modules?.includes(moduleId);
                           return (
                             <label key={moduleId} data-automatic={automatic} title={automatic ? t('game.launcher.modules.required') : undefined}>
-                              <input type="checkbox" checked={included} disabled={busy || automatic}
+                              <input type="checkbox" checked={included} disabled={settled || automatic}
                                 onChange={() => setDraftState(current => {
                                   const selected = current.modules ?? [];
                                   return { ...current, modules: selected.includes(moduleId)
@@ -1083,10 +1168,10 @@ export function NewGameDialog({
                   id={`${id}-name`}
                   className={styles.input}
                   value={name}
-                  placeholder={folderNameFromTitle(derivedTitle)}
+                  placeholder={autoName}
                   onChange={event => setDraftState(current => ({ ...current, name: event.target.value }))}
                   onBlur={() => setNameTouched(true)}
-                  disabled={busy}
+                  disabled={settled}
                   autoComplete="off"
                   spellCheck={false}
                   aria-invalid={nameMessage ? true : undefined}
@@ -1101,7 +1186,7 @@ export function NewGameDialog({
                 <div className={styles.locationLabel}>
                   <label className={styles.label} htmlFor={`${id}-parent`}>{t('game.dialog.location')}</label>
                   {defaultParent.current && !isDefaultParent(trimmedParent) ? (
-                    <Button size="sm" variant="ghost" disabled={busy || picking}
+                    <Button size="sm" variant="ghost" disabled={settled || picking}
                       onClick={() => changeParent(defaultParent.current)}>
                       {t('game.dialog.useDefaultFolder')}
                     </Button>
@@ -1115,7 +1200,7 @@ export function NewGameDialog({
                     value={parentPath}
                     placeholder={t('game.dialog.locationPlaceholder')}
                     onChange={event => changeParent(event.target.value)}
-                    disabled={busy || picking}
+                    disabled={settled || picking}
                     autoComplete="off"
                     spellCheck={false}
                     aria-invalid={locationInvalid ? true : undefined}
@@ -1125,7 +1210,7 @@ export function NewGameDialog({
                     ref={browseRef}
                     className={styles.browse}
                     onClick={() => void browse()}
-                    disabled={busy || picking}
+                    disabled={settled || picking}
                     aria-busy={picking}
                   >
                     <FolderGlyph />
@@ -1154,7 +1239,7 @@ export function NewGameDialog({
                       id={`${id}-create-parent`}
                       type="checkbox"
                       checked={createParent}
-                      disabled={busy}
+                      disabled={settled}
                       onChange={event => {
                         setAutoCreateDefault(false);
                         setCreateParent(event.target.checked);
@@ -1186,13 +1271,13 @@ export function NewGameDialog({
                 </div>
               </div>
 
-              {firstMessage ? (
+              {fromHome ? (
                 <p className={styles.message}>{t('game.wizard.firstMessage')}</p>
               ) : (
                 <ToggleRow
                   tone="brand"
                   checked={draft.kickoff}
-                  disabled={busy}
+                  disabled={settled}
                   title={t('game.wizard.kickoff')}
                   hint={t('game.wizard.kickoffHint')}
                   onChange={kickoff => setDraftState(current => ({ ...current, kickoff }))}
@@ -1220,20 +1305,23 @@ export function NewGameDialog({
                 </span>
               </button>
               {onOpenFolder && !missingEngine ? (
-                <Button size="sm" variant="ghost" disabled={closeLocked} onClick={() => { requestClose(); onOpenFolder(); }}>
+                <Button size="sm" variant="ghost" disabled={settled} onClick={() => { requestClose(); onOpenFolder(); }}>
                   {t('game.wizard.existingProjectOpen')}
                 </Button>
               ) : null}
             </div>
             <div className={styles.footerActions}>
-              <Button variant="ghost" onClick={requestClose} disabled={closeLocked || picking}>
+              <Button variant="ghost" onClick={requestClose} disabled={settled || picking}>
                 {t('common.cancel')}
               </Button>
+              {made && (made.missingPack || made.missingMotions.length) ? (
+                <Button disabled={busy} onClick={() => void retryAssets(made)}>{t('game.launcher.assetsRetry')}</Button>
+              ) : null}
               <Button
                 type="submit"
                 variant="primary"
                 data-testid="new-game-submit"
-                disabled={busy || picking || loading || configuredParent === undefined || !templateId || Boolean(missingEngine)}
+                disabled={busy || (!made && (picking || loading || configuredParent === undefined || !templateId || Boolean(missingEngine)))}
                 aria-busy={creating}
               >
                 {made
@@ -1247,6 +1335,8 @@ export function NewGameDialog({
           </DialogFooter>
         </div>
       </Dialog>
+      {/* Beside the form, not in it: its own form would otherwise submit this one. */}
+      <SignInDialog open={signInOpen} onClose={() => setSignInOpen(false)} />
     </div>
   );
 }

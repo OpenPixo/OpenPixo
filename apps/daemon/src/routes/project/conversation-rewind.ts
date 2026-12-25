@@ -12,7 +12,7 @@ import { getProject } from '../../db.js';
 import { isAgentToken } from '../../http/tool-request-auth.js';
 import { recheckUserApproval } from '../../http/user-approval.js';
 import type { ProjectMutations } from '../../projects/mutations.js';
-import { restorePlanWith, type PlanRestored } from '../project-checkpoints.js';
+import { restorePlanWith, showRestoredFiles, type PlanRestored, type RefreshGamePreview } from '../project-checkpoints.js';
 import { publicFileMutationHandler } from '../public-file-mutation-handler.js';
 import { resolveProjectDir } from '../../projects.js';
 import { checkpointStore } from '../../projects/checkpoint-store.js';
@@ -109,6 +109,9 @@ export interface RegisterConversationRewindRoutesDeps {
   publicFileMutations?: ProjectMutations;
   planRestored?: PlanRestored;
   planKept?: (projectId: string) => boolean;
+  /** Tells the project's open pages that its undo points changed: `pixo conversation rewind` restores them too. */
+  onListChanged?: (projectId: string) => void;
+  refreshGamePreview?: RefreshGamePreview;
   /** Route tests replace the project's checkpoints. */
   checkpointsFor?: (projectId: string, folder: string) => RewindCheckpoints;
 }
@@ -140,10 +143,14 @@ export function registerConversationRewindRoutes(app: Express, ctx: RegisterConv
     const checkpoints = ctx.checkpointsFor?.(projectId, folder)
       ?? new ProjectCheckpoints(folder, undefined, checkpointStore(ctx.paths.RUNTIME_DATA_DIR, projectId), ctx.planKept?.(projectId));
     try {
-      const result = await rewindConversation({ db: ctx.db, checkpoints, restored: checkpoint => restorePlanWith(ctx.planRestored, projectId, checkpoint, 'run') }, conversationId, {
+      const result = await rewindConversation({ db: ctx.db, checkpoints, restored: async checkpoint => {
+        await restorePlanWith(ctx.planRestored, projectId, checkpoint, 'run');
+        ctx.onListChanged?.(projectId);
+      } }, conversationId, {
         fromMessageId: body.fromMessageId,
         restoreFiles: body.restoreFiles,
       });
+      if (result.files.restored) showRestoredFiles(ctx.refreshGamePreview, projectId, result.files.restoredFiles);
       res.setHeader('Cache-Control', 'no-store');
       return res.json(result);
     } catch (error) {

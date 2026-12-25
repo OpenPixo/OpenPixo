@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 
 import type { TrackingProjectCollectionPage } from '@openpixo/contracts/analytics';
 
@@ -15,10 +15,9 @@ export type ProjectDuplicateHandler = (id: string) => Promise<void> | void;
  * `pixo project duplicate` makes) and reports the outcome once, so both
  * surfaces tell one analytics story.
  *
- * Resolves `true` once the copy exists and `false` when the request failed —
- * the failure is already logged and tracked here, so a caller only needs the
- * boolean to decide whether its menu stays open to say so (the switcher's row
- * menu does; the cards let the failure pass).
+ * Resolves `true` once the copy exists and `false` when the request failed.
+ * The switcher's row menu stays open to say so; the cards and the rail show
+ * `failure` until it is dismissed.
  */
 export function useProjectDuplicateFlow(input: {
   onDuplicate?: ProjectDuplicateHandler;
@@ -27,8 +26,10 @@ export function useProjectDuplicateFlow(input: {
 }) {
   const { onDuplicate, analyticsPage,  } = input;
   const analytics = useAnalytics();
+  const [failure, setFailure] = useState<{ name: string; reason: string } | null>(null);
   const duplicate = useCallback(async (project: Project): Promise<boolean> => {
     if (!onDuplicate) return false;
+    setFailure(null);
     const startedAt = performance.now();
     const workspaceDimensions = {};
     try {
@@ -59,8 +60,9 @@ export function useProjectDuplicateFlow(input: {
         error_code: 'request_failed',
         ...workspaceDimensions,
       });
+      setFailure({ name: project.name, reason: err instanceof Error ? err.message.replace(/^Error: /, '') : '' });
       return false;
     }
   }, [analytics.track, analyticsPage, onDuplicate]);
-  return { duplicate };
+  return { duplicate, failure, dismissFailure: () => setFailure(null) };
 }

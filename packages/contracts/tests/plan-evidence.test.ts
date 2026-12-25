@@ -63,8 +63,9 @@ describe('explicit planning evidence', () => {
       .toEqual([{ code: 'visual-target', reason: 'path', target: '../ concept/right.png' }]);
     expect(check(turn.content.replace('Stage 1:', 'Gameplay target: concept/left.png\nStage 1:')).problems)
       .toEqual([{ code: 'visual-target', reason: 'several' }]);
-    expect(check('Here it is\n' + turn.content.replace('Stage 2', 'Stage 4') + '\n').problems)
-      .toEqual([{ code: 'heading' }, { code: 'stage-numbers' }]);
+    // Words in front of the label are the agent's notes on its work, not a missing label.
+    expect(check('Here it is\n' + turn.content.replace('Stage 2', 'Stage 4').replace('Ready for approval.', 'Please approve.')).problems)
+      .toEqual([{ code: 'ending' }, { code: 'stage-numbers' }]);
   });
 
   // Magpie Market runs, 2026-12-22: the user asked for two stages, two agents wrote two, and

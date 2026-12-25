@@ -12,7 +12,7 @@ import JSZip from 'jszip';
 import path from 'node:path';
 import type { Express, Response } from 'express';
 import {
-  GAME_EXPORT_FILES_HEADER, GAME_EXPORT_LIMITS, PRODUCT_CLI_NAME, gameExportFileName,
+  GAME_EXPORT_FILES_HEADER, GAME_EXPORT_LIMITS, GAME_EXPORT_ROOT_PATHS_HEADER, PRODUCT_CLI_NAME, gameExportFileName,
   type GameExportErrorCode, type GameExportRequest, type GameFileReview, type GameExportStatusResponse,
 } from '@openpixo/contracts';
 import { buildPlayableHtml, GameExportError } from '../game/export-playable.js';
@@ -32,13 +32,26 @@ function parseRequest(body: unknown): GameExportRequest | null {
   if (typeof body !== 'object' || Array.isArray(body)) return null;
   const { skipBuild, publicFiles, format } = body as Record<string, unknown>;
   if (skipBuild !== undefined && typeof skipBuild !== 'boolean') return null;
-  if (publicFiles !== undefined && !isPublicSelection(publicFiles)) return null;
+  if (publicFiles !== undefined && !isPublicSelection(publicFiles, true)) return null;
   if (format !== undefined && format !== 'html' && format !== 'zip') return null;
   return { ...(skipBuild ? { skipBuild: true } : {}), ...(publicFiles ? { publicFiles } : {}), ...(format ? { format } : {}) };
 }
 
 function entryOf(cwd: string): string {
   return path.posix.join(cwd === '.' ? '' : cwd, 'index.html');
+}
+
+/**
+ * Whether a built game asks for its files from the top of the site. Relative paths from the build
+ * tool only reach what it bundles: a `'/assets/hero.png'` in the game's own code stays as it is.
+ */
+function asksTopOfSite(files: ReadonlyMap<string, Buffer>): boolean {
+  if (/\s(?:src|href)\s*=\s*["']?\/(?!\/)/iu.test(files.get('index.html')!.toString('utf8'))) return true;
+  for (const [name, bytes] of files) {
+    if (!/\.(?:m?js|css|json)$/iu.test(name)) continue;
+    for (const [, file] of bytes.toString('utf8').matchAll(/["'`(]\/([^"'`()\s?#]+)/gu)) if (files.has(file!)) return true;
+  }
+  return false;
 }
 
 export function registerGameExportRoutes(app: Express, ctx: RegisterGameExportRoutesDeps): void {
@@ -57,9 +70,9 @@ export function registerGameExportRoutes(app: Express, ctx: RegisterGameExportRo
       if (!await authorizePublishCaller(ctx, req, res, { write: false, operation: 'game:export' })) return;
       const context = await ctx.publish.context(String(req.params.id));
       res.setHeader('Cache-Control', 'no-store');
-      if (req.query.review === '1') {
+      if (req.query.review === '1' || req.query.review === 'export') {
         const files = context.profile.commands.build ? null :
-          await reviewPublicFiles(await findBuildOutput(context.projectDir, webProjectCwd(context.profile), false));
+          await reviewPublicFiles(await findBuildOutput(context.projectDir, webProjectCwd(context.profile), false), req.query.review === 'export');
         res.json({ files } satisfies GameFileReview);
         return;
       }
@@ -104,9 +117,9 @@ export function registerGameExportRoutes(app: Express, ctx: RegisterGameExportRo
       if (!request.skipBuild) {
         const approval = userApprovalForRequest(req);
         if (approval) context = { ...context, stillHolds: approval.stillHolds };
-        try { await ctx.publish.build(context, 'export again'); }
+        try { await ctx.publish.build(context, { retry: 'export again', relativePaths: request.format === 'zip' }); }
         catch (error) {
-          if (error instanceof PublishBuildError) { fail(res, 422, 'GAME_EXPORT_BUILD_FAILED', error.message); return; }
+          if (error instanceof PublishBuildError) { fail(res, 422, error.packagesMissing ? 'GAME_EXPORT_PACKAGES_MISSING' : 'GAME_EXPORT_BUILD_FAILED', error.message); return; }
           throw error;
         }
       }
@@ -116,13 +129,13 @@ export function registerGameExportRoutes(app: Express, ctx: RegisterGameExportRo
         if (error instanceof PublishBundleError) { fail(res, 422, 'GAME_EXPORT_NO_OUTPUT', error.message.replace(/publish/giu, 'export')); return; }
         throw error;
       }
-      const bundle = await collectBundle(output, request.publicFiles ? { publicFiles: request.publicFiles } : {});
+      const bundle = await collectBundle(output, { local: true, ...(request.publicFiles ? { publicFiles: request.publicFiles } : {}) });
       if (bundle.files.length > GAME_EXPORT_LIMITS.files || bundle.totalBytes > GAME_EXPORT_LIMITS.totalBytes) {
         fail(res, 422, 'GAME_EXPORT_TOO_LARGE', 'The game is too large to export. Remove unused assets and try again.');
         return;
       }
       const files = new Map<string, Buffer>();
-      for (const file of bundle.files) files.set(file.path, await readPublicFile(bundle.rootDir, file));
+      for (const file of bundle.files) files.set(file.path, await readPublicFile(bundle.rootDir, file, true));
       if (request.format === 'zip') {
         const zip = new JSZip();
         for (const [key, bytes] of files) zip.file(key, bytes, { createFolders: false });
@@ -132,6 +145,7 @@ export function registerGameExportRoutes(app: Express, ctx: RegisterGameExportRo
         res.setHeader('Content-Type', 'application/zip');
         res.setHeader('Content-Disposition', `attachment; filename="game.zip"; filename*=UTF-8''${encodeURIComponent(name)}`);
         res.setHeader(GAME_EXPORT_FILES_HEADER, String(files.size));
+        if (asksTopOfSite(files)) res.setHeader(GAME_EXPORT_ROOT_PATHS_HEADER, '1');
         res.send(bytes);
         return;
       }

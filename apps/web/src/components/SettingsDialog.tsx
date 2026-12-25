@@ -38,7 +38,7 @@ import { ExportDiagnosticsRow } from './ExportDiagnosticsButton';
 import { Icon } from './Icon';
 import { AgentImageModelSetting } from './agent-image-model/AgentImageModelPicker';
 import { LabsSection } from './LabsSection';
-import { defaultAgentModelId, modelNotOnPlanMessage } from './agentModelSelection';
+import { defaultAgentModelId, mergeAgentModelChoice, modelNotOnPlanMessage } from './agentModelSelection';
 import { CUSTOM_MODEL_SENTINEL, effortOptionLabel, SearchableModelSelect } from './modelOptions';
 import {
   applyApiProtocolConfig,
@@ -3188,23 +3188,13 @@ export function SettingsDialog({
     const setChoice = (
       next: { model?: string; reasoning?: string; serviceTier?: string },
     ) => {
-      setCfg((c) => {
-        const prev = c.agentModels?.[selected.id] ?? {};
-        const merged = { ...prev, ...next };
-        if (
-          Object.prototype.hasOwnProperty.call(next, 'serviceTier') &&
-          next.serviceTier === undefined
-        ) {
-          delete merged.serviceTier;
-        }
-        return {
-          ...c,
-          agentModels: {
-            ...(c.agentModels ?? {}),
-            [selected.id]: merged,
-          },
-        };
-      });
+      setCfg((c) => ({
+        ...c,
+        agentModels: {
+          ...(c.agentModels ?? {}),
+          [selected.id]: mergeAgentModelChoice(c.agentModels?.[selected.id], next),
+        },
+      }));
     };
     const fallbackModelValue =
       configuredModel ?? defaultAgentModelId(selected) ?? '';
@@ -3327,7 +3317,11 @@ export function SettingsDialog({
               <select
                 value={reasoningValue}
                 onChange={(e) =>
-                  setChoice({ reasoning: e.target.value })
+                  setChoice({
+                    reasoning: e.target.value,
+                    // Saved against the model in effect, even when that is its default, as the chat does.
+                    ...(modelValue && modelValue !== 'default' ? { model: modelValue } : {}),
+                  })
                 }
               >
                 {activeReasoningOptions!.map((r) => (

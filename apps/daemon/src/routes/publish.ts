@@ -9,6 +9,7 @@ import type { RouteDeps } from '../server-context.js';
 export interface RegisterPublishRoutesDeps extends RouteDeps<'db' | 'http' | 'paths' | 'authorizeProjectRequest' | 'authorizeProjectToolRequest'> {
   account?: PublishServiceDeps['account'];
   build?: PublishServiceDeps['build'];
+  installPackages?: PublishServiceDeps['installPackages'];
   sleep?: PublishServiceDeps['sleep'];
 }
 
@@ -38,7 +39,7 @@ function parseRequest(body: unknown): PublishRequest | { problem: string } {
 export function registerPublishRoutes(app: Express, ctx: RegisterPublishRoutesDeps): PublishService {
   const { sendApiError, requireLocalDaemonRequest } = ctx.http;
   const service = new PublishService({ db: ctx.db, projectsDir: ctx.paths.PROJECTS_DIR, dataDir: ctx.paths.RUNTIME_DATA_DIR,
-    account: ctx.account, ...(ctx.build ? { build: ctx.build } : {}), ...(ctx.sleep ? { sleep: ctx.sleep } : {}) });
+    account: ctx.account, ...(ctx.build ? { build: ctx.build } : {}), installPackages: ctx.installPackages, ...(ctx.sleep ? { sleep: ctx.sleep } : {}) });
 
   app.get('/api/projects/:id/publish', requireLocalDaemonRequest, async (req, res) => {
     try {

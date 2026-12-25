@@ -1,5 +1,5 @@
-import { composeOpenPixoGamePrompt, type EngineProfile, type GameProjectPromptInput, type MediaExecutionPolicy, type ByokMediaDefaults, type ProjectMetadata } from '@openpixo/contracts';
-import { renderGameMediaGenerationContract } from './media-contract.js';
+import { composeOpenPixoGamePrompt, gameIs3d, gamePlanArtFacts, renderGameMediaGenerationContract, type EngineProfile, type GameProjectPromptInput, type MediaExecutionPolicy, type ByokMediaDefaults, type ProjectMetadata } from '@openpixo/contracts';
+import { gameMediaContractInput } from './media-contract.js';
 import { detectEngineProfile, withCurrentToolStatus, type EngineDetectOptions } from './engine-detect.js';
 import { planToolNoteForRuntime } from '../runtimes/plan-tool-note.js';
 
@@ -11,10 +11,12 @@ export function composeGameSystemPrompt(input: GameProjectPromptInput & {
   /** The app config's `agentImageModel`, for every run whatever the agent. */
   agentImageModel?: string | null | undefined;
 }): string {
+  const media = gameMediaContractInput(input.mediaExecution, input.byokMediaDefaults, input.engineProfile, input.agentImageModel, input.gamePlan?.status === 'planning', gameIs3d(input));
   return composeOpenPixoGamePrompt({
     ...input,
+    planArt: gamePlanArtFacts(media),
     planToolNote: input.planToolNote ?? planToolNoteForRuntime(input.agentId, input.streamFormat),
-    mediaContractBlock: renderGameMediaGenerationContract(input.mediaExecution, input.byokMediaDefaults, input.engineProfile, input.agentImageModel, input.gamePlan?.status === 'planning'),
+    mediaContractBlock: renderGameMediaGenerationContract(media),
   });
 }
 
@@ -36,10 +38,11 @@ export function promptEngineProfile(
 }
 
 /** Project facts the game prompt reads from `metadata`, shared by the chat run and its tests. */
-export function gamePromptProjectInputs(metadata: ProjectMetadata | null | undefined): Pick<GameProjectPromptInput, 'engineProfile' | 'gameSetup' | 'gamePlan'> {
+export function gamePromptProjectInputs(metadata: ProjectMetadata | null | undefined): Pick<GameProjectPromptInput, 'engineProfile' | 'gameSetup' | 'gamePlan' | 'templateId'> {
   return {
     engineProfile: metadata?.engineProfile,
     gameSetup: metadata?.gameSetup ?? null,
+    templateId: metadata?.templateId ?? null,
     gamePlan: metadata?.gamePlan ? {
       status: metadata.gamePlan.status,
       ...(metadata.gamePlan.status === 'approved' && metadata.gamePlan.approvedPlan ? { approvedPlan: metadata.gamePlan.approvedPlan } : {}),

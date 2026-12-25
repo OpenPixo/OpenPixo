@@ -68,7 +68,7 @@ const tempDirs: string[] = [];
 
 interface TurnPlan {
   /** 派发一次媒体生成。`prompt` 以 `fail` 开头时 provider 必定 400。 */
-  media?: { prompt: string; output: string };
+  media?: { prompt: string; output: string; /** 等到结局后,对同一个文件再派发一次。 */ retryPrompt?: string };
   /** 最后一次 TodoWrite 快照。 */
   todos?: Array<{ content: string; status: string }>;
   /** 发一枚**合法**的完成标记(key 从这一轮自己的提示词里读出来)。 */
@@ -115,14 +115,14 @@ process.stdin.on('error', () => {});
       'content-type': 'application/json',
       authorization: 'Bearer ' + process.env.PIXO_TOOL_TOKEN,
     };
-    try {
+    for (const prompt of [media.prompt, media.retryPrompt].filter(Boolean)) try {
       const resp = await fetch(daemonUrl + '/api/tools/media/generate', {
         method: 'POST',
         headers: auth,
         body: JSON.stringify({
           surface: 'image',
           model: 'custom-image',
-          prompt: media.prompt,
+          prompt,
           output: media.output,
         }),
       });
@@ -416,6 +416,24 @@ describe('a media generation the host watched fail reaches its run terminal', ()
       terminal.endedWithUnfinishedWork,
       '这一轮的生图失败了,daemon 自己记着,壳头还是报「已完成 + 绿勾」',
     ).toBe(true);
+  }, 90_000);
+
+  /**
+   * 失败过、同一轮里又做出来的图不算没做完:媒体合同让 agent 对 `retry-later` 原样重发,
+   * 重发成功后那张图就在项目里。
+   */
+  it('forgets a failure once the same turn delivers that file', async () => {
+    const { terminal, narration } = await runTurn({
+      media: { prompt: 'fail: a poster', output: 'poster.png', retryPrompt: 'a poster' },
+      emitDoneMarker: true,
+      conclusion: '海报做好了。',
+    });
+
+    expect(narration).toContain('mediastatus=failed=mediastatus');
+    expect(narration).toContain('mediastatus=done=mediastatus');
+    expect(terminal.status).toBe('succeeded');
+    expect(terminal.mediaTaskFailures ?? []).toEqual([]);
+    expect(terminal.endedWithUnfinishedWork).toBe(false);
   }, 90_000);
 
   /**

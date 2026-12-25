@@ -69,6 +69,8 @@ export interface GameStageView {
   built: string | null;
   state: GameStageState;
   missing: GameStageMissing[];
+  /** It was called complete, and then a turn that was stopped changed the game: this stage, or the next one already. */
+  stopped?: true;
   /** The change to this stage that waits for the user's yes. */
   waiting: { changeId: string; kind: 'add' | 'drop' | 'edit' } | null;
 }

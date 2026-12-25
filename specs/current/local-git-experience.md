@@ -22,7 +22,9 @@ with the same endpoints behind the web UI and `pixo project checkpoint …`.
 | Piece | Where | What it does |
 | --- | --- | --- |
 | Isolated Git runner | `apps/daemon/src/projects/git.ts` | Runs `git` with the shell's `GIT_DIR`/`GIT_WORK_TREE`/index stripped, no hooks, no signing, identity `OpenPixo <openpixo@local.invalid>`, optional `--git-dir` so the repository can live outside the folder. |
-| Automatic checkpoint per run | `checkpoint-run.ts`, `checkpoints.ts` | Before every agent run, the folder is written as a tree to a disposable index and committed to `refs/openpixo/checkpoints/<id>`; at the end, the result tree goes to `refs/openpixo/checkpoint-results/<id>` with the frozen list of changed files. HEAD, branches and the user's index are never touched. |
+| Automatic checkpoint per run | `checkpoint-run.ts`, `checkpoints.ts` | Before every agent run, the folder is written as a tree to a disposable index and committed to `refs/openpixo/checkpoints/<id>`; at the end, the result tree goes to `refs/openpixo/checkpoint-results/<id>` with the frozen list of changed files. HEAD, branches and the user's index are never touched. Reads of a run still going (`show`, `diff`) write to a throwaway object folder, so only the start and the end of a run are stored. Recording the end may take 20 s, and once more 20 s when much new art outlasts that. |
+| Clean-up | `checkpoints.ts` `prune`, `tidy` | Only the newest 50 checkpoints stay. Older refs go as the project's next operation, so no run waits for it or fails with it. Two minutes after a run, at most once a day and never while a run is going, `git prune` removes what nothing refers to: older than one day in a private store, than two weeks in the user's own repo, which is left alone when its settings turn `gc.auto` off or set `gc.pruneExpire`. Anything else asked of the project, an undo first of all, stops it until the next day. |
+| Telling the page | `checkpoint-run.ts`, `server.ts` | `checkpoints-changed` on the project's event stream after a snapshot, a finished run, a restore, a rewind and `enable`. The page reads the list then, and every 30 s only while a run is going, in case an event was lost. |
 | Runs at the same time | `checkpoints.ts` `attributeRunChanges`, `run-file-writes.ts` | Two conversations can run agents in one folder at once (H16, 2026-12-22). A run's frozen list then holds only its own files: those its tool calls or the daemon's writes for it name, and those that changed while it was the only run (told apart by the other runs' checkpoint and end trees). A file two runs report is in both lists and in `overlap.shared`; a file nobody reported while several ran is in `overlap.unattributed`, in neither list. A run that ran alone keeps the whole window, as before. |
 | Where checkpoints live | `checkpoint-store.ts` | A folder that is its own repo root: in that repo, as private refs. Anything else (managed project, imported folder without `.git`, folder inside someone else's repo): a private store at `<RUNTIME_DATA_DIR>/checkpoint-stores/<projectId>`, folder as work tree. Dependencies and engine output are excluded; over 30,000 files or 2 GiB reports `project_too_large`. |
 | Worktree awareness | `checkpoints.ts` `scope()` | Checkpoint metadata carries the Git worktree it was taken in, so a linked worktree already gets its own checkpoint list. Nothing creates worktrees yet. |
@@ -40,9 +42,8 @@ In order of how many users notice it:
 1. **No Git, no undo.** The packaged app does not ship Git. A beginner on Windows
    without Git gets `git_unavailable` ("请先安装 Git…") and no 撤销 at all. This
    hits exactly the users who need undo most.
-2. **The store only grows.** Pruning keeps 50 checkpoints but deletes only refs;
-   nothing runs `git gc`, so every version of every changed PNG, OGG and GLB stays
-   on disk forever. Retention counts runs, not bytes.
+2. **Retention counts runs, not bytes.** 50 checkpoints of a game with much art can
+   still fill gigabytes. What they no longer refer to is removed since 2026-12-25.
 3. **Nothing can be kept on purpose.** Every checkpoint is automatic and falls off
    after 50 runs. "The version that worked on Tuesday" can silently disappear.
 4. **Undo is all or nothing.** 撤销这一轮 puts back every file the turn changed.
@@ -182,8 +183,8 @@ breaks resume.
 ## 6. Large binary assets
 
 - **No LFS of our own.** The store is local; LFS exists to keep big files off a
-  server, which does not apply. Store-side cost is managed instead: run
-  `git gc --prune=now` (or `repack -d` plus `prune`) after pruning, budget
+  server, which does not apply. Store-side cost is managed instead: `git prune`
+  after pruning (built, see Clean-up above), budget
   retention by bytes as well as by count, and never prune `saved` versions. A
   per-file cap (for example, files over 100 MB are listed as changed but not stored)
   keeps one video from filling the disk.
@@ -234,7 +235,7 @@ its equivalent for commit messages.
 ## 9. Phases and owner decisions
 
 **Phase 0 — make what exists work for everyone (small, no new concepts).**
-Bundle MinGit in the Windows package (Q1); `gc` and byte budget for the store;
+Bundle MinGit in the Windows package (Q1); a byte budget for the store;
 LFS behaviour tests. Users see: undo works on a fresh machine; disk use stops
 creeping.
 

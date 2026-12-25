@@ -18,7 +18,7 @@ it('shows the approval hint inside the composer only for unsupported runtimes an
       : {},
   ));
   vi.stubGlobal('fetch', fetchMock);
-  const hint = "This runtime won't ask for approval. It runs tools without confirmation.";
+  const hint = "This AI won't ask first. It changes files and runs commands right away.";
   const composer = (agentId: string, locale: 'en' | 'zh-CN' = 'en') => (
     <I18nProvider initial={locale}>
       <ChatComposer
@@ -40,6 +40,6 @@ it('shows the approval hint inside the composer only for unsupported runtimes an
   expect(screen.queryByText(hint)).toBeNull();
   unmount();
   render(composer('opencode', 'zh-CN'));
-  expect(await screen.findByText('此运行时不会请求批准，工具会直接执行。')).toBeTruthy();
+  expect(await screen.findByText('这个 AI 不会先问你，会直接修改文件、运行命令。')).toBeTruthy();
   expect(fetchMock.mock.calls.filter(([input]) => input === '/api/agents/capabilities')).toHaveLength(1);
 });

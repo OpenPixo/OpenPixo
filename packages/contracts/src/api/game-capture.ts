@@ -1,4 +1,5 @@
 import { GAME_ASSERTION_LIMITS, gameStateValue } from './game-assertions.js';
+import type { GameWebPlaytestCapture } from './game-project.js';
 
 /**
  * When `game verify --screenshot` takes its picture, and the URL parameters a web game
@@ -103,6 +104,54 @@ export const GAME_STATE_PROBE = `(() => {
     return typeof text === 'string' && text.length <= ${GAME_ASSERTION_LIMITS.snapshotBytes} ? text : null;
   } catch { return null; }
 })()`;
+
+/**
+ * Mouse lock for a page nobody sees. A hidden window cannot hold the real pointer, so the request
+ * was refused, Three.js logged that as an error, and a first-person game that works by hand failed
+ * its playtest. Both capture hosts install this before the game's own scripts. It grants the
+ * request as a browser does; the script's mouse steps supply the movement.
+ */
+export const GAME_POINTER_LOCK = `(() => {
+  let held = null;
+  const hold = element => new Promise(resolve => queueMicrotask(() => {
+    if (held !== element) { held = element; document.dispatchEvent(new Event('pointerlockchange', { bubbles: true })); }
+    resolve();
+  }));
+  Object.defineProperty(Document.prototype, 'pointerLockElement', { configurable: true, get() { return this === document ? held : null; } });
+  Element.prototype.requestPointerLock = function () { return hold(this); };
+  Document.prototype.exitPointerLock = function () { void hold(null); };
+  // A browser keeps Escape to itself while the mouse is locked: it only ends the lock.
+  addEventListener('keydown', event => {
+    if (!held || event.key !== 'Escape') return;
+    event.stopImmediatePropagation(); event.preventDefault(); void hold(null);
+  }, true);
+})();`;
+
+/**
+ * The browser's own line about a file it could not get, with the name of the file, which the line
+ * leaves out. Null for any other line. Only a warning when the game can be right: another site's
+ * file is missing without internet too, and a browser asks for an icon that no page has to have.
+ */
+export function gameLoadFailure(text: string, url: string): { level: 'error' | 'warning'; text: string } | null {
+  if (!text.startsWith('Failed to load resource')) return null;
+  const { origin, path = '' } = /^(?<origin>https?:\/\/[^/?#]+)(?<path>\/[^?#]*)?/iu.exec(url)?.groups ?? {};
+  const own = !origin || /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/iu.test(origin);
+  return { level: own && path !== '/favicon.ico' ? 'error' : 'warning', text: origin ? `${text} ${own ? '' : origin}${path}` : text };
+}
+
+const PAGE_ERRORS = 3, PAGE_ERROR_LENGTH = 500;
+
+/**
+ * What the page itself got wrong while a screenshot was taken, by a playtest's rules: uncaught
+ * exceptions, then console errors. A game that throws after it made its canvas still gives a
+ * picture, black or frozen, so the picture alone proves nothing. Empty when there is nothing.
+ */
+export function gamePageErrorText(page: Pick<GameWebPlaytestCapture, 'console' | 'pageErrors'>): string {
+  const errors = [...new Set([...page.pageErrors, ...page.console.filter(({ level }) => level === 'error').map(({ text }) => text)])];
+  if (!errors.length) return '';
+  const more = errors.length > PAGE_ERRORS ? [`and ${errors.length - PAGE_ERRORS} more`] : [];
+  return ['The game reported errors:', ...errors.slice(0, PAGE_ERRORS).map(text => text.slice(0, PAGE_ERROR_LENGTH)), ...more].join('\n');
+}
 
 /**
  * Read the game state every `GAME_CAPTURE_POLL_MS` until the condition holds. Stops at

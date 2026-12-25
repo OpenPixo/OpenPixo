@@ -111,6 +111,7 @@ import { createSilentUpdatePreferenceWriter } from './state/silent-update-prefer
 import { publishFirstRunGuide, useFirstRunGuide } from './state/first-run-guide';
 import { applyAppearanceToDocument } from './state/appearance';
 import { isMacPlatform } from './utils/platform';
+import { mergeAgentModelChoice } from './components/agentModelSelection';
 import { needsAgentPick, pickAvailableAgentId } from './utils/visibleAgents';
 import { randomUUID } from './utils/uuid';
 import { armCompletionFeedbackOnFirstGesture } from './utils/notifications';
@@ -133,6 +134,7 @@ import {
   holdProjectRunStatusReads,
   releaseProjectRunStatusReads,
 } from './hooks/useProjectRunStatuses';
+import { useRunNotices } from './hooks/useRunNotices';
 import { resumeThumbnailLoads, suspendThumbnailLoads } from './lib/thumbnail-load-gate';
 import type {
   PluginShareAction,
@@ -142,7 +144,6 @@ import { getOpenPixoHost, type OpenPixoHostProjectImportSuccess } from '@openpix
 import { useI18n } from './i18n';
 import type {
   AgentInfo,
-  AgentModelChoice,
   ApiProtocol,
   AppConfig,
   AppVersionInfo,
@@ -277,29 +278,6 @@ function mergeLinkedDirsIntoMetadata(
     ...baseMetadata,
     linkedDirs: Array.from(new Set([...(baseMetadata.linkedDirs ?? []), ...nextDirs])),
   };
-}
-
-
-export function mergeAgentModelChoice(
-  previous: AgentModelChoice | undefined,
-  next: { model?: string; reasoning?: string; serviceTier?: string },
-): AgentModelChoice {
-  const merged: AgentModelChoice = { ...(previous ?? {}), ...next };
-  // Effort belongs to a model: choosing one restores what it last ran at, or its own default.
-  if (typeof next.reasoning === 'string') {
-    if (merged.model) merged.reasoningByModel = { ...previous?.reasoningByModel, [merged.model]: next.reasoning };
-  } else if (typeof next.model === 'string') {
-    const saved = previous?.reasoningByModel?.[next.model];
-    if (saved) merged.reasoning = saved;
-    else delete merged.reasoning;
-  }
-  if (
-    Object.prototype.hasOwnProperty.call(next, 'serviceTier') &&
-    next.serviceTier === undefined
-  ) {
-    delete merged.serviceTier;
-  }
-  return merged;
 }
 
 
@@ -1448,12 +1426,14 @@ function AppInner() {
         if (!isCurrentAgentStreamRequest(agentRequestId)) return [];
         setAgentsLoading(false);
         if (options?.throwOnError) throw err;
-        setAgents([]);
+        // One failed check says nothing about the agents already found: keep them on screen.
         return [];
       }
     },
     [beginAgentStreamRequest, changeConfig, isCurrentAgentStreamRequest],
   );
+
+  useRunNotices({ enabled: daemonLive, notifications: config.notifications ?? DEFAULT_NOTIFICATIONS, projects });
 
   useEffect(() => {
     if (!daemonLive || agentsLoading) return;

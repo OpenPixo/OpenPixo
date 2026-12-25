@@ -10,6 +10,7 @@ import { attachStartupReadyIpc, createStartupTiming, type StartupTiming } from "
 import { beginLaunchMarker } from "./launch-type.js";
 import { startMemorySampler } from "./memory-sampler.js";
 export { createStartupTiming, type StartupTiming } from "./startup-timing.js";
+export { setUpDesktopCrashReporter } from "./crash-diagnostics.js";
 
 import {
   APP_KEYS,
@@ -686,6 +687,7 @@ async function runDesktopMainWithTiming(
   // is created, directing minidumps into the desktop log tree the diagnostics
   // export bundles, and snapshot GPU info. Together these make a "Save logs…"
   // bundle enough to root-cause a native renderer crash (e.g. 0x80000003).
+  // The packaged entry has done the first already, while the sidecars started.
   setUpDesktopCrashReporter(join(dirname(desktopLogPath), "crashes"));
   void writeDesktopGpuInfo(join(dirname(desktopLogPath), "gpu-info.json"));
   // Abnormal-exit detection: read the previous run's marker (unclean if the app

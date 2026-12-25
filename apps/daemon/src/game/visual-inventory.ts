@@ -38,6 +38,9 @@ export function draftVisualInventory(target: string, setup?: GameProjectSetup) {
     } } : {}) };
 }
 
+/** The draft as `seedVisualInventory` writes it. */
+export const draftVisualInventoryText = (target: string, setup?: GameProjectSetup): string => JSON.stringify(draftVisualInventory(target, setup), null, 2) + '\n';
+
 /** Only initialize the exact blank file shipped in the Phaser template. */
 export async function seedVisualInventory(dir: string, target: string, setup?: GameProjectSetup, canWrite: () => boolean = () => true) {
   const root = await realpath(dir);
@@ -46,5 +49,5 @@ export async function seedVisualInventory(dir: string, target: string, setup?: G
   if (!info?.isFile() || info.nlink !== 1 || info.size > 128 || await realpath(file) !== file) return;
   if ((await readFile(file, 'utf8')).trim() !== '{"version":1,"width":1280,"height":720,"screens":[]}') return;
   if (!canWrite()) return;
-  await writeFile(file, JSON.stringify(draftVisualInventory(target, setup), null, 2) + '\n');
+  await writeFile(file, draftVisualInventoryText(target, setup));
 }

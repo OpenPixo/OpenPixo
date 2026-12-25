@@ -32,7 +32,7 @@ import { executionProfileFromStreamFormat, gamePlanIsPending, isOpenPixoAgentAut
 
 
 import { composeGameSystemPrompt, gamePromptProjectInputs, promptEngineProfile } from './game/prompt.js';
-import { connectedImageTools, runMediaExecutionForPrompt, usableMediaProviders } from './game/media-contract.js';
+import { canLoopSpriteClips, connectedImageTools, runMediaExecutionForPrompt, usableMediaProviders } from './game/media-contract.js';
 import { artBudgetRunEndHook, artBudgetRunFacts, ArtBudgetLedger } from './game/art-budget.js';
 import { firstScreenTurnNote } from './game/first-screen-note.js';
 import { registerArtBudgetRoutes } from './routes/art-budget.js';
@@ -130,6 +130,7 @@ export {
   resolveChatRunInactivityTimeoutMs,
   runtimeEmissionCountsAsAgentProgress,
 } from './runtimes/chat-run-lifecycle.js';
+import { silentRunMayWaitMs } from './runtimes/run-signs-of-work.js';
 export {
   renderRunContextPrompt,
 } from './runtimes/chat-run-context.js';
@@ -295,9 +296,12 @@ import { createRunPerRequestUsageLedger, foldEventIntoPerRequestUsageLedger, sca
 import {
   createRunArtifactBaselines,
   diffRunArtifacts,
+  changedFilePaths,
   ownRunTouchedPaths,
+  projectRelativePaths,
   snapshotProjectArtifacts,
   snapshotProjectArtifactsAsync,
+  type RunArtifactBaseline,
 } from './run-artifact-fs.js';
 import {
   AiHtmlVersionSnapshotError,
@@ -524,7 +528,7 @@ import { openCodeRunExtraConfig } from './runtimes/opencode-permissions.js';
 import { stageOpenCodeProjectNotes } from './runtimes/opencode-project-notes.js';
 import { createRunAttempt, freshAttemptState, onRunFinalize } from './runtimes/run-attempt.js';
 import { PLAN_CODEX_APPROVED_TOOLS, PLAN_CODEX_MCP_SERVER, planMcpServers, planSkillPaths, planSkillsFile, readOnlyTurnHasPlanTool, restrictPlanningEnv } from './runtimes/read-only-turn.js';
-import { resolveTurnApproval, resolveTurnPolicy } from './runtimes/turn-policy.js';
+import { resolveTurnApproval, resolveTurnPolicy, turnToolPrompt } from './runtimes/turn-policy.js';
 
 import { TranscriptExportLockedError } from './transcript-export.js';
 import { registerChatRoutes } from './routes/chat.js';
@@ -905,6 +909,11 @@ function emitProjectEvent(projectId, payload) {
   }
   if (sinks.size === 0) activeProjectEventSinks.delete(projectId);
   return true;
+}
+
+/** The page's undo points read their list again, instead of asking for it every second of a run. */
+function emitCheckpointsChanged(projectId) {
+  emitProjectEvent(projectId, { type: 'checkpoints-changed', projectId, at: Date.now() });
 }
 
 // Broadcast a thin WORKSPACE-scoped invalidation only to the verified sink
@@ -2402,6 +2411,8 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     currentAppVersionInfo()?.version ?? UNKNOWN_APP_VERSION;
   const { analyticsService } = telemetry;
   const gameFunnel = createGameFunnelRecorder({ analytics: analyticsService, dataDir: RUNTIME_DATA_DIR, appVersion: currentAppVersion, newInsertId });
+  const settleArtBudgetAtRunEnd = artBudgetRunEndHook(artBudgetLedger);
+  let cancelRecipesForChatRun: (runId: string) => Promise<void> = async () => {};
   const design = {
     runs: createChatRunService({
       createSseResponse,
@@ -2426,8 +2437,15 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         }
         if (status !== 'failed' && status !== 'canceled') return;
       },
-      // What a run that could not finish left of an art approval waits for the next run.
-      onTerminal: artBudgetRunEndHook(artBudgetLedger),
+      onTerminal: (run, status) => {
+        // What a run that could not finish left of an art approval waits for the next run.
+        settleArtBudgetAtRunEnd(run, status);
+        // Stop also ends the pictures the turn is still making. A turn that only makes way for
+        // the next message, or finishes by itself, lets them land.
+        if (status !== 'canceled' || run.cancelOrigin !== 'user_stop') return;
+        mediaTaskStore.stopRunTasks(run.id);
+        void cancelRecipesForChatRun(run.id).catch((error) => console.warn('[recipes] could not stop a stopped turn\'s runs', error));
+      },
     }),
     analytics: analyticsService,
     getAppVersion: currentAppVersion,
@@ -2472,6 +2490,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       reportedWrites: (run) => reportedRunFileWrites(run),
       onRunChanges: ({ projectId, changes }) => refreshGamePreview?.(projectId, changes.map(change => change.path)),
       planKept: (projectId) => gamePlanKeeper.keeps(projectId),
+      onListChanged: emitCheckpointsChanged,
       // However a run ends, its edit of the plan is read and the stage it built is marked.
       onRun: (run, changed) => {
         void design.runs.wait(run).then(() => gamePlanKeeper.endRun(run, changed)).catch((error) => console.warn('[game-plan] could not settle a run', { runId: run.id, error }));
@@ -2844,18 +2863,20 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     projectFiles: projectFileDeps,
     authorizeProjectRequest,
   });
-  const gameVerifyRouteDeps = { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, captureGameWeb: captureWithBrowserFallback(captureGameWeb), gameFunnel };
-  registerGameVerifyRoutes(app, gameVerifyRouteDeps);
-  registerGamePlaytestRoutes(app, gameVerifyRouteDeps);
   const gameTemplatesRoot = resolveDaemonResourceDir(
     DAEMON_RESOURCE_ROOT, 'game-templates', path.join(PROJECT_ROOT, 'game-templates'),
   );
   const gameSdkRoot = resolveDaemonResourceDir(DAEMON_RESOURCE_ROOT, 'game-sdk', path.join(PROJECT_ROOT, 'game-sdk'));
   const stopGameRuns = registerGameRunRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, templatesRoot: gameTemplatesRoot });
   refreshGamePreview = stopGameRuns.control.refresh;
+  const gameVerifyRouteDeps = { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, captureGameWeb: captureWithBrowserFallback(captureGameWeb), gameFunnel,
+    installPackages: stopGameRuns.control.installPackages };
+  registerGameVerifyRoutes(app, gameVerifyRouteDeps);
+  registerGamePlaytestRoutes(app, gameVerifyRouteDeps);
   registerGameTuningRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, publicFileMutations });
   registerGameContentRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, publicFileMutations });
-  const publishService = registerPublishRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, account: openPixoAccount });
+  const publishService = registerPublishRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, account: openPixoAccount,
+    installPackages: stopGameRuns.control.installPackages });
   registerPublishedGamesRoutes(app, { http: httpDeps, publish: publishService });
   registerGameExportRoutes(app, { db, http: httpDeps, authorizeProjectRequest, authorizeProjectToolRequest, publish: publishService });
   registerRoomsRoutes(app, { db, http: httpDeps, authorizeProjectRequest, authorizeProjectToolRequest, publish: publishService, gameRuns: stopGameRuns.control,
@@ -2943,8 +2964,8 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
   registerProjectEngineRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest });
   const projectAssetRoutes = registerProjectAssetRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest });
   registerProjectNextStepsRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, mediaAssetCount: projectAssetRoutes.mediaAssetCount });
-  registerProjectCheckpointRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, publicFileMutations, isProjectBusy: checkpointProjectBusyReader(design.runs), planRestored: gamePlanKeeper.restored.bind(gamePlanKeeper), planKept: gamePlanKeeper.keeps.bind(gamePlanKeeper) });
-  registerConversationRewindRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, publicFileMutations, isProjectBusy: checkpointProjectBusyReader(design.runs), planRestored: gamePlanKeeper.restored.bind(gamePlanKeeper), planKept: gamePlanKeeper.keeps.bind(gamePlanKeeper) });
+  registerProjectCheckpointRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, publicFileMutations, isProjectBusy: checkpointProjectBusyReader(design.runs), planRestored: gamePlanKeeper.restored.bind(gamePlanKeeper), planKept: gamePlanKeeper.keeps.bind(gamePlanKeeper), refreshGamePreview: stopGameRuns.control.refresh, onListChanged: emitCheckpointsChanged });
+  registerConversationRewindRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, publicFileMutations, isProjectBusy: checkpointProjectBusyReader(design.runs), planRestored: gamePlanKeeper.restored.bind(gamePlanKeeper), planKept: gamePlanKeeper.keeps.bind(gamePlanKeeper), refreshGamePreview: stopGameRuns.control.refresh, onListChanged: emitCheckpointsChanged });
   registerAssetOpRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest });
   registerProjectExtensionRoutes(app, {
     db,
@@ -3722,7 +3743,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       : null;
     // Holds what this attempt must give back, on every way out of the code below.
     const attempt = createRunAttempt({
-      run, runId, toolToken: toolTokenGrant, toolTokens: toolTokenRegistry,
+      run, runId, toolToken: toolTokenGrant, toolTokens: toolTokenRegistry, toolTokenTtlMs,
       eventSinks: activeChatAgentEventSinks, runHandles: activeChatRunHandles,
     });
     // A hosted run that can call `pixo look` (it needs the tool token) sees no pictures in its conversation.
@@ -3731,7 +3752,8 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       && openpixoAgentUsesImageViewer(openpixoAgentRunModel);
     const providerOpenCodeConfig = byokOpenCodeProvider?.config
       ?? (openpixoAgentRunModel ? buildOpenPixoAgentOpenCodeConfig(daemonUrl, openpixoAgentRunModel, { imageLook: openpixoAgentImageLook }) : null);
-    const runtimeToolPrompt = turn.toolPrompt ?? createAgentRuntimeToolPrompt(daemonUrl, toolTokenGrant);
+    const turnHasPlanTool = readOnlyTurnHasPlanTool({ def, toolToken: toolTokenGrant?.token, cwd, projectId });
+    const runtimeToolPrompt = turnToolPrompt(turn, turnHasPlanTool) ?? createAgentRuntimeToolPrompt(daemonUrl, toolTokenGrant);
 
     // Resolve external MCP config + stored OAuth tokens up-front so the
     // system prompt can warn the model away from Claude Code's synthetic
@@ -4010,7 +4032,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     // Its tools are resolved for this run, so a missing engine is stated before the agent builds for it.
     const planEngineProfile = promptEngineProfile(metadata, cwd, { enginePaths: gameEnginePaths });
     const gamePlan = await gamePlanPromptInput(metadata, {
-      engineKnown: Boolean(planEngineProfile && planEngineProfile.engine !== 'unknown' && planEngineProfile.confidence !== 'unknown'),
       engineOptions: async () => gameEngineOptions(await listGameTemplates(gameTemplatesRoot), gameToolResolver(gameEnginePaths)),
       artStyles: () => planArtStyles(listArtStyles(db, typeof locale === 'string' ? locale : undefined), metadata?.gameSetup),
     });
@@ -4026,7 +4047,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         return style ? { ...style, advisory: projectHasUserArtDirection(metadata) } : null;
       })(),
       agentId, skillBody, skillName,
-      recipes: gameRecipePromptEntries(BUNDLED_PLUGINS_DIR, planEngineProfile?.engine, typeof locale === 'string' ? locale : undefined, metadata),
+      recipes: gameRecipePromptEntries(BUNDLED_PLUGINS_DIR, planEngineProfile?.engine, typeof locale === 'string' ? locale : undefined, metadata, canLoopSpriteClips(mediaExecution)),
       characters: await characterFacts.promptFacts(projectId),
       motion: await motionFacts.promptFacts(projectId),
       locale: typeof locale === 'string' ? locale : undefined,
@@ -4085,7 +4106,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
   // Per turn, outside the cached prefix: a stale first-screen proof and why (`renderFirstScreenProofTurnNote`).
   const firstScreenNote = !turn.workNotes || typeof projectId !== 'string' || !projectId ? ''
     : await firstScreenTurnNote({ artifactsRoot: ARTIFACTS_DIR, projectsRoot: PROJECTS_DIR, projectId, metadata: projectRecord?.metadata });
-  const turnHasPlanTool = Boolean(def) && readOnlyTurnHasPlanTool({ def, toolToken: toolTokenGrant?.token, cwd, projectId });
   // The approved plan as this conversation carries it, and where it stands this turn. Without one the recorded text is used as before.
   const textOnly = (def?.streamFormat ?? 'plain') === 'plain';
   const planTurn = typeof projectId === 'string' && projectId && projectRecord?.metadata?.gamePlan?.status === 'approved'
@@ -4206,6 +4226,20 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
             : null;
       return requestPrompt ? { prompt: requestPrompt, promptSource: 'message' as const } : { prompt: null };
     };
+    /**
+     * The files of any type this run changed; a run that shared its folder counts only what it
+     * reports writing. Hidden files are left out: a CLI keeps its own notes there.
+     */
+    const changedProjectFiles = (baseline: RunArtifactBaseline, after: RunArtifactBaseline['before']): string[] => {
+      const changed = changedFilePaths(baseline.before, after);
+      const own = baseline.contended ? ownRunTouchedPaths(changed, baseline.cwd, reportedRunFileWrites(run)) : changed;
+      return projectRelativePaths(baseline.cwd, own).filter((file) => !/(?:^|\/)\./.test(file));
+    };
+    /** The same files while the run is not finished. The baseline stays, because the run may yet be tried again. */
+    const changedProjectFilesSoFar = async (): Promise<string[]> => {
+      const baseline = run?.id ? runArtifactBaselines.peek(run.id) : undefined;
+      return baseline ? changedProjectFiles(baseline, await snapshotProjectArtifactsAsync(baseline.cwd)) : [];
+    };
     const resolveRunArtifactOutcomeBeforeFinish = (afterSnapshot?: ReturnType<typeof snapshotProjectArtifacts>) => {
       if (!run?.id) return null;
       if (run.artifactOutcome) return run.artifactOutcome;
@@ -4227,24 +4261,19 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         outcome = fallbackOutcome();
         run.concurrentRun = true;
         try {
-          const ownTouchedPaths = ownRunTouchedPaths(
-            diffRunArtifacts(artifactBaseline.before, afterSnapshot ?? snapshotProjectArtifacts(artifactBaseline.cwd)).touchedPaths,
-            artifactBaseline.cwd,
-            reportedRunFileWrites(run),
-          );
-          outcome = { ...outcome, projectRoot: artifactBaseline.cwd, ownTouchedPaths };
-          run.artifactPaths = ownTouchedPaths
-            .map((filePath) => path.relative(artifactBaseline.cwd, filePath).replaceAll('\\', '/'))
-            .filter((filePath) => filePath.length > 0 && filePath !== '..' && !filePath.startsWith('../') && !path.isAbsolute(filePath));
+          const after = afterSnapshot ?? snapshotProjectArtifacts(artifactBaseline.cwd);
+          const ownTouchedPaths = ownRunTouchedPaths(diffRunArtifacts(artifactBaseline.before, after).touchedPaths, artifactBaseline.cwd, reportedRunFileWrites(run));
+          outcome = {
+            ...outcome, projectRoot: artifactBaseline.cwd, ownTouchedPaths, changedFiles: changedProjectFiles(artifactBaseline, after),
+          };
+          run.artifactPaths = projectRelativePaths(artifactBaseline.cwd, ownTouchedPaths);
         } catch {
           // The tool-stream counts above still stand.
         }
       } else {
         try {
-          const diff = diffRunArtifacts(
-            artifactBaseline.before,
-            afterSnapshot ?? snapshotProjectArtifacts(artifactBaseline.cwd),
-          );
+          const after = afterSnapshot ?? snapshotProjectArtifacts(artifactBaseline.cwd);
+          const diff = diffRunArtifacts(artifactBaseline.before, after);
           outcome = {
             artifactCount: diff.touched,
             artifactsCreated: diff.created,
@@ -4255,16 +4284,9 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
             filesWrittenUnknown: diff.filesWrittenUnknown === true,
             projectRoot: artifactBaseline.cwd,
             diff,
+            changedFiles: changedProjectFiles(artifactBaseline, after),
           };
-          run.artifactPaths = diff.touchedPaths
-            .map((filePath) => path.relative(artifactBaseline.cwd, filePath))
-            .map((filePath) => filePath.replaceAll('\\', '/'))
-            .filter((filePath) =>
-              filePath.length > 0 &&
-              filePath !== '..' &&
-              !filePath.startsWith('../') &&
-              !path.isAbsolute(filePath),
-            );
+          run.artifactPaths = projectRelativePaths(artifactBaseline.cwd, diff.touchedPaths);
         } catch {
           outcome = fallbackOutcome();
         }
@@ -5508,7 +5530,9 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       }
       finalizeRetryTelemetry(status, decision, failure, errorCode);
       if (executionProfile === 'filesystem' && result === 'success' && visibleAssistantText.trim().length === 0) {
-        const fileNames = filesystemWriteFileNamesFromRunEvents(run.events);
+        // The folder also knows files that a shell command or a patch wrote; the calls name only their own.
+        const changedFiles = run.artifactOutcome?.changedFiles ?? [];
+        const fileNames = changedFiles.length > 0 ? changedFiles : filesystemWriteFileNamesFromRunEvents(run.events);
         if (fileNames.length > 0) {
           send('agent', {
             type: 'diagnostic',
@@ -5743,6 +5767,19 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       // to be filled only by `GET /api/agents`. Probe it here so a daemon that
       // has never served that route still builds the same argv as one that has.
       const launchCapabilities = await ensureDetectedRuntimeCapabilities(def.id, configuredAgentEnv, agentLaunch);
+      // No answer is not "unsupported": starting anyway would drop the approval or the read-only
+      // turn the user counts on, and telling them to update the CLI would be wrong.
+      const asksTheUser = approval.warnWhenUnsupported && approval.mode === 'in-app';
+      if (!launchCapabilities && agentLaunch.launchPath && (asksTheUser || approval.needsVerifiedSettings)) {
+        send('error', createSseErrorPayload(
+          'AGENT_CHECK_UNANSWERED',
+          `${def.name} did not say which permission settings it supports, so the turn was not started.`,
+          { retryable: true },
+        ));
+        attempt.dispose();
+        finishWithRetryDecision('failed', null, null, { allowRetry: false });
+        return;
+      }
       if (approval.needsVerifiedSettings && !launchCapabilities?.settings) {
         throw new Error('OpenPixo cannot verify read-only settings for this Antigravity CLI. Update it or select a different agent for planning.');
       }
@@ -6004,9 +6041,26 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       ];
     };
     const failForInactivity = () => {
-      if (pendingApprovals.size > 0) return;
       if (run.cancelRequested || design.runs.isTerminal(run.status)) return;
+      if (pendingApprovals.size > 0) {
+        attempt.waitForUser();
+        return;
+      }
       attempt.clearWatchdog();
+      const mayWaitMs = silentRunMayWaitMs({
+        runId: run.id,
+        windowMs: activeInactivityTimeoutMs(),
+        lastOutputAt: run.lastAgentActivityAt ?? Date.now(),
+        mediaTasks: mediaTaskStore.mediaTasks.values(),
+        lastRequestAt: toolTokenGrant ? toolTokenRegistry.lastUsedAt(toolTokenGrant.token) : null,
+        // Once the result is there, only work in progress keeps the run open, not a changed file.
+        projectDir: artifactRegistered ? null : cwd,
+      });
+      if (mayWaitMs > 0) {
+        attempt.keepToolToken();
+        attempt.armWatchdog(failForInactivity, mayWaitMs);
+        return;
+      }
       if (artifactRegistered) {
         // The deliverable already exists. The agent process is either
         // genuinely idle (claude-code's stream-json child sitting on an
@@ -6099,9 +6153,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       // E-lite: stamp the last-activity clock BEFORE the disabled-watchdog bail
       // so `last_progress_age_ms` is recorded even when the watchdog is off.
       run.lastAgentActivityAt = Date.now();
-      if (toolTokenGrant) {
-        toolTokenRegistry.refreshToken(toolTokenGrant.token, { ttlMs: toolTokenTtlMs });
-      }
+      attempt.keepToolToken();
       const delay = activeInactivityTimeoutMs();
       if (delay <= 0) return;
       attempt.armWatchdog(failForInactivity, delay);
@@ -6127,10 +6179,14 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     const observeApprovalEvent = (event) => {
       if (event.type === 'approval_request' && typeof event.requestId === 'string') {
         pendingApprovals.add(event.requestId);
-        attempt.clearWatchdog();
+        attempt.waitForUser();
       } else if (event.type === 'approval_resolved' && typeof event.requestId === 'string') {
         pendingApprovals.delete(event.requestId);
-        if (pendingApprovals.size === 0) noteAgentActivity();
+        if (pendingApprovals.size === 0) {
+          // Ends the wait even where the watchdog is switched off and nothing arms it again.
+          attempt.clearWatchdog();
+          noteAgentActivity();
+        }
       }
     };
     if (claudeInAppApprovals) {
@@ -6404,6 +6460,9 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     // close handler runs after cancel() has already flipped cancelRequested,
     // so consulting only the current flag loses the ordering of those events.
     let agentStreamErrorObservedBeforeCancellation = false;
+    // A guard below stopped this attempt and has told the chat why. Whatever the dying agent still
+    // reports is not a second reason, and must neither replace that one nor start the run again.
+    let stoppedByGuard = false;
     run.runtimeFailureObservedBeforeCancellation = false;
     let agentProducedOutput = false;
     let trackingSubstantiveOutput = false;
@@ -6643,6 +6702,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     function abortForRoleMarker(marker: string) {
       if (roleMarkerAbortFired) return;
       roleMarkerAbortFired = true;
+      stoppedByGuard = true;
       send(
         'error',
         createSseErrorPayload(
@@ -6672,6 +6732,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     function abortForToolLoop(verdict: ToolLoopVerdict) {
       if (toolLoopAbortFired) return;
       toolLoopAbortFired = true;
+      stoppedByGuard = true;
       send(
         'error',
         createSseErrorPayload(
@@ -6777,7 +6838,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         // Cancellation is the terminal user intent. Some CLIs flush a final
         // error record while reacting to SIGTERM; treating that late frame as
         // a run failure races the cancel route and can make it return failed.
-        if (run.cancelRequested) return;
+        if (run.cancelRequested || stoppedByGuard) return;
         if (agentStreamError) return;
         flushVisibleAgentStderr();
         const failureText = [
@@ -6867,7 +6928,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
           // Claude commonly reports its SIGTERM shutdown as an assistant or
           // result error frame. Once cancellation has been requested, that
           // frame is shutdown noise rather than a new user-visible failure.
-          if (run.cancelRequested) return;
+          if (run.cancelRequested || stoppedByGuard) return;
           if (agentStreamError) return;
           if (
             runtimeResumesSessionById(def) &&
@@ -7108,6 +7169,11 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       if (!attemptStillOwnsRun() || watchdogRetryRestarted) return;
       if (run.pendingTerminalFinish) return;
       if (protocolSession) beginProtocolAttemptTermination('protocol_child_close');
+      if (stoppedByGuard && !run.cancelRequested) {
+        flushAgentTitleMarkerBuffer();
+        finishWithRetryDecision('failed', code === 0 ? 1 : (code ?? 1), signal ?? null, { allowRetry: false });
+        return;
+      }
 
       // Resume-target-missing recovery runs BEFORE the generic fatal/stream-error
       // short-circuits.
@@ -7199,13 +7265,16 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       // Surface an explicit failure so the chat shows a clear reason.
       // A reply that was all thinking up to its limit has no text either; that
       // turn was cut short, and nothing is wrong with the sign-in or the model.
-      if (
-        code === 0 &&
+      const saidNothing = code === 0 &&
         !run.cancelRequested &&
         !cutShort &&
         trackingSubstantiveOutput &&
-        !agentProducedOutput
-      ) {
+        !agentProducedOutput;
+      // A turn that changed files and then said nothing did finish: failing it would offer to send
+      // the same request over the finished work. finishWithRetryDecision writes its closing text.
+      const changedFilesSilently = saidNothing && !turn.readOnly && (await changedProjectFilesSoFar()).length > 0;
+      if (!attemptStillOwnsRun() || run.pendingTerminalFinish) return;
+      if (saidNothing && !changedFilesSilently && !run.cancelRequested) {
         markRpcCloseReason('empty_output');
         send('error', createSseErrorPayload(
           'AGENT_EXECUTION_FAILED',
@@ -7522,6 +7591,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       hasSession: () => openPixoAccount.hasSession(),
       availableCredits: async () => (await openPixoAccount.balance()).available,
     }, readAgentImageModel: async () => (await readAppConfig(RUNTIME_DATA_DIR)).agentImageModel, gameFunnel });
+  cancelRecipesForChatRun = (runId) => recipeExecutor.cancelForChatRun(runId);
   registerImageLookRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectToolRequest, gateway: openPixoAgentGateway,
     cloudTools: () => cloudSkills.toolsForHostedRun(),
     recipeCandidateFile: (projectId, file) => recipeExecutor.stagedFileAt(projectId, file) });

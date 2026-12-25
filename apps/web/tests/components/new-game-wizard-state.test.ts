@@ -24,6 +24,7 @@ import {
   setupToDraft,
   starterEngineMissing,
   startersFor,
+  startersIn3d,
   startingStarter,
   rememberScope,
   rememberedScope,
@@ -134,6 +135,21 @@ describe('starters', () => {
     expect(recommendedStarter({ ...open, perspective: 'hd-2d' }, templates, ready, '3d')).toBe('threejs-vite');
   });
 
+  // 2026-12-25: ideas that said 3D still started on the 2D engine.
+  it('starts in 3D on an engine that runs here when only the words ask for it, also beside a 2D genre kit', () => {
+    const open = { ...base(), perspective: '' as const };
+    const start = (genre: WizardDraft['genre'], machine: ReturnType<typeof engine>[] | undefined, pool: readonly GameTemplateSummary[] = templates) =>
+      recommendedStarter({ ...open, genre }, startersIn3d(startersFor({ ...open, genre }, pool), machine), machine, '3d');
+    const kit: GameTemplateSummary = { ...template('godot4-story', 'Godot 4 story kit · 2D', 'godot'), genres: ['visual-novel'] };
+    const ready = [engine('godot', true), engine('phaser', true), engine('threejs', true)];
+    expect(start('', ready)).toBe('threejs-vite');
+    expect(start('visual-novel', ready, [...templates, kit])).toBe('threejs-vite');
+    expect(start('', [engine('godot', true), engine('phaser', true), engine('threejs', false)])).toBe('godot4-3d');
+    expect(start('', undefined)).toBe('threejs-vite');
+    // No 3D engine here: the usual choice stays.
+    expect(start('', [engine('godot', false), engine('phaser', true), engine('threejs', false)])).toBe('phaser3-vite');
+  });
+
   it('shows every plain engine whatever the view, and opens the view again when one that cannot do it is picked', () => {
     const draft: WizardDraft = { ...emptyDraft(), perspective: 'side-2d', architecture: { combat: 'active' } };
     expect(engineChoices(draft, templates).map(item => item.id)).toEqual(['godot4-2d', 'godot4-3d', 'phaser3-vite', 'threejs-vite']);
@@ -176,6 +192,17 @@ describe('starters', () => {
     expect(msg).toContain('City Night UI');
     expect(msg).toContain('assets/packs/city-night/PACK.md');
     expect(msg).toContain('Sora, Rainy Balcony CG');
+  });
+
+  it('keeps an idea of any length whole in the first message and stores a short pitch', () => {
+    const t = (key: keyof typeof en) => en[key];
+    const idea = 'You carry a lantern through ten rooms of a dark temple and wake two old guardians. '.repeat(100).trim();
+    expect(idea.length).toBeGreaterThan(8000);
+    const draft = { ...emptyDraft(), pitch: idea };
+    expect(buildKickoffMessage(t, draft)).toBe(idea);
+    const setup = draftToSetup(draft);
+    expect(parseGameProjectSetup(setup).ok).toBe(true);
+    expect(setup.pitch).toMatch(/guardians\. …$/);
   });
 
   const base = () => ({ perspective: 'side-2d' as const, templateId: '', stores: [] as WizardDraft['stores'], scope: 'quick' as const, steamLater: false });

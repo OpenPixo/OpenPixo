@@ -5,11 +5,21 @@ import { captureGamePage } from '../../src/main/game-capture.js';
 
 afterEach(() => { vi.restoreAllMocks(); mocks.create.mockReset(); });
 
+/** The capture page's debugger; `say` is what the page reports through it. */
+function fakeDebugger() {
+  const listeners: Array<(event: unknown, method: string, params: unknown) => void> = [];
+  return { attach: vi.fn(), detach: vi.fn(), isAttached: () => true, removeListener: vi.fn(),
+    on: (_name: string, listener: (typeof listeners)[number]) => { listeners.push(listener); },
+    sendCommand: vi.fn(async (_method: string, _params?: Record<string, unknown>) => ({})),
+    say: (method: string, params: unknown) => { for (const listener of listeners) listener({}, method, params); } };
+}
+
 it('uses a hidden sandboxed window, waits for canvas, captures, and destroys it', async () => {
   const events: string[] = [];
   const contents = {
-    setFrameRate: vi.fn(), setWindowOpenHandler: vi.fn(), on: vi.fn(),
-    session: { webRequest: { onBeforeRequest: vi.fn() }, setPermissionRequestHandler: vi.fn() },
+    debugger: fakeDebugger(), setFrameRate: vi.fn(), setWindowOpenHandler: vi.fn(), on: vi.fn(),
+    session: { webRequest: { onBeforeRequest: vi.fn() }, setPermissionRequestHandler: vi.fn(),
+      closeAllConnections: vi.fn(async () => { events.push('disconnect'); }), clearStorageData: vi.fn(async () => { events.push('forget'); }), clearCache: vi.fn(async () => { events.push('empty'); }) },
     executeJavaScript: vi.fn(async (script: string) => {
       if (script.includes('window.openpixoVisuals')) { events.push('probe'); return '{"screen":"combat"}'; }
       events.push('canvas');
@@ -17,21 +27,58 @@ it('uses a hidden sandboxed window, waits for canvas, captures, and destroys it'
     capturePage: vi.fn(async () => { events.push('capture'); return { getSize: () => ({ width: 1280, height: 720 }), toPNG: () => Buffer.from('png') }; }),
   };
   mocks.create.mockImplementation(function () { return {
-    webContents: contents, loadURL: async () => { events.push('load'); }, isDestroyed: () => false, destroy: () => { events.push('destroy'); },
+    webContents: contents, loadURL: async (url: string) => { events.push(url); }, isDestroyed: () => false, destroy: () => { events.push('destroy'); },
   }; });
   expect(await captureGamePage({ url: 'http://localhost:5199/', timeoutMs: 1000, waitMs: 10 }))
     .toEqual({ status: 'passed', width: 1280, height: 720, visualProbe: '{"screen":"combat"}', pngBase64: Buffer.from('png').toString('base64') });
   expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ show: false, webPreferences: expect.objectContaining({ offscreen: true, sandbox: true, nodeIntegration: false, contextIsolation: true, backgroundThrottling: false }) }));
   expect(contents.setFrameRate).toHaveBeenCalledExactlyOnceWith(60);
   expect(contents.executeJavaScript.mock.calls[0]?.[0]).toContain("document.querySelector('canvas')");
-  expect(events).toEqual(['load', 'canvas', 'capture', 'probe', 'destroy']);
+  // Electron keeps a session until the app quits. A check that leaves its connections and cache behind
+  // cost a long build thousands of sockets and a gigabyte, until the main window died.
+  await vi.waitFor(() => expect(events).toEqual(['about:blank', 'http://localhost:5199/', 'canvas', 'capture', 'probe', 'destroy', 'disconnect', 'forget', 'empty']));
+});
+
+// 2026-12-25: a Three.js game that made its canvas and then threw was a black picture and `passed`.
+it('reports what the page got wrong with the picture, and with the reason when there is none', async () => {
+  const debuggerApi = fakeDebugger();
+  let canvas = true;
+  const contents = { debugger: debuggerApi, setFrameRate: vi.fn(), setWindowOpenHandler: vi.fn(), on: vi.fn(),
+    session: { webRequest: { onBeforeRequest: vi.fn() }, setPermissionRequestHandler: vi.fn() },
+    executeJavaScript: vi.fn(async (script: string) => { if (!canvas && script.includes('MutationObserver')) throw new Error('No canvas appeared'); return null; }),
+    capturePage: async () => ({ getSize: () => ({ width: 1280, height: 720 }), toPNG: () => Buffer.from('png') }) };
+  const loaded: string[] = [];
+  mocks.create.mockImplementation(function () { return { webContents: contents, isDestroyed: () => false, destroy: () => {}, loadURL: async (url: string) => {
+    loaded.push(url);
+    if (url === 'about:blank') return;
+    // Listening before the first script: a game that fails while it loads says why only once.
+    expect(debuggerApi.attach).toHaveBeenCalled();
+    debuggerApi.say('Runtime.exceptionThrown', { exceptionDetails: { exception: { description: 'TypeError: scene is undefined' } } });
+    debuggerApi.say('Runtime.consoleAPICalled', { type: 'error', args: [{ value: 'Could not load hero.glb' }] });
+    debuggerApi.say('Runtime.consoleAPICalled', { type: 'warning', args: [{ value: 'slow' }] });
+    // Without internet the game plays with another font.
+    debuggerApi.say('Log.entryAdded', { entry: { level: 'error', text: 'Failed to load resource: net::ERR_INTERNET_DISCONNECTED', url: 'https://fonts.example.com/title.woff2' } });
+    debuggerApi.say('Log.entryAdded', { entry: { level: 'error', text: 'Failed to load resource: 404', url: 'http://localhost:5199/hero.glb' } });
+  } }; });
+  const errorText = 'The game reported errors:\nTypeError: scene is undefined\nCould not load hero.glb\nFailed to load resource: 404 /hero.glb';
+  const request = { url: 'http://localhost:5199/', timeoutMs: 5000, waitMs: 0 };
+  expect(await captureGamePage(request)).toMatchObject({ status: 'passed', pngBase64: Buffer.from('png').toString('base64'), errorText });
+  expect(loaded).toEqual(['about:blank', 'http://localhost:5199/']);
+  canvas = false;
+  expect(await captureGamePage(request)).toEqual({ status: 'failed', message: `No canvas appeared\n${errorText}` });
+  mocks.create.mockImplementation(function () { return { webContents: contents, isDestroyed: () => false, destroy: () => {}, loadURL: async (url: string) => {
+    if (url === 'about:blank') return;
+    debuggerApi.say('Runtime.exceptionThrown', { exceptionDetails: { text: 'SyntaxError' } });
+    await new Promise(() => {});
+  } }; });
+  expect(await captureGamePage({ ...request, timeoutMs: 50 })).toEqual({ status: 'failed', message: 'Game capture timed out\nThe game reported errors:\nSyntaxError' });
 });
 
 it('waits for the game state the request names before the delay and the screenshot', async () => {
   const events: string[] = [];
   const states = ['{"phaseName":"tide"}', '{"phaseName":"tide"}', '{"phaseName":"prepare"}'];
   const contents = {
-    setFrameRate: vi.fn(), setWindowOpenHandler: vi.fn(), on: vi.fn(),
+    debugger: fakeDebugger(), setFrameRate: vi.fn(), setWindowOpenHandler: vi.fn(), on: vi.fn(),
     session: { webRequest: { onBeforeRequest: vi.fn() }, setPermissionRequestHandler: vi.fn() },
     executeJavaScript: vi.fn(async (script: string) => {
       if (script.includes('window.openpixoState')) { events.push('state'); return states.shift() ?? '{"phaseName":"prepare"}'; }
@@ -61,7 +108,7 @@ it('refuses non-local targets without creating a window', async () => {
 
 it('opens the capture window at the requested viewport, or the playtest viewport, and refuses a mismatch', async () => {
   const contents = {
-    setFrameRate: vi.fn(), setWindowOpenHandler: vi.fn(), on: vi.fn(),
+    debugger: fakeDebugger(), setFrameRate: vi.fn(), setWindowOpenHandler: vi.fn(), on: vi.fn(),
     session: { webRequest: { onBeforeRequest: vi.fn() }, setPermissionRequestHandler: vi.fn() },
     executeJavaScript: vi.fn(async () => {}),
     capturePage: vi.fn(async () => ({ getSize: () => ({ width: 540, height: 960 }), toPNG: () => Buffer.from('png') })),

@@ -42,6 +42,16 @@ describe('reviewing the exact plan in the CLI', () => {
     expect(GAME_PLAN_USAGE).toMatch(/The current stage has to be ready to try or marked finished\. A plan without numbered stages goes by the last stage label/);
   });
 
+  it('says what a plan needs to be approved when there is none to review', async () => {
+    request.mockResolvedValueOnce(Response.json({ plan: { status: 'planning' } }));
+    await run();
+    expect(out).toContain('No plan to approve right now. A plan can be approved while it is complete and the latest reply of its chat, and no turn is running.');
+    out = '';
+    request.mockResolvedValueOnce(Response.json({ plan: { status: 'approved' } }));
+    await run();
+    expect(out).toBe('Plan: approved\n');
+  });
+
   it('prints the complete review DTO in JSON', async () => {
     request.mockResolvedValueOnce(Response.json(state));
     await run('--json');

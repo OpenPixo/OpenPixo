@@ -128,7 +128,7 @@ export async function gameFrameSize(bytes: Buffer): Promise<{ width: number; hei
   } catch { return null; }
 }
 
-const POINTERS = ['latest.json', 'latest-playtest.json', 'first-visual.json', 'first-input.json'];
+const POINTERS = ['latest.json', 'latest-playtest.json', 'latest-replay.json', 'first-visual.json', 'first-input.json'];
 
 function refsOf(result: unknown): string[] {
   const value = result as { steps?: Array<{ logRef?: unknown }>; screenshots?: Array<{ ref?: unknown }>;
@@ -139,8 +139,8 @@ function refsOf(result: unknown): string[] {
 }
 
 /**
- * Keep the newest `keep` registered results and whatever `latest.json` and
- * `latest-playtest.json` and the first-screen comparison name; delete older records and every frame, log or
+ * Keep the newest `keep` registered results and whatever `latest.json`, `latest-playtest.json`,
+ * `latest-replay.json` and the first-screen comparison name; delete older records and every frame, log or
  * leftover movie folder nothing kept names. Files younger than `graceMs` stay,
  * because a playtest writes its frames before its result is registered. When a
  * record that would be kept cannot be read, nothing is deleted. Returns the count.

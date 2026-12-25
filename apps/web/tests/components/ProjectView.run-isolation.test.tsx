@@ -8,6 +8,7 @@ import {
   ProjectView,
 } from '../../src/components/ProjectView';
 import type { SettingsSection } from '../../src/components/SettingsDialog';
+import { claimRunNotice, isConversationOnScreen } from '../../src/runtime/run-notices';
 
 
 
@@ -249,6 +250,8 @@ vi.mock('../../src/components/ChatPane', () => ({
     onSelectConversation,
     onSend,
     onSendQueuedNow,
+    queueHeld,
+    onStop,
     onNewConversation,
     error,
     onRetry,
@@ -273,6 +276,8 @@ vi.mock('../../src/components/ChatPane', () => ({
       meta?: unknown,
     ) => void;
     onSendQueuedNow?: (id: string) => void;
+    queueHeld?: boolean;
+    onStop?: () => void;
     onNewConversation: () => void;
     onRetry?: (message: ChatMessage) => void;
     onResendUserMessage?: (message: ChatMessage) => void;
@@ -464,6 +469,10 @@ vi.mock('../../src/components/ChatPane', () => ({
           }}
         >
           submit question form
+        </button>
+        <output data-testid="queue-held">{String(queueHeld)}</output>
+        <button type="button" data-testid="stop" onClick={() => onStop?.()}>
+          stop
         </button>
         <button type="button" data-testid="new-conversation" onClick={onNewConversation}>
           new
@@ -1076,6 +1085,30 @@ describe('ProjectView conversation run isolation', () => {
     await act(async () => {
       resolveCreate(createdConversation);
     });
+  });
+
+  it('tells the app which conversation is on screen, and does not repeat what the app already told', async () => {
+    const view = renderProjectView();
+    await waitFor(() => expect(screen.getByTestId('streaming-state').textContent).toBe('streaming'));
+    expect(isConversationOnScreen('conv-a')).toBe(true);
+
+    fireEvent.click(screen.getByTestId('conversation-select-conv-b'));
+    await waitFor(() => expect(isConversationOnScreen('conv-b')).toBe(true));
+    expect(isConversationOnScreen('conv-a')).toBe(false);
+    if (!resolveConversationBMessages) throw new Error('Expected conv-b message load to be pending');
+    resolveConversationBMessages([]);
+    await waitFor(() => expect(screen.getByTestId('streaming-state').textContent).toBe('idle'));
+
+    // The run ended meanwhile and the app-wide watcher said so.
+    expect(claimRunNotice(succeededAssistant.runId!)).toBe(true);
+    conversationAMessages = [succeededAssistant];
+    fireEvent.click(screen.getByTestId('conversation-select-conv-a'));
+    await waitFor(() => expect(screen.getByTestId('assistant-summary').textContent).toContain('|succeeded|'));
+    await act(async () => { await new Promise((resolve) => window.setTimeout(resolve, 20)); });
+    expect(playSound).not.toHaveBeenCalled();
+
+    view.unmount();
+    expect(isConversationOnScreen('conv-a')).toBe(false);
   });
 
   it('notifies when a detached active run is terminal after returning to its conversation', async () => {
@@ -1755,6 +1788,92 @@ describe('ProjectView conversation run isolation', () => {
       }),
     );
     expect(screen.queryByTestId('send-queued-0')).toBeNull();
+  });
+
+  describe('after a turn that did not finish', () => {
+    type Followed = {
+      handlers: { onDone: (fullText?: string) => void; onError: (error: Error) => void };
+      onRunCreated?: (runId: string) => void;
+      onRunStatus?: (status: NonNullable<ChatMessage['runStatus']>) => void;
+    };
+    let current: Followed | null = null;
+    const started: Followed[] = [];
+
+    async function queueTwoBehindTheRunningTurn() {
+      started.length = 0;
+      reattachDaemonRun.mockImplementation(async (input: unknown) => {
+        current = input as Followed;
+        return new Promise<void>(() => {});
+      });
+      streamViaDaemon.mockImplementation(async (input: unknown) => {
+        started.push(input as Followed);
+        started.at(-1)!.onRunCreated?.(`run-${started.length}`);
+      });
+      const view = renderProjectView();
+      await waitFor(() => expect(screen.getByTestId('streaming-state').textContent).toBe('streaming'));
+      fireEvent.click(screen.getByTestId('send-message'));
+      fireEvent.click(screen.getByTestId('send-message-alt'));
+      await waitFor(() => expect(screen.getByTestId('send-queued-1')).toBeTruthy());
+      expect(screen.getByTestId('queue-held').textContent).toBe('false');
+      return view;
+    }
+    const settle = () => act(async () => { await new Promise((resolve) => window.setTimeout(resolve, 20)); });
+    async function end(how: 'stopped' | 'failed') {
+      if (how === 'stopped') {
+        fireEvent.click(screen.getByTestId('stop'));
+      } else {
+        await act(async () => {
+          current?.onRunStatus?.('failed');
+          current?.handlers.onError(new Error('usage limit reached'));
+        });
+      }
+      await waitFor(() => expect(screen.getByTestId('assistant-summary').textContent).toContain(how === 'stopped' ? '|canceled|' : '|failed|'));
+      await settle();
+    }
+
+    it.each(['stopped', 'failed'] as const)('keeps queued messages waiting when the turn was %s, also after coming back', async (how) => {
+      const view = await queueTwoBehindTheRunningTurn();
+      await end(how);
+      expect(streamViaDaemon).not.toHaveBeenCalled();
+      expect(screen.getByTestId('send-queued-0').textContent).toBe('hello from b');
+      expect(screen.getByTestId('send-queued-1').textContent).toBe('hello from c');
+      expect(screen.getByTestId('queue-held').textContent).toBe('true');
+
+      conversationAMessages = [{ ...runningAssistant, runStatus: how === 'stopped' ? 'canceled' : 'failed', endedAt: 5 }];
+      view.unmount();
+      renderProjectView();
+      await waitFor(() => expect(screen.getByTestId('send-queued-1')).toBeTruthy());
+      await settle();
+      expect(streamViaDaemon).not.toHaveBeenCalled();
+    });
+
+    it('goes on with the queue once the user sends one and it finishes', async () => {
+      await queueTwoBehindTheRunningTurn();
+      await end('stopped');
+      fireEvent.click(screen.getByTestId('send-queued-0'));
+      await waitFor(() => expect(started).toHaveLength(1));
+      expect(screen.getByTestId('send-queued-0').textContent).toBe('hello from c');
+      await act(async () => {
+        started[0]!.onRunStatus?.('succeeded');
+        started[0]!.handlers.onDone('done');
+      });
+      await waitFor(() => expect(started).toHaveLength(2));
+      expect(screen.queryByTestId('send-queued-0')).toBeNull();
+    });
+
+    it('does not spend the rest of the queue on the same failure', async () => {
+      await queueTwoBehindTheRunningTurn();
+      await end('failed');
+      fireEvent.click(screen.getByTestId('send-queued-0'));
+      await waitFor(() => expect(started).toHaveLength(1));
+      await act(async () => {
+        started[0]!.onRunStatus?.('failed');
+        started[0]!.handlers.onError(new Error('usage limit reached'));
+      });
+      await settle();
+      expect(started).toHaveLength(1);
+      expect(screen.getByTestId('send-queued-0').textContent).toBe('hello from c');
+    });
   });
 
   it('restores queued sends after the project view remounts', async () => {

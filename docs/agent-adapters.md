@@ -125,7 +125,8 @@ prompt as plain text on stdin, so it takes the same file-backed stdin as
 OpenCode. agy reports its own `conversation_id` on `init`; the daemon captures
 it and continues later turns with `--conversation <id>`. Models come from
 `agy models` (they depend on the signed-in Google account) and go out with
-`--model`; reasoning goes out with `--effort`. Windows installs `agy.exe` under
+`--model`; reasoning goes out with `--effort`, except for a model whose id already ends in an
+effort (`gemini-4-neon-high`): it has no Thinking picker and gets no `--effort`. Windows installs `agy.exe` under
 `%LOCALAPPDATA%\agy\bin`. Detection searches this directory. `AGY_BIN` overrides it.
 
 Headless agy cannot ask for a permission. A normal turn passes

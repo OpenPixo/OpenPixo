@@ -271,6 +271,25 @@ it('refuses an existing directory without overwriting it', async () => {
   expect(await readFile(path.join(dir, 'existing', 'keep.txt'), 'utf8')).toBe('original');
 });
 
+it('keeps the notes and ignore list a folder already has, and copies the rest of the starter around them', async () => {
+  const dir = await parent();
+  const own = { 'AGENTS.md': 'my notes', 'readme.md': 'my game', '.gitignore': 'secret/' };
+  for (const [name, text] of Object.entries(own)) await writeFile(path.join(dir, name), text);
+  const template = (await listGameTemplates(templatesRoot)).find(item => item.id === 'phaser3-vite')!;
+  const files = await copyGameTemplateInto(templatesRoot, template, dir);
+  expect(files.sort()).toEqual(['VISUALS.md', 'checks', 'index.html', 'package.json', 'src', 'tsconfig.json']);
+  for (const [name, text] of Object.entries(own)) expect(await readFile(path.join(dir, name), 'utf8')).toBe(text);
+  expect((await readdir(dir)).sort()).toEqual([...Object.keys(own), ...files].sort());
+});
+
+it('writes nothing when the folder holds another file of the starter', async () => {
+  const dir = await parent();
+  await writeFile(path.join(dir, 'VISUALS.md'), 'my look');
+  const template = (await listGameTemplates(templatesRoot)).find(item => item.id === 'phaser3-vite')!;
+  await expect(copyGameTemplateInto(templatesRoot, template, dir)).rejects.toMatchObject({ reasonCode: 'TARGET_EXISTS', message: expect.stringContaining('VISUALS.md') });
+  expect(await readdir(dir)).toEqual(['VISUALS.md']);
+});
+
 it('rejects traversal, separators and invalid Windows names before writing', async () => {
   const dir = await parent();
   for (const name of ['', '.', '..', '../escape', 'a/b', 'a\\b', 'a..b', 'C:escape', 'NUL', 'game.']) {

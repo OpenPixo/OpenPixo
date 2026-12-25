@@ -7,7 +7,7 @@
     "check": "tsc --noEmit && node src/rules-check.ts",
     "check:rules": "node src/rules-check.ts",
     "dev": "vite --configLoader native --host 127.0.0.1",
-    "build": "tsc --noEmit && node src/rules-check.ts && vite build --configLoader native",
+    "build": "tsc --noEmit && node src/rules-check.ts && vite build --configLoader native --base ./",
     "preview": "vite preview --configLoader native --host 127.0.0.1"
   },
   "dependencies": { "phaser": "3.90.0" },

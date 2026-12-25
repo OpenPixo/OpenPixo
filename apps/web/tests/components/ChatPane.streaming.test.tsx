@@ -514,6 +514,7 @@ describe('ChatPane streaming state', () => {
     );
     expect(recoveryCard).toBeTruthy();
     expect(within(recoveryCard!).getByText(currentError)).toBeTruthy();
+    expect(recoveryCard!.textContent).not.toContain('OpenPixo closed during this task');
   });
 
   it.each(['no_result', 'delivery_failed'] as const)(

@@ -5,9 +5,10 @@
  * Approve posts the credits, then answers through the same send a question form uses.
  */
 import type { ArtBudgetResponse } from '@openpixo/contracts';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AssistantMessage } from '../../../src/components/AssistantMessage';
+import { resetOpenPixoAccountStoreForTests, setOpenPixoAccountStatus } from '../../../src/hooks/useOpenPixoAccount';
 import { I18nProvider } from '../../../src/i18n';
 import { en } from '../../../src/i18n/locales/en';
 import { zhCN } from '../../../src/i18n/locales/zh-CN';
@@ -15,6 +16,7 @@ import type { ChatMessage } from '../../../src/types';
 
 afterEach(() => {
   cleanup();
+  resetOpenPixoAccountStoreForTests();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -267,18 +269,37 @@ describe('when the art card cannot be approved', () => {
     ]);
   });
 
-  it('stays disabled when even the account balance cannot cover the batch', async () => {
+  // The budget cannot go above the balance, so a line about raising the budget led nowhere.
+  it('offers a top-up when even the account balance cannot cover the batch', async () => {
     const { posts } = stubDaemon(budgetState({
       account: { ...account, availableCredits: 5, maxCredits: 85 },
       budget: { ...budget, usedCredits: 80, remainingCredits: 5 },
     }));
-    renderReply();
+    const onOpenAccount = vi.fn();
+    renderReply({ onOpenAccount });
     await waitFor(() => expect(screen.getByTestId('art-request-status').textContent)
-      .toBe('This needs 32 credits and the budget has 5 left. Raise the budget above the message box, then approve.'));
-    expect(approve().disabled).toBe(true);
-    expect(approveAlways().disabled).toBe(true);
-    fireEvent.click(approve());
+      .toBe('This needs 32 credits and you have 5. Top up, then approve.'));
+    expect(screen.queryByTestId('art-request-approve')).toBeNull();
+    expect(screen.queryByTestId('art-request-approve-always')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Top up' }));
+    expect(onOpenAccount).toHaveBeenCalledTimes(1);
     expect(posts()).toEqual([]);
+  });
+
+  it('offers to sign in when nobody is, and can be approved right after', async () => {
+    const signedOut = budgetState({ budget: null, account: { signedIn: false, availableCredits: null, maxCredits: null, imageCredits: 4 } });
+    const { fetchMock } = stubDaemon(signedOut);
+    const onOpenAccount = vi.fn();
+    renderReply({ onOpenAccount });
+    await waitFor(() => expect(screen.getByTestId('art-request-status').textContent)
+      .toBe('This is paid with OpenPixo credits. Sign in, then approve.'));
+    expect(document.body.textContent).not.toContain('above the message box');
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+    expect(onOpenAccount).toHaveBeenCalledTimes(1);
+
+    fetchMock.mockImplementation(async () => new Response(JSON.stringify(budgetState({ budget: null })), { status: 200 }));
+    act(() => { setOpenPixoAccountStatus({ availability: 'available', signedIn: true } as never); });
+    await waitFor(() => expect(approve().disabled).toBe(false));
   });
 
   it('offers only Approve when the project already spends within its budget', async () => {

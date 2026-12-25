@@ -190,7 +190,7 @@ and focus markers remain outside that cached prefix in the per-turn host protoco
 `GameProjectPromptInput.gameSetup` is the explicit optional `GameProjectSetup`
 from `packages/contracts/src/api/game-setup.ts`: title and studio, genre, perspective,
 optional world, combat and progression choices (`architecture`),
-pitch, similar games, player modes, the game's size (`scope`: quick, crafted or long),
+pitch (the start of a long idea; the first message has all of it), similar games, player modes, the game's size (`scope`: quick, crafted or long),
 release answers, target platforms,
 art direction (who makes the art, installed style id or up to three looks to compare, written direction, palette, pixel grid,
 project-relative reference images, style-sample request), base resolution and
@@ -280,8 +280,14 @@ and two steps never share a form. A step is never skipped because Game setup ans
   never opened it in planning).
 - Gameplay also settles what the idea asks of the player and why to play again. The written plan
   names the finishing parts, and the last build stage builds and checks them. See
-  [the five steps](game-planning.md#the-five-steps-in-chat). The 3D line appears for a `-3d`
-  perspective, or for Three.js when no perspective is set.
+  [the five steps](game-planning.md#the-five-steps-in-chat).
+- `gameIs3d` decides what is said about characters: by the saved view, else by the starter the approved
+  plan names, else by the project's own (`templateId`, or Three.js). A 3D plan says how characters and props are made, and a 3D build is told to
+  draw no pose or walk sheets. `hd-2d` keeps the sprite rules.
+- A view the user left open is printed as not decided, and this step settles it. The user's own words
+  about it win over the starter the project was made with.
+- A number or size the user gave is the finished game: the stages lead there, and the agent never
+  recommends less (2026-12-25: "ten rooms" was planned as five).
 - When listed, [game-flow-review](../skills/game-flow-review/SKILL.md) informs the
   first minute, the content of style samples and the screen states in the plan.
   The shared prompt covers existing games and approved stages too. It scopes the
@@ -299,17 +305,26 @@ and two steps never share a form. A step is never skipped because Game setup ans
   done. Both stay out of planning and text-only prompts. The review records bursts of frames
   because still screenshots passed a game whose merge vanished in a single frame (2026-12-22).
 - Art makes 2-3 small style samples of the confirmed game (`concept/style-<n>.png`) and the user
-  picks one or asks for changes; the pick is the style reference the plan names. Samples made with a personal key or Codex use no OpenPixo credits.
-  The provider may bill separately. With only budget-paid models they cost about
-  `ART_BUDGET_ESTIMATE_CREDITS.image` each. With no image model the agent asks whether to make them
-  with credits and offers a planning budget card, which only the
-  user can use (see [Art budget](#art-budget)); otherwise it describes styles in words with
+  picks one or asks for changes; the pick is the style reference the plan names. How they are paid is said once, by
+  `planningMediaContract`, for the models this run really has: own tools use no OpenPixo credits,
+  budget-paid ones cost about `ART_BUDGET_ESTIMATE_CREDITS.image` each. With no model the agent offers a
+  planning budget card only while the user can set or raise a budget (`artBudgetUnset`, see
+  [Art budget](#art-budget)); otherwise it describes styles in words with
   concrete differences in rendering, lighting and composition. Planning images have no count (owner, 2026-11-20): the user may ask for as
   many rounds as they like, and paid ones are bounded by their art budget.
 - Engine and tech is one confirming sentence when the engine is chosen and ready. A missing
-  tool is raised and the user asked to install it or switch; an unchosen engine is recommended
-  only from the ready ones. A quick game prefers Phaser when a ready Phaser
+  tool is raised and the user asked to install it or switch, with the starters that run here. While the
+  view is open, the plain starters with a view this one lacks are listed too: when the confirmed game does not fit
+  the project's starter, the agent recommends one of those and the plan names it on an `Engine:` line. An unchosen
+  engine is recommended only from the ready ones. A quick game prefers Phaser when a ready Phaser
   starter fits the confirmed view and gameplay.
+- The approve button exists only while the latest reply is the complete plan, so the agent answers a question or a
+  yes in chat in a line or two and gives the complete plan again.
+- What each screen shows and lets the player do belongs in the plan. Pixel sizes, file names and version
+  numbers are left to the build, except for an experienced user.
+- `planArt` (`gamePlanArtFacts`) carries two facts from the model catalogue into the plan's art list: whether the
+  pictures would be paid with credits, and whether a moving character needs one per direction (never when credits pay,
+  because the budget covers the hosted clip too). The plan mentions credits only in the first case. It is its own input because a run without the planning tool gets no media section.
 - The plan, short and in plain words, lists 3-6 build stages: stage 1 is the smallest playable
   core loop, and each says what the user can try at its end, which screens it adds and which art it
   needs. A stage opens with a short name on a line of its own (`Stage 1: <short name>`), which
@@ -368,7 +383,9 @@ style reference does not show, it makes that screen's layout image with the stag
 (`game-key-image` step 6), builds the screen to match it, checks it with `game verify --screenshot
 --compare <image>` and names the image in the project notes. Before generating art it lists
 what it will make (and the credits, when budget-paid) and waits for the user's OK. The starters
-follow while no engine exists. Both planning and building use the same catalogue
+follow while no engine exists, or when the approved plan names another starter than the project's own
+(`plannedStarters`): `pixo game scaffold` then [replaces it](game-planning.md#plan-state-and-the-gate). When somebody
+has changed the old starter, the command refuses and the agent asks the user before it replaces anything by hand. Both planning and building use the same catalogue
 filter. The composer matches the saved genre with `gameGenreId` and checks view and
 systems with `gameTemplateMatchesSetup`. Engines whose starters all conflict drop
 out of the list. Installed engines without a starter keep their explicit label.
@@ -406,7 +423,8 @@ how the engine is checked.
 For a plan file `renderGamePlanProgressNote` adds the "Game plan" note to the same slice, outside
 the cached prefix. It gives the current stage with its exact label and what is still missing, what
 changed in the plan since the conversation's copy, and what waits for the user's yes and must not
-be built. It names what was agreed for the stage the user is trying and is not built yet, to be
+be built. When only the `Built:` line is missing it asks for that line and no new replay. For the last
+stage it says that the user marks it finished on the Plan page. It names what was agreed for the stage the user is trying and is not built yet, to be
 built before the next stage, and what was taken back or undone. It also says when another
 conversation is building, when the file was edited outside a turn, when an edit left it unreadable,
 and how a turn that cannot write files changes the plan. A turn that must not build gets no order to
@@ -430,7 +448,8 @@ states the rules, audio's limits included. That is a stable input: it moves only
 
 The figures change with every image, so `renderArtBudgetTurnNote` sends them in the per-turn slice with
 the host protocol markers, never in the cached prefix. When the budget is used up the note replaces the
-"no image model" sentence, because the honest next step is raising the budget. The plan block asks for
+"no image model" sentence, because the honest next step is raising the budget. While planning, a used-up budget
+counts as unset, so the media section offers the card that raises it. For pictures paid with credits the plan block asks for
 an estimate of images and credits, and says the user sets the budget on the art budget line.
 
 Owner decision (2026-11-10): a budget the user saves before approval (the art budget line's Save
@@ -632,7 +651,9 @@ returned and writes each piece under its name; `--frames` puts them on one canva
 line. `pixo asset frames check|align` measure and fix frames deterministically and answer in numbers plus
 one sentence per problem, so a model that cannot see images can judge them. Every image's `file.note` says
 what was rendered, what the file became and what it cost (sizes and credits only, never a vendor or link).
-The "Small art in one image" and "Characters that move" sections teach only these commands.
+The "Small art in one image" and "Characters that move" sections teach only these commands. The two-step
+animation recipes need a model that can loop a clip (`loopVideo`). Without one the section and the recipe
+list leave them out, and every state is made from frame sheets, one for each direction.
 
 ## Music and sound effects
 
@@ -689,6 +710,8 @@ The verification block teaches `pixo game playtest --script <file|-> --duration 
 `--compare <path>` on `pixo game verify --screenshot` (HTTP `compare`, a project-relative PNG, JPEG or WebP checked by `parseGameCompareTarget` and resolved inside the project folder before the game starts) puts that target picture and the first screenshot side by side at one height in one JPEG, returned as `comparison: { target, image }` and kept through registration. The block tells the agent to add it when a screen has a target picture and to judge the layout against it before any detail; the game view's 上次验证 row shows the comparison and its Run + screenshot keeps comparing with the same target. A target the CLI names must exist (a typo stops before the game starts); the target the game view sends again only rides along, so once that image is renamed or deleted the screenshot still runs and the result carries `comparisonSkipped: { target, reason: 'missing' }` instead of a comparison, which ends the carry-over (2026-12-11: a deleted layout image blocked every later screenshot from the view). 2026-12-06: an agent that put a thumbnail of the concept in a grid of eight screenshots called web-like screens "consistent".
 
 The screenshot is taken one second after the canvas appears. `--wait-for <field[=value]>` (HTTP `waitFor: { path, equals? }`) waits until `window.openpixoState()` reports that field, any truthy value or the one after `=`, compared as text; `--delay <seconds>` (HTTP `waitMs`, at most 30 s) sets the wait after the canvas and after the condition. Both capture hosts poll the fixed `GAME_STATE_PROBE` and check the condition outside the page, then fail with the value the game last reported. `--query <name=value&…>` (HTTP `query`, also on `pixo game playtest`) opens a web game with URL parameters. The result records these as `capture` (a playtest as `playtest.query`), and the game view's Run + screenshot sends them again. The block mentions them for a game that opens on an intro and for test layouts (合兵守堤 run, 2026-12-21: the first screen came after a 2 s intro, so a fixed one-second capture could never prove it again, and the agent built a tuning switch to load a test layout).
+
+While that picture is taken, both hosts collect the page's uncaught exceptions and console errors by a playtest's rules (`gamePageErrorText`). Any of them fails the run step with the first few messages, and the picture stays. A file that did not load is named; another site's file (a web font without internet) and a missing `/favicon.ico` are only warnings (`gameLoadFailure`), for playtests too. A page that never gets a canvas is refused with the same messages (2026-12-25: a Three.js game that threw after it made its canvas gave a black picture and `passed`). A hidden window cannot hold the mouse, so both hosts also install `GAME_POINTER_LOCK` before the game's scripts, for screenshots and playtests. It grants a first-person game its mouse lock.
 
 `pixo game playtest --list-presets --json` lists observe, runJump, wasd, clickGrid, drag, random and monkey. Use `--preset <id> [--seed <n>]` or `--script <file|->`. Random and monkey accept a seed from 0 to 4294967295. The report records the seed for replay even when the host chose it. Inspect the frames and errors, plus measured minimum and average frame rates on web.
 

@@ -169,7 +169,8 @@ export interface ImageRow {
   /** Stable task order, so partial failures stay in their actual cells. */
   cells?: Array<{
     taskId?: string;
-    status: 'pending' | 'done' | 'failed';
+    /** `stopped`:用户按了停止,还没画完的那张。不计入 `failed`。 */
+    status: 'pending' | 'done' | 'failed' | 'stopped';
     path?: string;
   }>;
   /** 还有调用没回来 */

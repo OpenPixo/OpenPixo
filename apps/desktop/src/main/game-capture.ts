@@ -1,12 +1,17 @@
 import { randomUUID } from 'node:crypto';
-import { BrowserWindow } from 'electron';
-import { GAME_STATE_PROBE, GAME_VISUAL_INPUT_PROBE, GAME_VISUAL_PROBE, gameCaptureConditionDeadline, parseGameCaptureCondition, parseGameCaptureWait,
+import { BrowserWindow, type Session } from 'electron';
+import { GAME_STATE_PROBE, GAME_VISUAL_INPUT_PROBE, GAME_VISUAL_PROBE, gameCaptureConditionDeadline, gamePageErrorText, parseGameCaptureCondition, parseGameCaptureWait,
   waitForGameCaptureCondition, type GameCaptureCondition } from '@openpixo/contracts';
 import { parseGamePlaytestRequest, parseGameViewport, sameGameViewport, type GameViewport, type GameWebCaptureRequest,
   type GameWebCaptureResult } from '@openpixo/contracts';
-import { captureGamePlaytest } from './game-capture-playtest.js';
+import { captureGamePlaytest, watchGamePage, type GamePageWatch } from './game-capture-playtest.js';
 
 export type GameCaptureInput = Omit<GameWebCaptureRequest, 'playtest' | 'viewport' | 'waitFor'> & { playtest?: unknown; viewport?: unknown; waitFor?: unknown };
+
+/** Electron keeps every session until the app quits. A check's own one must not keep its connections, storage and cache. */
+async function emptySession(session: Session): Promise<void> {
+  try { await session.closeAllConnections(); await session.clearStorageData(); await session.clearCache(); } catch { /* the app is quitting */ }
+}
 
 /** Isolated, hidden Chromium capture. No preload, Node, shared cookies, or file navigation. */
 export async function captureGamePage(input: GameCaptureInput): Promise<GameWebCaptureResult> {
@@ -34,7 +39,7 @@ export async function captureGamePage(input: GameCaptureInput): Promise<GameWebC
   // fires and WebGL/canvas captures come back black. Offscreen rendering keeps the page painting.
   const window = new BrowserWindow({ show: false, width: viewport.width, height: viewport.height, useContentSize: true,
     webPreferences: { offscreen: true, nodeIntegration: false, contextIsolation: true, sandbox: true, backgroundThrottling: false, partition: 'game-capture-' + randomUUID() } });
-  const contents = window.webContents;
+  const contents = window.webContents, { session } = contents;
   contents.setFrameRate(60);
   contents.setWindowOpenHandler(() => ({ action: 'deny' }));
   const guard = (event: Electron.Event, target: string) => {
@@ -42,26 +47,27 @@ export async function captureGamePage(input: GameCaptureInput): Promise<GameWebC
     event.preventDefault();
   };
   contents.on('will-navigate', guard); contents.on('will-redirect', guard);
-  contents.session.webRequest.onBeforeRequest((details, callback) => {
+  session.webRequest.onBeforeRequest((details, callback) => {
     try {
       const target = new URL(details.url);
       const safeScheme = ['http:', 'https:', 'ws:', 'wss:', 'data:', 'blob:'].includes(target.protocol);
       callback({ cancel: !safeScheme || (details.resourceType === 'mainFrame' && target.origin !== url.origin) });
     } catch { callback({ cancel: true }); }
   });
-  contents.session.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  session.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
+  let timer: ReturnType<typeof setTimeout> | undefined, page: GamePageWatch | undefined;
   try {
     const capture = async (): Promise<GameWebCaptureResult> => {
+      // CDP commands wait for a renderer; a fresh webContents has none until its first navigation.
+      await window.loadURL('about:blank');
       if (playtest) {
-        // CDP commands wait for a renderer; a fresh webContents has none until its first navigation.
-        await window.loadURL('about:blank');
         const result = await captureGamePlaytest(contents, playtest, async () => { await window.loadURL(url.href); }, () => end - Date.now());
         // The daemon checks no layout on the fast clock, and a page that stopped answering would hold the reply.
         if (result.status !== 'passed' || playtest.fast) return result;
         const visualProbe: unknown = await contents.executeJavaScript(GAME_VISUAL_INPUT_PROBE);
         return typeof visualProbe === 'string' ? { ...result, visualProbe } : result;
       }
+      page = await watchGamePage(contents);
       await window.loadURL(url.href);
       // With a condition the delay comes after it holds, so the canvas wait itself does not delay.
       await contents.executeJavaScript("new Promise((resolve, reject) => { let observer; const finish = () => { if (!document.querySelector('canvas')) return; observer?.disconnect(); clearTimeout(timeout); setTimeout(resolve, " + (waitFor ? 0 : input.waitMs) + "); }; const timeout = setTimeout(() => { observer?.disconnect(); reject(new Error('No canvas appeared')); }, " + input.timeoutMs + "); observer = new MutationObserver(finish); observer.observe(document.documentElement, { childList: true, subtree: true }); finish(); })");
@@ -71,10 +77,15 @@ export async function captureGamePage(input: GameCaptureInput): Promise<GameWebC
       }
       const image = await contents.capturePage(undefined, { stayHidden: true, stayAwake: true });
       const visualProbe: unknown = await contents.executeJavaScript(GAME_VISUAL_PROBE);
+      const errorText = gamePageErrorText(page);
       return { status: 'passed', pngBase64: image.toPNG().toString('base64'), ...image.getSize(),
-        ...(typeof visualProbe === 'string' ? { visualProbe } : {}) };
+        ...(typeof visualProbe === 'string' ? { visualProbe } : {}), ...(errorText ? { errorText } : {}) };
     };
     return await Promise.race([capture(), new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error('Game capture timed out')), input.timeoutMs); })]);
-  } catch (error) { return { status: 'failed', message: error instanceof Error ? error.message : String(error) }; }
-  finally { clearTimeout(timer); if (!window.isDestroyed()) window.destroy(); }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    // A game that never got as far as a canvas usually said why.
+    return { status: 'failed', message: [message, page && gamePageErrorText(page)].filter(Boolean).join('\n') };
+  }
+  finally { clearTimeout(timer); page?.stop(); if (!window.isDestroyed()) window.destroy(); void emptySession(session); }
 }

@@ -1225,6 +1225,7 @@ export function createChatRunService({
         ? { surface: failure.surface }
         : {}),
       ...(typeof failure.model === 'string' && failure.model ? { model: failure.model } : {}),
+      ...(typeof failure.outputKey === 'string' && failure.outputKey ? { outputKey: failure.outputKey } : {}),
       failedAt: Number.isFinite(failure.failedAt) ? failure.failedAt : Date.now(),
       error: failure.error && typeof failure.error === 'object'
         ? failure.error
@@ -1236,6 +1237,20 @@ export function createChatRunService({
     if (!TERMINAL_RUN_STATUSES.has(run.status)) run.updatedAt = Date.now();
     persistState(run);
     return true;
+  };
+
+  /**
+   * A later task of the same run made the file an earlier one failed to: that work is not missing.
+   * A run that already ended keeps the verdict it published.
+   */
+  const noteMediaTaskDelivered = (runId, outputKey) => {
+    const run = typeof runId === 'string' ? get(runId) : null;
+    if (!run?.mediaTaskFailures?.length || TERMINAL_RUN_STATUSES.has(run.status)) return;
+    const missing = run.mediaTaskFailures.filter((failure) => failure.outputKey !== outputKey);
+    if (missing.length === run.mediaTaskFailures.length) return;
+    run.mediaTaskFailures = missing;
+    run.updatedAt = Date.now();
+    persistState(run);
   };
 
   const persistTerminalState = (run, lifecycleEvidence = run.terminalLifecycle) => {
@@ -2563,6 +2578,7 @@ export function createChatRunService({
     emit,
     persistState,
     noteMediaTaskFailure,
+    noteMediaTaskDelivered,
     setAnalyticsRecovery,
     beginAnalyticsDelivery,
     finalizeAnalyticsDelivery,

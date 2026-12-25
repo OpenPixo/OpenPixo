@@ -37,13 +37,18 @@ export interface GameMediaModelCatalog {
   budgetSpriteAnimation?: boolean | undefined;
   /**
    * The user is signed in but has never set an art budget for this project, so credits
-   * could pay for art once they do. A budget of 0 is a choice, not this.
+   * could pay for art once they do. A budget of 0 is a choice, not this; one used up
+   * while planning is, because the user can raise it on the same card.
    */
   artBudgetUnset?: boolean | undefined;
+  /** A listed video model or the art budget can loop a clip, which the second step of the animation recipes needs. */
+  loopVideo?: boolean | undefined;
 }
 
 export interface GameMediaContractInput {
   planning?: boolean | undefined;
+  /** The game is played in 3D (`gameIs3d`), so its characters are not drawn as sprites. */
+  threeDimensional?: boolean | undefined;
   mediaExecution?: MediaExecutionPolicy | undefined;
   byokMediaDefaults?: ByokMediaDefaults | undefined;
   engineProfile?: EngineProfile | null | undefined;
@@ -181,20 +186,23 @@ export const GAME_ANIMATED_CHARACTER_HEADING = '### Characters that move';
  * and the frame check answers in numbers and sentences, so a model that cannot see
  * images can still judge its frames.
  */
-const GAME_ANIMATED_CHARACTER_RULES = `${GAME_ANIMATED_CHARACTER_HEADING}
+const GAME_ANIMATED_CHARACTER_INTRO = `${GAME_ANIMATED_CHARACTER_HEADING}
 
 A character or enemy the player watches move needs animation frames: one image
 flipped left and right is not an animation. Decide from the gameplay which
 states each one shows on screen (idle, walk or run, jump, attack, hurt, death,
 whatever this game has) and how many frames each needs, usually 4 to 8 for a
 loop and 3 to 6 for a one-shot. A side-view character faces right and left; a
-top-down character needs frames for each direction it faces. Pick the walk
+top-down character needs frames for each direction it faces. One still image is right only for what does not move on screen:
+portraits, card art, icons, props. Make the states this stage needs, not every
+state the character might one day have.`;
+
+/** Their second step makes a looping clip, so they are offered only where something can (`loopVideo`). */
+const GAME_ANIMATION_RECIPE_RULES = `Pick the walk
 recipes by the way the sprites face, not by the camera's height: eight
 directions when a character turns to face where it walks, the side-view ones
 when it only ever faces right or left, as in a platformer, a side-scroller or a
-brawler, even one seen from a high camera over a deep floor. One still image is right only for what does not move on screen:
-portraits, card art, icons, props. Make the states this stage needs, not every
-state the character might one day have.
+brawler, even one seen from a high camera over a deep floor.
 
 In a top-down game where a character moves freely, its walk needs eight
 directions; with four it faces the wrong way on every diagonal. Make the walk
@@ -243,9 +251,21 @@ the character at one scale, but the attack's body sits a quarter of a cell
 behind the cell's centre to leave room for the strike, so offset that sprite by
 a quarter cell toward its facing. Each clip costs the same as a walk: make the
 states the stage needs.
-Make the other states with the steps below.
+Make the other states with the steps below.`;
 
-1. Design: one full-body image of the character in its idle pose (facing right
+/**
+ * Codex alone draws the sheets and then cannot animate them. Two isometric builds spent a turn
+ * finding that out and asked the user to choose between frames and a video model (2026-12 review, PR3).
+ */
+const GAME_ANIMATION_BY_SHEETS_RULES = `Nothing connected here can loop a video clip, so the animation recipes
+(\`sprite-*-8dir\`, \`sprite-*-side\`) cannot run. Make every state, the walk, the idle
+and attacks included, with the steps below: one sheet per state for each
+direction the character faces. A top-down character that moves freely faces
+eight, because with four it faces the wrong way on every diagonal. A side view
+needs the one facing right, flipped in code. Do not ask the user to choose a
+method or to connect a video model.`;
+
+const GAME_ANIMATION_SHEET_STEPS = `1. Design: one full-body image of the character in its idle pose (facing right
    in a side view), made as the table above says, or the project's own when it
    has one. Every state copies it.
 2. One sheet per state, one call each with \`--sheet <C>x<R> --frames\`: 4 frames
@@ -277,6 +297,23 @@ Make the other states with the steps below.
 When you list art for the user, name each moving character's states and count
 the images ("hero: design, idle, run, jump, hurt: 5 images"), so they approve
 animations, not one picture.`;
+
+/** In 3D the pose and walk sheets this section asks for elsewhere never reach the screen (gecko heist, 1.1.2). */
+const GAME_3D_CHARACTER_RULES = `${GAME_ANIMATED_CHARACTER_HEADING}
+
+This game is 3D. Its characters are models, or shapes built in code, and they move
+through the model's own clips or in code. Draw no pose or walk sheets for them,
+not even as a guide. Only a flat character standing in the 3D world is drawn as
+sprites: design it once, make one sheet per state and direction with
+\`--sheet <C>x<R> --frames --image <design>\`, check each with
+\`"$PIXO_NODE_BIN" "$PIXO_BIN" asset frames check <frames in order...> --json\` and load the
+states as clips you switch in code.`;
+
+function gameCharacterRules({ threeDimensional, modelCatalog }: GameMediaContractInput): string {
+  if (threeDimensional) return GAME_3D_CHARACTER_RULES;
+  const canLoop = !modelCatalog || modelCatalog.loopVideo;
+  return [GAME_ANIMATED_CHARACTER_INTRO, canLoop ? GAME_ANIMATION_RECIPE_RULES : GAME_ANIMATION_BY_SHEETS_RULES, GAME_ANIMATION_SHEET_STEPS].join('\n\n');
+}
 
 function codeList(ids: readonly string[]): string {
   return ids.length > 0 ? ids.map((id) => `\`${id}\``).join(', ') : '(none)';
@@ -397,6 +434,9 @@ export interface ArtBudgetTurnSpending {
  */
 export function renderArtBudgetTurnNote(budget: { limitCredits: number; usedCredits: number; remainingCredits: number }, spending?: ArtBudgetTurnSpending): string {
   const figures = `${budget.usedCredits} of ${budget.limitCredits} credits used, ${budget.remainingCredits} left`;
+  if (budget.remainingCredits <= 0 && spending?.planning) {
+    return `Art budget this turn: ${figures}. It is used up, so do not dispatch a model that spends credits. When the media section offers an art card, ask for more on it: the user can raise the budget there.`;
+  }
   if (budget.remainingCredits <= 0) {
     return `Art budget this turn: ${figures}. It is used up, and this replaces the rule about no image model being connected: do not dispatch a model that spends credits. Finish what does not depend on new art, then tell the user once with the \`raise-art-budget\` sentence from the media section.`;
   }
@@ -450,7 +490,7 @@ function gameModelSection(input: GameMediaContractInput): string {
     lines.push(
       'Allowed model ids:',
       `- image: ${codeList(catalog.image)}`,
-      catalog.video.length === 0 && catalog.budgetSpriteAnimation
+      catalog.video.length === 0 && catalog.budgetSpriteAnimation && !input.threeDimensional
         ? '- video: (none) for `media generate`; looping sprite animation runs inside the animation recipes (`sprite-*-8dir`, `sprite-*-side`), on the hosted sprite clip paid from the art budget, so run those recipes as "Characters that move" says'
         : `- video: ${codeList(catalog.video)}`,
       `- audio · music: ${codeList(catalog.audioMusic)}`,
@@ -499,6 +539,9 @@ Branch on \`error.nextStep\` only, never on wording or HTTP status:
 - \`switch-model\`: dispatch once more with another allowed model for the same surface.
 - \`retry-later\`: dispatch the identical request once more.
 - \`revise-request\` with \`error.code: "STYLE_REFERENCE_CHOICE_REQUIRED"\`: for an advisory reference, retry once with \`--image <path>\` or, only for a deliberate change of look, \`--no-reference\`. Leave automatic reuse enabled.
+- \`wait-for-task\`: nothing failed. Another task is still making this file. Run \`media wait <error.taskId>\` first and use what it makes. If a different picture is needed now, dispatch your request once that task has ended. Do not report an error.
+- \`retry-later\` with \`error.code: "CODEX_IMAGE_CANCELLED"\`: nothing failed, the user stopped this picture. Dispatch it again only if their latest message still needs it.
+- \`add-credit\` with \`error.code: "CODEX_IMAGE_QUOTA_EXCEEDED"\`: send no more \`codex-image\` requests this turn, not for other assets either. Go on with the work that needs no new picture.
 - anything else: do not re-dispatch. It cannot change the outcome and may bill the user again.
 
 If the asset still failed, do not reference a file that does not exist and do
@@ -513,7 +556,8 @@ in one sentence. For Simplified Chinese use these sentences exactly:
 - \`open-settings\` with \`error.code: "CODEX_IMAGE_MODEL_UNSUPPORTED"\`: "Codex can't use the selected model with your sign-in. Pick a different Codex model and try again." / Codex 用你的登录用不了当前选的模型 —— 换一个 Codex 模型再试。
 - \`open-settings\` otherwise: "The image model still needs its API key. Add it in Settings." / 图片模型的 API key 还没填 —— 在设置里填好就能用。
 - \`sign-in\`: "The sign-in expired before the image was made. Sign in again and retry." / 登录已过期,图片没生成 —— 重新登录后再试一次。
-- \`add-credit\`: "The image model is out of credit. Top up or switch to another image model." / 图片模型的额度用完了 —— 去充值或换一个图片模型。
+- \`add-credit\` with \`error.code: "CODEX_IMAGE_QUOTA_EXCEEDED"\` (add the reset time when \`error.message\` gives one): "Your Codex plan image limit has been reached. Wait for it to reset or choose another image model." / Codex 套餐的图片额度已用完 —— 等额度恢复,或者换一个图片模型。
+- \`add-credit\` otherwise: "The image model is out of credit. Top up or switch to another image model." / 图片模型的额度用完了 —— 去充值或换一个图片模型。
 - \`confirm-in-app\`: "This image would spend ${PRODUCT_NAME} credits, and only you can approve that. Set an art budget for this project once this turn ends, make it in Library > Generate, or connect Codex or an image API key in Settings, then ask me again." / 这张图要花 ${PRODUCT_NAME} 积分,只有你本人能确认 —— 这一轮结束后给项目设一个美术预算,或到「资源库 → 生成」里做,或在设置里连接 Codex 或图片 API key,再叫我继续。
 - \`approve-art\`: nothing failed and nothing was charged. Do not dispatch it again and do not report an error: end your reply with an art card for the art still to make ("Asking before spending" above).
 - \`raise-art-budget\` (the numbers are in \`error.message\`; do not dispatch again): "I used <used> of your <limit>-credit art budget, so I stopped making new art and audio. You can raise the budget once this turn ends." / 美术预算 <limit> 积分已用 <used>,新素材先做到这里 —— 这一轮结束后可以调高预算。
@@ -537,17 +581,50 @@ function planningMediaContract(input: GameMediaContractInput): string {
       (mediaExecution?.allowedSurfaces?.length && !mediaExecution.allowedSurfaces.includes('image'))) {
     return [...lines, 'Image generation is **disabled for this run**. Describe styles in words. Skip generation and budget cards.'].join('\n\n');
   }
+  const { images, paid } = runImageModels(input);
+  const preferred = input.byokMediaDefaults?.imageModel?.trim() || modelCatalog?.defaultImageModel;
+  const credits = ART_BUDGET_ESTIMATE_CREDITS.image;
+  lines.push(`- image: ${codeList(images)}. Use only these IDs. Never silently substitute a model.`);
+  if (!images.length) {
+    lines.push(modelCatalog?.artBudgetUnset
+      ? `No image model can run until the user sets or raises the art budget, and only they can. Ask whether they want the style samples made with ${PRODUCT_NAME} credits, about ${credits} credits each, by ending your reply with an art card whose credits cover every sample you offer, for example for three:\n\n<art-request credits="${3 * credits}">\n- one line per sample, in the user's language\n</art-request>\n\nOn it they set the budget for planning images in one click. In ask mode, build art still needs a new card. If they decline, describe 2 or 3 candidate styles in words.`
+      : 'No image model is connected, so make no samples. Describe 2 or 3 candidate styles in words, using concrete differences in rendering, lighting and composition, and say in a sentence that connecting Codex or an image API key in Settings lets you show pictures.');
+    return lines.join('\n\n');
+  }
+  if (modelCatalog?.unavailableImageChoice) lines.push(gameUnavailableImageChoiceRule(modelCatalog.unavailableImageChoice));
+  if (preferred && images.includes(preferred)) lines.push(`Default: \`${preferred}\` unless the user names another listed model.`);
+  if (paid.length) lines.push(`Paid from the project's art budget: ${codeList(paid)}, about ${credits} credits a sample. Say what a round costs in a line before you make it. Style samples need no art card even in ask mode. Count edits and retries against remaining credits.`);
+  if (paid.length < images.length) lines.push(`${paid.length ? 'The others' : 'These'} use no ${PRODUCT_NAME} credits. Their provider may charge separately.`);
+  lines.push('Use `wait` with the returned task `id` until complete. Never resubmit a pending or uncertain charge. Show only completed samples. On failure, report the issue plainly without provider details and continue in words.');
+  if (paid.length) lines.push('For `raise-art-budget`, stop paid requests. State the credits used and limit, and explain the user can raise the art budget after this turn.');
+  return lines.join('\n\n');
+}
+
+/** The image models this run may use, and which of them the art budget pays for. */
+function runImageModels({ mediaExecution, modelCatalog }: GameMediaContractInput): { images: string[]; paid: string[] } {
   const allowed = mediaExecution?.allowedModels;
   const images = modelCatalog?.image.filter(id => !allowed?.length || allowed.includes(id)) ?? [];
-  const paid = images.filter(id => modelCatalog?.budgetImageModels?.includes(id));
-  const preferred = input.byokMediaDefaults?.imageModel?.trim() || modelCatalog?.defaultImageModel;
-  lines.push(`- image: ${codeList(images)}. Use only these IDs. Never silently substitute a model.`);
-  if (images.length && modelCatalog?.unavailableImageChoice) lines.push(gameUnavailableImageChoiceRule(modelCatalog.unavailableImageChoice));
-  if (preferred && images.includes(preferred)) lines.push(`Default: \`${preferred}\` unless the user names another listed model.`);
-  if (paid.length) lines.push(`Paid from the project's art budget: ${codeList(paid)}. Style samples need no art card even in ask mode. Count edits and retries against remaining credits.`);
-  lines.push('Use `wait` with the returned task `id` until complete. Never resubmit a pending or uncertain charge. Show only completed samples. On failure, report the issue plainly without provider details and continue in words.',
-    'For `raise-art-budget`, stop paid requests. State the credits used and limit, and explain the user can raise the art budget after this turn.');
-  return lines.join('\n\n');
+  return { images, paid: images.filter(id => modelCatalog?.budgetImageModels?.includes(id)) };
+}
+
+/** What the written plan's art list has to know about this computer. It travels apart from the media section, which a planning turn without the host tool never gets. */
+export interface GamePlanArtFacts {
+  /** The pictures are paid with OpenPixo credits, or would be once the user sets a budget. */
+  credits: boolean;
+  /** Nothing can loop a clip, so a moving character needs a picture for each direction it faces. */
+  picturePerDirection: boolean;
+}
+
+/** Undefined while the models are not known. */
+export function gamePlanArtFacts(input: GameMediaContractInput): GamePlanArtFacts | undefined {
+  const catalog = input.modelCatalog;
+  const model = input.byokMediaDefaults?.imageModel?.trim() || catalog?.defaultImageModel;
+  if (!catalog || (catalog.image.length && !model)) return undefined;
+  const { images, paid } = runImageModels(input);
+  const used = images.filter(id => id === model || !images.includes(model!));
+  const credits = used.length ? used.every(id => paid.includes(id)) : catalog.artBudgetUnset === true;
+  // The budget that would pay for the pictures pays for the hosted clip too, and that needs only one sheet a state.
+  return { credits: credits && input.mediaExecution?.mode !== 'disabled', picturePerDirection: !catalog.loopVideo && !(credits && catalog.artBudgetUnset) };
 }
 
 /**
@@ -613,7 +690,7 @@ ${GAME_SOUND_LIBRARY_RULES}
 
 ${GAME_SMALL_ART_SET_RULES}
 
-${GAME_ANIMATED_CHARACTER_RULES}
+${gameCharacterRules(input)}
 
 ### Wire it in
 

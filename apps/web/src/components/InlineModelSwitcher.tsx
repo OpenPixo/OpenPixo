@@ -59,6 +59,8 @@ interface Props {
   onSignIn?: () => void;
   placement?: 'up' | 'down';
   onOpen?: () => void;
+  /** The list was closed and no model was picked from it. */
+  onDismiss?: () => void;
   openSignal?: number;
 }
 
@@ -81,6 +83,7 @@ export function InlineModelSwitcher({
   onSignIn,
   placement,
   onOpen,
+  onDismiss,
   openSignal,
 }: Props) {
   const t = useT();
@@ -96,6 +99,8 @@ export function InlineModelSwitcher({
   const menuRef = useRef<HTMLDivElement>(null);
   const selectionAnchoredRef = useRef(false);
   const lastOpenSignalRef = useRef(openSignal);
+  /** Whether the list is up, and whether a model was picked from it since it opened. */
+  const visitRef = useRef({ open: false, picked: false });
   const fetchingRef = useRef(new Set<string>());
   const currentAgent = agents.find(
     (agent) => agent.id === resolveAvailableAgentId(config.agentId, agents),
@@ -155,6 +160,12 @@ export function InlineModelSwitcher({
     setOpen(true);
     onOpen?.();
   }, [openSignal, onOpen]);
+
+  useEffect(() => {
+    const visit = visitRef.current;
+    visitRef.current = { open, picked: false };
+    if (visit.open && !open && !visit.picked) onDismiss?.();
+  }, [open, onDismiss]);
 
   // The menu is portalled so composer overflow and stacking cannot clip it.
   useLayoutEffect(() => {
@@ -259,6 +270,7 @@ export function InlineModelSwitcher({
 
   function selectLocal(agent: AgentInfo, model: string) {
     if (!daemonLive || !agent.available) return;
+    visitRef.current.picked = true;
     if (config.mode !== 'daemon') onModeChange('daemon');
     if (config.agentId !== agent.id || config.mode !== 'daemon') onAgentChange(agent.id);
     // An old model's speed tier must not travel to the next model.
@@ -400,6 +412,7 @@ export function InlineModelSwitcher({
                 disabled={!ownKeyConfigured || !onApiModelChange} tabIndex={open ? 0 : -1} title={model.label}
                 data-testid={'inline-model-switcher-api-model-' + model.id}
                 onClick={() => {
+                  visitRef.current.picked = true;
                   if (config.mode !== 'api') onModeChange('api');
                   onApiModelChange?.(model.id);
                   trackExecutionSettingsPopoverClick(analytics.track, {

@@ -137,6 +137,8 @@ function planLines({ plan, view, proposal, proposalProblems }: GamePlanResponse)
     lines.push(`Revision: ${reviewText(proposal.revision)}`);
   } else if (proposalProblems?.length) {
     lines.push('The latest reply reads as a plan but cannot be approved. Ask the agent to fix it:', ...proposalProblems.map(problem => `- ${proposalProblemText(problem)}`));
+  } else if (plan.status === 'planning') {
+    lines.push('No plan to approve right now. A plan can be approved while it is complete and the latest reply of its chat, and no turn is running.');
   }
   return lines.join('\n');
 }

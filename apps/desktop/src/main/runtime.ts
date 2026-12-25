@@ -2510,12 +2510,10 @@ export async function createDesktopRuntime(options: DesktopRuntimeOptions): Prom
     // crash-loop bookkeeping, telemetry, and recovery (mirrors the getURL guard
     // above — a clean teardown must not look like a crash).
     if (gone) return;
-    // A clean-exit is intentional teardown; only a crash / OOM / OS kill feeds
-    // the crash-loop breaker and triggers recovery.
-    const isCrash = details.reason !== "clean-exit";
-    const outcome = isCrash
-      ? rendererCrashLoop.recordCrash(Date.now())
-      : { tripped: false, suppressTelemetry: rendererCrashLoop.isOpen(), justOpened: false };
+    // The window is still open, so its page must come back whatever the reason
+    // says: Windows reports "clean-exit" for a page process that ended with
+    // code 0 in the middle of a run, and that window stayed blank.
+    const outcome = rendererCrashLoop.recordCrash(Date.now());
     // Report every crash up to and including the one that trips the breaker so
     // the loop is visible in analytics, then go quiet — one wedged device must
     // not emit tens of thousands of identical events.
@@ -2526,7 +2524,6 @@ export async function createDesktopRuntime(options: DesktopRuntimeOptions): Prom
         loop_tripped: outcome.tripped,
       });
     }
-    if (!isCrash) return;
     if (outcome.tripped) {
       // Breaker open: stop the poll loop from cycling a deterministic crash.
       // Show the recoverable error screen once (on the opening crash) instead

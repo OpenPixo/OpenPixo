@@ -118,15 +118,24 @@ toolbar: [▶ 运行 | ■ 停止]  [验证]  [试玩 ▾preset]          status
   `/game/verify/latest` or the last playtest. Native engines (Unity, Godot,
   desktop) run in their own window; the stage says so and keeps the last
   screenshot.
+- **One address per game.** A browser keeps saves and best scores for an
+  address, port included, so every run of a project opens on the port of its
+  last run and no other project gets that port. When another program holds it,
+  the run takes a second port, which is remembered too.
+- **Godot** imports the game's files before a run when they changed since the
+  last import or there is none, as in a copied game. A failed import is in the
+  log and the game starts anyway.
 - **After an agent run** that changed files, the daemon sets each changed
   file's modification time to now (from the run's checkpoint diff, content
   untouched) so the running web game's dev server sees every change even if
   its watcher missed the write, then sets `GameRunStatus.refreshedAt`. A new
   value reloads the iframe once. Projects without checkpoints get neither.
+  Undoing a turn or editing a sent message does the same with the restored files.
 - **Run / Verify / Playtest** keep their behaviour and daemon calls; only
   their container changes from `Dialog` to inline sections. Dependency
   install, missing-tool guidance and error details render inline under the
-  toolbar, not in a dialog. Playtest's script editor opens as a sheet from
+  toolbar, not in a dialog. Verify and playtest install missing packages first,
+  the way Run does. Playtest's script editor opens as a sheet from
   试玩 ▾ (it is the one form large enough to need one).
 - **The sample starts at once.** A game whose template ships its run-time
   packages plays while they are installed (root `AGENTS.md`, "First-login
@@ -166,7 +175,9 @@ files    M scripts/player.gd        +12 −3
   (`runtime/chat/turn-assets.ts`); do not invent a second detection rule.
 - **Badge.** Count of changed paths in the active run that the user has not
   opened in 改动 since they appeared. Cleared when the user opens 改动.
-  Never moves the panel.
+  Never moves the panel. While 改动 is hidden, the count comes from the
+  daemon's file events: reading the real list means reading the whole game.
+  A file the project's ignore rules leave out can count until the run ends.
 - **Row click** pushes a diff viewer (text) or a before/after viewer
   (image) in place. Binary non-image files open the current file.
 - **撤销这一轮** calls the existing checkpoint restore with its confirmation;

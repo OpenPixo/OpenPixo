@@ -2947,6 +2947,7 @@ function previewViewportStyle(
       | 'playable_game',
     fn: () => Promise<unknown> | unknown,
     context?: HtmlVersionExportContext | null,
+    doneToast: () => ExportToastState = () => ({ message: t('fileViewer.exportDone'), tone: 'success' }),
   ) => {
     if (!workspaceActive) return;
     const requestId = analytics.newRequestId();
@@ -3043,7 +3044,7 @@ function previewViewportStyle(
               return;
             }
             void finish('success', undefined, result === 'desktop');
-            if (toastFormats.has(format)) setExportToast({ message: t('fileViewer.exportDone'), tone: 'success' });
+            if (toastFormats.has(format)) setExportToast(doneToast());
           },
           (err) => {
             void finish('failed', exportErrorCode(err));
@@ -3058,7 +3059,7 @@ function previewViewportStyle(
           return;
         }
         void finish('success', undefined, out === 'desktop');
-        if (toastFormats.has(format)) setExportToast({ message: t('fileViewer.exportDone'), tone: 'success' });
+        if (toastFormats.has(format)) setExportToast(doneToast());
       }
     } catch (err) {
       void finish('failed', exportErrorCode(err));
@@ -5964,13 +5965,15 @@ useEffect(() => {
       return;
     }
     setReviewExport(null);
+    let rootPaths = false;
     fireShareExport(zip ? 'zip' : 'playable_game', () => exportPlayableGame({
-      projectId, fallbackTitle: exportTitle, ...(zip ? { format: 'zip' } : {}), ...(publicFiles ? { publicFiles } : {}),
+      projectId, fallbackTitle: exportTitle, ...(zip ? { format: 'zip', onRootPaths: () => { rootPaths = true; } } : {}), ...(publicFiles ? { publicFiles } : {}),
     }).catch((err: unknown) => {
+      if ((err as { code?: unknown }).code === 'GAME_EXPORT_PACKAGES_MISSING') throw new LocalizedExportError(t('game.packagesMissing'), true);
       if (!(err instanceof GameExportRefusedError)) throw err;
       const files = `${err.files.slice(0, 5).join(', ')}${err.files.length > 5 ? '…' : ''}`;
       throw new LocalizedExportError(t('fileViewer.exportRefusedFiles', { files }), true);
-    }));
+    }), null, () => rootPaths ? { message: t('fileViewer.exportRootPaths'), tone: 'default', stays: true } : { message: t('fileViewer.exportDone'), tone: 'success' });
   };
   const openDownloadMenu = () => {
     fireArtifactHeaderClick('download_dropdown');
@@ -7014,7 +7017,7 @@ useEffect(() => {
           write action it hosts — `restoreDisabled` includes `viewerOnly` —
           so re-blocking the whole panel only stopped a read-only viewer from
           BROWSING versions (recvq56vFjQKfT). */}
-      {workspaceActive && reviewExport?.project === projectId ? <GameFilesDialog key={projectId} projectId={projectId}
+      {workspaceActive && reviewExport?.project === projectId ? <GameFilesDialog key={projectId} projectId={projectId} forExport
         confirmLabel={t(reviewExport.zip ? 'fileViewer.exportPlayableZip' : 'fileViewer.exportPlayable')}
         onClose={() => setReviewExport(null)} onConfirm={files => runPlayableExport(reviewExport.zip, files)} /> : null}
       {workspaceActive && versionModalOpen && versioningAvailable && typeof document !== 'undefined' ? (

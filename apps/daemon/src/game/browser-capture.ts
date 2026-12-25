@@ -1,7 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Browser, Page } from 'playwright-core';
-import { GAME_ASSERTION_LIMITS, GAME_FAST_CLOCK, GAME_PLAYTEST_LIMITS as limits, GAME_SCREENSHOT_HOST_UNAVAILABLE, GAME_STATE_PROBE,
-  GAME_PLAYTEST_FRAME_QUALITY, GAME_VISUAL_INPUT_PROBE, GAME_VISUAL_PROBE, GAME_VISUAL_TIMEOUT_MS, gameCaptureConditionDeadline, gamePlaytestFps, gamePlaytestKey, isGameSnapshot,
+import { GAME_ASSERTION_LIMITS, GAME_FAST_CLOCK, GAME_PLAYTEST_LIMITS as limits, GAME_POINTER_LOCK, GAME_SCREENSHOT_HOST_UNAVAILABLE, GAME_STATE_PROBE,
+  GAME_PLAYTEST_FRAME_QUALITY, GAME_VISUAL_INPUT_PROBE, GAME_VISUAL_PROBE, GAME_VISUAL_TIMEOUT_MS, gameCaptureConditionDeadline, gameLoadFailure, gamePageErrorText, gamePlaytestFps, gamePlaytestKey, isGameSnapshot,
   parseGameCaptureCondition, parseGameCaptureWait, parseGamePlaytestRequest, waitForGameCaptureCondition,
   parseGameViewport, runGameFastPlaytest, sameGameViewport, type GamePlaytestConsole, type GameSnapshot, type GameWebPlaytestCapture,
   type ParsedGamePlaytestRequest, type GameWebCaptureResult } from '@openpixo/contracts';
@@ -45,9 +45,27 @@ async function launch(end: number): Promise<Browser | undefined> {
   }
 }
 
+type PageWatch = Pick<GameWebPlaytestCapture, 'console' | 'pageErrors'>;
+
+/** Listens from before the game's first script, so an error while it loads counts too. */
+async function watchPage(page: Page, elapsed: () => number = () => 0): Promise<PageWatch> {
+  const messages: GamePlaytestConsole[] = [], pageErrors: string[] = [];
+  page.on('console', message => {
+    const kind = message.type();
+    const { level, text } = gameLoadFailure(message.text(), message.location().url)
+      ?? { level: kind === 'error' || kind === 'assert' ? 'error' as const : kind === 'warning' ? 'warning' as const : 'log' as const, text: message.text() };
+    if (messages.length < limits.consoleMessages || level === 'error') {
+      messages[Math.min(messages.length, limits.consoleMessages - 1)] = { level, text: text.slice(0, limits.messageLength), atMs: elapsed() };
+    }
+  });
+  page.on('pageerror', error => { if (pageErrors.length < limits.pageErrors) pageErrors.push(error.message.slice(0, limits.messageLength)); });
+  await page.addInitScript(GAME_POINTER_LOCK);
+  return { console: messages, pageErrors };
+}
+
 const browserCapture: GameWebCapture = async input => {
   const end = Date.now() + input.timeoutMs;
-  let browser: Browser | undefined, timer: ReturnType<typeof setTimeout> | undefined;
+  let browser: Browser | undefined, timer: ReturnType<typeof setTimeout> | undefined, watch: PageWatch | undefined;
   try {
     const script = input.playtest && parseGamePlaytestRequest(input.playtest);
     const viewport = parseGameViewport(input.viewport ?? script?.viewport);
@@ -78,6 +96,7 @@ const browserCapture: GameWebCapture = async input => {
         const visualProbe: unknown = script.fast ? null : await page.evaluate(GAME_VISUAL_INPUT_PROBE);
         return { status: 'passed', playtest, ...(typeof visualProbe === 'string' ? { visualProbe } : {}) };
       }
+      watch = await watchPage(page);
       await page.goto(input.url);
       await page.locator('canvas').first().waitFor({ state: 'attached' });
       if (input.waitFor) {
@@ -86,30 +105,25 @@ const browserCapture: GameWebCapture = async input => {
       await delay(input.waitMs);
       const visualProbe: unknown = await page.evaluate(GAME_VISUAL_PROBE);
       const pngBase64 = (await page.screenshot({ timeout: Math.max(1, end - Date.now()) })).toString('base64');
-      return { status: 'passed', pngBase64, ...viewport, ...(typeof visualProbe === 'string' ? { visualProbe } : {}) };
+      const errorText = gamePageErrorText(watch);
+      return { status: 'passed', pngBase64, ...viewport, ...(typeof visualProbe === 'string' ? { visualProbe } : {}), ...(errorText ? { errorText } : {}) };
     };
     return await Promise.race([capture(), new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new Error('Game capture timed out')), Math.max(1, end - Date.now()));
     })]);
   } catch (error) {
-    return { status: 'failed', message: error instanceof Error ? error.message : String(error) };
+    const message = error instanceof Error ? error.message : String(error);
+    return { status: 'failed', message: [message, watch && gamePageErrorText(watch)].filter(Boolean).join('\n') };
   } finally { clearTimeout(timer); await browser?.close().catch(() => {}); }
 };
 
 async function replay(page: Page, url: string, script: ParsedGamePlaytestRequest, remainingMs: () => number): Promise<GameWebPlaytestCapture> {
-  const messages: GamePlaytestConsole[] = [], pageErrors: string[] = [], snapshots: GameSnapshot[] = [];
+  const snapshots: GameSnapshot[] = [];
   const frames: GameWebPlaytestCapture['frames'] = [];
   let start = Date.now(), bytes = 0, pending = 1 + script.script.filter(s => 'capture' in s).length;
   let gameTime = 0;
   const elapsed = () => script.fast ? gameTime : Date.now() - start;
-  page.on('console', message => {
-    const kind = message.type();
-    const level = kind === 'error' || kind === 'assert' ? 'error' : kind === 'warning' ? 'warning' : 'log';
-    if (messages.length < limits.consoleMessages || level === 'error') {
-      messages[Math.min(messages.length, limits.consoleMessages - 1)] = { level, text: message.text().slice(0, limits.messageLength), atMs: elapsed() };
-    }
-  });
-  page.on('pageerror', error => { if (pageErrors.length < limits.pageErrors) pageErrors.push(error.message.slice(0, limits.messageLength)); });
+  const { console: messages, pageErrors } = await watchPage(page, elapsed);
   await page.addInitScript(script.fast ? GAME_FAST_CLOCK
     : 'window.__pixoTimes=[]; requestAnimationFrame(function tick(t){if(window.__pixoTimes.length<10000)window.__pixoTimes.push(t);requestAnimationFrame(tick)})');
   await page.goto(url);

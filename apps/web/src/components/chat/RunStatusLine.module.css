@@ -67,6 +67,14 @@
   flex: none;
   color: var(--chat-text-muted);
 }
+/* A saved file's path can be longer than the line. */
+.savedFile {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.stillWorking { flex: none; }
 
 /* 「上面有问题等你回答 ↑」:等用户回答问题表单时,这一行本身变成一颗按钮。
    高度钉在这一行里(20px),不把输入框顶上去。 */

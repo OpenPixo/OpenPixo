@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { finishedGameStage, nextGameStage, parseGameStageLabel, renderNextStageKickoff } from '../src/api/game-stage.js';
+import { finishedGameStage, firstGameStageLabel, kickoffStage, nextGameStage, parseGameStageLabel, renderNextStageKickoff } from '../src/api/game-stage.js';
 
 describe('a build reply\'s stage label', () => {
   it('reads the label the agent opens a build reply with, in either language', () => {
@@ -51,6 +51,42 @@ describe('a build reply\'s stage label', () => {
     expect(finishedGameStage('Running the playtest.\n\nStage 2 of 6: Rooms\n\nAll built.')).toBeNull();
     expect(finishedGameStage('Running the playtest. Stage 2 of 6: Rooms are done.\nStage complete.')).toBeNull();
     expect(finishedGameStage('Rooms are done.\n\nStage complete.')).toBeNull();
+  });
+
+  it('reads a label and a completion line that stand beside a marker of the app', () => {
+    const marker = '<pixo-done key="687cc6f07b22742e"/>', label = { stage: 1, total: 4, locale: 'en' };
+    expect(parseGameStageLabel(`${marker}Stage 1 of 4: Jump\n\nHalf way.`)).toEqual(label);
+    expect(parseGameStageLabel(`${marker}\n\n**Stage 1 of 4: Jump**`)).toEqual(label);
+    expect(finishedGameStage(`${marker}Stage 1 of 4: Jump\n\nDone.\n\nStage complete.`)).toEqual(label);
+    expect(finishedGameStage(`Stage 1 of 4: Jump\n\nStage complete.\n\n<pixo-next value="Go on"/>\n`)).toEqual(label);
+    expect(finishedGameStage(`Stage 1 of 4: Jump\n\n${marker}Stage complete.\n<question-form id="n">{}</question-form>`)).toEqual(label);
+  });
+
+  it('takes the completion line in bold or without its full stop, and nothing else for it', () => {
+    for (const line of ['**Stage complete.**', 'Stage complete', '**Stage complete**.', '*Stage complete.*', 'stage complete.  ']) {
+      expect(finishedGameStage(`Stage 1 of 4: Jump\n\n${line}`), line).toEqual({ stage: 1, total: 4, locale: 'en' });
+    }
+    for (const line of ['阶段完成', '**阶段完成。**', '**阶段完成**。']) expect(finishedGameStage(`阶段 1 / 共 4：跳\n\n${line}`), line).toEqual({ stage: 1, total: 4, locale: 'zh-CN' });
+    for (const line of ['Stage complete?', 'Stage completed.', 'Is this stage complete.', 'Stage complete. Try it.', '- Stage complete.', '还不能算阶段完成。', '阶段完成一半。']) {
+      expect(finishedGameStage(`Stage 1 of 4: Jump\n\n${line}`), line).toBeNull();
+    }
+  });
+
+  it('finds the first label below notes on the work, for a turn that did not finish', () => {
+    expect(firstGameStageLabel('正在等待 `map.png` 生成完成。\n阶段 2 / 共 6：地图\n还差两张图。')).toEqual({ stage: 2, total: 6, locale: 'zh-CN' });
+    expect(firstGameStageLabel('Waiting for Stage 2 of 6: Rooms.\nStill waiting.')).toBeNull();
+    expect(firstGameStageLabel(null)).toBeNull();
+  });
+
+  it('knows which stage a new conversation was opened for', () => {
+    for (const locale of ['en', 'zh-CN'] as const) for (const stage of [1, 2, 4]) for (const total of [4, 12]) {
+      const message = renderNextStageKickoff({ stage, total, locale });
+      expect(kickoffStage(message, total)).toBe(stage);
+      expect(kickoffStage(`${message}\nMore rain, please.`, total)).toBe(stage);
+      expect(kickoffStage(message, total + 1)).toBeNull();
+    }
+    expect(kickoffStage('Build stage 2 of 4', 4)).toBeNull();
+    expect(kickoffStage(undefined, 4)).toBeNull();
   });
 
   it('names the next stage, or none after the last', () => {

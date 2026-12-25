@@ -21,6 +21,21 @@ export interface RegisterProjectCheckpointRoutesDeps extends RouteDeps<'db' | 'a
   planRestored?: PlanRestored;
   /** Whether the app keeps the plan of this game (`GamePlanKeeper.keeps`). */
   planKept?: (projectId: string) => boolean;
+  /** Tells the project's open pages that its undo points changed: `pixo` restores them too. */
+  onListChanged?: (projectId: string) => void;
+  refreshGamePreview?: RefreshGamePreview;
+}
+
+/** Makes a running game serve changed files and reloads its view (`GameRunManager.refresh`). */
+export type RefreshGamePreview = (projectId: string, files: readonly string[]) => Promise<boolean>;
+
+/**
+ * Shows an undo in the game that is running. A dev server says nothing about a picture or sound
+ * that no module imports, so the game would keep the undone one. The undo does not wait for it.
+ */
+export function showRestoredFiles(refresh: RefreshGamePreview | undefined, projectId: string, restoredFiles: readonly CheckpointFileChange[]): void {
+  void refresh?.(projectId, restoredFiles.map(change => change.path))
+    .catch(error => console.warn('[checkpoints] the running game was not refreshed', { projectId, error }));
 }
 
 /** Takes the game's plan back with its files (`GamePlanKeeper.restored`). */
@@ -78,9 +93,15 @@ export function registerProjectCheckpointRoutes(app: Express, ctx: RegisterProje
         const restored = await checkpoints.restore(String(req.params.checkpointId), { scope });
         await recordRestoredVersions(ctx.paths.PROJECTS_DIR, projectId, project.metadata, folder, restored.restoredFiles);
         await restorePlanWith(ctx.planRestored, projectId, restored.checkpoint, scope);
+        ctx.onListChanged?.(projectId);
+        showRestoredFiles(ctx.refreshGamePreview, projectId, restored.restoredFiles);
         res.json(restored);
       }
-      else res.json(await checkpoints.enable());
+      else {
+        const enabled = await checkpoints.enable();
+        ctx.onListChanged?.(projectId);
+        res.json(enabled);
+      }
     } catch (error) {
       if (abandoned.signal.aborted) return;
       if (error instanceof CheckpointError) {

@@ -30,6 +30,10 @@ const REQUEST_MAX_CHARS = 400;
 const FILE_CHANGES_MAX = 40;
 /** The longest the end of a run waits to hear what changed in the game's folder. Whoever asks for the plan waits with it. */
 const CHANGED_WAIT_MS = 10_000;
+/** Notes, and pictures that show how the game should look. No game loads them, so what was played is still the same game. Text in any other folder can be the game's own. */
+const NOTES = /^(?!(?:cmakelists|requirements[^/]*)\.txt$)(?:(?:docs?|notes?|design|art|concepts?|references?)\/(?:.+\/)?)?[^/]+\.(?:md|markdown|txt)$/iu;
+const LOOKS = /^(?:concepts?|references?|art\/references?)\/.+\.(?:png|jpe?g|webp|gif)$/iu;
+const isBesideGame = (name: string) => NOTES.test(name) || LOOKS.test(name);
 
 /** A refusal the user or the agent can read. */
 export class GamePlanError extends Error {
@@ -384,7 +388,8 @@ export class GamePlanKeeper {
       reply: message?.content ?? '',
       request: this.request(open, message?.position, at),
       // A lost run may have built anything.
-      changedGame: !open.readOnly && (!changed || changed.some(name => !isPlanFilePath(name))),
+      wrote: !open.readOnly && (!changed || changed.some(name => !isPlanFilePath(name))),
+      changedGame: !open.readOnly && (!changed || changed.some(name => !isPlanFilePath(name) && !isBesideGame(name))),
       unchecked: succeeded ? await this.unchecked(project, folder, open.runId) : [],
     });
     // Another turn still works from the file, and an edit made outside waits for the user.

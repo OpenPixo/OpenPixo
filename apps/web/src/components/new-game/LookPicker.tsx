@@ -1,5 +1,5 @@
 import { useId, useMemo, useState } from 'react';
-import { Button, Input } from '@openpixo/components';
+import { Button, Textarea } from '@openpixo/components';
 import { GAME_SETUP_LIMITS, type ArtStyle } from '@openpixo/contracts';
 import { Check } from 'lucide-react';
 import { useI18n } from '../../i18n';
@@ -27,9 +27,9 @@ export interface LookPickerProps {
 
 /**
  * The game's look, as pictures to compare. Nothing is required and nothing is
- * final: planning shows samples of the user's own game first. No look is
- * greyed out or hidden for not matching another answer, and every pick is a
- * toggle, so there is always a way back.
+ * final: the look is settled in chat, from samples when the agent can make
+ * them. No look is greyed out or hidden for not matching another answer, and
+ * every pick is a toggle, so there is always a way back.
  */
 export function LookPicker({ looks, loading, failed, onRetry, picked, onPick, direction, onDirection, startsIn = null, disabled }: LookPickerProps) {
   const { t, locale } = useI18n();
@@ -102,13 +102,15 @@ export function LookPicker({ looks, loading, failed, onRetry, picked, onPick, di
         {status}
         {elsewhere.length ? <span className={styles.mismatch}>{' '}{t(startsIn === '2d' ? 'game.look.is3d' : 'game.look.is2d', { looks: names(elsewhere) })}</span> : null}
       </p>
-      <Input
+      <Textarea
         className={styles.direction}
+        rows={1}
         value={direction}
         maxLength={GAME_SETUP_LIMITS.direction}
         aria-label={t('game.look.describe')}
         placeholder={t('game.look.describePlaceholder')}
-        onChange={event => onDirection(event.target.value)}
+        onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) event.preventDefault(); }}
+        onChange={event => onDirection(event.target.value.replace(/\r?\n/g, ' '))}
       />
       {preview}
     </fieldset>

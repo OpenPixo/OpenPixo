@@ -15,6 +15,8 @@ const listActiveChatRuns = vi.fn();
 const listProjectRuns = vi.fn();
 const streamViaDaemon = vi.fn();
 const saveMessage = vi.fn();
+const fetchChatRunStatus = vi.fn();
+const reattachDaemonRun = vi.fn();
 
 const harness = vi.hoisted(() => ({
   onSend: null as null | ((prompt: string, attachments: unknown[]) => unknown),
@@ -32,12 +34,12 @@ vi.mock('../../src/i18n', () => ({
 vi.mock('../../src/providers/daemon', () => ({
   GENERIC_DAEMON_DISCONNECT_CODE: 'GENERIC_DAEMON_DISCONNECT',
   GENERIC_DAEMON_DISCONNECT_MESSAGE: 'daemon stream disconnected before run completed',
-  fetchChatRunStatus: vi.fn().mockResolvedValue(null),
+  fetchChatRunStatus: (...args: unknown[]) => fetchChatRunStatus(...args),
   fetchAmrWalletSnapshot: vi.fn().mockResolvedValue(null),
   listActiveChatRuns: (...args: unknown[]) => listActiveChatRuns(...args),
   listProjectRuns: (...args: unknown[]) => listProjectRuns(...args),
   publishDaemonRunFinishedEvent: vi.fn(),
-  reattachDaemonRun: vi.fn(),
+  reattachDaemonRun: (...args: unknown[]) => reattachDaemonRun(...args),
   streamViaDaemon: (...args: unknown[]) => streamViaDaemon(...args),
 }));
 
@@ -100,10 +102,9 @@ interface StreamHandlers {
   onDone: (text?: string) => void;
 }
 
-/** Renders with real timers, starts a run, and only then hands time to the test. */
-async function startRun(): Promise<StreamHandlers> {
+function renderProject(messages: ChatMessage[]) {
   listConversations.mockResolvedValue([{ id: 'conv-1', title: 'Conversation' }]);
-  listMessages.mockResolvedValue([]);
+  listMessages.mockResolvedValue(messages);
   loadTabs.mockResolvedValue({ tabs: [], active: null, hasSavedState: false });
   fetchProjectFiles.mockResolvedValue([]);
   fetchSkill.mockResolvedValue(null);
@@ -111,13 +112,6 @@ async function startRun(): Promise<StreamHandlers> {
   listActiveChatRuns.mockResolvedValue([]);
   listProjectRuns.mockResolvedValue([]);
   saveMessage.mockResolvedValue(undefined);
-
-  let handlers: StreamHandlers | null = null;
-  streamViaDaemon.mockImplementation(async (options: any) => {
-    options.onRunCreated('run-1');
-    handlers = options.handlers;
-    return new Promise<void>(() => {});
-  });
 
   const project = { id: 'project-1', name: 'Project', skillId: null } as never;
   render(
@@ -143,8 +137,38 @@ async function startRun(): Promise<StreamHandlers> {
       onProjectsRefresh={() => {}}
     />,
   );
+}
+
+/** Renders with real timers, starts a run, and only then hands time to the test. */
+async function startRun(): Promise<StreamHandlers> {
+  let handlers: StreamHandlers | null = null;
+  fetchChatRunStatus.mockResolvedValue(null);
+  streamViaDaemon.mockImplementation(async (options: any) => {
+    options.onRunCreated('run-1');
+    handlers = options.handlers;
+    return new Promise<void>(() => {});
+  });
+  renderProject([]);
   await waitFor(() => expect(harness.onSend).toBeTruthy());
   await act(async () => { await harness.onSend!('make a game', []); });
+  await waitFor(() => expect(handlers).toBeTruthy());
+  vi.useFakeTimers();
+  saveMessage.mockClear();
+  return handlers!;
+}
+
+/** The same project opened again while its run goes on. */
+async function reopenDuringRun(): Promise<StreamHandlers> {
+  let handlers: StreamHandlers | null = null;
+  fetchChatRunStatus.mockResolvedValue({ id: 'run-1', status: 'running', createdAt: 1, updatedAt: 1 });
+  reattachDaemonRun.mockImplementation(async (options: any) => {
+    handlers = options.handlers;
+    return new Promise<void>(() => {});
+  });
+  renderProject([
+    { id: 'user-1', role: 'user', content: 'make a game', createdAt: 1 },
+    { id: 'reply-1', role: 'assistant', content: '', agentId: 'agent-1', runId: 'run-1', runStatus: 'running', createdAt: 2, startedAt: 2, events: [] },
+  ]);
   await waitFor(() => expect(handlers).toBeTruthy());
   vi.useFakeTimers();
   saveMessage.mockClear();
@@ -233,6 +257,38 @@ describe('persisting the assistant message while it streams', () => {
     await advance(1);
     expect(assistantSaves()).toHaveLength(1);
     expect(assistantSaves()[0]!.message.events).toHaveLength(2_001);
+  });
+
+  it('writes as rarely after the project was opened again during the run', async () => {
+    const handlers = await reopenDuringRun();
+    await act(async () => { pushEvents(handlers, 2_000); });
+    await advance(10_000);
+    saveMessage.mockClear();
+
+    for (let tick = 0; tick < 100; tick += 1) {
+      await act(async () => { pushEvents(handlers, 1); });
+      await advance(100);
+    }
+    // A flat 500 ms window makes 20 writes in these 10 s.
+    expect(assistantSaves().length).toBeGreaterThan(0);
+    expect(assistantSaves().length).toBeLessThanOrEqual(2);
+    expect(assistantSaves().every(({ options }) => options?.outputFromDaemon === true)).toBe(true);
+  });
+
+  it('leaves the reply to the daemon while the run goes on, and saves all of it at the end', async () => {
+    const handlers = await startRun();
+    await act(async () => { pushEvents(handlers, 60); });
+    await advance(5_000);
+    expect(assistantSaves().length).toBeGreaterThan(0);
+    expect(assistantSaves().every(({ options }) => options?.outputFromDaemon === true)).toBe(true);
+    saveMessage.mockClear();
+
+    await act(async () => {
+      handlers.onDone('done');
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    expect(assistantSaves().length).toBeGreaterThan(0);
+    expect(assistantSaves().some(({ options }) => options?.outputFromDaemon)).toBe(false);
   });
 
   it('writes the terminal message without waiting for the window', async () => {

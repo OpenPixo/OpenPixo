@@ -32,6 +32,8 @@ export interface GameRunRoutesHandle {
     stop(projectId: string): Promise<void>;
     /** Makes the game Run started serve these changed files (relative to its folder) and reloads its view. */
     refresh(projectId: string, files: readonly string[]): Promise<boolean>;
+    /** Installs the game's packages, joining an install that is under way, and waits for it. */
+    installPackages(projectId: string): Promise<GameInstallDepsResult>;
   };
 }
 
@@ -72,13 +74,15 @@ export function registerGameRunRoutes(app: Express, ctx: RegisterGameRunRoutesDe
     return packages && {
       packages,
       watch: onChange => subscribeFileEvents(ctx.paths.PROJECTS_DIR, id, event => onChange(event.path), { metadata }).unsubscribe,
-      install: async () => {
-        if (disposed) return { status: 'failed', reasonCode: 'INSTALL_CANCELLED' };
-        const entry = beginInstall(id);
-        await entry.pending;
-        return entry.result;
-      },
+      install: () => installPackages(id),
     };
+  }
+
+  async function installPackages(id: string): Promise<GameInstallDepsResult> {
+    if (disposed) return { status: 'failed', reasonCode: 'INSTALL_CANCELLED' };
+    const entry = beginInstall(id);
+    await entry.pending;
+    return entry.result;
   }
 
   /** Joins the install that is under way, or starts one. */
@@ -210,5 +214,6 @@ export function registerGameRunRoutes(app: Express, ctx: RegisterGameRunRoutesDe
       await Promise.allSettled([manager.stop(projectId), install?.pending]);
     },
     refresh: (projectId: string, files: readonly string[]) => manager.refresh(projectId, files),
+    installPackages,
   } });
 }

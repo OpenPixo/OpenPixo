@@ -36,6 +36,8 @@ export interface TurnPolicy {
 
 const REVIEW_TOOL_PROMPT = '## Planning tools\nInspect project files with the structured plan tool (pixo_plan) when available. Its planEdit action is the one change this turn can make: it edits the approved plan when the user asks for that. No shell, external tools or other project changes.';
 const PLANNING_TOOL_PROMPT = '## Planning tools\nUse only the structured plan tool (pixo_plan) for project inspection, concept images, style and look. Translate any CLI examples into its named actions. No shell or external tools. If the tool is unavailable, continue in chat and explain which samples or checks are missing.';
+/** For a runtime that cannot load it. The game prompt's Art step says when the samples come. */
+const PLANNING_PROMPT_WITHOUT_TOOL = '## Planning tools\nRead project files and reference images with your own read-only tools. No commands, no changes. Follow the Art step for samples.';
 const REVIEW_MODE_NOTE = 'Plan mode: review only. Wait for the user to request execution.';
 
 const isMode = (value: unknown): value is ChatSessionMode => value === 'chat' || value === 'design' || value === 'plan';
@@ -64,6 +66,11 @@ export function resolveTurnPolicy(input: {
     toolPrompt: kind === 'review' ? REVIEW_TOOL_PROMPT : kind === 'planning' ? PLANNING_TOOL_PROMPT : null,
     modeNote: kind === 'review' ? REVIEW_MODE_NOTE : null,
   };
+}
+
+/** The turn's `toolPrompt`, once the runtime is known to have the planning tool or not (`readOnlyTurnHasPlanTool`). */
+export function turnToolPrompt(turn: Pick<TurnPolicy, 'kind' | 'toolPrompt'>, hasPlanTool: boolean): string | null {
+  return turn.kind === 'planning' && !hasPlanTool ? PLANNING_PROMPT_WITHOUT_TOOL : turn.toolPrompt;
 }
 
 export interface TurnApproval {

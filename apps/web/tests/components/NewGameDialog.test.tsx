@@ -123,9 +123,10 @@ const looks = [
   look('low-poly-3d', 'Low-poly 3D', ['3d'], ['3d']), look('painted-fantasy', 'Painted Fantasy', ['2d'], ['painted']),
 ];
 
-/** The engine row, once the starters have loaded. */
+/** The engine row, once the starters and the suggested folder have loaded: Create does nothing before that. */
 async function engineRow() {
   await waitFor(() => expect(screen.getByTestId('engine-now').querySelector('strong')).toBeTruthy());
+  await act(async () => {});
   return screen.getByTestId('engine-now');
 }
 function selectedStarter() {
@@ -539,6 +540,43 @@ describe('NewGameDialog (1-screen launcher)', () => {
     });
   });
 
+  describe('an idea that says 3D', () => {
+    const write = (idea: string) => fireEvent.change(screen.getByTestId('new-game-idea'), { target: { value: idea } });
+    const line = () => screen.getByTestId('engine-now').textContent;
+
+    it('starts on the 3D engine and says why, until a view, a look or the user decides', async () => {
+      render(<NewGameDialog initialPrompt="A small cosy 3D exploration game" onClose={vi.fn()} onCreated={vi.fn()} />);
+      await engineRow();
+      expect(line()).toBe(`Three.js · 3D${en['game.engine.autoFor3d']}`);
+
+      write('A small cosy exploration game, not 3D');
+      expect(line()).toBe(`Phaser 3 · 2D${en['game.engine.auto']}`);
+      fireEvent.change(screen.getByLabelText(en['game.look.describe']), { target: { value: 'a real 3D world in soft colours' } });
+      write('A small cosy exploration game');
+      expect(line()).toBe(`Three.js · 3D${en['game.engine.autoFor3d']}`);
+
+      // A picked look is the clearer answer, and so is a view.
+      const pixel = await screen.findByTestId('look-pixel-16-bit');
+      fireEvent.click(pixel);
+      expect(line()).toBe(`Phaser 3 · 2D${en['game.engine.auto']}`);
+      fireEvent.click(pixel);
+      fireEvent.click(screen.getByRole('button', { name: en['game.launcher.moreSettings'] }));
+      fireEvent.change(screen.getByLabelText(en['game.launcher.optionalPerspective']), { target: { value: 'side-2d' } });
+      expect(line()).toBe(`Phaser 3 · 2D${en['game.engine.auto']}`);
+    });
+
+    it('never overrides the engine the user picked', async () => {
+      vi.mocked(createGameFromTemplate).mockResolvedValue(created);
+      render(<NewGameDialog onClose={vi.fn()} onCreated={vi.fn()} />);
+      await showEngines();
+      fireEvent.click(screen.getByRole('radio', { name: 'Phaser 3 · 2D' }));
+      write('一个 3D 的跑酷游戏');
+      expect(line()).toBe(`Phaser 3 · 2D${en['game.engine.yours']}`);
+      fireEvent.click(screen.getByTestId('new-game-submit'));
+      await waitFor(() => expect(createGameFromTemplate).toHaveBeenCalledWith(expect.objectContaining({ templateId: 'phaser3-vite' }), undefined));
+    });
+  });
+
   it('lays the engines out at once for someone experienced', async () => {
     vi.mocked(fetchDaemonConfig).mockResolvedValue({ gameExperience: 'experienced' });
     render(<NewGameDialog onClose={vi.fn()} onCreated={vi.fn()} />);
@@ -603,6 +641,84 @@ describe('NewGameDialog (1-screen launcher)', () => {
     expect(prompt).toContain('assets/packs/otome-city-night-ui/PACK.md');
     expect(prompt).toContain('Sora');
     await waitFor(() => expect(onCreated).toHaveBeenCalled());
+  });
+
+  describe('a pack or character that could not be added', () => {
+    const installedPack = {
+      name: cityNightPack.name, pluginId: cityNightPack.name, version: cityNightPack.version,
+      projectId: 'game-id', folder: 'assets/packs/city-night', warnings: [],
+    };
+    const installedSora = {
+      characterId: readyMotionChar.id, slug: 'sora', name: 'Sora', file: 'assets/motion/sora.pxmo',
+      engine: 'phaser' as const, player: [], playerState: 'written' as const, usage: '',
+    };
+    const sent = () => sessionStorage.getItem('pixo:auto-send-prompt:game-id') ?? '';
+    async function make(onCreated = vi.fn()) {
+      vi.mocked(fetchMotionCharacters).mockResolvedValue({ characters: [readyMotionChar], suggestions: [] });
+      vi.mocked(createGameFromTemplate).mockResolvedValue(created);
+      render(<NewGameDialog initialPack={cityNightPack} initialPrompt="A night city story" onClose={vi.fn()} onCreated={onCreated} />);
+      await engineRow();
+      fireEvent.click(await screen.findByTestId('new-game-pick-motion'));
+      fireEvent.click(await screen.findByRole('button', { name: /Sora/ }));
+      fireEvent.click(screen.getByTestId('new-game-submit'));
+      return onCreated;
+    }
+
+    it('is named, and the agent is told only about what is there', async () => {
+      vi.mocked(installStoreItem).mockRejectedValue(new Error('offline'));
+      vi.mocked(installMotion).mockResolvedValue(installedSora);
+      const onCreated = await make();
+      expect((await screen.findByRole('alert')).textContent).toBe(translate('game.launcher.assetsFailed', { names: 'City Night Otome UI' }));
+      expect(onCreated).not.toHaveBeenCalled();
+      expect((screen.getByTestId('new-game-idea') as HTMLTextAreaElement).disabled).toBe(true);
+      expect(screen.getByTestId('new-game-pack-banner').textContent).not.toContain(en['game.launcher.packAttached']);
+      fireEvent.click(screen.getByRole('button', { name: en['game.launcher.openGame'] }));
+      await waitFor(() => expect(onCreated).toHaveBeenCalledOnce());
+      expect(sent()).toContain('A night city story');
+      expect(sent()).toContain('Sora');
+      expect(sent()).not.toContain('City Night');
+    });
+
+    it('can be tried again alone, and the game opens once it is there', async () => {
+      vi.mocked(installStoreItem).mockRejectedValueOnce(new Error('offline')).mockResolvedValue(installedPack);
+      vi.mocked(installMotion).mockRejectedValueOnce(new Error('offline')).mockRejectedValueOnce(new Error('offline')).mockResolvedValue(installedSora);
+      const onCreated = await make();
+      expect((await screen.findByRole('alert')).textContent).toBe(translate('game.launcher.assetsFailed', { names: 'City Night Otome UI and Sora' }));
+      const again = () => fireEvent.click(screen.getByRole('button', { name: en['game.launcher.assetsRetry'] }));
+      again();
+      await waitFor(() => expect(screen.getByRole('alert').textContent).toBe(translate('game.launcher.assetsFailed', { names: 'Sora' })));
+      expect(onCreated).not.toHaveBeenCalled();
+      again();
+      await waitFor(() => expect(onCreated).toHaveBeenCalledOnce());
+      expect(installStoreItem).toHaveBeenCalledTimes(2);
+      expect(createGameFromTemplate).toHaveBeenCalledTimes(1);
+      expect(sent()).toContain('assets/packs/city-night/PACK.md');
+      expect(sent()).toContain('Sora');
+    });
+
+    it('never makes a second game when opening the first one fails', async () => {
+      vi.mocked(installStoreItem).mockResolvedValue(installedPack);
+      vi.mocked(installMotion).mockResolvedValue(installedSora);
+      const onCreated = await make(vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(undefined));
+      expect((await screen.findByRole('alert')).textContent).toBe(en['store.action.openFailed']);
+      expect(screen.queryByRole('button', { name: en['game.launcher.assetsRetry'] })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: en['game.launcher.openGame'] }));
+      await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(2));
+      expect(createGameFromTemplate).toHaveBeenCalledTimes(1);
+    });
+
+    it('says before the game is made that a pack needs a sign-in, and offers it', async () => {
+      session = account(null);
+      const view = render(<NewGameDialog initialPack={cityNightPack} onClose={vi.fn()} onCreated={vi.fn()} />);
+      const banner = await screen.findByTestId('new-game-pack-banner');
+      expect(banner.textContent).toContain(en['workshop.pack.signInHint']);
+      expect(banner.textContent).not.toContain(en['game.launcher.packAttached']);
+      fireEvent.click(within(banner).getByRole('button', { name: en['account.signIn'] }));
+      expect(await screen.findByRole('dialog', { name: en['onboarding.accountTitle'] })).toBeTruthy();
+      session = account('one');
+      view.rerender(<NewGameDialog initialPack={cityNightPack} onClose={vi.fn()} onCreated={vi.fn()} />);
+      expect(banner.textContent).toContain(en['game.launcher.packAttached']);
+    });
   });
 
   it('takes only the moving characters the chosen engine can play, and says why the others stay out', async () => {
@@ -735,7 +851,7 @@ describe('NewGameDialog (1-screen launcher)', () => {
     render(<NewGameDialog onClose={vi.fn()} onCreated={vi.fn()} />);
     await engineRow();
     const toggle = screen.getByRole('button', { name: en['game.launcher.moreSettings'] });
-    const saveTo = screen.getByTitle('C:\\Games\\my-game');
+    const saveTo = await screen.findByTitle('C:\\Games\\my-game');
     fireEvent.click(saveTo);
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
     fireEvent.click(toggle);
@@ -875,6 +991,45 @@ describe('NewGameDialog (1-screen launcher)', () => {
     expect(sessionStorage.getItem('pixo:auto-send-prompt:game-id')).toBe('A neon stealth tactics game');
   });
 
+  describe('a long idea', () => {
+    const idea = `${'You carry a lantern through ten rooms of a dark temple and wake its guardians. '.repeat(8)}The end is a calm garden.`;
+    const field = () => screen.getByTestId('new-game-idea') as HTMLTextAreaElement;
+    const sent = () => sessionStorage.getItem('pixo:auto-send-prompt:game-id');
+    async function submit() {
+      await engineRow();
+      fireEvent.click(screen.getByTestId('new-game-submit'));
+      await waitFor(() => expect(createGameFromTemplate).toHaveBeenCalled());
+      await waitFor(() => expect(sent()).toBeTruthy());
+      return vi.mocked(createGameFromTemplate).mock.calls[0]![0].setup!.pitch!;
+    }
+    beforeEach(() => { vi.mocked(createGameFromTemplate).mockResolvedValue(created); });
+
+    // 2026-12-25: 601 to 655 characters typed on Home were shown and stored as the first 400.
+    it('typed on Home is shown and sent in full, and stored short', async () => {
+      render(<NewGameDialog initialPrompt={idea} onClose={vi.fn()} onCreated={vi.fn()} />);
+      expect(field().value).toBe(idea);
+      const pitch = await submit();
+      expect(sent()).toBe(idea);
+      expect(pitch.length).toBeLessThanOrEqual(400);
+      expect(pitch).toMatch(/guardians\. …$/);
+    });
+
+    it('typed in the window has no limit, and is sent in full', async () => {
+      render(<NewGameDialog onClose={vi.fn()} onCreated={vi.fn()} />);
+      expect(field().maxLength).toBe(-1);
+      fireEvent.change(field(), { target: { value: idea } });
+      await submit();
+      expect(sent()).toBe(idea);
+    });
+
+    it('changed in the window is what the agent gets, not the text from Home', async () => {
+      render(<NewGameDialog initialPrompt="A zombie shooter" onClose={vi.fn()} onCreated={vi.fn()} />);
+      fireEvent.change(field(), { target: { value: 'A calm farming game' } });
+      expect(await submit()).toBe('A calm farming game');
+      expect(sent()).toBe('A calm farming game');
+    });
+  });
+
   it('says so when a reference image could not be added, before opening the game', async () => {
     const file = new File(['png'], 'mood.png', { type: 'image/png' });
     vi.stubGlobal('URL', { ...URL, createObjectURL: vi.fn(() => 'blob:mood'), revokeObjectURL: vi.fn() });
@@ -1010,11 +1165,62 @@ describe('NewGameDialog (1-screen launcher)', () => {
     await waitFor(() => expect(revokeObjectURL).toHaveBeenCalledWith('blob:mood'));
   });
 
-  it('auto-reveals More Settings when the target folder already exists', async () => {
-    vi.mocked(checkGameTarget).mockResolvedValue({ status: 'exists', target: 'C:\\Games\\my-game' });
-    render(<NewGameDialog onClose={vi.fn()} onCreated={vi.fn()} />);
-    await waitFor(() => expect(screen.getByTestId('new-game-more').getAttribute('data-open')).toBe('true'));
-    expect(screen.getByText(en['game.dialog.nameExists'])).toBeTruthy();
+  describe('a folder name that is taken', () => {
+    const taken = (...names: string[]) => vi.mocked(checkGameTarget).mockImplementation(async input => ({
+      status: names.includes(input.name) ? 'exists' : 'available', target: `${input.parentDir}\\${input.name}`,
+    }));
+    const nameField = () => screen.getByLabelText(en['game.dialog.name']) as HTMLInputElement;
+
+    it('takes the next free one by itself when the user typed none', async () => {
+      taken('my-game', 'my-game-2');
+      vi.mocked(createGameFromTemplate).mockResolvedValue(created);
+      render(<NewGameDialog onClose={vi.fn()} onCreated={vi.fn()} />);
+      await engineRow();
+      await waitFor(() => expect(screen.getByTestId('new-game-target').textContent).toBe('C:\\Games\\my-game-3'));
+      expect(screen.getByTestId('new-game-more').getAttribute('data-open')).not.toBe('true');
+      expect(screen.queryByText(en['game.dialog.nameExists'])).toBeNull();
+      expect(nameField().placeholder).toBe('my-game-3');
+      fireEvent.click(screen.getByTestId('new-game-submit'));
+      await waitFor(() => expect(createGameFromTemplate).toHaveBeenCalledWith(expect.objectContaining({ name: 'my-game-3' }), undefined));
+    });
+
+    it('also numbers a title used before, pressed before the check has answered', async () => {
+      taken('Fox');
+      vi.mocked(createGameFromTemplate).mockResolvedValue(created);
+      render(<NewGameDialog onClose={vi.fn()} onCreated={vi.fn()} />);
+      await engineRow();
+      fireEvent.change(screen.getByLabelText(en['game.launcher.optionalTitle']), { target: { value: 'Fox' } });
+      fireEvent.click(screen.getByTestId('new-game-submit'));
+      await waitFor(() => expect(createGameFromTemplate).toHaveBeenCalledWith(expect.objectContaining({ name: 'Fox-2' }), undefined));
+    });
+
+    it('looks again when the free name is taken just before the game is made', async () => {
+      const names: string[] = [];
+      vi.mocked(createGameFromTemplate).mockImplementation(async input => {
+        names.push(input.name);
+        if (names.length > 1) return created;
+        taken('my-game');
+        throw new GameTemplateRequestError('Folder already exists', 409, 'TARGET_EXISTS');
+      });
+      const onCreated = vi.fn();
+      render(<NewGameDialog onClose={vi.fn()} onCreated={onCreated} />);
+      await engineRow();
+      fireEvent.click(screen.getByTestId('new-game-submit'));
+      await waitFor(() => expect(onCreated).toHaveBeenCalled());
+      expect(names).toEqual(['my-game', 'my-game-2']);
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('still says so about a name the user typed', async () => {
+      taken('Fox');
+      render(<NewGameDialog onClose={vi.fn()} onCreated={vi.fn()} />);
+      await engineRow();
+      fireEvent.change(nameField(), { target: { value: 'Fox' } });
+      await waitFor(() => expect(screen.getByTestId('new-game-more').getAttribute('data-open')).toBe('true'));
+      expect(screen.getByText(en['game.dialog.nameExists'])).toBeTruthy();
+      fireEvent.click(screen.getByTestId('new-game-submit'));
+      expect(createGameFromTemplate).not.toHaveBeenCalled();
+    });
   });
 
   it('maps a daemon reason into Chinese and keeps unknown details in a disclosure', async () => {

@@ -1,11 +1,15 @@
 // Run with Node 24, without Phaser, assets, timers or an installed package tree.
-import { Run } from './model.ts';
+import { Run, runSeed } from './model.ts';
 
 function check(ok: boolean, name: string) {
   if (!ok) throw new Error('SURVIVORS CHECK failed: ' + name);
 }
 
 const frame = 1 / 60;
+
+// Two starts must differ. Only a seed in the address repeats a run.
+check(runSeed('', () => 0.25) !== runSeed('', () => 0.5), 'new shuffle per run');
+check(runSeed('?seed=7') === 7 && runSeed('?seed=0') === 0 && runSeed('?seed=x', () => 0) === 0, 'seed from the address');
 
 // Replay at different display rates with the same seed and diagonal input.
 const slow = new Run(23), fast = new Run(23);

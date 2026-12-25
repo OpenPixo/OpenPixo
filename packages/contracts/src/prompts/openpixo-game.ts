@@ -1,4 +1,4 @@
-import { GAME_MEDIA_CONTRACT_HEADING, renderGameMediaGenerationContract } from './media-contract.js';
+import { GAME_MEDIA_CONTRACT_HEADING, renderGameMediaGenerationContract, type GamePlanArtFacts } from './media-contract.js';
 import { normalizePromptLocale, promptLanguageName } from './ui-locale.js';
 import { utf8Bytes } from './skill-index.js';
 import { INTEGRATIONS } from '../settings-nav.js';
@@ -53,9 +53,11 @@ export {
   GAME_SMALL_ART_SET_HEADING,
   renderArtBudgetTurnNote,
   type ArtBudgetTurnSpending,
+  gamePlanArtFacts,
   renderGameMediaGenerationContract,
   type GameMediaContractInput,
   type GameMediaModelCatalog,
+  type GamePlanArtFacts,
 } from './media-contract.js';
 
 /** One installed recipe as the game prompt lists it; the daemon fills these from its recipe catalogue. */
@@ -75,6 +77,10 @@ export interface GameProjectPromptInput {
   gameSetup?: GameProjectSetup | null | undefined;
   /** `metadata.gamePlan` plus the daemon's engine and style facts; absent on a project that needs no plan. */
   gamePlan?: GamePlanPromptInput | null | undefined;
+  /** `metadata.templateId`: the starter the project was made with. */
+  templateId?: string | null | undefined;
+  /** What the plan's art list says about credits and directions (`gamePlanArtFacts`); absent: not known. */
+  planArt?: GamePlanArtFacts | undefined;
   /** App config `gameExperience`: whether the user has made a game before. Absent: not asked yet. */
   gameExperience?: GameExperience | null | undefined;
   baseDir?: string | undefined;
@@ -663,6 +669,7 @@ export function renderGameSetupBlock(setup: GameProjectSetup | null | undefined,
   else if (setup.studio) lines.push(`- Developer: ${setup.studio}`);
   if (setup.genre) lines.push(`- Genre: ${setup.genre}`);
   if (setup.perspective) lines.push(`- Perspective: ${PERSPECTIVE_NAMES[setup.perspective]}`);
+  else if (planning) lines.push('- View: not decided. Settle it in step 1.');
   for (const fact of architectureFacts(setup.architecture)) lines.push(`- ${fact}`);
   if (setup.modules?.length) lines.push(`- Requested gameplay helpers: ${setup.modules.join(', ')}`);
   if (setup.pitch) lines.push(`- Pitch: ${setup.pitch}`);
@@ -704,7 +711,7 @@ export function renderGameSetupBlock(setup: GameProjectSetup | null | undefined,
   if (!lines.length && !defaults.length) return '';
   const intro = planning
     ? 'The user chose these during project setup, often quickly. While planning they are starting points to confirm with the user, not settled facts: say what you took from them and let the user confirm or correct it, as "New game plan" says. What the user confirms becomes a requirement. Once building, configure the project to match (window or viewport size, scaling and filtering, input mappings, target export) before building features. A palette listed here is one the user set, so keep new assets on it and on the pixel grid.'
-    : 'The user chose these during project setup. Treat them as requirements unless the user changes them in chat. When the project is not configured this way yet (window or viewport size, scaling and filtering, input mappings, target export), configure it before building features, and keep new assets on the stated palette and pixel grid.';
+    : `The user chose these during project setup. Treat them as requirements unless the user changes them in chat.${canRunTools ? ' When the project is not configured this way yet (window or viewport size, scaling and filtering, input mappings, target export), configure it before building features, and keep new assets on the stated palette and pixel grid.' : ''}`;
   return [
     GAME_SETUP_BLOCK_HEADING,
     '',
@@ -770,6 +777,19 @@ function engineIsKnown(profile: EngineProfile | null | undefined): profile is En
   return Boolean(profile) && profile!.engine !== 'unknown' && profile!.confidence !== 'unknown';
 }
 
+type GameFacts = Pick<GameProjectPromptInput, 'gameSetup' | 'templateId' | 'engineProfile' | 'gamePlan'>;
+
+/**
+ * Whether the game is played in 3D: by the view the user chose, else by the starter the approved
+ * plan names, else by the project's own. Flat characters in a 3D scene (`hd-2d`) are drawn like any 2D game's.
+ */
+export function gameIs3d(game: GameFacts): boolean {
+  if (game.gameSetup?.perspective) return game.gameSetup.perspective.endsWith('-3d');
+  const [planned] = plannedStarters(game);
+  if (planned) return planned.templates.every(template => template.perspectives?.some(view => view.endsWith('-3d')));
+  return game.templateId === 'godot4-3d' || game.engineProfile?.engine === 'threejs';
+}
+
 /** Keep installed engines without any starters, but drop starters that the setup rules out. */
 function compatibleEngineOptions(options: readonly GameEngineOption[], setup?: GameProjectSetup | null) {
   if (!setup) return options;
@@ -780,6 +800,45 @@ function compatibleEngineOptions(options: readonly GameEngineOption[], setup?: G
       gameTemplateMatchesSetup({ ...template, engine: option.engine }, setup));
     return templates.length ? [{ ...option, templates }] : [];
   });
+}
+
+/** The plain starters that can take the place of the project's own: `fits` says which are worth offering. */
+function otherStarters(options: readonly GameEngineOption[], fits: (template: GameEngineOption['templates'][number], option: GameEngineOption) => boolean): GameEngineOption[] {
+  return options.flatMap(option => {
+    const templates = option.templates.filter(template => !template.genres?.length && fits(template, option));
+    return templates.length ? [{ ...option, templates }] : [];
+  });
+}
+
+/** The engine line planning asks for when the user takes another starter: "Engine: Three.js (`threejs-vite`)", "引擎：…". */
+const PLAN_ENGINE_LINE = /^[\s>#*-]*(?:engine|引擎)[^\n:：]{0,12}[:：](.*\p{L}.*)$/gimu;
+const PLAN_SWITCH = /\b(?:from|switch|replac|chang|mov)|->|[→换改]/iu;
+
+/** What to build from when the approved plan names another starter than the project's own; empty when it does not. */
+function plannedStarters({ gamePlan, gameSetup, engineProfile, templateId }: GameFacts): GameEngineOption[] {
+  if (gamePlan?.status !== 'approved' || !templateId || !engineIsKnown(engineProfile)) return [];
+  const { engine } = engineProfile;
+  const all = gamePlan.engineOptions ?? [];
+  const options = compatibleEngineOptions(all, gameSetup);
+  const plan = gamePlan.approvedPlan ?? '';
+  const lines = [...plan.matchAll(PLAN_ENGINE_LINE)].map(line => line[1]);
+  const text = (lines.length ? lines.join('\n') : plan).toLowerCase();
+  const first = (items: readonly GameEngineOption[], name: (item: GameEngineOption) => string) => items
+    .map(item => ({ item, at: text.indexOf(name(item).toLowerCase()) })).filter(({ at }) => at >= 0).sort((a, b) => a.at - b.at)[0]?.item;
+  // "From `phaser3-vite` to `threejs-vite`" picks the second; "`phaser3-vite`, not `threejs-vite`" keeps the first.
+  const starter = first(options.flatMap(option => option.templates.filter(({ id }) => id !== templateId).map(template => ({ ...option, templates: [template] }))),
+    option => option.templates[0]!.id);
+  if (starter) {
+    const own = text.indexOf(templateId.toLowerCase());
+    if (own >= 0 && own < text.indexOf(starter.templates[0]!.id.toLowerCase()) && !PLAN_SWITCH.test(text)) return [];
+    // Its files are of that engine already: an earlier turn switched by hand, and there is nothing to swap.
+    const madeWith = all.find(option => option.templates.some(({ id }) => id === templateId))?.engine;
+    return starter.engine === engine && madeWith !== engine ? [] : [starter];
+  }
+  // Without that line the plan has to leave the project's engine out: it may only mention the other one.
+  if (!lines.length && [templateId, GAME_ENGINE_NAMES[engine] ?? engine].some(own => text.includes(own.toLowerCase()))) return [];
+  const named = first(options.filter(option => option.templates.length), option => option.name);
+  return named && named.engine !== engine ? [named] : [];
 }
 
 const NO_MATCHING_STARTER = 'No compatible starter matches this setup. Explain the mismatch and ask the user how to proceed. Never silently change the camera, systems or engine.';
@@ -895,18 +954,21 @@ export function renderGamePlanBlock(
   setup?: GameProjectSetup | null | undefined,
   experience?: GameExperience | null | undefined,
   planTool = true,
+  { templateId, planArt }: Pick<GameProjectPromptInput, 'templateId' | 'planArt'> = {},
 ): string {
   if (!plan) return '';
   const engineChosen = engineIsKnown(engineProfile);
   const options = compatibleEngineOptions(plan.engineOptions ?? [], setup);
   const quick = setup?.scope === 'quick';
-  if (plan.status === 'approved') return renderApprovedPlanBlock(plan, engineChosen, options, canRunTools, quick, engineChosen ? gameEngineHasPlaytest(engineProfile.engine) : null);
+  if (plan.status === 'approved') {
+    const starters = engineChosen ? plannedStarters({ gamePlan: plan, gameSetup: setup, engineProfile, templateId }) : options;
+    return renderApprovedPlanBlock(plan, engineChosen, starters, canRunTools, quick, engineChosen ? gameEngineHasPlaytest(engineProfile.engine) : null);
+  }
 
   const engineName = engineChosen ? GAME_ENGINE_NAMES[engineProfile.engine] ?? engineProfile.engine : '';
-  const threeDimensional = setup?.perspective ? setup.perspective.endsWith('-3d') : engineProfile?.engine === 'threejs';
+  const threeDimensional = gameIs3d({ gameSetup: setup, templateId, engineProfile, gamePlan: plan });
   const missingTools = engineChosen ? missingEngineTools(engineProfile) : [];
   const readyElsewhere = options.filter(option => option.available && option.engine !== engineProfile?.engine).map(option => option.name);
-  const sampleCredits = ART_BUDGET_ESTIMATE_CREDITS.image;
   // Looks the user picked to compare come first, with the notes the samples need.
   const compared = (setup?.art?.styleOptions ?? []).map(id => plan.artStyles?.find(style => style.id === id) ?? { id, title: id });
   const styleLine = (style: GamePlanArtStyle) => `   - ${canRunTools ? `\`${style.id}\`: ` : ''}${style.title}${style.prompt ? `. Style notes: ${style.prompt}` : ''}${style.negativePrompt ? ` Avoids: ${style.negativePrompt}` : ''}`;
@@ -921,7 +983,6 @@ export function renderGamePlanBlock(
   // A runtime that cannot load the host planning tool makes no image before approval.
   const deferSamples = canRunTools && !planTool;
   const sampleCount = compared.length ? String(compared.length) : quick ? '2' : `2 or ${STYLE_SAMPLES_PER_ROUND}`;
-  const offeredCount = compared.length || (quick ? 2 : STYLE_SAMPLES_PER_ROUND);
 
   const intro = [
     GAME_PLAN_BLOCK_HEADING,
@@ -943,8 +1004,9 @@ export function renderGamePlanBlock(
     '- The first message after Game setup is wording the app wrote for the user. When it calls the setup answers decided, confirm them briefly instead of asking them again; when it names a shorter route (one form, a plan of a few lines), still follow these steps.',
     ...(quick ? [`- This is a quick game (Size in Game setup): something playable, and shareable as a link, after 2 to 4 hours of work. Keep every step short, usually one turn and one small form each, with ${sampleCount} style samples and 3 stages, but still confirm each step with the user.`] : []),
     '',
-    '1. **Gameplay** (玩法), as many turns as it takes. Cover what the player does second to second, the goal or signs of progress, any win or loss conditions, the controls, what makes it fun or different, and how big the first version is. Ask with concrete examples to pick from (for a platformer: "stomp enemies to beat them" or "dodge enemies and collect stars"), not abstract questions. When the user leaves gameplay open, propose a small, recognizable interaction grounded in their idea. Use genre conventions to suggest options. Include only features that serve the agreed experience. When the genre is its scale (a football match, a city, a real-time battle) and the size the user chose cannot hold it, say in one line what the first version is instead (这一版是射门挑战，不是完整比赛) and offer the full-scale version as the other option. When it is clear, write a short "one minute of play" (玩一分钟是这样的): why the player acts, what they see and do, and what visibly changes in their first minute, in plain words. Ask the user to confirm it or correct it, and revise until they confirm. When the user picks a bigger first version than the one you recommended (more content, more systems), tell them plainly what that means: more stages, more time and more credits before they can play it, and more that can go wrong. Then recommend starting with the small version and adding the rest as later stages, and ask once which they want. Say it once; if they still want the bigger version, plan for it without arguing.',
-    '   Settle two more things in this step, a line each, and propose an answer when the user has none. What the idea asks of the player: the rule this game is about (a lamp that burns down, a hook that swings over gaps) and what goes wrong for a player who ignores it. Why play again: what is different next time (the deal, the map, the choices on offer) or what carries over (an unlock, a record). Offers drawn each round come from a pool clearly larger than what is shown at once. When a round lasts more than about three minutes, say what new thing arrives when, up to its last minute (an enemy, a tool, a place, a rule), and when money or points carry over, what they still buy after the first win. In a game of levels or rooms, say what each asks of the player that the one before did not. A story told once needs no reason to play again.',
+    '1. **Gameplay** (玩法), as many turns as it takes. Cover what the player does second to second, the goal or signs of progress, any win or loss conditions, the controls, what makes it fun or different, and how big the first version is. Settle the view too (flat or 3D; from the side, above, behind the player or through their eyes): the user\'s own words about it, such as "a 3D racer seen from behind", win over the starter the project was made with. Ask with concrete examples to pick from (for a platformer: "stomp enemies to beat them" or "dodge enemies and collect stars"), not abstract questions. When the user leaves gameplay open, propose a small, recognizable interaction grounded in their idea. Use genre conventions to suggest options. Include only features that serve the agreed experience. When the genre is its scale (a football match, a city, a real-time battle) and the size the user chose cannot hold it, say in one line what the first version is instead (这一版是射门挑战，不是完整比赛) and offer the full-scale version as the other option. When it is clear, write a short "one minute of play" (玩一分钟是这样的): why the player acts, what they see and do, and what visibly changes in their first minute, in plain words. Ask the user to confirm it or correct it, and revise until they confirm. A number or size the user gave (ten rooms, eight islanders) is the finished game: plan for it, reach it through the stages, and never recommend less. When it is too much for one game, say so in one sentence and let them decide. When they gave none and pick a bigger first version than the one you recommended (more content, more systems), tell them plainly what that means: ' +
+      `${planArt?.credits === false ? 'more stages and more time' : 'more stages, more time and more credits'} before they can play it, and more that can go wrong. Then recommend starting with the small version and adding the rest as later stages. Say it once; if they still want the bigger version, plan for it.`,
+    '   Settle three more things in this step, a line each, and propose an answer when the user has none. How long it lasts: when the user names a length or you propose one, say where the minutes come from, in numbers (eight favours of about four minutes and the ways between them; eight nights of four hands), for someone who reads, thinks and looks around. What the idea asks of the player: the rule this game is about (a lamp that burns down, a hook that swings over gaps) and what goes wrong for a player who ignores it. Why play again: what is different next time (the deal, the map, the choices on offer) or what carries over (an unlock, a record). Offers drawn each round come from a pool clearly larger than what is shown at once. When a round lasts more than about three minutes, say what new thing arrives when, up to its last minute (an enemy, a tool, a place, a rule), and when money or points carry over, what they still buy after the first win. In a game of levels or rooms, say what each asks of the player that the one before did not. A story told once needs no reason to play again.',
     ...(canRunTools ? ['   When `game-flow-review` is listed in Project skills, read it before settling the first minute and use it to decide what the style samples need to show. Keep this within the current planning steps.'] : []),
     ...(canRunTools ? [`   Before your first gameplay form, when the \`game-design-doc\` skill is listed, read \`references/design-lenses.md\`${planTool ? '' : ' if its text is available in this turn (skip missing references)'}, and offer the optional twists it describes as options in that form, with keeping the game as it is among them. The step label still appears once, at the very start of your reply: a line you write before reading the file is that start, so do not repeat the label after it.`] : []),
   ];
@@ -964,10 +1026,7 @@ export function renderGamePlanBlock(
         ...looks,
         ...(compared.length ? [] : styles.length ? ['   Candidate styles: pick from these installed styles, or propose your own from the gameplay and any reference the user gave:', ...styles] : ['   Propose candidate styles from the gameplay and any reference the user gave.']),
         `   Make each sample with one \`pixo_plan\` call to \`plan\` using \`action: "concept"\`, a listed \`model\`, the full \`prompt\`, a new \`path\` under \`${STYLE_SAMPLE_FOLDER}/style-<n>.png\`, the display’s aspect (e.g. \`aspect: "16:9"\`) and \`styleId: "none"\`. The sample’s Style DNA carries its look. To edit a picture, pass its project-relative path as \`image\`. Show each finished sample by its path.`,
-        '   How samples are paid, by what the Models list in the media section offers:',
-        '   - An image model not paid from the art budget (the user\'s own key or Codex): it uses no OpenPixo credits. The provider may charge separately.',
-        `   - For a model paid from the art budget (the user has set one): about ${sampleCredits} credits a sample. Say what the round costs in a line before you make it.`,
-        `   - No image model at all: do not generate. If generation is disabled, skip the card and describe styles in words. Otherwise ask whether the user wants ${offeredCount} style samples made with ${PRODUCT_NAME} credits (about ${offeredCount * sampleCredits} credits) by ending your reply with an art card (\`<art-request credits="${offeredCount * sampleCredits}">\` listing those samples) so the user can set the budget for planning images in one click. In ask mode, build art still needs a new card. If they decline, or are signed out, describe 2 or 3 candidate styles in words, using concrete differences in rendering, lighting and composition, and say in a sentence that connecting Codex or an image API key in Settings lets you show pictures.`,
+        '   The media section says which image models can make them, how they are paid and what to do when there is none.',
         `   The picked image is the game's style reference. Name its path and check \`styleGet\`. Unless \`autoReference\` is true, record the pick as advisory with \`styleReference\` and the chosen \`path\`. Only the user can enable, replace, disable or clear an automatic reference. Save a picked installed style with \`styleSet\` and its \`id\`. ${palette}`,
       ]
     : [
@@ -982,6 +1041,15 @@ export function renderGamePlanBlock(
   const engineHint = quick && canUsePhaser
     ? ` For a quick game, preselect Phaser when it fits the confirmed view and systems. It runs here and is easy to share as a link.${godot ? ` Godot is fine when the user asks for it${godot.available ? '' : ', needs installing first'} and exports desktop games.` : ''}`
     : '';
+  // What the user can switch to: the starter in the folder is only a first guess at the engine.
+  const ownViews = options.flatMap(option => option.templates).find(template => template.id === templateId)?.perspectives;
+  const starters = missingTools.length ? otherStarters(options, (_template, option) => option.available && option.engine !== engineProfile?.engine)
+    : ownViews && !setup?.perspective ? otherStarters(options, template => Boolean(template.perspectives?.some(view => !ownViews.includes(view)))) : [];
+  const example = starters.find(option => option.available) ?? starters[0];
+  const switchTo = example ? [
+    ...starters.map(option => renderEngineOption(option, canRunTools)),
+    `   When they take one, the plan names it on a line of its own, "Engine: ${example.name}${canRunTools ? ` (\`${example.templates[0]!.id}\`)` : ''}". It replaces the project's starter after approval.`,
+  ] : [];
   const engine = !engineChosen
     ? [
         `3. **Engine and tech** (引擎与技术): ask which engine to build in.${options.some(option => option.available) ? ' Recommend one that is ready on this machine and fits the confirmed game. Say why in a line.' : ''}${engineHint}${beginner}`,
@@ -991,19 +1059,25 @@ export function renderGamePlanBlock(
         '   If the user picks one that is not on this machine, say plainly that it has to be installed before anything can be built or run here, and ask them to install it or pick one that is ready. Do not plan around an engine that cannot run here without saying so.',
       ]
     : missingTools.length
-      ? [`3. **Engine and tech** (引擎与技术): already chosen: ${engineName}, so do not ask which engine again. But ${missingTools.map(id => `\`${id}\``).join(', ')} is not found on this computer, so nothing built in it can be run or checked here. In this step, say so plainly and ask whether the user will install it (then ${hasPathSetting(missingTools) ? 'set its path in Settings → Game engines if it is not found' : `restart ${PRODUCT_NAME}, which finds it only after a restart`}) or switch to an engine that runs here${readyElsewhere.length ? ` (${readyElsewhere.join(', ')})` : ''}. If they keep ${engineName}, the written plan starts with installing it.`]
-      : [`3. **Engine and tech** (引擎与技术): the engine is already chosen: ${engineName}, and it is ready here. Do not ask which engine again: confirm it in one sentence and one yes/no question, together with anything Game setup leaves open about the build (resolution, scaling, controls).${beginner}`];
+      ? [`3. **Engine and tech** (引擎与技术): already chosen: ${engineName}, so do not ask which engine again. But ${missingTools.map(id => `\`${id}\``).join(', ')} is not found on this computer, so nothing built in it can be run or checked here. In this step, say so plainly and ask whether the user will install it (then ${hasPathSetting(missingTools) ? 'set its path in Settings → Game engines if it is not found' : `restart ${PRODUCT_NAME}, which finds it only after a restart`}) or switch to an engine that runs here${readyElsewhere.length ? ` (${readyElsewhere.join(', ')})` : ''}. If they keep ${engineName}, the written plan starts with installing it.${switchTo.length ? ' Otherwise offer only:' : ''}`, ...switchTo]
+      : [`3. **Engine and tech** (引擎与技术): the engine is already chosen: ${engineName}, and it is ready here. Do not ask which engine again: confirm it in one sentence and one yes/no question, together with anything Game setup leaves open about the build (resolution, scaling, controls).${beginner}`,
+        ...(switchTo.length ? ['   When this starter does not fit the view confirmed in step 1 or what the user asked for, do not ask them to confirm it: say so in a sentence and recommend the one below that does.', ...switchTo] : [])];
 
-  const artEstimate = `When the art would be paid with ${PRODUCT_NAME} credits, add an estimate of how many images that is and what it costs, at about ${ART_BUDGET_ESTIMATE_CREDITS.image} credits a new image and ${ART_BUDGET_ESTIMATE_CREDITS.edit} an image made from references. The user sets or adjusts the art budget anytime on the art budget line above the message box, or approves each batch on an art card when you generate it; approving the game plan itself does not spend credits and you cannot set the budget.`;
-  const approveAsk = `Then ask the user to press "${GAME_PLAN_APPROVE_LABELS.en}" ("${GAME_PLAN_APPROVE_LABELS['zh-CN']}") above the message box, or to reply with changes. When they reply with changes, revise and ask again. Do not ask for approval with a form.`;
+  // Undefined means the models are not known, so the plan says when an estimate is due.
+  const artEstimate = planArt?.credits === false ? `These pictures cost no ${PRODUCT_NAME} credits: say nothing about credits or an art budget.` : `When the art would be paid with ${PRODUCT_NAME} credits, add an estimate of how many images that is and what it costs, at about ${ART_BUDGET_ESTIMATE_CREDITS.image} credits a new image and ${ART_BUDGET_ESTIMATE_CREDITS.edit} an image made from references. The user sets or adjusts the art budget anytime on the art budget line above the message box, or approves each batch on an art card when you generate it; approving the game plan itself does not spend credits and you cannot set the budget.`;
+  const approveAsk = `Then ask the user to press "${GAME_PLAN_APPROVE_LABELS.en}" ("${GAME_PLAN_APPROVE_LABELS['zh-CN']}") above the message box, or to reply with changes. That button is there only while your latest reply is the complete plan, so answer anything they say at this step, be it a question or a yes in chat, in a line or two under the step label, then give the complete plan again, unchanged unless they asked for a change. Do not ask for approval with a form.`;
+  const artList = threeDimensional ? 'List the art to be made in all.'
+    : `List the art to be made in all, naming the animations of each character that moves (${planArt?.picturePerDirection
+      ? 'its design, and for each state one image per direction it faces: eight when it moves freely seen from above, one in a side view'
+      : 'its states, one image each, plus its design'}).${starters.some(option => option.templates.some(template => template.perspectives?.some(view => view.endsWith('-3d')))) ? ' In 3D they are models or shapes moved in code and need none of these pictures.' : ''}`;
   const stages = quick ? '3' : '3 to 6';
   const writtenPlan = [
-    `4. **Plan** (计划): only once steps 1 to 3 are confirmed. Short, in the user's language and plain words: the game in a sentence, the confirmed one minute of play, ${deferSamples ? 'the look the user picked' : `the style reference image${canRunTools ? ' by its path' : ''}`} and art direction, and the engine. Then ${stages} build stages (阶段), numbered: stage 1 is the smallest playable version of the core loop, and each stage says what the user will be able to try at its end, which screens it adds and which art it needs. When a stage needs pictures, end its text with their number on a line of its own, "Pictures: 8" or "图片：8", so a later change that needs more can be seen.${deferSamples ? ` Stage 1 opens with the style samples: its text says first that it makes ${sampleCount} samples in the picked look for the user to choose from (先出 ${quick ? 2 : 3} 张画风样图供你挑选，再……), and you count them in the art.` : ''} ${canRunTools ? 'Every screen the style reference does not show (a character, bag, shop or upgrade screen, a map, a menu hub) gets its own layout image before it is built; count those images in the art.' : 'Every screen the style reference does not show gets a short written layout (what the player needs to see first, where the controls and supporting information sit) before it is built.'} List the art to be made in all, naming the animations of each character that moves (its states, one image each, plus its design). ${artEstimate} ${approveAsk}`,
-    'The approved gameplay concept is the first checkpoint. When there is a chosen image, put its exact project-relative path (a sample under concept/, or the user\'s own reference image when that is the chosen look) on a separate plain line in the written plan using "Gameplay target: <path>" or "画面目标：<path>". Include only the selected image on this line. Omit that line when samples were skipped. Never invent a path for skipped samples. Identify the decision and expected result for each screen. List its visible components with placement, dimensions, states, asset files and scaling rules. Include illustrated frames, controls, bars and the main subject in the art estimate.',
+    `4. **Plan** (计划): only once steps 1 to 3 are confirmed. Short, in the user's language and plain words: the game in a sentence, the confirmed one minute of play, ${deferSamples ? 'the look the user picked' : `the style reference image${canRunTools ? ' by its path' : ''}`} and art direction, and the engine. Then ${stages} build stages (阶段), numbered: stage 1 is the smallest playable version of the core loop, and each stage says what the user will be able to try at its end, which screens it adds and which art it needs. When a length was agreed, each stage says how much of that length it adds, so that the last one reaches it. When a stage needs pictures, end its text with their number on a line of its own, "Pictures: 8" or "图片：8", so a later change that needs more can be seen.${deferSamples ? ` Stage 1 opens with the style samples: its text says first that it makes ${sampleCount} samples in the picked look for the user to choose from (先出 ${quick ? 2 : 3} 张画风样图供你挑选，再……), and you count them in the art.` : ''} ${canRunTools ? 'Every screen the style reference does not show (a character, bag, shop or upgrade screen, a map, a menu hub) gets its own layout image before it is built; count those images in the art.' : 'Every screen the style reference does not show gets a short written layout (what the player needs to see first, where the controls and supporting information sit) before it is built.'} ${artList} ${artEstimate} ${approveAsk}`,
+    `The approved gameplay concept is the first checkpoint. When there is a chosen image, put its exact project-relative path (a sample under concept/, or the user's own reference image when that is the chosen look) on a separate plain line in the written plan using "Gameplay target: <path>" or "画面目标：<path>". Include only the selected image on this line. Omit that line when samples were skipped. Never invent a path for skipped samples. For each screen say what it shows and what the player can do there.${experience === 'experienced' ? '' : ' Leave pixel sizes, other file and folder names and version numbers to the build.'} Count illustrated frames, controls, bars and the main subject in the art.`,
     'Under one short heading (成品包含 / The finished game), the plan also names the parts every finished game has: a title screen, the controls shown on screen when they are first needed, a pause with music and effects volume, every ending with a way back to a new game, and what is saved. Put each in a stage, the last one unless play needs it sooner, and count its art. Keep them light in a short game: one title picture, and one panel that serves pause and endings. When this game has no use for one, or the user does not want it, say so in the plan.',
     ...(threeDimensional ? ['This game is 3D, so say how its characters and props are made: ready models, generated models, or shapes built in code with painted surfaces. Shapes built in code look simpler than the sample, so tell the user. Count only pictures the player will see, such as wall and floor textures, flat props, interface art and the title. A sheet of poses drawn as a guide is not game art.'] : []),
     `Aim for well under ${groupedCount(GAME_PLAN_TARGET_CHARS)} characters: the user reads the whole plan before approving. A step 4 reply over ${groupedCount(GAME_PLAN_RECORD_MAX_CHARS)} characters cannot be approved. ` +
-    `Approval requires a complete step 4 reply. Begin with "Step 4 of 5: Plan" or "第 4 步 / 共 5 步：计划". Open each stage with a plain line of its own, "Stage 1: <short name>" or "阶段 1：<短名字>", numbered consecutively. The name is repeated at the top of every build reply, so keep it to a few words. Write the rest of the stage below that line: what to try, its screens, its art and its "Pictures:" or "图片：" line. Start whatever follows the last stage, such as the art list, with a heading ("## Art", "## 美术"), or it counts as part of that stage. When the user asks for another number of stages, plan exactly that many, up to ${GAME_STAGE_MAX}. End with the exact line "Ready for approval." or "等待批准。" only when the full proposal is ready for review. When revising, repeat the complete proposal including its stage list.`,
+    `Approval requires a complete step 4 reply. Begin with "Step 4 of 5: Plan" or "第 4 步 / 共 5 步：计划". Open each stage with a plain line of its own, "Stage 1: <short name>" or "阶段 1：<短名字>", numbered consecutively. The name is repeated at the top of every build reply, so keep it to a few words. Write the rest of the stage below that line: what to try, its screens, its art and its "Pictures:" or "图片：" line. Start whatever follows the last stage, such as the art list, with a heading ("## Art", "## 美术"), or it counts as part of that stage. When the user asks for another number of stages, plan exactly that many, up to ${GAME_STAGE_MAX}. End with the exact line "Ready for approval." or "等待批准。" only when the full proposal is ready for review.`,
     'Keep stage 1 to one playable screen. First assemble the background and actors at play size. Next skin the HUD and one representative action. Then make that interaction playable. Show it and compare it to the approved concept before expanding. Defer rewards, map and other systems to later stages.',
     '5. **Build** (制作) starts after approval, one stage at a time; this section says how once the plan is approved.',
   ];
@@ -1014,7 +1088,7 @@ export function renderGamePlanBlock(
     ...engine,
     ...writtenPlan,
     '',
-    'If the user only wants a question answered, answer it. A question alone is never a plan proposal.',
+    'Before step 4, when the user only wants a question answered, answer it. A question alone is never a plan proposal.',
   ].join('\n');
 }
 
@@ -1059,19 +1133,24 @@ function renderApprovedPlanBlock(
     ...(canRunTools ? ['- Read the plan\'s one minute of play beside your frames: whatever it says the player sees, as far as this stage goes, has to show on screen and not only in the rules (a gecko that turns the colour of the wall has that colour).'] : []),
     `- Only after ${hasPlaytest === false ? `building and running it as far as this engine allows here (it has no \`${HOST_CLI} game playtest\`: ${usersTry})`
       : hasPlaytest || !canRunTools ? passedReplay
-        : `${passedReplay} (an engine without \`${HOST_CLI} game playtest\`, such as Unity: only after building and running it as far as it allows here; ${usersTry})`}${plan.planFile ? `, and with the stage\'s \`Built:\` line in \`${GAME_PLAN_FILE}\`` : ''}, write the exact line "Stage complete." or "阶段完成。" immediately before the final question form. ${plan.planFile ? '' : 'Keep the stage count from the approved plan. '}With missing or failed evidence, explain what remains and stay on this stage.`,
+        : `${passedReplay} (an engine without \`${HOST_CLI} game playtest\`, such as Unity: only after building and running it as far as it allows here; ${usersTry})`}${plan.planFile ? `, and with the stage\'s \`Built:\` line in \`${GAME_PLAN_FILE}\`` : ''}, write the exact line "Stage complete." or "阶段完成。" immediately before the final question form. ${plan.planFile ? '' : 'Keep the stage count from the approved plan. '}With missing or failed evidence, explain what remains and stay on this stage.${plan.planFile ? ' When the Game plan note says only the \`Built:\` line is missing, write it and the completion line without playing again.' : ''}`,
     '- End the turn with a <question-form>: go on to the next stage (name it), or what to change first. Never start the next stage until the user says so. Apply the changes they ask for before moving on, and ask again.',
     '- Before generating any art, list what you will make (what, how many, the animation states of each character that moves, and about how many credits when it is paid from the art budget) and wait for the user\'s OK, unless they already approved that exact list in this stage. When it is paid from the art budget and the project asks before spending, that list is the art card ("Asking before spending" in the media section); when the turn note says the project spends without asking, list it and go ahead. Keep new art matching the style reference the plan names.',
     '- In the last stage, build the finishing parts the plan lists. When the plan names none, say which of these the game still lacks (title screen, controls on screen, pause with volume, endings, saving) and ask in this stage\'s form whether to add them.',
     canRunTools
       ? '- Before you call the last stage complete, play the whole game the way a new player would, in as many replays as it takes: from the title to an ending and into a second game, with a pause and a volume change on the way, once with the mouse alone and once with the keys alone when it takes both. This last check is worth several minutes: the 60 to 90 seconds in Verification are for one changed screen. Then play one whole round at its planned length as three different players: one who only confirms menus, one who makes sensible moves but ignores the rule the game is about (never uses the hook, plants the same crop every time), and one who uses it. A web game plays them in seconds with \`game playtest --fast --player\`; elsewhere use a rules-only simulation where the rules allow it, otherwise one replay each. The first two have to lose or do clearly worse, and something new has to arrive until close to the end. When that is not so, the levels or numbers are not finished: change them, or tell the user. In a story or a game nobody can lose, check instead that different choices lead somewhere different.'
-      : '- Before you call the last stage complete, trace the whole game in the code: from the title to an ending and into a second game, and whether a player who ignores the rule the game is about would lose or do clearly worse. Say that it has not been played.',
-    ...(canRunTools ? ['- Then look at the finished game in play, as a stranger would. Slips against a layout image are fixed before this and do not count. Answer each of these in your reply, in one line: what moves while the player does nothing; how long one round makes the player only watch, and whether that can be skipped or shortened; what a late minute or level asks that the first did not; which big moment is small or silent. Fix the two weakest answers in this stage and tell the user which they were.'] : []),
+      : '- Before you call the last stage complete, trace the whole game in the code: from the title to an ending and into a second game, and whether a player who ignores the rule the game is about would lose or do clearly worse. Count how many minutes it holds and say that beside the length the plan names. When runs are meant to differ, check that every start takes a new random seed. Say that it has not been played.',
+    ...(canRunTools ? [
+      '- Measure how long it lasts: put the minutes of the player who knows the way, and what you expect of a person who reads, thinks and looks around, beside the length the plan or the user named. Do this already in the stage that lays out the whole world or all the rounds, while there is time to add to it. Under half of the promised length, the game is not finished: add places, rounds or steps that ask something new, or show the user both numbers and ask. Never stretch it with waiting, slower movement or tougher enemies alone, and keep the opening easy: someone on their first try gets past it and sees something new before losing. Give both numbers in your reply, also when they fit.',
+      '- When runs are meant to differ, every game a player starts takes a new random seed, also the first one after opening the page. Only a value in the address, such as `?seed=7`, repeats one, for your checks. Start it twice from the title and compare what was dealt or laid out.',
+      '- Then look at the finished game in play, as a stranger would. Slips against a layout image are fixed before this and do not count. Answer each of these in your reply, in one line: what moves while the player does nothing; how long one round makes the player only watch, and whether that can be skipped or shortened; what a late minute or level asks that the first did not; which big moment is small or silent. Fix the two weakest answers in this stage and tell the user which they were.'] : []),
     `- ${plan.planFile ? 'Change the plan only as described above.' : 'Change the plan only when the user asks.'} Do not run the planning conversation again.`,
     '- After the last stage, say what the finished game has and ask what the user wants next.',
   ];
-  if (!engineChosen && canRunTools && options.some(option => option.templates.length > 0)) {
-    lines.push('', `This project has no engine yet. Begin from the starter for the chosen engine, not hand-rolled files: \`${HOST_CLI} game scaffold --template <id> --json\` copies it into this folder and records the engine for verification. When a starter is a kit for the approved game's genre, begin from it only if the camera and systems also fit the approved plan. Otherwise use a compatible plain starter. Then install its dependencies with \`${HOST_CLI} game install-deps --json\`. When the approved engine is not on this machine, do not scaffold or build around it: tell the user plainly and ask them to install it or switch engine first. Starters:`, ...options.map(option => renderEngineOption(option, true).trimStart()));
+  if (canRunTools && options.some(option => option.templates.length > 0)) {
+    lines.push('', `${engineChosen
+      ? 'This project was made with another starter than the approved plan names. Before anything else, swap it: the command below replaces a starter nobody has changed, and keeps the plan, `concept/`, `references/` and your notes. When it answers that the project already holds files, delete nothing: go on with them if a stage was already built there, otherwise ask the user whether you may replace them yourself. When the plan only mentions that engine and keeps the project\'s own, skip this.'
+      : 'This project has no engine yet.'} Begin from the starter for the chosen engine, not hand-rolled files: \`${HOST_CLI} game scaffold --template <id> --json\` copies it into this folder and records the engine for verification. When a starter is a kit for the approved game's genre, begin from it only if the camera and systems also fit the approved plan. Otherwise use a compatible plain starter. Then install its dependencies with \`${HOST_CLI} game install-deps --json\`. When the approved engine is not on this machine, do not scaffold or build around it: tell the user plainly and ask them to install it or switch engine first. Starters:`, ...options.map(option => renderEngineOption(option, true).trimStart()));
   } else if (!engineChosen && !options.length && plan.engineOptions?.length) {
     lines.push('', NO_MATCHING_STARTER);
   }
@@ -1223,10 +1302,13 @@ export function composeOpenPixoGamePrompt(input: GameProjectPromptInput): string
     ? 'Open skill files only with the `pixo_plan` tool’s `read` action, by the paths in Project skills. Do not search hidden folders or use shell commands for them.'
     : 'Use only skill text provided in this turn. Skip unavailable references and do not search hidden folders or use shell commands to read them.');
   // A new project has no engine to inspect; the plan block asks for one instead.
-  if (!planning || engineIsKnown(input.engineProfile)) parts.push(renderEngineProfileBlock(input.engineProfile, canBuild));
+  // Nobody has to install what only the starter the approved plan replaces would need.
+  const engineProfile = input.engineProfile && plannedStarters(input).length
+    ? { ...input.engineProfile, tools: input.engineProfile.tools?.filter(tool => tool.resolved) } : input.engineProfile;
+  if (!planning || engineIsKnown(engineProfile)) parts.push(renderEngineProfileBlock(engineProfile, canBuild));
   const artStyleBlock = renderGameArtStyleBlock(input.artStyle, canBuild);
   if (artStyleBlock) parts.push(artStyleBlock);
-  const setupBlock = renderGameSetupBlock(input.gameSetup, canRunTools && !reviewOnly, planning || reviewOnly, input.engineProfile?.engine);
+  const setupBlock = renderGameSetupBlock(input.gameSetup, canRunTools && !reviewOnly, planning, input.engineProfile?.engine);
   if (setupBlock) parts.push(setupBlock);
   const experienceBlock = renderGameExperienceBlock(input.gameExperience);
   if (experienceBlock) parts.push(experienceBlock);
@@ -1234,7 +1316,7 @@ export function composeOpenPixoGamePrompt(input: GameProjectPromptInput): string
   const approved = input.gamePlan?.approvedPlan?.trim();
   const planBlock = reviewOnly
     ? (approved ? `## Approved plan for reference\n\n${input.gamePlan?.planFile ? `This is the file \`${GAME_PLAN_FILE}\` as it was at the start of this conversation. The "Game plan" note sent with each turn says how far it is and what changed since, and wins over this copy.\n\n<approved-plan>\n${approved}\n</approved-plan>${planTool ? `\n\nWhen you change the plan:\n${renderGamePlanEditRules(false).join('\n')}` : ''}` : approved}` : '')
-    : renderGamePlanBlock(input.gamePlan, input.engineProfile, canRunTools, input.gameSetup, input.gameExperience, planTool);
+    : renderGamePlanBlock(input.gamePlan, input.engineProfile, canRunTools, input.gameSetup, input.gameExperience, planTool, input);
   if (reviewOnly && canRunTools) parts.push(`${planTool ? 'Inspect project files with the `pixo_plan` tool’s `list` and `read` actions when available.' : 'Inspect project files with your own read-only file tools.'} Do not run commands, write files, generate assets or start a build.${input.gamePlan?.planFile && planTool ? ' A change to the plan that the user asks for is the one exception: the "Game plan" note of the turn says how to make it.' : ''}`);
   if (planBlock) parts.push(planBlock);
   parts.push(renderGameShapeBlock(canRunTools && !reviewOnly));
@@ -1245,7 +1327,7 @@ export function composeOpenPixoGamePrompt(input: GameProjectPromptInput): string
   if (cloudToolsBlock) parts.push(cloudToolsBlock);
   if (canRunTools && !reviewOnly) parts.push(planning && !planTool
     ? PLANNING_WITHOUT_TOOL_MEDIA_BLOCK
-    : input.mediaContractBlock?.trim() ?? renderGameMediaGenerationContract({ engineProfile: input.engineProfile, planning }));
+    : input.mediaContractBlock?.trim() ?? renderGameMediaGenerationContract({ engineProfile: input.engineProfile, planning, threeDimensional: gameIs3d(input) }));
   const recipesBlock = canBuild ? renderGameRecipesBlock(input.recipes) : '';
   if (recipesBlock) parts.push(recipesBlock);
   const charactersBlock = canBuild ? renderGameCharactersBlock(input.characters) : '';

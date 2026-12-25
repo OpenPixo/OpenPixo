@@ -20,6 +20,9 @@ export const API_ERROR_CODES = [
   'UNSUPPORTED_MEDIA_TYPE',
   'VALIDATION_FAILED',
   'AGENT_UNAVAILABLE',
+  // The installed CLI did not say what it supports, so OpenPixo cannot tell whether it will ask the
+  // user (Claude Code, in-app approval) or stay read-only (Antigravity). The turn does not start.
+  'AGENT_CHECK_UNANSWERED',
   'AGENT_AUTH_REQUIRED',
   'AGENT_EXECUTION_FAILED',
   // The agent's connection to its model provider was established and then
@@ -72,6 +75,8 @@ export const API_ERROR_CODES = [
   // An agent's image without --image in a game with a style reference: pass it, or --no-reference.
   'STYLE_REFERENCE_CHOICE_REQUIRED',
   'PROJECT_MATERIALIZATION_PENDING',
+  // Approving a plan: its chat has a newer reply, so the user read an older one.
+  'GAME_PLAN_PROPOSAL_OUTDATED',
   // Handoff (`POST /api/projects/:id/handoff`): the requested conversation
   // is not in the project, or has no messages to synthesize a handoff from.
   'CONVERSATION_NOT_FOUND',

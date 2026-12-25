@@ -3,6 +3,7 @@ import { cp, link, mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node
 import { request as httpRequest, createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import type { Duplex } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { playsBeforeInstall, startInstantServer, warmUpDevServer, type InstantServer } from '../../src/game/instant-server.js';
@@ -33,11 +34,16 @@ afterEach(async () => {
 });
 
 async function start(): Promise<InstantServer> {
-  const server = await startInstantServer({ root: game, packages, log: () => {}, watch: onChange => { changed = onChange; return unwatch; } });
+  const server = await startInstantServer({ port: 0, root: game, packages, log: () => {}, watch: onChange => { changed = onChange; return unwatch; } });
   servers.push(server);
   return server;
 }
 const get = (server: InstantServer, file: string, init?: RequestInit) => fetch(new URL(file, server.url), { redirect: 'manual', ...init });
+const serve = async (dev: Server) => {
+  others.push(dev);
+  await new Promise<void>(resolve => dev.listen(0, '127.0.0.1', resolve));
+  return `http://127.0.0.1:${(dev.address() as { port: number }).port}/`;
+};
 const text = async (server: InstantServer, file: string) => (await get(server, file)).text();
 
 /** The server-sent event names the page has received so far. */
@@ -175,21 +181,60 @@ it.each([
   page.stop();
 });
 
-it('sends the next load to the dev server once it is ready, and leaves the page on screen alone', async () => {
+it('answers the next load from the dev server once it is ready, and leaves the page on screen alone', async () => {
   const server = await start();
   const page = await listen(server);
   expect(server.handedOver).toBe(false);
-  server.handOver('http://127.0.0.1:5999/');
+  const dev = createServer((req, res) => {
+    let body = '';
+    req.on('data', chunk => { body += chunk; }).on('end', () => {
+      res.writeHead(req.url === '/none' ? 404 : 200, { 'x-host': req.headers.host });
+      res.end(`${req.method} ${req.url} ${body}`);
+    });
+  });
+  server.handOver(await serve(dev));
   expect(server.handedOver).toBe(true);
-  const next = await get(server, '/');
-  expect([next.status, next.headers.get('location'), next.headers.get('cache-control')]).toEqual([302, 'http://127.0.0.1:5999/', 'no-store']);
-  expect((await get(server, '/index.html')).status).toBe(302);
-  // The page already playing still finds its files, and is told only that it could reload if it is broken.
-  expect((await get(server, '/assets/player.png')).status).toBe(200);
+  // At the same address, or a browser would hide the game's saves.
+  const next = await get(server, '/?level=2');
+  expect([next.status, next.headers.get('x-host'), await next.text()]).toEqual([200, new URL(server.url).host, 'GET /?level=2 ']);
+  expect((await get(server, '/none')).status).toBe(404);
+  expect(await (await get(server, '/score', { method: 'POST', body: '7' })).text()).toBe('POST /score 7');
+  // The page already playing keeps its package, and is told only that it could reload if it is broken.
+  expect((await get(server, '/@openpixo/packages/phaser.js')).status).toBe(200);
   await vi.waitFor(() => expect(page.names).toEqual(['ready']));
   const late = await listen(server);
   await vi.waitFor(() => expect(late.names).toEqual(['ready']));
   page.stop(); late.stop();
+  dev.closeAllConnections(); dev.close();
+  expect((await get(server, '/')).status).toBe(502);
+});
+
+it('passes on the WebSocket over which the dev server reports changed files', async () => {
+  const server = await start();
+  const dev = createServer();
+  const asked: Array<string | undefined> = [];
+  const ends: string[] = [];
+  dev.on('upgrade', (req, socket) => {
+    asked.push(`${req.url} ${req.headers['sec-websocket-protocol']}`);
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\nhello ');
+    socket.on('data', data => socket.write(data)).on('error', () => {}).on('end', () => { ends.push('ended'); socket.end(); });
+  });
+  const open = (host?: string) => new Promise<Duplex>((resolve, reject) => {
+    httpRequest(new URL('/?token=1', server.url), { headers: { Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Protocol': 'vite-hmr', ...(host ? { host } : {}) } })
+      .on('upgrade', (_response, socket, head) => { socket.unshift(head); resolve(socket); }).on('error', reject).end();
+  });
+  await expect(open()).rejects.toThrow();
+  server.handOver(await serve(dev));
+  await expect(open('games.example.com')).rejects.toThrow();
+  const socket = await open();
+  let heard = '';
+  socket.on('data', data => { heard += String(data); }).on('error', () => {});
+  socket.write('change');
+  await vi.waitFor(() => expect(heard).toBe('hello change'));
+  expect(asked).toEqual(['/?token=1 vite-hmr']);
+  // The game stops while its page is still open.
+  await server.close();
+  await vi.waitFor(() => expect([socket.destroyed, ends]).toEqual([true, ['ended']]));
 });
 
 it('answers only the game’s own files, to this computer', async () => {

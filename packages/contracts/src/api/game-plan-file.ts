@@ -7,6 +7,7 @@
 //
 // Everything here is pure: the format, reading it back, and comparing two plans.
 import { GAME_PLAN_APPROVE_LABELS } from './game-plan.js';
+import { FENCE, fencedLines, HEADING, isStep4Label, plain, planInReply, PROPOSED_STAGE, STAGE_ID } from './game-plan-reply.js';
 import { GAME_STAGE_MAX } from './game-stage.js';
 
 /** In the root of the game's folder. */
@@ -44,12 +45,7 @@ export type ReadGamePlanFileResult =
   | { document: GamePlanDocument; problem: null }
   | { document: null; problem: GamePlanFileProblem };
 
-/** Not a passage in backticks on a line of its own, such as ```npm run dev```. */
-const FENCE = /^\s{0,3}(?:```[^`]*$|~~~)/u;
-const HEADING = /^(#{1,6})\s+(.*)$/u;
 const RULE = /^\s{0,3}(?:-{3,}|\*{3,}|_{3,})\s*$/u;
-/** A stage as the plan proposal writes it, with the title captured. See `gamePlanProposalCheck`. */
-const PROPOSED_STAGE = /^(?:stage\s+|阶段\s*)(\d+)(?:\s*(?:of\s+|[/／]\s*(?:共\s*)?)\d+)?\s*[:：]\s*(\S.*)$/iu;
 /** The end of a stage heading: a remark in brackets, then the title behind a colon or a dash, behind only a space or a point, or none. */
 const TITLE = String.raw`\s*(?:[(（][^)）]*[)）]\s*)?(?:(?:[:：]|[-–—]+\s)\s*(\S.*)?|[.。、\s]\s*(\S.*))?$`;
 const NUMBER = String.raw`(\d+(?:\.\d+)?[a-z]?|[一二三四五六七八九十]{1,2})`;
@@ -63,9 +59,7 @@ const NUMBER_WORDS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'ei
 const ROMAN = ['i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix', 'x', 'xi', 'xii'];
 /** `Stage five: …` and `Stage IV - …`. Without the colon or dash it can be any sentence. */
 const SPELLED_STAGE = new RegExp(String.raw`^stage\s+(${[...NUMBER_WORDS, ...ROMAN].join('|')})(?=\s*(?:[(（][^)）]*[)）]\s*)?(?:[:：]|[-–—]+\s))`, 'iu');
-const STEP_4 = /^(?:step\s+4\s+of\s+5\b|第\s*4\s*步\s*[/／]\s*共\s*5\s*步)/iu;
 const READY = /^(?:ready for approval\.|等待批准。)$/iu;
-const STAGE_ID = /<!--\s*(s\d{1,4})\s*-->/iu;
 /** Every mark of the app's, which an approved plan can only have copied from a file. */
 const MARKS = /<!--\s*(?:openpixo:[^>]*|s\d{1,4}\s*)-->/giu;
 /** Lines the app writes into the file for whoever reads it, and never reads back. */
@@ -79,6 +73,12 @@ const CHANGE_LINE = /^-\s+(?:added|dropped|changed|加了|去掉|改了|调整�
 const labelled = (words: string) => new RegExp(String.raw`^\s*(?:[-*]\s+|#{1,6}\s+)?([*_]{0,2})(?:${words})(?:\1\s*[:：]|\s*[:：]\s*\1|\s*[:：])\s*`, 'iu');
 const BUILT_LINE = labelled('as\\s+built|built|做出来(?:的样子)?');
 const BUILT_WORD = /(?:as\s+)?built|(?=做出来)/iu;
+/**
+ * The note on how a stage came out in the other forms agents give it: with a date, a full stop or a
+ * dash, as a heading over the text, in backticks or behind `>`. Only for reading the file back: in a
+ * plan nobody has built yet these can be words of its own.
+ */
+const NOTE_LINE = /^\s*(?:>\s*)?(?:[-*]\s+|\d{1,2}[.)、]\s*|#{1,6}\s+)?[*_`]{0,3}(?:as\s+built|built|(?:实际)?做出来(?:的样子|了)?)[*_`]{0,3}\s*(?:[(（][^)）]*[)）][*_`]{0,3}\s*)?(?:[:：.。]|[-–—]+(?=\s)|——|$)[*_`]{0,3}\s*/iu;
 const PICTURES_LINE = labelled('pictures|图片');
 /** One plain number, with a unit and what it is made of: `10 张（雨 4，风 6）`. */
 const PLAIN_AMOUNT = /^(\d{1,3})\s*(?:[张幅](?:图片?)?|pictures?|images?)?\s*(?:\([^()]*\))?\s*[.。]?$/iu;
@@ -105,24 +105,6 @@ function lastIndex<T>(items: readonly T[], test: (item: T) => boolean): number {
   return -1;
 }
 
-/** A line without its list, heading or emphasis marks. */
-function plain(line: string): string {
-  return line.trim().replace(/^(?:#{1,6}\s*|[-*]\s+)?(?:\*\*)?/u, '').replace(/\*\*$/u, '').trim();
-}
-
-/** Marks which lines sit inside a fenced block, where nothing is a heading. A block nobody closed hides nothing: the next stage's mark ends it. */
-function fencedLines(lines: readonly string[]): boolean[] {
-  const inside = lines.map(() => false);
-  let from = -1;
-  lines.forEach((line, at) => {
-    if (HEADING.test(line) && STAGE_ID.test(line)) from = -1;
-    if (!FENCE.test(line)) return;
-    if (from >= 0) inside.fill(true, from, at + 1);
-    from = from < 0 ? at : -1;
-  });
-  return inside;
-}
-
 function tidy(text: string): string {
   return text.replace(/[ \t]+$/gmu, '').replace(/\n{3,}/gu, '\n\n').trim();
 }
@@ -137,8 +119,27 @@ function tidyBody(section: readonly string[]): string {
   }), ...(fences.length % 2 ? [fences.at(-1)!.trim().slice(0, 3)] : [])].join('\n'));
 }
 
+/** A title is shown as plain text, so marks of bold type go, also one that lost its other half to the label: `**Stage 1:** First tree`. */
 function tidyTitle(title: string): string {
-  return title.replace(/<!--[\s\S]*?-->/gu, '').replace(/\s+/gu, ' ').trim().replace(/\*\*$/u, '').trim();
+  return title.replace(/<!--[\s\S]*?-->/gu, '').replace(/\*\*|(?<![\p{L}\p{N}])__|__(?![\p{L}\p{N}])/gu, '').replace(/\s+/gu, ' ').trim();
+}
+
+/** The longest stage line that is all title. */
+const TITLE_MAX_CHARS = 60;
+/** Where the title ends in a longer one: at its first sentence, else at a colon, a dash or a bracket. */
+const TITLE_ENDS = [/[。！？；]|(?<!\b(?:Mr|Mrs|Ms|Dr|St|vs))[.!?;](?=\s)/gu, /\s*[:：]|\s+[-–—]+(?=\s)|——|\s*(?=[(（])/gu];
+
+/** Plans of earlier versions put all of a stage on its one line. The rest of it belongs to the stage's text. */
+function splitTitle(line: string): { title: string; text: string } {
+  if (line.length > TITLE_MAX_CHARS) {
+    for (const ends of TITLE_ENDS) for (const end of line.matchAll(ends)) {
+      const title = line.slice(0, end.index).trim();
+      if (title.length > TITLE_MAX_CHARS) break;
+      const inBrackets = /[(（「“【][^)）」”】]*$/u.test(title);
+      if (title.length > 1 && !inBrackets) return { title, text: line.slice(end.index + end[0].length).trim() };
+    }
+  }
+  return { title: line, text: '' };
 }
 
 /** Without the sentence that sends the user to the approve button. What the plan says before it on the same line stays. */
@@ -171,21 +172,15 @@ const withoutRule = (lines: readonly string[]) => {
  * approved before a plan had to list them: those keep the approved text as it is.
  */
 export function gamePlanDocument(approved: string | null | undefined): GamePlanDocument | null {
-  const all = (approved ?? '').split(/\r?\n/u);
-  // Some runtimes stream a preamble first and open the step twice: the plan follows the last label.
-  const label = lastIndex(all, line => STEP_4.test(plain(line)));
-  const source = all.slice(label + 1).filter(line => !HOST_LINE.test(line)).map(line => line.replace(MARKS, ''));
-  for (let line = source.at(-1); line !== undefined; line = source.at(-1)) {
+  const { lines, stages: found } = planInReply(approved ?? '');
+  if (!found.length || found.length > GAME_STAGE_MAX || found.some((stage, i) => stage.number !== i + 1)) return null;
+  const source = lines.map(line => HOST_LINE.test(line) ? '' : line.replace(MARKS, ''));
+  for (let line = source.at(-1); line !== undefined && source.length > found.at(-1)!.at + 1; line = source.at(-1)) {
     const kept = withoutApproveWords(line);
-    if (kept.trim() && !RULE.test(kept) && !READY.test(plain(kept))) { source[source.length - 1] = kept; break; }
+    if (kept.trim() && !RULE.test(kept) && !READY.test(plain(kept)) && !isStep4Label(kept)) { source[source.length - 1] = kept; break; }
     source.pop();
   }
   const fenced = fencedLines(source);
-  const found = source.flatMap((line, at) => {
-    const match = fenced[at] ? null : PROPOSED_STAGE.exec(plain(line));
-    return match ? [{ at, number: Number(match[1]), title: tidyTitle(match[2]!), zh: /^阶段/u.test(plain(line)) }] : [];
-  });
-  if (!found.length || found.length > GAME_STAGE_MAX || found.some((stage, i) => stage.number !== i + 1)) return null;
 
   const last = found.at(-1)!;
   // A plan may head its art or tech sections one level below the stages, or not head the stages at all.
@@ -196,7 +191,8 @@ export function gamePlanDocument(approved: string | null | undefined): GamePlanD
     if (heading && heading[1]!.length <= Math.max(lastLevel, lastLevel ? 0 : 3)) end = i;
   }
   // Nothing is built yet, so a line of the plan that starts like the note on how a stage came out gets another word.
-  const planned = source.map((line, at) => fenced[at] || !BUILT_LINE.test(line) ? line : line.replace(BUILT_WORD, word => word ? 'To build' : '要'));
+  const toBuild = (line: string) => BUILT_LINE.test(line) ? line.replace(BUILT_WORD, word => word ? 'To build' : '要') : line;
+  const planned = source.map((line, at) => fenced[at] ? line : toBuild(line));
   const before = source.slice(0, found[0]!.at);
   while (before.length && !before.at(-1)!.trim()) before.pop();
   // The file heads every stage itself, so a heading left with nothing under it goes.
@@ -204,10 +200,10 @@ export function gamePlanDocument(approved: string | null | undefined): GamePlanD
   return {
     locale: found[0]!.zh ? 'zh-CN' : 'en',
     about: tidy(before.join('\n')),
-    stages: found.map((stage, i) => ({
-      id: `s${i + 1}`, title: stage.title,
-      body: tidyBody(planned.slice(stage.at + 1, i + 1 < found.length ? found[i + 1]!.at : end)),
-    })),
+    stages: found.map((stage, i) => {
+      const { title, text } = splitTitle(tidyTitle(stage.title));
+      return { id: `s${i + 1}`, title, body: tidyBody([toBuild(text), '', ...planned.slice(stage.at + 1, i + 1 < found.length ? found[i + 1]!.at : end)]) };
+    }),
     rest: tidy(withoutRule(planned.slice(end)).join('\n')),
   };
 }
@@ -320,11 +316,11 @@ function stageHeading(line: string): Omit<FoundStage, 'at'> | null {
 /** The stage's text apart from the note on how it came out, which ends the section. What the plan said stays with the text when the note was written above it. */
 function withoutNote(section: readonly string[], known?: GamePlanStage): Pick<GamePlanStage, 'body' | 'built'> {
   const inside = fencedLines(section);
-  const start = section.findIndex((line, at) => !inside[at] && BUILT_LINE.test(line));
-  if (start < 0) return { body: tidyBody(section) };
-  const body = [...section.slice(0, start), ''], first = section[start]!.replace(BUILT_LINE, '');
   const linesOf = (text = '') => text.split('\n').map(line => line.trim()).filter(Boolean);
   const lost = linesOf(known?.body), noted = linesOf(known?.built);
+  const start = section.findIndex((line, at) => !inside[at] && NOTE_LINE.test(line) && !lost.includes(line.trim()));
+  if (start < 0) return { body: tidyBody(section) };
+  const body = [...section.slice(0, start), ''], first = section[start]!.replace(NOTE_LINE, '');
   const found = (line: string) => { const at = lost.indexOf(line.trim()); return at >= 0 && lost.splice(at, 1).length > 0; };
   body.forEach(found);
   let note = section.slice(start + 1).filter(line => {
@@ -386,7 +382,7 @@ export function readGamePlanFile(text: string, base: GamePlanDocument, newId: ()
       const match = PROPOSED_STAGE.exec(plain(line));
       if (!match || numbers.has(Number(match[1]))) return;
       numbers.add(Number(match[1]));
-      found.push({ at, id: null, number: Number(match[1]), title: tidyTitle(match[2]!), level: 0, loose: false });
+      found.push({ at, id: null, number: Number(match[1]), title: tidyTitle(match[3]!), level: 0, loose: false });
     });
     found.sort((a, b) => a.at - b.at);
   }

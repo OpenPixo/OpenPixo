@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { Run, type RunEvent } from './model.ts';
+import { Run, runSeed, type RunEvent } from './model.ts';
 import { tuning } from './tuning.ts';
 import { paintArt } from './art.ts';
 import { drawInterface, hoveredCard, zh, type Screen } from './interface.ts';
@@ -8,7 +8,7 @@ const key = 'starfall-orchard.best';
 type Point = { x: number; y: number };
 
 class Orchard extends Phaser.Scene {
-  private readonly run = new Run(42, tuning);
+  private readonly run = new Run(runSeed(location.search), tuning);
   private ready = true;
   private selected = 0;
   private shownOffer = -1;
@@ -118,7 +118,7 @@ class Orchard extends Phaser.Scene {
   }
 
   private retry() {
-    this.run.restart();
+    this.run.restart(runSeed(location.search));
     this.dragging = false;
     this.selected = 0;
   }

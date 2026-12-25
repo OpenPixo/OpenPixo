@@ -10,6 +10,7 @@
 
 import { spawn } from 'node:child_process';
 import { createCommandInvocation, type CommandInvocation } from '@openpixo/platform';
+import { stopCliProcess } from './runtimes/invocation.js';
 import { resolveAgentBin, resolveAgentBinAsync } from './runtimes/resolution.js';
 
 export interface CodexRunnerResult {
@@ -49,6 +50,7 @@ const defaultCodexRunner: CodexRunner = {
     const resolvedBin = await resolveAgentBinAsync('codex', configuredEnv);
     const invocation = createCodexCliInvocation(args, env, configuredEnv, () => resolvedBin);
     return new Promise<CodexRunnerResult>((resolve, reject) => {
+      const spawnedAtMs = Date.now();
       const child = spawn(invocation.command, invocation.args, {
         env,
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -58,7 +60,7 @@ const defaultCodexRunner: CodexRunner = {
       let stdout = '';
       let stderr = '';
       const timer = setTimeout(() => {
-        child.kill('SIGKILL');
+        void stopCliProcess(child, spawnedAtMs);
         reject(new Error('codex CLI timed out after 30s'));
       }, 30_000);
       child.stdout?.on('data', (d) => {

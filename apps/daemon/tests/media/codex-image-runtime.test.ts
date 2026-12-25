@@ -4,10 +4,10 @@ import { detectAgent } from '../../src/runtimes/detection.js';
 import { codexAgentDef } from '../../src/runtimes/defs/codex.js';
 
 const mocks = vi.hoisted(() => ({
-  detect: vi.fn(), readConfig: vi.fn(), launch: vi.fn(),
+  detect: vi.fn(), cached: vi.fn(), readConfig: vi.fn(), launch: vi.fn(),
   spawnEnv: vi.fn(), applyEnv: vi.fn(),
 }));
-vi.mock('../../src/runtimes/detection.js', () => ({ detectAgent: mocks.detect }));
+vi.mock('../../src/runtimes/detection.js', () => ({ detectAgent: mocks.detect, cachedAgent: mocks.cached }));
 vi.mock('../../src/app-config.js', () => ({ readAppConfig: mocks.readConfig,
   agentCliEnvForAgent: (prefs: Record<string, Record<string, string>>, id: string) => prefs[id] ?? {},
 }));
@@ -17,6 +17,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.readConfig.mockResolvedValue({ agentCliEnv: { codex: { CODEX_HOME: 'external-tool-home' } } });
   mocks.detect.mockResolvedValue({ id: 'codex', available: true, path: 'selected-codex.cmd', authStatus: 'ok' });
+  mocks.cached.mockImplementation(mocks.detect);
   mocks.launch.mockResolvedValue({ launchPath: 'detected-native-codex.exe', childPathPrepend: [] });
   mocks.spawnEnv.mockResolvedValue({ CODEX_HOME: 'external-tool-home' });
   mocks.applyEnv.mockImplementation(async env => env);
@@ -56,6 +57,29 @@ describe('Codex image availability reuses runtime readiness', () => {
     expect((await resolveCodexImageRuntime('root')).status).toMatchObject({ available: false, reasonCode: 'CODEX_CLI_AUTH_UNKNOWN' });
     mocks.detect.mockResolvedValue({ id: 'codex', available: true, path: 'codex', authStatus: 'missing' });
     expect((await resolveCodexImageRuntime('root', { generating: true })).status).toMatchObject({ available: false, reasonCode: 'CODEX_CLI_AUTH_REQUIRED' });
+  });
+  // A full check starts Codex several times and takes seconds. Every picture ran one.
+  it('generates on what is already known about Codex', async () => {
+    mocks.cached.mockResolvedValue({ id: 'codex', available: true, path: process.execPath, authStatus: 'ok' });
+    expect((await resolveCodexImageRuntime('root', { generating: true })).status.available).toBe(true);
+    expect(detectAgent).not.toHaveBeenCalled();
+  });
+  it.each([
+    ['signed out', { available: true, path: process.execPath, authStatus: 'missing' }],
+    ['not installed', { available: false }],
+    ['at a path that is gone', { available: true, path: 'C:/gone/codex.cmd', authStatus: 'ok' }],
+  ])('looks again before it refuses a picture because Codex was %s', async (_name, stale) => {
+    mocks.cached.mockResolvedValue({ id: 'codex', ...stale });
+    expect((await resolveCodexImageRuntime('root', { generating: true })).status.available).toBe(true);
+    expect(detectAgent).toHaveBeenCalledTimes(1);
+  });
+  it('passes on the models Codex lists, for a default it is refused', async () => {
+    const models = [{ id: 'default', label: 'Default' }, { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol' }];
+    mocks.detect.mockResolvedValue({ id: 'codex', available: true, path: 'codex', authStatus: 'ok', models, modelsSource: 'live' });
+    expect((await resolveCodexImageRuntime('root', { generating: true })).models).toEqual(['gpt-6.2-sol']);
+    // The built-in list is a guess, not what this sign-in is offered.
+    mocks.detect.mockResolvedValue({ id: 'codex', available: true, path: 'codex', authStatus: 'ok', models, modelsSource: 'fallback' });
+    expect(await resolveCodexImageRuntime('root', { generating: true })).not.toHaveProperty('models');
   });
   it('does not fail the providers API if readiness checking fails', async () => {
     mocks.detect.mockRejectedValue(new Error('private CLI diagnostic'));

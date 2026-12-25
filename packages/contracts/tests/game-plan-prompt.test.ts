@@ -13,6 +13,7 @@ import type { EngineProfile } from '../src/api/game-project.js';
 import type { GameProjectSetup } from '../src/api/game-setup.js';
 import {
   composeOpenPixoGamePrompt,
+  gameIs3d,
   GAME_ENGINE_BLOCK_HEADING,
   GAME_EXPERIENCE_BLOCK_HEADING,
   GAME_MEDIA_CONTRACT_HEADING,
@@ -29,6 +30,7 @@ import {
   QUESTION_FORM_CONTRACT,
 } from '../src/prompts/openpixo-game.js';
 import { renderGamePlanEditRules, renderGamePlanFileRules } from '../src/prompts/game-plan-progress.js';
+import { gamePlanArtFacts, renderGameMediaGenerationContract, type GameMediaModelCatalog } from '../src/prompts/media-contract.js';
 import { orchard } from './game-plan-view-fixture.js';
 
 const engineOptions: GameEngineOption[] = [
@@ -37,6 +39,7 @@ const engineOptions: GameEngineOption[] = [
 ];
 const artStyles = [{ id: 'pixel-16-bit', title: '16-bit pixel' }];
 const planning = { status: 'planning' as const, engineOptions, artStyles };
+const catalogue: GameMediaModelCatalog = { image: [], video: [], audioMusic: [], audioSpeech: [], audioSfx: [] };
 const phaser: EngineProfile = {
   detectorVersion: 1, engine: 'phaser', confidence: 'certain', evidence: ['package.json'], languages: ['TypeScript'],
   assetRoots: ['public'], importMetadata: 'none', commands: {}, tools: [], detectedAt: 0,
@@ -134,6 +137,7 @@ describe('a new game is planned before it is built', () => {
 
   it('keeps planning to structured operations and defers build-only capabilities', () => {
     const draft = composeOpenPixoGamePrompt({ gamePlan: planning, gameSetup: { scope: 'quick' }, imageLook: true,
+      mediaContractBlock: renderGameMediaGenerationContract({ planning: true, modelCatalog: { ...catalogue, artBudgetUnset: true } }),
       cloudTools: [{ id: 'other', input: 'text', description: 'unavailable during planning' }] });
     expect(draft).toContain('pixo_plan');
     expect(draft).toContain('styleReference');
@@ -189,26 +193,13 @@ describe('a new game is planned before it is built', () => {
     expect(text).toContain('`low-poly-3d`: Low-poly 3D. Style notes: flat facets Avoids: smooth shading');
     expect(text.indexOf('`pixel-16-bit`')).toBeGreaterThan(text.indexOf('only for a later round'));
     expect(text).not.toContain('Candidate styles: pick from these');
-    // The user's own count wins over the two samples a quick game gets, and over the credits asked for.
+    // The user's own count wins over the two samples a quick game gets.
     const three = compare({ scope: 'quick', art: { styleOptions: ['cel-anime', 'low-poly-3d', 'pixel-16-bit'] } });
     expect(three).toMatch(/with 3 style samples and 3 stages/);
-    expect(three).toContain(`<art-request credits="${3 * ART_BUDGET_ESTIMATE_CREDITS.image}">`);
     // A provider with no tools can only describe them.
     const words = compare({ art: { styleOptions: ['cel-anime', 'low-poly-3d'] } }, { streamFormat: 'plain' });
     expect(words).toMatch(/Describe each of them for this game/);
     expect(words).not.toContain('`cel-anime`');
-  });
-
-  it('pays for samples via an art card without letting the agent set a budget', () => {
-    expect(block).not.toMatch(/costs the user nothing extra/);
-    expect(block).toMatch(/provider may charge/);
-    expect(block).toContain(`about ${ART_BUDGET_ESTIMATE_CREDITS.image} credits a sample`);
-    expect(block).toContain(`(about ${3 * ART_BUDGET_ESTIMATE_CREDITS.image} credits)`);
-    expect(block).toContain(`<art-request credits="${3 * ART_BUDGET_ESTIMATE_CREDITS.image}">`);
-    expect(block).toMatch(/set the budget for planning images in one click/);
-    expect(block).toMatch(/In ask mode, build art still needs a new card/);
-    expect(block).toMatch(/describe 2 or 3 candidate styles in words, using concrete differences in rendering, lighting and composition/);
-    expect(block).toContain('If generation is disabled, skip the card');
   });
 
   it('offers engines with what this machine really has, and asks for a recommendation', () => {
@@ -512,6 +503,31 @@ describe('a finished game has its finishing parts and needs its own idea', () =>
     const build = planBlock({ gamePlan: { status: 'approved', approvedPlan: 'Stage 1: place a tenant' } });
     expect(build).toMatch(/In the last stage, build the finishing parts the plan lists/);
     expect(build).toMatch(/When the plan names none, .* ask .* whether to add them/);
+  });
+
+  it('says where a promised length comes from, and measures it before the last stage is complete', () => {
+    // Three finished games (2026-12-25) promised 40, 20 and 25 minutes in their plans. Played through, the first took
+    // 21 seconds, the second 87 and the third about 12 minutes. Every report called them complete without a word about it.
+    const plan = planBlock({ gamePlan: planning });
+    expect(plan).toMatch(/How long it lasts: .* where the minutes come from, in numbers/);
+    expect(plan).toMatch(/each stage says how much of that length it adds/);
+    const build = planBlock({ gamePlan: { status: 'approved', approvedPlan: 'Stage 1: place a tenant' } });
+    expect(build).toMatch(/Measure how long it lasts: .* beside the length the plan or the user named/);
+    expect(build).toMatch(/Do this already in the stage that lays out the whole world or all the rounds/);
+    expect(build).toMatch(/Under half of the promised length, the game is not finished/);
+    // Asked for longer runs, an agent raised health and damage: a sensible first try died after ten seconds.
+    expect(build).toMatch(/Never stretch it with .* tougher enemies alone, and keep the opening easy/);
+    expect(build).toMatch(/Give both numbers in your reply/);
+    const textOnly = planBlock({ gamePlan: { status: 'approved', approvedPlan: 'Stage 1: place a tenant' }, streamFormat: 'plain' });
+    expect(textOnly).toMatch(/how many minutes .* beside the length the plan names/);
+  });
+
+  it('starts every new game with a new shuffle when runs are meant to differ', () => {
+    // Koi Night dealt the same eight cards each time it was opened: the seed of the agent's own balance test.
+    const build = planBlock({ gamePlan: { status: 'approved', approvedPlan: 'Stage 1: place a tenant' } });
+    expect(build).toMatch(/every game a player starts takes a new random seed/);
+    expect(build).toMatch(/`\?seed=7`/);
+    expect(build).toMatch(/Start it twice from the title and compare/);
   });
 
   it('plays the whole game and checks that ignoring its idea loses before the last stage is complete', () => {
@@ -1046,5 +1062,229 @@ describe('the user reads their own language, at their own level', () => {
 
   it('labels each planning step in both UI languages', () => {
     expect(GAME_PLAN_STEPS.map(step => step['zh-CN'])).toEqual(['玩法', '画风', '引擎与技术', '计划', '制作']);
+  });
+});
+
+// Findings of 2026-12-25 (planning review and the three Neon runs). Full starter list, as the daemon sends it.
+describe('planning goes by the user\'s own words and what this computer can do', () => {
+  const flat = ['side-2d', 'top-down-2d', 'isometric-2d', 'ui-2d', 'hd-2d'] as const;
+  const deep = ['first-person-3d', 'third-person-3d', 'top-down-3d', 'isometric-3d', 'hd-2d'] as const;
+  const shipped: GameEngineOption[] = [
+    { engine: 'godot', name: 'Godot', available: false, missingTools: ['godot'], templates: [
+      { id: 'godot4-2d', name: 'Godot 4 · 2D', perspectives: [...flat] }, { id: 'godot4-3d', name: 'Godot 4 · 3D', perspectives: [...deep] },
+      { id: 'godot4-story', name: 'Godot 4 story kit · 2D', genres: ['visual-novel'], perspectives: ['ui-2d'] }] },
+    { engine: 'phaser', name: 'Phaser', available: true, missingTools: [], templates: [{ id: 'phaser3-vite', name: 'Phaser 3 · 2D', perspectives: [...flat] }] },
+    { engine: 'threejs', name: 'Three.js', available: true, missingTools: [], templates: [{ id: 'threejs-vite', name: 'Three.js · 3D', perspectives: [...deep] }] },
+  ];
+  const kart = 'A 3D kart racer: I drive a banana kart through a jungle, seen from behind';
+  const plan = { ...planning, engineOptions: shipped };
+  const onPhaser = { gamePlan: plan, engineProfile: phaser, templateId: 'phaser3-vite' };
+  const planBlock = (input: Parameters<typeof composeOpenPixoGamePrompt>[0]) => blockOf(composeOpenPixoGamePrompt(input), GAME_PLAN_BLOCK_HEADING);
+  const step = (input: Parameters<typeof composeOpenPixoGamePrompt>[0], from: string, to?: string) => {
+    const block = planBlock(input);
+    return block.slice(block.indexOf(from), to ? block.indexOf(to) : undefined);
+  };
+  const written = (input: Parameters<typeof composeOpenPixoGamePrompt>[0]) => step(input, '4. **Plan**');
+
+  // The approve bar opens only for a complete plan in the latest reply; "OK, go ahead" closed it for good (G1).
+  it('repeats the complete plan under any answer at step 4, because the button goes with it', () => {
+    expect(written({ gamePlan: planning })).toMatch(/button is there only while your latest reply is the complete plan/);
+    expect(written({ gamePlan: planning })).toMatch(/a question or a yes in chat.*in a line or two under the step label, then give the complete plan again, unchanged unless they asked for a change/);
+    expect(written({ gamePlan: planning })).toMatch(/Before step 4, when the user only wants a question answered, answer it/);
+    expect(renderGamePlanTurnNote('planning', 'en')).not.toMatch(/button/);
+  });
+
+  it('prints a view nobody chose as open, and settles it in step 1 (PR2)', () => {
+    const open = composeOpenPixoGamePrompt({ ...onPhaser, gameSetup: { pitch: kart } });
+    expect(blockOf(open, GAME_SETUP_BLOCK_HEADING)).toContain('- View: not decided. Settle it in step 1.');
+    expect(step({ ...onPhaser, gameSetup: { pitch: kart } }, '1. **Gameplay**', '2. **Art**')).toMatch(/Settle the view too \(flat or 3D; .*\).*the user's own words .* win over the starter/);
+    expect(blockOf(composeOpenPixoGamePrompt({ ...onPhaser, gameSetup: { pitch: kart, perspective: 'side-2d' } }), GAME_SETUP_BLOCK_HEADING)).not.toContain('not decided');
+    expect(blockOf(composeOpenPixoGamePrompt({ gamePlan: { status: 'approved' }, gameSetup: { pitch: kart } }), GAME_SETUP_BLOCK_HEADING)).not.toContain('not decided');
+  });
+
+  it('offers the starter that fits when the confirmed view does not fit the current one (PR2)', () => {
+    const engineStep = step({ ...onPhaser, gameSetup: { pitch: kart } }, '3. **Engine and tech**', '4. **Plan**');
+    expect(engineStep).toMatch(/When .* does not fit the view confirmed in step 1 or what the user asked for, do not ask them to confirm it/);
+    expect(engineStep).toContain('Three.js: `threejs-vite` (Three.js · 3D); ready on this machine.');
+    expect(engineStep).toMatch(/Godot: `godot4-3d` \(Godot 4 · 3D\); not found on this machine/);
+    expect(engineStep).not.toMatch(/phaser3-vite|godot4-2d|godot4-story/);
+    expect(engineStep).toContain('"Engine: Three.js (`threejs-vite`)"');
+    // The 2D and the 3D starter of one engine are different starters too.
+    const godot: EngineProfile = { ...phaser, engine: 'godot', tools: [{ id: 'godot', resolved: true }] };
+    expect(step({ gamePlan: plan, engineProfile: godot, templateId: 'godot4-2d' }, '3. **Engine and tech**', '4. **Plan**')).toContain('`godot4-3d`');
+    // A view picked in the dialog, which chose the starter by it, leaves nothing to offer.
+    expect(step({ ...onPhaser, gameSetup: { perspective: 'side-2d' } }, '3. **Engine and tech**', '4. **Plan**')).not.toMatch(/threejs-vite|godot4/);
+  });
+
+  it('lists the starters that run here when the engine of the project is missing', () => {
+    const godot: EngineProfile = { ...phaser, engine: 'godot', tools: [{ id: 'godot', resolved: false }] };
+    const engineStep = step({ gamePlan: plan, engineProfile: godot, templateId: 'godot4-2d', gameSetup: { perspective: 'side-2d' } }, '3. **Engine and tech**', '4. **Plan**');
+    expect(engineStep).toMatch(/switch to an engine that runs here \(Phaser\)/);
+    expect(engineStep).toContain('Phaser: `phaser3-vite` (Phaser 3 · 2D); ready on this machine.');
+    expect(engineStep).toContain('"Engine: Phaser (`phaser3-vite`)"');
+    // The user has answered that by approving the switch, so the build does not stop to ask it again.
+    const build = (approvedPlan: string) => composeOpenPixoGamePrompt({ gamePlan: { status: 'approved', engineOptions: shipped, approvedPlan }, engineProfile: godot, templateId: 'godot4-2d' });
+    expect(build('Engine: Phaser (`phaser3-vite`)')).toContain('game scaffold --template <id>');
+    expect(build('Engine: Phaser (`phaser3-vite`)')).not.toContain('Before writing code, scenes or assets that need a missing tool');
+    expect(build('Engine: Godot')).toContain('Before writing code, scenes or assets that need a missing tool');
+    // Both web engines install their packages the same way, so a PC without npm still needs to be told how.
+    const withoutNpm = composeOpenPixoGamePrompt({
+      ...onPhaser, engineProfile: { ...phaser, tools: [{ id: 'npm', resolved: true, standIn: 'pnpm' }] },
+      gamePlan: { status: 'approved', engineOptions: shipped, approvedPlan: 'Engine: Three.js (`threejs-vite`)' },
+    });
+    expect(withoutNpm).toContain('`npm` is not installed here and is not needed');
+  });
+
+  it('starts the build from the starter the approved plan names when the project holds another (PR2)', () => {
+    const build = (approvedPlan: string, extra: object = {}) => planBlock({ ...onPhaser, gamePlan: { status: 'approved', engineOptions: shipped, approvedPlan }, ...extra });
+    const switched = build('A kart racer.\n\n**引擎：** Three.js（`threejs-vite`），替换 Phaser 起步模板\n\nStage 1: Drive');
+    expect(switched).toContain('game scaffold --template <id> --json');
+    expect(switched).toMatch(/This project was made with another starter than the approved plan names\. Before anything else/);
+    expect(switched).toContain('Three.js: `threejs-vite` (Three.js · 3D); ready on this machine.');
+    expect(switched).not.toMatch(/- Godot:|This project has no engine yet/);
+    expect(build('Engine: Three.js\nStage 1: Drive')).toContain('`threejs-vite`');
+    expect(build('A real 3D scene in Three.js.\nStage 1: Drive')).toContain('`threejs-vite`');
+    const godot: EngineProfile = { ...phaser, engine: 'godot', tools: [{ id: 'godot', resolved: true }] };
+    expect(build('Engine: Godot (`godot4-3d`)', { engineProfile: godot, templateId: 'godot4-2d' })).toMatch(/`godot4-3d`/);
+    // Named as it is, already switched, or only mentioned beside the engine it has.
+    for (const block of [
+      build('Engine: Phaser\nNo Three.js needed.'), build('Phaser draws it, not Three.js.'), build('Stage 1: Drive'),
+      build('Engine: Three.js (`threejs-vite`), instead of Phaser', { engineProfile: { ...phaser, engine: 'threejs' }, templateId: 'threejs-vite' }),
+      // The other starter is named only to say it is not the pick.
+      build('Engine: Phaser 3 (`phaser3-vite`), not Three.js (`threejs-vite`)'),
+      build('引擎：Phaser 3（`phaser3-vite`），不用 Three.js（`threejs-vite`）'),
+      // An earlier turn made it a Three.js game by hand: nothing is left to swap.
+      build('Engine: Three.js (`threejs-vite`)', { engineProfile: { ...phaser, engine: 'threejs' } }),
+    ]) expect(block).not.toContain('game scaffold');
+    // A refused swap has a way on, and a mention in passing is no order.
+    expect(switched).toMatch(/delete nothing.*otherwise ask the user whether you may replace them yourself/);
+    expect(switched).toMatch(/only mentions that engine and keeps the project's own, skip this/);
+  });
+
+  it.each([
+    ['both starters named', 'Engine: from Phaser (`phaser3-vite`) to Three.js (`threejs-vite`)'],
+    ['both starters named in Chinese', '引擎：从 Phaser（`phaser3-vite`）换成 Three.js（`threejs-vite`）'],
+    ['only the old starter by its id', 'Engine: Three.js, replaces the `phaser3-vite` starter'],
+    ['the engine on the next line', '**Engine:**\nThree.js (`threejs-vite`), replaces the Phaser starter'],
+    ['a place in the game called an engine room', 'Engine room: the player fixes pumps.\n\nEngine: Three.js (`threejs-vite`)'],
+  ])('reads the engine line of an approved plan with %s', (_name, line) => {
+    const block = planBlock({ ...onPhaser, gamePlan: { status: 'approved', engineOptions: shipped, approvedPlan: `A kart racer.\n\n${line}\n\nStage 1: Drive` } });
+    expect(block).toMatch(/Starters:\n- Three\.js: `threejs-vite`/);
+  });
+
+  it('keeps the number or size the user gave as the finished game (N4)', () => {
+    const gameplay = step({ gamePlan: planning }, '1. **Gameplay**', '2. **Art**');
+    expect(gameplay).toMatch(/A number or size the user gave \(ten rooms, eight islanders\) is the finished game: plan for it, reach it through the stages, and never recommend less/);
+    expect(gameplay).toMatch(/too much.*in one sentence and let them decide/);
+  });
+
+  it('mentions credits only when the pictures are paid with them, with and without the planning tool (N5)', () => {
+    for (const planTool of [true, false]) {
+      const own = composeOpenPixoGamePrompt({ gamePlan: planning, planTool, planArt: { credits: false, picturePerDirection: true },
+        mediaContractBlock: renderGameMediaGenerationContract({ planning: true, modelCatalog: { ...catalogue, image: ['codex-image'], defaultImageModel: 'codex-image' } }) });
+      const block = blockOf(own, GAME_PLAN_BLOCK_HEADING);
+      expect(block).toContain('say nothing about credits or an art budget');
+      expect(block).not.toMatch(/more credits|credits a new image|art budget line/);
+      const paid = blockOf(composeOpenPixoGamePrompt({ gamePlan: planning, planTool, planArt: { credits: true, picturePerDirection: false } }), GAME_PLAN_BLOCK_HEADING);
+      expect(paid).toContain(`about ${ART_BUDGET_ESTIMATE_CREDITS.image} credits a new image`);
+      expect(paid).toMatch(/more stages, more time and more credits/);
+    }
+  });
+
+  it('knows a 3D game by its view, then its starter, then its engine, and asks for no pose pictures there (PR4)', () => {
+    const godot: EngineProfile = { ...phaser, engine: 'godot', tools: [{ id: 'godot', resolved: true }] };
+    const three: EngineProfile = { ...phaser, engine: 'threejs' };
+    for (const input of [{ engineProfile: godot, templateId: 'godot4-3d' }, { engineProfile: three }]) {
+      expect(gameIs3d(input)).toBe(true);
+      expect(written({ gamePlan: planning, ...input })).toMatch(/how its characters and props are made/);
+      expect(written({ gamePlan: planning, ...input })).not.toMatch(/one image each/);
+    }
+    for (const input of [{ engineProfile: godot, templateId: 'godot4-2d' }, { engineProfile: three, gameSetup: { perspective: 'hd-2d' as const } }, { engineProfile: godot, templateId: 'godot4-3d', gameSetup: { perspective: 'side-2d' as const } }]) {
+      expect(gameIs3d(input)).toBe(false);
+      expect(written({ gamePlan: planning, ...input })).toMatch(/one image each/);
+    }
+  });
+
+  // The kart racer was planned and started on the 2D starter: its first build must not draw poses either.
+  it('goes by the starter the approved plan names, and says so while the view is open', () => {
+    const approved = (approvedPlan: string) => ({ ...onPhaser, gamePlan: { status: 'approved' as const, engineOptions: shipped, approvedPlan } });
+    expect(gameIs3d(approved('Engine: Three.js (`threejs-vite`)'))).toBe(true);
+    expect(composeOpenPixoGamePrompt(approved('Engine: Three.js (`threejs-vite`)'))).toContain('This game is 3D. Its characters are models');
+    expect(gameIs3d(approved('Engine: Phaser'))).toBe(false);
+    expect(written(onPhaser)).toContain('In 3D they are models or shapes moved in code and need none of these pictures.');
+    expect(written({ ...onPhaser, gameSetup: { perspective: 'side-2d' } })).not.toContain('In 3D they are models');
+  });
+
+  it('counts a picture for every direction where no clip can be made (PR3)', () => {
+    const count = (picturePerDirection: boolean) => written({ gamePlan: planning, planArt: { credits: false, picturePerDirection } });
+    expect(count(true)).toMatch(/its design, and for each state one image per direction it faces/);
+    expect(count(false)).toMatch(/its states, one image each, plus its design/);
+  });
+
+  it('asks the plan what each screen shows, and leaves sizes and files to the build (PR6)', () => {
+    const plan = written({ gamePlan: planning });
+    expect(plan).toMatch(/For each screen say what it shows and what the player can do there/);
+    // "Other": the plan still names the chosen picture by its path.
+    expect(plan).toMatch(/Leave pixel sizes, other file and folder names and version numbers to the build/);
+    expect(plan).not.toMatch(/dimensions|asset files|scaling rules/);
+    expect(plan).toContain('Never invent a path');
+    expect(plan).toMatch(/frames, controls, bars and the main subject in the art/);
+    expect(written({ gamePlan: planning, gameExperience: 'experienced' })).not.toMatch(/Leave pixel sizes/);
+  });
+
+  // Plan mode chosen for a chat of a game that is being built; "New game plan" is not in that prompt.
+  it('does not reopen the setup answers in a review of a game with an approved plan', () => {
+    const setup = blockOf(composeOpenPixoGamePrompt({ gamePlan: { status: 'approved', approvedPlan: 'Stage 1: Drive' }, sessionMode: 'plan', gameSetup: { genre: 'racing', pitch: kart } }), GAME_SETUP_BLOCK_HEADING);
+    expect(setup).toMatch(/Treat them as requirements/);
+    expect(setup).not.toMatch(/starting points|New game plan|not decided|configure it before building/);
+  });
+});
+
+describe('how style samples are paid comes from the models this run really has (PR5)', () => {
+  const media = (modelCatalog: Partial<GameMediaModelCatalog>) => renderGameMediaGenerationContract({ planning: true, modelCatalog: { ...catalogue, ...modelCatalog } });
+
+  it('offers an art card only to a user who can still set a budget', () => {
+    const unset = media({ artBudgetUnset: true });
+    expect(unset).toContain('<art-request credits="');
+    expect(unset).toContain(`about ${ART_BUDGET_ESTIMATE_CREDITS.image} credits`);
+    // The user may have picked five looks to compare, and a quick game gets two.
+    expect(unset).toMatch(/an art card whose credits cover every sample you offer, for example for three:/);
+    expect(unset).toMatch(/set the budget for planning images in one click/);
+    expect(unset).toMatch(/In ask mode, build art still needs a new card/);
+    // Signed out, or a budget of 0: nobody could press its button.
+    const none = media({});
+    expect(none).not.toMatch(/<art-request|art budget/);
+    expect(none).toMatch(/describe .* styles in words, using concrete differences in rendering, lighting and composition/i);
+    expect(none).toMatch(/connecting Codex or an image API key in Settings/);
+  });
+
+  it('says what a sample costs, or that it costs no credits', () => {
+    const own = media({ image: ['codex-image'], defaultImageModel: 'codex-image' });
+    expect(own).toMatch(/no OpenPixo credits.*provider may charge/);
+    expect(own).not.toMatch(/<art-request|art budget|credits a sample/);
+    const paid = media({ image: ['openpixo-image'], budgetImageModels: ['openpixo-image'], defaultImageModel: 'openpixo-image' });
+    expect(paid).toContain(`about ${ART_BUDGET_ESTIMATE_CREDITS.image} credits a sample`);
+    expect(paid).toMatch(/Say what a round costs in a line before you make it/);
+    expect(paid).not.toContain('<art-request');
+  });
+
+  it('knows what the plan\'s art list needs from the same models', () => {
+    const facts = (modelCatalog: Partial<GameMediaModelCatalog>, extra: object = {}) => gamePlanArtFacts({ modelCatalog: { ...catalogue, ...modelCatalog }, ...extra });
+    const paid = { budgetImageModels: ['openpixo-image'] };
+    expect(facts({ image: ['codex-image'], defaultImageModel: 'codex-image' })).toEqual({ credits: false, picturePerDirection: true });
+    expect(facts({ image: ['codex-image', 'openpixo-image'], ...paid, defaultImageModel: 'codex-image', loopVideo: true })).toEqual({ credits: false, picturePerDirection: false });
+    expect(facts({ image: ['codex-image', 'openpixo-image'], ...paid, defaultImageModel: 'openpixo-image' })?.credits).toBe(true);
+    // The budget they would set pays for the hosted clip as well, so no picture for each direction.
+    expect(facts({ artBudgetUnset: true })).toEqual({ credits: true, picturePerDirection: false });
+    expect(facts({ image: ['codex-image'], defaultImageModel: 'codex-image', artBudgetUnset: true })).toEqual({ credits: false, picturePerDirection: true });
+    expect(facts({})?.credits).toBe(false);
+    expect(facts({ artBudgetUnset: true }, { mediaExecution: { mode: 'disabled' } })?.credits).toBe(false);
+    expect(gamePlanArtFacts({})).toBeUndefined();
+  });
+
+  it('points at the media section from the art step, with no rule of its own about payment', () => {
+    const art = blockOf(composeOpenPixoGamePrompt({ gamePlan: planning }), GAME_PLAN_BLOCK_HEADING);
+    expect(art).toMatch(/The media section says which image models can make them, how they are paid and what to do when there is none/);
+    expect(art).not.toContain('<art-request');
   });
 });

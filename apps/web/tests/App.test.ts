@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { buildPersistedConfig, isAutosaveDraftOnlyChange, mergeAgentModelChoice, projectRouteSurfaceState, resolveDeepLinkedProject, resolveSettingsCloseConfig, settingsCloseRoute, settingsReturnTargetFor, shouldRouteToFirstRunOnboarding, shouldSyncMediaProvidersOnSave } from '../src/App';
+import { buildPersistedConfig, isAutosaveDraftOnlyChange, projectRouteSurfaceState, resolveDeepLinkedProject, resolveSettingsCloseConfig, settingsCloseRoute, settingsReturnTargetFor, shouldRouteToFirstRunOnboarding, shouldSyncMediaProvidersOnSave } from '../src/App';
+import { mergeAgentModelChoice } from '../src/components/agentModelSelection';
 import type { AppConfig, Project } from '../src/types';
 
 
@@ -89,6 +90,15 @@ describe('mergeAgentModelChoice', () => {
     expect(third.reasoningByModel).toEqual({ sol: 'high', luna: 'low' });
     expect(mergeAgentModelChoice(third, { model: 'sol', serviceTier: undefined }).reasoning).toBe('high');
     expect(mergeAgentModelChoice(third, { model: 'luna', serviceTier: undefined }).reasoning).toBe('low');
+  });
+
+  it('keeps a level that an earlier version saved beside its model only', () => {
+    // Settings wrote the level without the per-model record, or left an older one standing in it.
+    const saved = { model: 'sol', reasoning: 'low', reasoningByModel: { sol: 'high' } };
+    const away = mergeAgentModelChoice(saved, { model: 'luna', serviceTier: undefined });
+    expect(away.reasoning).toBeUndefined();
+    expect(mergeAgentModelChoice(away, { model: 'sol', serviceTier: undefined }).reasoning).toBe('low');
+    expect(mergeAgentModelChoice({ model: 'sol', reasoning: 'high' }, { model: 'sol', serviceTier: undefined }).reasoning).toBe('high');
   });
 
   it('removes serviceTier only when the update explicitly clears it', () => {

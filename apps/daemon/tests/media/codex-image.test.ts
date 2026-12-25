@@ -174,6 +174,78 @@ describe('Codex image CLI adapter (fake executable only)', () => {
     mode = value;
     await expect(generateCodexImages(options())).rejects.toMatchObject({ code });
   });
+  // An ordinary log line of a tool server, stamped `10:39:03.401`, made a used-up plan read as a sign-out.
+  it('goes by what Codex itself reports before the log lines of the user\'s tool servers', async () => {
+    mode = 'stderr-noise';
+    await expect(generateCodexImages(options())).rejects.toMatchObject({ code: 'CODEX_IMAGE_FAILED' });
+    mode = 'stderr-only';
+    await expect(generateCodexImages(options())).rejects.toMatchObject({ code: 'CODEX_CLI_AUTH_REQUIRED' });
+  });
+  // Codex ended its turn, so it was signed in, whatever a tool server logged meanwhile.
+  it('does not send a signed-in user to sign in when Codex answered in words and a tool server logged a 401', async () => {
+    mode = 'asks-noise';
+    await expect(generateCodexImages(options())).rejects.toMatchObject({ code: 'CODEX_IMAGE_NO_OUTPUT' });
+    expect((await record()).calls).toBe(2);
+  });
+  it('reads the used-up plan and its reset time from an answer in words too', async () => {
+    mode = 'quota-words';
+    await expect(generateCodexImages(options())).rejects.toMatchObject({ code: 'CODEX_IMAGE_QUOTA_EXCEEDED',
+      message: expect.stringContaining('It resets in 14 hours and 32 minutes.') });
+    expect((await record()).calls).toBe(1);
+  });
+  it('does not ask to repeat a request the plan has no pictures left for, and says when it resets', async () => {
+    mode = 'quota-time';
+    const taskError = mediaTaskErrorFromFailure(await generateCodexImages(options()).catch((error: unknown) => error), { model: 'codex-image' });
+    expect(taskError).toMatchObject({ code: 'CODEX_IMAGE_QUOTA_EXCEEDED', retryable: false, nextStep: 'add-credit' });
+    expect(taskError.message).toContain('It resets at Dec 28th, 2026 3:45 PM.');
+    expect(taskError.message).not.toContain('Upgrade');
+  });
+  // 2026-12-15: two of 102 pictures were saved and thrown away, because Codex never ended the turn after them.
+  it('takes a saved picture from a Codex that stalls afterwards, and ends that Codex', async () => {
+    mode = 'drawn-hang';
+    expect(await generateCodexImages(options({ count: 2, stalledAfterPictureMs: 50, timeoutMs: 60_000 }))).toHaveLength(2);
+    expect(alive((await record()).pid)).toBe(false);
+  });
+  it.each(['drawn-hang', 'drawn-fail'])('still takes the whole picture when the job runs out of time or fails (%s)', async value => {
+    mode = value;
+    expect(await generateCodexImages(options({ timeoutMs: 5_000 }))).toHaveLength(1);
+  });
+  it('never hands over half a picture', async () => {
+    mode = 'half-hang';
+    await expect(generateCodexImages(options({ stalledAfterPictureMs: 50, timeoutMs: 5_000 }))).rejects.toMatchObject({ code: 'CODEX_IMAGE_TIMEOUT' });
+  });
+  it('gives a finished picture up when the user cancelled', async () => {
+    mode = 'drawn-hang';
+    const controller = new AbortController();
+    const pending = generateCodexImages(options({ signal: controller.signal, onProgress: () => setTimeout(() => controller.abort(), 1_500) }));
+    await expect(pending).rejects.toMatchObject({ code: 'CODEX_IMAGE_CANCELLED' });
+  });
+  // 2026-12-13: Codex's own default model was not offered to the sign-in, so every picture failed the same way.
+  it('draws with a model Codex lists when its own default is refused, and keeps to it', async () => {
+    vi.resetModules();
+    const fresh = await import('../../src/media/codex-image.js');
+    mode = 'model-default';
+    const base = options();
+    const listed = { ...base, resolveRuntime: async (dataRoot: string, opts?: { generating?: boolean }) => ({
+      ...(await base.resolveRuntime!(dataRoot, opts)), models: ['gpt-6.2-sol', 'gpt-6.1-sol'] }) };
+    expect(await fresh.generateCodexImages(listed)).toHaveLength(1);
+    const first = await record();
+    // The refused default is on the list too.
+    expect(first.args.slice(first.args.indexOf('-m'), first.args.indexOf('-m') + 2)).toEqual(['-m', 'gpt-6.1-sol']);
+    expect(first.calls).toBe(2);
+    // The fake always reports the same thread, and a thread that was there before is not this job's.
+    await rm(path.join(root, 'codex-home', 'generated_images'), { recursive: true });
+    expect(await fresh.generateCodexImages(listed)).toHaveLength(1);
+    expect((await record()).calls).toBe(3);
+  });
+  it('leaves a model the user picked alone and reports it', async () => {
+    mode = 'model';
+    const base = options();
+    await expect(generateCodexImages({ ...base, resolveRuntime: async (dataRoot, opts) => ({
+      ...(await base.resolveRuntime!(dataRoot, opts)), model: 'gpt-6.2-sol', models: ['gpt-6.1-sol'] }) }))
+      .rejects.toMatchObject({ code: 'CODEX_IMAGE_MODEL_UNSUPPORTED' });
+    expect((await record()).calls).toBe(1);
+  });
   it('refuses missing Codex and missing sign-in before starting a process', async () => {
     for (const code of ['CODEX_CLI_NOT_FOUND', 'CODEX_CLI_AUTH_REQUIRED'] as const) {
       await expect(generateCodexImages(options({ resolveRuntime: async () => ({
@@ -192,6 +264,42 @@ describe('Codex image CLI adapter (fake executable only)', () => {
     expect(result.files.map(file => file.name)).toEqual(['assets/sword-1.png', 'assets/sword-2.png']);
     expect(capture).toHaveBeenCalledTimes(2);
     expect(result.files.every(file => file.assetProvenance.provider === 'codex-cli')).toBe(true);
+  });
+  // 548 pictures of December 2026 took 0.91 GB in the owner's Codex folder, a second time.
+  it('removes only its own thread folder from the Codex folder, and only once the game has the picture', async () => {
+    const generated = path.join(root, 'codex-home', 'generated_images');
+    await mkdir(path.join(generated, 'users-own-thread'), { recursive: true });
+    await writeFile(path.join(generated, 'users-own-thread', 'cat.png'), 'cat');
+    const projectsRoot = path.join(root, 'projects');
+    const job = { ...options(), projectsRoot, projectId: 'game', output: 'sword.png', references: [] };
+    await expect(generateCodexImageFiles({ ...job, discardCodexCopy: true, shape: async () => { throw new Error('cannot shape'); } })).rejects.toThrow('cannot shape');
+    expect((await readdir(generated)).sort()).toEqual(['t6-thread', 'users-own-thread']);
+    await rm(path.join(generated, 't6-thread'), { recursive: true });
+    // Kept when the picture went somewhere other than the game, such as a recipe's candidates.
+    await generateCodexImageFiles(job);
+    expect((await readdir(generated)).sort()).toEqual(['t6-thread', 'users-own-thread']);
+    await rm(path.join(generated, 't6-thread'), { recursive: true });
+    await generateCodexImageFiles({ ...job, discardCodexCopy: true });
+    expect(await readdir(generated)).toEqual(['users-own-thread']);
+    expect(await readdir(path.join(generated, 'users-own-thread'))).toEqual(['cat.png']);
+    expect((await readdir(path.join(projectsRoot, 'game'))).sort()).toEqual(['sword.png']);
+  });
+  // A Codex that hung before it drew anything held the game up for 15 minutes.
+  it('gives one picture 8 minutes', async () => {
+    mode = 'hang';
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let started!: () => void;
+    const ready = new Promise<void>(resolve => { started = resolve; });
+    let ended = false;
+    const pending = generateCodexImages(options({ onProgress: started }));
+    const rejected = expect(pending.finally(() => { ended = true; })).rejects.toMatchObject({ code: 'CODEX_IMAGE_TIMEOUT' });
+    await ready;
+    await vi.advanceTimersByTimeAsync(8 * 60_000 - 1_000);
+    expect(ended).toBe(false);
+    expect(alive((await record()).pid)).toBe(true);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await rejected;
+    expect(alive((await record()).pid)).toBe(false);
   });
   it.each(['timeout', 'cancel'] as const)('kills the process tree on %s and removes the working directory', async action => {
     mode = 'hang';

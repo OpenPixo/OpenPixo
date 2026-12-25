@@ -45,6 +45,12 @@ function distance2(a: Point, b: Point) {
 const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
 const idle = () => ({ active: false, x: 0, y: 0 });
 
+/** A new shuffle for every run a player starts. `?seed=7` in the address repeats one, for checks. */
+export function runSeed(search: string, random = Math.random): number {
+  const fixed = Number(new URLSearchParams(search).get('seed') || NaN);
+  return Number.isInteger(fixed) && fixed >= 0 ? fixed : Math.floor(random() * 0x100000000);
+}
+
 export class Run {
   readonly enemies = Array.from({ length: 96 }, (): Enemy => ({
     ...idle(), kind: 'moth', radius: 0, hp: 0, speed: 0, vx: 0, vy: 0, flash: 0, age: 0,

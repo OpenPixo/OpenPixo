@@ -237,6 +237,10 @@ describe('conversationWaitsFor', () => {
     expect(conversationWaitsFor([{ role: 'assistant', content: form }, { role: 'user', content: '[form answers — q]' }])).toBeNull();
   });
 
+  it('a message passed into the turn that asks is no answer to it', () => {
+    expect(conversationWaitsFor([{ role: 'assistant', content: form }, { role: 'user', content: 'Make it blue.', steeredRunId: 'run-1' }])).toBe('question');
+  });
+
   it('host-authored assistant messages after the form do not hide it', () => {
     expect(conversationWaitsFor([{ role: 'assistant', content: form }, { role: 'assistant', content: '记住了你的偏好' }])).toBe('question');
   });
@@ -249,5 +253,37 @@ describe('conversationWaitsFor', () => {
     const card = '<art-request credits="32">\n- 主角:1 张\n</art-request>';
     expect(conversationWaitsFor([{ role: 'user', content: 'hi' }, { role: 'assistant', content: card }])).toBe('art_approval');
     expect(conversationWaitsFor([{ role: 'assistant', content: card }, { role: 'user', content: '同意' }])).toBeNull();
+  });
+});
+
+describe('deriveRunStatusLine — the agent has been silent while its work goes on', () => {
+  const open = [use('c1', 'run_command', bash('node tools/draw-all.mjs'))];
+  const files = [
+    { name: 'src/main.ts', mtime: 900 },
+    { name: 'src/scenes/ShopScene.ts', mtime: 1_500 },
+    { name: 'levels.json', mtime: 1_200 },
+  ];
+
+  it('counts the pictures of this run that are done', () => {
+    const mediaTasks = [
+      task({ taskId: 'a', batchId: 'b', batchSize: 8, status: 'done', surface: 'image' }),
+      task({ taskId: 'c', batchId: 'b', batchSize: 8, status: 'running', surface: 'image' }),
+    ];
+    expect(deriveRunStatusLine(running(open, { silentSince: 1_000, mediaTasks, projectFiles: files })))
+      .toEqual({ activity: 'generating', tone: 'busy', surface: 'image', progress: { done: 1, total: 8 }, stillWorking: {} });
+  });
+
+  it('names the file saved last', () => {
+    expect(deriveRunStatusLine(running(open, { silentSince: 1_000, projectFiles: files })))
+      .toEqual({ activity: 'working', tone: 'busy', stillWorking: { lastSaved: 'src/scenes/ShopScene.ts' } });
+  });
+
+  it('claims nothing when nothing changed during the silence, or when the agent talks', () => {
+    expect(deriveRunStatusLine(running(open, { silentSince: 2_000, projectFiles: files }))).toEqual({ activity: 'running', tone: 'busy' });
+    expect(deriveRunStatusLine(running(open, { silentSince: null, projectFiles: files }))).toEqual({ activity: 'running', tone: 'busy' });
+  });
+
+  it('never hides that the user is asked for approval', () => {
+    expect(deriveRunStatusLine(running(open, { silentSince: 1_000, projectFiles: files, awaitingApproval: true })).activity).toBe('awaitingApproval');
   });
 });

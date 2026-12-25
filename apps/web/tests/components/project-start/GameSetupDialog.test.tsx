@@ -97,6 +97,19 @@ describe('GameSetupDialog', () => {
     expect(saved()).toMatchObject({ display: { width: 800, height: 600 }, suggested: ['languages', 'controls'] });
   });
 
+  it('says when the idea box is full, because this popup has no first message to carry the rest', async () => {
+    open(null);
+    const idea = screen.getByTestId('new-game-idea') as HTMLTextAreaElement;
+    const full = t('game.setup.ideaFull', { max: '400' });
+    expect(idea.maxLength).toBe(400);
+    expect(screen.queryByText(full)).toBeNull();
+    fireEvent.change(idea, { target: { value: 'a'.repeat(400) } });
+    expect(screen.getByText(full)).toBeTruthy();
+    save();
+    await waitFor(() => expect(saveGameSetup).toHaveBeenCalled());
+    expect(saved().pitch).toBe('a'.repeat(400));
+  });
+
   it('clears the last gameplay system without touching the view', async () => {
     open({ genre: 'action RPG', perspective: 'isometric-3d', architecture: { combat: 'active' } });
     more();

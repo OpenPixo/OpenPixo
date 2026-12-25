@@ -25,6 +25,33 @@ export function latestConversationRun(messages: readonly ChatMessage[]): ChatMes
   return undefined;
 }
 
+/** The one way a model, thinking level or speed is saved, in the chat and in Settings. */
+export function mergeAgentModelChoice(
+  previous: AgentModelChoice | undefined,
+  next: { model?: string; reasoning?: string; serviceTier?: string },
+): AgentModelChoice {
+  const merged: AgentModelChoice = { ...(previous ?? {}), ...next };
+  // Effort belongs to a model: choosing one restores what it last ran at, or its own default.
+  if (typeof next.reasoning === 'string') {
+    if (merged.model) merged.reasoningByModel = { ...previous?.reasoningByModel, [merged.model]: next.reasoning };
+  } else if (typeof next.model === 'string') {
+    // Settings of an earlier version saved the level beside its model only.
+    if (previous?.model && previous.reasoning) {
+      merged.reasoningByModel = { ...previous.reasoningByModel, [previous.model]: previous.reasoning };
+    }
+    const saved = merged.reasoningByModel?.[next.model];
+    if (saved) merged.reasoning = saved;
+    else delete merged.reasoning;
+  }
+  if (
+    Object.prototype.hasOwnProperty.call(next, 'serviceTier') &&
+    next.serviceTier === undefined
+  ) {
+    delete merged.serviceTier;
+  }
+  return merged;
+}
+
 type AgentModelSource =
   | {
       id: AgentInfo['id'];

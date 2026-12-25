@@ -2155,6 +2155,50 @@ process.stdin.on('end', () => {
     );
   });
 
+  it('keeps a silent run open while it goes on writing the game', async () => {
+    const previous = process.env.PIXO_CHAT_RUN_INACTIVITY_TIMEOUT_MS;
+    process.env.PIXO_CHAT_RUN_INACTIVITY_TIMEOUT_MS = '1000';
+    try {
+      const projectId = `silent-work-${Date.now()}`;
+      const created = await fetch(`${baseUrl}/api/projects`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: projectId, name: 'Silent work' }),
+      });
+      expect(created.ok).toBe(true);
+      await withFakeAgent(
+        'opencode',
+        `
+const fs = require('node:fs');
+console.log(JSON.stringify({ type: 'step_start' }));
+process.on('SIGTERM', () => process.exit(143));
+let saves = 0;
+const timer = setInterval(() => {
+  fs.writeFileSync('scene.ts', 'save ' + saves);
+  if (++saves < 8) return;
+  clearInterval(timer);
+  console.log(JSON.stringify({ type: 'text', part: { text: 'The scene is written.' } }));
+  console.log(JSON.stringify({ type: 'step_finish', part: { reason: 'stop' } }));
+  process.exit(0);
+}, 400);
+`,
+        async () => {
+          const createResponse = await fetch(`${baseUrl}/api/runs`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ agentId: 'opencode', projectId, message: 'hello' }),
+          });
+          expect(createResponse.status).toBe(202);
+          const { runId } = await createResponse.json() as { runId: string };
+          expect((await waitForRunStatus(baseUrl, runId)).status).toBe('succeeded');
+        },
+      );
+    } finally {
+      if (previous == null) delete process.env.PIXO_CHAT_RUN_INACTIVITY_TIMEOUT_MS;
+      else process.env.PIXO_CHAT_RUN_INACTIVITY_TIMEOUT_MS = previous;
+    }
+  });
+
   it('fails stalled json-stream runs after the inactivity timeout elapses', async () => {
     const previous = process.env.PIXO_CHAT_RUN_INACTIVITY_TIMEOUT_MS;
     process.env.PIXO_CHAT_RUN_INACTIVITY_TIMEOUT_MS = '500';

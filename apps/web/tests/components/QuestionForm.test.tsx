@@ -505,6 +505,67 @@ describe('QuestionFormView', () => {
     });
   });
 
+  describe('typing an own answer press by press', () => {
+    const field = () => screen.getByTestId('qf-input') as HTMLTextAreaElement;
+    const open = () => fireEvent.click(screen.getByRole('button', { name: 'Write your own' }));
+    /** Each step is the whole text after one more press, as a keyboard sends it. */
+    const type = (...steps: string[]) => steps.forEach(step => {
+      fireEvent.change(field(), { target: { value: step } });
+      expect(field().value).toBe(step);
+    });
+
+    // 2026-12-25: spaces and commas vanished as they were typed when several answers could be picked.
+    it('keeps spaces, commas and line breaks where several can be picked', () => {
+      const onSubmit = vi.fn();
+      render(<QuestionFormView form={checkboxObjectForm} interactive onSubmit={onSubmit} />);
+      open();
+      type('dark', 'dark ', 'dark forest', 'dark forest,', 'dark forest, ', 'dark forest, calm\n');
+      fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+      expect(onSubmit.mock.calls[0]?.[1]).toEqual({ tone: ['dark forest', 'calm'] });
+    });
+
+    it('may start with the name of an option where several can be picked', () => {
+      const onSubmit = vi.fn();
+      const { container } = render(<QuestionFormView form={checkboxObjectForm} interactive onSubmit={onSubmit} />);
+      open();
+      type('editorial');
+      expect(chosen(container)).toHaveLength(0);
+      expect(pickedText()).toBe('1 picked');
+      // An option ticked meanwhile is its own answer.
+      fireEvent.click(chip('Editorial / magazine'));
+      expect(pickedText()).toBe('2 picked');
+      type('editorial ', 'editorial but loud');
+      fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+      expect(onSubmit.mock.calls[0]?.[1]).toEqual({ tone: ['editorial', 'editorial but loud'] });
+    });
+
+    it.each([['cards', richForm], ['a menu', selectObjectForm]])('may start with the name of an option where one is picked, as %s', (_name, one) => {
+      const onSubmit = vi.fn();
+      const { container } = render(<QuestionFormView form={one} interactive onSubmit={onSubmit} />);
+      open();
+      type('m', 'mobile');
+      expect(chosen(container)).toHaveLength(0);
+      type('mobile ', 'mobile and tablet');
+      fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+      expect(onSubmit.mock.calls[0]?.[1]).toEqual({ platform: 'mobile and tablet' });
+    });
+
+    it('is dropped when an option is picked or the row is closed', () => {
+      const { container } = render(<QuestionFormView form={richForm} interactive onSubmit={vi.fn()} />);
+      open();
+      type('mobile');
+      fireEvent.click(screen.getByLabelText('Write your own'));
+      expect(screen.queryByTestId('qf-input')).toBeNull();
+      expect(chosen(container)).toHaveLength(0);
+      open();
+      expect(field().value).toBe('');
+      type('mobile');
+      fireEvent.click(chip('Desktop web'));
+      expect(screen.queryByTestId('qf-input')).toBeNull();
+      expect(chosen(container)).toHaveLength(1);
+    });
+  });
+
   it('counts the visible own-answer row once while it opens, clears, and closes', () => {
     render(
       <QuestionFormView form={checkboxObjectForm} interactive onSubmit={vi.fn()} />,

@@ -13,6 +13,7 @@ import {
   gameTemplateConflicts,
   gameTemplateMatchesGenre,
   gameTemplateMatchesSetup,
+  shortenGamePitch,
   type ArtStyle,
   type GameArchitecture,
   type GameArtSource,
@@ -316,6 +317,20 @@ export function recommendedStarter(
 }
 
 /**
+ * The starters to recommend from when only the user's words ask for a 3D game
+ * (`asksFor3d`): the 3D ones this machine can run, so a 2D genre kit does not
+ * win. All of them again when it can run none.
+ */
+export function startersIn3d(
+  templates: readonly GameTemplateSummary[],
+  engines: readonly GameEngineOption[] | undefined,
+): readonly GameTemplateSummary[] {
+  const ready = templates.filter(template => templateDimension(template) === '3d'
+    && engines?.find(engine => engine.engine === template.engine)?.available !== false);
+  return ready.length ? ready : templates;
+}
+
+/**
  * What the game starts on: the user's own pick while it fits, else the closest
  * thing to it (another starter on the same engine), else the recommendation.
  */
@@ -434,7 +449,7 @@ export function draftToSetup(draft: WizardDraft, references: readonly string[] =
     ...(draft.perspective ? { perspective: draft.perspective } : {}),
     ...(draft.architecture && Object.keys(draft.architecture).length ? { architecture: draft.architecture } : {}),
     ...(draft.modules?.length ? { modules: [...draft.modules] } : {}),
-    ...(draft.pitch.trim() ? { pitch: draft.pitch.trim() } : {}),
+    ...(draft.pitch.trim() ? { pitch: shortenGamePitch(draft.pitch) } : {}),
     ...(comparables.length ? { comparables } : {}),
     ...(draft.players.length ? { players: draft.players } : {}),
     ...(draft.scope ? { scope: draft.scope } : {}),
@@ -697,19 +712,19 @@ export function kickoffPrompt(t: Translate, draft: WizardDraft): string {
   }).replace(/\s{2,}/g, ' ').trim();
 }
 
+/** Workshop pack and characters that are really in the project; one that failed to install is left out. */
 export interface KickoffExtras {
-  firstMessage?: string;
   pack?: { title: string; folder?: string };
   motionNames?: readonly string[];
 }
 
 /**
- * Builds the project's first chat message, keeping the user's own idea up front
+ * Builds the project's first chat message, keeping the user's own idea up front and whole
  * and noting any Workshop asset pack or Pixo Motion characters installed at creation.
  */
 export function buildKickoffMessage(t: Translate, draft: WizardDraft, extras: KickoffExtras = {}): string {
   const parts: string[] = [];
-  const lead = extras.firstMessage?.trim() || draft.pitch.trim();
+  const lead = draft.pitch.trim();
   if (lead) parts.push(lead);
   else parts.push(kickoffPrompt(t, draft));
   if (extras.pack) {

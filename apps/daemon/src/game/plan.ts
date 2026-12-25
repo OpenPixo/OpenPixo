@@ -52,14 +52,20 @@ const NOT_WORK = /^(\.git|\.gitignore|\.gitattributes|\.openpixo|\.pixo-skills|\
 const MEDIA_FILE = /\.(png|jpe?g|webp|gif|svg|avif|bmp|wav|mp3|ogg|m4a|flac|mp4|webm|mov)$/i;
 const MAX_ENTRIES_CHECKED = 5000;
 
+// What installing, running or building a starter leaves beside it.
+const GENERATED = /^(node_modules|dist|logs|\.godot|\.pnpm-store|\.file-versions|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$/i;
+
 /**
  * True when the folder holds anything beyond what a new game folder may
  * contain: any file other than notes, tool state, Workshop packs and media, at
  * any depth. A folder too large to walk cheaply is not a new one.
  * A plan file counts: someone planned a game there. `ownPlan` leaves it out, for a project whose
  * own plan it is. `texts` leaves out Markdown and plain text, the agent's notes among them.
+ * `starter`: files of a starter nobody has changed, by project path. They and what comes from running it are left out.
  */
-export async function folderHoldsExistingWork(dir: string, { ownPlan = false, texts = false } = {}): Promise<boolean> {
+export async function folderHoldsExistingWork(
+  dir: string, { ownPlan = false, texts = false, starter }: { ownPlan?: boolean; texts?: boolean; starter?: ReadonlySet<string> } = {},
+): Promise<boolean> {
   const root = path.resolve(dir);
   const pending = [root];
   let checked = 0;
@@ -71,12 +77,14 @@ export async function folderHoldsExistingWork(dir: string, { ownPlan = false, te
     });
     for (const entry of entries) {
       if (NOT_WORK.test(entry.name) || (ownPlan && current === root && isPlanFilePath(entry.name))) continue;
+      if (starter?.size && GENERATED.test(entry.name)) continue;
       if ((checked += 1) > MAX_ENTRIES_CHECKED) return true;
+      const next = path.join(current, entry.name);
+      const inProject = path.relative(root, next).replaceAll('\\', '/');
       if (entry.isDirectory()) {
-        const next = path.join(current, entry.name);
-        if (path.relative(root, next).replaceAll('\\', '/').toLowerCase() === 'assets/packs') continue;
+        if (inProject.toLowerCase() === 'assets/packs') continue;
         pending.push(next);
-      } else if (!MEDIA_FILE.test(entry.name) && !(texts && /\.(md|txt)$/iu.test(entry.name))) return true;
+      } else if (!starter?.has(inProject) && !MEDIA_FILE.test(entry.name) && !(texts && /\.(md|txt)$/iu.test(entry.name))) return true;
     }
   }
   return false;
@@ -151,13 +159,12 @@ export async function gamePlanPromptInput(
   deps: {
     engineOptions: () => Promise<GameEngineOption[]>;
     artStyles: () => ReadonlyArray<GamePlanArtStyle>;
-    engineKnown: boolean;
   },
 ): Promise<GamePlanPromptInput | null> {
   const plan = metadata?.gamePlan;
   if (!plan) return null;
-  const needsEngines = !deps.engineKnown;
-  const engineOptions = needsEngines ? await deps.engineOptions().catch(() => []) : [];
+  // Also for a project that has an engine: planning may find another starter fits better, and the first build then swaps it.
+  const engineOptions = await deps.engineOptions().catch(() => []);
   return {
     status: plan.status,
     ...(engineOptions.length ? { engineOptions } : {}),

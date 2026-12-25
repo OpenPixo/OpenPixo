@@ -5,6 +5,7 @@
 // imported game, a project from before the rule).
 import { approvedVisualTarget, gameVisualTargetLines, gameVisualTargetValue } from './game-visual.js';
 import type { GamePlanView } from './game-plan-record.js';
+import { plain, planInReply, withoutHostMarkers } from './game-plan-reply.js';
 import type { GameEngineId, GameFirstScreenReview, GameTemplateSummary } from './game-project.js';
 import { GAME_STAGE_MAX } from './game-stage.js';
 import type { Project, ProjectMetadata } from './projects.js';
@@ -80,7 +81,7 @@ export interface GamePlanProposal extends PlanProposal {
 export type GamePlanProposalProblem =
   /** The reply is longer than the plan the daemon records. */
   | { code: 'too-long'; length: number; max: number }
-  /** It ends waiting for approval but its first line is not the step 4 label. */
+  /** It ends waiting for approval but has no step 4 label. */
   | { code: 'heading' }
   /** It opens step 4 and lists stages but its last line is not the approval line. */
   | { code: 'ending' }
@@ -102,16 +103,14 @@ export type GamePlanProposalCheck =
   /** No problems: the turn is not a written plan at all (a question, a failed turn, another step). */
   | { proposal: null; problems: GamePlanProposalProblem[] };
 
-const STEP_4_LABEL = /^(?:step\s+4\s+of\s+5\b|第\s*4\s*步\s*[/／]\s*共\s*5\s*步)/iu;
 const READY_LINE = /^(?:ready for approval\.|等待批准。)$/iu;
-const STAGE_LINE = /^(?:stage\s+|阶段\s*)(\d+)(?:\s*(?:of\s+|[/／]\s*(?:共\s*)?)(\d+))?\s*[:：]\s*\S/iu;
-/** A stage heading without the colon form above, such as `Stage 2 – …` or `Stage 2 (optional): …`; not a sentence about a stage. */
-const LOOSE_STAGE_LINE = /^(?:stage\s+|阶段\s*)(\d+)\s*(?:[-–—.、|(（)）]|$)/iu;
 
 /**
  * The approvable proposal in a turn, or why a turn that reads as one is not. Preserve the
- * exact turn for optimistic concurrency. A heading alone may be a partial reply: a reply
- * reads as a plan when it ends waiting for approval, or opens step 4 and lists stages.
+ * exact turn for optimistic concurrency. A heading alone may be a partial reply, and one stage
+ * named under it an answer about that stage: a reply reads as a plan when it ends waiting for
+ * approval, or opens step 4 and lists the stages from the first one on. In a form that is not
+ * counted, such as a table, that can be an answer too, unless it names the approve button.
  *
  * The user decides how many stages the game has. The prompt recommends a count, and any
  * count a stage label can name is approvable.
@@ -120,22 +119,24 @@ export function gamePlanProposalCheck(turn: PlanTurn | null | undefined): GamePl
   if (!turn?.id || turn.role !== 'assistant' || turn.runStatus !== 'succeeded' ||
     (turn.resultDeliveryState && turn.resultDeliveryState !== 'delivered') ||
     !turn.content || /<question-form\b/iu.test(turn.content)) return { proposal: null, problems: [] };
-  const content = turn.content.replace(/<pixo-title>[\s\S]*?<\/pixo-title>|<pixo-[a-z-]+\b[^>]*\/>/giu, '').trim();
-  const lines = content.split(/\r?\n/u).map(line => line.trim().replace(/^(?:#{1,6}\s*|[-*]\s+)?(?:\*\*)?/u, '').replace(/\*\*$/u, '').trim());
-  const heading = STEP_4_LABEL.test(lines[0] ?? '');
-  const ending = READY_LINE.test(lines[lines.length - 1] ?? '');
-  const stages = lines.map(line => STAGE_LINE.exec(line)).filter(m => !!m);
-  if (!ending && !(heading && stages.length)) return { proposal: null, problems: [] };
+  const content = withoutHostMarkers(turn.content).trim();
+  const { labelled, lines, stages, loose } = planInReply(content);
+  const ending = READY_LINE.test(plain(content.slice(content.lastIndexOf('\n') + 1)));
+  const named = new Set([...stages, ...loose].map(stage => stage.number));
+  const button = Object.values(GAME_PLAN_APPROVE_LABELS).some(words => content.includes(words));
+  if (!ending && !(labelled && named.has(1) && named.size > 1 && (stages.length || button))) return { proposal: null, problems: [] };
   const problems: GamePlanProposalProblem[] = [];
   if (turn.content.length > GAME_PLAN_RECORD_MAX_CHARS) problems.push({ code: 'too-long', length: turn.content.length, max: GAME_PLAN_RECORD_MAX_CHARS });
-  if (!heading) problems.push({ code: 'heading' });
+  if (!labelled) problems.push({ code: 'heading' });
   if (!ending) problems.push({ code: 'ending' });
-  const unread = lines.find(line => Number(LOOSE_STAGE_LINE.exec(line)?.[1]) > stages.length);
-  if (stages.length < 1 || stages.length > GAME_STAGE_MAX) problems.push({ code: 'stages', found: stages.length, max: GAME_STAGE_MAX });
-  else if (unread) problems.push({ code: 'stage-line', line: unread.slice(0, 200) });
-  else if (stages.some((m, i) => Number(m[1]) !== i + 1 || (m[2] !== undefined && Number(m[2]) !== stages.length))) problems.push({ code: 'stage-numbers' });
-  const targetLines = gameVisualTargetLines(content);
-  const visualTarget = approvedVisualTarget(content);
+  const unread = loose.find(stage => stage.line && stage.number > stages.length);
+  if (stages.length <= GAME_STAGE_MAX && unread) problems.push({ code: 'stage-line', line: unread.line.slice(0, 200) });
+  else if (stages.length < 1 || stages.length > GAME_STAGE_MAX) problems.push({ code: 'stages', found: stages.length, max: GAME_STAGE_MAX });
+  else if (stages.some((stage, i) => stage.number !== i + 1 || (stage.total !== undefined && stage.total !== stages.length))) problems.push({ code: 'stage-numbers' });
+  // A first try above the plan can have named the picture as well.
+  const plan = lines.join('\n'), withTarget = gameVisualTargetLines(plan).length ? plan : content;
+  const targetLines = gameVisualTargetLines(withTarget);
+  const visualTarget = approvedVisualTarget(withTarget);
   if (targetLines.length && !visualTarget) {
     problems.push(targetLines.length > 1 ? { code: 'visual-target', reason: 'several' }
       : { code: 'visual-target', reason: 'path', target: gameVisualTargetValue(targetLines[0]!).slice(0, 200) });

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { applyPlugin, cacheTabsLocally, createConversation, createProject, createPluginShareProject, deleteProject, duplicateProject, getProject, getProjectDetail, importFolderProject, deleteTemplate, listTemplates, installGeneratedPluginFolder, installPluginSource, listPlugins, listPluginsFresh, listMessages, listProjects, loadTabs, patchProject, pickLocalFolderPath, uploadPluginFolder } from '../../src/state/projects';
+import { applyPlugin, cacheTabsLocally, createConversation, createProject, createPluginShareProject, deleteProject, duplicateProject, getProject, getProjectDetail, importFolderProject, deleteTemplate, listTemplates, installGeneratedPluginFolder, installPluginSource, listPlugins, listPluginsFresh, listMessages, listProjects, loadTabs, patchProject, pickLocalFolderPath, saveMessage, uploadPluginFolder } from '../../src/state/projects';
 
 
 
@@ -30,6 +30,23 @@ describe('listMessages', () => {
   });
 
 
+});
+
+describe('saveMessage', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('sends no reply text or events when the daemon records them itself', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => Response.json({ ok: true }));
+    vi.stubGlobal('fetch', fetchMock);
+    const events = Array.from({ length: 2_000 }, (_, index) => ({ kind: 'text' as const, text: `line ${index} `.repeat(20) }));
+    const message = { id: 'reply', role: 'assistant' as const, content: 'x'.repeat(100_000), runId: 'run-1', runStatus: 'running' as const, lastRunEventId: '2000', startedAt: 5, events };
+
+    expect(await saveMessage('p1', 'c1', message, { outputFromDaemon: true })).toBeNull();
+    await saveMessage('p1', 'c1', message);
+    const [streaming, whole] = fetchMock.mock.calls.map(([, init]) => String(init?.body));
+    expect(JSON.parse(streaming!)).toEqual({ id: 'reply', role: 'assistant', runId: 'run-1', runStatus: 'running', startedAt: 5 });
+    expect(JSON.parse(whole!)).toEqual(message);
+  });
 });
 
 describe('createProject local plugin identity', () => {

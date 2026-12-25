@@ -4,6 +4,8 @@ export interface ProjectComposerPrefill {
   text: string;
   attachments?: ChatAttachment[];
   nonce: number;
+  /** Leave what the user has typed alone: the text is one the app offered to send. */
+  onlyWhenEmpty?: boolean;
 }
 
 interface StoredPrefill {

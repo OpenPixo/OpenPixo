@@ -72,12 +72,29 @@ describe('the export menu on a web game', () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Export game ZIP for hosting' }));
     const level = await screen.findByRole('checkbox', { name: /level\.json/ });
     expect((level as HTMLInputElement).checked).toBe(false);
+    expect(fetch).toHaveBeenCalledWith('/api/projects/game/game/export?review=export', expect.anything());
     expect(seam.exportPlayable).not.toHaveBeenCalled();
     fireEvent.click(level);
     fireEvent.click(screen.getByRole('button', { name: 'Export game ZIP for hosting' }));
     await waitFor(() => expect(seam.exportPlayable).toHaveBeenCalledWith({
-      projectId: 'game', fallbackTitle: expect.any(String), format: 'zip', publicFiles: files.slice(0, 2),
+      projectId: 'game', fallbackTitle: expect.any(String), format: 'zip', publicFiles: files.slice(0, 2), onRootPaths: expect.any(Function),
     }));
+  });
+
+  it.each([
+    ['says when the ZIP only plays at the top of a site', () => new Response('zip', { headers: { 'x-openpixo-export-root-paths': '1' } }), /In a subfolder, as on itch\.io, the game may stay blank/],
+    ['says to run a game whose packages could not be installed', () => Response.json({ error: { code: 'GAME_EXPORT_PACKAGES_MISSING', message: 'npm install' } }, { status: 422 }), /Press Run and wait until you can play it/],
+  ])('%s', async (_name, answer, text) => {
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:game', revokeObjectURL: () => {} }));
+    const { exportPlayableGame } = await vi.importActual<typeof import('../../src/runtime/exports')>('../../src/runtime/exports');
+    seam.status.mockResolvedValue({ available: true, entry: 'index.html' });
+    seam.exportPlayable.mockImplementation(exportPlayableGame);
+    vi.stubGlobal('fetch', vi.fn(async (url: unknown) => String(url).endsWith('/game/export') ? answer() : Response.json({ deployments: [] })));
+    await openMenu(page('index.html'));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Export game ZIP for hosting' }));
+    expect(await screen.findByText(text)).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByText(text)).toBeNull();
   });
 
   it('keeps the document exports for other pages, and for projects that are not web games', async () => {

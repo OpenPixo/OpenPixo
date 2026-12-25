@@ -454,6 +454,66 @@ describe('createToolLoopGuard — repeated-call trigger', () => {
   });
 });
 
+describe('createToolLoopGuard and pictures that are still being drawn', () => {
+  const handoff = (task: string, status = 'running') =>
+    `{"taskId":"${task}","status":"${status}","nextSince":3,"elapsed":120}\n` +
+    `task ${task} still running after 120s. Run it again to continue in an agent runtime (exit code 2 = still running.).`;
+  const wait = (task: string) => ({ command: `& $env:PIXO_NODE_BIN $env:PIXO_BIN media wait ${task} --since 3` });
+  const generate = (name: string) => ({
+    command: `& $env:PIXO_NODE_BIN $env:PIXO_BIN media generate --surface image --prompt-file ${name}.txt --output ${name}.png 2>&1 | Select-Object -Last 5`,
+  });
+  // What PowerShell 5.1 makes of a program's stderr text, although the program ended well.
+  const errorRecord = (text: string) =>
+    `node.exe : ${text}\r\nAt line:1 char:1\r\n` +
+    '    + CategoryInfo          : NotSpecified: (task t1 queued:String) [], RemoteException\r\n' +
+    '    + FullyQualifiedErrorId : NativeCommandError\r\n';
+  function answer(guard: ReturnType<typeof createToolLoopGuard>, id: string, input: unknown, isError: boolean, content: string) {
+    guard.observeToolUse(id, 'bash', input);
+    return guard.observeToolResult(id, isError, content);
+  }
+
+  it('waits as often as the pictures need', () => {
+    const guard = createToolLoopGuard({ mode: 'halt' });
+    for (let index = 0; index < 24; index++) {
+      const task = `t${index % 3}`;
+      expect(answer(guard, `w${index}`, wait(task), true, handoff(task, index % 2 ? 'running' : 'queued'))).toBeNull();
+    }
+    expect(guard.warned).toBe(false);
+  });
+
+  it('leaves the counts of real failures as they are', () => {
+    const guard = createToolLoopGuard({ mode: 'halt' });
+    for (let index = 0; index < 4; index++) expect(fail(guard, `f${index}`, 'bash', { command: `check ${index}` })).toBeNull();
+    expect(answer(guard, 'w', wait('t1'), true, handoff('t1'))).toBeNull();
+    expect(fail(guard, 'f4', 'bash', { command: 'check 4' })).toMatchObject({ reason: 'consecutive-errors', action: 'warn', count: 5 });
+  });
+
+  it('takes an accepted order that PowerShell shows as an error for what it is', () => {
+    const guard = createToolLoopGuard({ mode: 'halt' });
+    for (let index = 0; index < 12; index++) {
+      expect(answer(guard, `g${index}`, generate(`tile${index}`), true, errorRecord('task t1 queued (queued)') + handoff('t1'))).toBeNull();
+    }
+    expect(guard.warned).toBe(false);
+  });
+
+  it('still stops the same order sent again and again', () => {
+    const guard = createToolLoopGuard({ mode: 'halt' });
+    let verdict = null;
+    for (let index = 0; index < 6; index++) verdict = answer(guard, `g${index}`, generate('tile'), true, errorRecord('queued') + handoff('t1'));
+    expect(verdict).toMatchObject({ reason: 'repeated-call', action: 'halt', count: 6 });
+  });
+
+  it('still counts a wait whose picture failed, and other commands that say running', () => {
+    const failed = createToolLoopGuard({ mode: 'halt' });
+    let verdict = null;
+    for (let index = 0; index < 8; index++) verdict = answer(failed, `w${index}`, wait('t1'), true, 'task failed: no credits\n{"taskId":"t1","status":"failed","error":{}}');
+    expect(verdict).toMatchObject({ reason: 'repeated-failure', action: 'halt' });
+    const other = createToolLoopGuard({ mode: 'halt' });
+    for (let index = 0; index < 8; index++) verdict = answer(other, `c${index}`, { command: 'curl localhost' }, true, '{"status":"running"}');
+    expect(verdict).toMatchObject({ reason: 'repeated-failure', action: 'halt' });
+  });
+});
+
 describe('resolveToolLoopMode with a default for the run', () => {
   it('stops credits runs by default, and warns for the rest', () => {
     expect(resolveToolLoopMode({}, 'halt')).toBe('halt');

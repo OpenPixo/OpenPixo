@@ -104,6 +104,41 @@ describe('where the plan stands, as a turn is told', () => {
     expect(labels(note({ states: { s2: 'ready', s3: 'done' } }))).toEqual(['Stage 2 of 3: The owls wake', 'Stage 1 of 3: Pick one tree']);
   });
 
+  it('tells the user where they finish the last stage, and leaves that to them', () => {
+    for (const states of [{ s1: 'done', s2: 'done', s3: 'ready' }, { s1: 'ready', s2: 'done', s3: 'done' }] as const) {
+      expect(note({ states })).toMatch(/When the user says they are happy with it, tell them they can mark it as finished on the Plan page .*You cannot mark it yourself\./u);
+    }
+    // While another stage comes next, going on finishes this one.
+    expect(note({ states: { s1: 'ready' } })).not.toContain('Plan page');
+    // First comes what was agreed for it.
+    const changes = [planChange({ kind: 'edit', state: 'applied', stageId: 's3', title: 'Finish the game' }, 'A longer ending')];
+    const agreed = note({ states: { s1: 'done', s2: 'done', s3: 'ready' }, changes });
+    expect(agreed).toContain('It is the last stage.');
+    expect(agreed).not.toContain('Plan page');
+  });
+
+  it('asks only for the note when that is all a stage lacks', () => {
+    const facts = { states: { s1: 'doing' as const }, missing: { s1: ['built-note' as const] } };
+    expect(note(facts)).toContain('Put that right in this turn: write its `Built:` line and the completion line again. The game does not have to be played again unless you change it.');
+    expect(note(facts)).not.toMatch(/replay its loop/u);
+    // Played again all the same: a stopped turn changed the game since, or there is more to build.
+    expect(note({ ...facts, stopped: ['s1'] })).toContain('replay its loop with real input, write its `Built:` line');
+    expect(note({ ...facts, changes: [planChange({ kind: 'edit', state: 'applied', stageId: 's1', title: 'Pick one tree' }, 'Bigger fruit')] })).toContain('replay its loop with real input');
+    expect(note({ ...facts, missing: { s1: ['built-note', 'playtest'] } })).toContain('replay its loop with real input');
+  });
+
+  it('lets a stopped turn have been building the next stage already', () => {
+    const facts = { states: { s1: 'doing' as const }, stopped: ['s1'] };
+    const text = note(facts, { interrupted: true });
+    expect(text).toContain('Stage 1 of 3, "Pick one tree", was built and being tried when a turn that changed the game was stopped.');
+    expect(text).toMatch(/If that turn was already building the next stage, go on with that one and start your reply with `Stage 2 of 3: The owls wake`\. Otherwise start with `Stage 1 of 3: Pick one tree`, .*check and finish this stage first/u);
+    expect(note(facts, { readOnly: 'tool' })).not.toMatch(/start your reply|go on with/u);
+    // Nothing comes after it, so the stopped turn can only have worked on it.
+    const last = note({ states: { s1: 'done', s2: 'done', s3: 'doing' }, stopped: ['s3'] });
+    expect(labels(last)).toEqual(['Stage 3 of 3: Finish the game']);
+    expect(last).not.toContain('the next stage, go on');
+  });
+
   it('has what was agreed for an unfinished stage built before it is finished', () => {
     const change = planChange({ kind: 'edit', state: 'applied', stageId: 's1', title: 'Pick one tree' }, 'Bigger fruit');
     const facts = { states: { s1: 'doing' as const }, missing: { s1: ['built-note' as const] }, changes: [change] };

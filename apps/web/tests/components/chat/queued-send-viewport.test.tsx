@@ -5,7 +5,7 @@ import { QueuedSendStack } from '../../../src/components/chat/QueuedSendStack';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 function view(items: Array<{ id: string; prompt: string }>) {
-  return <QueuedSendStack items={items.map(item => ({ id: item.id, content: item.prompt }))} label="待发送消息" dragging={false} onDragLeave={() => {}} />;
+  return <QueuedSendStack items={items.map(item => ({ id: item.id, content: item.prompt }))} label="待发送消息" hint="" dragging={false} onDragLeave={() => {}} />;
 }
 
 // Expanded limit = five complete measured cards (82px each: 80px content +
@@ -56,7 +56,7 @@ it('fits the available space on short windows and restores the five-and-a-half-c
 it('reports expansion and releases the host controls on unmount', () => {
   const onExpandedChange = vi.fn();
   const { unmount } = render(<QueuedSendStack items={[{ id: 'one', content: 'Queued prompt' }]}
-    label="Pending" dragging={false} onDragLeave={() => {}} onExpandedChange={onExpandedChange} />);
+    label="Pending" hint="" dragging={false} onDragLeave={() => {}} onExpandedChange={onExpandedChange} />);
   expect(onExpandedChange).toHaveBeenLastCalledWith(false);
   fireEvent.focus(screen.getByRole('region'));
   expect(onExpandedChange).toHaveBeenLastCalledWith(true);

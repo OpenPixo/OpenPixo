@@ -11,6 +11,7 @@ import { useIframeKeepAlivePool } from '../../src/components/IframeKeepAlivePool
 import type {
   AgentInfo,
   AppConfig,
+  ChatMessage,
   Conversation,
   Project,
   SkillSummary,
@@ -26,12 +27,16 @@ import {
   setHtmlSourceSnapshot,
 } from '../../src/components/html-source-snapshot-cache';
 import { refreshGamePlan } from '../../src/components/game-plan/useGamePlan';
+import { CHECKPOINTS_CHANGED } from '../../src/components/checkpoints/client';
+import { PROJECT_FILE_CHANGED } from '../../src/components/changes/client';
 import { useProjectFileEvents, type ProjectEvent } from '../../src/providers/project-events';
+import { streamViaDaemon } from '../../src/providers/daemon';
 import { fetchProjectFiles } from '../../src/providers/registry';
 import type { ProjectFile } from '../../src/types';
 
 const evictProjectMock = vi.fn();
 const fileWorkspaceSpy = vi.hoisted(() => vi.fn());
+const chatPaneSpy = vi.hoisted(() => vi.fn());
 
 vi.mock('../../src/i18n', () => ({
   useT: () => (key: string) => key,
@@ -120,7 +125,10 @@ vi.mock('../../src/components/Loading', () => ({
 }));
 
 vi.mock('../../src/components/ChatPane', () => ({
-  ChatPane: () => <div data-testid="chat-pane" />,
+  ChatPane: (props: { messages: ChatMessage[]; composerDraftSignal?: unknown }) => {
+    chatPaneSpy(props);
+    return <div data-testid="chat-pane" />;
+  },
 }));
 
 const mockedUseIframeKeepAlivePool = vi.mocked(useIframeKeepAlivePool);
@@ -155,13 +163,13 @@ const conversation: Conversation = {
   updatedAt: 1,
 };
 
-function renderProjectView() {
+function renderProjectView(over: { config?: AppConfig; agents?: AgentInfo[]; onOpenSettings?: () => void } = {}) {
   return render(
     <ProjectView
       project={project}
       routeFileName={null}
-      config={config}
-      agents={[] as AgentInfo[]}
+      config={over.config ?? config}
+      agents={over.agents ?? []}
       skills={[] as SkillSummary[]}
       designTemplates={[] as SkillSummary[]}
       daemonLive
@@ -169,7 +177,7 @@ function renderProjectView() {
       onAgentChange={vi.fn()}
       onAgentModelChange={vi.fn()}
       onRefreshAgents={vi.fn()}
-      onOpenSettings={vi.fn()}
+      onOpenSettings={over.onOpenSettings ?? vi.fn()}
       onBack={vi.fn()}
       onClearPendingPrompt={vi.fn()}
       onTouchProject={vi.fn()}
@@ -184,7 +192,8 @@ const file = (name: string, mtime: number): ProjectFile => ({
 });
 const PLAN = 'openpixo-plan.md';
 
-const workspace = () => fileWorkspaceSpy.mock.calls.at(-1)![0] as { files: ProjectFile[]; filesRefreshKey: number; gamePlanApproved: boolean };
+const workspace = () => fileWorkspaceSpy.mock.calls.at(-1)![0] as { files: ProjectFile[]; filesRefreshKey: number; gamePlanApproved: boolean; onPlanGoOn?: () => Promise<void> };
+const chat = () => chatPaneSpy.mock.calls.at(-1)![0] as { messages: ChatMessage[]; composerDraftSignal?: unknown; activeConversationId: string | null; onStartNextStageConversation?: () => Promise<boolean> };
 const events = () => vi.mocked(useProjectFileEvents).mock.calls.at(-1)! as [string, boolean, (event: ProjectEvent) => void, { onReady: () => void }];
 const send = (event: ProjectEvent) => act(async () => { events()[2](event); });
 /** Longer than the wait that folds a burst of file events into one refresh. */
@@ -216,6 +225,57 @@ describe('the plan and the game the user is playing', () => {
     expect(workspace().gamePlanApproved).toBe(true);
   });
 
+  it('says "go on" in the chat for the user', async () => {
+    cleanup();
+    renderProjectView({ config: { ...config, mode: 'daemon', agentId: 'codex' }, agents: [{ id: 'codex', name: 'Codex', available: true } as AgentInfo] });
+    await waitFor(() => expect(workspace().onPlanGoOn).toBeTypeOf('function'));
+    await act(async () => { await workspace().onPlanGoOn!(); });
+    await waitFor(() => expect(chat().messages.filter((message) => message.role === 'user').map((message) => message.content)).toEqual(['gamePlan.goOn']));
+    expect(chat().composerDraftSignal).toBeUndefined();
+  });
+
+  it('leaves "go on" in the message box when no agent can take it yet', async () => {
+    cleanup();
+    const onOpenSettings = vi.fn();
+    renderProjectView({ config: { ...config, mode: 'daemon' }, onOpenSettings });
+    await waitFor(() => expect(workspace().onPlanGoOn).toBeTypeOf('function'));
+    await act(async () => { await workspace().onPlanGoOn!(); });
+    expect(onOpenSettings).toHaveBeenCalledWith('execution', { modal: true });
+    expect(chat().composerDraftSignal).toMatchObject({ text: 'gamePlan.goOn', onlyWhenEmpty: true });
+    expect(chat().messages).toEqual([]);
+  });
+
+  it('opens the next stage with the agent that worked on this game, not the one picked elsewhere since', async () => {
+    cleanup();
+    mockedListConversations.mockResolvedValue([{ ...conversation, latestRunAgentId: 'antigravity' }]);
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => Response.json(String(input).endsWith('/next-stage-conversation')
+      ? { conversation: { ...conversation, id: 'conv-2', title: 'Stage 2' }, firstMessage: 'Build stage 2.', stage: 2, total: 3 } : {})));
+    try {
+      renderProjectView({
+        config: { ...config, mode: 'daemon', agentId: 'codex' },
+        agents: [{ id: 'codex', name: 'Codex', available: true }, { id: 'antigravity', name: 'Antigravity', available: true }] as AgentInfo[],
+      });
+      await waitFor(() => expect(chat().activeConversationId).toBe('conv-1'));
+      await act(async () => { await chat().onStartNextStageConversation!(); });
+      await waitFor(() => expect(streamViaDaemon).toHaveBeenCalledTimes(1));
+      expect(vi.mocked(streamViaDaemon).mock.calls[0]![0]).toMatchObject({ conversationId: 'conv-2', agentId: 'antigravity' });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('has no "go on" while an art card waits in the chat', async () => {
+    cleanup();
+    mockedListMessages.mockResolvedValue([
+      { id: 'ask', role: 'user', content: 'go on', createdAt: 1 },
+      { id: 'card', role: 'assistant', content: '<art-request credits="12">\n- Rain\n</art-request>', createdAt: 2, startedAt: 2, endedAt: 3, runId: 'run-1', runStatus: 'succeeded' },
+    ]);
+    renderProjectView();
+    await waitFor(() => expect(chat().messages).toHaveLength(2));
+    expect(workspace().gamePlanApproved).toBe(true);
+    expect(workspace().onPlanGoOn).toBeUndefined();
+  });
+
   it('reads the plan again when it moved on, and leaves files and previews alone', async () => {
     const before = workspace().filesRefreshKey;
     await send({ type: 'game-plan-changed', projectId: project.id, at: 1 });
@@ -240,6 +300,23 @@ describe('the plan and the game the user is playing', () => {
     expect(workspace().filesRefreshKey).toBe(before);
     expect(evictProjectMock).not.toHaveBeenCalled();
     expect(snapshot()).toBeTruthy();
+  });
+
+  it('passes the daemon’s word on undo points and changed files to the views that show them', async () => {
+    const seen: unknown[] = [];
+    const note = (event: Event) => seen.push([event.type, (event as CustomEvent).detail]);
+    for (const type of [CHECKPOINTS_CHANGED, PROJECT_FILE_CHANGED]) window.addEventListener(type, note);
+    try {
+      await send({ type: 'checkpoints-changed', projectId: project.id, at: 1 });
+      await send({ type: 'checkpoints-changed', projectId: 'another-game', at: 1 });
+      await send({ type: 'file-changed', path: 'src/hero.ts', kind: 'add' });
+      await send({ type: 'file-changed', path: PLAN, kind: 'change' });
+    } finally { for (const type of [CHECKPOINTS_CHANGED, PROJECT_FILE_CHANGED]) window.removeEventListener(type, note); }
+    // The plan is no part of what a run changed: its own view says what moved.
+    expect(seen).toEqual([
+      [CHECKPOINTS_CHANGED, { projectId: project.id }],
+      [PROJECT_FILE_CHANGED, { projectId: project.id, path: 'src/hero.ts', kind: 'add' }],
+    ]);
   });
 
   it('still reloads the game for any other file', async () => {

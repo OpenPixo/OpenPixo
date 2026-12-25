@@ -3,14 +3,16 @@ import { PRODUCT_CLI_NAME, GAME_SCREENSHOT_HOST_UNAVAILABLE, parseGameCaptureCon
 import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Express, Request, Response } from 'express';
-import { GAME_VERIFY_STEPS, type GameVerifyContext, type GameVerifyResult, type GameVerifyRequest, type GameWebCaptureRequest } from '@openpixo/contracts';
+import { GAME_VERIFY_STEPS, type EngineProfile, type GameInstallDepsResult, type GameVerifyContext, type GameVerifyResult, type GameVerifyRequest, type GameWebCaptureRequest } from '@openpixo/contracts';
 import { readAppConfig } from '../app-config.js';
 import { getProject } from '../db.js';
 import { detectEngineProfile } from '../game/engine-detect.js';
+import { gameDependenciesInstalled, resolveGameCommandDirectory } from '../game/install-deps.js';
 import { gameLocalUrl, gameToolResolver, verifyGame, type GameWebCapture } from '../game/verify.js';
 import { firstScreenReview, gameVerifyArtifact, gameVerifyArtifactDir, gameVerifyImage, registerGameVerifyResult } from '../game/verify-store.js';
 import { authorizeProjectCaller } from '../http/project-caller.js';
 import { isAgentToken } from '../http/tool-request-auth.js';
+import { recheckUserApproval } from '../http/user-approval.js';
 import { resolveProjectDir } from '../projects.js';
 import type { RouteDeps } from '../server-context.js';
 import type { ToolTokenGrant } from '../tool-tokens.js';
@@ -18,8 +20,24 @@ import { gameVerifiedProperties, type GameFunnelRecorder } from '../game/game-fu
 
 export interface RegisterGameVerifyRoutesDeps extends RouteDeps<'db' | 'http' | 'paths' | 'authorizeProjectRequest' | 'authorizeProjectToolRequest'> {
   captureGameWeb?: GameWebCapture | null;
+  /** Installs a game's missing packages the way Run does. */
+  installPackages?: (projectId: string) => Promise<GameInstallDepsResult>;
   /** Counts verification and playtest outcomes, with the user's consent; absent in tests. */
   gameFunnel?: GameFunnelRecorder;
+}
+
+/**
+ * A web game that was never run here, such as a copy, has no packages yet, and its scripts would
+ * end in a tool that is not found. Installs them first; answers the request when that fails.
+ */
+export async function gamePackagesReady(ctx: RegisterGameVerifyRoutesDeps, req: Request, res: Response, projectDir: string, { engine, commands }: EngineProfile): Promise<boolean> {
+  const command = commands.run ?? commands.build ?? commands.check;
+  if (!ctx.installPackages || !command || !['phaser', 'threejs', 'web-generic'].includes(engine)) return true;
+  if (await gameDependenciesInstalled(await resolveGameCommandDirectory(projectDir, command.cwd))) return true;
+  if (!recheckUserApproval(req, res)) return false;
+  if ((await ctx.installPackages(String(req.params.id))).status === 'installed') return true;
+  ctx.http.sendApiError(res, 409, 'CONFLICT', "The game's packages could not be installed. Press Run first.", { details: { reasonCode: 'DEPENDENCIES_MISSING' } });
+  return false;
 }
 
 function parseRequest(body: unknown): GameVerifyRequest {
@@ -85,6 +103,7 @@ export function registerGameVerifyRoutes(app: Express, ctx: RegisterGameVerifyRo
       if (!await authorize(req, res, true)) return;
       const request = parseRequest(req.body);
       const prepared = await context(req);
+      if (!await gamePackagesReady(ctx, req, res, prepared.projectDir, prepared.profile)) return;
       // Only the game view calls this route (agents verify in the CLI). Its `compare` is the last
       // result's target sent again, so an image renamed or deleted since must not block screenshots.
       const result = await verifyGame({ ...prepared, request, resolveTool: gameToolResolver(prepared.toolPaths), whenCompareMissing: 'skip',

@@ -274,6 +274,31 @@ export interface GameProjectSetupResponse {
 export const SetGameProjectSetupRequestSchema = z.object({ setup: GameProjectSetupSchema.nullable() }).strict();
 export type SetGameProjectSetupRequest = z.infer<typeof SetGameProjectSetupRequestSchema>;
 
+/**
+ * The pitch to store for an idea of any length. The first chat message carries
+ * the whole idea; this copy is repeated in every prompt. A long one stops after
+ * a whole sentence, or after a whole word when no sentence ends in the second
+ * half, and "…" says there was more.
+ */
+export function shortenGamePitch(idea: string): string {
+  const text = idea.trim();
+  if (text.length <= GAME_SETUP_LIMITS.pitch) return text;
+  // Room for a space and the "…".
+  const max = GAME_SETUP_LIMITS.pitch - 2;
+  const sentences = /^[\s\S]*(?:[。！？\n]|[.!?](?=\s))/.exec(text.slice(0, max))?.[0].trimEnd() ?? '';
+  if (sentences.length >= max / 2) return `${sentences}${/[。！？]$/.test(sentences) ? '…' : ' …'}`;
+  let end = text.slice(0, max + 1).search(/\s\S*$/);
+  if (end < max / 2) {
+    // Chinese and Japanese put no spaces between words.
+    end = 0;
+    for (const { index, segment } of new Intl.Segmenter(undefined, { granularity: 'word' }).segment(text.slice(0, max * 2))) {
+      if (index + segment.length > max) break;
+      end = index + segment.length;
+    }
+  }
+  return `${text.slice(0, end || max).trimEnd()}…`;
+}
+
 /** Validate and normalize: trimmed text, empty strings and lists dropped, duplicates removed. */
 export function parseGameProjectSetup(input: unknown): { ok: true; setup: GameProjectSetup } | { ok: false; message: string } {
   const parsed = GameProjectSetupSchema.safeParse(input);

@@ -1,6 +1,6 @@
 import { mkdir, readdir, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { GAME_PLAN_FILE, type GamePlanView } from '@openpixo/contracts';
+import { GAME_PLAN_FILE, renderNextStageKickoff, type GamePlanView } from '@openpixo/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { recordConversationCompaction } from '../../src/conversation-compaction.js';
 import { appendMessageAgentEvents, deleteProject, insertProject, upsertMessage } from '../../src/db.js';
@@ -360,6 +360,56 @@ describe('what a turn changed in the game', () => {
     await game.keeper.endRun(run, changed());
     expect(await game.view()).toMatchObject({ stages: [{ state: 'doing', missing: ['playtest'] }, {}, {}], changes: [{ state: 'applied' }] });
     await expect(game.keeper.next('game')).rejects.toMatchObject({ missing: 'playtest' });
+  });
+
+  it.each([
+    [['README.md']], [['store-text.txt', 'AGENTS.md', GAME_PLAN_FILE]], [['docs/design/notes.md', 'art/kit/README.md']],
+    [['concept/cover.png']], [['concepts/look-1.webp', 'art/references/Hero.PNG', 'references/ui/hud.jpg']],
+  ])('is nothing of the game when it is only %j', async (paths) => {
+    await open();
+    await buildFirst();
+    const turn = await game.begin('A cover for the shop, please');
+    await game.work(turn, { wrote: paths.filter(name => name !== GAME_PLAN_FILE) });
+    game.stop(turn, { reply: 'Here it is.' });
+    await game.keeper.endRun(turn.run, Promise.resolve(paths));
+    expect((await game.view()).stages[0]).toMatchObject({ state: 'ready', missing: [] });
+    expect(await game.keeper.next('game')).toMatchObject({ stage: 2 });
+  });
+
+  it.each(['public/story/intro.txt', 'story/en/main.md', 'src/notes.md', 'art/cover.png', 'public/concept/tree.png', 'cover.png', 'concept/try.html', 'CMakeLists.txt', 'requirements.txt'])('can be in the game when it is %s', async (name) => {
+    await open();
+    await buildFirst();
+    const turn = await game.begin('A new one, please');
+    await game.work(turn, { wrote: [name] });
+    game.stop(turn, { reply: 'Here it is.' });
+    await game.keeper.endRun(turn.run, Promise.resolve([name]));
+    expect((await game.view()).stages[0]).toMatchObject({ state: 'doing', missing: ['playtest'] });
+    // Playing that version is enough.
+    const played = await game.begin('Then play it once');
+    await game.work(played, { played: true });
+    game.stop(played, { reply: 'It ran without errors.' });
+    await game.keeper.endRun(played.run, Promise.resolve([]));
+    expect((await game.view()).stages[0]).toMatchObject({ state: 'ready', missing: [] });
+  });
+
+  it('begins a stage with the samples painted for it', async () => {
+    await open();
+    await buildFirst();
+    const turn = await game.begin('Go on');
+    await game.work(turn, { wrote: ['concept/storm-1.png'] });
+    game.stop(turn, { reply: '<pixo-done key="687cc6f07b22742e"/>Stage 2 of 3: Storm\n\nWhich look do you like?' });
+    await game.keeper.endRun(turn.run, Promise.resolve(['concept/storm-1.png']));
+    expect((await game.view()).stages.map(stage => stage.state)).toEqual(['done', 'doing', 'todo']);
+  });
+
+  it('belongs to the stage a new conversation was opened for, also when the turn was stopped before it wrote a word', async () => {
+    await open();
+    await buildFirst();
+    const turn = await game.begin(renderNextStageKickoff((await game.keeper.next('game'))!), { conversation: 'fresh' });
+    await game.work(turn, { wrote: ['src/storm.ts'] });
+    game.stop(turn, { reply: '', status: 'canceled' });
+    await game.keeper.endRun(turn.run, Promise.resolve(['src/storm.ts']));
+    expect((await game.view()).stages.map(stage => stage.state)).toEqual(['done', 'doing', 'todo']);
   });
 
   it('makes a change built when that version was played', async () => {

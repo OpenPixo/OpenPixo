@@ -115,6 +115,38 @@ describe('gamePlanDocument', () => {
       expect(gameStagePictures(after.stages[0]!)).toBe(6);
     });
 
+  it.each([
+    ['**Stage 1:** First tree', 'First tree'], ['**Stage 1: First tree** - you walk', 'First tree - you walk'], ['Stage 1: __First__ tree', 'First tree'],
+    ['**阶段 1：最小可玩版**：第一颗树', '最小可玩版：第一颗树'], ['**Stage 1:** The **first** tree', 'The first tree'], ['Stage 1: my__tree', 'my__tree'],
+  ])('leaves no marks of bold type in the title of %j', (line, title) => {
+    const document = plan(ENGLISH.replace('Stage 1: Dive once and come back', line));
+    expect(document.stages[0]!.title).toBe(title);
+    expect(read(renderGamePlanFile(document), document)).toEqual(document);
+  });
+
+  // The stage lines of a real plan (2026-12-20) held 158 to 228 characters each, with nothing below them.
+  it.each([
+    ['搭建单屏核心茶局切片（第一夜「绯弥倒茶」）。先按 1920×1080 装配无界面茶厅雨夜背景、矮桌、甲/乙/丙三杯茶与分层绯弥立绘；再套上原比例 HUD 面板并做通悬停观察破绽。需要美术：12 张', '搭建单屏核心茶局切片（第一夜「绯弥倒茶」）', /^先按 1920×1080[^\n]*12 张$/u],
+    ['Walk, jump and sell. The shop opens at night, the first guests come in and the garden grows back.', 'Walk, jump and sell', /^The shop opens .* grows back\.$/u],
+    ['First tree - you walk around the whole forest, climb the first tree and pick fruit until the night falls', 'First tree', /^you walk around/u],
+    ['Dr. Owl opens his night shop. The first guests come in for tea and lamps, and the garden behind it grows', 'Dr. Owl opens his night shop', /^The first guests come in/u],
+    ['Koi pond (three fish, one net) with the first shop, the first two guests and a small garden behind it', 'Koi pond', /^\(three fish, one net\) with/u],
+    ['第一棵树：玩家在森林里走动、爬树、摘果子，天黑以前回到家里，把果子放进篮子，再到集市上卖给三位各有要求的客人，换来第一盏灯和一件雨衣', '第一棵树', /^玩家在森林里/u],
+    ['Built around the pond: a house. Built: the first shop, the first two guests and a small garden behind it', 'Built around the pond: a house', /^To build: the first shop/u],
+  ])('takes a short name for a stage out of the long line %j', (line, title, body) => {
+    const document = plan(ENGLISH.replace('Stage 1: Dive once and come back', `Stage 1: ${line}`));
+    expect(document.stages[0]!.title).toBe(title);
+    expect(document.stages[0]!.body).toMatch(new RegExp(body.source.replace(/\$$/u, ''), 'u'));
+    expect(document.stages[0]!.body).toContain('\n\nBuild the sea, the diver and the lantern.');
+    expect(read(renderGamePlanFile(document), document)).toEqual(document);
+  });
+
+  it('keeps a title of an ordinary length whole', () => {
+    for (const title of ['在整阵画面亲手完成第一次交换与合兵，检查真实游戏画面与目标图的还原程度。', 'Koi! Pot & Scoring', 'Charm Shop & 4-Night Slice (first try)', '全 7 建筑 × 全 6 兵种、升级拆迁与克制体系：第一版']) {
+      expect(plan(ENGLISH.replace('Dive once and come back', title)).stages[0]!.title).toBe(title);
+    }
+  });
+
   it('leaves a plan without numbered stages alone', () => {
     expect(gamePlanDocument('We will build a small platformer.')).toBeNull();
     expect(gamePlanDocument('Stage 1: Move\n\nStage 3: Finish')).toBeNull();
@@ -159,6 +191,26 @@ describe('the plan file', () => {
     expect(after.stages[0]!.built).toBe('One dive works.\n- The lantern lasts 40 seconds, not 60.');
     expect(after.stages[0]!.body).toBe(document.stages[0]!.body);
     expect(compareGamePlans(document, after)).toEqual([]);
+  });
+
+  it.each(['Built (2026-12-25): A raft', 'Built — A raft', '**Built.** A raft', '### Built\n\nA raft', 'Built\nA raft', '**Built (2026-12-25):** A raft', '> Built: A raft', '***Built:*** A raft', '1. Built: A raft', '`Built:` A raft',
+    '做出来了：A raft', '实际做出来：A raft', '实际做出来的样子：A raft', '**做出来了**：A raft'])('reads that note written as %j', note => {
+    const base = plan();
+    const after = read(renderGamePlanFile(base).replace('Pictures: 6', `Pictures: 6\n\n${note}`), base);
+    expect(after.stages[0]!.built).toBe('A raft');
+    expect(compareGamePlans(base, after)).toEqual([]);
+  });
+
+  it('does not take the plan\'s own words for that note', () => {
+    for (const line of ['Built-in tutorial for the first dive.', 'Built from driftwood.', '做出来的船会漂。', '### Built-in tutorial']) {
+      const base = plan(ENGLISH.replace('**You can try:**', `${line}\n\n**You can try:**`));
+      expect(read(renderGamePlanFile(base), base)).toEqual(base);
+      expect(read(renderGamePlanFile(plan()).replace('**You can try:**', `${line}\n\n**You can try:**`), plan()).stages[0]!.built).toBeUndefined();
+    }
+    // What the approved plan already said there is not the agent's note, however much it looks like one.
+    const base = plan(ENGLISH.replace('**You can try:**', '### Built\n\nA raft of driftwood.\n\n**You can try:**'));
+    const after = read(renderGamePlanFile(base).replace('Pictures: 6', 'Pictures: 6\n\nBuilt: as planned'), base);
+    expect(after.stages[0]).toEqual({ ...base.stages[0], built: 'as planned' });
   });
 
   it('keeps a stage whose id was lost, by its title and then its number', () => {

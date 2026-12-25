@@ -64,6 +64,14 @@ describe('a turn interrupted to send a queued message', () => {
     expect(detail).not.toBe(en['assistant.canceledDetail']);
   });
 
+  it('says that closing OpenPixo interrupted the turn, not the user', () => {
+    renderTurn(canceledTurn('daemon_shutdown'));
+    expect(screen.getByTestId('assistant-label').textContent).toContain(en['assistant.interruptedForQueuedLabel']);
+    const detail = screen.getByTestId('assistant-label-detail').textContent ?? '';
+    expect(detail).toMatch(/OpenPixo was closed.*kept.*continue/i);
+    expect(detail).not.toBe(en['assistant.canceledDetail']);
+  });
+
   it('keeps the plain Stop wording for a plain Stop', () => {
     renderTurn(canceledTurn('user_stop'));
     expect(screen.getByTestId('assistant-label').textContent).toContain(en['assistant.canceledLabel']);

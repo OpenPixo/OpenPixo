@@ -380,6 +380,21 @@ export interface RunArtifactDiff {
   filesWritten: number;
 }
 
+function contentDiffers(prior: ArtifactFingerprint | undefined, now: ArtifactFingerprint): boolean {
+  if (!prior) return true;
+  return prior.hash !== null && now.hash !== null
+    ? prior.hash !== now.hash
+    : prior.size !== now.size || prior.mtimeMs !== now.mtimeMs;
+}
+
+/**
+ * Absolute paths of the files of any type whose content changed. `diffRunArtifacts().touchedPaths`
+ * holds only renderable outputs, so a turn that edited a game's code or data shows up here alone.
+ */
+export function changedFilePaths(before: ArtifactSnapshot, after: ArtifactSnapshot): string[] {
+  return [...after].filter(([filePath, now]) => contentDiffers(before.get(filePath), now)).map(([filePath]) => filePath);
+}
+
 // Classify created vs modified tracked files between two snapshots into the
 // artifact / design-system / preview-module signals the run_finished event
 // needs. Deletions are intentionally ignored: removing a file is not artifact
@@ -410,11 +425,7 @@ export function diffRunArtifacts(
         prior.hash !== fingerprint.hash);
     if (!isNew && !isChanged) continue;
     filesWritten += 1;
-    const contentChanged = isNew || (!!prior && (
-      prior.hash !== null && fingerprint.hash !== null
-        ? prior.hash !== fingerprint.hash
-        : prior.size !== fingerprint.size || prior.mtimeMs !== fingerprint.mtimeMs
-    ));
+    const contentChanged = contentDiffers(prior, fingerprint);
     // Snapshot keys are native paths (`path.join` → backslashes on Windows),
     // but `isPreviewModulePath` / `isIntentDocumentPath` match forward slashes
     // only. Normalize separators so the design-system / preview signals work on
@@ -473,6 +484,13 @@ export function ownRunTouchedPaths(touchedPaths: readonly string[], projectRoot:
     const relative = projectRelativeWritePath(folders, filePath);
     return relative !== null && own.has(writePathKey(relative));
   });
+}
+
+/** Paths inside the project as the user knows them: relative to it, with `/`. */
+export function projectRelativePaths(projectRoot: string, paths: readonly string[]): string[] {
+  return paths
+    .map((filePath) => path.relative(projectRoot, filePath).replaceAll('\\', '/'))
+    .filter((filePath) => filePath.length > 0 && filePath !== '..' && !filePath.startsWith('../') && !path.isAbsolute(filePath));
 }
 
 export type PrimaryArtifactChange = 'none' | 'created' | 'modified';
