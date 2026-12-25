@@ -12,13 +12,13 @@ import { requestEntryNewGame } from './entryRailBridge';
 import { useProjectGuide } from './first-run/ProjectGuide';
 import { useStartupReady } from '../observability/startup-ready';
 import { EngineBadge } from './game/EngineBadge';
-import { getOpenPixoHost } from '@openpixo/host';
 import { markConversationSeen } from '../state/conversation-seen';
 import { ProjectCheckpointHistory } from './checkpoints/ProjectCheckpointHistory';
 import { useProjectCheckpoints } from './checkpoints/useProjectCheckpoints';
 import { UndoLastTurnDialog } from './chat/UndoLastTurnDialog';
 import { lastTurnFirstRunId } from '../runtime/chat/last-turn-run';
-import { continueTurnPrompt, CUT_SHORT_DETAIL } from '../runtime/chat/continue-turn-prompt';
+import { continueTurnPrompt } from '../runtime/chat/continue-turn-prompt';
+import { announceRunEnd, claimRunNotice, showConversationOnScreen } from '../runtime/run-notices';
 import { createQueuedSteerer, type QueuedSteerHost } from '../runtime/chat/queued-steer';
 import { turnStartBaseline } from '../runtime/turn-baseline';
 import type { ComposerSlashAction } from './ChatComposer';
@@ -132,7 +132,6 @@ import {
   apiProtocolModelLabel,
   usesAnthropicProxy,
 } from '../utils/apiProtocol';
-import { playSound, showCompletionNotification } from '../utils/notifications';
 import { randomUUID } from '../utils/uuid';
 import { DEFAULT_NOTIFICATIONS, KNOWN_PROVIDERS } from '../state/config';
 import type { TodoItem } from '../runtime/todos';
@@ -190,6 +189,8 @@ import type {
   SkillSummary,
 } from '../types';
 import { startNextStageConversation } from '../state/game-plan';
+import { readQueuedChatSends, writeQueuedChatSends } from '../state/queued-chat-sends';
+import { queueWaitsForUser } from '../runtime/chat/queue-hold';
 import { historyWithApiAttachmentContext } from '../api-attachment-context';
 import { InlineModelSwitcher } from './InlineModelSwitcher';
 import { AgentImageModelChip } from './agent-image-model/AgentImageModelPicker';
@@ -2107,6 +2108,11 @@ export function ProjectView({
   const currentConversationBusy = currentConversationReadPending
     || currentConversationStreaming
     || currentConversationHasActiveRun;
+  /** The last turn was stopped or failed: queued messages wait for the user to send one. */
+  const currentConversationQueueHeld = useMemo(
+    () => !currentConversationBusy && queueWaitsForUser(messages),
+    [currentConversationBusy, messages],
+  );
   const currentConversationAwaitingActiveRunAttach =
     currentConversationHasActiveRun
     && !currentConversationStreaming;
@@ -2699,13 +2705,8 @@ export function ProjectView({
     return () => { window.removeEventListener('focus', mark); mark(); };
   }, [activeConversationId, streaming]);
 
-  // The taskbar button shows work in progress while this project's run is going.
-  useEffect(() => {
-    const attention = getOpenPixoHost()?.attention;
-    if (!attention) return;
-    attention.setRunning(streaming);
-    return () => { if (streaming) attention.setRunning(false); };
-  }, [streaming]);
+  // This page tells when a turn of its conversation ends; `useRunNotices` tells about all others.
+  useEffect(() => activeConversationId ? showConversationOnScreen(activeConversationId) : undefined, [activeConversationId]);
 
   const notifyCompletedRun = useCallback((last: ChatMessage) => {
     // Round 7 (mrcfps @ useDesignMdState.ts:131): a chat turn just
@@ -2720,45 +2721,16 @@ export function ProjectView({
         ? 'failed'
         : last.runStatus;
     if (status !== 'succeeded' && status !== 'failed') return;
-    // A limit ended the turn: neither "completed" nor an error.
-    const cutShort = status === 'succeeded' ? turnCutShortReason(last.events) : null;
-
-    // The desktop flashes the taskbar button only when the window is in the background.
-    getOpenPixoHost()?.attention?.request();
-
-    const cfg = config.notifications ?? DEFAULT_NOTIFICATIONS;
-    if (cfg.soundEnabled) {
-      playSound(status === 'succeeded' && !cutShort ? cfg.successSoundId : cfg.failureSoundId);
-    }
-
-    if (cfg.desktopEnabled) {
-      // System notifications are useful only when the task is not already in
-      // front of the user. Sounds remain independent feedback for both states.
-      const isHidden = typeof document !== 'undefined' && document.hidden;
-      const isFocused = typeof document === 'undefined' ? true : document.hasFocus();
-      if (isHidden || !isFocused) {
-        const title = cutShort
-          ? t('assistant.cutShortLabel')
-          : status === 'succeeded'
-          ? t('notify.successTitle')
-          : t('notify.failureTitle');
-        const fallbackBody = cutShort
-          ? t(CUT_SHORT_DETAIL[cutShort])
-          : status === 'succeeded'
-          ? t('notify.successBody')
-          : t('notify.failureBody');
-        const trimmed = (last.content ?? '').trim();
-        const body = trimmed ? trimmed.slice(0, 80) : fallbackBody;
-        void showCompletionNotification({
-          status,
-          title,
-          body,
-          onClick: () => {
-            if (typeof window !== 'undefined') window.focus();
-          },
-        });
-      }
-    }
+    // The app told about it while this conversation was not on screen.
+    if (!claimRunNotice(last.runId ?? last.id)) return;
+    announceRunEnd({
+      status,
+      cutShort: status === 'succeeded' ? turnCutShortReason(last.events) : null,
+      notifications: config.notifications ?? DEFAULT_NOTIFICATIONS,
+      t,
+      text: last.content,
+      onClick: () => window.focus(),
+    });
   }, [config.notifications, t]);
 
   // Fire completion feedback from assistant run-status transitions rather than
@@ -5284,7 +5256,7 @@ export function ProjectView({
   const commitQueuedChatSends = useCallback((next: QueuedChatSend[]) => {
     queuedChatSendsRef.current = next;
     setQueuedChatSends(next);
-    saveQueuedChatSends(project.id, next);
+    writeQueuedChatSends(project.id, next);
   }, [project.id]);
 
   const enqueueChatSend = useCallback((item: QueuedChatSend) => {
@@ -6973,6 +6945,8 @@ export function ProjectView({
     // The auto-start skips a row while it is being steered; let it look again.
     onSettled: () => setQueuedAutoStartTick((tick) => tick + 1),
   };
+  /** The row the user stopped the turn for: it goes out although that turn did not finish. */
+  const releasedQueuedSendIdRef = useRef<string | null>(null);
   const [queuedSteerer] = useState(() => createQueuedSteerer(() => queuedSteerHostRef.current!));
   const sendQueuedChatSendNow = useCallback((id: string) => {
     const item = queuedChatSendsRef.current.find((candidate) => candidate.id === id);
@@ -7000,6 +6974,8 @@ export function ProjectView({
       // The `queued_send` reason makes the daemon record this turn as
       // interrupted to send the new message, not as a plain Stop (C18).
       prioritizeQueuedChatSend(id);
+      // The stopped turn would hold the queue; this row is why it was stopped.
+      releasedQueuedSendIdRef.current = id;
       handleStop({ reason: QUEUED_SEND_CANCEL_REASON });
       return;
     }
@@ -7046,6 +7022,7 @@ export function ProjectView({
     if (!next) return;
     // Its steer is still on its way; it settles before this row may go out.
     if (queuedSteerer.isSteering(next.id)) return;
+    if (currentConversationQueueHeld && releasedQueuedSendIdRef.current !== next.id) return;
     startingQueuedChatSendIdRef.current = next.id;
     void (async () => {
       const started = await startQueuedChatSend(next);
@@ -7055,6 +7032,7 @@ export function ProjectView({
         }
         return;
       }
+      if (releasedQueuedSendIdRef.current === next.id) releasedQueuedSendIdRef.current = null;
       removeQueuedChatSend(next.id);
       scheduleProjectTimeout(() => {
         if (startingQueuedChatSendIdRef.current !== next.id) return;
@@ -7062,7 +7040,7 @@ export function ProjectView({
         setQueuedAutoStartTick((tick) => tick + 1);
       }, 0);
     })();
-  }, [activeConversationId, config.mode, config.agentId, currentConversationBusy, queuedAutoStartTick, queuedChatSends, queuedSteerer, startQueuedChatSend, removeQueuedChatSend, scheduleProjectTimeout]);
+  }, [activeConversationId, config.mode, config.agentId, currentConversationBusy, currentConversationQueueHeld, queuedAutoStartTick, queuedChatSends, queuedSteerer, startQueuedChatSend, removeQueuedChatSend, scheduleProjectTimeout]);
 
   /*
    * 〔更换模型〕(E3)。交付稿 `error-ux-design.md:130`(S08)写的是
@@ -7581,6 +7559,11 @@ export function ProjectView({
       const started = await startNextStageConversation(project.id, activeConversationId, locale);
       pendingStageKickoffRef.current = { conversationId: started.conversation.id, text: started.firstMessage };
       setPendingStageKickoff(started.conversation.id);
+      // The first message goes out by itself, so it goes to the agent of this conversation, not the one picked last in some other game.
+      const { agentId } = config;
+      if (config.mode === 'daemon' && agentId) {
+        setConversationAgentChoices(choices => ({ ...choices, [`${project.id}:${started.conversation.id}`]: agentId }));
+      }
       adoptFreshConversation(started.conversation);
       setError(null);
       return true;
@@ -7591,7 +7574,7 @@ export function ProjectView({
       creatingConversationRef.current = false;
       setCreatingConversation(false);
     }
-  }, [project.id, activeConversationId, adoptFreshConversation, projectReadsHeld, locale]);
+  }, [project.id, activeConversationId, adoptFreshConversation, projectReadsHeld, locale, config]);
 
   const handleSelectConversation = useCallback((id: string, measureNavigation = true) => {
     if (id === activeConversationId && failedMessagesConversationId !== id) return;
@@ -7881,10 +7864,11 @@ export function ProjectView({
             onSteerQueuedSend: steerQueuedChatSend,
             queuedMidTurnSteering: currentConversationMidTurnSteering,
             queuedTurnInFlight: currentConversationBusy,
+            queueHeld: currentConversationQueueHeld,
             onAssistantFeedback: handleAssistantFeedback,
           }
         : undefined,
-    [currentConversationBusy, currentConversationMidTurnSteering, steerQueuedChatSend, activeConversationId, conversationLoadError, currentConversationActionDisabled, currentConversationActionBlockReason, retryPending, supersededErrorAssistantIds, currentConversationQueuedItems, currentConversationSendDisabled, currentConversationLoading, currentConversationControlStreaming, error, errorSourceAssistantId, handleAssistantFeedback, handleRetry, handleComposerSend, handleStop, messages, discardQueuedChatSend, reorderCurrentConversationQueuedChatSends, sendQueuedChatSendNow, updateQueuedChatSend],
+    [currentConversationBusy, currentConversationQueueHeld, currentConversationMidTurnSteering, steerQueuedChatSend, activeConversationId, conversationLoadError, currentConversationActionDisabled, currentConversationActionBlockReason, retryPending, supersededErrorAssistantIds, currentConversationQueuedItems, currentConversationSendDisabled, currentConversationLoading, currentConversationControlStreaming, error, errorSourceAssistantId, handleAssistantFeedback, handleRetry, handleComposerSend, handleStop, messages, discardQueuedChatSend, reorderCurrentConversationQueuedChatSends, sendQueuedChatSendNow, updateQueuedChatSend],
   );
 
   // Signal that pushes a draft into the chat composer (the "Import repo" CTA).
@@ -8718,6 +8702,11 @@ export function ProjectView({
             ...(project?.id ? { project_id: project.id } : {}),
           });
         }}
+        onDismiss={() => {
+          // Closed without a choice: a later change is for the next message, not for the failed one.
+          rerunAfterModelChangeRef.current = null;
+          setPendingModelSwitchRetry(null);
+        }}
         onAgentChange={(id) => {
           setConversationAgentChoices(choices => ({ ...choices, [conversationAgentKey]: id }));
           trackComposerBarClick(analytics.track, {
@@ -8901,6 +8890,7 @@ export function ProjectView({
               onSteerQueuedSend={steerQueuedChatSend}
               queuedMidTurnSteering={currentConversationMidTurnSteering}
               queuedTurnInFlight={currentConversationBusy}
+              queueHeld={currentConversationQueueHeld}
               onRequestOpenFile={requestConversationOpenFile}
               onRequestPluginDetails={handleOpenContextPluginDetails}
               onRequestPluginFolderAgentAction={handlePluginFolderAgentAction}
@@ -9384,44 +9374,16 @@ function textContentFromAgentEvents(events?: AgentEvent[]): string {
     .join('');
 }
 
-const QUEUED_CHAT_SENDS_STORAGE_VERSION = 1;
-
-function queuedChatSendsStorageKey(projectId: string): string {
-  return `pixo:chat-queued-sends:${projectId}:v${QUEUED_CHAT_SENDS_STORAGE_VERSION}`;
-}
-
 function loadQueuedChatSends(projectId: string): QueuedChatSend[] {
-  if (typeof window === 'undefined') return [];
-  try {
-    const raw = window.localStorage.getItem(queuedChatSendsStorageKey(projectId));
-    const parsed = raw ? JSON.parse(raw) : [];
-    if (!Array.isArray(parsed)) return [];
-    const seenIds = new Set<string>();
-    return parsed
-      .filter(isQueuedChatSend)
-      .filter((item) => {
-        if (seenIds.has(item.id)) return false;
-        seenIds.add(item.id);
-        return true;
-      })
-      .slice(0, 100);
-  } catch {
-    return [];
-  }
-}
-
-function saveQueuedChatSends(projectId: string, items: QueuedChatSend[]): void {
-  if (typeof window === 'undefined') return;
-  try {
-    const key = queuedChatSendsStorageKey(projectId);
-    if (items.length === 0) {
-      window.localStorage.removeItem(key);
-      return;
-    }
-    window.localStorage.setItem(key, JSON.stringify(items.slice(0, 100)));
-  } catch {
-    // Ignore private-mode/quota failures. The in-memory queue still works.
-  }
+  const seenIds = new Set<string>();
+  return readQueuedChatSends(projectId)
+    .filter(isQueuedChatSend)
+    .filter((item) => {
+      if (seenIds.has(item.id)) return false;
+      seenIds.add(item.id);
+      return true;
+    })
+    .slice(0, 100);
 }
 
 function isQueuedChatSend(value: unknown): value is QueuedChatSend {

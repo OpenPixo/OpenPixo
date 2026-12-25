@@ -184,7 +184,14 @@
   color: var(--text-muted);
 }
 
-.direction { font-size: var(--font-size-14, 14px); }
+.direction {
+  /* One line, growing with the text to four; it scrolls after that. */
+  field-sizing: content;
+  max-height: calc(4lh + 18px);
+  font-size: var(--font-size-14, 14px);
+  line-height: 1.5;
+  resize: none;
+}
 
 @media (prefers-reduced-motion: reduce) {
   .picture,

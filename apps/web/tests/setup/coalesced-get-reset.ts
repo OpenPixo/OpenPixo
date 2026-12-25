@@ -37,4 +37,7 @@ beforeEach(async () => {
   // The settings store remembers that settings were read and which changes wait.
   // Imported here, so that a file that mocks `state/config` gives the store its mock.
   (await import('../../src/state/settings-store')).resetSettingsStoreForTests();
+  // Which runs the user was told about is remembered for the whole app. Imported here for
+  // the same reason: a file that mocks `utils/notifications` must reach this module.
+  (await import('../../src/runtime/run-notices')).resetRunNoticesForTests();
 });

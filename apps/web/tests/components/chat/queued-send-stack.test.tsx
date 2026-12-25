@@ -31,6 +31,18 @@ it('places each new message in front without discarding older queued messages', 
   expect(screen.getAllByRole('button', { name: '立即发送' })).toHaveLength(4);
 });
 
+it('says when queued messages go out, and why they wait after a turn that did not finish', () => {
+  const strip = (props: { items: Array<typeof one>; held?: boolean }) => (
+    <I18nProvider initial="zh-CN"><QueuedSendStrip {...callbacks()} {...props} /></I18nProvider>
+  );
+  const { rerender } = render(strip({ items: [one] }));
+  expect(screen.getByTestId('chat-queued-send-hint').textContent).toBe('这个对话打开时，消息会依次发送。');
+  rerender(strip({ items: [one], held: true }));
+  expect(screen.getByTestId('chat-queued-send-hint').textContent).toBe('上一轮没有完成，先不自动发送。点“立即发送”继续。');
+  rerender(strip({ items: [], held: true }));
+  expect(screen.queryByTestId('chat-queued-send-hint')).toBeNull();
+});
+
 it('keeps the expanded stack open while the pointer crosses the space between banners', () => {
   render(view([one, two, three]));
   const stack = screen.getByRole('region');

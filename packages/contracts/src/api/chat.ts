@@ -701,7 +701,8 @@ export interface ChatRunListResponse {
    * that has no visible run therefore never appears here, which is harmless:
    * awaiting_input only arises from a run that asked.
    *
-   * Optional: older daemons omit it, and absent means "unknown", not "none".
+   * Optional: older daemons and a `status=active` read omit it, and absent
+   * means "unknown", not "none".
    */
   awaitingInputProjectIds?: string[];
 }

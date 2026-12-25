@@ -21,6 +21,9 @@ catalogue.
 - Selecting a session opens its existing deep link and highlights the selection.
 - The plus action creates a blank conversation in that project and opens it, without starting a model turn.
 - Loading, read failure, create failure and rapid repeated clicks have explicit handling.
+  A failed refresh keeps the sessions already listed.
+- A session off screen carries one mark: waiting for the user, running, holding queued
+  messages, or a new reply.
 - Workspace changes cannot expose cached conversations or accept stale responses.
 - Folder expansion and sidebar visibility survive navigation and reload.
 - The existing history menu and HTTP/CLI conversation capabilities remain available.

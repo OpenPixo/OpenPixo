@@ -60,6 +60,7 @@ export interface ActiveConversationChatState {
   onSteerQueuedSend?: (id: string) => void;
   queuedMidTurnSteering?: boolean;
   queuedTurnInFlight?: boolean;
+  queueHeld?: boolean;
   steerBlockedReason?: string | null;
   onAssistantFeedback?: (
     assistantMessage: ChatMessage,
@@ -165,6 +166,7 @@ export function SideChatTab({
           onSteerQueuedSend={controlledChat?.onSteerQueuedSend}
           queuedMidTurnSteering={controlledChat?.queuedMidTurnSteering}
           queuedTurnInFlight={controlledChat?.queuedTurnInFlight}
+          queueHeld={controlledChat?.queueHeld}
           steerBlockedReason={controlledChat?.steerBlockedReason ?? null}
           error={controlledChat ? controlledChat.error : chat.error}
           errorSourceAssistantId={controlledChat?.errorSourceAssistantId}

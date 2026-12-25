@@ -1575,6 +1575,9 @@ export function registerRunRoutes(app: Express, ctx: RegisterRunRoutesDeps) {
     if (typeof projectId === 'string' && projectId && ctx.authorizeProjectRequest && !await ctx.authorizeProjectRequest(req, res, projectId, { mode: 'read' })) return;
     const readable = await Promise.all(runs.map(async run => !run.projectId || await enforceLocalProjectDataPlaneRequest({ db, PROJECTS_DIR, getProject, req, projectId: run.projectId, options: { mode: 'read' } })));
     const visibleRuns = runs.filter((_run, index) => readable[index]);
+    // The app asks for the active runs of all projects every few seconds, only to see
+    // what is still going. The set below would read every project's messages each time.
+    if (status === 'active') return void res.json({ runs: visibleRuns.map(runStatus) });
     // `ChatRunStatus` cannot say "waiting on the user": the run that asked the
     // question reports `succeeded` and exits, while the project stays blocked.
     // Clients rendering a per-project status off this feed would show such a

@@ -587,7 +587,10 @@
 
 .ideaTextarea {
   width: 100%;
+  /* Three lines, growing with the text to eight; it scrolls after that. */
+  field-sizing: content;
   min-height: 82px;
+  max-height: calc(8lh + 18px);
   font-size: var(--font-size-14, 14px);
   line-height: 1.5;
   resize: vertical;
