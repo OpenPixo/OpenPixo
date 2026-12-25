@@ -356,7 +356,7 @@ describe('ProjectView manual ownership through actual provider disconnect order 
         .toBe('running');
       if (nullStatusBeforeManualRetry) {
         await waitFor(() => {
-          expect(fetchChatRunStatus).toHaveBeenCalledWith(originalRunId);
+          expect(fetchChatRunStatus).toHaveBeenCalledWith(originalRunId, expect.anything());
           expect(screen.getByRole('button', { name: 'Reconnect' })).toBeEnabled();
           expect(reattachDaemonRun).not.toHaveBeenCalled();
         });
