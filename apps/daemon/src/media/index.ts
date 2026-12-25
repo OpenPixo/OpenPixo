@@ -4330,9 +4330,11 @@ async function renderHyperFrames(
     const message = stderr || errorMessage(err);
     throw new Error(`hyperframes render failed: ${truncate(message, 480)}`);
   } finally {
-    // After Stop nobody waits for this, and it is what ends the desktop app's work: its next frame has
-    // nowhere to go. A frame written during the removal keeps the folder, hence the retries.
-    await rm(tmpRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    // After Stop this is what ends the desktop app's work: its next frame has nowhere to go. A frame written
+    // during the removal keeps the folder, and so does a program that looks into it, hence the retries. They
+    // can take minutes, so nobody waits for them: a finished film does not depend on its temporary files.
+    void rm(tmpRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+      .catch(error => console.warn('[media] temporary video files stay behind', error));
   }
 }
 
