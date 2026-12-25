@@ -1932,8 +1932,8 @@ export function registerRunRoutes(app: Express, ctx: RegisterRunRoutesDeps) {
     // trace, and it goes in as `role: 'user'` because that is who wrote it:
     // any other role would misattribute it, and the next turn's flattened
     // transcript would drop the instruction the model was actually given.
-    // Position is append-only, so it lands after the assistant turn it steered
-    // — which is exactly when the user said it.
+    // Position is append-only, so it lands after the assistant turn it steered.
+    // The mark says which turn that is, so it does not count as an answer to it.
     const messageId = randomUUID();
     if (run.conversationId) {
       const now = Date.now();
@@ -1941,6 +1941,7 @@ export function registerRunRoutes(app: Express, ctx: RegisterRunRoutesDeps) {
         id: messageId,
         role: 'user',
         content: text,
+        steeredRunId: run.id,
         startedAt: now,
         endedAt: now,
       });

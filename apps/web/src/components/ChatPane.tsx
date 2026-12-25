@@ -87,6 +87,7 @@ import { copyToClipboard } from '../lib/copy-to-clipboard';
 import { UserMessageEditor } from './chat/UserMessageEditor';
 import type { ComposerSlashAction } from './ChatComposer';
 import type { EditUserMessageOutcome } from '../state/conversation-rewind';
+import type { ProjectComposerPrefill } from '../state/composer-prefill';
 import { useLiquidGlass } from '../hooks/useLiquidGlass';
 import { fetchProjectMediaTasks, projectRawUrl } from '../providers/registry';
 
@@ -117,6 +118,7 @@ import { PANEL_PLAN_ROOT } from './panel/panel-nav';
 import { useProjectRunStatuses } from '../hooks/useProjectRunStatuses';
 import { lastArtRequest } from '../runtime/chat/art-request';
 import { nextStageOffer } from '../runtime/chat/next-stage';
+import { earlierPlanIn, isSteeredMessage, latestReviewTurn, planApproval } from '../runtime/chat/review-turn';
 import { planQuestion } from '../runtime/chat/plan-question';
 import { conversationWaitsFor, deriveRunStatusLine } from '../runtime/chat/run-status';
 import { RunApprovals } from './chat/CodexApprovals';
@@ -428,7 +430,7 @@ interface Props {
   continueBrandExtractionBusy?: boolean;
   // Bumped by the parent to push a draft into the composer (used by the
   // "Import repo" CTA). The nonce lets the same text fire more than once.
-  composerDraftSignal?: { text: string; attachments?: ChatAttachment[]; nonce: number };
+  composerDraftSignal?: ProjectComposerPrefill;
   projectMetadata?: ProjectMetadata;
   // Authoritative post-patch project from the daemon — see ChatComposer's
   // prop of the same name for the recency invariant.
@@ -1063,12 +1065,14 @@ export function ChatPane({
     onContinueRemainingTasks,
     onAssistantFeedback,
     onForkFromMessage,
+    onOpenSettings,
   });
   assistantCallbacksRef.current = {
     onSubmitQuestionForm,
     onContinueRemainingTasks,
     onAssistantFeedback,
     onForkFromMessage,
+    onOpenSettings,
   };
   const handleNextStepPromptAction = useCallback((
     prompt: string,
@@ -1331,6 +1335,7 @@ export function ChatPane({
     let latest: ChatMessage | null = null;
     for (let i = displayMessages.length - 1; i >= 0; i -= 1) {
       const message = displayMessages[i]!;
+      if (isSteeredMessage(message)) continue;
       if (message.role === 'user') break;
       if (message.role === 'assistant') { latest = message; break; }
     }
@@ -1806,6 +1811,8 @@ export function ChatPane({
     let nextUserContent: string | undefined;
     for (let i = displayMessages.length - 1; i >= 0; i--) {
       const m = displayMessages[i]!;
+      // 引导进这一轮的消息存在它的回复后面,但不是对回复的回答:问卷和美术卡照样等着。
+      if (isSteeredMessage(m)) continue;
       if (m.role === 'user') {
         nextUserContent = m.content;
         continue;
@@ -1907,7 +1914,7 @@ export function ChatPane({
       composerRef.current?.stageAttachments?.(composerDraftSignal.attachments);
     }
     if (composerDraftSignal.text) {
-      composerRef.current?.setDraft(composerDraftSignal.text);
+      composerRef.current?.setDraft(composerDraftSignal.text, composerDraftSignal.onlyWhenEmpty ? { onlyWhenEmpty: true } : undefined);
     }
   }, [composerDraftSignal]);
 
@@ -3304,9 +3311,30 @@ export function ChatPane({
   }, [composerPortalRect, composerPortalTarget, tab]);
 
   // A pending user request, failed turn or partial stream supersedes an older proposal.
-  const latestTurn = displayMessages[displayMessages.length - 1];
+  const latestTurn = latestReviewTurn(displayMessages);
   const latestAssistantText = latestTurn?.role === 'assistant' && latestTurn.runStatus === 'succeeded'
     ? latestTurn.content : '';
+  const planning = gamePlanIsPending(projectMetadata) && !viewerOnly && !streaming;
+  const earlierPlan = useMemo(
+    () => (planning ? earlierPlanIn(displayMessages, latestReviewTurn(displayMessages)) : null),
+    [planning, displayMessages],
+  );
+  const planWaits = planning && planApproval(latestTurn, earlierPlan) !== null;
+
+  /*
+   * A message the app wrote for the user, sent on their click. One that cannot go out yet
+   * (signed out, no credits, no AI) waits in the message box, so that after putting that
+   * right the user only has to press send.
+   */
+  const sendForUser = async (message: string): Promise<void> => {
+    let outcome: ChatSendOutcome = 'restore-draft';
+    try {
+      outcome = await onSend(message, []);
+    } catch (error) {
+      console.warn('Failed to send the message', error);
+    }
+    if (outcome === 'restore-draft') composerRef.current?.setDraft(message, { onlyWhenEmpty: true });
+  };
 
   /*
    * The approved plan above the composer. One question at a time: an art card that waits in the
@@ -3319,7 +3347,7 @@ export function ChatPane({
   const planKnown = gamePlan.settled && !gamePlan.behind;
   const projectRunStatus = useProjectRunStatuses(projectId ? [projectId] : [], { enabled: gamePlan.view !== null }).get(projectId ?? '');
   const planHeld = streaming || projectRunStatus === 'running' || projectRunStatus === 'queued';
-  const artAsks = planApproved && lastArtRequest(latestAssistantText) !== null;
+  const artAsks = planApproved && latestTurn !== undefined && !nextUserContentByAssistantId.has(latestTurn.id) && lastArtRequest(latestAssistantText) !== null;
   const planAsks = useMemo(
     () => (planApproved && planKnown && !viewerOnly && !artAsks ? planQuestion(gamePlan.view, planHeld) : null),
     [planApproved, planKnown, viewerOnly, artAsks, gamePlan.view, planHeld],
@@ -3341,17 +3369,19 @@ export function ChatPane({
       projectId={projectId}
       plan={projectMetadata?.gamePlan}
       latestTurn={latestTurn}
+      earlierPlan={earlierPlan}
       streaming={streaming}
       viewerOnly={viewerOnly}
+      onAsk={sendDisabled ? undefined : sendForUser}
       onApproved={(project) => {
         onProjectMetadataChange?.(project);
-        void onSend(t('chat.gamePlan.startMessage'), []);
+        void sendForUser(t('chat.gamePlan.startMessage'));
       }}
       {...(onStartNextStageConversation ? {
         onApprovedInNewConversation: async (project: Project) => {
           onProjectMetadataChange?.(project);
           // Planning stays behind; stage 1 starts with only the plan and the notes.
-          if (!await onStartNextStageConversation()) void onSend(t('chat.gamePlan.startMessage'), []);
+          if (!await onStartNextStageConversation()) void sendForUser(t('chat.gamePlan.startMessage'));
         },
       } : {})}
     />
@@ -3372,6 +3402,7 @@ export function ChatPane({
       streaming={planHeld}
       viewerOnly={viewerOnly}
       onStart={onStartNextStageConversation}
+      onAsk={sendDisabled ? undefined : sendForUser}
     />
     {guideActive ? null : <ArtBudgetLine
       projectId={projectId}
@@ -3752,6 +3783,7 @@ export function ChatPane({
                   forceStreamingMessageIds={forceStreamingMessageIds}
                   lastAssistantId={lastAssistantId}
                   lastTurnAssistantId={lastTurnAssistantId}
+                  planWaits={planWaits}
                   activePluginSnapshot={activePluginSnapshot}
                   errorCardOwnerId={errorCardOwnerId}
                   nextUserContentByAssistantId={nextUserContentByAssistantId}
@@ -4113,6 +4145,7 @@ interface AssistantCallbacks {
     | ((message: ChatMessage, change: ChatMessageFeedbackChange) => void)
     | undefined;
   onForkFromMessage: ((message: ChatMessage) => void) | undefined;
+  onOpenSettings: ((section?: SettingsSection) => void) | undefined;
 }
 
 type ChatRailMessage = {
@@ -4522,6 +4555,7 @@ function ChatRows({
   forceStreamingMessageIds,
   lastAssistantId,
   lastTurnAssistantId,
+  planWaits,
   activePluginSnapshot,
   errorCardOwnerId,
   nextUserContentByAssistantId,
@@ -4590,6 +4624,8 @@ function ChatRows({
   forceStreamingMessageIds?: Set<string>;
   lastAssistantId: string | undefined;
   lastTurnAssistantId: string | undefined;
+  /** The bar above the message box asks about the plan: a reply offers no other next step. */
+  planWaits: boolean;
   activePluginSnapshot?: AppliedPluginSnapshot | null;
   errorCardOwnerId: string | null;
   nextUserContentByAssistantId: Map<string, string>;
@@ -4754,6 +4790,8 @@ function ChatRows({
         nextStepContinueExtractionBusy={nextStepContinueExtractionBusy}
         nextStepContinueAiExtractionBusy={nextStepContinueAiExtractionBusy}
         onNextStepSuggestion={onNextStepSuggestion}
+        planWaits={planWaits}
+        onOpenAccount={() => assistantCallbacksRef.current.onOpenSettings?.('account')}
         onArtifactDownload={onArtifactDownload}
         nextStepVariant={nextStepVariant}
       />

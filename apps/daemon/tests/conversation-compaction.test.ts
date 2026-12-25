@@ -86,3 +86,18 @@ describe('plan approval after /compact', () => {
     expect(latestReviewTurn(db, 'p1')?.content).toBe('made it');
   });
 });
+
+describe('a message passed into a running turn', () => {
+  it('belongs to that turn, so its reply is still the one to review', () => {
+    upsertMessage(db, CONVERSATION, { id: 'u3', role: 'user', content: 'plan it' });
+    upsertMessage(db, CONVERSATION, { id: 'a3', role: 'assistant', content: 'the plan', runId: 'run-3', runStatus: 'succeeded' });
+    upsertMessage(db, CONVERSATION, { id: 's3', role: 'user', content: 'and add a boat', steeredRunId: 'run-3' });
+    expect(latestReviewTurn(db, 'p1')?.id).toBe('a3');
+    // The page writes its rows back without having to know what the mark means.
+    upsertMessage(db, CONVERSATION, { id: 's3', role: 'user', content: 'and add a boat' });
+    expect(latestReviewTurn(db, 'p1')?.id).toBe('a3');
+    expect(listMessages(db, CONVERSATION).at(-1)).toMatchObject({ id: 's3', steeredRunId: 'run-3' });
+    upsertMessage(db, CONVERSATION, { id: 'u4', role: 'user', content: 'no, start over' });
+    expect(latestReviewTurn(db, 'p1')?.id).toBe('u4');
+  });
+});

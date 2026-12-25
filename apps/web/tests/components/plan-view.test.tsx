@@ -72,6 +72,33 @@ describe('where the game is', () => {
     expect(text('game-plan-next')).toBe(dict['gamePlan.next.try']);
   });
 
+  it.each([
+    ['not started', at('todo')],
+    ['not finished', at('doing')],
+    ['ready, with a change still to build', at('ready', { changes: [planChange('c1', { work: 'build' })] })],
+  ])('sends "go on" to the chat once when the stage is %s', async (_name, view) => {
+    let sent!: () => void;
+    const onGoOn = vi.fn(() => new Promise<void>((resolve) => { sent = resolve; }));
+    const { update } = show(view, { onGoOn });
+    const button = screen.getByRole('button', { name: 'Go on' });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(onGoOn).toHaveBeenCalledTimes(1);
+    await act(async () => { sent(); });
+    update(view, { running: true });
+    expect(screen.queryByRole('button', { name: 'Go on' })).toBeNull();
+  });
+
+  it.each([
+    ['the user has to try the stage first', at('ready'), {}],
+    ['a change waits for a yes', waitingPlanView(), {}],
+    ['the plan file has to be settled first', planView({ file: planFile({ status: 'changed' }) }), {}],
+    ['someone can only view', planView(), { viewerOnly: true }],
+  ])('offers no "go on" when %s', (_name, view, props) => {
+    show(view, { onGoOn: vi.fn(), ...props });
+    expect(screen.queryByRole('button', { name: 'Go on' })).toBeNull();
+  });
+
   it('takes no decision while it still shows the plan from before the last turn', () => {
     show(waitingPlanView(), { store: { behind: true } });
     const decisions = screen.getAllByRole('button').filter((button) => button.hasAttribute('disabled'));

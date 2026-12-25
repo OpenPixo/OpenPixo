@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import { Button, VisuallyHidden } from '@openpixo/components';
 import { GAME_PLAN_FILE } from '@openpixo/contracts';
 import { useT } from '../../i18n';
@@ -8,7 +8,7 @@ import { PlanChanges } from '../game-plan/PlanChanges';
 import { PlanDisclosure } from '../game-plan/PlanDisclosure';
 import { PlanFileNotice } from '../game-plan/PlanFileNotice';
 import { PlanStages } from '../game-plan/PlanStages';
-import { currentStageText, planNextStep, planProgressText } from '../game-plan/plan-text';
+import { currentStageText, planCanGoOn, planNextStep, planProgressText } from '../game-plan/plan-text';
 import { PlanText, type PlanTextScope } from '../game-plan/PlanText';
 import type { GamePlanStore } from '../game-plan/useGamePlan';
 import { usePlanActions, type PlanLock } from '../game-plan/usePlanActions';
@@ -28,6 +28,8 @@ export interface PlanViewProps {
   resolvedDir?: string | null;
   /** Push a file of the project onto 计划's stack. */
   onOpenItem?: (item: string) => void;
+  /** Says "go on" in the chat for the user. */
+  onGoOn?: (() => void | Promise<void>) | undefined;
 }
 
 /**
@@ -35,9 +37,10 @@ export interface PlanViewProps {
  * next, the stages, the changes with the message each came from, and what only the user
  * decides. The daemon keeps all of it (`GamePlanView`); nothing here is worked out twice.
  */
-export function PlanView({ projectId, hidden, plan, running, viewerOnly = false, files = EMPTY_FILES, resolvedDir, onOpenItem }: PlanViewProps) {
+export function PlanView({ projectId, hidden, plan, running, viewerOnly = false, files = EMPTY_FILES, resolvedDir, onOpenItem, onGoOn }: PlanViewProps) {
   const t = useT();
   const nextId = useId();
+  const [sending, setSending] = useState(false);
   const { view } = plan;
   const heading = useRef<HTMLHeadingElement>(null);
   const { saving, failed, done, act } = usePlanActions(heading, running);
@@ -54,6 +57,17 @@ export function PlanView({ projectId, hidden, plan, running, viewerOnly = false,
   const now = currentStageText(t, view, running);
   const shared = { view, plan, act, lock, scope, viewerOnly };
   const hasFile = fileNames.has(GAME_PLAN_FILE);
+
+  async function goOn() {
+    if (sending || !onGoOn) return;
+    setSending(true);
+    try {
+      await onGoOn();
+    } finally {
+      setSending(false);
+    }
+  }
+
   return (
     <div className={toolbar.view} hidden={hidden} data-testid="panel-plan-view">
       <div className={plans.scroll}>
@@ -63,6 +77,11 @@ export function PlanView({ projectId, hidden, plan, running, viewerOnly = false,
             {now ? <p className={plans.now} data-testid="game-plan-now">{now}</p> : null}
             {/* The next step is the user's: a viewer cannot chat or decide. */}
             {viewerOnly ? null : <p id={nextId} className={plans.next} data-testid="game-plan-next">{planNextStep(t, view, running)}</p>}
+            {onGoOn && !viewerOnly && planCanGoOn(view, running) ? (
+              <Button size="sm" variant="primary" className={plans.goOn} disabled={sending || plan.behind} aria-describedby={nextId} data-testid="game-plan-go-on" onClick={() => { void goOn(); }}>
+                {t('gamePlan.goOn')}
+              </Button>
+            ) : null}
             {view.fromChats && !viewerOnly ? <p className={plans.quiet} data-testid="game-plan-from-chats">{t('gamePlan.fromChats')}</p> : null}
           </header>
           {fileFirst ? <PlanFileNotice {...shared} /> : null}

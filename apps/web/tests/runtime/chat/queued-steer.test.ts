@@ -39,6 +39,7 @@ describe('createQueuedSteerer', () => {
     expect(await first).toBe('delivered');
     expect(host.steer).toHaveBeenCalledTimes(1);
     expect(host.appendUserMessage).toHaveBeenCalledTimes(1);
+    expect(host.appendUserMessage).toHaveBeenCalledWith(row, 'm1', 'run-1');
     expect(steerer.isSteering('q1')).toBe(false);
   });
 

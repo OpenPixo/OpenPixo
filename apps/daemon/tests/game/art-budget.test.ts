@@ -153,6 +153,7 @@ describe('the art budget', () => {
   let signedIn = true;
   let ownImageTool = false;
   let imagePick: string | undefined;
+  let creditsChanged = () => {};
   let harness: Harness;
   let tasks: ReturnType<typeof createMediaTaskStore>;
   const projectsDir = () => path.join(root, 'projects');
@@ -178,6 +179,7 @@ describe('the art budget', () => {
         return { available: cloud.available, reserved: 0, subscription: null };
       },
       generationServices: async () => cloud.api.generationServices(),
+      onCreditsChanged: (listener: () => void) => { creditsChanged = listener; return () => {}; },
     };
     const artBudget = { ledger, account, isProjectBusy: (id: string) => busy.has(id) };
     const app = express();
@@ -774,6 +776,17 @@ describe('the art budget', () => {
       cloud.available = 30;
       const state = await (await fetch(`${harness.base}/api/projects/${project()}/art-budget`)).json() as ArtBudgetResponse;
       expect(state.suggestedCredits).toBe(30);
+    });
+
+    it('sees credits this daemon added at once, though a plain read keeps the balance a while', async () => {
+      const id = project();
+      const available = async () => (await (await fetch(`${harness.base}/api/projects/${id}/art-budget`)).json() as ArtBudgetResponse).account?.availableCredits;
+      cloud.available = 5;
+      expect(await available()).toBe(5);
+      cloud.available = 105;
+      expect(await available()).toBe(5);
+      creditsChanged();
+      expect(await available()).toBe(105);
     });
 
     it('reports a signed-out account without calling it an error', async () => {

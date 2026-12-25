@@ -11,6 +11,7 @@ import { useIframeKeepAlivePool } from '../../src/components/IframeKeepAlivePool
 import type {
   AgentInfo,
   AppConfig,
+  ChatMessage,
   Conversation,
   Project,
   SkillSummary,
@@ -32,6 +33,7 @@ import type { ProjectFile } from '../../src/types';
 
 const evictProjectMock = vi.fn();
 const fileWorkspaceSpy = vi.hoisted(() => vi.fn());
+const chatPaneSpy = vi.hoisted(() => vi.fn());
 
 vi.mock('../../src/i18n', () => ({
   useT: () => (key: string) => key,
@@ -120,7 +122,10 @@ vi.mock('../../src/components/Loading', () => ({
 }));
 
 vi.mock('../../src/components/ChatPane', () => ({
-  ChatPane: () => <div data-testid="chat-pane" />,
+  ChatPane: (props: { messages: ChatMessage[]; composerDraftSignal?: unknown }) => {
+    chatPaneSpy(props);
+    return <div data-testid="chat-pane" />;
+  },
 }));
 
 const mockedUseIframeKeepAlivePool = vi.mocked(useIframeKeepAlivePool);
@@ -155,13 +160,13 @@ const conversation: Conversation = {
   updatedAt: 1,
 };
 
-function renderProjectView() {
+function renderProjectView(over: { config?: AppConfig; agents?: AgentInfo[]; onOpenSettings?: () => void } = {}) {
   return render(
     <ProjectView
       project={project}
       routeFileName={null}
-      config={config}
-      agents={[] as AgentInfo[]}
+      config={over.config ?? config}
+      agents={over.agents ?? []}
       skills={[] as SkillSummary[]}
       designTemplates={[] as SkillSummary[]}
       daemonLive
@@ -169,7 +174,7 @@ function renderProjectView() {
       onAgentChange={vi.fn()}
       onAgentModelChange={vi.fn()}
       onRefreshAgents={vi.fn()}
-      onOpenSettings={vi.fn()}
+      onOpenSettings={over.onOpenSettings ?? vi.fn()}
       onBack={vi.fn()}
       onClearPendingPrompt={vi.fn()}
       onTouchProject={vi.fn()}
@@ -184,7 +189,8 @@ const file = (name: string, mtime: number): ProjectFile => ({
 });
 const PLAN = 'openpixo-plan.md';
 
-const workspace = () => fileWorkspaceSpy.mock.calls.at(-1)![0] as { files: ProjectFile[]; filesRefreshKey: number; gamePlanApproved: boolean };
+const workspace = () => fileWorkspaceSpy.mock.calls.at(-1)![0] as { files: ProjectFile[]; filesRefreshKey: number; gamePlanApproved: boolean; onPlanGoOn?: () => Promise<void> };
+const chat = () => chatPaneSpy.mock.calls.at(-1)![0] as { messages: ChatMessage[]; composerDraftSignal?: unknown };
 const events = () => vi.mocked(useProjectFileEvents).mock.calls.at(-1)! as [string, boolean, (event: ProjectEvent) => void, { onReady: () => void }];
 const send = (event: ProjectEvent) => act(async () => { events()[2](event); });
 /** Longer than the wait that folds a burst of file events into one refresh. */
@@ -214,6 +220,38 @@ describe('the plan and the game the user is playing', () => {
 
   it('tells the panel that the plan was approved', () => {
     expect(workspace().gamePlanApproved).toBe(true);
+  });
+
+  it('says "go on" in the chat for the user', async () => {
+    cleanup();
+    renderProjectView({ config: { ...config, mode: 'daemon', agentId: 'codex' }, agents: [{ id: 'codex', name: 'Codex', available: true } as AgentInfo] });
+    await waitFor(() => expect(workspace().onPlanGoOn).toBeTypeOf('function'));
+    await act(async () => { await workspace().onPlanGoOn!(); });
+    await waitFor(() => expect(chat().messages.filter((message) => message.role === 'user').map((message) => message.content)).toEqual(['gamePlan.goOn']));
+    expect(chat().composerDraftSignal).toBeUndefined();
+  });
+
+  it('leaves "go on" in the message box when no agent can take it yet', async () => {
+    cleanup();
+    const onOpenSettings = vi.fn();
+    renderProjectView({ config: { ...config, mode: 'daemon' }, onOpenSettings });
+    await waitFor(() => expect(workspace().onPlanGoOn).toBeTypeOf('function'));
+    await act(async () => { await workspace().onPlanGoOn!(); });
+    expect(onOpenSettings).toHaveBeenCalledWith('execution', { modal: true });
+    expect(chat().composerDraftSignal).toMatchObject({ text: 'gamePlan.goOn', onlyWhenEmpty: true });
+    expect(chat().messages).toEqual([]);
+  });
+
+  it('has no "go on" while an art card waits in the chat', async () => {
+    cleanup();
+    mockedListMessages.mockResolvedValue([
+      { id: 'ask', role: 'user', content: 'go on', createdAt: 1 },
+      { id: 'card', role: 'assistant', content: '<art-request credits="12">\n- Rain\n</art-request>', createdAt: 2, startedAt: 2, endedAt: 3, runId: 'run-1', runStatus: 'succeeded' },
+    ]);
+    renderProjectView();
+    await waitFor(() => expect(chat().messages).toHaveLength(2));
+    expect(workspace().gamePlanApproved).toBe(true);
+    expect(workspace().onPlanGoOn).toBeUndefined();
   });
 
   it('reads the plan again when it moved on, and leaves files and previews alone', async () => {

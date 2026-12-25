@@ -147,7 +147,7 @@ describe('plan approval in the funnel', () => {
         get: (id) => store.get(id) as never,
         update: (id, patch) => { store.set(id, { id, metadata: patch.metadata }); return store.get(id) as never; },
         forgetAgentSessions: () => {},
-        latestTurn: () => pendingTurn,
+        latestTurns: () => [pendingTurn],
         ownsConversation: () => false,
         createConversation: () => { throw new Error('not used by this test'); },
       },

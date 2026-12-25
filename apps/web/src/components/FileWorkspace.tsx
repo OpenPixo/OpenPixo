@@ -217,6 +217,8 @@ interface Props {
   onOpenEngineSettings?: () => void;
   /** The Share dialog's way to credits. */
   onOpenAccount?: () => void;
+  /** 计划 says "go on" in the chat for the user. */
+  onPlanGoOn?: () => void | Promise<void>;
   /**
    * Disable mutations while the local project is unavailable or pending.
    */
@@ -360,6 +362,7 @@ export function FileWorkspace({
   changesActions,
   onOpenEngineSettings,
   onOpenAccount,
+  onPlanGoOn,
   viewerOnly = false,
   materializationPending = false,
   filesAuthoritative = true,
@@ -1554,6 +1557,7 @@ export function FileWorkspace({
                 files={visibleFiles}
                 resolvedDir={resolvedDir}
                 onOpenItem={stableOpenInPlan}
+                onGoOn={onPlanGoOn}
               />
             ) : null}
             {/* Even while hidden, ChangesView reads checkpoints for its badge. */}

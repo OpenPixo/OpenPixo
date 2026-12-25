@@ -6,6 +6,7 @@
  *
  * Shown under a finished reply when a next stage waits (`nextStageOffer`); the click asks
  * the daemon to open the conversation and sends its first message there, which names the stage.
+ * While a check is missing the line says which, and one more button has the agent do it.
  * Lives in `ChatPane`'s `composerNode` like `GamePlanBar`, so it is on the pane's
  * ResizeObserver list already. Always mounted so the collapse animates.
  */
@@ -28,6 +29,7 @@ export function NextStageLine({
   streaming,
   viewerOnly,
   onStart,
+  onAsk,
 }: {
   plan: GamePlanState | null | undefined;
   /** How far each stage is. Null for a plan without numbered stages, where the reply says it. */
@@ -39,6 +41,8 @@ export function NextStageLine({
   streaming: boolean;
   viewerOnly?: boolean | undefined;
   onStart?: (() => Promise<boolean>) | undefined;
+  /** Sends the agent a message the app wrote, on the user's click. */
+  onAsk?: ((message: string) => void | Promise<void>) | undefined;
 }) {
   const t = useT();
   const [busy, setBusy] = useState(false);
@@ -51,6 +55,8 @@ export function NextStageLine({
   const known = view ? planStageReview(view) : null;
   const status = known ?? current?.status ?? null;
   const asks = open && (known === null || known === 'needs-comparison');
+  /** Counts "check again", which reads the review once more. */
+  const [checks, setChecks] = useState(0);
   useEffect(() => {
     setEvidence(undefined);
     setFailed(false);
@@ -62,18 +68,36 @@ export function NextStageLine({
     void fetchStageReview(projectId, conversationId, abort.signal)
       .then(review => review?.messageId === messageId ? report(review.status, review.firstScreen) : report('missing'), () => report('missing'));
     return () => abort.abort();
-  }, [asks, projectId, conversationId, messageId, latestReply]);
+  }, [asks, projectId, conversationId, messageId, latestReply, checks]);
 
   // What is still to do has to be read in full; the usual hint may be cut short.
   const blocked = status !== null && status !== 'ready';
   // A stale first-screen proof says which screen and what changed, so the user knows what to ask the agent for.
   const stale = status === 'needs-comparison' && current?.firstScreen?.status === 'stale' ? current.firstScreen : null;
+  const staleWords = stale ? { screen: stale.screen ? t('chat.nextStage.screenName', { screen: stale.screen }) : '', changed: firstScreenChangedText(t, stale.changed) } : undefined;
   const hint = status === 'ready' ? t('chat.nextStage.hint')
-    : stale ? t('chat.nextStage.compareStale', { screen: stale.screen ? t('chat.nextStage.screenName', { screen: stale.screen }) : '',
-      changed: firstScreenChangedText(t, stale.changed) })
+    : stale ? t('chat.nextStage.compareStale', staleWords)
     : status === 'needs-comparison' ? t('chat.nextStage.compare')
     : status === 'needs-record' ? t('chat.nextStage.record')
     : status === 'needs-replay' ? t('chat.nextStage.replay') : status === 'missing' ? t('chat.nextStage.missing') : t('chat.nextStage.checking');
+
+  /** What the agent still has to do, as the message that asks for it. */
+  const request = stale ? t('chat.nextStage.askCompareStale', staleWords)
+    : status === 'needs-comparison' ? t('chat.nextStage.askCompare')
+    : status === 'needs-record' ? t('chat.nextStage.askRecord')
+    : status === 'needs-replay' ? t('chat.nextStage.askReplay') : null;
+
+  const asksAgent = Boolean(request && onAsk);
+
+  async function finish(message: string) {
+    if (!onAsk || busy || !open) return;
+    setBusy(true);
+    try {
+      await onAsk(message);
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function start() {
     if (!onStart || busy || !open || status !== 'ready') return;
@@ -89,10 +113,19 @@ export function NextStageLine({
   return (
     <div className={`${styles.collapsible} accordion-collapsible${open ? ' open' : ''}`} aria-hidden={!open} data-testid="next-stage-line">
       <div className="accordion-collapsible-inner">
-        <div className={styles.line}>
+        <div className={asksAgent || status === 'missing' ? `${styles.line} ${styles.stacked}` : styles.line}>
           <p className={blocked || failed ? `${styles.hint} ${styles.full}` : styles.hint} title={blocked || failed ? undefined : hint}>
             {failed ? <span role="alert">{t('chat.nextStage.failed')}</span> : hint}
           </p>
+          {request && open && onAsk ? (
+            <Button size="sm" variant="primary" disabled={busy} data-testid="next-stage-finish" onClick={() => { void finish(request); }}>
+              {t('chat.nextStage.finish')}
+            </Button>
+          ) : status === 'missing' && open ? (
+            <Button size="sm" variant="secondary" data-testid="next-stage-check-again" onClick={() => setChecks((count) => count + 1)}>
+              {t('chat.nextStage.checkAgain')}
+            </Button>
+          ) : null}
           <Button
             size="sm"
             variant="secondary"

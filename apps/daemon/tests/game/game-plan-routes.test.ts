@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { ApiErrorResponse, ApproveGamePlanResponse, EditGamePlanResponse, GamePlanResponse, GamePlanViewResponse, StartNextStageConversationResponse } from '@openpixo/contracts';
 import express from 'express';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { upsertMessage } from '../../src/db.js';
+import { insertProject, upsertMessage } from '../../src/db.js';
 import * as verification from '../../src/game/verify-store.js';
 import { sendApiError } from '../../src/http/api-errors.js';
 import type { UserConfirmation } from '../../src/http/confirm-native-action.js';
@@ -13,6 +13,7 @@ import { registerGamePlanRoutes } from '../../src/routes/game-plan.js';
 import { toolTokenRegistry } from '../../src/tool-tokens.js';
 import { signedHeaders } from '../http/signed-request.js';
 import { openPlanGame, recordReplay, type PlanGame, type PlanGameOptions } from './plan-game-fixture.js';
+import { proposalContent } from './proposal-fixture.js';
 
 const repository = path.resolve(import.meta.dirname, '../../../..');
 
@@ -68,6 +69,54 @@ const built = (id: string, note = 'as the plan says.') => (plan: string) => plan
 /** The stage it adds, as the plan shows it. */
 const HARBOUR = { title: 'Harbour', text: 'The boats come home.' };
 const addHarbour = () => game.turn('Please add a harbour', { plan: text => text.replace('the sun comes up.', 'the sun comes up.\n\n## Stage 4: Harbour\n\nThe boats come home.') });
+
+describe('approving the plan', () => {
+  const planning = { approve: false, metadata: { gamePlan: { status: 'planning', startedAt: 1 } } } satisfies PlanGameOptions;
+  const say = (conversation: string, id: string, content: string, over: Record<string, unknown> = {}) =>
+    upsertMessage(game.db, game.conversation(conversation), { id, role: 'assistant', runStatus: 'succeeded', content, createdAt: game.tick(), ...over });
+  const approve = (messageId: string, content = proposalContent) => post('game-plan/approve', { proposal: { messageId, content } });
+
+  it('goes by the chat the plan is in, whatever was said later in another one', async () => {
+    await open(planning);
+    say('chat', 'plan', proposalContent);
+    say('other', 'question', 'A tide is the sea going up and down.');
+    // The command line and the page see the same plan.
+    expect((await read()).proposal?.messageId).toBe('plan');
+    expect((await approve('plan')).status).toBe(200);
+    expect((await read()).plan?.status).toBe('approved');
+  });
+
+  it('refuses a plan with a newer reply in its own chat, with a code of its own', async () => {
+    await open(planning);
+    say('chat', 'plan', proposalContent);
+    say('chat', 'answer', 'Stage 2 adds the storm.');
+    say('other', 'later', 'Hello.');
+    expect((await read()).proposal).toBeUndefined();
+    expect(await refusal(await approve('plan'))).toMatchObject({ status: 409, code: 'GAME_PLAN_PROPOSAL_OUTDATED' });
+    expect(await refusal(await approve('answer', 'Stage 2 adds the storm.'))).toMatchObject({ status: 409, code: 'GAME_PLAN_PROPOSAL_OUTDATED' });
+  });
+
+  it('takes the newest of two chats that both hold a plan, and says what one is missing when none is complete', async () => {
+    await open(planning);
+    say('chat', 'first', proposalContent);
+    say('other', 'second', proposalContent);
+    expect((await read()).proposal?.messageId).toBe('second');
+    say('other', 'broken', proposalContent.replace('Stage 2', 'Stage 5'));
+    expect((await read()).proposal?.messageId).toBe('first');
+    say('chat', 'question', 'Which one do you mean?');
+    const { proposal, proposalProblems } = await read();
+    expect(proposal).toBeUndefined();
+    expect(proposalProblems).toEqual([{ code: 'stage-numbers' }]);
+  });
+
+  it('knows nothing of a plan in another game', async () => {
+    await open(planning);
+    insertProject(game.db, { id: 'elsewhere', name: 'Elsewhere', createdAt: 1, updatedAt: 1, metadata: { kind: 'other', gamePlan: { status: 'planning', startedAt: 1 } } });
+    game.conversation('theirs', 'elsewhere');
+    say('theirs', 'plan', proposalContent);
+    expect(await refusal(await approve('plan'))).toMatchObject({ status: 409, code: 'GAME_PLAN_PROPOSAL_OUTDATED' });
+  });
+});
 
 describe('the plan with its record', () => {
   it('gives the page the stages, the changes and where the file stands', async () => {

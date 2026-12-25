@@ -237,6 +237,10 @@ describe('conversationWaitsFor', () => {
     expect(conversationWaitsFor([{ role: 'assistant', content: form }, { role: 'user', content: '[form answers — q]' }])).toBeNull();
   });
 
+  it('a message passed into the turn that asks is no answer to it', () => {
+    expect(conversationWaitsFor([{ role: 'assistant', content: form }, { role: 'user', content: 'Make it blue.', steeredRunId: 'run-1' }])).toBe('question');
+  });
+
   it('host-authored assistant messages after the form do not hide it', () => {
     expect(conversationWaitsFor([{ role: 'assistant', content: form }, { role: 'assistant', content: '记住了你的偏好' }])).toBe('question');
   });
