@@ -4051,17 +4051,17 @@ setInterval(() => {}, 1000);
       if (process.platform !== 'win32') {
         await expect(fsp.readFile(termFile, 'utf8')).resolves.toBe('term');
       }
+      // On Windows the fake runs behind a `.cmd`, as a CLI installed with npm does.
       const pid = Number(await fsp.readFile(pidFile, 'utf8'));
-      if (process.platform === 'win32') {
-        process.kill(pid, 'SIGKILL');
-        await waitForPidToExit(pid);
-      } else {
-        expect(() => process.kill(pid, 0)).toThrow();
+      try {
+        await waitForPidToExit(pid, 1_000);
+      } finally {
+        try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ }
       }
     } finally {
       await fsp.rm(markerDir, { recursive: true, force: true });
     }
-  }, 10_000);
+  }, 30_000);
 
   it('reports agent_not_installed for an unknown agent id', async () => {
     const res = await realFetch(`${baseUrl}/api/test/connection`, {

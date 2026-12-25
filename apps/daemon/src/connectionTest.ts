@@ -37,6 +37,7 @@ import {
 import { createClaudeStreamHandler } from './runtimes/claude-stream.js';
 import { diagnoseClaudeCliFailure } from './claude-diagnostics.js';
 import { createJsonEventStreamHandler } from './runtimes/json-event-stream.js';
+import { stopCliProcess } from './runtimes/invocation.js';
 import { agentCliEnvForAgent, validateAgentCliEnv } from './app-config.js';
 import {
   classifyAgentAuthFailure,
@@ -2276,6 +2277,7 @@ async function testAgentConnectionInternal(
   let child: AgentChild | null = null;
   let childExit: Promise<AgentChildExit> | null = null;
   let childClosed = false;
+  let spawnedAtMs = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let abortHandler: (() => void) | null = null;
   const sink = createAgentSink();
@@ -2608,6 +2610,7 @@ async function testAgentConnectionInternal(
     // *before* spawning. resultFromAgentText flips it again to
     // 'connection_smoke_test' / 'output_parse' once we get text out.
     phase = 'spawn';
+    spawnedAtMs = Date.now();
     child = spawn(invocation.command, invocation.args, {
       env,
       stdio: [stdinMode, 'pipe', 'pipe'],
@@ -2912,7 +2915,7 @@ async function testAgentConnectionInternal(
     sink.dispose();
     if (child && !childClosed) {
       try {
-        child.kill('SIGTERM');
+        await stopCliProcess(child, spawnedAtMs, 'SIGTERM');
       } catch {
         // Already gone — nothing to do.
       }

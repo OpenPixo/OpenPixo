@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { buildPersistedConfig, isAutosaveDraftOnlyChange, mergeAgentModelChoice, projectRouteSurfaceState, resolveDeepLinkedProject, resolveSettingsCloseConfig, settingsCloseRoute, settingsReturnTargetFor, shouldRouteToFirstRunOnboarding, shouldSyncMediaProvidersOnSave } from '../src/App';
+import { buildPersistedConfig, isAutosaveDraftOnlyChange, projectRouteSurfaceState, resolveDeepLinkedProject, resolveSettingsCloseConfig, settingsCloseRoute, settingsReturnTargetFor, shouldRouteToFirstRunOnboarding, shouldSyncMediaProvidersOnSave } from '../src/App';
+import { mergeAgentModelChoice } from '../src/components/agentModelSelection';
 import type { AppConfig, Project } from '../src/types';
 
 

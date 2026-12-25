@@ -84,6 +84,27 @@ describe('one attempt of an agent run', () => {
     expect(shared.toolTokens.activeRunTokenCount(RUN)).toBe(1);
   });
 
+  // A Codex approval has no time limit. After half an hour the token was gone, so once the user
+  // clicked Allow the agent went on but every `pixo` command it ran was refused.
+  it('keeps its tool token for as long as the user takes to answer, and no longer than the attempt', () => {
+    const { toolTokens, start } = sharedRun();
+    const { attempt, token } = start();
+    attempt.waitForUser();
+    vi.advanceTimersByTime(3 * 60 * 60_000);
+    expect(toolTokens.validate(token.token).ok).toBe(true);
+
+    const onSilence = vi.fn();
+    attempt.armWatchdog(onSilence, 1_000);
+    vi.advanceTimersByTime(1_000);
+    expect(onSilence).toHaveBeenCalledTimes(1);
+
+    attempt.waitForUser();
+    attempt.dispose();
+    vi.advanceTimersByTime(60 * 60_000);
+    expect(toolTokens.validate(token.token).ok).toBe(false);
+    expect(toolTokens.activeRunTokenCount(RUN)).toBe(0);
+  });
+
   it('cannot start a watchdog or take the run over again after it was given back', () => {
     const shared = sharedRun();
     const { attempt, sink, handle } = shared.start();
@@ -114,7 +135,7 @@ describe('one attempt of an agent run', () => {
 
   it('works for a run without a project, which has no token', () => {
     const run: FinalizableRun = {};
-    const toolTokens = { revokeToken: vi.fn() };
+    const toolTokens = { revokeToken: vi.fn(), refreshToken: vi.fn() };
     const attempt = createRunAttempt({
       run, runId: RUN, toolToken: null, toolTokens, eventSinks: new Map(), runHandles: new Map(),
     });

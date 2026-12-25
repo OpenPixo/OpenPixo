@@ -86,8 +86,11 @@ export function RunStatusLine({
       ? t('chat.status.progress', { done: status.progress.done, total: status.progress.total })
       : t('chat.status.progressTotal', { total: status.progress.total });
   }
+  if (status.stillWorking?.lastSaved) activity = t('chat.status.lastSaved', { file: status.stillWorking.lastSaved });
   /* 当前那一步就是这句话本身时(activeForm 恰好等于状态词),不说两遍 */
-  const step = status.step && status.step !== activity ? status.step : undefined;
+  const step = status.stillWorking
+    ? t('chat.status.stillWorking')
+    : status.step && status.step !== activity ? status.step : undefined;
 
   return (
     <div
@@ -118,9 +121,9 @@ export function RunStatusLine({
           </Button>
         ) : step ? (
           <>
-            <span className={styles.step}>{step}</span>
+            <span className={status.stillWorking ? `${styles.step} ${styles.stillWorking}` : styles.step}>{step}</span>
             <span className={styles.sep} aria-hidden>·</span>
-            <span className={styles.activity}>{activity}</span>
+            <span className={status.stillWorking?.lastSaved ? `${styles.activity} ${styles.savedFile}` : styles.activity}>{activity}</span>
           </>
         ) : (
           <span className={styles.step}>{activity}</span>

@@ -931,6 +931,16 @@ export const en = {
   'chat.runError.title.signInRequired.other': '{agent} is not signed in',
   'chat.runError.title.rateLimited': 'Model service is busy',
   'chat.runError.title.modelWindowLimit': 'High demand right now',
+  /** The limit of the user's own plan with a provider. `{reset}` is the time or the wait exactly as the CLI wrote it. */
+  'chat.runError.title.usageLimit': 'Usage limit reached',
+  'chat.runError.usageLimitMessageAt': 'You have used up what your plan with this AI service allows for now. It resets at {reset}. Try again then, or switch to another model or AI service to go on now.',
+  'chat.runError.usageLimitMessageIn': 'You have used up what your plan with this AI service allows for now. It resets in {reset}, counted from when this run stopped. Try again then, or switch to another model or AI service to go on now.',
+  'chat.runError.usageLimitMessageNoTime': 'You have used up what your plan with this AI service allows for now. The limit resets by itself. Try again later, or switch to another model or AI service to go on now.',
+  'chat.runError.title.appClosed': 'OpenPixo closed during this task',
+  'chat.runError.appClosedMessage': 'OpenPixo closed or restarted while the AI was working. The files it had already written are kept. Send "continue" to go on from there, or retry to start this request again.',
+  /** The agent CLI took too long to say which permission settings it supports, so OpenPixo did not start it. */
+  'chat.runError.title.agentCheckUnanswered': '{agent} did not respond',
+  'chat.runError.agentCheckUnansweredMessage': 'OpenPixo could not check the permission settings of {agent} in time, so it did not start. Nothing was changed. This usually happens when the computer is busy. Please try again in a moment. If it keeps happening, update or reinstall {agent}.',
   'chat.runError.title.membershipConcurrencyLimit': 'Concurrent task limit reached',
   "chat.runError.title.agentReplyIncomplete": "The task could not be completed",
   'chat.runError.title.noDeliverable': "Nothing came out this round",
@@ -3913,6 +3923,12 @@ export const en = {
   /** C18: footer of a turn the user stopped to send a queued message (`cancelOrigin: 'queued_send'`). */
   'assistant.interruptedForQueuedLabel': 'Interrupted',
   'assistant.interruptedForQueuedDetail': 'This turn was interrupted to send your new message.',
+  /** Closing text of a turn that changed files but wrote nothing. `{total}` counts the unnamed files too. */
+  'assistant.filesChanged': 'The AI finished without a closing message. Changed files: {files}.',
+  'assistant.filesChangedMany': 'The AI finished without a closing message. Changed files: {files} and others, {total} in all.',
+  'assistant.filesChangedSeparator': ', ',
+  /** Footer of a turn that ended because the user quit OpenPixo (`cancelOrigin: 'daemon_shutdown'`). */
+  'assistant.interruptedByCloseDetail': 'OpenPixo was closed during this turn. Files already written are kept. Send "continue" to go on.',
   'assistant.copyMarkdown': 'Copy',
   /**
    * 回合动作行那颗按钮的名字。**必须和 `chat.newSession` 同字** —— 聊天面板内
@@ -4734,6 +4750,9 @@ export const en = {
   'chat.status.previewing': "Running the game preview",
   'chat.status.running': "Running a command",
   'chat.status.working': "Working",
+  /** The agent has printed nothing for a minute; the text after it names what still moves. */
+  'chat.status.stillWorking': "Still working",
+  'chat.status.lastSaved': "Last saved: {file}",
   'chat.status.replying': "Writing the reply",
   'chat.status.awaitingAnswer': "Waiting for your answer",
   'chat.status.jumpToQuestion': 'A question above is waiting for you ↑',

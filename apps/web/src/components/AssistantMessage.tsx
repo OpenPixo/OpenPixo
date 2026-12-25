@@ -3,6 +3,7 @@ import { useCharReveal } from "./chat/useCharReveal";
 import { ExecutionShell } from "./chat/ExecutionShell";
 import { RunCheckpointUndo } from "./chat/RunCheckpointUndo";
 import { CUT_SHORT_DETAIL } from '../runtime/chat/continue-turn-prompt';
+import { localizeFilesChangedReply } from '../runtime/chat/files-changed-reply';
 import { buildTurnBlocks } from "../runtime/chat/build-turn-blocks";
 import { copyableTurnText } from "../runtime/chat/copyable-turn";
 import type { ExecutionShell as ExecutionShellData } from "../runtime/chat/contract";
@@ -403,8 +404,8 @@ function AssistantMessageImpl({
         ? ([{ kind: "text", text: message.content }] satisfies AgentEvent[])
         : [];
   const displayEvents = useMemo(
-    () => dedupeToolUsesById(dropSupersededInFlightToolUses(events)),
-    [events],
+    () => localizeFilesChangedReply(dedupeToolUsesById(dropSupersededInFlightToolUses(events)), t),
+    [events, t],
   );
   const currentRunEvents = events;
   const currentRunContent = message.content;
@@ -1298,7 +1299,7 @@ function AssistantMessageImpl({
               fileScope={recordFileScope}
               onRetryImage={onRetryImage}
               runTerminal={isTerminalRunStatus(turnRunStatus)}
-              stoppedForQueuedSend={message.cancelOrigin === "queued_send"}
+              interrupted={interruptedDetailKey(message.cancelOrigin) !== null}
               cutShort={cutShort !== null
                 && entry.key === turnFlow.filter(item => item.kind === 'shell').at(-1)?.key}
               checkpointAction={!streaming && isTerminalRunStatus(turnRunStatus) && projectId && message.runId
@@ -1430,7 +1431,7 @@ function AssistantMessageImpl({
                   unfinishedTodoCount: unfinishedTodos.length,
                   hasEmptyResponse,
                   canceled: message.runStatus === "canceled",
-                  interruptedForQueuedSend: message.cancelOrigin === "queued_send",
+                  cancelOrigin: message.cancelOrigin,
                   preparing,
                   preparingStatus,
                   copyMarkdown,
@@ -1453,7 +1454,7 @@ function AssistantMessageImpl({
                 cutShort={cutShort}
                 hasEmptyResponse={hasEmptyResponse}
                 canceled={message.runStatus === "canceled"}
-                interruptedForQueuedSend={message.cancelOrigin === "queued_send"}
+                cancelOrigin={message.cancelOrigin}
                 preparing={preparing}
                 preparingStatus={preparingStatus}
                 copyMarkdown={copyMarkdown}
@@ -2115,6 +2116,13 @@ function appendRoleModel(label: string, model: string | null): string {
   return `${label} · ${model}`;
 }
 
+/** Why a canceled turn was cut off when the user did not cancel it; null for a plain Stop. */
+function interruptedDetailKey(cancelOrigin: ChatMessage["cancelOrigin"]) {
+  if (cancelOrigin === "queued_send") return "assistant.interruptedForQueuedDetail" as const;
+  if (cancelOrigin === "daemon_shutdown") return "assistant.interruptedByCloseDetail" as const;
+  return null;
+}
+
 interface AssistantFooterProps {
   streaming: boolean;
   hasUnfinishedTodos: boolean;
@@ -2127,12 +2135,8 @@ interface AssistantFooterProps {
   cutShort?: TurnCutShortReason | null;
   hasEmptyResponse: boolean;
   canceled?: boolean;
-  /**
-   * C18: the user stopped this turn to send a queued message
-   * (`cancelOrigin: 'queued_send'`). The canceled wording then says it was
-   * interrupted for the new message, not "stopped at your request".
-   */
-  interruptedForQueuedSend?: boolean;
+  /** Who ended a canceled turn; see {@link interruptedDetailKey}. */
+  cancelOrigin?: ChatMessage["cancelOrigin"];
   // Pre-output phase: streaming but nothing rendered yet. The label shimmers
   // "Preparing…"; once content lands it flips to "Working".
   preparing?: boolean;
@@ -2168,7 +2172,7 @@ export function AssistantFooter({
   cutShort = null,
   hasEmptyResponse,
   canceled = false,
-  interruptedForQueuedSend = false,
+  cancelOrigin = null,
   preparing = false,
   preparingStatus = "preparing",
   copyMarkdown,
@@ -2184,6 +2188,7 @@ export function AssistantFooter({
 }: AssistantFooterProps) {
   const t = useT();
   const hasUnfinishedTodos = hasOpenTodos || cutShort !== null;
+  const interruptedDetail = interruptedDetailKey(cancelOrigin);
   if (
     !forceVisible &&
     !streaming &&
@@ -2244,7 +2249,7 @@ export function AssistantFooter({
               : hasEmptyResponse
               ? t("assistant.emptyResponseLabel")
               : canceled
-              ? t(interruptedForQueuedSend ? "assistant.interruptedForQueuedLabel" : "assistant.canceledLabel")
+              ? t(interruptedDetail ? "assistant.interruptedForQueuedLabel" : "assistant.canceledLabel")
               : cutShort
               ? t("assistant.cutShortLabel")
               : hasUnfinishedTodos
@@ -2256,7 +2261,7 @@ export function AssistantFooter({
           {!streaming && !hasEmptyResponse && (canceled || cutShort || (hasUnfinishedTodos && unfinishedTodoCount > 0)) ? (
             <span className="assistant-label-detail" data-testid="assistant-label-detail">
               {canceled
-                ? t(interruptedForQueuedSend ? "assistant.interruptedForQueuedDetail" : "assistant.canceledDetail")
+                ? t(interruptedDetail ?? "assistant.canceledDetail")
                 : cutShort
                 ? t(CUT_SHORT_DETAIL[cutShort])
                 : t("assistant.unfinishedDetail", { n: unfinishedTodoCount })}

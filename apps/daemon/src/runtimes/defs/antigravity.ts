@@ -47,6 +47,9 @@ const ANTIGRAVITY_REASONING_OPTIONS: RuntimeModelOption[] = [
   { id: 'max', label: 'Max' },
 ];
 
+/** `gemini-4-neon-high` already says its effort: agy refuses a second, different one. */
+const EFFORT_IN_MODEL_ID = /-(?:low|medium|high|xhigh|max)$/u;
+
 const ANTIGRAVITY_MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 
 /**
@@ -63,7 +66,8 @@ export function parseAntigravityModels(stdout: string): RuntimeModelOption[] | n
     if (!ANTIGRAVITY_MODEL_ID.test(id) || rest.length === 0 || seen.has(id)) continue;
     seen.add(id);
     const label = rest.join('\t').trim();
-    models.push({ id, label: label || id });
+    // An empty list, not a missing one, so the Thinking picker is hidden for this model.
+    models.push({ id, label: label || id, ...(EFFORT_IN_MODEL_ID.test(id) ? { reasoningOptions: [] } : {}) });
   }
   return models.length > 1 ? models : null;
 }
@@ -95,7 +99,7 @@ export const antigravityAgentDef = {
     if (caps.model !== false && options.model && options.model !== DEFAULT_MODEL_OPTION.id) {
       args.push('--model', options.model);
     }
-    if (caps.effort && options.reasoning && options.reasoning !== 'default') {
+    if (caps.effort && options.reasoning && options.reasoning !== 'default' && !EFFORT_IN_MODEL_ID.test(options.model ?? '')) {
       args.push('--effort', options.reasoning);
     }
     if (!runtimeContext.readOnlyTurn && caps.addDir !== false) {

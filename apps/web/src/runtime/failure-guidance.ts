@@ -6,6 +6,7 @@ import {
   OPENPIXO_AGENT_ID,
   isModelWindowLimitFailure,
   readModelWindowResetAt,
+  readUsageLimitReset,
 } from '@openpixo/contracts';
 import type { RunFailureAction } from '@openpixo/contracts';
 import { byokApiKeyIsEditableInSettings } from '../utils/byokProvider';
@@ -35,6 +36,11 @@ export type RunFailureMessageKey =
   | 'chat.runError.rateLimitedMessage'
   | 'chat.runError.modelWindowLimitMessage'
   | 'chat.runError.modelWindowLimitMessageNoTime'
+  | 'chat.runError.usageLimitMessageAt'
+  | 'chat.runError.usageLimitMessageIn'
+  | 'chat.runError.usageLimitMessageNoTime'
+  | 'chat.runError.appClosedMessage'
+  | 'chat.runError.agentCheckUnansweredMessage'
   | 'chat.runError.upstreamUnavailableMessage'
   | 'chat.runError.providerBusyMessage'
   | 'chat.runError.toolLoopMessage'
@@ -206,6 +212,9 @@ export type RunFailureTitleKey =
   | 'chat.runError.title.signInRequired.other'
   | 'chat.runError.title.rateLimited'
   | 'chat.runError.title.modelWindowLimit'
+  | 'chat.runError.title.usageLimit'
+  | 'chat.runError.title.appClosed'
+  | 'chat.runError.title.agentCheckUnanswered'
   | 'chat.runError.title.membershipConcurrencyLimit'
   | 'chat.runError.title.cliMissing'
   | 'chat.runError.title.promptTooLarge'
@@ -693,6 +702,18 @@ function byokRuntimeRefusalCard(
 // of that taxonomy — a human-readable type name plus a one-line instruction,
 // with the raw upstream string preserved in the card's collapsible source area.
 const AGENT_AGNOSTIC_FAILURE_UI: Record<string, RunFailureUi> = {
+  // OpenPixo itself ended while the agent worked. Nothing is wrong with the task, and what was
+  // written is still there, so the card says how to go on instead of sending the user to support.
+  DAEMON_RESTARTED: {
+    ...retryWithGuidance('chat.runError.title.appClosed', 'chat.runError.appClosedMessage'),
+    continuesWhenResumable: true,
+    omitsContactSupport: true,
+  },
+  // The CLI answered too late to tell whether it can ask the user before acting, so it was not started.
+  AGENT_CHECK_UNANSWERED: retryWithGuidance(
+    'chat.runError.title.agentCheckUnanswered',
+    'chat.runError.agentCheckUnansweredMessage',
+  ),
   // The OpenPixo-credits agent model ran out of credits. Retrying works once the
   // user has topped up, so it is guidance plus retry, not a dead end.
   INSUFFICIENT_CREDITS: {
@@ -1183,6 +1204,19 @@ function resolveRunFailureUiIgnoringSelfPromotion(
         ? 'chat.runError.modelWindowLimitMessage'
         : 'chat.runError.modelWindowLimitMessageNoTime',
       retryAt ? { messageVars: { retryAt } } : {},
+    );
+  }
+  // The usage limit of the user's own plan with a provider. The time is shown as the CLI wrote it,
+  // because it rarely names its time zone.
+  if (detail === 'usage_limit') {
+    const reset = readUsageLimitReset(rawMessage);
+    return failureCard(
+      { transient: true },
+      'chat.runError.title.usageLimit',
+      !reset
+        ? 'chat.runError.usageLimitMessageNoTime'
+        : reset.kind === 'at' ? 'chat.runError.usageLimitMessageAt' : 'chat.runError.usageLimitMessageIn',
+      reset ? { messageVars: { reset: reset.text } } : {},
     );
   }
   // Engine-neutral failure_detail (timeout, empty output, stale resumed session,

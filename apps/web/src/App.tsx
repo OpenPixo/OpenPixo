@@ -138,11 +138,11 @@ import type {
   PluginShareAction,
   PluginShareProjectOutcome,
 } from './state/projects';
+import { mergeAgentModelChoice } from './components/agentModelSelection';
 import { getOpenPixoHost, type OpenPixoHostProjectImportSuccess } from '@openpixo/host';
 import { useI18n } from './i18n';
 import type {
   AgentInfo,
-  AgentModelChoice,
   ApiProtocol,
   AppConfig,
   AppVersionInfo,
@@ -277,29 +277,6 @@ function mergeLinkedDirsIntoMetadata(
     ...baseMetadata,
     linkedDirs: Array.from(new Set([...(baseMetadata.linkedDirs ?? []), ...nextDirs])),
   };
-}
-
-
-export function mergeAgentModelChoice(
-  previous: AgentModelChoice | undefined,
-  next: { model?: string; reasoning?: string; serviceTier?: string },
-): AgentModelChoice {
-  const merged: AgentModelChoice = { ...(previous ?? {}), ...next };
-  // Effort belongs to a model: choosing one restores what it last ran at, or its own default.
-  if (typeof next.reasoning === 'string') {
-    if (merged.model) merged.reasoningByModel = { ...previous?.reasoningByModel, [merged.model]: next.reasoning };
-  } else if (typeof next.model === 'string') {
-    const saved = previous?.reasoningByModel?.[next.model];
-    if (saved) merged.reasoning = saved;
-    else delete merged.reasoning;
-  }
-  if (
-    Object.prototype.hasOwnProperty.call(next, 'serviceTier') &&
-    next.serviceTier === undefined
-  ) {
-    delete merged.serviceTier;
-  }
-  return merged;
 }
 
 

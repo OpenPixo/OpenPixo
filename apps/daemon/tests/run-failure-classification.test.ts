@@ -36,6 +36,7 @@ import {
   isResumableFailure,
   type RunEventForFailureClassification,
 } from '../src/run-failure-classification.js';
+import { decideSafeRunRetry } from '../src/run-retry-policy.js';
 
 function errorEvent(
   code: string,
@@ -285,18 +286,54 @@ describe('classifyRunFailure', () => {
     });
   });
 
-  it('recovers rate-limit and session-limit signals from generic error codes', () => {
-    expect(
-      classify(
-        'AGENT_EXECUTION_FAILED',
-        "You've hit your session limit; resets at 3:10am.",
-      ),
-    ).toMatchObject({
+  // A plan's usage limit resets by itself within hours or days. Calling it an empty quota told
+  // subscribers to pay, and hid the time the CLI had given.
+  it.each([
+    "You've hit your session limit; resets at 3:10am.",
+    'RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 148h43m22s.',
+    "You've hit your usage limit. Visit https://example.com/usage to purchase more credits or try again at 3:04 PM.",
+    'You have hit your usage limit.',
+  ])('recovers a plan usage limit that resets by itself from a generic error code: %s', (message) => {
+    expect(classify('AGENT_EXECUTION_FAILED', message)).toMatchObject({
       failure_category: 'rate_limit',
-      failure_detail: 'hard_quota',
-      retryable: false,
-      user_action: 'none',
+      failure_detail: 'usage_limit',
+      failure_mechanism: 'policy_rejection',
+      policy_reason: 'usage_limit',
+      retryable: true,
+      user_action: 'retry',
     });
+  });
+
+  // The card of our own gateway's window says that the request was not charged, which nobody can
+  // promise for the user's own plan.
+  it('tells the 5-hour limit of the user\'s own plan from the window of the hosted gateway', () => {
+    const message = '5-hour usage limit reached. Resets in 2 hours.';
+    for (const agentId of ['opencode', 'codex', 'claude']) {
+      expect(classifyForAgent(agentId, 'RATE_LIMITED', message)).toMatchObject({ failure_detail: 'usage_limit', retryable: true });
+    }
+    expect(classifyForAgent('openpixo-agent', 'RATE_LIMITED', message)).toMatchObject({ failure_detail: 'model_window_limit' });
+    expect(classifyForAgent('opencode', 'RATE_LIMITED', '[code=model_limit_exceeded] model usage limit exceeded'))
+      .toMatchObject({ failure_detail: 'model_window_limit' });
+  });
+
+  it('does not take the requests-per-minute limit of a key for a used-up plan or an empty balance', () => {
+    expect(classify('RATE_LIMITED', 'Rate limit reached for gpt-6 on tokens per min (TPM): Limit 30000, Used 29000. Please try again in 8.2s.'))
+      .toMatchObject({ failure_detail: 'rate_limit_429', retryable: true });
+  });
+
+  it('never starts a run again by itself at a usage limit', () => {
+    const failure = classify('RATE_LIMITED', "You've hit your session limit; resets at 3:10am.")!;
+    expect(decideSafeRunRetry({ result: 'failed', failure, attemptCount: 0 }).shouldRetry).toBe(false);
+  });
+
+  it.each([
+    'Insufficient Balance: usage limit reached',
+    'You exceeded your current quota, please check your plan and billing details. Limit reached, try again in 5 days.',
+    'billing hard limit reached',
+    '预扣费额度失败，用户剩余额度不足',
+    'Quota exceeded',
+  ])('keeps an empty balance or a billing limit a hard quota: %s', (message) => {
+    expect(classify('RATE_LIMITED', message)).toMatchObject({ failure_detail: 'hard_quota', retryable: false, user_action: 'none' });
   });
 
   it('treats ordinary 429 rate limits as retryable', () => {
@@ -308,15 +345,15 @@ describe('classifyRunFailure', () => {
     });
   });
 
-  it('does not let retryable hints override session-limit hard quota text', () => {
+  it('does not let retryable hints override hard quota text', () => {
     expect(
       classify(
         'RATE_LIMITED',
-        "You've hit your session limit; resets at 3:10am.",
+        'You exceeded your current quota.',
         [
           errorEvent(
             'RATE_LIMITED',
-            "You've hit your session limit; resets at 3:10am.",
+            'You exceeded your current quota.',
             true,
           ),
         ],

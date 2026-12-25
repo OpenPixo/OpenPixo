@@ -25,6 +25,29 @@ export function latestConversationRun(messages: readonly ChatMessage[]): ChatMes
   return undefined;
 }
 
+/** One changed model, effort or speed, as the composer and Settings both save it. */
+export function mergeAgentModelChoice(
+  previous: AgentModelChoice | undefined,
+  next: { model?: string; reasoning?: string; serviceTier?: string },
+): AgentModelChoice {
+  const merged: AgentModelChoice = { ...(previous ?? {}), ...next };
+  // Effort belongs to a model: choosing one restores what it last ran at, or its own default.
+  if (typeof next.reasoning === 'string') {
+    if (merged.model) merged.reasoningByModel = { ...previous?.reasoningByModel, [merged.model]: next.reasoning };
+  } else if (typeof next.model === 'string') {
+    const saved = previous?.reasoningByModel?.[next.model];
+    if (saved) merged.reasoning = saved;
+    else delete merged.reasoning;
+  }
+  if (
+    Object.prototype.hasOwnProperty.call(next, 'serviceTier') &&
+    next.serviceTier === undefined
+  ) {
+    delete merged.serviceTier;
+  }
+  return merged;
+}
+
 type AgentModelSource =
   | {
       id: AgentInfo['id'];

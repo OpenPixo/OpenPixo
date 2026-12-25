@@ -113,7 +113,22 @@ Silence alone does not mean that a run hangs. Antigravity prints nothing while o
 commands stays open, although it waits for our pictures or goes on writing code. Before the
 inactivity watchdog stops a run, `runtimes/run-signs-of-work.ts` looks at the run's own media
 tasks, its last request with the tool token and changed project files. Two hours without any
-output end the run in every case.
+output end the run in every case. The chat tells the user what still moves (`deriveRunStatusLine`
+in the web app). While the user is asked to allow something, `attempt.waitForUser()` rests the
+watchdog and keeps the tool token alive.
+
+How a run ends decides what the user reads and whether it starts again:
+
+- OpenPixo's own stop (`abortForToolLoop`, `abortForRoleMarker`) sets `stoppedByGuard`. Its
+  explanation is final: later output is not read for another cause and the run is not retried.
+- A turn that changed project files and wrote no text succeeded, however the files were written.
+  An empty turn that changed nothing visible fails.
+- A CLI that did not answer the capability check is asked again with more time. Never store a
+  failed check as "supports nothing". Without an answer, a run that needs in-app approval or the
+  read-only settings does not start (`AGENT_CHECK_UNANSWERED`).
+- A usage limit of the user's own plan (`usage_limit`) resets by itself. An empty balance
+  (`hard_quota`) does not. Neither is retried automatically. "5-hour usage limit" is our gateway's
+  window (`model_window_limit`, "not charged") only from the hosted agent or with its error code.
 
 ### Prompt input and stdin
 

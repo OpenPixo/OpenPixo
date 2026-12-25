@@ -8,6 +8,9 @@
  */
 import type { ToolTokenGrant, ToolTokenRegistry } from '../tool-tokens.js';
 
+/** How often the tool token is renewed while the user decides; far below its shortest life of 15 minutes. */
+const USER_WAIT_TOKEN_REFRESH_MS = 5 * 60_000;
+
 /** The part of a run that `runs.ts` calls once when the run ends, however it ends. */
 export interface FinalizableRun {
   onFinalize?: (() => void) | null | undefined;
@@ -59,6 +62,14 @@ export interface RunAttempt {
   /** Starts the no-output watchdog again from zero. Does nothing once the attempt is disposed. */
   armWatchdog(onSilence: () => void, delayMs: number): void;
   clearWatchdog(): void;
+  /** Gives the tool token its full life again. */
+  keepToolToken(): void;
+  /**
+   * The user is asked to allow something and may be away for hours, so silence means nothing: the
+   * watchdog rests until it is armed again. The tool token stays alive meanwhile, because the agent
+   * goes on in the same process once the user is back.
+   */
+  waitForUser(): void;
   /**
    * Gives back everything this attempt holds. Safe to call again: a file that
    * Windows still had locked the first time gets another try when the run ends.
@@ -70,12 +81,13 @@ export function createRunAttempt(input: {
   run: FinalizableRun;
   runId: string;
   toolToken: Pick<ToolTokenGrant, 'token'> | null;
-  toolTokens: Pick<ToolTokenRegistry, 'revokeToken'>;
+  toolTokens: Pick<ToolTokenRegistry, 'revokeToken' | 'refreshToken'>;
+  toolTokenTtlMs?: number;
   /** Shared by every attempt of every run, keyed by run id. */
   eventSinks: Map<string, unknown>;
   runHandles: Map<string, unknown>;
 }): RunAttempt {
-  const { runId, toolToken, toolTokens, eventSinks, runHandles } = input;
+  const { runId, toolToken, toolTokens, toolTokenTtlMs, eventSinks, runHandles } = input;
   const releases: Array<() => void> = [];
   let ownSink: unknown;
   let ownHandle: unknown;
@@ -102,6 +114,13 @@ export function createRunAttempt(input: {
     clearWatchdog() {
       if (watchdog) clearTimeout(watchdog);
       watchdog = null;
+    },
+    keepToolToken() {
+      if (toolToken && !disposed) toolTokens.refreshToken(toolToken.token, toolTokenTtlMs ? { ttlMs: toolTokenTtlMs } : {});
+    },
+    waitForUser() {
+      attempt.keepToolToken();
+      attempt.armWatchdog(attempt.waitForUser, USER_WAIT_TOKEN_REFRESH_MS);
     },
     dispose() {
       disposed = true;

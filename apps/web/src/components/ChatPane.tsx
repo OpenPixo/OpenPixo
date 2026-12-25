@@ -116,6 +116,7 @@ import { ArtBudgetLine } from './chat/ArtBudgetLine';
 import { useGamePlan } from './game-plan/useGamePlan';
 import { PANEL_PLAN_ROOT } from './panel/panel-nav';
 import { useProjectRunStatuses } from '../hooks/useProjectRunStatuses';
+import { useRunSilentSince } from '../hooks/useRunSilentSince';
 import { lastArtRequest } from '../runtime/chat/art-request';
 import { nextStageOffer } from '../runtime/chat/next-stage';
 import { earlierPlanIn, isSteeredMessage, latestReviewTurn, planApproval } from '../runtime/chat/review-turn';
@@ -1330,7 +1331,7 @@ export function ChatPane({
     () => (config?.mode === 'daemon' ? latestContextUsage(displayMessages, config.agentId) : null),
     [displayMessages, config?.mode, config?.agentId],
   );
-  const runStatusLine = useMemo(() => {
+  const statusTurn = useMemo(() => {
     // 这一轮 = 最后一条用户消息之后的最后一条助手消息;刚发出还没有助手消息时是 null(「正在准备」)
     let latest: ChatMessage | null = null;
     for (let i = displayMessages.length - 1; i >= 0; i -= 1) {
@@ -1345,16 +1346,20 @@ export function ChatPane({
         if (displayMessages[i]!.role === 'assistant') { latest = displayMessages[i]!; break; }
       }
     }
-    return deriveRunStatusLine({
-      latest,
-      streaming,
-      waitingFor: conversationWaitsFor(displayMessages),
-      awaitingApproval: pendingApprovalCount > 0,
-      reconnecting: reconnect ? !reconnect.exhausted : agentReconnect != null,
-      todos: planPillTodos,
-      ...(latest?.runId ? { mediaTasks: mediaTasksByRunId.get(latest.runId) ?? [] } : {}),
-    });
-  }, [displayMessages, streaming, pendingApprovalCount, reconnect, agentReconnect, planPillTodos, mediaTasksByRunId]);
+    return latest;
+  }, [displayMessages, streaming]);
+  const silentSince = useRunSilentSince(statusTurn?.runId, planPillRunning, statusTurn?.startedAt);
+  const runStatusLine = useMemo(() => deriveRunStatusLine({
+    latest: statusTurn,
+    streaming,
+    waitingFor: conversationWaitsFor(displayMessages),
+    awaitingApproval: pendingApprovalCount > 0,
+    reconnecting: reconnect ? !reconnect.exhausted : agentReconnect != null,
+    todos: planPillTodos,
+    ...(statusTurn?.runId ? { mediaTasks: mediaTasksByRunId.get(statusTurn.runId) ?? [] } : {}),
+    silentSince,
+    projectFiles,
+  }), [statusTurn, displayMessages, streaming, pendingApprovalCount, reconnect, agentReconnect, planPillTodos, mediaTasksByRunId, silentSince, projectFiles]);
   /*
    * A question form is waiting on the user (owner decision 2026-11-10: it must
    * be impossible to miss). The composer stays usable — a typed reply is a

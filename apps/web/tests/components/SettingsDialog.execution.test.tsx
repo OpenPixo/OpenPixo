@@ -2561,6 +2561,65 @@ describe('SettingsDialog execution settings Local CLI interactions', () => {
     expect(optionNames(modelPopover)).toEqual(['gpt-4.1-mini', 'gpt-5.5', 'Custom (type below)…']);
   });
 
+  it('gives each model its own Thinking level, and none to a model whose name holds it', async () => {
+    const levels = ['low', 'high'].map((id) => ({ id, label: id }));
+    const { onPersist } = renderSettingsDialog(
+      {
+        mode: 'daemon',
+        agentId: 'codex',
+        agentModels: { codex: { model: 'model-a', reasoning: 'high', reasoningByModel: { 'model-a': 'high' } } },
+      },
+      {
+        agents: [{
+          ...availableAgents[0]!,
+          reasoningOptions: levels,
+          models: [
+            { id: 'model-a', label: 'Model A' },
+            { id: 'model-b', label: 'Model B' },
+            { id: 'model-b-low', label: 'Model B (Low)', reasoningOptions: [] },
+          ],
+        }],
+      },
+    );
+    const pick = (name: string) => {
+      fireEvent.click(screen.getByRole('combobox', { name: en['settings.modelPicker'] }));
+      fireEvent.click(within(screen.getByTestId('settings-agent-model-popover-codex')).getByRole('option', { name }));
+    };
+    const thinking = () => screen.queryByLabelText(en['settings.reasoningPicker']) as HTMLSelectElement | null;
+    const saved = (choice: Record<string, unknown>) => waitForPersist(
+      onPersist, expect.objectContaining({ agentModels: { codex: choice } }), {},
+    );
+
+    fireEvent.click(screen.getByRole('tab', { name: /Local CLI/i }));
+    fireEvent.change(thinking()!, { target: { value: 'low' } });
+    await saved({ model: 'model-a', reasoning: 'low', reasoningByModel: { 'model-a': 'low' } });
+
+    pick('Model B (Low)');
+    expect(thinking()).toBeNull();
+    await saved({ model: 'model-b-low', reasoningByModel: { 'model-a': 'low' } });
+
+    pick('Model A');
+    expect(thinking()!.value).toBe('low');
+  });
+
+  it('remembers a Thinking level chosen before any model was', async () => {
+    const { onPersist } = renderSettingsDialog(
+      { mode: 'daemon', agentId: 'codex' },
+      {
+        agents: [{
+          ...availableAgents[0]!,
+          reasoningOptions: ['low', 'high'].map((id) => ({ id, label: id })),
+          models: [{ id: 'model-a', label: 'Model A' }, { id: 'model-b', label: 'Model B', default: true }],
+        }],
+      },
+    );
+    fireEvent.click(screen.getByRole('tab', { name: /Local CLI/i }));
+    fireEvent.change(screen.getByLabelText(en['settings.reasoningPicker']), { target: { value: 'high' } });
+    await waitForPersist(onPersist, expect.objectContaining({
+      agentModels: { codex: { model: 'model-b', reasoning: 'high', reasoningByModel: { 'model-b': 'high' } } },
+    }), {});
+  });
+
   it('keeps the Local CLI custom model input clearable when default is the fallback model', () => {
     renderSettingsDialog(
       { mode: 'daemon', agentId: 'codex' },

@@ -320,3 +320,63 @@ test('a CLI that can no longer be started does not keep its listed models', asyn
   await detectAgents();
   expect((await getDetectedAgents())[0]).toMatchObject({ available: false, modelsSource: 'fallback', models: [] });
 });
+
+const helpTimesOut = () => state.exec.mockImplementation((_file: string, args: string[]) => (args.includes('--help')
+  ? Promise.reject(Object.assign(new Error('timed out'), { killed: true, signal: 'SIGKILL' }))
+  : Promise.resolve({ stdout: 'codex 1.2.3', stderr: '' })));
+
+// On a busy PC `claude -p --help` met its 5 s limit, the empty answer replaced the good one, and
+// the next Claude run edited files without asking although the user had chosen to be asked.
+test('a re-probe whose --help does not answer keeps the flags this CLI is known to support', async () => {
+  const { detectAgents, ensureDetectedRuntimeCapabilities } = await import('../../src/runtimes/detection.js');
+  const { agentCapabilities } = await import('../../src/runtimes/capabilities.js');
+  await detectAgents();
+  helpTimesOut();
+  await detectAgents();
+  expect(agentCapabilities.get('codex')).toEqual({ images: true });
+  const probes = state.exec.mock.calls.length;
+  await expect(ensureDetectedRuntimeCapabilities('codex')).resolves.toEqual({ images: true });
+  expect(state.exec).toHaveBeenCalledTimes(probes);
+  // An answered probe still replaces them.
+  state.exec.mockResolvedValue({ stdout: 'codex 1.2.3', stderr: '' });
+  await detectAgents();
+  expect(agentCapabilities.get('codex')).toEqual({ images: false });
+});
+
+test('a run start asks a CLI that never answered --help again, with more time, and never stores a guess', async () => {
+  const { detectAgents, ensureDetectedRuntimeCapabilities } = await import('../../src/runtimes/detection.js');
+  const { agentCapabilities } = await import('../../src/runtimes/capabilities.js');
+  helpTimesOut();
+  await detectAgents();
+  expect(agentCapabilities.get('codex')).toBeUndefined();
+  state.exec.mockClear();
+  await expect(ensureDetectedRuntimeCapabilities('codex')).resolves.toBeNull();
+  const limits = state.exec.mock.calls.map(([, , options]) => (options as { timeout: number }).timeout);
+  expect(limits).toHaveLength(2);
+  expect(limits[1]).toBeGreaterThan(limits[0]!);
+  expect(agentCapabilities.get('codex')).toBeUndefined();
+  state.exec.mockResolvedValue({ stdout: 'codex 1.2.3 --image', stderr: '' });
+  await expect(ensureDetectedRuntimeCapabilities('codex')).resolves.toEqual({ images: true });
+});
+
+test('a hidden flag stays known when its check, or the --help beside it, does not answer', async () => {
+  const { detectAgents, ensureDetectedRuntimeCapabilities } = await import('../../src/runtimes/detection.js');
+  const { agentCapabilities } = await import('../../src/runtimes/capabilities.js');
+  const def = state.defs[0] as Record<string, unknown>;
+  def.hiddenCapabilityFlags = { probeArgsPrefix: ['-p'], flags: { '--thinking-display': 'thinkingDisplay' } };
+  const answer = (args: string[]) => (args.includes('--thinking-display')
+    ? Promise.reject(Object.assign(new Error('bad value'), { code: 1, stdout: '', stderr: "option '--thinking-display' is invalid" }))
+    : Promise.resolve({ stdout: 'codex 1.2.3 --image', stderr: '' }));
+  try {
+    state.exec.mockImplementation((_file: string, args: string[]) => answer(args));
+    await detectAgents();
+    expect(agentCapabilities.get('codex')).toEqual({ images: true, thinkingDisplay: true });
+    const silent = () => Promise.reject(Object.assign(new Error('timed out'), { killed: true }));
+    state.exec.mockImplementation((_file: string, args: string[]) => (args.includes('--version') ? answer(args) : silent()));
+    await detectAgents();
+    expect(agentCapabilities.get('codex')).toEqual({ images: true, thinkingDisplay: true });
+    await expect(ensureDetectedRuntimeCapabilities('codex')).resolves.toEqual({ images: true, thinkingDisplay: true });
+  } finally {
+    delete def.hiddenCapabilityFlags;
+  }
+});

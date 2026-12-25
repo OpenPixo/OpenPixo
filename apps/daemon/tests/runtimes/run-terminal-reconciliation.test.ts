@@ -26,6 +26,10 @@ describe('durable run terminal reconciliation', () => {
     `);
   });
 
+  const storedEvents = (messageId: string) => JSON.parse(
+    (db.prepare('SELECT events_json AS json FROM messages WHERE id = ?').get(messageId) as { json: string }).json,
+  );
+
   afterEach(() => {
     vi.restoreAllMocks();
     db.close();
@@ -244,6 +248,11 @@ describe('durable run terminal reconciliation', () => {
       endedAt: expect.any(Number),
       eventsJson: expect.stringContaining('daemon restarted'),
     });
+    // Without the code the chat can only say that something went wrong.
+    expect(storedEvents('m1')).toEqual([{
+      kind: 'status', label: 'error', detail: 'Run interrupted because the daemon restarted.',
+      code: 'DAEMON_RESTARTED', failureCategory: 'process_exit', failureDetail: 'interrupted', failureAction: 'retry', retryable: true,
+    }]);
     expect(capture).toHaveBeenCalledWith(expect.objectContaining({
       eventName: 'run_finished',
       insertId: 'run-created-1-finish',
@@ -435,6 +444,7 @@ describe('durable run terminal reconciliation', () => {
     expect(result.messagesReconciled).toBe(1);
     expect(db.prepare(`SELECT run_status AS status FROM messages WHERE id = 'legacy-message'`).get())
       .toEqual({ status: 'failed' });
+    expect(storedEvents('legacy-message')).toMatchObject([{ code: 'DAEMON_RESTARTED', failureDetail: 'interrupted' }]);
   });
 
   it('re-measures storage for a replayed run_finished without touching the durable state', async () => {
@@ -548,6 +558,7 @@ describe('durable run terminal reconciliation', () => {
       eventsJson: expect.stringContaining('Authentication required before starting the session.'),
     });
     expect(message.eventsJson).not.toContain('daemon restarted');
+    expect(storedEvents('m1')).toMatchObject([{ code: 'AGENT_AUTH_REQUIRED' }]);
     expect(capture).toHaveBeenCalledWith(expect.objectContaining({
       eventName: 'run_finished',
       properties: expect.objectContaining({

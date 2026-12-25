@@ -3,12 +3,13 @@
  * 输入框上方那一行状态(`chat/RunStatusLine`)—— 画什么、读屏念什么。
  * 判据本身在 `tests/runtime/chat/run-status.test.ts`;这里只钉「结论 → 一句话」。
  */
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PersistedAgentEvent } from '@openpixo/contracts';
 import { ChatPane } from '../../../src/components/ChatPane';
 import { RunStatusLine } from '../../../src/components/chat/RunStatusLine';
 import { I18nProvider } from '../../../src/i18n';
+import { __resetUpstreamActivity, markUpstreamActivity } from '../../../src/runtime/chat/upstream-activity';
 import type { ChatMessage } from '../../../src/types';
 
 let originalResizeObserver: typeof ResizeObserver | undefined;
@@ -109,7 +110,7 @@ describe('RunStatusLine inside ChatPane', () => {
         streaming={streaming}
         error={null}
         projectId="p1"
-        projectFiles={[]}
+        projectFiles={extra.projectFiles ?? []}
         onEnsureProject={async () => 'p1'}
         onSend={() => {}}
         onStop={() => {}}
@@ -120,6 +121,31 @@ describe('RunStatusLine inside ChatPane', () => {
       />,
     );
   }
+
+  // Antigravity prints nothing while one of its commands stays open.
+  it('says after a silent minute what is still going on, and goes back once the agent talks', () => {
+    vi.useFakeTimers();
+    try {
+      const startedAt = Date.now();
+      const events: PersistedAgentEvent[] = [{ kind: 'tool_use', id: 'c1', name: 'run_command', input: { command: 'node tools/build.mjs' } }];
+      markUpstreamActivity('run-1', startedAt);
+      renderPane([user, assistant({ runId: 'run-1', runStatus: 'running', startedAt, events })], true, {
+        projectFiles: [{ name: 'src/scenes/ShopScene.ts', size: 1, mtime: startedAt + 5_000, kind: 'code', mime: 'text/plain' }],
+      });
+      const said = () => within(line()).getByRole('status').textContent;
+      act(() => { vi.advanceTimersByTime(50_000); });
+      expect(said()).toBe('Running a command');
+      act(() => { vi.advanceTimersByTime(20_000); });
+      expect(said()).toBe('Still working·Last saved: src/scenes/ShopScene.ts');
+
+      markUpstreamActivity('run-1');
+      act(() => { vi.advanceTimersByTime(10_000); });
+      expect(said()).toBe('Running a command');
+    } finally {
+      __resetUpstreamActivity();
+      vi.useRealTimers();
+    }
+  });
 
   it('is there before anything has run', () => {
     renderPane([]);

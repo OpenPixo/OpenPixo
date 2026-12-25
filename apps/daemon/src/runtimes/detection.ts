@@ -127,6 +127,29 @@ function rememberRuntimeVersions(
   else missingRuntimeVersionRetryAt.set(agentId, Date.now() + MISSING_RUNTIME_VERSION_TTL_MS);
 }
 
+/**
+ * Record the flags a probe learned about. A check that got no answer is absent from `answers`, and
+ * what this executable is known to support stays: emptying it would start the next Claude run
+ * without asking the user, who chose to be asked.
+ */
+function rememberRuntimeCapabilities(
+  agentId: string,
+  scope: string,
+  answers: RuntimeCapabilityMap,
+): RuntimeCapabilityMap {
+  const known = detectedRuntimeCapabilityScopes.get(agentId) === scope ? agentCapabilities.get(agentId) : undefined;
+  const caps = { ...known, ...answers };
+  detectedRuntimeCapabilityScopes.set(agentId, scope);
+  if (Object.keys(caps).length > 0) agentCapabilities.set(agentId, caps);
+  else agentCapabilities.delete(agentId);
+  return { ...caps };
+}
+
+/** Whether `--help` was ever answered for this map; it sets every flag it is asked about. */
+function knowsHelpFlags(def: RuntimeAgentDef, caps: RuntimeCapabilityMap): boolean {
+  return Object.values(def.capabilityFlags ?? {}).every((key) => key in caps);
+}
+
 export function getDetectedRuntimeVersions(
   agentId: string | null | undefined,
 ): DetectedRuntimeVersions | null {
@@ -189,9 +212,10 @@ export async function ensureDetectedRuntimeVersions(
  * establish the answer through this probe first; it reuses the same bounded
  * `--help` read and the same `agentCapabilities` cache as full detection.
  *
- * Returns null only when the runtime is not resolvable or declares no
- * capability metadata; a CLI whose `--help` simply omits every known flag
- * resolves to a populated map of `false` values.
+ * A CLI that does not answer is asked once more with a longer limit, because a
+ * run waits on this. Returns null when it still did not answer, when the runtime
+ * is not resolvable or when it declares no capability metadata; a CLI whose
+ * `--help` simply omits every known flag resolves to a map of `false` values.
  */
 export async function ensureDetectedRuntimeCapabilities(
   agentId: string | null | undefined,
@@ -200,27 +224,26 @@ export async function ensureDetectedRuntimeCapabilities(
 ): Promise<RuntimeCapabilityMap | null> {
   if (!agentId) return null;
   const def = AGENT_DEFS.find((candidate) => candidate.id === agentId);
-  if (!def) return null;
+  if (!def?.helpArgs || !def.capabilityFlags) return null;
   const context = await runtimeVersionProbeContext(def, configuredAgentEnv, [], selectedLaunch);
   if (!context) return null;
   const remembered = agentCapabilities.get(agentId);
   if (
     remembered
     && detectedRuntimeCapabilityScopes.get(agentId) === context.scope
+    && knowsHelpFlags(def, remembered)
   ) {
     return { ...remembered };
   }
   const probeKey = `${agentId}:${context.scope}`;
   const existing = detectedRuntimeCapabilityProbes.get(probeKey);
   if (existing) return existing;
-  const probe = probeCapabilities(def, context.launchPath, context.probeEnv)
-    .then((caps) => {
-      if (caps) {
-        agentCapabilities.set(def.id, caps);
-        detectedRuntimeCapabilityScopes.set(def.id, context.scope);
-      }
-      return caps ? { ...caps } : null;
-    });
+  const probe = (async () => {
+    const answered = await probeCapabilities(def, context.launchPath, context.probeEnv)
+      ?? await probeCapabilities(def, context.launchPath, context.probeEnv, RUNTIME_PROBE_RETRY_TIMEOUT_MS);
+    const caps = rememberRuntimeCapabilities(def.id, context.scope, answered ?? {});
+    return knowsHelpFlags(def, caps) ? caps : null;
+  })();
   detectedRuntimeCapabilityProbes.set(probeKey, probe);
   try {
     return await probe;
@@ -412,10 +435,11 @@ async function probeVersionAtPath(
   }
 }
 
-// A version probe that ran out of time is asked once more with this much time, where a run
-// waits on the answer (`ensureDetectedRuntimeVersions`). OpenCode's `--version` takes about
-// 2 s on a quiet Windows machine and more under load, close to the 3 s first try.
-const RUNTIME_VERSION_RETRY_TIMEOUT_MS = 15_000;
+// A `--version` or `--help` probe that ran out of time is asked once more with this much time,
+// where a run waits on the answer (`ensureDetectedRuntimeVersions`, `ensureDetectedRuntimeCapabilities`).
+// OpenCode's `--version` takes about 2 s on a quiet Windows machine and more under load, close to
+// the 3 s first try.
+const RUNTIME_PROBE_RETRY_TIMEOUT_MS = 15_000;
 
 type RuntimeVersionProbeContext = {
   selectedPath: string;
@@ -525,7 +549,7 @@ async function probeRuntimeVersionsOnly(
 ): Promise<DetectedRuntimeVersions | null> {
   let outcome = await probeVersionAtPath(def, context.launchPath, context.probeEnv);
   if (outcome.kind === 'spawned' && outcome.timedOut) {
-    outcome = await probeVersionAtPath(def, context.launchPath, context.probeEnv, RUNTIME_VERSION_RETRY_TIMEOUT_MS);
+    outcome = await probeVersionAtPath(def, context.launchPath, context.probeEnv, RUNTIME_PROBE_RETRY_TIMEOUT_MS);
   }
   if (outcome.kind !== 'spawned') return null;
   const versions: DetectedRuntimeVersions = {
@@ -559,17 +583,19 @@ function unavailableAgent(
 // installed CLI supports, so buildArgs can consult the cache. Extracted from
 // the main probe so it can run concurrently with model + auth probing instead
 // of blocking them. Returns the capability map (or null when the agent
-// declares no help/capability metadata or the probe failed).
+// declares no help/capability metadata or the probe failed: a CLI that was
+// too slow has not said that it lacks a flag).
 async function probeCapabilities(
   def: RuntimeAgentDef,
   launchPath: string,
   env: NodeJS.ProcessEnv,
+  timeoutMs = 5000,
 ): Promise<RuntimeCapabilityMap | null> {
   if (!def.helpArgs || !def.capabilityFlags) return null;
   try {
     const { stdout, stderr } = await execAgentFile(launchPath, def.helpArgs, {
       env,
-      timeout: 5000,
+      timeout: timeoutMs,
       maxBuffer: 4 * 1024 * 1024,
     });
     // Scan BOTH streams. Which one carries `--help` is a per-CLI accident of the
@@ -586,9 +612,7 @@ async function probeCapabilities(
     }
     return caps;
   } catch {
-    // If --help fails, leave caps empty so buildArgs falls back to the safe
-    // baseline (no optional flags).
-    return {};
+    return null;
   }
 }
 
@@ -605,10 +629,10 @@ const HIDDEN_FLAG_PROBE_VALUE = '__pixo_capability_probe__';
  * agent contacts a model, so this costs one spawn and no tokens.
  *
  * Support is only recorded on positive evidence — the failure text has to name
- * the flag and must not be an unknown-option complaint. A timeout, a missing
- * binary, or any wording this probe does not recognise leaves the capability
- * false, so `buildArgs` keeps the flag off rather than risking a spawn that
- * dies on an unknown option.
+ * the flag and must not be an unknown-option complaint. A missing binary or any
+ * wording this probe does not recognise leaves the capability false, so
+ * `buildArgs` keeps the flag off rather than risking a spawn that dies on an
+ * unknown option. A timeout says nothing, so the flag is left out of the result.
  */
 async function probeHiddenCapabilityFlags(
   def: RuntimeAgentDef,
@@ -629,7 +653,8 @@ async function probeHiddenCapabilityFlags(
         );
         output = `${stdout ?? ''}\n${stderr ?? ''}`;
       } catch (error) {
-        const failure = error as { stdout?: unknown; stderr?: unknown };
+        const failure = error as { killed?: unknown; stdout?: unknown; stderr?: unknown };
+        if (failure?.killed) return;
         const out = typeof failure?.stdout === 'string' ? failure.stdout : '';
         const err = typeof failure?.stderr === 'string' ? failure.stderr : '';
         output = `${out}\n${err}`;
@@ -773,20 +798,13 @@ async function probe(
         previous?.modelsSource === 'live' && previous.path === launch.selectedPath ? previous.models : undefined),
       probeAgentAuthStatus(def, launch.launchPath, probeEnv),
     ]);
-  // `probeCapabilities` returns null when the agent declares no help metadata;
-  // hidden-flag results still deserve to land, so only collapse to null when
-  // neither probe produced anything.
-  const caps =
-    helpCaps || Object.keys(hiddenCaps).length > 0
-      ? { ...(helpCaps ?? {}), ...hiddenCaps }
-      : null;
   const surfacedModelResult = modelResult;
   const authDiagnostic = auth ? buildAuthDiagnostic(def, auth) : null;
   const readinessContext = await runtimeVersionProbeContext(def, configuredEnv);
   // Config changes can replace this snapshot while any probe is pending.
   // Publish shared runtime facts together only for the current configuration.
   if (isCurrent()) {
-    if (caps) agentCapabilities.set(def.id, caps);
+    rememberRuntimeCapabilities(def.id, readinessContext?.scope ?? '', { ...helpCaps, ...hiddenCaps });
     if (auth && readinessContext) {
       const scope = readinessAuthScope(readinessContext);
       const known = detectedReadinessAuth.get(def.id);
