@@ -505,6 +505,29 @@ describe('a finished game has its finishing parts and needs its own idea', () =>
     expect(build).toMatch(/When the plan names none, .* ask .* whether to add them/);
   });
 
+  it('says where a promised length comes from, and measures it before the last stage is complete', () => {
+    // Three finished games (2026-12-25) promised 40, 20 and 25 minutes in their plans. Played through, the first took
+    // 21 seconds, the second 87 and the third about 12 minutes. Every report called them complete without a word about it.
+    const plan = planBlock({ gamePlan: planning });
+    expect(plan).toMatch(/How long it lasts: .* where the minutes come from, in numbers/);
+    expect(plan).toMatch(/each stage says how much of that length it adds/);
+    const build = planBlock({ gamePlan: { status: 'approved', approvedPlan: 'Stage 1: place a tenant' } });
+    expect(build).toMatch(/Measure how long it lasts: .* beside the length the plan or the user named/);
+    expect(build).toMatch(/Do this already in the stage that lays out the whole world or all the rounds/);
+    expect(build).toMatch(/Under half of the promised length, the game is not finished/);
+    expect(build).toMatch(/Give both numbers in your reply/);
+    const textOnly = planBlock({ gamePlan: { status: 'approved', approvedPlan: 'Stage 1: place a tenant' }, streamFormat: 'plain' });
+    expect(textOnly).toMatch(/how many minutes .* beside the length the plan names/);
+  });
+
+  it('starts every new game with a new shuffle when runs are meant to differ', () => {
+    // Koi Night dealt the same eight cards each time it was opened: the seed of the agent's own balance test.
+    const build = planBlock({ gamePlan: { status: 'approved', approvedPlan: 'Stage 1: place a tenant' } });
+    expect(build).toMatch(/every game a player starts takes a new random seed/);
+    expect(build).toMatch(/`\?seed=7`/);
+    expect(build).toMatch(/Start it twice from the title and compare/);
+  });
+
   it('plays the whole game and checks that ignoring its idea loses before the last stage is complete', () => {
     const build = planBlock({ gamePlan: { status: 'approved', approvedPlan: 'Stage 1: place a tenant' } });
     expect(build).toMatch(/from the title to an ending and into a second game/);
