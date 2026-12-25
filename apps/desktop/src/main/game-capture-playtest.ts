@@ -170,6 +170,9 @@ export async function captureGamePlaytest(contents: WebContents, request: Parsed
       // A round of sound effects would otherwise play from a hidden window in a few seconds.
       contents.setAudioMuted(true);
       await load();
+      // After each key and click Chromium holds the page back until the next native frame. At 60 a
+      // second that wait was a third of a whole round; the highest rate Electron allows ends it.
+      contents.setFrameRate(240);
       const run = await runGameFastPlaytest(request, {
         // Through the debugger, so a page that reloads itself answers with an error instead of never.
         evaluate: async expression => {

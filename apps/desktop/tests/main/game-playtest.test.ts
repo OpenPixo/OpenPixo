@@ -125,6 +125,8 @@ it('hands back what it saw of a fast round when the game stops answering', async
   await vi.advanceTimersByTimeAsync(20_000);
   expect(await promise).toMatchObject({ status: 'passed', playtest: { completed: false, durationMs: 12_000,
     problem: expect.stringMatching(/stopped answering at 12\.0 s/), frames: [{ atMs: 0 }, { atMs: 10_000 }] } });
+  // The browser holds the game back after every key and click until the next native frame (2026-12-25).
+  expect(contents.setFrameRate).toHaveBeenLastCalledWith(240);
   expect(destroy).toHaveBeenCalledOnce();
 });
 it('sizes a playtest window from the playtest viewport so pointer steps land inside it', async () => {
