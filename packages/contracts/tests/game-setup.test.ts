@@ -8,8 +8,47 @@ import {
   parseGameProjectSetup,
   parseGameResolution,
   renderGameSetupBlock,
+  shortenGamePitch,
   GAME_SETUP_BLOCK_HEADING,
+  GAME_SETUP_LIMITS,
 } from '../src/index';
+
+describe('the stored pitch of a long idea', () => {
+  const max = GAME_SETUP_LIMITS.pitch;
+  const stored = (idea: string) => {
+    const pitch = shortenGamePitch(idea);
+    expect(pitch.length).toBeLessThanOrEqual(max);
+    expect(parseGameProjectSetup({ pitch })).toEqual({ ok: true, setup: { pitch } });
+    return pitch;
+  };
+
+  it('leaves an idea that fits alone', () => {
+    expect(stored('  A cosy fishing game. ')).toBe('A cosy fishing game.');
+    expect(stored('a'.repeat(max))).toBe('a'.repeat(max));
+  });
+
+  // 2026-12-25: three ideas of 601 to 655 characters were all stored cut in the middle of a word.
+  it('stops after a whole sentence, in English and in Chinese', () => {
+    const english = 'You carry a lantern through a dark temple with 2.5 floors. '.repeat(12);
+    expect(stored(english)).toMatch(/2\.5 floors\. …$/);
+    const chinese = '你提着灯笼走进一座漆黑的神庙，寻找出口。'.repeat(40);
+    expect(stored(chinese)).toMatch(/寻找出口。…$/);
+  });
+
+  it('stops after a whole word when there is no sentence to stop at', () => {
+    const words = 'lantern temple koi garden '.repeat(320).trim();
+    expect(words.length).toBeGreaterThan(8000);
+    const pitch = stored(words);
+    expect(pitch).toMatch(/(?:lantern|temple|koi|garden)…$/);
+    expect(pitch.length).toBeGreaterThan(max / 2);
+    expect(stored('神庙探险'.repeat(300))).toMatch(/(?:神庙|探险)…$/);
+  });
+
+  it('never leaves half a character when nothing separates the text', () => {
+    expect(stored('🎮'.repeat(4000))).toMatch(/🎮…$/u);
+    expect(stored('a'.repeat(8000))).toMatch(/^a{390,}…$/);
+  });
+});
 
 describe('game project setup contract', () => {
   it('normalizes text, colours and duplicates and drops empty answers', () => {

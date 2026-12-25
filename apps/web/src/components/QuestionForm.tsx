@@ -148,11 +148,13 @@ export const QuestionFormView = forwardRef<QuestionFormHandle, Props>(function Q
     () => new Set<string>(Object.keys(submittedAnswers ?? draftAnswers ?? {})),
   );
   // Finite-choice questions keep their type-in field collapsed behind a
-  // host-rendered "Other" chip; this tracks which questions the user expanded
-  // this mount. A question whose current answer already carries a custom
-  // value (submitted history, restored draft) renders expanded without an
-  // entry here — see customChoiceExpanded.
-  const [otherOpen, setOtherOpen] = useState<Set<string>>(() => new Set());
+  // host-rendered "Other" chip. A key here means the user opened that field
+  // this mount, and its value is exactly what they typed: the field shows it
+  // as is, so spaces and commas survive and text that happens to spell an
+  // option stays theirs. A question whose current answer already carries a
+  // custom value (submitted history, restored draft) renders expanded without
+  // an entry here — see customChoiceExpanded.
+  const [ownText, setOwnText] = useState<Record<string, string>>({});
   /*
    * 颜色题的 Hex 输入框、数值题的数字输入框,各自的**在编文本**。
    *
@@ -219,9 +221,9 @@ export const QuestionFormView = forwardRef<QuestionFormHandle, Props>(function Q
   const pickedCount = questionsToRender.reduce((sum, q) => {
     return sum + pickedCheckboxChoiceCount(
       q,
-      currentAnswers[q.id],
+      ownFieldOpen(q) ? checkedOptions(q) : currentAnswers[q.id],
       visualStyleContext,
-      otherOpen.has(q.id),
+      ownFieldOpen(q),
     );
   }, 0);
 
@@ -243,36 +245,54 @@ export const QuestionFormView = forwardRef<QuestionFormHandle, Props>(function Q
       : customSingleValue(q, value).length > 0;
   }
 
+  /** The user opened the own-answer field themselves and can still edit it. */
+  function ownFieldOpen(q: QuestionForm['questions'][number]): boolean {
+    return !locked && ownText[q.id] !== undefined;
+  }
+
   // Whether a finite-choice question shows its custom type-in field. Locked
   // forms only ever show it when the recorded answer is a custom value.
   function customChoiceExpanded(q: QuestionForm['questions'][number]): boolean {
-    if (locked) return hasCustomAnswer(q);
-    return otherOpen.has(q.id) || hasCustomAnswer(q);
+    return ownFieldOpen(q) || hasCustomAnswer(q);
+  }
+
+  /**
+   * The ticked options of a pick-several question. Own entries are always
+   * stored last, so while their field is open they are told apart by position:
+   * a half-typed one may spell an option's name.
+   */
+  function checkedOptions(q: QuestionForm['questions'][number]): string[] {
+    const all = Array.isArray(answers[q.id]) ? (answers[q.id] as string[]) : [];
+    return ownFieldOpen(q)
+      ? all.slice(0, all.length - splitCustomEntries(ownText[q.id]!).length)
+      : all.filter((entry) => questionValueIsKnown(q, entry));
+  }
+
+  /** The option to show as picked on a single-choice question: none while the user writes their own. */
+  function pickedOption(q: QuestionForm['questions'][number]): string {
+    const value = currentAnswers[q.id];
+    return typeof value === 'string' && !ownFieldOpen(q) ? value : '';
   }
 
   // Toggle the "Other" chip. Opening a single-choice question's field
   // deselects the fixed options (the user is saying "none of these");
-  // collapsing discards any custom text and keeps only known option values.
+  // collapsing discards any custom text and keeps only the picked options.
   function toggleOther(q: QuestionForm['questions'][number]) {
     if (locked) return;
-    const expanded = customChoiceExpanded(q);
-    setOtherOpen((prev) => {
-      const next = new Set(prev);
-      if (expanded) next.delete(q.id);
-      else next.add(q.id);
-      return next;
-    });
-    if (expanded) {
-      if (q.type === 'checkbox') {
-        const current = Array.isArray(answers[q.id]) ? (answers[q.id] as string[]) : [];
-        update(q.id, current.filter((entry) => questionValueIsKnown(q, entry)));
-      } else {
-        const current = typeof answers[q.id] === 'string' ? (answers[q.id] as string) : '';
-        if (!questionValueIsKnown(q, current)) update(q.id, '');
-      }
-    } else if (q.type !== 'checkbox') {
-      update(q.id, '');
+    if (customChoiceExpanded(q)) {
+      clearDraftText(setOwnText, q.id);
+      update(q.id, q.type === 'checkbox' ? checkedOptions(q) : '');
+      return;
     }
+    setOwnText((prev) => ({ ...prev, [q.id]: '' }));
+    if (q.type !== 'checkbox') update(q.id, '');
+  }
+
+  /** Typing in the own-answer field: the text stays as typed, the answer gets its entries. */
+  function typeOwn(q: QuestionForm['questions'][number], raw: string) {
+    if (locked) return;
+    setOwnText((prev) => ({ ...prev, [q.id]: raw }));
+    update(q.id, q.type === 'checkbox' ? [...checkedOptions(q), ...splitCustomEntries(raw)] : raw);
   }
 
   /* ── 颜色:预设色块 / 系统取色器 / Hex 输入,三条路一个落点 ───────── */
@@ -326,16 +346,11 @@ export const QuestionFormView = forwardRef<QuestionFormHandle, Props>(function Q
     clearDraftText(setRangeText, q.id);
   }
 
-  // Picking a fixed option collapses an open (and still empty) "Other" field
-  // on single-choice questions; checkbox questions keep it open since fixed
-  // and custom entries coexist.
+  // Picking a fixed option collapses an open "Other" field on single-choice
+  // questions; checkbox questions keep it open since fixed and custom entries
+  // coexist.
   function pickFixed(q: QuestionForm['questions'][number], value: string) {
-    setOtherOpen((prev) => {
-      if (!prev.has(q.id)) return prev;
-      const next = new Set(prev);
-      next.delete(q.id);
-      return next;
-    });
+    clearDraftText(setOwnText, q.id);
     update(q.id, value);
   }
 
@@ -356,12 +371,11 @@ export const QuestionFormView = forwardRef<QuestionFormHandle, Props>(function Q
    * 与稿子唯一的形状差别:那枚勾选框用真 `<button>`(稿子是静态 `<span>`)——
    * 稿子是张不能点的图,产品里这枚必须能用键盘操作。视觉一致,可达性更好。
    */
-  function renderOwnChoice(
-    q: QuestionForm['questions'][number],
-    value: string,
-    onChangeOwn: (next: string) => void,
-  ) {
+  function renderOwnChoice(q: QuestionForm['questions'][number]) {
     const on = customChoiceExpanded(q);
+    const recorded = q.type === 'checkbox'
+      ? customCheckboxValue(q, currentAnswers[q.id])
+      : customSingleValue(q, currentAnswers[q.id]);
     const label = q.customLabel ?? t('qf.ownAnswer');
     // 收起态:稿子和别的选项一模一样,是 `<button class="opt mod-own">`
     if (!on) {
@@ -403,10 +417,10 @@ export const QuestionFormView = forwardRef<QuestionFormHandle, Props>(function Q
             rows={1}
             className="qf-own-input qf-input"
             data-testid="qf-input"
-            value={value}
+            value={ownFieldOpen(q) ? ownText[q.id] : recorded}
             placeholder={q.customPlaceholder ?? t('qf.customPlaceholder')}
             disabled={locked}
-            onChange={(e) => onChangeOwn(e.target.value)}
+            onChange={(e) => typeOwn(q, e.target.value)}
           />
         </span>
       </div>
@@ -415,6 +429,7 @@ export const QuestionFormView = forwardRef<QuestionFormHandle, Props>(function Q
 
   useEffect(() => {
     setFileAnswers({});
+    setOwnText({});
   }, [form.id]);
 
   // When the form streams in question-by-question, backfill state for newly
@@ -469,13 +484,16 @@ export const QuestionFormView = forwardRef<QuestionFormHandle, Props>(function Q
     onAnswerChange?.(id, value);
   }
 
-  function toggleCheckbox(id: string, option: string, maxSelections?: number) {
+  function toggleCheckbox(q: QuestionForm['questions'][number], option: string) {
     if (locked) return;
+    const { id, maxSelections } = q;
     const current = Array.isArray(answers[id]) ? (answers[id] as string[]) : [];
-    const has = current.includes(option);
+    const checked = checkedOptions(q);
+    const has = checked.includes(option);
     if (!has && maxSelections !== undefined && current.length >= maxSelections) return;
     touched.add(id);
-    const next = has ? current.filter((v) => v !== option) : [...current, option];
+    const own = ownFieldOpen(q) ? current.slice(checked.length) : current.filter((entry) => !questionValueIsKnown(q, entry));
+    const next = [...(has ? checked.filter((v) => v !== option) : [...checked, option]), ...own];
     const nextAnswers = { ...answers, [id]: next };
     setAnswers(nextAnswers);
     setSkippedQuestionIds((currentSkipped) => {
@@ -486,13 +504,6 @@ export const QuestionFormView = forwardRef<QuestionFormHandle, Props>(function Q
     });
     onDraftChange?.(draftSafeAnswers(form, nextAnswers));
     onAnswerChange?.(id, next);
-  }
-
-  function updateCheckboxCustom(q: QuestionForm['questions'][number], raw: string) {
-    if (locked) return;
-    const current = Array.isArray(answers[q.id]) ? (answers[q.id] as string[]) : [];
-    const fixed = current.filter((entry) => questionValueIsKnown(q, entry));
-    update(q.id, [...fixed, ...splitCustomEntries(raw)]);
   }
 
   function finalizeSubmission(
@@ -790,17 +801,11 @@ export const QuestionFormView = forwardRef<QuestionFormHandle, Props>(function Q
                 <SelectChoice
                   question={q}
                   options={q.options}
-                  value={typeof value === 'string' ? value : ''}
+                  value={pickedOption(q)}
                   disabled={locked}
                   t={uiT}
                   onPick={(next) => pickFixed(q, next)}
-                  ownChoice={
-                    shouldRenderCustomChoice(q)
-                      ? renderOwnChoice(q, customSingleValue(q, value), (next) =>
-                          update(q.id, next),
-                        )
-                      : null
-                  }
+                  ownChoice={shouldRenderCustomChoice(q) ? renderOwnChoice(q) : null}
                 />
               ) : null}
               {(q.type === 'radio' || q.type === 'select') && q.options && !visualStyleCards
@@ -811,21 +816,19 @@ export const QuestionFormView = forwardRef<QuestionFormHandle, Props>(function Q
                       key={opt.value}
                       option={opt}
                       role="radio"
-                      on={value === opt.value}
+                      on={pickedOption(q) === opt.value}
                       disabled={locked}
                       onPick={() => pickFixed(q, opt.value)}
                     />
                   ))}
-                  {shouldRenderCustomChoice(q)
-                    ? renderOwnChoice(q, customSingleValue(q, value), (next) => update(q.id, next))
-                    : null}
+                  {shouldRenderCustomChoice(q) ? renderOwnChoice(q) : null}
                 </div>
               ) : null}
               {q.type === 'checkbox' && q.options && !visualStyleCards ? (
                 <div className="qf-options" role="group" aria-label={q.label}>
                   {q.options.map((opt) => {
                     const arr = Array.isArray(value) ? value : [];
-                    const on = arr.includes(opt.value);
+                    const on = (ownFieldOpen(q) ? checkedOptions(q) : arr).includes(opt.value);
                     const maxed =
                       q.maxSelections !== undefined && !on && arr.length >= q.maxSelections;
                     return (
@@ -836,13 +839,11 @@ export const QuestionFormView = forwardRef<QuestionFormHandle, Props>(function Q
                         on={on}
                         maxed={maxed}
                         disabled={locked || maxed}
-                        onPick={() => toggleCheckbox(q.id, opt.value, q.maxSelections)}
+                        onPick={() => toggleCheckbox(q, opt.value)}
                       />
                     );
                   })}
-                  {shouldRenderCustomChoice(q)
-                    ? renderOwnChoice(q, customCheckboxValue(q, value), (next) => updateCheckboxCustom(q, next))
-                    : null}
+                  {shouldRenderCustomChoice(q) ? renderOwnChoice(q) : null}
                 </div>
               ) : null}
               {visualStyleCards && visualStyleContext ? (
@@ -988,14 +989,14 @@ export const QuestionFormView = forwardRef<QuestionFormHandle, Props>(function Q
                   cards={q.cards}
                   formId={form.id}
                   questionId={q.id}
-                  value={typeof value === 'string' ? value : ''}
+                  value={pickedOption(q)}
                   disabled={locked}
                   onSelect={(cardId) => pickFixed(q, cardId)}
                 />
               ) : null}
               {q.type === 'direction-cards' && !visualStyleCards && q.cards && q.cards.length > 0 && shouldRenderCustomChoice(q) ? (
                 <div className="qf-options">
-                  {renderOwnChoice(q, customSingleValue(q, value), (next) => update(q.id, next))}
+                  {renderOwnChoice(q)}
                 </div>
               ) : null}
             </Fragment>
