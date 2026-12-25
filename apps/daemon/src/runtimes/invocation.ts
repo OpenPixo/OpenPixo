@@ -1,11 +1,20 @@
-import { execFile } from 'node:child_process';
+import { execFile, type ChildProcess } from 'node:child_process';
 import os from 'node:os';
-import { promisify } from 'node:util';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
-import { createCommandInvocation, type CommandInvocation } from '@openpixo/platform';
+import { createCommandInvocation, forceStopWindowsProcessTree, type CommandInvocation } from '@openpixo/platform';
 import type { RuntimeExecOptions } from './types.js';
 
-const execFileP = promisify(execFile);
+/**
+ * Stop a CLI that ran out of time or was cancelled. On Windows a CLI installed with npm runs behind
+ * a `.cmd`: killing the child alone ends `cmd.exe` and leaves the CLI running. The tree is looked up
+ * from the child, so it is stopped first. That takes a second or two; skip it after a normal exit.
+ */
+export async function stopCliProcess(child: ChildProcess, spawnedAtMs: number, signal: NodeJS.Signals = 'SIGKILL'): Promise<void> {
+  if (process.platform === 'win32' && child.pid) {
+    await forceStopWindowsProcessTree(child.pid, { spawnedAtMs }).catch(() => {});
+  }
+  child.kill(signal);
+}
 
 // Agent probes (model-list / version / help / auth-status) are short read-only
 // metadata calls that never need the caller's project files. Default them to a
@@ -134,21 +143,38 @@ type ProbeResult = { stdout: string; stderr: string } | {
     path?: string | undefined; syscall?: string | undefined };
 };
 
-async function execAgentFileInWorker(invocation: CommandInvocation, options: RuntimeExecOptions) {
-  return execFileP(invocation.command, invocation.args, {
-    // `timeout` alone is not a settle guarantee. execFile only *signals* on
-    // expiry, and the promise settles on 'close' — which needs the child to
-    // actually exit. A CLI that traps SIGTERM therefore leaves a probe pending
-    // forever, and callers that await one before a Run can start park with it.
-    // These are read-only metadata probes, so there is nothing to flush: kill
-    // them outright. Listed before the spread so a caller can still choose.
-    killSignal: 'SIGKILL',
-    // Probes run every time the agent list refreshes; none of them may flash a console.
-    windowsHide: true,
-    ...options,
-    cwd: options.cwd ?? os.tmpdir(),
-    encoding: 'utf8',
-    windowsVerbatimArguments: invocation.windowsVerbatimArguments,
+function execAgentFileInWorker(
+  invocation: CommandInvocation,
+  { timeout = 0, ...options }: RuntimeExecOptions,
+): Promise<{ stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const spawnedAtMs = Date.now();
+    let timer: NodeJS.Timeout | undefined;
+    const child = execFile(invocation.command, invocation.args, {
+      // Probes run every time the agent list refreshes; none of them may flash a console.
+      windowsHide: true,
+      ...options,
+      cwd: options.cwd ?? os.tmpdir(),
+      encoding: 'utf8',
+      windowsVerbatimArguments: invocation.windowsVerbatimArguments,
+    }, (error, stdout, stderr) => {
+      clearTimeout(timer);
+      if (error) reject(Object.assign(error, { stdout, stderr }));
+      else resolve({ stdout, stderr });
+    });
+    if (!timeout) return;
+    // execFile's own `timeout` only signals the child, and settles once the child is gone. That can
+    // be never (a CLI that traps SIGTERM), and on Windows it reaches `cmd.exe` alone. So this one
+    // answers the caller at once and stops the CLI behind it: a probe only reads, there is nothing to flush.
+    let stdout = '';
+    let stderr = '';
+    child.stdout?.on('data', (chunk) => { stdout += chunk; });
+    child.stderr?.on('data', (chunk) => { stderr += chunk; });
+    timer = setTimeout(() => {
+      reject(Object.assign(new Error(`Command timed out after ${timeout} ms: ${invocation.command}`),
+        { killed: true, signal: 'SIGKILL', stdout, stderr }));
+      void stopCliProcess(child, spawnedAtMs);
+    }, timeout);
   });
 }
 

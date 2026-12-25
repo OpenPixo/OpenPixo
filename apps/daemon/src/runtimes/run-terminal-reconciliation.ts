@@ -256,6 +256,29 @@ function hydrateRun(state: DurableRunState, events: ReturnType<typeof readEvents
   };
 }
 
+/** The error a failed run's message gets, with the cause, so the chat can say what happened. */
+function reconciledErrorEvent(state: DurableRunState | undefined) {
+  // A message without a run record was still open when the daemon went away too.
+  if (state && state.terminalRecoveryReason !== 'daemon_restart' && state.errorCode !== RESTART_ERROR_CODE) {
+    return { label: 'error', detail: state.error ?? RECONCILED_STATUS_MESSAGE, code: state.errorCode };
+  }
+  const failure = classifyRunFailure({
+    result: 'failed',
+    status: { status: 'failed', error: RESTART_ERROR_MESSAGE, errorCode: RESTART_ERROR_CODE },
+    errorCode: RESTART_ERROR_CODE,
+    events: [],
+  });
+  return {
+    label: 'error',
+    detail: RESTART_ERROR_MESSAGE,
+    code: RESTART_ERROR_CODE,
+    failureCategory: failure?.failure_category,
+    failureDetail: failure?.failure_detail,
+    failureAction: failure?.user_action,
+    retryable: failure?.retryable,
+  };
+}
+
 function reconcileMessages(
   db: Database.Database,
   statesByRunId: Map<string, DurableRunState>,
@@ -283,15 +306,8 @@ function reconcileMessages(
           SET run_status = ?, ended_at = COALESCE(ended_at, ?)
         WHERE id = ? AND run_status IN ('queued', 'running')`,
     ).run(status, state?.updatedAt ?? now, row.id);
-    const isDaemonRestart = state?.terminalRecoveryReason === 'daemon_restart'
-      || state?.errorCode === RESTART_ERROR_CODE;
     appendMessageStatusEvent(db, row.id, status === 'failed'
-      ? {
-          label: 'error',
-          detail: isDaemonRestart
-            ? RESTART_ERROR_MESSAGE
-            : state?.error ?? RECONCILED_STATUS_MESSAGE,
-        }
+      ? reconciledErrorEvent(state)
       : { label: status, detail: RECONCILED_STATUS_MESSAGE });
   }
   return reconciled;

@@ -132,6 +132,9 @@ export type TrackingRunFailureDetail =
   // succeeds once the window rolls over — so it stays retryable and must not
   // be counted as a quota exhaustion in reliability reporting.
   | 'model_window_limit'
+  // The usage limit of the user's own plan with a provider. It resets by itself like
+  // `model_window_limit`, but the limit and the account are the user's, not ours.
+  | 'usage_limit'
   | 'rate_limit_429'
   | 'model_not_found'
   | 'model_not_supported'
@@ -261,6 +264,7 @@ export type TrackingRunAdmissionPhase = 'before_execution' | 'during_execution' 
 /** `none` means no affirmative policy evidence, not proof that no policy applied. */
 export type TrackingRunPolicyReason =
   | 'model_window_limit'
+  | 'usage_limit'
   | 'hard_quota'
   | 'entitlement_required'
   | 'none';

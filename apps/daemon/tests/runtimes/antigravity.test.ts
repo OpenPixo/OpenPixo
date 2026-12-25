@@ -57,18 +57,28 @@ test('a normal turn skips permissions, picks the model and effort, and resumes t
     'ignored: the prompt goes on stdin',
     [],
     ['D:/assets'],
-    { model: 'gemini-3.8-flash-low', reasoning: 'high' },
+    { model: 'claude-sonnet-5-5', reasoning: 'high' },
     { cwd: 'C:/work/game', resumeSessionId: 'conv-1' },
   );
   assert.deepEqual(args, [
     '--output-format', 'stream-json',
-    '--model', 'gemini-3.8-flash-low',
+    '--model', 'claude-sonnet-5-5',
     '--effort', 'high',
     '--add-dir', 'D:/assets',
     '--conversation', 'conv-1',
     ANTIGRAVITY_SKIP_PERMISSIONS_FLAG,
   ]);
   assert.equal(args.some((arg) => arg.includes('ignored')), false);
+});
+
+// agy refuses a run whose model name and --effort disagree.
+test('a model whose name holds the effort gets no second one', () => {
+  agentCapabilities.set('antigravity', ALL_CAPS);
+  for (const model of ['gemini-4-neon-high', 'gemini-4-neon-low', 'claude-sonnet-5-5-medium', 'claude-opus-5-5-xhigh', 'claude-opus-5-5-max']) {
+    const args = antigravityAgentDef.buildArgs('', [], [], { model, reasoning: 'low' }, {});
+    assert.deepEqual(args.slice(2, 4), ['--model', model]);
+    assert.equal(args.includes('--effort'), false, model);
+  }
 });
 
 test('the default model and effort add no flags, and a first turn starts a new conversation', () => {
@@ -125,6 +135,7 @@ test('agy models output becomes the account model list after the default', () =>
     'Fetching available models...',
     'gemini-3.8-flash-low\tGemini 3.8 Flash (Low)',
     'claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)',
+    'claude-sonnet-5-5\tClaude Sonnet 5.5',
     'gemini-3.8-flash-low\tGemini 3.8 Flash (Low)',
     '',
   ].join('\r\n'));
@@ -132,7 +143,10 @@ test('agy models output becomes the account model list after the default', () =>
     ['default', models?.[0]?.label],
     ['gemini-3.8-flash-low', 'Gemini 3.8 Flash (Low)'],
     ['claude-sonnet-5-5-high', 'Claude Sonnet 5.5 (High)'],
+    ['claude-sonnet-5-5', 'Claude Sonnet 5.5'],
   ]);
+  // An empty list hides the Thinking picker; no list falls back to the agent's.
+  assert.deepEqual(models?.map((model) => model.reasoningOptions), [undefined, [], [], undefined]);
   assert.equal(parseAntigravityModels('Fetching available models...\n'), null);
 });
 

@@ -20,6 +20,9 @@ export const API_ERROR_CODES = [
   'UNSUPPORTED_MEDIA_TYPE',
   'VALIDATION_FAILED',
   'AGENT_UNAVAILABLE',
+  // The installed CLI did not say what it supports, so OpenPixo cannot tell whether it will ask the
+  // user (Claude Code, in-app approval) or stay read-only (Antigravity). The turn does not start.
+  'AGENT_CHECK_UNANSWERED',
   'AGENT_AUTH_REQUIRED',
   'AGENT_EXECUTION_FAILED',
   // The agent's connection to its model provider was established and then

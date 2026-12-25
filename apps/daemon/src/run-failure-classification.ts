@@ -16,7 +16,7 @@ import type {
   TrackingRunRepairOwner,
   TrackingRunTerminalTrigger,
 } from '@openpixo/contracts/analytics';
-import { isModelWindowLimitFailure } from '@openpixo/contracts';
+import { isModelWindowLimitFailure, isUsageLimitFailure, OPENPIXO_AGENT_ID } from '@openpixo/contracts';
 
 
 import { runFailureEvidence } from './services/run-failure-evidence.js';
@@ -218,6 +218,12 @@ function isProviderBalanceExhaustedText(text: string): boolean {
     || (value.includes('quota') && /\b(wallet|balance|credit|billing|funds?)\b/.test(value));
 }
 
+/** Only paying or a new key helps, whatever else the text says about a limit. */
+function isBillingQuotaText(text: string): boolean {
+  return isProviderBalanceExhaustedText(text) || /\b(exceeded your current quota|billing (?:hard )?limit|insufficient[ _-]?(?:quota|credit|credits|funds)|out of credits|no payment method|requires more credits|can only afford)\b|额度不足|预扣费额度失败/i
+    .test(text);
+}
+
 function isHardQuotaText(text: string): boolean {
   // Standalone `\bquota\b` is intentionally absent: advisory phrases such as
   // "checking quota" in the daemon's own empty-output fallback message would
@@ -225,7 +231,7 @@ function isHardQuotaText(text: string): boolean {
   // non-retryable hard quota exhaustion.  Specific exhaustion phrases are
   // listed below instead.
   //
-  return isProviderBalanceExhaustedText(text) || /\b(session limit|usage limit|limit reached|quota exceeded|quota reached|exceeded your current quota|billing (?:hard )?limit|insufficient[ _-]?(?:quota|credit|credits|funds)|out of credits|no payment method|requires more credits|can only afford)\b|DAILY_LIMIT_EXCEEDED|RESOURCE_EXHAUSTED|用户额度不足|额度不足|预扣费额度失败/i
+  return isBillingQuotaText(text) || /\b(session limit|usage limit|(?<!rate )limit reached|quota exceeded|quota reached)\b|DAILY_LIMIT_EXCEEDED|RESOURCE_EXHAUSTED/i
     .test(text);
 }
 
@@ -818,6 +824,7 @@ function classification(
   const policy = [
     'hard_quota',
     'model_window_limit',
+    'usage_limit',
 
 
   ].includes(failure_detail) || failure_category === 'entitlement_required';
@@ -1277,12 +1284,14 @@ function classifyRunFailureBase(
   // the same occupied slots, so leave retry to the user after the reset time.
 
 
-  if (errorCode === 'RATE_LIMITED' || serviceFailure === 'RATE_LIMITED' || isHardQuotaText(text) || isRateLimitText(text)) {
+  if (errorCode === 'RATE_LIMITED' || serviceFailure === 'RATE_LIMITED' || isHardQuotaText(text) || isUsageLimitFailure(text) || isRateLimitText(text)) {
 
     // window as "…usage limit…", which `isHardQuotaText` matches, so without
     // this branch a self-resetting window is reported as an exhausted quota —
     // non-retryable, and counted against reliability as a real failure.
-    if (isModelWindowLimitFailure(text)) {
+    // The hours alone do not make it our window: "5-hour usage limit" from another CLI is the user's own plan.
+    if (isModelWindowLimitFailure(text)
+      && (!input.agentId || input.agentId === OPENPIXO_AGENT_ID || /\bmodel_limit_exceeded\b/i.test(text))) {
       return classification(
         'rate_limit',
         'model_window_limit',
@@ -1290,6 +1299,11 @@ function classifyRunFailureBase(
         true,
         'retry',
       );
+    }
+    // The user's own plan with a provider ran into its limit. It resets by itself, so this is
+    // neither an empty balance nor worth an automatic retry (`run-retry-policy.ts` allows none).
+    if (isUsageLimitFailure(text) && !isBillingQuotaText(text)) {
+      return classification('rate_limit', 'usage_limit', 'session_init', true, 'retry');
     }
     const hardQuota = isHardQuotaText(text);
     const retryable = hardQuota ? false : (retryableHint ?? true);

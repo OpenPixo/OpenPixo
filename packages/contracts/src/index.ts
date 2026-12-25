@@ -105,6 +105,7 @@ export * from './runtime/deck-protocol.js';
 export * from './runtime/preview-observability.js';
 export * from './runtime/preview-runtime-state.js';
 export * from './runtime/model-window-limit.js';
+export * from './runtime/usage-limit.js';
 export * from './runtime/capability-matrix.js';
 export * from './sse/common.js';
 export * from './sse/chat.js';

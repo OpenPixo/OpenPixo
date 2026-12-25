@@ -1977,9 +1977,15 @@ export function appendMessageStatusEvent(db: SqliteDb, messageId: string, event:
   if (last?.kind === 'status' && last.label === label && (last.detail ?? '') === detail) {
     return events;
   }
-  const nextEvent = detail
-    ? { kind: 'status', label, detail }
-    : { kind: 'status', label };
+  // An error event also says which error it was, so the chat can explain it.
+  const { code, failureCategory, failureDetail, failureAction, retryable } = event;
+  const nextEvent = {
+    kind: 'status',
+    label,
+    ...(detail ? { detail } : {}),
+    ...Object.fromEntries(Object.entries({ code, failureCategory, failureDetail, failureAction, retryable })
+      .filter(([, value]) => value !== undefined && value !== null)),
+  };
   const next = [...events, nextEvent];
   db.prepare(`UPDATE messages SET events_json = ? WHERE id = ?`)
     .run(serializeRunEventsForStorage(next), messageId);

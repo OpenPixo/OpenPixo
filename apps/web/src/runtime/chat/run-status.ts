@@ -17,6 +17,8 @@
  *   2. 轮次在跑(`streaming` 或 `runStatus` 为 queued / running)
  *        · 等审批(Codex 的执行确认) → `awaitingApproval`
  *        · 断线重连中 → `reconnecting`
+ *        · 一分钟没收到 agent 的任何消息、但看得出还在干活(本轮图片还在出,或有文件刚保存)
+ *          → 说「仍在进行」和那件事;看不出来就不说,照下面几条走
  *        · 有调用发出去还没回来 → 按那一次调用归类(见 `activityForTool`);
  *          同时在途的不止一个时,取**最后发出**的那个 —— 那是 agent 最新的动作
  *        · 本轮媒体任务还有没结束的(异步生成:命令早回来了,图还在出) → `generating`
@@ -27,7 +29,7 @@
  * 当前 todo 不改变 `activity`,只当细节(`step`):「正在编写代码 · 实现跳跃手感」。
  * 优先用 Claude TodoWrite 的 `activeForm`(它本来就是进行时的人话),其次 `content`。
  */
-import { isTodoWriteToolName, turnAskedUserFor, turnCutShortReason, type ChatRunStatus, type PersistedAgentEvent, type ProjectMediaTask, type UserAsk } from '@openpixo/contracts';
+import { isTodoWriteToolName, turnAskedUserFor, turnCutShortReason, type ChatRunStatus, type PersistedAgentEvent, type ProjectFile, type ProjectMediaTask, type UserAsk } from '@openpixo/contracts';
 import { isMediaGenerateCommand } from './build-turn-blocks';
 import { mediaWaitCall } from './host-calls';
 import { planCallsAsCommands } from './plan-tool-calls';
@@ -77,6 +79,11 @@ export interface RunStatusLine {
   progress?: { done?: number; total: number };
   /** 当前那一步的人话(TodoWrite 的 activeForm / content) */
   step?: string;
+  /**
+   * The agent has been silent for a while and this is what still moves: the media named by
+   * `activity`, or the file saved last. Antigravity prints nothing while its command stays open.
+   */
+  stillWorking?: { lastSaved?: string };
 }
 
 export interface RunStatusTodo {
@@ -106,6 +113,9 @@ export interface RunStatusInput {
   todos?: readonly RunStatusTodo[];
   /** 这一轮(按 `runId` 归属)的媒体任务 */
   mediaTasks?: readonly ProjectMediaTask[];
+  /** When the agent was last heard of, once that is long enough ago (`useRunSilentSince`); else null. */
+  silentSince?: number | null;
+  projectFiles?: ReadonlyArray<Pick<ProjectFile, 'name' | 'path' | 'mtime'>>;
 }
 
 const isActive = (status: ChatRunStatus | undefined) => status === 'queued' || status === 'running';
@@ -151,6 +161,15 @@ export function deriveRunStatusLine(input: RunStatusInput): RunStatusLine {
   if (input.awaitingApproval) return base('awaitingApproval', 'attention');
   if (input.reconnecting) return base('reconnecting');
 
+  const liveMedia = (input.mediaTasks ?? []).filter((task) => task.status === 'queued' || task.status === 'running');
+  if (input.silentSince != null) {
+    if (liveMedia.length > 0) {
+      return { activity: 'generating', tone: 'busy', stillWorking: {}, ...mediaDetail(undefined, input.mediaTasks) };
+    }
+    const lastSaved = lastSavedSince(input.projectFiles ?? [], input.silentSince);
+    if (lastSaved) return { activity: 'working', tone: 'busy', stillWorking: { lastSaved } };
+  }
+
   const events = planCallsAsCommands(latest.events ?? []);
   const tool = latestOpenToolUse(events);
   if (tool) {
@@ -158,7 +177,6 @@ export function deriveRunStatusLine(input: RunStatusInput): RunStatusLine {
     if (activity === 'generating') return { ...base('generating'), ...mediaDetail(tool.input, input.mediaTasks) };
     return base(activity);
   }
-  const liveMedia = (input.mediaTasks ?? []).filter((task) => task.status === 'queued' || task.status === 'running');
   if (liveMedia.length > 0) return { ...base('generating'), ...mediaDetail(undefined, input.mediaTasks) };
 
   const last = lastMeaningfulEvent(events);
@@ -180,6 +198,13 @@ function settledLine(latest: NonNullable<RunStatusInput['latest']>, waitingFor: 
   }
   // 没有 runStatus 的老消息 / 宿主自己补发的消息:没有一轮可讲,就当闲着
   return { activity: 'idle', tone: 'idle' };
+}
+
+/** The project file saved last, when that was after `since`. */
+function lastSavedSince(files: NonNullable<RunStatusInput['projectFiles']>, since: number): string | null {
+  let last: (typeof files)[number] | null = null;
+  for (const file of files) if (file.mtime > (last?.mtime ?? since)) last = file;
+  return last ? last.path ?? last.name : null;
 }
 
 /** 当前那一步:显式 in_progress 优先,没有就取第一条没做完的(D36 同一条规则) */

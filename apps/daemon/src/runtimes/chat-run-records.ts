@@ -238,6 +238,8 @@ export interface ChatRun {
     projectRoot?: string;
     /** A run that shared its folder with another at the same time: its own touched files (absolute). */
     ownTouchedPaths?: string[];
+    /** Files of any type this run changed, relative to the project. Absent when no folder was compared. */
+    changedFiles?: string[];
   };
   artifactPaths?: string[];
   /** Another run worked in the same folder at the same time; `artifactPaths` holds only this run's files. */
